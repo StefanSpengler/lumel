@@ -72,6 +72,18 @@ impl JsonLine {
         self
     }
 
+    /// Adds every key of `other` after this line's keys, in order.
+    pub fn append(mut self, other: JsonLine) -> Self {
+        let body = &other.out[1..];
+        if !body.is_empty() {
+            if self.out.len() > 1 {
+                self.out.push(',');
+            }
+            self.out.push_str(body);
+        }
+        self
+    }
+
     pub fn finish(mut self) -> String {
         self.out.push('}');
         self.out

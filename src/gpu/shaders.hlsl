@@ -1,0 +1,266 @@
+// Lumel's graphics card shaders. The lighting, sky, shadow lookup, debug
+// colors and anti-aliasing are the CPU renderer's, written again in HLSL:
+// src/render/shading.rs, sky.rs, color.rs, shadow.rs, debug.rs and post.rs.
+// Change one side, change the other; the gpu tests compare their pictures.
+// The constant buffer layouts match FrameConstants and ObjectConstants in
+// src/gpu/constants.rs byte for byte.
+
+cbuffer Frame : register(b0) {
+    row_major float4x4 view_proj;
+    row_major float4x4 light_vp;
+    float3 eye;            float shadow_bias;
+    float3 sun_dir;        float ambient;
+    float3 sun_color;      float fog_density;
+    float3 zenith;         float shadows_on;
+    float3 horizon;        float view_mode;
+    float3 ground_bounce;  float shadow_size;
+    float3 ray_forward;    float width;
+    float3 ray_right;      float height;
+    float3 ray_up;         float frame_pad;
+};
+
+cbuffer Object : register(b1) {
+    row_major float4x4 model;
+    row_major float4x4 normal_mat;
+    float3 albedo;         float specular;
+    float3 checker_color;  float checker_tile;
+    float3 object_color;   float shininess;
+    float reflectivity;    float3 object_pad;
+};
+
+Texture2D<float> shadow_map : register(t0);
+Texture2D<float4> scene_color : register(t1);
+
+static const float SUN_DISC_COS = 0.99966;
+static const float SUN_EDGE_COS = 0.99956;
+static const float SUN_DISC_BRIGHTNESS = 30.0;
+static const float NORMAL_OFFSET = 0.05;
+static const float DEPTH_HALF_GRAY = 10.0;
+static const float3 FACING_AWAY = float3(26.0, 42.0, 85.0) / 255.0;
+
+static const float EDGE_THRESHOLD = 1.0 / 8.0;
+static const float EDGE_THRESHOLD_MIN = 1.0 / 32.0;
+static const float REDUCE_MUL = 1.0 / 8.0;
+static const float REDUCE_MIN = 1.0 / 128.0;
+static const float SPAN_MAX = 8.0;
+
+// The engine's clip space is OpenGL style (z from -w to w); Direct3D wants 0 to w.
+float4 to_d3d_clip(float4 c) {
+    c.z = (c.z + c.w) * 0.5;
+    return c;
+}
+
+// ---- sky.rs ----
+
+float3 haze_color(float3 dir) {
+    float3 base = dir.y >= 0.0 ? lerp(horizon, zenith, sqrt(dir.y)) : lerp(horizon, ground_bounce, min(-dir.y * 4.0, 1.0));
+    float toward_sun = max(dot(dir, sun_dir), 0.0);
+    float t2 = toward_sun * toward_sun;
+    float t8 = t2 * t2 * t2 * t2;
+    float t64 = t8 * t8 * t8 * t8 * t8 * t8 * t8 * t8;
+    return base + sun_color * (t8 * 0.06 + t64 * 0.25);
+}
+
+float3 sky_color(float3 dir) {
+    float disc = saturate((dot(dir, sun_dir) - SUN_EDGE_COS) / (SUN_DISC_COS - SUN_EDGE_COS));
+    return haze_color(dir) + sun_color * (disc * SUN_DISC_BRIGHTNESS);
+}
+
+// ---- color.rs: ACES filmic curve, then sRGB ----
+
+float3 encode(float3 c) {
+    float3 x = max(c, 0.0);
+    float3 a = min(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 1.0);
+    return a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+}
+
+// ---- shadow.rs: 4x4 texels weighted like a 3x3 box ----
+
+float shadow_lit(float3 world, float3 n) {
+    float4 p = mul(light_vp, float4(world + n * NORMAL_OFFSET, 1.0));
+    float u = (p.x + 1.0) * 0.5 * shadow_size;
+    float v = (1.0 - p.y) * 0.5 * shadow_size;
+    float depth = p.z * 0.5 + 0.5;
+    if (u < 0.0 || u >= shadow_size || v < 0.0 || v >= shadow_size || depth > 1.0) {
+        return 1.0;
+    }
+    float fx = u - 0.5, fy = v - 0.5;
+    float tx = fx - floor(fx), ty = fy - floor(fy);
+    float wx[4] = { 1.0 - tx, 1.0, 1.0, tx };
+    float wy[4] = { 1.0 - ty, 1.0, 1.0, ty };
+    int x0 = (int)floor(fx) - 1, y0 = (int)floor(fy) - 1, last = (int)shadow_size - 1;
+    float lit = 0.0;
+    [unroll] for (int j = 0; j < 4; j++) {
+        int y = clamp(y0 + j, 0, last);
+        [unroll] for (int i = 0; i < 4; i++) {
+            int x = clamp(x0 + i, 0, last);
+            if (depth - shadow_bias <= shadow_map.Load(int3(x, y, 0))) {
+                lit += wx[i] * wy[j];
+            }
+        }
+    }
+    return lit / 9.0;
+}
+
+// ---- shading.rs ----
+
+float3 albedo_at(float3 p) {
+    if (checker_tile > 0.0) {
+        int cell = (int)floor(p.x / checker_tile) + (int)floor(p.z / checker_tile);
+        if ((cell & 1) == 1) {
+            return checker_color;
+        }
+    }
+    return albedo;
+}
+
+float3 shade(float3 world, float3 normal) {
+    float3 n = normalize(normal);
+    float3 to_eye = eye - world;
+    float dist = max(length(to_eye), 1e-6);
+    float3 v = to_eye / dist;
+
+    float n_dot_l = max(dot(n, sun_dir), 0.0);
+    float sun = n_dot_l > 0.0 ? (shadows_on > 0.5 ? shadow_lit(world, n) : 1.0) : 0.0;
+
+    float3 sky_ambient = lerp(horizon, zenith, 0.5);
+    float3 fill = lerp(ground_bounce, sky_ambient, n.y * 0.5 + 0.5) * ambient;
+    float3 diffuse = albedo_at(world) * (fill + sun_color * (n_dot_l * sun));
+
+    float3 half_dir = normalize(sun_dir + v);
+    float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), shininess) * specular * sun);
+
+    float3 color = diffuse + highlight;
+    if (reflectivity > 0.0) {
+        float g = 1.0 - max(dot(n, v), 0.0);
+        float grazing = g * g * g * g * g;
+        float fresnel = reflectivity + (1.0 - reflectivity) * grazing;
+        color = color * (1.0 - fresnel) + sky_color(reflect(-v, n)) * fresnel;
+    }
+
+    float fog = 1.0 - exp(-dist * fog_density);
+    return lerp(color, haze_color(-v), fog);
+}
+
+// ---- passes ----
+
+struct SceneIn {
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+};
+
+struct SceneOut {
+    float4 clip : SV_Position;
+    float3 world : WORLD;
+    float3 normal : NORMAL;
+};
+
+SceneOut vs_scene(SceneIn i) {
+    SceneOut o;
+    float4 world = mul(model, float4(i.pos, 1.0));
+    o.world = world.xyz;
+    o.normal = mul((float3x3)normal_mat, i.normal);
+    o.clip = to_d3d_clip(mul(view_proj, world));
+    return o;
+}
+
+float4 vs_shadow(SceneIn i) : SV_Position {
+    return to_d3d_clip(mul(light_vp, mul(model, float4(i.pos, 1.0))));
+}
+
+float4 ps_lit(SceneOut i) : SV_Target {
+    return float4(encode(shade(i.world, i.normal)), 1.0);
+}
+
+// debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.
+float4 ps_debug(SceneOut i) : SV_Target {
+    int mode = (int)round(view_mode);
+    float3 c = object_color;
+    if (mode == 1) {
+        c = 1.0 / (1.0 + length(i.world - eye) / DEPTH_HALF_GRAY);
+    } else if (mode == 2) {
+        c = normalize(i.normal) * 0.5 + 0.5;
+    } else if (mode == 3) {
+        float3 n = normalize(i.normal);
+        float lit = shadows_on > 0.5 ? shadow_lit(i.world, n) : 1.0;
+        c = dot(n, sun_dir) <= 0.0 ? FACING_AWAY : float3(lit, lit, lit);
+    }
+    return float4(saturate(c), 1.0);
+}
+
+// One triangle that covers the screen, at the far plane.
+float4 vs_full(uint id : SV_VertexID) : SV_Position {
+    float2 p = float2((id << 1) & 2, id & 2);
+    return float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 1.0, 1.0);
+}
+
+float4 ps_sky(float4 pos : SV_Position) : SV_Target {
+    float ndc_x = 2.0 * pos.x / width - 1.0;
+    float ndc_y = 1.0 - 2.0 * pos.y / height;
+    return float4(encode(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y))), 1.0);
+}
+
+// ---- post.rs: FXAA on the 8-bit picture, channels 0..255 ----
+
+float3 texel(int2 p) {
+    p = clamp(p, int2(0, 0), int2((int)width - 1, (int)height - 1));
+    return scene_color.Load(int3(p, 0)).rgb * 255.0;
+}
+
+float luma(float3 c) {
+    return (c.r * 0.299 + c.g * 0.587 + c.b * 0.114) / 255.0;
+}
+
+float3 bilinear(float2 at) {
+    float2 f = at - 0.5;
+    float2 f0 = floor(f);
+    float2 t = f - f0;
+    int2 p = int2(f0);
+    float3 top = lerp(texel(p), texel(p + int2(1, 0)), t.x);
+    float3 bottom = lerp(texel(p + int2(0, 1)), texel(p + int2(1, 1)), t.x);
+    return lerp(top, bottom, t.y);
+}
+
+float4 ps_fxaa(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy);
+    float3 centre = texel(p);
+    float nw = luma(texel(p + int2(-1, -1))), ne = luma(texel(p + int2(1, -1)));
+    float sw = luma(texel(p + int2(-1, 1))), se = luma(texel(p + int2(1, 1)));
+    float m = luma(centre);
+    float lo = min(m, min(min(nw, ne), min(sw, se)));
+    float hi = max(m, max(max(nw, ne), max(sw, se)));
+    if (hi - lo < max(hi * EDGE_THRESHOLD, EDGE_THRESHOLD_MIN)) {
+        return float4(centre / 255.0, 1.0);
+    }
+    float2 dir = float2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    float reduce = max((nw + ne + sw + se) * 0.25 * REDUCE_MUL, REDUCE_MIN);
+    dir = clamp(dir * (1.0 / (min(abs(dir.x), abs(dir.y)) + reduce)), -SPAN_MAX, SPAN_MAX);
+    float2 c = float2(p) + 0.5;
+    float3 near = (bilinear(c + dir * (1.0 / 3.0 - 0.5)) + bilinear(c + dir * (2.0 / 3.0 - 0.5))) * 0.5;
+    float3 far = near * 0.5 + (bilinear(c + dir * -0.5) + bilinear(c + dir * 0.5)) * 0.25;
+    float far_luma = luma(far);
+    float3 result = (far_luma < lo || far_luma > hi) ? near : far;
+    return float4(clamp(floor(result + 0.5), 0.0, 255.0) / 255.0, 1.0);
+}
+
+float4 ps_copy(float4 pos : SV_Position) : SV_Target {
+    return float4(scene_color.Load(int3(int2(pos.xy), 0)).rgb, 1.0);
+}
+
+// ---- overlay.rs: box lines and labels, already in clip space ----
+
+struct OverlayVertex {
+    float4 pos : SV_Position;
+    float3 color : COLOR;
+};
+
+OverlayVertex vs_overlay(float4 pos : POSITION, float3 color : COLOR) {
+    OverlayVertex o;
+    o.pos = pos;
+    o.color = color;
+    return o;
+}
+
+float4 ps_overlay(OverlayVertex i) : SV_Target {
+    return float4(i.color, 1.0);
+}

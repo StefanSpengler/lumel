@@ -16,6 +16,13 @@ use crate::mesh::Mesh;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshId(usize);
 
+impl MeshId {
+    /// Where the mesh sits in [`Scene::meshes`].
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// One mesh placed in the world. Build it with the chained setters:
 /// `Object::new(mesh, material).at(0.0, 1.0, 0.0).spinning(0.0, 1.0, 0.0)`.
 #[derive(Clone, Debug)]
@@ -132,6 +139,11 @@ impl Scene {
 
     pub fn mesh(&self, id: MeshId) -> &Mesh {
         &self.meshes[id.0]
+    }
+
+    /// Every mesh, in the order [`Scene::add_mesh`] stored them.
+    pub fn meshes(&self) -> &[Mesh] {
+        &self.meshes
     }
 
     /// Adds an object and returns its index in `objects`. Panics if its mesh

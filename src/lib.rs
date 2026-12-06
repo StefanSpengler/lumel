@@ -1,6 +1,7 @@
-//! lumel: a small software 3D engine written from scratch. Everything runs
-//! on the CPU; the only dependency (`minifb`) is used by the app to show the
-//! finished pixels in a window.
+//! lumel: a small 3D engine written from scratch, with no dependencies. The
+//! graphics card draws the window through Direct3D 11 ([`gpu`]); the CPU
+//! renderer ([`render`]) draws the same pictures exactly and on any machine,
+//! and is the reference the card is tested against.
 //!
 //! Module map:
 //! - [`math`]   vectors, matrices and boxes
@@ -17,6 +18,10 @@
 //! - [`png`]    saving and reading pictures
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
+//! - `gpu`      the graphics card renderer (Windows): the same frame as `render`,
+//!   as Direct3D 11 passes with shaders in `gpu/shaders.hlsl`
+//! - `sys`      hand-written bindings to Windows: the window, Direct3D 11, DXGI
+//!   and the shader compiler (Windows)
 
 pub mod camera;
 pub mod canvas;
@@ -25,8 +30,12 @@ pub mod control;
 pub mod demo;
 pub mod doctor;
 pub mod framing;
+#[cfg(windows)]
+pub mod gpu;
 pub mod math;
 pub mod mesh;
 pub mod png;
 pub mod render;
 pub mod scene;
+#[cfg(windows)]
+pub mod sys;

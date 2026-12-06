@@ -6,9 +6,11 @@ use lumel::camera::Camera;
 use lumel::compare;
 use lumel::demo;
 use lumel::doctor::{self, Warning};
+#[cfg(windows)]
+use lumel::gpu::GpuRenderer;
 use lumel::math::Vec3;
 use lumel::png;
-use lumel::render::{Inspection, ObjectReport, PassTimes, Renderer};
+use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
 use std::time::Instant;
 
@@ -17,13 +19,34 @@ pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, 
     let stats = renderer.render(scene, camera, time);
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
-    let line = describe(JsonLine::start().str("command", "shot").str("file", path), renderer);
+    let size = (renderer.width(), renderer.height());
+    shot_line(scene, camera, time, path, describe(size, &renderer.settings, None), stats, ms);
+    Ok(())
+}
+
+fn shot_line(scene: &Scene, camera: &Camera, time: f32, path: &str, settings: JsonLine, stats: FrameStats, ms: f64) {
+    let line = JsonLine::start().str("command", "shot").str("file", path).append(settings);
     let line = viewpoint(line, scene, camera, time)
         .int("triangles", stats.triangles)
         .int("on_screen", stats.on_screen)
         .int("pixels_shaded", stats.pixels_shaded)
         .num("ms", ms);
     println!("{}", pass_times(line, stats.ms).finish());
+}
+
+/// `shot` on the graphics card. `ms` is the wall time of the frame
+/// including waiting for the card; the `ms_*` times are measured on the card.
+#[cfg(windows)]
+pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
+    let start = Instant::now();
+    let mut stats = gpu.render(scene, camera, time)?;
+    stats.ms = gpu.finish().unwrap_or_default();
+    let pixels = gpu.pixels()?;
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    report_debug_messages(gpu);
+    png::save(path, gpu.width(), gpu.height(), &pixels)?;
+    let size = (gpu.width(), gpu.height());
+    shot_line(scene, camera, time, path, describe(size, &gpu.settings, Some(gpu.adapter())), stats, ms);
     Ok(())
 }
 
@@ -38,17 +61,66 @@ pub fn bench(scene: &Scene, renderer: &mut Renderer, frames: usize) {
         total += stats.ms;
     }
     let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
-    let line = describe(JsonLine::start().str("command", "bench").int("frames", frames), renderer)
+    let size = (renderer.width(), renderer.height());
+    bench_line(frames, describe(size, &renderer.settings, None), triangles, ms, total.divided(frames as f32));
+}
+
+/// `bench` on the graphics card: frames go out as fast as the card takes
+/// them (no window, no vsync); `ms_per_frame` is wall time over all of them
+/// once the card has finished, the `ms_*` times are averages measured on the card.
+#[cfg(windows)]
+pub fn bench_gpu(scene: &Scene, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
+    // One frame first so mesh uploads and shader warm-up aren't timed.
+    gpu.render(scene, &demo::orbit_camera(0.0), 0.0)?;
+    gpu.finish();
+    let start = Instant::now();
+    let (mut triangles, mut total, mut timed) = (0, PassTimes::default(), 0);
+    for i in 0..frames {
+        let time = i as f32 / 60.0;
+        triangles = gpu.render(scene, &demo::orbit_camera(time), time)?.triangles;
+        if let Some(t) = gpu.times() {
+            total += t;
+            timed += 1;
+        }
+    }
+    gpu.finish();
+    let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    report_debug_messages(gpu);
+    let size = (gpu.width(), gpu.height());
+    bench_line(
+        frames,
+        describe(size, &gpu.settings, Some(gpu.adapter())),
+        triangles,
+        ms,
+        total.divided(timed.max(1) as f32),
+    );
+    Ok(())
+}
+
+fn bench_line(frames: usize, settings: JsonLine, triangles: usize, ms: f64, times: PassTimes) {
+    let line = JsonLine::start()
+        .str("command", "bench")
+        .int("frames", frames)
+        .append(settings)
         .int("triangles", triangles)
         .num("ms_per_frame", ms)
         .num("fps", 1000.0 / ms);
-    println!("{}", pass_times(line, total.divided(frames as f32)).finish());
+    println!("{}", pass_times(line, times).finish());
+}
+
+/// The debug layer's messages go to stderr for a person; none is the normal case.
+#[cfg(windows)]
+pub fn report_debug_messages(gpu: &GpuRenderer) {
+    for m in gpu.debug_messages() {
+        eprintln!("gpu {m}");
+    }
 }
 
 /// Prints what the camera sees of every object, and of one pixel if asked.
 pub fn inspect(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, pixel: Option<(usize, usize)>) {
     let report = renderer.inspect(scene, camera, time);
-    let line = describe(JsonLine::start().str("command", "inspect"), renderer);
+    let size = (renderer.width(), renderer.height());
+    let line = JsonLine::start().str("command", "inspect").append(describe(size, &renderer.settings, None));
     let mut line =
         viewpoint(line, scene, camera, time).raw("objects", &json::array(report.objects.iter().map(object_json)));
     if let Some((x, y)) = pixel {
@@ -159,15 +231,22 @@ pub fn xyz(v: Vec3) -> [f64; 3] {
     [v.x as f64, v.y as f64, v.z as f64]
 }
 
-/// Adds the image size and render settings.
-fn describe(line: JsonLine, renderer: &Renderer) -> JsonLine {
-    line.int("width", renderer.width())
-        .int("height", renderer.height())
-        .int("threads", renderer.settings.threads)
-        .bool("shadows", renderer.settings.shadows)
-        .bool("antialias", renderer.settings.antialias)
-        .str("view", renderer.settings.view.name())
-        .bool("boxes", renderer.settings.boxes)
+/// The image size, what drew it and the render settings: `renderer` is
+/// "cpu" or "gpu", `adapter` the graphics card's name (null on the CPU).
+fn describe(size: (usize, usize), settings: &RenderSettings, adapter: Option<&str>) -> JsonLine {
+    let line = JsonLine::start()
+        .int("width", size.0)
+        .int("height", size.1)
+        .str("renderer", if adapter.is_some() { "gpu" } else { "cpu" });
+    let line = match adapter {
+        Some(name) => line.str("adapter", name),
+        None => line.null("adapter"),
+    };
+    line.int("threads", settings.threads)
+        .bool("shadows", settings.shadows)
+        .bool("antialias", settings.antialias)
+        .str("view", settings.view.name())
+        .bool("boxes", settings.boxes)
 }
 
 /// Adds the time of each render step.

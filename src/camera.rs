@@ -83,12 +83,13 @@ impl Camera {
     }
 }
 
-/// Turns a screen position into a world-space view direction.
+/// Turns a screen position into a world-space view direction:
+/// `forward + right * ndc_x + up * ndc_y`, unnormalized.
 #[derive(Clone, Copy, Debug)]
 pub struct RayBasis {
-    forward: Vec3,
-    right: Vec3,
-    up: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
 }
 
 impl RayBasis {

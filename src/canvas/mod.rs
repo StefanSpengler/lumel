@@ -57,30 +57,52 @@ impl<'a> Canvas<'a> {
     /// Draws `text` with its top-left corner at (x, y), each font pixel
     /// `scale` x `scale` screen pixels. Returns the width drawn.
     pub fn text(&mut self, x: i64, y: i64, text: &str, scale: usize, color: u32) -> usize {
-        let advance = (font::WIDTH + 1) * scale;
-        for (i, c) in text.chars().enumerate() {
-            let left = x + (i * advance) as i64;
-            for (row, bits) in font::glyph(c).iter().enumerate() {
-                for col in 0..font::WIDTH {
-                    if bits & (1 << (font::WIDTH - 1 - col)) != 0 {
-                        let (px, py) = (left + (col * scale) as i64, y + (row * scale) as i64);
-                        self.fill_rect(px, py, scale, scale, color);
-                    }
-                }
-            }
+        for (rx, ry, w, h, c) in text_rects(x, y, text, scale, color) {
+            self.fill_rect(rx, ry, w, h, c);
         }
-        (text.chars().count() * advance).saturating_sub(scale)
+        (text.chars().count() * (font::WIDTH + 1) * scale).saturating_sub(scale)
     }
 
     /// White `text` on a dark plate, centred on (x, y), so it reads on any background.
     pub fn label(&mut self, x: f32, y: f32, text: &str, scale: usize) {
-        let (w, h) = ((text.chars().count() * (font::WIDTH + 1)).saturating_sub(1) * scale, font::HEIGHT * scale);
-        let (left, top) = ((x - w as f32 / 2.0).round() as i64, (y - h as f32 / 2.0).round() as i64);
-        let pad = scale as i64;
-        self.fill_rect(left - pad, top - pad, w + 2 * scale, h + 2 * scale, LABEL_PLATE);
-        self.text(left, top, text, scale, LABEL_TEXT);
+        for (rx, ry, w, h, c) in label_rects(x, y, text, scale) {
+            self.fill_rect(rx, ry, w, h, c);
+        }
     }
+}
 
+/// One filled rectangle: x, y, width, height and color.
+pub type Rect = (i64, i64, usize, usize, u32);
+
+/// The rectangles [`Canvas::text`] fills: one per lit font pixel.
+fn text_rects(x: i64, y: i64, text: &str, scale: usize, color: u32) -> Vec<Rect> {
+    let advance = (font::WIDTH + 1) * scale;
+    let mut rects = Vec::new();
+    for (i, c) in text.chars().enumerate() {
+        let left = x + (i * advance) as i64;
+        for (row, bits) in font::glyph(c).iter().enumerate() {
+            for col in 0..font::WIDTH {
+                if bits & (1 << (font::WIDTH - 1 - col)) != 0 {
+                    rects.push((left + (col * scale) as i64, y + (row * scale) as i64, scale, scale, color));
+                }
+            }
+        }
+    }
+    rects
+}
+
+/// The rectangles [`Canvas::label`] fills, plate first, so the GPU overlay
+/// draws labels exactly as the CPU does.
+pub fn label_rects(x: f32, y: f32, text: &str, scale: usize) -> Vec<Rect> {
+    let (w, h) = ((text.chars().count() * (font::WIDTH + 1)).saturating_sub(1) * scale, font::HEIGHT * scale);
+    let (left, top) = ((x - w as f32 / 2.0).round() as i64, (y - h as f32 / 2.0).round() as i64);
+    let pad = scale as i64;
+    let mut rects = vec![(left - pad, top - pad, w + 2 * scale, h + 2 * scale, LABEL_PLATE)];
+    rects.extend(text_rects(left, top, text, scale, LABEL_TEXT));
+    rects
+}
+
+impl Canvas<'_> {
     /// Copies `src` (`src_width` pixels wide) with its top-left corner at (x, y).
     pub fn paste(&mut self, src: &[u32], src_width: usize, x: usize, y: usize) {
         for (row, line) in src.chunks(src_width.max(1)).enumerate() {
@@ -95,7 +117,7 @@ impl<'a> Canvas<'a> {
 /// margin). `None` if nothing is left or a coordinate is not a number. Works
 /// in f64 so ends a billion pixels away still clip to the right place, and
 /// keeps the result inside the margin even for ends beyond that.
-fn clip_to(a: (f32, f32), b: (f32, f32), w: f32, h: f32) -> Option<((f32, f32), (f32, f32))> {
+pub fn clip_to(a: (f32, f32), b: (f32, f32), w: f32, h: f32) -> Option<((f32, f32), (f32, f32))> {
     if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
         return None;
     }

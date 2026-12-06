@@ -1,0 +1,235 @@
+//! The drawing calls (`ID3D11DeviceContext`, slots from `d3d11.h`): bind
+//! shaders, buffers, textures and states, draw, copy, and read back.
+
+use super::*;
+use crate::sys::com::{check, HResult};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+
+pub struct Context(pub Com);
+
+/// A mapped resource: CPU-visible memory and the bytes between rows.
+#[repr(C)]
+pub struct Mapped {
+    pub data: *mut c_void,
+    pub row_pitch: u32,
+    pub depth_pitch: u32,
+}
+
+fn raw<T>(x: Option<&T>, com: impl Fn(&T) -> &Com) -> *mut c_void {
+    x.map_or(null_mut(), |x| com(x).as_raw())
+}
+
+impl Context {
+    pub fn vs_constant_buffers(&self, start: u32, buffers: &[&Buffer]) {
+        let list: Vec<*mut c_void> = buffers.iter().map(|b| b.0.as_raw()).collect();
+        unsafe { com_call!(self.0, 7, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr()) }
+    }
+
+    pub fn ps_constant_buffers(&self, start: u32, buffers: &[&Buffer]) {
+        let list: Vec<*mut c_void> = buffers.iter().map(|b| b.0.as_raw()).collect();
+        unsafe {
+            com_call!(self.0, 16, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr())
+        }
+    }
+
+    /// Binds textures for pixel shaders; `None` unbinds a slot (needed before
+    /// the same texture is drawn into).
+    pub fn ps_shader_views(&self, start: u32, views: &[Option<&ShaderView>]) {
+        let list: Vec<*mut c_void> = views.iter().map(|v| raw(*v, |v| &v.0)).collect();
+        unsafe { com_call!(self.0, 8, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr()) }
+    }
+
+    pub fn ps_samplers(&self, start: u32, samplers: &[&Sampler]) {
+        let list: Vec<*mut c_void> = samplers.iter().map(|s| s.0.as_raw()).collect();
+        unsafe {
+            com_call!(self.0, 10, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr())
+        }
+    }
+
+    pub fn vs_shader(&self, shader: &VertexShader) {
+        unsafe {
+            com_call!(
+                self.0,
+                11,
+                fn(*mut c_void, *const *mut c_void, u32) -> (),
+                shader.0.as_raw(),
+                std::ptr::null(),
+                0
+            )
+        }
+    }
+
+    /// `None` runs no pixel shader (depth only, for shadows).
+    pub fn ps_shader(&self, shader: Option<&PixelShader>) {
+        let s = raw(shader, |s| &s.0);
+        unsafe { com_call!(self.0, 9, fn(*mut c_void, *const *mut c_void, u32) -> (), s, std::ptr::null(), 0) }
+    }
+
+    pub fn draw_indexed(&self, count: u32, start: u32, base_vertex: i32) {
+        unsafe { com_call!(self.0, 12, fn(u32, u32, i32) -> (), count, start, base_vertex) }
+    }
+
+    pub fn draw(&self, count: u32, start: u32) {
+        unsafe { com_call!(self.0, 13, fn(u32, u32) -> (), count, start) }
+    }
+
+    /// Maps subresource 0 of `resource` (`MAP_WRITE_DISCARD` or `MAP_READ`). Unmap with [`Context::unmap`].
+    pub fn map(&self, resource: &Com, kind: u32) -> Result<Mapped, String> {
+        let mut m = Mapped { data: null_mut(), row_pitch: 0, depth_pitch: 0 };
+        let hr = unsafe {
+            com_call!(
+                self.0,
+                14,
+                fn(*mut c_void, u32, u32, u32, *mut Mapped) -> HResult,
+                resource.as_raw(),
+                0,
+                kind,
+                0,
+                &mut m
+            )
+        };
+        check(hr, "Map")?;
+        Ok(m)
+    }
+
+    pub fn unmap(&self, resource: &Com) {
+        unsafe { com_call!(self.0, 15, fn(*mut c_void, u32) -> (), resource.as_raw(), 0) }
+    }
+
+    /// Replaces the whole contents of a `USAGE_DYNAMIC` buffer with `bytes`.
+    pub fn write_buffer(&self, buffer: &Buffer, bytes: &[u8]) -> Result<(), String> {
+        let m = self.map(&buffer.0, MAP_WRITE_DISCARD)?;
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.data.cast::<u8>(), bytes.len()) };
+        self.unmap(&buffer.0);
+        Ok(())
+    }
+
+    pub fn input_layout(&self, layout: Option<&InputLayout>) {
+        unsafe { com_call!(self.0, 17, fn(*mut c_void) -> (), raw(layout, |l| &l.0)) }
+    }
+
+    pub fn vertex_buffer(&self, slot: u32, buffer: &Buffer, stride: u32) {
+        let (b, offset) = (buffer.0.as_raw(), 0u32);
+        unsafe {
+            com_call!(
+                self.0,
+                18,
+                fn(u32, u32, *const *mut c_void, *const u32, *const u32) -> (),
+                slot,
+                1,
+                &b,
+                &stride,
+                &offset
+            )
+        }
+    }
+
+    pub fn index_buffer(&self, buffer: &Buffer, format: u32) {
+        unsafe { com_call!(self.0, 19, fn(*mut c_void, u32, u32) -> (), buffer.0.as_raw(), format, 0) }
+    }
+
+    pub fn topology(&self, topology: u32) {
+        unsafe { com_call!(self.0, 24, fn(u32) -> (), topology) }
+    }
+
+    pub fn begin(&self, query: &Query) {
+        unsafe { com_call!(self.0, 27, fn(*mut c_void) -> (), query.0.as_raw()) }
+    }
+
+    pub fn end(&self, query: &Query) {
+        unsafe { com_call!(self.0, 28, fn(*mut c_void) -> (), query.0.as_raw()) }
+    }
+
+    /// A query's answer, or `None` while the GPU hasn't reached it yet.
+    pub fn query_data<T: Default>(&self, query: &Query) -> Option<T> {
+        let mut out = T::default();
+        let size = std::mem::size_of::<T>() as u32;
+        let hr = unsafe {
+            com_call!(
+                self.0,
+                29,
+                fn(*mut c_void, *mut c_void, u32, u32) -> HResult,
+                query.0.as_raw(),
+                (&mut out as *mut T).cast(),
+                size,
+                0
+            )
+        };
+        (hr == 0).then_some(out)
+    }
+
+    pub fn render_targets(&self, targets: &[&RenderView], depth: Option<&DepthView>) {
+        let list: Vec<*mut c_void> = targets.iter().map(|t| t.0.as_raw()).collect();
+        let d = raw(depth, |d| &d.0);
+        unsafe {
+            com_call!(self.0, 33, fn(u32, *const *mut c_void, *mut c_void) -> (), list.len() as u32, list.as_ptr(), d)
+        }
+    }
+
+    /// `None` = no blending.
+    pub fn blend_state(&self, state: Option<&BlendState>) {
+        let factor = [1.0f32; 4];
+        unsafe {
+            com_call!(
+                self.0,
+                35,
+                fn(*mut c_void, *const f32, u32) -> (),
+                raw(state, |s| &s.0),
+                factor.as_ptr(),
+                0xffff_ffff
+            )
+        }
+    }
+
+    pub fn depth_state(&self, state: &DepthState) {
+        unsafe { com_call!(self.0, 36, fn(*mut c_void, u32) -> (), state.0.as_raw(), 0) }
+    }
+
+    pub fn rasterizer_state(&self, state: &RasterizerState) {
+        unsafe { com_call!(self.0, 43, fn(*mut c_void) -> (), state.0.as_raw()) }
+    }
+
+    pub fn viewport(&self, width: u32, height: u32) {
+        let vp = Viewport { width: width as f32, height: height as f32, max_depth: 1.0, ..Default::default() };
+        unsafe { com_call!(self.0, 44, fn(u32, *const Viewport) -> (), 1, &vp) }
+    }
+
+    pub fn copy_resource(&self, dst: &Com, src: &Com) {
+        unsafe { com_call!(self.0, 47, fn(*mut c_void, *mut c_void) -> (), dst.as_raw(), src.as_raw()) }
+    }
+
+    /// Replaces subresource 0 of a `USAGE_DEFAULT` texture; `row_pitch` is bytes per row of `bytes`.
+    pub fn update_texture(&self, texture: &Texture2d, bytes: &[u8], row_pitch: u32) {
+        unsafe {
+            com_call!(
+                self.0,
+                48,
+                fn(*mut c_void, u32, *const c_void, *const c_void, u32, u32) -> (),
+                texture.0.as_raw(),
+                0,
+                std::ptr::null(),
+                bytes.as_ptr().cast(),
+                row_pitch,
+                0
+            )
+        }
+    }
+
+    pub fn clear_target(&self, target: &RenderView, rgba: [f32; 4]) {
+        unsafe { com_call!(self.0, 50, fn(*mut c_void, *const f32) -> (), target.0.as_raw(), rgba.as_ptr()) }
+    }
+
+    pub fn clear_depth(&self, depth: &DepthView, value: f32) {
+        unsafe { com_call!(self.0, 53, fn(*mut c_void, u32, f32, u8) -> (), depth.0.as_raw(), CLEAR_DEPTH, value, 0) }
+    }
+
+    /// Unbinds everything, so no texture stays bound while it is resized or drawn into.
+    pub fn clear_state(&self) {
+        unsafe { com_call!(self.0, 110, fn() -> ()) }
+    }
+
+    pub fn flush(&self) {
+        unsafe { com_call!(self.0, 111, fn() -> ()) }
+    }
+}

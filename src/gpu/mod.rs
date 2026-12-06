@@ -1,0 +1,386 @@
+//! The graphics card renderer: draws the same picture as [`crate::render::Renderer`]
+//! with Direct3D 11, so the processor only says what to draw.
+//!
+//! One frame, in order (GPU passes; the CPU only fills two small buffers):
+//! 1. shadows: the scene's depth seen from the sun, into a 2048x2048 map
+//! 2. scene: every object, lit by `shaders.hlsl` (or a debug view), with depth
+//! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
+//! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
+//! 5. overlay: the boxes and labels, if on
+//!
+//! The CPU renderer stays the exact reference: the same scene, camera and
+//! settings give a picture within a few levels of it (tests/gpu.rs). Every
+//! pass is timed on the card ([`GpuRenderer::times`]). Windows only.
+
+mod constants;
+mod meshes;
+mod overlay;
+mod pipeline;
+mod targets;
+mod timer;
+
+use crate::camera::Camera;
+use crate::math::Mat4;
+use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
+use crate::render::{FrameStats, PassTimes, RenderSettings, View};
+use crate::scene::Scene;
+use crate::sys::d3d11::*;
+use crate::sys::dxgi::{self, STATUS_OCCLUDED};
+use constants::{bytes_of, FrameConstants, FrameInputs, ObjectConstants, ShadowSetup};
+use meshes::Meshes;
+use pipeline::{Pipeline, OVERLAY_STRIDE, SCENE_STRIDE};
+use std::ffi::c_void;
+use targets::{Output, SceneTargets, ShadowTarget};
+use timer::Timer;
+
+/// How to make the device.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GpuOptions {
+    /// Use WARP, Windows' software rasterizer, even if a graphics card works.
+    pub software: bool,
+    /// Turn on the Direct3D debug layer and collect its messages (slower).
+    pub debug: bool,
+}
+
+pub struct GpuRenderer {
+    pub settings: RenderSettings,
+    device: Device,
+    ctx: Context,
+    pipe: Pipeline,
+    scene_targets: SceneTargets,
+    shadow: ShadowTarget,
+    output: Option<Output>,
+    meshes: Meshes,
+    timer: Timer,
+    overlay: Option<(Buffer, usize)>,
+    upload: Option<(Texture2d, ShaderView, u32, u32)>,
+    adapter: String,
+    software: bool,
+}
+
+impl GpuRenderer {
+    /// A renderer whose frames stay on the card until [`GpuRenderer::pixels`] reads them.
+    pub fn headless(
+        width: usize,
+        height: usize,
+        settings: RenderSettings,
+        options: GpuOptions,
+    ) -> Result<Self, String> {
+        Self::new(settings, options, width, height, |device| Output::offscreen(device, width as u32, height as u32))
+    }
+
+    /// A renderer that shows its frames on the window `hwnd` (see [`GpuRenderer::present`]).
+    ///
+    /// # Safety
+    /// `hwnd` must be a window that stays open as long as the renderer.
+    pub unsafe fn for_window(
+        hwnd: *mut c_void,
+        width: usize,
+        height: usize,
+        settings: RenderSettings,
+        options: GpuOptions,
+    ) -> Result<Self, String> {
+        Self::new(settings, options, width, height, |device| unsafe {
+            Output::window(device, hwnd, width as u32, height as u32)
+        })
+    }
+
+    fn new(
+        settings: RenderSettings,
+        options: GpuOptions,
+        width: usize,
+        height: usize,
+        output: impl FnOnce(&Device) -> Result<Output, String>,
+    ) -> Result<Self, String> {
+        assert!(width > 0 && height > 0, "the picture needs at least one pixel");
+        let (device, ctx, software) = open_device(options)?;
+        let adapter = dxgi::adapter_name(&device).map(|(name, _)| name).unwrap_or_else(|_| "unknown".to_string());
+        let pipe =
+            Pipeline::new(&device, std::mem::size_of::<FrameConstants>(), std::mem::size_of::<ObjectConstants>())?;
+        Ok(GpuRenderer {
+            settings,
+            scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
+            shadow: ShadowTarget::new(&device, SHADOW_MAP_SIZE as u32)?,
+            output: Some(output(&device)?),
+            timer: Timer::new(&device)?,
+            meshes: Meshes::default(),
+            overlay: None,
+            upload: None,
+            pipe,
+            adapter,
+            software,
+            device,
+            ctx,
+        })
+    }
+
+    pub fn width(&self) -> usize {
+        self.scene_targets.width as usize
+    }
+
+    pub fn height(&self) -> usize {
+        self.scene_targets.height as usize
+    }
+
+    /// The graphics card's name ("Microsoft Basic Render Driver" for WARP).
+    pub fn adapter(&self) -> &str {
+        &self.adapter
+    }
+
+    /// True when drawing on WARP, Windows' software rasterizer.
+    pub fn software(&self) -> bool {
+        self.software
+    }
+
+    /// Times of each pass of the newest frame the card has finished
+    /// (`geometry` is 0: it is part of the scene pass, in `pixels`).
+    pub fn times(&self) -> Option<PassTimes> {
+        self.timer.last
+    }
+
+    /// Waits until the card has finished the last frame and returns its times.
+    pub fn finish(&mut self) -> Option<PassTimes> {
+        self.timer.wait(&self.ctx);
+        self.timer.last
+    }
+
+    /// Errors and warnings from the debug layer since the last call (empty without it).
+    pub fn debug_messages(&self) -> Vec<String> {
+        self.device.messages()
+    }
+
+    /// Draws one frame of `scene` from `camera` at animation `time` into the output.
+    pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Result<FrameStats, String> {
+        self.meshes.sync(&self.device, scene)?;
+        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
+        let (w, h) = (self.scene_targets.width, self.scene_targets.height);
+        let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
+        let shadow = self.settings.shadows.then(|| {
+            let (light_vp, bias) = sun_projection(&scene.env);
+            ShadowSetup { light_vp, bias, size: self.shadow.size as usize }
+        });
+        let view = self.settings.view;
+        let inputs = FrameInputs {
+            env: &scene.env,
+            camera,
+            view_proj,
+            shadow: shadow.as_ref(),
+            view,
+            size: (w as usize, h as usize),
+        };
+        let ctx = &self.ctx;
+        ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
+        self.timer.begin(ctx);
+        ctx.ps_shader_views(0, &[None, None]);
+        ctx.vs_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
+        ctx.ps_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
+        ctx.input_layout(Some(&self.pipe.scene_layout));
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.blend_state(None);
+
+        // 1. Shadows.
+        if shadow.is_some() {
+            ctx.render_targets(&[], Some(&self.shadow.depth));
+            ctx.clear_depth(&self.shadow.depth, 1.0);
+            ctx.viewport(self.shadow.size, self.shadow.size);
+            ctx.rasterizer_state(&self.pipe.cull_none);
+            ctx.depth_state(&self.pipe.depth_write);
+            ctx.vs_shader(&self.pipe.vs_shadow);
+            ctx.ps_shader(None);
+            for (i, object) in scene.objects.iter().enumerate().filter(|(_, o)| o.casts_shadow) {
+                self.draw_object(i, &models[i], object)?;
+            }
+        }
+        self.timer.mark(&self.ctx, 1);
+
+        // 2. The scene.
+        let ctx = &self.ctx;
+        ctx.render_targets(&[&self.scene_targets.color_target], Some(&self.scene_targets.depth));
+        ctx.clear_target(&self.scene_targets.color_target, [0.0, 0.0, 0.0, 1.0]);
+        ctx.clear_depth(&self.scene_targets.depth, 1.0);
+        ctx.viewport(w, h);
+        ctx.rasterizer_state(&self.pipe.cull_back);
+        ctx.depth_state(&self.pipe.depth_write);
+        ctx.vs_shader(&self.pipe.vs_scene);
+        ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
+        ctx.ps_shader_views(0, &[shadow.as_ref().map(|_| &self.shadow.view)]);
+        for (i, object) in scene.objects.iter().enumerate() {
+            self.draw_object(i, &models[i], object)?;
+        }
+        self.timer.mark(&self.ctx, 2);
+
+        // 3. The sky, where nothing was drawn (debug views keep black).
+        let ctx = &self.ctx;
+        if view == View::Lit {
+            ctx.depth_state(&self.pipe.depth_empty);
+            // The screen-sized triangle winds clockwise; it must not be culled.
+            ctx.rasterizer_state(&self.pipe.cull_none);
+            ctx.input_layout(None);
+            ctx.vs_shader(&self.pipe.vs_full);
+            ctx.ps_shader(Some(&self.pipe.ps_sky));
+            ctx.draw(3, 0);
+        }
+        self.timer.mark(&self.ctx, 3);
+
+        // 4. Anti-aliasing (or a copy) into the output.
+        let fxaa = self.settings.antialias && view == View::Lit;
+        self.post(if fxaa { Post::Fxaa } else { Post::Copy });
+
+        // 5. Boxes.
+        if self.settings.boxes {
+            let overlay = crate::render::overlay::boxes(scene, &view_proj, time, w as usize, h as usize);
+            self.draw_overlay(&overlay::vertices(&overlay, w as usize, h as usize))?;
+        }
+        self.ctx.ps_shader_views(0, &[None, None]);
+        self.timer.mark(&self.ctx, 4);
+        self.timer.end(&self.ctx);
+
+        let triangles = scene.triangle_count();
+        Ok(FrameStats { triangles, on_screen: triangles, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
+    }
+
+    /// Shows a finished picture made elsewhere (the CPU renderer's
+    /// `0x00RRGGBB` pixels, `width` x `height`) in the output.
+    pub fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
+        assert_eq!(pixels.len(), width * height, "picture has the wrong size");
+        let (w, h) = (width as u32, height as u32);
+        if !matches!(self.upload, Some((_, _, uw, uh)) if (uw, uh) == (w, h)) {
+            let (tex, view) = targets::upload_texture(&self.device, w, h)?;
+            self.upload = Some((tex, view, w, h));
+        }
+        let (tex, _, _, _) = self.upload.as_ref().expect("made above");
+        let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
+        self.ctx.update_texture(tex, bytes, w * 4);
+        self.post(Post::Upload);
+        self.ctx.ps_shader_views(0, &[None, None]);
+        Ok(())
+    }
+
+    /// Puts the frame on the window. `vsync` waits for the monitor's next
+    /// refresh, which is what keeps the processor idle between frames.
+    /// `Ok(false)` when the window can't be seen (minimized). Offscreen: nothing to do.
+    pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
+        let Some(Output::Window { chain, .. }) = &self.output else { return Ok(true) };
+        match chain.present(vsync as u32, 0) {
+            STATUS_OCCLUDED => Ok(false),
+            hr if hr < 0 => Err(format!(
+                "the graphics card stopped drawing (error 0x{:08X}, reason 0x{:08X})",
+                hr as u32,
+                self.device.removed_reason() as u32
+            )),
+            _ => Ok(true),
+        }
+    }
+
+    /// The output's pixels, `0x00RRGGBB`, row by row from the top. Waits for the card.
+    pub fn pixels(&mut self) -> Result<Vec<u32>, String> {
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        targets::read_pixels(
+            &self.device,
+            &self.ctx,
+            output.texture(),
+            self.scene_targets.width,
+            self.scene_targets.height,
+        )
+    }
+
+    /// Changes the picture size (the window was resized).
+    pub fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        let (w, h) = (width.max(1) as u32, height.max(1) as u32);
+        if (w, h) == (self.scene_targets.width, self.scene_targets.height) {
+            return Ok(());
+        }
+        self.ctx.clear_state();
+        let output = self.output.take().expect("an output exists outside resize");
+        self.output = Some(output.resize(&self.device, w, h)?);
+        self.scene_targets = SceneTargets::new(&self.device, w, h)?;
+        Ok(())
+    }
+
+    fn draw_object(&self, index: usize, model: &Mat4, object: &crate::scene::Object) -> Result<(), String> {
+        let Some(mesh) = &self.meshes.meshes[object.mesh.index()] else { return Ok(()) };
+        self.ctx.write_buffer(&self.pipe.object, bytes_of(&ObjectConstants::new(object, index, model)))?;
+        self.ctx.vertex_buffer(0, &mesh.vertices, SCENE_STRIDE);
+        self.ctx.index_buffer(&mesh.indices, FORMAT_R32_UINT);
+        self.ctx.draw_indexed(mesh.index_count, 0, 0);
+        Ok(())
+    }
+
+    /// A screen-sized pass from a texture into the output.
+    fn post(&self, kind: Post) {
+        let ctx = &self.ctx;
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        let (source, shader) = match kind {
+            Post::Fxaa => (&self.scene_targets.color_view, &self.pipe.ps_fxaa),
+            Post::Copy => (&self.scene_targets.color_view, &self.pipe.ps_copy),
+            Post::Upload => (&self.upload.as_ref().expect("uploaded").1, &self.pipe.ps_copy),
+        };
+        let (w, h) = match kind {
+            Post::Upload => self.upload.as_ref().map(|u| (u.2, u.3)).expect("uploaded"),
+            _ => (self.scene_targets.width, self.scene_targets.height),
+        };
+        ctx.render_targets(&[output.view()], None);
+        ctx.viewport(w, h);
+        ctx.ps_shader_views(1, &[Some(source)]);
+        ctx.depth_state(&self.pipe.depth_off);
+        ctx.rasterizer_state(&self.pipe.cull_none);
+        ctx.input_layout(None);
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.vs_shader(&self.pipe.vs_full);
+        ctx.ps_shader(Some(shader));
+        ctx.draw(3, 0);
+    }
+
+    fn draw_overlay(&mut self, vertices: &[f32]) -> Result<(), String> {
+        if vertices.is_empty() {
+            return Ok(());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), vertices.len() * 4) };
+        if !matches!(&self.overlay, Some((_, capacity)) if *capacity >= bytes.len()) {
+            let capacity = bytes.len().next_power_of_two();
+            let desc = BufferDesc {
+                byte_width: capacity as u32,
+                usage: USAGE_DYNAMIC,
+                bind_flags: BIND_VERTEX_BUFFER,
+                cpu_access_flags: CPU_ACCESS_WRITE,
+                ..Default::default()
+            };
+            self.overlay = Some((self.device.buffer(&desc, None)?, capacity));
+        }
+        let (buffer, _) = self.overlay.as_ref().expect("made above");
+        let m = self.ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.data.cast::<u8>(), bytes.len()) };
+        self.ctx.unmap(&buffer.0);
+        let ctx = &self.ctx;
+        ctx.input_layout(Some(&self.pipe.overlay_layout));
+        ctx.vertex_buffer(0, buffer, OVERLAY_STRIDE);
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.vs_shader(&self.pipe.vs_overlay);
+        ctx.ps_shader(Some(&self.pipe.ps_overlay));
+        ctx.draw(overlay::count(vertices), 0);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Post {
+    Fxaa,
+    Copy,
+    Upload,
+}
+
+/// A device on the graphics card, or on WARP when asked or when no card
+/// works. With `debug`, falls back to no debug layer where it isn't installed.
+fn open_device(options: GpuOptions) -> Result<(Device, Context, bool), String> {
+    let try_driver = |driver| {
+        create_device(driver, options.debug)
+            .or_else(|e| if options.debug { create_device(driver, false) } else { Err(e) })
+    };
+    if !options.software {
+        if let Ok((d, c)) = try_driver(DriverType::Hardware) {
+            return Ok((d, c, false));
+        }
+    }
+    let (d, c) = try_driver(DriverType::Warp)?;
+    Ok((d, c, true))
+}

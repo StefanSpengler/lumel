@@ -4,11 +4,13 @@
 
 use std::process::Command;
 
-const SHOT_KEYS: [&str; 21] = [
+const SHOT_KEYS: [&str; 23] = [
     "command",
     "file",
     "width",
     "height",
+    "renderer",
+    "adapter",
     "threads",
     "shadows",
     "antialias",
@@ -28,11 +30,13 @@ const SHOT_KEYS: [&str; 21] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 16] = [
+const BENCH_KEYS: [&str; 18] = [
     "command",
     "frames",
     "width",
     "height",
+    "renderer",
+    "adapter",
     "threads",
     "shadows",
     "antialias",
@@ -100,7 +104,9 @@ fn shot_writes_a_png_and_prints_one_json_line() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
     assert_eq!(json_keys(&stdout), SHOT_KEYS);
-    for field in ["\"command\":\"shot\"", "\"width\":64", "\"height\":36", "\"threads\":2"] {
+    for field in
+        ["\"command\":\"shot\"", "\"width\":64", "\"height\":36", r#""renderer":"cpu","adapter":null"#, "\"threads\":2"]
+    {
         assert!(stdout.contains(field), "missing {field} in {stdout}");
     }
     let bytes = std::fs::read(&path).unwrap();
@@ -115,6 +121,24 @@ fn bench_prints_speed_as_one_json_line() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
+}
+
+#[cfg(windows)]
+#[test]
+fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
+    let path = TempFile::new("gpu.png");
+    let out = lumel(&["shot", path.path(), "--size", "64x36", "--gpu"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(json_keys(&stdout), SHOT_KEYS);
+    assert!(stdout.contains(r#""renderer":"gpu","adapter":""#), "{stdout}");
+    assert_eq!(&std::fs::read(&path.0).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+
+    let out = lumel(&["bench", "--frames", "2", "--size", "64x36", "--software"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(json_keys(&stdout), BENCH_KEYS);
+    assert!(stdout.contains(r#""renderer":"gpu","adapter":"Microsoft Basic Render Driver""#), "{stdout}");
 }
 
 #[test]

@@ -3,13 +3,24 @@
 //! frame blended between the last two steps so motion stays smooth at any
 //! frame rate. R records the steps to a script that `play` replays exactly.
 //! Every key is also listed in `cli::USAGE` and README.md; keep the three in step.
+//!
+//! The game loop: handle the window's messages, run as many fixed 60 Hz
+//! steps as real time asks for, draw one frame (on the graphics card, or on
+//! the processor with `--cpu`), and present it. With vsync, presenting waits
+//! for the monitor, so the processor sleeps between frames instead of
+//! spinning. `--seconds N` closes after N seconds and prints a JSON report.
 
+use crate::cli::{Backend, Cli};
+use crate::json::JsonLine;
+use crate::os_window::{Event, Window};
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
+use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::Renderer;
 use lumel::scene::Scene;
-use minifb::{Key as WindowKey, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
+use lumel::sys::win32::{process_cpu_seconds, vk};
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// Radians per pixel of mouse drag.
@@ -19,80 +30,117 @@ const RECORDING_FILE: &str = "recording.txt";
 /// Longest stall (in seconds) that is caught up on afterwards; longer ones are skipped.
 const MAX_CATCH_UP: f32 = 0.25;
 
-const HELD: [(WindowKey, Key); 12] = [
-    (WindowKey::W, Key::W),
-    (WindowKey::A, Key::A),
-    (WindowKey::S, Key::S),
-    (WindowKey::D, Key::D),
-    (WindowKey::Space, Key::Space),
-    (WindowKey::Q, Key::Q),
-    (WindowKey::LeftShift, Key::Shift),
-    (WindowKey::RightShift, Key::Shift),
-    (WindowKey::Up, Key::Up),
-    (WindowKey::Down, Key::Down),
-    (WindowKey::Left, Key::Left),
-    (WindowKey::Right, Key::Right),
+const HELD: [(u32, Key); 11] = [
+    (vk::letter(b'W'), Key::W),
+    (vk::letter(b'A'), Key::A),
+    (vk::letter(b'S'), Key::S),
+    (vk::letter(b'D'), Key::D),
+    (vk::SPACE, Key::Space),
+    (vk::letter(b'Q'), Key::Q),
+    (vk::SHIFT, Key::Shift),
+    (vk::UP, Key::Up),
+    (vk::DOWN, Key::Down),
+    (vk::LEFT, Key::Left),
+    (vk::RIGHT, Key::Right),
 ];
 
-const TOGGLES: [(WindowKey, Toggle); 5] = [
-    (WindowKey::F, Toggle::Shadows),
-    (WindowKey::T, Toggle::Antialias),
-    (WindowKey::V, Toggle::View),
-    (WindowKey::B, Toggle::Boxes),
-    (WindowKey::P, Toggle::Pause),
+const TOGGLES: [(u32, Toggle); 5] = [
+    (vk::letter(b'F'), Toggle::Shadows),
+    (vk::letter(b'T'), Toggle::Antialias),
+    (vk::letter(b'V'), Toggle::View),
+    (vk::letter(b'B'), Toggle::Boxes),
+    (vk::letter(b'P'), Toggle::Pause),
 ];
 
-pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) -> Result<(), String> {
-    let (width, height) = (renderer.width(), renderer.height());
-    let mut window = Window::new("lumel", width, height, WindowOptions::default())
-        .map_err(|e| format!("can't open a window: {e}"))?;
-    window.set_target_fps(144);
+pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(), String> {
+    let window = Window::open("lumel", cli.width, cli.height)?;
+    let (mut width, mut height) = window.size();
+    let mut settings = cpu.settings;
+    let software = matches!(cli.backend(), Backend::Gpu { software: true });
+    let options = GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
+    // SAFETY: `window` outlives `gpu`: both live until this function returns, and `gpu` is declared later, so it drops first.
+    let mut gpu = unsafe { GpuRenderer::for_window(window.hwnd(), width.max(1), height.max(1), settings, options)? };
+    let mut cpu =
+        (cli.backend() == Backend::Cpu).then(|| Renderer::with_settings(width.max(1), height.max(1), settings));
 
-    let mut player = Player::new(camera, time, false);
+    let mut player = Player::new(camera, cli.time, false);
     // The camera and time before the last step; frames are blended from here.
     let (mut camera_before, mut time_before) = (player.camera, player.time());
     // Presses and mouse turns waiting for the next step.
     let mut pending = Input::default();
     let mut recording: Option<Script> = None;
-    let (mut lag, mut last_frame, mut last_mouse) = (0.0f32, Instant::now(), None);
-    let (mut frames, mut fps_timer) = (0u32, Instant::now());
+    let mut held: HashSet<u32> = HashSet::new();
+    let (mut buttons, mut last_mouse): (u8, Option<(i32, i32)>) = (0, None);
+    let (mut lag, mut last_frame) = (0.0f32, Instant::now());
+    let mut title = TitleClock::new();
+    let mut report = Report::new();
 
-    while window.is_open() && !window.is_key_down(WindowKey::Escape) {
+    'frames: loop {
+        let mut screenshot = false;
+        for event in window.poll(window.minimized()) {
+            match event {
+                Event::Close => break 'frames,
+                Event::Key { code: vk::ESCAPE, down: true, .. } => break 'frames,
+                Event::Key { code, down: true, repeat: false } => {
+                    if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
+                        pending = pending.press(toggle);
+                    }
+                    if code == vk::letter(b'R') {
+                        recording = toggle_recording(recording.take(), &mut player, &settings);
+                    }
+                    screenshot |= code == vk::F2;
+                    held.insert(code);
+                }
+                Event::Key { code, down, .. } => {
+                    if !down {
+                        held.remove(&code);
+                    }
+                }
+                Event::Mouse { x, y } => {
+                    if buttons > 0 {
+                        if let Some((lx, ly)) = last_mouse {
+                            pending.turn[0] += radians_to_milli_degrees((x - lx) as f32 * MOUSE_SENSITIVITY);
+                            pending.turn[1] += radians_to_milli_degrees(-(y - ly) as f32 * MOUSE_SENSITIVITY);
+                        }
+                        last_mouse = Some((x, y));
+                    }
+                }
+                Event::Button { right, down } => {
+                    let bit = if right { 2 } else { 1 };
+                    buttons = if down { buttons | bit } else { buttons & !bit };
+                    if buttons == 0 {
+                        last_mouse = None;
+                    }
+                }
+                Event::Resized { width: w, height: h, minimized } => {
+                    if !minimized && w > 0 && h > 0 && (w, h) != (width, height) {
+                        (width, height) = (w, h);
+                        gpu.resize(width, height)?;
+                        if cpu.is_some() {
+                            cpu = Some(Renderer::with_settings(width, height, settings));
+                        }
+                    }
+                }
+                Event::FocusLost => {
+                    held.clear();
+                    (buttons, last_mouse) = (0, None);
+                }
+            }
+        }
+        if window.minimized() {
+            // Nothing to show; `poll` sleeps until the window comes back.
+            last_frame = Instant::now();
+            continue;
+        }
+
         let now = Instant::now();
         lag += (now - last_frame).as_secs_f32().min(MAX_CATCH_UP);
         last_frame = now;
-
-        for (key, toggle) in TOGGLES {
-            if window.is_key_pressed(key, KeyRepeat::No) {
-                pending = pending.press(toggle);
-            }
-        }
-        if window.is_key_pressed(WindowKey::R, KeyRepeat::No) {
-            recording = match recording.take() {
-                Some(script) => {
-                    save_recording(&script);
-                    None
-                }
-                None => {
-                    // Start the clock afresh so the script's start time is exactly the window's.
-                    player.restart_clock();
-                    Some(Script {
-                        camera: Some(player.camera),
-                        time: Some(player.time()),
-                        paused: player.paused,
-                        settings: StartSettings::of(&renderer.settings),
-                        steps: Vec::new(),
-                    })
-                }
-            };
-        }
-        last_mouse = mouse_turn(&window, &mut pending, last_mouse);
-        let held: Vec<Key> = HELD.iter().filter(|(k, _)| window.is_key_down(*k)).map(|&(_, key)| key).collect();
-
+        let keys: Vec<Key> = HELD.iter().filter(|(k, _)| held.contains(k)).map(|&(_, key)| key).collect();
         while lag >= STEP {
-            let input = held.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
+            let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
             (camera_before, time_before) = (player.camera, player.time());
-            player.advance(&input, &mut renderer.settings);
+            player.advance(&input, &mut settings);
             if let Some(script) = &mut recording {
                 script.steps.push(input);
                 // `play` reads at most this many frames, so stop here.
@@ -112,27 +160,43 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
             pitch: camera_before.pitch + (player.camera.pitch - camera_before.pitch) * blend,
             ..player.camera
         };
-        let stats = renderer.render(scene, &shown, time_before + (player.time() - time_before) * blend);
-        window
-            .update_with_buffer(renderer.pixels(), width, height)
-            .map_err(|e| format!("can't show the frame: {e}"))?;
-
-        if window.is_key_pressed(WindowKey::F2, KeyRepeat::No) {
-            match lumel::png::save(SCREENSHOT_FILE, width, height, renderer.pixels()) {
+        let time = time_before + (player.time() - time_before) * blend;
+        let triangles = match &mut cpu {
+            Some(r) => {
+                r.settings = settings;
+                let stats = r.render(scene, &shown, time);
+                gpu.show_pixels(r.pixels(), r.width(), r.height())?;
+                stats.triangles
+            }
+            None => {
+                gpu.settings = settings;
+                gpu.render(scene, &shown, time)?.triangles
+            }
+        };
+        if screenshot {
+            // Read before presenting: a shown buffer's pixels are gone.
+            match gpu.pixels().and_then(|p| lumel::png::save(SCREENSHOT_FILE, width, height, &p)) {
                 Ok(()) => println!("saved {SCREENSHOT_FILE}"),
                 Err(e) => eprintln!("{e}"),
             }
         }
+        if !gpu.present(cli.vsync)? {
+            // Covered up completely: don't spin while nobody can see it.
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        crate::headless::report_debug_messages(&gpu);
 
-        frames += 1;
-        let elapsed = fps_timer.elapsed().as_secs_f32();
-        if elapsed >= 0.5 {
+        report.frame();
+        if let Some(fps) = title.tick() {
+            let what = if cpu.is_some() { "CPU".to_string() } else { format!("GPU {}", gpu.adapter()) };
+            let gpu_ms = gpu
+                .times()
+                .filter(|_| cpu.is_none())
+                .map(|t| format!(" | {:.2} ms on GPU", t.shadow + t.pixels + t.post));
             let on_off = |b: bool| if b { "on" } else { "off" };
-            let settings = &renderer.settings;
             window.set_title(&format!(
-                "lumel | {:.0} FPS | {} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
-                frames as f32 / elapsed,
-                stats.triangles,
+                "lumel | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
+                gpu_ms.unwrap_or_default(),
                 on_off(settings.shadows),
                 on_off(settings.antialias),
                 settings.view.name(),
@@ -143,25 +207,124 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
                     None => String::new(),
                 },
             ));
-            (frames, fps_timer) = (0, Instant::now());
+        }
+        if cli.seconds.is_some_and(|s| report.elapsed() >= s as f64) {
+            break;
         }
     }
     if let Some(script) = recording {
         save_recording(&script);
     }
+    if cli.seconds.is_some() {
+        let renderer = if cpu.is_some() { "cpu" } else { "gpu" };
+        println!("{}", report.finish(renderer, gpu.adapter(), (width, height), cli.vsync));
+    }
     Ok(())
 }
 
-/// Adds the mouse drag since last frame to the pending turn. Returns the
-/// mouse position to compare with next frame.
-fn mouse_turn(window: &Window, pending: &mut Input, last: Option<(f32, f32)>) -> Option<(f32, f32)> {
-    let dragging = window.get_mouse_down(MouseButton::Left) || window.get_mouse_down(MouseButton::Right);
-    let (mx, my) = window.get_mouse_pos(MouseMode::Pass).filter(|_| dragging)?;
-    if let Some((lx, ly)) = last {
-        pending.turn[0] += radians_to_milli_degrees((mx - lx) * MOUSE_SENSITIVITY);
-        pending.turn[1] += radians_to_milli_degrees(-(my - ly) * MOUSE_SENSITIVITY);
+fn toggle_recording(
+    recording: Option<Script>,
+    player: &mut Player,
+    settings: &lumel::render::RenderSettings,
+) -> Option<Script> {
+    match recording {
+        Some(script) => {
+            save_recording(&script);
+            None
+        }
+        None => {
+            // Start the clock afresh so the script's start time is exactly the window's.
+            player.restart_clock();
+            Some(Script {
+                camera: Some(player.camera),
+                time: Some(player.time()),
+                paused: player.paused,
+                settings: StartSettings::of(settings),
+                steps: Vec::new(),
+            })
+        }
     }
-    Some((mx, my))
+}
+
+/// Counts frames for the title's FPS, twice a second.
+struct TitleClock {
+    frames: u32,
+    since: Instant,
+}
+
+impl TitleClock {
+    fn new() -> Self {
+        TitleClock { frames: 0, since: Instant::now() }
+    }
+
+    /// Frames per second when it is time to update the title.
+    fn tick(&mut self) -> Option<f32> {
+        self.frames += 1;
+        let elapsed = self.since.elapsed().as_secs_f32();
+        (elapsed >= 0.5).then(|| {
+            let fps = self.frames as f32 / elapsed;
+            *self = TitleClock::new();
+            fps
+        })
+    }
+}
+
+/// What `--seconds` reports: frame rate, frame-time spread, and how much of
+/// the processor this process used while the window ran.
+struct Report {
+    start: Instant,
+    cpu_start: f64,
+    last: Instant,
+    frame_ms: Vec<f64>,
+    started: bool,
+}
+
+impl Report {
+    fn new() -> Self {
+        let now = Instant::now();
+        Report { start: now, cpu_start: process_cpu_seconds(), last: now, frame_ms: Vec::new(), started: false }
+    }
+
+    fn frame(&mut self) {
+        let now = Instant::now();
+        if !self.started {
+            // The first frame includes startup; measure from its end.
+            *self = Report { started: true, ..Report::new() };
+            return;
+        }
+        self.frame_ms.push((now - self.last).as_secs_f64() * 1000.0);
+        self.last = now;
+    }
+
+    fn elapsed(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn finish(mut self, renderer: &str, adapter: &str, size: (usize, usize), vsync: bool) -> String {
+        let seconds = self.elapsed();
+        let cpu = process_cpu_seconds() - self.cpu_start;
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+        self.frame_ms.sort_by(f64::total_cmp);
+        let frames = self.frame_ms.len();
+        let pick = |q: f64| {
+            self.frame_ms.get(((frames as f64 * q) as usize).min(frames.saturating_sub(1))).copied().unwrap_or(0.0)
+        };
+        JsonLine::start()
+            .str("command", "window")
+            .str("renderer", renderer)
+            .str("adapter", adapter)
+            .int("width", size.0)
+            .int("height", size.1)
+            .bool("vsync", vsync)
+            .num("seconds", seconds)
+            .int("frames", frames)
+            .num("fps", frames as f64 / seconds.max(1e-9))
+            .num("frame_ms_median", pick(0.5))
+            .num("frame_ms_p99", pick(0.99))
+            .num("cpu_percent", 100.0 * cpu / (seconds * cores).max(1e-9))
+            .num("cpu_threads_busy", cpu / seconds.max(1e-9))
+            .finish()
+    }
 }
 
 fn save_recording(script: &Script) {

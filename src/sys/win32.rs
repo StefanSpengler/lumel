@@ -1,0 +1,168 @@
+//! Win32: making a window, reading its messages (keys, mouse, size, close),
+//! and how much processor time this process has used. Values from the
+//! Windows 10 SDK's `winuser.h`.
+
+use std::ffi::c_void;
+
+pub type Hwnd = *mut c_void;
+pub type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
+
+#[repr(C)]
+pub struct WndClassExW {
+    pub size: u32,
+    pub style: u32,
+    pub wnd_proc: WndProc,
+    pub cls_extra: i32,
+    pub wnd_extra: i32,
+    pub instance: *mut c_void,
+    pub icon: *mut c_void,
+    pub cursor: *mut c_void,
+    pub background: *mut c_void,
+    pub menu_name: *const u16,
+    pub class_name: *const u16,
+    pub icon_small: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[repr(C)]
+pub struct Msg {
+    pub hwnd: Hwnd,
+    pub message: u32,
+    pub wparam: usize,
+    pub lparam: isize,
+    pub time: u32,
+    pub pt: Point,
+    pub private: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FileTime {
+    pub low: u32,
+    pub high: u32,
+}
+
+impl FileTime {
+    /// In seconds (file times count 100-nanosecond steps).
+    pub fn seconds(self) -> f64 {
+        (((self.high as u64) << 32) | self.low as u64) as f64 / 1e7
+    }
+}
+
+#[link(name = "user32")]
+extern "system" {
+    pub fn RegisterClassExW(class: *const WndClassExW) -> u16;
+    pub fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: Hwnd,
+        menu: *mut c_void,
+        instance: *mut c_void,
+        param: *mut c_void,
+    ) -> Hwnd;
+    pub fn DefWindowProcW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
+    pub fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
+    pub fn TranslateMessage(msg: *const Msg) -> i32;
+    pub fn DispatchMessageW(msg: *const Msg) -> isize;
+    pub fn WaitMessage() -> i32;
+    pub fn DestroyWindow(hwnd: Hwnd) -> i32;
+    pub fn SetWindowTextW(hwnd: Hwnd, text: *const u16) -> i32;
+    pub fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    pub fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
+    pub fn LoadCursorW(instance: *mut c_void, name: *const u16) -> *mut c_void;
+    pub fn SetCapture(hwnd: Hwnd) -> Hwnd;
+    pub fn ReleaseCapture() -> i32;
+    pub fn IsIconic(hwnd: Hwnd) -> i32;
+    pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    pub fn GetCurrentProcess() -> *mut c_void;
+    pub fn GetProcessTimes(
+        process: *mut c_void,
+        creation: *mut FileTime,
+        exit: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
+}
+
+pub const CS_HREDRAW: u32 = 0x2;
+pub const CS_VREDRAW: u32 = 0x1;
+pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+pub const WS_VISIBLE: u32 = 0x1000_0000;
+pub const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;
+pub const IDC_ARROW: usize = 32512;
+pub const PM_REMOVE: u32 = 0x1;
+pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
+
+pub const WM_DESTROY: u32 = 0x0002;
+pub const WM_SIZE: u32 = 0x0005;
+pub const WM_KILLFOCUS: u32 = 0x0008;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_KEYUP: u32 = 0x0101;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_LBUTTONUP: u32 = 0x0202;
+pub const WM_RBUTTONDOWN: u32 = 0x0204;
+pub const WM_RBUTTONUP: u32 = 0x0205;
+pub const SIZE_MINIMIZED: usize = 1;
+
+/// Virtual-key codes for the keys the app uses.
+pub mod vk {
+    pub const SHIFT: u32 = 0x10;
+    pub const ESCAPE: u32 = 0x1B;
+    pub const SPACE: u32 = 0x20;
+    pub const LEFT: u32 = 0x25;
+    pub const UP: u32 = 0x26;
+    pub const RIGHT: u32 = 0x27;
+    pub const DOWN: u32 = 0x28;
+    pub const F2: u32 = 0x71;
+    /// Letter keys are their capital ASCII code.
+    pub const fn letter(c: u8) -> u32 {
+        c as u32
+    }
+}
+
+/// UTF-16 with a closing NUL, for the `W` functions.
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Processor time this process has used so far (user + kernel), in seconds.
+pub fn process_cpu_seconds() -> f64 {
+    let (mut c, mut e, mut k, mut u) = Default::default();
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+    if ok == 0 {
+        0.0
+    } else {
+        k.seconds() + u.seconds()
+    }
+}

@@ -4,15 +4,15 @@ version = "0.2.1"
 edition = "2021"
 # Oldest Rust this builds with. Clippy flags newer standard-library calls.
 rust-version = "1.80"
-description = "A small software 3D engine written from scratch"
+description = "A 3D engine written from scratch: a GPU renderer on Direct3D 11 and an exact CPU reference renderer"
 license = "MIT"
 repository = "https://github.com/StefanSpengler/lumel"
-keywords = ["3d", "renderer", "rasterizer", "software-rendering", "graphics"]
+keywords = ["3d", "renderer", "rasterizer", "direct3d", "graphics"]
 categories = ["graphics", "rendering"]
 
+# No dependencies: the window, Direct3D 11 and the shader compiler are reached
+# through hand-written bindings to Windows itself (src/sys).
 [dependencies]
-# Only used to open a window and show the finished pixels. All 3D work is our own code.
-minifb = "0.27"
 
 [profile.dev]
 opt-level = 1

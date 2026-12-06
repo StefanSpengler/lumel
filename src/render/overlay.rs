@@ -2,7 +2,9 @@
 //! debug color, with the object's index on a label at the box centre. It
 //! draws on the finished 8-bit picture after `post` and ignores depth, so
 //! boxes behind other objects show too, like an x-ray. The index is the one
-//! `inspect` reports, which ties a picture to the numbers.
+//! `inspect` reports, which ties a picture to the numbers. [`boxes`] works out
+//! the lines and labels; the CPU draws them with a `Canvas`, the GPU renderer
+//! with its own quads.
 
 use super::debug::object_color;
 use crate::canvas::Canvas;
@@ -14,31 +16,56 @@ use crate::scene::Scene;
 /// line along the horizon.
 const BIG_BOX: f32 = 50.0;
 
-/// Draws the box and index label of every object of `scene` at `time`, seen through `view_proj`.
-pub fn draw_boxes(canvas: &mut Canvas, scene: &Scene, view_proj: &Mat4, time: f32) {
-    let size = (canvas.width as f32, canvas.height as f32);
+/// A point on the picture, in pixels (y down).
+pub type Point = (f32, f32);
+
+/// What the overlay draws on a `width` x `height` picture, in pixels (y down).
+pub struct BoxesOverlay {
+    /// From, to and color of each box edge.
+    pub lines: Vec<(Point, Point, u32)>,
+    /// Centre and text of each label.
+    pub labels: Vec<(Point, String)>,
+    /// Font pixel size of the labels.
+    pub scale: usize,
+}
+
+/// The lines and labels for every object of `scene` at `time`, seen through `view_proj`.
+pub fn boxes(scene: &Scene, view_proj: &Mat4, time: f32, width: usize, height: usize) -> BoxesOverlay {
+    let size = (width as f32, height as f32);
     let boxes: Vec<(usize, Aabb)> =
         (0..scene.objects.len()).filter_map(|i| scene.object_bounds(i, time).map(|b| (i, b))).collect();
     let small = |b: &Aabb| {
         let s = b.size();
         s.x.max(s.y).max(s.z) <= BIG_BOX
     };
+    let mut lines = Vec::new();
     for (index, bounds) in boxes.iter().filter(|(_, b)| small(b)) {
         let corners = bounds.corners().map(|c| view_proj.transform(Vec4::point(c)));
         for (a, b) in Aabb::EDGES {
             if let Some((from, to)) = clip_near(corners[a], corners[b]) {
-                canvas.line(to_pixels(from, size), to_pixels(to, size), object_color(*index));
+                lines.push((to_pixels(from, size), to_pixels(to, size), object_color(*index)));
             }
         }
     }
     // Labels last, so no line crosses a number.
-    let scale = (canvas.width / 640).max(1);
+    let mut labels = Vec::new();
     for (index, bounds) in &boxes {
         let centre = view_proj.transform(Vec4::point(bounds.center()));
         if centre.z + centre.w > 0.0 {
-            let (x, y) = to_pixels(centre, size);
-            canvas.label(x, y, &index.to_string(), scale);
+            labels.push((to_pixels(centre, size), index.to_string()));
         }
+    }
+    BoxesOverlay { lines, labels, scale: (width / 640).max(1) }
+}
+
+/// Draws the box and index label of every object of `scene` at `time`, seen through `view_proj`.
+pub fn draw_boxes(canvas: &mut Canvas, scene: &Scene, view_proj: &Mat4, time: f32) {
+    let overlay = boxes(scene, view_proj, time, canvas.width, canvas.height);
+    for (from, to, color) in overlay.lines {
+        canvas.line(from, to, color);
+    }
+    for ((x, y), text) in &overlay.labels {
+        canvas.label(*x, *y, text, overlay.scale);
     }
 }
 

@@ -6,10 +6,25 @@
 mod cli;
 mod headless;
 mod json;
+#[cfg(windows)]
+mod os_window;
 mod play;
+#[cfg(windows)]
 mod window;
 
-use cli::{Cli, Command};
+#[cfg(not(windows))]
+mod window {
+    pub fn run(
+        _: &lumel::scene::Scene,
+        _: lumel::render::Renderer,
+        _: lumel::camera::Camera,
+        _: &crate::cli::Cli,
+    ) -> Result<(), String> {
+        Err("the window needs Windows for now; every headless command works here".into())
+    }
+}
+
+use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
 use lumel::demo;
 use lumel::framing;
@@ -71,10 +86,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         view: cli.view,
         boxes: cli.boxes,
     };
+    let camera = start_camera(cli, &scene, settings.threads)?;
+    if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
+        return Ok(run_gpu(cli, &scene, settings, camera, software)?);
+    }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
-    let camera = start_camera(cli, &scene, renderer.settings.threads)?;
     match &cli.command {
-        Command::Window => window::run(&scene, &mut renderer, camera, cli.time)?,
+        Command::Window => window::run(&scene, renderer, camera, cli)?,
         Command::Play { script } => play::run(&scene, cli, script, camera, renderer.settings)?,
         Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
         Command::Bench => headless::bench(&scene, &mut renderer, cli.frames),
@@ -83,6 +101,22 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Help | Command::Diff { .. } => unreachable!("handled above"),
     }
     Ok(())
+}
+
+/// `shot --gpu` and `bench --gpu`.
+#[cfg(windows)]
+fn run_gpu(cli: &Cli, scene: &Scene, settings: RenderSettings, camera: Camera, software: bool) -> Result<(), String> {
+    let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
+    let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
+    match &cli.command {
+        Command::Shot { path } => headless::shot_gpu(scene, &mut gpu, &camera, cli.time, path),
+        _ => headless::bench_gpu(scene, &mut gpu, cli.frames),
+    }
+}
+
+#[cfg(not(windows))]
+fn run_gpu(_: &Cli, _: &Scene, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
+    Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.

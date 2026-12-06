@@ -36,6 +36,12 @@ options:
   --no-aa             turn anti-aliasing off
   --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects
   --boxes             draw every object's box with its index number on top
+  --gpu               shot and bench: draw on the graphics card (the window always does)
+  --cpu               window: draw on the processor instead of the graphics card
+  --software          draw with WARP, Windows' software graphics driver (implies --gpu)
+  --no-vsync          window: don't wait for the monitor; draw as fast as possible
+  --seconds N         window: close after N seconds and print one JSON line with the
+                      frame rate and processor use
 
 window controls:
   W A S D  move    Space / Q  up / down    Shift  faster
@@ -58,6 +64,15 @@ pub enum Command {
 
 /// Channel differences `diff` ignores unless told otherwise.
 pub const DEFAULT_TOLERANCE: u8 = 3;
+
+/// What draws the pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// The processor: exact and the same on every machine.
+    Cpu,
+    /// The graphics card (or WARP with `software`).
+    Gpu { software: bool },
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cli {
@@ -86,6 +101,23 @@ pub struct Cli {
     pub out: Option<String>,
     /// `diff`'s tolerance, if given.
     pub tolerance: Option<u8>,
+    /// What draws: the window uses the graphics card unless told otherwise,
+    /// everything else the processor. See [`Cli::backend`].
+    pub backend: Option<Backend>,
+    /// Window: wait for the monitor's refresh between frames.
+    pub vsync: bool,
+    /// Window: close after this many seconds and print a report.
+    pub seconds: Option<f32>,
+}
+
+impl Cli {
+    /// What draws for this command.
+    pub fn backend(&self) -> Backend {
+        self.backend.unwrap_or(match self.command {
+            Command::Window => Backend::Gpu { software: false },
+            _ => Backend::Cpu,
+        })
+    }
 }
 
 impl Default for Cli {
@@ -110,6 +142,9 @@ impl Default for Cli {
             film: None,
             out: None,
             tolerance: None,
+            backend: None,
+            vsync: true,
+            seconds: None,
         }
     }
 }
@@ -174,8 +209,43 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.tolerance =
                     Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
             }
+            "--gpu" | "--software" | "--cpu" => {
+                let wanted = match arg.as_str() {
+                    "--cpu" => Backend::Cpu,
+                    other => Backend::Gpu { software: other == "--software" },
+                };
+                cli.backend = Some(match (cli.backend, wanted) {
+                    (None, wanted) => wanted,
+                    // --gpu --software in either order: WARP.
+                    (Some(Backend::Gpu { software: a }), Backend::Gpu { software: b }) => {
+                        Backend::Gpu { software: a || b }
+                    }
+                    (Some(Backend::Cpu), Backend::Cpu) => Backend::Cpu,
+                    _ => return Err("--cpu can't go with --gpu or --software".into()),
+                });
+            }
+            "--no-vsync" => cli.vsync = false,
+            "--seconds" => {
+                let s = parse_number(&value("--seconds")?, "--seconds")?;
+                if s <= 0.0 {
+                    return Err("--seconds needs a number above 0".into());
+                }
+                cli.seconds = Some(s);
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
+    }
+    let window = cli.command == Command::Window;
+    if matches!(cli.backend, Some(Backend::Gpu { .. }))
+        && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench)
+    {
+        return Err("--gpu and --software only work with shot, bench and the window".into());
+    }
+    if cli.backend == Some(Backend::Cpu) && !window {
+        return Err("--cpu only works with the window (everything else draws on the processor already)".into());
+    }
+    if !window && (!cli.vsync || cli.seconds.is_some()) {
+        return Err("--no-vsync and --seconds only work with the window".into());
     }
     if cli.frame.is_some() && cli.look.is_some() {
         return Err("--frame and --look both choose what to look at; use one of them".into());
@@ -295,6 +365,32 @@ mod tests {
         assert_eq!((cli.view, cli.boxes), (View::Shadow, true));
         let err = parse_str("--view xray").unwrap_err();
         assert!(err.contains("lit, depth, normals, shadow, objects"), "{err}");
+    }
+
+    #[test]
+    fn choosing_what_draws() {
+        let gpu = Backend::Gpu { software: false };
+        assert_eq!(parse_str("").unwrap().backend(), gpu, "the window uses the graphics card");
+        assert_eq!(parse_str("shot x.png").unwrap().backend(), Backend::Cpu, "everything else the processor");
+        assert_eq!(parse_str("bench --gpu").unwrap().backend(), gpu);
+        assert_eq!(parse_str("--cpu").unwrap().backend(), Backend::Cpu);
+        for args in ["shot x.png --software", "shot x.png --software --gpu", "shot x.png --gpu --software"] {
+            assert_eq!(parse_str(args).unwrap().backend(), Backend::Gpu { software: true }, "{args}");
+        }
+        let cli = parse_str("--no-vsync --seconds 2.5").unwrap();
+        assert_eq!((cli.vsync, cli.seconds), (false, Some(2.5)));
+        for (args, wanted) in [
+            ("--cpu --gpu", "can't go with"),
+            ("--software --cpu", "can't go with"),
+            ("inspect --gpu", "only work with shot, bench and the window"),
+            ("shot x.png --cpu", "--cpu only works with the window"),
+            ("bench --no-vsync", "only work with the window"),
+            ("shot x.png --seconds 3", "only work with the window"),
+            ("--seconds 0", "above 0"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ use super::parallel;
 use super::raster;
 use super::target::split_bands;
 use crate::math::{Mat4, Vec3, Vec4};
-use crate::scene::{Scene, SHADOW_DEPTH_RANGE};
+use crate::scene::{Environment, Scene, SHADOW_DEPTH_RANGE};
 
 /// Side length of the shadow map in pixels.
 pub const SHADOW_MAP_SIZE: usize = 2048;
@@ -19,6 +19,13 @@ pub const SHADOW_MAP_SIZE: usize = 2048;
 const NORMAL_OFFSET: f32 = 0.05;
 /// Depth tolerance in world units, for the same reason.
 const DEPTH_BIAS: f32 = 0.03;
+
+/// World to shadow-map clip space for `env`'s shadow box, and `DEPTH_BIAS`
+/// in depth-buffer units. The GPU renderer uses the same two numbers.
+pub(crate) fn sun_projection(env: &Environment) -> (Mat4, f32) {
+    let (r, range) = (env.shadow_radius, env.shadow_radius * SHADOW_DEPTH_RANGE);
+    (Mat4::orthographic(-r, r, -r, r, 0.0, range) * env.shadow_view(), DEPTH_BIAS / range)
+}
 
 pub struct ShadowMap {
     size: usize,
@@ -45,10 +52,7 @@ impl ShadowMap {
     /// Renders the depth of every shadow-casting object as seen from the sun.
     /// `models` holds each object's model matrix, in `scene.objects` order.
     pub fn build(&mut self, scene: &Scene, models: &[Mat4], threads: usize) {
-        let env = &scene.env;
-        let (r, range) = (env.shadow_radius, env.shadow_radius * SHADOW_DEPTH_RANGE);
-        self.light_vp = Mat4::orthographic(-r, r, -r, r, 0.0, range) * env.shadow_view();
-        self.bias = DEPTH_BIAS / range;
+        (self.light_vp, self.bias) = sun_projection(&scene.env);
 
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
         self.geometry.add_scene(scene, models, |object| object.casts_shadow);

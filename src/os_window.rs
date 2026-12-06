@@ -1,0 +1,167 @@
+//! The app's window, made with the Win32 API directly (no window library):
+//! opens it, turns its messages into [`Event`]s, and closes it. Windows only.
+
+use lumel::sys::win32::*;
+use std::cell::RefCell;
+use std::ptr::{null, null_mut};
+
+/// Something that happened to the window since the last [`Window::poll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A key went down or up. `repeat` = held down and repeating.
+    Key { code: u32, down: bool, repeat: bool },
+    /// The mouse moved; client-area pixels.
+    Mouse { x: i32, y: i32 },
+    /// A mouse button (left or right) went down or up.
+    Button { right: bool, down: bool },
+    /// The client area's new size; zero when minimized.
+    Resized { width: usize, height: usize, minimized: bool },
+    /// The X button or Alt+F4. The window stays open until the app drops it.
+    Close,
+    /// Another window took the keyboard: held keys no longer report going up.
+    FocusLost,
+}
+
+const WM_SYSCOMMAND: u32 = 0x0112;
+const SC_KEYMENU: usize = 0xF100;
+
+thread_local! {
+    /// Messages arrive in `wnd_proc`, called by Windows inside `DispatchMessageW`.
+    static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
+    let low = (lparam & 0xffff) as i16 as i32;
+    let high = ((lparam >> 16) & 0xffff) as i16 as i32;
+    let event = match msg {
+        WM_CLOSE => Some(Event::Close),
+        WM_SIZE => Some(Event::Resized {
+            width: low.max(0) as usize,
+            height: high.max(0) as usize,
+            minimized: wparam == SIZE_MINIMIZED,
+        }),
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            Some(Event::Key { code: wparam as u32, down: true, repeat: lparam & (1 << 30) != 0 })
+        }
+        WM_KEYUP | WM_SYSKEYUP => Some(Event::Key { code: wparam as u32, down: false, repeat: false }),
+        WM_MOUSEMOVE => Some(Event::Mouse { x: low, y: high }),
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            SetCapture(hwnd);
+            Some(Event::Button { right: msg == WM_RBUTTONDOWN, down: true })
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            ReleaseCapture();
+            Some(Event::Button { right: msg == WM_RBUTTONUP, down: false })
+        }
+        WM_KILLFOCUS => Some(Event::FocusLost),
+        _ => None,
+    };
+    if let Some(e) = event {
+        EVENTS.with(|q| q.borrow_mut().push(e));
+    }
+    match msg {
+        // The app decides when to close, so it can save a recording first.
+        WM_CLOSE => 0,
+        // The graphics card paints every pixel; erasing first would flicker.
+        WM_ERASEBKGND => 1,
+        // A lone Alt would open the (empty) window menu and freeze the frame loop.
+        WM_SYSCOMMAND if wparam & 0xFFF0 == SC_KEYMENU => 0,
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub struct Window {
+    hwnd: Hwnd,
+}
+
+impl Window {
+    /// Opens a window whose drawing area is `width` x `height` pixels.
+    pub fn open(title: &str, width: usize, height: usize) -> Result<Window, String> {
+        let class = wide("lumel");
+        unsafe {
+            // Real pixels on scaled monitors, so the picture isn't stretched and blurred.
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let instance = GetModuleHandleW(null());
+            let wc = WndClassExW {
+                size: std::mem::size_of::<WndClassExW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                wnd_proc,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance,
+                icon: null_mut(),
+                cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
+                background: null_mut(),
+                menu_name: null(),
+                class_name: class.as_ptr(),
+                icon_small: null_mut(),
+            };
+            // A second window in the same process finds the class already registered; that's fine.
+            RegisterClassExW(&wc);
+            let mut rect = Rect { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+            AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0);
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                wide(title).as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                null_mut(),
+                null_mut(),
+                instance,
+                null_mut(),
+            );
+            if hwnd.is_null() {
+                return Err("can't open a window".to_string());
+            }
+            Ok(Window { hwnd })
+        }
+    }
+
+    pub fn hwnd(&self) -> Hwnd {
+        self.hwnd
+    }
+
+    /// The drawing area's size in pixels.
+    pub fn size(&self) -> (usize, usize) {
+        let mut r = Rect::default();
+        unsafe { GetClientRect(self.hwnd, &mut r) };
+        ((r.right - r.left).max(0) as usize, (r.bottom - r.top).max(0) as usize)
+    }
+
+    pub fn minimized(&self) -> bool {
+        unsafe { IsIconic(self.hwnd) != 0 }
+    }
+
+    pub fn set_title(&self, title: &str) {
+        unsafe { SetWindowTextW(self.hwnd, wide(title).as_ptr()) };
+    }
+
+    /// Handles every waiting message and returns what happened. With `wait`
+    /// it first sleeps until a message arrives (used while minimized, so a
+    /// hidden window costs no processor time).
+    pub fn poll(&self, wait: bool) -> Vec<Event> {
+        unsafe {
+            if wait {
+                WaitMessage();
+            }
+            let mut msg: Msg = std::mem::zeroed();
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe { DestroyWindow(self.hwnd) };
+        // DestroyWindow queues a few last messages; handle them so nothing is left behind.
+        let _ = self.poll(false);
+    }
+}

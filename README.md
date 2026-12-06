@@ -2,19 +2,22 @@
 
 *A lumel is one pixel of stored light in a 3D scene.*
 
-A 3D engine written from scratch in Rust that draws everything on the CPU,
-with no graphics card code and no graphics library.
+A 3D engine written from scratch in Rust, with no dependencies at all: no
+graphics library, no math library, no window library. It talks to the
+graphics card through its own Direct3D 11 bindings, and it has a second
+renderer that draws the exact same picture on the processor alone.
 
 ![The demo world: a spinning cube, a red sphere, a gold ring and a mirror ball on a checkered floor, with sun shadows and a hazy sky](docs/screenshot.png)
 
-It runs the demo world above at **about 60 frames per second at 1280x720**
-on an Intel i5-12600KF (10 cores, 16 threads). On a single thread it does
-about 9 frames per second.
+On an RTX 3060 Ti the window runs the demo world above at **the monitor's full
+refresh rate (120 frames per second) while using 0.3% of the processor**. Left
+uncapped it draws about **7,000 frames per second at 1280x720**. The processor
+renderer does about 60 frames per second on an Intel i5-12600KF using all 16
+threads.
 
 Every pixel comes from the engine's own code: soft sun shadows, shiny and
 mirror-like surfaces that reflect the sky, distance fog, a sky with a sun
-disc, and smoothed edges. The only dependency, [`minifb`](https://crates.io/crates/minifb),
-opens the window and shows the finished picture.
+disc, and smoothed edges.
 
 It is also built to be checked without looking at a screen: every tool below
 answers one question as a line of JSON, so a script or an AI coding agent can
@@ -47,22 +50,31 @@ cargo run --release
 
 To add your own model to the scene: `cargo run --release -- --obj model.obj`
 
+The window needs Windows 10 or newer. `--cpu` draws on the processor instead
+of the graphics card, `--software` uses Windows' built-in software driver
+(WARP) for PCs without a working graphics card, `--no-vsync` draws as fast as
+it can instead of waiting for the monitor, and `--seconds 10` closes the
+window after 10 seconds and prints the frame rate and processor use as JSON.
+
 ## Without a window
 
 ```
 cargo run --release -- shot picture.png      # save one picture
 cargo run --release -- shot picture.png --camera 2.5,1.2,4.5 --look 0,1.2,-1.8
 cargo run --release -- bench                 # measure the speed
+cargo run --release -- bench --gpu           # the same on the graphics card
 cargo run --release -- help                  # every command and option
 ```
 
 Each command prints one line of JSON, so a script can read the result:
 
 ```json
-{"command":"bench","frames":120,"width":1280,"height":720,"threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"triangles":16892,"ms_per_frame":16.62,"fps":60.18,"ms_shadow":2.40,"ms_geometry":0.56,"ms_pixels":10.76,"ms_post":2.89}
+{"command":"bench","frames":120,"width":1280,"height":720,"renderer":"cpu","adapter":null,"threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"triangles":16892,"ms_per_frame":16.39,"fps":61.00,"ms_shadow":2.29,"ms_geometry":0.57,"ms_pixels":10.83,"ms_post":2.71}
 ```
 
 The `ms_` numbers show how long each step of a frame took, in milliseconds.
+`shot` and `bench` draw on the processor unless given `--gpu`; `renderer` and
+`adapter` say which one drew (the adapter is the graphics card's name).
 Exit codes: 0 = it worked, 1 = something failed while running (for example a
 model file that can't be read), 2 = a wrong argument.
 
@@ -187,6 +199,22 @@ with `UPDATE_PICTURES=1 cargo test --release --test pictures`.
 
 The picture is the same for any number of threads, down to the last pixel.
 
+### On the graphics card
+
+The graphics card follows the same steps, written as shaders
+(`src/gpu/shaders.hlsl`): a shadow pass from the sun, the scene with the same
+lighting, the sky behind everything, and the same edge smoothing. The
+processor only works out where each object is and hands that over, so it
+stays almost idle. The window waits for the monitor between frames, and a
+fixed 60-steps-a-second clock moves the camera, so movement is the same at any
+frame rate.
+
+The processor renderer stays as the reference: `cargo test --release --test gpu`
+draws every view on both and checks that at most 0.5% of the pixels differ by
+more than 3 brightness levels (1.5% with the numbered boxes). Today 0.02%
+differ, all along triangle edges. The test also runs on WARP, so it works on
+a PC without a graphics card.
+
 ## Code layout
 
 | Folder or file | What it does |
@@ -196,6 +224,8 @@ The picture is the same for any number of threads, down to the last pixel.
 | `src/scene/` | what to draw: objects, materials, sun, sky and fog |
 | `src/camera.rs` | where the view comes from |
 | `src/render/` | the frame steps above, one file per step, plus debug views and `inspect` |
+| `src/gpu/` | the same frame on the graphics card: passes, shaders and timing |
+| `src/sys/` | hand-written bindings to Windows: Direct3D 11, the swap chain, the shader compiler, windows |
 | `src/canvas/` | lines and number labels drawn on finished pictures |
 | `src/doctor.rs` | the scene warnings |
 | `src/framing.rs` | pointing the camera at one object |
@@ -203,7 +233,7 @@ The picture is the same for any number of threads, down to the last pixel.
 | `src/png/` | saving and reading compressed pictures |
 | `src/compare.rs` | how two pictures differ |
 | `src/demo.rs` | the demo world |
-| `src/main.rs` and the rest of `src/*.rs` | the app: the window and every command |
+| `src/main.rs` and the rest of `src/*.rs` | the app: the window, its game loop and every command |
 
 Tests: `cargo test --release`
 

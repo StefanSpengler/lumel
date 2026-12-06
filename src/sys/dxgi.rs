@@ -1,0 +1,146 @@
+//! DXGI: the graphics card's name, and the swap chain that puts finished
+//! frames on a window (slots from `dxgi.h` and `dxgi1_2.h`).
+
+use super::com::{check, create, Com, Guid, HResult};
+use super::d3d11::{Device, SampleDesc, Texture2d, IID_TEXTURE2D};
+use std::ffi::c_void;
+
+const IID_DXGI_DEVICE: Guid =
+    Guid { data1: 0x54ec77fa, data2: 0x1377, data3: 0x44e6, data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c] };
+const IID_FACTORY2: Guid =
+    Guid { data1: 0x50c83a1c, data2: 0xe072, data3: 0x4c48, data4: [0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0] };
+
+const USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
+const SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
+const MWA_NO_ALT_ENTER: u32 = 1 << 1;
+/// `Present` flag: only check whether the window can show a frame.
+pub const PRESENT_TEST: u32 = 1;
+/// `Present` result when the window can't be seen (minimized).
+pub const STATUS_OCCLUDED: HResult = 0x087A_0001;
+
+#[repr(C)]
+struct AdapterDesc {
+    description: [u16; 128],
+    vendor_id: u32,
+    device_id: u32,
+    sub_sys_id: u32,
+    revision: u32,
+    dedicated_video_memory: usize,
+    dedicated_system_memory: usize,
+    shared_system_memory: usize,
+    luid: [u32; 2],
+}
+
+#[repr(C)]
+struct SwapChainDesc1 {
+    width: u32,
+    height: u32,
+    format: u32,
+    stereo: i32,
+    sample_desc: SampleDesc,
+    buffer_usage: u32,
+    buffer_count: u32,
+    scaling: u32,
+    swap_effect: u32,
+    alpha_mode: u32,
+    flags: u32,
+}
+
+/// The adapter (graphics card) a device runs on, and the factory that made it.
+fn adapter_and_factory(device: &Device) -> Result<(Com, Com), String> {
+    let dxgi_device = device.com.query(&IID_DXGI_DEVICE)?;
+    let adapter = create("IDXGIDevice::GetAdapter", |out| unsafe {
+        com_call!(dxgi_device, 7, fn(*mut *mut c_void) -> HResult, out)
+    })?;
+    let factory = create("IDXGIAdapter::GetParent", |out| unsafe {
+        com_call!(adapter, 6, fn(*const Guid, *mut *mut c_void) -> HResult, &IID_FACTORY2, out)
+    })?;
+    Ok((adapter, factory))
+}
+
+/// The graphics card's name and its own memory in MB, e.g. ("NVIDIA GeForce RTX 3060 Ti", 8031).
+pub fn adapter_name(device: &Device) -> Result<(String, usize), String> {
+    let (adapter, _) = adapter_and_factory(device)?;
+    let mut desc: AdapterDesc = unsafe { std::mem::zeroed() };
+    check(unsafe { com_call!(adapter, 8, fn(*mut AdapterDesc) -> HResult, &mut desc) }, "IDXGIAdapter::GetDesc")?;
+    let end = desc.description.iter().position(|&c| c == 0).unwrap_or(desc.description.len());
+    Ok((String::from_utf16_lossy(&desc.description[..end]), desc.dedicated_video_memory / (1024 * 1024)))
+}
+
+/// Frames shown on a window, flip model: the GPU draws into one buffer
+/// while the window shows the other.
+pub struct SwapChain(Com);
+
+impl SwapChain {
+    /// # Safety
+    /// `hwnd` must be a window that stays open as long as the swap chain.
+    pub unsafe fn for_window(
+        device: &Device,
+        hwnd: *mut c_void,
+        width: u32,
+        height: u32,
+        format: u32,
+    ) -> Result<Self, String> {
+        let (_, factory) = adapter_and_factory(device)?;
+        let desc = SwapChainDesc1 {
+            width,
+            height,
+            format,
+            stereo: 0,
+            sample_desc: SampleDesc { count: 1, quality: 0 },
+            buffer_usage: USAGE_RENDER_TARGET_OUTPUT,
+            buffer_count: 2,
+            scaling: 0,
+            swap_effect: SWAP_EFFECT_FLIP_DISCARD,
+            alpha_mode: 0,
+            flags: 0,
+        };
+        let chain = create("CreateSwapChainForHwnd", |out| unsafe {
+            com_call!(
+                factory,
+                15,
+                fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *const SwapChainDesc1,
+                    *const c_void,
+                    *mut c_void,
+                    *mut *mut c_void,
+                ) -> HResult,
+                device.com.as_raw(),
+                hwnd,
+                &desc,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                out
+            )
+        })?;
+        // Alt+Enter would switch to exclusive fullscreen, which this engine doesn't handle.
+        unsafe { com_call!(factory, 8, fn(*mut c_void, u32) -> HResult, hwnd, MWA_NO_ALT_ENTER) };
+        Ok(SwapChain(chain))
+    }
+
+    /// The buffer to draw the next frame into.
+    pub fn back_buffer(&self) -> Result<Texture2d, String> {
+        create("IDXGISwapChain::GetBuffer", |out| unsafe {
+            com_call!(self.0, 9, fn(u32, *const Guid, *mut *mut c_void) -> HResult, 0, &IID_TEXTURE2D, out)
+        })
+        .map(Texture2d)
+    }
+
+    /// Shows the frame. `sync_interval` 1 waits for the monitor's next refresh
+    /// (vsync), 0 shows it at once. Returns the raw result: `STATUS_OCCLUDED`
+    /// when the window can't be seen.
+    pub fn present(&self, sync_interval: u32, flags: u32) -> HResult {
+        unsafe { com_call!(self.0, 8, fn(u32, u32) -> HResult, sync_interval, flags) }
+    }
+
+    /// Resizes the buffers after the window changed size. Every view of the
+    /// old back buffer must be released first.
+    pub fn resize(&self, width: u32, height: u32) -> Result<(), String> {
+        check(
+            unsafe { com_call!(self.0, 13, fn(u32, u32, u32, u32, u32) -> HResult, 0, width, height, 0, 0) },
+            "IDXGISwapChain::ResizeBuffers",
+        )
+    }
+}
