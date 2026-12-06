@@ -1,6 +1,7 @@
 //! Command-line parsing for the app. No side effects, so it is unit-tested.
 
 use rust3d::math::Vec3;
+use rust3d::render::View;
 
 pub const USAGE: &str = "\
 rust3d - a small software 3D engine
@@ -21,11 +22,14 @@ options:
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
   --no-aa             turn anti-aliasing off
+  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects
+  --boxes             draw every object's box with its index number on top
 
 window controls:
   W A S D  move    Space / Q  up / down    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
-  F  shadows on/off    T  anti-aliasing on/off    P  pause    F2  save screenshot.png    Esc  quit";
+  F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
+  P  pause    F2  save screenshot.png    Esc  quit";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -48,6 +52,8 @@ pub struct Cli {
     pub obj: Option<String>,
     pub shadows: bool,
     pub antialias: bool,
+    pub view: View,
+    pub boxes: bool,
 }
 
 impl Default for Cli {
@@ -64,6 +70,8 @@ impl Default for Cli {
             obj: None,
             shadows: true,
             antialias: true,
+            view: View::Lit,
+            boxes: false,
         }
     }
 }
@@ -107,6 +115,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--obj" => cli.obj = Some(value("--obj")?),
             "--no-shadows" => cli.shadows = false,
             "--no-aa" => cli.antialias = false,
+            "--view" => {
+                let name = value("--view")?;
+                let names: Vec<&str> = View::ALL.iter().map(|v| v.name()).collect();
+                cli.view =
+                    View::from_name(&name).ok_or(format!("--view needs one of {}, got '{name}'", names.join(", ")))?;
+            }
+            "--boxes" => cli.boxes = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
@@ -160,6 +175,14 @@ mod tests {
         assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(cli.time, 2.5);
         assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn debug_view_and_boxes() {
+        let cli = parse_str("shot x.png --view shadow --boxes").unwrap();
+        assert_eq!((cli.view, cli.boxes), (View::Shadow, true));
+        let err = parse_str("--view xray").unwrap_err();
+        assert!(err.contains("lit, depth, normals, shadow, objects"), "{err}");
     }
 
     #[test]

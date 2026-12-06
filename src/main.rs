@@ -42,6 +42,8 @@ fn run(cli: &Cli) -> Result<(), String> {
         shadows: cli.shadows,
         antialias: cli.antialias,
         threads: cli.threads.unwrap_or_else(|| RenderSettings::default().threads),
+        view: cli.view,
+        boxes: cli.boxes,
     };
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let camera = start_camera(cli);
@@ -103,6 +105,8 @@ fn describe(line: JsonLine, renderer: &Renderer) -> JsonLine {
         .int("threads", renderer.settings.threads)
         .bool("shadows", renderer.settings.shadows)
         .bool("antialias", renderer.settings.antialias)
+        .str("view", renderer.settings.view.name())
+        .bool("boxes", renderer.settings.boxes)
 }
 
 /// Adds the time of each render step.

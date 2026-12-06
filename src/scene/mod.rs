@@ -8,7 +8,7 @@ mod material;
 pub use environment::Environment;
 pub use material::{Checker, Material};
 
-use crate::math::{Mat4, Vec3};
+use crate::math::{Aabb, Mat4, Vec3};
 use crate::mesh::Mesh;
 
 /// Handle to a mesh stored in a [`Scene`]. Only [`Scene::add_mesh`] makes one,
@@ -20,6 +20,8 @@ pub struct MeshId(usize);
 /// `Object::new(mesh, material).at(0.0, 1.0, 0.0).spinning(0.0, 1.0, 0.0)`.
 #[derive(Clone, Debug)]
 pub struct Object {
+    /// What reports and warnings call it ("red sphere"). Empty = "object N".
+    pub name: String,
     pub mesh: MeshId,
     pub position: Vec3,
     /// Euler angles in radians, applied Z, then X, then Y.
@@ -34,6 +36,7 @@ pub struct Object {
 impl Object {
     pub fn new(mesh: MeshId, material: Material) -> Self {
         Self {
+            name: String::new(),
             mesh,
             position: Vec3::ZERO,
             rotation: Vec3::ZERO,
@@ -42,6 +45,11 @@ impl Object {
             material,
             casts_shadow: true,
         }
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
     }
 
     pub fn at(mut self, x: f32, y: f32, z: f32) -> Self {
@@ -83,6 +91,8 @@ impl Object {
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     meshes: Vec<Mesh>,
+    /// The box around each mesh, worked out once when it is added.
+    mesh_bounds: Vec<Option<Aabb>>,
     /// Drawn in this order. Put big objects that cover a lot (the floor) last,
     /// so pixels hidden behind nearer objects are not shaded first.
     pub objects: Vec<Object>,
@@ -92,8 +102,32 @@ pub struct Scene {
 impl Scene {
     /// Stores a mesh; use the returned handle in [`Object::new`].
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
+        self.mesh_bounds.push(mesh.bounds());
         self.meshes.push(mesh);
         MeshId(self.meshes.len() - 1)
+    }
+
+    /// The world-space box around object `index` at animation time `time`,
+    /// or `None` if its mesh is empty.
+    pub fn object_bounds(&self, index: usize, time: f32) -> Option<Aabb> {
+        let object = &self.objects[index];
+        self.mesh_bounds[object.mesh.0].map(|b| b.transformed(&object.model_matrix(time)))
+    }
+
+    /// What to call object `index` in reports: its name, or "object N".
+    pub fn label(&self, index: usize) -> String {
+        match self.objects[index].name.as_str() {
+            "" => format!("object {index}"),
+            name => name.to_string(),
+        }
+    }
+
+    /// Finds an object by its index ("3") or its name ("red sphere", any case).
+    pub fn find(&self, index_or_name: &str) -> Option<usize> {
+        match index_or_name.trim().parse::<usize>() {
+            Ok(i) => (i < self.objects.len()).then_some(i),
+            Err(_) => self.objects.iter().position(|o| o.name.eq_ignore_ascii_case(index_or_name.trim())),
+        }
     }
 
     pub fn mesh(&self, id: MeshId) -> &Mesh {
@@ -135,6 +169,24 @@ mod tests {
         scene.add(Object::new(cube, Material::matte(Vec3::ONE)));
         scene.add(Object::new(cube, Material::matte(Vec3::ONE)).at(2.0, 0.0, 0.0));
         assert_eq!(scene.triangle_count(), 24);
+    }
+
+    #[test]
+    fn objects_have_world_boxes_labels_and_can_be_found() {
+        let mut scene = Scene::default();
+        let cube = scene.add_mesh(Mesh::cube(2.0));
+        scene.add(Object::new(cube, Material::matte(Vec3::ONE)).named("Big Box").at(5.0, 1.0, 0.0));
+        scene.add(Object::new(cube, Material::matte(Vec3::ONE)).scaled(2.0, 1.0, 1.0));
+        let b = scene.object_bounds(0, 0.0).unwrap();
+        assert!(
+            (b.min - Vec3::new(4.0, 0.0, -1.0)).length() < 1e-5 && (b.max - Vec3::new(6.0, 2.0, 1.0)).length() < 1e-5
+        );
+        assert!((scene.object_bounds(1, 0.0).unwrap().size().x - 4.0).abs() < 1e-5);
+        assert_eq!((scene.label(0), scene.label(1)), ("Big Box".to_string(), "object 1".to_string()));
+        assert_eq!(
+            (scene.find("big box"), scene.find("1"), scene.find("7"), scene.find("nope")),
+            (Some(0), Some(1), None, None)
+        );
     }
 
     #[test]

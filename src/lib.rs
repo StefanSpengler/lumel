@@ -3,7 +3,8 @@
 //! finished pixels in a window.
 //!
 //! Module map:
-//! - [`math`]   vectors and matrices
+//! - [`math`]   vectors, matrices and boxes
+//! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`scene`]  what to draw: objects, materials, sun, sky and fog settings
 //! - [`camera`] where we look from
@@ -12,6 +13,7 @@
 //! - [`demo`]   the demo world used by the app and the tests
 
 pub mod camera;
+pub mod canvas;
 pub mod demo;
 pub mod math;
 pub mod mesh;

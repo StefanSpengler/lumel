@@ -47,6 +47,12 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, mut camera: Camera) -> Result
         if window.is_key_pressed(Key::P, KeyRepeat::No) {
             paused = !paused;
         }
+        if window.is_key_pressed(Key::V, KeyRepeat::No) {
+            renderer.settings.view = renderer.settings.view.next();
+        }
+        if window.is_key_pressed(Key::B, KeyRepeat::No) {
+            renderer.settings.boxes = !renderer.settings.boxes;
+        }
 
         last_mouse = mouse_look(&window, &mut camera, last_mouse);
         move_camera(&window, &mut camera, dt);
@@ -68,11 +74,13 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, mut camera: Camera) -> Result
         if elapsed >= 0.5 {
             let on_off = |b: bool| if b { "on" } else { "off" };
             window.set_title(&format!(
-                "rust3d | {:.0} FPS | {} triangles | shadows {} (F) | anti-aliasing {} (T){}",
+                "rust3d | {:.0} FPS | {} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}",
                 frames as f32 / elapsed,
                 stats.triangles,
                 on_off(renderer.settings.shadows),
                 on_off(renderer.settings.antialias),
+                renderer.settings.view.name(),
+                on_off(renderer.settings.boxes),
                 if paused { " | paused (P)" } else { "" }
             ));
             (frames, fps_timer) = (0, Instant::now());

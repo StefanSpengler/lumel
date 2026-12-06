@@ -8,14 +8,18 @@
 //!    triangles with a depth test, `shading` lights each visible pixel,
 //!    `color::encode` turns it into an 8-bit display color, then `sky` paints
 //!    the pixels no triangle covered. From here on the image is 8-bit sRGB.
+//!    A debug [`View`] swaps shading for `debug` colors and the sky for black.
 //! 5. `post`: full-image effects (anti-aliasing) write the output image
+//! 6. `overlay`: if asked, object boxes and index labels on top
 //!
 //! Output pixels are `0x00RRGGBB`. The result is identical for any thread count.
-//! Only [`Renderer`] and its settings and stats are public; the steps are
-//! internal so the compiler flags anything left unused.
+//! Only [`Renderer`], its settings and stats, and [`View`] are public; the
+//! steps are internal so the compiler flags anything left unused.
 
 pub(crate) mod color;
+pub(crate) mod debug;
 pub(crate) mod geometry;
+pub(crate) mod overlay;
 pub(crate) mod parallel;
 pub(crate) mod post;
 pub(crate) mod raster;
@@ -24,7 +28,10 @@ pub(crate) mod shadow;
 pub(crate) mod sky;
 pub(crate) mod target;
 
+pub use debug::View;
+
 use crate::camera::Camera;
+use crate::canvas::Canvas;
 use crate::math::Mat4;
 use crate::scene::Scene;
 use geometry::{Cull, TriangleList};
@@ -37,14 +44,19 @@ use target::Framebuffer;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderSettings {
     pub shadows: bool,
+    /// Only applies to [`View::Lit`]; debug views keep exact colors.
     pub antialias: bool,
     /// Worker threads for every step. 1 = everything on the calling thread.
     pub threads: usize,
+    /// What the picture shows: the lit scene or one debug ingredient.
+    pub view: View,
+    /// Draw every object's box and index on top (see `overlay`).
+    pub boxes: bool,
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        Self { shadows: true, antialias: true, threads: parallel::default_threads() }
+        Self { shadows: true, antialias: true, threads: parallel::default_threads(), view: View::Lit, boxes: false }
     }
 }
 
@@ -154,7 +166,8 @@ impl Renderer {
         // 3. Geometry.
         let (width, height) = (self.frame.width, self.frame.height);
         let aspect = width as f32 / height as f32;
-        self.geometry.begin(camera.projection(aspect) * camera.view(), width, height, Cull::Back);
+        let view_proj = camera.projection(aspect) * camera.view();
+        self.geometry.begin(view_proj, width, height, Cull::Back);
         self.geometry.add_scene(scene, &models, |_| true);
         ms.geometry = lap();
 
@@ -162,23 +175,35 @@ impl Renderer {
         let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow };
         let rays = camera.ray_basis(aspect);
         let triangles = &self.geometry.triangles;
+        let view = self.settings.view;
         let pixels_per_band = parallel::run_each(self.frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
             for t in triangles {
                 let material = &scene.objects[t.object].material;
-                shaded += raster::fill(&mut band, t, |f| color::encode(shading::shade(&ctx, material, f)));
+                shaded += match view {
+                    View::Lit => raster::fill(&mut band, t, |f| color::encode(shading::shade(&ctx, material, f))),
+                    _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object)),
+                };
             }
-            sky::fill_background(&mut band, &scene.env, &rays);
+            match view {
+                View::Lit => sky::fill_background(&mut band, &scene.env, &rays),
+                _ => debug::fill_background(&mut band),
+            }
             shaded
         });
         ms.pixels = lap();
 
         // 5. Full-image effects.
-        if self.settings.antialias {
+        if self.settings.antialias && view == View::Lit {
             post::fxaa(&self.frame.color, &mut self.output, width, height, threads);
         } else {
             self.output.copy_from_slice(&self.frame.color);
+        }
+
+        // 6. Overlay.
+        if self.settings.boxes {
+            overlay::draw_boxes(&mut Canvas::new(&mut self.output, width, height), scene, &view_proj, time);
         }
         ms.post = lap();
 

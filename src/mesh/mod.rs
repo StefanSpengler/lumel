@@ -12,7 +12,7 @@
 mod obj;
 mod shapes;
 
-use crate::math::Vec3;
+use crate::math::{Aabb, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
@@ -27,19 +27,18 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// Smallest and largest corner of the box around all vertices.
-    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
-        let first = self.vertices.first()?.pos;
-        Some(self.vertices.iter().fold((first, first), |(lo, hi), v| (lo.min(v.pos), hi.max(v.pos))))
+    /// The box around all vertices, or `None` for an empty mesh.
+    pub fn bounds(&self) -> Option<Aabb> {
+        Aabb::around(self.vertices.iter().map(|v| v.pos))
     }
 
     /// Centres the mesh on the origin and scales it so its largest side is `size`.
     pub fn fit(mut self, size: f32) -> Mesh {
-        let Some((lo, hi)) = self.bounds() else { return self };
-        let extent = hi - lo;
+        let Some(bounds) = self.bounds() else { return self };
+        let extent = bounds.size();
         let largest = extent.x.max(extent.y).max(extent.z);
         let scale = if largest > 0.0 { size / largest } else { 1.0 };
-        let centre = (lo + hi) * 0.5;
+        let centre = bounds.center();
         for v in &mut self.vertices {
             v.pos = (v.pos - centre) * scale;
         }
@@ -74,8 +73,8 @@ mod tests {
     #[test]
     fn fit_centres_and_scales() {
         let mesh = Mesh::cube(10.0).fit(2.0);
-        let (lo, hi) = mesh.bounds().unwrap();
-        assert!((lo + Vec3::ONE).length() < 1e-5 && (hi - Vec3::ONE).length() < 1e-5);
+        let b = mesh.bounds().unwrap();
+        assert!((b.min + Vec3::ONE).length() < 1e-5 && (b.max - Vec3::ONE).length() < 1e-5);
     }
 
     #[test]

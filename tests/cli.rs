@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-const SHOT_KEYS: [&str; 15] = [
+const SHOT_KEYS: [&str; 17] = [
     "command",
     "file",
     "width",
@@ -12,6 +12,8 @@ const SHOT_KEYS: [&str; 15] = [
     "threads",
     "shadows",
     "antialias",
+    "view",
+    "boxes",
     "triangles",
     "on_screen",
     "pixels_shaded",
@@ -22,7 +24,7 @@ const SHOT_KEYS: [&str; 15] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 14] = [
+const BENCH_KEYS: [&str; 16] = [
     "command",
     "frames",
     "width",
@@ -30,6 +32,8 @@ const BENCH_KEYS: [&str; 14] = [
     "threads",
     "shadows",
     "antialias",
+    "view",
+    "boxes",
     "triangles",
     "ms_per_frame",
     "fps",
