@@ -3,17 +3,15 @@
 //! nearer to the sun covers it. Lookups read 4x4 texels weighted like a 3x3
 //! box, which gives soft edges.
 //!
-//! The sun's view is a box around `Environment::shadow_center`: `shadow_radius`
-//! to each side, and depth from `LIGHT_DISTANCE` radii towards the sun to
-//! `DEPTH_RANGE - LIGHT_DISTANCE` radii away from it. Casters outside the box
-//! cast no shadow.
+//! The sun's view is the shadow box that `Environment::shadow_view` and
+//! `Environment::in_shadow_box` define. Casters outside the box cast no shadow.
 
 use super::geometry::{Cull, TriangleList};
 use super::parallel;
 use super::raster;
 use super::target::split_bands;
 use crate::math::{Mat4, Vec3, Vec4};
-use crate::scene::Scene;
+use crate::scene::{Scene, SHADOW_DEPTH_RANGE};
 
 /// Side length of the shadow map in pixels.
 pub const SHADOW_MAP_SIZE: usize = 2048;
@@ -21,10 +19,6 @@ pub const SHADOW_MAP_SIZE: usize = 2048;
 const NORMAL_OFFSET: f32 = 0.05;
 /// Depth tolerance in world units, for the same reason.
 const DEPTH_BIAS: f32 = 0.03;
-/// The sun's eye sits this many shadow radii from the centre, towards the sun.
-const LIGHT_DISTANCE: f32 = 2.0;
-/// Depth covered by the map, in shadow radii, measured from the sun's eye.
-const DEPTH_RANGE: f32 = 4.0;
 
 pub struct ShadowMap {
     size: usize,
@@ -52,10 +46,8 @@ impl ShadowMap {
     /// `models` holds each object's model matrix, in `scene.objects` order.
     pub fn build(&mut self, scene: &Scene, models: &[Mat4], threads: usize) {
         let env = &scene.env;
-        let (r, range) = (env.shadow_radius, env.shadow_radius * DEPTH_RANGE);
-        let eye = env.shadow_center + env.sun_dir * (r * LIGHT_DISTANCE);
-        let up = if env.sun_dir.y.abs() > 0.99 { Vec3::new(0.0, 0.0, -1.0) } else { Vec3::UP };
-        self.light_vp = Mat4::orthographic(-r, r, -r, r, 0.0, range) * Mat4::look_at(eye, env.shadow_center, up);
+        let (r, range) = (env.shadow_radius, env.shadow_radius * SHADOW_DEPTH_RANGE);
+        self.light_vp = Mat4::orthographic(-r, r, -r, r, 0.0, range) * env.shadow_view();
         self.bias = DEPTH_BIAS / range;
 
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);

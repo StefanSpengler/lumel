@@ -11,8 +11,22 @@ mod window;
 use cli::{Cli, Command};
 use rust3d::camera::Camera;
 use rust3d::demo;
+use rust3d::framing;
 use rust3d::mesh::Mesh;
 use rust3d::render::{RenderSettings, Renderer};
+use rust3d::scene::Scene;
+
+/// Why a run stopped: bad arguments (exit 2) or a problem while running (exit 1).
+enum Failure {
+    Usage(String),
+    Runtime(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Failure::Runtime(message)
+    }
+}
 
 fn main() {
     let cli = match cli::parse_os(std::env::args_os().skip(1)) {
@@ -22,13 +36,20 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(e) = run(&cli) {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+    match run(&cli) {
+        Ok(()) => {}
+        Err(Failure::Usage(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        Err(Failure::Runtime(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
-fn run(cli: &Cli) -> Result<(), String> {
+fn run(cli: &Cli) -> Result<(), Failure> {
     if cli.command == Command::Help {
         println!("{}", cli::USAGE);
         return Ok(());
@@ -43,26 +64,46 @@ fn run(cli: &Cli) -> Result<(), String> {
         boxes: cli.boxes,
     };
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
-    let camera = start_camera(cli);
+    let camera = start_camera(cli, &scene, renderer.settings.threads)?;
     match &cli.command {
-        Command::Window => window::run(&scene, &mut renderer, camera),
-        Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path),
-        Command::Bench => {
-            headless::bench(&scene, &mut renderer, cli.frames);
-            Ok(())
-        }
-        Command::Inspect => {
-            headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel);
-            Ok(())
-        }
+        Command::Window => window::run(&scene, &mut renderer, camera)?,
+        Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
+        Command::Bench => headless::bench(&scene, &mut renderer, cli.frames),
+        Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),
+        Command::Doctor => headless::doctor(&scene, &camera, cli.time),
         Command::Help => unreachable!("handled above"),
     }
+    Ok(())
 }
 
-fn start_camera(cli: &Cli) -> Camera {
+/// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.
+fn start_camera(cli: &Cli, scene: &Scene, threads: usize) -> Result<Camera, Failure> {
     let default = demo::default_camera();
-    match (cli.camera, cli.look) {
-        (None, None) => default,
-        (position, look) => Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(demo::LOOK_AT)),
+    let Some(name) = &cli.frame else {
+        return Ok(match (cli.camera, cli.look) {
+            (None, None) => default,
+            (position, look) => {
+                Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(demo::LOOK_AT))
+            }
+        });
+    };
+    let index = scene.find(name).ok_or_else(|| {
+        let names: Vec<String> = (0..scene.objects.len()).map(|i| format!("{i} {}", scene.label(i))).collect();
+        Failure::Usage(format!("--frame: there is no object '{name}'. The objects are: {}", names.join(", ")))
+    })?;
+    let label = scene.label(index);
+    let center = scene
+        .object_bounds(index, cli.time)
+        .ok_or_else(|| Failure::Runtime(format!("{label} has no triangles, so there is nothing to point at")))?
+        .center();
+    let hint = cli.camera.unwrap_or(default.position) - center;
+    let aspect = cli.width as f32 / cli.height as f32;
+    let framed = framing::frame_object(scene, index, cli.time, hint, aspect, threads).expect("the object has a box");
+    if framed.blocked > framing::CLEAR_ENOUGH {
+        eprintln!(
+            "warning: every side of {label} is partly hidden; the clearest view hides {:.0}% of it",
+            framed.blocked * 100.0
+        );
     }
+    Ok(framed.camera)
 }

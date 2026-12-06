@@ -5,7 +5,7 @@
 mod environment;
 mod material;
 
-pub use environment::Environment;
+pub use environment::{Environment, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE};
 pub use material::{Checker, Material};
 
 use crate::math::{Aabb, Mat4, Vec3};

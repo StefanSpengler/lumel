@@ -11,13 +11,16 @@ usage:
   rust3d shot FILE.png [options]   render one picture, print one JSON line
   rust3d bench [options]           render frames, print one JSON line
   rust3d inspect [options]         what the camera sees of every object, as one JSON line
+  rust3d doctor [options]          warnings for things that will draw wrong, as one JSON line
   rust3d help                      show this text
 
 options:
   --size WxH          image size (default 1280x720)
   --camera X,Y,Z      camera position, not for bench (default: the demo's camera)
   --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
-  --time SECONDS      animation time for shot and inspect (default 1)
+  --frame OBJECT      point the camera at an object (index or name) from a side where
+                      it is not hidden; --camera then only hints the side. Not for bench
+  --time SECONDS      animation time for shot, inspect and doctor (default 1)
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
@@ -39,6 +42,7 @@ pub enum Command {
     Shot { path: String },
     Bench,
     Inspect,
+    Doctor,
     Help,
 }
 
@@ -59,6 +63,8 @@ pub struct Cli {
     pub boxes: bool,
     /// Pixel (x, y) for `inspect` to describe.
     pub pixel: Option<(usize, usize)>,
+    /// Object (index or name) to point the camera at.
+    pub frame: Option<String>,
 }
 
 impl Default for Cli {
@@ -78,6 +84,7 @@ impl Default for Cli {
             view: View::Lit,
             boxes: false,
             pixel: None,
+            frame: None,
         }
     }
 }
@@ -105,6 +112,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "shot" if no_command_yet => cli.command = Command::Shot { path: value("shot")? },
             "bench" if no_command_yet => cli.command = Command::Bench,
             "inspect" if no_command_yet => cli.command = Command::Inspect,
+            "doctor" if no_command_yet => cli.command = Command::Doctor,
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => cli.command = Command::Help,
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
@@ -130,8 +138,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--boxes" => cli.boxes = true,
             "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
+            "--frame" => cli.frame = Some(value("--frame")?),
             other => return Err(format!("unknown argument '{other}'")),
         }
+    }
+    if cli.frame.is_some() && cli.look.is_some() {
+        return Err("--frame and --look both choose what to look at; use one of them".into());
     }
     if let Some((x, y)) = cli.pixel {
         if x >= cli.width || y >= cli.height {
@@ -194,6 +206,14 @@ mod tests {
         assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(cli.time, 2.5);
         assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn doctor_and_frame_by_name() {
+        let cli = parse(["doctor".to_string(), "--frame".into(), "red sphere".into()]).unwrap();
+        assert_eq!((cli.command, cli.frame.as_deref()), (Command::Doctor, Some("red sphere")));
+        assert!(parse_str("shot x.png --frame").unwrap_err().contains("--frame needs a value"));
+        assert!(parse_str("shot x.png --frame 3 --look 0,0,0").unwrap_err().contains("use one of them"));
     }
 
     #[test]

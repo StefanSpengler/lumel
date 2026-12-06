@@ -8,13 +8,18 @@
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`scene`]  what to draw: objects, materials, sun, sky and fog settings
 //! - [`camera`] where we look from
-//! - [`render`] how it becomes pixels: shadows, rasterizer, shading, sky, post
+//! - [`doctor`] warnings for scenes that will silently draw wrong
+//! - [`render`] how it becomes pixels: shadows, rasterizer, shading, sky, post,
+//!   debug views, and `inspect` (what the camera sees of each object)
+//! - [`framing`] pointing the camera at one object from a clear side
 //! - [`png`]    saving images
 //! - [`demo`]   the demo world used by the app and the tests
 
 pub mod camera;
 pub mod canvas;
 pub mod demo;
+pub mod doctor;
+pub mod framing;
 pub mod math;
 pub mod mesh;
 pub mod png;

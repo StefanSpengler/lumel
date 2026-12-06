@@ -4,6 +4,7 @@
 use crate::json::{self, JsonLine};
 use rust3d::camera::Camera;
 use rust3d::demo;
+use rust3d::doctor::{self, Warning};
 use rust3d::math::Vec3;
 use rust3d::png;
 use rust3d::render::{Inspection, ObjectReport, PassTimes, Renderer};
@@ -15,7 +16,8 @@ pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, 
     let stats = renderer.render(scene, camera, time);
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
-    let line = describe(JsonLine::start().str("command", "shot").str("file", path), renderer)
+    let line = describe(JsonLine::start().str("command", "shot").str("file", path), renderer);
+    let line = viewpoint(line, scene, camera, time)
         .int("triangles", stats.triangles)
         .int("on_screen", stats.on_screen)
         .int("pixels_shaded", stats.pixels_shaded)
@@ -45,15 +47,48 @@ pub fn bench(scene: &Scene, renderer: &mut Renderer, frames: usize) {
 /// Prints what the camera sees of every object, and of one pixel if asked.
 pub fn inspect(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, pixel: Option<(usize, usize)>) {
     let report = renderer.inspect(scene, camera, time);
-    let mut line = describe(JsonLine::start().str("command", "inspect"), renderer)
-        .num("time", time as f64)
-        .nums("camera", &xyz(camera.position))
-        .nums("looking", &xyz(camera.forward()))
-        .raw("objects", &json::array(report.objects.iter().map(object_json)));
+    let line = describe(JsonLine::start().str("command", "inspect"), renderer);
+    let mut line =
+        viewpoint(line, scene, camera, time).raw("objects", &json::array(report.objects.iter().map(object_json)));
     if let Some((x, y)) = pixel {
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
     println!("{}", line.finish());
+}
+
+/// Prints every doctor warning for the scene and camera.
+pub fn doctor(scene: &Scene, camera: &Camera, time: f32) {
+    let warnings = doctor::check(scene, Some(camera), time);
+    let line = JsonLine::start()
+        .str("command", "doctor")
+        .num("time", time as f64)
+        .nums("camera", &xyz(camera.position))
+        .int("objects", scene.objects.len())
+        .int("problems", warnings.len())
+        .raw("warnings", &json::array(warnings.iter().map(|w| warning_json(scene, w))));
+    println!("{}", line.finish());
+}
+
+/// Adds where the camera is and looks, and how many doctor warnings the
+/// scene has; each warning also goes to stderr so a person sees it.
+fn viewpoint(line: JsonLine, scene: &Scene, camera: &Camera, time: f32) -> JsonLine {
+    let warnings = doctor::check(scene, Some(camera), time);
+    for w in &warnings {
+        eprintln!("warning: {} (fix: {}; run `rust3d doctor` for all of them as JSON)", w.problem, w.fix);
+    }
+    line.num("time", time as f64)
+        .nums("camera", &xyz(camera.position))
+        .nums("looking", &xyz(camera.forward()))
+        .int("warnings", warnings.len())
+}
+
+fn warning_json(scene: &Scene, w: &Warning) -> String {
+    let line = JsonLine::start().str("kind", w.kind);
+    let line = match w.object {
+        Some(i) => line.int("object", i).str("name", &scene.label(i)),
+        None => line.null("object").null("name"),
+    };
+    line.str("problem", &w.problem).str("fix", &w.fix).finish()
 }
 
 fn object_json(o: &ObjectReport) -> String {
