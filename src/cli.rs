@@ -1,0 +1,199 @@
+//! Command-line parsing for the app. No side effects, so it is unit-tested.
+
+use rust3d::math::Vec3;
+
+pub const USAGE: &str = "\
+rust3d - a small software 3D engine
+
+usage:
+  rust3d [options]                 open the window and fly around
+  rust3d shot FILE.png [options]   render one picture, print one JSON line
+  rust3d bench [options]           render frames, print one JSON line
+  rust3d help                      show this text
+
+options:
+  --size WxH          image size (default 1280x720)
+  --camera X,Y,Z      start position, shot and window only (default: the demo's camera)
+  --look X,Y,Z        point to look at, shot and window only (default: the demo's centre)
+  --time SECONDS      animation time, shot only (default 1)
+  --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
+  --threads N         worker threads, at most 1024 (default: all cores)
+  --obj FILE          also show a model loaded from a .obj file
+  --no-shadows        turn shadows off
+  --no-aa             turn anti-aliasing off
+
+window controls:
+  W A S D  move    Space / Q  up / down    Shift  faster
+  drag with the mouse (either button) or arrow keys  look around
+  F  shadows on/off    T  anti-aliasing on/off    P  pause    F2  save screenshot.png    Esc  quit";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Window,
+    Shot { path: String },
+    Bench,
+    Help,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cli {
+    pub command: Command,
+    pub width: usize,
+    pub height: usize,
+    pub camera: Option<Vec3>,
+    pub look: Option<Vec3>,
+    pub time: f32,
+    pub frames: usize,
+    pub threads: Option<usize>,
+    pub obj: Option<String>,
+    pub shadows: bool,
+    pub antialias: bool,
+}
+
+impl Default for Cli {
+    fn default() -> Self {
+        Self {
+            command: Command::Window,
+            width: 1280,
+            height: 720,
+            camera: None,
+            look: None,
+            time: 1.0,
+            frames: 120,
+            threads: None,
+            obj: None,
+            shadows: true,
+            antialias: true,
+        }
+    }
+}
+
+/// Most worker threads accepted; more would only cost memory and setup time.
+pub const MAX_THREADS: usize = 1024;
+
+/// Like [`parse`], for the raw arguments the OS gives, which may not be valid text.
+pub fn parse_os(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cli, String> {
+    let args = args
+        .into_iter()
+        .map(|a| a.into_string().map_err(|bad| format!("argument {bad:?} is not valid text")))
+        .collect::<Result<Vec<_>, _>>()?;
+    parse(args)
+}
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
+    let mut cli = Cli::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        // A command word is only accepted while no command has been chosen yet.
+        let no_command_yet = cli.command == Command::Window;
+        let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "shot" if no_command_yet => cli.command = Command::Shot { path: value("shot")? },
+            "bench" if no_command_yet => cli.command = Command::Bench,
+            "help" if no_command_yet => cli.command = Command::Help,
+            "--help" | "-h" => cli.command = Command::Help,
+            "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
+            "--camera" => cli.camera = Some(parse_vec3(&value("--camera")?)?),
+            "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
+            "--time" => cli.time = parse_number(&value("--time")?, "--time")?,
+            "--frames" => cli.frames = parse_count(&value("--frames")?, "--frames")?,
+            "--threads" => {
+                let n = parse_count(&value("--threads")?, "--threads")?;
+                if n > MAX_THREADS {
+                    return Err(format!("--threads is limited to {MAX_THREADS}, got {n}"));
+                }
+                cli.threads = Some(n);
+            }
+            "--obj" => cli.obj = Some(value("--obj")?),
+            "--no-shadows" => cli.shadows = false,
+            "--no-aa" => cli.antialias = false,
+            other => return Err(format!("unknown argument '{other}'")),
+        }
+    }
+    Ok(cli)
+}
+
+fn parse_number(s: &str, name: &str) -> Result<f32, String> {
+    s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("{name} needs a number, got '{s}'"))
+}
+
+/// A whole number of at least 1.
+fn parse_count(s: &str, name: &str) -> Result<usize, String> {
+    s.parse::<usize>().ok().filter(|&n| n > 0).ok_or(format!("{name} needs a whole number above 0, got '{s}'"))
+}
+
+fn parse_size(s: &str) -> Result<(usize, usize), String> {
+    let err = || format!("--size needs WIDTHxHEIGHT like 1280x720, got '{s}'");
+    let (w, h) = s.split_once('x').ok_or_else(err)?;
+    let (w, h) = (parse_count(w, "--size").map_err(|_| err())?, parse_count(h, "--size").map_err(|_| err())?);
+    if w > 8192 || h > 8192 {
+        return Err(format!("--size is limited to 8192x8192, got '{s}'"));
+    }
+    Ok((w, h))
+}
+
+fn parse_vec3(s: &str) -> Result<Vec3, String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    let [x, y, z] = parts[..] else { return Err(format!("expected X,Y,Z like 0,3,9, got '{s}'")) };
+    Ok(Vec3::new(parse_number(x, "X")?, parse_number(y, "Y")?, parse_number(z, "Z")?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_str(s: &str) -> Result<Cli, String> {
+        parse(s.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn no_arguments_opens_the_window_with_defaults() {
+        assert_eq!(parse_str("").unwrap(), Cli::default());
+    }
+
+    #[test]
+    fn shot_with_options() {
+        let cli = parse_str("shot out.png --size 320x200 --camera 1,2,3 --look 0,1,0 --time 2.5 --no-aa").unwrap();
+        assert_eq!(cli.command, Command::Shot { path: "out.png".into() });
+        assert_eq!((cli.width, cli.height), (320, 200));
+        assert_eq!(cli.camera, Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
+        assert_eq!(cli.time, 2.5);
+        assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn options_may_come_before_the_command() {
+        let cli = parse_str("--threads 2 --frames 10 bench").unwrap();
+        assert_eq!((cli.command, cli.threads, cli.frames), (Command::Bench, Some(2), 10));
+    }
+
+    #[test]
+    fn bad_input_gives_a_clear_error() {
+        for (args, wanted) in [
+            ("shot", "shot needs a value"),
+            ("--size 100", "WIDTHxHEIGHT"),
+            ("--size 0x10", "WIDTHxHEIGHT"),
+            ("--camera 1,2", "X,Y,Z"),
+            ("--threads 0", "above 0"),
+            ("--threads 5000", "limited to 1024"),
+            ("--time abc", "--time needs a number"),
+            ("--frobnicate", "unknown argument"),
+            ("bench shot x.png", "unknown argument 'shot'"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
+    }
+
+    #[test]
+    fn arguments_that_are_not_text_give_an_error_not_a_crash() {
+        #[cfg(windows)]
+        let bad = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
+        #[cfg(unix)]
+        let bad = std::os::unix::ffi::OsStrExt::from_bytes(&[0xff]).to_os_string();
+        let err = parse_os(["--obj".into(), bad]).unwrap_err();
+        assert!(err.contains("not valid text"), "{err}");
+        assert_eq!(parse_os(["bench".into()]).unwrap().command, Command::Bench);
+    }
+}
