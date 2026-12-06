@@ -10,8 +10,8 @@ renderer that draws the exact same picture on the processor alone.
 ![The demo world: a spinning cube, a red sphere, a gold ring and a mirror ball on a checkered floor, with sun shadows and a hazy sky](docs/screenshot.png)
 
 On an RTX 3060 Ti the window runs the demo world above at **the monitor's full
-refresh rate (120 frames per second) while using 0.3% of the processor**. Left
-uncapped it draws about **7,000 frames per second at 1280x720**. The processor
+refresh rate (120 frames per second) while using 1 to 3% of the processor**. Left
+uncapped it draws about **4,700 frames per second at 1280x720**. The processor
 renderer does about 60 frames per second on an Intel i5-12600KF using all 16
 threads.
 
@@ -205,8 +205,10 @@ The graphics card follows the same steps, written as shaders
 (`src/gpu/shaders.hlsl`): a shadow pass from the sun, the scene with the same
 lighting, the sky behind everything, and the same edge smoothing. The
 processor only works out where each object is and hands that over, so it
-stays almost idle. The window waits for the monitor between frames, and a
-fixed 60-steps-a-second clock moves the camera, so movement is the same at any
+stays almost idle. Each frame waits until the monitor can take it and only
+then reads the keys and mouse, so what you press is on screen about 17 ms
+later on a 120 Hz monitor (42 ms without that wait). A fixed
+60-steps-a-second clock moves the camera, so movement is the same at any
 frame rate.
 
 The processor renderer stays as the reference: `cargo test --release --test gpu`
