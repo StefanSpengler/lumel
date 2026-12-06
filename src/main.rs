@@ -1,11 +1,12 @@
 //! The rust3d app: a window to fly around the demo world, plus headless
-//! commands (`headless.rs`) that print exactly one JSON line on stdout, so
+//! commands (`headless.rs`, `play.rs`) that print exactly one JSON line on stdout, so
 //! scripts and other tools can read the result. Exit codes: 0 = ok,
 //! 1 = runtime error (e.g. unreadable file), 2 = bad arguments.
 
 mod cli;
 mod headless;
 mod json;
+mod play;
 mod window;
 
 use cli::{Cli, Command};
@@ -66,7 +67,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let camera = start_camera(cli, &scene, renderer.settings.threads)?;
     match &cli.command {
-        Command::Window => window::run(&scene, &mut renderer, camera)?,
+        Command::Window => window::run(&scene, &mut renderer, camera, cli.time)?,
+        Command::Play { script } => play::run(&scene, cli, script, camera, renderer.settings)?,
         Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
         Command::Bench => headless::bench(&scene, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),

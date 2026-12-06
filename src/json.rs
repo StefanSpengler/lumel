@@ -47,6 +47,20 @@ impl JsonLine {
         self.raw(key, &format!("[{}]", items.join(",")))
     }
 
+    /// An array of strings.
+    pub fn strs(self, key: &str, values: &[&str]) -> Self {
+        let items: Vec<String> = values.iter().map(|v| quote(v)).collect();
+        self.raw(key, &format!("[{}]", items.join(",")))
+    }
+
+    /// A string, or `null` when there is none.
+    pub fn opt_str(self, key: &str, value: Option<&str>) -> Self {
+        match value {
+            Some(v) => self.str(key, v),
+            None => self.null(key),
+        }
+    }
+
     pub fn null(self, key: &str) -> Self {
         self.raw(key, "null")
     }
@@ -119,6 +133,9 @@ mod tests {
         assert_eq!(line, r#"{"p":[1.00,-0.50],"list":[{"box":[1,2],"none":null},{"box":[1,2],"none":null}]}"#);
         assert_eq!(JsonLine::start().num("x", f64::NAN).finish(), r#"{"x":null}"#);
         assert_eq!(array(Vec::new()), "[]");
+        let words =
+            JsonLine::start().strs("k", &["W", "a\"b"]).strs("e", &[]).opt_str("n", None).opt_str("s", Some("x"));
+        assert_eq!(words.finish(), r#"{"k":["W","a\"b"],"e":[],"n":null,"s":"x"}"#);
     }
 
     #[test]

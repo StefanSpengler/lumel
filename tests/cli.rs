@@ -169,6 +169,69 @@ fn frame_points_the_camera_at_an_object_by_name() {
     assert!(stderr.contains("no object 'teapot'") && stderr.contains("1 red sphere"), "{stderr}");
 }
 
+/// A file in the temp folder, unique to this test run, removed when dropped.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new(name: &str) -> Self {
+        TempFile(std::env::temp_dir().join(format!("rust3d_{}_{name}", std::process::id())))
+    }
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
+}
+
+#[test]
+fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
+    let script = TempFile::new("fly.txt");
+    std::fs::write(
+        &script.0,
+        "# fly forward, look around\nhold W 30\nturn 90 0 30\nhold W Shift 30\npress V\nwait 2\n",
+    )
+    .unwrap();
+    let mut runs = Vec::new();
+    for run in 0..2 {
+        let (trace, film) = (TempFile::new(&format!("trace{run}.jsonl")), TempFile::new(&format!("film{run}.png")));
+        let args = ["play", script.path(), "--trace", trace.path(), "--film", film.path(), "--size", "320x180"];
+        let out = rust3d(&args);
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
+        let keys = ["command", "script", "frames", "seconds", "start", "end", "looking", "travelled", "trace", "film"];
+        assert_eq!(json_keys(&stdout), [&keys[..], &["problems", "flags"]].concat());
+        assert!(stdout.contains(r#""frames":92,"seconds":1.53,"#), "{stdout}");
+        let trace_text = std::fs::read_to_string(&trace.0).unwrap();
+        assert_eq!(trace_text.lines().count(), 93, "one line per frame, the start included");
+        assert!(trace_text.lines().nth(61).unwrap().contains(r#""keys":["W","Shift"],"pressed":[]"#));
+        assert!(trace_text.lines().nth(91).unwrap().contains(r#""keys":[],"pressed":["V"]"#));
+        // The two runs write to different files; everything else must match.
+        let json_path = |f: &TempFile| f.path().replace('\\', "\\\\");
+        let stdout = stdout.replace(&json_path(&trace), "TRACE").replace(&json_path(&film), "FILM");
+        runs.push((stdout, trace_text, std::fs::read(&film.0).unwrap()));
+    }
+    assert!(runs[0] == runs[1], "the same script gives the same result every time");
+}
+
+#[test]
+fn play_flags_flying_through_the_floor_and_names_bad_lines() {
+    let script = TempFile::new("down.txt");
+    std::fs::write(&script.0, "hold Q 60\n").unwrap();
+    let out = rust3d(&["play", script.path()]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""kind":"through","object":24,"name":"floor","#), "{stdout}");
+
+    std::fs::write(&script.0, "wait 5\nhold W forever\n").unwrap();
+    let out = rust3d(&["play", script.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("line 2: hold needs a whole number"));
+}
+
 #[test]
 fn bad_arguments_exit_with_code_2_and_show_usage() {
     let out = rust3d(&["--size", "huge"]);

@@ -12,11 +12,14 @@
 //! - [`render`] how it becomes pixels: shadows, rasterizer, shading, sky, post,
 //!   debug views, and `inspect` (what the camera sees of each object)
 //! - [`framing`] pointing the camera at one object from a clear side
+//! - [`control`] moving the camera from input in fixed steps, input scripts,
+//!   and the motion check
 //! - [`png`]    saving images
 //! - [`demo`]   the demo world used by the app and the tests
 
 pub mod camera;
 pub mod canvas;
+pub mod control;
 pub mod demo;
 pub mod doctor;
 pub mod framing;

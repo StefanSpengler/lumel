@@ -12,6 +12,8 @@ usage:
   rust3d bench [options]           render frames, print one JSON line
   rust3d inspect [options]         what the camera sees of every object, as one JSON line
   rust3d doctor [options]          warnings for things that will draw wrong, as one JSON line
+  rust3d play SCRIPT [options]     run an input script (see the script format in README.md),
+                                   check the camera path for jumps and clipping, one JSON line
   rust3d help                      show this text
 
 options:
@@ -20,8 +22,10 @@ options:
   --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
   --frame OBJECT      point the camera at an object (index or name) from a side where
                       it is not hidden; --camera then only hints the side. Not for bench
-  --time SECONDS      animation time for shot, inspect and doctor (default 1)
+  --time SECONDS      animation time (at the start, for the window and play) (default 1)
   --pixel X,Y         inspect only: also say what pixel X,Y shows
+  --trace FILE        play only: write where the camera is at every frame, one JSON line each
+  --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -34,7 +38,8 @@ window controls:
   W A S D  move    Space / Q  up / down    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
   F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
-  P  pause    F2  save screenshot.png    Esc  quit";
+  P  pause    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
+  Esc  quit";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -43,6 +48,7 @@ pub enum Command {
     Bench,
     Inspect,
     Doctor,
+    Play { script: String },
     Help,
 }
 
@@ -65,6 +71,10 @@ pub struct Cli {
     pub pixel: Option<(usize, usize)>,
     /// Object (index or name) to point the camera at.
     pub frame: Option<String>,
+    /// File for `play` to write the camera of every frame to.
+    pub trace: Option<String>,
+    /// Picture file for `play`'s filmstrip.
+    pub film: Option<String>,
 }
 
 impl Default for Cli {
@@ -85,6 +95,8 @@ impl Default for Cli {
             boxes: false,
             pixel: None,
             frame: None,
+            trace: None,
+            film: None,
         }
     }
 }
@@ -113,6 +125,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "bench" if no_command_yet => cli.command = Command::Bench,
             "inspect" if no_command_yet => cli.command = Command::Inspect,
             "doctor" if no_command_yet => cli.command = Command::Doctor,
+            "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => cli.command = Command::Help,
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
@@ -139,11 +152,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--boxes" => cli.boxes = true,
             "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
             "--frame" => cli.frame = Some(value("--frame")?),
+            "--trace" => cli.trace = Some(value("--trace")?),
+            "--film" => cli.film = Some(value("--film")?),
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
     if cli.frame.is_some() && cli.look.is_some() {
         return Err("--frame and --look both choose what to look at; use one of them".into());
+    }
+    if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
+        return Err("--trace and --film only work with play".into());
+    }
+    if cli.film.is_some() && (cli.width < 4 || cli.height < 4) {
+        return Err(format!("--film needs a --size of at least 4x4, got {}x{}", cli.width, cli.height));
     }
     if let Some((x, y)) = cli.pixel {
         if x >= cli.width || y >= cli.height {
@@ -214,6 +235,15 @@ mod tests {
         assert_eq!((cli.command, cli.frame.as_deref()), (Command::Doctor, Some("red sphere")));
         assert!(parse_str("shot x.png --frame").unwrap_err().contains("--frame needs a value"));
         assert!(parse_str("shot x.png --frame 3 --look 0,0,0").unwrap_err().contains("use one of them"));
+    }
+
+    #[test]
+    fn play_with_a_trace_and_a_film() {
+        let cli = parse_str("play run.txt --trace t.jsonl --film f.png").unwrap();
+        assert_eq!(cli.command, Command::Play { script: "run.txt".into() });
+        assert_eq!((cli.trace.as_deref(), cli.film.as_deref()), (Some("t.jsonl"), Some("f.png")));
+        assert!(parse_str("shot x.png --film f.png").unwrap_err().contains("only work with play"));
+        assert!(parse_str("play run.txt --film f.png --size 3x3").unwrap_err().contains("at least 4x4"));
     }
 
     #[test]

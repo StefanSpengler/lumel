@@ -124,7 +124,7 @@ fn pixel_json(report: &Inspection, scene: &Scene, x: usize, y: usize) -> String 
     .finish()
 }
 
-fn xyz(v: Vec3) -> [f64; 3] {
+pub fn xyz(v: Vec3) -> [f64; 3] {
     [v.x as f64, v.y as f64, v.z as f64]
 }
 
