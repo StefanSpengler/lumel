@@ -14,6 +14,7 @@ usage:
   rust3d doctor [options]          warnings for things that will draw wrong, as one JSON line
   rust3d play SCRIPT [options]     run an input script (see the script format in README.md),
                                    check the camera path for jumps and clipping, one JSON line
+  rust3d diff A.png B.png [options]  how two pictures differ, as one JSON line
   rust3d help                      show this text
 
 options:
@@ -26,6 +27,8 @@ options:
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --trace FILE        play only: write where the camera is at every frame, one JSON line each
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
+  --out FILE.png      diff only: save a picture with the different pixels in red
+  --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
   --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -49,8 +52,12 @@ pub enum Command {
     Inspect,
     Doctor,
     Play { script: String },
+    Diff { a: String, b: String },
     Help,
 }
+
+/// Channel differences `diff` ignores unless told otherwise.
+pub const DEFAULT_TOLERANCE: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cli {
@@ -75,6 +82,10 @@ pub struct Cli {
     pub trace: Option<String>,
     /// Picture file for `play`'s filmstrip.
     pub film: Option<String>,
+    /// Picture file for `diff`'s red differences.
+    pub out: Option<String>,
+    /// `diff`'s tolerance, if given.
+    pub tolerance: Option<u8>,
 }
 
 impl Default for Cli {
@@ -97,6 +108,8 @@ impl Default for Cli {
             frame: None,
             trace: None,
             film: None,
+            out: None,
+            tolerance: None,
         }
     }
 }
@@ -126,6 +139,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "inspect" if no_command_yet => cli.command = Command::Inspect,
             "doctor" if no_command_yet => cli.command = Command::Doctor,
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
+            "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => cli.command = Command::Help,
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
@@ -154,6 +168,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--frame" => cli.frame = Some(value("--frame")?),
             "--trace" => cli.trace = Some(value("--trace")?),
             "--film" => cli.film = Some(value("--film")?),
+            "--out" => cli.out = Some(value("--out")?),
+            "--tolerance" => {
+                let n = value("--tolerance")?;
+                cli.tolerance =
+                    Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
@@ -162,6 +182,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
         return Err("--trace and --film only work with play".into());
+    }
+    if !matches!(cli.command, Command::Diff { .. }) && (cli.out.is_some() || cli.tolerance.is_some()) {
+        return Err("--out and --tolerance only work with diff".into());
     }
     if cli.film.is_some() && (cli.width < 4 || cli.height < 4) {
         return Err(format!("--film needs a --size of at least 4x4, got {}x{}", cli.width, cli.height));
@@ -244,6 +267,16 @@ mod tests {
         assert_eq!((cli.trace.as_deref(), cli.film.as_deref()), (Some("t.jsonl"), Some("f.png")));
         assert!(parse_str("shot x.png --film f.png").unwrap_err().contains("only work with play"));
         assert!(parse_str("play run.txt --film f.png --size 3x3").unwrap_err().contains("at least 4x4"));
+    }
+
+    #[test]
+    fn diff_two_pictures() {
+        let cli = parse_str("diff a.png b.png --out d.png --tolerance 0").unwrap();
+        assert_eq!(cli.command, Command::Diff { a: "a.png".into(), b: "b.png".into() });
+        assert_eq!((cli.out.as_deref(), cli.tolerance), (Some("d.png"), Some(0)));
+        assert!(parse_str("diff a.png").unwrap_err().contains("diff needs a value"));
+        assert!(parse_str("diff a.png b.png --tolerance 300").unwrap_err().contains("0 to 255"));
+        assert!(parse_str("shot x.png --out d.png").unwrap_err().contains("only work with diff"));
     }
 
     #[test]

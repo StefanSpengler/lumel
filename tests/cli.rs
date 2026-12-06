@@ -233,6 +233,31 @@ fn play_flags_flying_through_the_floor_and_names_bad_lines() {
 }
 
 #[test]
+fn diff_says_how_two_pictures_differ_and_draws_where() {
+    let (a, b, red) = (TempFile::new("a.png"), TempFile::new("b.png"), TempFile::new("red.png"));
+    for (file, time) in [(&a, "1"), (&b, "1.05")] {
+        assert!(rust3d(&["shot", file.path(), "--size", "160x90", "--time", time]).status.success());
+    }
+    let out = rust3d(&["diff", a.path(), a.path()]);
+    assert!(String::from_utf8(out.stdout).unwrap().contains(r#""same":true,"different":0,"#));
+
+    let out = rust3d(&["diff", a.path(), b.path(), "--out", red.path()]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let keys =
+        ["command", "a", "b", "width", "height", "tolerance", "same", "different", "percent", "max", "mean", "area"];
+    assert_eq!(json_keys(&stdout), [&keys[..], &["out"]].concat());
+    assert!(stdout.contains(r#""same":false"#), "the objects spin between the two times: {stdout}");
+    assert_eq!(&std::fs::read(&red.0).unwrap()[..4], b"\x89PNG");
+
+    let small = TempFile::new("small.png");
+    assert!(rust3d(&["shot", small.path(), "--size", "16x9"]).status.success());
+    let out = rust3d(&["diff", a.path(), small.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is 160x90 but"));
+}
+
+#[test]
 fn bad_arguments_exit_with_code_2_and_show_usage() {
     let out = rust3d(&["--size", "huge"]);
     assert_eq!(out.status.code(), Some(2));

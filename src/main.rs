@@ -51,9 +51,16 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<(), Failure> {
-    if cli.command == Command::Help {
-        println!("{}", cli::USAGE);
-        return Ok(());
+    match &cli.command {
+        Command::Help => {
+            println!("{}", cli::USAGE);
+            return Ok(());
+        }
+        Command::Diff { a, b } => {
+            let tolerance = cli.tolerance.unwrap_or(cli::DEFAULT_TOLERANCE);
+            return Ok(headless::diff(a, b, cli.out.as_deref(), tolerance)?);
+        }
+        _ => {}
     }
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
     let scene = demo::build_scene(extra);
@@ -73,7 +80,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Bench => headless::bench(&scene, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),
         Command::Doctor => headless::doctor(&scene, &camera, cli.time),
-        Command::Help => unreachable!("handled above"),
+        Command::Help | Command::Diff { .. } => unreachable!("handled above"),
     }
     Ok(())
 }

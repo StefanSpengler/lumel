@@ -14,11 +14,13 @@
 //! - [`framing`] pointing the camera at one object from a clear side
 //! - [`control`] moving the camera from input in fixed steps, input scripts,
 //!   and the motion check
-//! - [`png`]    saving images
+//! - [`png`]    saving and reading pictures
+//! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
 
 pub mod camera;
 pub mod canvas;
+pub mod compare;
 pub mod control;
 pub mod demo;
 pub mod doctor;

@@ -3,6 +3,7 @@
 
 use crate::json::{self, JsonLine};
 use rust3d::camera::Camera;
+use rust3d::compare;
 use rust3d::demo;
 use rust3d::doctor::{self, Warning};
 use rust3d::math::Vec3;
@@ -54,6 +55,36 @@ pub fn inspect(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f3
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
     println!("{}", line.finish());
+}
+
+/// Prints how two pictures differ, and saves the red differences if asked.
+pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Result<(), String> {
+    let (a, b) = (png::load(a_path)?, png::load(b_path)?);
+    if (a.width, a.height) != (b.width, b.height) {
+        return Err(format!("{a_path} is {}x{} but {b_path} is {}x{}", a.width, a.height, b.width, b.height));
+    }
+    let d = compare::compare(&a.pixels, &b.pixels, a.width, tolerance);
+    if let Some(path) = out {
+        png::save(path, a.width, a.height, &compare::highlight(&a.pixels, &b.pixels, tolerance))?;
+    }
+    let line = JsonLine::start()
+        .str("command", "diff")
+        .str("a", a_path)
+        .str("b", b_path)
+        .int("width", a.width)
+        .int("height", a.height)
+        .int("tolerance", tolerance as usize)
+        .bool("same", d.different == 0)
+        .int("different", d.different)
+        .num("percent", 100.0 * d.different as f64 / a.pixels.len() as f64)
+        .int("max", d.max as usize)
+        .num("mean", d.mean);
+    let line = match d.area {
+        Some(area) => line.ints("area", &area),
+        None => line.null("area"),
+    };
+    println!("{}", line.opt_str("out", out).finish());
+    Ok(())
 }
 
 /// Prints every doctor warning for the scene and camera.
