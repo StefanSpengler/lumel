@@ -130,8 +130,9 @@ press V              # next debug view, on the next frame
 wait 1
 ```
 
-Also: `camera X Y Z YAW PITCH`, `time SECONDS` and `paused` at the top to set
-the start, and `hold KEYS turn RIGHT UP N` to do both at once. A wrong line is
+Also: `camera X Y Z YAW PITCH`, `time SECONDS`, `paused`, `view NAME` and
+`shadows on|off` (likewise `antialias` and `boxes`) at the top to set the
+start, and `hold KEYS turn RIGHT UP N` to do both at once. A wrong line is
 reported by its number.
 
 ```
