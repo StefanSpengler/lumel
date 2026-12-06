@@ -20,18 +20,31 @@ pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, 
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
     let size = (renderer.width(), renderer.height());
-    shot_line(scene, camera, time, path, describe(size, &renderer.settings, None), stats, ms);
+    shot_line(scene, camera, time, path, describe(size, &renderer.settings, None), stats, true, ms);
     Ok(())
 }
 
-fn shot_line(scene: &Scene, camera: &Camera, time: f32, path: &str, settings: JsonLine, stats: FrameStats, ms: f64) {
+/// `counted`: the renderer counted triangles on screen and pixels shaded
+/// (the CPU does; the graphics card doesn't, so they print as null).
+#[allow(clippy::too_many_arguments)]
+fn shot_line(
+    scene: &Scene,
+    camera: &Camera,
+    time: f32,
+    path: &str,
+    settings: JsonLine,
+    stats: FrameStats,
+    counted: bool,
+    ms: f64,
+) {
     let line = JsonLine::start().str("command", "shot").str("file", path).append(settings);
-    let line = viewpoint(line, scene, camera, time)
-        .int("triangles", stats.triangles)
-        .int("on_screen", stats.on_screen)
-        .int("pixels_shaded", stats.pixels_shaded)
-        .num("ms", ms);
-    println!("{}", pass_times(line, stats.ms).finish());
+    let line = viewpoint(line, scene, camera, time).int("triangles", stats.triangles);
+    let line = if counted {
+        line.int("on_screen", stats.on_screen).int("pixels_shaded", stats.pixels_shaded)
+    } else {
+        line.null("on_screen").null("pixels_shaded")
+    };
+    println!("{}", pass_times(line.num("ms", ms), stats.ms).finish());
 }
 
 /// `shot` on the graphics card. `ms` is the wall time of the frame
@@ -40,13 +53,13 @@ fn shot_line(scene: &Scene, camera: &Camera, time: f32, path: &str, settings: Js
 pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
     let start = Instant::now();
     let mut stats = gpu.render(scene, camera, time)?;
-    stats.ms = gpu.finish().unwrap_or_default();
+    stats.ms = gpu.finish()?.unwrap_or_default();
     let pixels = gpu.pixels()?;
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     report_debug_messages(gpu);
     png::save(path, gpu.width(), gpu.height(), &pixels)?;
     let size = (gpu.width(), gpu.height());
-    shot_line(scene, camera, time, path, describe(size, &gpu.settings, Some(gpu.adapter())), stats, ms);
+    shot_line(scene, camera, time, path, describe(size, &gpu.settings, Some(gpu.adapter())), stats, false, ms);
     Ok(())
 }
 
@@ -72,28 +85,20 @@ pub fn bench(scene: &Scene, renderer: &mut Renderer, frames: usize) {
 pub fn bench_gpu(scene: &Scene, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
     // One frame first so mesh uploads and shader warm-up aren't timed.
     gpu.render(scene, &demo::orbit_camera(0.0), 0.0)?;
-    gpu.finish();
+    gpu.finish()?;
+    gpu.take_average_times();
     let start = Instant::now();
-    let (mut triangles, mut total, mut timed) = (0, PassTimes::default(), 0);
+    let mut triangles = 0;
     for i in 0..frames {
         let time = i as f32 / 60.0;
         triangles = gpu.render(scene, &demo::orbit_camera(time), time)?.triangles;
-        if let Some(t) = gpu.times() {
-            total += t;
-            timed += 1;
-        }
     }
-    gpu.finish();
+    gpu.finish()?;
     let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
     report_debug_messages(gpu);
     let size = (gpu.width(), gpu.height());
-    bench_line(
-        frames,
-        describe(size, &gpu.settings, Some(gpu.adapter())),
-        triangles,
-        ms,
-        total.divided(timed.max(1) as f32),
-    );
+    let times = gpu.take_average_times().unwrap_or_default();
+    bench_line(frames, describe(size, &gpu.settings, Some(gpu.adapter())), triangles, ms, times);
     Ok(())
 }
 

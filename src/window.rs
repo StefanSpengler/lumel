@@ -6,8 +6,9 @@
 //!
 //! The game loop: handle the window's messages, run as many fixed 60 Hz
 //! steps as real time asks for, draw one frame (on the graphics card, or on
-//! the processor with `--cpu`), and present it. With vsync, presenting waits
-//! for the monitor, so the processor sleeps between frames instead of
+//! the processor with `--cpu`), and present it. On the graphics card each
+//! frame first waits until the window can take it, and with vsync presenting
+//! waits for the monitor, so the processor sleeps between frames instead of
 //! spinning. `--seconds N` closes after N seconds and prints a JSON report.
 
 use crate::cli::{Backend, Cli};
@@ -19,7 +20,7 @@ use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP,
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::Renderer;
 use lumel::scene::Scene;
-use lumel::sys::win32::{process_cpu_seconds, vk};
+use lumel::sys::win32::{process_cpu_seconds, vk, INFINITE};
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -74,10 +75,27 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
     let (mut lag, mut last_frame) = (0.0f32, Instant::now());
     let mut title = TitleClock::new();
     let mut report = Report::new();
+    let mut visible = true;
 
     'frames: loop {
+        // Seconds left of a `--seconds` run; checked first so a minimized window quits too.
+        let left = cli.seconds.map(|s| s as f64 - report.elapsed());
+        if left.is_some_and(|l| l <= 0.0) {
+            break;
+        }
+        if visible && !window.minimized() && cpu.is_none() {
+            // Sleep until the window can take a frame, then read input: the least lag.
+            // Not for --cpu: its 16 ms frames would then miss every other refresh.
+            gpu.wait_for_window();
+        }
+        // Minimized, sleep until something happens (or the run's time is up).
+        let wait_ms = match (window.minimized(), left) {
+            (false, _) => 0,
+            (true, None) => INFINITE,
+            (true, Some(l)) => (l * 1000.0).ceil().max(1.0) as u32,
+        };
         let mut screenshot = false;
-        for event in window.poll(window.minimized()) {
+        for event in window.poll(wait_ms) {
             match event {
                 Event::Close => break 'frames,
                 Event::Key { code: vk::ESCAPE, down: true, .. } => break 'frames,
@@ -180,7 +198,8 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                 Err(e) => eprintln!("{e}"),
             }
         }
-        if !gpu.present(cli.vsync)? {
+        visible = gpu.present(cli.vsync)?;
+        if !visible {
             // Covered up completely: don't spin while nobody can see it.
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
@@ -207,9 +226,6 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                     None => String::new(),
                 },
             ));
-        }
-        if cli.seconds.is_some_and(|s| report.elapsed() >= s as f64) {
-            break;
         }
     }
     if let Some(script) = recording {

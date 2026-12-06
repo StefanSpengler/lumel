@@ -1,17 +1,22 @@
 //! DXGI: the graphics card's name, and the swap chain that puts finished
-//! frames on a window (slots from `dxgi.h` and `dxgi1_2.h`).
+//! frames on a window (slots from `dxgi.h`, `dxgi1_2.h` and `dxgi1_3.h`).
 
 use super::com::{check, create, Com, Guid, HResult};
 use super::d3d11::{Device, SampleDesc, Texture2d, IID_TEXTURE2D};
+use super::win32::{CloseHandle, WaitForSingleObjectEx};
 use std::ffi::c_void;
 
 const IID_DXGI_DEVICE: Guid =
     Guid { data1: 0x54ec77fa, data2: 0x1377, data3: 0x44e6, data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c] };
 const IID_FACTORY2: Guid =
     Guid { data1: 0x50c83a1c, data2: 0xe072, data3: 0x4c48, data4: [0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0] };
+const IID_SWAP_CHAIN2: Guid =
+    Guid { data1: 0xa8be2ac4, data2: 0x199f, data3: 0x4946, data4: [0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7] };
 
 const USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
 const SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
+/// The swap chain gives a handle that is signaled when it can take a new frame.
+const FLAG_FRAME_LATENCY_WAITABLE_OBJECT: u32 = 64;
 const MWA_NO_ALT_ENTER: u32 = 1 << 1;
 /// `Present` flag: only check whether the window can show a frame.
 pub const PRESENT_TEST: u32 = 1;
@@ -68,8 +73,17 @@ pub fn adapter_name(device: &Device) -> Result<(String, usize), String> {
 }
 
 /// Frames shown on a window, flip model: the GPU draws into one buffer
-/// while the window shows the other.
-pub struct SwapChain(Com);
+/// while the window shows the other. At most one frame waits to be shown,
+/// and [`SwapChain::wait`] blocks until there is room for the next, so the
+/// CPU starts a frame (and reads input) as late as possible.
+pub struct SwapChain {
+    com: Com,
+    /// Signaled when the swap chain can take another frame.
+    ready: *mut c_void,
+}
+
+// The handle is a kernel object; any thread may wait on it.
+unsafe impl Send for SwapChain {}
 
 impl SwapChain {
     /// # Safety
@@ -93,7 +107,7 @@ impl SwapChain {
             scaling: 0,
             swap_effect: SWAP_EFFECT_FLIP_DISCARD,
             alpha_mode: 0,
-            flags: 0,
+            flags: FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
         };
         let chain = create("CreateSwapChainForHwnd", |out| unsafe {
             com_call!(
@@ -117,13 +131,26 @@ impl SwapChain {
         })?;
         // Alt+Enter would switch to exclusive fullscreen, which this engine doesn't handle.
         unsafe { com_call!(factory, 8, fn(*mut c_void, u32) -> HResult, hwnd, MWA_NO_ALT_ENTER) };
-        Ok(SwapChain(chain))
+        // IDXGISwapChain2: SetMaximumFrameLatency (31), GetFrameLatencyWaitableObject (33).
+        let chain2 = chain.query(&IID_SWAP_CHAIN2)?;
+        check(unsafe { com_call!(chain2, 31, fn(u32) -> HResult, 1) }, "IDXGISwapChain2::SetMaximumFrameLatency")?;
+        let ready = unsafe { com_call!(chain2, 33, fn() -> *mut c_void) };
+        if ready.is_null() {
+            return Err("IDXGISwapChain2::GetFrameLatencyWaitableObject gave no handle".into());
+        }
+        Ok(SwapChain { com: chain, ready })
+    }
+
+    /// Waits until the swap chain can take another frame, at most `timeout_ms`
+    /// (it may never signal while the window can't be seen).
+    pub fn wait(&self, timeout_ms: u32) {
+        unsafe { WaitForSingleObjectEx(self.ready, timeout_ms, 1) };
     }
 
     /// The buffer to draw the next frame into.
     pub fn back_buffer(&self) -> Result<Texture2d, String> {
         create("IDXGISwapChain::GetBuffer", |out| unsafe {
-            com_call!(self.0, 9, fn(u32, *const Guid, *mut *mut c_void) -> HResult, 0, &IID_TEXTURE2D, out)
+            com_call!(self.com, 9, fn(u32, *const Guid, *mut *mut c_void) -> HResult, 0, &IID_TEXTURE2D, out)
         })
         .map(Texture2d)
     }
@@ -132,15 +159,23 @@ impl SwapChain {
     /// (vsync), 0 shows it at once. Returns the raw result: `STATUS_OCCLUDED`
     /// when the window can't be seen.
     pub fn present(&self, sync_interval: u32, flags: u32) -> HResult {
-        unsafe { com_call!(self.0, 8, fn(u32, u32) -> HResult, sync_interval, flags) }
+        unsafe { com_call!(self.com, 8, fn(u32, u32) -> HResult, sync_interval, flags) }
     }
 
     /// Resizes the buffers after the window changed size. Every view of the
     /// old back buffer must be released first.
     pub fn resize(&self, width: u32, height: u32) -> Result<(), String> {
+        // The flags must match the ones the swap chain was made with.
+        let flags = FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         check(
-            unsafe { com_call!(self.0, 13, fn(u32, u32, u32, u32, u32) -> HResult, 0, width, height, 0, 0) },
+            unsafe { com_call!(self.com, 13, fn(u32, u32, u32, u32, u32) -> HResult, 0, width, height, 0, flags) },
             "IDXGISwapChain::ResizeBuffers",
         )
+    }
+}
+
+impl Drop for SwapChain {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.ready) };
     }
 }

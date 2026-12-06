@@ -140,13 +140,13 @@ impl Window {
         unsafe { SetWindowTextW(self.hwnd, wide(title).as_ptr()) };
     }
 
-    /// Handles every waiting message and returns what happened. With `wait`
-    /// it first sleeps until a message arrives (used while minimized, so a
-    /// hidden window costs no processor time).
-    pub fn poll(&self, wait: bool) -> Vec<Event> {
+    /// Handles every waiting message and returns what happened. It first
+    /// sleeps until a message arrives or `wait_ms` pass (0: don't sleep,
+    /// [`INFINITE`]: no limit), so a minimized window costs no processor time.
+    pub fn poll(&self, wait_ms: u32) -> Vec<Event> {
         unsafe {
-            if wait {
-                WaitMessage();
+            if wait_ms > 0 {
+                MsgWaitForMultipleObjects(0, null(), 0, wait_ms, QS_ALLINPUT);
             }
             let mut msg: Msg = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -162,6 +162,6 @@ impl Drop for Window {
     fn drop(&mut self) {
         unsafe { DestroyWindow(self.hwnd) };
         // DestroyWindow queues a few last messages; handle them so nothing is left behind.
-        let _ = self.poll(false);
+        let _ = self.poll(0);
     }
 }

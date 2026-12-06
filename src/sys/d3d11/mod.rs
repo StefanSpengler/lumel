@@ -240,6 +240,15 @@ pub struct TimestampDisjoint {
     pub disjoint: i32,
 }
 
+/// What a query's answer is copied into, byte by byte ([`Context::query_data`]).
+///
+/// # Safety
+/// Every bit pattern must be a valid value: plain numbers only, no
+/// references, enums or `bool`s.
+pub unsafe trait QueryAnswer: Default + Copy {}
+unsafe impl QueryAnswer for u64 {}
+unsafe impl QueryAnswer for TimestampDisjoint {}
+
 /// One message from the debug layer (`D3D11_MESSAGE`).
 #[repr(C)]
 pub struct Message {

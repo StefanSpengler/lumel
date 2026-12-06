@@ -1,5 +1,5 @@
 //! lumel: a small 3D engine written from scratch, with no dependencies. The
-//! graphics card draws the window through Direct3D 11 ([`gpu`]); the CPU
+//! graphics card draws the window through Direct3D 11 (`gpu`, Windows); the CPU
 //! renderer ([`render`]) draws the same pictures exactly and on any machine,
 //! and is the reference the card is tested against.
 //!

@@ -30,7 +30,13 @@ fn gpu_picture(gpu: &mut GpuRenderer) -> Vec<u32> {
 }
 
 fn open(settings: RenderSettings, software: bool) -> GpuRenderer {
-    GpuRenderer::headless(W, H, settings, GpuOptions { software, debug: false }).expect("a device opens")
+    let gpu = GpuRenderer::headless(W, H, settings, GpuOptions { software, debug: false }).expect("a device opens");
+    // Without a working graphics card the hardware tests quietly run on WARP;
+    // LUMEL_EXPECT_GPU=1 (set by verify.ps1 on a PC with one) makes that a failure.
+    if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
+        assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
+    }
+    gpu
 }
 
 /// How far the card may be from the CPU: the share of pixels off by more
@@ -92,8 +98,14 @@ fn a_resized_renderer_draws_like_a_new_one() {
 fn the_debug_layer_reports_nothing() {
     // Without the Windows "Graphics Tools" feature the layer is missing, the
     // device opens without it, and there is simply nothing to report.
+    // More frames than the timer keeps in flight, so reused queries are covered too.
     let options = GpuOptions { software: false, debug: true };
     let mut gpu = GpuRenderer::headless(W, H, settings(View::Lit, true), options).unwrap();
+    let scene = demo::build_scene(None);
+    for i in 0..20 {
+        gpu.render(&scene, &demo::orbit_camera(i as f32 / 60.0), i as f32 / 60.0).unwrap();
+    }
+    gpu.finish().unwrap();
     gpu_picture(&mut gpu);
     assert_eq!(gpu.debug_messages(), Vec::<String>::new());
 }

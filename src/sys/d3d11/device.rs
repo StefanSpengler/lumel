@@ -74,7 +74,15 @@ pub struct Device {
 }
 
 impl Device {
+    /// A buffer, optionally filled from `data` (at least `desc.byte_width` bytes).
     pub fn buffer(&self, desc: &BufferDesc, data: Option<&[u8]>) -> Result<Buffer, String> {
+        if data.is_some_and(|d| d.len() < desc.byte_width as usize) {
+            return Err(format!(
+                "CreateBuffer: {} bytes given for a {}-byte buffer",
+                data.unwrap().len(),
+                desc.byte_width
+            ));
+        }
         let init =
             data.map(|d| SubresourceData { sys_mem: d.as_ptr().cast(), sys_mem_pitch: 0, sys_mem_slice_pitch: 0 });
         let init_ptr = init.as_ref().map_or(null(), |i| i as *const SubresourceData);
@@ -91,8 +99,19 @@ impl Device {
         .map(Buffer)
     }
 
-    /// A 2D texture, optionally filled from `data` with `pitch` bytes per row.
+    /// A 2D texture, optionally filled from `data` with `pitch` bytes per row
+    /// (one level, 4-byte pixels).
     pub fn texture2d(&self, desc: &Texture2dDesc, data: Option<(&[u8], u32)>) -> Result<Texture2d, String> {
+        if let Some((d, pitch)) = data {
+            // Direct3D reads `height` rows of `width` pixels from `data`; make sure they are there.
+            let row = desc.width as usize * 4;
+            let needed = (desc.height as usize).saturating_sub(1) * pitch as usize + row;
+            let four_bytes = [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT].contains(&desc.format);
+            if !four_bytes || desc.mip_levels != 1 || desc.array_size != 1 || (pitch as usize) < row || d.len() < needed
+            {
+                return Err(format!("CreateTexture2D: the data doesn't fit a {}x{} texture", desc.width, desc.height));
+            }
+        }
         let init = data.map(|(d, pitch)| SubresourceData {
             sys_mem: d.as_ptr().cast(),
             sys_mem_pitch: pitch,

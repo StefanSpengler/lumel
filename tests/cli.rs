@@ -132,6 +132,7 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(json_keys(&stdout), SHOT_KEYS);
     assert!(stdout.contains(r#""renderer":"gpu","adapter":""#), "{stdout}");
+    assert!(stdout.contains(r#""on_screen":null,"pixels_shaded":null"#), "the card doesn't count these: {stdout}");
     assert_eq!(&std::fs::read(&path.0).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
 
     let out = lumel(&["bench", "--frames", "2", "--size", "64x36", "--software"]);

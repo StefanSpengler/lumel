@@ -138,10 +138,16 @@ impl GpuRenderer {
         self.timer.last
     }
 
-    /// Waits until the card has finished the last frame and returns its times.
-    pub fn finish(&mut self) -> Option<PassTimes> {
-        self.timer.wait(&self.ctx);
-        self.timer.last
+    /// Waits until the card has finished every frame and returns the last one's
+    /// times. Fails if the card stops answering (for example after a driver reset).
+    pub fn finish(&mut self) -> Result<Option<PassTimes>, String> {
+        self.timer.wait(&self.ctx)?;
+        Ok(self.timer.last)
+    }
+
+    /// The average pass times of every frame finished since the last call.
+    pub fn take_average_times(&mut self) -> Option<PassTimes> {
+        self.timer.take_average()
     }
 
     /// Errors and warnings from the debug layer since the last call (empty without it).
@@ -149,7 +155,9 @@ impl GpuRenderer {
         self.device.messages()
     }
 
-    /// Draws one frame of `scene` from `camera` at animation `time` into the output.
+    /// Draws one frame of `scene` from `camera` at animation `time` into the
+    /// output. The card doesn't count triangles on screen or pixels shaded,
+    /// so those are 0 in the stats; `ms` is the newest finished frame's times.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Result<FrameStats, String> {
         self.meshes.sync(&self.device, scene)?;
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
@@ -170,7 +178,7 @@ impl GpuRenderer {
         };
         let ctx = &self.ctx;
         ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
-        self.timer.begin(ctx);
+        self.timer.begin(ctx)?;
         ctx.ps_shader_views(0, &[None, None]);
         ctx.vs_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
         ctx.ps_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
@@ -236,7 +244,7 @@ impl GpuRenderer {
         self.timer.end(&self.ctx);
 
         let triangles = scene.triangle_count();
-        Ok(FrameStats { triangles, on_screen: triangles, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
+        Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
     }
 
     /// Shows a finished picture made elsewhere (the CPU renderer's
@@ -259,6 +267,15 @@ impl GpuRenderer {
     /// Puts the frame on the window. `vsync` waits for the monitor's next
     /// refresh, which is what keeps the processor idle between frames.
     /// `Ok(false)` when the window can't be seen (minimized). Offscreen: nothing to do.
+    /// Waits until the window can take another frame (at most 100 ms), so the
+    /// next frame starts, and reads input, as late as possible: one frame of
+    /// lag, not three. Returns at once for a headless renderer.
+    pub fn wait_for_window(&self) {
+        if let Some(Output::Window { chain, .. }) = &self.output {
+            chain.wait(100);
+        }
+    }
+
     pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
         let Some(Output::Window { chain, .. }) = &self.output else { return Ok(true) };
         match chain.present(vsync as u32, 0) {

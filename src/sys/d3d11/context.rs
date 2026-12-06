@@ -97,8 +97,15 @@ impl Context {
         unsafe { com_call!(self.0, 15, fn(*mut c_void, u32) -> (), resource.as_raw(), 0) }
     }
 
-    /// Replaces the whole contents of a `USAGE_DYNAMIC` buffer with `bytes`.
+    /// Replaces the whole contents of a `USAGE_DYNAMIC` buffer with `bytes`
+    /// (at most the buffer's size).
     pub fn write_buffer(&self, buffer: &Buffer, bytes: &[u8]) -> Result<(), String> {
+        let mut desc: BufferDesc = unsafe { std::mem::zeroed() };
+        // ID3D11Buffer::GetDesc (slot 10).
+        unsafe { com_call!(buffer.0, 10, fn(*mut BufferDesc) -> (), &mut desc) };
+        if bytes.len() > desc.byte_width as usize {
+            return Err(format!("write_buffer: {} bytes don't fit a {}-byte buffer", bytes.len(), desc.byte_width));
+        }
         let m = self.map(&buffer.0, MAP_WRITE_DISCARD)?;
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.data.cast::<u8>(), bytes.len()) };
         self.unmap(&buffer.0);
@@ -141,8 +148,9 @@ impl Context {
         unsafe { com_call!(self.0, 28, fn(*mut c_void) -> (), query.0.as_raw()) }
     }
 
-    /// A query's answer, or `None` while the GPU hasn't reached it yet.
-    pub fn query_data<T: Default>(&self, query: &Query) -> Option<T> {
+    /// A query's answer, `Ok(None)` while the GPU hasn't reached it yet, or an
+    /// error (the device was removed, or `T` is the wrong size for the query).
+    pub fn query_data<T: QueryAnswer>(&self, query: &Query) -> Result<Option<T>, String> {
         let mut out = T::default();
         let size = std::mem::size_of::<T>() as u32;
         let hr = unsafe {
@@ -156,7 +164,11 @@ impl Context {
                 0
             )
         };
-        (hr == 0).then_some(out)
+        match hr {
+            0 => Ok(Some(out)),
+            1 => Ok(None), // S_FALSE: not ready
+            _ => check(hr, "ID3D11DeviceContext::GetData").map(|_| None),
+        }
     }
 
     pub fn render_targets(&self, targets: &[&RenderView], depth: Option<&DepthView>) {

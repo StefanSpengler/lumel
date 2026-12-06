@@ -85,7 +85,13 @@ extern "system" {
     pub fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
     pub fn TranslateMessage(msg: *const Msg) -> i32;
     pub fn DispatchMessageW(msg: *const Msg) -> isize;
-    pub fn WaitMessage() -> i32;
+    pub fn MsgWaitForMultipleObjects(
+        count: u32,
+        handles: *const *mut c_void,
+        wait_all: i32,
+        milliseconds: u32,
+        wake_mask: u32,
+    ) -> u32;
     pub fn DestroyWindow(hwnd: Hwnd) -> i32;
     pub fn SetWindowTextW(hwnd: Hwnd, text: *const u16) -> i32;
     pub fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
@@ -108,6 +114,8 @@ extern "system" {
         kernel: *mut FileTime,
         user: *mut FileTime,
     ) -> i32;
+    pub fn WaitForSingleObjectEx(handle: *mut c_void, milliseconds: u32, alertable: i32) -> u32;
+    pub fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
 pub const CS_HREDRAW: u32 = 0x2;
@@ -117,6 +125,10 @@ pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;
 pub const IDC_ARROW: usize = 32512;
 pub const PM_REMOVE: u32 = 0x1;
+/// Wake on any message.
+pub const QS_ALLINPUT: u32 = 0x04FF;
+/// Wait with no time limit.
+pub const INFINITE: u32 = 0xFFFF_FFFF;
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
 pub const WM_DESTROY: u32 = 0x0002;
