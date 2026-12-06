@@ -6,7 +6,7 @@
 
 use minifb::{Key as WindowKey, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use rust3d::camera::Camera;
-use rust3d::control::script::Script;
+use rust3d::control::script::{Script, StartSettings, MAX_FRAMES};
 use rust3d::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
 use rust3d::render::Renderer;
 use rust3d::scene::Scene;
@@ -76,8 +76,13 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
                 None => {
                     // Start the clock afresh so the script's start time is exactly the window's.
                     player.restart_clock();
-                    let time = Some(player.time());
-                    Some(Script { camera: Some(player.camera), time, paused: player.paused, steps: Vec::new() })
+                    Some(Script {
+                        camera: Some(player.camera),
+                        time: Some(player.time()),
+                        paused: player.paused,
+                        settings: StartSettings::of(&renderer.settings),
+                        steps: Vec::new(),
+                    })
                 }
             };
         }
@@ -90,6 +95,12 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
             player.advance(&input, &mut renderer.settings);
             if let Some(script) = &mut recording {
                 script.steps.push(input);
+                // `play` reads at most this many frames, so stop here.
+                if script.steps.len() == MAX_FRAMES {
+                    save_recording(script);
+                    println!("recording stopped: one hour is the longest a script can be");
+                    recording = None;
+                }
             }
             lag -= STEP;
         }

@@ -1,10 +1,11 @@
 //! Moving the camera from input in fixed steps, so the window, input scripts
 //! and replays move it in exactly the same way. An [`Input`] says what is
 //! held, turned and pressed during one step; [`Player::advance`] applies it.
-//! `script` reads and writes input scripts; `motion` checks a run for jumps,
-//! snaps and passing through objects.
+//! `script` reads input scripts and `record` writes them; `motion` checks a
+//! run for jumps, snaps and passing through objects.
 
 pub mod motion;
+mod record;
 pub mod script;
 
 use crate::camera::Camera;

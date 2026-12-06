@@ -58,12 +58,22 @@ pub fn check(scene: &Scene, samples: &[Sample]) -> Vec<Flag> {
                 );
                 flags.push(Flag { frame, last: frame, kind: "snap", object: None, detail });
             }
+            let (a, c) = (before.camera.position, s.camera.position);
             for (i, b) in boxes.iter().enumerate() {
-                if let Some(b) = b.filter(is_flat) {
-                    if crosses(b, before.camera.position, s.camera.position) {
-                        let detail = format!("the camera passed through {}", scene.label(i));
-                        flags.push(Flag { frame, last: frame, kind: "through", object: Some(i), detail });
-                    }
+                let Some(b) = b else { continue };
+                // A solid box the camera is inside at either end is reported as "inside" instead.
+                let through = if is_flat(b) {
+                    crosses_flat(b, a, c)
+                } else {
+                    !b.contains(a) && !b.contains(c) && segment_hits(b, a, c)
+                };
+                if through {
+                    let detail = format!(
+                        "the camera passed through {} between frames {} and {frame}",
+                        scene.label(i),
+                        frame - 1
+                    );
+                    flags.push(Flag { frame, last: frame, kind: "through", object: Some(i), detail });
                 }
             }
         }
@@ -103,24 +113,50 @@ fn is_flat(b: &Aabb) -> bool {
     s.x <= FLAT || s.y <= FLAT || s.z <= FLAT
 }
 
-/// Whether the segment a-c crosses the flat box `b` (from one side to the other) within its area.
-fn crosses(b: Aabb, a: Vec3, c: Vec3) -> bool {
+fn axis(v: Vec3, k: usize) -> f32 {
+    [v.x, v.y, v.z][k]
+}
+
+/// Whether the segment a-c goes from one side of the flat box `b` to the
+/// other within its area. Lying exactly on it counts as the front side, so
+/// starting on the floor and moving down is a crossing, moving up is not.
+fn crosses_flat(b: &Aabb, a: Vec3, c: Vec3) -> bool {
     let s = b.size();
-    let axis = if s.y <= FLAT {
+    let k = if s.y <= FLAT {
         1
     } else if s.x <= FLAT {
         0
     } else {
         2
     };
-    let get = |v: Vec3, k: usize| [v.x, v.y, v.z][k];
-    let plane = get(b.center(), axis);
-    let (da, dc) = (get(a, axis) - plane, get(c, axis) - plane);
-    if da == 0.0 || dc == 0.0 || (da > 0.0) == (dc > 0.0) {
+    let plane = axis(b.center(), k);
+    let (da, dc) = (axis(a, k) - plane, axis(c, k) - plane);
+    if (da >= 0.0) == (dc >= 0.0) {
         return false;
     }
     let hit = a.lerp(c, da / (da - dc));
-    (0..3).filter(|&k| k != axis).all(|k| (get(b.min, k)..=get(b.max, k)).contains(&get(hit, k)))
+    (0..3).filter(|&j| j != k).all(|j| (axis(b.min, j)..=axis(b.max, j)).contains(&axis(hit, j)))
+}
+
+/// Whether the segment a-c touches the box `b` anywhere (the slab test).
+fn segment_hits(b: &Aabb, a: Vec3, c: Vec3) -> bool {
+    let (mut enter, mut leave) = (0.0f32, 1.0f32);
+    for k in 0..3 {
+        let (start, step) = (axis(a, k), axis(c, k) - axis(a, k));
+        let (low, high) = (axis(b.min, k), axis(b.max, k));
+        if step == 0.0 {
+            if start < low || start > high {
+                return false;
+            }
+            continue;
+        }
+        let (t0, t1) = ((low - start) / step, (high - start) / step);
+        (enter, leave) = (enter.max(t0.min(t1)), leave.min(t0.max(t1)));
+        if enter > leave {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -165,8 +201,29 @@ mod tests {
                 (4, "snap", None),
                 (5, "jump", None),
                 (5, "snap", None),
+                (5, "through", Some(0)),
                 (5, "through", Some(1)),
             ]
+        );
+    }
+
+    #[test]
+    fn a_thin_wall_or_the_floor_passed_in_one_frame_is_caught() {
+        let mut s = scene();
+        let cube = s.add_mesh(Mesh::cube(1.0));
+        s.add(Object::new(cube, Material::matte(Vec3::ONE)).named("plate").at(3.0, 2.0, 0.0).scaled(2.0, 0.02, 2.0));
+        let kinds = |points| check(&s, &path(points)).iter().map(|f| (f.kind, f.object)).collect::<Vec<_>>();
+        assert_eq!(kinds(&[(3.0, 2.1, 0.0), (3.0, 1.9, 0.0)]), [("through", Some(2))], "plate in one step");
+        assert_eq!(
+            kinds(&[(4.5, 0.0, 0.0), (4.5, -0.05, 0.0)]),
+            [("through", Some(1))],
+            "from on the floor to under it"
+        );
+        assert_eq!(kinds(&[(4.5, 0.0, 0.0), (4.5, 0.05, 0.0)]), [], "from on the floor up");
+        assert_eq!(
+            kinds(&[(4.5, 0.1, 0.0), (4.5, 0.0, 0.0), (4.5, -0.1, 0.0)]),
+            [("through", Some(1))],
+            "via the floor"
         );
     }
 

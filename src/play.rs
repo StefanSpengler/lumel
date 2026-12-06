@@ -35,6 +35,7 @@ pub fn run(
     let script = Script::parse(&text).map_err(|e| format!("{script_path} {e}"))?;
     let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(cli.time), script.paused);
     let mut settings = settings;
+    script.settings.apply(&mut settings);
     let mut frames = vec![(Sample { camera: player.camera, time: player.time() }, settings)];
     for input in &script.steps {
         player.advance(input, &mut settings);
@@ -138,9 +139,9 @@ fn film(
         if flags.iter().any(|f| f.frame <= frame && f.last >= since) {
             let (x, y, b) = (x as i64, y as i64, 2 * scale);
             canvas.fill_rect(x, y, cell_w, b, FLAG_BORDER);
-            canvas.fill_rect(x, y + (cell_h - b) as i64, cell_w, b, FLAG_BORDER);
+            canvas.fill_rect(x, y + cell_h.saturating_sub(b) as i64, cell_w, b.min(cell_h), FLAG_BORDER);
             canvas.fill_rect(x, y, b, cell_h, FLAG_BORDER);
-            canvas.fill_rect(x + (cell_w - b) as i64, y, b, cell_h, FLAG_BORDER);
+            canvas.fill_rect(x + cell_w.saturating_sub(b) as i64, y, b.min(cell_w), cell_h, FLAG_BORDER);
         }
         let text = frame.to_string();
         let text_width = (text.len() * 4 - 1) * scale;

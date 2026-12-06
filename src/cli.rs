@@ -141,7 +141,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "help" if no_command_yet => cli.command = Command::Help,
-            "--help" | "-h" => cli.command = Command::Help,
+            "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
             "--camera" => cli.camera = Some(parse_vec3(&value("--camera")?)?),
             "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
@@ -186,8 +186,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if !matches!(cli.command, Command::Diff { .. }) && (cli.out.is_some() || cli.tolerance.is_some()) {
         return Err("--out and --tolerance only work with diff".into());
     }
-    if cli.film.is_some() && (cli.width < 4 || cli.height < 4) {
-        return Err(format!("--film needs a --size of at least 4x4, got {}x{}", cli.width, cli.height));
+    // Each filmstrip frame is a quarter of --size and needs room for its frame number.
+    if cli.film.is_some() && (cli.width < 160 || cli.height < 90) {
+        return Err(format!("--film needs a --size of at least 160x90, got {}x{}", cli.width, cli.height));
     }
     if let Some((x, y)) = cli.pixel {
         if x >= cli.width || y >= cli.height {
@@ -266,7 +267,8 @@ mod tests {
         assert_eq!(cli.command, Command::Play { script: "run.txt".into() });
         assert_eq!((cli.trace.as_deref(), cli.film.as_deref()), (Some("t.jsonl"), Some("f.png")));
         assert!(parse_str("shot x.png --film f.png").unwrap_err().contains("only work with play"));
-        assert!(parse_str("play run.txt --film f.png --size 3x3").unwrap_err().contains("at least 4x4"));
+        assert!(parse_str("play run.txt --film f.png --size 7x7").unwrap_err().contains("at least 160x90"));
+        assert_eq!(parse_str("--help shot x.png").unwrap().command, Command::Help, "help wins wherever it is");
     }
 
     #[test]
