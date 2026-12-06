@@ -1,4 +1,5 @@
-//! Builds the one-line JSON objects that `shot` and `bench` print.
+//! Builds the one-line JSON objects the headless commands print. Nested
+//! arrays and objects are built separately and added with [`JsonLine::raw`].
 
 pub struct JsonLine {
     out: String,
@@ -27,10 +28,33 @@ impl JsonLine {
         self
     }
 
-    /// A number with two decimals (times, frame rates).
+    /// A number with two decimals (times, frame rates). Not-a-number becomes `null`.
     pub fn num(mut self, key: &str, value: f64) -> Self {
         self.key(key);
-        self.out.push_str(&format!("{value:.2}"));
+        self.out.push_str(&number(value));
+        self
+    }
+
+    /// An array of numbers with two decimals.
+    pub fn nums(self, key: &str, values: &[f64]) -> Self {
+        let items: Vec<String> = values.iter().map(|&v| number(v)).collect();
+        self.raw(key, &format!("[{}]", items.join(",")))
+    }
+
+    /// An array of whole numbers.
+    pub fn ints(self, key: &str, values: &[usize]) -> Self {
+        let items: Vec<String> = values.iter().map(usize::to_string).collect();
+        self.raw(key, &format!("[{}]", items.join(",")))
+    }
+
+    pub fn null(self, key: &str) -> Self {
+        self.raw(key, "null")
+    }
+
+    /// Already-built JSON (an array or object, see [`array`]) as the value.
+    pub fn raw(mut self, key: &str, json: &str) -> Self {
+        self.key(key);
+        self.out.push_str(json);
         self
     }
 
@@ -45,6 +69,19 @@ impl JsonLine {
         }
         self.out.push_str(&quote(key));
         self.out.push(':');
+    }
+}
+
+/// A JSON array of already-built JSON values (for example finished [`JsonLine`]s).
+pub fn array(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+}
+
+fn number(v: f64) -> String {
+    if v.is_finite() {
+        format!("{v:.2}")
+    } else {
+        "null".into()
     }
 }
 
@@ -73,6 +110,15 @@ mod tests {
         let line = JsonLine::start().str("a", "x").int("b", 3).bool("c", true).num("d", 1.005).finish();
         assert_eq!(line, r#"{"a":"x","b":3,"c":true,"d":1.00}"#);
         assert_eq!(JsonLine::start().finish(), "{}");
+    }
+
+    #[test]
+    fn nested_arrays_objects_and_nulls() {
+        let inner = JsonLine::start().ints("box", &[1, 2]).null("none").finish();
+        let line = JsonLine::start().nums("p", &[1.0, -0.5]).raw("list", &array([inner.clone(), inner])).finish();
+        assert_eq!(line, r#"{"p":[1.00,-0.50],"list":[{"box":[1,2],"none":null},{"box":[1,2],"none":null}]}"#);
+        assert_eq!(JsonLine::start().num("x", f64::NAN).finish(), r#"{"x":null}"#);
+        assert_eq!(array(Vec::new()), "[]");
     }
 
     #[test]

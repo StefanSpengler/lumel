@@ -84,6 +84,17 @@ fn bench_prints_speed_as_one_json_line() {
 }
 
 #[test]
+fn inspect_reports_every_object_and_the_pixel_asked_for() {
+    let out = rust3d(&["inspect", "--size", "160x90", "--pixel", "80,45", "--threads", "2"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
+    assert!(stdout.starts_with(r#"{"command":"inspect","width":160,"#), "{stdout}");
+    assert_eq!(stdout.matches(r#""visible_pixels":"#).count(), 25, "one report per demo object");
+    assert!(stdout.contains(r#""pixel":{"x":80,"y":45,"object":1,"name":"red sphere","#), "{stdout}");
+}
+
+#[test]
 fn bad_arguments_exit_with_code_2_and_show_usage() {
     let out = rust3d(&["--size", "huge"]);
     assert_eq!(out.status.code(), Some(2));

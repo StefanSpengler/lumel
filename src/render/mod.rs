@@ -19,6 +19,7 @@
 pub(crate) mod color;
 pub(crate) mod debug;
 pub(crate) mod geometry;
+pub(crate) mod inspect;
 pub(crate) mod overlay;
 pub(crate) mod parallel;
 pub(crate) mod post;
@@ -29,6 +30,7 @@ pub(crate) mod sky;
 pub(crate) mod target;
 
 pub use debug::View;
+pub use inspect::{Inspection, ObjectReport, PixelReport};
 
 use crate::camera::Camera;
 use crate::canvas::Canvas;
@@ -213,6 +215,24 @@ impl Renderer {
             pixels_shaded: pixels_per_band.iter().sum(),
             ms,
         }
+    }
+
+    /// Reports what `camera` sees of each object at `time` (see [`Inspection`]),
+    /// at this renderer's size and with its shadow setting. The picture is not touched.
+    pub fn inspect(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Inspection {
+        let threads = self.settings.threads.max(1);
+        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
+        let shadow = if self.settings.shadows {
+            self.shadow.build(scene, &models, threads);
+            Some(&self.shadow)
+        } else {
+            None
+        };
+        let (width, height) = (self.frame.width, self.frame.height);
+        let view_proj = camera.projection(width as f32 / height as f32) * camera.view();
+        self.geometry.begin(view_proj, width, height, Cull::Back);
+        self.geometry.add_scene(scene, &models, |_| true);
+        inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads)
     }
 }
 

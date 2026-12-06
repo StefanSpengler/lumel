@@ -10,13 +10,15 @@ usage:
   rust3d [options]                 open the window and fly around
   rust3d shot FILE.png [options]   render one picture, print one JSON line
   rust3d bench [options]           render frames, print one JSON line
+  rust3d inspect [options]         what the camera sees of every object, as one JSON line
   rust3d help                      show this text
 
 options:
   --size WxH          image size (default 1280x720)
-  --camera X,Y,Z      start position, shot and window only (default: the demo's camera)
-  --look X,Y,Z        point to look at, shot and window only (default: the demo's centre)
-  --time SECONDS      animation time, shot only (default 1)
+  --camera X,Y,Z      camera position, not for bench (default: the demo's camera)
+  --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
+  --time SECONDS      animation time for shot and inspect (default 1)
+  --pixel X,Y         inspect only: also say what pixel X,Y shows
   --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -36,6 +38,7 @@ pub enum Command {
     Window,
     Shot { path: String },
     Bench,
+    Inspect,
     Help,
 }
 
@@ -54,6 +57,8 @@ pub struct Cli {
     pub antialias: bool,
     pub view: View,
     pub boxes: bool,
+    /// Pixel (x, y) for `inspect` to describe.
+    pub pixel: Option<(usize, usize)>,
 }
 
 impl Default for Cli {
@@ -72,6 +77,7 @@ impl Default for Cli {
             antialias: true,
             view: View::Lit,
             boxes: false,
+            pixel: None,
         }
     }
 }
@@ -98,6 +104,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         match arg.as_str() {
             "shot" if no_command_yet => cli.command = Command::Shot { path: value("shot")? },
             "bench" if no_command_yet => cli.command = Command::Bench,
+            "inspect" if no_command_yet => cli.command = Command::Inspect,
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => cli.command = Command::Help,
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
@@ -122,10 +129,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                     View::from_name(&name).ok_or(format!("--view needs one of {}, got '{name}'", names.join(", ")))?;
             }
             "--boxes" => cli.boxes = true,
+            "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
+    if let Some((x, y)) = cli.pixel {
+        if x >= cli.width || y >= cli.height {
+            return Err(format!("--pixel {x},{y} is outside the {}x{} image", cli.width, cli.height));
+        }
+    }
     Ok(cli)
+}
+
+fn parse_pixel(s: &str) -> Result<(usize, usize), String> {
+    let err = || format!("--pixel needs X,Y like 640,360, got '{s}'");
+    let (x, y) = s.split_once(',').ok_or_else(err)?;
+    Ok((x.trim().parse().map_err(|_| err())?, y.trim().parse().map_err(|_| err())?))
 }
 
 fn parse_number(s: &str, name: &str) -> Result<f32, String> {
@@ -175,6 +194,14 @@ mod tests {
         assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(cli.time, 2.5);
         assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn inspect_with_a_pixel() {
+        let cli = parse_str("inspect --size 100x50 --pixel 99,49").unwrap();
+        assert_eq!((cli.command, cli.pixel), (Command::Inspect, Some((99, 49))));
+        assert!(parse_str("inspect --size 100x50 --pixel 100,0").unwrap_err().contains("outside the 100x50 image"));
+        assert!(parse_str("inspect --pixel 5").unwrap_err().contains("X,Y"));
     }
 
     #[test]
