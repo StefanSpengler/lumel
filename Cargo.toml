@@ -1,12 +1,12 @@
 [package]
-name = "rust3d"
-version = "0.2.0"
+name = "lumel"
+version = "0.2.1"
 edition = "2021"
 # Oldest Rust this builds with. Clippy flags newer standard-library calls.
 rust-version = "1.80"
 description = "A small software 3D engine written from scratch"
 license = "MIT"
-repository = "https://github.com/StefanSpengler/rust3d"
+repository = "https://github.com/StefanSpengler/lumel"
 keywords = ["3d", "renderer", "rasterizer", "software-rendering", "graphics"]
 categories = ["graphics", "rendering"]
 

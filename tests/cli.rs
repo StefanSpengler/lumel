@@ -47,8 +47,8 @@ const BENCH_KEYS: [&str; 16] = [
     "ms_post",
 ];
 
-fn rust3d(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rust3d")).args(args).output().expect("binary runs")
+fn lumel(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_lumel")).args(args).output().expect("binary runs")
 }
 
 /// The top-level keys of a one-line JSON object, in order. Skips whatever is
@@ -93,8 +93,8 @@ fn json_keys_skips_nested_values() {
 
 #[test]
 fn shot_writes_a_png_and_prints_one_json_line() {
-    let path = std::env::temp_dir().join(format!("rust3d_cli_test_{}.png", std::process::id()));
-    let out = rust3d(&["shot", path.to_str().unwrap(), "--size", "64x36", "--threads", "2"]);
+    let path = std::env::temp_dir().join(format!("lumel_cli_test_{}.png", std::process::id()));
+    let out = lumel(&["shot", path.to_str().unwrap(), "--size", "64x36", "--threads", "2"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -110,7 +110,7 @@ fn shot_writes_a_png_and_prints_one_json_line() {
 
 #[test]
 fn bench_prints_speed_as_one_json_line() {
-    let out = rust3d(&["bench", "--frames", "2", "--size", "64x36"]);
+    let out = lumel(&["bench", "--frames", "2", "--size", "64x36"]);
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
@@ -119,7 +119,7 @@ fn bench_prints_speed_as_one_json_line() {
 
 #[test]
 fn inspect_reports_every_object_and_the_pixel_asked_for() {
-    let out = rust3d(&["inspect", "--size", "160x90", "--pixel", "80,45", "--threads", "2"]);
+    let out = lumel(&["inspect", "--size", "160x90", "--pixel", "80,45", "--threads", "2"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
@@ -130,7 +130,7 @@ fn inspect_reports_every_object_and_the_pixel_asked_for() {
 
 #[test]
 fn doctor_finds_nothing_in_the_demo_and_explains_what_it_finds() {
-    let out = rust3d(&["doctor"]);
+    let out = lumel(&["doctor"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
@@ -138,15 +138,15 @@ fn doctor_finds_nothing_in_the_demo_and_explains_what_it_finds() {
     assert!(stdout.contains(r#""problems":0,"warnings":[]"#), "{stdout}");
 
     // From 1 km away most objects are beyond the camera's far limit.
-    let out = rust3d(&["doctor", "--camera", "0,1,1000"]);
+    let out = lumel(&["doctor", "--camera", "0,1,1000"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#"{"kind":"too_far","object":0,"name":"orange cube","problem":"#), "{stdout}");
 }
 
 #[test]
 fn shot_counts_warnings_and_tells_a_person_on_stderr() {
-    let path = std::env::temp_dir().join(format!("rust3d_cli_warn_{}.png", std::process::id()));
-    let out = rust3d(&["shot", path.to_str().unwrap(), "--size", "32x18", "--camera", "0,1,1000"]);
+    let path = std::env::temp_dir().join(format!("lumel_cli_warn_{}.png", std::process::id()));
+    let out = lumel(&["shot", path.to_str().unwrap(), "--size", "32x18", "--camera", "0,1,1000"]);
     std::fs::remove_file(&path).ok();
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -156,14 +156,14 @@ fn shot_counts_warnings_and_tells_a_person_on_stderr() {
 
 #[test]
 fn frame_points_the_camera_at_an_object_by_name() {
-    let out = rust3d(&["inspect", "--size", "160x90", "--frame", "GOLD RING", "--pixel", "80,45", "--threads", "2"]);
+    let out = lumel(&["inspect", "--size", "160x90", "--frame", "GOLD RING", "--pixel", "80,45", "--threads", "2"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""name":"gold ring","visible_pixels":"#), "{stdout}");
     let ring = stdout.split(r#""name":"gold ring","#).nth(1).unwrap();
     assert!(ring.contains(r#""blocked":0.0"#), "the framed ring is not hidden: {ring}");
 
-    let out = rust3d(&["shot", "x.png", "--frame", "teapot"]);
+    let out = lumel(&["shot", "x.png", "--frame", "teapot"]);
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("no object 'teapot'") && stderr.contains("1 red sphere"), "{stderr}");
@@ -174,7 +174,7 @@ struct TempFile(std::path::PathBuf);
 
 impl TempFile {
     fn new(name: &str) -> Self {
-        TempFile(std::env::temp_dir().join(format!("rust3d_{}_{name}", std::process::id())))
+        TempFile(std::env::temp_dir().join(format!("lumel_{}_{name}", std::process::id())))
     }
     fn path(&self) -> &str {
         self.0.to_str().unwrap()
@@ -199,7 +199,7 @@ fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
     for run in 0..2 {
         let (trace, film) = (TempFile::new(&format!("trace{run}.jsonl")), TempFile::new(&format!("film{run}.png")));
         let args = ["play", script.path(), "--trace", trace.path(), "--film", film.path(), "--size", "320x180"];
-        let out = rust3d(&args);
+        let out = lumel(&args);
         assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
@@ -222,12 +222,12 @@ fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
 fn play_flags_flying_through_the_floor_and_names_bad_lines() {
     let script = TempFile::new("down.txt");
     std::fs::write(&script.0, "hold Q 60\n").unwrap();
-    let out = rust3d(&["play", script.path()]);
+    let out = lumel(&["play", script.path()]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""kind":"through","object":24,"name":"floor","#), "{stdout}");
 
     std::fs::write(&script.0, "wait 5\nhold W forever\n").unwrap();
-    let out = rust3d(&["play", script.path()]);
+    let out = lumel(&["play", script.path()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("line 2: hold needs a whole number"));
 }
@@ -236,12 +236,12 @@ fn play_flags_flying_through_the_floor_and_names_bad_lines() {
 fn diff_says_how_two_pictures_differ_and_draws_where() {
     let (a, b, red) = (TempFile::new("a.png"), TempFile::new("b.png"), TempFile::new("red.png"));
     for (file, time) in [(&a, "1"), (&b, "1.05")] {
-        assert!(rust3d(&["shot", file.path(), "--size", "160x90", "--time", time]).status.success());
+        assert!(lumel(&["shot", file.path(), "--size", "160x90", "--time", time]).status.success());
     }
-    let out = rust3d(&["diff", a.path(), a.path()]);
+    let out = lumel(&["diff", a.path(), a.path()]);
     assert!(String::from_utf8(out.stdout).unwrap().contains(r#""same":true,"different":0,"#));
 
-    let out = rust3d(&["diff", a.path(), b.path(), "--out", red.path()]);
+    let out = lumel(&["diff", a.path(), b.path(), "--out", red.path()]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let keys =
@@ -251,15 +251,15 @@ fn diff_says_how_two_pictures_differ_and_draws_where() {
     assert_eq!(&std::fs::read(&red.0).unwrap()[..4], b"\x89PNG");
 
     let small = TempFile::new("small.png");
-    assert!(rust3d(&["shot", small.path(), "--size", "16x9"]).status.success());
-    let out = rust3d(&["diff", a.path(), small.path()]);
+    assert!(lumel(&["shot", small.path(), "--size", "16x9"]).status.success());
+    let out = lumel(&["diff", a.path(), small.path()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("is 160x90 but"));
 }
 
 #[test]
 fn bad_arguments_exit_with_code_2_and_show_usage() {
-    let out = rust3d(&["--size", "huge"]);
+    let out = lumel(&["--size", "huge"]);
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("WIDTHxHEIGHT") && stderr.contains("usage:"), "{stderr}");
@@ -267,7 +267,7 @@ fn bad_arguments_exit_with_code_2_and_show_usage() {
 
 #[test]
 fn missing_obj_file_exits_with_code_1() {
-    let out = rust3d(&["shot", "x.png", "--obj", "does-not-exist.obj"]);
+    let out = lumel(&["shot", "x.png", "--obj", "does-not-exist.obj"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't read"));
 }

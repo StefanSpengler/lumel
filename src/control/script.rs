@@ -1,6 +1,6 @@
 //! Input scripts: plain text saying what is held, turned and pressed, frame
 //! by frame (60 frames a second). People and agents write them by hand; the
-//! window records them (R, see `record`); `rust3d play` replays them exactly.
+//! window records them (R, see `record`); `lumel play` replays them exactly.
 //!
 //! ```text
 //! # a comment

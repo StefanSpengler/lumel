@@ -1,4 +1,6 @@
-# rust3d
+# Lumel
+
+*A lumel is one pixel of stored light in a 3D scene.*
 
 A 3D engine written from scratch in Rust that draws everything on the CPU,
 with no graphics card code and no graphics library.

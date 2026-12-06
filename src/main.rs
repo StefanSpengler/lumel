@@ -1,4 +1,4 @@
-//! The rust3d app: a window to fly around the demo world, plus headless
+//! The lumel app: a window to fly around the demo world, plus headless
 //! commands (`headless.rs`, `play.rs`) that print exactly one JSON line on stdout, so
 //! scripts and other tools can read the result. Exit codes: 0 = ok,
 //! 1 = runtime error (e.g. unreadable file), 2 = bad arguments.
@@ -10,12 +10,12 @@ mod play;
 mod window;
 
 use cli::{Cli, Command};
-use rust3d::camera::Camera;
-use rust3d::demo;
-use rust3d::framing;
-use rust3d::mesh::Mesh;
-use rust3d::render::{RenderSettings, Renderer};
-use rust3d::scene::Scene;
+use lumel::camera::Camera;
+use lumel::demo;
+use lumel::framing;
+use lumel::mesh::Mesh;
+use lumel::render::{RenderSettings, Renderer};
+use lumel::scene::Scene;
 
 /// Why a run stopped: bad arguments (exit 2) or a problem while running (exit 1).
 enum Failure {

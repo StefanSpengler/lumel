@@ -1,15 +1,15 @@
 //! The interactive window: turns keys and mouse into one input per fixed
-//! step, moves the player exactly as `rust3d play` does, and shows each
+//! step, moves the player exactly as `lumel play` does, and shows each
 //! frame blended between the last two steps so motion stays smooth at any
 //! frame rate. R records the steps to a script that `play` replays exactly.
 //! Every key is also listed in `cli::USAGE` and README.md; keep the three in step.
 
+use lumel::camera::Camera;
+use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
+use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
+use lumel::render::Renderer;
+use lumel::scene::Scene;
 use minifb::{Key as WindowKey, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
-use rust3d::camera::Camera;
-use rust3d::control::script::{Script, StartSettings, MAX_FRAMES};
-use rust3d::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
-use rust3d::render::Renderer;
-use rust3d::scene::Scene;
 use std::time::Instant;
 
 /// Radians per pixel of mouse drag.
@@ -44,7 +44,7 @@ const TOGGLES: [(WindowKey, Toggle); 5] = [
 
 pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) -> Result<(), String> {
     let (width, height) = (renderer.width(), renderer.height());
-    let mut window = Window::new("rust3d", width, height, WindowOptions::default())
+    let mut window = Window::new("lumel", width, height, WindowOptions::default())
         .map_err(|e| format!("can't open a window: {e}"))?;
     window.set_target_fps(144);
 
@@ -118,7 +118,7 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
             .map_err(|e| format!("can't show the frame: {e}"))?;
 
         if window.is_key_pressed(WindowKey::F2, KeyRepeat::No) {
-            match rust3d::png::save(SCREENSHOT_FILE, width, height, renderer.pixels()) {
+            match lumel::png::save(SCREENSHOT_FILE, width, height, renderer.pixels()) {
                 Ok(()) => println!("saved {SCREENSHOT_FILE}"),
                 Err(e) => eprintln!("{e}"),
             }
@@ -130,7 +130,7 @@ pub fn run(scene: &Scene, renderer: &mut Renderer, camera: Camera, time: f32) ->
             let on_off = |b: bool| if b { "on" } else { "off" };
             let settings = &renderer.settings;
             window.set_title(&format!(
-                "rust3d | {:.0} FPS | {} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
+                "lumel | {:.0} FPS | {} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
                 frames as f32 / elapsed,
                 stats.triangles,
                 on_off(settings.shadows),
@@ -167,7 +167,7 @@ fn mouse_turn(window: &Window, pending: &mut Input, last: Option<(f32, f32)>) ->
 fn save_recording(script: &Script) {
     match std::fs::write(RECORDING_FILE, script.to_text()) {
         Ok(()) => println!(
-            "saved {RECORDING_FILE} ({} frames). Replay it: rust3d play {RECORDING_FILE} --film film.png",
+            "saved {RECORDING_FILE} ({} frames). Replay it: lumel play {RECORDING_FILE} --film film.png",
             script.steps.len()
         ),
         Err(e) => eprintln!("can't write {RECORDING_FILE}: {e}"),

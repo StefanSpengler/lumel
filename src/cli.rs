@@ -1,21 +1,21 @@
 //! Command-line parsing for the app. No side effects, so it is unit-tested.
 
-use rust3d::math::Vec3;
-use rust3d::render::View;
+use lumel::math::Vec3;
+use lumel::render::View;
 
 pub const USAGE: &str = "\
-rust3d - a small software 3D engine
+lumel - a small software 3D engine
 
 usage:
-  rust3d [options]                 open the window and fly around
-  rust3d shot FILE.png [options]   render one picture, print one JSON line
-  rust3d bench [options]           render frames, print one JSON line
-  rust3d inspect [options]         what the camera sees of every object, as one JSON line
-  rust3d doctor [options]          warnings for things that will draw wrong, as one JSON line
-  rust3d play SCRIPT [options]     run an input script (see the script format in README.md),
+  lumel [options]                 open the window and fly around
+  lumel shot FILE.png [options]   render one picture, print one JSON line
+  lumel bench [options]           render frames, print one JSON line
+  lumel inspect [options]         what the camera sees of every object, as one JSON line
+  lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
+  lumel play SCRIPT [options]     run an input script (see the script format in README.md),
                                    check the camera path for jumps and clipping, one JSON line
-  rust3d diff A.png B.png [options]  how two pictures differ, as one JSON line
-  rust3d help                      show this text
+  lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
+  lumel help                      show this text
 
 options:
   --size WxH          image size (default 1280x720)

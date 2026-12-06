@@ -1,5 +1,5 @@
 //! Comparing two pictures of the same size pixel by pixel, for picture tests
-//! and `rust3d diff`: how many pixels differ by more than a tolerance, by how
+//! and `lumel diff`: how many pixels differ by more than a tolerance, by how
 //! much, where, and a picture that shows where.
 
 /// How two pictures differ.

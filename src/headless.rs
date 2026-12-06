@@ -2,14 +2,14 @@
 //! key order of every line is pinned by `tests/cli.rs`.
 
 use crate::json::{self, JsonLine};
-use rust3d::camera::Camera;
-use rust3d::compare;
-use rust3d::demo;
-use rust3d::doctor::{self, Warning};
-use rust3d::math::Vec3;
-use rust3d::png;
-use rust3d::render::{Inspection, ObjectReport, PassTimes, Renderer};
-use rust3d::scene::Scene;
+use lumel::camera::Camera;
+use lumel::compare;
+use lumel::demo;
+use lumel::doctor::{self, Warning};
+use lumel::math::Vec3;
+use lumel::png;
+use lumel::render::{Inspection, ObjectReport, PassTimes, Renderer};
+use lumel::scene::Scene;
 use std::time::Instant;
 
 pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
@@ -105,7 +105,7 @@ pub fn doctor(scene: &Scene, camera: &Camera, time: f32) {
 fn viewpoint(line: JsonLine, scene: &Scene, camera: &Camera, time: f32) -> JsonLine {
     let warnings = doctor::check(scene, Some(camera), time);
     for w in &warnings {
-        eprintln!("warning: {} (fix: {}; run `rust3d doctor` for all of them as JSON)", w.problem, w.fix);
+        eprintln!("warning: {} (fix: {}; run `lumel doctor` for all of them as JSON)", w.problem, w.fix);
     }
     line.num("time", time as f64)
         .nums("camera", &xyz(camera.position))

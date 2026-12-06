@@ -8,7 +8,7 @@ use super::Key;
 impl Script {
     /// The script as text. Frames that repeat the same input become one line.
     pub fn to_text(&self) -> String {
-        let mut out = String::from("# rust3d input script (60 frames a second). Replay: rust3d play FILE\n");
+        let mut out = String::from("# lumel input script (60 frames a second). Replay: lumel play FILE\n");
         if let Some(c) = self.camera {
             let (yaw, pitch) = ((c.yaw as f64).to_degrees(), (c.pitch as f64).to_degrees());
             out += &format!("camera {} {} {} {yaw} {pitch}\n", c.position.x, c.position.y, c.position.z);
@@ -113,7 +113,7 @@ mod tests {
             player.advance(&input, &mut settings);
             recording.steps.push(input);
         }
-        // What `rust3d play` does with the saved file.
+        // What `lumel play` does with the saved file.
         let script = Script::parse(&recording.to_text()).unwrap();
         let mut replay = Player::new(script.camera.unwrap(), script.time.unwrap(), script.paused);
         let mut replay_settings = RenderSettings::default();

@@ -1,4 +1,4 @@
-//! rust3d: a small software 3D engine written from scratch. Everything runs
+//! lumel: a small software 3D engine written from scratch. Everything runs
 //! on the CPU; the only dependency (`minifb`) is used by the app to show the
 //! finished pixels in a window.
 //!

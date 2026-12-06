@@ -1,11 +1,11 @@
 //! Whole-frame tests: render the demo world and check what comes out.
 
-use rust3d::camera::Camera;
-use rust3d::demo;
-use rust3d::math::Vec3;
-use rust3d::mesh::Mesh;
-use rust3d::render::{RenderSettings, Renderer, View};
-use rust3d::scene::{Material, Object, Scene};
+use lumel::camera::Camera;
+use lumel::demo;
+use lumel::math::Vec3;
+use lumel::mesh::Mesh;
+use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::{Material, Object, Scene};
 
 #[test]
 fn triangles_sharing_an_edge_leave_no_holes() {
@@ -115,7 +115,7 @@ fn every_pixel_is_written_each_frame() {
     let mut reused = Renderer::with_settings(W, H, all_on(4));
     reused.render(&scene, &demo::default_camera(), 1.0);
     let other_view =
-        rust3d::camera::Camera::new(rust3d::math::Vec3::new(5.0, 8.0, -12.0)).looking_at(rust3d::math::Vec3::ZERO);
+        lumel::camera::Camera::new(lumel::math::Vec3::new(5.0, 8.0, -12.0)).looking_at(lumel::math::Vec3::ZERO);
     reused.render(&scene, &other_view, 2.0);
     let mut fresh = Renderer::with_settings(W, H, all_on(4));
     fresh.render(&scene, &other_view, 2.0);

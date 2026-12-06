@@ -5,14 +5,14 @@
 use crate::cli::Cli;
 use crate::headless::xyz;
 use crate::json::{self, JsonLine};
-use rust3d::camera::Camera;
-use rust3d::canvas::{Canvas, LABEL_PLATE};
-use rust3d::control::motion::{self, Flag, Sample};
-use rust3d::control::script::Script;
-use rust3d::control::{Input, Key, Player, Toggle, STEPS_PER_SECOND};
-use rust3d::png;
-use rust3d::render::{RenderSettings, Renderer};
-use rust3d::scene::Scene;
+use lumel::camera::Camera;
+use lumel::canvas::{Canvas, LABEL_PLATE};
+use lumel::control::motion::{self, Flag, Sample};
+use lumel::control::script::Script;
+use lumel::control::{Input, Key, Player, Toggle, STEPS_PER_SECOND};
+use lumel::png;
+use lumel::render::{RenderSettings, Renderer};
+use lumel::scene::Scene;
 use std::io::Write;
 
 /// Frames in a filmstrip, and how many sit side by side.
@@ -23,7 +23,7 @@ const FILM_GAP: usize = 2;
 /// Border around a frame when a flag happened since the frame before it.
 const FLAG_BORDER: u32 = 0xff3030;
 
-/// Runs `script_path` from `camera` with `settings`, as `rust3d play` does.
+/// Runs `script_path` from `camera` with `settings`, as `lumel play` does.
 pub fn run(
     scene: &Scene,
     cli: &Cli,

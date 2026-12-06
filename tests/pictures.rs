@@ -4,13 +4,13 @@
 //! to alter the pictures, look at the new ones, then accept them with
 //! `UPDATE_PICTURES=1 cargo test --release --test pictures`.
 
-use rust3d::camera::Camera;
-use rust3d::compare;
-use rust3d::demo;
-use rust3d::math::Vec3;
-use rust3d::png;
-use rust3d::render::{RenderSettings, Renderer, View};
-use rust3d::scene::Scene;
+use lumel::camera::Camera;
+use lumel::compare;
+use lumel::demo;
+use lumel::math::Vec3;
+use lumel::png;
+use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::Scene;
 use std::path::{Path, PathBuf};
 
 const WIDTH: usize = 320;
