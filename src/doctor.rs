@@ -142,13 +142,16 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                     "move the camera out of it",
                 );
             }
-            let distance = (bounds.closest_point(cam.position) - cam.position).length();
-            if distance > cam.far {
+            // The renderer cuts at a depth along the view, not at a distance, so
+            // measure the box's nearest corner along the view direction.
+            let forward = cam.forward();
+            let depth = bounds.corners().iter().map(|&c| (c - cam.position).dot(forward)).fold(f32::INFINITY, f32::min);
+            if depth > cam.far {
                 warn(
                     "too_far",
                     Some(i),
                     format!(
-                        "{name} is {distance:.0} m away, beyond the camera's far limit of {:.0} m, so it is not drawn",
+                        "{name} is {depth:.0} m ahead, beyond the camera's far limit of {:.0} m, so it is not drawn",
                         cam.far
                     ),
                     "move it closer or raise camera.far",
@@ -232,6 +235,9 @@ mod tests {
         assert_eq!(kinds(&one_cube(|o| o), Some(&inside)), [("camera_inside", Some(0))]);
         let far = Camera { far: 5.0, ..Camera::new(Vec3::new(0.0, 0.0, 50.0)) };
         assert_eq!(kinds(&one_cube(|o| o), Some(&far)), [("too_far", Some(0))]);
+        // 7 m away but only 3 m ahead, off to the side: still drawn, so no warning.
+        let side = Camera { far: 5.0, ..Camera::new(Vec3::new(-6.0, 0.0, 3.0)) };
+        assert_eq!(kinds(&one_cube(|o| o), Some(&side)), []);
     }
 
     #[test]

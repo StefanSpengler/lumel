@@ -77,7 +77,7 @@ fn save(path: &Path, pixels: &[u32]) {
 #[test]
 fn pictures_match_their_references() {
     let scene = demo::build_scene(None);
-    let update = std::env::var_os("UPDATE_PICTURES").is_some();
+    let update = std::env::var("UPDATE_PICTURES").is_ok_and(|v| v == "1");
     let references = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("pictures");
     let new_pictures = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pictures");
     let mut failures = Vec::new();

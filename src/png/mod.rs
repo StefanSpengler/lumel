@@ -21,6 +21,9 @@ const DIST_EXTRA: [u8; 30] =
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 /// Largest side of a picture this reader accepts.
 const MAX_SIDE: usize = 16384;
+/// Most pixels this reader accepts, as many as the largest `--size`, so a
+/// small damaged file cannot make it reserve gigabytes.
+const MAX_PIXELS: usize = 8192 * 8192;
 
 /// A picture: `0x00RRGGBB` pixels, row by row from the top-left.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,8 +94,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image, String> {
         u32::from_be_bytes(h[4..8].try_into().unwrap()) as usize,
     );
     let (depth, color, interlace) = (h[8], h[9], h[12]);
-    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-        return Err(format!("a {width}x{height} picture is not supported (each side 1 to {MAX_SIDE})"));
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
+        return Err(format!(
+            "a {width}x{height} picture is not supported (each side 1 to {MAX_SIDE}, at most {MAX_PIXELS} pixels)"
+        ));
     }
     if depth != 8 || interlace != 0 {
         return Err(format!(
@@ -244,5 +249,10 @@ mod tests {
         write_chunk(&mut sixteen, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 16, 2, 0, 0, 0]);
         write_chunk(&mut sixteen, b"IEND", &[]);
         assert!(decode(&sixteen).unwrap_err().contains("only 8-bit"));
+        // A header claiming 16384x16384 is turned away before anything is unpacked.
+        let mut huge = SIGNATURE.to_vec();
+        write_chunk(&mut huge, b"IHDR", &[0, 0, 0x40, 0, 0, 0, 0x40, 0, 8, 6, 0, 0, 0]);
+        write_chunk(&mut huge, b"IEND", &[]);
+        assert!(decode(&huge).unwrap_err().contains("at most 67108864 pixels"));
     }
 }

@@ -30,11 +30,15 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Fills `w` x `h` pixels from (x, y); the part outside the canvas is skipped.
     pub fn fill_rect(&mut self, x: i64, y: i64, w: usize, h: usize, color: u32) {
-        for yy in y..y + h as i64 {
-            for xx in x..x + w as i64 {
-                self.set(xx, yy, color);
-            }
+        let span = |start: i64, length: usize, size: usize| {
+            let end = start.saturating_add(i64::try_from(length).unwrap_or(i64::MAX));
+            (start.clamp(0, size as i64) as usize, end.clamp(0, size as i64) as usize)
+        };
+        let ((x0, x1), (y0, y1)) = (span(x, w, self.width), span(y, h, self.height));
+        for row in y0..y1 {
+            self.pixels[row * self.width + x0..row * self.width + x1.max(x0)].fill(color);
         }
     }
 
@@ -88,13 +92,16 @@ impl<'a> Canvas<'a> {
 }
 
 /// Cuts the segment `a`-`b` to the rectangle 0..w x 0..h (plus a 2 pixel
-/// margin). `None` if nothing is left or a coordinate is not a number.
+/// margin). `None` if nothing is left or a coordinate is not a number. Works
+/// in f64 so ends a billion pixels away still clip to the right place, and
+/// keeps the result inside the margin even for ends beyond that.
 fn clip_to(a: (f32, f32), b: (f32, f32), w: f32, h: f32) -> Option<((f32, f32), (f32, f32))> {
     if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
         return None;
     }
+    let (a, b, w, h) = ((a.0 as f64, a.1 as f64), (b.0 as f64, b.1 as f64), w as f64, h as f64);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
     // Liang-Barsky: each side of the rectangle trims the range of t.
     for (p, q) in [(-dx, a.0 + 2.0), (dx, w + 2.0 - a.0), (-dy, a.1 + 2.0), (dy, h + 2.0 - a.1)] {
         if p == 0.0 {
@@ -110,7 +117,8 @@ fn clip_to(a: (f32, f32), b: (f32, f32), w: f32, h: f32) -> Option<((f32, f32), 
             }
         }
     }
-    (t0 <= t1).then_some(((a.0 + dx * t0, a.1 + dy * t0), (a.0 + dx * t1, a.1 + dy * t1)))
+    let keep = |x: f64, y: f64| (x.clamp(-2.0, w + 2.0) as f32, y.clamp(-2.0, h + 2.0) as f32);
+    (t0 <= t1).then(|| (keep(a.0 + dx * t0, a.1 + dy * t0), keep(a.0 + dx * t1, a.1 + dy * t1)))
 }
 
 #[cfg(test)]
@@ -137,6 +145,15 @@ mod tests {
         c.line((f32::NAN, 0.0), (3.0, 3.0), 2);
         c.line((100.0, 100.0), (200.0, 100.0), 3);
         assert!(count(&px, 1) > 0 && count(&px, 2) == 0 && count(&px, 3) == 0);
+
+        // Ends a billion pixels away still give the full row, and absurd ones no panic.
+        let mut px = vec![0; 16 * 8];
+        Canvas::new(&mut px, 16, 8).line((-1e9, 3.0), (1e9, 3.0), 4);
+        assert_eq!(count(&px, 4), 16 * 2, "rows 3 and 4, all the way across");
+        let mut c = Canvas::new(&mut px, 16, 8);
+        c.line((-1.595e35, 5.0), (1.338e35, 2.0), 5);
+        c.fill_rect(i64::MAX - 1, i64::MIN, usize::MAX, usize::MAX, 6);
+        assert_eq!(count(&px, 6), 0, "a rectangle that starts beyond the edge draws nothing");
     }
 
     #[test]

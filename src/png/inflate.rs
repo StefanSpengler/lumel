@@ -10,7 +10,9 @@ const CODE_LENGTH_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4,
 /// result would grow past `limit` bytes.
 pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let mut bits = Bits { data, pos: 0, buffer: 0, count: 0 };
-    let mut out = Vec::new();
+    // Deflate unpacks to at most about 1032 times its size; reserving that
+    // (or the limit) up front means the buffer never doubles past what is needed.
+    let mut out = Vec::with_capacity(limit.min(data.len().saturating_mul(1032)));
     loop {
         let last = bits.read(1)? == 1;
         match bits.read(2)? {
