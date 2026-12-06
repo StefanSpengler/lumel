@@ -115,6 +115,8 @@ extern "system" {
         user: *mut FileTime,
     ) -> i32;
     pub fn WaitForSingleObjectEx(handle: *mut c_void, milliseconds: u32, alertable: i32) -> u32;
+    pub fn QueryPerformanceCounter(count: *mut i64) -> i32;
+    pub fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
     pub fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
@@ -177,4 +179,18 @@ pub fn process_cpu_seconds() -> f64 {
     } else {
         k.seconds() + u.seconds()
     }
+}
+
+/// The high-resolution clock DXGI's frame statistics use, in ticks.
+pub fn qpc_now() -> i64 {
+    let mut t = 0;
+    unsafe { QueryPerformanceCounter(&mut t) };
+    t
+}
+
+/// Milliseconds between two [`qpc_now`] ticks.
+pub fn qpc_ms(from: i64, to: i64) -> f64 {
+    let mut f = 0;
+    unsafe { QueryPerformanceFrequency(&mut f) };
+    (to - from) as f64 * 1000.0 / f.max(1) as f64
 }

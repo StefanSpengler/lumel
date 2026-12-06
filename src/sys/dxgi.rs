@@ -51,6 +51,17 @@ struct SwapChainDesc1 {
     flags: u32,
 }
 
+/// `DXGI_FRAME_STATISTICS`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct FrameStatistics {
+    present_count: u32,
+    present_refresh_count: u32,
+    sync_refresh_count: u32,
+    sync_qpc_time: i64,
+    sync_gpu_time: i64,
+}
+
 /// The adapter (graphics card) a device runs on, and the factory that made it.
 fn adapter_and_factory(device: &Device) -> Result<(Com, Com), String> {
     let dxgi_device = device.com.query(&IID_DXGI_DEVICE)?;
@@ -139,6 +150,24 @@ impl SwapChain {
             return Err("IDXGISwapChain2::GetFrameLatencyWaitableObject gave no handle".into());
         }
         Ok(SwapChain { com: chain, ready })
+    }
+
+    /// The newest frame the monitor has shown: its present number (counting
+    /// every `present`) and the [`super::win32::qpc_now`] time of the refresh
+    /// that showed it. `None` until the first one is shown.
+    pub fn last_shown(&self) -> Option<(u32, i64)> {
+        let mut s = FrameStatistics::default();
+        // IDXGISwapChain::GetFrameStatistics (slot 16).
+        let hr = unsafe { com_call!(self.com, 16, fn(*mut FrameStatistics) -> HResult, &mut s) };
+        (hr == 0 && s.present_count > 0).then_some((s.present_count, s.sync_qpc_time))
+    }
+
+    /// How many frames have been presented so far (the newest one's number).
+    pub fn present_count(&self) -> Option<u32> {
+        let mut n = 0u32;
+        // IDXGISwapChain::GetLastPresentCount (slot 17).
+        let hr = unsafe { com_call!(self.com, 17, fn(*mut u32) -> HResult, &mut n) };
+        (hr == 0).then_some(n)
     }
 
     /// Waits until the swap chain can take another frame, at most `timeout_ms`

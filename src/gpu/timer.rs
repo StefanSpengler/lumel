@@ -13,7 +13,10 @@ const MARKS: usize = 5;
 /// far ahead, it waits for the oldest set instead of throwing its times away.
 const RING: usize = 8;
 /// Longest wait for a frame's times; past this the card is taken to be stuck.
-const MAX_WAIT: Duration = Duration::from_secs(2);
+/// A removed device answers with an error long before this, so it only has to
+/// outlast a slow frame: WARP on a 2-core PC takes seconds for a large picture.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+const STUCK: &str = "the graphics card stopped answering (no frame finished in 60 s)";
 
 struct Set {
     disjoint: Query,
@@ -99,14 +102,15 @@ impl Timer {
         let started = Instant::now();
         let answer = |query: &Query, wait: bool| -> Result<Option<u64>, String> {
             loop {
-                if let Some(t) = ctx.query_data::<u64>(query)? {
+                // Flush only when waiting: a quick look every frame must not push work out early.
+                if let Some(t) = ctx.query_data::<u64>(query, wait)? {
                     return Ok(Some(t));
                 }
                 if !wait {
                     return Ok(None);
                 }
                 if started.elapsed() > MAX_WAIT {
-                    return Err("the graphics card stopped answering (no frame finished in 2 s)".into());
+                    return Err(STUCK.into());
                 }
                 std::thread::yield_now();
             }
@@ -120,11 +124,9 @@ impl Timer {
             *tick = answer(stamp, true)?.unwrap_or(0);
         }
         let disjoint: TimestampDisjoint = loop {
-            match ctx.query_data(&set.disjoint)? {
+            match ctx.query_data(&set.disjoint, true)? {
                 Some(d) => break d,
-                None if started.elapsed() > MAX_WAIT => {
-                    return Err("the graphics card stopped answering (no frame finished in 2 s)".into())
-                }
+                None if started.elapsed() > MAX_WAIT => return Err(STUCK.into()),
                 None => std::thread::yield_now(),
             }
         };

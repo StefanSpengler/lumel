@@ -258,15 +258,12 @@ impl GpuRenderer {
         }
         let (tex, _, _, _) = self.upload.as_ref().expect("made above");
         let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
-        self.ctx.update_texture(tex, bytes, w * 4);
+        self.ctx.update_texture(tex, bytes, w * 4)?;
         self.post(Post::Upload);
         self.ctx.ps_shader_views(0, &[None, None]);
         Ok(())
     }
 
-    /// Puts the frame on the window. `vsync` waits for the monitor's next
-    /// refresh, which is what keeps the processor idle between frames.
-    /// `Ok(false)` when the window can't be seen (minimized). Offscreen: nothing to do.
     /// Waits until the window can take another frame (at most 100 ms), so the
     /// next frame starts, and reads input, as late as possible: one frame of
     /// lag, not three. Returns at once for a headless renderer.
@@ -276,6 +273,26 @@ impl GpuRenderer {
         }
     }
 
+    /// The window's newest shown frame: its present number and the clock time
+    /// (`sys::win32::qpc_now`) of the refresh that showed it.
+    pub fn last_shown(&self) -> Option<(u32, i64)> {
+        match &self.output {
+            Some(Output::Window { chain, .. }) => chain.last_shown(),
+            _ => None,
+        }
+    }
+
+    /// How many frames the window has presented (the newest one's number).
+    pub fn present_count(&self) -> Option<u32> {
+        match &self.output {
+            Some(Output::Window { chain, .. }) => chain.present_count(),
+            _ => None,
+        }
+    }
+
+    /// Puts the frame on the window. `vsync` waits for the monitor's next
+    /// refresh. `Ok(false)` when the window can't be seen (minimized or
+    /// covered). Offscreen: nothing to do.
     pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
         let Some(Output::Window { chain, .. }) = &self.output else { return Ok(true) };
         match chain.present(vsync as u32, 0) {

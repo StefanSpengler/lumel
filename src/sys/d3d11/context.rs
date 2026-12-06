@@ -150,7 +150,11 @@ impl Context {
 
     /// A query's answer, `Ok(None)` while the GPU hasn't reached it yet, or an
     /// error (the device was removed, or `T` is the wrong size for the query).
-    pub fn query_data<T: QueryAnswer>(&self, query: &Query) -> Result<Option<T>, String> {
+    /// `flush` sends queued commands to the card if it isn't ready: needed to
+    /// wait for an answer, costly to do every frame for a quick look.
+    pub fn query_data<T: QueryAnswer>(&self, query: &Query, flush: bool) -> Result<Option<T>, String> {
+        // D3D11_ASYNC_GETDATA_DONOTFLUSH = 1.
+        let flags = if flush { 0 } else { 1 };
         let mut out = T::default();
         let size = std::mem::size_of::<T>() as u32;
         let hr = unsafe {
@@ -161,7 +165,7 @@ impl Context {
                 query.0.as_raw(),
                 (&mut out as *mut T).cast(),
                 size,
-                0
+                flags
             )
         };
         match hr {
@@ -211,8 +215,19 @@ impl Context {
         unsafe { com_call!(self.0, 47, fn(*mut c_void, *mut c_void) -> (), dst.as_raw(), src.as_raw()) }
     }
 
-    /// Replaces subresource 0 of a `USAGE_DEFAULT` texture; `row_pitch` is bytes per row of `bytes`.
-    pub fn update_texture(&self, texture: &Texture2d, bytes: &[u8], row_pitch: u32) {
+    /// Replaces subresource 0 of a `USAGE_DEFAULT` texture of 4-byte pixels;
+    /// `row_pitch` is bytes per row of `bytes`.
+    pub fn update_texture(&self, texture: &Texture2d, bytes: &[u8], row_pitch: u32) -> Result<(), String> {
+        let mut desc: Texture2dDesc = unsafe { std::mem::zeroed() };
+        // ID3D11Texture2D::GetDesc (slot 10).
+        unsafe { com_call!(texture.0, 10, fn(*mut Texture2dDesc) -> (), &mut desc) };
+        // Direct3D reads `height` rows of `width` pixels from `bytes`; make sure they are there.
+        let row = desc.width as usize * 4;
+        let needed = (desc.height as usize).saturating_sub(1) * row_pitch as usize + row;
+        let four_bytes = [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT].contains(&desc.format);
+        if !four_bytes || (row_pitch as usize) < row || bytes.len() < needed {
+            return Err(format!("update_texture: the data doesn't fit a {}x{} texture", desc.width, desc.height));
+        }
         unsafe {
             com_call!(
                 self.0,
@@ -226,6 +241,7 @@ impl Context {
                 0
             )
         }
+        Ok(())
     }
 
     pub fn clear_target(&self, target: &RenderView, rgba: [f32; 4]) {

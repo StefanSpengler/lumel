@@ -20,8 +20,8 @@ use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP,
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::Renderer;
 use lumel::scene::Scene;
-use lumel::sys::win32::{process_cpu_seconds, vk, INFINITE};
-use std::collections::HashSet;
+use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
+use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
 /// Radians per pixel of mouse drag.
@@ -76,6 +76,8 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
     let mut title = TitleClock::new();
     let mut report = Report::new();
     let mut visible = true;
+    // A wait not yet followed by a present (minimized in between): don't wait again.
+    let mut waited = false;
 
     'frames: loop {
         // Seconds left of a `--seconds` run; checked first so a minimized window quits too.
@@ -83,10 +85,11 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
         if left.is_some_and(|l| l <= 0.0) {
             break;
         }
-        if visible && !window.minimized() && cpu.is_none() {
+        if visible && !waited && !window.minimized() && cpu.is_none() {
             // Sleep until the window can take a frame, then read input: the least lag.
-            // Not for --cpu: its 16 ms frames would then miss every other refresh.
+            // Not for --cpu (it waits before presenting): its 16 ms frames would miss every other refresh.
             gpu.wait_for_window();
+            waited = true;
         }
         // Minimized, sleep until something happens (or the run's time is up).
         let wait_ms = match (window.minimized(), left) {
@@ -151,6 +154,8 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
             continue;
         }
 
+        // Input is in: from here to the frame on screen is the input lag.
+        let input_at = qpc_now();
         let now = Instant::now();
         lag += (now - last_frame).as_secs_f32().min(MAX_CATCH_UP);
         last_frame = now;
@@ -198,7 +203,18 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                 Err(e) => eprintln!("{e}"),
             }
         }
+        if cpu.is_some() && visible {
+            // --cpu waits here instead: its frame is already drawn, and the
+            // swap chain only throttles a frame queue that someone waits on.
+            gpu.wait_for_window();
+        }
         visible = gpu.present(cli.vsync)?;
+        waited = false;
+        if cli.seconds.is_some() {
+            // Asking Windows when frames were shown costs processor time; only for the report.
+            report.presented(gpu.present_count(), input_at);
+            report.shown(gpu.last_shown());
+        }
         if !visible {
             // Covered up completely: don't spin while nobody can see it.
             std::thread::sleep(std::time::Duration::from_millis(16));
@@ -293,12 +309,49 @@ struct Report {
     last: Instant,
     frame_ms: Vec<f64>,
     started: bool,
+    /// Frames presented but not yet seen on screen: (present number, when input was read).
+    waiting: VecDeque<(u32, i64)>,
+    /// Input lag of each frame seen on screen: input read to the refresh that showed it.
+    lag_ms: Vec<f64>,
 }
 
 impl Report {
     fn new() -> Self {
         let now = Instant::now();
-        Report { start: now, cpu_start: process_cpu_seconds(), last: now, frame_ms: Vec::new(), started: false }
+        Report {
+            start: now,
+            cpu_start: process_cpu_seconds(),
+            last: now,
+            frame_ms: Vec::new(),
+            started: false,
+            waiting: VecDeque::new(),
+            lag_ms: Vec::new(),
+        }
+    }
+
+    /// Frame number `count` went to the window with input read at `input_at`.
+    fn presented(&mut self, count: Option<u32>, input_at: i64) {
+        if let Some(n) = count {
+            self.waiting.push_back((n, input_at));
+            if self.waiting.len() > 16 {
+                self.waiting.pop_front(); // never shown (minimized, covered)
+            }
+        }
+    }
+
+    /// The monitor has shown up to frame `shown.0`, at time `shown.1`.
+    fn shown(&mut self, shown: Option<(u32, i64)>) {
+        let Some((newest, at)) = shown else { return };
+        while let Some(&(n, input_at)) = self.waiting.front() {
+            if n > newest {
+                break;
+            }
+            // Only the newest one's refresh time is known; older ones were replaced or shown earlier.
+            if n == newest {
+                self.lag_ms.push(qpc_ms(input_at, at));
+            }
+            self.waiting.pop_front();
+        }
     }
 
     fn frame(&mut self) {
@@ -320,12 +373,15 @@ impl Report {
         let seconds = self.elapsed();
         let cpu = process_cpu_seconds() - self.cpu_start;
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-        self.frame_ms.sort_by(f64::total_cmp);
         let frames = self.frame_ms.len();
-        let pick = |q: f64| {
-            self.frame_ms.get(((frames as f64 * q) as usize).min(frames.saturating_sub(1))).copied().unwrap_or(0.0)
+        let pick = |list: &mut Vec<f64>, q: f64| {
+            list.sort_by(f64::total_cmp);
+            list.get(((list.len() as f64 * q) as usize).min(list.len().saturating_sub(1))).copied()
         };
-        JsonLine::start()
+        let (median, p99) =
+            (pick(&mut self.frame_ms, 0.5).unwrap_or(0.0), pick(&mut self.frame_ms, 0.99).unwrap_or(0.0));
+        let (lag_median, lag_p99) = (pick(&mut self.lag_ms, 0.5), pick(&mut self.lag_ms, 0.99));
+        let line = JsonLine::start()
             .str("command", "window")
             .str("renderer", renderer)
             .str("adapter", adapter)
@@ -335,11 +391,16 @@ impl Report {
             .num("seconds", seconds)
             .int("frames", frames)
             .num("fps", frames as f64 / seconds.max(1e-9))
-            .num("frame_ms_median", pick(0.5))
-            .num("frame_ms_p99", pick(0.99))
+            .num("frame_ms_median", median)
+            .num("frame_ms_p99", p99)
             .num("cpu_percent", 100.0 * cpu / (seconds * cores).max(1e-9))
-            .num("cpu_threads_busy", cpu / seconds.max(1e-9))
-            .finish()
+            .num("cpu_threads_busy", cpu / seconds.max(1e-9));
+        // From reading input to the monitor showing the frame (null if Windows gave no frame statistics).
+        let line = match (lag_median, lag_p99) {
+            (Some(m), Some(p)) => line.num("input_lag_ms_median", m).num("input_lag_ms_p99", p),
+            _ => line.null("input_lag_ms_median").null("input_lag_ms_p99"),
+        };
+        line.int("input_lag_frames", self.lag_ms.len()).finish()
     }
 }
 
