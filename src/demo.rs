@@ -33,27 +33,31 @@ pub fn build_scene(extra: Option<Mesh>) -> Scene {
     let floor_material =
         Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
 
-    s.add(Object::new(cube, orange).at(-3.4, 1.6, 0.0).scaled(1.6, 1.6, 1.6).spinning(0.5, 0.8, 0.0));
-    s.add(Object::new(sphere, red).at(0.0, 1.2, -1.8).scaled(1.2, 1.2, 1.2));
-    s.add(Object::new(torus, gold).at(3.4, 1.6, 0.0).spinning(0.9, 0.3, 0.0));
-    s.add(Object::new(sphere, chrome).at(1.6, 0.55, 1.9).scaled(0.55, 0.55, 0.55));
+    s.add(
+        Object::new(cube, orange).named("orange cube").at(-3.4, 1.6, 0.0).scaled(1.6, 1.6, 1.6).spinning(0.5, 0.8, 0.0),
+    );
+    s.add(Object::new(sphere, red).named("red sphere").at(0.0, 1.2, -1.8).scaled(1.2, 1.2, 1.2));
+    s.add(Object::new(torus, gold).named("gold ring").at(3.4, 1.6, 0.0).spinning(0.9, 0.3, 0.0));
+    s.add(Object::new(sphere, chrome).named("chrome ball").at(1.6, 0.55, 1.9).scaled(0.55, 0.55, 0.55));
 
     for i in 0..10 {
         let a = i as f32 / 10.0 * TAU;
         let (x, z) = (a.cos() * 11.0, a.sin() * 11.0);
-        s.add(Object::new(cube, stone).at(x, 2.0, z).scaled(0.9, 4.0, 0.9).rotated(0.0, -a, 0.0));
-        let top = Material::shiny(rainbow(i as f32 / 10.0), 0.6, 48.0);
-        s.add(Object::new(cube, top).at(x, 4.6, z).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.2, 0.0));
+        let pillar = Object::new(cube, stone).named(&format!("pillar {i}"));
+        s.add(pillar.at(x, 2.0, z).scaled(0.9, 4.0, 0.9).rotated(0.0, -a, 0.0));
+        let top =
+            Object::new(cube, Material::shiny(rainbow(i as f32 / 10.0), 0.6, 48.0)).named(&format!("pillar {i} top"));
+        s.add(top.at(x, 4.6, z).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.2, 0.0));
     }
 
     if let Some(mesh) = extra {
         let id = s.add_mesh(mesh.fit(2.2));
         let blue = Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0);
-        s.add(Object::new(id, blue).at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
+        s.add(Object::new(id, blue).named("loaded model").at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
     }
 
     // The floor stays last (see `Scene::objects`). Add new objects above this line.
-    s.add(Object::new(floor, floor_material).no_shadow());
+    s.add(Object::new(floor, floor_material).named("floor").no_shadow());
     s
 }
 

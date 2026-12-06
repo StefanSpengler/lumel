@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-const SHOT_KEYS: [&str; 15] = [
+const SHOT_KEYS: [&str; 21] = [
     "command",
     "file",
     "width",
@@ -12,6 +12,12 @@ const SHOT_KEYS: [&str; 15] = [
     "threads",
     "shadows",
     "antialias",
+    "view",
+    "boxes",
+    "time",
+    "camera",
+    "looking",
+    "warnings",
     "triangles",
     "on_screen",
     "pixels_shaded",
@@ -22,7 +28,7 @@ const SHOT_KEYS: [&str; 15] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 14] = [
+const BENCH_KEYS: [&str; 16] = [
     "command",
     "frames",
     "width",
@@ -30,6 +36,8 @@ const BENCH_KEYS: [&str; 14] = [
     "threads",
     "shadows",
     "antialias",
+    "view",
+    "boxes",
     "triangles",
     "ms_per_frame",
     "fps",
@@ -43,14 +51,44 @@ fn rust3d(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_rust3d")).args(args).output().expect("binary runs")
 }
 
-/// The keys of a flat one-line JSON object, in order.
+/// The top-level keys of a one-line JSON object, in order. Skips whatever is
+/// inside nested arrays, objects and strings.
 fn json_keys(line: &str) -> Vec<String> {
-    line.trim()
-        .trim_start_matches('{')
-        .trim_end_matches('}')
-        .split(',')
-        .map(|pair| pair.split(':').next().unwrap().trim_matches('"').to_string())
-        .collect()
+    let (mut keys, mut depth, mut in_string, mut escaped) = (Vec::new(), 0, false, false);
+    let mut current = String::new();
+    let mut expecting_key = false;
+    for c in line.trim().chars() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ if depth == 1 && expecting_key => current.push(c),
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' | '[' => {
+                depth += 1;
+                expecting_key = depth == 1;
+            }
+            '}' | ']' => depth -= 1,
+            ',' if depth == 1 => expecting_key = true,
+            ':' if depth == 1 && expecting_key => {
+                keys.push(std::mem::take(&mut current));
+                expecting_key = false;
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+#[test]
+fn json_keys_skips_nested_values() {
+    assert_eq!(json_keys(r#"{"a":[1,{"x":2}],"b":"c,d:e","f":{"g":1}}"#), ["a", "b", "f"]);
 }
 
 #[test]
@@ -77,6 +115,146 @@ fn bench_prints_speed_as_one_json_line() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
+}
+
+#[test]
+fn inspect_reports_every_object_and_the_pixel_asked_for() {
+    let out = rust3d(&["inspect", "--size", "160x90", "--pixel", "80,45", "--threads", "2"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
+    assert!(stdout.starts_with(r#"{"command":"inspect","width":160,"#), "{stdout}");
+    assert_eq!(stdout.matches(r#""visible_pixels":"#).count(), 25, "one report per demo object");
+    assert!(stdout.contains(r#""pixel":{"x":80,"y":45,"object":1,"name":"red sphere","#), "{stdout}");
+}
+
+#[test]
+fn doctor_finds_nothing_in_the_demo_and_explains_what_it_finds() {
+    let out = rust3d(&["doctor"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
+    assert_eq!(json_keys(&stdout), ["command", "time", "camera", "objects", "problems", "warnings"]);
+    assert!(stdout.contains(r#""problems":0,"warnings":[]"#), "{stdout}");
+
+    // From 1 km away most objects are beyond the camera's far limit.
+    let out = rust3d(&["doctor", "--camera", "0,1,1000"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#"{"kind":"too_far","object":0,"name":"orange cube","problem":"#), "{stdout}");
+}
+
+#[test]
+fn shot_counts_warnings_and_tells_a_person_on_stderr() {
+    let path = std::env::temp_dir().join(format!("rust3d_cli_warn_{}.png", std::process::id()));
+    let out = rust3d(&["shot", path.to_str().unwrap(), "--size", "32x18", "--camera", "0,1,1000"]);
+    std::fs::remove_file(&path).ok();
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains(r#""warnings":0"#), "{stdout}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warning: orange cube is"));
+}
+
+#[test]
+fn frame_points_the_camera_at_an_object_by_name() {
+    let out = rust3d(&["inspect", "--size", "160x90", "--frame", "GOLD RING", "--pixel", "80,45", "--threads", "2"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""name":"gold ring","visible_pixels":"#), "{stdout}");
+    let ring = stdout.split(r#""name":"gold ring","#).nth(1).unwrap();
+    assert!(ring.contains(r#""blocked":0.0"#), "the framed ring is not hidden: {ring}");
+
+    let out = rust3d(&["shot", "x.png", "--frame", "teapot"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no object 'teapot'") && stderr.contains("1 red sphere"), "{stderr}");
+}
+
+/// A file in the temp folder, unique to this test run, removed when dropped.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new(name: &str) -> Self {
+        TempFile(std::env::temp_dir().join(format!("rust3d_{}_{name}", std::process::id())))
+    }
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
+}
+
+#[test]
+fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
+    let script = TempFile::new("fly.txt");
+    std::fs::write(
+        &script.0,
+        "# fly forward, look around\nhold W 30\nturn 90 0 30\nhold W Shift 30\npress V\nwait 2\n",
+    )
+    .unwrap();
+    let mut runs = Vec::new();
+    for run in 0..2 {
+        let (trace, film) = (TempFile::new(&format!("trace{run}.jsonl")), TempFile::new(&format!("film{run}.png")));
+        let args = ["play", script.path(), "--trace", trace.path(), "--film", film.path(), "--size", "320x180"];
+        let out = rust3d(&args);
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
+        let keys = ["command", "script", "frames", "seconds", "start", "end", "looking", "travelled", "trace", "film"];
+        assert_eq!(json_keys(&stdout), [&keys[..], &["problems", "flags"]].concat());
+        assert!(stdout.contains(r#""frames":92,"seconds":1.53,"#), "{stdout}");
+        let trace_text = std::fs::read_to_string(&trace.0).unwrap();
+        assert_eq!(trace_text.lines().count(), 93, "one line per frame, the start included");
+        assert!(trace_text.lines().nth(61).unwrap().contains(r#""keys":["W","Shift"],"pressed":[]"#));
+        assert!(trace_text.lines().nth(91).unwrap().contains(r#""keys":[],"pressed":["V"]"#));
+        // The two runs write to different files; everything else must match.
+        let json_path = |f: &TempFile| f.path().replace('\\', "\\\\");
+        let stdout = stdout.replace(&json_path(&trace), "TRACE").replace(&json_path(&film), "FILM");
+        runs.push((stdout, trace_text, std::fs::read(&film.0).unwrap()));
+    }
+    assert!(runs[0] == runs[1], "the same script gives the same result every time");
+}
+
+#[test]
+fn play_flags_flying_through_the_floor_and_names_bad_lines() {
+    let script = TempFile::new("down.txt");
+    std::fs::write(&script.0, "hold Q 60\n").unwrap();
+    let out = rust3d(&["play", script.path()]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""kind":"through","object":24,"name":"floor","#), "{stdout}");
+
+    std::fs::write(&script.0, "wait 5\nhold W forever\n").unwrap();
+    let out = rust3d(&["play", script.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("line 2: hold needs a whole number"));
+}
+
+#[test]
+fn diff_says_how_two_pictures_differ_and_draws_where() {
+    let (a, b, red) = (TempFile::new("a.png"), TempFile::new("b.png"), TempFile::new("red.png"));
+    for (file, time) in [(&a, "1"), (&b, "1.05")] {
+        assert!(rust3d(&["shot", file.path(), "--size", "160x90", "--time", time]).status.success());
+    }
+    let out = rust3d(&["diff", a.path(), a.path()]);
+    assert!(String::from_utf8(out.stdout).unwrap().contains(r#""same":true,"different":0,"#));
+
+    let out = rust3d(&["diff", a.path(), b.path(), "--out", red.path()]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let keys =
+        ["command", "a", "b", "width", "height", "tolerance", "same", "different", "percent", "max", "mean", "area"];
+    assert_eq!(json_keys(&stdout), [&keys[..], &["out"]].concat());
+    assert!(stdout.contains(r#""same":false"#), "the objects spin between the two times: {stdout}");
+    assert_eq!(&std::fs::read(&red.0).unwrap()[..4], b"\x89PNG");
+
+    let small = TempFile::new("small.png");
+    assert!(rust3d(&["shot", small.path(), "--size", "16x9"]).status.success());
+    let out = rust3d(&["diff", a.path(), small.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is 160x90 but"));
 }
 
 #[test]

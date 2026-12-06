@@ -1,0 +1,269 @@
+//! Moving the camera from input in fixed steps, so the window, input scripts
+//! and replays move it in exactly the same way. An [`Input`] says what is
+//! held, turned and pressed during one step; [`Player::advance`] applies it.
+//! `script` reads input scripts and `record` writes them; `motion` checks a
+//! run for jumps, snaps and passing through objects.
+
+pub mod motion;
+mod record;
+pub mod script;
+
+use crate::camera::Camera;
+use crate::math::Vec3;
+use crate::render::RenderSettings;
+
+/// Steps per second. One step is one frame of a script or replay.
+pub const STEPS_PER_SECOND: u32 = 60;
+/// Seconds per step.
+pub const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
+/// Metres per second while flying, and with Shift held.
+pub const MOVE_SPEED: f32 = 5.0;
+pub const FAST_MOVE_SPEED: f32 = 14.0;
+/// Radians per second for the arrow keys.
+pub const TURN_SPEED: f32 = 1.8;
+
+/// A key that does something while it is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    W,
+    A,
+    S,
+    D,
+    Space,
+    Q,
+    Shift,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Key {
+    pub const ALL: [Key; 11] =
+        [Key::W, Key::A, Key::S, Key::D, Key::Space, Key::Q, Key::Shift, Key::Up, Key::Down, Key::Left, Key::Right];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::W => "W",
+            Key::A => "A",
+            Key::S => "S",
+            Key::D => "D",
+            Key::Space => "Space",
+            Key::Q => "Q",
+            Key::Shift => "Shift",
+            Key::Up => "Up",
+            Key::Down => "Down",
+            Key::Left => "Left",
+            Key::Right => "Right",
+        }
+    }
+
+    /// The key with this name, ignoring case.
+    pub fn from_name(name: &str) -> Option<Key> {
+        Key::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// A key that flips a setting each time it is pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    Shadows,
+    Antialias,
+    View,
+    Boxes,
+    Pause,
+}
+
+impl Toggle {
+    pub const ALL: [Toggle; 5] = [Toggle::Shadows, Toggle::Antialias, Toggle::View, Toggle::Boxes, Toggle::Pause];
+
+    /// The window key that presses it.
+    pub fn key_name(self) -> &'static str {
+        match self {
+            Toggle::Shadows => "F",
+            Toggle::Antialias => "T",
+            Toggle::View => "V",
+            Toggle::Boxes => "B",
+            Toggle::Pause => "P",
+        }
+    }
+
+    /// The toggle pressed by this key name, ignoring case.
+    pub fn from_key_name(name: &str) -> Option<Toggle> {
+        Toggle::ALL.into_iter().find(|t| t.key_name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// What the player does during one step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    held: u16,
+    pressed: u8,
+    /// Extra turn this step (from the mouse) in thousandths of a degree:
+    /// [right, up]. Whole numbers, so a recording replays exactly.
+    pub turn: [i32; 2],
+}
+
+impl Input {
+    pub fn hold(mut self, key: Key) -> Self {
+        self.held |= 1 << key as u16;
+        self
+    }
+
+    pub fn press(mut self, toggle: Toggle) -> Self {
+        self.pressed |= 1 << toggle as u8;
+        self
+    }
+
+    pub fn is_held(&self, key: Key) -> bool {
+        self.held & (1 << key as u16) != 0
+    }
+
+    pub fn is_pressed(&self, toggle: Toggle) -> bool {
+        self.pressed & (1 << toggle as u8) != 0
+    }
+
+    pub fn held_keys(&self) -> impl Iterator<Item = Key> + '_ {
+        Key::ALL.into_iter().filter(|&k| self.is_held(k))
+    }
+
+    pub fn pressed_toggles(&self) -> impl Iterator<Item = Toggle> + '_ {
+        Toggle::ALL.into_iter().filter(|&t| self.is_pressed(t))
+    }
+
+    /// The same input with nothing pressed (presses happen once, holds last).
+    pub fn without_presses(mut self) -> Self {
+        self.pressed = 0;
+        self
+    }
+}
+
+/// Thousandths of a degree to radians. Everything converts turns here, so
+/// the window and a replay of its recording turn by the very same amount.
+pub fn milli_degrees_to_radians(milli: i32) -> f32 {
+    (milli as f64 * (std::f64::consts::PI / 180_000.0)) as f32
+}
+
+/// Radians to the nearest thousandth of a degree.
+pub fn radians_to_milli_degrees(radians: f32) -> i32 {
+    ((radians as f64).to_degrees() * 1000.0).round() as i32
+}
+
+/// The camera and the animation clock, moved one step at a time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Player {
+    pub camera: Camera,
+    /// The animation clock is stopped (P).
+    pub paused: bool,
+    clock_start: f32,
+    clock_steps: u32,
+}
+
+impl Player {
+    pub fn new(camera: Camera, time: f32, paused: bool) -> Self {
+        Self { camera, paused, clock_start: time, clock_steps: 0 }
+    }
+
+    /// Animation time in seconds.
+    pub fn time(&self) -> f32 {
+        self.clock_start + self.clock_steps as f32 / STEPS_PER_SECOND as f32
+    }
+
+    /// Restarts the step count from the current time, so the clock reads
+    /// exactly like a fresh `Player::new(camera, self.time(), paused)`.
+    pub fn restart_clock(&mut self) {
+        (self.clock_start, self.clock_steps) = (self.time(), 0);
+    }
+
+    /// One step: settings flip first, then the camera turns and moves, then the clock runs.
+    pub fn advance(&mut self, input: &Input, settings: &mut RenderSettings) {
+        for toggle in input.pressed_toggles() {
+            match toggle {
+                Toggle::Shadows => settings.shadows = !settings.shadows,
+                Toggle::Antialias => settings.antialias = !settings.antialias,
+                Toggle::View => settings.view = settings.view.next(),
+                Toggle::Boxes => settings.boxes = !settings.boxes,
+                Toggle::Pause => self.paused = !self.paused,
+            }
+        }
+        move_camera(&mut self.camera, input);
+        if !self.paused {
+            self.clock_steps += 1;
+        }
+    }
+}
+
+/// Arrow keys and the mouse turn; W A S D move along the ground; Space and Q move up and down.
+fn move_camera(camera: &mut Camera, input: &Input) {
+    let axis = |pos: Key, neg: Key| f32::from(u8::from(input.is_held(pos))) - f32::from(u8::from(input.is_held(neg)));
+    camera.rotate(
+        axis(Key::Right, Key::Left) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[0]),
+        axis(Key::Up, Key::Down) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[1]),
+    );
+    let f = camera.forward();
+    let flat_forward = Vec3::new(f.x, 0.0, f.z).normalize();
+    let step = flat_forward * axis(Key::W, Key::S)
+        + camera.right() * axis(Key::D, Key::A)
+        + Vec3::UP * axis(Key::Space, Key::Q);
+    if step.length() > 0.0 {
+        let speed = if input.is_held(Key::Shift) { FAST_MOVE_SPEED } else { MOVE_SPEED };
+        camera.position += step.normalize() * (speed * STEP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::View;
+
+    fn player() -> Player {
+        Player::new(Camera::new(Vec3::ZERO), 1.0, false)
+    }
+
+    #[test]
+    fn one_second_of_w_flies_five_metres_forward() {
+        let mut p = player();
+        let mut settings = RenderSettings::default();
+        for _ in 0..STEPS_PER_SECOND {
+            p.advance(&Input::default().hold(Key::W), &mut settings);
+        }
+        assert!((p.camera.position - Vec3::new(0.0, 0.0, -MOVE_SPEED)).length() < 1e-4, "{:?}", p.camera.position);
+        assert!((p.time() - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mouse_turns_are_exact_and_toggles_flip_settings() {
+        let mut p = player();
+        let mut settings = RenderSettings::default();
+        let input = Input { turn: [90_000, 0], ..Input::default() }.press(Toggle::View).press(Toggle::Pause);
+        p.advance(&input, &mut settings);
+        assert!((p.camera.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!((settings.view, p.paused, p.time()), (View::Depth, true, 1.0), "paused before the clock ran");
+        assert_eq!(radians_to_milli_degrees(milli_degrees_to_radians(-1234)), -1234);
+    }
+
+    #[test]
+    fn restarting_the_clock_keeps_the_time() {
+        let mut p = player();
+        let mut settings = RenderSettings::default();
+        for _ in 0..7 {
+            p.advance(&Input::default(), &mut settings);
+        }
+        let before = p.time();
+        p.restart_clock();
+        assert_eq!(p.time(), before);
+    }
+
+    #[test]
+    fn keys_and_toggles_have_names() {
+        for key in Key::ALL {
+            assert_eq!(Key::from_name(&key.name().to_lowercase()), Some(key));
+        }
+        for toggle in Toggle::ALL {
+            assert_eq!(Toggle::from_key_name(toggle.key_name()), Some(toggle));
+        }
+        let input = Input::default().hold(Key::Shift).hold(Key::W).press(Toggle::Boxes);
+        assert_eq!(input.held_keys().collect::<Vec<_>>(), [Key::W, Key::Shift]);
+        assert_eq!(input.without_presses().pressed_toggles().count(), 0);
+    }
+}

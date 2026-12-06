@@ -1,0 +1,239 @@
+//! Object queries: which object covers each pixel, and for every object how
+//! much of it the camera sees, how much is hidden behind things in front,
+//! where it sits on screen and how much of it the sun reaches. This turns
+//! "can the player see the key?" into numbers. It uses the same triangle
+//! setup and fill as the picture, so the counts match what `render` draws
+//! (before anti-aliasing).
+
+use super::geometry::TriangleList;
+use super::parallel;
+use super::raster;
+use super::shadow::ShadowMap;
+use super::target::{split_bands, Band};
+use crate::camera::Camera;
+use crate::math::{Aabb, Vec3};
+use crate::scene::Scene;
+
+/// Sun amount (0 to 255) from which a pixel counts as sunlit.
+const SUNLIT: u32 = 128;
+
+/// What the camera sees of one object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectReport {
+    pub index: usize,
+    /// Its name, or "object N".
+    pub name: String,
+    /// World box at the inspected time (`None` for an empty mesh).
+    pub bounds: Option<Aabb>,
+    /// Pixels where this object is the nearest thing.
+    pub visible_pixels: usize,
+    /// Pixels it would cover if nothing stood in front of it.
+    pub unblocked_pixels: usize,
+    /// Visible pixels the sun reaches (not in shadow, facing the sun).
+    pub sunlit_pixels: usize,
+    /// Smallest rectangle around its visible pixels: x0, y0, x1, y1 (inclusive).
+    pub screen_box: Option<[usize; 4]>,
+}
+
+impl ObjectReport {
+    /// Share of the object hidden behind other things, 0 to 1 (0 when it is off screen).
+    pub fn blocked(&self) -> f32 {
+        if self.unblocked_pixels == 0 {
+            0.0
+        } else {
+            1.0 - self.visible_pixels as f32 / self.unblocked_pixels as f32
+        }
+    }
+
+    /// Share of its visible pixels the sun reaches, 0 to 1.
+    pub fn sunlit(&self) -> f32 {
+        if self.visible_pixels == 0 {
+            0.0
+        } else {
+            self.sunlit_pixels as f32 / self.visible_pixels as f32
+        }
+    }
+}
+
+/// What one pixel shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelReport {
+    pub object: usize,
+    /// Meters from the camera.
+    pub distance: f32,
+    /// The world point the pixel shows.
+    pub point: Vec3,
+    pub sunlit: bool,
+}
+
+/// The result of `Renderer::inspect`.
+pub struct Inspection {
+    pub width: usize,
+    pub height: usize,
+    /// One report per object, in `scene.objects` order.
+    pub objects: Vec<ObjectReport>,
+    /// Per pixel: object index + 1 above the low 8 bits (0 = nothing), sun amount in the low 8 bits.
+    ids: Vec<u32>,
+    depth: Vec<f32>,
+    camera: Camera,
+}
+
+impl Inspection {
+    /// What pixel (x, y) shows, or `None` for sky or a pixel outside the image.
+    pub fn at(&self, x: usize, y: usize) -> Option<PixelReport> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = y * self.width + x;
+        let object = (self.ids[i] >> 8).checked_sub(1)? as usize;
+        let cam = &self.camera;
+        let (ndc_x, ndc_y) =
+            ((x as f32 + 0.5) / self.width as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / self.height as f32 * 2.0);
+        let dir = cam.ray_basis(self.width as f32 / self.height as f32).dir(ndc_x, ndc_y);
+        // Undo the perspective depth mapping to get the distance along the view axis.
+        let z_ndc = self.depth[i] * 2.0 - 1.0;
+        let along_view = 2.0 * cam.far * cam.near / (cam.far + cam.near - z_ndc * (cam.far - cam.near));
+        let distance = along_view / dir.dot(cam.forward()).max(1e-6);
+        Some(PixelReport {
+            object,
+            distance,
+            point: cam.position + dir * distance,
+            sunlit: self.ids[i] & 0xff >= SUNLIT,
+        })
+    }
+}
+
+/// Inspects `scene` at `time` through `camera`. `list` must already hold the
+/// camera's triangles; `shadow` is `None` when shadows are off (then only
+/// facing away from the sun counts as unlit).
+pub(crate) fn inspect(
+    scene: &Scene,
+    camera: &Camera,
+    time: f32,
+    list: &TriangleList,
+    shadow: Option<&ShadowMap>,
+    (width, height): (usize, usize),
+    threads: usize,
+) -> Inspection {
+    let mut ids = vec![0u32; width * height];
+    let mut depth = vec![f32::INFINITY; width * height];
+
+    // Nearest object per pixel, with how much sun reaches that spot.
+    let sun_dir = scene.env.sun_dir;
+    let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
+    parallel::run_each(bands, threads, |mut band| {
+        for t in &list.triangles {
+            raster::fill(&mut band, t, |f| {
+                let n = f.normal.normalize();
+                let sun = if n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
+                ((t.object as u32 + 1) << 8) | (sun.clamp(0.0, 1.0) * 255.0).round() as u32
+            });
+        }
+    });
+
+    let mut objects: Vec<ObjectReport> = (0..scene.objects.len())
+        .map(|index| ObjectReport {
+            index,
+            name: scene.label(index),
+            bounds: scene.object_bounds(index, time),
+            visible_pixels: 0,
+            unblocked_pixels: 0,
+            sunlit_pixels: 0,
+            screen_box: None,
+        })
+        .collect();
+    for (i, &id) in ids.iter().enumerate() {
+        let Some(object) = (id >> 8).checked_sub(1) else { continue };
+        let report = &mut objects[object as usize];
+        let (x, y) = (i % width, i / width);
+        report.visible_pixels += 1;
+        report.sunlit_pixels += usize::from(id & 0xff >= SUNLIT);
+        let b = report.screen_box.get_or_insert([x, y, x, y]);
+        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+
+    // Each object drawn alone, to see how much of it the others hide.
+    let alone =
+        parallel::run_each((0..objects.len()).collect(), threads, |index| coverage_alone(list, index, width, height));
+    for (report, unblocked) in objects.iter_mut().zip(alone) {
+        report.unblocked_pixels = unblocked;
+    }
+    Inspection { width, height, objects, ids, depth, camera: *camera }
+}
+
+/// Pixels object `index` covers when its triangles are drawn with nothing else.
+/// Only the rows its triangles touch are allocated.
+fn coverage_alone(list: &TriangleList, index: usize, width: usize, image_height: usize) -> usize {
+    let mine: Vec<_> = list.triangles.iter().filter(|t| t.object == index).collect();
+    let (Some(y0), Some(y1)) = (mine.iter().map(|t| t.y0).min(), mine.iter().map(|t| t.y1).max()) else { return 0 };
+    let mut depth = vec![f32::INFINITY; (y1 - y0) * width];
+    let mut band = Band { width, image_height, y0, y1, color: None, depth: &mut depth };
+    for t in mine {
+        raster::fill(&mut band, t, |_| 0);
+    }
+    depth.iter().filter(|d| d.is_finite()).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::render::geometry::Cull;
+    use crate::scene::{Material, Object};
+
+    /// A big box at z = -3 in front of a small one at z = -6, both left of the
+    /// centre line, seen from the origin.
+    fn two_boxes() -> Scene {
+        let mut s = Scene::default();
+        let cube = s.add_mesh(Mesh::cube(1.0));
+        s.add(Object::new(cube, Material::matte(Vec3::ONE)).named("near").at(-0.5, 0.0, -3.0));
+        s.add(Object::new(cube, Material::matte(Vec3::ONE)).named("far").at(-0.5, 0.0, -6.0));
+        s.add(Object::new(cube, Material::matte(Vec3::ONE)).named("behind me").at(0.0, 0.0, 5.0));
+        s
+    }
+
+    fn run(scene: &Scene) -> Inspection {
+        let cam = Camera::new(Vec3::ZERO);
+        let (w, h) = (80, 60);
+        let mut list = TriangleList::default();
+        list.begin(cam.projection(w as f32 / h as f32) * cam.view(), w, h, Cull::Back);
+        let models: Vec<_> = scene.objects.iter().map(|o| o.model_matrix(0.0)).collect();
+        list.add_scene(scene, &models, |_| true);
+        inspect(scene, &cam, 0.0, &list, None, (w, h), 3)
+    }
+
+    #[test]
+    fn hidden_and_off_screen_objects_are_reported_as_such() {
+        let r = run(&two_boxes());
+        let (near, far, behind) = (&r.objects[0], &r.objects[1], &r.objects[2]);
+        assert_eq!(near.name, "near");
+        assert!(near.visible_pixels > 100 && near.blocked() == 0.0, "{near:?}");
+        assert_eq!(near.sunlit(), 1.0, "its front faces the default sun and nothing casts shadows");
+        assert_eq!(far.visible_pixels, 0, "the near box covers the far one completely");
+        assert!(far.unblocked_pixels > 20 && far.blocked() == 1.0, "{far:?}");
+        assert_eq!((behind.visible_pixels, behind.unblocked_pixels, behind.screen_box), (0, 0, None));
+    }
+
+    #[test]
+    fn screen_box_and_pixel_lookup_agree() {
+        let r = run(&two_boxes());
+        let [x0, y0, x1, y1] = r.objects[0].screen_box.unwrap();
+        assert!(x0 < x1 && y0 < y1 && x1 < 40, "box is left of the centre: {:?}", r.objects[0].screen_box);
+        let hit = r.at((x0 + x1) / 2, (y0 + y1) / 2).unwrap();
+        assert_eq!(hit.object, 0);
+        assert!((hit.point.z + 2.5).abs() < 0.02, "the front face is at z = -2.5: {:?}", hit.point);
+        assert!((hit.distance - hit.point.length()).abs() < 1e-3, "camera sits at the origin");
+        assert!(r.at(79, 0).is_none(), "top-right corner is empty");
+        assert!(r.at(500, 0).is_none(), "outside the image");
+    }
+
+    #[test]
+    fn visible_pixels_add_up_to_the_covered_pixels() {
+        let r = run(&two_boxes());
+        let covered = (0..r.height)
+            .flat_map(|y| (0..r.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| r.at(x, y).is_some())
+            .count();
+        assert_eq!(r.objects.iter().map(|o| o.visible_pixels).sum::<usize>(), covered);
+    }
+}

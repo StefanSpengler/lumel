@@ -1,0 +1,135 @@
+//! Writing input scripts, which is how the window's recordings (R) are
+//! saved: the text reads back with `Script::parse` to the very same script,
+//! so a replay matches the recording bit for bit.
+
+use super::script::Script;
+use super::Key;
+
+impl Script {
+    /// The script as text. Frames that repeat the same input become one line.
+    pub fn to_text(&self) -> String {
+        let mut out = String::from("# rust3d input script (60 frames a second). Replay: rust3d play FILE\n");
+        if let Some(c) = self.camera {
+            let (yaw, pitch) = ((c.yaw as f64).to_degrees(), (c.pitch as f64).to_degrees());
+            out += &format!("camera {} {} {} {yaw} {pitch}\n", c.position.x, c.position.y, c.position.z);
+        }
+        if let Some(t) = self.time {
+            out += &format!("time {t}\n");
+        }
+        if self.paused {
+            out += "paused\n";
+        }
+        let s = &self.settings;
+        if let Some(view) = s.view {
+            out += &format!("view {}\n", view.name());
+        }
+        for (name, value) in [("shadows", s.shadows), ("antialias", s.antialias), ("boxes", s.boxes)] {
+            if let Some(on) = value {
+                out += &format!("{name} {}\n", if on { "on" } else { "off" });
+            }
+        }
+        let mut i = 0;
+        while i < self.steps.len() {
+            let first = self.steps[i];
+            let plain = first.without_presses();
+            let n = 1 + self.steps[i + 1..].iter().take_while(|&&s| s == plain).count();
+            for toggle in first.pressed_toggles() {
+                out += &format!("press {}\n", toggle.key_name());
+            }
+            let keys: Vec<&str> = plain.held_keys().map(Key::name).collect();
+            let mut line = if keys.is_empty() { String::new() } else { format!("hold {} ", keys.join(" ")) };
+            if plain.turn != [0, 0] {
+                let total = |milli: i32| degrees_text(milli as i64 * n as i64);
+                line += &format!("turn {} {} ", total(plain.turn[0]), total(plain.turn[1]));
+            }
+            if line.is_empty() {
+                line = "wait ".into();
+            }
+            out += &format!("{line}{n}\n");
+            i += n;
+        }
+        out
+    }
+}
+
+/// Thousandths of a degree as short exact decimal text: 45500 -> "45.5".
+fn degrees_text(milli: i64) -> String {
+    let sign = if milli < 0 { "-" } else { "" };
+    let (whole, part) = (milli.unsigned_abs() / 1000, milli.unsigned_abs() % 1000);
+    if part == 0 {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{}", format!("{part:03}").trim_end_matches('0'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Camera;
+    use crate::control::script::StartSettings;
+    use crate::control::{radians_to_milli_degrees, Input, Player, Toggle};
+    use crate::math::Vec3;
+    use crate::render::{RenderSettings, View};
+
+    #[test]
+    fn writing_and_reading_back_gives_the_same_script() {
+        let mut camera = Camera::new(Vec3::new(0.1, 3.2, -7.7));
+        camera.rotate(0.123_456_7, -0.3);
+        let mut steps = vec![Input::default(); 5];
+        steps.extend([Input::default().hold(Key::W).press(Toggle::Boxes), Input::default().hold(Key::W)]);
+        steps.extend((0..4).map(|i| Input { turn: [287 * i, -33], ..Input::default().hold(Key::D) }));
+        steps.push(Input { turn: [5, 0], ..Input::default() }.press(Toggle::Pause).press(Toggle::View));
+        let settings =
+            StartSettings { view: Some(View::Shadow), shadows: Some(true), antialias: Some(false), boxes: None };
+        let script = Script { camera: Some(camera), time: Some(1.0 + 1.0 / 3.0), paused: true, settings, steps };
+        let text = script.to_text();
+        assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
+        assert!(text.contains("press B\nhold W 2\n"), "{text}");
+    }
+
+    #[test]
+    fn a_recording_replays_to_the_very_same_camera_time_and_settings() {
+        // What the window does: fly a while, switch to the depth view, start
+        // recording, then fly with mouse turns and presses.
+        let mut settings = RenderSettings::default();
+        let start = Camera::new(Vec3::new(0.3, 3.1, 9.7)).looking_at(Vec3::new(0.1, 1.0, 0.2));
+        let mut player = Player::new(start, 1.0, false);
+        for i in 0..37 {
+            let input = Input::default().hold(Key::D);
+            player.advance(&if i == 3 { input.press(Toggle::View) } else { input }, &mut settings);
+        }
+        player.restart_clock();
+        let (camera, time) = (Some(player.camera), Some(player.time()));
+        let mut recording =
+            Script { camera, time, paused: false, settings: StartSettings::of(&settings), steps: vec![] };
+        for i in 0..200 {
+            let mouse =
+                [radians_to_milli_degrees(0.0137 * (i % 7) as f32), radians_to_milli_degrees(-0.0051 * (i % 3) as f32)];
+            let mut input = Input { turn: mouse, ..Input::default() }.hold(Key::W);
+            if i % 50 == 0 {
+                input = input.press(Toggle::Pause).press(Toggle::View).hold(Key::Shift);
+            }
+            player.advance(&input, &mut settings);
+            recording.steps.push(input);
+        }
+        // What `rust3d play` does with the saved file.
+        let script = Script::parse(&recording.to_text()).unwrap();
+        let mut replay = Player::new(script.camera.unwrap(), script.time.unwrap(), script.paused);
+        let mut replay_settings = RenderSettings::default();
+        script.settings.apply(&mut replay_settings);
+        for input in &script.steps {
+            replay.advance(input, &mut replay_settings);
+        }
+        assert_eq!(replay, player, "bit for bit");
+        assert_eq!(replay_settings, settings);
+    }
+
+    #[test]
+    fn degrees_text_is_short_and_exact() {
+        assert_eq!(
+            [degrees_text(45_500), degrees_text(-1), degrees_text(0), degrees_text(-90_000)],
+            ["45.5", "-0.001", "0", "-90"]
+        );
+    }
+}

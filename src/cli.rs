@@ -1,6 +1,7 @@
 //! Command-line parsing for the app. No side effects, so it is unit-tested.
 
 use rust3d::math::Vec3;
+use rust3d::render::View;
 
 pub const USAGE: &str = "\
 rust3d - a small software 3D engine
@@ -9,31 +10,54 @@ usage:
   rust3d [options]                 open the window and fly around
   rust3d shot FILE.png [options]   render one picture, print one JSON line
   rust3d bench [options]           render frames, print one JSON line
+  rust3d inspect [options]         what the camera sees of every object, as one JSON line
+  rust3d doctor [options]          warnings for things that will draw wrong, as one JSON line
+  rust3d play SCRIPT [options]     run an input script (see the script format in README.md),
+                                   check the camera path for jumps and clipping, one JSON line
+  rust3d diff A.png B.png [options]  how two pictures differ, as one JSON line
   rust3d help                      show this text
 
 options:
   --size WxH          image size (default 1280x720)
-  --camera X,Y,Z      start position, shot and window only (default: the demo's camera)
-  --look X,Y,Z        point to look at, shot and window only (default: the demo's centre)
-  --time SECONDS      animation time, shot only (default 1)
+  --camera X,Y,Z      camera position, not for bench (default: the demo's camera)
+  --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
+  --frame OBJECT      point the camera at an object (index or name) from a side where
+                      it is not hidden; --camera then only hints the side. Not for bench
+  --time SECONDS      animation time (at the start, for the window and play) (default 1)
+  --pixel X,Y         inspect only: also say what pixel X,Y shows
+  --trace FILE        play only: write where the camera is at every frame, one JSON line each
+  --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
+  --out FILE.png      diff only: save a picture with the different pixels in red
+  --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
   --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
   --no-aa             turn anti-aliasing off
+  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects
+  --boxes             draw every object's box with its index number on top
 
 window controls:
   W A S D  move    Space / Q  up / down    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
-  F  shadows on/off    T  anti-aliasing on/off    P  pause    F2  save screenshot.png    Esc  quit";
+  F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
+  P  pause    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
+  Esc  quit";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Window,
     Shot { path: String },
     Bench,
+    Inspect,
+    Doctor,
+    Play { script: String },
+    Diff { a: String, b: String },
     Help,
 }
+
+/// Channel differences `diff` ignores unless told otherwise.
+pub const DEFAULT_TOLERANCE: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cli {
@@ -48,6 +72,20 @@ pub struct Cli {
     pub obj: Option<String>,
     pub shadows: bool,
     pub antialias: bool,
+    pub view: View,
+    pub boxes: bool,
+    /// Pixel (x, y) for `inspect` to describe.
+    pub pixel: Option<(usize, usize)>,
+    /// Object (index or name) to point the camera at.
+    pub frame: Option<String>,
+    /// File for `play` to write the camera of every frame to.
+    pub trace: Option<String>,
+    /// Picture file for `play`'s filmstrip.
+    pub film: Option<String>,
+    /// Picture file for `diff`'s red differences.
+    pub out: Option<String>,
+    /// `diff`'s tolerance, if given.
+    pub tolerance: Option<u8>,
 }
 
 impl Default for Cli {
@@ -64,6 +102,14 @@ impl Default for Cli {
             obj: None,
             shadows: true,
             antialias: true,
+            view: View::Lit,
+            boxes: false,
+            pixel: None,
+            frame: None,
+            trace: None,
+            film: None,
+            out: None,
+            tolerance: None,
         }
     }
 }
@@ -90,8 +136,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         match arg.as_str() {
             "shot" if no_command_yet => cli.command = Command::Shot { path: value("shot")? },
             "bench" if no_command_yet => cli.command = Command::Bench,
+            "inspect" if no_command_yet => cli.command = Command::Inspect,
+            "doctor" if no_command_yet => cli.command = Command::Doctor,
+            "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
+            "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "help" if no_command_yet => cli.command = Command::Help,
-            "--help" | "-h" => cli.command = Command::Help,
+            "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
             "--camera" => cli.camera = Some(parse_vec3(&value("--camera")?)?),
             "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
@@ -107,10 +157,51 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--obj" => cli.obj = Some(value("--obj")?),
             "--no-shadows" => cli.shadows = false,
             "--no-aa" => cli.antialias = false,
+            "--view" => {
+                let name = value("--view")?;
+                let names: Vec<&str> = View::ALL.iter().map(|v| v.name()).collect();
+                cli.view =
+                    View::from_name(&name).ok_or(format!("--view needs one of {}, got '{name}'", names.join(", ")))?;
+            }
+            "--boxes" => cli.boxes = true,
+            "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
+            "--frame" => cli.frame = Some(value("--frame")?),
+            "--trace" => cli.trace = Some(value("--trace")?),
+            "--film" => cli.film = Some(value("--film")?),
+            "--out" => cli.out = Some(value("--out")?),
+            "--tolerance" => {
+                let n = value("--tolerance")?;
+                cli.tolerance =
+                    Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
+    if cli.frame.is_some() && cli.look.is_some() {
+        return Err("--frame and --look both choose what to look at; use one of them".into());
+    }
+    if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
+        return Err("--trace and --film only work with play".into());
+    }
+    if !matches!(cli.command, Command::Diff { .. }) && (cli.out.is_some() || cli.tolerance.is_some()) {
+        return Err("--out and --tolerance only work with diff".into());
+    }
+    // Each filmstrip frame is a quarter of --size and needs room for its frame number.
+    if cli.film.is_some() && (cli.width < 160 || cli.height < 90) {
+        return Err(format!("--film needs a --size of at least 160x90, got {}x{}", cli.width, cli.height));
+    }
+    if let Some((x, y)) = cli.pixel {
+        if x >= cli.width || y >= cli.height {
+            return Err(format!("--pixel {x},{y} is outside the {}x{} image", cli.width, cli.height));
+        }
+    }
     Ok(cli)
+}
+
+fn parse_pixel(s: &str) -> Result<(usize, usize), String> {
+    let err = || format!("--pixel needs X,Y like 640,360, got '{s}'");
+    let (x, y) = s.split_once(',').ok_or_else(err)?;
+    Ok((x.trim().parse().map_err(|_| err())?, y.trim().parse().map_err(|_| err())?))
 }
 
 fn parse_number(s: &str, name: &str) -> Result<f32, String> {
@@ -160,6 +251,50 @@ mod tests {
         assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(cli.time, 2.5);
         assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn doctor_and_frame_by_name() {
+        let cli = parse(["doctor".to_string(), "--frame".into(), "red sphere".into()]).unwrap();
+        assert_eq!((cli.command, cli.frame.as_deref()), (Command::Doctor, Some("red sphere")));
+        assert!(parse_str("shot x.png --frame").unwrap_err().contains("--frame needs a value"));
+        assert!(parse_str("shot x.png --frame 3 --look 0,0,0").unwrap_err().contains("use one of them"));
+    }
+
+    #[test]
+    fn play_with_a_trace_and_a_film() {
+        let cli = parse_str("play run.txt --trace t.jsonl --film f.png").unwrap();
+        assert_eq!(cli.command, Command::Play { script: "run.txt".into() });
+        assert_eq!((cli.trace.as_deref(), cli.film.as_deref()), (Some("t.jsonl"), Some("f.png")));
+        assert!(parse_str("shot x.png --film f.png").unwrap_err().contains("only work with play"));
+        assert!(parse_str("play run.txt --film f.png --size 7x7").unwrap_err().contains("at least 160x90"));
+        assert_eq!(parse_str("--help shot x.png").unwrap().command, Command::Help, "help wins wherever it is");
+    }
+
+    #[test]
+    fn diff_two_pictures() {
+        let cli = parse_str("diff a.png b.png --out d.png --tolerance 0").unwrap();
+        assert_eq!(cli.command, Command::Diff { a: "a.png".into(), b: "b.png".into() });
+        assert_eq!((cli.out.as_deref(), cli.tolerance), (Some("d.png"), Some(0)));
+        assert!(parse_str("diff a.png").unwrap_err().contains("diff needs a value"));
+        assert!(parse_str("diff a.png b.png --tolerance 300").unwrap_err().contains("0 to 255"));
+        assert!(parse_str("shot x.png --out d.png").unwrap_err().contains("only work with diff"));
+    }
+
+    #[test]
+    fn inspect_with_a_pixel() {
+        let cli = parse_str("inspect --size 100x50 --pixel 99,49").unwrap();
+        assert_eq!((cli.command, cli.pixel), (Command::Inspect, Some((99, 49))));
+        assert!(parse_str("inspect --size 100x50 --pixel 100,0").unwrap_err().contains("outside the 100x50 image"));
+        assert!(parse_str("inspect --pixel 5").unwrap_err().contains("X,Y"));
+    }
+
+    #[test]
+    fn debug_view_and_boxes() {
+        let cli = parse_str("shot x.png --view shadow --boxes").unwrap();
+        assert_eq!((cli.view, cli.boxes), (View::Shadow, true));
+        let err = parse_str("--view xray").unwrap_err();
+        assert!(err.contains("lit, depth, normals, shadow, objects"), "{err}");
     }
 
     #[test]

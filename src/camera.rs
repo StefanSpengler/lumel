@@ -17,10 +17,25 @@ pub struct Camera {
 }
 
 const MAX_PITCH: f32 = 1.5;
+/// Room left around a framed object: 1.15 = 15% beyond its bounding sphere.
+const FRAME_MARGIN: f32 = 1.15;
 
 impl Camera {
     pub fn new(position: Vec3) -> Self {
         Self { position, yaw: 0.0, pitch: 0.0, fov_y: 60f32.to_radians(), near: 0.1, far: 500.0 }
+    }
+
+    /// A camera that looks at `center` from `direction` (pointing from the
+    /// target towards the camera) and is just far enough away that the sphere
+    /// of `radius` fits a picture of `aspect` (width / height) with a margin.
+    pub fn framing(center: Vec3, radius: f32, direction: Vec3, aspect: f32) -> Camera {
+        let probe = Camera::new(center);
+        let half_v = probe.fov_y * 0.5;
+        let half_h = (half_v.tan() * aspect).atan();
+        let distance = (radius.max(0.01) / half_v.min(half_h).sin() * FRAME_MARGIN).max(probe.near * 2.0);
+        let direction =
+            if direction.length() > 1e-6 { direction.normalize() } else { Vec3::new(0.0, 0.5, 1.0).normalize() };
+        Camera::new(center + direction * distance).looking_at(center)
     }
 
     pub fn looking_at(mut self, target: Vec3) -> Self {
@@ -101,6 +116,22 @@ mod tests {
         assert!((cam.forward() - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6);
         assert!((cam.right() - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6);
         assert!((cam.up() - Vec3::UP).length() < 1e-6);
+    }
+
+    #[test]
+    fn framing_fits_the_sphere_with_a_margin_on_the_narrow_side() {
+        let center = Vec3::new(2.0, 1.0, -3.0);
+        for aspect in [16.0 / 9.0, 0.5] {
+            let cam = Camera::framing(center, 2.0, Vec3::new(1.0, 1.0, 1.0), aspect);
+            assert!((cam.forward() - (center - cam.position).normalize()).length() < 1e-5);
+            let distance = (cam.position - center).length();
+            let half_h = ((cam.fov_y * 0.5).tan() * aspect).atan();
+            let half = (cam.fov_y * 0.5).min(half_h);
+            // The sphere's edge sits at 1 / FRAME_MARGIN of the narrow half-angle.
+            assert!(((2.0 / distance).asin() - (half.sin() / FRAME_MARGIN).asin()).abs() < 1e-4, "aspect {aspect}");
+        }
+        let fallback = Camera::framing(Vec3::ZERO, 1.0, Vec3::ZERO, 1.0);
+        assert!(fallback.position.z > 0.0 && fallback.position.y > 0.0, "no direction: front and above");
     }
 
     #[test]

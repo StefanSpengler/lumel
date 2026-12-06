@@ -4,7 +4,7 @@ use rust3d::camera::Camera;
 use rust3d::demo;
 use rust3d::math::Vec3;
 use rust3d::mesh::Mesh;
-use rust3d::render::{RenderSettings, Renderer};
+use rust3d::render::{RenderSettings, Renderer, View};
 use rust3d::scene::{Material, Object, Scene};
 
 #[test]
@@ -14,7 +14,7 @@ fn triangles_sharing_an_edge_leave_no_holes() {
     let mut scene = Scene::default();
     let floor = scene.add_mesh(Mesh::grid(120.0, 48));
     scene.add(Object::new(floor, Material::matte(Vec3::splat(0.5))).no_shadow());
-    let settings = RenderSettings { shadows: false, antialias: false, threads: 4 };
+    let settings = RenderSettings { shadows: false, antialias: false, threads: 4, ..RenderSettings::default() };
     let (w, h) = (640, 360);
     let mut renderer = Renderer::with_settings(w, h, settings);
     let mut holes = 0;
@@ -38,7 +38,7 @@ fn render(settings: RenderSettings) -> Renderer {
 }
 
 fn all_on(threads: usize) -> RenderSettings {
-    RenderSettings { shadows: true, antialias: true, threads }
+    RenderSettings { shadows: true, antialias: true, threads, ..RenderSettings::default() }
 }
 
 fn channels(p: u32) -> (u32, u32, u32) {
@@ -66,6 +66,30 @@ fn demo_frame_has_sky_on_top_ground_below_and_the_red_sphere_in_the_middle() {
     assert!(red > green + 40 && red > blue + 40, "centre is the red sphere, got {red},{green},{blue}");
     let sky_top = channels(r.pixels()[W / 2]);
     assert!(sky_top.2 > sky_top.0, "sky is blue at the top, got {sky_top:?}");
+}
+
+#[test]
+fn debug_views_are_exact_and_the_same_for_any_thread_count() {
+    for view in View::ALL.into_iter().filter(|&v| v != View::Lit) {
+        let one = render(RenderSettings { view, ..all_on(1) });
+        assert!(one.pixels() == render(RenderSettings { view, ..all_on(5) }).pixels(), "{view:?}");
+        assert!(one.pixels()[..W].iter().all(|&p| p == 0), "{view:?}: nothing drawn = black");
+    }
+    let objects = render(RenderSettings { view: View::Objects, ..all_on(4) });
+    let mut colors: Vec<u32> = objects.pixels().to_vec();
+    colors.sort_unstable();
+    colors.dedup();
+    // Black plus one flat color per visible object, never anti-aliased blends.
+    assert!((6..=26).contains(&colors.len()), "{} colors", colors.len());
+}
+
+#[test]
+fn boxes_overlay_draws_on_top_of_the_picture() {
+    let plain = render(all_on(4));
+    let boxed = render(RenderSettings { boxes: true, ..all_on(4) });
+    let changed = plain.pixels().iter().zip(boxed.pixels()).filter(|(a, b)| a != b).count();
+    assert!(changed > 500, "{changed} pixels changed");
+    assert!(plain.depth() == boxed.depth(), "the overlay does not touch depth");
 }
 
 #[test]

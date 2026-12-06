@@ -1,0 +1,293 @@
+//! Input scripts: plain text saying what is held, turned and pressed, frame
+//! by frame (60 frames a second). People and agents write them by hand; the
+//! window records them (R, see `record`); `rust3d play` replays them exactly.
+//!
+//! ```text
+//! # a comment
+//! camera X Y Z YAW PITCH        start here, angles in degrees    (optional, at the top)
+//! time SECONDS                  animation time at the start      (optional, at the top)
+//! paused                        start with the animation stopped (optional, at the top)
+//! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
+//! shadows on|off                also antialias on|off and boxes on|off (optional, at the top)
+//! wait N                        nothing held for N frames
+//! hold KEY... N                 keys held for N frames: W A S D Space Q Shift Up Down Left Right
+//! turn RIGHT UP N               turn by these degrees, spread evenly over N frames
+//! hold KEY... turn RIGHT UP N   both at once
+//! press KEY                     flip a setting on the next frame: F shadows,
+//!                               T anti-aliasing, V view, B boxes, P pause
+//! ```
+
+use super::{Input, Key, Toggle};
+use crate::camera::Camera;
+use crate::math::Vec3;
+use crate::render::{RenderSettings, View};
+
+/// Longest script accepted: one hour of frames.
+pub const MAX_FRAMES: usize = 60 * 60 * 60;
+/// Largest angle accepted, in degrees.
+const MAX_DEGREES: f64 = 1_000_000.0;
+
+/// A parsed script: where to start and one [`Input`] per frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Script {
+    pub camera: Option<Camera>,
+    pub time: Option<f32>,
+    pub paused: bool,
+    pub settings: StartSettings,
+    pub steps: Vec<Input>,
+}
+
+/// The render settings a script starts with; `None` keeps what the player has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartSettings {
+    pub view: Option<View>,
+    pub shadows: Option<bool>,
+    pub antialias: Option<bool>,
+    pub boxes: Option<bool>,
+}
+
+impl StartSettings {
+    /// All four, as `settings` has them.
+    pub fn of(settings: &RenderSettings) -> Self {
+        Self {
+            view: Some(settings.view),
+            shadows: Some(settings.shadows),
+            antialias: Some(settings.antialias),
+            boxes: Some(settings.boxes),
+        }
+    }
+
+    /// Sets the ones the script names.
+    pub fn apply(&self, settings: &mut RenderSettings) {
+        settings.view = self.view.unwrap_or(settings.view);
+        settings.shadows = self.shadows.unwrap_or(settings.shadows);
+        settings.antialias = self.antialias.unwrap_or(settings.antialias);
+        settings.boxes = self.boxes.unwrap_or(settings.boxes);
+    }
+}
+
+impl Script {
+    /// Reads a script. Errors name the line: "line 4: ...".
+    pub fn parse(text: &str) -> Result<Script, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text); // a byte-order mark some editors add
+        let mut script = Script::default();
+        let mut pending = Input::default();
+        let mut last_press_line = None;
+        for (number, raw) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
+            let words: Vec<&str> = raw.split('#').next().unwrap_or("").split_whitespace().collect();
+            let Some((&command, args)) = words.split_first() else { continue };
+            let command = command.to_ascii_lowercase();
+            let at = |message: String| format!("line {number}: {message}");
+            let at_the_top = script.steps.is_empty() && last_press_line.is_none();
+            let start_only = ["camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
+            if !at_the_top && start_only.contains(&command.as_str()) {
+                return Err(at(format!("'{command}' must come before the first frame")));
+            }
+            let one = |what: &str| match args {
+                [value] => Ok(*value),
+                _ => Err(at(format!("{command} needs {what}"))),
+            };
+            match command.as_str() {
+                "camera" => {
+                    let [x, y, z, yaw, pitch] = args else { return Err(at("camera needs X Y Z YAW PITCH".into())) };
+                    let n = |s: &str| number_arg::<f32>(s).map_err(at);
+                    let angle = |s: &str| degrees_arg(s).map(|d| d.to_radians() as f32).map_err(at);
+                    let mut camera = Camera::new(Vec3::new(n(x)?, n(y)?, n(z)?));
+                    camera.rotate(angle(yaw)?, angle(pitch)?);
+                    script.camera = Some(camera);
+                }
+                "time" => script.time = Some(number_arg::<f32>(one("SECONDS")?).map_err(at)?),
+                "paused" => script.paused = true,
+                "view" => {
+                    let name = one("a view name")?;
+                    let view = View::from_name(&name.to_ascii_lowercase()).ok_or_else(|| {
+                        let names: Vec<&str> = View::ALL.iter().map(|v| v.name()).collect();
+                        at(format!("view needs one of {}, got '{name}'", names.join(", ")))
+                    })?;
+                    script.settings.view = Some(view);
+                }
+                "shadows" | "antialias" | "boxes" => {
+                    let on = match one("on or off")?.to_ascii_lowercase().as_str() {
+                        "on" => true,
+                        "off" => false,
+                        other => return Err(at(format!("{command} needs on or off, got '{other}'"))),
+                    };
+                    let s = &mut script.settings;
+                    *match command.as_str() {
+                        "shadows" => &mut s.shadows,
+                        "antialias" => &mut s.antialias,
+                        _ => &mut s.boxes,
+                    } = Some(on);
+                }
+                "press" => {
+                    let key = one("one key: F, T, V, B or P")?;
+                    let toggle = Toggle::from_key_name(key)
+                        .ok_or_else(|| at(format!("press needs F, T, V, B or P, got '{key}'")))?;
+                    if pending.is_pressed(toggle) {
+                        return Err(at(format!("{key} is already pressed for the next frame; put 'wait 1' between")));
+                    }
+                    pending = pending.press(toggle);
+                    last_press_line = Some(number);
+                }
+                "wait" | "hold" | "turn" => {
+                    let (turns, held) = frames_line(&command, args).map_err(at)?;
+                    if script.steps.len() + turns.len() > MAX_FRAMES {
+                        return Err(at(format!("the script is longer than {MAX_FRAMES} frames (one hour)")));
+                    }
+                    for (i, turn) in turns.into_iter().enumerate() {
+                        let pressed = if i == 0 { std::mem::take(&mut pending).pressed } else { 0 };
+                        script.steps.push(Input { pressed, turn, ..held });
+                    }
+                    last_press_line = None;
+                }
+                other => {
+                    return Err(at(format!(
+                        "unknown command '{other}' (wait, hold, turn, press, camera, time, paused, view, \
+                         shadows, antialias, boxes)"
+                    )))
+                }
+            }
+        }
+        if let Some(line) = last_press_line {
+            return Err(format!("line {line}: press needs a frame after it (add 'wait 1')"));
+        }
+        Ok(script)
+    }
+}
+
+/// A `wait`, `hold` or `turn` line: the turn of each frame, and an input
+/// with the held keys.
+fn frames_line(command: &str, args: &[&str]) -> Result<(Vec<[i32; 2]>, Input), String> {
+    let Some((count, rest)) = args.split_last() else { return Err(format!("{command} needs a number of frames")) };
+    let frames: usize = count
+        .parse()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or(format!("{command} needs a whole number of frames above 0 at the end, got '{count}'"))?;
+    if frames > MAX_FRAMES {
+        return Err(format!("{frames} frames is longer than one hour"));
+    }
+    let mut held = Input::default();
+    // The words after "turn", if the line turns.
+    let turn_words: Option<&[&str]> = match command {
+        "wait" if rest.is_empty() => None,
+        "wait" => return Err(format!("wait takes only a number of frames, got '{}'", args.join(" "))),
+        "turn" => Some(rest),
+        _ => {
+            let keys = rest.iter().take_while(|w| !w.eq_ignore_ascii_case("turn")).count();
+            if keys == 0 {
+                return Err("hold needs at least one key".into());
+            }
+            for word in &rest[..keys] {
+                let key = Key::from_name(word)
+                    .ok_or(format!("unknown key '{word}' (W A S D Space Q Shift Up Down Left Right)"))?;
+                held = held.hold(key);
+            }
+            rest[keys..].split_first().map(|(_turn, words)| words)
+        }
+    };
+    let turns = match turn_words {
+        None => vec![[0, 0]; frames],
+        Some([right, up]) => turn_frames(right, up, frames)?,
+        Some(_) => return Err("expected 'turn RIGHT UP' before the number of frames".into()),
+    };
+    Ok((turns, held))
+}
+
+/// A turn of RIGHT and UP degrees spread over `frames`: each frame's share
+/// in thousandths of a degree, adding up to the exact total.
+fn turn_frames(right: &str, up: &str, frames: usize) -> Result<Vec<[i32; 2]>, String> {
+    let total = |s: &str| degrees_arg(s).map(|degrees| (degrees * 1000.0).round() as i64);
+    let (right, up) = (total(right)?, total(up)?);
+    let n = frames as i64;
+    let share = |total: i64, i: i64| ((i + 1) * total).div_euclid(n) - (i * total).div_euclid(n);
+    Ok((0..n).map(|i| [share(right, i) as i32, share(up, i) as i32]).collect())
+}
+
+/// A finite number. Positions and times are read straight as `f32`, so the
+/// text a recording writes reads back to the very same value.
+fn number_arg<T: std::str::FromStr + Into<f64> + Copy>(s: &str) -> Result<T, String> {
+    s.parse::<T>().ok().filter(|&v| v.into().is_finite()).ok_or(format!("expected a number, got '{s}'"))
+}
+
+/// An angle in degrees, within +-[`MAX_DEGREES`].
+fn degrees_arg(s: &str) -> Result<f64, String> {
+    let degrees: f64 = number_arg(s)?;
+    if degrees.abs() > MAX_DEGREES {
+        return Err(format!("an angle of {s} degrees is too large (at most {MAX_DEGREES})"));
+    }
+    Ok(degrees)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_every_command() {
+        let s = Script::parse(
+            "# fly in\ncamera 1 2 3 90 -10\ntime 2.5\npaused\nwait 2\nhold w shift 3  # fast\npress V\nturn 10 -5 4\nhold A turn 3 0 2\n",
+        )
+        .unwrap();
+        let c = s.camera.unwrap();
+        assert_eq!(c.position, Vec3::new(1.0, 2.0, 3.0));
+        assert!((c.yaw.to_degrees() - 90.0).abs() < 1e-4 && (c.pitch.to_degrees() + 10.0).abs() < 1e-4);
+        assert_eq!((s.time, s.paused, s.steps.len()), (Some(2.5), true, 11));
+        assert!(s.steps[2].is_held(Key::W) && s.steps[2].is_held(Key::Shift) && !s.steps[1].is_held(Key::W));
+        assert!(
+            s.steps[5].is_pressed(Toggle::View) && !s.steps[6].is_pressed(Toggle::View),
+            "press lands on one frame"
+        );
+        let right: i32 = s.steps[5..9].iter().map(|i| i.turn[0]).sum();
+        assert_eq!((right, s.steps[5].turn), (10_000, [2500, -1250]));
+        assert!(s.steps[10].is_held(Key::A) && s.steps[10].turn == [1500, 0]);
+    }
+
+    #[test]
+    fn start_settings_and_a_byte_order_mark() {
+        let s = Script::parse("\u{feff}view Normals\nshadows off\nboxes ON\nwait 1").unwrap();
+        let wanted =
+            StartSettings { view: Some(View::Normals), shadows: Some(false), antialias: None, boxes: Some(true) };
+        assert_eq!(s.settings, wanted);
+        let mut settings = RenderSettings::default();
+        s.settings.apply(&mut settings);
+        assert_eq!(
+            (settings.view, settings.shadows, settings.antialias, settings.boxes),
+            (View::Normals, false, true, true)
+        );
+        assert_eq!(StartSettings::of(&settings).antialias, Some(true));
+    }
+
+    #[test]
+    fn uneven_turns_still_add_up_exactly() {
+        let s = Script::parse("turn 1 -0.001 3").unwrap();
+        assert_eq!(s.steps.iter().map(|i| i.turn[0]).sum::<i32>(), 1000);
+        assert_eq!(s.steps.iter().map(|i| i.turn[1]).sum::<i32>(), -1);
+    }
+
+    #[test]
+    fn errors_name_the_line() {
+        for (text, wanted) in [
+            ("wait 1\njump 3", "line 2: unknown command 'jump'"),
+            ("hold X 3", "line 1: unknown key 'X'"),
+            ("hold 3", "line 1: hold needs at least one key"),
+            ("wait", "line 1: wait needs a number"),
+            ("wait 0", "above 0"),
+            ("wait 1 2", "wait takes only"),
+            ("turn 5 3", "turn RIGHT UP"),
+            ("turn x 0 3", "expected a number, got 'x'"),
+            ("wait 1\ncamera 0 0 0 0 0", "line 2: 'camera' must come before"),
+            ("press V\nview depth", "line 2: 'view' must come before"),
+            ("camera 0 1 5 1e41 0", "line 1: an angle of 1e41 degrees is too large"),
+            ("view xray", "lit, depth, normals, shadow, objects"),
+            ("shadows maybe", "line 1: shadows needs on or off"),
+            ("press V", "line 1: press needs a frame after it"),
+            ("press V\npress V\nwait 1", "line 2: V is already pressed"),
+            ("press Z\nwait 1", "F, T, V, B or P"),
+            ("wait 300000", "longer than one hour"),
+        ] {
+            let err = Script::parse(text).unwrap_err();
+            assert!(err.contains(wanted), "{text:?}: {err}");
+        }
+    }
+}
