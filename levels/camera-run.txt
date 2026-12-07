@@ -1,0 +1,32 @@
+# Walks the camera course in camera.lvl: over the shoulder, pulled in under
+# the tunnel roof, the room's fixed camera from the mat at its door, the
+# plaza from above, back over the shoulder at the plaza's end, and a script
+# switch. tests/cli.rs pins it: 0 problems, every expect holds.
+level camera.lvl
+mode walk
+expect camera follow
+expect camera-distance 4 4.1
+expect target-visible
+hold W 130
+# In the tunnel: its roof pulls the camera in.
+expect camera follow
+expect camera-distance 1 3
+expect target-visible
+hold W 98
+# On the room's mat: the fixed camera blends in.
+expect camera room
+wait 40
+expect camera room
+expect camera-distance 8.4 8.7
+expect target-visible
+hold W 130
+# Out of the far door onto the plaza: seen from above.
+expect camera top
+wait 70
+expect camera-distance 10.9 11.1
+hold W 175
+# The plaza's end: back over the shoulder.
+expect camera follow
+use-camera room
+wait 1
+expect camera room

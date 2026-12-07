@@ -614,6 +614,52 @@ fn the_menu_run_goes_through_every_screen_the_same_twice() {
 }
 
 #[test]
+fn the_camera_run_switches_every_camera_the_same_twice() {
+    let out = lumel(&["check", "levels/camera.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.lvl checks clean");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("camera{run}.jsonl"));
+        let out = lumel(&["play", "levels/camera-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":14,"expects_failed":0,"mode":"walk"}"#),
+            "{stdout}"
+        );
+        let text = std::fs::read_to_string(&trace.0).unwrap();
+        assert!(text.contains(r#""events":["room mat triggered camera room"]"#), "the trace says what switched");
+        let last = text.lines().last().unwrap();
+        assert!(last.contains(r#","live_camera":"room","view":["#) && last.ends_with("]}"), "{last}");
+        traces.push(text);
+    }
+    assert!(traces[0] == traces[1], "the camera run twice gives the same trace");
+}
+
+#[test]
+fn inspect_and_shot_look_through_a_levels_cameras() {
+    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--size", "320x180"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let live = stdout.split(r#","live_camera":"#).nth(1).expect("the live camera comes last");
+    let keys = ["name", "mode", "position", "target", "fov", "wanted_distance", "distance", "blend"];
+    assert_eq!(json_keys(live), [&keys[..], &["target_visible", "body_hidden"]].concat());
+    assert!(live.starts_with(r#"{"name":"follow","mode":"orbit","position":[0.50,2.64,13.86]"#), "{live}");
+    assert!(stdout.contains(r#""camera":[0.50,2.64,13.86]"#) && stdout.contains(r#""name":"player""#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--size", "320x180", "--camera", "room"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""camera":[-5.40,3.60,-8.60]"#) && stdout.contains(r#""mode":"fixed""#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--camera", "nowhere"]);
+    assert_eq!(out.status.code(), Some(2), "an unknown camera is a bad argument");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("there is no camera called 'nowhere'"));
+    let out = lumel(&["inspect", "--level", "levels/demo.lvl", "--size", "320x180"]);
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("live_camera"),
+        "levels without cameras print what they did"
+    );
+}
+
+#[test]
 fn the_space_that_presses_play_or_resume_does_not_also_jump() {
     let dir = TempDir::new("menuspace");
     let level = format!("{}/levels/menu.lvl", env!("CARGO_MANIFEST_DIR"));
