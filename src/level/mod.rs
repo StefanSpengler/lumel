@@ -18,6 +18,10 @@
 //! mouse DEGREES [invert-y]             degrees the view turns per mouse count (default about 0.29)
 //! blend SECONDS                        how long a switch between cameras takes (default 0.5; 0 cuts)
 //! blend FROM TO SECONDS                for one pair of cameras (`*` = any); the most specific wins
+//! bind INPUT [release] ACTION...       a key, mouse button, mouse-x, mouse-y or the wheel runs a
+//!                                      command, `camera NAME` or a UI action (`control::bind`;
+//!                                      no bind lines: the default controls, as always)
+//! cursor locked|free                   locked: hidden and every mouse move turns the view
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
@@ -198,6 +202,10 @@ pub struct Level {
     pub mouse: Option<Placed<Mouse>>,
     /// The `blend` lines, in file order.
     pub blends: Vec<Placed<Blend>>,
+    /// The `bind` lines, in file order (`control::bind`).
+    pub binds: Vec<Placed<crate::control::bind::Binding>>,
+    /// The `cursor` line.
+    pub cursor: Option<Placed<crate::control::bind::Cursor>>,
     pub cameras: Vec<LevelCamera>,
     /// The `track` blocks: keyframes that move cameras.
     pub tracks: Vec<LevelTrack>,
@@ -522,7 +530,7 @@ pub struct Problem {
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
     /// "broken_sound"; warnings: "unused_template", "shared_template", "does_nothing",
-    /// "unused_camera_line", "unused_sound",
+    /// "unused_camera_line", "unused_sound", "unused_bind",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,

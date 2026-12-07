@@ -52,6 +52,7 @@
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world).
 
+mod binds;
 mod body;
 #[cfg(test)]
 mod camera_block_tests;
@@ -286,6 +287,8 @@ pub struct Game {
     body: Option<body::Body>,
     /// How the mouse turns the view (the level's `mouse` line).
     mouse: crate::level::Mouse,
+    /// The level's `bind` and `cursor` lines.
+    binds: binds::Binds,
 }
 
 impl Game {
@@ -305,6 +308,8 @@ impl Game {
         let mut game = Game::new(scene, things, level.start_camera());
         game.mode = level.mode();
         game.mouse = level.mouse();
+        let cursor = level.cursor.as_ref().map_or(Default::default(), |c| c.value);
+        game.binds = binds::Binds::new(level.binds.iter().map(|b| b.value.clone()).collect(), cursor);
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
@@ -348,6 +353,7 @@ impl Game {
             cameras: None,
             body: None,
             mouse: crate::level::Mouse::default(),
+            binds: binds::Binds::default(),
         };
         game.sync();
         game

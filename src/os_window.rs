@@ -18,6 +18,10 @@ pub enum Event {
     RawMouse { dx: i32, dy: i32 },
     /// A mouse button (left or right) went down or up.
     Button { right: bool, down: bool },
+    /// Another mouse button went down or up: 2 middle, 3 and 4 the side buttons.
+    OtherButton { button: u8, down: bool },
+    /// The scroll wheel turned: 120 a notch, away from the user positive.
+    Wheel { delta: i32 },
     /// The client area's new size; zero when minimized.
     Resized { width: usize, height: usize, minimized: bool },
     /// The X button or Alt+F4. The window stays open until the app drops it.
@@ -58,6 +62,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             ReleaseCapture();
             Some(Event::Button { right: msg == WM_RBUTTONUP, down: false })
         }
+        WM_MBUTTONDOWN | WM_MBUTTONUP => Some(Event::OtherButton { button: 2, down: msg == WM_MBUTTONDOWN }),
+        WM_XBUTTONDOWN | WM_XBUTTONUP => {
+            let button = if (wparam >> 16) & 0xffff == 2 { 4 } else { 3 };
+            Some(Event::OtherButton { button, down: msg == WM_XBUTTONDOWN })
+        }
+        WM_MOUSEWHEEL => Some(Event::Wheel { delta: ((wparam >> 16) & 0xffff) as u16 as i16 as i32 }),
         WM_KILLFOCUS => Some(Event::FocusLost),
         _ => None,
     };
@@ -71,6 +81,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         WM_ERASEBKGND => 1,
         // A lone Alt would open the (empty) window menu and freeze the frame loop.
         WM_SYSCOMMAND if wparam & 0xFFF0 == SC_KEYMENU => 0,
+        // Side buttons: handled, so Windows doesn't also send "back" and "forward".
+        WM_XBUTTONDOWN | WM_XBUTTONUP => 1,
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -93,6 +105,8 @@ unsafe fn raw_mouse(handle: isize) -> Option<Event> {
 
 pub struct Window {
     hwnd: Hwnd,
+    /// The cursor is hidden and kept inside the window (a level's `cursor locked`).
+    locked: std::cell::Cell<bool>,
 }
 
 impl Window {
@@ -147,7 +161,31 @@ impl Window {
                 target: hwnd,
             };
             RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RawInputDevice>() as u32);
-            Ok(Window { hwnd })
+            Ok(Window { hwnd, locked: std::cell::Cell::new(false) })
+        }
+    }
+
+    /// Hides the cursor and keeps it inside the drawing area (`true`), or
+    /// gives it back. Called every frame: the clip follows a moved window.
+    pub fn lock_cursor(&self, lock: bool) {
+        let changed = lock != self.locked.get();
+        if changed {
+            self.locked.set(lock);
+            unsafe { ShowCursor(i32::from(!lock)) };
+        }
+        unsafe {
+            if !lock {
+                if changed {
+                    ClipCursor(null());
+                }
+                return;
+            }
+            let mut r = Rect::default();
+            GetClientRect(self.hwnd, &mut r);
+            let (mut a, mut b) = (Point { x: r.left, y: r.top }, Point { x: r.right, y: r.bottom });
+            ClientToScreen(self.hwnd, &mut a);
+            ClientToScreen(self.hwnd, &mut b);
+            ClipCursor(&Rect { left: a.x, top: a.y, right: b.x, bottom: b.y });
         }
     }
 
@@ -190,6 +228,7 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        self.lock_cursor(false);
         unsafe { DestroyWindow(self.hwnd) };
         // DestroyWindow queues a few last messages; handle them so nothing is left behind.
         let _ = self.poll(0);

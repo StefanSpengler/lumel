@@ -425,6 +425,23 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             found.extend(command_problems(level, command).into_iter().map(|b| (p.line, b, true)));
         }
     }
+    use crate::control::bind::BindAction;
+    for b in &level.binds {
+        match &b.value.action {
+            BindAction::Command(command) => {
+                found.extend(command_problems(level, command).into_iter().map(|p| (b.line, p, true)));
+            }
+            BindAction::Camera(name) if !camera(name) => found.push((b.line, missing(name), true)),
+            BindAction::Camera(_) => {}
+            // The UI files read the action itself (`check` lists its problems here); without one it does nothing.
+            BindAction::Ui(words) if level.ui.is_empty() => {
+                let what = format!("'{}' is a UI action, but this level has no ui line", words.join(" "));
+                let fix = "add 'ui FILE.ui' above, or bind a command (set, add, play-track) or camera NAME";
+                found.push((b.line, bad("unused_bind", what, fix), false));
+            }
+            BindAction::Ui(_) => {}
+        }
+    }
     found
 }
 

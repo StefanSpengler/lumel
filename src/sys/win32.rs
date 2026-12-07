@@ -104,6 +104,11 @@ extern "system" {
     pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     pub fn RegisterRawInputDevices(devices: *const RawInputDevice, count: u32, size: u32) -> i32;
     pub fn GetRawInputData(input: *mut c_void, command: u32, data: *mut c_void, size: *mut u32, header: u32) -> u32;
+    /// Shows (1) or hides (0) the cursor: a counter, shown while it is 0 or more; returns the new count.
+    pub fn ShowCursor(show: i32) -> i32;
+    /// Keeps the cursor inside `rect` (screen pixels); null frees it.
+    pub fn ClipCursor(rect: *const Rect) -> i32;
+    pub fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
 }
 
 /// `RAWINPUTDEVICE`: which device's raw input a window wants.
@@ -199,6 +204,13 @@ pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
 pub const WM_RBUTTONDOWN: u32 = 0x0204;
 pub const WM_RBUTTONUP: u32 = 0x0205;
+pub const WM_MBUTTONDOWN: u32 = 0x0207;
+pub const WM_MBUTTONUP: u32 = 0x0208;
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
+pub const WM_XBUTTONDOWN: u32 = 0x020B;
+pub const WM_XBUTTONUP: u32 = 0x020C;
+/// One notch of the scroll wheel in `WM_MOUSEWHEEL`'s delta.
+pub const WHEEL_DELTA: i32 = 120;
 pub const SIZE_MINIMIZED: usize = 1;
 
 /// Virtual-key codes for the keys the app uses.

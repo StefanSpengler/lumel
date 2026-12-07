@@ -150,6 +150,66 @@ fn the_same_commands_give_the_same_views() {
     assert_eq!(views(), views());
 }
 
+/// An empty input changed by `f`.
+fn with(f: impl FnOnce(&mut Input)) -> Input {
+    let mut input = Input::default();
+    f(&mut input);
+    input
+}
+
+#[test]
+fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
+    use crate::control::bind::Button;
+    let text = level("  mode orbit\n  distance 4\n  offset 0.5 1.6 0\n  collide 0\n").replace(
+        "\ncamera c\n",
+        "\nbind wheel add camera c distance -0.5\nbind q set camera c offset -0.5 1.6 0 0.25\n\
+         bind mouse-right set camera c fov 40 0.2\nbind mouse-right release set camera c fov 60 0.2\n\
+         bind mouse-x add camera c rotate 0 0 0.1\nbind c camera top\n\ncamera top\n  mode top-down\n\ncamera c\n",
+    );
+    let (mut game, mut player) = start(&text);
+    let mut settings = RenderSettings::default();
+    let mut step = |game: &mut Game, player: &mut Player, input: Input| advance(player, game, &input, &mut settings);
+    let get = |game: &Game, prop| game.cameras().unwrap().value("c", prop).unwrap();
+    step(&mut game, &mut player, with(|i| i.wheel = 3));
+    assert_eq!(get(&game, CameraValue::Distance), Value::Numbers([2.5, 0.0, 0.0]), "three notches in");
+    let q = Button::from_name("q").unwrap().bit();
+    let before = player.camera.position;
+    step(&mut game, &mut player, with(|i| i.bound_down = q));
+    assert_eq!(player.camera.position, before, "Q flies down by default, but here it is bound");
+    for _ in 0..15 {
+        step(&mut game, &mut player, Input::default());
+    }
+    assert_eq!(get(&game, CameraValue::Offset), Value::Numbers([-0.5, 1.6, 0.0]), "the shoulder flipped");
+    let aim = Button::MOUSE_RIGHT.bit();
+    step(&mut game, &mut player, with(|i| i.bound_down = aim));
+    for _ in 0..12 {
+        step(&mut game, &mut player, Input::default());
+    }
+    assert!((fov(&game) - 40.0).abs() < 1e-4, "{}", fov(&game));
+    step(&mut game, &mut player, with(|i| (i.bound_up, i.mouse) = (aim, [30, 0])));
+    for _ in 0..12 {
+        step(&mut game, &mut player, Input::default());
+    }
+    assert!((fov(&game) - 60.0).abs() < 1e-4, "let go: back");
+    let Value::Numbers(rotate) = get(&game, CameraValue::Rotate) else { panic!() };
+    assert!((rotate[2] - 3.0).abs() < 1e-4, "30 counts of 0.1 degrees of roll: {rotate:?}");
+    let yaw = player.camera.yaw;
+    assert_eq!(yaw, 0.0, "a bound axis doesn't turn the player");
+    step(&mut game, &mut player, with(|i| i.bound_down = Button::from_name("c").unwrap().bit()));
+    step(&mut game, &mut player, Input::default());
+    assert_eq!(game.cameras().unwrap().live().name, "top");
+}
+
+#[test]
+fn a_level_without_bind_lines_keeps_every_default_control() {
+    let (mut game, mut player) = start(&level("  mode orbit\n"));
+    let mut settings = RenderSettings::default();
+    let input = with(|i| (i.bound_down, i.wheel, i.mouse) = (u64::MAX, 5, [40, 40]));
+    advance(&mut player, &mut game, &input.hold(crate::control::Key::W), &mut settings);
+    assert!(player.camera.position.z < 0.0, "W still walks");
+    assert_eq!(game.cameras().unwrap().value("c", CameraValue::Fov), Some(Value::Numbers([60.0, 0.0, 0.0])));
+}
+
 #[test]
 fn an_orbit_follows_any_object_and_turns_with_it() {
     let chase = view("  mode orbit\n  target cart\n  distance 3\n  offset 0 1 0\n  turn-with on\n  collide 0\n", 1);

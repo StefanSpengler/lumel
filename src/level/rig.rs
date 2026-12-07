@@ -179,7 +179,8 @@ impl Level {
         };
         let commands =
             self.objects.iter().flat_map(|o| &o.properties).any(|p| matches!(p.value, super::Property::Do(_)));
-        let blocks = self.cameras.iter().any(new_lines) || !self.tracks.is_empty() || commands;
+        let blocks =
+            self.cameras.iter().any(new_lines) || !self.tracks.is_empty() || commands || !self.binds.is_empty();
         Some(CameraSetup { rigs, blends, mouse, layers: names, views, tracks, blocks })
     }
 

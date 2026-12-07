@@ -55,6 +55,7 @@
 //! replay that drifts from what was recorded means something changes the
 //! camera outside `Player::advance`, or reads the clock or frame time inside it.
 
+pub mod bind;
 pub mod command;
 pub mod expect;
 pub mod help;
@@ -206,6 +207,14 @@ pub struct Input {
     pub pointer: Option<[i16; 2]>,
     /// The picture's new size, from this step on, when the window was resized (menus only).
     pub resize: Option<[u16; 2]>,
+    /// Bound buttons ([`bind::Button`] bits) pressed and let go this step
+    /// (only buttons a level binds; their default jobs are off).
+    pub bound_down: u64,
+    pub bound_up: u64,
+    /// Scroll wheel notches this step (up positive), when the level binds the wheel.
+    pub wheel: i16,
+    /// Mouse counts this step [right, down], for the axes a level binds (they don't turn the view).
+    pub mouse: [i32; 2],
 }
 
 impl Input {
@@ -239,6 +248,12 @@ impl Input {
     /// menu presses, the mouse's move and a resize happen once too).
     pub fn without_presses(mut self) -> Self {
         (self.pressed, self.ui, self.pointer, self.resize) = (0, 0, None, None);
+        self.without_bound()
+    }
+
+    /// The same input with no bound presses, releases, notches or counts.
+    pub fn without_bound(mut self) -> Self {
+        (self.bound_down, self.bound_up, self.wheel, self.mouse) = (0, 0, 0, [0, 0]);
         self
     }
 

@@ -9,6 +9,32 @@ use crate::json::{self, JsonLine};
 use lumel::level::{self, Problem};
 use lumel::ui;
 
+/// The UI actions a level's `bind` lines run, read as the UI reads them,
+/// with the screens they name looked for in the level's UI files.
+fn bound_ui_problems(level: &level::Level, files: &[(String, ui::UiFile)]) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for b in &level.binds {
+        let lumel::control::bind::BindAction::Ui(words) = &b.value.action else { continue };
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let (kind, what, fix) = match ui::read_action(&words) {
+            Err(bad) => bad,
+            Ok(ui::Action::Show(s) | ui::Action::Hide(s) | ui::Action::Toggle(s))
+                if !files.is_empty()
+                    && !files
+                        .iter()
+                        .flat_map(|(_, f)| &f.elements)
+                        .any(|e| e.kind == ui::Kind::Screen && e.path == s) =>
+            {
+                let what = format!("no UI file of this level has a screen called '{s}'");
+                ("unknown_screen", what, "write the name of a screen line in the level's UI files".into())
+            }
+            Ok(_) => continue,
+        };
+        found.push(Problem { line: b.line, kind, what, fix, error: true });
+    }
+    found
+}
+
 fn is_ui(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".ui")
 }
@@ -31,6 +57,7 @@ pub fn check(path: &str) -> Result<(), String> {
             lines.push(line);
         }
         problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
+        problems.extend(bound_ui_problems(&level, &files));
         problems.sort_by_key(|p| p.line);
         ("objects", level.objects.len(), problems)
     };

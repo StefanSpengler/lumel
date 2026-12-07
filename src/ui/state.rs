@@ -251,7 +251,9 @@ pub fn advance(
     let mut left = *input;
     (left.ui, left.pointer, left.resize) = (0, None, None);
     const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
-    let taken: &[Key] = match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
+    let mode = state.input_screen(ui).map(|s| ui.screen_node(s).input);
+    let menu_has_keys = mode == Some(InputMode::Ui);
+    let taken: &[Key] = match mode {
         // (the window shows no turn either: `takes_turns`)
         Some(InputMode::Ui) => {
             // The game gets nothing: no keys, no mouse turns, no toggles (G, P, F...).
@@ -278,8 +280,19 @@ pub fn advance(
         }
     }
     keys(ui, state, input, &Values::of(game), &mut out);
+    // The level's bindings fire paused too (a key may resume); the UI's actions among them run
+    // here. A menu that takes the keys lets only those through (the key that opened it may close it).
+    game.bind_step(input, menu_has_keys);
+    for words in game.take_ui_actions() {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        // Run as if from the top screen shown (the first screen if none is).
+        let from = state.stack.last().copied().or((!ui.screens.is_empty()).then_some(0));
+        if let (Ok(action), Some(from)) = (super::props::action(&words), from) {
+            run(ui, state, &action, from, &mut out);
+        }
+    }
     if !state.pauses(ui) {
-        out.events = game::advance(player, game, &left, settings);
+        out.events = game::advance(player, game, &left.without_bound(), settings);
     }
     out
 }

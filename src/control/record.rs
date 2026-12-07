@@ -2,6 +2,7 @@
 //! saved: the text reads back with `Script::parse` to the very same script,
 //! so a replay matches the recording bit for bit.
 
+use super::bind::Button;
 use super::script::{Script, WorldTag};
 use super::Key;
 
@@ -78,6 +79,20 @@ impl Script {
             for key in first.ui_keys() {
                 out += &format!("press {}\n", key.name());
             }
+            for b in Button::all() {
+                if first.bound_down & b.bit() != 0 {
+                    out += &format!("key-down {}\n", b.name());
+                }
+                if first.bound_up & b.bit() != 0 {
+                    out += &format!("key-up {}\n", b.name());
+                }
+            }
+            if first.wheel != 0 {
+                out += &format!("wheel {}\n", first.wheel);
+            }
+            if first.mouse != [0, 0] {
+                out += &format!("mouse-move {} {}\n", first.mouse[0], first.mouse[1]);
+            }
             let keys: Vec<&str> = plain.held_keys().map(Key::name).collect();
             let mut line = if keys.is_empty() { String::new() } else { format!("hold {} ", keys.join(" ")) };
             if plain.turn != [0, 0] {
@@ -132,6 +147,34 @@ mod tests {
         assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
         assert!(text.contains("world stress 4321\n"), "{text}");
         assert!(text.contains("press B\nhold W 2\n"), "{text}");
+    }
+
+    #[test]
+    fn bound_presses_notches_and_counts_are_written_and_read_back() {
+        let e = crate::control::bind::Button::from_name("e").unwrap();
+        let wheel = crate::control::bind::Button::MOUSE_RIGHT;
+        let mut steps = vec![Input { bound_down: e.bit() | wheel.bit(), wheel: -3, ..Input::default() }];
+        steps.push(Input { mouse: [12, -4], ..Input::default().hold(Key::W) });
+        steps.push(Input { bound_up: wheel.bit(), ..Input::default().hold(Key::W) });
+        steps.push(Input::default().hold(Key::W));
+        let script = Script { steps, ..Script::default() };
+        let text = script.to_text();
+        assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
+        assert!(
+            text.contains("key-down e\nkey-down mouse-right\nwheel -3\nwait 1\nmouse-move 12 -4\nhold W 1\n"),
+            "{text}"
+        );
+        assert!(text.contains("key-up mouse-right\nhold W 2\n"), "{text}");
+        for (bad, wanted) in [
+            ("key-down escape\nwait 1", "line 1: key-down needs a key"),
+            ("wheel 1.5\nwait 1", "whole notches"),
+            ("mouse-move 1\nwait 1", "DX DY"),
+            ("key-down e\nkey-down e\nwait 1", "line 2: key-down e is already"),
+            ("wheel 2", "needs a frame after it"),
+        ] {
+            let err = Script::parse(bad).unwrap_err();
+            assert!(err.contains(wanted), "{bad}: {err}");
+        }
     }
 
     #[test]

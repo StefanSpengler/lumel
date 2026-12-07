@@ -447,3 +447,42 @@ fn no_ui_is_exactly_the_game_step() {
     }
     assert_eq!((a.0.summary(), a.1), (b.0.summary(), b.1));
 }
+
+#[test]
+fn a_bound_key_opens_a_menu_and_closes_it_while_the_menu_has_the_keys() {
+    let (ui, mut state) = grid();
+    let level = crate::level::parse(
+        "lumel level 1\nstart 0 1 6 0 0\nbind tab toggle pause\nbind e set camera c fov 30\n\
+         camera c\n  mode first-person\nobject coin\n  shape box\n  at 0 1 4\n",
+    )
+    .0;
+    let mut w =
+        (Game::from_level(&level, std::path::Path::new(".")).unwrap(), Player::new(level.start_camera(), 0.0, false));
+    let tab = crate::control::bind::Button::from_name("tab").unwrap().bit();
+    let e = crate::control::bind::Button::from_name("e").unwrap().bit();
+    let pressing = |bits: u64| {
+        let mut input = Input::default();
+        input.bound_down = bits;
+        input
+    };
+    let s = step(&ui, &mut state, &mut w, pressing(tab));
+    assert_eq!(s.ui, ["show pause"]);
+    // The pause screen takes every key: E's camera command waits, Tab still closes it.
+    let s = step(&ui, &mut state, &mut w, pressing(tab | e));
+    assert_eq!(s.ui, ["hide pause"]);
+    let fov = |w: &(Game, Player)| w.0.cameras().unwrap().value("c", crate::control::command::CameraValue::Fov);
+    assert_eq!(fov(&w), Some(crate::control::command::Value::Numbers([60.0, 0.0, 0.0])));
+    step(&ui, &mut state, &mut w, pressing(e));
+    assert_eq!(fov(&w), Some(crate::control::command::Value::Numbers([30.0, 0.0, 0.0])), "the menu is gone");
+}
+
+#[test]
+fn every_ui_action_a_level_may_bind_is_one_the_ui_knows() {
+    for word in crate::control::bind::UI_ACTIONS {
+        let kind = read_action(&[word]).err().map(|(kind, _, _)| kind);
+        assert_ne!(kind, Some("unknown_action"), "{word}");
+    }
+    assert_eq!(read_action(&["jump"]).unwrap_err().0, "unknown_action");
+    let set = read_action(&["set", "camera", "follow", "fov", "40", "0.5"]).unwrap();
+    assert_eq!(set.to_string(), "set camera follow fov 40 0.5", "a UI button runs game commands too");
+}

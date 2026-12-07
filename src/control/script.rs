@@ -28,6 +28,10 @@
 //! mouse X Y                     the mouse moves to pixel X Y on the next frame (menus: hover)
 //! click PATH                    on the next frame, click the middle of the UI element PATH
 //! use-camera NAME               the level's camera NAME goes live at the next frame (blending as the level says)
+//! key-down KEY   key-up KEY     on the next frame, a bound key or mouse button goes down or up
+//! wheel N                       on the next frame, the scroll wheel turns N notches (up positive)
+//! mouse-move DX DY              on the next frame, the mouse moves by these counts (bound axes)
+//!                               (these four only reach a level's `bind` lines: see `bind`)
 //! set camera NAME PROPERTY VALUE... [SECONDS]   also add ..., play-track NAME, stop-track NAME:
 //!                               a command runs before the next frame (the forms are in `command`)
 //! ui FILE.ui                    also run this UI file, relative to the script (optional, at the top)
@@ -274,6 +278,30 @@ impl Script {
                     let name = one("one camera name, like use-camera follow")?;
                     script.cameras.push((script.steps.len(), name.to_string()));
                 }
+                "key-down" | "key-up" => {
+                    let name = one("one key or mouse button, like key-down e")?;
+                    let button = super::bind::Button::from_name(name)
+                        .ok_or_else(|| at(format!("{command} needs a key or mouse button (see bind), got '{name}'")))?;
+                    let bits = if command == "key-down" { &mut pending.bound_down } else { &mut pending.bound_up };
+                    if *bits & button.bit() != 0 {
+                        return Err(at(format!("{command} {name} is already on the next frame; put 'wait 1' between")));
+                    }
+                    *bits |= button.bit();
+                    last_press_line = Some(number);
+                }
+                "wheel" => {
+                    let n = one("whole notches, like wheel -2")?;
+                    let n = n.parse::<i16>().map_err(|_| at(format!("wheel needs whole notches, got '{n}'")))?;
+                    pending.wheel = pending.wheel.saturating_add(n);
+                    last_press_line = Some(number);
+                }
+                "mouse-move" => {
+                    let [x, y] = args else { return Err(at("mouse-move needs DX DY in mouse counts".into())) };
+                    let n =
+                        |s: &str| s.parse::<i32>().map_err(|_| at(format!("mouse-move needs whole counts, got '{s}'")));
+                    pending.mouse = [pending.mouse[0].saturating_add(n(x)?), pending.mouse[1].saturating_add(n(y)?)];
+                    last_press_line = Some(number);
+                }
                 "set" | "add" | "play-track" | "stop-track" => {
                     let command = super::command::Command::parse(&command, args)
                         .map_err(|(_, what, fix)| at(format!("{what} (fix: {fix})")))?;
@@ -301,6 +329,10 @@ impl Script {
                             ui: once.ui,
                             pointer: once.pointer,
                             resize: once.resize,
+                            bound_down: once.bound_down,
+                            bound_up: once.bound_up,
+                            wheel: once.wheel,
+                            mouse: once.mouse,
                             turn,
                             ..held
                         });
@@ -311,7 +343,7 @@ impl Script {
                     return Err(at(format!(
                     "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
                          world, level, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
-                         ui-state, set, add, play-track, stop-track)"
+                         ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move)"
                 )))
                 }
             }

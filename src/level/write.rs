@@ -1,5 +1,5 @@
 //! Writing level files in one fixed order: the header, the start, the player,
-//! the UI files, the mouse, the blends, the cameras (each in file order, its
+//! the UI files, the mouse, the blends, the cursor, the binds, the cameras (each in file order, its
 //! lines in [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -37,6 +37,12 @@ impl Level {
         }
         for blend in &self.blends {
             write_line(&mut out, "", &blend.value.text(), &blend.notes);
+        }
+        if let Some(cursor) = &self.cursor {
+            write_line(&mut out, "", &format!("cursor {}", cursor.value.name()), &cursor.notes);
+        }
+        for bind in &self.binds {
+            write_line(&mut out, "", &format!("bind {}", bind.value.text()), &bind.notes);
         }
         for camera in &self.cameras {
             out.push('\n');
@@ -170,6 +176,12 @@ sound {path}
         }
         for blend in &mut bare.blends {
             blend.notes = Notes::default();
+        }
+        if let Some(cursor) = &mut bare.cursor {
+            cursor.notes = Notes::default();
+        }
+        for bind in &mut bare.binds {
+            bind.notes = Notes::default();
         }
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();

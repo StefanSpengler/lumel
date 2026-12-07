@@ -138,6 +138,19 @@ impl Parser {
                 before_objects(&self.level, "blend")?;
                 self.level.blends.push(Placed { line, notes, value: blend(args)? });
             }
+            "bind" => {
+                before_objects(&self.level, "bind")?;
+                let value = crate::control::bind::Binding::parse(args)?;
+                self.level.binds.push(Placed { line, notes, value });
+            }
+            "cursor" => {
+                before_objects(&self.level, "cursor")?;
+                if let Some(first) = &self.level.cursor {
+                    let what = format!("cursor is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one cursor line"));
+                }
+                self.level.cursor = Some(Placed { line, notes, value: crate::control::bind::cursor(args)? });
+            }
             // A track's own lines; anything else ends the track (so camera blocks go above tracks).
             "camera" | "loop" | "playing" | "key" if self.in_track => {
                 let track = self.level.tracks.last_mut().expect("in_track is set by a track line");

@@ -1,4 +1,5 @@
 //! One world step, the only place the world changes. In this order:
+//! 0. (before) the level's input bindings fire (`binds`);
 //! 1. (before) the player moves (`Player::advance_on`, a walking body
 //!    against the solid objects); a walking body that fell below the world
 //!    starts again;
@@ -73,6 +74,9 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     if !game.begun {
         game.begin(player);
     }
+    game.bind_step(input, false);
+    // Without a UI (`ui::advance` takes them first when there is one), UI actions do nothing.
+    game.take_ui_actions();
     let walked = player.advance_on(input, settings, game);
     game.touched = walked.touched;
     // The clock ran unless paused (its f32 time may not show a step at late times).

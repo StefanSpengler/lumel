@@ -522,6 +522,12 @@ pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
     Ok((file, problems))
 }
 
+/// One action's words (`show pause`, a level's `bind` line's): the action,
+/// or (kind, what, fix).
+pub fn read_action(words: &[&str]) -> Result<Action, (&'static str, String, String)> {
+    props::action(words)
+}
+
 /// The folder a file's paths are read from.
 pub fn dir(path: &str) -> &std::path::Path {
     std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""))

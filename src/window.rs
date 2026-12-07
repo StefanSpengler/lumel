@@ -35,6 +35,7 @@ use crate::os_window::{Event, Window};
 use crate::ui_run::Session;
 use lumel::audio::{Output, OutputSettings};
 use lumel::camera::Camera;
+use lumel::control::bind::{BindInput, Button, Cursor};
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{milli_degrees_to_radians, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
@@ -43,7 +44,7 @@ use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::level::LevelTextures;
 use lumel::render::Renderer;
 use lumel::sound::GameSound;
-use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
+use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE, WHEEL_DELTA};
 use lumel::ui::{Request, Values};
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
@@ -75,6 +76,22 @@ const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'P'), Toggle::Pause),
     (vk::letter(b'G'), Toggle::Mode),
 ];
+
+/// The bindable key with this code, if the level binds it (then it does
+/// only that; Escape, R and F2 are never bound: `Button` has no Escape, and
+/// R and F2 keep the window's jobs as well).
+fn bound_key(game: &Game, code: u32) -> Option<Button> {
+    Button::from_virtual_key(code).filter(|&b| game.binds(BindInput::Button(b)))
+}
+
+/// Puts a mouse move's counts on the axes the level binds into `input`;
+/// what is left turns the view.
+fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32) {
+    let (x, y) = (game.binds(BindInput::MouseX), game.binds(BindInput::MouseY));
+    input.mouse[0] = input.mouse[0].saturating_add(if x { dx } else { 0 });
+    input.mouse[1] = input.mouse[1].saturating_add(if y { dy } else { 0 });
+    (if x { 0 } else { dx }, if y { 0 } else { dy })
+}
 
 /// Runs `game` in a window; `textures` are the images of the level file
 /// (`cli.level`) as already read, which live reload keeps current.
@@ -114,6 +131,9 @@ pub fn run(
     let (mut buttons, mut last_mouse): (u8, Option<(i32, i32)>) = (0, None);
     // Raw mouse counts have arrived (then pixel moves no longer turn the view).
     let mut raw = false;
+    // The window has the keyboard (the cursor locks only then), and the wheel's part of a notch.
+    let (mut focused, mut wheel_left) = (true, 0i32);
+    let mut locked = false;
     let mut look = Look::default();
     // The mouse's turn in the last step, in radians: already in the player's
     // yaw and pitch, so frames show it whole instead of blending it in.
@@ -151,6 +171,12 @@ pub fn run(
             (true, Some(l)) => (l * 1000.0).ceil().max(1.0) as u32,
         };
         let mut screenshot = false;
+        // `cursor locked`: hidden and every move turns, while no menu takes the mouse.
+        let lock = game.cursor() == Cursor::Locked && focused && session.state.input_screen(&session.ui).is_none();
+        if lock != locked {
+            (locked, last_mouse) = (lock, None);
+        }
+        window.lock_cursor(locked && !window.minimized());
         for event in window.poll(wait_ms) {
             if let Some(key) = ui_key(&session, &event) {
                 pending = pending.press_ui(key);
@@ -161,7 +187,12 @@ pub fn run(
                 _ if quits(&session, &event) => break 'frames,
                 Event::Key { code: vk::ESCAPE, .. } => {}
                 Event::Key { code, down: true, repeat: false } => {
-                    if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
+                    focused = true;
+                    // A key the level binds does only what its bind lines say.
+                    let bound = bound_key(&game, code);
+                    if let Some(b) = bound {
+                        pending.bound_down |= b.bit();
+                    } else if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
                         pending = pending.press(toggle);
                     }
                     if code == vk::letter(b'R') {
@@ -174,10 +205,15 @@ pub fn run(
                         notice.clear();
                     }
                     screenshot |= code == vk::F2;
-                    held.insert(code);
+                    if bound.is_none() {
+                        held.insert(code);
+                    }
                 }
                 Event::Key { code, down, .. } => {
                     if !down {
+                        if let Some(b) = bound_key(&game, code) {
+                            pending.bound_up |= b.bit();
+                        }
                         held.remove(&code);
                     }
                 }
@@ -187,29 +223,53 @@ pub fn run(
                         pending.pointer = Some(at);
                     }
                     mouse_at = Some(at);
-                    if buttons > 0 {
+                    if buttons > 0 || locked {
                         // Pixels stand in for counts only until raw input arrives.
                         if let (Some((lx, ly)), false) = (last_mouse, raw) {
-                            look.add(&mut pending, (x - lx, y - ly), session.mouse(&game));
+                            let counts = bound_axes(&game, &mut pending, (x - lx, y - ly));
+                            look.add(&mut pending, counts, session.mouse(&game));
                         }
                         last_mouse = Some((x, y));
                     }
                 }
                 Event::RawMouse { dx, dy } => {
                     raw = true;
-                    if buttons > 0 {
-                        look.add(&mut pending, (dx, dy), session.mouse(&game));
+                    if buttons > 0 || locked {
+                        let counts = bound_axes(&game, &mut pending, (dx, dy));
+                        look.add(&mut pending, counts, session.mouse(&game));
                     }
                 }
                 Event::Button { right, down } => {
+                    focused = true;
                     if !right && down && session.state.input_screen(&session.ui).is_some() {
                         pending.pointer = mouse_at;
                         pending = pending.press_ui(UiKey::Click);
+                    }
+                    let b = if right { Button::MOUSE_RIGHT } else { Button::MOUSE_LEFT };
+                    if game.binds(BindInput::Button(b)) {
+                        // A bound button does what its bind lines say, not drag the view.
+                        *(if down { &mut pending.bound_down } else { &mut pending.bound_up }) |= b.bit();
+                        continue;
                     }
                     let bit = if right { 2 } else { 1 };
                     buttons = if down { buttons | bit } else { buttons & !bit };
                     if buttons == 0 {
                         last_mouse = None;
+                    }
+                }
+                Event::OtherButton { button, down } => {
+                    let b = [Button::MOUSE_MIDDLE, Button::MOUSE_4, Button::MOUSE_5][(button - 2).min(2) as usize];
+                    if game.binds(BindInput::Button(b)) {
+                        *(if down { &mut pending.bound_down } else { &mut pending.bound_up }) |= b.bit();
+                    }
+                }
+                Event::Wheel { delta } => {
+                    if game.binds(BindInput::Wheel) {
+                        // Whole notches go to the step; a part of one waits for the rest.
+                        wheel_left += delta;
+                        let notches = wheel_left / WHEEL_DELTA;
+                        wheel_left -= notches * WHEEL_DELTA;
+                        pending.wheel = pending.wheel.saturating_add(notches.clamp(-32768, 32767) as i16);
                     }
                 }
                 Event::Resized { width: w, height: h, minimized } => {
@@ -224,7 +284,7 @@ pub fn run(
                 }
                 Event::FocusLost => {
                     held.clear();
-                    (buttons, last_mouse) = (0, None);
+                    (buttons, last_mouse, focused) = (0, None, false);
                 }
             }
         }
