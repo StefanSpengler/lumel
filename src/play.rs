@@ -118,7 +118,7 @@ impl Frame {
             sample: Sample { camera: player.camera, time: player.time() },
             score: game.score(),
             events: events.iter().map(Event::to_string).collect(),
-            killed: events.iter().any(|e| matches!(e, Event::Killed(_) | Event::Fell)),
+            killed: events.iter().any(Event::sends_back),
             removed: removed.collect(),
             walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player)),
         }

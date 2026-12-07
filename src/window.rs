@@ -299,7 +299,7 @@ fn step(
             *recording = None;
         }
     }
-    events.iter().any(|e| matches!(e, game::Event::Killed(_)))
+    events.iter().any(game::Event::sends_back)
 }
 
 /// R: saves the recording that runs, or starts one. In a level, a new one
@@ -625,6 +625,18 @@ mod tests {
             k = f;
         });
         assert_eq!(k, 1200);
+    }
+
+    #[test]
+    fn falling_out_of_the_world_cuts_to_the_start_like_a_kill() {
+        let level = lumel::level::parse("lumel level 1\nstart 0 1.6 0 0 0\nplayer walk\n").0;
+        let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        player.set_mode(game.mode());
+        let mut settings = lumel::render::RenderSettings::default();
+        player.camera.position.y = -60.0;
+        assert!(step(&mut player, &mut game, &mut settings, Input::default(), &mut None), "no blend from below");
+        assert_eq!(player.camera.position, level.start_camera().position);
     }
 
     #[test]

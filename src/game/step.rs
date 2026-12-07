@@ -39,6 +39,13 @@ pub enum Event {
     Fell,
 }
 
+impl Event {
+    /// The player went back to the start (killed, or fell out of the world).
+    pub fn sends_back(&self) -> bool {
+        matches!(self, Event::Killed(_) | Event::Fell)
+    }
+}
+
 impl std::fmt::Display for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
