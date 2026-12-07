@@ -13,6 +13,8 @@ mod listen;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
+mod mouse_look;
+#[cfg(windows)]
 mod os_window;
 mod play;
 mod ui_run;
@@ -36,9 +38,10 @@ mod window {
 use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
 use lumel::control::script::Script;
+use lumel::control::Player;
 use lumel::demo::World;
 use lumel::framing;
-use lumel::game::Game;
+use lumel::game::{Game, Report};
 use lumel::level::{Level, LevelTextures, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
@@ -94,14 +97,15 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         _ => {}
     }
     // A script names the world or level it was recorded in; play replays it there.
-    let script = match &cli.command {
-        Command::Play { script } => Some(play::read(script)?),
-        Command::Listen => cli.script.as_deref().map(play::read).transpose()?,
+    // `listen` runs exactly as play does: the same script handling, the same steps.
+    let script = match (&cli.command, script_path(cli)) {
+        (_, Some(path)) => Some(play::read(path)?),
+        (Command::Listen, None) => Some(listen::idle_script()),
         _ => None,
     };
     let with_place;
-    let cli = match (&script, &cli.command) {
-        (Some(s), Command::Play { script: path }) => {
+    let cli = match (&script, script_path(cli)) {
+        (Some(s), Some(path)) => {
             with_place = place_of_script(cli, s, path)?;
             &with_place
         }
@@ -121,6 +125,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
+    let (camera, live) = match level_view(cli, &mut game, camera)? {
+        Some((view, live)) => (view, Some(live)),
+        None => (camera, None),
+    };
     let mut session = session(cli, &place, script.as_ref())?;
     let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
@@ -131,23 +139,21 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     let scene = game.scene();
     match &cli.command {
         Command::Window => window::run(game, renderer, camera, cli, place.into_textures(), session)?,
-        Command::Play { script: path } => {
+        Command::Play { .. } | Command::Listen => {
             let script = script.expect("read above");
+            let path = script_path(cli).unwrap_or("(5 s standing still)");
             if let Some(words) = &script.ui_state {
                 session.state =
                     lumel::ui::UiState::from_words(&session.ui, words).map_err(|e| format!("{path} {e}"))?;
             }
-            play::run(game, cli, path, script, camera, renderer.settings, &mut session)?
+            let listen = cli.out.as_deref().filter(|_| cli.command == Command::Listen);
+            play::run(game, cli, path, script, camera, renderer.settings, &mut session, listen)?
         }
         Command::Shot { path } => {
             let ui = session.frame((cli.width, cli.height), &values);
             headless::shot(scene, &mut renderer, &camera, cli.time, path, &ui, caption.as_ref())?
         }
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
-        Command::Listen => {
-            let out = cli.out.as_deref().expect("listen needs --out");
-            listen::run(game, cli, script.as_ref(), camera, renderer.settings, &mut session, out)?
-        }
         Command::Inspect => {
             let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
             // What plays once the first step starts it (music, emitters), for a level with sounds.
@@ -156,7 +162,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 session.sound.end_step(&game, &camera);
                 listen::voices_json(&session.sound)
             });
-            headless::inspect(game.scene(), &mut renderer, &camera, cli.time, cli.pixel, tree, sound)
+            let live = live.as_ref().map(headless::camera_json);
+            headless::inspect(game.scene(), &mut renderer, &camera, cli.time, cli.pixel, (live, tree), sound)
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
@@ -166,11 +173,20 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The script file `play` or `listen` runs, if any.
+fn script_path(cli: &Cli) -> Option<&str> {
+    match &cli.command {
+        Command::Play { script } => Some(script),
+        Command::Listen => cli.script.as_deref(),
+        _ => None,
+    }
+}
+
 /// The UI the command runs: the level's UI files, then a play script's
 /// (relative to the script), then `--ui`; `--show` screens on top.
 fn session(cli: &Cli, place: &Place, script: Option<&Script>) -> Result<ui_run::Session, Failure> {
     let mut extra = Vec::new();
-    if let (Some(script), Command::Play { script: path }) = (script, &cli.command) {
+    if let (Some(script), Some(path)) = (script, script_path(cli)) {
         let dir = Path::new(path).parent().unwrap_or(Path::new(""));
         extra.extend(script.ui.iter().map(|u| dir.join(u).to_string_lossy().into_owned()));
     }
@@ -349,6 +365,28 @@ fn run_gpu(
     _: Option<&headless::Caption>,
 ) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
+}
+
+/// Shot and inspect in a level with cameras look through its live camera
+/// (or `--camera NAME`) with the world started from the start (the
+/// player's body standing there), unless `--camera X,Y,Z`, `--look` or
+/// `--frame` choose the view. The view and the live camera's report.
+fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<(Camera, Report)>, Failure> {
+    let chosen = cli.camera.is_some() || cli.look.is_some() || cli.frame.is_some();
+    if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) || chosen || game.cameras().is_none() {
+        return match &cli.camera_name {
+            Some(name) => Err(Failure::Usage(format!("--camera {name}: this level has no camera lines"))),
+            None => Ok(None),
+        };
+    }
+    if let Some(name) = &cli.camera_name {
+        game.use_camera(name).map_err(|e| Failure::Usage(format!("--camera {name}: {e}")))?;
+    }
+    let mut player = Player::new(start, cli.time, false);
+    player.set_mode(game.mode());
+    game.start(&mut player);
+    let report = game.camera_report(&player).expect("the level has cameras");
+    Ok(Some((game.view(&player), report)))
 }
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.

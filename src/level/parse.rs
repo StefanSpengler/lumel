@@ -4,6 +4,7 @@
 //! `values`; this file owns the file's structure (header, start, objects,
 //! comments) and the checks across objects (names, references).
 
+use super::camera::{blend, camera_prop, mouse, CameraProp, LevelCamera};
 use super::values::{bad, mode, property, start, Bad};
 use super::{Level, LevelObject, Notes, Placed, Problem, Property, VERSION};
 
@@ -25,6 +26,16 @@ struct Parser {
     /// Comment lines waiting for the next line with something on it.
     pending: Vec<String>,
     header_seen: bool,
+    /// Lines go into the last camera (a `camera` line came after the last `object` line, if any).
+    in_camera: bool,
+}
+
+/// Lines that only go above the first object.
+fn before_objects(level: &Level, keyword: &str) -> Result<(), Bad> {
+    if level.objects.is_empty() {
+        return Ok(());
+    }
+    Err(bad("syntax", format!("{keyword} must come before the first object"), "move it under the header"))
 }
 
 impl Parser {
@@ -110,6 +121,26 @@ impl Parser {
                 };
                 self.level.music = Some(Placed { line, notes, value: cue.to_string() });
             }
+            "mouse" => {
+                before_objects(&self.level, "mouse")?;
+                if let Some(first) = &self.level.mouse {
+                    let what = format!("mouse is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one mouse line"));
+                }
+                self.level.mouse = Some(Placed { line, notes, value: mouse(args)? });
+            }
+            "blend" => {
+                before_objects(&self.level, "blend")?;
+                self.level.blends.push(Placed { line, notes, value: blend(args)? });
+            }
+            "camera" => {
+                before_objects(&self.level, "camera")?;
+                let [name] = args else {
+                    return Err(bad("syntax", "camera needs a one-word name", "write it like 'camera follow'"));
+                };
+                self.level.cameras.push(LevelCamera { name: name.to_string(), line, notes, properties: Vec::new() });
+                self.in_camera = true;
+            }
             "object" => {
                 let name = args.join(" ");
                 if name.is_empty() {
@@ -120,6 +151,19 @@ impl Parser {
                     return Err(bad("syntax", what, format!("add a word, like 'coin {name}'")));
                 }
                 self.level.objects.push(LevelObject { name, line, notes, properties: Vec::new() });
+                self.in_camera = false;
+            }
+            _ if self.in_camera => {
+                let camera = self.level.cameras.last_mut().expect("in_camera is set by a camera line");
+                let value = camera_prop(&keyword, args)?;
+                let look = |k: &str| k == "look" || k == "look-at";
+                let same = |p: &CameraProp| p.rank() == value.rank() || look(p.keyword()) && look(value.keyword());
+                if let Some(first) = camera.properties.iter().find(|p| same(&p.value)) {
+                    let (name, other) = (&camera.name, first.value.keyword());
+                    let what = format!("{other} is already set in camera '{name}' (on line {})", first.line);
+                    return Err(bad("duplicate_property", what, format!("keep one {other} line")));
+                }
+                camera.properties.push(Placed { line, notes, value });
             }
             _ => {
                 let Some(object) = self.level.objects.last_mut() else {
@@ -205,6 +249,7 @@ impl Parser {
                 found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
             }
         }
+        found.extend(super::camera::problems(level));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

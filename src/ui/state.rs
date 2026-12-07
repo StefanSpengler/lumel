@@ -45,7 +45,7 @@ pub struct UiState {
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Start the level again (the UI already resumed).
     Restart,
@@ -63,6 +63,12 @@ pub enum Request {
         percent: i32,
         relative: bool,
     },
+    /// Make the level's camera with this name live.
+    Camera(String),
+    /// Degrees the view turns per mouse count, from now on.
+    Sensitivity(f32),
+    /// The mouse's up and down swapped, from now on.
+    InvertY(bool),
 }
 
 /// What one step did.
@@ -113,6 +119,11 @@ impl UiState {
     /// The top shown screen that takes keys (`input ui` or `both`).
     pub fn input_screen(&self, ui: &Ui) -> Option<usize> {
         self.stack.iter().rev().copied().find(|&s| ui.screen_node(s).input != InputMode::Game)
+    }
+
+    /// Whether a screen takes the mouse's turns from the game (`input ui`).
+    pub fn takes_turns(&self, ui: &Ui) -> bool {
+        self.input_screen(ui).is_some_and(|s| ui.screen_node(s).input == InputMode::Ui)
     }
 
     /// The button keys go to now, if any.
@@ -239,6 +250,7 @@ pub fn advance(
     (left.ui, left.pointer, left.resize) = (0, None, None);
     const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
     let taken: &[Key] = match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
+        // (the window shows no turn either: `takes_turns`)
         Some(InputMode::Ui) => {
             // The game gets nothing: no keys, no mouse turns, no toggles (G, P, F...).
             left = left.without_presses();
@@ -406,5 +418,8 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
         Action::Volume { bus, percent, relative } => {
             out.requests.push(Request::Volume { bus: *bus, percent: *percent, relative: *relative })
         }
+        Action::Camera(name) => out.requests.push(Request::Camera(name.clone())),
+        Action::Sensitivity(degrees) => out.requests.push(Request::Sensitivity(*degrees)),
+        Action::InvertY(on) => out.requests.push(Request::InvertY(*on)),
     }
 }

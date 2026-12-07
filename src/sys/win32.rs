@@ -1,4 +1,5 @@
-//! Win32: making a window, reading its messages (keys, mouse, size, close),
+//! Win32: making a window, reading its messages (keys, mouse, raw mouse
+//! counts, size, close),
 //! and how much processor time this process has used. Values from the
 //! Windows 10 SDK's `winuser.h`.
 
@@ -101,7 +102,57 @@ extern "system" {
     pub fn ReleaseCapture() -> i32;
     pub fn IsIconic(hwnd: Hwnd) -> i32;
     pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+    pub fn RegisterRawInputDevices(devices: *const RawInputDevice, count: u32, size: u32) -> i32;
+    pub fn GetRawInputData(input: *mut c_void, command: u32, data: *mut c_void, size: *mut u32, header: u32) -> u32;
 }
+
+/// `RAWINPUTDEVICE`: which device's raw input a window wants.
+#[repr(C)]
+pub struct RawInputDevice {
+    pub usage_page: u16,
+    pub usage: u16,
+    pub flags: u32,
+    pub target: Hwnd,
+}
+
+/// `RAWINPUTHEADER`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawInputHeader {
+    pub kind: u32,
+    pub size: u32,
+    pub device: *mut c_void,
+    pub wparam: usize,
+}
+
+/// `RAWMOUSE`: the mouse's own counts, before pointer speed and acceleration.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawMouse {
+    pub flags: u16,
+    /// `usButtonFlags` and `usButtonData` (a union with `ulButtons`).
+    pub buttons: u32,
+    pub raw_buttons: u32,
+    pub last_x: i32,
+    pub last_y: i32,
+    pub extra: u32,
+}
+
+/// `RAWINPUT` for a mouse.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawInputMouse {
+    pub header: RawInputHeader,
+    pub mouse: RawMouse,
+}
+
+/// Generic desktop controls, mouse (`HID_USAGE_PAGE_GENERIC`, `HID_USAGE_GENERIC_MOUSE`).
+pub const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
+pub const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
+pub const RID_INPUT: u32 = 0x1000_0003;
+pub const RIM_TYPEMOUSE: u32 = 0;
+/// `RAWMOUSE::usFlags`: the counts are a position (remote desktop, tablets), not a move.
+pub const MOUSE_MOVE_ABSOLUTE: u16 = 0x01;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -142,6 +193,7 @@ pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_SYSKEYDOWN: u32 = 0x0104;
 pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_INPUT: u32 = 0x00FF;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
@@ -194,4 +246,19 @@ pub fn qpc_ms(from: i64, to: i64) -> f64 {
     let mut f = 0;
     unsafe { QueryPerformanceFrequency(&mut f) };
     (to - from) as f64 * 1000.0 / f.max(1) as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn raw_input_structs_have_the_sdks_sizes_and_offsets() {
+        // winuser.h on 64-bit Windows: RAWINPUTDEVICE 16, RAWINPUTHEADER 24, RAWMOUSE 24.
+        assert_eq!(std::mem::size_of::<RawInputDevice>(), 16);
+        assert_eq!(std::mem::size_of::<RawInputHeader>(), 24);
+        assert_eq!(std::mem::size_of::<RawInputMouse>(), 48);
+        assert_eq!(std::mem::offset_of!(RawMouse, last_x), 12);
+    }
 }

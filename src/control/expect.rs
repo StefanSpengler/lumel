@@ -18,6 +18,11 @@
 //! expect hidden PATH    the UI screen or element PATH is not shown
 //! expect text PATH "TEXT"   the UI element PATH shows TEXT (values filled in;
 //!                       runs of spaces in TEXT read as one)
+//! expect camera NAME    the level's camera NAME is the live one
+//! expect camera-distance MIN MAX   the live camera is MIN to MAX metres from
+//!                       its target (after any pull-in by walls)
+//! expect target-visible nothing solid (and not see-through) is between the
+//!                       live camera and its target
 //! ```
 
 /// One thing a script expects.
@@ -39,6 +44,9 @@ pub enum Expect {
     Sound(String, usize),
     /// No voice is playing.
     Silent,
+    Camera(String),
+    CameraDistance(f32, f32),
+    TargetVisible,
 }
 
 /// An [`Expect`] and the step it is checked at (0 = before the first frame).
@@ -66,6 +74,9 @@ impl std::fmt::Display for Expect {
             Expect::Sound(cue, 1) => write!(f, "expect sound {cue}"),
             Expect::Sound(cue, n) => write!(f, "expect sound {cue} within {n}"),
             Expect::Silent => write!(f, "expect silent"),
+            Expect::Camera(name) => write!(f, "expect camera {name}"),
+            Expect::CameraDistance(min, max) => write!(f, "expect camera-distance {min} {max}"),
+            Expect::TargetVisible => write!(f, "expect target-visible"),
         }
     }
 }
@@ -74,7 +85,8 @@ impl Expect {
     /// The words after `expect`.
     pub fn parse(args: &[&str]) -> Result<Expect, String> {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
-                     standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\",                      sound CUE [within N] or silent";
+                     standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
+                     camera-distance MIN MAX, target-visible, sound CUE [within N] or silent";
         let Some((what, rest)) = args.split_first() else { return Err(usage.into()) };
         Ok(match (what.to_ascii_lowercase().as_str(), rest) {
             ("score", [n]) => {
@@ -109,6 +121,15 @@ impl Expect {
                 Expect::Sound(cue.to_string(), n.ok_or("expect sound CUE within N needs 1 to 3600 steps")?)
             }
             ("silent", []) => Expect::Silent,
+            ("camera", [name]) => Expect::Camera(name.to_string()),
+            ("camera-distance", [min, max]) => {
+                let metres = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+                match (metres(min), metres(max)) {
+                    (Some(lo), Some(hi)) if lo <= hi => Expect::CameraDistance(lo, hi),
+                    _ => return Err(format!("expect camera-distance needs MIN MAX in metres, got '{min} {max}'")),
+                }
+            }
+            ("target-visible", []) => Expect::TargetVisible,
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -137,6 +158,9 @@ mod tests {
             "expect sound coin",
             "expect sound music within 30",
             "expect silent",
+            "expect camera follow",
+            "expect camera-distance 1.5 4",
+            "expect target-visible",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -152,6 +176,8 @@ mod tests {
             (&["focus", "a", "b"], "focus PATH"),
             (&["sound", "coin", "within", "0"], "1 to 3600"),
             (&["silent", "now"], "silent"),
+            (&["camera-distance", "4", "1"], "MIN MAX in metres"),
+            (&["camera"], "camera NAME"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

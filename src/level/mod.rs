@@ -15,17 +15,34 @@
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
 //!                                      `crate::audio`'s cues notes: volume, pitch, bus, 3d, loop...)
 //! music CUE                            the cue the level plays as music (before the first object)
+//! mouse DEGREES [invert-y]             degrees the view turns per mouse count (default about 0.29)
+//! blend SECONDS                        how long a switch between cameras takes (default 0.5; 0 cuts)
+//! blend FROM TO SECONDS                for one pair of cameras (`*` = any); the most specific wins
+//!
+//! camera NAME                          a camera (one-word names; before the first object). The
+//!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
+//!   target player|NAME                 in the file) until a switch: `trigger camera NAME`, a UI
+//!   at X Y Z   look X Y Z | look-at NAME      `camera NAME` action or a script's `use-camera`
+//!   distance D   height H   shoulder S         (orbit and top-down: behind the target's feet + H)
+//!   pitch [START] MIN MAX   fov DEGREES        (vertical; wider pictures see more to the sides)
+//!   smooth HALF-LIFE   collide RADIUS   ease-out SECONDS   hold SECONDS   fade-near METRES
+//!   priority N
 //!
 //! object NAME                          starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
-//!   solid off|box
+//!   solid off|box   see-through (cameras look through it and never pull in for it)
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
-//!   trigger start|stop|remove NAME   spawner SECONDS MAX NAME   template
+//!   trigger start|stop|remove NAME   trigger camera CAMERA   spawner SECONDS MAX NAME   template
 //!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
 //! ```
+//!
+//! Cameras: a level without `camera` lines is seen from the player's eyes,
+//! as always. With them, the player's body is drawn (hidden while the live
+//! camera is within `fade-near` of it) and switches blend in orbit space
+//! (`game::cameras` runs them; `rig` holds every default).
 //!
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
 //! REACH metres from its centre each way, and a model is fitted to 1 m on its
@@ -47,7 +64,11 @@
 //! bits, so load then save gives the same bytes.
 
 mod build;
+pub mod camera;
+#[cfg(test)]
+mod camera_tests;
 mod parse;
+mod rig;
 #[cfg(test)]
 mod sound_tests;
 mod sounds;
@@ -61,7 +82,9 @@ mod walk;
 mod write;
 
 pub use build::Built;
+pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
 pub use parse::parse;
+pub use rig::{CameraSetup, Look, Rig};
 pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
 
 use crate::collision::CollideAs;
@@ -85,6 +108,11 @@ pub struct Level {
     pub sounds: Vec<Placed<crate::audio::CueLine>>,
     /// The `music` line: the cue it plays as music.
     pub music: Option<Placed<String>>,
+    /// The `mouse` line.
+    pub mouse: Option<Placed<Mouse>>,
+    /// The `blend` lines, in file order.
+    pub blends: Vec<Placed<Blend>>,
+    pub cameras: Vec<LevelCamera>,
     pub objects: Vec<LevelObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
@@ -152,6 +180,8 @@ pub enum Property {
     Shadow(bool),
     /// `solid off` or `solid box`: what a walking player collides with.
     Solid(Solid),
+    /// Cameras see through it: it never pulls a camera in or hides its target.
+    SeeThrough,
     /// Radians a second.
     Spin(Vec3),
     /// Slides to `to` over `seconds` and back; `waiting` until a trigger starts it.
@@ -212,16 +242,19 @@ pub enum Action {
     Start,
     Stop,
     Remove,
+    /// Makes the camera it names the live one.
+    Camera,
 }
 
 impl Action {
-    pub const ALL: [Action; 3] = [Action::Start, Action::Stop, Action::Remove];
+    pub const ALL: [Action; 4] = [Action::Start, Action::Stop, Action::Remove, Action::Camera];
 
     pub fn name(self) -> &'static str {
         match self {
             Action::Start => "start",
             Action::Stop => "stop",
             Action::Remove => "remove",
+            Action::Camera => "camera",
         }
     }
 }
@@ -233,7 +266,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    pub const KEYWORDS: [&'static str; 21] = [
+    pub const KEYWORDS: [&'static str; 22] = [
         "shape",
         "at",
         "size",
@@ -246,6 +279,7 @@ impl Property {
         "reflect",
         "shadow",
         "solid",
+        "see-through",
         "spin",
         "mover",
         "collectible",
@@ -272,15 +306,16 @@ impl Property {
             Property::Reflect(_) => 9,
             Property::Shadow(_) => 10,
             Property::Solid(_) => 11,
-            Property::Spin(_) => 12,
-            Property::Mover { .. } => 13,
-            Property::Collectible => 14,
-            Property::Kill => 15,
-            Property::Trigger { .. } => 16,
-            Property::Spawner { .. } => 17,
-            Property::Template => 18,
-            Property::Sound(_) => 19,
-            Property::Emitter(_) => 20,
+            Property::SeeThrough => 12,
+            Property::Spin(_) => 13,
+            Property::Mover { .. } => 14,
+            Property::Collectible => 15,
+            Property::Kill => 16,
+            Property::Trigger { .. } => 17,
+            Property::Spawner { .. } => 18,
+            Property::Template => 19,
+            Property::Sound(_) => 20,
+            Property::Emitter(_) => 21,
         }
     }
 
@@ -293,9 +328,10 @@ impl Property {
         self.rank() >= Property::Spin(Vec3::ZERO).rank()
     }
 
-    /// The object this line names, if any (triggers and spawners).
+    /// The object this line names, if any (triggers and spawners; `trigger camera` names a camera).
     pub fn names(&self) -> Option<&str> {
         match self {
+            Property::Trigger { action: Action::Camera, .. } => None,
             Property::Trigger { target, .. } => Some(target),
             Property::Spawner { template, .. } => Some(template),
             _ => None,
@@ -384,8 +420,9 @@ pub struct Problem {
     pub line: usize,
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
-    /// "out_of_range", "version", "missing_ui", "unknown_cue", "missing_sound", "broken_sound";
-    /// warnings: "unused_sound", "unused_template", "shared_template", "does_nothing",
+    /// "out_of_range", "version", "missing_ui", "missing_camera", "unknown_cue", "missing_sound",
+    /// "broken_sound"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "unused_camera_line", "unused_sound",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,

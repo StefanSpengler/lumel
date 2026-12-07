@@ -1,16 +1,17 @@
 //! The UI around the commands and the window: which UI files run (the
 //! level's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
-//! UI with the game and does what it asks (restart, another level, quit),
+//! UI with the game and does what it asks (restart, another level, quit, a
+//! camera, the mouse's sensitivity and invert-y),
 //! what `inspect` prints of it, and the UI `expect` lines of `play`. The
 //! session also runs the game's sound ([`GameSound`]) with its steps.
 //! (binary only)
 
 use crate::json::{self, JsonLine};
 use lumel::control::expect::Expect;
-use lumel::control::{Input, Player, Walker};
+use lumel::control::{Input, Player, Walker, MAX_PITCH};
 use lumel::demo::World;
 use lumel::game::Game;
-use lumel::level::Level;
+use lumel::level::{Level, Mouse};
 use lumel::render::RenderSettings;
 use lumel::sound::GameSound;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
@@ -50,6 +51,9 @@ pub struct Session {
     pub error: Option<String>,
     /// The level's and the UI's sounds, stepped with the game.
     pub sound: GameSound,
+    /// The mouse as `sensitivity` and `invert-y` actions set it (kept over
+    /// restarts and levels); `None`: the level's `mouse` line.
+    mouse: Option<Mouse>,
 }
 
 impl Session {
@@ -67,9 +71,10 @@ impl Session {
         let wanted = paths.to_vec();
         let stamps = stamps(&wanted, &ui);
         let level = level.map(str::to_string);
+        let extra = extra.to_vec();
         let sound = GameSound::new();
         let mut session =
-            Session { ui, state, extra: extra.to_vec(), level, world, quit: false, wanted, stamps, error: None, sound };
+            Session { ui, state, extra, level, world, quit: false, wanted, stamps, error: None, mouse: None, sound };
         session.load_sound();
         Ok(session)
     }
@@ -81,6 +86,11 @@ impl Session {
             Some((lumel::level::parse(&text).0, Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf()))
         });
         self.sound.load(level.as_ref().map(|(l, dir)| (l, dir.as_path())), &self.ui);
+    }
+
+    /// How the mouse turns the view: as the UI's actions set it, else as the level says.
+    pub fn mouse(&self, game: &Game) -> Mouse {
+        self.mouse.unwrap_or(game.mouse())
     }
 
     /// The level file running now (a `level FILE` action changes it), if not a built-in world.
@@ -123,12 +133,23 @@ impl Session {
                 Request::Sound { .. } | Request::Volume { .. } => continue,
                 Request::Restart => self.fresh().map(|fresh| *game = fresh),
                 Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
+                // Asked for now, live from the next step (as a trigger's would be).
+                Request::Camera(name) => game.use_camera(name),
+                Request::Sensitivity(degrees) => {
+                    self.mouse = Some(Mouse { sensitivity: *degrees, ..self.mouse(game) });
+                    Ok(())
+                }
+                Request::InvertY(on) => {
+                    self.mouse = Some(Mouse { invert_y: *on, ..self.mouse(game) });
+                    Ok(())
+                }
             };
             match done {
-                Ok(()) => {
+                Ok(()) if matches!(request, Request::Restart | Request::Level(_)) => {
                     to_start(player, game);
                     self.load_sound();
                 }
+                Ok(()) => {}
                 Err(e) => eprintln!("error: {e}"),
             }
         }
@@ -269,6 +290,8 @@ pub fn to_start(player: &mut Player, game: &Game) {
     player.paused = false;
     player.set_mode(game.mode());
     player.walker = Walker::default();
+    // A camera of the old game may have narrowed them; the new game's sets its own.
+    player.pitch_limits = [-MAX_PITCH, MAX_PITCH];
     player.restart_clock();
 }
 
@@ -346,5 +369,34 @@ mod tests {
         let reloaded = session.reload(None);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(reloaded && session.ui.screen("b").is_some() && session.error.is_none(), "fixed: b.ui runs");
+    }
+
+    #[test]
+    fn a_camera_levels_look_limits_go_with_it() {
+        let orbit = "lumel level 1\ncamera o\n  mode orbit\n  pitch -20 -30 -10\n";
+        let game = |text| Game::from_level(&lumel::level::parse(text).0, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(game("lumel level 1\n").start_camera(), 0.0, false);
+        game(orbit).start(&mut player);
+        assert_ne!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "the orbit narrowed them");
+        to_start(&mut player, &game("lumel level 1\n"));
+        assert_eq!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "a level without cameras looks as before");
+    }
+
+    #[test]
+    fn only_an_input_ui_screen_takes_the_mouses_turns() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-turns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let takes = |input: &str| {
+            let file = dir.join(format!("{input}.ui"));
+            std::fs::write(&file, format!("lumel ui 1\nscreen m\n  input {input}\n  shown\n")).unwrap();
+            let session = Session::new(&[file.to_str().unwrap().to_string()], &[], None, World::Demo, (1280, 720));
+            let session = session.unwrap();
+            session.state.takes_turns(&session.ui)
+        };
+        let (ui, both, game) = (takes("ui"), takes("both"), takes("game"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ui && !both && !game, "ui {ui}, both {both}, game {game}");
+        let none = Session::none();
+        assert!(!none.state.takes_turns(&none.ui));
     }
 }

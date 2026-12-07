@@ -8,7 +8,7 @@ use super::{Action, Mode, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAI
 use crate::math::Vec3;
 
 /// Largest distance from the world's centre accepted, in metres.
-const MAX_DISTANCE: f32 = 100_000.0;
+pub(super) const MAX_DISTANCE: f32 = 100_000.0;
 /// Largest size or checker tile accepted, in metres.
 const MAX_SIZE: f32 = 10_000.0;
 /// Largest angle accepted, in degrees (the same as input scripts).
@@ -44,7 +44,7 @@ fn usage(keyword: &str) -> &'static str {
         "shadow" => "shadow on or shadow off",
         "spin" => "spin X Y Z (radians a second)",
         "mover" => "mover X Y Z SECONDS, or mover X Y Z SECONDS waiting",
-        "trigger" => "trigger start NAME, trigger stop NAME or trigger remove NAME",
+        "trigger" => "trigger start NAME, trigger stop NAME, trigger remove NAME or trigger camera CAMERA",
         "spawner" => "spawner SECONDS MAX NAME",
         "sound" => "sound CUE (a sound line's name)",
         "emitter" => "emitter CUE (a sound line's name)",
@@ -56,7 +56,7 @@ fn wrong(keyword: &str) -> Bad {
     bad("syntax", format!("this {keyword} line doesn't read"), format!("write it as {}", usage(keyword)))
 }
 
-fn number(s: &str) -> Result<f32, Bad> {
+pub(super) fn number(s: &str) -> Result<f32, Bad> {
     match s.parse::<f32>() {
         Ok(v) if v.is_finite() => Ok(v),
         Ok(_) if s.bytes().any(|b| b.is_ascii_digit()) => Err(too_big(s)),
@@ -69,12 +69,12 @@ fn too_big(s: &str) -> Bad {
     bad("out_of_range", format!("'{s}' is too big for this field"), "use a smaller number")
 }
 
-fn whole(s: &str) -> Result<u32, Bad> {
+pub(super) fn whole(s: &str) -> Result<u32, Bad> {
     s.parse::<u32>().map_err(|_| bad("syntax", format!("'{s}' is not a whole number"), "write a whole number like 3"))
 }
 
 /// `v` if `ok`, else an out-of-range problem saying what `range` it must be in.
-fn limit<T: std::fmt::Display>(v: T, ok: bool, what: &str, range: &str) -> Result<T, Bad> {
+pub(super) fn limit<T: std::fmt::Display>(v: T, ok: bool, what: &str, range: &str) -> Result<T, Bad> {
     if ok {
         Ok(v)
     } else {
@@ -90,7 +90,7 @@ fn vec3(args: &[&str], keyword: &str, max: f32) -> Result<Vec3, Bad> {
 }
 
 /// An angle written in degrees, as radians.
-fn degrees(s: &str) -> Result<f32, Bad> {
+pub(super) fn degrees(s: &str) -> Result<f32, Bad> {
     let d = match s.parse::<f64>() {
         Ok(d) if d.is_finite() => d,
         Ok(_) if s.bytes().any(|b| b.is_ascii_digit()) => return Err(too_big(s)),
@@ -201,6 +201,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             let to = vec3(&[x, y, z], keyword, MAX_DISTANCE)?;
             Property::Mover { to, seconds: positive(s, "a mover's time", MAX_SECONDS)?, waiting }
         }
+        "see-through" => alone(Property::SeeThrough)?,
         "collectible" => alone(Property::Collectible)?,
         "kill" => alone(Property::Kill)?,
         "template" => alone(Property::Template)?,

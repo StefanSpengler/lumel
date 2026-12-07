@@ -7,42 +7,22 @@
 use crate::cli::Cli;
 use crate::headless::xyz;
 use crate::json::{self, JsonLine};
-use crate::play;
-use crate::ui_run::Session;
-use lumel::camera::Camera;
 use lumel::control::expect::Expect;
 use lumel::control::script::Script;
 use lumel::control::{Input, STEPS_PER_SECOND};
-use lumel::game::Game;
-use lumel::render::RenderSettings;
 use lumel::sound::GameSound;
 
 /// Steps `listen` runs without a script (5 seconds standing still).
 pub const DEFAULT_STEPS: usize = 5 * STEPS_PER_SECOND as usize;
 
-/// Runs `script` (or 5 s of no input) in `game` and writes its sound to `out`.
-#[allow(clippy::too_many_arguments)]
-pub fn run(
-    mut game: Game,
-    cli: &Cli,
-    script: Option<&Script>,
-    camera: Camera,
-    settings: RenderSettings,
-    session: &mut Session,
-    out: &str,
-) -> Result<(), String> {
-    let idle = Script::default();
-    let s = script.unwrap_or(&idle);
-    let mut player = play::start_player(s, &game, camera, cli.time);
-    let mut settings = settings;
-    s.settings.apply(&mut settings);
-    let steps: Vec<Input> = match script {
-        Some(s) => s.steps.clone(),
-        None => vec![Input::default(); DEFAULT_STEPS],
-    };
-    session.sound.follow(true);
-    play::replay(&mut game, &mut player, &mut settings, session, (&steps, &s.clicks), |_, _, _, _, _, _| {})?;
-    let sound = &session.sound;
+/// The script `listen` runs without one: 5 s of no input.
+pub fn idle_script() -> Script {
+    Script { steps: vec![Input::default(); DEFAULT_STEPS], ..Script::default() }
+}
+
+/// The end of a `listen` run (`play::run` with a WAV path: the same steps
+/// play takes): writes the sound to `out` and prints listen's line.
+pub fn finish(cli: &Cli, steps: usize, sound: &GameSound, out: &str) -> Result<(), String> {
     let samples = sound.recording.as_deref().unwrap_or_default();
     lumel::audio::write_wav(std::path::Path::new(out), samples)?;
     let line = JsonLine::start()
@@ -50,7 +30,7 @@ pub fn run(
         .opt_str("level", cli.level.as_deref())
         .opt_str("script", cli.script.as_deref())
         .str("out", out)
-        .int("steps", steps.len())
+        .int("steps", steps)
         .append(loudness(samples))
         .int("started", sound.started.len())
         .raw("voices", &voices_json(sound));

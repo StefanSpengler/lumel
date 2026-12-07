@@ -29,6 +29,8 @@ pub const MOVE_SPEED: f32 = 5.0;
 pub const FAST_MOVE_SPEED: f32 = 14.0;
 /// Radians per second for the arrow keys.
 pub const TURN_SPEED: f32 = 1.8;
+/// Steepest pitch turning reaches without a camera's limits (the camera's own).
+pub const MAX_PITCH: f32 = 1.5;
 
 /// A key that does something while it is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +234,9 @@ pub struct Player {
     pub walker: Walker,
     /// How walking feels.
     pub feel: WalkSettings,
+    /// Lowest and highest pitch turning reaches, radians (the live camera's
+    /// look limits; set when a level's camera goes live).
+    pub pitch_limits: [f32; 2],
     clock_start: f32,
     clock_steps: u32,
 }
@@ -240,7 +245,8 @@ impl Player {
     /// A flying player.
     pub fn new(camera: Camera, time: f32, paused: bool) -> Self {
         let (mode, walker, feel) = (Mode::Fly, Walker::default(), WalkSettings::default());
-        Self { camera, paused, mode, walker, feel, clock_start: time, clock_steps: 0 }
+        let pitch_limits = [-MAX_PITCH, MAX_PITCH];
+        Self { camera, paused, mode, walker, feel, pitch_limits, clock_start: time, clock_steps: 0 }
     }
 
     /// The player a script starts with: its camera line or `camera`, its time
@@ -297,6 +303,9 @@ impl Player {
             }
         }
         turn_camera(&mut self.camera, input);
+        if self.pitch_limits != [-MAX_PITCH, MAX_PITCH] {
+            self.camera.pitch = self.camera.pitch.clamp(self.pitch_limits[0], self.pitch_limits[1]);
+        }
         // The platforms are where this step's time puts them; the body moves after them.
         let from = self.time();
         if !self.paused {
