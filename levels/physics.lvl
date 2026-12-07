@@ -1,0 +1,149 @@
+# Physics bodies: a stack of crates, balls rolling down a ramp, and two
+# crates in the player's path: a light one it pushes, a heavy one it can't.
+# Walk with W A S D (levels/physics-run.txt pushes the light crate).
+lumel level 1
+start 0 1.6 9 0 -8
+player walk
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 40 1 40
+  checker 0.55 0.55 0.52 0.42 0.42 0.4 1
+
+# Ten crates stacked, each 0.6 m: they stand, then sleep.
+object stack 1
+  shape box
+  at -4 0.3 -3
+  size 0.6
+  color 0.78 0.52 0.27
+  body
+
+object stack 2
+  shape box
+  at -4 0.9 -3
+  size 0.6
+  color 0.7 0.46 0.24
+  body
+
+object stack 3
+  shape box
+  at -4 1.5 -3
+  size 0.6
+  color 0.78 0.52 0.27
+  body
+
+object stack 4
+  shape box
+  at -4 2.1 -3
+  size 0.6
+  color 0.7 0.46 0.24
+  body
+
+object stack 5
+  shape box
+  at -4 2.7 -3
+  size 0.6
+  color 0.78 0.52 0.27
+  body
+
+object stack 6
+  shape box
+  at -4 3.3 -3
+  size 0.6
+  color 0.7 0.46 0.24
+  body
+
+object stack 7
+  shape box
+  at -4 3.9 -3
+  size 0.6
+  color 0.78 0.52 0.27
+  body
+
+object stack 8
+  shape box
+  at -4 4.5 -3
+  size 0.6
+  color 0.7 0.46 0.24
+  body
+
+object stack 9
+  shape box
+  at -4 5.1 -3
+  size 0.6
+  color 0.78 0.52 0.27
+  body
+
+object stack 10
+  shape box
+  at -4 5.7 -3
+  size 0.6
+  color 0.7 0.46 0.24
+  body
+
+# A ramp tilted 20 degrees down towards +x, and three bouncy balls on its top end.
+object ramp
+  shape box
+  at 4 1 -4
+  size 6 0.3 3
+  turn 0 0 -20
+  color 0.3 0.45 0.6
+  friction 0.8
+
+object ramp post
+  shape box
+  at 1.3 0.9 -4
+  size 0.4 1.8 2.6
+  color 0.3 0.45 0.6
+
+object ball red
+  shape ball 16 32
+  at 1.8 2.6 -4.8
+  size 0.3
+  color 0.85 0.2 0.15
+  shiny 0.6 40
+  body
+  bounce 0.4
+
+object ball yellow
+  shape ball 16 32
+  at 2.2 2.6 -4
+  size 0.3
+  color 0.9 0.75 0.15
+  shiny 0.6 40
+  body
+  bounce 0.4
+
+object ball blue
+  shape ball 16 32
+  at 1.8 2.6 -3.2
+  size 0.3
+  color 0.2 0.4 0.85
+  shiny 0.6 40
+  body
+  bounce 0.4
+
+# A wall the balls roll into.
+object wall
+  shape box
+  at 11 0.75 -4
+  size 0.5 1.5 6
+  color 0.5 0.5 0.5
+
+# In the player's path: 15 kg (pushed along) and 2 tonnes (stays put).
+object crate light
+  shape box
+  at 0 0.4 5
+  size 0.8
+  color 0.85 0.65 0.35
+  body
+  mass 15
+
+object crate heavy
+  shape box
+  at 3.5 0.6 5
+  size 1.2
+  color 0.35 0.35 0.42
+  body
+  mass 2000

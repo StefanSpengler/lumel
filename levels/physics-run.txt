@@ -1,0 +1,16 @@
+# Walks physics.lvl: pushes the light crate along, then walks into the
+# heavy one, which doesn't move. About 6 seconds.
+# Try: lumel play levels/physics-run.txt --film film.png --trace trace.jsonl
+level physics.lvl
+mode walk
+wait 30
+expect on-ground
+# Into the 15 kg crate and on: it slides ahead of the player.
+hold W 70
+expect near crate light 1.2
+# Back off, step right in front of the 2 t crate, and walk into it: it holds.
+hold S 60
+hold D 45
+hold W 90
+expect near crate heavy 1.2
+expect on-ground
