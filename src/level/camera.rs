@@ -1,7 +1,7 @@
 //! Cameras in level files: `camera NAME` blocks, `blend` lines and the
 //! `mouse` line (the format is in the module doc of `level`). This file owns
 //! one camera line's values (read, each checked against its range, and
-//! written back), which lines each mode uses, and [`Rig`]: a camera with
+//! written back), which lines each mode uses, and [`super::Rig`]: a camera with
 //! every default filled in, which the running game moves (`game::cameras`).
 
 use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};

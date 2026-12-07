@@ -166,6 +166,39 @@ comments. `--level` also works with `shot`, `bench`, `inspect`, `doctor` and
 file, keeping the camera where it is; if the file has an error, the old
 level stays and the error shows in the window title.
 
+### Cameras
+
+Without `camera` lines you see through the player's eyes. With them, the
+level picks how it is seen, all from the file:
+
+```
+mouse 0.25 invert-y      # degrees per mouse count; invert-y is optional
+blend 0.5                # seconds to swing between cameras (0 cuts)
+blend * top 1            # a slower swing into the camera "top"
+
+camera follow
+  mode orbit             # first-person, orbit, fixed or top-down
+  distance 4
+  shoulder 0.5           # sideways, over the shoulder
+  pitch -15 -60 60       # start, lowest and highest look
+  fov 60                 # up-down field of view in degrees
+  smooth 0.05            # follow lag, as a half-life in seconds
+  priority 10            # the highest priority starts live
+
+camera room
+  mode fixed
+  at -5 3.6 -8
+  look-at statue         # or `look X Y Z`
+```
+
+Orbit cameras slide in front of walls (a ball of `collide` radius, held
+`hold` seconds, then eased back out over `ease-out` seconds) and ignore
+objects marked `see-through`. Close to the camera the player's body is
+hidden (`fade-near`). Switch cameras with a part `trigger camera NAME`, a
+button `press camera NAME`, or `use-camera NAME` in a play script; look
+through one with `shot out.png --level L --camera NAME`.
+`levels/camera.lvl` has all four kinds on one walk.
+
 ## Walking
 
 Press G to switch between flying and walking. Walking, you are a body 1.8 m
