@@ -13,7 +13,8 @@
 //!    command (`set`, `add`, `play-track`, `stop-track`: `Game::run`), kill (queued);
 //! 4. spawners whose timer is due (every N steps from the start) make a copy
 //!    of their template if fewer than their maximum are alive;
-//! 5. removals, then the copies, then a queued kill sends the player to the start;
+//! 5. removals, then the copies, then physics bodies move (`physics.rs`, the
+//!    walking player pushing), then a queued kill sends the player to the start;
 //! 6. (after) the cameras place the view (`cameras`), while paused too.
 //!
 //! An object removed this step still had its touch counted. Triggering a
@@ -79,6 +80,7 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     game.take_ui_actions();
     let walked = player.advance_on(input, settings, game);
     game.touched = walked.touched;
+    game.wanted = walked.wanted;
     // The clock ran unless paused (its f32 time may not show a step at late times).
     let events = if player.paused { Vec::new() } else { game.step(player) };
     game.step_cameras(player, events.iter().any(Event::sends_back));
@@ -189,6 +191,7 @@ impl Game {
             let alive = s.alive.iter().copied().filter(|&c| self.get(c).is_some()).chain([id]).collect();
             self.spawner_mut(spawner).alive = alive;
         }
+        self.step_physics(player, time);
         if kill {
             player.camera = self.start;
             // A walking body starts again too, standing still.

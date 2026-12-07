@@ -61,6 +61,9 @@ pub mod camera_set;
 mod camera_tests;
 pub mod cameras;
 pub mod panes;
+mod physics;
+#[cfg(test)]
+mod physics_tests;
 mod step;
 pub mod target;
 #[cfg(test)]
@@ -68,6 +71,7 @@ mod tests;
 pub mod view;
 
 pub use cameras::{Blocks, Cameras, Report};
+pub use physics::Hit;
 pub use step::{advance, Event};
 
 use crate::camera::Camera;
@@ -116,6 +120,8 @@ pub struct Thing {
     pub solid: Option<CollideAs>,
     /// Cameras see through it (it never pulls one in).
     pub see_through: bool,
+    /// Its physics lines (`body`, `mass`, `bounce`, `friction`), if any.
+    pub physics: Option<crate::physics::Part>,
     /// The box around its mesh before it is placed.
     local_box: Option<Aabb>,
     /// The touch sphere was inside its box at the last step.
@@ -148,10 +154,15 @@ impl Thing {
             template: false,
             solid: None,
             see_through: false,
+            physics: None,
             local_box,
             touching: false,
         };
         for part in parts {
+            if let Some(physics) = physics::with_line(thing.physics, part) {
+                thing.physics = Some(physics);
+                continue;
+            }
             match part {
                 Property::Collectible => thing.collectible = true,
                 Property::Kill => thing.kill = true,
@@ -181,12 +192,16 @@ impl Thing {
         self.touchable() || (!self.template && self.spawner.is_some())
     }
 
-    /// The box it can never leave, if it is solid and in the world.
+    /// The box it can never leave, if it is solid and in the world (a
+    /// physics body goes anywhere: it has none).
     fn reach(&self) -> Option<Aabb> {
         let (Some(_), Some(local), Some(object), false) = (self.solid, self.local_box, &self.object, self.template)
         else {
             return None;
         };
+        if self.is_body() {
+            return None;
+        }
         Some(reach(object, local))
     }
 
@@ -253,6 +268,10 @@ impl Ground for Game {
     fn object(&self, slot: u32) -> Option<&Object> {
         self.slots.get(slot as usize)?.thing.as_ref()?.object.as_ref()
     }
+
+    fn carry(&self, slot: u32, point: Vec3, from: f32, to: f32) -> crate::collision::Carry {
+        self.carry_on(slot, point, from, to)
+    }
 }
 
 /// The running world. See the module doc.
@@ -289,6 +308,12 @@ pub struct Game {
     mouse: crate::level::Mouse,
     /// The level's `bind` and `cursor` lines.
     binds: binds::Binds,
+    /// The physics bodies (`None`: the world has none and the step skips them).
+    physics: Option<Box<physics::Bodies>>,
+    /// Each slot's place in the drawn scene (`u32::MAX`: not drawn), from the last rebuild.
+    drawn: Vec<u32>,
+    /// The velocity the walking player wanted in its last step (it pushes bodies with it).
+    wanted: crate::math::Vec3,
 }
 
 impl Game {
@@ -309,6 +334,7 @@ impl Game {
         game.mode = level.mode();
         game.mouse = level.mouse();
         game.set_binds(level);
+        game.set_physics(level.gravity(), level.push());
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
@@ -353,7 +379,11 @@ impl Game {
             body: None,
             mouse: crate::level::Mouse::default(),
             binds: binds::Binds::default(),
+            physics: None,
+            drawn: Vec::new(),
+            wanted: crate::math::Vec3::ZERO,
         };
+        game.start_physics();
         game.sync();
         game
     }
@@ -547,6 +577,7 @@ impl Game {
         if let Some(reach) = reach {
             self.solids.add(id.index, reach);
         }
+        self.physics_spawned(id.index, reach);
         id
     }
 
@@ -566,6 +597,7 @@ impl Game {
         if let Ok(at) = self.active.binary_search(&id.index) {
             self.active.remove(at);
         }
+        self.physics_removed(id.index);
         self.dirty = true;
         true
     }
@@ -576,11 +608,14 @@ impl Game {
             return;
         }
         self.scene.objects.clear();
-        for thing in self.slots.iter().filter_map(|s| s.thing.as_ref()).filter(|t| !t.template) {
-            if let Some(object) = &thing.object {
+        self.drawn.clear();
+        self.drawn.resize(self.slots.len(), u32::MAX);
+        for (slot, thing) in self.slots.iter().enumerate().filter_map(|(i, s)| Some((i, s.thing.as_ref()?))) {
+            if let (Some(object), false) = (&thing.object, thing.template) {
                 // Reports and --frame know it by its own name (a copy's, not its template's).
                 let mut object = object.clone();
                 object.name = thing.name.as_str().into();
+                self.drawn[slot] = self.scene.objects.len() as u32;
                 self.scene.objects.push(object);
             }
         }

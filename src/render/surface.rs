@@ -16,7 +16,7 @@
 use super::lanes::Vec3x4;
 use super::raster::TexLane;
 use super::sample::{level_of_detail, sample, usable};
-use crate::math::{Mat4, Vec3};
+use crate::math::Vec3;
 use crate::scene::{Material, Object, Pattern};
 use crate::texture::Texture;
 
@@ -42,8 +42,7 @@ pub struct LocalFrame {
 
 impl LocalFrame {
     pub fn of(object: &Object, time: f32) -> Self {
-        let r = object.rotation + object.spin * time;
-        let turn = Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z);
+        let turn = object.turn_matrix(time);
         let s = object.scale;
         let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
         // The turn's inverse is its transpose: its columns become rows.

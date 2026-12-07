@@ -5,7 +5,9 @@
 //! no rebuilding. A query asks the tree, then works out the exact shape of
 //! each candidate at the step's time (the caller's job, so a mover started by
 //! a trigger or a removed object is always current). Objects added later
-//! (spawned copies) are kept in a short list tested every time.
+//! (spawned copies) are kept in a short list tested every time, and physics
+//! bodies (which go anywhere) in a list of their boxes now, set after each
+//! physics step.
 
 use super::{boxes_meet, Broadphase, Bvh, Shape};
 use crate::math::{Aabb, Vec3};
@@ -17,6 +19,8 @@ pub struct Solids {
     tree: Bvh,
     /// Solids added after the tree was built, tested on every query.
     extra: Vec<(u32, Aabb)>,
+    /// Physics bodies and their boxes now, replaced after every physics step.
+    bodies: Vec<(u32, Aabb)>,
     /// Test every solid instead of asking the tree (only to show the tree's worth).
     every: bool,
 }
@@ -52,7 +56,20 @@ impl Solids {
     pub fn new(solids: Vec<(u32, Aabb)>) -> Solids {
         let slots = solids.iter().map(|(slot, _)| *slot).collect();
         let boxes = solids.iter().enumerate().map(|(i, (_, b))| (i as u32, *b)).collect();
-        Solids { slots, tree: Bvh::build(boxes), extra: Vec::new(), every: false }
+        Solids { slots, tree: Bvh::build(boxes), extra: Vec::new(), bodies: Vec::new(), every: false }
+    }
+
+    /// Sets the physics bodies, each a slot and its box now (they move every
+    /// step, so they live outside the tree).
+    pub fn set_bodies(&mut self, bodies: Vec<(u32, Aabb)>) {
+        self.bodies = bodies;
+    }
+
+    /// The bodies' list to refill (cleared) and give back with [`Solids::set_bodies`].
+    pub fn take_bodies(&mut self) -> Vec<(u32, Aabb)> {
+        let mut bodies = std::mem::take(&mut self.bodies);
+        bodies.clear();
+        bodies
     }
 
     /// Adds a solid made after the start (a spawned copy), replacing what
@@ -75,21 +92,34 @@ impl Solids {
     /// `shape` gives a slot's shape at the step's time, `None` if it is gone.
     pub fn near(&self, area: &Aabb, shape: &dyn Fn(u32) -> Option<Shape>) -> Vec<(u32, Shape)> {
         let mut found = Vec::new();
-        if self.every {
-            found.extend(self.slots.iter().copied());
-        } else {
-            self.tree.query(area, &mut found);
-            for i in found.iter_mut() {
-                *i = self.slots[*i as usize];
-            }
-        }
-        found.extend(self.extra.iter().filter(|(_, b)| self.every || boxes_meet(b, area)).map(|(slot, _)| *slot));
-        found.sort_unstable();
-        found.dedup();
+        self.slots_near(area, true, &mut found);
         found
             .into_iter()
             .filter_map(|slot| shape(slot).map(|s| (slot, s)))
             .filter(|(_, s)| boxes_meet(&s.bounds(), area))
             .collect()
+    }
+
+    /// The slots of every solid whose box (the one it never leaves, or a
+    /// body's box now) meets `area`, ascending, into `out` (cleared first).
+    /// Without `bodies` the physics bodies are left out (what bodies collide
+    /// with besides each other).
+    pub fn slots_near(&self, area: &Aabb, bodies: bool, out: &mut Vec<u32>) {
+        if self.every {
+            out.clear();
+            out.extend(self.slots.iter().copied());
+        } else {
+            self.tree.query(area, out);
+            for i in out.iter_mut() {
+                *i = self.slots[*i as usize];
+            }
+        }
+        let meets = |(_, b): &&(u32, Aabb)| self.every || boxes_meet(b, area);
+        out.extend(self.extra.iter().filter(meets).map(|(slot, _)| *slot));
+        if bodies {
+            out.extend(self.bodies.iter().filter(meets).map(|(slot, _)| *slot));
+        }
+        out.sort_unstable();
+        out.dedup();
     }
 }

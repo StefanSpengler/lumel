@@ -32,6 +32,12 @@ pub trait Ground {
     fn shape(&self, slot: u32, time: f32) -> Option<Shape>;
     /// A slot's object (to ride it); `None` if it is gone.
     fn object(&self, slot: u32) -> Option<&Object>;
+    /// How the slot's object carries `point` from animation time `from` to
+    /// `to` ([`carry`](super::carry())); a world with physics bodies says
+    /// how a body carries it instead (by its last step).
+    fn carry(&self, slot: u32, point: Vec3, from: f32, to: f32) -> Carry {
+        self.object(slot).map_or(Carry::default(), |o| super::carry(o, point, from, to))
+    }
 }
 
 /// A world with nothing solid in it.
@@ -86,6 +92,9 @@ pub struct Stepped {
     pub fell: bool,
     /// How far a spinning platform turned it, in radians.
     pub yaw: f32,
+    /// The velocity it wanted before anything stopped it (metres a second):
+    /// how hard it pushes physics bodies it walks into.
+    pub wanted: Vec3,
 }
 
 impl Body {
@@ -130,10 +139,7 @@ impl Body {
         settings: &Settings,
     ) -> Stepped {
         let feet = self.feet();
-        let carried = self
-            .standing_on
-            .and_then(|slot| ground.object(slot))
-            .map_or(Carry::default(), |o| super::carry(o, feet, from, to));
+        let carried = self.standing_on.map_or(Carry::default(), |slot| ground.carry(slot, feet, from, to));
         let shape = |slot: u32| ground.shape(slot, to);
         self.step_by(travel, velocity, to - from, carried, ground.solids(), &shape, settings)
     }
@@ -151,7 +157,7 @@ impl Body {
         shape: &dyn Fn(u32) -> Option<Shape>,
         settings: &Settings,
     ) -> Stepped {
-        let mut done = Stepped { yaw: carried.yaw, ..Stepped::default() };
+        let mut done = Stepped { yaw: carried.yaw, wanted: velocity, ..Stepped::default() };
         let was_on = self.standing_on;
         let mut c = self.capsule.moved(carried.moved);
         // Everything this step can reach, found once: as far as the move, a
