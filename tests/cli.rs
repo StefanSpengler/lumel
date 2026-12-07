@@ -565,6 +565,27 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
 }
 
 #[test]
+fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
+    let (script, trace) = (TempFile::new("walk.txt"), TempFile::new("walk.jsonl"));
+    // Flies 10 frames, then G: walks, jumps and lands on the placeholder floor.
+    std::fs::write(&script.0, "hold W 10\npress G\nhold W Space 20\nhold W 60\n").unwrap();
+    let out = lumel(&["play", script.path(), "--trace", trace.path()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let keys = ["command", "script", "frames", "seconds", "start", "end", "looking", "travelled", "trace", "film"];
+    let world = ["problems", "flags", "score", "expects", "expects_failed", "mode"];
+    assert_eq!(json_keys(&stdout), [&keys[..], &world].concat());
+    assert!(stdout.contains(r#""end":[0.00,3.20,"#) && stdout.ends_with("\"mode\":\"walk\"}\n"), "{stdout}");
+    let text = std::fs::read_to_string(&trace.0).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let fly = ["frame", "time", "camera", "looking", "yaw", "pitch", "keys", "pressed", "score", "events"];
+    assert_eq!(json_keys(lines[10]), fly, "flying frames are as they were");
+    assert_eq!(json_keys(lines[11]), [&fly[..], &["velocity", "on_ground"]].concat());
+    assert!(lines[11].contains(r#""pressed":["G"]"#) && lines[11].ends_with(r#""on_ground":false}"#), "{}", lines[11]);
+    assert!(lines[90].ends_with(r#""velocity":[0.00,0.00,-5.00],"on_ground":true}"#), "{}", lines[90]);
+}
+
+#[test]
 fn a_failed_expect_exits_1_and_names_the_step() {
     let dir = TempDir::new("expect");
     std::fs::copy("levels/coins.lvl", dir.0.join("coins.lvl")).unwrap();

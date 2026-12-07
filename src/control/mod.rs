@@ -3,17 +3,21 @@
 //! held, turned and pressed during one step; [`Player::advance`] applies it.
 //! `script` reads input scripts and `record` writes them; `expect` holds a
 //! script's checks on the world; `motion` checks a run for jumps, snaps and
-//! passing through objects.
+//! passing through objects. `walk` is how walking feels (pure maths) and
+//! `walking` the walk mode's body, which G switches to.
 
 pub mod expect;
 pub mod motion;
 mod record;
 pub mod script;
 pub mod walk;
+pub mod walking;
 
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::render::RenderSettings;
+use walk::WalkSettings;
+pub use walking::{Mode, Walker};
 
 /// Steps per second. One step is one frame of a script or replay.
 pub const STEPS_PER_SECOND: u32 = 60;
@@ -75,10 +79,13 @@ pub enum Toggle {
     View,
     Boxes,
     Pause,
+    /// Walk or fly.
+    Mode,
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 5] = [Toggle::Shadows, Toggle::Antialias, Toggle::View, Toggle::Boxes, Toggle::Pause];
+    pub const ALL: [Toggle; 6] =
+        [Toggle::Shadows, Toggle::Antialias, Toggle::View, Toggle::Boxes, Toggle::Pause, Toggle::Mode];
 
     /// The window key that presses it.
     pub fn key_name(self) -> &'static str {
@@ -88,6 +95,7 @@ impl Toggle {
             Toggle::View => "V",
             Toggle::Boxes => "B",
             Toggle::Pause => "P",
+            Toggle::Mode => "G",
         }
     }
 
@@ -158,13 +166,39 @@ pub struct Player {
     pub camera: Camera,
     /// The animation clock is stopped (P).
     pub paused: bool,
+    /// Flying or walking (G).
+    pub mode: Mode,
+    /// The walking body; only used while walking.
+    pub walker: Walker,
+    /// How walking feels.
+    pub feel: WalkSettings,
     clock_start: f32,
     clock_steps: u32,
 }
 
 impl Player {
+    /// A flying player.
     pub fn new(camera: Camera, time: f32, paused: bool) -> Self {
-        Self { camera, paused, clock_start: time, clock_steps: 0 }
+        let (mode, walker, feel) = (Mode::Fly, Walker::at(&camera), WalkSettings::default());
+        Self { camera, paused, mode, walker, feel, clock_start: time, clock_steps: 0 }
+    }
+
+    /// The player a script starts with: its camera line or `camera`, its time
+    /// or `time`, its pause, its mode and walking body.
+    pub fn of_script(script: &script::Script, camera: Camera, time: f32) -> Self {
+        let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(time), script.paused);
+        player.set_mode(script.mode.unwrap_or_default());
+        if let Some(walker) = script.walker {
+            player.walker = walker;
+        }
+        player
+    }
+
+    /// Switches to `mode`. Starting to walk stands the body still where the camera is.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            (self.mode, self.walker) = (mode, Walker::at(&self.camera));
+        }
     }
 
     /// Animation time in seconds.
@@ -187,22 +221,36 @@ impl Player {
                 Toggle::View => settings.view = settings.view.next(),
                 Toggle::Boxes => settings.boxes = !settings.boxes,
                 Toggle::Pause => self.paused = !self.paused,
+                Toggle::Mode => self.set_mode(self.mode.other()),
             }
         }
-        move_camera(&mut self.camera, input);
+        turn_camera(&mut self.camera, input);
+        match self.mode {
+            Mode::Fly => fly(&mut self.camera, input),
+            Mode::Walk => self.walker.advance(&mut self.camera, input, &self.feel),
+        }
         if !self.paused {
             self.clock_steps += 1;
         }
     }
 }
 
-/// Arrow keys and the mouse turn; W A S D move along the ground; Space and Q move up and down.
-fn move_camera(camera: &mut Camera, input: &Input) {
-    let axis = |pos: Key, neg: Key| f32::from(u8::from(input.is_held(pos))) - f32::from(u8::from(input.is_held(neg)));
+fn axis(input: &Input, pos: Key, neg: Key) -> f32 {
+    f32::from(u8::from(input.is_held(pos))) - f32::from(u8::from(input.is_held(neg)))
+}
+
+/// Arrow keys and the mouse turn the camera, flying or walking.
+fn turn_camera(camera: &mut Camera, input: &Input) {
+    let axis = |pos: Key, neg: Key| axis(input, pos, neg);
     camera.rotate(
         axis(Key::Right, Key::Left) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[0]),
         axis(Key::Up, Key::Down) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[1]),
     );
+}
+
+/// Flying: W A S D move along the ground; Space and Q move up and down.
+fn fly(camera: &mut Camera, input: &Input) {
+    let axis = |pos: Key, neg: Key| axis(input, pos, neg);
     let f = camera.forward();
     let flat_forward = Vec3::new(f.x, 0.0, f.z).normalize();
     let step = flat_forward * axis(Key::W, Key::S)
@@ -268,5 +316,23 @@ mod tests {
         let input = Input::default().hold(Key::Shift).hold(Key::W).press(Toggle::Boxes);
         assert_eq!(input.held_keys().collect::<Vec<_>>(), [Key::W, Key::Shift]);
         assert_eq!(input.without_presses().pressed_toggles().count(), 0);
+    }
+
+    #[test]
+    fn g_switches_between_flying_and_walking() {
+        let mut p = player();
+        let mut settings = RenderSettings::default();
+        p.advance(&Input::default().press(Toggle::Mode).hold(Key::Q), &mut settings);
+        assert_eq!((p.mode, p.camera.position.y), (Mode::Walk, 0.0), "walks from the press on: Q does nothing");
+        for _ in 0..30 {
+            p.advance(&Input::default().hold(Key::Space), &mut settings);
+        }
+        assert!(p.camera.position.y > 1.0 && !p.walker.on_ground, "jumped: {:?}", p.camera.position);
+        p.advance(&Input::default().press(Toggle::Mode), &mut settings);
+        let height = p.camera.position.y;
+        p.advance(&Input::default(), &mut settings);
+        assert_eq!((p.mode, p.camera.position.y), (Mode::Fly, height), "flying again: no gravity");
+        p.set_mode(Mode::Walk);
+        assert_eq!(p.walker, Walker::at(&p.camera), "walking starts standing where the camera is");
     }
 }

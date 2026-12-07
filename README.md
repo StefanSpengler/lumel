@@ -41,8 +41,9 @@ cargo run --release
 | Key | Does |
 |---|---|
 | W A S D | move |
-| Space / Q | up / down |
+| Space / Q | up / down (walking: Space jumps) |
 | Shift | move faster |
+| G | walk or fly |
 | Mouse drag or arrow keys | look around |
 | F | shadows on/off |
 | T | smooth edges on/off |
@@ -209,7 +210,7 @@ press V              # next debug view, on the next frame
 wait 1
 ```
 
-Also: `camera X Y Z YAW PITCH`, `time SECONDS`, `paused`, `view NAME` and
+Also: `camera X Y Z YAW PITCH`, `time SECONDS`, `paused`, `mode walk|fly`, `view NAME` and
 `shadows on|off` (likewise `antialias` and `boxes`) at the top to set the
 start, and `hold KEYS turn RIGHT UP N` to do both at once. A wrong line is
 reported by its number.

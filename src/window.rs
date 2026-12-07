@@ -18,7 +18,7 @@ use crate::live::LevelWatch;
 use crate::os_window::{Event, Window};
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
-use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
+use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
@@ -48,12 +48,13 @@ const HELD: [(u32, Key); 11] = [
     (vk::RIGHT, Key::Right),
 ];
 
-const TOGGLES: [(u32, Toggle); 5] = [
+const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'F'), Toggle::Shadows),
     (vk::letter(b'T'), Toggle::Antialias),
     (vk::letter(b'V'), Toggle::View),
     (vk::letter(b'B'), Toggle::Boxes),
     (vk::letter(b'P'), Toggle::Pause),
+    (vk::letter(b'G'), Toggle::Mode),
 ];
 
 pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(), String> {
@@ -251,12 +252,13 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
             let broken = watch.as_ref().and_then(|w| w.error.as_deref()).map(|e| format!(" | level error: {e}"));
             let broken = broken.unwrap_or_default();
             window.set_title(&format!(
-                "lumel{broken}{notice}{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
+                "lumel{broken}{notice}{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B) | {} (G){}{}",
                 gpu_ms.unwrap_or_default(),
                 on_off(settings.shadows),
                 on_off(settings.antialias),
                 settings.view.name(),
                 on_off(settings.boxes),
+                player.mode.name(),
                 if player.paused { " | paused (P)" } else { "" },
                 match &recording {
                     Some(s) => format!(" | recording {:.0} s (R)", s.steps.len() as f32 / STEPS_PER_SECOND as f32),
@@ -347,6 +349,9 @@ fn new_recording(
         camera: Some(player.camera),
         time: Some(player.time()),
         paused: player.paused,
+        // Always said, so a replay walks or flies as the window did; mid-walk, the body's exact state.
+        mode: Some(player.mode),
+        walker: (player.mode == Mode::Walk).then_some(player.walker),
         settings: StartSettings::of(settings),
         ..Script::default()
     }
@@ -541,10 +546,18 @@ mod tests {
             if i == 200 || i == 230 {
                 input = input.press(Toggle::Pause);
             }
+            // Walk from step 50 to 300 (G), jumping now and then.
+            if i == 50 || i == 300 {
+                input = input.press(Toggle::Mode);
+            }
+            if i % 70 < 10 {
+                input = input.hold(Key::Space);
+            }
             step(&mut player, &mut game, &mut settings, input, &mut recording);
             states.push((game.summary(), player));
         }
         assert!(game.score() >= 2, "the run collects something: {}", game.summary());
+        assert!(states.iter().any(|(_, p)| p.mode == Mode::Walk && !p.walker.on_ground), "it jumped while walking");
 
         let script = Script::parse(&recording.unwrap().to_text()).unwrap();
         let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());

@@ -12,9 +12,10 @@ use lumel::canvas::{Canvas, LABEL_PLATE};
 use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
-use lumel::control::{Input, Key, Player, Toggle, STEPS_PER_SECOND};
+use lumel::control::{Input, Key, Mode, Player, Toggle, STEPS_PER_SECOND};
 use lumel::game::{self, Event, Game};
 use lumel::level::Action;
+use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
@@ -34,9 +35,10 @@ pub fn read(path: &str) -> Result<Script, String> {
     Script::parse(&text).map_err(|e| format!("{path} {e}"))
 }
 
-/// The player a script starts with: its camera line or `camera`, its time or `time`.
+/// The player a script starts with: its camera line or `camera`, its time or
+/// `time`, its mode (see [`Player::of_script`]).
 pub fn start_player(script: &Script, camera: Camera, time: f32) -> Player {
-    Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(time), script.paused)
+    Player::of_script(script, camera, time)
 }
 
 /// Runs `steps` one by one through [`game::advance`], as the window does,
@@ -63,6 +65,8 @@ struct Frame {
     killed: bool,
     /// What a trigger removed in this frame's step, by name.
     removed: Vec<String>,
+    /// While walking: the body's velocity and whether it stands on something.
+    walk: Option<(Vec3, bool)>,
 }
 
 impl Frame {
@@ -77,6 +81,7 @@ impl Frame {
             events: events.iter().map(Event::to_string).collect(),
             killed: events.iter().any(|e| matches!(e, Event::Killed(_))),
             removed: removed.collect(),
+            walk: (player.mode == Mode::Walk).then_some((player.walker.motion.velocity, player.walker.on_ground)),
         }
     }
 }
@@ -139,6 +144,8 @@ pub fn run(
         .int("score", game.score() as usize)
         .int("expects", script.expects.len())
         .int("expects_failed", failures.len());
+    // Only runs that walked say their mode, so flying runs print what they always did.
+    let line = if frames.iter().any(|f| f.walk.is_some()) { line.str("mode", player.mode.name()) } else { line };
     println!("{}", line.finish());
     if failures.is_empty() {
         Ok(())
@@ -210,8 +217,13 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
             .strs("keys", &keys)
             .strs("pressed", &pressed)
             .int("score", f.score as usize)
-            .strs("events", &events)
-            .finish();
+            .strs("events", &events);
+        // Walking frames add the body's motion; flying frames stay as they were.
+        let line = match f.walk {
+            Some((velocity, on_ground)) => line.nums("velocity", &xyz(velocity)).bool("on_ground", on_ground),
+            None => line,
+        }
+        .finish();
         writeln!(out, "{line}").map_err(error)?;
     }
     out.flush().map_err(error)
@@ -364,7 +376,8 @@ mod tests {
     }
 
     fn motion_flags(scene: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
-        let frame = |(&sample, &killed)| Frame { sample, score: 0, events: vec![], killed, removed: vec![] };
+        let frame =
+            |(&sample, &killed)| Frame { sample, score: 0, events: vec![], killed, removed: vec![], walk: None };
         let frames: Vec<Frame> = samples.iter().zip(killed).map(frame).collect();
         motion_of(scene, &frames)
     }

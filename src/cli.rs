@@ -54,10 +54,10 @@ options:
                       frame rate and processor use
 
 window controls:
-  W A S D  move    Space / Q  up / down    Shift  faster
+  W A S D  move    Space / Q  up / down (walking: Space jumps)    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
   F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
-  P  pause    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
+  P  pause    G  walk/fly    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
   Esc  quit";
 
 #[derive(Clone, Debug, PartialEq)]

@@ -30,6 +30,12 @@ impl Script {
         if self.paused {
             out += "paused\n";
         }
+        if let Some(mode) = self.mode {
+            out += &format!("mode {}\n", mode.name());
+        }
+        if let Some(walker) = &self.walker {
+            out += &format!("walk-state {}\n", walker.to_words());
+        }
         let s = &self.settings;
         if let Some(view) = s.view {
             out += &format!("view {}\n", view.name());
@@ -89,7 +95,7 @@ mod tests {
     use super::*;
     use crate::camera::Camera;
     use crate::control::script::StartSettings;
-    use crate::control::{radians_to_milli_degrees, Input, Player, Toggle};
+    use crate::control::{radians_to_milli_degrees, Input, Mode, Player, Toggle};
     use crate::math::Vec3;
     use crate::render::{RenderSettings, View};
 
@@ -196,6 +202,45 @@ mod tests {
         }
         assert_eq!(replay, player, "bit for bit");
         assert_eq!(replay_settings, settings);
+    }
+
+    #[test]
+    fn a_recording_started_mid_jump_replays_bit_for_bit() {
+        // Walk and jump a while, then start recording in the air.
+        let mut settings = RenderSettings::default();
+        let mut player = Player::new(Camera::new(Vec3::new(0.0, 1.7, 5.0)), 1.0, false);
+        let walk_jump = |i: u32| {
+            let input = Input { turn: [(i % 5) as i32 * 300, 0], ..Input::default() }.hold(Key::W);
+            if i % 40 < 12 {
+                input.hold(Key::Space)
+            } else {
+                input
+            }
+        };
+        player.advance(&Input::default().press(Toggle::Mode), &mut settings);
+        for i in 0..50 {
+            player.advance(&walk_jump(i), &mut settings);
+        }
+        assert!(!player.walker.on_ground, "recording starts in the air");
+        player.restart_clock();
+        let (camera, time, mode, walker) =
+            (Some(player.camera), Some(player.time()), Some(player.mode), Some(player.walker));
+        let mut recording = Script { camera, time, mode, walker, ..Script::default() };
+        for i in 50..300 {
+            let input = if i == 200 { walk_jump(i).press(Toggle::Mode) } else { walk_jump(i) };
+            player.advance(&input, &mut settings);
+            recording.steps.push(input);
+        }
+        let text = recording.to_text();
+        assert!(text.contains("\nmode walk\nwalk-state "), "{text}");
+        let script = Script::parse(&text).unwrap();
+        assert_eq!(script, recording);
+        let mut replay = Player::of_script(&script, Camera::new(Vec3::ZERO), 0.0);
+        for input in &script.steps {
+            replay.advance(input, &mut RenderSettings::default());
+        }
+        assert_eq!(replay, player, "bit for bit");
+        assert_eq!(player.mode, Mode::Fly, "G was pressed and recorded");
     }
 
     #[test]

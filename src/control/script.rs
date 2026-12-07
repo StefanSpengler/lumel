@@ -11,6 +11,9 @@
 //! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
+//! mode walk|fly                 start walking or flying (optional, at the top; recordings always say)
+//! walk-state VX VY VZ ground|air COYOTE BUFFER held|free FLOOR
+//!                               the walking body's exact state (recordings made while walking)
 //! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
 //! shadows on|off                also antialias on|off and boxes on|off (optional, at the top)
 //! wait N                        nothing held for N frames
@@ -18,13 +21,13 @@
 //! turn RIGHT UP N               turn by these degrees, spread evenly over N frames
 //! hold KEY... turn RIGHT UP N   both at once
 //! press KEY                     flip a setting on the next frame: F shadows,
-//!                               T anti-aliasing, V view, B boxes, P pause
+//!                               T anti-aliasing, V view, B boxes, P pause, G walk or fly
 //! expect ...                    what must be true here (see `expect`): score N, gone NAME,
 //!                               exists NAME, at-start
 //! ```
 
 use super::expect::{Expect, Expectation};
-use super::{Input, Key, Toggle};
+use super::{Input, Key, Mode, Toggle, Walker};
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::render::{RenderSettings, View};
@@ -48,6 +51,10 @@ pub struct Script {
     pub camera: Option<Camera>,
     pub time: Option<f32>,
     pub paused: bool,
+    /// `None`: the default (flying).
+    pub mode: Option<Mode>,
+    /// The walking body at the start; `None` stands still where the camera is.
+    pub walker: Option<Walker>,
     pub settings: StartSettings,
     pub steps: Vec<Input>,
     /// What must be true after a number of steps, in script order.
@@ -107,7 +114,19 @@ impl Script {
             let command = command.to_ascii_lowercase();
             let at = |message: String| format!("line {number}: {message}");
             let at_the_top = script.steps.is_empty() && last_press_line.is_none();
-            let start_only = ["world", "level", "camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
+            let start_only = [
+                "world",
+                "level",
+                "camera",
+                "time",
+                "paused",
+                "mode",
+                "walk-state",
+                "view",
+                "shadows",
+                "antialias",
+                "boxes",
+            ];
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
             }
@@ -154,6 +173,13 @@ impl Script {
                 }
                 "time" => script.time = Some(number_arg::<f32>(one("SECONDS")?).map_err(at)?),
                 "paused" => script.paused = true,
+                "mode" => {
+                    let name = one("walk or fly")?;
+                    let mode =
+                        Mode::from_name(name).ok_or_else(|| at(format!("mode needs walk or fly, got '{name}'")))?;
+                    script.mode = Some(mode);
+                }
+                "walk-state" => script.walker = Some(Walker::from_words(args).map_err(at)?),
                 "view" => {
                     let name = one("a view name")?;
                     let view = View::from_name(&name.to_ascii_lowercase()).ok_or_else(|| {
@@ -176,9 +202,9 @@ impl Script {
                     } = Some(on);
                 }
                 "press" => {
-                    let key = one("one key: F, T, V, B or P")?;
+                    let key = one("one key: F, T, V, B, P or G")?;
                     let toggle = Toggle::from_key_name(key)
-                        .ok_or_else(|| at(format!("press needs F, T, V, B or P, got '{key}'")))?;
+                        .ok_or_else(|| at(format!("press needs F, T, V, B, P or G, got '{key}'")))?;
                     if pending.is_pressed(toggle) {
                         return Err(at(format!("{key} is already pressed for the next frame; put 'wait 1' between")));
                     }
@@ -206,7 +232,7 @@ impl Script {
                 other => {
                     return Err(at(format!(
                         "unknown command '{other}' (wait, hold, turn, press, expect, world, level, camera, time, \
-                         paused, view, shadows, antialias, boxes)"
+                         paused, mode, walk-state, view, shadows, antialias, boxes)"
                     )))
                 }
             }
@@ -216,6 +242,9 @@ impl Script {
         }
         if script.world.is_some() && script.level.is_some() {
             return Err("a script names a world or a level, not both: remove the world or the level line".into());
+        }
+        if script.walker.is_some() && script.mode != Some(Mode::Walk) {
+            return Err("walk-state needs 'mode walk' at the top".into());
         }
         Ok(script)
     }
@@ -370,7 +399,11 @@ mod tests {
             ("shadows maybe", "line 1: shadows needs on or off"),
             ("press V", "line 1: press needs a frame after it"),
             ("press V\npress V\nwait 1", "line 2: V is already pressed"),
-            ("press Z\nwait 1", "F, T, V, B or P"),
+            ("press Z\nwait 1", "F, T, V, B, P or G"),
+            ("mode swim\nwait 1", "line 1: mode needs walk or fly, got 'swim'"),
+            ("wait 1\nmode walk", "line 2: 'mode' must come before"),
+            ("walk-state 0 0 0 ground 0 0 free 1\nwait 1", "walk-state needs 'mode walk'"),
+            ("mode walk\nwalk-state 0 0\nwait 1", "line 2: walk-state needs VX"),
             ("wait 300000", "longer than one hour"),
             ("level\nwait 1", "line 1: level needs the level file's path"),
             ("wait 1\nlevel a.lvl", "line 2: 'level' must come before"),
