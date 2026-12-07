@@ -166,8 +166,9 @@ impl Cameras {
                 }
             }
             (OrthoSize, _) => rig.ortho_size = v[0],
-            (Near, _) => rig.near = v[0],
-            (Far, _) => rig.far = v[0],
+            // Near stays below far (else nothing draws): a change that would cross stays out.
+            (Near, _) if v[0] < rig.far => rig.near = v[0],
+            (Far, _) if v[0] > rig.near => rig.far = v[0],
             // An `add` may push it past the window's edge: it keeps inside, or stays if nothing is left.
             (Viewport, _) => {
                 let (width, height) = (v[2].min(1.0 - v[0]), v[3].min(1.0 - v[1]));

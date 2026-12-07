@@ -71,6 +71,19 @@ fn a_fixed_camera_rides_on_a_moving_object_and_turns_with_it() {
     assert!((still.position.z - -3.0).abs() < 1e-4 && still.yaw == 0.0, "turn-with off: the offset stays in the world");
 }
 
+#[test]
+fn an_old_fixed_camera_with_a_target_and_an_at_line_still_stands_at_it() {
+    // Before riding existed a fixed camera's target did nothing (a warning): it must stay so.
+    let old = "  mode fixed\n  target player\n  at 0 5 5\n  look 0 0 0\n";
+    let at = view(old, 3).position;
+    assert!((at - Vec3::new(0.0, 5.0, 5.0)).length() < 1e-5, "{at:?}");
+    let problems = crate::level::parse(&level(old)).1;
+    assert!(
+        problems.iter().any(|p| p.kind == "unused_camera_line" && !p.error && p.what.contains("target")),
+        "{problems:?}"
+    );
+}
+
 fn fov(game: &Game) -> f32 {
     match game.cameras().unwrap().value("c", CameraValue::Fov).unwrap() {
         Value::Numbers(v) => v[0],
@@ -243,6 +256,22 @@ fn set_changes_how_a_camera_draws_too_lens_viewport_show_order_and_layers() {
     game.run(&Command::parse_line("add camera map viewport 0.2 0 0.2 0").unwrap()).unwrap();
     let Some(Value::Numbers(v)) = game.cameras().unwrap().value("map", CameraValue::Viewport) else { panic!() };
     assert!((v[0] - 0.9).abs() < 1e-6 && (v[2] - 0.1).abs() < 1e-6, "{v:?}");
+}
+
+#[test]
+fn near_never_reaches_far_whatever_set_add_or_a_track_asks() {
+    let (mut game, mut player) = start(&level("  mode orbit\n"));
+    for line in ["set camera c far 0.05", "add camera c near 1000", "set camera c near 600"] {
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+        run(&mut game, &mut player, 1);
+        let lens = game.view(&player);
+        assert!(lens.near < lens.far, "{line}: near {} far {}", lens.near, lens.far);
+    }
+    game.run(&Command::parse_line("set camera c far 50").unwrap()).unwrap();
+    game.run(&Command::parse_line("set camera c near 2").unwrap()).unwrap();
+    run(&mut game, &mut player, 1);
+    let lens = game.view(&player);
+    assert_eq!((lens.near, lens.far), (2.0, 50.0), "a change that keeps them apart goes through");
 }
 
 #[test]
