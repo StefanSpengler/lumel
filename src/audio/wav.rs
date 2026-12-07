@@ -1,7 +1,8 @@
 //! WAV files: reading 8, 16 and 24-bit PCM and 32-bit float, mono or stereo,
 //! at any rate from 8 to 192 kHz (also in the "extensible" header), and
 //! writing 32-bit float stereo. Damaged files give an error naming what is
-//! wrong, never a panic.
+//! wrong, never a panic. A data chunk that claims more than the file holds
+//! (a cut-off file, or a streaming writer's 0xFFFFFFFF) plays what is there.
 
 /// Lowest and highest sample rate a file may have.
 pub const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
@@ -17,18 +18,18 @@ pub fn decode_wav(bytes: &[u8]) -> Result<(u32, u8, Vec<f32>), String> {
         let id = &bytes[at..at + 4];
         let size = u32_at(bytes, at + 4) as usize;
         let body = at + 8;
+        if id == b"data" {
+            // A cut-off file or a streaming writer's size (0xFFFFFFFF): take what is there.
+            let end = body.saturating_add(size).min(bytes.len());
+            let (tag, channels, rate, align, bits) = format.ok_or("the WAV file has data before its 'fmt ' chunk")?;
+            return samples(&bytes[body..end], tag, channels, rate, align, bits);
+        }
         let Some(end) = body.checked_add(size).filter(|&e| e <= bytes.len()) else {
             let name = String::from_utf8_lossy(id);
             return Err(format!("the WAV file ends in the middle of its '{name}' chunk"));
         };
-        match id {
-            b"fmt " => format = Some(read_format(&bytes[body..end])?),
-            b"data" => {
-                let (tag, channels, rate, align, bits) =
-                    format.ok_or("the WAV file has data before its 'fmt ' chunk")?;
-                return samples(&bytes[body..end], tag, channels, rate, align, bits);
-            }
-            _ => {}
+        if id == b"fmt " {
+            format = Some(read_format(&bytes[body..end])?);
         }
         at = end + (size & 1); // chunks are padded to an even length
     }

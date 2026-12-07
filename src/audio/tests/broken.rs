@@ -7,8 +7,9 @@ use crate::audio::wav::encode_any;
 #[test]
 fn broken_wav_files_give_clear_errors() {
     let good = encode_any(1, 2, 44_100, 16, &[1, 2, 3, 4, 5, 6, 7, 8]);
-    let mut long_data = good.clone();
-    long_data[40..44].copy_from_slice(&100u32.to_le_bytes());
+    // A chunk before the data running past the end (a too-long data chunk is fine: files.rs).
+    let mut long_list = good.clone();
+    long_list[36..44].copy_from_slice(b"LIST\x64\0\0\0");
     let mut no_data = good.clone();
     no_data[36..40].copy_from_slice(b"junk");
     let mut bad_align = good.clone();
@@ -17,7 +18,7 @@ fn broken_wav_files_give_clear_errors() {
         (b"OggS".to_vec(), "not a WAV file"),
         (good[..11].to_vec(), "not a WAV file"),
         (good[..30].to_vec(), "ends in the middle of its 'fmt ' chunk"),
-        (long_data, "ends in the middle of its 'data' chunk"),
+        (long_list, "ends in the middle of its 'LIST' chunk"),
         (no_data, "no 'data' chunk"),
         (good[..12].to_vec(), "no 'fmt ' chunk"),
         (b"RIFF\0\0\0\0WAVEdata\0\0\0\0".to_vec(), "data before its 'fmt ' chunk"),

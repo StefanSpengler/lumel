@@ -42,6 +42,16 @@ fn extensible_headers_and_extra_chunks_are_read() {
 }
 
 #[test]
+fn a_data_size_past_the_end_takes_what_is_there() {
+    // Cut-off files and streaming writers (size 0xFFFFFFFF): the whole frames present are read.
+    let mut f = encode_any(1, 2, 8000, 16, &[0, 64, 0, 192, 0, 32, 0, 0, 7]);
+    for size in [100u32, u32::MAX] {
+        f[40..44].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(decode_wav(&f).unwrap(), (8000, 2, vec![0.5, -0.5, 0.25, 0.0]), "{size}");
+    }
+}
+
+#[test]
 fn a_written_wav_reads_back_bit_for_bit() {
     let samples: Vec<f32> = (0..1000).map(|i| ((i as f32) * 0.37).sin() * 0.9).collect();
     let bytes = encode_wav(&samples);
