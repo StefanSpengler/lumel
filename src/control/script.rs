@@ -97,7 +97,7 @@ impl Script {
         let mut pending = Input::default();
         let mut last_press_line = None;
         for (number, raw) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
-            let words: Vec<&str> = raw.split('#').next().unwrap_or("").split_whitespace().collect();
+            let words: Vec<&str> = split_comment(raw).0.split_whitespace().collect();
             let Some((&command, args)) = words.split_first() else { continue };
             let command = command.to_ascii_lowercase();
             let at = |message: String| format!("line {number}: {message}");
@@ -204,6 +204,18 @@ impl Script {
     }
 }
 
+/// A line split into its words and its comment (the text after the `#`, if
+/// any). A `#` right before a digit is part of a name, not a comment:
+/// spawned copies are called "coin #3". Level files read comments the same way.
+pub fn split_comment(line: &str) -> (&str, Option<&str>) {
+    let bytes = line.as_bytes();
+    let at = (0..bytes.len()).find(|&i| bytes[i] == b'#' && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit));
+    match at {
+        Some(i) => (&line[..i], Some(&line[i + 1..])),
+        None => (line, None),
+    }
+}
+
 /// A `wait`, `hold` or `turn` line: the turn of each frame, and an input
 /// with the held keys.
 fn frames_line(command: &str, args: &[&str]) -> Result<(Vec<[i32; 2]>, Input), String> {
@@ -305,6 +317,15 @@ mod tests {
             (View::Normals, false, true, true)
         );
         assert_eq!(StartSettings::of(&settings).antialias, Some(true));
+    }
+
+    #[test]
+    fn a_hash_before_a_digit_is_part_of_a_name() {
+        assert_eq!(split_comment("expect gone coin #3  # gone"), ("expect gone coin #3  ", Some(" gone")));
+        assert_eq!(split_comment("wait 1 #x"), ("wait 1 ", Some("x")));
+        assert_eq!(split_comment("#"), ("", Some("")));
+        let s = Script::parse("expect gone coin #12 # collected\nwait 1").unwrap();
+        assert_eq!(s.expects[0].check, Expect::Gone("coin #12".into()));
     }
 
     #[test]

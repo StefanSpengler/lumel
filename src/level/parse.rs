@@ -33,10 +33,8 @@ impl Parser {
     }
 
     fn line(&mut self, number: usize, raw: &str) {
-        let (code, comment) = match raw.split_once('#') {
-            Some((code, comment)) => (code, Some(comment.trim().to_string())),
-            None => (raw, None),
-        };
+        let (code, comment) = crate::control::script::split_comment(raw);
+        let comment = comment.map(|c| c.trim().to_string());
         let words: Vec<&str> = code.split_whitespace().collect();
         if words.is_empty() {
             self.pending.extend(comment);

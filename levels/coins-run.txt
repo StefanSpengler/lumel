@@ -1,0 +1,25 @@
+# Collects every coin in coins.lvl, then steps into the lava. 600 frames.
+# Try: lumel play levels/coins-run.txt --film film.png --trace trace.jsonl
+level coins.lvl
+expect score 0
+hold W 120
+expect score 3
+expect gone coin 3
+# The button opened the door; give it a second.
+wait 60
+hold W 60
+expect score 4
+expect exists door
+# Three coins waited at the spawner; on it, each new one is collected as it appears.
+hold W 24
+expect score 7
+expect gone coin template #3
+wait 200
+expect score 10
+expect exists coin template
+expect gone coin template #6
+hold D 20
+expect at-start
+expect score 10
+wait 116
+expect score 10

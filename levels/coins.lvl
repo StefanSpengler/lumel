@@ -1,0 +1,111 @@
+# Collect the coins: three along the path, a button that opens the door, one
+# behind it, and a spawner that makes a new coin every second (at most 3 at once).
+# The lava sends you back to the start. A run that collects them: coins-run.txt.
+lumel level 1
+start 0 0.6 8 0 -8
+
+object coin 1
+  shape ring
+  at 0 0.8 4
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+
+object coin 2
+  shape ring
+  at 0 0.8 2
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+
+object coin 3
+  shape ring
+  at 0 0.8 0
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+
+object button
+  shape box
+  at 0 0.2 -2
+  size 1 0.4 1
+  color 0.2 0.6 0.9
+  shiny 0.6 40
+  trigger start door
+
+object door
+  shape box
+  at 0 1.5 -5
+  size 3 3 0.3
+  color 0.45 0.3 0.2
+  mover 0 4.7 -5 1 waiting
+
+object door frame left
+  shape box
+  at -1.9 1.75 -5
+  size 0.8 3.5 0.6
+  color 0.6 0.58 0.55
+
+object door frame right
+  shape box
+  at 1.9 1.75 -5
+  size 0.8 3.5 0.6
+  color 0.6 0.58 0.55
+
+object coin 4
+  shape ring
+  at 0 0.8 -7
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+
+object coin template
+  shape ring
+  size 0.3
+  turn 90 0 0
+  color 1 0.8 0.2
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+  template
+
+object coin maker
+  at 0 0.8 -9
+  spawner 1 3 coin template
+
+object lava
+  shape box
+  at 3 0.2 -9
+  size 2 0.4 2
+  color 1 0.25 0.05
+  shiny 1 30
+  kill
+
+object back wall
+  shape box
+  at 0 1.5 -13
+  size 10 3 0.5
+  color 0.55 0.6 0.7
+
+# Big objects that cover a lot draw last.
+object floor
+  shape grid 20 20
+  checker 0.8 0.78 0.74 0.2 0.22 0.25 1
+  shadow off

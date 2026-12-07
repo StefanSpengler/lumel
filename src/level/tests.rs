@@ -95,6 +95,14 @@ fn saving_sorts_lines_keeps_comments_and_reads_back_to_the_same_bytes() {
 }
 
 #[test]
+fn a_name_may_hold_a_hash_and_a_number_like_a_spawned_copy() {
+    let text = "lumel level 1\n\nobject coin #2  # the second\n  shape box\n  trigger remove coin #2\n";
+    let (level, problems) = parse(text);
+    assert_eq!((problems, level.objects[0].name.as_str()), (vec![], "coin #2"));
+    assert_eq!(level.to_text(), text);
+}
+
+#[test]
 fn comments_stay_with_their_line_and_at_the_end() {
     let text = "lumel level 1\n# about the box\n\nobject box\n  # why so big\n  size 3\n  shape box\n# the end\n";
     let saved = parse(text).0.to_text();

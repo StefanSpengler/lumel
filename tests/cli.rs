@@ -545,6 +545,50 @@ fn play_replays_a_script_in_the_level_it_names() {
 }
 
 #[test]
+fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("coins{run}.jsonl"));
+        let out = lumel(&["play", "levels/coins-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(r#""frames":600,"#), "{stdout}");
+        assert!(stdout.contains(r#""problems":0,"flags":[],"score":10,"expects":13,"expects_failed":0}"#), "{stdout}");
+        let text = std::fs::read_to_string(&trace.0).unwrap();
+        assert_eq!(text.lines().count(), 601);
+        assert!(text.contains(r#""score":1,"events":["collected coin 1"]}"#), "the trace says what happened");
+        assert!(text.contains(r#""events":["button triggered start door"]}"#));
+        assert!(text.contains(r#""events":["killed by lava"]}"#) && text.contains("spawned coin template #1"));
+        traces.push(text);
+    }
+    assert!(traces[0] == traces[1], "600 steps run twice give the same trace");
+}
+
+#[test]
+fn a_failed_expect_exits_1_and_names_the_step() {
+    let dir = TempDir::new("expect");
+    std::fs::copy("levels/coins.lvl", dir.0.join("coins.lvl")).unwrap();
+    let script = dir.file("run.txt", "level coins.lvl\nhold W 60\nexpect score 3\nexpect exists coin 1\nwait 1\n");
+    let out = lumel(&["play", &script]);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""score":1,"expects":2,"expects_failed":2}"#), "the JSON still comes: {stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("step 60: expect score 3, but the score is 1"), "{stderr}");
+    assert!(stderr.contains("step 60: expect exists coin 1, but there is no 'coin 1'"), "{stderr}");
+}
+
+#[test]
+fn templates_and_spawner_markers_are_not_drawn() {
+    let out = lumel(&["inspect", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.matches(r#""visible_pixels":"#).count(), 11, "13 objects less the template and the spawner");
+    assert!(!stdout.contains("coin template") && !stdout.contains("coin maker"));
+    let out = lumel(&["bench", "--frames", "3", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    assert!(String::from_utf8(out.stdout).unwrap().contains(r#""scene":"level","objects":11,"ms_step":"#));
+}
+
+#[test]
 fn missing_obj_file_exits_with_code_1() {
     let out = lumel(&["shot", "x.png", "--obj", "does-not-exist.obj"]);
     assert_eq!(out.status.code(), Some(1));

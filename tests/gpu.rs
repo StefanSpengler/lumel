@@ -86,6 +86,30 @@ fn every_view_matches_the_cpu_on_warp() {
 }
 
 #[test]
+fn sliding_objects_match_the_cpu_and_move_on_the_card() {
+    // Movers going back and forth, spinning too, seen while they move (culling picks their slid places).
+    let text = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject lift\n  shape box\n  at -2 0.5 0\n  mover -2 3 0 1.5\n  \
+        spin 0 1 0\nobject runner\n  shape ball\n  at -4 1 -2\n  size 0.6\n  mover 4 1 -2 2\n  color 0.9 0.2 0.1\n\
+        object floor\n  shape grid 20 8\n  checker 0.8 0.8 0.8 0.2 0.2 0.2 1\n";
+    let level = lumel::level::parse(text).0;
+    let scene = level.build(std::path::Path::new(".")).unwrap();
+    let camera = level.start_camera();
+    let mut pictures = Vec::new();
+    for time in [0.4, 1.3] {
+        let mut cpu = Renderer::with_settings(W, H, settings(View::Lit, false));
+        cpu.render(&scene, &camera, time);
+        let mut gpu = open(settings(View::Lit, false), false);
+        gpu.render(&scene, &camera, time).unwrap();
+        let card = gpu.pixels().unwrap();
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let (most, mean) = allowed(false);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "at {time}: {d:?}");
+        pictures.push(card);
+    }
+    assert!(pictures[0] != pictures[1], "they moved");
+}
+
+#[test]
 fn culling_never_changes_the_picture() {
     // From inside the world, looking out over it, with its edges in view: most
     // objects are culled, and many sit right on the edge of a view.
