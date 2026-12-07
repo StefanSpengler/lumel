@@ -68,6 +68,7 @@ pub struct Script {
 pub enum WorldTag {
     Demo,
     Stress { objects: usize },
+    Textured { objects: usize },
 }
 
 /// Most objects a `world stress N` line accepts (the same limit as `--objects`).
@@ -139,14 +140,17 @@ impl Script {
                 "world" => {
                     script.world = Some(match args {
                         [name] if name.eq_ignore_ascii_case("demo") => WorldTag::Demo,
-                        [name, n] if name.eq_ignore_ascii_case("stress") => {
+                        [name, n] if name.eq_ignore_ascii_case("stress") || name.eq_ignore_ascii_case("textured") => {
                             let objects = n.parse::<usize>().ok().filter(|&n| n > 0 && n <= MAX_WORLD_OBJECTS);
                             let objects = objects.ok_or_else(|| {
-                                at(format!("world stress needs 1 to {MAX_WORLD_OBJECTS} objects, got '{n}'"))
+                                at(format!("world {name} needs 1 to {MAX_WORLD_OBJECTS} objects, got '{n}'"))
                             })?;
-                            WorldTag::Stress { objects }
+                            match name.eq_ignore_ascii_case("stress") {
+                                true => WorldTag::Stress { objects },
+                                false => WorldTag::Textured { objects },
+                            }
                         }
-                        _ => return Err(at("world needs 'demo' or 'stress N'".into())),
+                        _ => return Err(at("world needs 'demo', 'stress N' or 'textured N'".into())),
                     })
                 }
                 // The path is the rest of the line: it may have spaces (single ones; runs become one).

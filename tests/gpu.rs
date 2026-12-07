@@ -5,10 +5,16 @@
 
 #![cfg(windows)]
 
+use lumel::camera::Camera;
 use lumel::compare::{compare, Difference};
 use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::math::Vec3;
+use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::{Material, Object, Pattern, Scene};
+use lumel::texture::{Mip, Texture};
+use std::sync::Arc;
 
 const W: usize = 320;
 const H: usize = 180;
@@ -83,6 +89,125 @@ fn every_view_matches_the_cpu_on_the_graphics_card() {
 #[test]
 fn every_view_matches_the_cpu_on_warp() {
     check(true);
+}
+
+/// A close look at images: a textured box filling much of the view (each
+/// texel several pixels wide), a model placed by its UVs, a ball whose image
+/// is missing, all spinning, in front of the textured world's distant objects.
+fn close_up() -> (Scene, Camera) {
+    let mut scene = World::Textured { objects: 400 }.build(None);
+    let floor = scene.objects.pop().expect("the floor is last");
+    let cube = scene.add_mesh(Mesh::cube(1.0));
+    let ball = scene.add_mesh(Mesh::uv_sphere(1.0, 16, 32));
+    // A cube whose six faces each show the whole image once.
+    let faces = "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nv -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\n\
+        vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n\
+        f 1/1 2/2 3/3 4/4\nf 6/1 5/2 8/3 7/4\nf 5/1 1/2 4/3 8/4\nf 2/1 6/2 7/3 3/4\nf 4/1 3/2 7/3 8/4\nf 5/1 6/2 2/3 1/4\n";
+    let model = scene.add_mesh(Mesh::from_obj(faces).unwrap().fit(1.0));
+    assert!(scene.mesh(model).has_uvs());
+    let bricks = Material::matte(Vec3::ONE).textured(0, [1.0, 1.0]);
+    scene.add(
+        Object::new(cube, bricks).named("near box").at(-0.6, 1.0, 4.0).scaled(1.5, 1.5, 1.5).spinning(0.2, 0.5, 0.0),
+    );
+    let planks = Material::shiny(Vec3::ONE, 0.3, 30.0).textured(1, [1.0, 1.0]);
+    scene.add(
+        Object::new(model, planks).named("uv model").at(1.6, 1.2, 3.0).scaled(1.4, 1.4, 1.4).spinning(0.0, 0.7, 0.3),
+    );
+    let missing = Material { pattern: Pattern::Missing, ..Material::matte(Vec3::ONE) };
+    scene.add(
+        Object::new(ball, missing).named("missing").at(0.6, 0.6, 5.5).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.0, 0.0),
+    );
+    scene.objects.push(floor);
+    (scene, Camera::new(Vec3::new(0.0, 2.0, 8.5)).looking_at(Vec3::new(0.0, 1.0, 3.0)))
+}
+
+/// Textured views: the textured world from its start and from its orbit, and
+/// the close-up. Prints the share of pixels that differ by more than 3 levels.
+fn check_textured(software: bool) {
+    let world = World::Textured { objects: 1_500 };
+    let views = [
+        ("textured world", world.build(None), world.default_camera()),
+        ("textured orbit", world.build(None), world.orbit_camera(3.0)),
+        ("close-up", close_up().0, close_up().1),
+    ];
+    for (name, scene, camera) in views {
+        let s = settings(View::Lit, false);
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        let mut gpu = open(s, software);
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let card = gpu.pixels().unwrap();
+        // LUMEL_TEXTURED_PICTURES=DIR saves both pictures of each view there, to look at.
+        if let Some(dir) = std::env::var_os("LUMEL_TEXTURED_PICTURES") {
+            for (who, pixels) in [("cpu", cpu.pixels()), ("gpu", &card[..])] {
+                let path = std::path::Path::new(&dir).join(format!("{name}-{who}-{software}.png"));
+                lumel::png::save(path.to_str().unwrap(), W, H, pixels).unwrap();
+            }
+        }
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let share = d.different as f64 / (W * H) as f64;
+        eprintln!("{} {name}: {:.3}% of pixels differ, mean {:.3}", gpu.adapter(), share * 100.0, d.mean);
+        let (most, mean) = allowed(false);
+        assert!(
+            share <= most && d.mean <= mean,
+            "{} {name}: {} pixels differ, mean {:.3}",
+            gpu.adapter(),
+            d.different,
+            d.mean
+        );
+    }
+}
+
+/// A one-color image of `w` x `h` with all its levels.
+fn flat_image(w: u32, h: u32, rgb: [u8; 3]) -> Arc<Texture> {
+    let mut mips = Vec::new();
+    let (mut mw, mut mh) = (w, h);
+    loop {
+        mips.push(Mip { width: mw, height: mh, texels: vec![[rgb[0], rgb[1], rgb[2], 255]; (mw * mh) as usize] });
+        if mw == 1 && mh == 1 {
+            break;
+        }
+        (mw, mh) = ((mw / 2).max(1), (mh / 2).max(1));
+    }
+    Arc::new(Texture { mips })
+}
+
+#[test]
+fn another_list_of_images_on_the_same_renderer_draws_like_a_fresh_one() {
+    // The window keeps its renderer when a level reloads with changed images.
+    let (mut scene, camera) = close_up();
+    let mut reused = open(settings(View::Lit, false), false);
+    reused.render(&scene, &camera, TIME).unwrap();
+    let before = reused.pixels().unwrap();
+    scene.textures.reverse();
+    scene.textures.push(flat_image(5, 3, [255, 0, 0]));
+    reused.render(&scene, &camera, TIME).unwrap();
+    let mut fresh = open(settings(View::Lit, false), false);
+    fresh.render(&scene, &camera, TIME).unwrap();
+    let after = reused.pixels().unwrap();
+    assert!(after == fresh.pixels().unwrap(), "the old images stayed on the card");
+    assert!(after != before, "the images changed places");
+}
+
+#[test]
+fn too_many_image_sizes_for_the_card_is_a_clear_error() {
+    let (mut scene, camera) = close_up();
+    scene.textures = (1..=17).map(|w| flat_image(w, 4, [200, 200, 200])).collect();
+    let mut gpu = open(settings(View::Lit, false), false);
+    let e = gpu.render(&scene, &camera, TIME).expect_err("17 sizes need 17 arrays");
+    assert!(e.contains("17 texture arrays") && e.contains("takes 16"), "{e}");
+    scene.textures.truncate(16);
+    gpu.render(&scene, &camera, TIME).expect("16 fit");
+}
+
+#[test]
+fn textured_views_match_the_cpu_on_the_graphics_card() {
+    check_textured(false);
+}
+
+#[test]
+fn textured_views_match_the_cpu_on_warp() {
+    check_textured(true);
 }
 
 #[test]
@@ -184,16 +309,18 @@ static COUNTING: counting::Counting = counting::Counting;
 
 #[test]
 fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
-    let scene = STRESS.build(None);
-    let mut gpu = open(settings(View::Lit, false), false);
-    gpu.render(&scene, &STRESS.orbit_camera(0.0), 0.0).unwrap();
-    let before = counting::allocations();
-    // All the way round: what is in view changes completely.
-    for i in 1..=60 {
-        let time = i as f32 / 2.0;
-        gpu.render(&scene, &STRESS.orbit_camera(time), time).unwrap();
+    for world in [STRESS, World::Textured { objects: 1_500 }] {
+        let scene = world.build(None);
+        let mut gpu = open(settings(View::Lit, false), false);
+        gpu.render(&scene, &world.orbit_camera(0.0), 0.0).unwrap();
+        let before = counting::allocations();
+        // All the way round: what is in view changes completely.
+        for i in 1..=60 {
+            let time = i as f32 / 2.0;
+            gpu.render(&scene, &world.orbit_camera(time), time).unwrap();
+        }
+        assert_eq!(counting::allocations() - before, 0, "{}: allocations in 60 frames", world.name());
     }
-    assert_eq!(counting::allocations() - before, 0, "allocations in 60 frames");
 }
 
 #[test]
@@ -219,8 +346,9 @@ fn the_debug_layer_reports_nothing() {
     // device opens without it, and there is simply nothing to report.
     // More frames than the timer keeps in flight, so reused queries are covered too.
     // The stress world too: many objects, most of them culled; boxes only on the demo.
+    // And the textured world: its arrays, sampler and sizes bound.
     let options = GpuOptions { software: false, debug: true };
-    for (world, boxes) in [(World::Demo, true), (STRESS, false)] {
+    for (world, boxes) in [(World::Demo, true), (STRESS, false), (World::Textured { objects: 300 }, false)] {
         let mut gpu = GpuRenderer::headless(W, H, settings(View::Lit, boxes), options).unwrap();
         let scene = world.build(None);
         for i in 0..20 {

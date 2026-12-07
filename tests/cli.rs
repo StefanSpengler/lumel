@@ -164,9 +164,13 @@ fn a_big_world_keeps_stderr_short_but_counts_every_warning() {
 
 #[test]
 fn the_stress_world_draws_and_benches_on_both_renderers() {
+    // And the textured world: the stress world with images.
     let path = TempFile::new("stress.png");
-    let mut runs = vec![vec!["bench", "--frames", "2", "--size", "64x36", "--scene", "stress", "--objects", "300"]];
-    runs.push(vec!["shot", path.path(), "--size", "64x36", "--scene", "stress", "--objects", "300"]);
+    let mut runs = Vec::new();
+    for scene in ["stress", "textured"] {
+        runs.push(vec!["bench", "--frames", "2", "--size", "64x36", "--scene", scene, "--objects", "300"]);
+        runs.push(vec!["shot", path.path(), "--size", "64x36", "--scene", scene, "--objects", "300"]);
+    }
     if cfg!(windows) {
         let gpu: Vec<Vec<&str>> = runs.iter().map(|r| [&r[..], &["--gpu"]].concat()).collect();
         runs.extend(gpu);
@@ -177,7 +181,8 @@ fn the_stress_world_draws_and_benches_on_both_renderers() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         if args[0] == "bench" {
             assert_eq!(json_keys(&stdout), BENCH_KEYS);
-            assert!(stdout.contains(r#""scene":"stress","objects":301,"#), "300 objects and the floor: {stdout}");
+            let wanted = format!(r#""scene":"{}","objects":301,"#, args[6]);
+            assert!(stdout.contains(&wanted), "300 objects and the floor: {stdout}");
             assert!(!stdout.contains(r#""cpu_ms_per_frame":null"#) || !cfg!(windows), "{stdout}");
         } else {
             assert_eq!(json_keys(&stdout), SHOT_KEYS);

@@ -305,4 +305,34 @@ mod tests {
     fn off_screen_triangle_is_dropped() {
         assert!(setup([cv(2.0, 2.0, 0.0), cv(3.0, 2.0, 0.0), cv(2.5, 3.0, 0.0)], Cull::Off).is_empty());
     }
+
+    #[test]
+    fn uvs_are_cut_at_the_near_plane_and_follow_their_corners() {
+        // UV = world x, y at every corner, so every corner made by the cut must keep that.
+        let corner = |x: f32, y: f32, z: f32| {
+            (ClipVertex { clip: Vec4::new(x, y, z, 1.0), world: Vec3::new(x, y, z), normal: Vec3::UP }, [x, y])
+        };
+        let mut list = TriangleList::default();
+        list.begin(Mat4::IDENTITY, 32, 32, Cull::Off);
+        for tri in [
+            [corner(-0.5, -0.5, 0.0), corner(0.5, -0.5, 0.0), corner(0.0, 0.5, -3.0)],
+            [corner(-0.5, -0.5, 0.0), corner(0.0, 0.5, 0.0), corner(0.5, -0.5, 0.0)],
+        ] {
+            setup_triangle_with_uvs(&tri, (32, 32), Cull::Off, 0, &mut list);
+        }
+        assert_eq!(
+            (list.triangles.len(), list.uvs.len()),
+            (3, 3),
+            "two from the cut, one whole; one of the two windings swaps corners"
+        );
+        for (t, uvs) in list.triangles.iter().zip(&list.uvs) {
+            for (v, uv) in t.v.iter().zip(uvs) {
+                assert!((v.world.x - uv[0]).abs() < 1e-6 && (v.world.y - uv[1]).abs() < 1e-6, "{v:?} {uv:?}");
+            }
+        }
+        // A plain mesh after a textured one keeps the lists side by side.
+        list.add_mesh(&Mesh::cube(1.0), &Mat4::IDENTITY, 1);
+        assert!(list.triangles.len() > 3);
+        assert_eq!(list.uvs.len(), list.triangles.len());
+    }
 }

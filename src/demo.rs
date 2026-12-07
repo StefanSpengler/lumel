@@ -1,7 +1,8 @@
 //! The built-in worlds and their cameras, used by the app and the tests: the
 //! small demo world (the level file `levels/demo.lvl`, built into the
-//! program), and the stress world (thousands of objects, made in code, to see
-//! how the renderers cope with a game-sized scene).
+//! program), the stress world (thousands of objects, made in code, to see
+//! how the renderers cope with a game-sized scene), and the textured world
+//! (the stress world with images, `textures.rs`).
 
 use crate::camera::Camera;
 use crate::control::script::WorldTag;
@@ -11,6 +12,10 @@ use crate::mesh::Mesh;
 use crate::scene::{Material, Object, Scene};
 use std::f32::consts::TAU;
 use std::path::Path;
+
+mod textures;
+
+pub use textures::build_textured;
 
 /// The point the demo cameras look at.
 pub const LOOK_AT: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -25,6 +30,8 @@ pub enum World {
     Demo,
     /// The stress world with this many objects ([`build_stress`]).
     Stress { objects: usize },
+    /// The stress world with an image on every object ([`build_textured`]).
+    Textured { objects: usize },
 }
 
 impl World {
@@ -33,6 +40,7 @@ impl World {
         match self {
             World::Demo => "demo",
             World::Stress { .. } => "stress",
+            World::Textured { .. } => "textured",
         }
     }
 
@@ -41,6 +49,7 @@ impl World {
         match self {
             World::Demo => WorldTag::Demo,
             World::Stress { objects } => WorldTag::Stress { objects },
+            World::Textured { objects } => WorldTag::Textured { objects },
         }
     }
 
@@ -49,6 +58,7 @@ impl World {
         match tag {
             None | Some(WorldTag::Demo) => World::Demo,
             Some(WorldTag::Stress { objects }) => World::Stress { objects },
+            Some(WorldTag::Textured { objects }) => World::Textured { objects },
         }
     }
 
@@ -57,6 +67,7 @@ impl World {
         match self {
             World::Demo => build_scene(extra),
             World::Stress { objects } => build_stress(objects),
+            World::Textured { objects } => build_textured(objects),
         }
     }
 
@@ -64,7 +75,7 @@ impl World {
     pub fn look_at(self) -> Vec3 {
         match self {
             World::Demo => LOOK_AT,
-            World::Stress { .. } => STRESS_LOOK_AT,
+            World::Stress { .. } | World::Textured { .. } => STRESS_LOOK_AT,
         }
     }
 
@@ -72,7 +83,9 @@ impl World {
     pub fn default_camera(self) -> Camera {
         match self {
             World::Demo => default_camera(),
-            World::Stress { .. } => Camera::new(Vec3::new(0.0, 7.0, 14.0)).looking_at(STRESS_LOOK_AT),
+            World::Stress { .. } | World::Textured { .. } => {
+                Camera::new(Vec3::new(0.0, 7.0, 14.0)).looking_at(STRESS_LOOK_AT)
+            }
         }
     }
 
@@ -80,7 +93,7 @@ impl World {
     pub fn orbit_camera(self, time: f32) -> Camera {
         match self {
             World::Demo => orbit_camera(time),
-            World::Stress { .. } => {
+            World::Stress { .. } | World::Textured { .. } => {
                 // Circles the middle of the world at radius 24, once every 8 pi (about 25) seconds.
                 let angle = time * 0.25;
                 Camera::new(Vec3::new(angle.sin() * 24.0, 7.0, angle.cos() * 24.0)).looking_at(Vec3::new(0.0, 1.0, 0.0))

@@ -34,9 +34,10 @@ options:
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --out FILE.png      diff only: save a picture with the different pixels in red
   --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
-  --scene NAME        the world: demo (default) or stress (thousands of objects, for speed);
-                      play uses the world a script names (its `world` line)
-  --objects N         objects in the stress world (default 10000)
+  --scene NAME        the world: demo (default), stress (thousands of objects, for speed) or
+                      textured (the stress world with images); play uses the world a script
+                      names (its `world` line)
+  --objects N         objects in the stress or textured world (default 10000)
   --level FILE.lvl    the world from a level file instead of --scene (see levels/demo.lvl);
                       play uses the level a script names (its `level` line)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
@@ -186,7 +187,7 @@ pub fn parse_os(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cl
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut cli = Cli::default();
-    let (mut stress, mut objects) = (false, None);
+    let (mut stress, mut textured, mut objects) = (false, false, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         // A command word is only accepted while no command has been chosen yet.
@@ -219,10 +220,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--level" => cli.level = Some(value("--level")?),
             "--scene" => {
                 cli.scene_given = true;
-                stress = match value("--scene")?.as_str() {
-                    "demo" => false,
-                    "stress" => true,
-                    other => return Err(format!("--scene needs demo or stress, got '{other}'")),
+                (stress, textured) = match value("--scene")?.as_str() {
+                    "demo" => (false, false),
+                    "stress" => (true, false),
+                    "textured" => (true, true),
+                    other => return Err(format!("--scene needs demo, stress or textured, got '{other}'")),
                 }
             }
             "--objects" => {
@@ -295,7 +297,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         }
     }
     if stress {
-        cli.world = World::Stress { objects: objects.unwrap_or(STRESS_OBJECTS) };
+        let objects = objects.unwrap_or(STRESS_OBJECTS);
+        cli.world = if textured { World::Textured { objects } } else { World::Stress { objects } };
         if matches!(cli.command, Command::Diff { .. }) {
             return Err(format!("--scene {with_world}"));
         }
@@ -303,7 +306,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             return Err("--obj only works with the demo world".into());
         }
     } else if objects.is_some() {
-        return Err("--objects only works with --scene stress".into());
+        return Err("--objects only works with --scene stress or textured".into());
     }
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
         && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench)
@@ -468,8 +471,10 @@ mod tests {
         assert_eq!(parse_str("bench --scene stress").unwrap().world, World::Stress { objects: STRESS_OBJECTS });
         let cli = parse_str("--objects 500 shot x.png --scene stress").unwrap();
         assert_eq!(cli.world, World::Stress { objects: 500 }, "in any order");
+        let cli = parse_str("bench --scene textured --objects 70").unwrap();
+        assert_eq!(cli.world, World::Textured { objects: 70 });
         for (args, wanted) in [
-            ("--scene city", "demo or stress"),
+            ("--scene city", "demo, stress or textured"),
             ("bench --objects 5", "only works with --scene stress"),
             ("--scene stress --objects 0", "above 0"),
             ("--scene stress --objects 2000000", "limited to"),

@@ -13,6 +13,7 @@ use super::constants::Slot;
 use crate::render::sample::usable;
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
+use crate::texture::Texture;
 use std::sync::Arc;
 
 /// Texture arrays the shader can read (`image0` to `image15` in `shaders.hlsl`).
@@ -62,10 +63,13 @@ impl GpuTextures {
     /// Uploads the scene's images if they aren't on the card yet. Fails if
     /// they need more than [`MAX_GROUPS`] arrays.
     pub fn sync(&mut self, device: &Device, scene: &Scene) -> Result<(), String> {
-        let addresses: Vec<usize> = scene.textures.iter().map(|t| Arc::as_ptr(t) as usize).collect();
-        if addresses == self.uploaded {
-            return Ok(());
+        let address = |t: &Arc<Texture>| Arc::as_ptr(t) as usize;
+        let same = scene.textures.len() == self.uploaded.len()
+            && scene.textures.iter().zip(&self.uploaded).all(|(t, &a)| address(t) == a);
+        if same {
+            return Ok(()); // the usual frame: nothing allocated
         }
+        let addresses: Vec<usize> = scene.textures.iter().map(address).collect();
         // Group usable images by (width, height, levels), in the scene's order.
         let mut groups: Vec<((u32, u32, u32), Vec<usize>)> = Vec::new();
         let mut slots = vec![None; scene.textures.len()];

@@ -12,6 +12,7 @@ impl Script {
         match self.world {
             Some(WorldTag::Demo) => out += "world demo\n",
             Some(WorldTag::Stress { objects }) => out += &format!("world stress {objects}\n"),
+            Some(WorldTag::Textured { objects }) => out += &format!("world textured {objects}\n"),
             None => {}
         }
         if let Some(level) = &self.level {
@@ -120,11 +121,13 @@ mod tests {
 
     #[test]
     fn the_world_line_reads_back_and_a_script_without_one_means_the_demo() {
-        for world in [None, Some(WorldTag::Demo), Some(WorldTag::Stress { objects: 1 })] {
+        let worlds = [None, Some(WorldTag::Demo), Some(WorldTag::Stress { objects: 1 })];
+        for world in worlds.into_iter().chain([Some(WorldTag::Textured { objects: 9 })]) {
             let script = Script { world, steps: vec![Input::default()], ..Script::default() };
             assert_eq!(Script::parse(&script.to_text()).unwrap().world, world);
         }
-        for (bad, wanted) in [("world city\nwait 1", "'demo' or 'stress N'"), ("world stress 0\nwait 1", "1 to")] {
+        for (bad, wanted) in [("world city\nwait 1", "'stress N' or 'textured N'"), ("world stress 0\nwait 1", "1 to")]
+        {
             assert!(Script::parse(bad).unwrap_err().contains(wanted), "{bad}");
         }
         let late = Script::parse("wait 1\nworld demo").unwrap_err();
