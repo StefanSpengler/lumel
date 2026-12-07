@@ -186,6 +186,23 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
+/// (ignored) Decode time of a 4096x4096 palette picture, median of 5.
+/// `cargo test --release --lib palette_decode_time -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn palette_decode_time() {
+    let png = Case::new(4096, 4096, 8, 3, false).png();
+    let mut times: Vec<f64> = (0..5)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            decode_rgba(&png).unwrap();
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!("4096x4096 palette decode: {:.1} ms (median of 5)", times[2]);
+}
+
 #[test]
 fn checksums_match_known_values() {
     assert_eq!(crc32(b"123456789"), 0xcbf4_3926);

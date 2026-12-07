@@ -259,11 +259,9 @@ impl Colors {
         Ok(match self.color {
             0 => [v(s[0]), v(s[0]), v(s[0]), clear([s[0]; 3])],
             2 => [v(s[0]), v(s[1]), v(s[2]), clear([s[0], s[1], s[2]])],
-            3 => *self.palette.get(s[0] as usize).ok_or(format!(
-                "a pixel uses palette color {}, but the palette has {}",
-                s[0],
-                self.palette.len()
-            ))?,
+            3 => *self.palette.get(s[0] as usize).ok_or_else(|| {
+                format!("a pixel uses palette color {}, but the palette has {}", s[0], self.palette.len())
+            })?,
             4 => [v(s[0]), v(s[0]), v(s[0]), v(s[1])],
             _ => [v(s[0]), v(s[1]), v(s[2]), v(s[3])],
         })
