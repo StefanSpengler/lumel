@@ -93,6 +93,12 @@ impl Mixer {
         }
     }
 
+    /// A mixer whose first block starts at frame `time` (rounded down to a
+    /// block): the same as one that started at 0 and mixed silence until then.
+    pub fn starting_at(settings: MixerSettings, time: u64) -> Mixer {
+        Mixer { time: time / BLOCK as u64 * BLOCK as u64, ..Mixer::new(settings) }
+    }
+
     /// The first frame of the next block.
     pub fn time(&self) -> u64 {
         self.time

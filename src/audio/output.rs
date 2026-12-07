@@ -28,11 +28,13 @@ pub struct OutputSettings {
     pub mute: bool,
     /// Events the queue holds.
     pub queue: usize,
+    /// The game frame the device starts at (the game may be running already).
+    pub start: u64,
 }
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { mixer: MixerSettings::default(), mute: false, queue: PENDING }
+        OutputSettings { mixer: MixerSettings::default(), mute: false, queue: PENDING, start: 0 }
     }
 }
 
@@ -107,7 +109,7 @@ impl Output {
             reopened: AtomicU32::new(0),
             info: Mutex::new(Info::default()),
         });
-        let pump = Pump::new(bank, settings.mixer);
+        let pump = Pump::starting_at(bank, settings.mixer, settings.start);
         let s = shared.clone();
         let (banks, new_banks) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()

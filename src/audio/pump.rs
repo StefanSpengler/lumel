@@ -87,6 +87,12 @@ impl Pump {
         }
     }
 
+    /// [`Pump::new`] for a device that starts at game frame `time` (the game
+    /// is already running): its first frame is that frame, not frame 0.
+    pub fn starting_at(bank: Arc<Bank>, settings: MixerSettings, time: u64) -> Pump {
+        Pump { mixer: Mixer::starting_at(settings.clone(), time), ..Pump::new(bank, settings) }
+    }
+
     /// Mixes from `bank` from the next block on. It must hold every sound
     /// and cue of the old one at the same places (banks only grow), so
     /// playing voices carry on; returns the old one.

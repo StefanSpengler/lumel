@@ -390,7 +390,9 @@ fn feed_sound(audio: &mut Option<(Output, u64)>, sound: &GameSound, mute: bool) 
         return;
     }
     let (output, version) = audio.get_or_insert_with(|| {
-        let settings = OutputSettings { mute, ..OutputSettings::default() };
+        // At the step whose events go first: a game that gets its first cue late starts on time.
+        let start = sound.time().saturating_sub(lumel::audio::STEP);
+        let settings = OutputSettings { mute, start, ..OutputSettings::default() };
         (Output::start(sound.bank().clone(), settings), sound.bank_version)
     });
     if *version != sound.bank_version {
