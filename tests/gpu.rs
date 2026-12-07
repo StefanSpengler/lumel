@@ -215,6 +215,29 @@ fn a_new_image_where_a_dropped_one_was_is_still_uploaded() {
 }
 
 #[test]
+fn two_objects_in_the_same_place_show_the_same_one_on_both() {
+    // Equal depths: the first drawn wins, so both renderers must draw in one order.
+    for (first, second) in [("texture bricks.png", "color 0 1 0"), ("color 0 1 0", "texture bricks.png")] {
+        let text = format!(
+            "lumel level 1\nobject a\n  shape box\n  at 0 1 0\n  {first}\nobject b\n  shape box\n  at 0 1 0\n  {second}\n"
+        );
+        let (level, problems) = lumel::level::parse(&text);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        let scene = level.build(std::path::Path::new("levels")).unwrap();
+        let camera = Camera::new(Vec3::new(1.5, 2.5, 4.0)).looking_at(Vec3::new(0.0, 1.0, 0.0));
+        let s = settings(View::Lit, false);
+        let mut gpu = open(s, false);
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
+        let (most, mean) = allowed(false);
+        let what = format!("{first} first: {} pixels differ, mean {:.3}", d.different, d.mean);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{what}");
+    }
+}
+
+#[test]
 fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
     // 17 sizes: the 17th has no array, so the near box shows the missing checker on both renderers.
     let (mut scene, camera) = close_up();

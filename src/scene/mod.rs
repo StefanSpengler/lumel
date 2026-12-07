@@ -172,8 +172,9 @@ pub struct Scene {
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.
     mesh_bounds: Vec<Option<Aabb>>,
-    /// Drawn in this order. Put big objects that cover a lot (the floor) last,
-    /// so pixels hidden behind nearer objects are not shaded first.
+    /// Drawn grouped by mesh in this order ([`Scene::draw_order`]). Put big
+    /// objects that cover a lot (the floor) last, so pixels hidden behind
+    /// nearer objects are not shaded first.
     pub objects: Vec<Object>,
     /// The images objects show (`TextureUse::index`). Shared, so cloning a
     /// scene copies no texels; renderers notice a different list by its pointers.
@@ -213,6 +214,36 @@ impl Scene {
         self.mesh_bounds.push(mesh.bounds());
         self.meshes.push(mesh);
         MeshId(self.meshes.len() - 1)
+    }
+
+    /// The order both renderers draw the objects in, so where two are at
+    /// exactly the same depth the same one (the first drawn) shows on both:
+    /// meshes in the order the objects first use them, and for each mesh its
+    /// objects without an image, then those with one, each in scene order.
+    /// The card draws each of those runs as one instanced draw.
+    pub fn draw_order(&self) -> Vec<usize> {
+        let mut rank = vec![usize::MAX; self.meshes.len()];
+        let mut ranks = 0;
+        for o in &self.objects {
+            if rank[o.mesh.0] == usize::MAX {
+                (rank[o.mesh.0], ranks) = (ranks, ranks + 1);
+            }
+        }
+        let run = |o: &Object| rank[o.mesh.0] * 2 + o.material.is_textured() as usize;
+        // Where each run starts, counted, then filled in scene order.
+        let mut next = vec![0; ranks * 2 + 1];
+        for o in &self.objects {
+            next[run(o) + 1] += 1;
+        }
+        for r in 1..next.len() {
+            next[r] += next[r - 1];
+        }
+        let mut order = vec![0; self.objects.len()];
+        for (i, o) in self.objects.iter().enumerate() {
+            order[next[run(o)]] = i;
+            next[run(o)] += 1;
+        }
+        order
     }
 
     /// The world-space box around object `index` at animation time `time`,
@@ -273,6 +304,19 @@ mod tests {
         assert_eq!(obj.model_matrix(0.0).transform_point(Vec3::ZERO), Vec3::new(1.0, 2.0, 3.0));
         let turned = obj.model_matrix(std::f32::consts::FRAC_PI_2).transform_point(Vec3::new(1.0, 0.0, 0.0));
         assert!((turned - Vec3::new(1.0, 2.0, 2.0)).length() < 1e-5, "{turned:?}");
+    }
+
+    #[test]
+    fn objects_are_drawn_by_mesh_plain_before_textured_each_in_scene_order() {
+        let mut scene = Scene::default();
+        let (unused, a, b) =
+            (scene.add_mesh(Mesh::cube(1.0)), scene.add_mesh(Mesh::cube(2.0)), scene.add_mesh(Mesh::cube(3.0)));
+        let (plain, image) = (Material::matte(Vec3::ONE), Material::matte(Vec3::ONE).textured(0, [1.0, 1.0]));
+        for (mesh, material) in [(b, image), (a, plain), (b, plain), (a, image), (b, image), (a, plain)] {
+            scene.objects.push(Object::new(mesh, material));
+        }
+        let _ = unused;
+        assert_eq!(scene.draw_order(), [2, 0, 4, 1, 5, 3]);
     }
 
     #[test]

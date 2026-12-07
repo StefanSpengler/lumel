@@ -58,7 +58,9 @@ impl TriangleList {
     /// object's model matrix, in `scene.objects` order.
     pub fn add_scene(&mut self, scene: &Scene, models: &[Mat4], include: impl Fn(&Object) -> bool) {
         assert_eq!(models.len(), scene.objects.len(), "need one model matrix per object");
-        for (index, (object, model)) in scene.objects.iter().zip(models).enumerate() {
+        // The card's order: on equal depths the first drawn wins on both.
+        for index in scene.draw_order() {
+            let (object, model) = (&scene.objects[index], &models[index]);
             if include(object) {
                 let mesh = scene.mesh(object.mesh);
                 if self.with_uvs && object.material.is_textured() && mesh.has_uvs() {

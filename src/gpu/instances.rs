@@ -6,7 +6,8 @@
 //!
 //! Groups are drawn in the order the scene first uses their mesh, so the
 //! floor, added last, is drawn last; within a group, objects keep the
-//! scene's order. Every list is sized by the scene and kept between frames,
+//! scene's order. That is [`Scene::draw_order`], which the CPU follows too,
+//! so on equal depths the same object shows on both. Every list is sized by the scene and kept between frames,
 //! and an object's placement is kept until it moves (or, if it spins, until
 //! the time changes), so once a scene has been drawn a frame allocates
 //! nothing, wherever the camera goes.
