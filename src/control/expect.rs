@@ -181,5 +181,7 @@ mod tests {
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }
+        let usage = Expect::parse(&[]).unwrap_err();
+        assert!(!usage.contains("  ") && usage.contains("near NAME R, standing-on NAME"), "{usage}");
     }
 }

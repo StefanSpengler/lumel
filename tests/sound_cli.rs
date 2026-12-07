@@ -52,6 +52,22 @@ fn the_sound_run_hears_every_cue_at_its_step() {
 }
 
 #[test]
+fn listen_runs_a_script_exactly_as_play_does() {
+    let dir = Folder::new("same");
+    let level = format!("{}/levels/sound.lvl", env!("CARGO_MANIFEST_DIR"));
+    // The menu is not shown (ui-state): Down moves no focus, so no tick.
+    let run = format!("level {level}\nui-state 100 running 1280x720\nmode walk\nwait 1\npress down\nwait 1\n");
+    std::fs::write(dir.0.join("run.txt"), &run).unwrap();
+    let ticks = format!("{run}expect sound tick within 2\n");
+    std::fs::write(dir.0.join("ticks.txt"), ticks).unwrap();
+    let out = lumel(&["play", &dir.path("ticks.txt")]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("'tick' did not start"), "play hears no tick");
+    let wav = dir.path("a.wav");
+    let out = stdout(&lumel(&["listen", "levels/sound.lvl", "--script", &dir.path("run.txt"), "--out", &wav]));
+    assert!(out.contains(r#""started":2,"#), "song and hum only, as in play: {out}");
+}
+
+#[test]
 fn listen_renders_the_run_the_same_every_time() {
     let dir = Folder::new("listen");
     let mut hashes = Vec::new();
