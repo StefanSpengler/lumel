@@ -9,9 +9,10 @@
 //! priority, newest on ties), then settings that a later event of the same
 //! step replaces (an older volume of the same voice, say), all counted.
 //! Stops and the latest of each setting are never dropped: what still
-//! doesn't fit waits in the sender and goes with the next commit (a stop
-//! then lands a little late, at the start of the block being mixed, but it
-//! always lands).
+//! doesn't fit waits in the sender and goes with the next commit, and while
+//! it waits the committed time stays at its time, so the device waits
+//! (silence) rather than mixing a block without it: live stays the offline
+//! render.
 
 use super::event::{Bank, Event, Timed};
 use std::cell::UnsafeCell;
@@ -87,6 +88,9 @@ impl Sender {
             unsafe { (*q.slots[(tail + k) % n].get()).write(e) };
         }
         q.tail.store(tail + written, Ordering::Release);
+        // An event still waiting here holds the device back to its time, so
+        // no block it belongs to is mixed without it.
+        let through = self.outbox.iter().map(|e| e.time).min().map_or(through, |t| t.min(through));
         q.committed.fetch_max(through, Ordering::AcqRel);
         q.dropped.fetch_add(dropped as u64, Ordering::Relaxed);
         dropped

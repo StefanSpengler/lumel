@@ -93,6 +93,43 @@ fn a_full_queue_never_loses_a_stop() {
     assert_eq!((tx.queue().dropped(), pump.gaps), (0, 0));
 }
 
+/// Fills `frames` and checks that what played is the offline render at the frames it says.
+fn fill_checked(pump: &mut Pump, frames: usize, committed: u64, reference: &[f32]) {
+    let mut out = vec![0.0; frames * 2];
+    let gaps = pump.gaps;
+    pump.fill(&mut out, committed);
+    let played = frames - (pump.gaps - gaps) as usize;
+    let end = pump.playing_at() as usize;
+    assert_eq!(out[..played * 2], reference[(end - played) * 2..end * 2], "frames {}..{end}", end - played);
+}
+
+#[test]
+fn an_event_held_in_the_game_holds_the_device_back() {
+    let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let mut events = vec![play(0, 1, 0)];
+    events.extend((0..4).map(|i| Timed { time: 800, event: Event::SetVolume(VoiceId(9 + i), 1.0) }));
+    events.push(Timed { time: 1600, event: Event::Stop(VoiceId(1)) });
+    events.push(play(2400, 1, 0)); // the same voice name, started again
+    let reference = render(&bank, &MixerSettings::default(), &events, 4000);
+    let (mut tx, mut rx) = Queue::channel(4);
+    let mut pump = Pump::new(Arc::new(bank.clone()), MixerSettings::default());
+    tx.send(events[0]);
+    tx.commit(&bank, 800);
+    let c = pump.take_from(&mut rx);
+    fill_checked(&mut pump, 800, c, &reference);
+    events[1..5].iter().for_each(|e| tx.send(*e));
+    tx.commit(&bank, 1600);
+    tx.send(events[5]);
+    tx.commit(&bank, 2400); // no room: the stop waits in the game
+    let c = pump.take_from(&mut rx);
+    fill_checked(&mut pump, 1600, c, &reference);
+    tx.send(events[6]);
+    tx.commit(&bank, 3200);
+    let c = pump.take_from(&mut rx);
+    fill_checked(&mut pump, 1600, c, &reference);
+    assert_eq!(pump.playing_at(), 3200, "it caught up once the stop came");
+}
+
 #[test]
 fn a_full_queue_drops_settings_that_a_later_one_replaces() {
     let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![] };
