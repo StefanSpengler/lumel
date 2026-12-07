@@ -215,7 +215,7 @@ mod tests {
             done: 0.5,
             since: Some(0.2),
         };
-        sliding.slide = Some(slide);
+        sliding.slide = Some(Box::new(slide));
         let objects = [
             base.clone().rotated(0.3, -1.2, 2.0).scaled(0.5, 3.0, -1.5).spinning(0.7, 0.4, -0.9),
             base.clone().rotated(0.0, 2.5, 0.0).scaled(1.0, 1.0, 1.0),

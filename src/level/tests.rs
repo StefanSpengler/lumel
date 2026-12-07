@@ -225,7 +225,7 @@ fn a_level_builds_its_scene_and_cameras() {
     assert_eq!(problems, []);
     let scene = level.build(&dir).unwrap();
     std::fs::remove_dir_all(&dir).ok();
-    let names: Vec<_> = scene.objects.iter().map(|o| o.name.as_str()).collect();
+    let names: Vec<_> = scene.objects.iter().map(|o| &*o.name).collect();
     assert_eq!(names, ["a", "b", "c", "m"], "an object without a shape isn't drawn");
     assert_eq!(scene.meshes().len(), 3, "the two boxes share a mesh");
     let (a, b) = (&scene.objects[0], &scene.objects[1]);

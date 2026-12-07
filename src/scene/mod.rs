@@ -28,7 +28,8 @@ impl MeshId {
 #[derive(Clone, Debug)]
 pub struct Object {
     /// What reports and warnings call it ("red sphere"). Empty = "object N".
-    pub name: String,
+    /// A `Box<str>`, not a `String`: see `an_object_fits_in_two_cache_lines`.
+    pub name: Box<str>,
     pub mesh: MeshId,
     pub position: Vec3,
     /// Euler angles in radians, applied Z, then X, then Y.
@@ -37,7 +38,8 @@ pub struct Object {
     /// Extra rotation per second (radians), for simple animation.
     pub spin: Vec3,
     /// A straight slide away from `position` and back (doors, lifts), or none.
-    pub slide: Option<Slide>,
+    /// Boxed: most objects have none, and `Object` must stay small (see the test above).
+    pub slide: Option<Box<Slide>>,
     pub material: Material,
     pub casts_shadow: bool,
 }
@@ -92,7 +94,7 @@ impl Slide {
 impl Object {
     pub fn new(mesh: MeshId, material: Material) -> Self {
         Self {
-            name: String::new(),
+            name: Box::default(),
             mesh,
             position: Vec3::ZERO,
             rotation: Vec3::ZERO,
@@ -105,7 +107,7 @@ impl Object {
     }
 
     pub fn named(mut self, name: &str) -> Self {
-        self.name = name.to_string();
+        self.name = name.into();
         self
     }
 
@@ -186,7 +188,7 @@ impl Scene {
 
     /// What to call object `index` in reports: its name, or "object N".
     pub fn label(&self, index: usize) -> String {
-        match self.objects[index].name.as_str() {
+        match &*self.objects[index].name {
             "" => format!("object {index}"),
             name => name.to_string(),
         }
@@ -238,16 +240,24 @@ mod tests {
     }
 
     #[test]
+    fn an_object_fits_in_two_cache_lines() {
+        // Measured: 8 bytes more (136) made the 10,000-object world 0.15 ms
+        // (25%) slower a frame on the graphics card, where the processor walks
+        // every object each frame. New fields go behind a Box, or make room.
+        assert!(std::mem::size_of::<Object>() <= 128, "{}", std::mem::size_of::<Object>());
+    }
+
+    #[test]
     fn slides_go_back_and_forth_or_once_and_can_stop_and_go_on() {
         let mut scene = Scene::default();
         let mesh = scene.add_mesh(Mesh::cube(1.0));
         let slide = Slide { to: Vec3::new(4.0, 0.0, 0.0), seconds: 2.0, repeat: true, done: 0.0, since: Some(0.0) };
         let mut o = Object::new(mesh, Material::matte(Vec3::ONE));
-        o.slide = Some(slide);
+        o.slide = Some(Box::new(slide));
         let x = |o: &Object, t: f32| o.position_at(t).x;
         assert_eq!([x(&o, 0.0), x(&o, 1.0), x(&o, 2.0), x(&o, 3.0), x(&o, 4.0)], [0.0, 2.0, 4.0, 2.0, 0.0]);
         assert_eq!(o.model_matrix(1.0).transform_point(Vec3::ZERO).x, 2.0, "the drawn place is the slid one");
-        o.slide = Some(Slide { repeat: false, since: None, ..slide });
+        o.slide = Some(Box::new(Slide { repeat: false, since: None, ..slide }));
         assert_eq!(x(&o, 9.0), 0.0, "waits while stopped");
         o.slide.as_mut().unwrap().start(5.0);
         assert_eq!([x(&o, 4.0), x(&o, 6.0), x(&o, 99.0)], [0.0, 2.0, 4.0], "once, then stays");

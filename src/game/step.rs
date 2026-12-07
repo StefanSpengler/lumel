@@ -62,8 +62,8 @@ impl Game {
     /// Sets what the player is inside of where it starts, so that only entering counts as a touch.
     fn begin(&mut self, player: &Player) {
         let (point, time) = (player.camera.position, player.time());
-        for slot in &mut self.slots {
-            if let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) {
+        for &index in &self.active {
+            if let Some(t) = self.slots[index as usize].thing.as_mut().filter(|t| t.touchable()) {
                 t.touching = t.touches(point, time);
             }
         }
@@ -79,11 +79,12 @@ impl Game {
         self.steps += 1;
         let (point, time) = (player.camera.position, player.time());
         let mut entered = Vec::new();
-        for (i, slot) in self.slots.iter_mut().enumerate() {
+        for &index in &self.active {
+            let slot = &mut self.slots[index as usize];
             let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) else { continue };
             let inside = t.touches(point, time);
             if inside && !t.touching {
-                entered.push(ObjectId { index: i as u32, generation: slot.generation });
+                entered.push(ObjectId { index, generation: slot.generation });
             }
             t.touching = inside;
         }
@@ -145,9 +146,11 @@ impl Game {
     /// A spawner whose template is gone makes nothing.
     fn due_copies(&mut self) -> Vec<(ObjectId, Thing)> {
         let due: Vec<ObjectId> = self
-            .things()
-            .filter(|(_, t)| !t.template && t.spawner.as_ref().is_some_and(|s| self.steps % s.every == 0))
-            .map(|(id, _)| id)
+            .active_ids()
+            .filter(|&id| {
+                let t = self.get(id).expect("the active list holds live things");
+                !t.template && t.spawner.as_ref().is_some_and(|s| self.steps % s.every == 0)
+            })
             .collect();
         let mut copies = Vec::new();
         for id in due {

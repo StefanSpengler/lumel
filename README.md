@@ -177,6 +177,22 @@ with a red border where something was flagged:
 Press R in the window to record your own flight; `play recording.txt` replays
 it exactly, down to the last bit.
 
+In a level with coins, buttons and spawners, `expect` lines check the world
+at that frame, and `play` exits with code 1 naming each one that failed:
+
+```
+level coins.lvl
+hold W 120
+expect score 3
+expect gone coin 3
+expect exists door
+```
+
+Also `expect at-start` (sent back by something deadly). The JSON gives the
+final `score`, and `--trace` lists what happened at every frame
+(`"events":["collected coin 1"]`). `levels/coins-run.txt` collects every coin
+in `levels/coins.lvl`.
+
 ### Did my change alter the picture? `diff` and picture tests
 
 ```

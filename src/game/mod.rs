@@ -99,9 +99,27 @@ impl Thing {
         !self.template && self.local_box.is_some() && (self.collectible || self.kill || !self.triggers.is_empty())
     }
 
+    /// Whether the step has anything to do with it (touches or spawns).
+    fn active(&self) -> bool {
+        self.touchable() || (!self.template && self.spawner.is_some())
+    }
+
     /// Whether the touch sphere around `point` reaches its box at `time`.
     fn touches(&self, point: Vec3, time: f32) -> bool {
         let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
+        // Far from it: no need to place the box (turning it costs sines and cosines).
+        // The placed box stays inside a cube of half-size `reach` around its
+        // position, so nothing further than reach * sqrt(3) can touch it.
+        let corner = Vec3::new(
+            local.min.x.abs().max(local.max.x.abs()),
+            local.min.y.abs().max(local.max.y.abs()),
+            local.min.z.abs().max(local.max.z.abs()),
+        );
+        let s = object.scale;
+        let reach = corner.length() * s.x.abs().max(s.y.abs()).max(s.z.abs());
+        if (object.position_at(time) - point).length() > reach * 3f32.sqrt() + TOUCH_RADIUS {
+            return false;
+        }
         let b = local.transformed(&object.model_matrix(time));
         (b.closest_point(point) - point).length() <= TOUCH_RADIUS
     }
@@ -119,6 +137,9 @@ pub struct Game {
     slots: Vec<Slot>,
     /// Empty slots, reused last-freed first.
     free: Vec<u32>,
+    /// The slots the step looks at (touchable things and spawners), in slot
+    /// order, so a big world of plain objects costs the step nothing.
+    active: Vec<u32>,
     start: Camera,
     score: u32,
     /// World steps since the start (spawner timers count these).
@@ -143,13 +164,15 @@ impl Game {
     pub fn from_scene(mut scene: Scene, start: Camera) -> Game {
         let objects = std::mem::take(&mut scene.objects);
         let things: Vec<Thing> =
-            objects.into_iter().map(|o| Thing::new(o.name.clone(), o.position, Some(o), &[], &scene)).collect();
+            objects.into_iter().map(|o| Thing::new(o.name.to_string(), o.position, Some(o), &[], &scene)).collect();
         Game::new(scene, things, start)
     }
 
     fn new(scene: Scene, things: Vec<Thing>, start: Camera) -> Game {
+        let active = (0..things.len() as u32).filter(|&i| things[i as usize].active()).collect();
         let slots = things.into_iter().map(|t| Slot { generation: 0, thing: Some(t) }).collect();
-        let mut game = Game { scene, slots, free: Vec::new(), start, score: 0, steps: 0, begun: false, dirty: true };
+        let (free, score, steps) = (Vec::new(), 0, 0);
+        let mut game = Game { scene, slots, free, active, start, score, steps, begun: false, dirty: true };
         game.sync();
         game
     }
@@ -204,7 +227,8 @@ impl Game {
     /// Adds an object, in the last freed slot if there is one.
     pub fn spawn(&mut self, thing: Thing) -> ObjectId {
         self.dirty = true;
-        match self.free.pop() {
+        let active = thing.active();
+        let id = match self.free.pop() {
             Some(index) => {
                 let slot = &mut self.slots[index as usize];
                 slot.thing = Some(thing);
@@ -214,7 +238,18 @@ impl Game {
                 self.slots.push(Slot { generation: 0, thing: Some(thing) });
                 ObjectId { index: self.slots.len() as u32 - 1, generation: 0 }
             }
+        };
+        if active {
+            if let Err(at) = self.active.binary_search(&id.index) {
+                self.active.insert(at, id.index);
+            }
         }
+        id
+    }
+
+    /// The live things the step looks at, in slot order.
+    fn active_ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.active.iter().map(|&index| ObjectId { index, generation: self.slots[index as usize].generation })
     }
 
     /// Removes the object `id` names; false if it was gone already.
@@ -225,6 +260,9 @@ impl Game {
         let slot = &mut self.slots[id.index as usize];
         (slot.thing, slot.generation) = (None, slot.generation + 1);
         self.free.push(id.index);
+        if let Ok(at) = self.active.binary_search(&id.index) {
+            self.active.remove(at);
+        }
         self.dirty = true;
         true
     }
@@ -239,7 +277,7 @@ impl Game {
             if let Some(object) = &thing.object {
                 // Reports and --frame know it by its own name (a copy's, not its template's).
                 let mut object = object.clone();
-                object.name.clone_from(&thing.name);
+                object.name = thing.name.as_str().into();
                 self.scene.objects.push(object);
             }
         }
@@ -263,7 +301,7 @@ impl Game {
     pub fn summary(&self) -> String {
         let mut out = format!("steps {} score {}\n", self.steps, self.score);
         for (id, t) in self.things() {
-            let slide = t.object.as_ref().and_then(|o| o.slide);
+            let slide = t.object.as_ref().and_then(|o| o.slide.as_deref().copied());
             out += &format!("{id:?} {} {:?} {:?} touching {}\n", t.name, t.at, slide, t.touching);
         }
         out

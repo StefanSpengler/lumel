@@ -39,7 +39,7 @@ fn a_removed_id_never_finds_a_new_object() {
     assert_ne!(new, a);
     assert!(game.get(a).is_none() && game.get(new).unwrap().name == "new", "the slot is reused, the old ID stays dead");
     game.sync();
-    let names: Vec<_> = game.scene().objects.iter().map(|o| o.name.as_str()).collect();
+    let names: Vec<_> = game.scene().objects.iter().map(|o| &*o.name).collect();
     assert_eq!(names, ["new", "b"], "the scene follows the slots");
 }
 
@@ -60,6 +60,12 @@ fn the_touch_sphere_has_its_radius() {
     // The box ends at z = 0.25: 0.4 m away is a touch, a little more is not.
     assert!(step_at(&mut game, &mut player, 0.0, 0.66).is_empty());
     assert_eq!(step_at(&mut game, &mut player, 0.0, 0.64), ["collected coin"]);
+    // A long box turned 45 degrees: the box around it reaches x = 1.485, z = -1.485,
+    // further out than the bar's own ends (the quick distance check must not cut it).
+    let mut game = world("object bar\n  shape box\n  at 0 1 0\n  size 4 0.5 0.2\n  turn 0 45 0\n  collectible\n");
+    let mut player = player_at(0.0, 9.0);
+    assert!(step_at(&mut game, &mut player, 1.8, -1.8).is_empty(), "past the corner");
+    assert_eq!(step_at(&mut game, &mut player, 1.75, -1.75), ["collected bar"], "0.37 m from the corner");
 }
 
 #[test]
@@ -147,6 +153,31 @@ fn spawners_copy_their_template_on_time_up_to_their_maximum() {
         later.extend(step_at(&mut game, &mut player, 50.0, -1.0));
     }
     assert_eq!(later, ["spawned coin template #3"]);
+    assert_active_list(&game);
+}
+
+/// The step's list of slots to look at is exactly the live touchable things and spawners, in slot order.
+fn assert_active_list(game: &Game) {
+    let expected: Vec<u32> = game.things().filter(|(_, t)| t.active()).map(|(id, _)| id.index).collect();
+    assert_eq!(game.active, expected);
+}
+
+#[test]
+fn the_step_looks_only_at_what_it_needs_and_in_slot_order() {
+    let mut game = world(&format!(
+        "object wall\n  shape box\n  at 9 1 9\nobject a\n{COIN}  at 0 1 0\nobject b\n{COIN}  at 5 1 0\n\
+         object maker\n  at 3 1 3\n  spawner 1 5 b\n"
+    ));
+    assert_eq!(game.active, [1, 2, 3], "not the plain wall");
+    let a = game.find("a").unwrap();
+    let copy = game.get(a).unwrap().clone();
+    game.remove(a);
+    assert_eq!(game.active, [2, 3]);
+    let wall = game.find("wall").unwrap();
+    game.remove(wall);
+    game.spawn(Thing { name: "c".into(), ..copy });
+    assert_eq!(game.active, [0, 2, 3], "a copy in an earlier freed slot comes first");
+    assert_active_list(&game);
 }
 
 #[test]
@@ -213,9 +244,9 @@ fn the_same_inputs_give_the_same_world() {
 #[test]
 fn a_built_world_without_parts_draws_the_same_scene() {
     let scene = crate::demo::build_scene(None);
-    let names: Vec<String> = scene.objects.iter().map(|o| o.name.clone()).collect();
+    let names: Vec<Box<str>> = scene.objects.iter().map(|o| o.name.clone()).collect();
     let game = Game::from_scene(scene, crate::demo::default_camera());
-    let after: Vec<String> = game.scene().objects.iter().map(|o| o.name.clone()).collect();
+    let after: Vec<Box<str>> = game.scene().objects.iter().map(|o| o.name.clone()).collect();
     assert_eq!(after, names);
     assert!(!game.keeps_score() && game.still_scene().objects.len() == names.len());
 }

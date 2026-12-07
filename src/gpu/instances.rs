@@ -14,7 +14,7 @@ use super::constants::{placement, Instance};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
-use crate::scene::{Object, Scene, Slide};
+use crate::scene::{Object, Scene};
 use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance buffer.
@@ -68,7 +68,6 @@ struct Placed {
     rotation: Vec3,
     scale: Vec3,
     spin: Vec3,
-    slide: Option<Slide>,
     time: f32,
     rows: [[f32; 4]; 6],
 }
@@ -79,7 +78,6 @@ const NOT_PLACED: Placed = Placed {
     rotation: Vec3::ZERO,
     scale: Vec3::ZERO,
     spin: Vec3::ZERO,
-    slide: None,
     time: 0.0,
     rows: [[0.0; 4]; 6],
 };
@@ -198,17 +196,17 @@ impl Instances {
 /// The object's placement rows at `time`, kept from the last time they were
 /// worked out if the object hasn't moved since (and, if it spins, for the
 /// same `time`: a spinning object drawn in both passes is placed once).
+/// The rows depend only on where it is at `time` (slid), its turn, size and spin.
 fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6] {
-    let same = placed.position == o.position
+    let position = o.position_at(time);
+    let same = placed.position == position
         && placed.rotation == o.rotation
         && placed.scale == o.scale
         && placed.spin == o.spin
-        && placed.slide == o.slide
-        && (!o.moves() || placed.time == time);
+        && (o.spin == Vec3::ZERO || placed.time == time);
     if !same {
         let rows = placement(o, time);
-        let (position, rotation, scale, spin, slide) = (o.position, o.rotation, o.scale, o.spin, o.slide);
-        *placed = Placed { position, rotation, scale, spin, slide, time, rows };
+        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, time, rows };
     }
     &placed.rows
 }
