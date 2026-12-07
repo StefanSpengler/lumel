@@ -10,6 +10,8 @@
 //! start X Y Z YAW PITCH                where the camera starts, angles in degrees, or
 //! start X Y Z look X Y Z               ...looking at a point (optional, before the first object)
 //! player walk | player fly             how the player moves by default (optional, before the first object)
+//! ui FILE.ui                           a UI file (menus, HUD) relative to the level; any number,
+//!                                      before the first object (`crate::ui` owns the format)
 //!
 //! object NAME                          starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
@@ -70,6 +72,8 @@ pub struct Level {
     pub start: Option<Placed<Start>>,
     /// The `player` line: how the player moves when nothing else says.
     pub player: Option<Placed<Mode>>,
+    /// The `ui` lines: UI files as written, relative to the level file.
+    pub ui: Vec<Placed<String>>,
     pub objects: Vec<LevelObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
@@ -356,7 +360,7 @@ pub struct Problem {
     pub line: usize,
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
-    /// "out_of_range", "version"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "out_of_range", "version", "missing_ui"; warnings: "unused_template", "shared_template", "does_nothing",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,
@@ -389,6 +393,15 @@ pub fn read_with_images(path: &str) -> Result<(Level, Vec<Problem>, LevelTexture
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
         images = LevelTextures::load(&level, dir);
         problems.extend(textures::problems(&level, &images));
+        for ui in level.ui.iter().filter(|u| !dir.join(&u.value).is_file()) {
+            problems.push(Problem {
+                line: ui.line,
+                kind: "missing_ui",
+                what: format!("the UI file {} is not there", ui.value),
+                fix: "put the .ui file there (relative to this level) or fix the path".into(),
+                error: true,
+            });
+        }
         problems.extend(walk::problems(&level, dir, &images));
         problems.sort_by_key(|p| p.line);
     }

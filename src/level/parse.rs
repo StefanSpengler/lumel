@@ -84,6 +84,15 @@ impl Parser {
                 }
                 self.level.player = Some(Placed { line, notes, value: mode(args)? });
             }
+            "ui" => {
+                if !self.level.objects.is_empty() {
+                    return Err(bad("syntax", "ui must come before the first object", "move it under the header"));
+                }
+                if args.is_empty() {
+                    return Err(bad("syntax", "ui needs a UI file", "write it like 'ui hud.ui'"));
+                }
+                self.level.ui.push(Placed { line, notes, value: args.join(" ") });
+            }
             "object" => {
                 let name = args.join(" ");
                 if name.is_empty() {
