@@ -422,14 +422,14 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             }
         }
         if let super::Property::Do(command) = &p.value {
-            found.extend(command_problems(level, command).into_iter().map(|b| (p.line, b, true)));
+            found.extend(command_problems(level, command).into_iter().map(|(b, error)| (p.line, b, error)));
         }
     }
     use crate::control::bind::BindAction;
     for b in &level.binds {
         match &b.value.action {
             BindAction::Command(command) => {
-                found.extend(command_problems(level, command).into_iter().map(|p| (b.line, p, true)));
+                found.extend(command_problems(level, command).into_iter().map(|(p, error)| (b.line, p, error)));
             }
             BindAction::Camera(name) if !camera(name) => found.push((b.line, missing(name), true)),
             BindAction::Camera(_) => {}
@@ -446,20 +446,31 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
 }
 
 /// What a command names that the level doesn't have: its camera, its
-/// track, the object its value names.
-pub(super) fn command_problems(level: &super::Level, command: &crate::control::command::Command) -> Vec<Bad> {
+/// track, the object its value names (errors), a layer it hides (a warning,
+/// as on a camera's hide line). (problem, error).
+pub(super) fn command_problems(level: &super::Level, command: &crate::control::command::Command) -> Vec<(Bad, bool)> {
+    use crate::control::command::{CameraValue, Command, Value};
     let mut found = Vec::new();
     if let Some(name) = command.camera().filter(|n| !level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(n))) {
         let what = format!("there is no camera called '{name}' in this file");
-        found.push(bad("missing_camera", what, "write the name of a camera line in this file, or add that camera"));
+        let fix = "write the name of a camera line in this file, or add that camera";
+        found.push((bad("missing_camera", what, fix), true));
     }
     if let Some(name) = command.track().filter(|n| !level.tracks.iter().any(|t| t.name.eq_ignore_ascii_case(n))) {
         let what = format!("there is no track called '{name}' in this file");
-        found.push(bad("missing_track", what, "write the name of a track block in this file, or add that track"));
+        let fix = "write the name of a track block in this file, or add that track";
+        found.push((bad("missing_track", what, fix), true));
     }
     if let Some(name) = command.object().filter(|n| level.find(n).is_none()) {
         let what = format!("{command} names '{name}', but no object in this file has that name");
-        found.push(bad("missing_object", what, "write the name of an object in this file"));
+        found.push((bad("missing_object", what, "write the name of an object in this file"), true));
+    }
+    if let Command::Set { prop: CameraValue::Hide, value: Value::Name(names), .. } = command {
+        let layers = level.layer_names();
+        for n in names.split_whitespace().filter(|n| super::views::layer_bits(&layers, &[n.to_string()]) == 0) {
+            let what = format!("{command} hides layer '{n}', but no object has that layer");
+            found.push((bad("unknown_layer", what, "give an object 'layer NAME', or fix the name"), false));
+        }
     }
     found
 }

@@ -18,8 +18,10 @@
 //! properties ([`CameraValue`]): fov (degrees), distance, offset RIGHT UP
 //! BACK, rotate YAW PITCH ROLL (degrees), at X Y Z, look X Y Z, smooth,
 //! collide, ease-out, hold, fade-near, target NAME|player, look-at NAME,
-//! turn-with on|off. Numbers stay as written (degrees as degrees), so a
-//! line saves back to the same text.
+//! turn-with on|off, and how it draws: projection perspective|orthographic,
+//! ortho-size, near, far, viewport X Y WIDTH HEIGHT, show on|off, order,
+//! hide LAYER... Each takes the ranges of its camera line. Numbers stay as
+//! written (degrees as degrees), so a line saves back to the same text.
 
 /// A problem with a command line: (kind, what, fix), like a level file's.
 pub type Wrong = (&'static str, String, String);
@@ -44,7 +46,7 @@ pub enum Command {
         kind: Kind,
         name: String,
         prop: CameraValue,
-        amount: [f32; 3],
+        amount: Numbers,
     },
     PlayTrack(String),
     StopTrack(String),
@@ -68,13 +70,25 @@ impl Kind {
     }
 }
 
+/// The numbers of a value: up to four (a viewport's), unused ones 0.
+pub type Numbers = [f32; 4];
+
 /// A property's value as written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
-    /// One or three numbers (unused ones 0).
-    Numbers([f32; 3]),
+    Numbers(Numbers),
+    /// A name, a word from a list (projection), or several names (hide).
     Name(String),
     Switch(bool),
+}
+
+impl Value {
+    /// Numbers from as many as four, the rest 0.
+    pub fn numbers(given: &[f32]) -> Value {
+        let mut v = [0.0; 4];
+        v[..given.len()].copy_from_slice(given);
+        Value::Numbers(v)
+    }
 }
 
 /// A camera property a command can change.
@@ -94,6 +108,14 @@ pub enum CameraValue {
     Target,
     LookAt,
     TurnWith,
+    Projection,
+    OrthoSize,
+    Near,
+    Far,
+    Viewport,
+    Show,
+    Order,
+    Hide,
 }
 
 /// What kind of value a property takes.
@@ -105,7 +127,12 @@ pub enum Shape {
         lo: f32,
         hi: f32,
     },
-    Name,
+    /// One name (`target`, `look-at`) or, if `many`, one or more (`hide`).
+    Name {
+        many: bool,
+    },
+    /// One of these words.
+    Word(&'static [&'static str]),
     Switch,
 }
 
@@ -116,7 +143,7 @@ pub const KEYWORDS: [&str; 4] = ["set", "add", "play-track", "stop-track"];
 pub const MAX_SECONDS: f32 = 600.0;
 
 impl CameraValue {
-    pub const ALL: [CameraValue; 14] = [
+    pub const ALL: [CameraValue; 22] = [
         CameraValue::Fov,
         CameraValue::Distance,
         CameraValue::Offset,
@@ -131,6 +158,14 @@ impl CameraValue {
         CameraValue::Target,
         CameraValue::LookAt,
         CameraValue::TurnWith,
+        CameraValue::Projection,
+        CameraValue::OrthoSize,
+        CameraValue::Near,
+        CameraValue::Far,
+        CameraValue::Viewport,
+        CameraValue::Show,
+        CameraValue::Order,
+        CameraValue::Hide,
     ];
 
     pub fn name(self) -> &'static str {
@@ -149,6 +184,14 @@ impl CameraValue {
             "target",
             "look-at",
             "turn-with",
+            "projection",
+            "ortho-size",
+            "near",
+            "far",
+            "viewport",
+            "show",
+            "order",
+            "hide",
         ][self as usize]
     }
 
@@ -169,8 +212,14 @@ impl CameraValue {
             Smooth | Collide => n(1, 0.0, 10.0),
             EaseOut | Hold => n(1, 0.0, 60.0),
             FadeNear => n(1, 0.0, 100.0),
-            Target | LookAt => Shape::Name,
-            TurnWith => Shape::Switch,
+            Target | LookAt => Shape::Name { many: false },
+            TurnWith | Show => Shape::Switch,
+            Projection => Shape::Word(&["perspective", "orthographic"]),
+            OrthoSize | Far => n(1, 0.01, 100_000.0),
+            Near => n(1, 0.001, 1000.0),
+            Viewport => n(4, 0.0, 1.0),
+            Order => n(1, -1_000_000.0, 1_000_000.0),
+            Hide => Shape::Name { many: true },
         }
     }
 
@@ -201,8 +250,11 @@ impl CameraValue {
     pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
         let usage = || match self.shape() {
             Shape::Numbers { count: 1, lo, hi } => format!("{} N (from {lo} to {hi})", self.name()),
-            Shape::Numbers { lo, hi, .. } => format!("{} X Y Z (each from {lo} to {hi})", self.name()),
-            Shape::Name => format!("{} NAME", self.name()),
+            Shape::Numbers { count: 3, lo, hi } => format!("{} X Y Z (each from {lo} to {hi})", self.name()),
+            Shape::Numbers { lo, hi, .. } => format!("{} X Y WIDTH HEIGHT (each from {lo} to {hi})", self.name()),
+            Shape::Name { many: false } => format!("{} NAME", self.name()),
+            Shape::Name { many: true } => format!("{} NAME...", self.name()),
+            Shape::Word(words) => format!("{} {}", self.name(), words.join(" or ")),
             Shape::Switch => format!("{} on or {} off", self.name(), self.name()),
         };
         let bad = || wrong("syntax", format!("{} needs other values", self.name()), format!("write {}", usage()));
@@ -211,7 +263,7 @@ impl CameraValue {
                 if words.len() != count {
                     return Err(bad());
                 }
-                let mut v = [0.0; 3];
+                let mut v = [0.0; 4];
                 for (slot, w) in v.iter_mut().zip(words) {
                     let n = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(bad)?;
                     if ranged && !(lo..=hi).contains(&n) {
@@ -222,7 +274,11 @@ impl CameraValue {
                 }
                 Ok(Value::Numbers(v))
             }
-            Shape::Name if !words.is_empty() => Ok(Value::Name(words.join(" "))),
+            Shape::Name { .. } if !words.is_empty() => Ok(Value::Name(words.join(" "))),
+            Shape::Word(list) if words.len() == 1 => match list.iter().find(|w| w.eq_ignore_ascii_case(words[0])) {
+                Some(w) => Ok(Value::Name(w.to_string())),
+                None => Err(bad()),
+            },
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("on") => Ok(Value::Switch(true)),
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("off") => Ok(Value::Switch(false)),
             _ => Err(bad()),
@@ -260,7 +316,11 @@ impl Command {
     /// The object its value names (`set camera C target NAME`, `look-at NAME`), if any.
     pub fn object(&self) -> Option<&str> {
         match self {
-            Command::Set { value: Value::Name(name), .. } if !name.eq_ignore_ascii_case("player") => Some(name),
+            Command::Set { prop: CameraValue::Target | CameraValue::LookAt, value: Value::Name(name), .. }
+                if !name.eq_ignore_ascii_case("player") =>
+            {
+                Some(name)
+            }
             _ => None,
         }
     }
@@ -364,6 +424,15 @@ mod tests {
             "set camera ride turn-with off",
             "add camera follow distance -0.5",
             "add camera follow rotate 0 0 2.5",
+            "set camera map projection orthographic",
+            "set camera map ortho-size 40 1.5",
+            "set camera map near 0.5",
+            "set camera map far 200 2",
+            "set camera map viewport 0.7 0 0.3 0.3 0.5",
+            "set camera map show on",
+            "set camera map order 2",
+            "set camera map hide roof plants",
+            "add camera map ortho-size -5",
             "play-track sweep",
             "stop-track sweep",
         ] {
@@ -377,12 +446,15 @@ mod tests {
                 kind: Kind::Camera,
                 name: "f".into(),
                 prop: CameraValue::Fov,
-                value: Value::Numbers([40.0, 0.0, 0.0]),
+                value: Value::numbers(&[40.0]),
                 seconds: 0.5
             }
         );
         assert_eq!(Command::parse_line("set camera c look-at statue").unwrap().object(), Some("statue"));
         assert_eq!(Command::parse_line("set camera c target player").unwrap().object(), None);
+        assert_eq!(Command::parse_line("set camera c hide roof").unwrap().object(), None, "a layer, not an object");
+        let ortho = Command::parse_line("set camera c projection ORTHOGRAPHIC").unwrap();
+        assert_eq!(ortho.to_string(), "set camera c projection orthographic", "saved as its own word");
     }
 
     #[test]
@@ -397,6 +469,11 @@ mod tests {
             ("set camera c offset 1 2", "syntax"),
             ("set camera c turn-with maybe", "syntax"),
             ("add camera c target cart", "syntax"),
+            ("set camera c projection fisheye", "syntax"),
+            ("set camera c viewport 0 0 2 1", "out_of_range"),
+            ("set camera c viewport 0 0 1", "syntax"),
+            ("set camera c near 0", "out_of_range"),
+            ("add camera c show on", "syntax"),
             ("play-track", "syntax"),
             ("jump camera c fov 3", "syntax"),
         ] {

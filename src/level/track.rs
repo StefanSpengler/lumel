@@ -18,7 +18,7 @@
 use super::values::{bad, Bad};
 use super::write::number as number_text;
 use super::{Notes, Placed};
-use crate::control::command::{CameraValue, Value};
+use crate::control::command::{CameraValue, Numbers, Value};
 
 /// The lines a track block has, in their save order.
 pub const KEYWORDS: [&str; 4] = ["camera", "loop", "playing", "key"];
@@ -50,7 +50,7 @@ pub enum TrackLine {
 pub struct Key {
     pub seconds: f32,
     pub prop: CameraValue,
-    pub value: [f32; 3],
+    pub value: Numbers,
     pub smooth: bool,
 }
 
@@ -175,7 +175,7 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
 pub struct Curve {
     pub prop: CameraValue,
     /// In time order: (seconds, value, smooth into it).
-    pub keys: Vec<(f32, [f32; 3], bool)>,
+    pub keys: Vec<(f32, Numbers, bool)>,
 }
 
 /// A track ready to play: its camera (by name), its curves, its length.
@@ -215,7 +215,7 @@ impl Curve {
     /// Its value `seconds` into the track: the first key's before it, the
     /// last one's after it, and between two keys linear or eased (smoothstep)
     /// as the later key says.
-    pub fn at(&self, seconds: f32) -> [f32; 3] {
+    pub fn at(&self, seconds: f32) -> Numbers {
         let first = self.keys[0];
         if seconds <= first.0 {
             return first.1;

@@ -277,7 +277,8 @@ pub const OBJECT: Section = Section {
             "set",
             "set camera NAME PROPERTY VALUE... [SECONDS]",
             "touching it sets a camera property, eased over SECONDS (fov, distance, offset, rotate, at, look, \
-             smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with); repeatable",
+             smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with, projection, ortho-size, near, \
+             far, viewport, show, order, hide; values as its camera line takes them); repeatable",
             "set camera follow fov 40 0.5",
         ),
         line(
@@ -358,6 +359,10 @@ mod tests {
         same_words("file lines", &keys(&FILE), &arms(include_str!("parse.rs"), "content"));
         same_words("camera lines", &keys(&CAMERA), &arms(include_str!("camera.rs"), "camera_prop"));
         same_words("track lines", &keys(&TRACK), &arms(include_str!("track.rs"), "track_line"));
+        let set = OBJECT.lines.iter().find(|l| l.key == "set").unwrap();
+        for p in crate::control::command::CameraValue::ALL {
+            assert!(set.meaning.split([' ', '(', ',', ';']).any(|w| w == p.name()), "set lists {}", p.name());
+        }
         let saved: Vec<String> = crate::level::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("track keywords", &keys(&TRACK), &saved);
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));

@@ -44,7 +44,7 @@ fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
     let track = &level.camera_setup().unwrap().tracks[0];
     assert_eq!((track.looping, track.playing, track.length, track.curves.len()), (true, true, 3.0, 2));
     // Halfway, smooth: smoothstep(0.5) = 0.5; a third of the way: 7/27.
-    assert_eq!(track.curves[0].at(1.5), [4.0, 5.0, 6.0]);
+    assert_eq!(track.curves[0].at(1.5), [4.0, 5.0, 6.0, 0.0]);
     let third = track.curves[0].at(1.0)[0];
     assert!((third - 8.0 * 7.0 / 27.0).abs() < 1e-5, "{third}");
     assert_eq!(track.curves[1].at(1.5)[0], 57.5, "linear");
@@ -85,4 +85,9 @@ fn every_track_and_command_problem_names_its_line_kind_and_fix() {
         let p = p.unwrap_or_else(|| panic!("{text:?}: {problems:?}"));
         assert!(p.error && !p.fix.is_empty(), "{text:?}: {p:?}");
     }
+    // Hiding a layer no object has is a warning, as on a camera's hide line.
+    let text = format!("{head}object a\n  shape box\n  layer roof\n  set camera c hide roof plants\n");
+    let problems = parse(&text).1;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(!problems[0].error && problems[0].kind == "unknown_layer" && problems[0].what.contains("'plants'"));
 }

@@ -471,9 +471,9 @@ fn a_bound_key_opens_a_menu_and_closes_it_while_the_menu_has_the_keys() {
     let s = step(&ui, &mut state, &mut w, pressing(tab | e));
     assert_eq!(s.ui, ["hide pause"]);
     let fov = |w: &(Game, Player)| w.0.cameras().unwrap().value("c", crate::control::command::CameraValue::Fov);
-    assert_eq!(fov(&w), Some(crate::control::command::Value::Numbers([60.0, 0.0, 0.0])));
+    assert_eq!(fov(&w), Some(crate::control::command::Value::numbers(&[60.0])));
     step(&ui, &mut state, &mut w, pressing(e));
-    assert_eq!(fov(&w), Some(crate::control::command::Value::Numbers([30.0, 0.0, 0.0])), "the menu is gone");
+    assert_eq!(fov(&w), Some(crate::control::command::Value::numbers(&[30.0])), "the menu is gone");
 }
 
 #[test]

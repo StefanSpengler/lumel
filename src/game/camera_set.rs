@@ -16,7 +16,8 @@
 
 use super::cameras::Cameras;
 use super::view::ease;
-use crate::control::command::{CameraValue, Command, Shape, Value};
+use crate::camera::{Projection as Lens, Viewport as Area};
+use crate::control::command::{CameraValue, Command, Numbers, Shape, Value};
 use crate::control::STEPS_PER_SECOND;
 use crate::level::{CameraMode, CameraSetup, Rig};
 use crate::math::Vec3;
@@ -34,8 +35,8 @@ pub struct Moves {
 struct Ramp {
     rig: usize,
     prop: CameraValue,
-    from: [f32; 3],
-    to: [f32; 3],
+    from: Numbers,
+    to: Numbers,
     start: u64,
     steps: u64,
 }
@@ -130,6 +131,7 @@ impl Cameras {
     }
 
     fn put(&mut self, i: usize, prop: CameraValue, value: &Value) {
+        let layers = &self.setup.layers;
         let (rig, st) = (&mut self.setup.rigs[i], &mut self.states[i]);
         let v = numbers(value);
         let point = Vec3::new(v[0], v[1], v[2]);
@@ -158,6 +160,27 @@ impl Cameras {
                 (st.object, st.looked) = (if rig.rides { st.object } else { None }, None);
             }
             (TurnWith, Value::Switch(on)) => rig.turn_with = *on,
+            (Projection, Value::Name(p)) => {
+                if let Some(p) = Lens::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(p)) {
+                    rig.projection = p;
+                }
+            }
+            (OrthoSize, _) => rig.ortho_size = v[0],
+            (Near, _) => rig.near = v[0],
+            (Far, _) => rig.far = v[0],
+            // An `add` may push it past the window's edge: it keeps inside, or stays if nothing is left.
+            (Viewport, _) => {
+                let (width, height) = (v[2].min(1.0 - v[0]), v[3].min(1.0 - v[1]));
+                if width > 0.0 && height > 0.0 {
+                    rig.viewport = Area { x: v[0], y: v[1], width, height };
+                }
+            }
+            (Show, Value::Switch(on)) => rig.show = *on,
+            (Order, _) => rig.order = v[0].round() as i32,
+            (Hide, Value::Name(names)) => {
+                rig.hide = names.split_whitespace().map(String::from).collect();
+                rig.hide_bits = crate::level::views::layer_bits(layers, &rig.hide);
+            }
             _ => {}
         }
     }
@@ -165,14 +188,14 @@ impl Cameras {
 
 /// A rig's property in file units.
 pub fn get(rig: &Rig, prop: CameraValue) -> Value {
-    let n = |x: f32| Value::Numbers([x, 0.0, 0.0]);
-    let v = |p: Vec3| Value::Numbers([p.x, p.y, p.z]);
+    let n = |x: f32| Value::numbers(&[x]);
+    let v = |p: Vec3| Value::numbers(&[p.x, p.y, p.z]);
     let degrees = |r: f32| (r as f64).to_degrees() as f32;
     use CameraValue::*;
     match prop {
         Fov => n(degrees(rig.fov)),
         Distance => n(rig.distance),
-        Offset => Value::Numbers([rig.shoulder, rig.height, rig.back]),
+        Offset => Value::numbers(&[rig.shoulder, rig.height, rig.back]),
         Rotate => v(Vec3::new(degrees(rig.rotate.x), degrees(rig.rotate.y), degrees(rig.rotate.z))),
         At => v(rig.at),
         Look => match &rig.look {
@@ -190,13 +213,21 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
             _ => String::new(),
         }),
         TurnWith => Value::Switch(rig.turn_with),
+        Projection => Value::Name(rig.projection.name().into()),
+        OrthoSize => n(rig.ortho_size),
+        Near => n(rig.near),
+        Far => n(rig.far),
+        Viewport => Value::Numbers([rig.viewport.x, rig.viewport.y, rig.viewport.width, rig.viewport.height]),
+        Show => Value::Switch(rig.show),
+        Order => n(rig.order as f32),
+        Hide => Value::Name(rig.hide.join(" ")),
     }
 }
 
-fn numbers(v: &Value) -> [f32; 3] {
+fn numbers(v: &Value) -> Numbers {
     match v {
         Value::Numbers(n) => *n,
-        _ => [0.0; 3],
+        _ => [0.0; 4],
     }
 }
 

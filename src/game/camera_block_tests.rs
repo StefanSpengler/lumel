@@ -171,7 +171,7 @@ fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
     let mut step = |game: &mut Game, player: &mut Player, input: Input| advance(player, game, &input, &mut settings);
     let get = |game: &Game, prop| game.cameras().unwrap().value("c", prop).unwrap();
     step(&mut game, &mut player, with(|i| i.wheel = 3));
-    assert_eq!(get(&game, CameraValue::Distance), Value::Numbers([2.5, 0.0, 0.0]), "three notches in");
+    assert_eq!(get(&game, CameraValue::Distance), Value::numbers(&[2.5]), "three notches in");
     let q = Button::from_name("q").unwrap().bit();
     let before = player.camera.position;
     step(&mut game, &mut player, with(|i| i.bound_down = q));
@@ -179,7 +179,7 @@ fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
     for _ in 0..15 {
         step(&mut game, &mut player, Input::default());
     }
-    assert_eq!(get(&game, CameraValue::Offset), Value::Numbers([-0.5, 1.6, 0.0]), "the shoulder flipped");
+    assert_eq!(get(&game, CameraValue::Offset), Value::numbers(&[-0.5, 1.6, 0.0]), "the shoulder flipped");
     let aim = Button::MOUSE_RIGHT.bit();
     step(&mut game, &mut player, with(|i| i.bound_down = aim));
     for _ in 0..12 {
@@ -201,13 +201,58 @@ fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
 }
 
 #[test]
+fn set_changes_how_a_camera_draws_too_lens_viewport_show_order_and_layers() {
+    use crate::camera::{Projection, Viewport};
+    let text = level("  mode orbit\n  priority 5\n\ncamera map\n  mode top-down\n")
+        .replace("\nobject cart", "\nobject roof\n  shape box\n  at 0 3 0\n  layer roof\n\nobject cart");
+    let (mut game, mut player) = start(&text);
+    run(&mut game, &mut player, 1);
+    assert_eq!(game.cameras().unwrap().pane_names(), ["c"], "the map isn't shown yet");
+    for line in [
+        "set camera map show on",
+        "set camera map viewport 0.7 0 0.3 0.3",
+        "set camera map projection orthographic",
+        "set camera map ortho-size 30",
+        "set camera map ortho-size 10 0.5",
+        "set camera map hide ROOF",
+        "set camera map order 2",
+        "set camera map far 60",
+        "set camera c near 0.5",
+    ] {
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+    }
+    run(&mut game, &mut player, 15);
+    let ortho = |game: &Game| match game.cameras().unwrap().value("map", CameraValue::OrthoSize) {
+        Some(Value::Numbers(v)) => v[0],
+        other => panic!("{other:?}"),
+    };
+    assert!((ortho(&game) - 20.0).abs() < 1e-3, "half way from 30 to 10, eased: {}", ortho(&game));
+    run(&mut game, &mut player, 15);
+    assert_eq!(ortho(&game), 10.0);
+    let live = game.view(&player);
+    assert_eq!(live.near, 0.5, "the live camera's lens changed");
+    let panes = game.panes(&player, live, 1.0);
+    assert_eq!(game.cameras().unwrap().pane_names(), ["c", "map"], "shown, over the live one (order 2)");
+    let map = panes[1];
+    assert_eq!(map.viewport, Viewport { x: 0.7, y: 0.0, width: 0.3, height: 0.3 });
+    assert_eq!(
+        (map.camera.projection, map.camera.ortho_size, map.camera.far, map.hide),
+        (Projection::Orthographic, 10.0, 60.0, 1)
+    );
+    // An add that would push the viewport past the window keeps it inside.
+    game.run(&Command::parse_line("add camera map viewport 0.2 0 0.2 0").unwrap()).unwrap();
+    let Some(Value::Numbers(v)) = game.cameras().unwrap().value("map", CameraValue::Viewport) else { panic!() };
+    assert!((v[0] - 0.9).abs() < 1e-6 && (v[2] - 0.1).abs() < 1e-6, "{v:?}");
+}
+
+#[test]
 fn a_level_without_bind_lines_keeps_every_default_control() {
     let (mut game, mut player) = start(&level("  mode orbit\n"));
     let mut settings = RenderSettings::default();
     let input = with(|i| (i.bound_down, i.wheel, i.mouse) = (u64::MAX, 5, [40, 40]));
     advance(&mut player, &mut game, &input.hold(crate::control::Key::W), &mut settings);
     assert!(player.camera.position.z < 0.0, "W still walks");
-    assert_eq!(game.cameras().unwrap().value("c", CameraValue::Fov), Some(Value::Numbers([60.0, 0.0, 0.0])));
+    assert_eq!(game.cameras().unwrap().value("c", CameraValue::Fov), Some(Value::numbers(&[60.0])));
 }
 
 #[test]
