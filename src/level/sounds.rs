@@ -55,7 +55,7 @@ pub(super) fn problems(level: &Level, dir: &std::path::Path) -> Vec<Problem> {
         for file in &cue.value.files {
             let (kind, what) = match std::fs::read(dir.join(file)) {
                 Err(_) => ("missing_sound", format!("the sound file {file} is not there")),
-                Ok(bytes) => match crate::audio::load(&bytes) {
+                Ok(bytes) => match crate::audio::load_shared(&bytes) {
                     Ok(_) => continue,
                     Err(why) => ("broken_sound", format!("the sound file {file} doesn't read: {why}")),
                 },

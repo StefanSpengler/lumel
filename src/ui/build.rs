@@ -263,7 +263,7 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
         for path in &cue.value.files {
             let (kind, what) = match std::fs::read(dir.join(path)) {
                 Err(_) => ("missing_sound", format!("the sound file {path} is not there")),
-                Ok(bytes) => match crate::audio::load(&bytes) {
+                Ok(bytes) => match crate::audio::load_shared(&bytes) {
                     Ok(_) => continue,
                     Err(why) => ("broken_sound", format!("the sound file {path} doesn't read: {why}")),
                 },

@@ -8,6 +8,7 @@
 //! device ([`Output`], Windows) plays exactly the blocks [`render`] makes.
 //!
 //! - `wav`, `qoa`: reading sound files (and writing WAV and QOA)
+//! - `shared`: each sound file decoded once per run, shared by its bytes
 //! - `resample`: every sound is brought to 48 kHz once, at load
 //! - `maths`: sine without the platform's maths library, so results match on any PC
 //! - `cues`: the `sound NAME FILE...` line level and UI files share
@@ -27,6 +28,7 @@ mod pump;
 mod qoa;
 mod queue;
 mod resample;
+mod shared;
 mod spatial;
 mod voice;
 mod wav;
@@ -45,6 +47,7 @@ pub use pump::Pump;
 pub use qoa::{decode_qoa, encode_qoa};
 pub use queue::{Queue, Sender};
 pub use resample::resample;
+pub use shared::load_shared;
 pub use wav::{decode_wav, encode_wav, write_wav};
 
 /// The one sample rate of the mixer and of every loaded sound.

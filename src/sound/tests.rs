@@ -174,6 +174,25 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
 }
 
 #[test]
+fn checking_a_level_and_loading_its_sounds_decode_each_file_once() {
+    let (dir, _) = setup("once");
+    // A file no other test has: its first decode is this test's.
+    std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.3125; 2222])).unwrap();
+    std::fs::write(dir.join("a.lvl"), LEVEL).unwrap();
+    let (level, problems) = crate::level::read(dir.join("a.lvl").to_str().unwrap()).unwrap();
+    assert!(!problems.iter().any(|p| p.error), "{problems:?}");
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let again = crate::audio::load_shared(&std::fs::read(dir.join("coin.wav")).unwrap()).unwrap();
+    let coin = sound.bank().cues[sound.cue(Scope::Level, "coin").unwrap().0 as usize].sounds[0];
+    assert!(std::sync::Arc::ptr_eq(&sound.bank().sounds[coin.0 as usize].samples, &again.samples));
+    // Other bytes are another sound.
+    let other = crate::audio::load_shared(&encode_wav(&vec![0.3125; 2224])).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&other.samples, &again.samples));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn growing_a_bank_the_device_holds_copies_no_samples() {
     let (dir, level) = setup("grow");
     let mut sound = GameSound::new();
