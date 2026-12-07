@@ -1,7 +1,7 @@
 //! Where every element goes on a picture of a given size. No constraint
 //! solver: one pass up (each element's natural size: its text, or its
 //! children in a row or column, plus padding and gaps, unless `width` or
-//! `height` fixes it) and one pass down (a screen at its anchor; each
+//! `height` fixes it; screens too) and one pass down (a screen at its anchor; each
 //! container hands its children their natural size along its direction plus
 //! a `grow` share of the spare room, and across it either all of it
 //! (`stretch`, the default) or their natural size at the start, center or end).
@@ -53,7 +53,7 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         let f = if screen.scale_width { w / AUTHORED.0 } else { h / AUTHORED.1 };
         let pass = Pass { ui, f, text_scale: state.text_size as f32 / 100.0, values, state };
         let canvas = (w / f, h / f);
-        let (bw, bh) = (screen.width.unwrap_or(canvas.0), screen.height.unwrap_or(canvas.1));
+        let (bw, bh) = pass.natural(root);
         let (ax, ay) = screen.anchor.0.fraction();
         let x = canvas.0 * ax + screen.anchor.1 - bw * ax;
         let y = canvas.1 * ay + screen.anchor.2 - bh * ay;

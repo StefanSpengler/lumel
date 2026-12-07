@@ -44,7 +44,8 @@ pub struct Node {
     pub input: InputMode,
     pub pause: bool,
     pub shown: bool,
-    pub back: Option<Action>,
+    /// What Escape does, in order (empty: the default, if it takes keys).
+    pub back: Vec<Action>,
     pub layout: Direction,
     pub padding: [f32; 4],
     pub gap: f32,
@@ -79,7 +80,7 @@ impl Ui {
             errors.extend(problems.iter().filter(|p| p.error).map(|p| format!("{path} {p}")));
             files.push((path.clone(), file));
         }
-        errors.extend(across(&files));
+        errors.extend(across(&files).into_iter().map(|(i, p)| format!("{} {p}", files[i].0)));
         if !errors.is_empty() {
             return Err(format!("{}\n(`lumel check FILE.ui` lists them as JSON)", errors.join("\n")));
         }
@@ -125,7 +126,11 @@ impl Ui {
                     input: e.get(|p| if let Prop::Input(i) = p { Some(*i) } else { None }).unwrap_or(InputMode::Game),
                     pause: e.get(|p| if let Prop::Pause(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     shown: e.get(|p| matches!(p, Prop::Shown).then_some(())).is_some(),
-                    back: e.get(|p| if let Prop::Back(a) = p { Some(a.clone()) } else { None }),
+                    back: e
+                        .props
+                        .iter()
+                        .filter_map(|p| if let Prop::Back(a) = &p.value { Some(a.clone()) } else { None })
+                        .collect(),
                     layout: e
                         .get(|p| if let Prop::Layout(d) = p { Some(*d) } else { None })
                         .unwrap_or(Direction::Column),
@@ -200,27 +205,26 @@ impl Ui {
     }
 }
 
-/// Problems across files: two screens with one name, and actions naming a
-/// screen no file has.
-fn across(files: &[(String, UiFile)]) -> Vec<String> {
+/// Errors across the UI files of one game (each with the file's place in
+/// `files`): two screens with one name, and actions naming a screen no file
+/// has. (Inside one file, such a name is only an `unknown_screen` warning.)
+pub fn across(files: &[(String, UiFile)]) -> Vec<(usize, Problem)> {
     let mut out = Vec::new();
-    for (i, (path, file)) in files.iter().enumerate() {
+    for (i, (_, file)) in files.iter().enumerate() {
         for e in file.elements.iter().filter(|e| e.kind == Kind::Screen) {
             if let Some((other, _)) = files[..i].iter().find(|(_, f)| has_screen(f, &e.path)) {
-                out.push(format!(
-                    "{path} line {}: the screen '{}' is also in {other} (fix: rename one)",
-                    e.line, e.path
-                ));
+                let what = format!("the screen '{}' is also in {other}", e.path);
+                let fix = "rename one: screen names are unique across a game's UI files".into();
+                out.push((i, Problem { line: e.line, kind: "duplicate_name", what, fix, error: true }));
             }
         }
         for e in &file.elements {
             for p in &e.props {
                 let (Prop::Press(a) | Prop::Back(a)) = &p.value else { continue };
                 if let Some(s) = named_screen(a).filter(|s| !files.iter().any(|(_, f)| has_screen(f, s))) {
-                    out.push(format!(
-                        "{path} line {}: '{a}' names the screen '{s}', but no UI file has it (fix: write a screen's name)",
-                        p.line
-                    ));
+                    let what = format!("'{a}' names the screen '{s}', but no UI file of the game has it");
+                    let fix = "write the name of a screen".into();
+                    out.push((i, Problem { line: p.line, kind: "unknown_screen", what, fix, error: true }));
                 }
             }
         }

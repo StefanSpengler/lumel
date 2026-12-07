@@ -14,12 +14,13 @@
 //! screen NAME                         a screen: placed on the picture, shown or hidden as a whole
 //!   anchor POINT [X Y]                top-left top top-right left center right bottom-left bottom
 //!                                     bottom-right, moved X right and Y down (default: center)
-//!   width W   height H                its size (default: the whole picture)
+//!   width W   height H                its size (default: what its children need, like a panel)
 //!   scale height|width                which side of 1920x1080 it follows (default height)
 //!   input ui|game|both                who gets the keys while it is on top (default game)
 //!   pause on|off                      the game step stops while it is shown
 //!   shown                             shown when the game starts
-//!   back ACTION                       what Escape does (default for ui and both screens: back)
+//!   back ACTION                       what Escape does (several lines run in order; default
+//!                                     for ui and both screens: back)
 //! panel SCREEN/.../NAME               a box that lays out its children
 //! text SCREEN/.../NAME                a line of text
 //! button SCREEN/.../NAME              a text that can be focused and pressed
@@ -62,7 +63,7 @@ mod tests;
 pub mod text_adapter;
 mod write;
 
-pub use build::{level_fingerprint, Ui};
+pub use build::{across, level_fingerprint, Ui};
 pub use draw::{blend, paint, quads, Quad};
 pub use layout::{layout, Laid, Values};
 pub use parse::parse;

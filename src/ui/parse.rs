@@ -134,7 +134,7 @@ impl Parser {
                     return Err(bad("wrong_kind", what, format!("it goes on a {}", kinds.join(" or "))));
                 }
                 let twice = element.props.iter().find(|p| p.value.rank() == value.rank());
-                if let (Some(first), false) = (twice, matches!(value, Prop::Press(_))) {
+                if let (Some(first), false) = (twice, matches!(value, Prop::Press(_) | Prop::Back(_))) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", element.path, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }
@@ -255,12 +255,11 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
                 _ => {}
             }
         }
-        if e.kind.says() && e.get(|p| if let Prop::Label(l) = p { Some(l.clone()) } else { None }).is_some() {
-            if font_of(file, e).is_none() {
-                let what = format!("'{}' has a label but no font: none is set on it or above it", e.path);
-                let fix = "add 'font NAME' to it or to its screen (fonts are declared at the top)";
-                found.push((e.line, bad("no_font", what, fix), true));
-            }
+        let labelled = e.get(|p| if let Prop::Label(l) = p { Some(l.clone()) } else { None }).is_some();
+        if e.kind.says() && labelled && font_of(file, e).is_none() {
+            let what = format!("'{}' has a label but no font: none is set on it or above it", e.path);
+            let fix = "add 'font NAME' to it or to its screen (fonts are declared at the top)";
+            found.push((e.line, bad("no_font", what, fix), true));
         }
     }
     found

@@ -162,7 +162,7 @@ fn files_on_disk_and_across_files_are_checked() {
     std::fs::write(&hud, "lumel ui 1\nscreen hud\n  back show pause\n").unwrap();
     let paths = [hud.to_str().unwrap().to_string()];
     let err = Ui::read(&paths).unwrap_err();
-    assert!(err.contains("names the screen 'pause', but no UI file has it"), "{err}");
+    assert!(err.contains("names the screen 'pause', but no UI file of the game has it"), "{err}");
     let menu = dir.join("menu.ui");
     std::fs::write(&menu, "lumel ui 1\nscreen pause\n").unwrap();
     let both = [paths[0].clone(), menu.to_str().unwrap().to_string()];

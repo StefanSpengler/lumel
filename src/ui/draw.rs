@@ -119,7 +119,7 @@ mod tests {
             Quad { x0: 0, y0: 2, x1: 1, y1: 3, rgba: [255, 255, 255, 51] },
         ];
         paint(&quads, &mut px, 4, 3);
-        assert_eq!((px[0], px[1 * 4 + 1], px[2 * 4 + 3]), (0xff0000, 0x0000ff, 0x0000ff));
+        assert_eq!((px[0], px[4 + 1], px[2 * 4 + 3]), (0xff0000, 0x0000ff, 0x0000ff));
         assert_eq!(px[2 * 4], 0x333333, "a fifth of white over black");
         assert_eq!(px[3], 0, "outside every quad");
     }

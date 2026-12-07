@@ -78,7 +78,9 @@ impl UiState {
         state
     }
 
-    fn show(&mut self, ui: &Ui, s: usize) {
+    /// Shows screen `s` on top (moving it there if shown), focusing its first
+    /// button if it takes keys and has no focus yet.
+    pub fn show(&mut self, ui: &Ui, s: usize) {
         self.stack.retain(|&o| o != s);
         self.stack.push(s);
         if self.focus[s].is_none() && ui.screen_node(s).input != InputMode::Game {
@@ -110,7 +112,7 @@ impl UiState {
     pub fn back_screen(&self, ui: &Ui) -> Option<usize> {
         self.stack.iter().rev().copied().find(|&s| {
             let node = ui.screen_node(s);
-            node.back.is_some() || node.input != InputMode::Game
+            !node.back.is_empty() || node.input != InputMode::Game
         })
     }
 
@@ -243,8 +245,13 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
     }
     if input.is_ui_pressed(UiKey::Back) {
         if let Some(s) = state.back_screen(ui) {
-            let action = ui.screen_node(s).back.clone().unwrap_or(Action::Back);
-            run(ui, state, &action, s, out);
+            let actions = match &ui.screen_node(s).back {
+                none if none.is_empty() => vec![Action::Back],
+                some => some.clone(),
+            };
+            for action in &actions {
+                run(ui, state, action, s, out);
+            }
         }
     }
     let Some(s) = state.input_screen(ui) else { return };
