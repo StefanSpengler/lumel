@@ -24,9 +24,17 @@ pub struct Vertex {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<[u32; 3]>,
+    /// Texture coordinates, one per vertex (`[u, v]`, `v` down the image),
+    /// or empty: a mesh without them gets textures projected from its sides.
+    pub uvs: Vec<[f32; 2]>,
 }
 
 impl Mesh {
+    /// True if every vertex has texture coordinates.
+    pub fn has_uvs(&self) -> bool {
+        !self.uvs.is_empty() && self.uvs.len() == self.vertices.len()
+    }
+
     /// The box around all vertices, or `None` for an empty mesh.
     pub fn bounds(&self) -> Option<Aabb> {
         Aabb::around(self.vertices.iter().map(|v| v.pos))
