@@ -139,6 +139,7 @@ pub fn run(
     let mut settings = settings;
     script.settings.apply(&mut settings);
     let still = game.still_scene();
+    let solid = solid_in(&game, &still);
     let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
     let mut failures = Vec::new();
     let mut frames = Vec::with_capacity(script.steps.len() + 1);
@@ -157,7 +158,7 @@ pub fn run(
     replay(&mut game, &mut player, &mut settings, &script.steps, look);
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
-    let flags = motion_of(&still, &frames);
+    let flags = motion_of(&still, &solid, &frames);
     if let Some(path) = &cli.trace {
         write_trace(path, &frames, &script.steps)?;
     }
@@ -205,8 +206,10 @@ pub fn run(
 ///
 /// A walking body moves as its own speed says (a long fall is fast, not a
 /// jump), and is flagged instead if it ends up inside a solid object: it went
-/// through something, a collision bug.
-fn motion_of(still: &Scene, frames: &[Frame]) -> Vec<Flag> {
+/// through something, a collision bug. That exact check replaces the camera
+/// against the box around a solid object (`solid[i]`) while walking: around a
+/// turned wall, that box covers the floor beside it, where the body may walk.
+fn motion_of(still: &Scene, solid: &[bool], frames: &[Frame]) -> Vec<Flag> {
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
     let removed = |i: usize| {
         let name = &still.objects[i].name;
@@ -214,6 +217,11 @@ fn motion_of(still: &Scene, frames: &[Frame]) -> Vec<Flag> {
     };
     let mut flags = motion::check_with(still, &samples, |frame| frames[frame].killed, removed);
     flags.retain(|f| f.kind != "jump" || !walked_there(frames, f.frame));
+    let walking = |from: usize, to: usize| frames[from..=to].iter().all(|f| f.walk.is_some());
+    flags.retain(|f| {
+        let boxed = matches!(f.kind, "inside" | "through") && f.object.is_some_and(|i| solid[i]);
+        !(boxed && walking(f.frame.saturating_sub(1), f.last))
+    });
     let mut since: Option<(usize, &str)> = None;
     for (frame, f) in frames.iter().enumerate() {
         let now = f.walk.as_ref().and_then(|w| w.inside.as_deref());
@@ -231,6 +239,12 @@ fn motion_of(still: &Scene, frames: &[Frame]) -> Vec<Flag> {
     }
     flags.sort_by_key(|f| f.frame);
     flags
+}
+
+/// For each object of `still`, whether the walking body collides with it.
+fn solid_in(game: &Game, still: &Scene) -> Vec<bool> {
+    let solid = |name: &str| game.find(name).and_then(|id| game.get(id)).is_some_and(|t| t.solid.is_some());
+    still.objects.iter().map(|o| solid(&o.name)).collect()
 }
 
 /// Whether the move into `frame` was a walking body's own (no faster than
@@ -470,7 +484,7 @@ mod tests {
         replay(&mut game, &mut player, &mut RenderSettings::default(), &steps, |_, g, p, _, events| {
             frames.push(Frame::of(g, p, events))
         });
-        motion_of(&still, &frames)
+        motion_of(&still, &solid_in(&game, &still), &frames)
     }
 
     #[test]
@@ -495,17 +509,45 @@ mod tests {
             player.camera.position.z = z;
             frames.push(Frame::of(&game, &player, &[]));
         }
-        let through: Vec<_> = motion_of(&still, &frames).into_iter().filter(|f| f.kind == "through").collect();
+        let solid = solid_in(&game, &still);
+        let through: Vec<_> = motion_of(&still, &solid, &frames).into_iter().filter(|f| f.kind == "through").collect();
         assert_eq!(through.len(), 1, "{through:?}");
         assert_eq!((through[0].frame, through[0].last), (2, 3));
         assert!(through[0].detail.contains("'wall'"), "{}", through[0].detail);
+    }
+
+    #[test]
+    fn walking_beside_a_turned_wall_is_not_inside_it() {
+        // A wall turned 45 degrees: the box around it covers the floor beside it.
+        let text = "lumel level 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 0\n  \
+                    size 6 3 0.4\n  turn 0 45 0\nobject coin\n  shape box\n  at 9 1 0\n  collectible\n";
+        let level = lumel::level::parse(text).0;
+        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let still = game.still_scene();
+        let solid = solid_in(&game, &still);
+        // 0.71 m out from the wall's middle (the body 0.15 m clear of its face),
+        // along it: inside the box around it.
+        let along = |player: &mut Player| {
+            let mut frames = Vec::new();
+            for t in [-0.1, -0.05, 0.0, 0.05, 0.1] {
+                player.camera.position = lumel::math::Vec3::new(0.5 + t, 1.6, 0.5 - t);
+                frames.push(Frame::of(&game, player, &[]));
+            }
+            frames
+        };
+        let flying = motion_of(&still, &solid, &along(&mut player));
+        assert!(flying.iter().any(|f| f.kind == "inside"), "flying keeps the box check: {flying:?}");
+        player.set_mode(game.mode());
+        let walking = motion_of(&still, &solid, &along(&mut player));
+        assert!(walking.is_empty(), "{walking:?}");
     }
 
     fn motion_flags(scene: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
         let frame =
             |(&sample, &killed)| Frame { sample, score: 0, events: vec![], killed, removed: vec![], walk: None };
         let frames: Vec<Frame> = samples.iter().zip(killed).map(frame).collect();
-        motion_of(scene, &frames)
+        motion_of(scene, &vec![false; scene.objects.len()], &frames)
     }
 
     #[test]
