@@ -1,6 +1,7 @@
 //! Full-image effects after the pixel pass. They read the finished 8-bit
 //! framebuffer and write a second buffer. Today: [`fxaa`] (anti-aliasing).
 
+use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::target::row_chunks;
 use crate::math::{floor, Vec3};
@@ -84,10 +85,14 @@ fn blend_edge(img: &[u32], width: usize, height: usize, x: usize, y: usize, luma
     let scale = 1.0 / (dir_x.abs().min(dir_y.abs()) + reduce);
     let (dir_x, dir_y) = ((dir_x * scale).clamp(-SPAN_MAX, SPAN_MAX), (dir_y * scale).clamp(-SPAN_MAX, SPAN_MAX));
 
+    // The four samples along the edge, one per lane.
     let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-    let sample = |t: f32| bilinear(img, width, height, cx + dir_x * t, cy + dir_y * t);
-    let near = (sample(1.0 / 3.0 - 0.5) + sample(2.0 / 3.0 - 0.5)) * 0.5;
-    let far = near * 0.5 + (sample(-0.5) + sample(0.5)) * 0.25;
+    let t = F4::new([1.0 / 3.0 - 0.5, 2.0 / 3.0 - 0.5, -0.5, 0.5]);
+    let samples =
+        bilinear4(img, width, height, F4::splat(cx) + F4::splat(dir_x) * t, F4::splat(cy) + F4::splat(dir_y) * t);
+    let sample = |i: usize| samples.lane(i);
+    let near = (sample(0) + sample(1)) * 0.5;
+    let far = near * 0.5 + (sample(2) + sample(3)) * 0.25;
     let far_luma = luma_of(far);
     pack(if far_luma < lo || far_luma > hi { near } else { far })
 }
@@ -111,18 +116,22 @@ fn pack(c: Vec3) -> u32 {
     (ch(c.x) << 16) | (ch(c.y) << 8) | ch(c.z)
 }
 
-/// Blends the 4 pixels around (`x`, `y`); pixel centres are at +0.5.
-fn bilinear(img: &[u32], width: usize, height: usize, x: f32, y: f32) -> Vec3 {
-    let (fx, fy) = (x - 0.5, y - 0.5);
-    let (x0, y0) = (floor(fx), floor(fy));
+/// For each lane, blends the 4 pixels around (`x`, `y`); pixel centres are at +0.5.
+fn bilinear4(img: &[u32], width: usize, height: usize, x: F4, y: F4) -> Vec3x4 {
+    let (fx, fy) = (x - F4::splat(0.5), y - F4::splat(0.5));
+    let (x0, y0) = (fx.map(floor), fy.map(floor));
     let (tx, ty) = (fx - x0, fy - y0);
-    let px = |xi: f32, yi: f32| {
-        let xi = (xi as isize).clamp(0, width as isize - 1) as usize;
-        let yi = (yi as isize).clamp(0, height as isize - 1) as usize;
-        unpack(img[yi * width + xi])
+    let (x0, y0, x1, y1) =
+        (x0.to_array(), y0.to_array(), (x0 + F4::splat(1.0)).to_array(), (y0 + F4::splat(1.0)).to_array());
+    let px = |xs: [f32; 4], ys: [f32; 4]| {
+        Vec3x4::new(std::array::from_fn(|i| {
+            let xi = (xs[i] as isize).clamp(0, width as isize - 1) as usize;
+            let yi = (ys[i] as isize).clamp(0, height as isize - 1) as usize;
+            unpack(img[yi * width + xi])
+        }))
     };
-    let top = px(x0, y0).lerp(px(x0 + 1.0, y0), tx);
-    let bottom = px(x0, y0 + 1.0).lerp(px(x0 + 1.0, y0 + 1.0), tx);
+    let top = px(x0, y0).lerp(px(x1, y0), tx);
+    let bottom = px(x0, y1).lerp(px(x1, y1), tx);
     top.lerp(bottom, ty)
 }
 
