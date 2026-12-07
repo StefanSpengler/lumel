@@ -1,25 +1,117 @@
-//! The renderer: turns a [`Scene`] seen by a [`Camera`] into pixels.
+//! The renderer: turns a [`Scene`] seen by a [`Camera`] into pixels. It is
+//! exact and the reference: the graphics card (`gpu`) draws the same frame.
 //!
-//! One frame, in order (each step is its own module):
-//! 1. the model matrix of every object at the animation time
-//! 2. `shadow`: depth of the scene as seen from the sun (skipped when shadows are off)
-//! 3. `geometry`: move every mesh into place and set up its screen triangles, once
-//! 4. per band of rows, in parallel (`parallel`, `target`): `raster` fills
-//!    triangles with a depth test, `surface` gives each visible pixel its
-//!    base color (images read by `sample`, from the steps `raster` works
-//!    out for textured triangles), `shading` lights the pixels four
-//!    at a time (`lanes`), `color` turns them into 8-bit display colors, then
-//!    `sky` paints the pixels no triangle covered. From here on the image is
-//!    8-bit sRGB.
-//!    A debug [`View`] swaps shading for `debug` colors and the sky for black.
-//! 5. `post`: full-image effects (anti-aliasing) write the output image
-//! 6. `overlay`: if asked, object boxes and index labels on top
+//! One frame, `Renderer::render(scene, camera, time)`, in order (each step is
+//! its own module):
+//! 1. the model matrix of every object at `time`
+//! 2. `shadow`: if shadows are on, the sun's view becomes a `TriangleList`,
+//!    filled depth-only into the shadow map, one band per task
+//! 3. `geometry`: the camera's `TriangleList`. Clipping, culling and
+//!    projection happen once here, not per band
+//! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
+//!    (`parallel`, `target`): clear depth, `raster::fill_quads` every
+//!    triangle of that band with `surface::albedo4`, `shading::shade4` then
+//!    `color::encode4`, four pixels at a time (`lanes`). An object showing an
+//!    image takes `raster::fill_textured` and `surface::textured` instead
+//!    (images read by `sample`; see the `texture` module). A debug [`View`]
+//!    swaps shading for `debug::color`. Then `sky::fill_background` paints
+//!    the pixels nothing covered, four at a time (black in a debug view).
+//!    **From here on the image is 8-bit sRGB**, so effects that need real
+//!    light values (bloom, exposure) belong in `shading`/`color`, not in `post`.
+//! 5. `post`: `fxaa` reads the framebuffer and writes the output image, or a
+//!    plain copy when anti-aliasing is off or a debug view is on
+//! 6. `overlay`: if boxes are on, every object's box and index on top
+//! 7. UI (only with a UI, outside `render`): `ui::frame` turns the laid-out
+//!    screens into a `Frame` (runs of rectangles and of text, in element
+//!    order) and `ui::draw_frame` draws it on the picture (`pixels_mut`, text
+//!    through `text::draw`); the card draws the same frame with
+//!    `GpuRenderer::draw_ui`, same pixels.
 //!
 //! Text goes on afterwards, when the caller asks ([`Renderer::draw_text`]).
+//! [`FrameStats`] returns counts and [`PassTimes`] (ms per step).
+//! [`Renderer::inspect`] draws the same `TriangleList` into an object-id
+//! buffer instead of colors, plus each object alone, to count what is hidden.
 //!
 //! Output pixels are `0x00RRGGBB`. The result is identical for any thread count.
 //! Only [`Renderer`], its settings and stats, and [`View`] are public; the
 //! steps are internal so the compiler flags anything left unused.
+//!
+//! # Files
+//!
+//! - `mod.rs`: Renderer and the frame pipeline, `Renderer::inspect`; public:
+//!   Renderer, RenderSettings, FrameStats, PassTimes, View, Inspection,
+//!   ObjectReport, PixelReport
+//! - `geometry.rs`: vertex stage + triangle setup (clip, cull, project) -> TriangleList
+//! - `raster.rs`: fill / fill_quads: the pixels of one triangle in one band, depth test;
+//!   `raster/edges.rs`: EdgeFn (shared edges watertight: no holes, no double
+//!   pixels), row_span (the exact columns of a row inside a triangle);
+//!   `raster/textured.rs`: fill_textured, TexLane: also each pixel's steps
+//!   across and down (2x2 blocks, like ddx_fine/ddy_fine), for picking mip levels
+//! - `surface.rs`: a pixel's base color from the material's pattern: albedo4
+//!   (plain, checker), textured (images: triplanar in the object's frame, or
+//!   UVs; missing checker), LocalFrame
+//! - `sample.rs`: reading an image like D3D11's trilinear wrap sampler on an
+//!   _SRGB view: srgb_to_linear, usable, level_of_detail, sample, bilinear
+//! - `lanes.rs`: F4, Mask4: four f32 lanes, SSE2 on x86_64 (scalar fallback
+//!   elsewhere), every op the same bits as the one-pixel code; `lanes/vec3.rs`: Vec3x4
+//! - `shading.rs`: lighting: shade4 (four pixels, pure), shade (one pixel, test-only reference)
+//! - `color.rs`: encode4 / encode: HDR -> tone map -> 8-bit sRGB pixel
+//! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
+//! - `shadow.rs`: ShadowMap: build from the sun, soft lookup (four lanes);
+//!   clears only the columns the last build drew into
+//! - `post.rs`: full-image effects on the 8-bit image: fxaa
+//! - `debug.rs`: View (lit, depth, normals, shadow, objects): debug pixel colors, object palette
+//! - `overlay.rs`: numbered object boxes drawn over the finished picture
+//! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
+//! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
+//! - `parallel.rs`: run_each (work on N threads, results in order) on worker
+//!   threads kept alive between passes (falls back to fresh threads if busy), rows_per_band
+//!
+//! # How to add a render step or full-image effect
+//!
+//! 1. A new file here, `pub(crate) mod` above, a step in the list at the top.
+//! 2. Split the work with `Framebuffer::bands` / `split_bands` (color + depth)
+//!    or `row_chunks` + `rows_per_band` (one buffer), and run it with
+//!    `parallel::run_each`, so it stays parallel and deterministic.
+//! 3. A full-image effect needs a source and a destination buffer (see how
+//!    `fxaa` reads `frame.color` and writes `output`).
+//! 4. A `PassTimes` field, added in `PassTimes::divided` and `AddAssign`, in
+//!    `pass_times` in `src/headless.rs`, in `SHOT_KEYS` and `BENCH_KEYS` in
+//!    `tests/cli.rs`, and in the JSON examples in `src/json.rs`.
+//! 5. The same step on the graphics card: a pass in `GpuRenderer::render`,
+//!    its shader in `shaders.hlsl` (its entry in `ENTRIES` in `build.rs` and
+//!    `SHADERS` in `gpu/pipeline.rs`), and a timestamp mark in `gpu/timer.rs`
+//!    if it gets its own time.
+//!
+//! # How to add a debug view
+//!
+//! A `View` variant, its name in `View::ALL` and `name`, its color in
+//! `debug::color`, the same color in `ps_debug` (`shaders.hlsl`) with its
+//! number in `view_mode` (`gpu/constants.rs`), a picture in `PICTURES` in
+//! `tests/pictures.rs`, then accept the new reference picture. `tests/gpu.rs`
+//! covers it on its own.
+//!
+//! # How to add a setting that can be switched on and off (like shadows)
+//!
+//! 1. A `RenderSettings` field and its `Default`.
+//! 2. `src/cli.rs`: a `Cli` field, its default, a `--no-...` match arm, a line
+//!    under `options:` in `USAGE`, the key under `window controls:` in
+//!    `USAGE`, a test.
+//! 3. `src/main.rs`: pass it into `RenderSettings` in `run`, and add it to
+//!    `describe` in `src/headless.rs` (JSON output; then update `SHOT_KEYS`,
+//!    `BENCH_KEYS` and the examples in `src/json.rs`).
+//! 4. A key for it: a `Toggle` variant in `control` (with its key name and
+//!    its flip in `Player::advance`), the key in `TOGGLES` in `src/window.rs`,
+//!    and its state in the window title.
+//! 5. `README.md`: the key table. `tests/render.rs`: `all_on`.
+//!
+//! # When it looks wrong
+//!
+//! - Stripes on lit surfaces (shadow acne) or shadows floating off objects:
+//!   tune `NORMAL_OFFSET` and `DEPTH_BIAS` in `shadow.rs`.
+//! - Something casts no shadow: it is outside the shadow box (`doctor` says
+//!   `outside_shadow_area`; see `scene::environment`).
+//! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod color;
 pub(crate) mod debug;

@@ -3,6 +3,13 @@
 //! mirroring scale, two objects in the same place, the camera inside
 //! something, things beyond the far limit, a sun below the horizon) and says
 //! how to fix each. Pure checks on the scene and camera; nothing is drawn.
+//! Each is a `Warning { kind, object, problem, fix }` from `check`.
+//!
+//! # How to add a doctor check
+//!
+//! One block in `check` with a stable `kind`, a problem that names the
+//! object and a fix, and a test that builds the broken scene.
+//! `the_demo_world_is_healthy` must stay quiet.
 
 use crate::camera::Camera;
 use crate::math::Vec3;

@@ -61,7 +61,62 @@
 //! as its turned box (a ring to stand on). A ball with one size is a ball;
 //! a stretched ball and a model collide as their box.
 //! Numbers are written in their shortest form that reads back to the same
-//! bits, so load then save gives the same bytes.
+//! bits, so load then save gives the same bytes. `lumel help level` prints
+//! every line with its ranges (from `help.rs`).
+//!
+//! Files: `mod.rs` (Level, LevelObject, Property: every keyword and its save
+//! order, Shape, Mode: player walk|fly, Solid, collides_as: the solid rules,
+//! Problem, read, errors), `parse.rs` (lines, comments, header, objects,
+//! checks across objects: names), `values.rs` (the values on one line, with
+//! ranges), `write.rs` (to_text, number, the fingerprint), `build.rs`
+//! (Level -> Scene: shared meshes, models; start/look/orbit cameras;
+//! build_objects: every object with its parts, for `game`; loads the
+//! level's images into `Scene::textures` in `LevelTextures::scene_textures`
+//! order and puts each texture line on its object, white unless colored),
+//! `textures.rs` (LevelTextures: each image once, sorted by path; per object
+//! a Surface: image index + tile, texture None = draw the missing checker;
+//! load_keeping for live reload; the missing_texture and
+//! too_many_texture_sizes warnings), `sounds.rs` (cue checks: duplicate,
+//! unknown_cue, unused_sound; sound files: missing_sound, broken_sound),
+//! `camera.rs` (camera blocks, blend and mouse lines: LevelCamera,
+//! CameraMode, CameraProp with every keyword and its save order; one line's
+//! values; which lines a mode uses; the checks across cameras: names,
+//! triggers, blends), `rig.rs` (Rig: a camera with every default decided,
+//! one line each with its reason; CameraSetup: blend_seconds, the most
+//! specific rule; `Level::camera_setup`), `walk.rs` (walk-level checks: start
+//! inside a solid, nothing under it, models colliding as their box),
+//! `help.rs` (`lumel help level`), and tests: `tests.rs` (round trips, exact
+//! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
+//! lines, warnings, import, fingerprint, read once), `sound_tests.rs` (sound
+//! lines, problems, fingerprint), `camera_tests.rs` (round trip,
+//! fingerprint, defaults, every camera problem).
+//!
+//! # How to add a level property or part
+//!
+//! 1. A `Property` variant with a doc comment, its keyword in
+//!    `Property::KEYWORDS` at the place it should be saved, and the same
+//!    number in `rank` (parts come after `spin`, see `is_part`). If it names
+//!    another object, return that name from `names` (then `check` reports it
+//!    when it is missing). Add it to the format above and to `help.rs` (its
+//!    test fails until the help and the parser name the same words).
+//! 2. Reading: an arm in `property` (`values.rs`) that checks the count of
+//!    words and every range with `limit`, and its form in `usage`. A keyword
+//!    may appear once per object unless `content` in `parse.rs` allows
+//!    repeats (as for `trigger`).
+//! 3. Writing: an arm in `property_text` (`write.rs`) that writes numbers
+//!    with `number` (angles with `degrees`) so it reads back to the same bits.
+//! 4. Using it: in `object_of` (`build.rs`) if it changes the scene; a part
+//!    that acts while the game runs goes into `Thing::new` (`game/mod.rs`)
+//!    and the step (`game/step.rs`), at its place in the step order, with a
+//!    test in `game/tests.rs`; if touching it does something, add it to
+//!    `Thing::touchable`.
+//! 5. Tests in `tests.rs`: add it to `EXAMPLE` (the round trip then covers
+//!    it) and its bad forms to `every_problem_names_its_line_kind_and_fix`.
+//!
+//! A level with `player walk` also gets warnings from `walk.rs` (only such
+//! levels, so fly levels print exactly what they did): `start_inside_solid`,
+//! `nothing_under_start`, and `collides_as_box` for each model or stretched
+//! ball without a `solid` line.
 
 mod build;
 pub mod camera;

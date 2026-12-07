@@ -1,5 +1,6 @@
 //! A first-person camera: a position plus yaw (turn left/right) and pitch
-//! (look up/down). No roll, so the horizon always stays level.
+//! (look up/down). No roll, so the horizon always stays level. Also
+//! `RayBasis`: a screen position -> its view direction.
 
 use crate::math::{Mat4, Vec3};
 

@@ -14,6 +14,59 @@
 //! input: `listen` renders it, `play` checks it, the window plays it.
 //!
 //! Without cues it makes no events and costs nothing.
+//!
+//! # How a game's sound runs
+//!
+//! All of it comes from files (no engine code). Level files and UI files
+//! declare cues with `sound NAME FILE... [options]` (`audio`'s cues; every
+//! option: `lumel help level`), before the first object or screen. Levels:
+//! `music CUE`, and on objects `sound CUE` (played when a collectible, kill
+//! or trigger is touched, at the object) and `emitter CUE` (a voice that
+//! follows the object while it lives). UI files: `press-sound CUE`,
+//! `focus-sound CUE` on buttons, actions `play CUE` and `volume BUS N|+N|-N`
+//! (percent, 0-100); a UI file's cue names are its own. `check` names
+//! unknown cues, missing and broken files; the fingerprint hashes each sound
+//! file (levels without sounds keep theirs).
+//!
+//! [`GameSound`] (on the binary's `Session`) turns a step into events, all at
+//! `step * 800`: `react` after the step (touches, UI sounds, volumes; before
+//! a restart or new level replaces the game), `load` for a new game
+//! (emitters start again, the music goes on if it is the same cue, else
+//! crossfades over 60 steps), `end_step` (listener = the camera seen,
+//! `Game::view`: a level's live camera or the player's eyes; emitters,
+//! fades). The window sends `last_events()` to `Output` (opened with the
+//! first cue only, at the game's frame) and reloads changed sound files into
+//! their own place in the bank (`reload`: a file that won't read keeps its
+//! old sound and is named in the error; music and emitters whose file held
+//! nothing start again once it reads); `play`, `listen` and `inspect` mix the
+//! same steps here (`follow`). `listen` runs through `play::run` (ui-state,
+//! ui and level lines included), so it hears exactly what play does and
+//! fails the same way on a failed `expect`. A touch plays an object's cue
+//! once per step however many parts it has; `sound`/`emitter` lookups take
+//! the exact object name first and fall back to a spawned copy's template
+//! (`name #N`). A music change fades the old music from where it is. Without
+//! cues nothing runs: bench and traces are unchanged.
+//!
+//! Files: `mod.rs` (GameSound: one growing Bank, each file loaded once by
+//! path, cues by Scope: level or UI file N, load for a new game, reload of
+//! changed files, follow = mix here for play/listen/inspect), `step.rs`
+//! (react: touch sounds from game events, UI sound and volume requests;
+//! end_step: listener = camera, emitters, music crossfade, mix), `tests.rs`
+//! (touches, emitters, music kept or crossfaded, UI, reload == render).
+//!
+//! # How to add sound to a game (no engine code)
+//!
+//! Put WAV or QOA files next to the level, declare cues with
+//! `sound NAME FILE...` lines under the header, then `music CUE`, `sound CUE`
+//! on collectibles, kills and triggers, `emitter CUE` on objects; UI files
+//! declare their own cues for `press-sound`, `focus-sound`, `play CUE` and
+//! `volume BUS N`. `check` it, write a run with `expect sound CUE` lines
+//! (`expect sound CUE within N`, `expect silent`), and hear it with
+//! `lumel listen LEVEL --script RUN --out run.wav` (no `--script`: 5 s
+//! standing still; it prints frames, `peak_dbfs`, `rms_dbfs`, `hash`,
+//! `started`, `voices`). `levels/sound.lvl` and `sound-run.txt` show all of
+//! it. The window plays without sound with `--mute` (or `LUMEL_MUTE=1`): a
+//! silent device, the game's sound still runs the same.
 
 mod step;
 #[cfg(test)]

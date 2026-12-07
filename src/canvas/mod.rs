@@ -1,7 +1,8 @@
 //! Plain 2D drawing on `0x00RRGGBB` pixel buffers: lines, filled rectangles,
 //! number labels and pasting one picture into another. Debug overlays and
 //! filmstrips draw with this (and UI text, until real fonts join). Imports
-//! nothing from the rest of the crate.
+//! nothing from the rest of the crate. `font.rs` is the 3x5 label font
+//! (digits, A-Z, a few signs; `has` says which).
 
 pub mod font;
 

@@ -5,6 +5,10 @@
 //! - matrices are row-major and multiply column vectors: `m * v`
 //! - angles are in radians
 //! - colors are `Vec3` in linear RGB (x = red, y = green, z = blue)
+//!
+//! Files: `mod.rs` (these conventions, `floor`: the exact `f32::floor` bits),
+//! `vec.rs` (Vec3, Vec4), `mat.rs` (Mat3, Mat4), `aabb.rs` (Aabb, boxes:
+//! corners, transform, contains, closest point).
 
 mod aabb;
 mod mat;

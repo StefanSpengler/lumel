@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! # a comment
-//! world demo | world stress N   the built-in world it was made in (optional, at the top; demo if left out)
+//! world demo | world stress N | world textured N
+//!                               the built-in world it was made in (optional, at the top; demo if left out)
 //! level FILE.lvl [FINGERPRINT]  or the level file it was made in, relative to the script (optional, at the top);
 //!                               recordings add the level's fingerprint (16 hex digits) and `play`
 //!                               refuses a level that has changed since
@@ -12,8 +13,9 @@
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
 //! mode walk|fly                 start walking or flying (optional, at the top; recordings always say)
-//! walk-state VX VY VZ ground|air COYOTE BUFFER held|free FLOOR
+//! walk-state VX VY VZ ground|air COYOTE BUFFER held|free ON|- PX PY PZ SX SY SZ|-
 //!                               the walking body's exact state (recordings made while walking)
+//! ui-size W H                   the window was resized on the next frame (recordings write it)
 //! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
 //! shadows on|off                also antialias on|off and boxes on|off (optional, at the top)
 //! wait N                        nothing held for N frames

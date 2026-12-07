@@ -14,6 +14,20 @@
 //! The watch also keeps the text of the level running now: a recording
 //! starts from a fresh load of it ([`LevelWatch::fresh`]), and one that a
 //! reload ends gets a copy of it to replay in ([`keep_level_copy`]).
+//!
+//! In the window: a reload keeps the camera and clock
+//! (`Player::restart_clock`) and resets the score, exactly a fresh world
+//! started there (tested); a broken file puts its first error in the title
+//! until fixed. A reload ends a recording: it is saved pointing at a copy of
+//! the old level text, NAME-rec-N.lvl next to the level, so it still replays;
+//! the title says where. R in a level starts a recording from a fresh load of
+//! the running level's text (which also refreshes the fingerprint with the
+//! models as they are now) at the current camera and clock, as `play`
+//! starts. The copies are git-ignored (`*-rec-N.lvl`). Images read again go
+//! into the game with `Game::set_textures`, and the card re-uploads them.
+//! Each image file is read once per start or reload: `level::read_with_images`,
+//! `Game::from_level_with` and `Level::fingerprint_with` share it
+//! (`level::image_reads` counts reads; a test here checks it). (binary only)
 
 use lumel::control::Player;
 use lumel::game::Game;

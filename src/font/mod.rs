@@ -12,6 +12,18 @@
 //! from its bytes, for caches keyed by font.
 //!
 //! `raster.rs` draws one outline at an exact pixel size as coverage (no hinting).
+//!
+//! Files: `mod.rs` (Font: parse/load, shared and cheap to clone, id = FNV-1a
+//! of the file; metrics, glyph, advance, kerning, outline), `read.rs`
+//! (bounds-checked big-endian reads: every table read goes through it),
+//! `cmap.rs` (formats 12 and 4 -> sorted runs), `glyf.rs` (Outline from
+//! loca and glyf, composites at most 8 deep; segments: quadratics, implied
+//! on-points), `kern.rs` (Kerning: GPOS pair adjustment, formats 1, 2 and
+//! extension, under `kern`, else the kern table format 0), `raster.rs`
+//! (rasterize: exact area coverage of quadratic outlines, cut at every pixel
+//! edge, an integral per piece, a running sum per row; f64 + - * / sqrt floor
+//! only), `tests.rs` + `tests/writer.rs` (a TrueType writer), `tests/broken.rs`
+//! (errors, fuzz).
 
 mod cmap;
 pub mod glyf;

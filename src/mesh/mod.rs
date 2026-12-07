@@ -6,8 +6,32 @@
 //! point outward. The renderer culls back faces, so a shape with the wrong
 //! winding turns invisible. [`Mesh::inward_triangles`] finds such triangles.
 //!
-//! Built-in shapes live in `shapes.rs`, the .obj loader in `obj.rs`; both add
-//! constructors to [`Mesh`].
+//! Built-in shapes live in `shapes.rs`, the .obj loader in `obj.rs` (it keeps
+//! `vt` if every corner has one); both add constructors to [`Mesh`]. A mesh
+//! has one UV per vertex or none; `bounds`, `fit` and `inward_triangles` are
+//! here.
+//!
+//! A shape is invisible when its winding is reversed
+//! ([`Mesh::inward_triangles`] lists the bad triangles; `doctor` reports it),
+//! or when it is behind the camera or beyond `camera.far` (`inspect` shows 0
+//! `visible_pixels`).
+//!
+//! # How to add a shape
+//!
+//! 1. Add `pub fn name(...) -> Mesh` to `impl Mesh` in `shapes.rs`, centred
+//!    on the origin, winding and normals as above.
+//! 2. Add it to the tests at the bottom of `shapes.rs`:
+//!    `built_in_shapes_face_outward`, `triangle_counts`,
+//!    `every_index_points_at_a_vertex`.
+//! 3. To use it in level files: a `Shape` variant (`level/mod.rs`), its
+//!    words in `shape` (`level/values.rs`) and `shape_text`
+//!    (`level/write.rs`), its mesh in `mesh` (`level/build.rs`), a line in
+//!    the format doc at the top of `level/mod.rs` and in `level/help.rs`.
+//! 4. To show it, add an object to `levels/demo.lvl` above the floor (its top
+//!    comment says where the open floor is), or to a level of your own.
+//! 5. Verify, then `shot out.png --frame name` and look. Adding an object to
+//!    the demo changes the reference pictures: look at the new ones, then
+//!    accept them.
 
 mod obj;
 mod shapes;

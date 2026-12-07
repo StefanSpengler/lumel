@@ -16,6 +16,64 @@
 //! camera pulls it in at once and holds it there `hold` seconds; then it
 //! moves back out over `ease-out` seconds. Being sent back to the start
 //! cuts.
+//!
+//! # How cameras work
+//!
+//! A level without `camera` lines is seen from the player's eyes, exactly as
+//! before (no cameras, no body; `tests/fly.rs` and the walk pins hold). With
+//! them (`levels/camera.lvl`; the lines: `lumel help level`), the player
+//! still moves as always and `Player::camera` stays the eyes (walking,
+//! touches, the motion check and traces use it); the view is the live
+//! camera's (`Game::view`), placed here after every step (also while paused)
+//! from step state only.
+//!
+//! - **Which one**: the highest priority (ties: first in the file) at the
+//!   start; a switch (`trigger camera NAME`, the UI action `camera NAME`, a
+//!   script's `use-camera NAME`, `Game::use_camera`) makes another live at
+//!   the next camera step. A blend goes from the view as it was, over
+//!   `blend FROM TO SECONDS` (the most specific rule; default 0.5 s), eased,
+//!   in orbit space (`view.rs`: pivot, yaw, pitch, distance, shoulder, fov);
+//!   0 cuts. While blending, the swing is swept from its pivot and kept on
+//!   the pivot's side of walls (into a room through its door, not through
+//!   the wall).
+//! - **Modes**: first-person (the eyes), orbit (behind the target's feet +
+//!   `height`, turned by the player's yaw and pitch), top-down (an orbit at
+//!   its own fixed pitch), fixed (`at`, looking at a point or an object's
+//!   centre). First-person and orbit set the player's look limits
+//!   (`Player::pitch_limits`; the default, ±1.5, changes nothing) and an
+//!   optional start pitch on going live.
+//! - **Walls**: a ball of `collide` radius swept from the pivot to the wanted
+//!   spot (`collision::sweep` against `Solids`, skipping `see-through`
+//!   objects and the target itself): in at once, held `hold` s, out at full
+//!   length per `ease-out` s. `smooth` is a critically damped follow of the
+//!   pivot (half-life).
+//! - **Body**: the player's body (`body.rs`, a ball stretched to the walking
+//!   capsule, the scene's last object, never solid) is hidden while the view
+//!   is within `fade-near` of it: hiding is exact on both renderers, a fade
+//!   would need blending neither has.
+//! - **Frames**: the window blends [`Cameras::before`] and `now` between
+//!   steps; the mouse's own turn shows whole at once (`mouse_look.rs`). A
+//!   kill or a fall cuts.
+//! - **Mouse**: raw counts (WM_INPUT; pixels until they arrive) times the
+//!   level's `mouse` line (degrees per count, invert-y), or the UI's
+//!   `sensitivity N` / `invert-y on|off` actions (kept by the `Session`).
+//!   Recordings store the resulting turns, so replays need no mouse settings.
+//!
+//! What agents read: `shot`/`inspect --level L --camera NAME`, `inspect`'s
+//! `live_camera`, the trace's `live_camera`/`view`, the camera `expect`
+//! lines (`lumel help play`), and `tests/camera_speed.rs` (ignored: the
+//! camera's cost a step).
+//!
+//! # How to add cameras to a level (level files only, no code)
+//!
+//! 1. Above the first object: `camera NAME` blocks with `mode` and what that
+//!    mode uses (`check` warns `unused_camera_line` for the rest), `blend`
+//!    lines, a `mouse` line if the default sensitivity doesn't suit.
+//! 2. Switches: a part `trigger camera NAME` on a mat (`solid off`), a UI
+//!    button `press camera NAME`, or `use-camera NAME` in a script.
+//! 3. `check` until 0 errors; `shot out.png --level L --camera NAME` (and
+//!    `--gpu`) for each camera and look; a play script with `expect camera`,
+//!    `expect camera-distance`, `expect target-visible` proves the switches.
 
 use super::view::{ease, Follow, Pose};
 use super::{Game, ObjectId};

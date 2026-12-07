@@ -12,6 +12,16 @@
 //! waits for the monitor, so the processor sleeps between frames instead of
 //! spinning. `--seconds N` closes after N seconds and prints a JSON report.
 //!
+//! In detail: wait until the swap chain can take a frame
+//! (`wait_for_window`: at most one frame queued, so input is read as late as
+//! possible), handle messages, advance `Player` in fixed 60 Hz steps, draw the
+//! frame blended between the last two steps (the blending never feeds back),
+//! then `present` with vsync. `--cpu` waits right before `present` instead
+//! (waiting first would make its 16 ms frames miss every other refresh).
+//! Minimized, it waits for the next message instead of drawing; fully covered
+//! (present reports occluded), it sleeps 16 ms between frames. The level's
+//! live-reload poll is in this loop, never in the step.
+//!
 //! Sound: once the game has a cue, each step's sound events go to the live
 //! device ([`Output`]; silent with `--mute` or `LUMEL_MUTE=1`), committed
 //! through the step's end. A world without sounds never opens the device.

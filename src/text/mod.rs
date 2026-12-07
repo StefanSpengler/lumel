@@ -13,6 +13,45 @@
 //! ([`Glyphs`] keeps them); `draw.rs` blends text over a finished picture
 //! with integer math that the graphics card repeats exactly (see [`draw()`]).
 //!
+//! The engine ships no font: a game loads its own `.ttf` (`Font::load(path)`,
+//! `Font::parse(bytes)`), as many as it likes; `Font::id` (FNV-1a of the
+//! bytes) keys caches. Pictures and tests use `levels/fonts/strokes.ttf`,
+//! made in code by `tests/font_file.rs`.
+//!
+//! - **Lay out**: `layout(&font, px, text, max_width, align)` -> [`Layout`]
+//!   (`px` = em size in pixels). `Layout::size()` = (widest line, height) for
+//!   sizing; `glyphs` are pen positions on whole pixels from the block's
+//!   top-left, `lines` their baselines and widths. Unit-to-pixel maths is
+//!   `units * px / units_per_em` in f64 (exact for whole sizes). A character
+//!   the font lacks draws glyph 0 if it has an outline, else `MISSING` (a
+//!   hollow box).
+//! - **Draw**: [`Glyphs`] (keep one; every (font, px) atlas, each glyph baked
+//!   once) and a list of `TextDraw { layout, x, y, color: 0xRRGGBB, alpha }`,
+//!   drawn in order over the finished picture (after post and boxes):
+//!   `Renderer::draw_text(&mut glyphs, &items)` (CPU, after `render`) or
+//!   `GpuRenderer::draw_text(&mut glyphs, &items)?` (after `render` or
+//!   `show_pixels`, before `present`/`pixels`). The rule (`draw.rs`): within
+//!   one draw, glyph coverage adds up per pixel, capped at 255;
+//!   `k = (sum * alpha + 127) / 255`; each 8-bit sRGB channel becomes
+//!   `(c*k + d*(255-k) + 127) / 255`. The card does the same integer maths
+//!   (`ps_text`; sums in an R32_FLOAT target with additive blending, which is
+//!   exact for whole numbers), so text matches the CPU to the bit:
+//!   `tests/text.rs` asserts 0 differing pixels on the card and on WARP.
+//!   Frames without text never touch the text pass.
+//! - **Real shaping later** replaces only `shape::shape` (1 char -> 1 glyph
+//!   plus kerning today); wrapping, alignment and drawing read its output.
+//!
+//! Files: `mod.rs` (layout -> Layout: glyphs on whole pixels, lines, size();
+//! greedy wrapping, alignment, line height from hhea), `shape.rs` ("shape
+//! this run": 1 char -> 1 glyph, kerning; `MISSING`, the engine's box for a
+//! character the font lacks), `atlas.rs` (Atlas: one per font + pixel size,
+//! glyphs baked on first use, shelves, version; Glyphs: every atlas),
+//! `draw.rs` (TextDraw, quads, draw: the blend rule), `tests.rs` (positions,
+//! wrapping, alignment, the box, atlas, blending by hand).
+//! `tests/text_speed.rs` (ignored) times font parsing, atlas baking at 18, 32
+//! and 64 px, layout and the CPU draw of a paragraph (`LUMEL_SPEED_FONT=FILE`
+//! for another font).
+//!
 //! ```no_run
 //! use lumel::font::Font;
 //! use lumel::text::{self, Align, Glyphs, TextDraw};

@@ -2,6 +2,33 @@
 //! those meshes in the world with a material, and the [`Environment`] (sun,
 //! sky, fog). Nothing here knows how drawing works; that is the `render`
 //! module's job.
+//!
+//! Files: `mod.rs` (Scene with its textures as `Vec<Arc<Texture>>`, Object
+//! with its name, MeshId, object_bounds, label, find), `material.rs`
+//! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
+//! Missing; Checker), `environment.rs` (sun, sky, fog, the shadow box:
+//! shadow_view, in_shadow_box).
+//!
+//! Something that casts no shadow is outside the shadow box (`doctor` says
+//! `outside_shadow_area`): see `shadow_center`, `shadow_radius`,
+//! `SHADOW_LIGHT_DISTANCE` and `SHADOW_DEPTH_RANGE` in `environment.rs`. A
+//! bigger radius covers more but makes shadows blurrier.
+//!
+//! # How to add a material property
+//!
+//! 1. Add the field with a doc comment to `Material` in `material.rs` and set
+//!    it in every constructor (they are `const fn`).
+//! 2. Use it in `shading::shade4` (`render/shading.rs`) and in the test-only
+//!    one-pixel `shade`, the same maths in the same order: tests compare the
+//!    two bit for bit. Keep both pure.
+//! 3. Test it in `shading.rs` by comparing two shaded results.
+//! 4. The graphics card: no spare slot is left in `Instance`
+//!    (`gpu/constants.rs`; images use albedo.w, checker and pick.w). Add a
+//!    float4 to `Instance`, fill it in `Instance::new`, add the matching
+//!    `instance(...)` element in `scene_elements` (`gpu/pipeline.rs`), and in
+//!    `shaders.hlsl` add it to `Instance`, `SceneOut` and `material_of`. Fix
+//!    the size in `layouts_match_the_hlsl_constant_buffers`. `tests/gpu.rs`
+//!    must still pass.
 
 mod environment;
 mod material;

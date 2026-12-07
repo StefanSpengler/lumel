@@ -18,6 +18,28 @@
 //! the earliest hit, then the lowest index; f32 math in a fixed order, no
 //! hashing, nothing that depends on threads. So the same moves give the
 //! same results on any machine.
+//!
+//! Files: `mod.rs` (Capsule: the body, radius 0.35, height 1.8, eyes 1.6;
+//! Shape: Box, Sphere, Rect from an Object; CollideAs; `CONTACT_EPS`, 0.001 m;
+//! separation/overlaps; Broadphase + brute_force), `distance.rs` (exact
+//! closest points, segment to box, no iteration), `sweep.rs` (sweep /
+//! sweep_all: first touch by exact formulas for ball, side, face, edge,
+//! corner; ties to the earliest then the lowest index), `push.rs` (push_out:
+//! deepest first, 4 tries, else Squeezed), `bvh.rs` (Bvh: a tree of boxes),
+//! `grid.rs` (Grid: cells over x/z; both are a Broadphase), `solids.rs`
+//! (Solids: one Bvh over each solid's reach, the box it can never leave
+//! while spinning or sliding; exact shapes per query at the step's time),
+//! `slide.rs` (move-and-slide, pure: first_hit, slide with an across and an
+//! up-down pass, step_up, ground: the 0.05 m probe, footing: the most upward
+//! face at edges), `carry.rs` (what a moving or spinning platform does to a
+//! point), `body.rs` (Body: capsule + velocity; Ground: what the walker
+//! stands in, solids, shapes, objects, `Game` is one and NoGround is empty;
+//! `Body::walk`: carry, squeeze (push out, else back to the last safe place),
+//! across, up/down, probe), `tests.rs` (edges, corners, touching, sweeps
+//! against stepping, push-out, both broadphases against brute force),
+//! `walk_tests.rs` (one test per walking behaviour: steps, slopes, corners,
+//! platforms, squeezes, 1,200 steps twice the same). Query speed per
+//! broadphase: `cargo test --release --test collision_speed -- --ignored --nocapture`.
 
 mod body;
 mod bvh;

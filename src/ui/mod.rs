@@ -63,6 +63,62 @@
 //! 0 to 100; each bus starts at 100).
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
+//! `lumel help ui` prints every line, with ranges (from `help.rs`).
+//!
+//! Files: `mod.rs` (UiFile, Element, Kind, Prop: every keyword and its save
+//! order, Action, VALUES, read), `parse.rs` (lines, header, fonts, elements,
+//! checks: names, fonts, neighbours in the same screen), `props.rs` (one
+//! line's values), `write.rs` (to_text, a byte-for-byte round trip),
+//! `build.rs` (Ui: nodes with every property resolved, screens, fonts,
+//! files; `across`: screen names over all of a level's UI files;
+//! `level_fingerprint`: level + UI files + font bytes + levels a
+//! `level FILE` action loads, a level with no `ui` line unchanged),
+//! `layout.rs` (layout: authored at 1920x1080, one scale; `{fps}` sized as 3
+//! digits so the frame rate never moves a hit area; Laid, Values),
+//! `state.rs` (UiState: screen stack, focus, paused, text size, size, taken
+//! keys; to_words and from_words for scripts; advance: the UI, then
+//! `game::advance` unless paused; `input ui` gives the game no keys, toggles
+//! or turns; a held key the UI took stays away until let go; a step's
+//! `resize` sets the size; focus by direction, actions, Request), `draw.rs`
+//! (Quad, blend: the 8-bit rectangle rule, paint, Frame: Parts, runs of
+//! panels and of text in element order: fill, text, children; frame,
+//! draw_frame on the CPU), `text_adapter.rs` (the one place UI text meets
+//! `text`: fonts read with `font::Font`, `text::layout` at the final px; a
+//! missing or broken font file draws boxes, a built-in no-glyph font stands
+//! in), `help.rs` (`lumel help ui`), `tests.rs` (round trip, every problem
+//! kind, layout, focus, routing, mouse), `sound_tests.rs` (sound lines,
+//! press-sound/focus-sound, play/volume actions, their problems, and the
+//! Request::Sound/Volume a step makes). `tests/ui_gpu.rs` draws a UI frame on
+//! the card and WARP against the CPU: 0 differing pixels.
+//!
+//! # How to add a menu or HUD to a game (no engine code)
+//!
+//! 1. Write `my.ui` next to the level: `lumel ui 1`, then `font NAME FILE.ttf`
+//!    lines (the game's own fonts; there is no built-in one), then `screen`
+//!    blocks with `text`, `button`, `panel` and `image` children
+//!    (`lumel help ui`; `levels/menu.ui` and `levels/hud.ui` show most of
+//!    it). Use `min-width`/`min-height` rather than fixed sizes where text
+//!    sits, so screens grow with the text-size setting; `share whole` on a
+//!    row makes its `grow 1` buttons equal.
+//! 2. Add `ui my.ui` to the level above the first object (or run it with
+//!    `--ui my.ui`, more than once for several).
+//! 3. `check my.lvl` (and `check my.ui`) until 0 errors; `shot out.png
+//!    --level my.lvl --show SCREEN` (and `--gpu`) for each screen and look;
+//!    `inspect --level my.lvl --show SCREEN` for exact rectangles.
+//! 4. A play script with `press down`, `press enter`, `click PATH`,
+//!    `ui-size W H` (the window was resized; recordings write it),
+//!    `expect focus PATH`, `expect visible NAME`, `expect text PATH "TEXT"`
+//!    proves it works.
+//!
+//! # How to add a UI keyword or action
+//!
+//! 1. A `Prop` (or `Action`) variant here with its keyword in `KEYWORDS`
+//!    (the order is the save order), which kinds take it, and a line in the
+//!    format above; read it in `props.rs`, write it in `write.rs`, and add
+//!    its line to `help.rs` (its test fails until the help and the parser
+//!    name the same words).
+//! 2. Resolve it in `build.rs` (`Node`), use it in `layout.rs`, `state.rs` or
+//!    `draw.rs`. Tests in `tests.rs`: the round trip and its problems.
 
 mod build;
 mod draw;

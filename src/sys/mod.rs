@@ -5,6 +5,27 @@
 //! device changes (`audio_watch`) and the sound thread's helpers (`audio_thread`). Only declarations, constants and thin wrappers
 //! live here, checked against the Windows 10 SDK headers; nothing about
 //! drawing. Windows only. Imports nothing from the crate.
+//!
+//! The engine has no dependencies, so a Windows function or COM method it
+//! needs gets added here: vtable slots and struct layouts from the Windows
+//! SDK headers, each slot number commented. When the card draws garbage,
+//! compare these layouts and slot numbers against the headers first.
+//!
+//! Files: `com.rs` (Com: an owned COM pointer, AddRef/Release; `com_call!`:
+//! call a vtable slot; Guid), `win32.rs` (user32/kernel32 functions and
+//! constants for the window, process CPU time), `wasapi.rs` (Enumerator:
+//! default output; Device: name; Stream: shared mode, float stereo 48 kHz,
+//! IAudioClient3 small periods if the engine mixes that, else
+//! AUTOCONVERTPCM with a 20 ms buffer; room, write), `audio_watch.rs`
+//! (DefaultOutputWatch: an IMMNotificationClient that flags default-output
+//! changes), `audio_thread.rs` (ComThread, ProAudio: avrt scheduling, Event
+//! handles, wait_any), `d3d11/` (`mod.rs`: formats, flags, descriptor
+//! structs, typed handles like Buffer and Texture2d; `device.rs`:
+//! create_device, Device: resources, shaders, states, debug messages;
+//! `context.rs`: Context: draw calls, state binding, map, queries), `dxgi.rs`
+//! (adapter_name, SwapChain: window output, present, resize, back buffer),
+//! `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
+//! checks it matches build.rs).
 
 #[macro_use]
 pub mod com;

@@ -13,6 +13,13 @@
 //! a press counts for `jump_buffer` seconds before the body can jump, and the
 //! body can still jump for `coyote_time` seconds after leaving the ground.
 //! Timers are whole steps (60 a second), so their edges are exact.
+//!
+//! # How to tune walking
+//!
+//! Change a default in `WalkSettings::default`, keeping its one-line reason
+//! true, then fix the numbers the tests in `walk/tests.rs` work out by hand
+//! (each says how). A new behaviour: a field with its reason, its maths in
+//! [`step`] (pure, no clock), and one test that pins its edges in whole steps.
 
 use super::STEPS_PER_SECOND;
 use crate::math::Vec3;

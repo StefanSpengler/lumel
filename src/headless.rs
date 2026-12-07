@@ -1,5 +1,6 @@
-//! The headless commands. Each prints exactly one JSON line on stdout; the
-//! key order of every line is pinned by `tests/cli.rs`.
+//! The headless commands `shot`, `bench`, `inspect`, `doctor` and `diff`.
+//! Each prints exactly one JSON line on stdout (what each key means: the
+//! notes in `json.rs`); the key order of every line is pinned by `tests/cli.rs`.
 
 use crate::cli::ShotText;
 use crate::json::{self, JsonLine};

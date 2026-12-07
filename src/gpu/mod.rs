@@ -18,6 +18,79 @@
 //! The CPU renderer stays the exact reference: the same scene, camera and
 //! settings give a picture within a few levels of it (tests/gpu.rs). Every
 //! pass is timed on the card ([`GpuRenderer::times`]). Windows only.
+//!
+//! # The frame in detail
+//!
+//! `GpuRenderer::render(scene, camera, time)`. The CPU uploads new meshes
+//! once (`meshes.rs`), fills the frame constant buffer, culls every object's
+//! sphere against the camera's and the sun's view volumes, and writes all
+//! visible instances into one buffer with one map (`instances.rs`). Each mesh
+//! is then one `DrawIndexedInstanced` per pass (StartInstanceLocation picks
+//! its slice). No heap allocation per frame (a test counts them). Meshes stay
+//! on the card while `Scene::meshes_id` stays the same; another scene (a
+//! reloaded level) or an added mesh uploads them again and resets the
+//! instance cache.
+//!
+//! 1. shadow: every shadow-casting object inside the sun's box, depth only,
+//!    into a 2048x2048 map (`vs_shadow`), with the same light matrix as the
+//!    CPU (`render::shadow::sun_projection`).
+//! 2. scene: every object in view with `vs_scene` and `ps_lit` (the same
+//!    lighting as `shading::shade`, 16 shadow samples like `ShadowMap`) or `ps_debug`.
+//! 3. sky: one screen-sized triangle at the far plane (`ps_sky`), drawn only
+//!    where depth is still empty; skipped in debug views (they stay black).
+//! 4. post: `ps_fxaa` (a port of `post::fxaa`) or `ps_copy` into the output:
+//!    a window's swap chain or an offscreen texture that `pixels()` reads back.
+//! 5. overlay: the boxes as quads from `render::overlay::boxes`.
+//!
+//! Images: `textures.rs` uploads the scene's images once (again when
+//! `Scene::textures` holds other `Arc`s), one array per (width, height, mip
+//! count), and binds them every scene pass; each instance carries its
+//! pattern, tile, layer and group (`Instance::new`), so a mesh is still one
+//! draw. Matrices are uploaded as they are (`row_major` in HLSL). The vertex
+//! shaders turn OpenGL-style clip z into Direct3D's with `z = (z + w) / 2`.
+//! Triangles are counter-clockwise like the CPU (`FrontCounterClockwise`),
+//! and screen-sized triangles draw with culling off.
+//!
+//! # Files
+//!
+//! - `mod.rs`: GpuRenderer (headless or for a window), the frame's passes, present, pixels
+//! - `shaders.hlsl`: every shader: scene, shadow, sky, FXAA, debug views, overlay, text, UI
+//! - `constants.rs`: FrameConstants, Instance (per-object data), placement:
+//!   byte-exact mirrors of the HLSL
+//! - `pipeline.rs`: shader bytecode embedded from build.rs (SHADERS), input
+//!   layouts, fixed states, buffers
+//! - `cull.rs`: Frustum (sphere against view-volume planes), object_radius
+//! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
+//! - `targets.rs`: SceneTargets (color + depth), ShadowTarget, Output (window
+//!   or offscreen), read back
+//! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
+//!   radius per MeshId, uploaded once
+//! - `textures.rs`: GpuTextures: one sRGB Texture2DArray per image size
+//!   (t2..t17, at most 16), each image's (group, layer), the sizes (b1), the
+//!   trilinear wrap sampler (s0)
+//! - `overlay.rs`: the boxes overlay as quads (same lines and labels as `render/overlay.rs`)
+//! - `text.rs`: GpuText: text::quads drawn by ps_text_zero/add (coverage
+//!   target) and ps_text (blend over a copy of the picture); R8_UINT atlases,
+//!   uploaded again by version
+//! - `timer.rs`: GPU timestamps per pass -> PassTimes
+//! - `ui.rs`: draw_ui: a ui::Frame's parts in order, panels as alpha-blended
+//!   rectangles (vs_ui/ps_ui) and text through draw_text: the same pixels as the CPU
+//!
+//! # When it goes wrong
+//!
+//! - `tests/gpu.rs` fails: the message names the view and how many pixels
+//!   differ. `shot a.png --view NAME`, `shot b.png --view NAME --gpu`, then
+//!   `diff a.png b.png --out red.png` and look at where. Usually the shader
+//!   and the Rust code no longer do the same maths, or a constant buffer
+//!   field moved on one side only.
+//! - The card draws nothing or garbage: run with `LUMEL_GPU_DEBUG=1` (needs
+//!   the Windows "Graphics Tools" optional feature; messages print to stderr
+//!   as `gpu ...`). A shader that doesn't compile fails `cargo build` (the
+//!   build script names the entry and line). Compare struct layouts and
+//!   vtable slot numbers in `sys` against the Windows SDK headers.
+//! - No graphics card or a broken driver: the renderer falls back to WARP by
+//!   itself (`adapter` says "Microsoft Basic Render Driver"); `--software`
+//!   forces it.
 
 mod constants;
 mod cull;

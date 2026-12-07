@@ -2,7 +2,7 @@
 //! window (the player, then the world), checks the script's `expect` lines
 //! and the camera path (the motion check), prints one JSON line, and can
 //! write a trace (one JSON line per frame, with the world's events) and a
-//! filmstrip.
+//! filmstrip. `replay` is shared with the window's test.
 
 use crate::cli::Cli;
 use crate::headless::xyz;

@@ -4,7 +4,56 @@
 //! `script` reads input scripts and `record` writes them; `expect` holds a
 //! script's checks on the world; `motion` checks a run for jumps, snaps and
 //! passing through objects. `walk` is how walking feels (pure maths) and
-//! `walking` the walk mode's body, which G switches to.
+//! `walking` the walk mode's body, which G switches to (its notes say how
+//! walking works). `help` is `lumel help play`.
+//!
+//! # Moving the camera
+//!
+//! Input becomes one `Input` per step (60 a second). `Player::advance`
+//! applies it: settings toggles first, then turning and moving
+//! (`move_camera`), then the clock. The window (`src/window.rs`), `play`
+//! (`src/play.rs`) and replays all go through it, which is why a recording
+//! replays bit for bit. Turns are whole thousandths of a degree so script
+//! text is exact.
+//!
+//! A recording also saves the render settings it starts with and the world
+//! (`world demo`, `world stress N` or `world textured N`; no line means demo; `Script::world`,
+//! `WorldTag` in `script.rs`, `World::tag`/`from_tag` in `demo.rs`), or the
+//! level (`level FILE`, the path as given to `--level`, read relative to the
+//! script's folder; `Script::level`). `play` builds the script's world or
+//! level; `play --scene`/`--level` only apply to a script without such a
+//! line, and a mismatch exits 2 (`place_of_script` in `main.rs`).
+//! Recordings end the level line with the level's fingerprint
+//! (`level FILE 3fad0bd5488b373b`, `Level::fingerprint` in `level/write.rs`:
+//! 64-bit FNV-1a of the level saved in the fixed order without comments,
+//! pinned by a test, then the bytes of each model file it uses, once per
+//! path in path order, then the same for each texture image, then each sound
+//! file); `play` exits 2 when the file's fingerprint differs, naming the
+//! file and both. Hand-written scripts leave it out and play any version.
+//! Recordings also always say `mode walk|fly`, and when walking the body's
+//! exact state (`walk-state ...`). Anything else that changes what a replay
+//! shows must be saved in the script header too (`StartSettings`,
+//! `Script::to_text`). The window shows frames blended between the last two
+//! steps; that blending never feeds back.
+//!
+//! Files: `mod.rs` (Input: one step; Key, Toggle, UiKey, Player: camera +
+//! clock; the fixed step), `script.rs` (reading input scripts,
+//! StartSettings, split_comment), `record.rs` (writing them), `expect.rs`
+//! (expect lines), `motion.rs` (the motion check: jump, snap, inside,
+//! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
+//! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
+//! walk, the only one, `level` re-exports it; Walker: the walking body, feel
+//! and `collision::Body::walk`; the walk-state header line), `help.rs` (the
+//! script format for `lumel help play`).
+//!
+//! # How to change how the camera moves
+//!
+//! Only `Player::advance` / `turn_camera` / `fly` here. Old recordings then
+//! replay differently; that is fine, but `tests/fly.rs` then fails:
+//! regenerate its pinned files on purpose (`play SCRIPT --trace T.jsonl` from
+//! the crate folder, the trace path in the play line replaced by TRACE). A
+//! replay that drifts from what was recorded means something changes the
+//! camera outside `Player::advance`, or reads the clock or frame time inside it.
 
 pub mod expect;
 pub mod help;

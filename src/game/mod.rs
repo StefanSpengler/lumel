@@ -6,6 +6,51 @@
 //! rebuilds when objects come, go or start and stop moving. Spin and slides
 //! are functions of the clock, so a frame between two steps is an
 //! in-between picture of the same state.
+//!
+//! # How the world runs
+//!
+//! An `ObjectId` is a slot index plus a generation, so a removed object's ID
+//! never finds a newer one. The window, `play` and `bench` all call
+//! [`advance`]: first `Player::advance`, then, unless paused (P pauses the
+//! world too; decided by the flag, since the f32 clock stops showing single
+//! steps past about 524,288 s), one step, then the cameras (`cameras.rs`,
+//! its notes say how they work).
+//!
+//! One step, in this order (`step.rs` has the details): touches in slot
+//! order (the player's 0.4 m sphere, or walking the body grown by 0.05 m,
+//! entered an object's box this step; staying inside does nothing more);
+//! then per touched object: collect, each trigger, a kill queued; then
+//! spawners due this step (every N steps, below their maximum, template
+//! still alive); then removals, then new copies ("TEMPLATE #N"), then the
+//! kill (back to the start, score kept). Templates are neither drawn nor
+//! touched. `Object` must stay at most 128 bytes (a test): 8 bytes more made
+//! the stress world 25% slower on the graphics card, so rare fields go behind
+//! a `Box`. Only touchable things and spawners are looked at each step
+//! (`Game::active`), so plain objects cost the step nothing. `check` warns
+//! `shared_template` when two spawners copy one template, since their copies
+//! would get the same names.
+//!
+//! `expect` lines in a play script (`lumel help play`) are checked after
+//! the step they follow (`expect near` measures from the eyes to the object's
+//! exact shape, `Game::shape_of`). `use-camera NAME` asks for that camera
+//! before the next frame. `expect gone` fails for a name no object ever had
+//! (a typo; `Game::ever_had`). `play`'s motion check skips the move into a
+//! frame where a kill sent the player back (`motion::check_with`), for every
+//! flag kind, and runs on `Game::still_scene` (no touchables or movers); a
+//! target of `trigger remove` is solid until the step whose events remove it
+//! (`play::motion_of`).
+//!
+//! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
+//! remove, the drawn Scene; Thing: an object and its parts; summary),
+//! `step.rs` (advance: player, then the world's step, then the cameras; the
+//! step order; Event), `cameras.rs` (Cameras: the live camera, switches,
+//! blends, follow, wall pull-in with hold and ease-out, see-through, look
+//! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
+//! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
+//! a half-life; pure), `body.rs` (the player's body in levels with cameras:
+//! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
+//! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
+//! each tie-break, same inputs same world).
 
 mod body;
 #[cfg(test)]

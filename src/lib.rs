@@ -38,6 +38,94 @@
 //!   as Direct3D 11 passes with shaders in `gpu/shaders.hlsl`
 //! - `sys`      hand-written bindings to Windows: the window, Direct3D 11, DXGI
 //!   and the shader compiler (Windows)
+//! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
+//!   next to its parser
+//!
+//! Each module's own doc (its `mod.rs`, or the file) says what it owns, lists
+//! its files, and holds its notes and recipes ("# How to ..."). The binary
+//! (`main.rs` and the files it declares) has the commands; `json.rs` there
+//! says what each command prints.
+//!
+//! # Imports
+//!
+//! A module may only import modules that come before it in this chain:
+//! `math`, `mesh`, `texture`, `scene`, `collision`, `camera`, `font`, `text`,
+//! `canvas`, `render`, `doctor`, `framing`, `control`, `level`, `game`, `ui`,
+//! `sound`, `demo`, `gpu`, then the binary files. `png`, `compare`, `font`,
+//! `sys` and `help` import nothing from the crate, except that `texture` also
+//! imports `png`; `text` imports only `font`. `audio` imports only `math`
+//! and `help` (and `sys` for its device), so any module may import it
+//! (`level` and `ui` do, for the `sound` line). Any module may import `help`.
+//! Tests may import anything.
+//!
+//! # Same input, same pixels
+//!
+//! Rendering is deterministic: the same scene, camera and time give the same
+//! pixels for any thread count (test `same_picture_for_any_thread_count`), so
+//! there is no randomness and no clock read inside the pixel maths. The
+//! camera only changes in `Player::advance`, one fixed step at a time; the
+//! world (coins, triggers, spawners) only in the step that follows it
+//! (`game::advance`); a level's cameras (`game::cameras`) then place the view
+//! from that step's state only (and may set the player's pitch when a camera
+//! goes live). Both renderers draw the same picture: a change to how
+//! anything looks goes into `render` and `gpu/shaders.hlsl` together, and
+//! `tests/gpu.rs` fails when they drift apart.
+//!
+//! # Conventions
+//!
+//! - Right-handed world, +Y up, the camera looks down -Z. Angles in radians.
+//! - Matrices are row-major and multiply column vectors: `m * v`.
+//! - Triangle (a, b, c) faces along `(b - a).cross(c - a)`: counter-clockwise
+//!   seen from outside. Vertex normals point outward. Wrong winding makes a
+//!   shape invisible (back faces are culled); `Mesh::inward_triangles` finds
+//!   it. For a fan around a centre `c` on a face with outward normal `n`,
+//!   order each triangle `[c, p_i, p_next]` so `(p_i - c).cross(p_next - c)`
+//!   points along `n`.
+//! - Clip space is OpenGL style (z from -w to w). Depth buffer: 0 = near
+//!   plane, 1 = far plane, infinity = nothing drawn (sky).
+//! - Colors are linear RGB `Vec3` and may go above 1 until `color::encode`.
+//! - Pixel buffers are row by row from the top-left, `0x00RRGGBB`.
+//! - A `Band` owns rows `y0..y1` of an image `image_height` rows tall; pixel
+//!   (x, y) is at `(y - y0) * width + x`. A task only touches its own band.
+//! - Meshes are referred to by `MeshId` (from `Scene::add_mesh`), objects by
+//!   their index in `scene.objects`; `ScreenTriangle.object` is that index.
+//!   `Scene::find` takes an index or a name (any case); `Scene::label` gives
+//!   the name or "object N".
+//! - Errors: bad input (files, arguments, scripts) returns `Result<_, String>`
+//!   with a message saying what and where. Programmer mistakes (wrong buffer
+//!   sizes, empty images, an unknown mesh handle) panic with an `assert!`
+//!   message. The binary prints `error: ...` and exits 1, or 2 for bad
+//!   arguments.
+//! - In scripts and level files a `#` followed by a digit is part of a name,
+//!   not a comment (`control::script::split_comment`): spawned copies are
+//!   called "coin #3".
+//!
+//! # Example files
+//!
+//! `levels/` holds the files the app, tests and pictures use (their formats:
+//! `lumel help level|ui|play`):
+//! - `demo.lvl`: the built-in demo world (built in with `include_str!`);
+//!   `shapes.lvl`: one of each shape; `coins.lvl`: every part, with
+//!   `coins-run.txt`, a play script that collects every coin.
+//! - `obby.lvl`: the walking course (gaps sized to the jump, a lift, a wall, a
+//!   spinner) and `obby-run.txt` (mode walk: finishes it; `tests/cli.rs` pins
+//!   it at 0 problems).
+//! - `textured.lvl`: images on every shape, one missing on purpose, with
+//!   `bricks/planks/tiles/rings.png` (written and pinned by
+//!   `tests/textured_level.rs` from `demo::images`; `UPDATE_PICTURES=1`
+//!   rewrites them).
+//! - `fonts/strokes.ttf`: a round-stroke font made in code (`tests/font_file.rs`).
+//! - `menu.lvl` with `menu.ui` (start menu, options, pause) and `hud.ui`, both
+//!   in strokes.ttf, and `menu-run.txt` (through every screen; `tests/cli.rs`
+//!   pins it).
+//! - `sound.lvl` with `sound.ui` and `sounds/` (music, a 3D humming engine,
+//!   chiming coins, menu ticks and clicks) and `sound-run.txt` (`expect sound`
+//!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).
+//! - `camera.lvl` (every camera mode on one walk: shoulder, tunnel pull-in, a
+//!   room's fixed camera, a top-down plaza) and `camera-run.txt` (pinned).
+//!
+//! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
+//! parallel, through its own d3dcompiler bindings).
 
 pub mod audio;
 pub mod camera;

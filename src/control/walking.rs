@@ -7,6 +7,46 @@
 //! The camera's position is the body's state: each step the capsule is
 //! made from it, moved, and the camera moved by as much, so a replay that
 //! starts from the same camera does exactly the same.
+//!
+//! # How walking works
+//!
+//! G switches between flying and walking (`Toggle::Mode`, `Player::set_mode`;
+//! walking starts standing still where the camera is). `Player::advance`
+//! turns the camera the same way in both, then flies (`fly`) or walks
+//! ([`Walker::advance`]). The feel is pure maths in `walk.rs` (its notes):
+//! `walk::step(settings, input, on_ground, motion)` gives the next `Motion`
+//! (velocity, coyote and buffer steps left, jump held) and `travel`, this
+//! step's move in metres. Direction is from the camera's yaw only.
+//! `Walker::advance` then moves the capsule through the solids
+//! (`collision::Body::walk`, against a `Ground`, the `Game`): carried by the
+//! platform it stood on, pushed out if squeezed, `travel` across then
+//! up/down with `step_up` and `slope_limit`, then a 0.05 m ground probe that
+//! sets `on_ground` and `standing_on`, then, if it was on the ground and
+//! isn't going up, the stick-to-floor snap (down by up to `step_up` plus the
+//! sideways move times tan(`slope_limit`), never rolling down an edge);
+//! landing zeroes the fall. A sweep hit stops a move only if the move goes
+//! into the surface (`slide::INTO`): otherwise rounding pins the body to any
+//! wall not lined up with the axes. Paused, the body does not move. A reload
+//! or the removal of what it stands on clears `standing_on`.
+//!
+//! A level's `player walk` is the default mode for scripts and recordings; a
+//! script's `mode` line overrides it, so walking scripts in `levels/` say
+//! `mode walk`. Walking, touches use the body grown by 0.05 m instead of the
+//! 0.4 m sphere, and falling below -50 m starts again (`Event::Fell`). A kill
+//! resets the walker at the start.
+//!
+//! In `play`, a run that walked adds `"mode"` (the mode at the end) after
+//! `expects_failed`, and each walking frame of the trace adds `"velocity"`,
+//! `"on_ground"`, `"standing_on"` (a name or null) and `"hit"` (names touched
+//! while moving) after `"events"`; the motion check lets a walking body move
+//! at its own speed and flags `through` when it ends up inside a solid (that
+//! exact check replaces the camera-in-box flags for solid objects while
+//! walking: a turned wall's box covers the floor beside it). Obby gaps: a
+//! held jump clears 4.75 m walking and 7.94 m running (measured by bisecting
+//! gaps with `play`). Flying runs print exactly what they always did
+//! (`tests/fly.rs`). `tests/walk_budget.rs` holds one walking step on the
+//! stress world under 20 us (its ignored `walk_step_times` prints the step
+//! time on the stress world and the obby run, 15 runs each).
 
 use super::walk::{self, Motion, WalkInput, WalkSettings};
 use super::{Input, Key};

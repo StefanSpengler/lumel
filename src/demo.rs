@@ -2,7 +2,20 @@
 //! small demo world (the level file `levels/demo.lvl`, built into the
 //! program), the stress world (thousands of objects, made in code, to see
 //! how the renderers cope with a game-sized scene), and the textured world
-//! (the stress world with images, `textures.rs`).
+//! (the stress world with images, `textures.rs`, its four images made in
+//! code). `World` is what `--scene` picks; each world has its cameras
+//! (default, orbit) and `LOOK_AT`; the demo is `levels/demo.lvl`, built in
+//! with `include_str!` (`DEMO_LEVEL`).
+//!
+//! # How to change the demo world
+//!
+//! Edit `levels/demo.lvl` (then `format` it), and the cameras here
+//! (`default_camera` must stay the level's start, `LOOK_AT`; `bench`'s orbit).
+//! `the_demo_level_builds_exactly_the_world_the_code_built` pins the old
+//! scene: change its `reference_demo` the same way. `tests/render.rs` expects
+//! the red sphere in the middle of the default view and sky along the top
+//! row; `tests/cli.rs` expects 25 objects with the floor last; the reference
+//! pictures change (look, then accept).
 
 use crate::camera::Camera;
 use crate::control::script::WorldTag;

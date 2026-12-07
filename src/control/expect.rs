@@ -23,6 +23,9 @@
 //!                       its target (after any pull-in by walls)
 //! expect target-visible nothing solid (and not see-through) is between the
 //!                       live camera and its target
+//! expect sound CUE [within N]   the cue started in this step, or in the last
+//!                       N steps (1 to 3600)
+//! expect silent         no voice is playing
 //! ```
 
 /// One thing a script expects.

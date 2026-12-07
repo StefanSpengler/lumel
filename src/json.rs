@@ -1,5 +1,72 @@
 //! Builds the one-line JSON objects the headless commands print. Nested
 //! arrays and objects are built separately and added with [`JsonLine::raw`].
+//!
+//! # What the commands print
+//!
+//! Every command except the window and `help` prints exactly one JSON line
+//! on stdout (`format` prints none when it refuses a level with errors).
+//! Warnings for a person go to stderr: `shot` and `inspect` print at most 3
+//! of each kind, then "... and N more KIND warnings" (the JSON `warnings`
+//! count and `doctor` still have them all). Exit codes: 0 ok, 1 runtime
+//! error (for example an unreadable .obj or a bad script line), 2 bad
+//! arguments (including an unknown `--frame` name, which lists the object
+//! names). The key lists are pinned in `tests/cli.rs` (`SHOT_KEYS`,
+//! `BENCH_KEYS`, and in the tests for `inspect`, `doctor`, `play`, `diff`,
+//! `check` and `format`).
+//!
+//! ```text
+//! {"command":"shot","file":"out.png","width":1280,"height":720,"renderer":"cpu","adapter":null,"threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"time":1.00,"camera":[0.00,3.20,9.50],"looking":[0.00,-0.23,-0.97],"warnings":0,"triangles":16892,"on_screen":6770,"pixels_shaded":636062,"ms":22.33,"ms_shadow":4.72,"ms_geometry":1.31,"ms_pixels":12.52,"ms_post":3.78}
+//! {"command":"bench","frames":60,"width":1280,"height":720,"renderer":"gpu","adapter":"NVIDIA GeForce RTX 3060 Ti","threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"triangles":1977844,"ms_per_frame":0.66,"fps":1516.39,"ms_shadow":0.03,"ms_geometry":0.00,"ms_pixels":0.17,"ms_post":0.03,"cpu_ms_per_frame":0.78,"wall_ms_per_frame":0.66,"scene":"stress","objects":10001,"ms_step":0.00}
+//! {"command":"play","script":"levels/coins-run.txt","frames":600,"seconds":10.00,"start":[0.00,0.60,8.00],"end":[0.00,0.60,8.00],"looking":[0.00,-0.14,-0.99],"travelled":51.32,"trace":null,"film":null,"problems":0,"flags":[],"score":10,"expects":15,"expects_failed":0}
+//! {"command":"window","renderer":"gpu","adapter":"NVIDIA GeForce RTX 3060 Ti","width":1280,"height":720,"vsync":true,"seconds":10.00,"frames":1200,"fps":120.00,"frame_ms_median":8.33,"frame_ms_p99":8.55,"cpu_percent":2.36,"cpu_threads_busy":0.38,"input_lag_ms_median":16.58,"input_lag_ms_p99":16.64,"input_lag_frames":1198}
+//! {"command":"check","file":"my.lvl","ok":false,"objects":3,"errors":1,"warnings":1,"problems":[{"line":3,"kind":"unknown_shape","error":true,"what":"unknown shape 'cone'","fix":"use box, ball, ring, grid REACH CELLS or model FILE.obj"},{"line":9,"kind":"does_nothing","error":false,"what":"'marker' has no shape and no parts, so it does nothing","fix":"give it a shape (shape box) or a part"}]}
+//! {"command":"format","file":"my.lvl","changed":true,"objects":3,"warnings":0}
+//! ```
+//!
+//! - `on_screen` = triangles left after culling and clipping. `pixels_shaded`
+//!   above the pixel count means overdraw. `ms_*` = time per render step
+//!   (averaged in `bench`). `cpu_ms_per_frame` = the process's processor time
+//!   (all threads, user + kernel) per frame; `wall_ms_per_frame` = clock time
+//!   per frame. On the graphics card they come from GPU timestamps (every
+//!   frame's, none dropped): `ms_geometry` is 0 (it is part of `ms_pixels`),
+//!   and `on_screen` and `pixels_shaded` are null (the card doesn't count
+//!   them). `ms_step` = the world's step per frame (one thread; bench steps
+//!   the world once a frame). `warnings` = how many `doctor` warnings the
+//!   scene has (the text goes to stderr).
+//! - The `window` line comes from `--seconds`; `cpu_percent` is the share of
+//!   the whole processor; `input_lag_ms_*` is the time from reading input to
+//!   the monitor refresh that showed the frame (from DXGI frame statistics,
+//!   measured only in `--seconds` runs; null if Windows gives none).
+//!   Processor use of an idle-looking window swings between about 0.3% and
+//!   3% with what else the PC is doing: compare builds back to back.
+//! - In `play`, `score` is the world's at the end and `expects_failed`
+//!   counts failed `expect` lines (each also goes to stderr as
+//!   "step N: expect ..., but ...", and the exit code is 1); each `--trace`
+//!   line ends with `"score"` and `"events"` (that step's, as text:
+//!   "collected X", "X triggered start Y", "killed by X", "spawned X"). A run
+//!   that walked adds more (the `control::walking` notes).
+//! - In a level, `bench` says `"scene":"level"`, and `doctor` lists the
+//!   level's own problems first (kind as in `check`, object null, the problem
+//!   starting with "line N: "); a level with errors stops every command with
+//!   exit 1, after `doctor` has printed them.
+//! - With cameras (a level with `camera` lines, only then): `inspect` adds
+//!   `"live_camera"` (before `"ui"`): `{name, mode, position, target, fov
+//!   (vertical degrees), wanted_distance, distance, blend (0 to 1; 1 = no
+//!   switch going on), target_visible, body_hidden}`, and looks through that
+//!   camera; `play`'s trace adds `"live_camera"` and `"view"` (where it is)
+//!   to every frame; the scene's last object is the player's body, `"player"`.
+//! - With a UI (only then): `inspect` adds `"ui"` as its last key, a list of
+//!   every element `{path, kind, rect [x,y,w,h] in picture pixels, text
+//!   (values filled in), visible, focused}`. `check` on a level lists each UI
+//!   file's problems at its `ui` line ("FILE line N: ..."); on a .ui file the
+//!   JSON says `"elements"` instead of `"objects"`. In `play`, UI moves show
+//!   in the trace's `"events"` as "ui focus PATH", "ui pressed PATH", "ui show
+//!   NAME" and "ui hide NAME", and `"pressed"` includes menu keys (up, down,
+//!   left, right, enter, escape, click).
+//! - With sounds (only then: a level or UI file with a `sound` line):
+//!   `inspect` adds `"sound"` last, the voices playing after the first step
+//!   `{cue, bus, gains [left, right], fading, position (null: flat)}`;
+//!   `play`'s trace adds "sound CUE" to `"events"` in the step a cue starts.
 
 pub struct JsonLine {
     out: String,

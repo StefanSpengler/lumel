@@ -2,6 +2,14 @@
 //! rows, `deflate` compresses them, `inflate` unpacks files from any program,
 //! and `decode` reads every kind of PNG (its notes say how 16-bit samples
 //! round and why color profiles are ignored).
+//!
+//! Files: `mod.rs` (save, load, encode_rgb, encode_rgba, decode, Image),
+//! `filter.rs` (row filters), `deflate.rs` (compress), `inflate.rs`
+//! (decompress), `decode.rs` (decode_rgba, Rgba: every PNG kind, depths
+//! 1-16, palette + tRNS, Adam7; 16-bit rounds v*255/65535 to nearest;
+//! gAMA/iCCP ignored, sRGB assumed; sizes over 4096 refused from the
+//! header), `tests.rs` (an independent encoder for every kind),
+//! `tests/broken.rs` (errors, fuzz).
 
 mod decode;
 mod deflate;
