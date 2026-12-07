@@ -11,7 +11,7 @@
 //!
 //! `atlas.rs` bakes each glyph once per (font, pixel size) into an atlas
 //! ([`Glyphs`] keeps them); `draw.rs` blends text over a finished picture
-//! with integer math that the graphics card repeats exactly (see [`draw`]).
+//! with integer math that the graphics card repeats exactly (see [`draw()`]).
 //!
 //! ```no_run
 //! use lumel::font::Font;
@@ -80,7 +80,7 @@ pub struct Line {
     pub glyphs: std::ops::Range<usize>,
 }
 
-/// Laid-out text: what [`layout`] gives and [`draw`] draws.
+/// Laid-out text: what [`layout`] gives and [`draw()`] draws.
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub font: Font,

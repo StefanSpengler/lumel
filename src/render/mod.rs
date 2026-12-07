@@ -249,7 +249,7 @@ impl Renderer {
     }
 
     /// Draws text over the last frame's finished picture (after post and the
-    /// boxes), each glyph baked once into `glyphs`. The rule is in [`crate::text::draw`].
+    /// boxes), each glyph baked once into `glyphs`. The rule is in [`crate::text::draw()`].
     pub fn draw_text(&mut self, glyphs: &mut Glyphs, items: &[TextDraw]) {
         crate::text::draw(&mut self.output, self.frame.width, self.frame.height, glyphs, items);
     }

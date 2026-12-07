@@ -5,6 +5,10 @@
 //!
 //! Module map:
 //! - [`math`]   vectors, matrices and boxes
+//! - [`font`]   TrueType fonts: reading `.ttf` files, glyph outlines, kerning,
+//!   exact glyph coverage
+//! - [`text`]   laying out text in a font (shaping step, wrapping, alignment),
+//!   glyph atlases, and drawing text over finished pictures
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
