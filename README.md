@@ -63,6 +63,8 @@ cargo run --release -- shot picture.png      # save one picture
 cargo run --release -- shot picture.png --camera 2.5,1.2,4.5 --look 0,1.2,-1.8
 cargo run --release -- bench                 # measure the speed
 cargo run --release -- bench --gpu           # the same on the graphics card
+cargo run --release -- bench --gpu --scene stress   # a game-sized world: 10,000 objects
+cargo run --release -- shot big.png --scene stress --objects 50000
 cargo run --release -- help                  # every command and option
 ```
 
@@ -73,8 +75,17 @@ Each command prints one line of JSON, so a script can read the result:
 ```
 
 The `ms_` numbers show how long each step of a frame took, in milliseconds.
-`shot` and `bench` draw on the processor unless given `--gpu`; `renderer` and
-`adapter` say which one drew (the adapter is the graphics card's name).
+`cpu_ms_per_frame` is how much processor time the whole program used per
+frame (every thread added up), `wall_ms_per_frame` how long a frame took on
+the clock. `shot` and `bench` draw on the processor unless given `--gpu`;
+`renderer` and `adapter` say which one drew (the adapter is the graphics
+card's name).
+
+`--scene stress` swaps the small demo for a world of 10,000 objects
+(`--objects N` for another count) made from a few shared shapes, spread over
+400 x 400 m so that most of it is behind the camera or lost in the fog. It is
+there to see how both renderers cope with a game-sized scene; shot, bench,
+inspect, doctor and the window all take it.
 Exit codes: 0 = it worked, 1 = something failed while running (for example a
 model file that can't be read), 2 = a wrong argument.
 
@@ -205,7 +216,12 @@ The graphics card follows the same steps, written as shaders
 (`src/gpu/shaders.hlsl`): a shadow pass from the sun, the scene with the same
 lighting, the sky behind everything, and the same edge smoothing. The
 processor only works out where each object is and hands that over, so it
-stays almost idle. Each frame waits until the monitor can take it and only
+stays almost idle: it skips every object that lies wholly outside the
+camera's view (or, for shadows, outside the sun's shadow box), puts what is
+left in one buffer, and draws all objects that share a shape with one call.
+In the 10,000-object stress world the bench's camera sees about 3,000 of
+them and the shadow box holds about 370, sent in at most 4 draw calls per pass. The shaders are compiled while lumel is built, so
+the program doesn't spend its start compiling them. Each frame waits until the monitor can take it and only
 then reads the keys and mouse, so what you press is on screen about 17 ms
 later on a 120 Hz monitor (42 ms without that wait). A fixed
 60-steps-a-second clock moves the camera, so movement is the same at any
