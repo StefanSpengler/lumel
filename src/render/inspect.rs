@@ -31,7 +31,8 @@ pub struct ObjectReport {
     pub unblocked_pixels: usize,
     /// Visible pixels the sun reaches (not in shadow, facing the sun).
     pub sunlit_pixels: usize,
-    /// Smallest rectangle around its visible pixels: x0, y0, x1, y1 (inclusive).
+    /// Smallest rectangle around its visible pixels: x0, y0, x1, y1
+    /// (inclusive), in window pixels (a pane's start at its viewport's corner).
     pub screen_box: Option<[usize; 4]>,
 }
 

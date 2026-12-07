@@ -215,7 +215,7 @@ pub struct Renderer {
     geometry: TriangleList,
     bins: Bins,
     /// A pane smaller than the window draws here first (`panes`).
-    pane: Option<Box<panes::PaneTarget>>,
+    panes: Vec<panes::PaneTarget>,
 }
 
 impl Renderer {
@@ -233,7 +233,7 @@ impl Renderer {
             shadow: ShadowMap::new(shadow::SHADOW_MAP_SIZE),
             geometry,
             bins: Bins::default(),
-            pane: None,
+            panes: Vec::new(),
         }
     }
 
@@ -399,13 +399,21 @@ impl Renderer {
             None
         };
         let (full_w, full_h) = (self.frame.width, self.frame.height);
-        let [x, y, width, height] = pane.viewport.pixels(full_w, full_h).unwrap_or([0, 0, full_w, full_h]);
+        // A viewport with no whole pixel draws nothing, so it sees nothing (one empty pixel).
+        let area = pane.viewport.pixels(full_w, full_h);
+        let [x, y, width, height] = area.unwrap_or([0, 0, 1, 1]);
         let camera = &pane.camera;
         let view_proj = camera.projection(width as f32 / height as f32) * camera.view();
         self.geometry.begin(view_proj, width, height, Cull::Back);
-        self.geometry.add_scene(scene, &models, |o| o.layers & pane.hide == 0);
+        if area.is_some() {
+            self.geometry.add_scene(scene, &models, |o| o.layers & pane.hide == 0);
+        }
         let mut report = inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads);
+        // Window pixels, as `Inspection::at` takes them.
         report.origin = (x, y);
+        for b in report.objects.iter_mut().filter_map(|o| o.screen_box.as_mut()) {
+            *b = [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
+        }
         report
     }
 }
