@@ -392,11 +392,20 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             found.push((c.line, bad("syntax", what, "add 'mode orbit' (or first-person, fixed, top-down)"), true));
             continue;
         };
-        // A fixed camera with a target rides on it (offset, turn-with) and may look where it faces.
-        if mode == CameraMode::Fixed && !has("target") && (!has("at") || !(has("look") || has("look-at"))) {
+        // A fixed camera with a target and no at line rides on it (offset, turn-with) and may
+        // look where it faces; with an at line it stands there and the target does nothing.
+        let rides = mode == CameraMode::Fixed && has("target") && !has("at");
+        if mode == CameraMode::Fixed && !rides && (!has("at") || !(has("look") || has("look-at"))) {
             let what = format!("fixed camera '{}' needs an at line and a look or look-at line", c.name);
             let fix = "add 'at X Y Z' and 'look X Y Z' (or 'look-at NAME'), or 'target NAME' to ride on an object";
             found.push((c.line, bad("syntax", what, fix), true));
+        }
+        if let Some(p) =
+            c.properties.iter().find(|p| mode == CameraMode::Fixed && !rides && p.value.keyword() == "target")
+        {
+            let what = format!("a fixed camera with an at line doesn't use its target line ('{}')", c.name);
+            let fix = "drop the target line, or the at line to ride on the target";
+            found.push((p.line, bad("unused_camera_line", what, fix), false));
         }
         for p in &c.properties {
             if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {

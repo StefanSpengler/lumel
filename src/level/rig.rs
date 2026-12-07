@@ -64,7 +64,7 @@ pub struct Rig {
     pub rotate: Vec3,
     /// The offset and rotation turn with the target object's heading.
     pub turn_with: bool,
-    /// A fixed camera with a target: it stands at the target plus the
+    /// A fixed camera with a target and no `at` line: it stands at the target plus the
     /// offset instead of at `at` (looking ahead unless it has a look line).
     pub rides: bool,
     /// The pitch it sets on going live, if any.
@@ -225,7 +225,8 @@ fn rig(c: &LevelCamera, v: CameraView) -> Rig {
         Some(CameraProp::Target(t)) if !t.eq_ignore_ascii_case("player") => Some(t.clone()),
         _ => None,
     };
-    let rides = mode == CameraMode::Fixed && get("target").is_some();
+    // An `at` line wins: a fixed camera with both stands still, as before riding existed.
+    let rides = mode == CameraMode::Fixed && get("target").is_some() && get("at").is_none();
     let look = match (get("look"), get("look-at")) {
         (Some(CameraProp::Look(p)), _) => Look::Point(*p),
         (_, Some(CameraProp::LookAt(name))) => Look::Object(name.clone()),
