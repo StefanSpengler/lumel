@@ -268,7 +268,7 @@ fn walking_down_small_steps_keeps_to_the_ground() {
 /// A platform 4 x 0.5 x 4 sliding from `from` to `to` over `seconds`, back and forth.
 fn platform(s: &Scene, from: Vec3, to: Vec3, seconds: f32) -> Object {
     let mut p = block(s, from, v(4.0, 0.5, 4.0));
-    p.slide = Some(Box::new(Slide { to, seconds, repeat: true, done: 0.0, since: Some(0.0) }));
+    p.slide = Some(Box::new(Slide { to, seconds, repeat: true, done: 0.0, since: Some(0.0), turn: None }));
     p
 }
 
@@ -341,8 +341,8 @@ fn squeezed_against_a_wall_it_goes_back_to_safety() {
     let s = scene();
     // A pusher sliding +x towards a wall at x = 3, faster than walking out of the way.
     let mut pusher = block(&s, v(-2.0, 1.5, 0.0), v(1.0, 3.0, 6.0));
-    pusher.slide =
-        Some(Box::new(Slide { to: v(2.0, 1.5, 0.0), seconds: 1.0, repeat: false, done: 0.0, since: Some(0.0) }));
+    let to = v(2.0, 1.5, 0.0);
+    pusher.slide = Some(Box::new(Slide { to, seconds: 1.0, repeat: false, done: 0.0, since: Some(0.0), turn: None }));
     let world = World::new(vec![floor(&s), block(&s, v(3.0, 1.5, 0.0), v(1.0, 3.0, 6.0)), pusher]);
     let mut body = body_at(v(1.5, 0.0, 0.0));
     let mut squeezed = 0;

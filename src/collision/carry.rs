@@ -2,7 +2,7 @@
 //! between two times. The point keeps its place in the object's own frame,
 //! so standing on a platform for any number of steps never drifts against it.
 
-use crate::math::{Mat4, Vec3};
+use crate::math::Vec3;
 use crate::scene::Object;
 
 /// How a platform carries what stands on it over one step.
@@ -16,8 +16,7 @@ pub struct Carry {
 
 /// The turn of `object` at `time`, as its three axes.
 fn axes(object: &Object, time: f32) -> [Vec3; 3] {
-    let r = object.rotation + object.spin * time;
-    let turn = Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z);
+    let turn = object.turn_matrix(time);
     [0, 1, 2].map(|c| Vec3::new(turn.m[0][c], turn.m[1][c], turn.m[2][c]))
 }
 

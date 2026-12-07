@@ -197,7 +197,8 @@ fn object_of(o: &LevelObject, mesh: MeshId) -> Object {
     // A waiting mover waits for a trigger; any other runs back and forth from the clock's zero, like spin.
     object.slide = o.get(|p| match *p {
         Property::Mover { to, seconds, waiting } => {
-            Some(Box::new(Slide { to, seconds, repeat: !waiting, done: 0.0, since: (!waiting).then_some(0.0) }))
+            let since = (!waiting).then_some(0.0);
+            Some(Box::new(Slide { to, seconds, repeat: !waiting, done: 0.0, since, turn: None }))
         }
         _ => None,
     });

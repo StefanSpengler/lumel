@@ -124,8 +124,9 @@ impl FrameConstants {
 /// objects spin.
 pub fn placement(object: &Object, time: f32) -> [[f32; 4]; 6] {
     let (r, s, p) = (object.rotation + object.spin * time, object.scale, object.position_at(time));
-    if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+    if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 || object.turns_by_slide() {
         // Flat: the normal matrix has no inverse; the general path gives it as zeros.
+        // Turned by its slide (a physics body): no turn angles to work from.
         let model = object.model_matrix(time);
         let (m, n) = (model.m, model.normal_matrix().m);
         return [
@@ -247,13 +248,21 @@ mod tests {
             repeat: true,
             done: 0.5,
             since: Some(0.2),
+            turn: None,
         };
+        let mut turning = sliding.clone();
+        turning.slide = Some(Box::new(crate::scene::Slide {
+            turn: Some([[0.0, 0.0, 0.0, 1.0], [0.48, -0.6, 0.0, 0.64]]),
+            repeat: false,
+            ..slide
+        }));
         sliding.slide = Some(Box::new(slide));
         let objects = [
             base.clone().rotated(0.3, -1.2, 2.0).scaled(0.5, 3.0, -1.5).spinning(0.7, 0.4, -0.9),
             base.clone().rotated(0.0, 2.5, 0.0).scaled(1.0, 1.0, 1.0),
             base.clone().scaled(2.0, 0.0, 1.0).spinning(0.0, 1.0, 0.0),
             sliding,
+            turning,
         ];
         for (k, object) in objects.iter().enumerate() {
             for time in [0.0, 1.0, 37.5] {

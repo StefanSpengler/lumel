@@ -82,6 +82,8 @@ struct Placed {
     rotation: Vec3,
     scale: Vec3,
     spin: Vec3,
+    /// A physics body's quaternion at `time` (zeros for anything else).
+    turn: [f32; 4],
     time: f32,
     rows: [[f32; 4]; 6],
 }
@@ -92,6 +94,7 @@ const NOT_PLACED: Placed = Placed {
     rotation: Vec3::ZERO,
     scale: Vec3::ZERO,
     spin: Vec3::ZERO,
+    turn: [0.0; 4],
     time: 0.0,
     rows: [[0.0; 4]; 6],
 };
@@ -222,17 +225,20 @@ impl Instances {
 /// The object's placement rows at `time`, kept from the last time they were
 /// worked out if the object hasn't moved since (and, if it spins, for the
 /// same `time`: a spinning object drawn in both passes is placed once).
-/// The rows depend only on where it is at `time` (slid), its turn, size and spin.
+/// The rows depend only on where it is at `time` (slid), its turn (a
+/// slide's quaternion at `time`, for a physics body), size and spin.
 fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6] {
     let position = o.position_at(time);
+    let turn = o.slide.as_ref().and_then(|s| s.turn_quat(time)).unwrap_or([0.0; 4]);
     let same = placed.position == position
         && placed.rotation == o.rotation
         && placed.scale == o.scale
         && placed.spin == o.spin
+        && placed.turn == turn
         && (o.spin == Vec3::ZERO || placed.time == time);
     if !same {
         let rows = placement(o, time);
-        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, time, rows };
+        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, turn, time, rows };
     }
     &placed.rows
 }

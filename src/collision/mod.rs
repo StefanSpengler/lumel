@@ -64,7 +64,7 @@ pub use slide::{first_hit, footing, ground, slide, step_up, Near, Pass, Settings
 pub use solids::{reach, Solids};
 pub use sweep::{sweep, sweep_all, Hit};
 
-use crate::math::{Aabb, Mat4, Vec3};
+use crate::math::{Aabb, Vec3};
 use crate::scene::Object;
 
 /// How close counts as touching, in metres: a sweep stops this far from what
@@ -151,8 +151,7 @@ impl Shape {
     /// The shape of `object` at animation time `time`; `local` is the box
     /// around its mesh before placing (`Mesh::bounds`).
     pub fn of(object: &Object, local: Aabb, as_: CollideAs, time: f32) -> Shape {
-        let r = object.rotation + object.spin * time;
-        let turn = Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z);
+        let turn = object.turn_matrix(time);
         let axes = [0, 1, 2].map(|c| Vec3::new(turn.m[0][c], turn.m[1][c], turn.m[2][c]));
         let s = object.scale;
         let half = local.size() * 0.5 * Vec3::new(s.x.abs(), s.y.abs(), s.z.abs());

@@ -96,6 +96,10 @@ pub struct Slide {
     pub done: f32,
     /// The animation time it last started at, or `None` while stopped.
     pub since: Option<f32>,
+    /// A turn along the slide, as two unit quaternions (x, y, z, w), from
+    /// the start to the end. When set it replaces the object's `rotation`
+    /// and `spin` (a physics body's pose between two steps; `physics`).
+    pub turn: Option<[[f32; 4]; 2]>,
 }
 
 impl Slide {
@@ -127,6 +131,34 @@ impl Slide {
     pub fn stop(&mut self, time: f32) {
         self.done = self.elapsed(time);
         self.since = None;
+    }
+
+    /// The turn at `time` as a unit quaternion, if it turns: the two blended
+    /// by the progress and made unit again (no sines: plain maths at any frame).
+    pub fn turn_quat(&self, time: f32) -> Option<[f32; 4]> {
+        let [a, b] = self.turn?;
+        if a == b {
+            return Some(a);
+        }
+        let t = self.progress(time);
+        // The shorter way round: q and -q are the same turn.
+        let sign = if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 { -1.0 } else { 1.0 };
+        let q: [f32; 4] = std::array::from_fn(|i| a[i] + (b[i] * sign - a[i]) * t);
+        let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        Some(q.map(|c| c / len))
+    }
+
+    /// The turn at `time` as a matrix, if it turns ([`Slide::turn_quat`]).
+    pub fn turn_at(&self, time: f32) -> Option<Mat4> {
+        let [x, y, z, w] = self.turn_quat(time)?;
+        Some(Mat4 {
+            m: [
+                [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y), 0.0],
+                [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x), 0.0],
+                [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y), 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        })
     }
 }
 
@@ -189,8 +221,25 @@ impl Object {
         self.spin != Vec3::ZERO || self.slide.is_some()
     }
 
+    /// Whether its slide turns it (a physics body; see [`Slide::turn`]).
+    pub fn turns_by_slide(&self) -> bool {
+        self.slide.as_ref().is_some_and(|s| s.turn.is_some())
+    }
+
+    /// Its turn at animation time `time` (no move, no size).
+    pub fn turn_matrix(&self, time: f32) -> Mat4 {
+        if let Some(turn) = self.slide.as_ref().and_then(|s| s.turn_at(time)) {
+            return turn;
+        }
+        let r = self.rotation + self.spin * time;
+        Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z)
+    }
+
     /// Object-to-world matrix at animation time `time` (seconds).
     pub fn model_matrix(&self, time: f32) -> Mat4 {
+        if let Some(turn) = self.slide.as_ref().and_then(|s| s.turn_at(time)) {
+            return Mat4::translation(self.position_at(time)) * turn * Mat4::scale(self.scale);
+        }
         let r = self.rotation + self.spin * time;
         Mat4::translation(self.position_at(time))
             * Mat4::rotation_y(r.y)
@@ -372,7 +421,8 @@ mod tests {
     fn slides_go_back_and_forth_or_once_and_can_stop_and_go_on() {
         let mut scene = Scene::default();
         let mesh = scene.add_mesh(Mesh::cube(1.0));
-        let slide = Slide { to: Vec3::new(4.0, 0.0, 0.0), seconds: 2.0, repeat: true, done: 0.0, since: Some(0.0) };
+        let slide =
+            Slide { to: Vec3::new(4.0, 0.0, 0.0), seconds: 2.0, repeat: true, done: 0.0, since: Some(0.0), turn: None };
         let mut o = Object::new(mesh, Material::matte(Vec3::ONE));
         o.slide = Some(Box::new(slide));
         let x = |o: &Object, t: f32| o.position_at(t).x;
