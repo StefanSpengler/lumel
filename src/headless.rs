@@ -2,12 +2,13 @@
 //! key order of every line is pinned by `tests/cli.rs`.
 
 use crate::json::{self, JsonLine};
+use crate::Place;
 use lumel::camera::Camera;
 use lumel::compare;
-use lumel::demo::World;
 use lumel::doctor::{self, Warning};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
+use lumel::level::Problem;
 use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
@@ -64,35 +65,35 @@ pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32
 }
 
 /// Renders `frames` frames with the world's orbit camera and prints the average speed.
-pub fn bench(scene: &Scene, world: World, renderer: &mut Renderer, frames: usize) {
+pub fn bench(scene: &Scene, place: &Place, renderer: &mut Renderer, frames: usize) {
     let clock = Clock::start();
     let (mut triangles, mut total) = (0, PassTimes::default());
     for i in 0..frames {
         let time = i as f32 / 60.0;
-        let stats = renderer.render(scene, &world.orbit_camera(time), time);
+        let stats = renderer.render(scene, &place.orbit_camera(time), time);
         triangles = stats.triangles;
         total += stats.ms;
     }
     let spent = clock.per_frame(frames);
     let size = (renderer.width(), renderer.height());
     let settings = describe(size, &renderer.settings, None);
-    bench_line(frames, settings, scene, world, triangles, spent, total.divided(frames as f32));
+    bench_line(frames, settings, scene, place, triangles, spent, total.divided(frames as f32));
 }
 
 /// `bench` on the graphics card: frames go out as fast as the card takes
 /// them (no window, no vsync); `ms_per_frame` is wall time over all of them
 /// once the card has finished, the `ms_*` times are averages measured on the card.
 #[cfg(windows)]
-pub fn bench_gpu(scene: &Scene, world: World, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
+pub fn bench_gpu(scene: &Scene, place: &Place, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
     // One frame first so mesh uploads and shader warm-up aren't timed.
-    gpu.render(scene, &world.orbit_camera(0.0), 0.0)?;
+    gpu.render(scene, &place.orbit_camera(0.0), 0.0)?;
     gpu.finish()?;
     gpu.take_average_times();
     let clock = Clock::start();
     let mut triangles = 0;
     for i in 0..frames {
         let time = i as f32 / 60.0;
-        triangles = gpu.render(scene, &world.orbit_camera(time), time)?.triangles;
+        triangles = gpu.render(scene, &place.orbit_camera(time), time)?.triangles;
     }
     gpu.finish()?;
     let spent = clock.per_frame(frames);
@@ -100,7 +101,7 @@ pub fn bench_gpu(scene: &Scene, world: World, gpu: &mut GpuRenderer, frames: usi
     let size = (gpu.width(), gpu.height());
     let times = gpu.take_average_times().unwrap_or_default();
     let settings = describe(size, &gpu.settings, Some(gpu.adapter()));
-    bench_line(frames, settings, scene, world, triangles, spent, times);
+    bench_line(frames, settings, scene, place, triangles, spent, times);
     Ok(())
 }
 
@@ -142,7 +143,7 @@ fn bench_line(
     frames: usize,
     settings: JsonLine,
     scene: &Scene,
-    world: World,
+    place: &Place,
     triangles: usize,
     spent: Spent,
     times: PassTimes,
@@ -159,7 +160,7 @@ fn bench_line(
         Some(cpu) => line.num("cpu_ms_per_frame", cpu),
         None => line.null("cpu_ms_per_frame"),
     };
-    let line = line.num("wall_ms_per_frame", spent.wall).str("scene", world.name()).int("objects", scene.objects.len());
+    let line = line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len());
     println!("{}", line.finish());
 }
 
@@ -214,9 +215,16 @@ pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Res
     Ok(())
 }
 
-/// Prints every doctor warning for the scene and camera.
-pub fn doctor(scene: &Scene, camera: &Camera, time: f32) {
-    let warnings = doctor::check(scene, Some(camera), time);
+/// Prints every doctor warning for the scene and camera, after the level
+/// file's own problems (`level`, empty for a built-in world), which name their line.
+pub fn doctor(scene: &Scene, camera: &Camera, time: f32, level: &[Problem]) {
+    let from_level = level.iter().map(|p| Warning {
+        kind: p.kind,
+        object: None,
+        problem: format!("line {}: {}", p.line, p.what),
+        fix: p.fix.clone(),
+    });
+    let warnings: Vec<Warning> = from_level.chain(doctor::check(scene, Some(camera), time)).collect();
     let line = JsonLine::start()
         .str("command", "doctor")
         .num("time", time as f64)

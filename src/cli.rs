@@ -17,6 +17,9 @@ usage:
   lumel play SCRIPT [options]     run an input script (see the script format in README.md),
                                    check the camera path for jumps and clipping, one JSON line
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
+  lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
+                                   line; exit code 1 if any is an error
+  lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
   lumel help                      show this text
 
 options:
@@ -34,6 +37,8 @@ options:
   --scene NAME        the world: demo (default) or stress (thousands of objects, for speed);
                       play uses the world a script names (its `world` line)
   --objects N         objects in the stress world (default 10000)
+  --level FILE.lvl    the world from a level file instead of --scene (see levels/demo.lvl);
+                      play uses the level a script names (its `level` line)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -64,6 +69,8 @@ pub enum Command {
     Doctor,
     Play { script: String },
     Diff { a: String, b: String },
+    Check { path: String },
+    Format { path: String },
     Help,
 }
 
@@ -84,6 +91,10 @@ pub struct Cli {
     pub command: Command,
     /// The world to show (`--scene`, `--objects`).
     pub world: World,
+    /// A level file to show instead of a built-in world (`--level`).
+    pub level: Option<String>,
+    /// `--scene` was given (even `--scene demo`).
+    pub scene_given: bool,
     pub width: usize,
     pub height: usize,
     pub camera: Option<Vec3>,
@@ -132,6 +143,8 @@ impl Default for Cli {
         Self {
             command: Command::Window,
             world: World::Demo,
+            level: None,
+            scene_given: false,
             width: 1280,
             height: 720,
             camera: None,
@@ -186,6 +199,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "doctor" if no_command_yet => cli.command = Command::Doctor,
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
+            "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
+            "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
@@ -201,7 +216,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.threads = Some(n);
             }
             "--obj" => cli.obj = Some(value("--obj")?),
+            "--level" => cli.level = Some(value("--level")?),
             "--scene" => {
+                cli.scene_given = true;
                 stress = match value("--scene")?.as_str() {
                     "demo" => false,
                     "stress" => true,
@@ -261,10 +278,26 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         }
     }
     let window = cli.command == Command::Window;
+    let with_world = "only works with shot, bench, inspect, doctor, play and the window";
+    let level_file_command = matches!(cli.command, Command::Check { .. } | Command::Format { .. });
+    if cli.scene_given && level_file_command {
+        return Err(format!("--scene {with_world}"));
+    }
+    if cli.level.is_some() {
+        if level_file_command || matches!(cli.command, Command::Diff { .. }) {
+            return Err(format!("--level {with_world}"));
+        }
+        if cli.scene_given {
+            return Err("--level and --scene both choose the world; use one of them".into());
+        }
+        if cli.obj.is_some() {
+            return Err("--obj only works with the demo world; put 'shape model FILE.obj' in the level instead".into());
+        }
+    }
     if stress {
         cli.world = World::Stress { objects: objects.unwrap_or(STRESS_OBJECTS) };
         if matches!(cli.command, Command::Diff { .. }) {
-            return Err("--scene only works with shot, bench, inspect, doctor, play and the window".into());
+            return Err(format!("--scene {with_world}"));
         }
         if cli.obj.is_some() {
             return Err("--obj only works with the demo world".into());
@@ -446,6 +479,27 @@ mod tests {
             let err = parse_str(args).unwrap_err();
             assert!(err.contains(wanted), "{args}: {err}");
         }
+    }
+
+    #[test]
+    fn level_files_and_their_commands() {
+        let cli = parse_str("shot x.png --level levels/coins.lvl").unwrap();
+        assert_eq!((cli.level.as_deref(), cli.world), (Some("levels/coins.lvl"), World::Demo));
+        assert_eq!(parse_str("check a.lvl").unwrap().command, Command::Check { path: "a.lvl".into() });
+        assert_eq!(parse_str("format a.lvl").unwrap().command, Command::Format { path: "a.lvl".into() });
+        for (args, wanted) in [
+            ("--level a.lvl --scene demo", "use one of them"),
+            ("bench --scene stress --level a.lvl", "use one of them"),
+            ("shot x.png --level a.lvl --obj m.obj", "put 'shape model FILE.obj' in the level"),
+            ("check a.lvl --level b.lvl", "--level only works with shot"),
+            ("diff a.png b.png --level b.lvl", "--level only works with shot"),
+            ("format a.lvl --scene demo", "--scene only works with shot"),
+            ("check", "check needs a value"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
+        assert!(parse_str("diff a.png b.png --scene demo").is_ok(), "as before levels came");
     }
 
     #[test]

@@ -241,12 +241,18 @@ fn a_level_builds_its_scene_and_cameras() {
 }
 
 #[test]
-fn load_names_the_file_and_every_error() {
-    let path = std::env::temp_dir().join(format!("lumel_level_load_{}.lvl", std::process::id()));
-    std::fs::write(&path, "lumel level 1\nobject a\n  shape cone\n  glow 1\n").unwrap();
-    let err = load(path.to_str().unwrap()).unwrap_err();
+fn reading_names_the_file_and_every_error() {
+    let path = std::env::temp_dir().join(format!("lumel_level_read_{}.lvl", std::process::id()));
+    std::fs::write(&path, "lumel level 1\nobject a\n  shape cone\n  glow 1\nobject b\n").unwrap();
+    let name = path.to_str().unwrap();
+    let (_, problems) = read(name).unwrap();
     std::fs::remove_file(&path).ok();
-    assert!(err.contains("line 3: unknown shape 'cone'") && err.contains("line 4: unknown property"), "{err}");
+    let err = errors(name, &problems).unwrap();
+    assert!(err.contains(&format!("{name} line 3: unknown shape 'cone'")), "{err}");
+    assert!(err.contains("line 4: unknown property") && !err.contains("line 5"), "warnings aren't errors: {err}");
     assert!(err.contains("lumel check"), "{err}");
-    assert!(load("does-not-exist.lvl").unwrap_err().contains("can't read level"));
+    let warnings: Vec<Problem> = problems.iter().filter(|p| !p.error).cloned().collect();
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(errors(name, &warnings), None);
+    assert!(read("does-not-exist.lvl").unwrap_err().contains("can't read level"));
 }

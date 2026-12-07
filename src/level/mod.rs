@@ -272,15 +272,16 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// Reads and parses a level file. `Err` names the file and lists every
-/// error, one per line; warnings come back with the level.
-pub fn load(path: &str) -> Result<(Level, Vec<Problem>), String> {
+/// Reads and parses a level file: the level and every problem in it. `Err`
+/// only if the file can't be read.
+pub fn read(path: &str) -> Result<(Level, Vec<Problem>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
-    let (level, problems) = parse(&text);
+    Ok(parse(&text))
+}
+
+/// The errors among `problems` as one message, one line each starting with
+/// `path`, or `None` if there are none (the level can be used).
+pub fn errors(path: &str, problems: &[Problem]) -> Option<String> {
     let errors: Vec<String> = problems.iter().filter(|p| p.error).map(|p| format!("{path} {p}")).collect();
-    if errors.is_empty() {
-        Ok((level, problems))
-    } else {
-        Err(format!("{} (run `lumel check {path}`)", errors.join("\n")))
-    }
+    (!errors.is_empty()).then(|| format!("{}\n(`lumel check {path}` lists them as JSON)", errors.join("\n")))
 }

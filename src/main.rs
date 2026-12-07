@@ -1,11 +1,14 @@
-//! The lumel app: a window to fly around the demo world, plus headless
-//! commands (`headless.rs`, `play.rs`) that print exactly one JSON line on stdout, so
-//! scripts and other tools can read the result. Exit codes: 0 = ok,
+//! The lumel app: a window to fly around the demo world or a level file,
+//! plus headless commands (`headless.rs`, `play.rs`, `level_file.rs`) that
+//! print exactly one JSON line on stdout, so scripts and other tools can read
+//! the result. This file picks the command and what it runs in (a built-in
+//! world or a level: [`Place`]) and the start camera. Exit codes: 0 = ok,
 //! 1 = runtime error (e.g. unreadable file), 2 = bad arguments.
 
 mod cli;
 mod headless;
 mod json;
+mod level_file;
 #[cfg(windows)]
 mod os_window;
 mod play;
@@ -26,11 +29,15 @@ mod window {
 
 use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
+use lumel::control::script::Script;
 use lumel::demo::World;
 use lumel::framing;
+use lumel::level::{Level, Problem};
+use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
+use std::path::Path;
 
 /// Why a run stopped: bad arguments (exit 2) or a problem while running (exit 1).
 enum Failure {
@@ -75,31 +82,29 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let tolerance = cli.tolerance.unwrap_or(cli::DEFAULT_TOLERANCE);
             return Ok(headless::diff(a, b, cli.out.as_deref(), tolerance)?);
         }
+        Command::Check { path } => return Ok(level_file::check(path)?),
+        Command::Format { path } => return Ok(level_file::format(path)?),
         _ => {}
     }
-    // A script names the world it was recorded in; play replays it there.
+    // A script names the world or level it was recorded in; play replays it there.
     let script = match &cli.command {
         Command::Play { script } => Some(play::read(script)?),
         _ => None,
     };
-    let with_world;
-    let cli = match &script {
-        Some(s) if s.world.is_some() => {
-            let world = World::from_tag(s.world);
-            if cli.world != World::Demo && cli.world != world {
-                return Err(Failure::Usage(format!(
-                    "--scene {} doesn't match the script, which was made in the {} world",
-                    cli.world.name(),
-                    world.name()
-                )));
-            }
-            with_world = Cli { world, ..cli.clone() };
-            &with_world
+    let with_place;
+    let cli = match (&script, &cli.command) {
+        (Some(s), Command::Play { script: path }) => {
+            with_place = place_of_script(cli, s, path)?;
+            &with_place
         }
         _ => cli,
     };
+    let place = match &cli.level {
+        Some(path) => Place::read_level(path, cli)?,
+        None => Place::World(cli.world),
+    };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
-    let scene = cli.world.build(extra);
+    let scene = place.build(extra)?;
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,
@@ -107,9 +112,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         view: cli.view,
         boxes: cli.boxes,
     };
-    let camera = start_camera(cli, &scene, settings.threads)?;
+    let camera = start_camera(cli, &place, &scene, settings.threads)?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &scene, settings, camera, software)?);
+        return Ok(run_gpu(cli, &place, &scene, settings, camera, software)?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     match &cli.command {
@@ -119,38 +124,153 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             play::run(&scene, cli, path, script, camera, renderer.settings)?
         }
         Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
-        Command::Bench => headless::bench(&scene, cli.world, &mut renderer, cli.frames),
+        Command::Bench => headless::bench(&scene, &place, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),
-        Command::Doctor => headless::doctor(&scene, &camera, cli.time),
-        Command::Help | Command::Diff { .. } => unreachable!("handled above"),
+        Command::Doctor => headless::doctor(&scene, &camera, cli.time, place.problems()),
+        Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
+            unreachable!("handled above")
+        }
     }
     Ok(())
 }
 
+/// What a command runs in: a built-in world, or a level file (with its warnings).
+pub enum Place {
+    World(World),
+    Level { path: String, level: Box<Level>, problems: Vec<Problem> },
+}
+
+impl Place {
+    /// Reads the level at `path`. A level with errors can't be used: the
+    /// errors are the run's error, and `doctor` first prints them as its warnings.
+    fn read_level(path: &str, cli: &Cli) -> Result<Place, Failure> {
+        let (level, problems) = lumel::level::read(path)?;
+        if let Some(errors) = lumel::level::errors(path, &problems) {
+            if cli.command == Command::Doctor {
+                headless::doctor(&Scene::default(), &level.start_camera(), cli.time, &problems);
+            }
+            return Err(Failure::Runtime(errors));
+        }
+        Ok(Place::Level { path: path.to_string(), level: Box::new(level), problems })
+    }
+
+    /// The scene. `extra` (a loaded model) only goes into the demo world.
+    fn build(&self, extra: Option<Mesh>) -> Result<Scene, String> {
+        match self {
+            Place::World(world) => Ok(world.build(extra)),
+            Place::Level { path, level, .. } => {
+                let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+                level.build(dir).map_err(|e| format!("{path} {e}"))
+            }
+        }
+    }
+
+    /// What `bench` calls it: demo, stress or level.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Place::World(world) => world.name(),
+            Place::Level { .. } => "level",
+        }
+    }
+
+    fn default_camera(&self) -> Camera {
+        match self {
+            Place::World(world) => world.default_camera(),
+            Place::Level { level, .. } => level.start_camera(),
+        }
+    }
+
+    fn look_at(&self) -> Vec3 {
+        match self {
+            Place::World(world) => world.look_at(),
+            Place::Level { level, .. } => level.look_at(),
+        }
+    }
+
+    /// The camera `bench` flies at `time` seconds.
+    pub fn orbit_camera(&self, time: f32) -> Camera {
+        match self {
+            Place::World(world) => world.orbit_camera(time),
+            Place::Level { level, .. } => level.orbit_camera(time),
+        }
+    }
+
+    /// The level's warnings (none for a built-in world).
+    fn problems(&self) -> &[Problem] {
+        match self {
+            Place::World(_) => &[],
+            Place::Level { problems, .. } => problems,
+        }
+    }
+}
+
+/// `cli` for playing `script` (read from `script_path`): in the world or
+/// level the script names, which `--scene` and `--level` must not contradict.
+fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli, Failure> {
+    let mismatch = |given: String, made_in: String| {
+        Failure::Usage(format!("{given} doesn't match the script, which was made in {made_in}"))
+    };
+    if script.world.is_some() {
+        let world = World::from_tag(script.world);
+        if let Some(level) = &cli.level {
+            return Err(mismatch(format!("--level {level}"), format!("the {} world", world.name())));
+        }
+        if cli.world != World::Demo && cli.world != world {
+            return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the {} world", world.name())));
+        }
+        return Ok(Cli { world, ..cli.clone() });
+    }
+    let Some(level) = &script.level else { return Ok(cli.clone()) };
+    // Relative to the script's folder, as the window writes it next to its recording.
+    let path = Path::new(script_path).parent().unwrap_or(Path::new("")).join(level).to_string_lossy().into_owned();
+    if cli.scene_given {
+        return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the level {path}")));
+    }
+    if let Some(given) = cli.level.as_ref().filter(|given| !same_file(given, &path)) {
+        return Err(mismatch(format!("--level {given}"), format!("the level {path}")));
+    }
+    Ok(Cli { level: Some(path), ..cli.clone() })
+}
+
+/// Whether two paths name the same file (by their full paths if both exist).
+fn same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => Path::new(a) == Path::new(b),
+    }
+}
+
 /// `shot --gpu` and `bench --gpu`.
 #[cfg(windows)]
-fn run_gpu(cli: &Cli, scene: &Scene, settings: RenderSettings, camera: Camera, software: bool) -> Result<(), String> {
+fn run_gpu(
+    cli: &Cli,
+    place: &Place,
+    scene: &Scene,
+    settings: RenderSettings,
+    camera: Camera,
+    software: bool,
+) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
         Command::Shot { path } => headless::shot_gpu(scene, &mut gpu, &camera, cli.time, path),
-        _ => headless::bench_gpu(scene, cli.world, &mut gpu, cli.frames),
+        _ => headless::bench_gpu(scene, place, &mut gpu, cli.frames),
     }
 }
 
 #[cfg(not(windows))]
-fn run_gpu(_: &Cli, _: &Scene, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
+fn run_gpu(_: &Cli, _: &Place, _: &Scene, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.
-fn start_camera(cli: &Cli, scene: &Scene, threads: usize) -> Result<Camera, Failure> {
-    let default = cli.world.default_camera();
+fn start_camera(cli: &Cli, place: &Place, scene: &Scene, threads: usize) -> Result<Camera, Failure> {
+    let default = place.default_camera();
     let Some(name) = &cli.frame else {
         return Ok(match (cli.camera, cli.look) {
             (None, None) => default,
             (position, look) => {
-                Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(cli.world.look_at()))
+                Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(place.look_at()))
             }
         });
     };

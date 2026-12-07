@@ -5,6 +5,7 @@
 //! ```text
 //! # a comment
 //! world demo | world stress N   the built-in world it was made in (optional, at the top; demo if left out)
+//! level FILE.lvl                or the level file it was made in, relative to the script (optional, at the top)
 //! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
@@ -33,6 +34,9 @@ const MAX_DEGREES: f64 = 1_000_000.0;
 pub struct Script {
     /// The world the script was made in; `None` means the demo world.
     pub world: Option<WorldTag>,
+    /// The level file the script was made in, as written (relative to the
+    /// script's folder unless absolute). A script names a world or a level.
+    pub level: Option<String>,
     pub camera: Option<Camera>,
     pub time: Option<f32>,
     pub paused: bool,
@@ -93,7 +97,7 @@ impl Script {
             let command = command.to_ascii_lowercase();
             let at = |message: String| format!("line {number}: {message}");
             let at_the_top = script.steps.is_empty() && last_press_line.is_none();
-            let start_only = ["world", "camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
+            let start_only = ["world", "level", "camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
             }
@@ -115,6 +119,9 @@ impl Script {
                         _ => return Err(at("world needs 'demo' or 'stress N'".into())),
                     })
                 }
+                // The path is the rest of the line: it may have spaces (single ones; runs become one).
+                "level" if args.is_empty() => return Err(at("level needs the level file's path".into())),
+                "level" => script.level = Some(args.join(" ")),
                 "camera" => {
                     let [x, y, z, yaw, pitch] = args else { return Err(at("camera needs X Y Z YAW PITCH".into())) };
                     let n = |s: &str| number_arg::<f32>(s).map_err(at);
@@ -169,14 +176,17 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                        "unknown command '{other}' (wait, hold, turn, press, world, camera, time, paused, view, \
-                         shadows, antialias, boxes)"
+                        "unknown command '{other}' (wait, hold, turn, press, world, level, camera, time, paused, \
+                         view, shadows, antialias, boxes)"
                     )))
                 }
             }
         }
         if let Some(line) = last_press_line {
             return Err(format!("line {line}: press needs a frame after it (add 'wait 1')"));
+        }
+        if script.world.is_some() && script.level.is_some() {
+            return Err("a script names a world or a level, not both: remove the world or the level line".into());
         }
         Ok(script)
     }
@@ -312,6 +322,9 @@ mod tests {
             ("press V\npress V\nwait 1", "line 2: V is already pressed"),
             ("press Z\nwait 1", "F, T, V, B or P"),
             ("wait 300000", "longer than one hour"),
+            ("level\nwait 1", "line 1: level needs the level file's path"),
+            ("wait 1\nlevel a.lvl", "line 2: 'level' must come before"),
+            ("world demo\nlevel a.lvl\nwait 1", "a world or a level, not both"),
         ] {
             let err = Script::parse(text).unwrap_err();
             assert!(err.contains(wanted), "{text:?}: {err}");

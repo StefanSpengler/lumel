@@ -14,6 +14,9 @@ impl Script {
             Some(WorldTag::Stress { objects }) => out += &format!("world stress {objects}\n"),
             None => {}
         }
+        if let Some(level) = &self.level {
+            out += &format!("level {level}\n");
+        }
         if let Some(c) = self.camera {
             let (yaw, pitch) = ((c.yaw as f64).to_degrees(), (c.pitch as f64).to_degrees());
             out += &format!("camera {} {} {} {yaw} {pitch}\n", c.position.x, c.position.y, c.position.z);
@@ -88,7 +91,8 @@ mod tests {
         let settings =
             StartSettings { view: Some(View::Shadow), shadows: Some(true), antialias: Some(false), boxes: None };
         let world = Some(WorldTag::Stress { objects: 4321 });
-        let script = Script { world, camera: Some(camera), time: Some(1.0 + 1.0 / 3.0), paused: true, settings, steps };
+        let time = Some(1.0 + 1.0 / 3.0);
+        let script = Script { world, level: None, camera: Some(camera), time, paused: true, settings, steps };
         let text = script.to_text();
         assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
         assert!(text.contains("world stress 4321\n"), "{text}");
@@ -109,6 +113,15 @@ mod tests {
     }
 
     #[test]
+    fn the_level_line_reads_back_with_its_spaces() {
+        let level = Some("my levels/coins.lvl".to_string());
+        let script = Script { level: level.clone(), steps: vec![Input::default()], ..Script::default() };
+        let text = script.to_text();
+        assert!(text.contains("\nlevel my levels/coins.lvl\n"), "{text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+    }
+
+    #[test]
     fn a_recording_replays_to_the_very_same_camera_time_and_settings() {
         // What the window does: fly a while, switch to the depth view, start
         // recording, then fly with mouse turns and presses.
@@ -121,8 +134,8 @@ mod tests {
         }
         player.restart_clock();
         let (camera, time) = (Some(player.camera), Some(player.time()));
-        let mut recording =
-            Script { world: None, camera, time, paused: false, settings: StartSettings::of(&settings), steps: vec![] };
+        let settings_now = StartSettings::of(&settings);
+        let mut recording = Script { camera, time, settings: settings_now, ..Script::default() };
         for i in 0..200 {
             let mouse =
                 [radians_to_milli_degrees(0.0137 * (i % 7) as f32), radians_to_milli_degrees(-0.0051 * (i % 3) as f32)];

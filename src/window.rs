@@ -108,7 +108,8 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                         pending = pending.press(toggle);
                     }
                     if code == vk::letter(b'R') {
-                        recording = toggle_recording(recording.take(), &mut player, &settings, cli.world);
+                        let place = (cli.world, cli.level.as_deref());
+                        recording = toggle_recording(recording.take(), &mut player, &settings, place);
                     }
                     screenshot |= code == vk::F2;
                     held.insert(code);
@@ -259,24 +260,31 @@ fn toggle_recording(
     recording: Option<Script>,
     player: &mut Player,
     settings: &lumel::render::RenderSettings,
-    world: World,
+    place: (World, Option<&str>),
 ) -> Option<Script> {
     match recording {
         Some(script) => {
             save_recording(&script);
             None
         }
-        None => Some(new_recording(player, settings, world)),
+        None => Some(new_recording(player, settings, place)),
     }
 }
 
-/// An empty recording that starts where the window is now: the world, the
-/// camera, the time and the settings, so `play` replays it in the same place.
-fn new_recording(player: &mut Player, settings: &lumel::render::RenderSettings, world: World) -> Script {
+/// An empty recording that starts where the window is now: the world (or
+/// the level file, as given on the command line, so relative to the folder
+/// the recording is saved in), the camera, the time and the settings, so
+/// `play` replays it in the same place.
+fn new_recording(
+    player: &mut Player,
+    settings: &lumel::render::RenderSettings,
+    (world, level): (World, Option<&str>),
+) -> Script {
     // Start the clock afresh so the script's start time is exactly the window's.
     player.restart_clock();
     Script {
-        world: Some(world.tag()),
+        world: level.is_none().then(|| world.tag()),
+        level: level.map(String::from),
         camera: Some(player.camera),
         time: Some(player.time()),
         paused: player.paused,
@@ -430,10 +438,20 @@ mod tests {
     fn a_recording_names_the_world_it_was_made_in() {
         let world = World::Stress { objects: 777 };
         let mut player = Player::new(world.default_camera(), 1.0, false);
-        let mut script = new_recording(&mut player, &Default::default(), world);
+        let mut script = new_recording(&mut player, &Default::default(), (world, None));
         script.steps.push(Input::default().hold(Key::W));
         let back = Script::parse(&script.to_text()).unwrap();
         assert_eq!(back.world, Some(WorldTag::Stress { objects: 777 }));
         assert_eq!(World::from_tag(back.world), world);
+    }
+
+    #[test]
+    fn a_recording_made_in_a_level_names_the_level_file() {
+        let mut player = Player::new(World::Demo.default_camera(), 1.0, false);
+        let mut script = new_recording(&mut player, &Default::default(), (World::Demo, Some("levels/demo.lvl")));
+        script.steps.push(Input::default());
+        let text = script.to_text();
+        assert!(text.contains("\nlevel levels/demo.lvl\n") && !text.contains("world"), "{text}");
+        assert_eq!(Script::parse(&text).unwrap().level.as_deref(), Some("levels/demo.lvl"));
     }
 }
