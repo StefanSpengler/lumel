@@ -1,0 +1,411 @@
+//! On-screen menus and HUDs, made entirely in `.ui` files: people and agents
+//! write, check, diff and test them without touching the engine. This module
+//! owns the format (`parse` and `props` read it, every problem with its line
+//! and a fix; `write` saves it in one fixed order), turning files into a
+//! running [`Ui`] (`build`), where things go on screen (`layout`), the
+//! screens, focus and actions inside the fixed step (`state`), and what is
+//! drawn (`draw`, text through the one adapter `text_adapter`).
+//!
+//! ```text
+//! # comments start with # (not inside a quoted label) and stay with the line below them
+//! lumel ui 1                          header with the format's version, always first
+//! font NAME FILE.ttf                  a font, relative to this file (before the first screen)
+//!
+//! screen NAME                         a screen: placed on the picture, shown or hidden as a whole
+//!   anchor POINT [X Y]                top-left top top-right left center right bottom-left bottom
+//!                                     bottom-right, moved X right and Y down (default: center)
+//!   width W   height H                its size (default: the whole picture)
+//!   scale height|width                which side of 1920x1080 it follows (default height)
+//!   input ui|game|both                who gets the keys while it is on top (default game)
+//!   pause on|off                      the game step stops while it is shown
+//!   shown                             shown when the game starts
+//!   back ACTION                       what Escape does (default for ui and both screens: back)
+//! panel SCREEN/.../NAME               a box that lays out its children
+//! text SCREEN/.../NAME                a line of text
+//! button SCREEN/.../NAME              a text that can be focused and pressed
+//! image SCREEN/.../NAME               a picture (drawn as its color for now)
+//!   layout column|row   padding N|V H|T R B L   gap N   align start|center|end|stretch
+//!   width W   height H   grow N       fixed size, and the share of spare room it takes
+//!   color R G B [A]   focus-color R G B [A]   text-color R G B [A]   (each 0 to 1)
+//!   font NAME   size PX               the font and its size at 1920x1080 (children inherit both)
+//!   label "TEXT {score}"              the text; values in braces are filled in while it runs
+//!   press ACTION                      a button's action (several lines run in order)
+//!   up NAME   down NAME   left NAME   right NAME   the button focus goes to (else the nearest)
+//!   file FILE.png                     an image's file, relative to this file
+//! ```
+//!
+//! Every element has a one-word name; its path is `screen/parent/child`,
+//! written out on its line, and its parent (a screen or panel) comes before
+//! it. Names are unique within a screen, so `up`, `down`, `left` and `right`
+//! may give a name or a whole path. A screen lays out its children like a
+//! panel. Sizes are in pixels of a 1920x1080 picture; one factor per screen
+//! scales them to the real picture (its height over 1080, or its width over
+//! 1920), and text is measured at the scaled size. `align` on a text or button
+//! places the text inside it; on a screen or panel it places the children
+//! across the layout's direction (`stretch` fills it).
+//!
+//! Actions (a fixed list until scripts exist): `show SCREEN`, `hide SCREEN`,
+//! `toggle SCREEN`, `back` (hide the screen it came from), `pause`, `resume`
+//! (also hides the shown screens that pause), `restart`, `quit`, `level
+//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200).
+//! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
+//! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
+
+mod build;
+mod draw;
+mod layout;
+mod parse;
+mod props;
+mod state;
+#[cfg(test)]
+mod tests;
+pub mod text_adapter;
+mod write;
+
+pub use build::{level_fingerprint, Ui};
+pub use draw::{blend, paint, quads, Quad};
+pub use layout::{layout, Laid, Values};
+pub use parse::parse;
+pub use state::{advance, Request, Stepped, UiState};
+
+pub use crate::level::{Notes, Placed, Problem};
+
+/// The format version this engine reads and writes (`lumel ui 1`).
+pub const VERSION: u32 = 1;
+
+/// The picture the sizes in a UI file are written for.
+pub const AUTHORED: (f32, f32) = (1920.0, 1080.0);
+
+/// A parsed `.ui` file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiFile {
+    /// Comments on the header line.
+    pub header: Notes,
+    pub fonts: Vec<Placed<FontLine>>,
+    /// Every element, screens included, in file order.
+    pub elements: Vec<Element>,
+    /// Comments after the last line.
+    pub tail: Vec<String>,
+}
+
+/// A `font NAME FILE` line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontLine {
+    pub name: String,
+    /// As written, relative to the UI file.
+    pub path: String,
+}
+
+/// What an element is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Screen,
+    Panel,
+    Text,
+    Button,
+    Image,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Screen, Kind::Panel, Kind::Text, Kind::Button, Kind::Image];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Screen => "screen",
+            Kind::Panel => "panel",
+            Kind::Text => "text",
+            Kind::Button => "button",
+            Kind::Image => "image",
+        }
+    }
+
+    /// It lays out children (a screen or a panel).
+    pub fn holds(self) -> bool {
+        matches!(self, Kind::Screen | Kind::Panel)
+    }
+
+    /// It shows a label (a text or a button).
+    pub fn says(self) -> bool {
+        matches!(self, Kind::Text | Kind::Button)
+    }
+}
+
+/// One element block: its kind, path and lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Element {
+    pub kind: Kind,
+    /// `screen/parent/name`; a screen's path is its name.
+    pub path: String,
+    pub line: usize,
+    pub notes: Notes,
+    /// In file order; written back in [`Prop::rank`] order.
+    pub props: Vec<Placed<Prop>>,
+}
+
+impl Element {
+    /// The last part of the path.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+
+    /// The screen it belongs to (the first part of the path).
+    pub fn screen(&self) -> &str {
+        self.path.split('/').next().unwrap_or(&self.path)
+    }
+
+    /// The parent's path (`None` for a screen).
+    pub fn parent(&self) -> Option<&str> {
+        self.path.rsplit_once('/').map(|(parent, _)| parent)
+    }
+
+    /// How deep it is: 0 for a screen.
+    pub fn depth(&self) -> usize {
+        self.path.matches('/').count()
+    }
+
+    /// The first property `pick` accepts.
+    pub fn get<T>(&self, pick: impl Fn(&Prop) -> Option<T>) -> Option<T> {
+        self.props.iter().find_map(|p| pick(&p.value))
+    }
+}
+
+/// One of the nine points a screen is placed by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl Anchor {
+    pub const ALL: [Anchor; 9] = [
+        Anchor::TopLeft,
+        Anchor::Top,
+        Anchor::TopRight,
+        Anchor::Left,
+        Anchor::Center,
+        Anchor::Right,
+        Anchor::BottomLeft,
+        Anchor::Bottom,
+        Anchor::BottomRight,
+    ];
+
+    pub fn name(self) -> &'static str {
+        ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"]
+            [self as usize]
+    }
+
+    /// Where the point is across and down a box, 0 to 1.
+    pub fn fraction(self) -> (f32, f32) {
+        let i = self as usize;
+        ((i % 3) as f32 * 0.5, (i / 3) as f32 * 0.5)
+    }
+}
+
+/// Who gets the keys while a screen is the top one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputMode {
+    /// The menu takes every key; the game gets none.
+    Ui,
+    /// The game gets every key (a HUD).
+    Game,
+    /// The menu takes the keys it uses (arrows, Enter, Escape); the game gets the rest.
+    Both,
+}
+
+/// The way a container lays out its children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Column,
+    Row,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
+/// A direction focus moves in (and its neighbour lines).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Up, Side::Down, Side::Left, Side::Right];
+
+    pub fn name(self) -> &'static str {
+        ["up", "down", "left", "right"][self as usize]
+    }
+}
+
+/// What a button or Escape does (the fixed list in the module notes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Show(String),
+    Hide(String),
+    Toggle(String),
+    Back,
+    Pause,
+    Resume,
+    Restart,
+    Quit,
+    /// A level file, relative to the UI file.
+    Level(String),
+    /// Percent: set to it, or change by it.
+    TextSize {
+        percent: i32,
+        relative: bool,
+    },
+}
+
+/// Text size limits, in percent.
+pub const TEXT_SIZES: (i32, i32) = (100, 200);
+
+/// One property line of an element.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prop {
+    Anchor {
+        point: Anchor,
+        x: f32,
+        y: f32,
+    },
+    /// `scale width` (true) or `scale height`.
+    ScaleWidth(bool),
+    Input(InputMode),
+    Pause(bool),
+    Shown,
+    Back(Action),
+    Layout(Direction),
+    Width(f32),
+    Height(f32),
+    /// Top, right, bottom, left.
+    Padding([f32; 4]),
+    Gap(f32),
+    Align(Align),
+    Grow(f32),
+    Color([f32; 4]),
+    FocusColor([f32; 4]),
+    TextColor([f32; 4]),
+    Font(String),
+    Size(f32),
+    Label(String),
+    Press(Action),
+    Neighbour(Side, String),
+    File(String),
+}
+
+impl Prop {
+    /// Every keyword, in the order a saved element lists them.
+    pub const KEYWORDS: [&'static str; 25] = [
+        "anchor",
+        "width",
+        "height",
+        "scale",
+        "input",
+        "pause",
+        "shown",
+        "back",
+        "layout",
+        "padding",
+        "gap",
+        "align",
+        "grow",
+        "color",
+        "focus-color",
+        "text-color",
+        "font",
+        "size",
+        "label",
+        "file",
+        "press",
+        "up",
+        "down",
+        "left",
+        "right",
+    ];
+
+    /// Where this line goes in a saved element (its place in [`Prop::KEYWORDS`]).
+    pub fn rank(&self) -> usize {
+        match self {
+            Prop::Anchor { .. } => 0,
+            Prop::Width(_) => 1,
+            Prop::Height(_) => 2,
+            Prop::ScaleWidth(_) => 3,
+            Prop::Input(_) => 4,
+            Prop::Pause(_) => 5,
+            Prop::Shown => 6,
+            Prop::Back(_) => 7,
+            Prop::Layout(_) => 8,
+            Prop::Padding(_) => 9,
+            Prop::Gap(_) => 10,
+            Prop::Align(_) => 11,
+            Prop::Grow(_) => 12,
+            Prop::Color(_) => 13,
+            Prop::FocusColor(_) => 14,
+            Prop::TextColor(_) => 15,
+            Prop::Font(_) => 16,
+            Prop::Size(_) => 17,
+            Prop::Label(_) => 18,
+            Prop::File(_) => 19,
+            Prop::Press(_) => 20,
+            Prop::Neighbour(side, _) => 21 + *side as usize,
+        }
+    }
+
+    pub fn keyword(&self) -> &'static str {
+        Prop::KEYWORDS[self.rank()]
+    }
+
+    /// The kinds of element this line may go on.
+    pub fn kinds(&self) -> &'static [Kind] {
+        use Kind::*;
+        match self {
+            Prop::Anchor { .. }
+            | Prop::ScaleWidth(_)
+            | Prop::Input(_)
+            | Prop::Pause(_)
+            | Prop::Shown
+            | Prop::Back(_) => &[Screen],
+            Prop::Layout(_) | Prop::Gap(_) => &[Screen, Panel],
+            Prop::Width(_) | Prop::Height(_) | Prop::Grow(_) | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
+            Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
+            Prop::FocusColor(_) | Prop::Press(_) | Prop::Neighbour(..) => &[Button],
+            Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],
+            Prop::Label(_) => &[Text, Button],
+            Prop::File(_) => &[Image],
+        }
+    }
+}
+
+/// The values a label may show, in braces (the fixed list in the module notes).
+pub const VALUES: [&str; 5] = ["score", "time", "coins_left", "fps", "text_size"];
+
+/// Reads and parses a UI file and checks the files it names (fonts, images,
+/// levels). `Err` only if the file itself can't be read.
+pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read UI file {path}: {e}"))?;
+    let (file, mut problems) = parse(&text);
+    if !problems.iter().any(|p| p.error) {
+        problems.extend(build::file_problems(&file, dir(path)));
+        problems.sort_by_key(|p| p.line);
+    }
+    Ok((file, problems))
+}
+
+/// The folder a file's paths are read from.
+pub fn dir(path: &str) -> &std::path::Path {
+    std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""))
+}

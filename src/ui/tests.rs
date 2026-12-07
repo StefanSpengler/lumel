@@ -1,0 +1,338 @@
+//! Tests of UI files (round trips, every problem kind with its line and
+//! fix) and of the running UI in the step (focus, routing, actions, pause,
+//! the same steps giving the same state).
+
+use super::*;
+use crate::control::{Input, Key, Player, UiKey};
+use crate::game::Game;
+use crate::render::RenderSettings;
+
+/// Every keyword, comments, and three levels of nesting, in the fixed order.
+const EXAMPLE: &str = "# the start menu
+lumel ui 1  # version
+font body fonts/body.ttf
+font title fonts/title.ttf
+
+screen menu
+  anchor center 0 -40
+  width 640
+  height 520
+  scale width
+  input ui
+  pause on
+  shown
+  back quit
+  layout column
+  padding 32 48
+  gap 16
+  align stretch
+  color 0 0 0 0.6
+  text-color 1 1 0.9
+  font body
+  size 40
+  text menu/title
+    height 80
+    align center
+    font title
+    size 64
+    label \"My Game #1\"
+  panel menu/list
+    layout column
+    padding 1 2 3 4
+    gap 12
+    grow 1
+    # the first button
+    button menu/list/play
+      color 0.1 0.1 0.1
+      focus-color 1 0.8 0.2
+      label \"Play\"
+      press hide menu
+      press show hud
+      down options
+    button menu/list/options
+      label \"Text {text_size}\"
+      press text-size +25
+      up play
+      left play
+      right menu/list/play
+  image menu/logo
+    width 64
+    height 64
+    file logo.png
+
+screen hud
+  anchor top-left 20 20
+  shown
+  back show menu
+  text hud/score
+    font body
+    label \"Score: {score}  {time}  {coins_left} {fps}\"
+
+# the end
+";
+
+fn parsed(text: &str) -> UiFile {
+    let (file, problems) = parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    file
+}
+
+#[test]
+fn a_formatted_file_reads_back_to_the_same_bytes() {
+    let file = parsed(EXAMPLE);
+    assert_eq!(file.to_text(), EXAMPLE);
+    assert_eq!(parse(&file.to_text()).0, file);
+    assert_eq!(file.elements.len(), 8);
+    assert_eq!(file.elements[3].path, "menu/list/play");
+    assert_eq!((file.elements[3].name(), file.elements[3].screen(), file.elements[3].depth()), ("play", "menu", 2));
+}
+
+#[test]
+fn format_puts_lines_in_order_and_indents_by_depth() {
+    let messy = "lumel ui 1\nscreen s\nshown\nanchor top\nbutton s/b\npress quit\nlabel \"x\"   # hi\nfont f\n\
+        press restart\n";
+    let messy = messy.replace("lumel ui 1\n", "lumel ui 1\nfont f f.ttf\n");
+    let file = parsed(&messy);
+    assert_eq!(
+        file.to_text(),
+        "lumel ui 1\nfont f f.ttf\n\nscreen s\n  anchor top\n  shown\n  button s/b\n    font f\n    \
+         label \"x\"  # hi\n    press quit\n    press restart\n"
+    );
+}
+
+#[test]
+fn every_problem_names_its_line_kind_and_fix() {
+    let head = "lumel ui 1\nfont f f.ttf\n";
+    for (body, line, kind) in [
+        ("screen s\n  wobble 3\n", 4, "unknown_property"),
+        ("screen s\nbutton s/b\n  press jump\n", 5, "unknown_action"),
+        ("screen s\ntext s/t\n  font f\n  label \"{lives}\"\n", 6, "unknown_value"),
+        ("screen s\ntext s/t\n  font f\n  label \"{score\"\n", 6, "syntax"),
+        ("screen s\npanel s/a\npanel s/a\n", 5, "duplicate_name"),
+        ("screen s\npanel s/a\npanel s/b\npanel s/b/a\n", 6, "duplicate_name"),
+        ("screen s\nbutton s/b\n  down c\n", 5, "bad_neighbour"),
+        ("screen s\ntext s/t\nbutton s/b\n  down t\n", 6, "bad_neighbour"),
+        ("screen s\ntext s/t\n  label \"hi\"\n", 4, "no_font"),
+        ("screen s\ntext s/t\n  font g\n", 5, "unknown_font"),
+        ("screen s\npanel s/a/b\n", 4, "bad_parent"),
+        ("screen s\ntext s/t\ntext s/t/u\n", 5, "bad_parent"),
+        ("screen s\nbutton s/b\n  anchor top\n", 5, "wrong_kind"),
+        ("screen s\n  width 3\n  width 4\n", 5, "duplicate_property"),
+        ("screen s\n  color 2 0 0\n", 4, "out_of_range"),
+        ("screen s\nbutton s/b\n  press text-size 300\n", 5, "out_of_range"),
+        ("screen a/b\n", 3, "syntax"),
+        ("button b\n", 3, "syntax"),
+        ("screen s\n  width \"9\"\n", 4, "syntax"),
+        ("screen s\ntext s/t\n  label \"a\n", 5, "syntax"),
+        ("font f f.ttf\n", 3, "duplicate_name"),
+    ] {
+        let text = format!("{head}{body}");
+        let (_, problems) = parse(&text);
+        let p = problems.iter().find(|p| p.kind == kind).unwrap_or_else(|| panic!("{kind} in {body:?}: {problems:?}"));
+        assert_eq!(p.line, line, "{kind}: {p:?}");
+        assert!(p.error && !p.fix.is_empty(), "{p:?}");
+    }
+    let (_, problems) = parse("lumel ui 1\nscreen s\nbutton s/b\n  press show elsewhere\n");
+    assert_eq!((problems[0].kind, problems[0].error), ("unknown_screen", false), "it may be in another file");
+    let (_, problems) = parse("lumel level 1\n");
+    assert_eq!(problems[0].kind, "syntax");
+    let (_, problems) = parse("lumel ui 2\n");
+    assert_eq!(problems[0].kind, "version");
+}
+
+#[test]
+fn files_on_disk_and_across_files_are_checked() {
+    let dir = std::env::temp_dir().join(format!("lumel-ui-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ok.ttf"), b"font bytes").unwrap();
+    std::fs::write(dir.join("empty.ttf"), b"").unwrap();
+    let text = "lumel ui 1\nfont a ok.ttf\nfont b empty.ttf\nfont c gone.ttf\nscreen s\nimage s/i\n  file no.png\n\
+        button s/b\n  press level nowhere.lvl\n";
+    let path = dir.join("a.ui");
+    std::fs::write(&path, text).unwrap();
+    let (_, problems) = read(path.to_str().unwrap()).unwrap();
+    let kinds: Vec<(usize, &str, bool)> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
+    assert_eq!(
+        kinds,
+        [(3, "missing_font", true), (4, "missing_font", true), (7, "missing_image", false), (9, "missing_level", true)]
+    );
+    assert!(problems[1].what.contains("gone.ttf"), "{}", problems[1].what);
+
+    let hud = dir.join("hud.ui");
+    std::fs::write(&hud, "lumel ui 1\nscreen hud\n  back show pause\n").unwrap();
+    let paths = [hud.to_str().unwrap().to_string()];
+    let err = Ui::read(&paths).unwrap_err();
+    assert!(err.contains("names the screen 'pause', but no UI file has it"), "{err}");
+    let menu = dir.join("menu.ui");
+    std::fs::write(&menu, "lumel ui 1\nscreen pause\n").unwrap();
+    let both = [paths[0].clone(), menu.to_str().unwrap().to_string()];
+    assert!(Ui::read(&both).is_ok(), "the screen is in the other file");
+    std::fs::write(&menu, "lumel ui 1\nscreen pause\nscreen hud\n").unwrap();
+    assert!(Ui::read(&both).unwrap_err().contains("the screen 'hud' is also in"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A 3x2 grid of buttons and a pause screen over a HUD.
+const MENU: &str = "lumel ui 1\nfont f f.ttf\n\
+screen hud\n  shown\n  back show pause\n  font f\ntext hud/score\n  label \"Score: {score}\"\n\
+screen pause\n  input ui\n  pause on\n  width 600\n  height 400\n  layout column\n  gap 10\n  font f\n\
+panel pause/top\n  layout row\n  gap 10\n  grow 1\nbutton pause/a\n  label \"A\"\n  grow 1\n  press back\n\
+button pause/b\n  label \"B\"\n  grow 1\nbutton pause/c\n  label \"C\"\n  grow 1\n  down a\n\
+panel pause/low\n  layout row\n  gap 10\n  grow 1\nbutton pause/d\n  label \"D\"\n  grow 1\n\
+button pause/e\n  label \"E\"\n  grow 1\n  press text-size +60\nbutton pause/f\n  label \"F\"\n  grow 1\n  press restart\n";
+
+fn grid() -> (Ui, UiState) {
+    let menu = MENU
+        .replace("button pause/a", "button pause/top/a")
+        .replace("button pause/b", "button pause/top/b")
+        .replace("button pause/c", "button pause/top/c")
+        .replace("button pause/d", "button pause/low/d")
+        .replace("button pause/e", "button pause/low/e")
+        .replace("button pause/f", "button pause/low/f");
+    let ui = Ui::build(&[("m.ui".into(), parsed(&menu))]);
+    let state = UiState::start(&ui);
+    (ui, state)
+}
+
+fn world() -> (Game, Player) {
+    let level =
+        crate::level::parse("lumel level 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 4\n  collectible\n").0;
+    let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+    (game, Player::new(level.start_camera(), 0.0, false))
+}
+
+fn step(ui: &Ui, state: &mut UiState, world: &mut (Game, Player), input: Input) -> Stepped {
+    advance(ui, state, &mut world.1, &mut world.0, &input, &mut RenderSettings::default())
+}
+
+fn focus(ui: &Ui, state: &UiState) -> String {
+    state.focused(ui).map_or("none".into(), |f| ui.nodes[f].path.clone())
+}
+
+#[test]
+fn escape_opens_the_pause_screen_which_stops_the_game_and_takes_the_keys() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    assert_eq!((state.stack.clone(), focus(&ui, &state)), (vec![0], "none".into()), "only the HUD");
+    step(&ui, &mut state, &mut w, Input::default().hold(Key::W));
+    let moved = w.1.camera.position;
+    assert!(moved.z < 6.0, "the HUD lets the game move");
+    let s = step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    assert_eq!(s.ui, ["show pause"]);
+    assert_eq!(focus(&ui, &state), "pause/top/a", "its first button");
+    let steps = w.0.steps();
+    step(&ui, &mut state, &mut w, Input::default().hold(Key::W));
+    assert_eq!((w.1.camera.position, w.0.steps()), (moved, steps), "paused: nothing moves");
+    // Enter on A runs `back`: the pause screen hides and the game runs again.
+    let s = step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Accept));
+    assert_eq!(s.ui, ["pressed pause/top/a", "hide pause"]);
+    assert!(!state.pauses(&ui) && state.stack == [0]);
+}
+
+#[test]
+fn focus_moves_to_the_nearest_button_that_way_unless_a_neighbour_says() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    let mut go = |key| {
+        step(&ui, &mut state, &mut w, Input::default().press_ui(key));
+        focus(&ui, &state)
+    };
+    assert_eq!(go(UiKey::Right), "pause/top/b");
+    assert_eq!(go(UiKey::Down), "pause/low/e", "straight below");
+    assert_eq!(go(UiKey::Down), "pause/low/e", "nothing further: it stays");
+    assert_eq!(go(UiKey::Right), "pause/low/f");
+    assert_eq!(go(UiKey::Up), "pause/top/c");
+    assert_eq!(go(UiKey::Down), "pause/top/a", "c's down line names a");
+    assert_eq!(go(UiKey::Left), "pause/top/a", "nothing to the left");
+}
+
+#[test]
+fn actions_change_the_text_size_and_ask_for_a_restart() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    let input = |k| Input::default().press_ui(k);
+    for k in [UiKey::Down, UiKey::Right, UiKey::Accept, UiKey::Accept] {
+        step(&ui, &mut state, &mut w, input(k));
+    }
+    assert_eq!((focus(&ui, &state), state.text_size), ("pause/low/e".into(), 200), "clamped at 200");
+    let s = step(&ui, &mut state, &mut w, input(UiKey::Left).press_ui(UiKey::Accept));
+    assert_eq!(s.ui, ["focus pause/low/d", "pressed pause/low/d"], "moving runs before pressing");
+    step(&ui, &mut state, &mut w, input(UiKey::Right));
+    step(&ui, &mut state, &mut w, input(UiKey::Right));
+    let s = step(&ui, &mut state, &mut w, input(UiKey::Accept));
+    assert_eq!(s.requests, [Request::Restart]);
+    assert_eq!(state.stack, [0], "restart resumes: the pause screen hides");
+}
+
+#[test]
+fn the_mouse_focuses_what_it_is_over_and_a_click_presses_it() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    state.size = (1280, 720);
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    let laid = layout::layout(&ui, &state, state.size, &Values::default());
+    let [x0, y0, x1, y1] = laid[ui.find("pause/low/f").unwrap()].rect;
+    let pointing = |at: [i16; 2]| {
+        let mut input = Input::default();
+        input.pointer = Some(at);
+        input
+    };
+    let over = pointing([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16]);
+    step(&ui, &mut state, &mut w, over);
+    assert_eq!(focus(&ui, &state), "pause/low/f");
+    let s = step(&ui, &mut state, &mut w, over.press_ui(UiKey::Click));
+    assert_eq!(s.requests, [Request::Restart]);
+    let nowhere = pointing([0, 0]).press_ui(UiKey::Click);
+    assert!(step(&ui, &mut state, &mut w, nowhere).ui.is_empty(), "the HUD takes no clicks");
+}
+
+#[test]
+fn the_state_writes_and_reads_back_and_the_same_steps_give_the_same_state() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    let keys = [UiKey::Back, UiKey::Right, UiKey::Down, UiKey::Accept, UiKey::Left];
+    let mut states = Vec::new();
+    for k in keys {
+        step(&ui, &mut state, &mut w, Input::default().press_ui(k));
+        states.push(state.clone());
+        let back = UiState::from_words(&ui, &state.to_words(&ui)).unwrap();
+        assert_eq!(back, state, "{}", state.to_words(&ui));
+    }
+    assert_eq!(state.to_words(&ui), "160 running 1920x1080 hud pause:d");
+    let (ui2, mut again) = grid();
+    let mut w2 = world();
+    for (k, wanted) in keys.into_iter().zip(&states) {
+        step(&ui2, &mut again, &mut w2, Input::default().press_ui(k));
+        assert_eq!(&again, wanted);
+    }
+    assert!(UiState::from_words(&ui, "100 running 10x10 nowhere").unwrap_err().contains("'nowhere'"));
+}
+
+#[test]
+fn input_both_lets_the_game_keep_every_key_but_the_arrows() {
+    let text = "lumel ui 1\nscreen side\n  input both\n  shown\nbutton side/a\nbutton side/b\n";
+    let ui = Ui::build(&[("s.ui".into(), parsed(text))]);
+    let mut state = UiState::start(&ui);
+    let mut w = world();
+    let yaw = w.1.camera.yaw;
+    step(&ui, &mut state, &mut w, Input::default().hold(Key::W).hold(Key::Left).press_ui(UiKey::Down));
+    assert!(w.1.camera.position.z < 6.0, "W still moves");
+    assert_eq!(w.1.camera.yaw, yaw, "the held arrow stopped at the menu");
+    assert_eq!(focus(&ui, &state), "side/b");
+}
+
+#[test]
+fn no_ui_is_exactly_the_game_step() {
+    let ui = Ui::default();
+    let mut state = UiState::start(&ui);
+    let (mut a, mut b) = (world(), world());
+    let input = Input::default().hold(Key::W).press_ui(UiKey::Back);
+    for _ in 0..30 {
+        let s = step(&ui, &mut state, &mut a, input);
+        let events = crate::game::advance(&mut b.1, &mut b.0, &input, &mut RenderSettings::default());
+        assert_eq!(s.events, events);
+    }
+    assert_eq!((a.0.summary(), a.1), (b.0.summary(), b.1));
+}

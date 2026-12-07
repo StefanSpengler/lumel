@@ -1,0 +1,97 @@
+//! Writing UI files in one fixed order: the header, the fonts, then the
+//! elements in file order (a blank line before each screen, each element
+//! indented by its depth), their lines in [`Prop::rank`] order, comments kept
+//! with their lines. Numbers are Rust's shortest text that reads back to the
+//! same `f32`, so writing what was read from a written file gives the same bytes.
+
+use super::{Align, Direction, InputMode, Kind, Notes, Prop, UiFile, VERSION};
+
+impl UiFile {
+    /// The file as text, in the fixed order (what `lumel format` saves).
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        line(&mut out, "", &format!("lumel ui {VERSION}"), &self.header);
+        for font in &self.fonts {
+            line(&mut out, "", &format!("font {} {}", font.value.name, font.value.path), &font.notes);
+        }
+        for e in &self.elements {
+            if e.kind == Kind::Screen {
+                out.push('\n');
+            }
+            let indent = "  ".repeat(e.depth());
+            line(&mut out, &indent, &format!("{} {}", e.kind.name(), e.path), &e.notes);
+            let mut props: Vec<_> = e.props.iter().collect();
+            props.sort_by_key(|p| p.value.rank()); // stable: press lines keep their order
+            let indent = "  ".repeat(e.depth() + 1);
+            for p in props {
+                line(&mut out, &indent, &prop_text(&p.value), &p.notes);
+            }
+        }
+        if !self.tail.is_empty() {
+            out.push('\n');
+            for text in &self.tail {
+                out += &format!("{}\n", comment(text));
+            }
+        }
+        out
+    }
+}
+
+fn comment(text: &str) -> String {
+    if text.is_empty() {
+        "#".into()
+    } else {
+        format!("# {text}")
+    }
+}
+
+fn line(out: &mut String, indent: &str, text: &str, notes: &Notes) {
+    for above in &notes.above {
+        *out += &format!("{indent}{}\n", comment(above));
+    }
+    *out += &format!("{indent}{text}");
+    if let Some(after) = &notes.after {
+        *out += &format!("  {}", comment(after));
+    }
+    out.push('\n');
+}
+
+fn color(c: &[f32; 4]) -> String {
+    match c[3] == 1.0 {
+        true => format!("{} {} {}", c[0], c[1], c[2]),
+        false => format!("{} {} {} {}", c[0], c[1], c[2], c[3]),
+    }
+}
+
+fn prop_text(p: &Prop) -> String {
+    let rest = match p {
+        Prop::Anchor { point, x, y } if x.to_bits() == 0 && y.to_bits() == 0 => point.name().to_string(),
+        Prop::Anchor { point, x, y } => format!("{} {x} {y}", point.name()),
+        Prop::ScaleWidth(true) => "width".into(),
+        Prop::ScaleWidth(false) => "height".into(),
+        Prop::Input(InputMode::Ui) => "ui".into(),
+        Prop::Input(InputMode::Game) => "game".into(),
+        Prop::Input(InputMode::Both) => "both".into(),
+        Prop::Pause(true) => "on".into(),
+        Prop::Pause(false) => "off".into(),
+        Prop::Shown => return "shown".into(),
+        Prop::Back(a) | Prop::Press(a) => a.to_string(),
+        Prop::Layout(Direction::Column) => "column".into(),
+        Prop::Layout(Direction::Row) => "row".into(),
+        Prop::Width(v) | Prop::Height(v) | Prop::Gap(v) | Prop::Grow(v) | Prop::Size(v) => format!("{v}"),
+        Prop::Padding([t, r, b, l]) if t == r && r == b && b == l => format!("{t}"),
+        Prop::Padding([t, r, b, l]) if t == b && r == l => format!("{t} {r}"),
+        Prop::Padding([t, r, b, l]) => format!("{t} {r} {b} {l}"),
+        Prop::Align(a) => match a {
+            Align::Start => "start",
+            Align::Center => "center",
+            Align::End => "end",
+            Align::Stretch => "stretch",
+        }
+        .into(),
+        Prop::Color(c) | Prop::FocusColor(c) | Prop::TextColor(c) => color(c),
+        Prop::Font(name) | Prop::Neighbour(_, name) | Prop::File(name) => name.clone(),
+        Prop::Label(text) => format!("\"{text}\""),
+    };
+    format!("{} {rest}", p.keyword())
+}

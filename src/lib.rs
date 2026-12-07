@@ -21,6 +21,8 @@
 //! - [`level`]  level files: reading, checking and writing them, and building
 //!   their scene and cameras
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
+//! - [`ui`]     menus and HUDs from `.ui` files: reading, checking, writing, layout,
+//!   screens and focus inside the step, and what they draw
 //! - [`png`]    saving and reading pictures
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
@@ -49,3 +51,4 @@ pub mod scene;
 #[cfg(windows)]
 pub mod sys;
 pub mod texture;
+pub mod ui;
