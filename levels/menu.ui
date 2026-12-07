@@ -14,13 +14,13 @@ screen menu
   back quit
   padding 40 96 64 96
   gap 20
-  color 0.09 0.1 0.14 0.9
+  color 0.09 0.1 0.14 0.95
   font body
   size 40
   text menu/title
     padding 8 48 24 48
     align center
-    size 84
+    size 72
     label "Coin Run"
   button menu/play
     label "Play"
@@ -42,7 +42,7 @@ screen options
   back show menu
   padding 40 96 64 96
   gap 20
-  color 0.09 0.1 0.14 0.9
+  color 0.09 0.1 0.14 0.95
   font body
   size 40
   text options/title
@@ -51,7 +51,7 @@ screen options
     size 72
     label "Options"
   text options/size
-    padding 0 0 16 0
+    padding 0 0 22 0
     align center
     label "Text size: {text_size}"
   panel options/sizes
@@ -80,7 +80,7 @@ screen pause
   pause on
   padding 40 96 64 96
   gap 20
-  color 0.09 0.1 0.14 0.9
+  color 0.09 0.1 0.14 0.95
   font body
   size 40
   text pause/title
