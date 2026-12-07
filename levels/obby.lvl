@@ -1,0 +1,148 @@
+# A short walking course in a U. Up the steps and the ramp, jump a gap at a
+# walk, turn right and jump a longer one at a run, press the button, ride the
+# lift, slide along the wall, hop over the spinning platform, jump the lava
+# and take the coin behind the door. The lava pool by the start sends you
+# back. A run that finishes it: obby-run.txt. The gaps are 4.2 m (a held jump
+# at a walk reaches 4.75 m) and 7.2 m (at a run, 7.94 m; at a walk, too far).
+lumel level 1
+start -9 1.601 15 0 -8
+player walk
+
+object lava pool
+  shape box
+  at -5 0.05 13
+  size 2 0.1 2
+  color 1 0.25 0.05
+  shiny 1 30
+  kill
+
+# Steps of 0.25 m walk up without a jump.
+object step 1
+  shape box
+  at -9 0.125 12
+  size 3 0.25 1
+  color 0.55 0.6 0.7
+
+object step 2
+  shape box
+  at -9 0.25 11
+  size 3 0.5 1
+  color 0.6 0.65 0.75
+
+object step 3
+  shape box
+  at -9 0.375 10
+  size 3 0.75 1
+  color 0.65 0.7 0.8
+
+object landing
+  shape box
+  at -9 0.5 8
+  size 3 1 3
+  color 0.7 0.75 0.85
+
+# 25 degrees, from the landing (1 m) up to the first platform (2.5 m).
+object ramp
+  shape box
+  at -9 1.6141 4.8281
+  size 3 0.3 3.549
+  turn 25 0 0
+  color 0.35 0.7 0.4
+
+object platform 1
+  shape box
+  at -9 1.25 1.6415
+  size 3 2.5 3.283
+  color 0.2 0.6 0.65
+
+# 4.2 m across: a jump at a walk.
+object platform 2
+  shape box
+  at -9 1.25 -7.2
+  size 6 2.5 6
+  color 0.25 0.45 0.85
+
+# 7.2 m across: needs a run (Shift).
+object platform 3
+  shape box
+  at 3.2 1.25 -7.2
+  size 4 2.5 3
+  color 0.55 0.35 0.8
+
+object button
+  shape box
+  at 3.2 2.55 -7.2
+  size 1 0.1 1
+  color 0.2 0.6 0.9
+  shiny 0.6 40
+  solid off
+  trigger start door
+
+# Back and forth over the gap, 2 seconds each way.
+object lift
+  shape box
+  at 6.8 2.3 -7.2
+  size 3 0.4 3
+  color 0.95 0.8 0.2
+  shiny 0.5 30
+  mover 8.8 2.3 -7.2 2
+
+object platform 4
+  shape box
+  at 13.4 1.25 -6.45
+  size 6 2.5 7.5
+  color 0.9 0.55 0.25
+
+# Across the way: walking into it slides you along to the right.
+object wall
+  shape box
+  at 12.6 3.5 -4.5
+  size 5 2 0.4
+  turn 0 -36.87 0
+  color 0.85 0.82 0.78
+
+object spinner
+  shape box
+  at 13.4 2.3 0.4
+  size 4 0.4 4
+  checker 0.9 0.3 0.4 0.95 0.9 0.85 1
+  spin 0 1 0
+
+object platform 5
+  shape box
+  at 13.4 1.25 7
+  size 3 2.5 7
+  color 0.3 0.7 0.35
+
+object lava strip
+  shape box
+  at 13.4 2.55 6
+  size 3 0.1 1
+  color 1 0.25 0.05
+  shiny 1 30
+  kill
+
+# The button lifts it.
+object door
+  shape box
+  at 13.4 3.75 8.2
+  size 3 2.5 0.3
+  color 0.45 0.3 0.2
+  mover 13.4 7.6 8.2 1.5 waiting
+
+object coin
+  shape ring
+  at 13.4 3.3 9.6
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  reflect 0.18
+  spin 0 2 0
+  collectible
+
+# Big objects that cover a lot draw last.
+object floor
+  shape grid 20 20
+  checker 0.8 0.78 0.74 0.2 0.22 0.25 1
+  shadow off

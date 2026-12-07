@@ -565,6 +565,19 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
 }
 
 #[test]
+fn the_obby_run_finishes_the_walking_course_with_no_problems() {
+    let out = lumel(&["check", "levels/obby.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "obby.lvl checks clean");
+    let out = lumel(&["play", "levels/obby-run.txt"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains(r#""problems":0,"flags":[],"score":1,"expects":15,"expects_failed":0,"mode":"walk"}"#),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
     let (script, trace) = (TempFile::new("walk.txt"), TempFile::new("walk.jsonl"));
     // Flies 10 frames, then G: drops to the demo's floor, walks, jumps and lands on it.

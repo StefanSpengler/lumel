@@ -1,0 +1,65 @@
+# Finishes obby.lvl, walking: into the lava pool first (back to the start),
+# then the whole course to the coin. About 19 seconds.
+# Try: lumel play levels/obby-run.txt --film film.png --trace trace.jsonl
+level obby.lvl
+mode walk
+wait 2
+expect on-ground
+# Into the lava pool by the start: back to the start.
+hold W D 49
+expect at-start
+wait 10
+# Up the steps (no jump needed) and the ramp to platform 1.
+hold W 210
+expect standing-on platform 1
+# The 4.2 m gap at a walk, jumping at the very edge.
+hold W 8
+hold W Space 20
+expect in-air
+hold W Space 10
+hold W 50
+expect standing-on platform 2
+# Turn right, back up for a run-up, and run the 7.2 m gap.
+turn 90 0 15
+hold S 30
+wait 10
+hold W Shift 48
+hold W Shift Space 20
+expect in-air
+hold W Shift Space 10
+hold W Shift 16
+expect standing-on platform 3
+# Over the button (it lifts the door at the end), then wait at the edge
+# for the lift and ride it across.
+hold W 26
+wait 121
+hold W 24
+wait 40
+expect standing-on lift
+wait 60
+hold W 50
+expect standing-on platform 4
+# Turn right again (not quite all the way) and walk into the slanted wall:
+# it slides you along.
+turn 70 0 15
+hold W 30
+expect near wall 0.5
+hold W 50
+turn 20 0 10
+hold W 6
+# Jump onto the spinning platform and straight off it again.
+hold W Space 30
+hold W 13
+expect standing-on spinner
+hold W D Space 28
+hold W Space 2
+hold W 14
+expect standing-on platform 5
+# Over the lava strip, through the open door to the coin.
+hold W 4
+hold W Space 30
+hold W 30
+expect score 1
+expect gone coin
+wait 30
+expect on-ground
