@@ -167,7 +167,7 @@ fn a_muted_output_is_silent_and_keeps_pace() {
 #[cfg(windows)]
 #[test]
 fn the_stats_count_what_the_device_side_dropped() {
-    use crate::audio::pump::PENDING;
+    use crate::audio::pump::{PENDING, RESERVE};
     use std::sync::Arc;
     let bank = Arc::new(Bank { sounds: vec![level(0.1, 100)], cues: vec![Cue::plain(SoundId(0))] });
     let mut out = Output::start(bank.clone(), OutputSettings { mute: true, ..OutputSettings::default() });
@@ -184,5 +184,7 @@ fn the_stats_count_what_the_device_side_dropped() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let stats = out.stats();
-    assert_eq!((stats.waiting_dropped, stats.held), (200, 0), "{stats:?}");
+    // Starts may use all but the stops' reserve.
+    let over = 2 * (PENDING / 2 + 100) - (PENDING - RESERVE);
+    assert_eq!((stats.waiting_dropped, stats.held), (over as u64, 0), "{stats:?}");
 }

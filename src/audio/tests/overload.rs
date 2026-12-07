@@ -3,7 +3,7 @@
 //! when a stop arrives. Sound must keep flowing, catch up, and stop.
 
 use super::*;
-use crate::audio::pump::{MAX_LEAD, PENDING};
+use crate::audio::pump::{MAX_LEAD, PENDING, RESERVE};
 use crate::audio::voice::FADE;
 use std::sync::Arc;
 
@@ -29,7 +29,8 @@ fn far_future_events_never_stall_the_present() {
     assert_eq!(pump.gaps, 0);
     assert_eq!(out[800 * 2], 0.25);
     // The furthest-future start made room; the first 1600 frames are the offline render.
-    assert_eq!(pump.dropped, 1);
+    // (Starts beyond what the stops' reserve leaves were dropped as they came, too.)
+    assert_eq!(pump.dropped, 1 + RESERVE as u64);
     assert_eq!(out, render(&bank, &MixerSettings::default(), &events, 1600));
 }
 
@@ -91,6 +92,22 @@ fn a_full_queue_never_loses_a_stop() {
     assert_eq!(out[0], 0.25);
     assert!(out[FADE as usize * 2..].iter().all(|&s| s == 0.0), "the loop stopped");
     assert_eq!((tx.queue().dropped(), pump.gaps), (0, 0));
+}
+
+#[test]
+fn a_waiting_list_full_of_settings_still_takes_a_stop() {
+    let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());
+    assert!(pump.accept(play(0, 1, 0)));
+    let mut out = vec![0.0; 800 * 2];
+    pump.fill(&mut out, 800);
+    for i in 0..PENDING as u32 {
+        pump.accept(Timed { time: 800, event: Event::SetVolume(VoiceId(100 + i), 1.0) });
+    }
+    assert!(pump.accept(Timed { time: 900, event: Event::Stop(VoiceId(1)) }), "a stop is always taken");
+    let mut out = vec![0.0; 1600 * 2];
+    pump.fill(&mut out, 2400);
+    assert!(out[(100 + FADE as usize) * 2..].iter().all(|&s| s == 0.0), "the loop stopped");
 }
 
 /// Fills `frames` and checks that what played is the offline render at the frames it says.

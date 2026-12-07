@@ -17,10 +17,11 @@
 //! play never skips, and after a stall sounds are back in time at once.
 //!
 //! Events waiting for a later block are held in a fixed list of
-//! [`PENDING`]. When it is full, the furthest-future start makes room (or
-//! the new event, if it is that start), counted in `dropped`, so events
-//! planned far ahead never stop the present from playing. No allocation
-//! after `new`.
+//! [`PENDING`], the last [`RESERVE`] of them for stops only, so a stop is
+//! always taken. When it is full, the furthest-future start makes room (or
+//! the new event, if it is that start), then the latest setting; counted in
+//! `dropped`, so events planned far ahead never stop the present from
+//! playing. No allocation after `new`.
 
 use super::event::{Bank, Event, Timed};
 use super::mixer::{Mixer, MixerSettings};
@@ -30,6 +31,8 @@ use std::sync::Arc;
 
 /// Events waiting for their block, at most.
 pub const PENDING: usize = 4096;
+/// Places in the waiting list only stops may take.
+pub const RESERVE: usize = 256;
 /// How far (in frames) the device may play behind the game: 3 blocks, 50 ms.
 pub const MAX_LEAD: u64 = 3 * BLOCK as u64;
 
@@ -50,6 +53,10 @@ pub struct Pump {
 
 fn is_start(e: &Timed) -> bool {
     matches!(e.event, Event::Play(_))
+}
+
+fn is_stop(e: &Timed) -> bool {
+    matches!(e.event, Event::Stop(_) | Event::StopAll)
 }
 
 impl Pump {
@@ -73,15 +80,24 @@ impl Pump {
 
     /// Takes an event; false if it was the one dropped to keep the list's size.
     pub fn accept(&mut self, e: Timed) -> bool {
-        if self.pending.len() == PENDING {
+        // The last RESERVE places are for stops only, so a stop always finds room.
+        let room = if is_stop(&e) { PENDING } else { PENDING - RESERVE };
+        if self.pending.len() >= room {
             self.dropped += 1;
             // The list is in time order: the last start is the furthest-future one.
             let victim = match self.pending.iter().rposition(is_start) {
                 Some(i) if !(is_start(&e) && e.time >= self.pending[i].time) => Some(i),
                 Some(_) => None,
-                // No start waiting at all: the latest event, if later than this one.
-                None => Some(PENDING - 1).filter(|&i| self.pending[i].time > e.time),
+                // No start waiting: the latest setting, if later than this event (or this is a stop).
+                None => self
+                    .pending
+                    .iter()
+                    .rposition(|p| !is_stop(p))
+                    .filter(|&i| is_stop(&e) || self.pending[i].time > e.time),
             };
+            // Only stops left (a full reserve): the latest stop, if later than this one.
+            let victim = victim
+                .or_else(|| Some(self.pending.len() - 1).filter(|&i| is_stop(&e) && self.pending[i].time > e.time));
             match victim {
                 Some(i) => {
                     self.pending.remove(i);
