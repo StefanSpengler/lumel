@@ -36,11 +36,14 @@ fn every_fly_script_plays_byte_for_byte_as_before() {
     }
 }
 
+/// Every flying script in `levels/` (no `mode walk` line) must be in [`SCRIPTS`].
 #[test]
 fn every_play_script_in_levels_is_pinned() {
     for entry in std::fs::read_dir("levels").unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "txt") {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let walks = text.lines().any(|l| l.trim().eq_ignore_ascii_case("mode walk"));
+        if path.extension().is_some_and(|e| e == "txt") && !walks {
             let name = format!("levels/{}", path.file_name().unwrap().to_str().unwrap());
             assert!(SCRIPTS.contains(&name.as_str()), "{name} is not in SCRIPTS: pin its output");
         }
