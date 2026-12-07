@@ -126,12 +126,14 @@ fn face(reference: &Obb, axis: usize, incident: &Obb, margin: f32) -> Manifold {
     let center = incident.center + incident.axes[j] * (sigma * comp(incident.half, j));
     let (u, v) = (incident.axes[(j + 1) % 3], incident.axes[(j + 2) % 3]);
     let (hu, hv) = (comp(incident.half, (j + 1) % 3), comp(incident.half, (j + 2) % 3));
-    let mut poly: Vec<(Vec3, u32)> = vec![
-        (center + u * hu + v * hv, 0),
-        (center - u * hu + v * hv, 1),
-        (center - u * hu - v * hv, 2),
-        (center + u * hu - v * hv, 3),
-    ];
+    let mut poly = Poly::default();
+    for (k, p) in
+        [center + u * hu + v * hv, center - u * hu + v * hv, center - u * hu - v * hv, center + u * hu - v * hv]
+            .into_iter()
+            .enumerate()
+    {
+        poly.push(p, k as u32);
+    }
     // Clip to the reference face's four sides.
     let (a1, a2) = ((axis + 1) % 3, (axis + 2) % 3);
     let sides = [
@@ -142,52 +144,85 @@ fn face(reference: &Obb, axis: usize, incident: &Obb, margin: f32) -> Manifold {
     ];
     for (k, &(side, limit)) in sides.iter().enumerate() {
         poly = clip(&poly, reference.center, side, limit, k as u32);
-        if poly.is_empty() {
+        if poly.len == 0 {
             return Manifold::default();
         }
     }
     let top = reference.center + n * comp(reference.half, axis);
-    let mut found = Vec::with_capacity(poly.len());
-    for &(p, id) in &poly {
+    let mut found = [Point::default(); MAX_CORNERS];
+    let mut count = 0;
+    for &(p, id) in poly.corners() {
         let separation = (p - top).dot(n);
         if separation <= margin {
-            found.push(Point { pos: p - n * (separation * 0.5), separation, id });
+            found[count] = Point { pos: p - n * (separation * 0.5), separation, id };
+            count += 1;
         }
     }
     let key = ((axis as u32 * 2 + u32::from(s > 0.0)) << 8) | (j as u32 * 2 + u32::from(sigma > 0.0));
     let mut m = Manifold { normal: n, key, ..Manifold::default() };
-    for p in four(&found, n) {
-        m.points[m.count] = p;
-        m.count += 1;
-    }
+    four(&found[..count], n, &mut m);
     m
+}
+
+/// A face clipped by four sides has at most 4 + 4 corners (each cut of a
+/// convex polygon adds at most one).
+const MAX_CORNERS: usize = 8;
+
+/// A convex polygon's corners with their ids, kept on the stack.
+#[derive(Clone, Copy)]
+struct Poly {
+    corners: [(Vec3, u32); MAX_CORNERS],
+    len: usize,
+}
+
+impl Default for Poly {
+    fn default() -> Poly {
+        Poly { corners: [(Vec3::ZERO, 0); MAX_CORNERS], len: 0 }
+    }
+}
+
+impl Poly {
+    fn push(&mut self, p: Vec3, id: u32) {
+        self.corners[self.len] = (p, id);
+        self.len += 1;
+    }
+
+    fn corners(&self) -> &[(Vec3, u32)] {
+        &self.corners[..self.len]
+    }
 }
 
 /// The part of polygon `poly` where (p - origin) . side <= limit; a new
 /// corner gets an id made from the two it lies between and the side.
-fn clip(poly: &[(Vec3, u32)], origin: Vec3, side: Vec3, limit: f32, k: u32) -> Vec<(Vec3, u32)> {
-    let mut out = Vec::with_capacity(poly.len() + 1);
-    for (i, &(p, id)) in poly.iter().enumerate() {
-        let (q, qid) = poly[(i + 1) % poly.len()];
+fn clip(poly: &Poly, origin: Vec3, side: Vec3, limit: f32, k: u32) -> Poly {
+    let mut out = Poly::default();
+    let corners = poly.corners();
+    for (i, &(p, id)) in corners.iter().enumerate() {
+        let (q, qid) = corners[(i + 1) % corners.len()];
         let (dp, dq) = ((p - origin).dot(side) - limit, (q - origin).dot(side) - limit);
         if dp <= 0.0 {
-            out.push((p, id));
+            out.push(p, id);
         }
         if (dp <= 0.0) != (dq <= 0.0) {
             let t = dp / (dp - dq);
             let (lo, hi) = (id.min(qid), id.max(qid));
             let new = 16 + k + 4 * (lo.wrapping_mul(31).wrapping_add(hi) % 0x0fff_ffff);
-            out.push((p + (q - p) * t, new));
+            out.push(p + (q - p) * t, new);
         }
     }
     out
 }
 
-/// At most four of `points`: the deepest, the farthest from it, then the
-/// two that make the biggest triangles on each side (all of them if four or fewer).
-fn four(points: &[Point], n: Vec3) -> Vec<Point> {
+/// Puts at most four of `points` into `m`: the deepest, the farthest from
+/// it, then the two that make the biggest triangles on each side (all of
+/// them if four or fewer).
+fn four(points: &[Point], n: Vec3, m: &mut Manifold) {
     if points.len() <= 4 {
-        return points.to_vec();
+        for &p in points {
+            m.points[m.count] = p;
+            m.count += 1;
+        }
+        return;
     }
     let pick = |score: &dyn Fn(&Point) -> f32| {
         let mut best = 0;
@@ -205,14 +240,14 @@ fn four(points: &[Point], n: Vec3) -> Vec<Point> {
     let area = |p: &Point| (pb - pa).cross(p.pos - pa).dot(n);
     let c = pick(&|p| area(p));
     let d = pick(&|p| -area(p));
-    let mut chosen = vec![a, b];
-    for k in [c, d] {
-        if !chosen.contains(&k) {
-            chosen.push(k);
+    let mut chosen = [a, b, c, d];
+    chosen.sort_unstable();
+    for (i, &k) in chosen.iter().enumerate() {
+        if i == 0 || k != chosen[i - 1] {
+            m.points[m.count] = points[k];
+            m.count += 1;
         }
     }
-    chosen.sort_unstable();
-    chosen.into_iter().map(|k| points[k]).collect()
 }
 
 #[cfg(test)]
