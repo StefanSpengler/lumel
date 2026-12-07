@@ -42,9 +42,12 @@ expect standing-on platform 4
 # Turn right again (not quite all the way) and walk into the slanted wall:
 # it slides you along.
 turn 70 0 15
+# Against the wall (the eyes are 0.35 m from it then) at two places along it.
+hold W 40
+expect near wall 0.4
 hold W 30
-expect near wall 0.5
-hold W 50
+expect near wall 0.4
+hold W 10
 turn 20 0 10
 hold W 6
 # Jump onto the spinning platform and straight off it again.

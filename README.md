@@ -173,7 +173,8 @@ cargo run --release -- play levels/obby-run.txt --film film.png
 ```
 
 Play scripts can check walking too: `expect on-ground`, `expect in-air`,
-`expect standing-on NAME` and `expect near NAME R` (within R metres of it).
+`expect standing-on NAME` and `expect near NAME R` (your eyes within R metres
+of the object's real shape, so a turned wall counts only where it really is).
 
 ## Tools for checking your work
 
@@ -278,7 +279,7 @@ expect exists door
 ```
 
 Also `expect at-start` (sent back by something deadly), and while walking
-`expect on-ground`, `expect in-air`, `expect near NAME R` (within R metres)
+`expect on-ground`, `expect in-air`, `expect near NAME R` (eyes within R metres of its real shape)
 and `expect standing-on NAME`. The JSON gives the
 final `score`, and `--trace` lists what happened at every frame
 (`"events":["collected coin 1"]`). `levels/coins-run.txt` collects every coin

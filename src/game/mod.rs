@@ -280,10 +280,11 @@ impl Game {
         self.touched.iter().filter_map(|&slot| self.slot_name(slot)).collect()
     }
 
-    /// The box around the live object `id` at `time`, if it has a shape.
-    pub fn box_of(&self, id: ObjectId, time: f32) -> Option<Aabb> {
+    /// The exact shape of the live object `id` at `time`, if it has one:
+    /// what a walking body collides with, or its turned box if it is not solid.
+    pub fn shape_of(&self, id: ObjectId, time: f32) -> Option<Shape> {
         let t = self.get(id)?;
-        Some(t.local_box?.transformed(&t.object.as_ref()?.model_matrix(time)))
+        t.shape(time).or_else(|| Some(Shape::of(t.object.as_ref()?, t.local_box?, CollideAs::Box, time)))
     }
 
     /// The name of the object in `slot`, if one is there.

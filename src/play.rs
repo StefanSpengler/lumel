@@ -287,8 +287,10 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
         Expect::Near(name, r) => {
             let Some(id) = game.find(name) else { return Some(format!("there is no '{name}'")) };
             let eyes = player.camera.position;
-            let Some(b) = game.box_of(id, player.time()) else { return Some(format!("'{name}' has no shape")) };
-            let far = (b.closest_point(eyes) - eyes).length();
+            let Some(shape) = game.shape_of(id, player.time()) else {
+                return Some(format!("'{name}' has no shape"));
+            };
+            let far = separation(&Capsule { a: eyes, b: eyes, radius: 0.0 }, &shape).gap.max(0.0);
             (far > *r).then(|| format!("the eyes are {far:.2} m from '{name}'"))
         }
         Expect::StandingOn(name) => {
@@ -514,6 +516,20 @@ mod tests {
         assert_eq!(through.len(), 1, "{through:?}");
         assert_eq!((through[0].frame, through[0].last), (2, 3));
         assert!(through[0].detail.contains("'wall'"), "{}", through[0].detail);
+    }
+
+    #[test]
+    fn near_measures_to_a_turned_wall_itself_not_the_box_around_it() {
+        let text = "lumel level 1\nstart 12 4.1 -5.9 0 0\nobject wall\n  shape box\n  at 12.6 3.5 -4.5\n  \
+                    size 5 2 0.4\n  turn 0 -36.87 0\n";
+        let level = lumel::level::parse(text).0;
+        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let player = Player::new(level.start_camera(), 0.0, false);
+        // Inside the box around the wall, but 0.56 m from the wall itself.
+        let near = |r: f32| differs(&Expect::Near("wall".into(), r), &game, &player);
+        let far = near(0.5).expect("0.56 m away is not within 0.5 m");
+        assert!(far.contains("0.56 m from 'wall'"), "{far}");
+        assert_eq!(near(0.6), None);
     }
 
     #[test]

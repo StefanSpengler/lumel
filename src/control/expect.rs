@@ -10,7 +10,8 @@
 //! expect at-start       the camera is at the level's start (after a kill, say)
 //! expect on-ground      the walking body stands on something
 //! expect in-air         the walking body stands on nothing (or the player flies)
-//! expect near NAME R    the eyes are within R metres of NAME's box
+//! expect near NAME R    the eyes are within R metres of NAME itself (what the
+//!                       walking body collides with, or its turned box)
 //! expect standing-on NAME   the walking body stands on NAME
 //! ```
 
