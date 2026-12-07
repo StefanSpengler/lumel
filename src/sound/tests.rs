@@ -161,6 +161,7 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
     assert_eq!(sound.reload(), Ok(true));
     let after = sound.cue(Scope::Level, "coin").unwrap();
     assert!(after == before.0 && sound.bank_version > before.1, "the same cue, its sound read again");
+    assert_eq!(sound.bank_from(), 800, "the device swaps it at the next step, as this mix does");
     let got = Stepped { events: vec![GameEvent::Collected("coin".into())], ..Stepped::default() };
     events.extend(step(&mut sound, &got, &game));
     let played_new = |e: &Timed| matches!(e.event, Event::Play(p) if p.source == Source::Cue(after));

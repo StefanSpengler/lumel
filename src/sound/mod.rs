@@ -76,6 +76,8 @@ pub struct GameSound {
     bank: Arc<Bank>,
     /// Goes up whenever the bank grows (the live device takes the new one).
     pub bank_version: u64,
+    /// The frame the newest bank is first mixed at (see [`GameSound::bank_from`]).
+    bank_from: u64,
     files: Vec<Loaded>,
     defs: Vec<Def>,
     /// Lowercase object name: its touch cue and its emitter cue.
@@ -122,6 +124,13 @@ impl GameSound {
 
     pub fn bank(&self) -> &Arc<Bank> {
         &self.bank
+    }
+
+    /// The game frame the bank is first mixed at: the step being made when
+    /// it last grew (or a file reloaded), so the device swaps it at that step
+    /// as this mix does.
+    pub fn bank_from(&self) -> u64 {
+        self.bank_from
     }
 
     /// The frame the next step's events are at (everything before is final).
@@ -202,6 +211,7 @@ impl GameSound {
     /// device's thread when it lets the old list go).
     fn grow(&mut self) -> &mut Bank {
         self.bank_version += 1;
+        self.bank_from = self.time();
         Arc::make_mut(&mut self.bank)
     }
 

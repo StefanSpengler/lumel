@@ -88,7 +88,7 @@ struct Shared {
 /// The game's handle on the live device. Dropping it stops the thread.
 pub struct Output {
     sender: Sender,
-    banks: std::sync::mpsc::Sender<Arc<Bank>>,
+    banks: std::sync::mpsc::Sender<(Arc<Bank>, u64)>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -119,12 +119,13 @@ impl Output {
         Output { sender, banks, shared, thread: Some(thread) }
     }
 
-    /// Mixes from `bank` from now on: a bigger one with every sound and cue
-    /// of the last at the same places (a new level, a changed file). Call it
-    /// before sending events that use what is new; the device takes it after
-    /// reading those events and before mixing them.
-    pub fn set_bank(&mut self, bank: Arc<Bank>) {
-        let _ = self.banks.send(bank);
+    /// Mixes from `bank` from game frame `from` on: a bigger one with every
+    /// sound and cue of the last at the same places (a new level, a changed
+    /// file). Call it before sending events that use what is new; the device
+    /// takes it after reading those events and swaps at `from`
+    /// ([`Pump::set_bank_at`]).
+    pub fn set_bank(&mut self, bank: Arc<Bank>, from: u64) {
+        let _ = self.banks.send((bank, from));
     }
 
     /// Adds an event to the step being built.
@@ -178,7 +179,7 @@ impl Drop for Output {
 struct Feed {
     pump: Pump,
     rx: Receiver,
-    banks: std::sync::mpsc::Receiver<Arc<Bank>>,
+    banks: std::sync::mpsc::Receiver<(Arc<Bank>, u64)>,
 }
 
 impl Feed {
@@ -186,8 +187,8 @@ impl Feed {
     /// returns the committed time.
     fn take(&mut self) -> u64 {
         let committed = self.pump.take_from(&mut self.rx);
-        while let Ok(bank) = self.banks.try_recv() {
-            self.pump.set_bank(bank);
+        while let Ok((bank, from)) = self.banks.try_recv() {
+            self.pump.set_bank_at(bank, from);
         }
         committed
     }

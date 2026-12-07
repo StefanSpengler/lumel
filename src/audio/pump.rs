@@ -41,11 +41,15 @@ pub const RESERVE: usize = 256;
 pub const WINDOW: u64 = 24_000;
 /// Steps of lead past twice the biggest fill that count as falling behind.
 pub const MAX_LEAD_STEPS: u64 = 3;
+/// Banks waiting for their frame, at most (more: the newest replaces the last).
+pub const BANKS: usize = 8;
 const STEP: u64 = super::STEP;
 
 pub struct Pump {
     pub mixer: Mixer,
     bank: Arc<Bank>,
+    /// Banks to mix from at a game frame, in arrival order.
+    banks: Vec<(u64, Arc<Bank>)>,
     pending: Vec<Timed>,
     block: Vec<f32>,
     /// Frames of `block` already handed out (BLOCK: none left).
@@ -75,6 +79,7 @@ impl Pump {
         Pump {
             mixer: Mixer::new(settings),
             bank,
+            banks: Vec::with_capacity(BANKS),
             pending: Vec::with_capacity(PENDING),
             block: vec![0.0; BLOCK * 2],
             read: BLOCK,
@@ -99,6 +104,19 @@ impl Pump {
     /// returns the old one.
     pub fn set_bank(&mut self, bank: Arc<Bank>) -> Arc<Bank> {
         std::mem::replace(&mut self.bank, bank)
+    }
+
+    /// [`Pump::set_bank`] from game frame `from` on (a step's start), so
+    /// a reloaded sound is heard from the same step as in the game's own mix,
+    /// however early or late the device gets it.
+    pub fn set_bank_at(&mut self, bank: Arc<Bank>, from: u64) {
+        if self.banks.is_empty() && from <= self.mixer.time() {
+            self.set_bank(bank);
+        } else if self.banks.len() == BANKS {
+            self.banks[BANKS - 1].1 = bank;
+        } else {
+            self.banks.push((from, bank));
+        }
     }
 
     /// The game frame the device gets next.
@@ -150,6 +168,9 @@ impl Pump {
     }
 
     fn next_block(&mut self) {
+        while self.banks.first().is_some_and(|b| b.0 <= self.mixer.time()) {
+            self.bank = self.banks.remove(0).1;
+        }
         let end = self.mixer.time() + BLOCK as u64;
         let n = self.pending.iter().take_while(|e| e.time < end).count();
         self.mixer.render_block(&self.bank, &self.pending[..n], &mut self.block);

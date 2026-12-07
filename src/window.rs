@@ -425,7 +425,7 @@ fn feed_sound(audio: &mut Option<(Output, u64)>, sound: &GameSound, mute: bool) 
         (Output::start(sound.bank().clone(), settings), sound.bank_version)
     });
     if *version != sound.bank_version {
-        output.set_bank(sound.bank().clone());
+        output.set_bank(sound.bank().clone(), sound.bank_from());
         *version = sound.bank_version;
     }
     for e in sound.last_events() {

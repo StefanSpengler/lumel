@@ -73,6 +73,28 @@ fn a_bank_that_grows_mid_play_mixes_like_the_whole_bank() {
 }
 
 #[test]
+fn a_reloaded_sound_is_heard_from_its_step_however_early_the_device_gets_it() {
+    let looped = |sound| Bank { sounds: vec![sound], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let (old, new) = (Arc::new(looped(tone(440.0, 6000, 0.3))), Arc::new(looped(tone(660.0, 6000, 0.3))));
+    let play = Timed::at_step(0, 0, Event::Play(Play::new(VoiceId(1), Source::Cue(CueId(0)))));
+    // As the game mixes it (listen): the new sound from step 5 on.
+    let mut mixer = Mixer::new(MixerSettings::default());
+    let mut reference = vec![0.0; 8 * 800 * 2];
+    for (s, block) in reference.chunks_exact_mut(1600).enumerate() {
+        let events = if s == 0 { &[play][..] } else { &[] };
+        mixer.render_block(if s < 5 { &old } else { &new }, events, block);
+    }
+    // The device is behind: it gets the new bank while it still plays step 1.
+    let mut pump = Pump::new(old, MixerSettings::default());
+    pump.accept(play);
+    let mut out = vec![0.0; 8 * 800 * 2];
+    pump.fill(&mut out[..1600], 6 * 800);
+    pump.set_bank_at(new, 5 * 800);
+    pump.fill(&mut out[1600..], 8 * 800);
+    assert_eq!(hash(&out), hash(&reference));
+}
+
+#[test]
 fn a_looping_voice_whose_sound_is_reloaded_empty_just_ends() {
     let looped = |sound| Bank { sounds: vec![sound], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
     let mut pump = Pump::new(Arc::new(looped(level(0.25, 100))), MixerSettings::default());
