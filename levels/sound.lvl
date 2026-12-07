@@ -1,0 +1,49 @@
+# Sound: music from the start, an engine that hums from where it stands (3D:
+# louder up close, to the left or right as you turn), coins that chime when
+# you pick them up, and a start menu that ticks and clicks (sound.ui). The
+# sounds are made by tests/sound_files.rs. A run through it: sound-run.txt.
+# Hear it: lumel listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
+lumel level 1
+start 0 1.6 8 0 -8
+player walk
+ui sound.ui
+sound chime sounds/chime.wav pitch 0.95 1.05 copies 4
+sound hum sounds/hum.wav volume 0.6 3d 2 30 loop
+sound song sounds/song.qoa volume 0.4 bus music loop
+music song
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 16 1 16
+  color 0.3 0.45 0.32
+
+object coin 1
+  shape ring
+  at 0 1 4
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  spin 0 2 0
+  collectible
+  sound chime
+
+object coin 2
+  shape ring
+  at 0 1 1
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  spin 0 2 0
+  collectible
+  sound chime
+
+object engine
+  shape box
+  at 5 0.75 -2
+  size 1.5
+  color 0.45 0.47 0.55
+  shiny 1 30
+  emitter hum

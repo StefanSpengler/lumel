@@ -1,0 +1,39 @@
+# Through the start menu of sound.lvl, then past both coins towards the
+# humming engine. Every sound is checked at the step it starts.
+# Hear it: lumel listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
+level sound.lvl
+mode walk
+
+# The music and the engine start with the first step; the menu waits.
+wait 1
+expect sound song
+expect sound hum
+expect focus menu/play
+
+# Down to "Music quieter": a tick. Press it: a click, and the music at half.
+press down
+wait 1
+expect sound tick
+press enter
+wait 1
+expect sound click
+
+# Back up to Play and press it: a tick, a click, and the game runs.
+press up
+wait 1
+expect sound tick
+press enter
+wait 1
+expect sound click
+expect hidden menu
+
+# Walk through both coins: each chimes in the step it is picked up.
+hold W 44
+expect score 0
+hold W 1
+expect score 1
+expect sound chime
+hold W 32
+expect score 2
+expect sound chime
+expect sound chime within 33

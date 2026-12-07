@@ -1,0 +1,33 @@
+# The start menu of levels/sound.lvl: a tick when the focus moves, a click
+# when a button is pressed, and a button that turns the music down.
+lumel ui 1
+font body fonts/strokes.ttf
+sound click sounds/click.wav bus ui
+sound tick sounds/tick.wav volume 0.5 bus ui
+
+screen menu
+  min-width 720
+  input ui
+  pause on
+  shown
+  back quit
+  padding 40 96 64 96
+  gap 20
+  color 0.09 0.1 0.14 0.95
+  font body
+  size 40
+  text menu/title
+    padding 8 48 24 48
+    align center
+    size 72
+    label "Listen"
+  button menu/play
+    label "Play"
+    press hide menu
+    press-sound click
+    focus-sound tick
+  button menu/quieter
+    label "Music quieter"
+    press volume music -50
+    press-sound click
+    focus-sound tick
