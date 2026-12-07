@@ -7,10 +7,16 @@
 //! are functions of the clock, so a frame between two steps is an
 //! in-between picture of the same state.
 
+mod body;
+#[cfg(test)]
+mod camera_tests;
+pub mod cameras;
 mod step;
 #[cfg(test)]
 mod tests;
+pub mod view;
 
+pub use cameras::{Cameras, Report};
 pub use step::{advance, Event};
 
 use crate::camera::Camera;
@@ -55,6 +61,8 @@ pub struct Thing {
     pub template: bool,
     /// What a walking body collides with it as (for a template, its copies); `None`: not solid.
     pub solid: Option<CollideAs>,
+    /// Cameras see through it (it never pulls one in).
+    pub see_through: bool,
     /// The box around its mesh before it is placed.
     local_box: Option<Aabb>,
     /// The touch sphere was inside its box at the last step.
@@ -85,6 +93,7 @@ impl Thing {
             spawner: None,
             template: false,
             solid: None,
+            see_through: false,
             local_box,
             touching: false,
         };
@@ -93,6 +102,7 @@ impl Thing {
                 Property::Collectible => thing.collectible = true,
                 Property::Kill => thing.kill = true,
                 Property::Template => thing.template = true,
+                Property::SeeThrough => thing.see_through = true,
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
                 Property::Spawner { seconds, max, template } => {
                     let every = ((seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64).max(1);
@@ -215,6 +225,12 @@ pub struct Game {
     mode: Mode,
     /// What the walking body touched in the last step, by slot.
     touched: Vec<u32>,
+    /// A level's cameras (`None`: the view is the player's own camera, as always).
+    cameras: Option<Box<Cameras>>,
+    /// The player's body, drawn in a level with cameras.
+    body: Option<body::Body>,
+    /// How the mouse turns the view (the level's `mouse` line).
+    mouse: crate::level::Mouse,
 }
 
 impl Game {
@@ -233,6 +249,10 @@ impl Game {
         let things: Vec<Thing> = things.collect();
         let mut game = Game::new(scene, things, level.start_camera());
         game.mode = level.mode();
+        game.mouse = level.mouse();
+        if let Some(setup) = level.camera_setup() {
+            game.set_cameras(Cameras::new(setup));
+        }
         Ok(game)
     }
 
@@ -270,9 +290,80 @@ impl Game {
             solids,
             mode: Mode::Fly,
             touched: Vec::new(),
+            cameras: None,
+            body: None,
+            mouse: crate::level::Mouse::default(),
         };
         game.sync();
         game
+    }
+
+    /// Gives the world cameras (a level's, or any made in code): from now on
+    /// they make the view and the player's body is drawn.
+    pub fn set_cameras(&mut self, cameras: Cameras) {
+        self.cameras = Some(Box::new(cameras));
+        if self.body.is_none() {
+            self.body = Some(body::Body::new(&mut self.scene));
+        }
+    }
+
+    /// The cameras, if the world has any.
+    pub fn cameras(&self) -> Option<&Cameras> {
+        self.cameras.as_deref()
+    }
+
+    /// Makes the camera called `name` live at the next step (blending as the level says).
+    pub fn use_camera(&mut self, name: &str) -> Result<(), String> {
+        match self.cameras.as_mut().map(|c| c.ask(name)) {
+            Some(true) => Ok(()),
+            Some(false) => Err(format!("there is no camera called '{name}' in this level")),
+            None => Err(format!("this world has no cameras, so it can't use camera '{name}'")),
+        }
+    }
+
+    /// How the mouse turns the view.
+    pub fn mouse(&self) -> crate::level::Mouse {
+        self.mouse
+    }
+
+    /// Starts the world from where `player` is, as its first step would (the
+    /// touch state, and the cameras: the first live one may set the pitch).
+    pub fn start(&mut self, player: &mut Player) {
+        if !self.begun {
+            self.begin(player);
+        }
+    }
+
+    /// What the player sees now: the live camera's view after the last step
+    /// (as if started, before the first), or the player's own camera.
+    pub fn view(&self, player: &Player) -> Camera {
+        match &self.cameras {
+            Some(c) if c.begun() => c.now.camera(),
+            Some(c) => {
+                let (mut c, mut player) = (c.clone(), *player);
+                c.begin(self, &mut player);
+                c.now.camera()
+            }
+            None => player.camera,
+        }
+    }
+
+    /// The live camera now, if the world has cameras.
+    pub fn camera_report(&self, player: &Player) -> Option<Report> {
+        self.cameras.as_ref().filter(|c| c.begun()).map(|c| c.report(self, player))
+    }
+
+    /// The cameras' step: after the player's and the world's.
+    fn step_cameras(&mut self, player: &mut Player, sent_back: bool) {
+        let Some(mut cameras) = self.cameras.take() else { return };
+        if cameras.begun() {
+            cameras.step(self, player, sent_back);
+        } else {
+            cameras.begin(self, player);
+        }
+        let hidden = cameras.hides_body(player);
+        self.cameras = Some(cameras);
+        self.show_body(player.camera.position, hidden);
     }
 
     /// How the player moves unless a script says otherwise.
@@ -416,6 +507,9 @@ impl Game {
                 object.name = thing.name.as_str().into();
                 self.scene.objects.push(object);
             }
+        }
+        if let Some(body) = self.body.as_ref().filter(|b| !b.hidden) {
+            self.scene.objects.push(body.object.clone());
         }
     }
 

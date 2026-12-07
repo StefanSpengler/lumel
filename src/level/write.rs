@@ -1,4 +1,6 @@
-//! Writing level files in one fixed order: the header, the start, the player, then the
+//! Writing level files in one fixed order: the header, the start, the player,
+//! the UI files, the mouse, the blends, the cameras (each in file order, its
+//! lines in [`CameraProp::rank`](super::CameraProp::rank) order), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
 //! blank line before each object, comments kept with their lines. Numbers
 //! are Rust's shortest text that reads back to the same `f32` bits, so
@@ -22,6 +24,21 @@ impl Level {
         }
         for ui in &self.ui {
             write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
+        }
+        if let Some(mouse) = &self.mouse {
+            write_line(&mut out, "", &mouse.value.text(), &mouse.notes);
+        }
+        for blend in &self.blends {
+            write_line(&mut out, "", &blend.value.text(), &blend.notes);
+        }
+        for camera in &self.cameras {
+            out.push('\n');
+            write_line(&mut out, "", &format!("camera {}", camera.name), &camera.notes);
+            let mut lines: Vec<_> = camera.properties.iter().collect();
+            lines.sort_by_key(|p| p.value.rank());
+            for p in lines {
+                write_line(&mut out, "  ", &p.value.text(), &p.notes);
+            }
         }
         for object in &self.objects {
             out.push('\n');
@@ -109,6 +126,18 @@ impl Level {
         }
         for ui in &mut bare.ui {
             ui.notes = Notes::default();
+        }
+        if let Some(mouse) = &mut bare.mouse {
+            mouse.notes = Notes::default();
+        }
+        for blend in &mut bare.blends {
+            blend.notes = Notes::default();
+        }
+        for camera in &mut bare.cameras {
+            camera.notes = Notes::default();
+            for p in &mut camera.properties {
+                p.notes = Notes::default();
+            }
         }
         for object in &mut bare.objects {
             object.notes = Notes::default();
@@ -223,7 +252,7 @@ fn property_text(p: &Property) -> String {
         Property::Mover { to, seconds, waiting } => {
             format!("{} {}{}", vec3(*to), number(*seconds), if *waiting { " waiting" } else { "" })
         }
-        Property::Collectible | Property::Kill | Property::Template => return keyword.into(),
+        Property::Collectible | Property::Kill | Property::Template | Property::SeeThrough => return keyword.into(),
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
     };

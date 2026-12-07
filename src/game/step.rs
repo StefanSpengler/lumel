@@ -8,10 +8,11 @@
 //!    positions at this step's time;
 //! 3. their effects, object by object in that order: collect (score +1, the
 //!    object is removed), each trigger (start or stop its slide from this
-//!    step, or remove the named object), kill (queued);
+//!    step, remove the named object, or ask for the named camera), kill (queued);
 //! 4. spawners whose timer is due (every N steps from the start) make a copy
 //!    of their template if fewer than their maximum are alive;
-//! 5. removals, then the copies, then a queued kill sends the player to the start.
+//! 5. removals, then the copies, then a queued kill sends the player to the start;
+//! 6. (after) the cameras place the view (`cameras`), while paused too.
 //!
 //! An object removed this step still had its touch counted. Triggering a
 //! missing or removed object does nothing. A removed template makes its
@@ -59,7 +60,8 @@ impl std::fmt::Display for Event {
 }
 
 /// One fixed step for the window and `play`: the player moves, then, if the
-/// clock ran (not paused), the world takes its step. Returns what happened.
+/// clock ran (not paused), the world takes its step, then the cameras (if
+/// the level has any; paused too, so the view still turns). Returns what happened.
 pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &mut RenderSettings) -> Vec<Event> {
     if !game.begun {
         game.begin(player);
@@ -67,15 +69,15 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     let walked = player.advance_on(input, settings, game);
     game.touched = walked.touched;
     // The clock ran unless paused (its f32 time may not show a step at late times).
-    if player.paused {
-        return Vec::new();
-    }
-    game.step(player)
+    let events = if player.paused { Vec::new() } else { game.step(player) };
+    game.step_cameras(player, events.iter().any(Event::sends_back));
+    events
 }
 
 impl Game {
-    /// Sets what the player is inside of where it starts, so that only entering counts as a touch.
-    fn begin(&mut self, player: &Player) {
+    /// Sets what the player is inside of where it starts, so that only
+    /// entering counts as a touch, and places the first camera.
+    pub(super) fn begin(&mut self, player: &mut Player) {
         let time = player.time();
         for &index in &self.active {
             if let Some(t) = self.slots[index as usize].thing.as_mut().filter(|t| t.touchable()) {
@@ -83,6 +85,9 @@ impl Game {
             }
         }
         self.begun = true;
+        if self.cameras.as_ref().is_some_and(|c| !c.begun()) {
+            self.step_cameras(player, false);
+        }
     }
 
     /// The world's step at the player's clock. Use [`advance`], which also
@@ -121,9 +126,14 @@ impl Game {
                 events.push(Event::Collected(name.clone()));
             }
             for (action, target) in triggers {
-                if let Some(target_id) = self.find(&target) {
+                if action == Action::Camera {
+                    if let Some(cameras) = &mut self.cameras {
+                        cameras.ask(&target);
+                    }
+                } else if let Some(target_id) = self.find(&target) {
                     match action {
                         Action::Remove => removals.push(target_id),
+                        Action::Camera => {} // above: it names a camera
                         Action::Start | Action::Stop => {
                             let thing = self.get_mut(target_id).expect("found above");
                             if let Some(slide) = thing.object.as_mut().and_then(|o| o.slide.as_mut()) {

@@ -1,0 +1,378 @@
+//! Cameras in level files: `camera NAME` blocks, `blend` lines and the
+//! `mouse` line (the format is in the module doc of `level`). This file owns
+//! one camera line's values (read, each checked against its range, and
+//! written back), which lines each mode uses, and [`Rig`]: a camera with
+//! every default filled in, which the running game moves (`game::cameras`).
+
+use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};
+use super::write::{degrees as degrees_text, number as number_text};
+use super::{Notes, Placed};
+use crate::math::Vec3;
+
+/// One `camera NAME` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelCamera {
+    pub name: String,
+    pub line: usize,
+    pub notes: Notes,
+    /// In file order; written back in [`CameraProp::rank`] order.
+    pub properties: Vec<Placed<CameraProp>>,
+}
+
+/// How a camera places itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraMode {
+    /// At the player's eyes.
+    FirstPerson,
+    /// Behind its target, turned by the player, `shoulder` to the side.
+    Orbit,
+    /// Standing at `at`, looking at a point or an object.
+    Fixed,
+    /// An orbit looking down at a pitch the player can't change.
+    TopDown,
+}
+
+impl CameraMode {
+    pub const ALL: [CameraMode; 4] =
+        [CameraMode::FirstPerson, CameraMode::Orbit, CameraMode::Fixed, CameraMode::TopDown];
+
+    pub fn name(self) -> &'static str {
+        ["first-person", "orbit", "fixed", "top-down"][self as usize]
+    }
+
+    /// The player turns this camera (fixed cameras look where their file says).
+    pub fn follows_turns(self) -> bool {
+        self != CameraMode::Fixed
+    }
+}
+
+/// One line inside a camera block.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CameraProp {
+    Mode(CameraMode),
+    /// `player` or an object's name.
+    Target(String),
+    At(Vec3),
+    Look(Vec3),
+    LookAt(String),
+    Distance(f32),
+    Height(f32),
+    Shoulder(f32),
+    /// Radians: the pitch it sets on going live (if given), the lowest and the highest.
+    Pitch {
+        start: Option<f32>,
+        min: f32,
+        max: f32,
+    },
+    /// Vertical field of view, radians.
+    Fov(f32),
+    Smooth(f32),
+    Collide(f32),
+    EaseOut(f32),
+    Hold(f32),
+    FadeNear(f32),
+    Priority(i32),
+}
+
+/// Steepest pitch a camera may have, in radians (the camera's own limit).
+const MAX_PITCH: f32 = 1.5;
+
+impl CameraProp {
+    /// Every keyword, in the order a saved camera lists them.
+    pub const KEYWORDS: [&'static str; 16] = [
+        "mode",
+        "target",
+        "at",
+        "look",
+        "look-at",
+        "distance",
+        "height",
+        "shoulder",
+        "pitch",
+        "fov",
+        "smooth",
+        "collide",
+        "ease-out",
+        "hold",
+        "fade-near",
+        "priority",
+    ];
+
+    /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).
+    pub fn rank(&self) -> usize {
+        use CameraProp::*;
+        match self {
+            Mode(_) => 0,
+            Target(_) => 1,
+            At(_) => 2,
+            Look(_) => 3,
+            LookAt(_) => 4,
+            Distance(_) => 5,
+            Height(_) => 6,
+            Shoulder(_) => 7,
+            Pitch { .. } => 8,
+            Fov(_) => 9,
+            Smooth(_) => 10,
+            Collide(_) => 11,
+            EaseOut(_) => 12,
+            Hold(_) => 13,
+            FadeNear(_) => 14,
+            Priority(_) => 15,
+        }
+    }
+
+    pub fn keyword(&self) -> &'static str {
+        CameraProp::KEYWORDS[self.rank()]
+    }
+
+    /// The object this line names, if any (`player` is the player, not an object).
+    pub fn names(&self) -> Option<&str> {
+        match self {
+            CameraProp::Target(name) if !name.eq_ignore_ascii_case("player") => Some(name),
+            CameraProp::LookAt(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether a camera of `mode` uses this line.
+    pub fn used_by(&self, mode: CameraMode) -> bool {
+        let k = self.keyword();
+        match mode {
+            CameraMode::FirstPerson => matches!(k, "mode" | "pitch" | "fov" | "fade-near" | "priority"),
+            CameraMode::Fixed => !matches!(k, "target" | "distance" | "height" | "shoulder" | "pitch"),
+            CameraMode::Orbit | CameraMode::TopDown => !matches!(k, "at" | "look" | "look-at"),
+        }
+    }
+
+    /// The line after its keyword, as `to_text` writes it.
+    pub fn text(&self) -> String {
+        let v = |v: Vec3| format!("{} {} {}", number_text(v.x), number_text(v.y), number_text(v.z));
+        use CameraProp::*;
+        let rest = match self {
+            Mode(m) => m.name().to_string(),
+            Target(s) | LookAt(s) => s.clone(),
+            At(p) | Look(p) => v(*p),
+            Distance(n) | Height(n) | Shoulder(n) | Smooth(n) | Collide(n) | EaseOut(n) | Hold(n) | FadeNear(n) => {
+                number_text(*n)
+            }
+            Pitch { start, min, max } => {
+                let start = start.map(|s| format!("{} ", degrees_text(s))).unwrap_or_default();
+                format!("{start}{} {}", degrees_text(*min), degrees_text(*max))
+            }
+            Fov(f) => degrees_text(*f),
+            Priority(p) => p.to_string(),
+        };
+        format!("{} {rest}", self.keyword())
+    }
+}
+
+fn usage(keyword: &str) -> &'static str {
+    match keyword {
+        "mode" => "mode first-person, mode orbit, mode fixed or mode top-down",
+        "target" => "target player or target NAME",
+        "at" => "at X Y Z",
+        "look" => "look X Y Z",
+        "look-at" => "look-at NAME",
+        "pitch" => "pitch MIN MAX or pitch START MIN MAX (degrees, within 85)",
+        "fov" => "fov DEGREES (vertical, 1 to 170)",
+        "priority" => "priority N (a whole number)",
+        _ => "the keyword and one number",
+    }
+}
+
+fn wrong(keyword: &str) -> Bad {
+    bad("syntax", format!("this camera {keyword} line doesn't read"), format!("write it as {}", usage(keyword)))
+}
+
+/// A line inside a camera block: its lowercase keyword and the words after it.
+pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Bad> {
+    let one = || match args {
+        [n] => number(n),
+        _ => Err(wrong(keyword)),
+    };
+    let within =
+        |lo: f32, hi: f32| one().and_then(|v| limit(v, (lo..=hi).contains(&v), keyword, &format!("from {lo} to {hi}")));
+    let point = || {
+        let [x, y, z] = args else { return Err(wrong(keyword)) };
+        let n = |s: &str| number(s).and_then(|v| limit(v, v.abs() <= MAX_DISTANCE, keyword, "from -100000 to 100000"));
+        Ok(Vec3::new(n(x)?, n(y)?, n(z)?))
+    };
+    let name = || if args.is_empty() { Err(wrong(keyword)) } else { Ok(args.join(" ")) };
+    Ok(match keyword {
+        "mode" => {
+            let [m] = args else { return Err(wrong(keyword)) };
+            let mode = CameraMode::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(m));
+            CameraProp::Mode(mode.ok_or_else(|| wrong(keyword))?)
+        }
+        "target" => CameraProp::Target(name()?),
+        "look-at" => CameraProp::LookAt(name()?),
+        "at" => CameraProp::At(point()?),
+        "look" => CameraProp::Look(point()?),
+        "distance" => CameraProp::Distance(within(0.0, 1000.0)?),
+        "height" => CameraProp::Height(within(-100.0, 100.0)?),
+        "shoulder" => CameraProp::Shoulder(within(-100.0, 100.0)?),
+        "pitch" => {
+            let angles = args.iter().map(|s| degrees(s)).collect::<Result<Vec<f32>, Bad>>()?;
+            let steep = |a: f32| limit(a, a.abs() <= MAX_PITCH, "a camera's pitch", "within 85 degrees");
+            let (start, min, max) = match angles[..] {
+                [min, max] => (None, min, max),
+                [start, min, max] => (Some(steep(start)?), min, max),
+                _ => return Err(wrong(keyword)),
+            };
+            let (min, max) = (steep(min)?, steep(max)?);
+            if min > max {
+                return Err(bad("out_of_range", "the lowest pitch is above the highest", "write MIN before MAX"));
+            }
+            if start.is_some_and(|s| s < min || s > max) {
+                return Err(bad("out_of_range", "the start pitch is outside MIN to MAX", "start between them"));
+            }
+            CameraProp::Pitch { start, min, max }
+        }
+        "fov" => {
+            let [d] = args else { return Err(wrong(keyword)) };
+            let fov = degrees(d)?;
+            if !(1f32.to_radians()..=170f32.to_radians()).contains(&fov) {
+                return Err(bad(
+                    "out_of_range",
+                    format!("fov is {d}, but it must be 1 to 170"),
+                    "use 1 to 170 degrees",
+                ));
+            }
+            CameraProp::Fov(fov)
+        }
+        "smooth" => CameraProp::Smooth(within(0.0, 10.0)?),
+        "collide" => CameraProp::Collide(within(0.0, 10.0)?),
+        "ease-out" => CameraProp::EaseOut(within(0.0, 60.0)?),
+        "hold" => CameraProp::Hold(within(0.0, 60.0)?),
+        "fade-near" => CameraProp::FadeNear(within(0.0, 100.0)?),
+        "priority" => {
+            let [p] = args else { return Err(wrong(keyword)) };
+            let p = p.parse::<i32>().map_err(|_| wrong(keyword))?;
+            CameraProp::Priority(limit(p, p.abs() <= 1_000_000, "priority", "from -1000000 to 1000000")?)
+        }
+        other => {
+            let what = format!("unknown camera line '{other}'");
+            return Err(bad("unknown_property", what, format!("use one of: {}", CameraProp::KEYWORDS.join(", "))));
+        }
+    })
+}
+
+/// The checks across cameras and objects: names, modes, what each camera
+/// and trigger names, lines a mode doesn't use. (line, problem, error).
+pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
+    let mut found = Vec::new();
+    let camera = |name: &str| level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+    let missing = |name: &str| {
+        let what = format!("there is no camera called '{name}' in this file");
+        bad("missing_camera", what, "write the name of a camera line in this file, or add that camera")
+    };
+    for (i, c) in level.cameras.iter().enumerate() {
+        if let Some(first) = level.cameras[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&c.name)) {
+            let what = format!("two cameras are called '{}' (the other is on line {})", c.name, first.line);
+            found.push((c.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
+        }
+        let has = |k: &str| c.properties.iter().any(|p| p.value.keyword() == k);
+        let Some(mode) = c.properties.iter().find_map(|p| match p.value {
+            CameraProp::Mode(m) => Some(m),
+            _ => None,
+        }) else {
+            let what = format!("camera '{}' has no mode line", c.name);
+            found.push((c.line, bad("syntax", what, "add 'mode orbit' (or first-person, fixed, top-down)"), true));
+            continue;
+        };
+        if mode == CameraMode::Fixed && (!has("at") || !(has("look") || has("look-at"))) {
+            let what = format!("fixed camera '{}' needs an at line and a look or look-at line", c.name);
+            found.push((c.line, bad("syntax", what, "add 'at X Y Z' and 'look X Y Z' (or 'look-at NAME')"), true));
+        }
+        for p in &c.properties {
+            if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {
+                let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
+                found.push((p.line, bad("missing_object", what, "write the name of an object in this file"), true));
+            }
+            if !p.value.used_by(mode) {
+                let (k, m) = (p.value.keyword(), mode.name());
+                let what = format!("a {m} camera doesn't use its {k} line ('{}')", c.name);
+                found.push((p.line, bad("unused_camera_line", what, format!("drop the {k} line")), false));
+            }
+        }
+    }
+    for b in &level.blends {
+        for name in [&b.value.from, &b.value.to].into_iter().flatten().filter(|n| !camera(n)) {
+            found.push((b.line, missing(name), true));
+        }
+    }
+    for p in level.objects.iter().flat_map(|o| &o.properties) {
+        if let super::Property::Trigger { action: super::Action::Camera, target } = &p.value {
+            if !camera(target) {
+                found.push((p.line, missing(target), true));
+            }
+        }
+    }
+    found
+}
+
+/// A `blend` line: how long going from one camera to another takes. No
+/// names (`blend SECONDS`) is the level's default; `*` stands for any camera.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blend {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub seconds: f32,
+}
+
+impl Blend {
+    pub fn text(&self) -> String {
+        let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "*".into());
+        match (&self.from, &self.to) {
+            (None, None) => format!("blend {}", number_text(self.seconds)),
+            _ => format!("blend {} {} {}", name(&self.from), name(&self.to), number_text(self.seconds)),
+        }
+    }
+}
+
+/// The words after `blend`.
+pub(super) fn blend(args: &[&str]) -> Result<Blend, Bad> {
+    let usage = || bad("syntax", "this blend line doesn't read", "write it as blend SECONDS or blend FROM TO SECONDS");
+    let seconds =
+        |s: &str| number(s).and_then(|v| limit(v, (0.0..=60.0).contains(&v), "a blend", "from 0 to 60 seconds"));
+    let name = |s: &str| (s != "*").then(|| s.to_string());
+    match args {
+        [s] => Ok(Blend { from: None, to: None, seconds: seconds(s)? }),
+        [from, to, s] => Ok(Blend { from: name(from), to: name(to), seconds: seconds(s)? }),
+        _ => Err(usage()),
+    }
+}
+
+/// The `mouse` line: degrees the view turns per mouse count, and whether up and down are swapped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mouse {
+    pub sensitivity: f32,
+    pub invert_y: bool,
+}
+
+/// About 0.29 degrees a count: the 0.005 radians a pixel the window always turned by.
+pub const DEFAULT_SENSITIVITY: f32 = 0.286_478_9;
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Mouse { sensitivity: DEFAULT_SENSITIVITY, invert_y: false }
+    }
+}
+
+impl Mouse {
+    pub fn text(&self) -> String {
+        format!("mouse {}{}", number_text(self.sensitivity), if self.invert_y { " invert-y" } else { "" })
+    }
+}
+
+/// The words after `mouse`.
+pub(super) fn mouse(args: &[&str]) -> Result<Mouse, Bad> {
+    let (s, invert_y) = match args {
+        [s] => (s, false),
+        [s, i] if i.eq_ignore_ascii_case("invert-y") => (s, true),
+        _ => return Err(bad("syntax", "this mouse line doesn't read", "write it as mouse DEGREES [invert-y]")),
+    };
+    let sensitivity =
+        number(s).and_then(|v| limit(v, v > 0.0 && v <= 100.0, "mouse sensitivity", "above 0 and at most 100"))?;
+    Ok(Mouse { sensitivity, invert_y })
+}
