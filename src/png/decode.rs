@@ -70,7 +70,13 @@ struct Chunks<'a> {
 
 /// Reads PNG file bytes as 8-bit RGBA.
 pub fn decode_rgba(bytes: &[u8]) -> Result<Rgba, String> {
-    let chunks = read_chunks(bytes)?;
+    decode_rgba_within(bytes, MAX_SIDE)
+}
+
+/// [`decode_rgba`] for pictures at most `max_side` on each side, turned away
+/// from the header, before any picture data is unpacked.
+pub fn decode_rgba_within(bytes: &[u8], max_side: usize) -> Result<Rgba, String> {
+    let chunks = read_chunks(bytes, max_side.min(MAX_SIDE))?;
     let h = &chunks.header;
     let passes: Vec<(usize, usize, usize, usize, usize, usize)> = if h.interlaced {
         ADAM7
@@ -121,7 +127,7 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<Rgba, String> {
     Ok(Rgba { width: h.width, height: h.height, pixels })
 }
 
-fn read_chunks(bytes: &[u8]) -> Result<Chunks<'_>, String> {
+fn read_chunks(bytes: &[u8], max_side: usize) -> Result<Chunks<'_>, String> {
     let rest = bytes.strip_prefix(SIGNATURE).ok_or("not a PNG file")?;
     let (mut header, mut palette, mut transparency, mut zlib, mut idat) = (None, None, None, Vec::new(), false);
     let mut pos = 0;
@@ -142,7 +148,7 @@ fn read_chunks(bytes: &[u8]) -> Result<Chunks<'_>, String> {
         }
         match kind {
             b"IHDR" if header.is_some() => return Err("the file has two IHDR chunks".into()),
-            b"IHDR" => header = Some(read_header(data)?),
+            b"IHDR" => header = Some(read_header(data, max_side)?),
             b"PLTE" => palette = Some(data),
             b"tRNS" => transparency = Some(data),
             b"IDAT" => {
@@ -163,7 +169,7 @@ fn read_chunks(bytes: &[u8]) -> Result<Chunks<'_>, String> {
     Ok(Chunks { header, palette, transparency, zlib })
 }
 
-fn read_header(h: &[u8]) -> Result<Header, String> {
+fn read_header(h: &[u8], max_side: usize) -> Result<Header, String> {
     if h.len() != 13 {
         return Err(format!("the IHDR chunk has {} bytes, not 13", h.len()));
     }
@@ -171,9 +177,9 @@ fn read_header(h: &[u8]) -> Result<Header, String> {
         u32::from_be_bytes(h[0..4].try_into().unwrap()) as usize,
         u32::from_be_bytes(h[4..8].try_into().unwrap()) as usize,
     );
-    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
+    if width == 0 || height == 0 || width > max_side || height > max_side || width * height > MAX_PIXELS {
         return Err(format!(
-            "a {width}x{height} picture is not supported (each side 1 to {MAX_SIDE}, at most {MAX_PIXELS} pixels)"
+            "a {width}x{height} picture is not supported (each side 1 to {max_side}, at most {MAX_PIXELS} pixels)"
         ));
     }
     let (depth, color) = (h[8], h[9]);

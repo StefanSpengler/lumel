@@ -34,17 +34,11 @@ pub fn import(bytes: &[u8]) -> Result<Texture, String> {
     Ok(from_rgba(image.width as u32, image.height as u32, image.pixels))
 }
 
-/// Decodes PNG file bytes and checks they can be a texture, without making
-/// the mips (what `check` needs to know).
+/// Decodes PNG file bytes that can be a texture, without making the mips
+/// (what `check` needs to know). A picture over [`MAX_SIDE`] is turned away
+/// from its header, before any data is unpacked.
 pub fn decode(bytes: &[u8]) -> Result<png::Rgba, String> {
-    let image = png::decode_rgba(bytes)?;
-    if image.width > MAX_SIDE || image.height > MAX_SIDE {
-        return Err(format!(
-            "a {}x{} image is too big for a texture (each side at most {MAX_SIDE})",
-            image.width, image.height
-        ));
-    }
-    Ok(image)
+    png::decode_rgba_within(bytes, MAX_SIDE)
 }
 
 /// A texture from 8-bit RGBA texels (sRGB color, straight alpha, rows top to
@@ -282,6 +276,36 @@ mod tests {
     fn bad_images_give_clear_errors() {
         assert!(import(b"not a png").unwrap_err().contains("not a PNG"));
         let wide = png::encode_rgba(4097, 1, &vec![[0; 4]; 4097]);
-        assert!(import(&wide).unwrap_err().contains("too big for a texture"));
+        assert!(import(&wide).unwrap_err().contains("each side 1 to 4096"));
+    }
+
+    /// A PNG file of these chunks, checksums worked out here.
+    fn chunks(list: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let crc = |data: &[u8]| {
+            !data.iter().fold(!0u32, |c, &b| {
+                (0..8).fold(c ^ b as u32, |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg()))
+            })
+        };
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in list {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let body = [&kind[..], data].concat();
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc(&body).to_be_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn a_too_big_image_is_turned_away_from_its_header_before_any_data_is_unpacked() {
+        // 8192x8192 16-bit RGBA would unpack to about 1.3 GB. The data here isn't even
+        // zlib: an error about the size (not the data) shows it was never looked at.
+        let mut header = 8192u32.to_be_bytes().repeat(2);
+        header.extend_from_slice(&[16, 6, 0, 0, 0]);
+        let png = chunks(&[(b"IHDR", &header), (b"IDAT", b"never unpacked"), (b"IEND", &[])]);
+        assert!(png::decode_rgba(&png).unwrap_err().contains("not zlib"), "a picture may be that big");
+        for err in [import(&png).unwrap_err(), decode(&png).unwrap_err()] {
+            assert!(err.contains("8192x8192 picture is not supported (each side 1 to 4096"), "{err}");
+        }
     }
 }

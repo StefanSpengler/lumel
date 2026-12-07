@@ -10,7 +10,7 @@ mod inflate;
 #[cfg(test)]
 mod tests;
 
-pub use decode::{decode_rgba, Rgba};
+pub use decode::{decode_rgba, decode_rgba_within, Rgba};
 
 /// Length codes 257..285 of deflate: the shortest length of each, and its extra bits.
 const LENGTH_BASE: [u16; 29] =
