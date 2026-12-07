@@ -11,13 +11,13 @@ use lumel::compare;
 use lumel::control::{Input, Player};
 use lumel::doctor::{self, Warning};
 use lumel::font::Font;
-use lumel::game::{self, Game, Report};
+use lumel::game::{self, Cameras, Game, Report};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
-use lumel::level::Problem;
+use lumel::level::{Problem, Rig};
 use lumel::math::Vec3;
 use lumel::png;
-use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
+use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
 use lumel::text::{self, Glyphs, Layout, TextDraw};
 use lumel::ui::{Frame, Values};
@@ -41,18 +41,20 @@ impl Caption {
     }
 }
 
-/// `ui` is drawn over the picture (nothing without UI files), then `caption`.
+/// Draws `panes` (one full-window pane, or a level's cameras), the JSON
+/// telling where `camera` (the live one) is; `ui` is drawn over the picture
+/// (nothing without UI files), then `caption`.
 pub fn shot(
     scene: &Scene,
     renderer: &mut Renderer,
-    camera: &Camera,
+    (camera, panes): (&Camera, &[Pane]),
     time: f32,
     path: &str,
     ui: &Frame,
     caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
-    let stats = renderer.render(scene, camera, time);
+    let stats = renderer.render_panes(scene, panes, time);
     let mut glyphs = Glyphs::default();
     draw_ui(renderer, ui, &mut glyphs);
     if let Some(c) = caption {
@@ -94,14 +96,14 @@ fn shot_line(
 pub fn shot_gpu(
     scene: &Scene,
     gpu: &mut GpuRenderer,
-    camera: &Camera,
+    (camera, panes): (&Camera, &[Pane]),
     time: f32,
     path: &str,
     ui: &Frame,
     caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
-    let mut stats = gpu.render(scene, camera, time)?;
+    let mut stats = gpu.render_panes(scene, panes, time)?;
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(ui, &mut glyphs)?;
     if let Some(c) = caption {
@@ -152,7 +154,8 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
     let mut glyphs = Glyphs::default();
     for i in 0..frames {
         let time = stepper.step(game, place, i);
-        let stats = renderer.render(game.scene(), &place.orbit_camera(time), time);
+        let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
+        let stats = renderer.render_panes(game.scene(), &panes, time);
         // The UI is laid out and drawn every frame, as the window does.
         if !session.ui.is_empty() {
             draw_ui(renderer, &session.frame(size, &Values::of(game)), &mut glyphs);
@@ -180,17 +183,18 @@ pub fn bench_gpu(
 ) -> Result<(), String> {
     let size = (gpu.width(), gpu.height());
     // One frame first so mesh uploads and shader warm-up aren't timed.
-    gpu.render(game.scene(), &place.orbit_camera(0.0), 0.0)?;
+    let mut stepper = Stepper::new(place);
+    gpu.render_panes(game.scene(), &game.panes(&stepper.player, place.orbit_camera(0.0), 1.0), 0.0)?;
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
     gpu.finish()?;
     gpu.take_average_times();
-    let mut stepper = Stepper::new(place);
     let clock = Clock::start();
     let mut triangles = 0;
     for i in 0..frames {
         let time = stepper.step(game, place, i);
-        triangles = gpu.render(game.scene(), &place.orbit_camera(time), time)?.triangles;
+        let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
+        triangles = gpu.render_panes(game.scene(), &panes, time)?.triangles;
         if !session.ui.is_empty() {
             gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
         }
@@ -282,22 +286,25 @@ pub fn report_debug_messages(gpu: &GpuRenderer) {
 pub fn inspect(
     scene: &Scene,
     renderer: &mut Renderer,
-    camera: &Camera,
+    pane: &Pane,
     time: f32,
     pixel: Option<(usize, usize)>,
-    (live, ui): (Option<String>, Option<String>),
+    (live, views, ui): (Option<String>, Option<String>, Option<String>),
     sound: Option<String>,
 ) {
-    let report = renderer.inspect(scene, camera, time);
+    let report = renderer.inspect_pane(scene, pane, time);
     let size = (renderer.width(), renderer.height());
     let line = JsonLine::start().str("command", "inspect").append(describe(size, &renderer.settings, None));
-    let mut line =
-        viewpoint(line, scene, camera, time).raw("objects", &json::array(report.objects.iter().map(object_json)));
+    let objects = json::array(report.objects.iter().map(|o| object_json(o, scene)));
+    let mut line = viewpoint(line, scene, &pane.camera, time).raw("objects", &objects);
     if let Some((x, y)) = pixel {
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
     if let Some(live) = live {
         line = line.raw("live_camera", &live);
+    }
+    if let Some(views) = views {
+        line = line.raw("views", &views);
     }
     if let Some(tree) = ui {
         line = line.raw("ui", &tree);
@@ -311,9 +318,10 @@ pub fn inspect(
 /// The live camera as a JSON object: name, mode, position, target, vertical
 /// fov in degrees, wanted and actual distance from the target, blend
 /// progress (1: no switch going on), whether the target is in sight, and
-/// whether the player's body is hidden (too close).
-pub fn camera_json(r: &Report) -> String {
-    JsonLine::start()
+/// whether the player's body is hidden (too close). In a level with lens,
+/// screen or layer lines, also how it draws ([`view_keys`]).
+pub fn camera_json(r: &Report, cameras: Option<&Cameras>) -> String {
+    let line = JsonLine::start()
         .str("name", &r.name)
         .str("mode", r.mode.name())
         .nums("position", &xyz(r.position))
@@ -323,8 +331,38 @@ pub fn camera_json(r: &Report) -> String {
         .num("distance", r.distance as f64)
         .num("blend", r.blend as f64)
         .bool("target_visible", r.target_visible)
-        .bool("body_hidden", r.body_hidden)
-        .finish()
+        .bool("body_hidden", r.body_hidden);
+    match cameras.filter(|c| c.setup().views) {
+        Some(c) => view_keys(line, c.live()).finish(),
+        None => line.finish(),
+    }
+}
+
+/// How a camera draws: projection, ortho_size, near, far, viewport
+/// (fractions x, y, width, height), show, order and the layers it hides.
+fn view_keys(line: JsonLine, rig: &Rig) -> JsonLine {
+    let v = rig.viewport;
+    let hide: Vec<&str> = rig.hide.iter().map(String::as_str).collect();
+    line.str("projection", rig.projection.name())
+        .num("ortho_size", rig.ortho_size as f64)
+        .num("near", rig.near as f64)
+        .num("far", rig.far as f64)
+        .nums("viewport", &[v.x, v.y, v.width, v.height].map(|f| f as f64))
+        .bool("show", rig.show)
+        .num("order", rig.order as f64)
+        .strs("hide", &hide)
+}
+
+/// Every camera the frame draws, in draw order: name, its pixels in the
+/// window (x, y, width, height; the window is `(w, h)`), then [`view_keys`].
+pub fn views_json(cameras: &Cameras, (w, h): (usize, usize)) -> String {
+    let rigs = &cameras.setup().rigs;
+    let items = cameras.pane_names().into_iter().filter_map(|name| {
+        let rig = &rigs[cameras.setup().find(name)?];
+        let area = rig.viewport.pixels(w, h).unwrap_or_default();
+        Some(view_keys(JsonLine::start().str("name", name).ints("pixels", &area), rig).finish())
+    });
+    json::array(items)
 }
 
 /// Draws the UI over the renderer's finished picture.
@@ -438,7 +476,8 @@ fn warning_json(scene: &Scene, w: &Warning) -> String {
     line.str("problem", &w.problem).str("fix", &w.fix).finish()
 }
 
-fn object_json(o: &ObjectReport) -> String {
+/// One object's report; in a level with layer names, also the layers it is in.
+fn object_json(o: &ObjectReport, scene: &Scene) -> String {
     let line = JsonLine::start()
         .int("index", o.index)
         .str("name", &o.name)
@@ -450,11 +489,17 @@ fn object_json(o: &ObjectReport) -> String {
         Some(b) => line.ints("screen_box", &b),
         None => line.null("screen_box"),
     };
-    match o.bounds {
+    let line = match o.bounds {
         Some(b) => line.nums("center", &xyz(b.center())).nums("size", &xyz(b.size())),
         None => line.null("center").null("size"),
+    };
+    if scene.layers.is_empty() {
+        return line.finish();
     }
-    .finish()
+    let bits = scene.objects.get(o.index).map_or(0, |object| object.layers);
+    let names: Vec<&str> =
+        scene.layers.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, n)| n.as_str()).collect();
+    line.strs("layers", &names).finish()
 }
 
 fn pixel_json(report: &Inspection, scene: &Scene, x: usize, y: usize) -> String {

@@ -302,7 +302,7 @@ pub fn run(
         let turns = Turns { stepped: stepped_turn, pending: pending_turn, blend };
         let limits = player.pitch_limits;
         let shown = match game.cameras().filter(|c| c.begun()) {
-            Some(cameras) => turns.pose(cameras, limits).camera(),
+            Some(cameras) => cameras.camera(&turns.pose(cameras, limits)),
             // A fresh world (a reload, a recording's start) places its first camera at its first step.
             None if game.cameras().is_some() => game.view(&player),
             None => Camera {
@@ -315,19 +315,21 @@ pub fn run(
         // The player's body (levels with cameras) stands where the frame's eyes are.
         game.place_body(camera_before.position.lerp(player.camera.position, blend));
         let time = time_before + (player.time() - time_before) * blend;
+        // The live view, plus every camera shown in a corner (`show on`), in draw order.
+        let panes = game.panes(&player, shown, blend);
         let scene = game.scene();
         let ui = session.frame((width, height), &Values { fps: fps_now, ..Values::of(&game) });
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;
-                let stats = r.render(scene, &shown, time);
+                let stats = r.render_panes(scene, &panes, time);
                 crate::headless::draw_ui(r, &ui, &mut glyphs);
                 gpu.show_pixels(r.pixels(), r.width(), r.height())?;
                 stats.triangles
             }
             None => {
                 gpu.settings = settings;
-                let triangles = gpu.render(scene, &shown, time)?.triangles;
+                let triangles = gpu.render_panes(scene, &panes, time)?.triangles;
                 gpu.draw_ui(&ui, &mut glyphs)?;
                 triangles
             }

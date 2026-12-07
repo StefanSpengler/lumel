@@ -162,6 +162,7 @@ pub fn keep_level_copy(path: &str, text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumel::camera::Projection;
     use lumel::control::{Input, Key};
     use lumel::render::RenderSettings;
     use std::time::Duration;
@@ -263,6 +264,28 @@ mod tests {
         lumel::game::advance(&mut player, &mut game, &Input::default(), &mut settings);
         assert_eq!((player.camera.yaw, player.camera.position.x, player.camera.position.z), (yaw, x, z), "not carried");
         assert_eq!((player.walker.standing_on, player.walker.platform_velocity), (None, lumel::math::Vec3::ZERO));
+    }
+
+    #[test]
+    fn a_reload_moves_viewports_and_changes_lenses_and_hidden_layers() {
+        let level = |viewport: &str, projection: &str, hide: &str| {
+            format!(
+                "lumel level 1\nstart 0 1.6 8 0 0\ncamera main\n  mode orbit\n  priority 1\ncamera map\n  \
+                 mode top-down\n  projection {projection}\n  viewport {viewport}\n  show on\n  hide {hide}\n\
+                 object roof\n  shape box\n  layer roof\nobject tree\n  shape ball\n  at 3 0 0\n  layer plants\n"
+            )
+        };
+        let file = File::new("views", &level("0.75 0 0.25 0.25", "orthographic", "roof"));
+        let (mut game, mut player, mut watch) = start(&file);
+        run(&mut game, &mut player, 2);
+        let map = |game: &Game, player: &Player| game.panes(player, game.view(player), 1.0)[1];
+        let before = map(&game, &player);
+        assert_eq!((before.viewport.x, before.camera.projection, before.hide), (0.75, Projection::Orthographic, 1));
+        file.write(&level("0 0 0.5 0.5", "perspective", "plants"), 1);
+        assert!(watch.check(&mut game, &mut player).is_some() && watch.error.is_none());
+        run(&mut game, &mut player, 1);
+        let after = map(&game, &player);
+        assert_eq!((after.viewport.x, after.camera.projection, after.hide), (0.0, Projection::Perspective, 2));
     }
 
     #[test]

@@ -15,6 +15,14 @@
 //!
 //! Text goes on afterwards when the caller asks ([`GpuRenderer::draw_text`], `text.rs`).
 //!
+//! Several cameras in one frame ([`GpuRenderer::render_panes`], as `render::panes`
+//! does on the CPU): the shadow pass once, then steps 2 to 5 again per camera
+//! with the D3D viewport set to its part of the window, the frame constants
+//! (`origin`, `width`, `height`) saying where that part is so the sky and
+//! FXAA count pixels from its corner and FXAA never reads past its edge; each
+//! camera's instances are culled against its own view (orthographic ones
+//! too: the planes come from any view-projection) and leave out its hidden layers.
+//!
 //! The CPU renderer stays the exact reference: the same scene, camera and
 //! settings give a picture within a few levels of it (tests/gpu.rs). Every
 //! pass is timed on the card ([`GpuRenderer::times`]). Windows only.

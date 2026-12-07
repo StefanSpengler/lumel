@@ -56,6 +56,7 @@ mod body;
 #[cfg(test)]
 mod camera_tests;
 pub mod cameras;
+pub mod panes;
 mod step;
 #[cfg(test)]
 mod tests;
@@ -383,11 +384,11 @@ impl Game {
     /// (as if started, before the first), or the player's own camera.
     pub fn view(&self, player: &Player) -> Camera {
         match &self.cameras {
-            Some(c) if c.begun() => c.now.camera(),
+            Some(c) if c.begun() => c.camera(&c.now),
             Some(c) => {
                 let (mut c, mut player) = (c.clone(), *player);
                 c.begin(self, &mut player);
-                c.now.camera()
+                c.camera(&c.now)
             }
             None => player.camera,
         }

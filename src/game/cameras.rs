@@ -96,6 +96,8 @@ pub struct Cameras {
     /// The view after the last step.
     pub now: Pose,
     begun: bool,
+    /// The other cameras drawn every frame (`show on`), placed each step (`panes.rs`).
+    pub(super) shown: Vec<super::panes::Shown>,
 }
 
 /// A switch in progress: from where the view was when it began.
@@ -163,6 +165,7 @@ impl Cameras {
             before: pose,
             now: pose,
             begun: false,
+            shown: Vec::new(),
         }
     }
 
@@ -174,6 +177,11 @@ impl Cameras {
 
     pub fn live(&self) -> &Rig {
         &self.setup.rigs[self.live]
+    }
+
+    /// The live camera's place in the setup's rigs.
+    pub fn live_index(&self) -> usize {
+        self.live
     }
 
     pub fn setup(&self) -> &CameraSetup {
@@ -200,6 +208,7 @@ impl Cameras {
         self.go_live(player);
         self.now = self.place(game, player);
         self.before = self.now;
+        self.place_shown(game, player, true);
         self.begun = true;
     }
 
@@ -248,6 +257,7 @@ impl Cameras {
         if cut {
             self.before = self.now;
         }
+        self.place_shown(game, player, cut);
     }
 
     /// The live camera starts afresh. One the player's pitch turns (first
@@ -267,7 +277,12 @@ impl Cameras {
 
     /// Where the live camera puts itself this step (and its state moves on).
     fn place(&mut self, game: &Game, player: &Player) -> Pose {
-        let (rig, st) = (&self.setup.rigs[self.live], &mut self.states[self.live]);
+        self.place_rig(self.live, game, player)
+    }
+
+    /// Where camera `i` puts itself this step (and its state moves on).
+    pub(super) fn place_rig(&mut self, i: usize, game: &Game, player: &Player) -> Pose {
+        let (rig, st) = (&self.setup.rigs[i], &mut self.states[i]);
         let time = player.time();
         let eyes = player.camera;
         let follow = |goal: Vec3, st: &mut RigState| {

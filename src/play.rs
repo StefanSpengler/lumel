@@ -208,7 +208,8 @@ pub fn run(
             }
             if let Some(film) = &mut film {
                 let ui = ui.frame((cli.width / 4, cli.height / 4), &values);
-                film.shoot(frame, (game.scene(), game.view(player)), player, *settings, &ui);
+                let panes = || game.panes(player, game.view(player), 1.0);
+                film.shoot(frame, (game.scene(), panes), player, *settings, &ui);
             }
             // The cues this step started (the steps so far are 0..frame).
             let started = ui.sound.started.iter().rev().take_while(|(s, _)| *s + 1 == frame as u64);
@@ -499,14 +500,14 @@ impl Film {
     fn shoot(
         &mut self,
         frame: usize,
-        (scene, view): (&Scene, Camera),
+        (scene, panes): (&Scene, impl Fn() -> Vec<lumel::render::Pane>),
         player: &Player,
         settings: RenderSettings,
         ui: &lumel::ui::Frame,
     ) {
         if self.picks.contains(&frame) {
             self.renderer.settings = settings;
-            self.renderer.render(scene, &view, player.time());
+            self.renderer.render_panes(scene, &panes(), player.time());
             crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
             self.shots.push(self.renderer.pixels().to_vec());
         }

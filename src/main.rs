@@ -45,7 +45,7 @@ use lumel::game::{Game, Report};
 use lumel::level::{Level, LevelTextures, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
-use lumel::render::{RenderSettings, Renderer};
+use lumel::render::{Pane, RenderSettings, Renderer};
 use lumel::scene::Scene;
 use std::path::Path;
 
@@ -126,14 +126,16 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
-    let (camera, live) = match level_view(cli, &mut game, camera)? {
-        Some((view, live)) => (view, Some(live)),
-        None => (camera, None),
+    let (live, panes) = match level_view(cli, &mut game, camera)? {
+        Some(v) => (Some((v.report, v.live)), v.panes),
+        None => (None, vec![Pane::full(camera)]),
     };
+    let camera = live.as_ref().map_or(camera, |(_, pane)| pane.camera);
     let mut session = session(cli, &place, script.as_ref())?;
     let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software, &session, caption.as_ref())?);
+        let view = (camera, &panes[..]);
+        return Ok(run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let values = lumel::ui::Values::of(&game);
@@ -152,7 +154,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         Command::Shot { path } => {
             let ui = session.frame((cli.width, cli.height), &values);
-            headless::shot(scene, &mut renderer, &camera, cli.time, path, &ui, caption.as_ref())?
+            headless::shot(scene, &mut renderer, (&camera, &panes), cli.time, path, &ui, caption.as_ref())?
         }
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
         Command::Inspect => {
@@ -163,8 +165,12 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 session.sound.end_step(&game, &camera);
                 listen::voices_json(&session.sound)
             });
-            let live = live.as_ref().map(headless::camera_json);
-            headless::inspect(game.scene(), &mut renderer, &camera, cli.time, cli.pixel, (live, tree), sound)
+            let pane = live.as_ref().map_or(Pane::full(camera), |(_, pane)| *pane);
+            let size = (cli.width, cli.height);
+            let views = game.cameras().filter(|c| c.setup().views).map(|c| headless::views_json(c, size));
+            let live = live.as_ref().map(|(report, _)| headless::camera_json(report, game.cameras()));
+            let scene = game.scene();
+            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, (live, views, tree), sound)
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
@@ -337,7 +343,7 @@ fn run_gpu(
     place: &Place,
     game: &mut Game,
     settings: RenderSettings,
-    camera: Camera,
+    (camera, panes): (Camera, &[Pane]),
     software: bool,
     session: &ui_run::Session,
     caption: Option<&headless::Caption>,
@@ -347,7 +353,7 @@ fn run_gpu(
     match &cli.command {
         Command::Shot { path } => {
             let ui = session.frame((cli.width, cli.height), &lumel::ui::Values::of(game));
-            headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path, &ui, caption)
+            headless::shot_gpu(game.scene(), &mut gpu, (&camera, panes), cli.time, path, &ui, caption)
         }
         _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
     }
@@ -360,7 +366,7 @@ fn run_gpu(
     _: &Place,
     _: &mut Game,
     _: RenderSettings,
-    _: Camera,
+    _: (Camera, &[Pane]),
     _: bool,
     _: &ui_run::Session,
     _: Option<&headless::Caption>,
@@ -372,7 +378,7 @@ fn run_gpu(
 /// (or `--camera NAME`) with the world started from the start (the
 /// player's body standing there), unless `--camera X,Y,Z`, `--look` or
 /// `--frame` choose the view. The view and the live camera's report.
-fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<(Camera, Report)>, Failure> {
+fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<LevelView>, Failure> {
     let chosen = cli.camera.is_some() || cli.look.is_some() || cli.frame.is_some();
     if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) || chosen || game.cameras().is_none() {
         return match &cli.camera_name {
@@ -387,7 +393,19 @@ fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<(Camer
     player.set_mode(game.mode());
     game.start(&mut player);
     let report = game.camera_report(&player).expect("the level has cameras");
-    Ok(Some((game.view(&player), report)))
+    let view = game.view(&player);
+    let rig = game.cameras().expect("the level has cameras").live();
+    let live = Pane { camera: view, viewport: rig.viewport, hide: rig.hide_bits };
+    Ok(Some(LevelView { report, panes: game.panes(&player, view, 1.0), live }))
+}
+
+/// What shot and inspect see through a level's cameras ([`level_view`]).
+struct LevelView {
+    report: Report,
+    /// Every camera the frame draws, in order.
+    panes: Vec<Pane>,
+    /// The live camera's.
+    live: Pane,
 }
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.
