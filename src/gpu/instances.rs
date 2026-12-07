@@ -202,7 +202,7 @@ fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6]
         && placed.spin == o.spin
         && (o.spin == Vec3::ZERO || placed.time == time);
     if !same {
-        let rows = placement(&o.model_matrix(time));
+        let rows = placement(o, time);
         *placed = Placed { position: o.position, rotation: o.rotation, scale: o.scale, spin: o.spin, time, rows };
     }
     &placed.rows

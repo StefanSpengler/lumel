@@ -97,18 +97,37 @@ impl FrameConstants {
     }
 }
 
-/// Where an object is: the rows of [`Instance::model`] and [`Instance::normal`]
-/// (normal w left 0), worked out from its model matrix.
-pub fn placement(model: &Mat4) -> [[f32; 4]; 6] {
-    let (m, n) = (model.m, model.normal_matrix().m);
-    [
-        m[0],
-        m[1],
-        m[2],
-        [n[0][0], n[0][1], n[0][2], 0.0],
-        [n[1][0], n[1][1], n[1][2], 0.0],
-        [n[2][0], n[2][1], n[2][2], 0.0],
-    ]
+/// Where an object is at `time`: the rows of [`Instance::model`] and
+/// [`Instance::normal`] (normal w left 0). The same matrices as
+/// `Object::model_matrix` and `Mat4::normal_matrix`, worked out straight from
+/// the turn angles: several times quicker, which counts when thousands of
+/// objects spin.
+pub fn placement(object: &Object, time: f32) -> [[f32; 4]; 6] {
+    let (r, s, p) = (object.rotation + object.spin * time, object.scale, object.position);
+    if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+        // Flat: the normal matrix has no inverse; the general path gives it as zeros.
+        let model = object.model_matrix(time);
+        let (m, n) = (model.m, model.normal_matrix().m);
+        return [
+            m[0],
+            m[1],
+            m[2],
+            [n[0][0], n[0][1], n[0][2], 0.0],
+            [n[1][0], n[1][1], n[1][2], 0.0],
+            [n[2][0], n[2][1], n[2][2], 0.0],
+        ];
+    }
+    let ((sx, cx), (sy, cy), (sz, cz)) = (r.x.sin_cos(), r.y.sin_cos(), r.z.sin_cos());
+    // rotation_y * rotation_x * rotation_z, multiplied out.
+    let turn = [
+        [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx],
+        [cx * sz, cx * cz, -sx],
+        [-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx],
+    ];
+    // Model = turn * scale (columns times s); normals = turn / scale (the inverse transpose).
+    let model = |i: usize, t: f32| [turn[i][0] * s.x, turn[i][1] * s.y, turn[i][2] * s.z, t];
+    let normal = |i: usize| [turn[i][0] / s.x, turn[i][1] / s.y, turn[i][2] / s.z, 0.0];
+    [model(0, p.x), model(1, p.y), model(2, p.z), normal(0), normal(1), normal(2)]
 }
 
 impl Instance {
@@ -175,11 +194,41 @@ mod tests {
         let mesh: MeshId = scene.add_mesh(crate::mesh::Mesh::cube(1.0));
         let material = Material::checker(Vec3::new(0.1, 0.2, 0.3), Vec3::new(0.4, 0.5, 0.6), 2.0).reflective(0.25);
         let object = Object::new(mesh, material).at(1.0, 2.0, 3.0).scaled(2.0, 2.0, 2.0);
-        let model = object.model_matrix(0.0);
-        let i = Instance::new(&object, 0, &placement(&model));
+        let i = Instance::new(&object, 0, &placement(&object, 0.0));
         assert_eq!(i.model[0], [2.0, 0.0, 0.0, 1.0]);
         assert_eq!(i.model[2], [0.0, 0.0, 2.0, 3.0]);
         assert_eq!([i.normal[0][3], i.normal[1][3], i.normal[2][3]], [0.04, 8.0, 0.25], "specular, shininess, mirror");
         assert_eq!((i.albedo, i.checker), ([0.1, 0.2, 0.3, 2.0], [0.4, 0.5, 0.6, 0.0]));
+    }
+
+    #[test]
+    fn placement_matches_the_model_and_normal_matrices() {
+        use crate::scene::{Material, Scene};
+        let mut scene = Scene::default();
+        let mesh = scene.add_mesh(crate::mesh::Mesh::cube(1.0));
+        let base = Object::new(mesh, Material::matte(Vec3::ONE)).at(-3.0, 0.5, 7.0);
+        let objects = [
+            base.clone().rotated(0.3, -1.2, 2.0).scaled(0.5, 3.0, -1.5).spinning(0.7, 0.4, -0.9),
+            base.clone().rotated(0.0, 2.5, 0.0).scaled(1.0, 1.0, 1.0),
+            base.clone().scaled(2.0, 0.0, 1.0).spinning(0.0, 1.0, 0.0),
+        ];
+        for (k, object) in objects.iter().enumerate() {
+            for time in [0.0, 1.0, 37.5] {
+                let model = object.model_matrix(time);
+                let n = model.normal_matrix().m;
+                let wanted = [
+                    model.m[0],
+                    model.m[1],
+                    model.m[2],
+                    [n[0][0], n[0][1], n[0][2], 0.0],
+                    [n[1][0], n[1][1], n[1][2], 0.0],
+                    [n[2][0], n[2][1], n[2][2], 0.0],
+                ];
+                let got = placement(object, time);
+                for (a, b) in got.iter().flatten().zip(wanted.iter().flatten()) {
+                    assert!((a - b).abs() < 1e-5, "object {k} at {time}: {got:?} vs {wanted:?}");
+                }
+            }
+        }
     }
 }
