@@ -160,7 +160,7 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
     std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
     assert!(sound.reload());
     let after = sound.cue(Scope::Level, "coin").unwrap();
-    assert!(after != before.0 && sound.bank_version > before.1);
+    assert!(after == before.0 && sound.bank_version > before.1, "the same cue, its sound read again");
     let got = Stepped { events: vec![GameEvent::Collected("coin".into())], ..Stepped::default() };
     events.extend(step(&mut sound, &got, &game));
     let played_new = |e: &Timed| matches!(e.event, Event::Play(p) if p.source == Source::Cue(after));
@@ -198,13 +198,41 @@ fn growing_a_bank_the_device_holds_copies_no_samples() {
     let mut sound = GameSound::new();
     sound.load(Some((&level, &dir)), &Ui::default());
     let device = sound.bank().clone(); // the device thread's copy
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
-    assert!(sound.reload());
+                                       // Another level with one more file: the bank grows.
+    std::fs::write(dir.join("boom.wav"), encode_wav(&vec![0.6; 2000])).unwrap();
+    let other = crate::level::parse(&LEVEL.replace(
+        "music song
+",
+        "music song
+sound boom boom.wav
+",
+    ))
+    .0;
+    sound.load(Some((&other, &dir)), &Ui::default());
     let grown = sound.bank();
     assert!(!std::sync::Arc::ptr_eq(&device, grown) && grown.sounds.len() == device.sounds.len() + 1);
     for (old, new) in device.sounds.iter().zip(&grown.sounds) {
         assert!(std::sync::Arc::ptr_eq(&old.samples, &new.samples), "the same samples, not a copy");
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn saving_a_sound_file_again_and_again_keeps_one_copy() {
+    let (dir, level) = setup("saves");
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let sounds = sound.bank().sounds.len();
+    for i in 0..20 {
+        // Each save a new length, so its change time and its bytes differ.
+        std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.5; 2000 + 2 * i])).unwrap();
+        let path = dir.join("coin.wav");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(i as u64 + 1);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        assert!(sound.reload(), "save {i}");
+    }
+    assert_eq!(sound.bank().sounds.len(), sounds, "the bank holds each file once");
+    let coin = sound.bank().cues[sound.cue(Scope::Level, "coin").unwrap().0 as usize].sounds[0];
+    assert_eq!(sound.bank().sounds[coin.0 as usize].frames(), 1000 + 19, "the last save");
     let _ = std::fs::remove_dir_all(dir);
 }

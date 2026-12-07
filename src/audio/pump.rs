@@ -94,8 +94,9 @@ impl Pump {
     }
 
     /// Mixes from `bank` from the next block on. It must hold every sound
-    /// and cue of the old one at the same places (banks only grow), so
-    /// playing voices carry on; returns the old one.
+    /// and cue of the old one at the same places (banks only grow; a sound
+    /// may be a reloaded file's new samples), so playing voices carry on;
+    /// returns the old one.
     pub fn set_bank(&mut self, bank: Arc<Bank>) -> Arc<Bank> {
         std::mem::replace(&mut self.bank, bank)
     }

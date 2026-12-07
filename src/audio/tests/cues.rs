@@ -71,3 +71,16 @@ fn a_bank_that_grows_mid_play_mixes_like_the_whole_bank() {
     pump.fill(&mut out[1600 * 2..], 8000);
     assert_eq!(hash(&out), hash(&reference));
 }
+
+#[test]
+fn a_looping_voice_whose_sound_is_reloaded_empty_just_ends() {
+    let looped = |sound| Bank { sounds: vec![sound], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let mut pump = Pump::new(Arc::new(looped(level(0.25, 100))), MixerSettings::default());
+    pump.accept(Timed::at_step(0, 0, Event::Play(Play::new(VoiceId(1), Source::Cue(CueId(0))))));
+    let mut out = vec![0.0; 800 * 2];
+    pump.fill(&mut out, 800);
+    // The file is saved broken: its place in the bank holds no samples now.
+    pump.set_bank(Arc::new(looped(Sound { channels: 1, samples: vec![].into() })));
+    pump.fill(&mut out, 1600);
+    assert!(out.iter().all(|&s| s == 0.0) && pump.mixer.voices().count() == 0);
+}

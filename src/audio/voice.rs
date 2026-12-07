@@ -69,6 +69,11 @@ impl Voice {
         let step = (self.rate * self.doppler as f64 * ONE as f64) as u64;
         let (stereo, flat) = (sound.channels == 2, self.distance.is_none());
         let s = &sound.samples;
+        if frames == 0 {
+            // Its sound was swapped for an empty one (a file reloaded broken).
+            self.done = true;
+            return;
+        }
         for frame in out.chunks_exact_mut(2) {
             let mut index = self.pos >> 32;
             if index >= frames {

@@ -2,9 +2,9 @@
 //! timed mixer events inside the fixed step.
 //!
 //! [`GameSound`] loads every sound file once (by path) into one [`Bank`]
-//! that only grows, so voices keep playing across a restart, a new level or
-//! a reloaded file, and the live device can swap to the bigger bank at any
-//! time. Each step it says what to play: the listener (the camera), touch
+//! that only grows (a reloaded file takes its old place), so voices keep
+//! playing across a restart or a new level, and the live device can swap
+//! to the new bank at any time. Each step it says what to play: the listener (the camera), touch
 //! sounds (`sound CUE` on a collectible, kill or trigger), emitters (a
 //! looping voice that follows its object while it lives), the level's music
 //! (kept when the next level plays the same cue, else crossfaded over
@@ -36,12 +36,11 @@ pub enum Scope {
     Ui(usize),
 }
 
-/// One declared cue: its line, its file's folder and its place in the bank.
+/// One declared cue: its line and its place in the bank.
 #[derive(Clone, Debug)]
 struct Def {
     scope: Scope,
     line: CueLine,
-    dir: PathBuf,
     id: CueId,
 }
 
@@ -156,7 +155,7 @@ impl GameSound {
         self.defs.clear();
         for (scope, line, dir) in lines {
             let id = self.add_cue(&line, &dir);
-            self.defs.push(Def { scope, line, dir, id });
+            self.defs.push(Def { scope, line, id });
         }
         self.objects.clear();
         if let Some((level, _)) = level {
@@ -205,40 +204,33 @@ impl GameSound {
         sound
     }
 
-    fn read(&mut self, path: &Path) -> SoundId {
+    /// The sound in a file (silence if it won't read).
+    fn decode(path: &Path) -> Sound {
         let sound = std::fs::read(path).ok().and_then(|b| crate::audio::load_shared(&b).ok());
+        sound.unwrap_or(Sound { channels: 1, samples: Vec::new().into() })
+    }
+
+    fn read(&mut self, path: &Path) -> SoundId {
+        let sound = Self::decode(path);
         let bank = self.grow();
-        bank.sounds.push(sound.unwrap_or(Sound { channels: 1, samples: Vec::new().into() }));
+        bank.sounds.push(sound);
         SoundId(bank.sounds.len() as u32 - 1)
     }
 
     /// Live reload: reads every sound file that changed since it was loaded
-    /// and points the cues at the new sounds (playing voices finish the old
-    /// ones). True if something changed.
+    /// into the same place in the bank, so saving a file again and again
+    /// keeps one copy (voices still playing it go on with the new samples).
+    /// True if something changed.
     pub fn reload(&mut self) -> bool {
         let mut changed = false;
         for i in 0..self.files.len() {
             let now = stamp(&self.files[i].path);
             if now != self.files[i].stamp {
-                let path = self.files[i].path.clone();
-                self.files[i].sound = self.read(&path);
+                let sound = Self::decode(&self.files[i].path);
+                let at = self.files[i].sound.0 as usize;
+                self.grow().sounds[at] = sound;
                 self.files[i].stamp = now;
                 changed = true;
-            }
-        }
-        if changed {
-            for i in 0..self.defs.len() {
-                let (line, dir) = (self.defs[i].line.clone(), self.defs[i].dir.clone());
-                let old = self.defs[i].id;
-                let new = self.add_cue(&line, &dir);
-                self.defs[i].id = new;
-                for o in &mut self.objects {
-                    for c in [&mut o.1, &mut o.2].into_iter().flatten() {
-                        if *c == old {
-                            *c = new;
-                        }
-                    }
-                }
             }
         }
         changed
