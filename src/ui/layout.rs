@@ -10,7 +10,8 @@
 //! pixels by one factor per screen (its height over 1080, or its width over
 //! 1920 with `scale width`), each edge rounded to the nearest pixel, so
 //! neighbours never gap or overlap. Text is measured at its final pixel size
-//! (times the text-size setting) and placed on whole pixels.
+//! (times the text-size setting) and placed on whole pixels. Sizes count
+//! `{fps}` as three digits whatever it shows, so only the drawn text moves.
 
 use super::build::{Node, Ui};
 use super::state::UiState;
@@ -40,6 +41,9 @@ pub struct Laid {
     /// Its screen is shown.
     pub visible: bool,
 }
+
+/// The `{fps}` sizes are measured with: room for three digits.
+pub const FPS_ROOM: u32 = 999;
 
 /// The size an image has when nothing sets one.
 const IMAGE_SIZE: f32 = 64.0;
@@ -93,10 +97,14 @@ impl Pass<'_> {
         (v * self.f).round() as i32
     }
 
-    /// The text of `node` and its size in picture pixels.
-    fn text(&self, node: &Node) -> Option<(String, f32, (i32, i32))> {
+    /// The text of `node` and its size in picture pixels. `sizing`: as it
+    /// counts for sizes, with `{fps}` always [`FPS_ROOM`], so the frame rate
+    /// (which only the window knows) never moves anything: the mouse hits
+    /// what is drawn, and a replay hits the same.
+    fn text(&self, node: &Node, sizing: bool) -> Option<(String, f32, (i32, i32))> {
         let label = node.label.as_ref()?;
-        let text = fill(label, self.values, self.state.text_size);
+        let room = Values { fps: FPS_ROOM, ..*self.values };
+        let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
         let px = node.size * self.f * self.text_scale;
         let font = node.font.map(|f| &self.ui.fonts[f]);
         let measured = text_adapter::measure(font, px, &text);
@@ -109,7 +117,7 @@ impl Pass<'_> {
         let [t, r, b, l] = node.padding;
         let content = match node.kind {
             Kind::Text | Kind::Button => {
-                self.text(node).map_or((0.0, 0.0), |(_, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
+                self.text(node, true).map_or((0.0, 0.0), |(_, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
             }
             Kind::Image => (IMAGE_SIZE, IMAGE_SIZE),
             Kind::Screen | Kind::Panel => {
@@ -142,7 +150,7 @@ impl Pass<'_> {
         let [t, r, b, l] = node.padding;
         let pixels = [self.px(rect[0]), self.px(rect[1]), self.px(rect[2]), self.px(rect[3])];
         out[i].rect = pixels;
-        if let Some((text, px, (tw, th))) = self.text(node) {
+        if let Some((text, px, (tw, th))) = self.text(node, false) {
             let inner =
                 [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];
             let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };

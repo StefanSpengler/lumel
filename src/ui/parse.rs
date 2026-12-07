@@ -225,6 +225,15 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
                     found.push((p.line, bad("unknown_font", format!("there is no font called '{name}'"), fix), true));
                 }
                 Prop::Neighbour(side, name) => match find(file, e.screen(), name) {
+                    Some(target) if target.screen() != e.screen() => {
+                        let what = format!(
+                            "{} names '{}', in another screen; focus stays inside '{}'",
+                            side.name(),
+                            target.path,
+                            e.screen()
+                        );
+                        found.push((p.line, bad("bad_neighbour", what, "name a button in this screen"), true));
+                    }
                     Some(target) if target.kind == super::Kind::Button => {}
                     Some(target) => {
                         let what = format!(

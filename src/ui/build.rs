@@ -169,7 +169,9 @@ impl Ui {
             for (k, e) in file.elements.iter().enumerate() {
                 for p in &e.props {
                     if let Prop::Neighbour(side, name) = &p.value {
+                        // Only a button of the same screen (check says so of any other).
                         let target = super::parse::find(file, e.screen(), name)
+                            .filter(|t| t.screen() == e.screen() && t.kind == Kind::Button)
                             .and_then(|t| file.elements.iter().position(|o| o.path == t.path));
                         ui.nodes[first + k].neighbours[*side as usize] = target.map(|t| t + first);
                     }
@@ -276,11 +278,13 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
 /// `textures`): [`Level::fingerprint_with`], then, only for a level with UI
 /// files, each UI file's bytes and each of its fonts' bytes, once per path in
 /// path order (`"\nui PATH\n"` or `"\nfont PATH\n"`, then the bytes or
-/// "missing"). A level without UI files keeps its fingerprint.
+/// "missing"), then each level file a `level FILE` action loads (`"\nlevel
+/// UIPATH FILE\n"` and its bytes). A level without UI files keeps its fingerprint.
 pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::LevelTextures) -> u64 {
     let mut hash = level.fingerprint_with(dir, textures);
     let paths: std::collections::BTreeSet<&str> = level.ui.iter().map(|u| u.value.as_str()).collect();
     let mut fonts = std::collections::BTreeSet::new();
+    let mut levels = std::collections::BTreeSet::new();
     for path in paths {
         let full = dir.join(path);
         let bytes = std::fs::read(&full).ok();
@@ -288,12 +292,22 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
         hash = fnv1a_more(hash, bytes.as_deref().unwrap_or(b"missing"));
         let text = bytes.and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
         let ui_dir = full.parent().unwrap_or(Path::new("")).to_path_buf();
-        // Named by the UI file and the font line as written, so the folder it runs from doesn't count.
-        let declared = super::parse(&text).0.fonts.into_iter();
-        fonts.extend(declared.map(|f| (format!("{path} {}", f.value.path), ui_dir.join(f.value.path))));
+        let file = super::parse(&text).0;
+        // Named by the UI file and the line as written, so the folder it runs from doesn't count.
+        fonts.extend(file.fonts.iter().map(|f| (format!("{path} {}", f.value.path), ui_dir.join(&f.value.path))));
+        for p in file.elements.iter().flat_map(|e| &e.props) {
+            if let Prop::Press(Action::Level(to)) | Prop::Back(Action::Level(to)) = &p.value {
+                levels.insert((format!("{path} {to}"), ui_dir.join(to)));
+            }
+        }
     }
     for (name, file) in fonts {
         hash = fnv1a_more(hash, format!("\nfont {name}\n").as_bytes());
+        hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
+    }
+    // The level files a `level FILE` action switches to (their own files, not what they name).
+    for (name, file) in levels {
+        hash = fnv1a_more(hash, format!("\nlevel {name}\n").as_bytes());
         hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     hash
