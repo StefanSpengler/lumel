@@ -246,7 +246,9 @@ pub fn run(
         let keys: Vec<Key> = HELD.iter().filter(|(k, _)| held.contains(k)).map(|&(_, key)| key).collect();
         while lag >= STEP {
             let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
-            stepped_turn = input.turn.map(milli_degrees_to_radians);
+            // A menu taking the mouse: the step drops the turn, so the frames show none.
+            let menu = session.state.takes_turns(&session.ui);
+            stepped_turn = if menu { [0.0; 2] } else { input.turn.map(milli_degrees_to_radians) };
             (camera_before, time_before) = (player.camera, player.time());
             if step(&mut player, &mut game, &mut settings, input, &mut recording, &mut session) {
                 // Sent back to the start: show it there, not sliding across the world.
@@ -260,7 +262,9 @@ pub fn run(
         }
 
         let blend = lag / STEP;
-        let turns = Turns { stepped: stepped_turn, pending: pending.turn.map(milli_degrees_to_radians), blend };
+        let pending_turn =
+            if session.state.takes_turns(&session.ui) { [0.0; 2] } else { pending.turn.map(milli_degrees_to_radians) };
+        let turns = Turns { stepped: stepped_turn, pending: pending_turn, blend };
         let limits = player.pitch_limits;
         let shown = match game.cameras().filter(|c| c.begun()) {
             Some(cameras) => turns.pose(cameras, limits).camera(),

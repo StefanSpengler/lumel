@@ -110,6 +110,11 @@ impl UiState {
         self.stack.iter().rev().copied().find(|&s| ui.screen_node(s).input != InputMode::Game)
     }
 
+    /// Whether a screen takes the mouse's turns from the game (`input ui`).
+    pub fn takes_turns(&self, ui: &Ui) -> bool {
+        self.input_screen(ui).is_some_and(|s| ui.screen_node(s).input == InputMode::Ui)
+    }
+
     /// The button keys go to now, if any.
     pub fn focused(&self, ui: &Ui) -> Option<usize> {
         self.input_screen(ui).and_then(|s| self.focus[s])
@@ -234,6 +239,7 @@ pub fn advance(
     (left.ui, left.pointer, left.resize) = (0, None, None);
     const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
     let taken: &[Key] = match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
+        // (the window shows no turn either: `takes_turns`)
         Some(InputMode::Ui) => {
             // The game gets nothing: no keys, no mouse turns, no toggles (G, P, F...).
             left = left.without_presses();
