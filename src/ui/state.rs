@@ -216,12 +216,13 @@ pub fn advance(
     settings: &mut RenderSettings,
 ) -> Stepped {
     let mut out = Stepped::default();
+    // Kept even with no screens, for UI files a reload brings.
+    if let Some([w, h]) = input.resize {
+        state.size = (w as usize, h as usize);
+    }
     if ui.is_empty() {
         out.events = game::advance(player, game, input, settings);
         return out;
-    }
-    if let Some([w, h]) = input.resize {
-        state.size = (w as usize, h as usize);
     }
     let mut left = *input;
     (left.ui, left.pointer, left.resize) = (0, None, None);

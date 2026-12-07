@@ -134,9 +134,7 @@ pub fn run(
             match event {
                 Event::Close => break 'frames,
                 // Escape goes to the UI when a shown screen takes it; else it quits, as without UI.
-                Event::Key { code: vk::ESCAPE, down: true, .. } if session.state.back_screen(&session.ui).is_none() => {
-                    break 'frames
-                }
+                _ if quits(&session, &event) => break 'frames,
                 Event::Key { code: vk::ESCAPE, .. } => {}
                 Event::Key { code, down: true, repeat: false } => {
                     if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
@@ -187,10 +185,7 @@ pub fn run(
                 Event::Resized { width: w, height: h, minimized } => {
                     if !minimized && w > 0 && h > 0 && (w, h) != (width, height) {
                         (width, height) = (w, h);
-                        // A step event, so a recording replays its clicks at the size they were made at.
-                        if !session.ui.is_empty() {
-                            pending.resize = Some([w.min(u16::MAX as usize) as u16, h.min(u16::MAX as usize) as u16]);
-                        }
+                        resized(&mut session, &mut pending, (w, h));
                         gpu.resize(width, height)?;
                         if cpu.is_some() {
                             cpu = Some(Renderer::with_settings(width, height, settings));
@@ -442,6 +437,25 @@ fn record_ui(script: &mut Script, session: &Session) {
     if !session.ui.is_empty() {
         script.ui = session.extra().to_vec();
         script.ui_state = Some(session.state.to_words(&session.ui));
+    }
+}
+
+/// Escape quits when no shown screen takes it, as without UI; its
+/// auto-repeat never does (a held Escape that just hid the last menu).
+fn quits(session: &Session, event: &Event) -> bool {
+    matches!(event, Event::Key { code: vk::ESCAPE, down: true, repeat: false })
+        && session.state.back_screen(&session.ui).is_none()
+}
+
+/// The window's new size reaches the UI: with UI files as a step event, so
+/// a recording replays its clicks at the size they were made at; without
+/// any, straight into the state (nothing to record), so UI files that a
+/// reload brings start at the real size.
+fn resized(session: &mut Session, pending: &mut Input, (w, h): (usize, usize)) {
+    let size = [w.min(u16::MAX as usize) as u16, h.min(u16::MAX as usize) as u16];
+    match session.ui.is_empty() {
+        true => session.state.size = (size[0] as usize, size[1] as usize),
+        false => pending.resize = Some(size),
     }
 }
 
@@ -789,6 +803,26 @@ mod tests {
     fn menu_session(level: Option<&str>) -> Session {
         let files = ["levels/menu.ui".to_string(), "levels/hud.ui".to_string()];
         Session::new(&files, &[], level, World::Demo, (1280, 720)).unwrap()
+    }
+
+    #[test]
+    fn a_resize_without_ui_still_reaches_the_ui_state_and_one_with_ui_is_a_step_event() {
+        let mut session = Session::none();
+        let mut pending = Input::default();
+        resized(&mut session, &mut pending, (2560, 1440));
+        assert_eq!((session.state.size, pending.resize), ((2560, 1440), None), "UI files a reload adds start there");
+        let mut menu = menu_session(None);
+        resized(&mut menu, &mut pending, (800, 600));
+        assert_eq!((menu.state.size, pending.resize), ((1280, 720), Some([800, 600])), "recorded on the next step");
+    }
+
+    #[test]
+    fn a_held_escape_never_quits_by_repeating() {
+        let escape = |repeat| Event::Key { code: vk::ESCAPE, down: true, repeat };
+        let none = Session::none();
+        assert!(quits(&none, &escape(false)), "without UI Escape quits, as before");
+        assert!(!quits(&none, &escape(true)), "the repeat of an Escape that hid the last menu does not");
+        assert!(!quits(&menu_session(None), &escape(false)), "a menu takes it");
     }
 
     #[test]
