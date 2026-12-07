@@ -1,5 +1,6 @@
-//! The demo world and its cameras, used by the app and the tests. Everything
-//! about the demo lives here; change the world only in this file.
+//! The built-in worlds and their cameras, used by the app and the tests: the
+//! small demo world, and the stress world (thousands of objects, to see how
+//! the renderers cope with a game-sized scene). Change them only in this file.
 
 use crate::camera::Camera;
 use crate::math::Vec3;
@@ -9,6 +10,142 @@ use std::f32::consts::TAU;
 
 /// The point the demo cameras look at.
 pub const LOOK_AT: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+
+/// Objects in the stress world unless told otherwise.
+pub const STRESS_OBJECTS: usize = 10_000;
+
+/// Which built-in world to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum World {
+    /// The small demo world ([`build_scene`]).
+    Demo,
+    /// The stress world with this many objects ([`build_stress`]).
+    Stress { objects: usize },
+}
+
+impl World {
+    /// The name `--scene` takes.
+    pub fn name(self) -> &'static str {
+        match self {
+            World::Demo => "demo",
+            World::Stress { .. } => "stress",
+        }
+    }
+
+    /// The world's scene. `extra` (a loaded model) only goes into the demo.
+    pub fn build(self, extra: Option<Mesh>) -> Scene {
+        match self {
+            World::Demo => build_scene(extra),
+            World::Stress { objects } => build_stress(objects),
+        }
+    }
+
+    /// The point the world's cameras look at.
+    pub fn look_at(self) -> Vec3 {
+        match self {
+            World::Demo => LOOK_AT,
+            World::Stress { .. } => STRESS_LOOK_AT,
+        }
+    }
+
+    /// Where `shot`, `inspect` and the window look from unless told otherwise.
+    pub fn default_camera(self) -> Camera {
+        match self {
+            World::Demo => default_camera(),
+            World::Stress { .. } => Camera::new(Vec3::new(0.0, 7.0, 14.0)).looking_at(STRESS_LOOK_AT),
+        }
+    }
+
+    /// The camera `bench` flies at `time` seconds.
+    pub fn orbit_camera(self, time: f32) -> Camera {
+        match self {
+            World::Demo => orbit_camera(time),
+            World::Stress { .. } => {
+                // Circles the middle of the world at radius 24, once every 8 pi (about 25) seconds.
+                let angle = time * 0.25;
+                Camera::new(Vec3::new(angle.sin() * 24.0, 7.0, angle.cos() * 24.0)).looking_at(Vec3::new(0.0, 1.0, 0.0))
+            }
+        }
+    }
+}
+
+/// The point the stress world's default camera looks at.
+const STRESS_LOOK_AT: Vec3 = Vec3::new(0.0, 1.0, -12.0);
+/// Metres between neighbouring objects in the stress world.
+const STRESS_SPACING: f32 = 4.0;
+
+/// A game-sized world: `objects` objects made from three shared meshes
+/// (crates, pillars, balls and rings) in seven materials, on a square grid
+/// 4 m apart with a little jitter, on a checkered floor. About three in
+/// eight spin. Laid out from a hash of each object's number, so the same count
+/// always gives the same world. 10,000 objects cover 400 x 400 m: from the
+/// default camera most of them are behind it, beside it or lost in the fog,
+/// and only the middle 60 x 60 m lies in the sun's shadow box.
+pub fn build_stress(objects: usize) -> Scene {
+    let mut s = Scene::default();
+    s.env.shadow_radius = 30.0;
+    let cube = s.add_mesh(Mesh::cube(1.0));
+    let ball = s.add_mesh(Mesh::uv_sphere(1.0, 10, 20));
+    let ring = s.add_mesh(Mesh::torus(0.6, 0.22, 20, 10));
+    let side = (objects as f32).sqrt().ceil().max(1.0) as usize;
+    let half = side as f32 * STRESS_SPACING * 0.5;
+    let floor = s.add_mesh(Mesh::grid(half + 20.0, 64));
+    let materials = [
+        Material::shiny(Vec3::new(0.85, 0.28, 0.05), 0.4, 40.0),
+        Material::shiny(Vec3::new(0.62, 0.03, 0.05), 1.2, 120.0).reflective(0.06),
+        Material::shiny(Vec3::new(0.95, 0.58, 0.1), 1.5, 60.0).reflective(0.18),
+        Material::shiny(Vec3::splat(0.05), 2.0, 200.0).reflective(0.75),
+        Material::shiny(Vec3::new(0.45, 0.46, 0.5), 0.1, 16.0),
+        Material::matte(Vec3::new(0.2, 0.5, 0.25)),
+        Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0),
+    ];
+    for i in 0..objects {
+        let n = i as u32;
+        let (gx, gz) = ((i % side) as f32, (i / side) as f32);
+        // Up to 0.6 m off the grid point: no object reaches past 1.1 m, so neighbours never touch.
+        let x = (gx + 0.5) * STRESS_SPACING - half + (unit(n, 1) - 0.5) * 1.2;
+        let z = (gz + 0.5) * STRESS_SPACING - half + (unit(n, 2) - 0.5) * 1.2;
+        let size = 0.6 + unit(n, 3) * 0.6;
+        let turn = unit(n, 4) * TAU;
+        let material = materials[(hash(n, 5) % materials.len() as u32) as usize];
+        let object = match hash(n, 6) % 8 {
+            // Crates: a third of them float and spin.
+            0..=2 if hash(n, 7) % 3 == 0 => {
+                Object::new(cube, material).at(x, 1.2, z).scaled(size, size, size).spinning(0.4, 0.9, 0.0)
+            }
+            0..=2 => Object::new(cube, material).at(x, size * 0.5, z).scaled(size, size, size),
+            // Pillars.
+            3 => {
+                let height = 2.5 + unit(n, 8) * 1.5;
+                Object::new(cube, material).at(x, height * 0.5, z).scaled(0.7, height, 0.7)
+            }
+            // Balls resting on the floor.
+            4 | 5 => Object::new(ball, material).at(x, size * 0.5, z).scaled(size * 0.5, size * 0.5, size * 0.5),
+            // Rings, always spinning.
+            _ => Object::new(ring, material).at(x, 1.3, z).spinning(0.0, 0.7, 0.5),
+        };
+        s.add(object.rotated(0.0, turn, 0.0));
+    }
+    let floor_material =
+        Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
+    s.add(Object::new(floor, floor_material).named("floor").no_shadow());
+    s
+}
+
+/// A well-mixed 32-bit hash of an object number and a salt.
+fn hash(n: u32, salt: u32) -> u32 {
+    let mut x = n.wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA77);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^ (x >> 16)
+}
+
+/// A number from 0 to 1 (not 1) from [`hash`].
+fn unit(n: u32, salt: u32) -> f32 {
+    (hash(n, salt) >> 8) as f32 / (1u32 << 24) as f32
+}
 
 /// Builds the demo world. `extra` is an optional loaded model shown up front.
 ///
@@ -80,4 +217,35 @@ fn rainbow(t: f32) -> Vec3 {
         0.04 + 0.8 * x * x
     };
     Vec3::new(channel(0.0), channel(-1.0 / 3.0), channel(-2.0 / 3.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stress_world_is_the_same_every_time_and_mostly_out_of_view() {
+        let world = World::Stress { objects: 2_000 };
+        let (a, b) = (world.build(None), world.build(None));
+        assert_eq!(a.objects.len(), 2_001, "the objects asked for, then the floor");
+        assert!(a.objects.iter().zip(&b.objects).all(|(x, y)| x.position == y.position && x.mesh == y.mesh));
+        assert_eq!(a.meshes().len(), 4, "a few meshes shared by every object");
+        let spinning = a.objects.iter().filter(|o| o.spin != Vec3::ZERO).count();
+        assert!((600..900).contains(&spinning), "about three in eight spin: {spinning}");
+        let in_shadow_box = (0..2_000).filter(|&i| a.env.in_shadow_box(a.object_bounds(i, 0.0).unwrap().center()));
+        assert!(in_shadow_box.count() < 1_000, "much of the world lies outside the sun's shadow box");
+    }
+
+    #[test]
+    fn stress_objects_never_overlap_their_neighbours() {
+        let scene = build_stress(400);
+        let boxes: Vec<_> = (0..400).map(|i| scene.object_bounds(i, 0.0).unwrap()).collect();
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                let apart = (a.center() - b.center()).length() > a.radius() + b.radius();
+                let disjoint = a.max.x < b.min.x || b.max.x < a.min.x || a.max.z < b.min.z || b.max.z < a.min.z;
+                assert!(apart || disjoint, "{a:?} and {b:?} touch");
+            }
+        }
+    }
 }

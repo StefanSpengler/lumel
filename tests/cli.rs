@@ -30,7 +30,7 @@ const SHOT_KEYS: [&str; 23] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 18] = [
+const BENCH_KEYS: [&str; 22] = [
     "command",
     "frames",
     "width",
@@ -49,6 +49,10 @@ const BENCH_KEYS: [&str; 18] = [
     "ms_geometry",
     "ms_pixels",
     "ms_post",
+    "cpu_ms_per_frame",
+    "wall_ms_per_frame",
+    "scene",
+    "objects",
 ];
 
 fn lumel(args: &[&str]) -> std::process::Output {
@@ -140,6 +144,29 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
     assert!(stdout.contains(r#""renderer":"gpu","adapter":"Microsoft Basic Render Driver""#), "{stdout}");
+}
+
+#[test]
+fn the_stress_world_draws_and_benches_on_both_renderers() {
+    let path = TempFile::new("stress.png");
+    let mut runs = vec![vec!["bench", "--frames", "2", "--size", "64x36", "--scene", "stress", "--objects", "300"]];
+    runs.push(vec!["shot", path.path(), "--size", "64x36", "--scene", "stress", "--objects", "300"]);
+    if cfg!(windows) {
+        let gpu: Vec<Vec<&str>> = runs.iter().map(|r| [&r[..], &["--gpu"]].concat()).collect();
+        runs.extend(gpu);
+    }
+    for args in runs {
+        let out = lumel(&args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        if args[0] == "bench" {
+            assert_eq!(json_keys(&stdout), BENCH_KEYS);
+            assert!(stdout.contains(r#""scene":"stress","objects":301}"#), "300 objects and the floor: {stdout}");
+            assert!(!stdout.contains(r#""cpu_ms_per_frame":null"#) || !cfg!(windows), "{stdout}");
+        } else {
+            assert_eq!(json_keys(&stdout), SHOT_KEYS);
+        }
+    }
 }
 
 #[test]

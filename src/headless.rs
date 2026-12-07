@@ -4,7 +4,7 @@
 use crate::json::{self, JsonLine};
 use lumel::camera::Camera;
 use lumel::compare;
-use lumel::demo;
+use lumel::demo::World;
 use lumel::doctor::{self, Warning};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
@@ -63,54 +63,104 @@ pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32
     Ok(())
 }
 
-/// Renders `frames` frames with the demo's orbit camera and prints the average speed.
-pub fn bench(scene: &Scene, renderer: &mut Renderer, frames: usize) {
-    let start = Instant::now();
+/// Renders `frames` frames with the world's orbit camera and prints the average speed.
+pub fn bench(scene: &Scene, world: World, renderer: &mut Renderer, frames: usize) {
+    let clock = Clock::start();
     let (mut triangles, mut total) = (0, PassTimes::default());
     for i in 0..frames {
         let time = i as f32 / 60.0;
-        let stats = renderer.render(scene, &demo::orbit_camera(time), time);
+        let stats = renderer.render(scene, &world.orbit_camera(time), time);
         triangles = stats.triangles;
         total += stats.ms;
     }
-    let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    let spent = clock.per_frame(frames);
     let size = (renderer.width(), renderer.height());
-    bench_line(frames, describe(size, &renderer.settings, None), triangles, ms, total.divided(frames as f32));
+    let settings = describe(size, &renderer.settings, None);
+    bench_line(frames, settings, scene, world, triangles, spent, total.divided(frames as f32));
 }
 
 /// `bench` on the graphics card: frames go out as fast as the card takes
 /// them (no window, no vsync); `ms_per_frame` is wall time over all of them
 /// once the card has finished, the `ms_*` times are averages measured on the card.
 #[cfg(windows)]
-pub fn bench_gpu(scene: &Scene, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
+pub fn bench_gpu(scene: &Scene, world: World, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
     // One frame first so mesh uploads and shader warm-up aren't timed.
-    gpu.render(scene, &demo::orbit_camera(0.0), 0.0)?;
+    gpu.render(scene, &world.orbit_camera(0.0), 0.0)?;
     gpu.finish()?;
     gpu.take_average_times();
-    let start = Instant::now();
+    let clock = Clock::start();
     let mut triangles = 0;
     for i in 0..frames {
         let time = i as f32 / 60.0;
-        triangles = gpu.render(scene, &demo::orbit_camera(time), time)?.triangles;
+        triangles = gpu.render(scene, &world.orbit_camera(time), time)?.triangles;
     }
     gpu.finish()?;
-    let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    let spent = clock.per_frame(frames);
     report_debug_messages(gpu);
     let size = (gpu.width(), gpu.height());
     let times = gpu.take_average_times().unwrap_or_default();
-    bench_line(frames, describe(size, &gpu.settings, Some(gpu.adapter())), triangles, ms, times);
+    let settings = describe(size, &gpu.settings, Some(gpu.adapter()));
+    bench_line(frames, settings, scene, world, triangles, spent, times);
     Ok(())
 }
 
-fn bench_line(frames: usize, settings: JsonLine, triangles: usize, ms: f64, times: PassTimes) {
+/// Wall time and this process's processor time (every thread, user and
+/// kernel) since `start`. Windows counts processor time in 15.6 ms ticks,
+/// so use enough frames for `cpu_ms_per_frame` to mean something.
+struct Clock {
+    wall: Instant,
+    cpu: Option<f64>,
+}
+
+/// Milliseconds per frame: wall time and processor time (`None` where it can't be read).
+struct Spent {
+    wall: f64,
+    cpu: Option<f64>,
+}
+
+impl Clock {
+    fn start() -> Self {
+        Clock { wall: Instant::now(), cpu: process_cpu_seconds() }
+    }
+
+    fn per_frame(&self, frames: usize) -> Spent {
+        let frames = frames as f64;
+        let cpu = self.cpu.zip(process_cpu_seconds()).map(|(a, b)| (b - a) * 1000.0 / frames);
+        Spent { wall: self.wall.elapsed().as_secs_f64() * 1000.0 / frames, cpu }
+    }
+}
+
+/// Processor time this process has used, in seconds (Windows only for now).
+fn process_cpu_seconds() -> Option<f64> {
+    #[cfg(windows)]
+    return Some(lumel::sys::win32::process_cpu_seconds());
+    #[cfg(not(windows))]
+    return None;
+}
+
+fn bench_line(
+    frames: usize,
+    settings: JsonLine,
+    scene: &Scene,
+    world: World,
+    triangles: usize,
+    spent: Spent,
+    times: PassTimes,
+) {
     let line = JsonLine::start()
         .str("command", "bench")
         .int("frames", frames)
         .append(settings)
         .int("triangles", triangles)
-        .num("ms_per_frame", ms)
-        .num("fps", 1000.0 / ms);
-    println!("{}", pass_times(line, times).finish());
+        .num("ms_per_frame", spent.wall)
+        .num("fps", 1000.0 / spent.wall);
+    let line = pass_times(line, times);
+    let line = match spent.cpu {
+        Some(cpu) => line.num("cpu_ms_per_frame", cpu),
+        None => line.null("cpu_ms_per_frame"),
+    };
+    let line = line.num("wall_ms_per_frame", spent.wall).str("scene", world.name()).int("objects", scene.objects.len());
+    println!("{}", line.finish());
 }
 
 /// The debug layer's messages go to stderr for a person; none is the normal case.

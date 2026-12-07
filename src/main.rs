@@ -26,7 +26,6 @@ mod window {
 
 use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
-use lumel::demo;
 use lumel::framing;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer};
@@ -78,7 +77,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         _ => {}
     }
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
-    let scene = demo::build_scene(extra);
+    let scene = cli.world.build(extra);
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,
@@ -95,7 +94,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Window => window::run(&scene, renderer, camera, cli)?,
         Command::Play { script } => play::run(&scene, cli, script, camera, renderer.settings)?,
         Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
-        Command::Bench => headless::bench(&scene, &mut renderer, cli.frames),
+        Command::Bench => headless::bench(&scene, cli.world, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),
         Command::Doctor => headless::doctor(&scene, &camera, cli.time),
         Command::Help | Command::Diff { .. } => unreachable!("handled above"),
@@ -110,7 +109,7 @@ fn run_gpu(cli: &Cli, scene: &Scene, settings: RenderSettings, camera: Camera, s
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
         Command::Shot { path } => headless::shot_gpu(scene, &mut gpu, &camera, cli.time, path),
-        _ => headless::bench_gpu(scene, &mut gpu, cli.frames),
+        _ => headless::bench_gpu(scene, cli.world, &mut gpu, cli.frames),
     }
 }
 
@@ -121,12 +120,12 @@ fn run_gpu(_: &Cli, _: &Scene, _: RenderSettings, _: Camera, _: bool) -> Result<
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.
 fn start_camera(cli: &Cli, scene: &Scene, threads: usize) -> Result<Camera, Failure> {
-    let default = demo::default_camera();
+    let default = cli.world.default_camera();
     let Some(name) = &cli.frame else {
         return Ok(match (cli.camera, cli.look) {
             (None, None) => default,
             (position, look) => {
-                Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(demo::LOOK_AT))
+                Camera::new(position.unwrap_or(default.position)).looking_at(look.unwrap_or(cli.world.look_at()))
             }
         });
     };

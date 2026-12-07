@@ -1,10 +1,12 @@
 //! Command-line parsing for the app. No side effects, so it is unit-tested.
 
+use lumel::demo::{World, STRESS_OBJECTS};
 use lumel::math::Vec3;
 use lumel::render::View;
 
 pub const USAGE: &str = "\
-lumel - a small software 3D engine
+lumel - a 3D engine written from scratch: draws on the graphics card (Direct3D 11),
+with an exact processor renderer as the reference
 
 usage:
   lumel [options]                 open the window and fly around
@@ -29,7 +31,9 @@ options:
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --out FILE.png      diff only: save a picture with the different pixels in red
   --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
-  --frames N          frames, bench only (default 120; bench always flies the demo's orbit)
+  --scene NAME        the world: demo (default) or stress (thousands of objects, for speed)
+  --objects N         objects in the stress world (default 10000)
+  --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
@@ -77,6 +81,8 @@ pub enum Backend {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cli {
     pub command: Command,
+    /// The world to show (`--scene`, `--objects`).
+    pub world: World,
     pub width: usize,
     pub height: usize,
     pub camera: Option<Vec3>,
@@ -124,6 +130,7 @@ impl Default for Cli {
     fn default() -> Self {
         Self {
             command: Command::Window,
+            world: World::Demo,
             width: 1280,
             height: 720,
             camera: None,
@@ -151,6 +158,8 @@ impl Default for Cli {
 
 /// Most worker threads accepted; more would only cost memory and setup time.
 pub const MAX_THREADS: usize = 1024;
+/// Most objects `--objects` accepts.
+pub const MAX_OBJECTS: usize = 1_000_000;
 
 /// Like [`parse`], for the raw arguments the OS gives, which may not be valid text.
 pub fn parse_os(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cli, String> {
@@ -163,6 +172,7 @@ pub fn parse_os(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cl
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut cli = Cli::default();
+    let (mut stress, mut objects) = (false, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         // A command word is only accepted while no command has been chosen yet.
@@ -190,6 +200,20 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.threads = Some(n);
             }
             "--obj" => cli.obj = Some(value("--obj")?),
+            "--scene" => {
+                stress = match value("--scene")?.as_str() {
+                    "demo" => false,
+                    "stress" => true,
+                    other => return Err(format!("--scene needs demo or stress, got '{other}'")),
+                }
+            }
+            "--objects" => {
+                let n = parse_count(&value("--objects")?, "--objects")?;
+                if n > MAX_OBJECTS {
+                    return Err(format!("--objects is limited to {MAX_OBJECTS}, got {n}"));
+                }
+                objects = Some(n);
+            }
             "--no-shadows" => cli.shadows = false,
             "--no-aa" => cli.antialias = false,
             "--view" => {
@@ -236,6 +260,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         }
     }
     let window = cli.command == Command::Window;
+    if stress {
+        cli.world = World::Stress { objects: objects.unwrap_or(STRESS_OBJECTS) };
+        if matches!(cli.command, Command::Play { .. } | Command::Diff { .. }) {
+            return Err("--scene only works with shot, bench, inspect, doctor and the window".into());
+        }
+        if cli.obj.is_some() {
+            return Err("--obj only works with the demo world".into());
+        }
+    } else if objects.is_some() {
+        return Err("--objects only works with --scene stress".into());
+    }
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
         && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench)
     {
@@ -387,6 +422,25 @@ mod tests {
             ("bench --no-vsync", "only work with the window"),
             ("shot x.png --seconds 3", "only work with the window"),
             ("--seconds 0", "above 0"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
+    }
+
+    #[test]
+    fn choosing_the_world() {
+        assert_eq!(parse_str("bench").unwrap().world, World::Demo);
+        assert_eq!(parse_str("bench --scene stress").unwrap().world, World::Stress { objects: STRESS_OBJECTS });
+        let cli = parse_str("--objects 500 shot x.png --scene stress").unwrap();
+        assert_eq!(cli.world, World::Stress { objects: 500 }, "in any order");
+        for (args, wanted) in [
+            ("--scene city", "demo or stress"),
+            ("bench --objects 5", "only works with --scene stress"),
+            ("--scene stress --objects 0", "above 0"),
+            ("--scene stress --objects 2000000", "limited to"),
+            ("play run.txt --scene stress", "only works with shot, bench"),
+            ("shot x.png --scene stress --obj m.obj", "only works with the demo world"),
         ] {
             let err = parse_str(args).unwrap_err();
             assert!(err.contains(wanted), "{args}: {err}");
