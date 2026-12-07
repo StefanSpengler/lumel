@@ -317,22 +317,4 @@ mod tests {
         assert_eq!(input.held_keys().collect::<Vec<_>>(), [Key::W, Key::Shift]);
         assert_eq!(input.without_presses().pressed_toggles().count(), 0);
     }
-
-    #[test]
-    fn g_switches_between_flying_and_walking() {
-        let mut p = player();
-        let mut settings = RenderSettings::default();
-        p.advance(&Input::default().press(Toggle::Mode).hold(Key::Q), &mut settings);
-        assert_eq!((p.mode, p.camera.position.y), (Mode::Walk, 0.0), "walks from the press on: Q does nothing");
-        for _ in 0..30 {
-            p.advance(&Input::default().hold(Key::Space), &mut settings);
-        }
-        assert!(p.camera.position.y > 1.0 && !p.walker.on_ground, "jumped: {:?}", p.camera.position);
-        p.advance(&Input::default().press(Toggle::Mode), &mut settings);
-        let height = p.camera.position.y;
-        p.advance(&Input::default(), &mut settings);
-        assert_eq!((p.mode, p.camera.position.y), (Mode::Fly, height), "flying again: no gravity");
-        p.set_mode(Mode::Walk);
-        assert_eq!(p.walker, Walker::at(&p.camera), "walking starts standing where the camera is");
-    }
 }

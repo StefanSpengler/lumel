@@ -134,6 +134,25 @@ mod tests {
     }
 
     #[test]
+    fn g_switches_between_flying_and_walking() {
+        use crate::control::{Player, Toggle};
+        let mut p = Player::new(Camera::new(Vec3::ZERO), 1.0, false);
+        let mut settings = crate::render::RenderSettings::default();
+        p.advance(&Input::default().press(Toggle::Mode).hold(Key::Q), &mut settings);
+        assert_eq!((p.mode, p.camera.position.y), (Mode::Walk, 0.0), "walks from the press on: Q does nothing");
+        for _ in 0..30 {
+            p.advance(&Input::default().hold(Key::Space), &mut settings);
+        }
+        assert!(p.camera.position.y > 1.0 && !p.walker.on_ground, "jumped: {:?}", p.camera.position);
+        p.advance(&Input::default().press(Toggle::Mode), &mut settings);
+        let height = p.camera.position.y;
+        p.advance(&Input::default(), &mut settings);
+        assert_eq!((p.mode, p.camera.position.y), (Mode::Fly, height), "flying again: no gravity");
+        p.set_mode(Mode::Walk);
+        assert_eq!(p.walker, Walker::at(&p.camera), "walking starts standing where the camera is");
+    }
+
+    #[test]
     fn the_walk_state_line_reads_back_exactly() {
         let motion = Motion { velocity: Vec3::new(0.1, -7.333_333, 1e-9), coyote: 3, buffer: 0, jump_held: true };
         let walker = Walker { motion, on_ground: false, floor: -2.25 };
