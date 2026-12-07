@@ -10,7 +10,7 @@ use super::geometry::{Cull, TriangleList};
 use super::parallel;
 use super::raster;
 use super::target::split_bands;
-use crate::math::{Mat4, Vec3, Vec4};
+use crate::math::{floor, Mat4, Vec3, Vec4};
 use crate::scene::{Environment, Scene, SHADOW_DEPTH_RANGE};
 
 /// Side length of the shadow map in pixels.
@@ -79,16 +79,30 @@ impl ShadowMap {
         // Test the 4x4 texels around the point, each weighted by how much of
         // a 3x3-texel box centred on the point it covers.
         let (fx, fy) = (u - 0.5, v - 0.5);
-        let (tx, ty) = (fx - fx.floor(), fy - fy.floor());
+        let (floor_x, floor_y) = (floor(fx), floor(fy));
+        let (tx, ty) = (fx - floor_x, fy - floor_y);
         let (wx, wy) = ([1.0 - tx, 1.0, 1.0, tx], [1.0 - ty, 1.0, 1.0, ty]);
-        let (x0, y0, last) = (fx.floor() as isize - 1, fy.floor() as isize - 1, self.size as isize - 1);
+        let (x0, y0, last) = (floor_x as isize - 1, floor_y as isize - 1, self.size as isize - 1);
+        let test = depth - self.bias;
+        // Taps that fail add 0.0, which leaves the sum unchanged, so the
+        // result is the same as adding only the passing ones, without branches.
         let mut lit = 0.0;
-        for (j, weight_y) in wy.iter().enumerate() {
-            let y = (y0 + j as isize).clamp(0, last) as usize;
-            for (i, weight_x) in wx.iter().enumerate() {
-                let x = (x0 + i as isize).clamp(0, last) as usize;
-                if depth - self.bias <= self.depth[y * self.size + x] {
-                    lit += weight_x * weight_y;
+        if x0 >= 0 && y0 >= 0 && x0 + 3 <= last && y0 + 3 <= last {
+            // Away from the border: four whole rows of four texels, no clamping.
+            let (x0, y0) = (x0 as usize, y0 as usize);
+            for (j, weight_y) in wy.iter().enumerate() {
+                let start = (y0 + j) * self.size + x0;
+                let row: &[f32; 4] = self.depth[start..start + 4].try_into().expect("four texels");
+                for (weight_x, texel) in wx.iter().zip(row) {
+                    lit += if test <= *texel { weight_x * weight_y } else { 0.0 };
+                }
+            }
+        } else {
+            for (j, weight_y) in wy.iter().enumerate() {
+                let y = (y0 + j as isize).clamp(0, last) as usize;
+                for (i, weight_x) in wx.iter().enumerate() {
+                    let x = (x0 + i as isize).clamp(0, last) as usize;
+                    lit += if test <= self.depth[y * self.size + x] { weight_x * weight_y } else { 0.0 };
                 }
             }
         }
@@ -122,6 +136,52 @@ mod tests {
         assert!(map.sample(Vec3::ZERO, Vec3::UP) < 0.1, "under the box");
         assert!(map.sample(Vec3::new(6.0, 0.0, 6.0), Vec3::UP) > 0.9, "open ground");
         assert!(map.sample(Vec3::new(0.0, 3.0, 0.0), Vec3::UP) > 0.9, "top of the box itself");
+    }
+
+    /// The plain lookup: every tap clamped, `f32::floor`, branches.
+    fn reference_sample(map: &ShadowMap, world: Vec3, normal: Vec3) -> f32 {
+        let p = map.light_vp.transform(Vec4::point(world + normal * NORMAL_OFFSET));
+        let size = map.size as f32;
+        let (u, v, depth) = ((p.x + 1.0) * 0.5 * size, (1.0 - p.y) * 0.5 * size, p.z * 0.5 + 0.5);
+        if !(0.0..size).contains(&u) || !(0.0..size).contains(&v) || depth > 1.0 {
+            return 1.0;
+        }
+        let (fx, fy) = (u - 0.5, v - 0.5);
+        let (tx, ty) = (fx - fx.floor(), fy - fy.floor());
+        let (wx, wy) = ([1.0 - tx, 1.0, 1.0, tx], [1.0 - ty, 1.0, 1.0, ty]);
+        let (x0, y0, last) = (fx.floor() as isize - 1, fy.floor() as isize - 1, map.size as isize - 1);
+        let mut lit = 0.0;
+        for (j, weight_y) in wy.iter().enumerate() {
+            let y = (y0 + j as isize).clamp(0, last) as usize;
+            for (i, weight_x) in wx.iter().enumerate() {
+                let x = (x0 + i as isize).clamp(0, last) as usize;
+                if depth - map.bias <= map.depth[y * map.size + x] {
+                    lit += weight_x * weight_y;
+                }
+            }
+        }
+        lit / 9.0
+    }
+
+    #[test]
+    fn lookups_match_the_plain_version_bit_for_bit() {
+        let (scene, models) = box_over_floor();
+        let mut map = ShadowMap::new(64);
+        map.build(&scene, &models, 3);
+        // A grid over the whole shadow box and past its border, at several heights.
+        let r = scene.env.shadow_radius * 1.1;
+        let mut checked = 0;
+        for i in 0..=80 {
+            for j in 0..=80 {
+                for y in [0.0, 1.0, 2.9] {
+                    let p = Vec3::new(-r + 2.0 * r * i as f32 / 80.0, y, -r + 2.0 * r * j as f32 / 80.0);
+                    let n = Vec3::new(0.3, 0.9, 0.1).normalize();
+                    assert_eq!(map.sample(p, n).to_bits(), reference_sample(&map, p, n).to_bits(), "at {p:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 81 * 81 * 3);
     }
 
     #[test]
