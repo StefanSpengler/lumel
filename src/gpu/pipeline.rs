@@ -27,8 +27,8 @@ pub const SHADERS: [(&str, &[u8]); 10] = [
     ("ps_overlay", shader!("ps_overlay")),
 ];
 
-/// Bytes per scene vertex: position then normal, 3 floats each.
-pub const SCENE_STRIDE: u32 = 24;
+/// Bytes per scene vertex: position and normal (3 floats each), then UV (2 floats).
+pub const SCENE_STRIDE: u32 = 32;
 /// Bytes per overlay vertex: clip position (4 floats) then color (3 floats).
 pub const OVERLAY_STRIDE: u32 = 28;
 /// The vertex buffer slot of the instance buffer (slot 0 holds the mesh's vertices).
@@ -73,6 +73,7 @@ impl Pipeline {
         let scene_elements = [
             vertex(b"POSITION\0", FORMAT_R32G32B32_FLOAT, 0),
             vertex(b"NORMAL\0", FORMAT_R32G32B32_FLOAT, 12),
+            vertex(b"TEXCOORD\0", FORMAT_R32G32_FLOAT, 24),
             instance(b"MODEL\0", 0, 0),
             instance(b"MODEL\0", 1, 16),
             instance(b"MODEL\0", 2, 32),

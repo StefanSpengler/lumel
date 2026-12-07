@@ -1,15 +1,18 @@
-//! What to draw. A [`Scene`] owns meshes, the objects that place those meshes
-//! in the world with a material, and the [`Environment`] (sun, sky, fog).
-//! Nothing here knows how drawing works; that is the `render` module's job.
+//! What to draw. A [`Scene`] owns meshes, textures, the objects that place
+//! those meshes in the world with a material, and the [`Environment`] (sun,
+//! sky, fog). Nothing here knows how drawing works; that is the `render`
+//! module's job.
 
 mod environment;
 mod material;
 
 pub use environment::{Environment, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE};
-pub use material::{Checker, Material};
+pub use material::{Checker, Material, Pattern, TextureUse};
 
 use crate::math::{Aabb, Mat4, Vec3};
 use crate::mesh::Mesh;
+use crate::texture::Texture;
+use std::sync::Arc;
 
 /// Handle to a mesh stored in a [`Scene`]. Only [`Scene::add_mesh`] makes one,
 /// so a mesh handle can't be mixed up with an object index.
@@ -172,6 +175,9 @@ pub struct Scene {
     /// Drawn in this order. Put big objects that cover a lot (the floor) last,
     /// so pixels hidden behind nearer objects are not shaded first.
     pub objects: Vec<Object>,
+    /// The images objects show (`TextureUse::index`). Shared, so cloning a
+    /// scene copies no texels; renderers notice a different list by its pointers.
+    pub textures: Vec<Arc<Texture>>,
     pub env: Environment,
 }
 
@@ -189,6 +195,7 @@ impl Default for Scene {
             meshes: Vec::new(),
             mesh_bounds: Vec::new(),
             objects: Vec::new(),
+            textures: Vec::new(),
             env: Environment::default(),
         }
     }

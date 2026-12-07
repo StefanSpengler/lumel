@@ -7,7 +7,7 @@ use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
 use crate::render::debug::object_color;
 use crate::render::View;
-use crate::scene::{Environment, Object};
+use crate::scene::{Environment, Object, Pattern};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -43,13 +43,25 @@ pub struct Instance {
     pub model: [[f32; 4]; 3],
     /// The normal matrix's rows in xyz; w holds specular, shininess and reflectivity.
     pub normal: [[f32; 4]; 3],
-    /// Base color, then the checker tile size (0 = no checker).
+    /// Base color, then the pattern: the checker tile size (above 0), 0 for
+    /// plain, [`MISSING`] or [`IMAGE`].
     pub albedo: [f32; 4],
-    /// The checker's second color, then 0.
+    /// A checker's second color, then 0; or an image's tile U and V, its
+    /// layer and its group (the texture array it is in).
     pub checker: [f32; 4],
-    /// The `objects` debug view's color for this object, then 0.
+    /// The `objects` debug view's color for this object, then 1 if images
+    /// go by the mesh's UVs (0: projected from the object's sides).
     pub object_color: [f32; 4],
 }
+
+/// [`Instance::albedo`]'s w for the missing-image checker.
+pub const MISSING: f32 = -1.0;
+/// [`Instance::albedo`]'s w for an image.
+pub const IMAGE: f32 = -2.0;
+
+/// Where an object's image is on the card: its texture array (group) and
+/// layer, or `None` when the image is missing or unusable.
+pub type Slot = Option<(u32, u32)>;
 
 /// Where the sun's shadow map is and how deep its bias is (from `render::shadow`).
 pub struct ShadowSetup {
@@ -131,19 +143,25 @@ pub fn placement(object: &Object, time: f32) -> [[f32; 4]; 6] {
 }
 
 impl Instance {
-    /// Object number `index` placed by `rows` (from [`placement`]).
-    pub fn new(object: &Object, index: usize, rows: &[[f32; 4]; 6]) -> Self {
+    /// Object number `index` placed by `rows` (from [`placement`]); `slot` is
+    /// where its image is (ignored without one), and `uv` says its mesh has UVs.
+    pub fn new(object: &Object, index: usize, rows: &[[f32; 4]; 6], slot: Slot, uv: bool) -> Self {
         let m = &object.material;
         let rgb = object_color(index);
         let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
         let with_w = |row: [f32; 4], w: f32| [row[0], row[1], row[2], w];
-        let checker = m.checker.map_or([0.0; 3], |c| v3(c.color));
+        let (pattern, checker) = match (m.pattern, slot) {
+            (Pattern::Plain, _) => (0.0, [0.0; 4]),
+            (Pattern::Checker(c), _) => (c.tile, [c.color.x, c.color.y, c.color.z, 0.0]),
+            (Pattern::Texture(t), Some((group, layer))) => (IMAGE, [t.tile[0], t.tile[1], layer as f32, group as f32]),
+            (Pattern::Texture(_), None) | (Pattern::Missing, _) => (MISSING, [0.0; 4]),
+        };
         Instance {
             model: [rows[0], rows[1], rows[2]],
             normal: [with_w(rows[3], m.specular), with_w(rows[4], m.shininess), with_w(rows[5], m.reflectivity)],
-            albedo: [m.color.x, m.color.y, m.color.z, m.checker.map_or(0.0, |c| c.tile)],
-            checker: [checker[0], checker[1], checker[2], 0.0],
-            object_color: [channel(16), channel(8), channel(0), 0.0],
+            albedo: [m.color.x, m.color.y, m.color.z, pattern],
+            checker,
+            object_color: [channel(16), channel(8), channel(0), if uv { 1.0 } else { 0.0 }],
         }
     }
 }
@@ -194,11 +212,18 @@ mod tests {
         let mesh: MeshId = scene.add_mesh(crate::mesh::Mesh::cube(1.0));
         let material = Material::checker(Vec3::new(0.1, 0.2, 0.3), Vec3::new(0.4, 0.5, 0.6), 2.0).reflective(0.25);
         let object = Object::new(mesh, material).at(1.0, 2.0, 3.0).scaled(2.0, 2.0, 2.0);
-        let i = Instance::new(&object, 0, &placement(&object, 0.0));
+        let i = Instance::new(&object, 0, &placement(&object, 0.0), None, false);
         assert_eq!(i.model[0], [2.0, 0.0, 0.0, 1.0]);
         assert_eq!(i.model[2], [0.0, 0.0, 2.0, 3.0]);
         assert_eq!([i.normal[0][3], i.normal[1][3], i.normal[2][3]], [0.04, 8.0, 0.25], "specular, shininess, mirror");
         assert_eq!((i.albedo, i.checker), ([0.1, 0.2, 0.3, 2.0], [0.4, 0.5, 0.6, 0.0]));
+        assert_eq!(i.object_color[3], 0.0);
+        // An image: its tile, layer and group, and whether the mesh's UVs place it.
+        let textured = Object::new(mesh, Material::matte(Vec3::ONE).textured(4, [2.0, 3.0]));
+        let i = Instance::new(&textured, 1, &placement(&textured, 0.0), Some((5, 7)), true);
+        assert_eq!((i.albedo[3], i.checker, i.object_color[3]), (IMAGE, [2.0, 3.0, 7.0, 5.0], 1.0));
+        let i = Instance::new(&textured, 1, &placement(&textured, 0.0), None, false);
+        assert_eq!(i.albedo[3], MISSING, "an image that isn't on the card draws as missing");
     }
 
     #[test]

@@ -10,11 +10,11 @@
 //! the time changes), so once a scene has been drawn a frame allocates
 //! nothing, wherever the camera goes.
 
-use super::constants::{placement, Instance};
+use super::constants::{placement, Instance, Slot};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
-use crate::scene::{Object, Scene};
+use crate::scene::{Object, Pattern, Scene};
 use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance buffer.
@@ -105,13 +105,16 @@ impl Instances {
         self.buffer.as_ref().map(|(b, _)| b)
     }
 
-    /// Culls `scene` at animation `time`, groups what is left and uploads its instances.
+    /// Culls `scene` at animation `time`, groups what is left and uploads its
+    /// instances; `images` says where each scene image is on the card.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &Device,
         ctx: &Context,
         scene: &Scene,
         meshes: &Meshes,
+        images: &[Slot],
         time: f32,
         views: Views,
     ) -> Result<(), String> {
@@ -152,9 +155,15 @@ impl Instances {
         for picked in [&mut self.scene_picked, &mut self.shadow_picked] {
             for &i in &picked.objects {
                 let (i, object) = (i as usize, &scene.objects[i as usize]);
-                let slot = &mut picked.cursor[object.mesh.index()];
-                out[*slot as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time));
-                *slot += 1;
+                let mesh = object.mesh.index();
+                let image = match object.material.pattern {
+                    Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
+                    _ => None,
+                };
+                let uv = meshes.meshes[mesh].as_ref().is_some_and(|m| m.has_uvs);
+                let next = &mut picked.cursor[mesh];
+                out[*next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
+                *next += 1;
             }
         }
         ctx.unmap(&buffer.0);

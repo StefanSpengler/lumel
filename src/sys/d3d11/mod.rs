@@ -18,6 +18,8 @@ pub const FORMAT_R32G32B32A32_FLOAT: u32 = 2;
 pub const FORMAT_R32G32B32_FLOAT: u32 = 6;
 pub const FORMAT_R32G32_FLOAT: u32 = 16;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 28;
+/// The same bytes, read as sRGB: shaders get linear light, converted before filtering.
+pub const FORMAT_R8G8B8A8_UNORM_SRGB: u32 = 29;
 pub const FORMAT_B8G8R8A8_UNORM: u32 = 87;
 pub const FORMAT_R32_TYPELESS: u32 = 39;
 pub const FORMAT_D32_FLOAT: u32 = 40;
@@ -60,9 +62,15 @@ pub const DEPTH_WRITE_ALL: u32 = 1;
 pub const STENCIL_OP_KEEP: u32 = 1;
 
 pub const FILTER_POINT: u32 = 0;
+/// Linear between texels and between mip levels (D3D11_FILTER_MIN_MAG_MIP_LINEAR).
+pub const FILTER_TRILINEAR: u32 = 0x15;
+pub const ADDRESS_WRAP: u32 = 1;
 pub const ADDRESS_CLAMP: u32 = 3;
+pub const COMPARISON_NEVER: u32 = 1;
 
 pub const SRV_DIMENSION_TEXTURE2D: u32 = 4;
+/// The union then holds (most detailed mip, mip levels, first layer, layers).
+pub const SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;
 pub const DSV_DIMENSION_TEXTURE2D: u32 = 3;
 pub const CLEAR_DEPTH: u32 = 0x1;
 

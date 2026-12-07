@@ -6,7 +6,8 @@
 //! one buffer (`instances.rs`). Then the GPU passes, one instanced draw per
 //! mesh and pass:
 //! 1. shadows: the depth of the casters in the sun's shadow box, into a 2048x2048 map
-//! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` (or a debug view)
+//! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` (or a debug view),
+//!    their images read from one texture array per size (`textures.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
 //! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 5. overlay: the boxes and labels, if on
@@ -22,6 +23,7 @@ mod meshes;
 mod overlay;
 mod pipeline;
 mod targets;
+mod textures;
 mod timer;
 
 use crate::camera::Camera;
@@ -37,6 +39,7 @@ use meshes::Meshes;
 use pipeline::{Pipeline, INSTANCE_SLOT, OVERLAY_STRIDE, SCENE_STRIDE};
 use std::ffi::c_void;
 use targets::{Output, SceneTargets, ShadowTarget};
+use textures::GpuTextures;
 use timer::Timer;
 
 /// How to make the device.
@@ -58,6 +61,7 @@ pub struct GpuRenderer {
     output: Option<Output>,
     meshes: Meshes,
     instances: Instances,
+    textures: GpuTextures,
     cull: bool,
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
@@ -112,6 +116,7 @@ impl GpuRenderer {
             timer: Timer::new(&device)?,
             meshes: Meshes::default(),
             instances: Instances::default(),
+            textures: GpuTextures::new(&device)?,
             cull: true,
             overlay: None,
             upload: None,
@@ -187,7 +192,9 @@ impl GpuRenderer {
         });
         let sun = shadow.as_ref().map(|s| Frustum::new(&s.light_vp));
         let views = Views { camera: &Frustum::new(&view_proj), sun: sun.as_ref(), cull: self.cull };
-        self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, time, views)?;
+        self.textures.sync(&self.device, scene)?;
+        let images = &self.textures.slots;
+        self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
         let view = self.settings.view;
         let inputs = FrameInputs {
             env: &scene.env,
@@ -234,6 +241,9 @@ impl GpuRenderer {
         ctx.vs_shader(&self.pipe.vs_scene);
         ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
         ctx.ps_shader_views(0, &[shadow.as_ref().map(|_| &self.shadow.view)]);
+        ctx.ps_shader_views(textures::FIRST_SLOT, &self.textures.views());
+        ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
+        ctx.ps_samplers(0, &[&self.textures.sampler]);
         self.instances.scene.iter().for_each(|b| self.draw_batch(b));
         self.timer.mark(&self.ctx, 2);
 

@@ -131,6 +131,43 @@ impl Device {
         .map(Texture2d)
     }
 
+    /// An immutable array of 2D textures with 4-byte texels and their mip
+    /// levels, filled from `levels`: (texels, bytes per row) for each layer's
+    /// mips in turn (layer 0's levels first), as Direct3D numbers subresources.
+    pub fn texture_array(&self, desc: &Texture2dDesc, levels: &[(&[u8], u32)]) -> Result<Texture2d, String> {
+        let count = (desc.mip_levels * desc.array_size) as usize;
+        let fits = levels.iter().enumerate().all(|(i, (d, pitch))| {
+            let level = i as u32 % desc.mip_levels;
+            let (w, h) = ((desc.width >> level).max(1), (desc.height >> level).max(1));
+            *pitch >= w * 4 && d.len() >= (h as usize - 1) * *pitch as usize + w as usize * 4
+        });
+        if levels.len() != count || !fits || desc.format != FORMAT_R8G8B8A8_UNORM_SRGB {
+            return Err(format!(
+                "CreateTexture2D: the data doesn't fit a {}x{} texture array",
+                desc.width, desc.height
+            ));
+        }
+        let init: Vec<SubresourceData> = levels
+            .iter()
+            .map(|(d, pitch)| SubresourceData {
+                sys_mem: d.as_ptr().cast(),
+                sys_mem_pitch: *pitch,
+                sys_mem_slice_pitch: 0,
+            })
+            .collect();
+        create("CreateTexture2D", |out| unsafe {
+            com_call!(
+                self.com,
+                5,
+                fn(*const Texture2dDesc, *const SubresourceData, *mut *mut c_void) -> HResult,
+                desc,
+                init.as_ptr(),
+                out
+            )
+        })
+        .map(Texture2d)
+    }
+
     /// A view for reading a texture in shaders; `desc` `None` takes the texture's own format.
     pub fn shader_view(&self, resource: &Com, desc: Option<&ShaderViewDesc>) -> Result<ShaderView, String> {
         let d = desc.map_or(null(), |d| d as *const ShaderViewDesc);

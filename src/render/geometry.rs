@@ -31,6 +31,12 @@ pub struct ClipVertex {
 #[derive(Default)]
 pub struct TriangleList {
     pub triangles: Vec<ScreenTriangle>,
+    /// UVs at each triangle's corners (in the order of `ScreenTriangle::v`)
+    /// when `with_uvs` is on: empty until the first triangle of a mesh with
+    /// UVs whose object shows an image, then one per triangle (zeros for the rest).
+    pub uvs: Vec<[[f32; 2]; 3]>,
+    /// Keep UVs (the camera's pass; the shadow pass has no use for them).
+    pub with_uvs: bool,
     view_proj: Mat4,
     width: usize,
     height: usize,
@@ -43,6 +49,7 @@ impl TriangleList {
     /// Clears the list for a new pass seen through `view_proj` onto a `width` x `height` image.
     pub fn begin(&mut self, view_proj: Mat4, width: usize, height: usize, cull: Cull) {
         self.triangles.clear();
+        self.uvs.clear();
         self.view_proj = view_proj;
         (self.width, self.height, self.cull) = (width, height, cull);
     }
@@ -53,15 +60,27 @@ impl TriangleList {
         assert_eq!(models.len(), scene.objects.len(), "need one model matrix per object");
         for (index, (object, model)) in scene.objects.iter().zip(models).enumerate() {
             if include(object) {
-                self.add_mesh(scene.mesh(object.mesh), model, index);
+                let mesh = scene.mesh(object.mesh);
+                if self.with_uvs && object.material.is_textured() && mesh.has_uvs() {
+                    self.add_mesh_with_uvs(mesh, model, index);
+                } else {
+                    self.add_mesh(mesh, model, index);
+                }
             }
         }
     }
 
-    /// Adds `mesh` placed by `model`. `object` (an index into `Scene::objects`)
-    /// is stored on each triangle so the pixel stage can find its material.
-    pub fn add_mesh(&mut self, mesh: &Mesh, model: &Mat4, object: usize) {
-        debug_assert!(self.width > 0 && self.height > 0, "call begin() before adding meshes");
+    /// Like [`TriangleList::add_mesh`], also keeping the mesh's UVs in `uvs`.
+    pub fn add_mesh_with_uvs(&mut self, mesh: &Mesh, model: &Mat4, object: usize) {
+        self.uvs.resize(self.triangles.len(), [[0.0; 2]; 3]);
+        self.fill_scratch(mesh, model);
+        for t in &mesh.triangles {
+            let corners = t.map(|i| (self.scratch[i as usize], mesh.uvs[i as usize]));
+            setup_triangle_with_uvs(&corners, (self.width, self.height), self.cull, object, self);
+        }
+    }
+
+    fn fill_scratch(&mut self, mesh: &Mesh, model: &Mat4) {
         let mvp = self.view_proj * *model;
         let normal_matrix = model.normal_matrix();
         self.scratch.clear();
@@ -70,9 +89,45 @@ impl TriangleList {
             world: model.transform_point(v.pos),
             normal: normal_matrix.mul_vec(v.normal),
         }));
+    }
+
+    /// Adds `mesh` placed by `model`. `object` (an index into `Scene::objects`)
+    /// is stored on each triangle so the pixel stage can find its material.
+    pub fn add_mesh(&mut self, mesh: &Mesh, model: &Mat4, object: usize) {
+        debug_assert!(self.width > 0 && self.height > 0, "call begin() before adding meshes");
+        self.fill_scratch(mesh, model);
         for t in &mesh.triangles {
             let corners = t.map(|i| self.scratch[i as usize]);
             setup_triangle(&corners, (self.width, self.height), self.cull, object, &mut self.triangles);
+        }
+        if !self.uvs.is_empty() {
+            self.uvs.resize(self.triangles.len(), [[0.0; 2]; 3]);
+        }
+    }
+}
+
+/// [`setup_triangle`] for corners with UVs: the UVs are cut at the near
+/// plane like the rest and stored in `list.uvs` in the corners' final order.
+fn setup_triangle_with_uvs(
+    tri: &[(ClipVertex, [f32; 2]); 3],
+    size: (usize, usize),
+    cull: Cull,
+    object: usize,
+    list: &mut TriangleList,
+) {
+    if outside_view(&tri.map(|c| c.0)) {
+        return;
+    }
+    let lerp = |a: &(ClipVertex, [f32; 2]), b: &(ClipVertex, [f32; 2]), t: f32| {
+        let uv = [a.1[0] + (b.1[0] - a.1[0]) * t, a.1[1] + (b.1[1] - a.1[1]) * t];
+        (lerp_vertex(&a.0, &b.0, t), uv)
+    };
+    let (poly, n) = clip_near_with(tri, |c| c.0.clip, lerp);
+    for i in 1..n.saturating_sub(1) {
+        if let Some((t, front)) = project([&poly[0].0, &poly[i].0, &poly[i + 1].0], size, cull, object) {
+            let uv = [poly[0].1, poly[i].1, poly[i + 1].1];
+            list.uvs.push(if front { [uv[0], uv[2], uv[1]] } else { uv });
+            list.triangles.push(t);
         }
     }
 }
@@ -91,7 +146,7 @@ pub fn setup_triangle(
     }
     let (poly, n) = clip_near(tri);
     for i in 1..n.saturating_sub(1) {
-        if let Some(t) = project([&poly[0], &poly[i], &poly[i + 1]], size, cull, object) {
+        if let Some((t, _)) = project([&poly[0], &poly[i], &poly[i + 1]], size, cull, object) {
             out.push(t);
         }
     }
@@ -111,16 +166,31 @@ fn outside_view(tri: &[ClipVertex; 3]) -> bool {
 /// Cuts the triangle against the near plane (keeps z >= -w). Returns a polygon
 /// with 0, 3 or 4 corners (the count is the second value).
 fn clip_near(tri: &[ClipVertex; 3]) -> ([ClipVertex; 4], usize) {
-    let lerp = |a: &ClipVertex, b: &ClipVertex, t: f32| ClipVertex {
+    clip_near_with(tri, |v| v.clip, lerp_vertex)
+}
+
+/// The point `t` of the way from `a` to `b`.
+fn lerp_vertex(a: &ClipVertex, b: &ClipVertex, t: f32) -> ClipVertex {
+    ClipVertex {
         clip: a.clip + (b.clip - a.clip) * t,
         world: a.world.lerp(b.world, t),
         normal: a.normal.lerp(b.normal, t),
-    };
+    }
+}
+
+/// [`clip_near`] for any corner type, given its clip position and how to blend two.
+#[inline(always)]
+fn clip_near_with<T: Copy>(
+    tri: &[T; 3],
+    clip: impl Fn(&T) -> Vec4,
+    lerp: impl Fn(&T, &T, f32) -> T,
+) -> ([T; 4], usize) {
     let mut out = [tri[0]; 4];
     let mut n = 0;
     for (i, cur) in tri.iter().enumerate() {
         let next = &tri[(i + 1) % 3];
-        let (dc, dn) = (cur.clip.z + cur.clip.w, next.clip.z + next.clip.w);
+        let (c, d) = (clip(cur), clip(next));
+        let (dc, dn) = (c.z + c.w, d.z + d.w);
         if dc >= 0.0 {
             out[n] = *cur;
             n += 1;
@@ -133,7 +203,14 @@ fn clip_near(tri: &[ClipVertex; 3]) -> ([ClipVertex; 4], usize) {
     (out, n)
 }
 
-fn project(corners: [&ClipVertex; 3], size: (usize, usize), cull: Cull, object: usize) -> Option<ScreenTriangle> {
+/// The screen triangle, and whether it faces the viewer (then its corners
+/// are stored in the order a, c, b).
+fn project(
+    corners: [&ClipVertex; 3],
+    size: (usize, usize),
+    cull: Cull,
+    object: usize,
+) -> Option<(ScreenTriangle, bool)> {
     let (w, h) = (size.0 as f32, size.1 as f32);
     let [a, b, c] = corners.map(|cv| {
         let inv_w = 1.0 / cv.clip.w;
@@ -166,7 +243,7 @@ fn project(corners: [&ClipVertex; 3], size: (usize, usize), cull: Cull, object: 
         return None;
     }
     let edges = [EdgeFn::new(&v[1], &v[2]), EdgeFn::new(&v[2], &v[0]), EdgeFn::new(&v[0], &v[1])];
-    Some(ScreenTriangle { v, edges, inv_area: 1.0 / area.abs(), x0, x1, y0, y1, object })
+    Some((ScreenTriangle { v, edges, inv_area: 1.0 / area.abs(), x0, x1, y0, y1, object }, front))
 }
 
 #[cfg(test)]

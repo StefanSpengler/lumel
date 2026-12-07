@@ -58,9 +58,10 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     color.lerp(sky::haze_color(env, -v), fog)
 }
 
-/// Lights four pixels of one material at once: their world positions and
-/// interpolated (not normalized) normals in, linear HDR colors out.
-pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4) -> Vec3x4 {
+/// Lights four pixels of one material at once: their world positions,
+/// interpolated (not normalized) normals and base colors (`surface`) in,
+/// linear HDR colors out.
+pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4, albedo: Vec3x4) -> Vec3x4 {
     let env = ctx.env;
     let n = normal.normalize();
     let to_eye = Vec3x4::splat(ctx.eye) - world;
@@ -79,7 +80,6 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4)
     let ambient =
         Vec3x4::splat(env.ground_bounce).lerp(Vec3x4::splat(env.sky_ambient()), n.y * F4::splat(0.5) + F4::splat(0.5));
     let fill = ambient * F4::splat(env.ambient);
-    let albedo = Vec3x4::new(std::array::from_fn(|i| mat.albedo_at(world.lane(i))));
     let sun_color = Vec3x4::splat(env.sun_color);
     let diffuse = albedo * (fill + sun_color * (n_dot_l * sun));
 
@@ -159,7 +159,8 @@ mod tests {
                     });
                     let world = Vec3x4::new(frags.each_ref().map(|f| f.world));
                     let normal = Vec3x4::new(frags.each_ref().map(|f| f.normal));
-                    let four = shade4(&ctx, &object.material, world, normal);
+                    let albedo = super::super::surface::albedo4(&object.material, world);
+                    let four = shade4(&ctx, &object.material, world, normal, albedo);
                     let one = frags.each_ref().map(|f| shade(&ctx, &object.material, f));
                     // Same bits, except that a zero may come out with the other sign
                     // (`max(-0.0, 0.0)` may give either), which no pixel can show.

@@ -22,7 +22,7 @@ fn raw<T>(x: Option<&T>, com: impl Fn(&T) -> &Com) -> *mut c_void {
 
 /// Most things one binding call takes here (the calls are made every frame,
 /// so the pointer list lives on the stack, not the heap).
-const MAX_BOUND: usize = 8;
+const MAX_BOUND: usize = 16;
 
 /// The raw pointers of `items` and how many there are.
 fn pointers<T>(items: &[T], raw: impl Fn(&T) -> *mut c_void) -> ([*mut c_void; MAX_BOUND], u32) {

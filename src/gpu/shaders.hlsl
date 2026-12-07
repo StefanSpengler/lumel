@@ -1,6 +1,7 @@
-// Lumel's graphics card shaders. The lighting, sky, shadow lookup, debug
-// colors and anti-aliasing are the CPU renderer's, written again in HLSL:
-// src/render/shading.rs, sky.rs, color.rs, shadow.rs, debug.rs and post.rs.
+// Lumel's graphics card shaders. The lighting, surface patterns and images,
+// sky, shadow lookup, debug colors and anti-aliasing are the CPU renderer's,
+// written again in HLSL: src/render/shading.rs, surface.rs, sample.rs, sky.rs,
+// color.rs, shadow.rs, debug.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
 // The Frame constant buffer and the Instance input match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
@@ -28,21 +29,49 @@ struct Instance {
     float4 normal0 : NORMALMAT0; // xyz: the normal matrix's rows; w: specular, shininess, reflectivity
     float4 normal1 : NORMALMAT1;
     float4 normal2 : NORMALMAT2;
-    float4 albedo : ALBEDO;      // w: checker tile (0 = none)
-    float4 checker : CHECKER;    // the checker's second color
-    float4 pick : PICK;          // the objects debug view's color
+    float4 albedo : ALBEDO;      // w: the pattern: checker tile (above 0), 0 plain, MISSING or IMAGE
+    float4 checker : CHECKER;    // the checker's second color, or an image's tile U, V, layer, group
+    float4 pick : PICK;          // the objects debug view's color; w: 1 if images go by the mesh's UVs
 };
 
 // An object's surface, handed from the vertex to the pixel shader unchanged.
 struct Material {
     float3 albedo;         float specular;
-    float3 checker_color;  float checker_tile;
+    float3 checker_color;  float checker_tile;   // checker_tile is the pattern (see Instance)
     float3 object_color;   float shininess;
     float reflectivity;
+    float2 tile;           float layer;  int group;
+    bool uv;
 };
 
 Texture2D<float> shadow_map : register(t0);
 Texture2D<float4> scene_color : register(t1);
+
+// ---- images: one texture array per size (src/gpu/textures.rs), read like sample.rs ----
+
+cbuffer Images : register(b1) {
+    float4 image_size[16];  // per group: width, height, mip count
+};
+SamplerState image_sampler : register(s0);
+Texture2DArray<float4> image0 : register(t2);
+Texture2DArray<float4> image1 : register(t3);
+Texture2DArray<float4> image2 : register(t4);
+Texture2DArray<float4> image3 : register(t5);
+Texture2DArray<float4> image4 : register(t6);
+Texture2DArray<float4> image5 : register(t7);
+Texture2DArray<float4> image6 : register(t8);
+Texture2DArray<float4> image7 : register(t9);
+Texture2DArray<float4> image8 : register(t10);
+Texture2DArray<float4> image9 : register(t11);
+Texture2DArray<float4> image10 : register(t12);
+Texture2DArray<float4> image11 : register(t13);
+Texture2DArray<float4> image12 : register(t14);
+Texture2DArray<float4> image13 : register(t15);
+Texture2DArray<float4> image14 : register(t16);
+Texture2DArray<float4> image15 : register(t17);
+
+static const float MISSING = -1.0;
+static const float IMAGE = -2.0;
 
 static const float SUN_DISC_COS = 0.99966;
 static const float SUN_EDGE_COS = 0.99956;
@@ -115,7 +144,38 @@ float shadow_lit(float3 world, float3 n) {
     return lit / 9.0;
 }
 
-// ---- shading.rs ----
+// ---- sample.rs: trilinear, wrapping, sRGB view; the level of detail from the steps ----
+
+float4 read_group(int g, float3 at, float lod) {
+    switch (g) {
+    case 0: return image0.SampleLevel(image_sampler, at, lod);
+    case 1: return image1.SampleLevel(image_sampler, at, lod);
+    case 2: return image2.SampleLevel(image_sampler, at, lod);
+    case 3: return image3.SampleLevel(image_sampler, at, lod);
+    case 4: return image4.SampleLevel(image_sampler, at, lod);
+    case 5: return image5.SampleLevel(image_sampler, at, lod);
+    case 6: return image6.SampleLevel(image_sampler, at, lod);
+    case 7: return image7.SampleLevel(image_sampler, at, lod);
+    case 8: return image8.SampleLevel(image_sampler, at, lod);
+    case 9: return image9.SampleLevel(image_sampler, at, lod);
+    case 10: return image10.SampleLevel(image_sampler, at, lod);
+    case 11: return image11.SampleLevel(image_sampler, at, lod);
+    case 12: return image12.SampleLevel(image_sampler, at, lod);
+    case 13: return image13.SampleLevel(image_sampler, at, lod);
+    case 14: return image14.SampleLevel(image_sampler, at, lod);
+    default: return image15.SampleLevel(image_sampler, at, lod);
+    }
+}
+
+float3 read(Material m, float2 uv, float2 dx, float2 dy) {
+    float4 size = image_size[m.group];
+    float2 a = dx * size.xy, b = dy * size.xy;
+    float lod = 0.5 * log2(max(dot(a, a), dot(b, b)));
+    lod = min(max(lod, 0.0), size.z - 1.0);
+    return read_group(m.group, float3(uv, m.layer), lod).rgb;
+}
+
+// ---- surface.rs ----
 
 float3 albedo_at(float3 p, Material m) {
     if (m.checker_tile > 0.0) {
@@ -127,7 +187,60 @@ float3 albedo_at(float3 p, Material m) {
     return m.albedo;
 }
 
-float3 shade(float3 world, float3 normal, Material m) {
+float3 triplanar(Material m, float3 c, float3 n, float3 dx, float3 dy) {
+    float3 w = n * n;
+    w = w * w;
+    float sum = w.x + w.y + w.z;
+    w = sum > 0.0 ? w / sum : 1.0 / 3.0;
+    float2 t = m.tile;
+    float3 rgb = 0.0;
+    if (w.x > 0.0) {
+        float s = n.x >= 0.0 ? 1.0 : -1.0;
+        rgb += read(m, float2(-s * c.z, -c.y) * t, float2(dx.z, dx.y) * t, float2(dy.z, dy.y) * t) * w.x;
+    }
+    if (w.y > 0.0) {
+        float s = n.y >= 0.0 ? 1.0 : -1.0;
+        rgb += read(m, float2(c.x, s * c.z) * t, float2(dx.x, dx.z) * t, float2(dy.x, dy.z) * t) * w.y;
+    }
+    if (w.z > 0.0) {
+        float s = n.z >= 0.0 ? 1.0 : -1.0;
+        rgb += read(m, float2(s * c.x, -c.y) * t, float2(dx.x, dx.y) * t, float2(dy.x, dy.y) * t) * w.z;
+    }
+    return rgb;
+}
+
+float3 missing_color(float3 c, float3 n, bool uv) {
+    float2 p;
+    if (uv) {
+        p = c.xy * 8.0;
+    } else {
+        float3 a = abs(n);
+        p = (a.x >= a.y && a.x >= a.z) ? c.zy : (a.y >= a.z ? c.xz : c.xy);
+        p = p * 4.0;
+    }
+    int cell = (int)floor(p.x) + (int)floor(p.y);
+    return (cell & 1) == 1 ? float3(1.0, 0.0, 1.0) : float3(0.0, 0.0, 0.0);
+}
+
+// The base color: c is the object-frame position (or the UV), n the
+// object-frame normal, dx and dy how c changes to the next pixel.
+float3 surface_albedo(float3 world, float3 c, float3 n, float3 dx, float3 dy, Material m) {
+    if (m.checker_tile >= 0.0) {
+        return albedo_at(world, m);
+    }
+    if (m.uv) {
+        n = float3(0.0, 0.0, 1.0);
+    }
+    if (m.checker_tile == MISSING) {
+        return missing_color(c, n, m.uv);
+    }
+    float3 rgb = m.uv ? read(m, c.xy * m.tile, dx.xy * m.tile, dy.xy * m.tile) : triplanar(m, c, n, dx, dy);
+    return m.albedo * rgb;
+}
+
+// ---- shading.rs ----
+
+float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float3 n = normalize(normal);
     float3 to_eye = eye - world;
     float dist = max(length(to_eye), 1e-6);
@@ -138,7 +251,7 @@ float3 shade(float3 world, float3 normal, Material m) {
 
     float3 sky_ambient = lerp(horizon, zenith, 0.5);
     float3 fill = lerp(ground_bounce, sky_ambient, n.y * 0.5 + 0.5) * ambient;
-    float3 diffuse = albedo_at(world, m) * (fill + sun_color * (n_dot_l * sun));
+    float3 diffuse = albedo * (fill + sun_color * (n_dot_l * sun));
 
     float3 half_dir = normalize(sun_dir + v);
     float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), m.shininess) * m.specular * sun);
@@ -160,16 +273,20 @@ float3 shade(float3 world, float3 normal, Material m) {
 struct SceneIn {
     float3 pos : POSITION;
     float3 normal : NORMAL;
+    float2 uv : TEXCOORD;
 };
 
 struct SceneOut {
     float4 clip : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
-    nointerpolation float4 albedo : ALBEDO;      // w: checker tile
+    float3 local : LOCAL;                        // object-frame position (surface.rs), or the UV
+    float3 local_normal : LOCALNORMAL;           // object-frame normal, to a positive scale
+    nointerpolation float4 albedo : ALBEDO;      // w: the pattern
     nointerpolation float4 checker : CHECKER;    // w: specular
     nointerpolation float4 pick : PICK;          // w: shininess
-    nointerpolation float reflectivity : REFLECTIVITY;
+    nointerpolation float4 image : IMAGE;        // tile U, V, layer, group
+    nointerpolation float2 extra : EXTRA;        // reflectivity, 1 if UVs place images
 };
 
 // The model matrix (its last row is always 0, 0, 0, 1) applied to a point.
@@ -184,10 +301,16 @@ SceneOut vs_scene(SceneIn i, Instance o) {
     s.world = world.xyz;
     s.normal = float3(dot(o.normal0.xyz, i.normal), dot(o.normal1.xyz, i.normal), dot(o.normal2.xyz, i.normal));
     s.clip = to_d3d_clip(mul(view_proj, world));
+    // surface.rs's LocalFrame: the position times the object's size (each model column's length).
+    float3 size = float3(length(float3(o.model0.x, o.model1.x, o.model2.x)),
+        length(float3(o.model0.y, o.model1.y, o.model2.y)), length(float3(o.model0.z, o.model1.z, o.model2.z)));
+    s.local = o.pick.w > 0.5 ? float3(i.uv, 0.0) : i.pos * size;
+    s.local_normal = i.normal * float3(size.y * size.z, size.x * size.z, size.x * size.y);
     s.albedo = o.albedo;
     s.checker = float4(o.checker.xyz, o.normal0.w);
     s.pick = float4(o.pick.xyz, o.normal1.w);
-    s.reflectivity = o.normal2.w;
+    s.image = o.checker;
+    s.extra = float2(o.normal2.w, o.pick.w);
     return s;
 }
 
@@ -203,12 +326,20 @@ Material material_of(SceneOut i) {
     m.specular = i.checker.w;
     m.object_color = i.pick.xyz;
     m.shininess = i.pick.w;
-    m.reflectivity = i.reflectivity;
+    m.reflectivity = i.extra.x;
+    m.tile = i.image.xy;
+    m.layer = i.image.z;
+    m.group = (int)i.image.w;
+    m.uv = i.extra.y > 0.5;
     return m;
 }
 
 float4 ps_lit(SceneOut i) : SV_Target {
-    return float4(encode(shade(i.world, i.normal, material_of(i))), 1.0);
+    // raster/textured.rs: the steps within each 2x2 block, before any branch.
+    float3 dx = ddx_fine(i.local), dy = ddy_fine(i.local);
+    Material m = material_of(i);
+    float3 albedo = surface_albedo(i.world, i.local, i.local_normal, dx, dy, m);
+    return float4(encode(shade(i.world, i.normal, m, albedo)), 1.0);
 }
 
 // debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.

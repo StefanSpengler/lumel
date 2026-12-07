@@ -1,6 +1,7 @@
 //! The scene's meshes on the graphics card: one vertex and one index buffer
-//! per mesh, uploaded once and reused every frame until the scene's mesh
-//! list changes (`Scene::meshes_id`).
+//! per mesh (each vertex: position, normal, UV; zero UVs for a mesh without
+//! them), uploaded once and reused every frame until the scene's mesh list
+//! changes (`Scene::meshes_id`).
 
 use super::pipeline::SCENE_STRIDE;
 use crate::scene::Scene;
@@ -12,6 +13,8 @@ pub struct GpuMesh {
     pub index_count: u32,
     /// The farthest vertex from the mesh's origin, for culling (`cull::object_radius`).
     pub radius: f32,
+    /// Images on it go by its UVs (otherwise they are projected from its sides).
+    pub has_uvs: bool,
 }
 
 /// `meshes[i]` is the scene's mesh `i`; `None` for an empty mesh.
@@ -37,10 +40,9 @@ impl Meshes {
                 self.meshes.push(None);
                 continue;
             }
-            let vertices: Vec<u8> = mesh
-                .vertices
-                .iter()
-                .flat_map(|v| [v.pos.x, v.pos.y, v.pos.z, v.normal.x, v.normal.y, v.normal.z])
+            let uv = |i: usize| if mesh.has_uvs() { mesh.uvs[i] } else { [0.0; 2] };
+            let vertices: Vec<u8> = (mesh.vertices.iter().enumerate())
+                .flat_map(|(i, v)| [v.pos.x, v.pos.y, v.pos.z, v.normal.x, v.normal.y, v.normal.z, uv(i)[0], uv(i)[1]])
                 .flat_map(f32::to_le_bytes)
                 .collect();
             let indices: Vec<u8> = mesh.triangles.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
@@ -62,6 +64,7 @@ impl Meshes {
                 indices: device.buffer(&ib, Some(&indices))?,
                 index_count: mesh.triangles.len() as u32 * 3,
                 radius: mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max),
+                has_uvs: mesh.has_uvs(),
             }));
         }
         self.id = scene.meshes_id();

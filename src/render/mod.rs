@@ -5,7 +5,9 @@
 //! 2. `shadow`: depth of the scene as seen from the sun (skipped when shadows are off)
 //! 3. `geometry`: move every mesh into place and set up its screen triangles, once
 //! 4. per band of rows, in parallel (`parallel`, `target`): `raster` fills
-//!    triangles with a depth test, `shading` lights the visible pixels four
+//!    triangles with a depth test, `surface` gives each visible pixel its
+//!    base color (images read by `sample`, from the steps `raster` works
+//!    out for textured triangles), `shading` lights the pixels four
 //!    at a time (`lanes`), `color` turns them into 8-bit display colors, then
 //!    `sky` paints the pixels no triangle covered. From here on the image is
 //!    8-bit sRGB.
@@ -26,9 +28,11 @@ pub(crate) mod overlay;
 pub(crate) mod parallel;
 pub(crate) mod post;
 pub(crate) mod raster;
+pub(crate) mod sample;
 pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod sky;
+pub(crate) mod surface;
 pub(crate) mod target;
 
 pub use debug::View;
@@ -39,6 +43,7 @@ use crate::canvas::Canvas;
 use crate::math::Mat4;
 use crate::scene::Scene;
 use geometry::{Cull, TriangleList};
+use lanes::Vec3x4;
 use shading::ShadeContext;
 use shadow::ShadowMap;
 use std::ops::AddAssign;
@@ -117,12 +122,14 @@ impl Renderer {
     }
 
     pub fn with_settings(width: usize, height: usize, settings: RenderSettings) -> Self {
+        let mut geometry = TriangleList::default();
+        geometry.with_uvs = true;
         Self {
             settings,
             frame: Framebuffer::new(width, height),
             output: vec![0; width * height],
             shadow: ShadowMap::new(shadow::SHADOW_MAP_SIZE),
-            geometry: TriangleList::default(),
+            geometry,
             bins: Bins::default(),
         }
     }
@@ -184,16 +191,28 @@ impl Renderer {
         self.bins.sort(triangles, height, parallel::rows_per_band(height, threads));
         let bins = &self.bins;
         let view = self.settings.view;
+        let uvs = &self.geometry.uvs;
+        let surfaces = surfaces(scene, time);
         let pixels_per_band = parallel::run_each(self.frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
             for &index in bins.of(&band) {
                 let t = &triangles[index as usize];
                 let material = &scene.objects[t.object].material;
-                shaded += match view {
-                    View::Lit => raster::fill_quads(&mut band, t, |world, normal| {
-                        color::encode4(shading::shade4(&ctx, material, world, normal))
+                shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
+                    (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
+                        let albedo = surface::albedo4(material, world);
+                        color::encode4(shading::shade4(&ctx, material, world, normal, albedo))
                     }),
+                    (View::Lit, Some(s)) => {
+                        let corner_uvs = if s.uv { uvs.get(index as usize) } else { None };
+                        raster::fill_textured(&mut band, t, corner_uvs, |lanes| {
+                            let albedo = Vec3x4::new(lanes.each_ref().map(|l| surface::textured(s, l)));
+                            let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
+                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                            color::encode4(shading::shade4(&ctx, material, world, normal, albedo))
+                        })
+                    }
                     _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object)),
                 };
             }
@@ -243,6 +262,16 @@ impl Renderer {
         self.geometry.add_scene(scene, &models, |_| true);
         inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads)
     }
+}
+
+/// Each object's [`surface::Surface`] at `time` if it shows an image (or the
+/// missing-image checker); empty when none does, so plain scenes pay nothing.
+fn surfaces(scene: &Scene, time: f32) -> Vec<Option<surface::Surface<'_>>> {
+    if !scene.objects.iter().any(|o| o.material.is_textured()) {
+        return Vec::new();
+    }
+    let surface = |o| surface::Surface::new(o, &scene.textures, scene.mesh(o.mesh).has_uvs(), time);
+    scene.objects.iter().map(|o| o.material.is_textured().then(|| surface(o))).collect()
 }
 
 #[cfg(test)]

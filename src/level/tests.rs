@@ -301,7 +301,7 @@ fn a_level_builds_its_scene_and_cameras() {
     assert_eq!(scene.meshes().len(), 3, "the two boxes share a mesh");
     let (a, b) = (&scene.objects[0], &scene.objects[1]);
     assert_eq!((a.rotation.y, a.material.specular, a.material.shininess), (90f32.to_radians(), 2.0, 30.0));
-    assert_eq!(a.material.checker.map(|c| c.tile), Some(0.5));
+    assert_eq!(a.material.checker_pattern().map(|c| c.tile), Some(0.5));
     assert_eq!(
         (b.position, b.scale, b.casts_shadow, b.material.color),
         (Vec3::new(3.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 3.0), false, build::DEFAULT_COLOR)

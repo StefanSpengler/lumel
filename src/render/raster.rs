@@ -7,10 +7,13 @@
 //! edge with bit-identical math ([`EdgeFn`]), and a pixel exactly on the edge
 //! goes to exactly one of them. So no pixel is drawn twice or left as a hole.
 //! Wide triangles only visit the columns inside them on each row (`edges`).
+//! Textured triangles also need each pixel's screen derivatives (`textured`).
 
 mod edges;
+mod textured;
 
 pub use edges::EdgeFn;
+pub use textured::{fill_textured, TexLane};
 
 use super::lanes::Vec3x4;
 use super::target::Band;
