@@ -65,6 +65,14 @@ fn listen_runs_a_script_exactly_as_play_does() {
     let wav = dir.path("a.wav");
     let out = stdout(&lumel(&["listen", "levels/sound.lvl", "--script", &dir.path("run.txt"), "--out", &wav]));
     assert!(out.contains(r#""started":2,"#), "song and hum only, as in play: {out}");
+    // A failed expect fails listen too (the WAV is still written).
+    std::fs::write(dir.0.join("score.txt"), format!("{run}expect score 99\n")).unwrap();
+    let score = dir.path("score.txt");
+    for args in [&["play", &score][..], &["listen", "levels/sound.lvl", "--script", &score, "--out", &wav]] {
+        let out = lumel(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains("1 of 1 expect lines failed"), "{args:?}: {err}");
+    }
 }
 
 #[test]

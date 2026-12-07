@@ -234,8 +234,17 @@ pub fn run(
     look(0, &game, &player, &settings, session, &Stepped::default());
     let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
+    let failed = || {
+        Err(format!(
+            "{script_path}: {} of {} expect lines failed\n{}",
+            failures.len(),
+            script.expects.len(),
+            failures.join("\n")
+        ))
+    };
     if let Some(out) = listen {
-        return crate::listen::finish(cli, script.steps.len(), &session.sound, out);
+        crate::listen::finish(cli, script.steps.len(), &session.sound, out)?;
+        return if failures.is_empty() { Ok(()) } else { failed() };
     }
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
@@ -271,12 +280,7 @@ pub fn run(
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "{script_path}: {} of {} expect lines failed\n{}",
-            failures.len(),
-            script.expects.len(),
-            failures.join("\n")
-        ))
+        failed()
     }
 }
 
