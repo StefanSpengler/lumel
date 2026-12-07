@@ -12,6 +12,9 @@
 //! player walk | player fly             how the player moves by default (optional, before the first object)
 //! ui FILE.ui                           a UI file (menus, HUD) relative to the level; any number,
 //!                                      before the first object (`crate::ui` owns the format)
+//! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
+//!                                      `crate::audio`'s cues notes: volume, pitch, bus, 3d, loop...)
+//! music CUE                            the cue the level plays as music (before the first object)
 //!
 //! object NAME                          starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
@@ -21,6 +24,7 @@
 //!   solid off|box
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   spawner SECONDS MAX NAME   template
+//!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
 //! ```
 //!
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
@@ -44,6 +48,9 @@
 
 mod build;
 mod parse;
+#[cfg(test)]
+mod sound_tests;
+mod sounds;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -74,6 +81,10 @@ pub struct Level {
     pub player: Option<Placed<Mode>>,
     /// The `ui` lines: UI files as written, relative to the level file.
     pub ui: Vec<Placed<String>>,
+    /// The `sound` lines: cues, their files relative to the level file.
+    pub sounds: Vec<Placed<crate::audio::CueLine>>,
+    /// The `music` line: the cue it plays as music.
+    pub music: Option<Placed<String>>,
     pub objects: Vec<LevelObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
@@ -162,6 +173,10 @@ pub enum Property {
         template: String,
     },
     Template,
+    /// The cue played when it is touched (a collectible, kill or trigger).
+    Sound(String),
+    /// A cue that plays from it, following it, while it lives.
+    Emitter(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,7 +233,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    pub const KEYWORDS: [&'static str; 19] = [
+    pub const KEYWORDS: [&'static str; 21] = [
         "shape",
         "at",
         "size",
@@ -238,6 +253,8 @@ impl Property {
         "trigger",
         "spawner",
         "template",
+        "sound",
+        "emitter",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -262,6 +279,8 @@ impl Property {
             Property::Trigger { .. } => 16,
             Property::Spawner { .. } => 17,
             Property::Template => 18,
+            Property::Sound(_) => 19,
+            Property::Emitter(_) => 20,
         }
     }
 
@@ -348,6 +367,11 @@ impl Level {
         self.player.as_ref().map_or(Mode::Fly, |p| p.value)
     }
 
+    /// The cue called `name`, in any case.
+    pub fn cue(&self, name: &str) -> Option<&Placed<crate::audio::CueLine>> {
+        self.sounds.iter().find(|c| c.value.name.eq_ignore_ascii_case(name))
+    }
+
     /// The object called `name`, in any case.
     pub fn find(&self, name: &str) -> Option<&LevelObject> {
         self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))
@@ -360,7 +384,8 @@ pub struct Problem {
     pub line: usize,
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
-    /// "out_of_range", "version", "missing_ui"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "out_of_range", "version", "missing_ui", "unknown_cue", "missing_sound", "broken_sound";
+    /// warnings: "unused_sound", "unused_template", "shared_template", "does_nothing",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,
@@ -402,6 +427,7 @@ pub fn read_with_images(path: &str) -> Result<(Level, Vec<Problem>, LevelTexture
                 error: true,
             });
         }
+        problems.extend(sounds::problems(&level, dir));
         problems.extend(walk::problems(&level, dir, &images));
         problems.sort_by_key(|p| p.line);
     }

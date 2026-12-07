@@ -46,6 +46,8 @@ fn usage(keyword: &str) -> &'static str {
         "mover" => "mover X Y Z SECONDS, or mover X Y Z SECONDS waiting",
         "trigger" => "trigger start NAME, trigger stop NAME or trigger remove NAME",
         "spawner" => "spawner SECONDS MAX NAME",
+        "sound" => "sound CUE (a sound line's name)",
+        "emitter" => "emitter CUE (a sound line's name)",
         _ => "the keyword alone",
     }
 }
@@ -202,6 +204,13 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "collectible" => alone(Property::Collectible)?,
         "kill" => alone(Property::Kill)?,
         "template" => alone(Property::Template)?,
+        "sound" | "emitter" => {
+            let [cue] = args else { return Err(wrong(keyword)) };
+            match keyword {
+                "sound" => Property::Sound(cue.to_string()),
+                _ => Property::Emitter(cue.to_string()),
+            }
+        }
         "trigger" => {
             let [action, name @ ..] = args else { return Err(wrong(keyword)) };
             let action = Action::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(action));

@@ -93,6 +93,23 @@ impl Parser {
                 }
                 self.level.ui.push(Placed { line, notes, value: args.join(" ") });
             }
+            "sound" if self.level.objects.is_empty() => {
+                let value = crate::audio::read_cue(args)?;
+                self.level.sounds.push(Placed { line, notes, value });
+            }
+            "music" => {
+                if !self.level.objects.is_empty() {
+                    return Err(bad("syntax", "music must come before the first object", "move it under the header"));
+                }
+                if let Some(first) = &self.level.music {
+                    let what = format!("music is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one music line"));
+                }
+                let [cue] = args else {
+                    return Err(bad("syntax", "music needs one cue name", "write it as music CUE"));
+                };
+                self.level.music = Some(Placed { line, notes, value: cue.to_string() });
+            }
             "object" => {
                 let name = args.join(" ");
                 if name.is_empty() {
@@ -140,7 +157,7 @@ impl Parser {
         }
         self.level.tail = std::mem::take(&mut self.pending);
         let level = &self.level;
-        let mut found = Vec::new();
+        let mut found = super::sounds::cue_checks(level);
         for (i, object) in level.objects.iter().enumerate() {
             if let Some(first) = level.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
                 let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);

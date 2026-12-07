@@ -23,6 +23,12 @@ impl Level {
         for ui in &self.ui {
             write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
         }
+        for cue in &self.sounds {
+            write_line(&mut out, "", &format!("sound {}", cue.value.text()), &cue.notes);
+        }
+        if let Some(music) = &self.music {
+            write_line(&mut out, "", &format!("music {}", music.value), &music.notes);
+        }
         for object in &self.objects {
             out.push('\n');
             write_line(&mut out, "", &format!("object {}", object.name), &object.notes);
@@ -46,7 +52,8 @@ impl Level {
     /// comments, spacing or the order of lines doesn't change it. Then the
     /// bytes of each model file the level uses, once each, by path (relative
     /// to `dir`), so a changed model changes it too, then the same for each
-    /// texture image. Without models and images it is the hash of the text alone.
+    /// texture image, then each sound file. Without models, images and sounds
+    /// it is the hash of the text alone.
     pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
         let file = super::textures::read_image;
         self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, file(&dir.join(path)).ok().as_deref()))
@@ -70,12 +77,27 @@ impl Level {
             },
             |hash, path| file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref()),
         );
-        self.hash_files(
+        hash = self.hash_files(
             hash,
             "texture",
             |p| if let Property::Texture(path) = p { Some(path.as_str()) } else { None },
             image,
-        )
+        );
+        let sounds: std::collections::BTreeSet<&str> =
+            self.sounds.iter().flat_map(|c| &c.value.files).map(|f| f.as_str()).collect();
+        for path in sounds {
+            hash = fnv1a_more(
+                hash,
+                format!(
+                    "
+sound {path}
+"
+                )
+                .as_bytes(),
+            );
+            hash = file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref());
+        }
+        hash
     }
 
     /// Goes on hashing each file `pick` names, once each (many objects may
@@ -109,6 +131,12 @@ impl Level {
         }
         for ui in &mut bare.ui {
             ui.notes = Notes::default();
+        }
+        for cue in &mut bare.sounds {
+            cue.notes = Notes::default();
+        }
+        if let Some(music) = &mut bare.music {
+            music.notes = Notes::default();
         }
         for object in &mut bare.objects {
             object.notes = Notes::default();
@@ -226,6 +254,7 @@ fn property_text(p: &Property) -> String {
         Property::Collectible | Property::Kill | Property::Template => return keyword.into(),
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
+        Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
     };
     format!("{keyword} {rest}")
 }
