@@ -130,6 +130,19 @@ fn a_kill_waits_for_the_end_of_the_step_and_keeps_the_score() {
 }
 
 #[test]
+fn a_kill_while_walking_stands_the_body_still_at_the_start() {
+    let mut game = world("object lava\n  shape box\n  at 0 1 0\n  kill\n");
+    let mut player = player_at(0.0, 5.0);
+    step_at(&mut game, &mut player, 0.0, 5.0);
+    player.set_mode(crate::control::Mode::Walk);
+    // Mid-jump, over a floor far from the start's height.
+    player.walker.motion.velocity = Vec3::new(1.0, 5.0, 0.0);
+    (player.walker.on_ground, player.walker.floor) = (false, -3.0);
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["killed by lava"]);
+    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no speed, timers or old floor kept");
+}
+
+#[test]
 fn spawners_copy_their_template_on_time_up_to_their_maximum() {
     let mut game = world(
         "object coin template\n  shape box\n  at 50 0 0\n  size 0.5\n  collectible\n  template\n\

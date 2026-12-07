@@ -137,6 +137,8 @@ impl Game {
         }
         if kill {
             player.camera = self.start;
+            // A walking body starts again too: standing still, on a floor at the start.
+            player.walker = crate::control::Walker::at(&player.camera);
         }
         self.sync();
         events
