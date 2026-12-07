@@ -7,7 +7,7 @@
 //! `Environment::in_shadow_box` define. Casters outside the box cast no shadow.
 
 use super::geometry::{Cull, TriangleList};
-use super::parallel;
+use super::parallel::{self, rows_per_band};
 use super::raster;
 use super::target::split_bands;
 use crate::math::{floor, Mat4, Vec3, Vec4};
@@ -35,6 +35,9 @@ pub struct ShadowMap {
     /// `DEPTH_BIAS` converted to depth-buffer units.
     bias: f32,
     geometry: TriangleList,
+    /// Per row, the columns `start..end` the last build may have drawn into.
+    /// Everything outside them is still infinitely far.
+    dirty: Vec<(usize, usize)>,
 }
 
 impl ShadowMap {
@@ -46,6 +49,7 @@ impl ShadowMap {
             light_vp: Mat4::IDENTITY,
             bias: 0.0,
             geometry: TriangleList::default(),
+            dirty: vec![(0, 0); size],
         }
     }
 
@@ -57,12 +61,24 @@ impl ShadowMap {
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
         self.geometry.add_scene(scene, models, |object| object.casts_shadow);
 
-        let triangles = &self.geometry.triangles;
-        let bands = split_bands(self.size, self.size, None, &mut self.depth, threads);
-        parallel::run_each(bands, threads, |mut band| {
-            band.depth.fill(f32::INFINITY);
+        let (triangles, size) = (&self.geometry.triangles, self.size);
+        let bands = split_bands(size, size, None, &mut self.depth, threads);
+        let dirty = self.dirty.chunks_mut(rows_per_band(size, threads));
+        parallel::run_each(bands.into_iter().zip(dirty).collect(), threads, |(mut band, dirty)| {
+            // Only the columns the last build drew into need clearing; the rest is still empty.
+            for (row, span) in band.depth.chunks_exact_mut(size).zip(dirty.iter_mut()) {
+                row[span.0..span.1].fill(f32::INFINITY);
+                *span = (size, 0);
+            }
             for t in triangles {
-                raster::fill(&mut band, t, |_| 0);
+                if raster::fill(&mut band, t, |_| 0) > 0 {
+                    for span in &mut dirty[t.y0.max(band.y0) - band.y0..t.y1.min(band.y1) - band.y0] {
+                        *span = (span.0.min(t.x0), span.1.max(t.x1));
+                    }
+                }
+            }
+            for span in dirty.iter_mut() {
+                span.1 = span.1.max(span.0); // rows nothing was drawn into stay empty
             }
         });
     }
@@ -182,6 +198,22 @@ mod tests {
             }
         }
         assert_eq!(checked, 81 * 81 * 3);
+    }
+
+    #[test]
+    fn rebuilding_leaves_nothing_of_the_last_build_behind() {
+        let (scene, models) = box_over_floor();
+        let mut fresh = ShadowMap::new(128);
+        fresh.build(&scene, &models, 3);
+        // Earlier builds with the box elsewhere and other thread counts.
+        let mut reused = ShadowMap::new(128);
+        for (shift, threads) in [(-4.0, 1), (3.0, 7), (0.5, 2)] {
+            let moved: Vec<Mat4> =
+                models.iter().map(|m| Mat4::translation(Vec3::new(shift, 0.0, shift)) * *m).collect();
+            reused.build(&scene, &moved, threads);
+        }
+        reused.build(&scene, &models, 5);
+        assert!(fresh.depth.iter().zip(&reused.depth).all(|(a, b)| a.to_bits() == b.to_bits()));
     }
 
     #[test]
