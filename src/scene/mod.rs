@@ -36,8 +36,57 @@ pub struct Object {
     pub scale: Vec3,
     /// Extra rotation per second (radians), for simple animation.
     pub spin: Vec3,
+    /// A straight slide away from `position` and back (doors, lifts), or none.
+    pub slide: Option<Slide>,
     pub material: Material,
     pub casts_shadow: bool,
+}
+
+/// A slide from the object's `position` to `to`: back and forth for ever
+/// (`repeat`), or once and then it stays. Where it is depends only on the
+/// animation time, so any frame between two steps is an in-between picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slide {
+    pub to: Vec3,
+    /// Seconds from one end to the other.
+    pub seconds: f32,
+    pub repeat: bool,
+    /// Seconds it slid in earlier runs (before it was last stopped).
+    pub done: f32,
+    /// The animation time it last started at, or `None` while stopped.
+    pub since: Option<f32>,
+}
+
+impl Slide {
+    /// Seconds it has slid by animation time `time`.
+    pub fn elapsed(&self, time: f32) -> f32 {
+        self.done + self.since.map_or(0.0, |since| (time - since).max(0.0))
+    }
+
+    /// How far along at `time`: 0 at the object's position, 1 at `to`.
+    pub fn progress(&self, time: f32) -> f32 {
+        let u = self.elapsed(time) / self.seconds;
+        if !self.repeat {
+            return u.min(1.0);
+        }
+        let back_and_forth = u.rem_euclid(2.0);
+        if back_and_forth <= 1.0 {
+            back_and_forth
+        } else {
+            2.0 - back_and_forth
+        }
+    }
+
+    /// Starts it at `time` (nothing if it runs already).
+    pub fn start(&mut self, time: f32) {
+        self.since = self.since.or(Some(time));
+    }
+
+    /// Stops it where it is at `time`.
+    pub fn stop(&mut self, time: f32) {
+        self.done = self.elapsed(time);
+        self.since = None;
+    }
 }
 
 impl Object {
@@ -49,6 +98,7 @@ impl Object {
             rotation: Vec3::ZERO,
             scale: Vec3::ONE,
             spin: Vec3::ZERO,
+            slide: None,
             material,
             casts_shadow: true,
         }
@@ -84,10 +134,23 @@ impl Object {
         self
     }
 
+    /// Where the object is at animation time `time`: `position`, moved along its slide.
+    pub fn position_at(&self, time: f32) -> Vec3 {
+        match &self.slide {
+            None => self.position,
+            Some(slide) => self.position + (slide.to - self.position) * slide.progress(time),
+        }
+    }
+
+    /// Whether it looks different at different times (it spins or slides).
+    pub fn moves(&self) -> bool {
+        self.spin != Vec3::ZERO || self.slide.is_some()
+    }
+
     /// Object-to-world matrix at animation time `time` (seconds).
     pub fn model_matrix(&self, time: f32) -> Mat4 {
         let r = self.rotation + self.spin * time;
-        Mat4::translation(self.position)
+        Mat4::translation(self.position_at(time))
             * Mat4::rotation_y(r.y)
             * Mat4::rotation_x(r.x)
             * Mat4::rotation_z(r.z)
@@ -172,6 +235,27 @@ mod tests {
         assert_eq!(obj.model_matrix(0.0).transform_point(Vec3::ZERO), Vec3::new(1.0, 2.0, 3.0));
         let turned = obj.model_matrix(std::f32::consts::FRAC_PI_2).transform_point(Vec3::new(1.0, 0.0, 0.0));
         assert!((turned - Vec3::new(1.0, 2.0, 2.0)).length() < 1e-5, "{turned:?}");
+    }
+
+    #[test]
+    fn slides_go_back_and_forth_or_once_and_can_stop_and_go_on() {
+        let mut scene = Scene::default();
+        let mesh = scene.add_mesh(Mesh::cube(1.0));
+        let slide = Slide { to: Vec3::new(4.0, 0.0, 0.0), seconds: 2.0, repeat: true, done: 0.0, since: Some(0.0) };
+        let mut o = Object::new(mesh, Material::matte(Vec3::ONE));
+        o.slide = Some(slide);
+        let x = |o: &Object, t: f32| o.position_at(t).x;
+        assert_eq!([x(&o, 0.0), x(&o, 1.0), x(&o, 2.0), x(&o, 3.0), x(&o, 4.0)], [0.0, 2.0, 4.0, 2.0, 0.0]);
+        assert_eq!(o.model_matrix(1.0).transform_point(Vec3::ZERO).x, 2.0, "the drawn place is the slid one");
+        o.slide = Some(Slide { repeat: false, since: None, ..slide });
+        assert_eq!(x(&o, 9.0), 0.0, "waits while stopped");
+        o.slide.as_mut().unwrap().start(5.0);
+        assert_eq!([x(&o, 4.0), x(&o, 6.0), x(&o, 99.0)], [0.0, 2.0, 4.0], "once, then stays");
+        let s = o.slide.as_mut().unwrap();
+        s.stop(5.5);
+        s.start(10.0);
+        assert_eq!(x(&o, 10.5), 2.0, "goes on from where it stopped");
+        assert!(o.moves() && !Object::new(mesh, Material::matte(Vec3::ONE)).moves());
     }
 
     #[test]

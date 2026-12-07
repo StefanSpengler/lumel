@@ -14,7 +14,7 @@ use super::constants::{placement, Instance};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
-use crate::scene::{Object, Scene};
+use crate::scene::{Object, Scene, Slide};
 use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance buffer.
@@ -68,6 +68,7 @@ struct Placed {
     rotation: Vec3,
     scale: Vec3,
     spin: Vec3,
+    slide: Option<Slide>,
     time: f32,
     rows: [[f32; 4]; 6],
 }
@@ -78,6 +79,7 @@ const NOT_PLACED: Placed = Placed {
     rotation: Vec3::ZERO,
     scale: Vec3::ZERO,
     spin: Vec3::ZERO,
+    slide: None,
     time: 0.0,
     rows: [[0.0; 4]; 6],
 };
@@ -115,7 +117,7 @@ impl Instances {
         time: f32,
         views: Views,
     ) -> Result<(), String> {
-        self.pick(scene, meshes, views);
+        self.pick(scene, meshes, time, views);
         let total = self.scene_picked.objects.len() + self.shadow_picked.objects.len();
         let mut next = 0;
         for (picked, batches) in
@@ -162,7 +164,7 @@ impl Instances {
     }
 
     /// Lists the objects each pass can see, and the meshes in scene order.
-    fn pick(&mut self, scene: &Scene, meshes: &Meshes, views: Views) {
+    fn pick(&mut self, scene: &Scene, meshes: &Meshes, time: f32, views: Views) {
         let (objects, mesh_count) = (scene.objects.len(), meshes.meshes.len());
         self.scene_picked.reset(objects, mesh_count);
         self.shadow_picked.reset(objects, mesh_count);
@@ -180,11 +182,12 @@ impl Instances {
                 self.order.push(m);
             }
             let radius = object_radius(mesh.radius, object.scale);
-            if !views.cull || views.camera.touches(object.position, radius) {
+            let position = object.position_at(time);
+            if !views.cull || views.camera.touches(position, radius) {
                 self.scene_picked.add(i, m);
             }
             if let Some(sun) = views.sun.filter(|_| object.casts_shadow) {
-                if !views.cull || sun.touches(object.position, radius) {
+                if !views.cull || sun.touches(position, radius) {
                     self.shadow_picked.add(i, m);
                 }
             }
@@ -200,10 +203,12 @@ fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6]
         && placed.rotation == o.rotation
         && placed.scale == o.scale
         && placed.spin == o.spin
-        && (o.spin == Vec3::ZERO || placed.time == time);
+        && placed.slide == o.slide
+        && (!o.moves() || placed.time == time);
     if !same {
         let rows = placement(o, time);
-        *placed = Placed { position: o.position, rotation: o.rotation, scale: o.scale, spin: o.spin, time, rows };
+        let (position, rotation, scale, spin, slide) = (o.position, o.rotation, o.scale, o.spin, o.slide);
+        *placed = Placed { position, rotation, scale, spin, slide, time, rows };
     }
     &placed.rows
 }

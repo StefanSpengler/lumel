@@ -103,7 +103,7 @@ impl FrameConstants {
 /// the turn angles: several times quicker, which counts when thousands of
 /// objects spin.
 pub fn placement(object: &Object, time: f32) -> [[f32; 4]; 6] {
-    let (r, s, p) = (object.rotation + object.spin * time, object.scale, object.position);
+    let (r, s, p) = (object.rotation + object.spin * time, object.scale, object.position_at(time));
     if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
         // Flat: the normal matrix has no inverse; the general path gives it as zeros.
         let model = object.model_matrix(time);
@@ -207,10 +207,20 @@ mod tests {
         let mut scene = Scene::default();
         let mesh = scene.add_mesh(crate::mesh::Mesh::cube(1.0));
         let base = Object::new(mesh, Material::matte(Vec3::ONE)).at(-3.0, 0.5, 7.0);
+        let mut sliding = base.clone().spinning(0.0, 0.3, 0.0);
+        let slide = crate::scene::Slide {
+            to: Vec3::new(2.0, 4.0, -1.0),
+            seconds: 3.0,
+            repeat: true,
+            done: 0.5,
+            since: Some(0.2),
+        };
+        sliding.slide = Some(slide);
         let objects = [
             base.clone().rotated(0.3, -1.2, 2.0).scaled(0.5, 3.0, -1.5).spinning(0.7, 0.4, -0.9),
             base.clone().rotated(0.0, 2.5, 0.0).scaled(1.0, 1.0, 1.0),
             base.clone().scaled(2.0, 0.0, 1.0).spinning(0.0, 1.0, 0.0),
+            sliding,
         ];
         for (k, object) in objects.iter().enumerate() {
             for time in [0.0, 1.0, 37.5] {

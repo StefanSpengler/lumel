@@ -1,12 +1,13 @@
 //! Turning a level into what the renderers draw: a [`Scene`] with every
 //! object that has a shape (in file order, objects with the same shape
-//! sharing one mesh), and the level's cameras.
+//! sharing one mesh), each object's parts for the game to run, and the
+//! level's cameras.
 
 use super::{Level, LevelObject, Property, Shape, Start};
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::mesh::Mesh;
-use crate::scene::{Material, MeshId, Object, Scene};
+use crate::scene::{Material, MeshId, Object, Scene, Slide};
 use std::path::Path;
 
 /// Base color of an object without a color or checker line.
@@ -16,27 +17,67 @@ const DEFAULT_START: Start = Start::Look { position: Vec3::new(0.0, 3.2, 9.5), t
 /// How far ahead of a start given as angles its look point is, in metres.
 const LOOK_DISTANCE: f32 = 10.0;
 
+/// One object of a level, built: what it draws as and the parts that act
+/// while the game runs (spin and mover are already in `object`).
+#[derive(Clone, Debug)]
+pub struct Built {
+    pub name: String,
+    /// Its `at` (also where a spawner puts its copies).
+    pub at: Vec3,
+    /// `None` without a shape: it is not drawn and can't be touched.
+    pub object: Option<Object>,
+    /// Collectible, kill, trigger, spawner and template lines, in file order.
+    pub parts: Vec<Property>,
+}
+
+impl Built {
+    pub fn is_template(&self) -> bool {
+        self.parts.contains(&Property::Template)
+    }
+}
+
 impl Level {
-    /// The world at the start. `dir` is the folder model paths are relative
-    /// to (the level file's folder). Errors name the line of the shape.
-    pub fn build(&self, dir: &Path) -> Result<Scene, String> {
+    /// Every object, in file order, and a scene holding the meshes they use
+    /// (objects with the same shape share one) but no objects yet. `dir` is
+    /// the folder model paths are relative to (the level file's folder).
+    /// Errors name the line of the shape.
+    pub fn build_objects(&self, dir: &Path) -> Result<(Scene, Vec<Built>), String> {
         let mut scene = Scene::default();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
+        let mut built = Vec::new();
         for object in &self.objects {
             let shape = object.properties.iter().find_map(|p| match &p.value {
                 Property::Shape(shape) => Some((p.line, shape)),
                 _ => None,
             });
-            let Some((line, shape)) = shape else { continue };
-            let mesh = match made.iter().find(|(s, _)| *s == shape) {
-                Some(&(_, id)) => id,
-                None => {
-                    let id = scene.add_mesh(mesh(shape, dir).map_err(|e| format!("line {line}: {e}"))?);
-                    made.push((shape, id));
-                    id
-                }
+            let mesh = match shape {
+                None => None,
+                Some((line, shape)) => Some(match made.iter().find(|(s, _)| *s == shape) {
+                    Some(&(_, id)) => id,
+                    None => {
+                        let id = scene.add_mesh(mesh(shape, dir).map_err(|e| format!("line {line}: {e}"))?);
+                        made.push((shape, id));
+                        id
+                    }
+                }),
             };
-            scene.add(object_of(object, mesh));
+            let at = object.get(|p| if let Property::At(v) = p { Some(*v) } else { None }).unwrap_or(Vec3::ZERO);
+            let parts = object.properties.iter().map(|p| &p.value);
+            let parts = parts.filter(|p| p.is_part() && !matches!(p, Property::Spin(_) | Property::Mover { .. }));
+            let parts = parts.cloned().collect();
+            built.push(Built { name: object.name.clone(), at, object: mesh.map(|m| object_of(object, m)), parts });
+        }
+        Ok((scene, built))
+    }
+
+    /// The world at the start as a scene: every object with a shape that is
+    /// not a template, in file order. See [`Level::build_objects`].
+    pub fn build(&self, dir: &Path) -> Result<Scene, String> {
+        let (mut scene, built) = self.build_objects(dir)?;
+        for b in built.into_iter().filter(|b| !b.is_template()) {
+            if let Some(object) = b.object {
+                scene.add(object);
+            }
         }
         Ok(scene)
     }
@@ -114,6 +155,13 @@ fn object_of(o: &LevelObject, mesh: MeshId) -> Object {
     object.scale = vec("size").unwrap_or(object.scale);
     object.rotation = vec("turn").unwrap_or(object.rotation);
     object.spin = vec("spin").unwrap_or(object.spin);
+    // A waiting mover waits for a trigger; any other runs back and forth from the clock's zero, like spin.
+    object.slide = o.get(|p| match *p {
+        Property::Mover { to, seconds, waiting } => {
+            Some(Slide { to, seconds, repeat: !waiting, done: 0.0, since: (!waiting).then_some(0.0) })
+        }
+        _ => None,
+    });
     if o.get(|p| if let Property::Shadow(on) = p { Some(*on) } else { None }) == Some(false) {
         object = object.no_shadow();
     }

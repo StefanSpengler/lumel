@@ -32,6 +32,7 @@ mod tests;
 mod values;
 mod write;
 
+pub use build::Built;
 pub use parse::parse;
 
 use crate::math::Vec3;
