@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 12] = [
+pub const SHADERS: [(&str, &[u8]); 16] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -27,7 +27,16 @@ pub const SHADERS: [(&str, &[u8]); 12] = [
     ("ps_fxaa", shader!("ps_fxaa")),
     ("ps_copy", shader!("ps_copy")),
     ("ps_overlay", shader!("ps_overlay")),
+    ("vs_text", shader!("vs_text")),
+    ("ps_text_zero", shader!("ps_text_zero")),
+    ("ps_text_add", shader!("ps_text_add")),
+    ("ps_text", shader!("ps_text")),
 ];
+
+/// The bytecode of one entry point in [`SHADERS`].
+pub fn bytecode(entry: &str) -> &'static [u8] {
+    SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1
+}
 
 /// Bytes per scene vertex: position then normal, 3 floats each.
 pub const SCENE_STRIDE: u32 = 24;
@@ -69,7 +78,7 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn new(device: &Device, frame_bytes: usize) -> Result<Self, String> {
-        let code = |entry: &str| SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1;
+        let code = bytecode;
         let vs = |entry: &str| device.vertex_shader(code(entry));
         let ps = |entry: &str| device.pixel_shader(code(entry));
         // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s). Slot 2: UVs.
@@ -122,7 +131,7 @@ impl Pipeline {
 }
 
 /// A per-vertex input element; `name` ends with a NUL byte.
-fn element(name: &'static [u8], index: u32, format: u32, slot: u32, offset: u32) -> InputElementDesc {
+pub fn element(name: &'static [u8], index: u32, format: u32, slot: u32, offset: u32) -> InputElementDesc {
     InputElementDesc {
         semantic_name: name.as_ptr() as *const c_char,
         semantic_index: index,

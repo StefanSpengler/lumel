@@ -12,6 +12,8 @@
 //! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 5. overlay: the boxes and labels, if on
 //!
+//! Text goes on afterwards when the caller asks ([`GpuRenderer::draw_text`], `text.rs`).
+//!
 //! The CPU renderer stays the exact reference: the same scene, camera and
 //! settings give a picture within a few levels of it (tests/gpu.rs). Every
 //! pass is timed on the card ([`GpuRenderer::times`]). Windows only.
@@ -23,6 +25,7 @@ mod meshes;
 mod overlay;
 mod pipeline;
 mod targets;
+mod text;
 mod textures;
 mod timer;
 
@@ -66,6 +69,8 @@ pub struct GpuRenderer {
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
     upload: Option<(Texture2d, ShaderView, u32, u32)>,
+    /// Made the first time text is drawn.
+    text: Option<text::GpuText>,
     adapter: String,
     software: bool,
 }
@@ -120,6 +125,7 @@ impl GpuRenderer {
             cull: true,
             overlay: None,
             upload: None,
+            text: None,
             pipe,
             adapter,
             software,
@@ -305,6 +311,25 @@ impl GpuRenderer {
         self.post(Post::Upload);
         self.ctx.ps_shader_views(0, &[None, None]);
         Ok(())
+    }
+
+    /// Draws text over the output's finished picture (after [`GpuRenderer::render`]
+    /// or [`GpuRenderer::show_pixels`], before [`GpuRenderer::present`]): the
+    /// same pixels as `Renderer::draw_text` (the rule is in `text::draw`).
+    pub fn draw_text(
+        &mut self,
+        glyphs: &mut crate::text::Glyphs,
+        items: &[crate::text::TextDraw],
+    ) -> Result<(), String> {
+        if self.text.is_none() {
+            self.text = Some(text::GpuText::new(&self.device)?);
+        }
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        // The output is always the size of the scene targets (see `resize`).
+        let size = (self.scene_targets.width, self.scene_targets.height);
+        let states = (&self.pipe.cull_none, &self.pipe.depth_off);
+        let text = self.text.as_mut().expect("made above");
+        text.draw(&self.device, &self.ctx, (output.texture(), output.view()), size, states, glyphs, items)
     }
 
     /// Waits until the window can take another frame (at most 100 ms), so the

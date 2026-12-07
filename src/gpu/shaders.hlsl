@@ -459,3 +459,44 @@ OverlayVertex vs_overlay(float4 pos : POSITION, float3 color : COLOR) {
 float4 ps_overlay(OverlayVertex i) : SV_Target {
     return float4(i.color, 1.0);
 }
+
+// ---- text/draw.rs: glyph quads blended in the same integer math ----
+// Per draw: ps_text_zero clears its quads in the coverage target, ps_text_add
+// adds each glyph's atlas texels there (additive blending of whole numbers in
+// a float target: exact), then ps_text blends over a copy of the picture.
+
+Texture2D<uint> text_atlas : register(t18);
+Texture2D<float> text_coverage : register(t19);
+Texture2D<float4> text_under : register(t20);
+
+struct TextVertex {
+    float4 pos : SV_Position;
+    nointerpolation int2 to_atlas : ATLAS; // atlas texel = pixel + to_atlas
+    nointerpolation uint color : COLOR;    // 0xAARRGGBB: opacity, then the color
+};
+
+TextVertex vs_text(float2 pos : POSITION, int2 to_atlas : ATLAS, uint color : COLOR) {
+    TextVertex o;
+    o.pos = float4(pos, 0.0, 1.0);
+    o.to_atlas = to_atlas;
+    o.color = color;
+    return o;
+}
+
+float ps_text_zero(TextVertex i) : SV_Target {
+    return 0.0;
+}
+
+float ps_text_add(TextVertex i) : SV_Target {
+    return (float)text_atlas.Load(int3(int2(i.pos.xy) + i.to_atlas, 0));
+}
+
+float4 ps_text(TextVertex i) : SV_Target {
+    int2 p = int2(i.pos.xy);
+    uint sum = min(255u, (uint)text_coverage.Load(int3(p, 0)));
+    uint k = (sum * (i.color >> 24) + 127u) / 255u;
+    uint3 c = uint3((i.color >> 16) & 255u, (i.color >> 8) & 255u, i.color & 255u);
+    uint3 d = (uint3)round(text_under.Load(int3(p, 0)).rgb * 255.0);
+    uint3 o = (c * k + d * (255u - k) + 127u) / 255u;
+    return float4(float3(o) / 255.0, 1.0);
+}

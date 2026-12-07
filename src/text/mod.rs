@@ -30,6 +30,7 @@ mod draw;
 pub mod shape;
 
 pub use atlas::{Atlas, Entry, Glyphs};
+pub(crate) use draw::clip;
 pub use draw::{draw, quads, Quad, TextDraw};
 pub use shape::MISSING;
 

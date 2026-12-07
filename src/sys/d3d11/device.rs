@@ -100,15 +100,16 @@ impl Device {
     }
 
     /// A 2D texture, optionally filled from `data` with `pitch` bytes per row
-    /// (one level, 4-byte pixels).
+    /// (one level, 4-byte pixels, or 1-byte for `FORMAT_R8_UINT`).
     pub fn texture2d(&self, desc: &Texture2dDesc, data: Option<(&[u8], u32)>) -> Result<Texture2d, String> {
         if let Some((d, pitch)) = data {
             // Direct3D reads `height` rows of `width` pixels from `data`; make sure they are there.
-            let row = desc.width as usize * 4;
+            let texel = if desc.format == FORMAT_R8_UINT { 1 } else { 4 };
+            let row = desc.width as usize * texel;
             let needed = (desc.height as usize).saturating_sub(1) * pitch as usize + row;
-            let four_bytes = [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT].contains(&desc.format);
-            if !four_bytes || desc.mip_levels != 1 || desc.array_size != 1 || (pitch as usize) < row || d.len() < needed
-            {
+            let known =
+                [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT, FORMAT_R8_UINT].contains(&desc.format);
+            if !known || desc.mip_levels != 1 || desc.array_size != 1 || (pitch as usize) < row || d.len() < needed {
                 return Err(format!("CreateTexture2D: the data doesn't fit a {}x{} texture", desc.width, desc.height));
             }
         }
