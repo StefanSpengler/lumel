@@ -34,7 +34,8 @@ impl Settings {
     /// Steps of 0.35 m, slopes up to 50 degrees, the ground felt 0.05 m down.
     pub const DEFAULT: Settings = Settings { step_height: 0.35, walkable: 0.642_787_6, probe: 0.05 };
 
-    /// How far [`stick`] reaches down after a sideways move of `across` metres.
+    /// How far the body sticks to the ground down a step or slope after a
+    /// sideways move of `across` metres: a step plus the steepest walkable slope's drop.
     pub fn stick_reach(&self, across: f32) -> f32 {
         let w = self.walkable;
         self.step_height + across * (1.0 - w * w).max(0.0).sqrt() / w
