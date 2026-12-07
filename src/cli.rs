@@ -40,12 +40,13 @@ usage:
                                    to a WAV file; one JSON line with its loudness and hash
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
   lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
-                                   line; exit code 1 if any is an error (also FILE.ui)
+                                   line; exit code 1 if any is an error (also FILE.ui, FILE.script)
   lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
                                    (also FILE.ui)
   lumel help                      show this text
   lumel help level|ui|play        every line a level file, UI file or play script can have:
                                    its words, ranges and meaning
+  lumel help script               the game-rules language: keywords, built-ins, events
 
 options:
   --size WxH          image size (default 1280x720)
@@ -137,7 +138,7 @@ pub enum Command {
 }
 
 /// The file formats `lumel help TOPIC` describes.
-pub const HELP_TOPICS: [&str; 3] = ["level", "ui", "play"];
+pub const HELP_TOPICS: [&str; 4] = ["level", "ui", "play", "script"];
 
 /// What `lumel help` prints: the usage, or every line of one file format,
 /// from the tables next to each parser.
@@ -146,6 +147,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("level") => lumel::level::help::text(),
         Some("ui") => lumel::ui::help::text(),
         Some("play") => lumel::control::help::text(),
+        Some("script") => lumel::script::help::text(),
         _ => USAGE.to_string(),
     }
 }
@@ -651,7 +653,7 @@ mod tests {
             let text = help_text(Some(topic));
             assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
         }
-        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, play, got 'sky'"));
+        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, play, script, got 'sky'"));
         assert!(parse_str("help level ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
     }

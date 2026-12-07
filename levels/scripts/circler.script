@@ -1,0 +1,20 @@
+-- A platform that circles where it started, facing the way it goes;
+-- holding jump doubles its speed. Attach it to the platform object.
+
+local centre = nil
+local radius = 3
+local angle = 0
+
+function on_start()
+  centre = self.at
+end
+
+function on_step()
+  local speed = 0.02
+  if held("jump") then
+    speed = speed * 2
+  end
+  angle = angle + speed
+  self.at = centre + vec(cos(angle) * radius, 0, sin(angle) * radius)
+  self.turn = vec(0, -angle * 180 / pi, 0)
+end

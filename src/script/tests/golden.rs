@@ -190,3 +190,59 @@ fn printing_functions_and_text_nesting() {
     let src = "function f() end\nprint(f, [\"a\", f], str({x = vec(1, 2, 3)}))";
     assert_eq!(run(src), "function f [\"a\", function f] {x = vec(1, 2, 3)}");
 }
+
+/// Runs an example from levels/scripts for `steps` steps, attached to `me`,
+/// with `events` (step, event, object name) along the way; the log.
+fn play(source: &str, me: Option<&str>, steps: u64, events: &[(u64, &str, &str)]) -> String {
+    let mut w = world();
+    w.add("exit");
+    let me = me.and_then(|name| w.find(name));
+    let mut s = Script::new(super::program(source), me);
+    s.start(&mut w, super::BUDGET).unwrap();
+    s.handle("start", &[], &mut w, super::BUDGET).unwrap();
+    for step in 1..=steps {
+        w.step = step;
+        if step == 1 {
+            w.held.push("jump".into());
+        }
+        for (_, event, name) in events.iter().filter(|e| e.0 == step) {
+            let arg = Value::Obj(w.find(name).unwrap());
+            s.handle(event, &[arg], &mut w, super::BUDGET).unwrap_or_else(|e| panic!("{e}"));
+        }
+        s.handle("step", &[], &mut w, super::BUDGET).unwrap_or_else(|e| panic!("{e}"));
+    }
+    w.text()
+}
+
+#[test]
+fn the_example_scripts_run() {
+    let door = play(
+        include_str!("../../../levels/scripts/door.script"),
+        Some("door"),
+        400,
+        &[(10, "touched", "coin"), (20, "touched", "player"), (30, "touched", "player")],
+    );
+    let lines: Vec<&str> = door.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "> set door.at = vec(0, 2.5, 0) over 0.6 out",
+            "> emit door_opened(door)",
+            "> set door.at = vec(0, 0, 0) over 0.6 in"
+        ]
+    );
+
+    let touches: Vec<(u64, &str, &str)> = (1..=10).map(|i| (i * 7, "collected", "coin")).collect();
+    let coins = play(include_str!("../../../levels/scripts/coins.script"), None, 600, &touches);
+    assert!(coins.starts_with("coins: 1 of 10\ncoins: 2 of 10"), "{coins}");
+    assert!(
+        coins.contains("coins: 10 of 10\n> set exit.visible = true over 0.5 linear\n> emit all_coins()"),
+        "{coins}"
+    );
+    assert_eq!(coins.matches("> spawn coin").count(), 2, "a coin every 300 steps: {coins}");
+
+    let circler = play(include_str!("../../../levels/scripts/circler.script"), Some("door"), 3, &[]);
+    // Jump is held, so it turns 0.04 radians a step: 3 cos(0.04) = 2.9976...
+    assert!(circler.starts_with("> set door.at = vec(2.9976003199829337, 0, 0.11996800255990248)"), "{circler}");
+    assert_eq!(circler.lines().count(), 6, "at and turn each step: {circler}");
+}

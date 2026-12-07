@@ -1,0 +1,25 @@
+-- A level's rules for a coin hunt: count what the player collects, put a
+-- new coin at a random spot every five seconds, and show the exit once
+-- ten are collected. Attach it to the level.
+
+local goal = 10
+local collected = 0
+local spots = [vec(-4, 1, 0), vec(0, 1, -4), vec(4, 1, 0), vec(0, 1, 4)]
+
+function on_collected(item)
+  collected = collected + 1
+  print("coins: " .. collected .. " of " .. goal)
+  if collected == goal then
+    local exit = find("exit")
+    if exit != nil then
+      set(exit, "visible", true, 0.5)
+    end
+    emit("all_coins")
+  end
+end
+
+function on_step()
+  if step() % 300 == 0 then
+    spawn("coin", spots[random_int(1, len(spots))])
+  end
+end

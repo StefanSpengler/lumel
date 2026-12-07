@@ -1,0 +1,26 @@
+-- A door that slides up when the player touches it and closes again
+-- three seconds later. Attach it to the door object.
+
+local open_for = 3 * 60 -- steps it stays open (60 steps a second)
+local opened_at = nil -- the step it opened, nil while closed
+local closed_at = nil -- where it stands when closed
+
+function on_start()
+  closed_at = self.at
+end
+
+function on_touched(other)
+  if other.name != "player" or opened_at != nil then
+    return
+  end
+  opened_at = step()
+  set(self, "at", closed_at + vec(0, 2.5, 0), 0.6, "out")
+  emit("door_opened", self)
+end
+
+function on_step()
+  if opened_at != nil and step() - opened_at >= open_for then
+    set(self, "at", closed_at, 0.6, "in")
+    opened_at = nil
+  end
+end

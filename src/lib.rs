@@ -40,6 +40,7 @@
 //!   and the shader compiler (Windows)
 //! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
 //!   next to its parser
+//! - [`script`] game rules in `.script` files: the language, its check and its VM
 //!
 //! Each module's own doc (its `mod.rs`, or the file) says what it owns, lists
 //! its files, and holds its notes and recipes ("# How to ..."). The binary
@@ -55,7 +56,8 @@
 //! `sys` and `help` import nothing from the crate, except that `texture` also
 //! imports `png`; `text` imports only `font`. `audio` imports only `math`
 //! and `help` (and `sys` for its device), so any module may import it
-//! (`level` and `ui` do, for the `sound` line). Any module may import `help`.
+//! (`level` and `ui` do, for the `sound` line). `script` imports only `help`
+//! (the world reaches it through its `Host` trait). Any module may import `help`.
 //! Tests may import anything.
 //!
 //! # Same input, same pixels
@@ -123,6 +125,9 @@
 //!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).
 //! - `camera.lvl` (every camera mode on one walk: shoulder, tunnel pull-in, a
 //!   room's fixed camera, a top-down plaza) and `camera-run.txt` (pinned).
+//! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that
+//!   `check` passes (`tests/script_cli.rs`) and that run in the fake world
+//!   (`script` tests).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

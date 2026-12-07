@@ -1,13 +1,15 @@
-//! The `check` and `format` commands on level files and UI files (by the
-//! `.ui` ending), one JSON line each. `check` lists every problem (line,
-//! kind, what, fix) and exits 1 if any is an error; a level's check also
-//! lists the problems of its UI files, at its `ui` line. `format` rewrites a
-//! file in the fixed order, refusing one with errors (it couldn't be written
-//! back faithfully).
+//! The `check` and `format` commands on level files, UI files and scripts
+//! (by the `.ui` and `.script` endings), one JSON line each. `check` lists
+//! every problem (line, kind, what, fix) and exits 1 if any is an error; a
+//! level's check also lists the problems of its UI files, at its `ui` line;
+//! a script is checked against the world's names (`script::host::DRAFT`
+//! until the game's property table joins). `format` rewrites a level or UI
+//! file in the fixed order, refusing one with errors (it couldn't be
+//! written back faithfully).
 
 use crate::json::{self, JsonLine};
 use lumel::level::{self, Problem};
-use lumel::ui;
+use lumel::{script, ui};
 
 /// The UI actions a level's `bind` lines run, read as the UI reads them,
 /// with the screens they name looked for in the level's UI files.
@@ -39,9 +41,20 @@ fn is_ui(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".ui")
 }
 
+fn is_script(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".script")
+}
+
 /// Prints every problem in the file at `path`; `Err` (exit 1) if any is an error.
 pub fn check(path: &str) -> Result<(), String> {
-    let (count_key, count, problems) = if is_ui(path) {
+    let (count_key, count, problems) = if is_script(path) {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("can't read script {path}: {e}"))?;
+        let problems = script::check(&text, &script::host::DRAFT)
+            .into_iter()
+            .map(|p| Problem { line: p.line, kind: p.kind, what: p.what, fix: p.fix, error: p.error })
+            .collect();
+        ("lines", text.lines().count(), problems)
+    } else if is_ui(path) {
         let (file, problems) = ui::read(path)?;
         ("elements", file.elements.len(), problems)
     } else {
@@ -79,6 +92,9 @@ pub fn check(path: &str) -> Result<(), String> {
 
 /// Rewrites the file at `path` in the fixed order (only if that changes it).
 pub fn format(path: &str) -> Result<(), String> {
+    if is_script(path) {
+        return Err(format!("format rewrites level and UI files, not scripts ({path})"));
+    }
     let what = if is_ui(path) { "UI file" } else { "level" };
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {what} {path}: {e}"))?;
     let (formatted, count_key, count, problems) = if is_ui(path) {
