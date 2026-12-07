@@ -21,6 +21,7 @@
 //!   their scene and cameras
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
 //! - [`png`]    saving and reading pictures
+//! - [`texture`] images on surfaces: importing a PNG as a mip chain
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
 //! - `gpu`      the graphics card renderer (Windows): the same frame as `render`,
@@ -47,3 +48,4 @@ pub mod render;
 pub mod scene;
 #[cfg(windows)]
 pub mod sys;
+pub mod texture;
