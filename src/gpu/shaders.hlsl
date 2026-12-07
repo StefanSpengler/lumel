@@ -2,8 +2,9 @@
 // colors and anti-aliasing are the CPU renderer's, written again in HLSL:
 // src/render/shading.rs, sky.rs, color.rs, shadow.rs, debug.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
-// The constant buffer layouts match FrameConstants and ObjectConstants in
-// src/gpu/constants.rs byte for byte.
+// The Frame constant buffer and the Instance input match FrameConstants and
+// Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
+// each instance brings its own placement and material (see Instance).
 
 cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
@@ -19,13 +20,25 @@ cbuffer Frame : register(b0) {
     float3 ray_up;         float frame_pad;
 };
 
-cbuffer Object : register(b1) {
-    row_major float4x4 model;
-    row_major float4x4 normal_mat;
+// One drawn object, read per instance from the instance buffer.
+struct Instance {
+    float4 model0 : MODEL0;      // the model matrix's top three rows
+    float4 model1 : MODEL1;
+    float4 model2 : MODEL2;
+    float4 normal0 : NORMALMAT0; // xyz: the normal matrix's rows; w: specular, shininess, reflectivity
+    float4 normal1 : NORMALMAT1;
+    float4 normal2 : NORMALMAT2;
+    float4 albedo : ALBEDO;      // w: checker tile (0 = none)
+    float4 checker : CHECKER;    // the checker's second color
+    float4 pick : PICK;          // the objects debug view's color
+};
+
+// An object's surface, handed from the vertex to the pixel shader unchanged.
+struct Material {
     float3 albedo;         float specular;
     float3 checker_color;  float checker_tile;
     float3 object_color;   float shininess;
-    float reflectivity;    float3 object_pad;
+    float reflectivity;
 };
 
 Texture2D<float> shadow_map : register(t0);
@@ -104,17 +117,17 @@ float shadow_lit(float3 world, float3 n) {
 
 // ---- shading.rs ----
 
-float3 albedo_at(float3 p) {
-    if (checker_tile > 0.0) {
-        int cell = (int)floor(p.x / checker_tile) + (int)floor(p.z / checker_tile);
+float3 albedo_at(float3 p, Material m) {
+    if (m.checker_tile > 0.0) {
+        int cell = (int)floor(p.x / m.checker_tile) + (int)floor(p.z / m.checker_tile);
         if ((cell & 1) == 1) {
-            return checker_color;
+            return m.checker_color;
         }
     }
-    return albedo;
+    return m.albedo;
 }
 
-float3 shade(float3 world, float3 normal) {
+float3 shade(float3 world, float3 normal, Material m) {
     float3 n = normalize(normal);
     float3 to_eye = eye - world;
     float dist = max(length(to_eye), 1e-6);
@@ -125,16 +138,16 @@ float3 shade(float3 world, float3 normal) {
 
     float3 sky_ambient = lerp(horizon, zenith, 0.5);
     float3 fill = lerp(ground_bounce, sky_ambient, n.y * 0.5 + 0.5) * ambient;
-    float3 diffuse = albedo_at(world) * (fill + sun_color * (n_dot_l * sun));
+    float3 diffuse = albedo_at(world, m) * (fill + sun_color * (n_dot_l * sun));
 
     float3 half_dir = normalize(sun_dir + v);
-    float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), shininess) * specular * sun);
+    float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), m.shininess) * m.specular * sun);
 
     float3 color = diffuse + highlight;
-    if (reflectivity > 0.0) {
+    if (m.reflectivity > 0.0) {
         float g = 1.0 - max(dot(n, v), 0.0);
         float grazing = g * g * g * g * g;
-        float fresnel = reflectivity + (1.0 - reflectivity) * grazing;
+        float fresnel = m.reflectivity + (1.0 - m.reflectivity) * grazing;
         color = color * (1.0 - fresnel) + sky_color(reflect(-v, n)) * fresnel;
     }
 
@@ -153,29 +166,55 @@ struct SceneOut {
     float4 clip : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
+    nointerpolation float4 albedo : ALBEDO;      // w: checker tile
+    nointerpolation float4 checker : CHECKER;    // w: specular
+    nointerpolation float4 pick : PICK;          // w: shininess
+    nointerpolation float reflectivity : REFLECTIVITY;
 };
 
-SceneOut vs_scene(SceneIn i) {
-    SceneOut o;
-    float4 world = mul(model, float4(i.pos, 1.0));
-    o.world = world.xyz;
-    o.normal = mul((float3x3)normal_mat, i.normal);
-    o.clip = to_d3d_clip(mul(view_proj, world));
-    return o;
+// The model matrix (its last row is always 0, 0, 0, 1) applied to a point.
+float4 place(Instance o, float3 p) {
+    float4 q = float4(p, 1.0);
+    return float4(dot(o.model0, q), dot(o.model1, q), dot(o.model2, q), 1.0);
 }
 
-float4 vs_shadow(SceneIn i) : SV_Position {
-    return to_d3d_clip(mul(light_vp, mul(model, float4(i.pos, 1.0))));
+SceneOut vs_scene(SceneIn i, Instance o) {
+    SceneOut s;
+    float4 world = place(o, i.pos);
+    s.world = world.xyz;
+    s.normal = float3(dot(o.normal0.xyz, i.normal), dot(o.normal1.xyz, i.normal), dot(o.normal2.xyz, i.normal));
+    s.clip = to_d3d_clip(mul(view_proj, world));
+    s.albedo = o.albedo;
+    s.checker = float4(o.checker.xyz, o.normal0.w);
+    s.pick = float4(o.pick.xyz, o.normal1.w);
+    s.reflectivity = o.normal2.w;
+    return s;
+}
+
+float4 vs_shadow(SceneIn i, Instance o) : SV_Position {
+    return to_d3d_clip(mul(light_vp, place(o, i.pos)));
+}
+
+Material material_of(SceneOut i) {
+    Material m;
+    m.albedo = i.albedo.xyz;
+    m.checker_tile = i.albedo.w;
+    m.checker_color = i.checker.xyz;
+    m.specular = i.checker.w;
+    m.object_color = i.pick.xyz;
+    m.shininess = i.pick.w;
+    m.reflectivity = i.reflectivity;
+    return m;
 }
 
 float4 ps_lit(SceneOut i) : SV_Target {
-    return float4(encode(shade(i.world, i.normal)), 1.0);
+    return float4(encode(shade(i.world, i.normal, material_of(i))), 1.0);
 }
 
 // debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.
 float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);
-    float3 c = object_color;
+    float3 c = i.pick.xyz;
     if (mode == 1) {
         c = 1.0 / (1.0 + length(i.world - eye) / DEPTH_HALF_GRAY);
     } else if (mode == 2) {

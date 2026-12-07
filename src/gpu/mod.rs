@@ -1,9 +1,12 @@
 //! The graphics card renderer: draws the same picture as [`crate::render::Renderer`]
 //! with Direct3D 11, so the processor only says what to draw.
 //!
-//! One frame, in order (GPU passes; the CPU only fills two small buffers):
-//! 1. shadows: the scene's depth seen from the sun, into a 2048x2048 map
-//! 2. scene: every object, lit by `shaders.hlsl` (or a debug view), with depth
+//! One frame, in order. First the CPU culls: it picks the objects each pass
+//! can see, groups them by mesh and uploads their placement and material in
+//! one buffer (`instances.rs`). Then the GPU passes, one instanced draw per
+//! mesh and pass:
+//! 1. shadows: the depth of the casters in the sun's shadow box, into a 2048x2048 map
+//! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` (or a debug view)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
 //! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 5. overlay: the boxes and labels, if on
@@ -13,6 +16,8 @@
 //! pass is timed on the card ([`GpuRenderer::times`]). Windows only.
 
 mod constants;
+mod cull;
+mod instances;
 mod meshes;
 mod overlay;
 mod pipeline;
@@ -20,15 +25,16 @@ mod targets;
 mod timer;
 
 use crate::camera::Camera;
-use crate::math::Mat4;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
 use crate::render::{FrameStats, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::{self, STATUS_OCCLUDED};
-use constants::{bytes_of, FrameConstants, FrameInputs, ObjectConstants, ShadowSetup};
+use constants::{bytes_of, FrameConstants, FrameInputs, ShadowSetup};
+use cull::Frustum;
+use instances::{Batch, Instances, Views, INSTANCE_STRIDE};
 use meshes::Meshes;
-use pipeline::{Pipeline, OVERLAY_STRIDE, SCENE_STRIDE};
+use pipeline::{Pipeline, INSTANCE_SLOT, OVERLAY_STRIDE, SCENE_STRIDE};
 use std::ffi::c_void;
 use targets::{Output, SceneTargets, ShadowTarget};
 use timer::Timer;
@@ -51,6 +57,8 @@ pub struct GpuRenderer {
     shadow: ShadowTarget,
     output: Option<Output>,
     meshes: Meshes,
+    instances: Instances,
+    cull: bool,
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
     upload: Option<(Texture2d, ShaderView, u32, u32)>,
@@ -95,8 +103,7 @@ impl GpuRenderer {
         assert!(width > 0 && height > 0, "the picture needs at least one pixel");
         let (device, ctx, software) = open_device(options)?;
         let adapter = dxgi::adapter_name(&device).map(|(name, _)| name).unwrap_or_else(|_| "unknown".to_string());
-        let pipe =
-            Pipeline::new(&device, std::mem::size_of::<FrameConstants>(), std::mem::size_of::<ObjectConstants>())?;
+        let pipe = Pipeline::new(&device, std::mem::size_of::<FrameConstants>())?;
         Ok(GpuRenderer {
             settings,
             scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
@@ -104,6 +111,8 @@ impl GpuRenderer {
             output: Some(output(&device)?),
             timer: Timer::new(&device)?,
             meshes: Meshes::default(),
+            instances: Instances::default(),
+            cull: true,
             overlay: None,
             upload: None,
             pipe,
@@ -150,6 +159,13 @@ impl GpuRenderer {
         self.timer.take_average()
     }
 
+    /// Culling (on unless turned off) skips objects wholly outside the
+    /// camera's view or the sun's shadow box. Off draws every object: the
+    /// same picture, slower; for tests and for measuring what culling saves.
+    pub fn set_culling(&mut self, on: bool) {
+        self.cull = on;
+    }
+
     /// Errors and warnings from the debug layer since the last call (empty without it).
     pub fn debug_messages(&self) -> Vec<String> {
         self.device.messages()
@@ -160,13 +176,15 @@ impl GpuRenderer {
     /// so those are 0 in the stats; `ms` is the newest finished frame's times.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Result<FrameStats, String> {
         self.meshes.sync(&self.device, scene)?;
-        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
         let shadow = self.settings.shadows.then(|| {
             let (light_vp, bias) = sun_projection(&scene.env);
             ShadowSetup { light_vp, bias, size: self.shadow.size as usize }
         });
+        let sun = shadow.as_ref().map(|s| Frustum::new(&s.light_vp));
+        let views = Views { camera: &Frustum::new(&view_proj), sun: sun.as_ref(), cull: self.cull };
+        self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, time, views)?;
         let view = self.settings.view;
         let inputs = FrameInputs {
             env: &scene.env,
@@ -180,11 +198,14 @@ impl GpuRenderer {
         ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
         self.timer.begin(ctx)?;
         ctx.ps_shader_views(0, &[None, None]);
-        ctx.vs_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
-        ctx.ps_constant_buffers(0, &[&self.pipe.frame, &self.pipe.object]);
+        ctx.vs_constant_buffers(0, &[&self.pipe.frame]);
+        ctx.ps_constant_buffers(0, &[&self.pipe.frame]);
         ctx.input_layout(Some(&self.pipe.scene_layout));
         ctx.topology(TOPOLOGY_TRIANGLELIST);
         ctx.blend_state(None);
+        if let Some(buffer) = self.instances.buffer() {
+            ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
+        }
 
         // 1. Shadows.
         if shadow.is_some() {
@@ -195,9 +216,7 @@ impl GpuRenderer {
             ctx.depth_state(&self.pipe.depth_write);
             ctx.vs_shader(&self.pipe.vs_shadow);
             ctx.ps_shader(None);
-            for (i, object) in scene.objects.iter().enumerate().filter(|(_, o)| o.casts_shadow) {
-                self.draw_object(i, &models[i], object)?;
-            }
+            self.instances.shadow.iter().for_each(|b| self.draw_batch(b));
         }
         self.timer.mark(&self.ctx, 1);
 
@@ -212,9 +231,7 @@ impl GpuRenderer {
         ctx.vs_shader(&self.pipe.vs_scene);
         ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
         ctx.ps_shader_views(0, &[shadow.as_ref().map(|_| &self.shadow.view)]);
-        for (i, object) in scene.objects.iter().enumerate() {
-            self.draw_object(i, &models[i], object)?;
-        }
+        self.instances.scene.iter().for_each(|b| self.draw_batch(b));
         self.timer.mark(&self.ctx, 2);
 
         // 3. The sky, where nothing was drawn (debug views keep black).
@@ -243,7 +260,7 @@ impl GpuRenderer {
         self.timer.mark(&self.ctx, 4);
         self.timer.end(&self.ctx);
 
-        let triangles = scene.triangle_count();
+        let triangles = self.instances.triangles;
         Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
     }
 
@@ -331,13 +348,12 @@ impl GpuRenderer {
         Ok(())
     }
 
-    fn draw_object(&self, index: usize, model: &Mat4, object: &crate::scene::Object) -> Result<(), String> {
-        let Some(mesh) = &self.meshes.meshes[object.mesh.index()] else { return Ok(()) };
-        self.ctx.write_buffer(&self.pipe.object, bytes_of(&ObjectConstants::new(object, index, model)))?;
+    /// One instanced draw: every object of one mesh in one pass.
+    fn draw_batch(&self, batch: &Batch) {
+        let mesh = self.meshes.meshes[batch.mesh].as_ref().expect("only meshes with triangles are batched");
         self.ctx.vertex_buffer(0, &mesh.vertices, SCENE_STRIDE);
         self.ctx.index_buffer(&mesh.indices, FORMAT_R32_UINT);
-        self.ctx.draw_indexed(mesh.index_count, 0, 0);
-        Ok(())
+        self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start);
     }
 
     /// A screen-sized pass from a texture into the output.

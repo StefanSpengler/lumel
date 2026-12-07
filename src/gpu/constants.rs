@@ -1,6 +1,7 @@
 //! What the shaders read each frame and each object: Rust mirrors of the
-//! `Frame` and `Object` constant buffers in `shaders.hlsl`, byte for byte
-//! (16-byte rows: a vec3 is followed by one float to fill its row).
+//! `Frame` constant buffer and the per-object `Instance` input in
+//! `shaders.hlsl`, byte for byte (16-byte rows: a vec3 is followed by one
+//! float to fill its row).
 
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
@@ -33,19 +34,21 @@ pub struct FrameConstants {
     pub pad: f32,
 }
 
+/// One drawn object, as the instanced vertex shaders read it (the `Instance`
+/// input in `shaders.hlsl`, every field a float4).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct ObjectConstants {
-    pub model: [f32; 16],
-    pub normal_mat: [f32; 16],
-    pub albedo: [f32; 3],
-    pub specular: f32,
-    pub checker_color: [f32; 3],
-    pub checker_tile: f32,
-    pub object_color: [f32; 3],
-    pub shininess: f32,
-    pub reflectivity: f32,
-    pub pad: [f32; 3],
+pub struct Instance {
+    /// The top three rows of the model matrix (the fourth is always 0, 0, 0, 1).
+    pub model: [[f32; 4]; 3],
+    /// The normal matrix's rows in xyz; w holds specular, shininess and reflectivity.
+    pub normal: [[f32; 4]; 3],
+    /// Base color, then the checker tile size (0 = no checker).
+    pub albedo: [f32; 4],
+    /// The checker's second color, then 0.
+    pub checker: [f32; 4],
+    /// The `objects` debug view's color for this object, then 0.
+    pub object_color: [f32; 4],
 }
 
 /// Where the sun's shadow map is and how deep its bias is (from `render::shadow`).
@@ -94,26 +97,34 @@ impl FrameConstants {
     }
 }
 
-impl ObjectConstants {
-    pub fn new(object: &Object, index: usize, model: &Mat4) -> Self {
-        let n = model.normal_matrix().m;
+/// Where an object is: the rows of [`Instance::model`] and [`Instance::normal`]
+/// (normal w left 0), worked out from its model matrix.
+pub fn placement(model: &Mat4) -> [[f32; 4]; 6] {
+    let (m, n) = (model.m, model.normal_matrix().m);
+    [
+        m[0],
+        m[1],
+        m[2],
+        [n[0][0], n[0][1], n[0][2], 0.0],
+        [n[1][0], n[1][1], n[1][2], 0.0],
+        [n[2][0], n[2][1], n[2][2], 0.0],
+    ]
+}
+
+impl Instance {
+    /// Object number `index` placed by `rows` (from [`placement`]).
+    pub fn new(object: &Object, index: usize, rows: &[[f32; 4]; 6]) -> Self {
         let m = &object.material;
         let rgb = object_color(index);
         let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
-        ObjectConstants {
-            model: flat(model),
-            normal_mat: [
-                n[0][0], n[0][1], n[0][2], 0.0, n[1][0], n[1][1], n[1][2], 0.0, n[2][0], n[2][1], n[2][2], 0.0, 0.0,
-                0.0, 0.0, 1.0,
-            ],
-            albedo: v3(m.color),
-            specular: m.specular,
-            checker_color: m.checker.map_or([0.0; 3], |c| v3(c.color)),
-            checker_tile: m.checker.map_or(0.0, |c| c.tile),
-            object_color: [channel(16), channel(8), channel(0)],
-            shininess: m.shininess,
-            reflectivity: m.reflectivity,
-            pad: [0.0; 3],
+        let with_w = |row: [f32; 4], w: f32| [row[0], row[1], row[2], w];
+        let checker = m.checker.map_or([0.0; 3], |c| v3(c.color));
+        Instance {
+            model: [rows[0], rows[1], rows[2]],
+            normal: [with_w(rows[3], m.specular), with_w(rows[4], m.shininess), with_w(rows[5], m.reflectivity)],
+            albedo: [m.color.x, m.color.y, m.color.z, m.checker.map_or(0.0, |c| c.tile)],
+            checker: [checker[0], checker[1], checker[2], 0.0],
+            object_color: [channel(16), channel(8), channel(0), 0.0],
         }
     }
 }
@@ -152,8 +163,23 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 9 rows of 16 bytes, Object 2 matrices + 4 rows.
+        // shaders.hlsl: Frame is 2 matrices + 9 rows of 16 bytes; Instance is 9 float4s.
         assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 9 * 16);
-        assert_eq!(std::mem::size_of::<ObjectConstants>(), 128 + 4 * 16);
+        assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
+    }
+
+    #[test]
+    fn an_instance_carries_the_model_matrix_normals_and_material() {
+        use crate::scene::{Material, MeshId, Scene};
+        let mut scene = Scene::default();
+        let mesh: MeshId = scene.add_mesh(crate::mesh::Mesh::cube(1.0));
+        let material = Material::checker(Vec3::new(0.1, 0.2, 0.3), Vec3::new(0.4, 0.5, 0.6), 2.0).reflective(0.25);
+        let object = Object::new(mesh, material).at(1.0, 2.0, 3.0).scaled(2.0, 2.0, 2.0);
+        let model = object.model_matrix(0.0);
+        let i = Instance::new(&object, 0, &placement(&model));
+        assert_eq!(i.model[0], [2.0, 0.0, 0.0, 1.0]);
+        assert_eq!(i.model[2], [0.0, 0.0, 2.0, 3.0]);
+        assert_eq!([i.normal[0][3], i.normal[1][3], i.normal[2][3]], [0.04, 8.0, 0.25], "specular, shininess, mirror");
+        assert_eq!((i.albedo, i.checker), ([0.1, 0.2, 0.3, 2.0], [0.4, 0.5, 0.6, 0.0]));
     }
 }

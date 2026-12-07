@@ -9,6 +9,8 @@ pub struct GpuMesh {
     pub vertices: Buffer,
     pub indices: Buffer,
     pub index_count: u32,
+    /// The farthest vertex from the mesh's origin, for culling (`cull::object_radius`).
+    pub radius: f32,
 }
 
 /// `meshes[i]` is the scene's mesh `i`; `None` for an empty mesh.
@@ -50,6 +52,7 @@ impl Meshes {
                 vertices: device.buffer(&vb, Some(&vertices))?,
                 indices: device.buffer(&ib, Some(&indices))?,
                 index_count: mesh.triangles.len() as u32 * 3,
+                radius: mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max),
             }));
         }
         Ok(())

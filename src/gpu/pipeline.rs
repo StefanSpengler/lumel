@@ -1,6 +1,6 @@
 //! Everything the passes bind that never changes: the compiled shaders
 //! (from `shaders.hlsl`), vertex layouts, rasterizer and depth states, and
-//! the two constant buffers. Made once per device.
+//! the frame's constant buffer. Made once per device.
 
 use crate::sys::compiler::compile;
 use crate::sys::d3d11::*;
@@ -12,6 +12,8 @@ const SOURCE: &str = include_str!("shaders.hlsl");
 pub const SCENE_STRIDE: u32 = 24;
 /// Bytes per overlay vertex: clip position (4 floats) then color (3 floats).
 pub const OVERLAY_STRIDE: u32 = 28;
+/// The vertex buffer slot of the instance buffer (slot 0 holds the mesh's vertices).
+pub const INSTANCE_SLOT: u32 = 1;
 
 pub struct Pipeline {
     pub vs_scene: VertexShader,
@@ -35,18 +37,35 @@ pub struct Pipeline {
     pub depth_empty: DepthState,
     pub depth_off: DepthState,
     pub frame: Buffer,
-    pub object: Buffer,
 }
 
 impl Pipeline {
-    pub fn new(device: &Device, frame_bytes: usize, object_bytes: usize) -> Result<Self, String> {
+    pub fn new(device: &Device, frame_bytes: usize) -> Result<Self, String> {
         let vs = |entry: &str| compile(SOURCE, "shaders.hlsl", entry, "vs_5_0");
         let ps = |entry: &str| device.pixel_shader(&compile(SOURCE, "shaders.hlsl", entry, "ps_5_0")?);
         let (scene_code, overlay_code) = (vs("vs_scene")?, vs("vs_overlay")?);
-        let scene_elements =
-            [element(b"POSITION\0", FORMAT_R32G32B32_FLOAT, 0), element(b"NORMAL\0", FORMAT_R32G32B32_FLOAT, 12)];
+        // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s).
+        let vertex = |name: &'static [u8], format, offset| element(name, 0, format, 0, offset);
+        let instance = |name: &'static [u8], index, offset| InputElementDesc {
+            input_slot_class: INPUT_PER_INSTANCE,
+            instance_data_step_rate: 1,
+            ..element(name, index, FORMAT_R32G32B32A32_FLOAT, INSTANCE_SLOT, offset)
+        };
+        let scene_elements = [
+            vertex(b"POSITION\0", FORMAT_R32G32B32_FLOAT, 0),
+            vertex(b"NORMAL\0", FORMAT_R32G32B32_FLOAT, 12),
+            instance(b"MODEL\0", 0, 0),
+            instance(b"MODEL\0", 1, 16),
+            instance(b"MODEL\0", 2, 32),
+            instance(b"NORMALMAT\0", 0, 48),
+            instance(b"NORMALMAT\0", 1, 64),
+            instance(b"NORMALMAT\0", 2, 80),
+            instance(b"ALBEDO\0", 0, 96),
+            instance(b"CHECKER\0", 0, 112),
+            instance(b"PICK\0", 0, 128),
+        ];
         let overlay_elements =
-            [element(b"POSITION\0", FORMAT_R32G32B32A32_FLOAT, 0), element(b"COLOR\0", FORMAT_R32G32B32_FLOAT, 16)];
+            [vertex(b"POSITION\0", FORMAT_R32G32B32A32_FLOAT, 0), vertex(b"COLOR\0", FORMAT_R32G32B32_FLOAT, 16)];
         Ok(Pipeline {
             vs_scene: device.vertex_shader(&scene_code)?,
             vs_shadow: device.vertex_shader(&vs("vs_shadow")?)?,
@@ -66,19 +85,19 @@ impl Pipeline {
             depth_empty: device.depth_state(&depth(true, DEPTH_WRITE_ZERO, COMPARISON_LESS_EQUAL))?,
             depth_off: device.depth_state(&depth(false, DEPTH_WRITE_ZERO, COMPARISON_ALWAYS))?,
             frame: constant_buffer(device, frame_bytes)?,
-            object: constant_buffer(device, object_bytes)?,
         })
     }
 }
 
-fn element(name: &'static [u8], format: u32, offset: u32) -> InputElementDesc {
+/// A per-vertex input element; `name` ends with a NUL byte.
+fn element(name: &'static [u8], index: u32, format: u32, slot: u32, offset: u32) -> InputElementDesc {
     InputElementDesc {
         semantic_name: name.as_ptr() as *const c_char,
-        semantic_index: 0,
+        semantic_index: index,
         format,
-        input_slot: 0,
+        input_slot: slot,
         aligned_byte_offset: offset,
-        input_slot_class: 0,
+        input_slot_class: INPUT_PER_VERTEX,
         instance_data_step_rate: 0,
     }
 }
@@ -112,7 +131,7 @@ fn depth(enable: bool, write: u32, func: u32) -> DepthStencilDesc {
     }
 }
 
-/// A constant buffer the CPU rewrites every frame or draw.
+/// A constant buffer the CPU rewrites every frame.
 fn constant_buffer(device: &Device, bytes: usize) -> Result<Buffer, String> {
     let desc = BufferDesc {
         byte_width: bytes as u32,

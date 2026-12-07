@@ -86,6 +86,69 @@ fn every_view_matches_the_cpu_on_warp() {
 }
 
 #[test]
+fn culling_never_changes_the_picture() {
+    // From inside the world, looking out over it, with its edges in view: most
+    // objects are culled, and many sit right on the edge of a view.
+    for (world, time) in [(STRESS, 3.0), (World::Demo, 7.0)] {
+        let scene = world.build(None);
+        let camera = world.orbit_camera(time);
+        for view in [View::Lit, View::Objects] {
+            let mut culled = open(settings(view, false), false);
+            culled.render(&scene, &camera, time).unwrap();
+            let mut everything = open(settings(view, false), false);
+            everything.set_culling(false);
+            everything.render(&scene, &camera, time).unwrap();
+            let same = culled.pixels().unwrap() == everything.pixels().unwrap();
+            assert!(same, "{} {view:?}: culling changed pixels", world.name());
+        }
+    }
+}
+
+/// Counts the heap allocations each thread makes, to prove a frame makes none.
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            System.alloc(layout)
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout)
+        }
+    }
+
+    /// Allocations made on this thread so far.
+    pub fn allocations() -> usize {
+        ALLOCATIONS.with(|a| a.get())
+    }
+}
+
+#[global_allocator]
+static COUNTING: counting::Counting = counting::Counting;
+
+#[test]
+fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
+    let scene = STRESS.build(None);
+    let mut gpu = open(settings(View::Lit, false), false);
+    gpu.render(&scene, &STRESS.orbit_camera(0.0), 0.0).unwrap();
+    let before = counting::allocations();
+    // All the way round: what is in view changes completely.
+    for i in 1..=60 {
+        let time = i as f32 / 2.0;
+        gpu.render(&scene, &STRESS.orbit_camera(time), time).unwrap();
+    }
+    assert_eq!(counting::allocations() - before, 0, "allocations in 60 frames");
+}
+
+#[test]
 fn the_same_frame_twice_gives_the_same_pixels() {
     let mut gpu = open(settings(View::Lit, true), false);
     let first = gpu_picture(World::Demo, &mut gpu);

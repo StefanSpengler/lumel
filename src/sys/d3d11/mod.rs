@@ -41,6 +41,10 @@ pub const CPU_ACCESS_READ: u32 = 0x20000;
 pub const MAP_READ: u32 = 1;
 pub const MAP_WRITE_DISCARD: u32 = 4;
 
+/// `InputElementDesc::input_slot_class`: per vertex, or per instance (D3D11_INPUT_CLASSIFICATION).
+pub const INPUT_PER_VERTEX: u32 = 0;
+pub const INPUT_PER_INSTANCE: u32 = 1;
+
 pub const TOPOLOGY_LINELIST: u32 = 2;
 pub const TOPOLOGY_TRIANGLELIST: u32 = 4;
 
