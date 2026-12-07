@@ -7,24 +7,39 @@
 //! without testing every one; there are two, [`Bvh`] and [`Grid`], measured
 //! against each other (see `tests/collision_speed.rs`). The tree is the one
 //! to use: it stays fast on worlds of very mixed sizes, where the grid slows
-//! down, and has no cell size to tune.
+//! down, and has no cell size to tune. [`Solids`] puts every solid of a
+//! world in one tree, spinners and movers too.
+//!
+//! On top of those, the walking body's step ([`Body::step`]): carried by a
+//! platform ([`carry()`]), squeezed out, moved and slid ([`slide()`]), steps
+//! climbed and the ground felt for.
 //!
 //! Rules every query keeps: one contact distance, [`CONTACT_EPS`]; ties go to
 //! the earliest hit, then the lowest index; f32 math in a fixed order, no
 //! hashing, nothing that depends on threads. So the same moves give the
 //! same results on any machine.
 
+mod body;
 mod bvh;
+mod carry;
 mod distance;
 mod grid;
 mod push;
+mod slide;
+mod solids;
 mod sweep;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;
 
+pub use body::{Body, Stepped};
 pub use bvh::Bvh;
+pub use carry::{carry, Carry};
 pub use grid::Grid;
 pub use push::{push_out, Squeezed};
+pub use slide::{first_hit, footing, ground, slide, step_up, Near, Pass, Settings, Touched, ITERATIONS};
+pub use solids::{reach, Solids};
 pub use sweep::{sweep, sweep_all, Hit};
 
 use crate::math::{Aabb, Mat4, Vec3};

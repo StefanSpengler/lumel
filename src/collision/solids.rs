@@ -1,0 +1,91 @@
+//! The solid objects of a world, found fast. Every solid gets a box it can
+//! never leave, at any time: its own box if it stands still, a ball around
+//! its centre if it spins, stretched over its whole path if it slides. Those
+//! boxes go in one [`Bvh`] built once per world, so spinners and movers need
+//! no rebuilding. A query asks the tree, then works out the exact shape of
+//! each candidate at the step's time (the caller's job, so a mover started by
+//! a trigger or a removed object is always current). Objects added later
+//! (spawned copies) are kept in a short list tested every time.
+
+use super::{boxes_meet, Broadphase, Bvh, Shape};
+use crate::math::{Aabb, Vec3};
+use crate::scene::Object;
+
+pub struct Solids {
+    /// The slot of each box in the tree, by its position.
+    slots: Vec<u32>,
+    tree: Bvh,
+    /// Solids added after the tree was built, tested on every query.
+    extra: Vec<(u32, Aabb)>,
+    /// Test every solid instead of asking the tree (only to show the tree's worth).
+    every: bool,
+}
+
+/// The box `object` (with mesh box `local`) can never leave.
+pub fn reach(object: &Object, local: Aabb) -> Aabb {
+    let at = |position: Vec3| {
+        if object.spin == Vec3::ZERO {
+            let mut still = object.clone();
+            still.slide = None;
+            still.position = position;
+            return local.transformed(&still.model_matrix(0.0));
+        }
+        // Spinning: every corner stays as far from the centre as it is now.
+        let mut far = 0.0f32;
+        for c in local.corners() {
+            far = far.max((c * object.scale).length());
+        }
+        Aabb::new(position - Vec3::splat(far), position + Vec3::splat(far))
+    };
+    let here = at(object.position);
+    match &object.slide {
+        None => here,
+        Some(slide) => {
+            let there = at(slide.to);
+            Aabb::new(here.min.min(there.min), here.max.max(there.max))
+        }
+    }
+}
+
+impl Solids {
+    /// Solids from their slots and the boxes they never leave ([`reach`]).
+    pub fn new(solids: Vec<(u32, Aabb)>) -> Solids {
+        let slots = solids.iter().map(|(slot, _)| *slot).collect();
+        let boxes = solids.iter().enumerate().map(|(i, (_, b))| (i as u32, *b)).collect();
+        Solids { slots, tree: Bvh::build(boxes), extra: Vec::new(), every: false }
+    }
+
+    /// Adds a solid made after the start (a spawned copy).
+    pub fn add(&mut self, slot: u32, reach: Aabb) {
+        self.extra.push((slot, reach));
+    }
+
+    /// The same solids, but every query tests all of them: the slowdown the
+    /// step-time test plants to show it would notice a broken tree.
+    pub fn testing_every_one(mut self) -> Solids {
+        self.every = true;
+        self
+    }
+
+    /// Every solid whose shape now meets `area`, as (slot, shape), by slot.
+    /// `shape` gives a slot's shape at the step's time, `None` if it is gone.
+    pub fn near(&self, area: &Aabb, shape: &dyn Fn(u32) -> Option<Shape>) -> Vec<(u32, Shape)> {
+        let mut found = Vec::new();
+        if self.every {
+            found.extend(self.slots.iter().copied());
+        } else {
+            self.tree.query(area, &mut found);
+            for i in found.iter_mut() {
+                *i = self.slots[*i as usize];
+            }
+        }
+        found.extend(self.extra.iter().filter(|(_, b)| self.every || boxes_meet(b, area)).map(|(slot, _)| *slot));
+        found.sort_unstable();
+        found.dedup();
+        found
+            .into_iter()
+            .filter_map(|slot| shape(slot).map(|s| (slot, s)))
+            .filter(|(_, s)| boxes_meet(&s.bounds(), area))
+            .collect()
+    }
+}
