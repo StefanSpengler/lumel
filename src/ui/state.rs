@@ -69,6 +69,8 @@ pub enum Request {
     Sensitivity(f32),
     /// The mouse's up and down swapped, from now on.
     InvertY(bool),
+    /// Run this command in the game (`set`, `add`, `play-track`, `stop-track`).
+    Command(crate::control::command::Command),
 }
 
 /// What one step did.
@@ -421,5 +423,6 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
         Action::Camera(name) => out.requests.push(Request::Camera(name.clone())),
         Action::Sensitivity(degrees) => out.requests.push(Request::Sensitivity(*degrees)),
         Action::InvertY(on) => out.requests.push(Request::InvertY(*on)),
+        Action::Do(command) => out.requests.push(Request::Command(command.clone())),
     }
 }

@@ -28,6 +28,8 @@
 //! mouse X Y                     the mouse moves to pixel X Y on the next frame (menus: hover)
 //! click PATH                    on the next frame, click the middle of the UI element PATH
 //! use-camera NAME               the level's camera NAME goes live at the next frame (blending as the level says)
+//! set camera NAME PROPERTY VALUE... [SECONDS]   also add ..., play-track NAME, stop-track NAME:
+//!                               a command runs before the next frame (the forms are in `command`)
 //! ui FILE.ui                    also run this UI file, relative to the script (optional, at the top)
 //! ui-state ...                  the UI's state at the start (recordings: `ui::UiState::to_words`)
 //! expect ...                    what must be true here (see `expect`): score N, gone NAME,
@@ -78,6 +80,8 @@ pub struct Script {
     pub clicks: Vec<(usize, String)>,
     /// `use-camera NAME` lines: the step before which that camera is asked for, and its name.
     pub cameras: Vec<(usize, String)>,
+    /// Command lines (`set`, `add`, `play-track`, `stop-track`): the step before which each runs.
+    pub commands: Vec<(usize, super::command::Command)>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -270,6 +274,11 @@ impl Script {
                     let name = one("one camera name, like use-camera follow")?;
                     script.cameras.push((script.steps.len(), name.to_string()));
                 }
+                "set" | "add" | "play-track" | "stop-track" => {
+                    let command = super::command::Command::parse(&command, args)
+                        .map_err(|(_, what, fix)| at(format!("{what} (fix: {fix})")))?;
+                    script.commands.push((script.steps.len(), command));
+                }
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
                 "ui-state" => script.ui_state = Some(args.join(" ")),
@@ -302,7 +311,7 @@ impl Script {
                     return Err(at(format!(
                     "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
                          world, level, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
-                         ui-state)"
+                         ui-state, set, add, play-track, stop-track)"
                 )))
                 }
             }
@@ -450,6 +459,15 @@ mod tests {
         assert_eq!(s.cameras, [(3, "room".to_string())]);
         assert_eq!(s.expects[0].check, Expect::Camera("room".into()));
         assert!(Script::parse("use-camera\nwait 1").unwrap_err().contains("line 1: use-camera needs one camera name"));
+    }
+
+    #[test]
+    fn commands_land_before_the_next_frame() {
+        let s = Script::parse("wait 2\nset camera follow fov 40 0.5\nplay-track sweep\nwait 1").unwrap();
+        assert_eq!(s.commands.len(), 2);
+        assert_eq!((s.commands[0].0, s.commands[0].1.to_string()), (2, "set camera follow fov 40 0.5".into()));
+        let err = Script::parse("set camera follow fov 400\nwait 1").unwrap_err();
+        assert!(err.starts_with("line 1: fov 400 is out of range (fix: use 1 to 170)"), "{err}");
     }
 
     #[test]

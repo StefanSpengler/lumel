@@ -19,6 +19,8 @@
 //! expect text PATH "TEXT"   the UI element PATH shows TEXT (values filled in;
 //!                       runs of spaces in TEXT read as one)
 //! expect camera NAME    the level's camera NAME is the live one
+//! expect camera NAME PROPERTY VALUE...   camera NAME's property has this value now
+//!                       (numbers within 0.01, degrees for fov and rotate; see `command`)
 //! expect camera-distance MIN MAX   the live camera is MIN to MAX metres from
 //!                       its target (after any pull-in by walls)
 //! expect target-visible nothing solid (and not see-through) is between the
@@ -48,6 +50,8 @@ pub enum Expect {
     /// No voice is playing.
     Silent,
     Camera(String),
+    /// A camera's property is this value (numbers within 0.01, in file units).
+    CameraValue(String, super::command::CameraValue, super::command::Value),
     CameraDistance(f32, f32),
     TargetVisible,
 }
@@ -78,6 +82,9 @@ impl std::fmt::Display for Expect {
             Expect::Sound(cue, n) => write!(f, "expect sound {cue} within {n}"),
             Expect::Silent => write!(f, "expect silent"),
             Expect::Camera(name) => write!(f, "expect camera {name}"),
+            Expect::CameraValue(name, prop, value) => {
+                write!(f, "expect camera {name} {} {}", prop.name(), prop.text(value))
+            }
             Expect::CameraDistance(min, max) => write!(f, "expect camera-distance {min} {max}"),
             Expect::TargetVisible => write!(f, "expect target-visible"),
         }
@@ -125,6 +132,12 @@ impl Expect {
             }
             ("silent", []) => Expect::Silent,
             ("camera", [name]) => Expect::Camera(name.to_string()),
+            ("camera", [name, prop, value @ ..]) => {
+                let p = super::command::CameraValue::from_name(prop)
+                    .ok_or_else(|| format!("expect camera NAME PROPERTY VALUE: a camera has no property '{prop}'"))?;
+                let value = p.read(value).map_err(|(_, what, fix)| format!("expect camera: {what} ({fix})"))?;
+                Expect::CameraValue(name.to_string(), p, value)
+            }
             ("camera-distance", [min, max]) => {
                 let metres = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0);
                 match (metres(min), metres(max)) {
@@ -162,6 +175,9 @@ mod tests {
             "expect sound music within 30",
             "expect silent",
             "expect camera follow",
+            "expect camera follow fov 40",
+            "expect camera follow offset -0.5 1.6 0",
+            "expect camera ride target cart",
             "expect camera-distance 1.5 4",
             "expect target-visible",
         ] {

@@ -207,6 +207,9 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         _ => Err(bad("syntax", format!("{word} takes nothing after it"), format!("write it as {word} alone"))),
     };
     match word.as_str() {
+        "set" | "add" | "play-track" | "stop-track" => {
+            Ok(Action::Do(crate::control::command::Command::parse(&word, rest)?))
+        }
         "show" => screen(Action::Show),
         "hide" => screen(Action::Hide),
         "toggle" => screen(Action::Toggle),
@@ -304,6 +307,7 @@ impl std::fmt::Display for Action {
             Action::Camera(name) => write!(f, "camera {name}"),
             Action::Sensitivity(degrees) => write!(f, "sensitivity {degrees}"),
             Action::InvertY(on) => write!(f, "invert-y {}", if *on { "on" } else { "off" }),
+            Action::Do(command) => write!(f, "{command}"),
         }
     }
 }

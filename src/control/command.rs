@@ -1,0 +1,408 @@
+//! Commands: one line that changes something in the running game, written
+//! the same everywhere it can go. A level object runs it when touched (a
+//! part), a UI button runs it (an action), a play script runs it before a
+//! frame, and an input binding runs it on a key, the wheel or the mouse
+//! (`bind`). The game carries them out (`game::Game::run`).
+//!
+//! ```text
+//! set THING NAME PROPERTY VALUE... [SECONDS]   set a property, blending over SECONDS (eased);
+//!                                              names and on/off switch at once
+//! add THING NAME PROPERTY AMOUNT...            add to a number property (a binding scales it
+//!                                              by wheel notches or mouse counts)
+//! play-track NAME                              start a level's track from its beginning
+//! stop-track NAME                              stop it where it is (its values stay)
+//! ```
+//!
+//! THING is `camera` for now; the form is "set PROPERTY of THING" so
+//! objects, sound and light can take the same lines later. Camera
+//! properties ([`CameraValue`]): fov (degrees), distance, offset RIGHT UP
+//! BACK, rotate YAW PITCH ROLL (degrees), at X Y Z, look X Y Z, smooth,
+//! collide, ease-out, hold, fade-near, target NAME|player, look-at NAME,
+//! turn-with on|off. Numbers stay as written (degrees as degrees), so a
+//! line saves back to the same text.
+
+/// A problem with a command line: (kind, what, fix), like a level file's.
+pub type Wrong = (&'static str, String, String);
+
+fn wrong(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> Wrong {
+    (kind, what.into(), fix.into())
+}
+
+/// What a command does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Thing `name` of `kind` gets `prop` = `value`, blended over `seconds`.
+    Set {
+        kind: Kind,
+        name: String,
+        prop: CameraValue,
+        value: Value,
+        seconds: f32,
+    },
+    /// A number property goes up by `amount` (times the binding's scale).
+    Add {
+        kind: Kind,
+        name: String,
+        prop: CameraValue,
+        amount: [f32; 3],
+    },
+    PlayTrack(String),
+    StopTrack(String),
+}
+
+/// The kind of thing a `set` or `add` changes (the word after it). Only
+/// cameras now; objects, sound and light join here with their own property
+/// tables, and the game routes each kind to its own owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Camera,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 1] = [Kind::Camera];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Camera => "camera",
+        }
+    }
+}
+
+/// A property's value as written.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    /// One or three numbers (unused ones 0).
+    Numbers([f32; 3]),
+    Name(String),
+    Switch(bool),
+}
+
+/// A camera property a command can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraValue {
+    Fov,
+    Distance,
+    Offset,
+    Rotate,
+    At,
+    Look,
+    Smooth,
+    Collide,
+    EaseOut,
+    Hold,
+    FadeNear,
+    Target,
+    LookAt,
+    TurnWith,
+}
+
+/// What kind of value a property takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// `count` numbers, each from `lo` to `hi`.
+    Numbers {
+        count: usize,
+        lo: f32,
+        hi: f32,
+    },
+    Name,
+    Switch,
+}
+
+/// The keywords that start a command.
+pub const KEYWORDS: [&str; 4] = ["set", "add", "play-track", "stop-track"];
+
+/// Longest blend a `set` takes, in seconds.
+pub const MAX_SECONDS: f32 = 600.0;
+
+impl CameraValue {
+    pub const ALL: [CameraValue; 14] = [
+        CameraValue::Fov,
+        CameraValue::Distance,
+        CameraValue::Offset,
+        CameraValue::Rotate,
+        CameraValue::At,
+        CameraValue::Look,
+        CameraValue::Smooth,
+        CameraValue::Collide,
+        CameraValue::EaseOut,
+        CameraValue::Hold,
+        CameraValue::FadeNear,
+        CameraValue::Target,
+        CameraValue::LookAt,
+        CameraValue::TurnWith,
+    ];
+
+    pub fn name(self) -> &'static str {
+        [
+            "fov",
+            "distance",
+            "offset",
+            "rotate",
+            "at",
+            "look",
+            "smooth",
+            "collide",
+            "ease-out",
+            "hold",
+            "fade-near",
+            "target",
+            "look-at",
+            "turn-with",
+        ][self as usize]
+    }
+
+    pub fn from_name(name: &str) -> Option<CameraValue> {
+        CameraValue::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(name))
+    }
+
+    /// The values it takes (the same ranges as the camera block's lines).
+    pub fn shape(self) -> Shape {
+        use CameraValue::*;
+        let n = |count, lo, hi| Shape::Numbers { count, lo, hi };
+        match self {
+            Fov => n(1, 1.0, 170.0),
+            Distance => n(1, 0.0, 1000.0),
+            Offset => n(3, -100.0, 100.0),
+            Rotate => n(3, -360.0, 360.0),
+            At | Look => n(3, -100_000.0, 100_000.0),
+            Smooth | Collide => n(1, 0.0, 10.0),
+            EaseOut | Hold => n(1, 0.0, 60.0),
+            FadeNear => n(1, 0.0, 100.0),
+            Target | LookAt => Shape::Name,
+            TurnWith => Shape::Switch,
+        }
+    }
+
+    /// How many numbers it holds (0 for a name or a switch).
+    pub fn count(self) -> usize {
+        match self.shape() {
+            Shape::Numbers { count, .. } => count,
+            _ => 0,
+        }
+    }
+
+    /// The text of its values, as `set` writes them.
+    pub fn text(self, value: &Value) -> String {
+        match value {
+            Value::Numbers(v) => v[..self.count()].iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(" "),
+            Value::Name(name) => name.clone(),
+            Value::Switch(on) => (if *on { "on" } else { "off" }).into(),
+        }
+    }
+
+    /// Reads its value from `words`, each number checked against its range.
+    pub fn read(self, words: &[&str]) -> Result<Value, Wrong> {
+        self.read_checked(words, true)
+    }
+
+    /// Reads its value from `words`; numbers checked against its range only if `ranged`
+    /// (an amount to add may be anything; the sum is kept in range).
+    pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
+        let usage = || match self.shape() {
+            Shape::Numbers { count: 1, lo, hi } => format!("{} N (from {lo} to {hi})", self.name()),
+            Shape::Numbers { lo, hi, .. } => format!("{} X Y Z (each from {lo} to {hi})", self.name()),
+            Shape::Name => format!("{} NAME", self.name()),
+            Shape::Switch => format!("{} on or {} off", self.name(), self.name()),
+        };
+        let bad = || wrong("syntax", format!("{} needs other values", self.name()), format!("write {}", usage()));
+        match self.shape() {
+            Shape::Numbers { count, lo, hi } => {
+                if words.len() != count {
+                    return Err(bad());
+                }
+                let mut v = [0.0; 3];
+                for (slot, w) in v.iter_mut().zip(words) {
+                    let n = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(bad)?;
+                    if ranged && !(lo..=hi).contains(&n) {
+                        let what = format!("{} {w} is out of range", self.name());
+                        return Err(wrong("out_of_range", what, format!("use {lo} to {hi}")));
+                    }
+                    *slot = n;
+                }
+                Ok(Value::Numbers(v))
+            }
+            Shape::Name if !words.is_empty() => Ok(Value::Name(words.join(" "))),
+            Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("on") => Ok(Value::Switch(true)),
+            Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("off") => Ok(Value::Switch(false)),
+            _ => Err(bad()),
+        }
+    }
+}
+
+impl Command {
+    /// The word it starts with.
+    pub fn keyword(&self) -> &'static str {
+        match self {
+            Command::Set { .. } => "set",
+            Command::Add { .. } => "add",
+            Command::PlayTrack(_) => "play-track",
+            Command::StopTrack(_) => "stop-track",
+        }
+    }
+
+    /// The camera it changes, if any.
+    pub fn camera(&self) -> Option<&str> {
+        match self {
+            Command::Set { kind: Kind::Camera, name, .. } | Command::Add { kind: Kind::Camera, name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The track it starts or stops, if any.
+    pub fn track(&self) -> Option<&str> {
+        match self {
+            Command::PlayTrack(t) | Command::StopTrack(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The object its value names (`set camera C target NAME`, `look-at NAME`), if any.
+    pub fn object(&self) -> Option<&str> {
+        match self {
+            Command::Set { value: Value::Name(name), .. } if !name.eq_ignore_ascii_case("player") => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Reads a command: its keyword (any case) and the words after it.
+    pub fn parse(keyword: &str, args: &[&str]) -> Result<Command, Wrong> {
+        let keyword = keyword.to_ascii_lowercase();
+        let one_name = |what: &str| match args {
+            [name] => Ok(name.to_string()),
+            _ => Err(wrong("syntax", format!("{what} needs one track name"), format!("write {what} NAME"))),
+        };
+        match keyword.as_str() {
+            "play-track" => return one_name("play-track").map(Command::PlayTrack),
+            "stop-track" => return one_name("stop-track").map(Command::StopTrack),
+            "set" | "add" => {}
+            other => {
+                let what = format!("'{other}' is not a command");
+                return Err(wrong("syntax", what, format!("start with one of: {}", KEYWORDS.join(", "))));
+            }
+        }
+        let usage = format!(
+            "write {keyword} camera NAME PROPERTY VALUE...{}",
+            if keyword == "set" { " [SECONDS]" } else { "" }
+        );
+        let [thing, name, prop, rest @ ..] = args else {
+            return Err(wrong("syntax", format!("this {keyword} line doesn't read"), usage));
+        };
+        let kind = Kind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(thing));
+        let Some(kind) = kind else {
+            return Err(wrong("syntax", format!("{keyword} can change a camera, not '{thing}'"), usage));
+        };
+        let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
+        let prop = CameraValue::from_name(prop).ok_or_else(|| {
+            wrong("unknown_property", format!("a camera has no property '{prop}'"), format!("use {}", names.join(", ")))
+        })?;
+        let name = name.to_string();
+        if keyword == "add" {
+            // Amounts may be negative or past the range: only their sum is kept in range.
+            let Value::Numbers(amount) = prop.read_checked(rest, false)? else {
+                let what = format!("add needs a number property, and {} isn't one", prop.name());
+                return Err(wrong("syntax", what, "use set for names and on/off"));
+            };
+            return Ok(Command::Add { kind, name, prop, amount });
+        }
+        let count = prop.count();
+        let (value, seconds) = match rest.len() {
+            n if count > 0 && n == count + 1 => (&rest[..count], Some(rest[count])),
+            _ => (rest, None),
+        };
+        let value = prop.read(value)?;
+        let seconds = match seconds {
+            None => 0.0,
+            Some(s) => s.parse::<f32>().ok().filter(|s| (0.0..=MAX_SECONDS).contains(s)).ok_or_else(|| {
+                wrong("out_of_range", format!("'{s}' is not a blend time"), format!("use 0 to {MAX_SECONDS} seconds"))
+            })?,
+        };
+        Ok(Command::Set { kind, name, prop, value, seconds })
+    }
+
+    /// Reads a whole line ("set camera follow fov 40 0.5").
+    pub fn parse_line(line: &str) -> Result<Command, Wrong> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let Some((keyword, args)) = words.split_first() else {
+            return Err(wrong("syntax", "the command is empty", "write set, add, play-track or stop-track"));
+        };
+        Command::parse(keyword, args)
+    }
+}
+
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Command::Set { kind, name, prop, value, seconds } => {
+                write!(f, "set {} {name} {} {}", kind.name(), prop.name(), prop.text(value))?;
+                if *seconds != 0.0 {
+                    write!(f, " {seconds}")?;
+                }
+                Ok(())
+            }
+            Command::Add { kind, name, prop, amount } => {
+                write!(f, "add {} {name} {} {}", kind.name(), prop.name(), prop.text(&Value::Numbers(*amount)))
+            }
+            Command::PlayTrack(t) => write!(f, "play-track {t}"),
+            Command::StopTrack(t) => write!(f, "stop-track {t}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_form_reads_and_writes_back() {
+        for line in [
+            "set camera follow fov 40 0.5",
+            "set camera follow fov 40",
+            "set camera follow offset -0.5 1.6 0 0.25",
+            "set camera ride target cart",
+            "set camera ride target player",
+            "set camera ride turn-with off",
+            "add camera follow distance -0.5",
+            "add camera follow rotate 0 0 2.5",
+            "play-track sweep",
+            "stop-track sweep",
+        ] {
+            let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            assert_eq!(c.to_string(), line);
+        }
+        let set = Command::parse_line("SET camera f FOV 40 0.5").unwrap();
+        assert_eq!(
+            set,
+            Command::Set {
+                kind: Kind::Camera,
+                name: "f".into(),
+                prop: CameraValue::Fov,
+                value: Value::Numbers([40.0, 0.0, 0.0]),
+                seconds: 0.5
+            }
+        );
+        assert_eq!(Command::parse_line("set camera c look-at statue").unwrap().object(), Some("statue"));
+        assert_eq!(Command::parse_line("set camera c target player").unwrap().object(), None);
+    }
+
+    #[test]
+    fn every_mistake_says_what_and_how_to_fix_it() {
+        for (line, kind) in [
+            ("set camera", "syntax"),
+            ("set light sun fov 40", "syntax"),
+            ("set camera c zoom 2", "unknown_property"),
+            ("set camera c fov 200", "out_of_range"),
+            ("set camera c fov 40 -1", "out_of_range"),
+            ("set camera c fov x", "syntax"),
+            ("set camera c offset 1 2", "syntax"),
+            ("set camera c turn-with maybe", "syntax"),
+            ("add camera c target cart", "syntax"),
+            ("play-track", "syntax"),
+            ("jump camera c fov 3", "syntax"),
+        ] {
+            let (k, what, fix) = Command::parse_line(line).unwrap_err();
+            assert_eq!(k, kind, "{line}: {what}");
+            assert!(!what.is_empty() && !fix.is_empty(), "{line}");
+        }
+    }
+}

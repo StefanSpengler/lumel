@@ -39,6 +39,10 @@
 //!   show on|off   order N                  (drawn every frame, live or not; higher draws on top)
 //!   hide LAYER...                          (objects in these layers aren't drawn by this camera)
 //!
+//! track NAME                          keyframes moving a camera's number properties
+//!   camera NAME   loop   playing      (before the first object; the lines are in `track`)
+//!   key SECONDS PROPERTY VALUE... [linear|smooth]
+//!
 //! object NAME                         starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
@@ -49,6 +53,9 @@
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   trigger camera CAMERA   spawner SECONDS MAX NAME   template
 //!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
+//!   set camera NAME PROPERTY VALUE... [SECONDS]   add camera NAME PROPERTY AMOUNT...
+//!   play-track NAME   stop-track NAME  commands touching it runs, in file order (any number;
+//!                                      the forms are in `control::command`)
 //! ```
 //!
 //! Cameras: a level without `camera` lines is seen from the player's eyes,
@@ -148,6 +155,9 @@ mod tests;
 #[cfg(test)]
 mod texture_tests;
 mod textures;
+pub mod track;
+#[cfg(test)]
+mod track_tests;
 mod values;
 pub mod views;
 #[cfg(test)]
@@ -160,6 +170,7 @@ pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
 pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
+pub use track::{LevelTrack, TrackLine, TrackRig};
 pub use views::CameraView;
 
 use crate::collision::CollideAs;
@@ -188,6 +199,8 @@ pub struct Level {
     /// The `blend` lines, in file order.
     pub blends: Vec<Placed<Blend>>,
     pub cameras: Vec<LevelCamera>,
+    /// The `track` blocks: keyframes that move cameras.
+    pub tracks: Vec<LevelTrack>,
     pub objects: Vec<LevelObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
@@ -284,6 +297,8 @@ pub enum Property {
     Sound(String),
     /// A cue that plays from it, following it, while it lives.
     Emitter(String),
+    /// A command touching it runs (`set ...`, `add ...`, `play-track`, `stop-track`).
+    Do(crate::control::command::Command),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -343,7 +358,8 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    pub const KEYWORDS: [&'static str; 23] = [
+    /// (`set` stands for every command: `add`, `play-track` and `stop-track` save in its place.)
+    pub const KEYWORDS: [&'static str; 24] = [
         "shape",
         "at",
         "size",
@@ -367,6 +383,7 @@ impl Property {
         "template",
         "sound",
         "emitter",
+        "set",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -395,11 +412,15 @@ impl Property {
             Property::Template => 20,
             Property::Sound(_) => 21,
             Property::Emitter(_) => 22,
+            Property::Do(_) => 23,
         }
     }
 
     pub fn keyword(&self) -> &'static str {
-        Property::KEYWORDS[self.rank()]
+        match self {
+            Property::Do(command) => command.keyword(),
+            _ => Property::KEYWORDS[self.rank()],
+        }
     }
 
     /// A part (a behaviour, from `spin` on) rather than a look or a place.
@@ -499,7 +520,7 @@ pub struct Problem {
     pub line: usize,
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
-    /// "out_of_range", "version", "missing_ui", "missing_camera", "unknown_cue", "missing_sound",
+    /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
     /// "broken_sound"; warnings: "unused_template", "shared_template", "does_nothing",
     /// "unused_camera_line", "unused_sound",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",

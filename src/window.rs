@@ -980,7 +980,7 @@ mod tests {
             &mut player2,
             &mut settings,
             &mut again,
-            (&script.steps, &[], &[]),
+            (&script.steps, &[], &[], &[]),
             |_, _, _, _, _, _| {},
         )
         .unwrap();
@@ -996,8 +996,10 @@ mod tests {
         mut each: impl FnMut(usize, &Game, &Player),
     ) {
         let mut session = Session::none();
-        crate::play::replay(game, player, settings, &mut session, (steps, &[], &[]), |f, g, p, _, _, _| each(f, g, p))
-            .unwrap();
+        crate::play::replay(game, player, settings, &mut session, (steps, &[], &[], &[]), |f, g, p, _, _, _| {
+            each(f, g, p)
+        })
+        .unwrap();
     }
 
     #[test]

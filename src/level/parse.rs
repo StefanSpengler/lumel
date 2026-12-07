@@ -28,6 +28,8 @@ struct Parser {
     header_seen: bool,
     /// Lines go into the last camera (a `camera` line came after the last `object` line, if any).
     in_camera: bool,
+    /// Lines go into the last track.
+    in_track: bool,
 }
 
 /// Lines that only go above the first object.
@@ -73,6 +75,9 @@ impl Parser {
     fn content(&mut self, line: usize, words: &[&str], notes: Notes) -> Result<(), Bad> {
         let keyword = words[0].to_ascii_lowercase();
         let args = &words[1..];
+        if self.in_track && !matches!(keyword.as_str(), "camera" | "loop" | "playing" | "key") {
+            self.in_track = false;
+        }
         match keyword.as_str() {
             "lumel" => return Err(bad("syntax", "the 'lumel level' header can only be the first line", "remove it")),
             "start" => {
@@ -133,13 +138,34 @@ impl Parser {
                 before_objects(&self.level, "blend")?;
                 self.level.blends.push(Placed { line, notes, value: blend(args)? });
             }
+            // A track's own lines; anything else ends the track (so camera blocks go above tracks).
+            "camera" | "loop" | "playing" | "key" if self.in_track => {
+                let track = self.level.tracks.last_mut().expect("in_track is set by a track line");
+                let value = super::track::track_line(&keyword, args)?;
+                let once = !matches!(value, super::track::TrackLine::Key(_));
+                if let Some(first) = track.lines.iter().find(|l| once && l.value.rank() == value.rank()) {
+                    let (name, k) = (&track.name, value.keyword());
+                    let what = format!("{k} is already in track '{name}' (on line {})", first.line);
+                    return Err(bad("duplicate_property", what, format!("keep one {k} line")));
+                }
+                track.lines.push(Placed { line, notes, value });
+            }
+            "track" => {
+                before_objects(&self.level, "track")?;
+                let [name] = args else {
+                    return Err(bad("syntax", "track needs a one-word name", "write it like 'track sweep'"));
+                };
+                let track = super::LevelTrack { name: name.to_string(), line, notes, lines: Vec::new() };
+                self.level.tracks.push(track);
+                (self.in_track, self.in_camera) = (true, false);
+            }
             "camera" => {
                 before_objects(&self.level, "camera")?;
                 let [name] = args else {
                     return Err(bad("syntax", "camera needs a one-word name", "write it like 'camera follow'"));
                 };
                 self.level.cameras.push(LevelCamera { name: name.to_string(), line, notes, properties: Vec::new() });
-                self.in_camera = true;
+                (self.in_camera, self.in_track) = (true, false);
             }
             "object" => {
                 let name = args.join(" ");
@@ -151,7 +177,7 @@ impl Parser {
                     return Err(bad("syntax", what, format!("add a word, like 'coin {name}'")));
                 }
                 self.level.objects.push(LevelObject { name, line, notes, properties: Vec::new() });
-                self.in_camera = false;
+                (self.in_camera, self.in_track) = (false, false);
             }
             _ if self.in_camera => {
                 let camera = self.level.cameras.last_mut().expect("in_camera is set by a camera line");
@@ -184,7 +210,7 @@ impl Parser {
                 };
                 let value = property(&keyword, args)?;
                 let twice = object.properties.iter().find(|p| p.value.rank() == value.rank());
-                if let (Some(first), false) = (twice, matches!(value, Property::Trigger { .. })) {
+                if let (Some(first), false) = (twice, matches!(value, Property::Trigger { .. } | Property::Do(_))) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }
@@ -263,6 +289,7 @@ impl Parser {
         }
         found.extend(super::camera::problems(level));
         found.extend(super::views::problems(level));
+        found.extend(super::track::problems(level));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

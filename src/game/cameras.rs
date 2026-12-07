@@ -86,8 +86,10 @@ use crate::math::Vec3;
 /// The cameras and the view they give. See the module doc.
 #[derive(Clone, Debug)]
 pub struct Cameras {
-    setup: CameraSetup,
-    states: Vec<RigState>,
+    pub(super) setup: CameraSetup,
+    pub(super) states: Vec<RigState>,
+    /// Properties being set over time and tracks playing (`camera_set`).
+    pub(super) moves: super::camera_set::Moves,
     live: usize,
     blend: Option<Blending>,
     /// A switch asked for since the last step.
@@ -111,7 +113,7 @@ struct Blending {
 
 /// What one camera keeps from step to step.
 #[derive(Clone, Copy, Debug)]
-struct RigState {
+pub(super) struct RigState {
     /// Its pivot (or look point), following the target.
     follow: Follow,
     /// How far out from the pivot it is now (a wall may have pulled it in).
@@ -119,11 +121,11 @@ struct RigState {
     /// Steps left to hold a pull-in.
     hold: u32,
     /// Starts afresh at the next step (it just went live, or the player was sent back).
-    fresh: bool,
+    pub(super) fresh: bool,
     /// The object it follows or looks at, found once.
-    object: Option<ObjectId>,
+    pub(super) object: Option<ObjectId>,
     /// The object a camera riding on its target looks at, found once.
-    looked: Option<ObjectId>,
+    pub(super) looked: Option<ObjectId>,
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -145,6 +147,22 @@ pub struct Report {
     pub target_visible: bool,
     /// The player's body is hidden (the camera is within `fade-near` of it).
     pub body_hidden: bool,
+    /// In a level using the camera building blocks: their values now.
+    pub blocks: Option<Blocks>,
+}
+
+/// The building blocks' values of the live camera (file units: metres, degrees).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blocks {
+    /// Right, up, back from its target.
+    pub offset: [f32; 3],
+    /// Yaw, pitch, roll.
+    pub rotate: [f32; 3],
+    pub turn_with: bool,
+    /// What it follows: `player` or an object's name.
+    pub follows: String,
+    /// The tracks playing, any camera's.
+    pub tracks: Vec<String>,
 }
 
 /// The ball swept for a blend towards a camera that doesn't collide itself
@@ -162,6 +180,7 @@ impl Cameras {
         let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
             states: vec![fresh; setup.rigs.len()],
+            moves: super::camera_set::Moves::new(&setup),
             setup,
             live: 0,
             blend: None,
@@ -201,6 +220,7 @@ impl Cameras {
     /// The first view: the camera asked for, else the highest priority (the
     /// first in the file of equals), placed without smoothing or blending.
     pub(super) fn begin(&mut self, game: &Game, player: &mut Player) {
+        self.animate(game.steps());
         let best = (0..self.setup.rigs.len()).fold(0, |best, i| {
             if self.setup.rigs[i].priority > self.setup.rigs[best].priority {
                 i
@@ -224,6 +244,7 @@ impl Cameras {
     /// One step, after the world's. `sent_back`: the player went back to the start (a cut).
     pub(super) fn step(&mut self, game: &Game, player: &mut Player, sent_back: bool) {
         self.before = self.now;
+        self.animate(game.steps());
         let mut cut = sent_back;
         if sent_back {
             self.blend = None;
@@ -371,6 +392,13 @@ impl Cameras {
             blend: self.blend.map_or(1.0, |b| b.done as f32 / b.steps as f32),
             target_visible: visible,
             body_hidden: self.hides_body(player),
+            blocks: self.setup.blocks.then(|| Blocks {
+                offset: [rig.shoulder, rig.height, rig.back],
+                rotate: [rig.rotate.x.to_degrees(), rig.rotate.y.to_degrees(), rig.rotate.z.to_degrees()],
+                turn_with: rig.turn_with,
+                follows: rig.target.clone().unwrap_or_else(|| "player".into()),
+                tracks: self.tracks_playing().into_iter().map(String::from).collect(),
+            }),
         }
     }
 

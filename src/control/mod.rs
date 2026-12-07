@@ -55,6 +55,7 @@
 //! replay that drifts from what was recorded means something changes the
 //! camera outside `Player::advance`, or reads the clock or frame time inside it.
 
+pub mod command;
 pub mod expect;
 pub mod help;
 pub mod motion;

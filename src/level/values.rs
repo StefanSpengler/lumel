@@ -140,6 +140,9 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
     };
     let alone = |p: Property| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
     Ok(match keyword {
+        "set" | "add" | "play-track" | "stop-track" => {
+            Property::Do(crate::control::command::Command::parse(keyword, args)?)
+        }
         "shape" => Property::Shape(shape(args)?),
         "at" => Property::At(vec3(args, keyword, MAX_DISTANCE)?),
         "size" => match args {
@@ -234,7 +237,8 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         }
         other => {
             let what = format!("unknown property '{other}'");
-            return Err(bad("unknown_property", what, format!("use one of: {}", Property::KEYWORDS.join(", "))));
+            let fix = format!("use one of: {}, add, play-track, stop-track", Property::KEYWORDS.join(", "));
+            return Err(bad("unknown_property", what, fix));
         }
     })
 }

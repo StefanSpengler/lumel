@@ -55,6 +55,7 @@
 mod body;
 #[cfg(test)]
 mod camera_block_tests;
+pub mod camera_set;
 #[cfg(test)]
 mod camera_tests;
 pub mod cameras;
@@ -65,7 +66,7 @@ pub mod target;
 mod tests;
 pub mod view;
 
-pub use cameras::{Cameras, Report};
+pub use cameras::{Blocks, Cameras, Report};
 pub use step::{advance, Event};
 
 use crate::camera::Camera;
@@ -105,6 +106,8 @@ pub struct Thing {
     pub kill: bool,
     /// What touching it does to other objects, in file order.
     pub triggers: Vec<(Action, String)>,
+    /// Commands touching it runs (`set`, `add`, `play-track`...), in file order.
+    pub commands: Vec<crate::control::command::Command>,
     pub spawner: Option<Spawner>,
     /// Not in the world: not drawn, not touched; spawners copy it.
     pub template: bool,
@@ -139,6 +142,7 @@ impl Thing {
             collectible: false,
             kill: false,
             triggers: Vec::new(),
+            commands: Vec::new(),
             spawner: None,
             template: false,
             solid: None,
@@ -153,6 +157,7 @@ impl Thing {
                 Property::Template => thing.template = true,
                 Property::SeeThrough => thing.see_through = true,
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
+                Property::Do(command) => thing.commands.push(command.clone()),
                 Property::Spawner { seconds, max, template } => {
                     let every = ((seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64).max(1);
                     thing.spawner =
@@ -166,7 +171,8 @@ impl Thing {
 
     /// Whether touching it does something (and it can be touched at all).
     pub fn touchable(&self) -> bool {
-        !self.template && self.local_box.is_some() && (self.collectible || self.kill || !self.triggers.is_empty())
+        let acts = self.collectible || self.kill || !self.triggers.is_empty() || !self.commands.is_empty();
+        !self.template && self.local_box.is_some() && acts
     }
 
     /// Whether the step has anything to do with it (touches or spawns).
@@ -367,6 +373,16 @@ impl Game {
             Some(true) => Ok(()),
             Some(false) => Err(format!("there is no camera called '{name}' in this level")),
             None => Err(format!("this world has no cameras, so it can't use camera '{name}'")),
+        }
+    }
+
+    /// Carries out a command (`set`, `add`, `play-track`, `stop-track`) now;
+    /// it shows from the cameras' next step.
+    pub fn run(&mut self, command: &crate::control::command::Command) -> Result<(), String> {
+        let steps = self.steps;
+        match self.cameras.as_mut() {
+            Some(cameras) => cameras.run(command, steps),
+            None => Err(format!("this world has no cameras, so it can't '{command}'")),
         }
     }
 

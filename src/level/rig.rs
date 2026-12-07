@@ -118,6 +118,11 @@ pub struct CameraSetup {
     /// Some camera has a lens, screen or hide line, or some object a layer:
     /// `inspect` then also reports those (levels without them print what they did).
     pub views: bool,
+    /// The tracks, in file order.
+    pub tracks: Vec<super::TrackRig>,
+    /// The level uses the camera building blocks (offset, rotate, turn-with,
+    /// tracks, commands, bindings): `inspect` then shows their values.
+    pub blocks: bool,
 }
 
 impl CameraSetup {
@@ -146,6 +151,11 @@ impl CameraSetup {
     pub fn find(&self, name: &str) -> Option<usize> {
         self.rigs.iter().position(|r| r.name.eq_ignore_ascii_case(name))
     }
+
+    /// The track called `name` (any case), by index.
+    pub fn find_track(&self, name: &str) -> Option<usize> {
+        self.tracks.iter().position(|t| t.name.eq_ignore_ascii_case(name))
+    }
 }
 
 impl Level {
@@ -161,7 +171,16 @@ impl Level {
         let mouse = self.mouse.as_ref().map_or_else(Mouse::default, |m| m.value);
         let views = !names.is_empty()
             || self.cameras.iter().flat_map(|c| &c.properties).any(|p| VIEW_KEYWORDS.contains(&p.value.keyword()));
-        Some(CameraSetup { rigs, blends, mouse, layers: names, views })
+        let tracks = self.tracks.iter().map(|t| t.rig()).collect();
+        let new_lines = |c: &LevelCamera| {
+            c.properties
+                .iter()
+                .any(|p| matches!(p.value, CameraProp::Offset(_) | CameraProp::Rotate(_) | CameraProp::TurnWith(_)))
+        };
+        let commands =
+            self.objects.iter().flat_map(|o| &o.properties).any(|p| matches!(p.value, super::Property::Do(_)));
+        let blocks = self.cameras.iter().any(new_lines) || !self.tracks.is_empty() || commands;
+        Some(CameraSetup { rigs, blends, mouse, layers: names, views, tracks, blocks })
     }
 
     /// The `mouse` line, or the default.

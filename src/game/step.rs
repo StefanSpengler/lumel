@@ -8,7 +8,8 @@
 //!    positions at this step's time;
 //! 3. their effects, object by object in that order: collect (score +1, the
 //!    object is removed), each trigger (start or stop its slide from this
-//!    step, remove the named object, or ask for the named camera), kill (queued);
+//!    step, remove the named object, or ask for the named camera), each
+//!    command (`set`, `add`, `play-track`, `stop-track`: `Game::run`), kill (queued);
 //! 4. spawners whose timer is due (every N steps from the start) make a copy
 //!    of their template if fewer than their maximum are alive;
 //! 5. removals, then the copies, then a queued kill sends the player to the start;
@@ -38,6 +39,11 @@ pub enum Event {
     Spawned(String),
     /// The walking body fell out of the world and starts again.
     Fell,
+    /// Touching `by` ran a command (as text: "set camera follow fov 40 0.5").
+    Ran {
+        by: String,
+        command: String,
+    },
 }
 
 impl Event {
@@ -55,6 +61,7 @@ impl std::fmt::Display for Event {
             Event::Killed(by) => write!(f, "killed by {by}"),
             Event::Spawned(name) => write!(f, "spawned {name}"),
             Event::Fell => write!(f, "fell out of the world"),
+            Event::Ran { by, command } => write!(f, "{by} ran {command}"),
         }
     }
 }
@@ -120,6 +127,7 @@ impl Game {
         for id in entered {
             let t = self.get(id).expect("touched objects are removed only below");
             let (name, collectible, killer, triggers) = (t.name.clone(), t.collectible, t.kill, t.triggers.clone());
+            let commands = t.commands.clone();
             if collectible {
                 self.score += 1;
                 removals.push(id);
@@ -147,6 +155,12 @@ impl Game {
                     }
                 }
                 events.push(Event::Triggered { by: name.clone(), action, target });
+            }
+            for command in commands {
+                // `check` makes sure what it names is there; a world without it ignores it.
+                if self.run(&command).is_ok() {
+                    events.push(Event::Ran { by: name.clone(), command: command.to_string() });
+                }
             }
             if killer {
                 kill = true;

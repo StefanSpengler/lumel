@@ -11,6 +11,7 @@ use crate::ui_run::{self, Session};
 use lumel::camera::Camera;
 use lumel::canvas::{Canvas, LABEL_PLATE};
 use lumel::collision::{separation, sweep, Capsule, Ground};
+use lumel::control::command::Command;
 use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
@@ -52,18 +53,22 @@ type AtSteps<'a> = &'a [(usize, String)];
 /// number (1 for the first step) and what happened in it. `clicks` are a
 /// script's `click PATH` lines: that step's mouse goes to the element's
 /// middle. `cameras` are its `use-camera NAME` lines: that camera is asked
-/// for right before the step. Stops early when the UI quits.
+/// for right before the step; `commands` (`set`, `play-track`...) run there too.
+/// Stops early when the UI quits.
 pub fn replay(
     game: &mut Game,
     player: &mut Player,
     settings: &mut RenderSettings,
     session: &mut Session,
-    (steps, clicks, cameras): (&[Input], AtSteps, AtSteps),
+    (steps, clicks, cameras, commands): (&[Input], AtSteps, AtSteps, &[(usize, Command)]),
     mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
 ) -> Result<(), String> {
     for (i, input) in steps.iter().enumerate() {
         for (_, name) in cameras.iter().filter(|(step, _)| *step == i) {
             game.use_camera(name).map_err(|e| format!("use-camera before frame {}: {e}", i + 1))?;
+        }
+        for (_, command) in commands.iter().filter(|(step, _)| *step == i) {
+            game.run(command).map_err(|e| format!("{command} before frame {}: {e}", i + 1))?;
         }
         let mut input = *input;
         if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
@@ -233,7 +238,7 @@ pub fn run(
         game.start(&mut player);
     }
     look(0, &game, &player, &settings, session, &Stepped::default());
-    let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..]);
+    let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..], &script.commands[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
     let failed = || {
         Err(format!(
@@ -395,6 +400,14 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                 Some(on) if on.eq_ignore_ascii_case(name) => None,
                 Some(on) => Some(format!("the body stands on '{on}'")),
                 None => Some("the body stands on nothing".into()),
+            }
+        }
+        Expect::CameraValue(name, prop, wanted) => {
+            let Some(cameras) = game.cameras() else { return Some("the level has no cameras".into()) };
+            match cameras.value(name, *prop) {
+                None => Some(format!("there is no camera called '{name}'")),
+                Some(v) if lumel::game::camera_set::close(&v, wanted, 0.01) => None,
+                Some(v) => Some(format!("its {} is {}", prop.name(), prop.text(&v))),
             }
         }
         Expect::Camera(_) | Expect::CameraDistance(..) | Expect::TargetVisible => {
@@ -614,7 +627,7 @@ mod tests {
         let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
         let mut settings = RenderSettings::default();
-        let no_lines = (&steps[..], &[][..], &[][..]);
+        let no_lines = (&steps[..], &[][..], &[][..], &[][..]);
         replay(&mut game, &mut player, &mut settings, &mut Session::none(), no_lines, |_, g, p, _, _, did| {
             let frame = Frame::of(g, p, &did.events, frames.last());
             frames.push(frame)

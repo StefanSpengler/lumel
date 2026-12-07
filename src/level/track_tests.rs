@@ -1,0 +1,88 @@
+//! Tests for command parts and track blocks in level files: round trips,
+//! the fingerprint, every problem with its line, kind and fix.
+
+use super::*;
+
+const LEVEL: &str = "\
+lumel level 1
+
+camera intro
+  mode fixed
+  at 0 6 12
+  look 0 0 0
+
+camera follow
+  mode orbit
+
+# a fly-through
+track sweep
+  camera intro
+  loop
+  playing
+  key 0 at 0 6 12
+  key 3 at 8 4 0 smooth  # eased in
+  key 0 fov 70
+  key 3 fov 45
+
+object pad
+  shape box
+  solid off
+  set camera follow fov 40 0.5
+  play-track sweep
+  add camera follow distance -0.5
+  stop-track sweep
+";
+
+#[test]
+fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
+    let (level, problems) = parse(LEVEL);
+    assert_eq!(problems, []);
+    assert_eq!(level.to_text(), LEVEL);
+    let pad = level.find("pad").unwrap();
+    let keywords: Vec<&str> = pad.properties.iter().map(|p| p.value.keyword()).collect();
+    assert_eq!(keywords, ["shape", "solid", "set", "play-track", "add", "stop-track"], "file order kept");
+    let track = &level.camera_setup().unwrap().tracks[0];
+    assert_eq!((track.looping, track.playing, track.length, track.curves.len()), (true, true, 3.0, 2));
+    // Halfway, smooth: smoothstep(0.5) = 0.5; a third of the way: 7/27.
+    assert_eq!(track.curves[0].at(1.5), [4.0, 5.0, 6.0]);
+    let third = track.curves[0].at(1.0)[0];
+    assert!((third - 8.0 * 7.0 / 27.0).abs() < 1e-5, "{third}");
+    assert_eq!(track.curves[1].at(1.5)[0], 57.5, "linear");
+    assert_eq!(track.curves[1].at(9.0)[0], 45.0, "after the last key: its value");
+}
+
+#[test]
+fn the_fingerprint_sees_tracks_but_not_their_comments() {
+    let dir = std::path::Path::new(".");
+    let base = parse(LEVEL).0.fingerprint(dir);
+    assert_eq!(parse(&LEVEL.replace("# a fly-through\n", "")).0.fingerprint(dir), base);
+    assert_ne!(parse(&LEVEL.replace("key 3 fov 45", "key 3 fov 46")).0.fingerprint(dir), base);
+}
+
+#[test]
+fn every_track_and_command_problem_names_its_line_kind_and_fix() {
+    let head = "lumel level 1\ncamera c\n  mode orbit\n";
+    for (text, line, kind) in [
+        ("track t\n  key 0 fov 50\n", 4, "syntax"),
+        ("track t\n  camera nowhere\n  key 0 fov 50\n", 5, "missing_camera"),
+        ("track t\n  camera c\n", 4, "syntax"),
+        ("track t\n  camera c\n  key 0 target x\n", 6, "unknown_property"),
+        ("track t\n  camera c\n  key -1 fov 50\n", 6, "out_of_range"),
+        ("track t\n  camera c\n  key 0 fov 500\n", 6, "out_of_range"),
+        ("track t\n  camera c\n  key 2 fov 50\n  key 1 fov 60\n", 7, "out_of_range"),
+        ("track t\n  camera c\n  loop\n  loop\n  key 0 fov 50\n", 7, "duplicate_property"),
+        ("track t\n  camera c\n  loop 2\n  key 0 fov 50\n", 6, "syntax"),
+        ("track t\n  camera c\n  key 0 fov 50\ntrack T\n  camera c\n  key 0 fov 50\n", 7, "duplicate_name"),
+        ("object a\n  shape box\ntrack t\n", 6, "syntax"),
+        ("object a\n  shape box\n  set camera nowhere fov 40\n", 6, "missing_camera"),
+        ("object a\n  shape box\n  play-track nowhere\n", 6, "missing_track"),
+        ("object a\n  shape box\n  set camera c target ghost\n", 6, "missing_object"),
+        ("object a\n  shape box\n  set camera c fov 400\n", 6, "out_of_range"),
+        ("object a\n  shape box\n  set camera c zoom 2\n", 6, "unknown_property"),
+    ] {
+        let problems = parse(&format!("{head}{text}")).1;
+        let p = problems.iter().find(|p| (p.kind, p.line) == (kind, line));
+        let p = p.unwrap_or_else(|| panic!("{text:?}: {problems:?}"));
+        assert!(p.error && !p.fix.is_empty(), "{text:?}: {p:?}");
+    }
+}

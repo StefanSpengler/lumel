@@ -135,6 +135,7 @@ impl Session {
                 Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
                 // Asked for now, live from the next step (as a trigger's would be).
                 Request::Camera(name) => game.use_camera(name),
+                Request::Command(command) => game.run(command),
                 Request::Sensitivity(degrees) => {
                     self.mouse = Some(Mouse { sensitivity: *degrees, ..self.mouse(game) });
                     Ok(())

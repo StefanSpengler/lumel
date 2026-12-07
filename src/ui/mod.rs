@@ -59,8 +59,10 @@
 //! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
 //! `camera NAME` (the level's camera goes live), `sensitivity DEGREES` (per
 //! mouse count), `invert-y on|off` (the mouse's up and down), `play CUE` (a
-//! cue of this file) and `volume master|music|effects|ui N|+N|-N` (percent,
-//! 0 to 100; each bus starts at 100).
+//! cue of this file), `volume master|music|effects|ui N|+N|-N` (percent,
+//! 0 to 100; each bus starts at 100), and the game's commands (`set camera
+//! NAME PROPERTY VALUE... [SECONDS]`, `add camera ...`, `play-track NAME`,
+//! `stop-track NAME`; the forms are in `control::command`).
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
 //! `lumel help ui` prints every line, with ranges (from `help.rs`).
@@ -357,6 +359,8 @@ pub enum Action {
     Sensitivity(f32),
     /// Swaps looking up and down (on) or not.
     InvertY(bool),
+    /// A game command: `set ...`, `add ...`, `play-track NAME`, `stop-track NAME`.
+    Do(crate::control::command::Command),
 }
 
 /// Text size limits, in percent.

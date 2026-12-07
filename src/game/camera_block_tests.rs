@@ -2,6 +2,7 @@
 //! following any object and turning with it.
 
 use super::*;
+use crate::control::command::{CameraValue, Command, Value};
 use crate::control::{Input, Player};
 use crate::render::RenderSettings;
 
@@ -68,6 +69,85 @@ fn a_fixed_camera_rides_on_a_moving_object_and_turns_with_it() {
     assert!((at_start.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "looks where the cart faces: {}", at_start.yaw);
     let still = view("  mode fixed\n  target cart\n  offset 0 1 2\n", 1);
     assert!((still.position.z - -3.0).abs() < 1e-4 && still.yaw == 0.0, "turn-with off: the offset stays in the world");
+}
+
+fn fov(game: &Game) -> f32 {
+    match game.cameras().unwrap().value("c", CameraValue::Fov).unwrap() {
+        Value::Numbers(v) => v[0],
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn set_blends_over_its_seconds_in_world_steps_and_add_adds() {
+    let (mut game, mut player) = start(&level("  mode orbit\n  fov 60\n"));
+    run(&mut game, &mut player, 1);
+    game.run(&Command::parse_line("set camera c fov 40 0.5").unwrap()).unwrap();
+    run(&mut game, &mut player, 15);
+    assert!((fov(&game) - 50.0).abs() < 1e-3, "half way through 30 steps, eased: {}", fov(&game));
+    run(&mut game, &mut player, 15);
+    assert_eq!(fov(&game), 40.0, "exactly there at the end");
+    assert!((game.view(&player).fov_y - 40f32.to_radians()).abs() < 1e-6, "and the view shows it");
+    game.run(&Command::parse_line("add camera c fov -500").unwrap()).unwrap();
+    assert_eq!(fov(&game), 1.0, "kept in range");
+    let err = game.run(&Command::parse_line("set camera nowhere fov 40").unwrap()).unwrap_err();
+    assert!(err.contains("no camera called 'nowhere'"), "{err}");
+}
+
+#[test]
+fn a_track_plays_from_the_step_count_loops_and_stops() {
+    let text = level("  mode orbit\n  fov 60\n")
+        .replace("\nobject floor", "\ntrack zoom\n  camera c\n  key 0 fov 60\n  key 1 fov 30\n\nobject floor");
+    let (mut game, mut player) = start(&text);
+    run(&mut game, &mut player, 10);
+    assert_eq!(fov(&game), 60.0, "not playing until asked");
+    game.run(&Command::PlayTrack("zoom".into())).unwrap();
+    run(&mut game, &mut player, 30);
+    assert!((fov(&game) - 45.0).abs() < 1e-4, "half a second in: {}", fov(&game));
+    run(&mut game, &mut player, 40);
+    assert_eq!(fov(&game), 30.0, "once: it ends on its last key");
+    assert!(game.cameras().unwrap().tracks_playing().is_empty());
+    let looping = text.replace("  camera c\n  key", "  camera c\n  loop\n  playing\n  key");
+    let (mut game, mut player) = start(&looping);
+    run(&mut game, &mut player, 90);
+    assert!((fov(&game) - 45.0).abs() < 1e-4, "1.5 s of a 1 s loop: {}", fov(&game));
+    game.run(&Command::StopTrack("zoom".into())).unwrap();
+    run(&mut game, &mut player, 7);
+    assert!((fov(&game) - 45.0).abs() < 1e-4, "stopped where it was");
+}
+
+#[test]
+fn a_touched_part_runs_its_commands_and_says_so() {
+    let text = level("  mode orbit\n  fov 60\n")
+        + "\nobject pad\n  shape box\n  at 0 1.6 -1\n  size 0.5\n  solid off\n  set camera c fov 30\n";
+    let (mut game, mut player) = start(&text);
+    let mut settings = RenderSettings::default();
+    let mut ran = Vec::new();
+    for _ in 0..30 {
+        let forward = Input::default().hold(crate::control::Key::W);
+        ran.extend(advance(&mut player, &mut game, &forward, &mut settings).into_iter().map(|e| e.to_string()));
+    }
+    assert_eq!(ran, ["pad ran set camera c fov 30"]);
+    assert_eq!(fov(&game), 30.0);
+}
+
+#[test]
+fn the_same_commands_give_the_same_views() {
+    let views = || {
+        let text = level("  mode orbit\n  fov 60\n  collide 0\n");
+        let (mut game, mut player) = start(&text);
+        let mut seen = Vec::new();
+        for step in 0..60 {
+            if step == 5 {
+                game.run(&Command::parse_line("set camera c offset 1 2 3 0.3").unwrap()).unwrap();
+                game.run(&Command::parse_line("set camera c rotate 0 0 15 0.2").unwrap()).unwrap();
+            }
+            run(&mut game, &mut player, 1);
+            seen.push(game.view(&player));
+        }
+        seen
+    };
+    assert_eq!(views(), views());
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Writing level files in one fixed order: the header, the start, the player,
 //! the UI files, the mouse, the blends, the cameras (each in file order, its
-//! lines in [`CameraProp::rank`](super::CameraProp::rank) order), then the
+//! lines in [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
+//! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
 //! blank line before each object, comments kept with their lines. Numbers
 //! are Rust's shortest text that reads back to the same `f32` bits, so
@@ -44,6 +45,15 @@ impl Level {
             lines.sort_by_key(|p| p.value.rank());
             for p in lines {
                 write_line(&mut out, "  ", &p.value.text(), &p.notes);
+            }
+        }
+        for track in &self.tracks {
+            out.push('\n');
+            write_line(&mut out, "", &format!("track {}", track.name), &track.notes);
+            let mut lines: Vec<_> = track.lines.iter().collect();
+            lines.sort_by_key(|l| l.value.rank()); // stable: keys keep their order
+            for l in lines {
+                write_line(&mut out, "  ", &l.value.text(), &l.notes);
             }
         }
         for object in &self.objects {
@@ -167,6 +177,12 @@ sound {path}
                 p.notes = Notes::default();
             }
         }
+        for track in &mut bare.tracks {
+            track.notes = Notes::default();
+            for l in &mut track.lines {
+                l.notes = Notes::default();
+            }
+        }
         for object in &mut bare.objects {
             object.notes = Notes::default();
             for p in &mut object.properties {
@@ -285,6 +301,7 @@ fn property_text(p: &Property) -> String {
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
         Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
         Property::Layer(names) => names.join(" "),
+        Property::Do(command) => return command.to_string(),
     };
     format!("{keyword} {rest}")
 }

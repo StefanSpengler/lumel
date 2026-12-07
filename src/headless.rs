@@ -318,10 +318,11 @@ pub fn inspect(
 /// The live camera as a JSON object: name, mode, position, target, vertical
 /// fov in degrees, wanted and actual distance from the target, blend
 /// progress (1: no switch going on), whether the target is in sight, and
-/// whether the player's body is hidden (too close). In a level with lens,
-/// screen or layer lines, also how it draws ([`view_keys`]).
+/// whether the player's body is hidden (too close). In a level using the
+/// camera building blocks, also their values; with lens, screen or layer
+/// lines, also how it draws ([`view_keys`]).
 pub fn camera_json(r: &Report, cameras: Option<&Cameras>) -> String {
-    let line = JsonLine::start()
+    let mut line = JsonLine::start()
         .str("name", &r.name)
         .str("mode", r.mode.name())
         .nums("position", &xyz(r.position))
@@ -332,6 +333,16 @@ pub fn camera_json(r: &Report, cameras: Option<&Cameras>) -> String {
         .num("blend", r.blend as f64)
         .bool("target_visible", r.target_visible)
         .bool("body_hidden", r.body_hidden);
+    if let Some(b) = &r.blocks {
+        let f64s = |v: [f32; 3]| v.map(|n| n as f64);
+        let tracks: Vec<&str> = b.tracks.iter().map(String::as_str).collect();
+        line = line
+            .nums("offset", &f64s(b.offset))
+            .nums("rotate", &f64s(b.rotate))
+            .bool("turn_with", b.turn_with)
+            .str("follows", &b.follows)
+            .strs("tracks", &tracks);
+    }
     match cameras.filter(|c| c.setup().views) {
         Some(c) => view_keys(line, c.live()).finish(),
         None => line.finish(),
