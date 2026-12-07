@@ -1,12 +1,31 @@
-//! Everything the passes bind that never changes: the compiled shaders
-//! (from `shaders.hlsl`), vertex layouts, rasterizer and depth states, and
-//! the frame's constant buffer. Made once per device.
+//! Everything the passes bind that never changes: the shaders (from
+//! `shaders.hlsl`, compiled when lumel is built: see `build.rs`), vertex
+//! layouts, rasterizer and depth states, and the frame's constant buffer.
+//! Made once per device.
 
-use crate::sys::compiler::compile;
 use crate::sys::d3d11::*;
 use std::ffi::c_char;
 
-const SOURCE: &str = include_str!("shaders.hlsl");
+/// The bytecode of one entry point of `shaders.hlsl`, compiled by `build.rs`.
+macro_rules! shader {
+    ($entry:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $entry, ".cso")).as_slice()
+    };
+}
+
+/// Every shader's bytecode, by entry point name (the list in `build.rs`).
+pub const SHADERS: [(&str, &[u8]); 10] = [
+    ("vs_scene", shader!("vs_scene")),
+    ("vs_shadow", shader!("vs_shadow")),
+    ("vs_full", shader!("vs_full")),
+    ("vs_overlay", shader!("vs_overlay")),
+    ("ps_lit", shader!("ps_lit")),
+    ("ps_debug", shader!("ps_debug")),
+    ("ps_sky", shader!("ps_sky")),
+    ("ps_fxaa", shader!("ps_fxaa")),
+    ("ps_copy", shader!("ps_copy")),
+    ("ps_overlay", shader!("ps_overlay")),
+];
 
 /// Bytes per scene vertex: position then normal, 3 floats each.
 pub const SCENE_STRIDE: u32 = 24;
@@ -41,9 +60,9 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn new(device: &Device, frame_bytes: usize) -> Result<Self, String> {
-        let vs = |entry: &str| compile(SOURCE, "shaders.hlsl", entry, "vs_5_0");
-        let ps = |entry: &str| device.pixel_shader(&compile(SOURCE, "shaders.hlsl", entry, "ps_5_0")?);
-        let (scene_code, overlay_code) = (vs("vs_scene")?, vs("vs_overlay")?);
+        let code = |entry: &str| SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1;
+        let vs = |entry: &str| device.vertex_shader(code(entry));
+        let ps = |entry: &str| device.pixel_shader(code(entry));
         // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s).
         let vertex = |name: &'static [u8], format, offset| element(name, 0, format, 0, offset);
         let instance = |name: &'static [u8], index, offset| InputElementDesc {
@@ -67,18 +86,18 @@ impl Pipeline {
         let overlay_elements =
             [vertex(b"POSITION\0", FORMAT_R32G32B32A32_FLOAT, 0), vertex(b"COLOR\0", FORMAT_R32G32B32_FLOAT, 16)];
         Ok(Pipeline {
-            vs_scene: device.vertex_shader(&scene_code)?,
-            vs_shadow: device.vertex_shader(&vs("vs_shadow")?)?,
-            vs_full: device.vertex_shader(&vs("vs_full")?)?,
-            vs_overlay: device.vertex_shader(&overlay_code)?,
+            vs_scene: vs("vs_scene")?,
+            vs_shadow: vs("vs_shadow")?,
+            vs_full: vs("vs_full")?,
+            vs_overlay: vs("vs_overlay")?,
             ps_lit: ps("ps_lit")?,
             ps_debug: ps("ps_debug")?,
             ps_sky: ps("ps_sky")?,
             ps_fxaa: ps("ps_fxaa")?,
             ps_copy: ps("ps_copy")?,
             ps_overlay: ps("ps_overlay")?,
-            scene_layout: device.input_layout(&scene_elements, &scene_code)?,
-            overlay_layout: device.input_layout(&overlay_elements, &overlay_code)?,
+            scene_layout: device.input_layout(&scene_elements, code("vs_scene"))?,
+            overlay_layout: device.input_layout(&overlay_elements, code("vs_overlay"))?,
             cull_back: device.rasterizer_state(&rasterizer(CULL_BACK))?,
             cull_none: device.rasterizer_state(&rasterizer(CULL_NONE))?,
             depth_write: device.depth_state(&depth(true, DEPTH_WRITE_ALL, COMPARISON_LESS))?,
@@ -141,4 +160,21 @@ fn constant_buffer(device: &Device, bytes: usize) -> Result<Buffer, String> {
         ..Default::default()
     };
     device.buffer(&desc, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sys::compiler::compile;
+
+    #[test]
+    fn the_built_shaders_are_what_the_source_compiles_to() {
+        // build.rs and sys::compiler must use the same compiler and flags.
+        let source = include_str!("shaders.hlsl");
+        for (entry, code) in SHADERS {
+            let target = if entry.starts_with("vs_") { "vs_5_0" } else { "ps_5_0" };
+            let fresh = compile(source, "shaders.hlsl", entry, target).unwrap();
+            assert!(fresh == code, "{entry}: the built bytecode differs from compiling shaders.hlsl now");
+        }
+    }
 }

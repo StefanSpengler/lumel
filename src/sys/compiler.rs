@@ -1,5 +1,7 @@
 //! The HLSL shader compiler that ships with Windows (`d3dcompiler_47.dll`):
-//! turns shader source text into bytecode for Direct3D 11.
+//! turns shader source text into bytecode for Direct3D 11. The engine's own
+//! shaders are compiled when lumel is built (`build.rs`, same compiler and
+//! flags); this is for compiling at run time, and a test checks the two agree.
 
 use super::com::{Com, HResult};
 use std::ffi::{c_char, c_void, CString};
