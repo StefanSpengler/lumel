@@ -39,7 +39,10 @@ pub struct Session {
     world: World,
     /// A `quit` action ran.
     pub quit: bool,
-    /// When the UI and font files last changed, as [`Session::reload`] last saw them.
+    /// The UI files that should run: the ones running, or the list a reload
+    /// asked for that failed (so fixing a broken new file brings it in).
+    wanted: Vec<String>,
+    /// When the wanted UI files and the running fonts last changed, as [`Session::reload`] last saw them.
     stamps: Vec<Option<SystemTime>>,
     /// The first error of a UI file that is broken now (the window's title shows it).
     pub error: Option<String>,
@@ -57,9 +60,15 @@ impl Session {
         let ui = if paths.is_empty() { Ui::default() } else { Ui::read(paths)? };
         let mut state = UiState::start(&ui);
         state.size = size;
-        let stamps = stamps(&ui);
+        let wanted = paths.to_vec();
+        let stamps = stamps(&wanted, &ui);
         let level = level.map(str::to_string);
-        Ok(Session { ui, state, extra: extra.to_vec(), level, world, quit: false, stamps, error: None })
+        Ok(Session { ui, state, extra: extra.to_vec(), level, world, quit: false, wanted, stamps, error: None })
+    }
+
+    /// The level file running now (a `level FILE` action changes it), if not a built-in world.
+    pub fn level(&self) -> Option<&str> {
+        self.level.as_deref()
     }
 
     /// No UI at all: steps are exactly the game's.
@@ -125,15 +134,18 @@ impl Session {
         let before = self.level.replace(path.to_string());
         let loaded = self.fresh().and_then(|game| {
             let (level, _) = lumel::level::read(path)?;
-            let ui = Ui::read(&paths(Some((path, &level)), &self.extra))?;
-            Ok((game, ui))
+            let wanted = paths(Some((path, &level)), &self.extra);
+            let ui = Ui::read(&wanted)?;
+            Ok((game, ui, wanted))
         });
         match loaded {
-            Ok((game, ui)) => {
-                let size = self.state.size;
+            Ok((game, ui, wanted)) => {
+                let (size, taken) = (self.state.size, self.state.taken);
                 self.ui = ui;
                 self.state = UiState::start(&self.ui);
-                self.state.size = size;
+                (self.state.size, self.state.taken) = (size, taken);
+                self.stamps = stamps(&wanted, &self.ui);
+                self.wanted = wanted;
                 Ok(game)
             }
             Err(e) => {
@@ -179,12 +191,16 @@ impl Session {
     /// where their names still exist; a broken file keeps the old UI and puts
     /// its first error in [`Session::error`]. True when the UI changed.
     pub fn reload(&mut self, paths: Option<Vec<String>>) -> bool {
-        let now = stamps(&self.ui);
-        if paths.is_none() && now == self.stamps {
+        let asked = paths.is_some();
+        if let Some(paths) = paths {
+            self.wanted = paths;
+        }
+        let now = stamps(&self.wanted, &self.ui);
+        if !asked && now == self.stamps {
             return false;
         }
         self.stamps = now;
-        let paths = paths.unwrap_or_else(|| self.ui.files.clone());
+        let paths = self.wanted.clone();
         let ui = if paths.is_empty() { Ok(Ui::default()) } else { Ui::read(&paths) };
         match ui {
             Ok(ui) => {
@@ -197,10 +213,10 @@ impl Session {
                         state.focus[new] = Some(f);
                     }
                 }
-                (state.paused, state.text_size, state.size) =
-                    (self.state.paused, self.state.text_size, self.state.size);
+                (state.paused, state.text_size, state.size, state.taken) =
+                    (self.state.paused, self.state.text_size, self.state.size, self.state.taken);
                 (self.ui, self.state, self.error) = (ui, state, None);
-                self.stamps = stamps(&self.ui);
+                self.stamps = stamps(&self.wanted, &self.ui);
                 true
             }
             Err(e) => {
@@ -210,18 +226,18 @@ impl Session {
         }
     }
 
-    /// The middle of `path` now, in pixels of the state's size (a script's `click PATH`).
-    pub fn middle_of(&self, path: &str, values: &Values) -> Result<[i16; 2], String> {
+    /// The middle of `path` now, in pixels of a `size` picture (a script's `click PATH`).
+    pub fn middle_of(&self, path: &str, size: (usize, usize), values: &Values) -> Result<[i16; 2], String> {
         let i = self.ui.find(path).ok_or(format!("click: the UI has no element '{path}'"))?;
-        let laid = ui::layout(&self.ui, &self.state, self.state.size, values);
+        let laid = ui::layout(&self.ui, &self.state, size, values);
         let [x0, y0, x1, y1] = laid[i].rect;
         Ok([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16])
     }
 }
 
-/// When each UI file and font file of `ui` last changed (`None`: can't be looked at).
-fn stamps(ui: &Ui) -> Vec<Option<SystemTime>> {
-    let files = ui.files.iter().map(PathBuf::from).chain(ui.fonts.iter().map(|f| f.path.clone()));
+/// When each of the `wanted` UI files and each font file of `ui` last changed (`None`: can't be looked at).
+fn stamps(wanted: &[String], ui: &Ui) -> Vec<Option<SystemTime>> {
+    let files = wanted.iter().map(PathBuf::from).chain(ui.fonts.iter().map(|f| f.path.clone()));
     files.map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
 }
 
@@ -284,4 +300,29 @@ pub fn differs(expect: &Expect, session: &Session, values: &Values) -> Option<Op
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_ui_file_that_was_broken_comes_in_once_it_is_fixed() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.ui"), dir.join("b.ui"));
+        std::fs::write(&a, "lumel ui 1\nscreen a\n").unwrap();
+        let file = |p: &PathBuf| p.to_str().unwrap().to_string();
+        let mut session = Session::new(&[file(&a)], &[], None, World::Demo, (1280, 720)).unwrap();
+        // The level now names b.ui too, which is broken.
+        std::fs::write(&b, "lumel ui 1\nscreen b\n  wobble 3\n").unwrap();
+        assert!(!session.reload(Some(vec![file(&a), file(&b)])));
+        assert!(session.error.is_some(), "the title says why");
+        assert!(!session.reload(None), "nothing changed since");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&b, "lumel ui 1\nscreen b\n").unwrap();
+        let reloaded = session.reload(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(reloaded && session.ui.screen("b").is_some() && session.error.is_none(), "fixed: b.ui runs");
+    }
 }
