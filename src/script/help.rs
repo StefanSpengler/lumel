@@ -1,0 +1,247 @@
+//! `lumel help script`: every keyword and built-in, from tables the tests
+//! hold against the lexer's keywords and [`super::builtins::BUILTINS`] (both
+//! ways), plus the habits from other languages and the events a handler can take.
+
+use super::habits::HABITS;
+use super::host::{Schema, DRAFT};
+use crate::help::{line, Section};
+
+pub const NOTES: &str = "\
+A script is a .script file of game rules. Lua-like blocks, but its own small language: `lumel check
+FILE.script` lists every problem with its line and a fix. Comments start with --. Values: nil, true and
+false, numbers, \"text\", vec(x, y, z), lists [1, 2] (positions start at 1), maps {name = 1, [\"a b\"] = 2}
+(in the order keys were added), objects and the script's functions. Not equal is !=, text joins with ..,
+% takes the floor. Conditions take true, false, nil or an object (compare numbers: if n != 0 then).
+A top-level local is the script's own global; functions go at the top level only (no closures).
+A handler is function on_EVENT(...): the engine calls it when EVENT happens; self is the object the
+script is attached to (nil for a level's script). Each call has an instruction budget: a loop that
+never ends stops that call with an error at its line, and the game goes on. A reload runs the file
+again from the top: its locals start over, object properties stay.";
+
+pub const KEYWORDS: Section = Section {
+    title: "Keywords",
+    lines: &[
+        line("local", "local NAME = VALUE", "a new local (at the top level: the script's global)", "local speed = 2"),
+        line(
+            "function",
+            "function NAME(A, B) ... end",
+            "a function, at the top level; on_EVENT names a handler",
+            "function double(x) return x * 2 end",
+        ),
+        line("return", "return [VALUE]", "leaves the function with a value (or nil)", "return 1"),
+        line(
+            "if",
+            "if COND then ... end",
+            "runs the block when COND is true",
+            "if step() > 60 then print(\"late\") end",
+        ),
+        line("then", "if COND then", "ends an if or elseif condition", "if true then print(1) end"),
+        line(
+            "elseif",
+            "elseif COND then",
+            "another test after an if",
+            "if step() < 10 then print(1) elseif step() < 20 then print(2) end",
+        ),
+        line("else", "else", "runs when no test above was true", "if held(\"jump\") then print(1) else print(2) end"),
+        line("end", "end", "closes function, if, while and for", "while false do end"),
+        line("while", "while COND do ... end", "repeats while COND is true", "while false do print(1) end"),
+        line("do", "while COND do | for ... do", "starts a loop's block", "for i = 1, 2 do print(i) end"),
+        line(
+            "for",
+            "for I = FIRST, LAST[, STEP] do",
+            "counts from FIRST to LAST, both included (STEP default 1)",
+            "for i = 10, 1, -1 do print(i) end",
+        ),
+        line(
+            "in",
+            "for ITEM in LIST|MAP do",
+            "each item of a list, or each key of a map in order",
+            "for k in {a = 1} do print(k) end",
+        ),
+        line("break", "break", "leaves the innermost loop", "while true do break end"),
+        line("and", "A and B", "B if A is true, else A", "print(true and 1)"),
+        line("or", "A or B", "A if A is true, else B (x or 5 for a default)", "print(nil or 5)"),
+        line("not", "not A", "true when A is false or nil", "print(not alive(nil))"),
+        line("true", "true", "yes", "print(true)"),
+        line("false", "false", "no", "print(false)"),
+        line("nil", "nil", "nothing: missing map keys and empty locals", "print(nil)"),
+    ],
+};
+
+pub const NAMES: Section = Section {
+    title: "Names",
+    lines: &[
+        line("self", "self", "the object the script is attached to (nil for a level's script)", "print(self)"),
+        line("pi", "pi", "3.14159...", "print(pi / 2)"),
+    ],
+};
+
+pub const BUILTIN_HELP: Section = Section {
+    title: "Built-ins (each value's type in CAPITALS; [..] may be left out)",
+    lines: &[
+        line("print", "print(VALUE...)", "writes the values to the log, separated by spaces", "print(\"score\", 3)"),
+        line("find", "find(NAME) -> OBJECT", "the object called NAME (any case), or nil", "print(find(\"door\"))"),
+        line("alive", "alive(OBJECT) -> BOOL", "false once destroyed (and for nil)", "print(alive(self))"),
+        line(
+            "get",
+            "get(OBJECT, PROPERTY) -> VALUE",
+            "a property by name (also object.PROPERTY)",
+            "print(get(self, \"at\"))",
+        ),
+        line(
+            "set",
+            "set(OBJECT, PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "sets a property, blended over SECONDS (0 to 3600) with EASE (linear, in, out, in-out)",
+            "set(self, \"at\", vec(0, 2, 0), 1.5, \"out\")",
+        ),
+        line(
+            "spawn",
+            "spawn(TEMPLATE, VEC|OBJECT) -> OBJECT",
+            "a copy of the template object, at a point or at an object",
+            "spawn(\"coin\", vec(0, 1, 0))",
+        ),
+        line("destroy", "destroy(OBJECT)", "removes the object (at the end of the step)", "destroy(self)"),
+        line(
+            "attach",
+            "attach(CHILD, PARENT)",
+            "the child moves with the parent from now on",
+            "attach(self, find(\"cart\"))",
+        ),
+        line("detach", "detach(CHILD)", "the child moves on its own again", "detach(self)"),
+        line(
+            "emit",
+            "emit(EVENT, VALUE...)",
+            "sends a custom event to every on_EVENT handler",
+            "emit(\"door_opened\", self)",
+        ),
+        line("held", "held(ACTION) -> BOOL", "whether an input action is held this step", "print(held(\"jump\"))"),
+        line("pressed", "pressed(ACTION) -> BOOL", "whether it went down this step", "print(pressed(\"jump\"))"),
+        line(
+            "step",
+            "step() -> NUMBER",
+            "fixed steps since the start, 60 a second (the only clock)",
+            "print(step() / 60)",
+        ),
+        line("random", "random() -> NUMBER", "0 up to (not including) 1, from the world's seed", "print(random())"),
+        line(
+            "random_int",
+            "random_int(FROM, TO) -> NUMBER",
+            "a whole number from FROM to TO, both included",
+            "print(random_int(1, 6))",
+        ),
+        line("abs", "abs(N)", "N without its sign", "print(abs(-2))"),
+        line("floor", "floor(N)", "the whole number at or below N", "print(floor(2.7))"),
+        line("ceil", "ceil(N)", "the whole number at or above N", "print(ceil(2.1))"),
+        line("round", "round(N)", "the nearest whole number (halves away from 0)", "print(round(2.5))"),
+        line("min", "min(A, B)", "the smaller", "print(min(1, 2))"),
+        line("max", "max(A, B)", "the bigger", "print(max(1, 2))"),
+        line("clamp", "clamp(N, LOW, HIGH)", "N kept within LOW to HIGH", "print(clamp(5, 0, 1))"),
+        line("sqrt", "sqrt(N)", "the square root (N at least 0)", "print(sqrt(9))"),
+        line("pow", "pow(A, B)", "A to the power B", "print(pow(2, 10))"),
+        line("sin", "sin(RADIANS)", "sine, the same bits on every machine", "print(sin(pi / 2))"),
+        line("cos", "cos(RADIANS)", "cosine", "print(cos(0))"),
+        line("tan", "tan(RADIANS)", "tangent", "print(tan(0.5))"),
+        line("atan2", "atan2(Y, X)", "the angle of the point X, Y in radians", "print(atan2(1, 1))"),
+        line("exp", "exp(N)", "e to the power N", "print(exp(1))"),
+        line("log", "log(N)", "the natural log (N above 0)", "print(log(10))"),
+        line("vec", "vec(X, Y, Z) -> VEC", "a vec; + - with vecs, * / by numbers, .x .y .z", "print(vec(1, 2, 3) * 2)"),
+        line("length", "length(VEC)", "how long it is", "print(length(vec(3, 4, 0)))"),
+        line(
+            "normalize",
+            "normalize(VEC) -> VEC",
+            "the same direction, length 1 (not for vec(0, 0, 0))",
+            "print(normalize(vec(0, 5, 0)))",
+        ),
+        line("dot", "dot(A, B)", "the dot product of two vecs", "print(dot(vec(1, 0, 0), vec(0, 1, 0)))"),
+        line(
+            "cross",
+            "cross(A, B) -> VEC",
+            "the cross product of two vecs",
+            "print(cross(vec(1, 0, 0), vec(0, 1, 0)))",
+        ),
+        line("len", "len(TEXT|LIST|MAP)", "letters in a text, items in a list, keys in a map", "print(len([1, 2]))"),
+        line("push", "push(LIST, VALUE)", "adds VALUE at the end", "push([], 1)"),
+        line("pop", "pop(LIST) -> VALUE", "removes and gives the last item (nil when empty)", "print(pop([1, 2]))"),
+        line(
+            "insert",
+            "insert(LIST, POSITION, VALUE)",
+            "puts VALUE at POSITION (1 to len + 1), moving the rest up",
+            "insert([2], 1, 1)",
+        ),
+        line(
+            "remove",
+            "remove(LIST, POSITION) | remove(MAP, KEY)",
+            "takes an item or key out and gives its value",
+            "print(remove({a = 1}, \"a\"))",
+        ),
+        line("keys", "keys(MAP) -> LIST", "the keys in the order they were added", "print(keys({a = 1, b = 2}))"),
+        line(
+            "has",
+            "has(MAP, KEY) | has(LIST, VALUE)",
+            "whether the map has the key, or the list the value",
+            "print(has([1, 2], 2))",
+        ),
+        line("str", "str(VALUE) -> TEXT", "the value as text, as print shows it", "print(str(1.5) .. \"!\")"),
+        line("num", "num(TEXT) -> NUMBER", "the number a text holds, or nil", "print(num(\"2.5\"))"),
+        line(
+            "type",
+            "type(VALUE) -> TEXT",
+            "nil, bool, number, text, vec, list, map, object or function",
+            "print(type([]))",
+        ),
+    ],
+};
+
+/// The whole `lumel help script` text, with the habits and the events.
+pub fn text() -> String {
+    let mut out = crate::help::text("Scripts (.script)", NOTES, &[&KEYWORDS, &NAMES, &BUILTIN_HELP]);
+    out.push_str("\nEvents (function on_EVENT(VALUES): the engine calls it; emit sends your own)\n");
+    for event in DRAFT.events() {
+        let params: Vec<String> =
+            DRAFT.event(event).unwrap_or_default().iter().map(|p| format!("{} {}", p.name, p.ty.name())).collect();
+        out.push_str(&format!("  on_{event}({})\n", params.join(", ")));
+    }
+    out.push_str(&format!("\nObject properties: {}\n", DRAFT.properties().join(", ")));
+    out.push_str("\nHabits from other languages (check names the fix)\n");
+    for (written, fix) in HABITS {
+        out.push_str(&format!("  {written:14}  {fix}\n"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::help::{arms, same_words};
+
+    fn keys(section: &Section) -> Vec<&'static str> {
+        section.lines.iter().map(|l| l.key).collect()
+    }
+
+    #[test]
+    fn the_help_lists_every_keyword_and_builtin_the_compiler_knows() {
+        same_words("keywords", &keys(&KEYWORDS), &arms(include_str!("lexer.rs"), "keyword"));
+        let builtins: Vec<String> = super::super::builtins::BUILTINS.iter().map(|b| b.name.to_string()).collect();
+        same_words("built-ins", &keys(&BUILTIN_HELP), &builtins);
+        let names: Vec<String> = super::super::compiler::NAMES.iter().map(|n| n.to_string()).collect();
+        same_words("names", &keys(&NAMES), &names);
+    }
+
+    #[test]
+    fn every_example_checks_without_an_error() {
+        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP] {
+            for l in section.lines {
+                assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);
+                let source = if l.key == "function" {
+                    l.example.to_string()
+                } else {
+                    format!("function example()\n{}\nend\n", l.example)
+                };
+                let errors: Vec<_> = super::super::check(&source, &DRAFT).into_iter().filter(|p| p.error).collect();
+                assert!(errors.is_empty(), "{:?}: {errors:?}", l.example);
+            }
+        }
+        let text = text();
+        assert!(text.contains("on_touched(other object)") && text.contains("pairs"), "{text}");
+    }
+}

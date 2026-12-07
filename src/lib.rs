@@ -147,6 +147,7 @@ pub mod mesh;
 pub mod png;
 pub mod render;
 pub mod scene;
+pub mod script;
 pub mod sound;
 #[cfg(windows)]
 pub mod sys;
