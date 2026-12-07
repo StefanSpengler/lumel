@@ -48,6 +48,7 @@ fn usage(keyword: &str) -> &'static str {
         "spawner" => "spawner SECONDS MAX NAME",
         "sound" => "sound CUE (a sound line's name)",
         "emitter" => "emitter CUE (a sound line's name)",
+        "layer" => "layer NAME... (one or more layer names)",
         _ => "the keyword alone",
     }
 }
@@ -202,6 +203,8 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             Property::Mover { to, seconds: positive(s, "a mover's time", MAX_SECONDS)?, waiting }
         }
         "see-through" => alone(Property::SeeThrough)?,
+        "layer" if !args.is_empty() => Property::Layer(args.iter().map(|s| s.to_string()).collect()),
+        "layer" => return Err(wrong(keyword)),
         "collectible" => alone(Property::Collectible)?,
         "kill" => alone(Property::Kill)?,
         "template" => alone(Property::Template)?,

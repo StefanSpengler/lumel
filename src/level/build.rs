@@ -3,6 +3,7 @@
 //! sharing one mesh), each object's parts for the game to run, and the
 //! level's cameras.
 
+use super::views::layer_bits;
 use super::{Level, LevelObject, LevelTextures, Property, Shape, Start, Surface};
 use crate::camera::Camera;
 use crate::collision::CollideAs;
@@ -56,6 +57,8 @@ impl Level {
         scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
         let mut built = Vec::new();
+        let layer_names = self.layer_names();
+        scene.layers = layer_names.clone();
         for (index, object) in self.objects.iter().enumerate() {
             let shape = object.properties.iter().find_map(|p| match &p.value {
                 Property::Shape(shape) => Some((p.line, shape)),
@@ -78,6 +81,9 @@ impl Level {
             let parts = parts.filter(acts).filter(|p| !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
             let drawn = mesh.map(|m| wearing(object_of(object, m), object, textures.objects[index]));
+            let layers =
+                object.get(|p| if let Property::Layer(l) = p { Some(layer_bits(&layer_names, l)) } else { None });
+            let drawn = drawn.map(|o| Object { layers: layers.unwrap_or(0), ..o });
             built.push(Built {
                 name: object.name.clone(),
                 at,

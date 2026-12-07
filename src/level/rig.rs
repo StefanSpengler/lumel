@@ -3,8 +3,11 @@
 //! The defaults live here, one line each with its reason.
 
 use super::camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
+use super::views::{view, CameraView, KEYWORDS as VIEW_KEYWORDS};
 use super::Level;
+use crate::camera::{Camera, Projection, Viewport};
 use crate::math::Vec3;
+use crate::scene::Layers;
 
 /// Behind the player: far enough to see the whole body and some floor ahead.
 const ORBIT_DISTANCE: f32 = 4.0;
@@ -65,6 +68,29 @@ pub struct Rig {
     pub hold: f32,
     pub fade_near: f32,
     pub priority: i32,
+    /// How and where it draws (defaults and reasons in `views`).
+    pub projection: Projection,
+    /// Orthographic only: the world height it shows.
+    pub ortho_size: f32,
+    pub near: f32,
+    pub far: f32,
+    pub viewport: Viewport,
+    /// Drawn every frame in its viewport, live or not.
+    pub show: bool,
+    /// Higher draws on top (ties: the live camera, then file order).
+    pub order: i32,
+    /// The layer names it hides, as written, and their bits.
+    pub hide: Vec<String>,
+    pub hide_bits: Layers,
+}
+
+impl Rig {
+    /// `camera` with this rig's lens (projection, ortho-size, near, far).
+    pub fn lens(&self, mut camera: Camera) -> Camera {
+        (camera.projection, camera.ortho_size, camera.near, camera.far) =
+            (self.projection, self.ortho_size, self.near, self.far);
+        camera
+    }
 }
 
 /// Every camera of a level, the blend rules and the mouse.
@@ -74,6 +100,11 @@ pub struct CameraSetup {
     /// Blend lines, the default (no names) included, in file order.
     pub blends: Vec<Blend>,
     pub mouse: Mouse,
+    /// Its layer names (bit `i` is name `i`).
+    pub layers: Vec<String>,
+    /// Some camera has a lens, screen or hide line, or some object a layer:
+    /// `inspect` then also reports those (levels without them print what they did).
+    pub views: bool,
 }
 
 impl CameraSetup {
@@ -111,10 +142,13 @@ impl Level {
         if self.cameras.is_empty() {
             return None;
         }
-        let rigs = self.cameras.iter().map(rig).collect();
+        let names = self.layer_names();
+        let rigs = self.cameras.iter().map(|c| rig(c, view(c, &names))).collect();
         let blends = self.blends.iter().map(|b| b.value.clone()).collect();
         let mouse = self.mouse.as_ref().map_or_else(Mouse::default, |m| m.value);
-        Some(CameraSetup { rigs, blends, mouse })
+        let views = !names.is_empty()
+            || self.cameras.iter().flat_map(|c| &c.properties).any(|p| VIEW_KEYWORDS.contains(&p.value.keyword()));
+        Some(CameraSetup { rigs, blends, mouse, layers: names, views })
     }
 
     /// The `mouse` line, or the default.
@@ -123,7 +157,7 @@ impl Level {
     }
 }
 
-fn rig(c: &LevelCamera) -> Rig {
+fn rig(c: &LevelCamera, v: CameraView) -> Rig {
     let get = |k: &str| c.properties.iter().map(|p| &p.value).find(|p| p.keyword() == k);
     let num = |k: &str, default: f32| match get(k) {
         Some(
@@ -188,5 +222,14 @@ fn rig(c: &LevelCamera) -> Rig {
             Some(CameraProp::Priority(p)) => *p,
             _ => 0,
         },
+        projection: v.projection,
+        ortho_size: v.ortho_size,
+        near: v.near,
+        far: v.far,
+        viewport: v.viewport,
+        show: v.show,
+        order: v.order,
+        hide: v.hide,
+        hide_bits: v.hide_bits,
     }
 }

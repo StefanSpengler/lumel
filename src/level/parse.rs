@@ -250,6 +250,7 @@ impl Parser {
             }
         }
         found.extend(super::camera::problems(level));
+        found.extend(super::views::problems(level));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

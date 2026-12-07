@@ -7,6 +7,7 @@
 use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};
 use super::write::{degrees as degrees_text, number as number_text};
 use super::{Notes, Placed};
+use crate::camera::{Projection, Viewport};
 use crate::math::Vec3;
 
 /// One `camera NAME` block.
@@ -72,6 +73,20 @@ pub enum CameraProp {
     Hold(f32),
     FadeNear(f32),
     Priority(i32),
+    Projection(Projection),
+    /// The world height an orthographic camera shows, metres.
+    OrthoSize(f32),
+    /// The nearest and farthest distance drawn, metres.
+    Near(f32),
+    Far(f32),
+    /// Where in the window it draws (fractions from the top-left).
+    Viewport(Viewport),
+    /// Drawn every frame in its viewport, live or not.
+    Show(bool),
+    /// Which drawn camera goes over which: higher on top (ties: the live one, then file order).
+    Order(i32),
+    /// Layer names it doesn't draw, as written.
+    Hide(Vec<String>),
 }
 
 /// Steepest pitch a camera may have, in radians (the camera's own limit).
@@ -79,7 +94,7 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 16] = [
+    pub const KEYWORDS: [&'static str; 24] = [
         "mode",
         "target",
         "at",
@@ -96,6 +111,14 @@ impl CameraProp {
         "hold",
         "fade-near",
         "priority",
+        "projection",
+        "ortho-size",
+        "near",
+        "far",
+        "viewport",
+        "show",
+        "order",
+        "hide",
     ];
 
     /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).
@@ -118,6 +141,14 @@ impl CameraProp {
             Hold(_) => 13,
             FadeNear(_) => 14,
             Priority(_) => 15,
+            Projection(_) => 16,
+            OrthoSize(_) => 17,
+            Near(_) => 18,
+            Far(_) => 19,
+            Viewport(_) => 20,
+            Show(_) => 21,
+            Order(_) => 22,
+            Hide(_) => 23,
         }
     }
 
@@ -137,6 +168,9 @@ impl CameraProp {
     /// Whether a camera of `mode` uses this line.
     pub fn used_by(&self, mode: CameraMode) -> bool {
         let k = self.keyword();
+        if super::views::KEYWORDS.contains(&k) {
+            return true; // how and where it draws: every mode
+        }
         match mode {
             CameraMode::FirstPerson => matches!(k, "mode" | "pitch" | "fov" | "fade-near" | "priority"),
             CameraMode::Fixed => !matches!(k, "target" | "distance" | "height" | "shoulder" | "pitch"),
@@ -160,7 +194,12 @@ impl CameraProp {
                 format!("{start}{} {}", degrees_text(*min), degrees_text(*max))
             }
             Fov(f) => degrees_text(*f),
-            Priority(p) => p.to_string(),
+            Priority(p) | Order(p) => p.to_string(),
+            Projection(p) => p.name().to_string(),
+            OrthoSize(n) | Near(n) | Far(n) => number_text(*n),
+            Viewport(v) => [v.x, v.y, v.width, v.height].map(number_text).join(" "),
+            Show(on) => (if *on { "on" } else { "off" }).to_string(),
+            Hide(names) => names.join(" "),
         };
         format!("{} {rest}", self.keyword())
     }
@@ -176,6 +215,11 @@ fn usage(keyword: &str) -> &'static str {
         "pitch" => "pitch MIN MAX or pitch START MIN MAX (degrees, within 85)",
         "fov" => "fov DEGREES (vertical, 1 to 170)",
         "priority" => "priority N (a whole number)",
+        "order" => "order N (a whole number; higher draws on top)",
+        "projection" => "projection perspective or projection orthographic",
+        "viewport" => "viewport X Y WIDTH HEIGHT (fractions of the window, 0 to 1, from the top-left)",
+        "show" => "show on or show off",
+        "hide" => "hide LAYER... (one or more layer names)",
         _ => "the keyword and one number",
     }
 }
@@ -250,6 +294,39 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
             let p = p.parse::<i32>().map_err(|_| wrong(keyword))?;
             CameraProp::Priority(limit(p, p.abs() <= 1_000_000, "priority", "from -1000000 to 1000000")?)
         }
+        "order" => {
+            let [p] = args else { return Err(wrong(keyword)) };
+            let p = p.parse::<i32>().map_err(|_| wrong(keyword))?;
+            CameraProp::Order(limit(p, p.abs() <= 1_000_000, "order", "from -1000000 to 1000000")?)
+        }
+        "projection" => {
+            let [p] = args else { return Err(wrong(keyword)) };
+            let p = Projection::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(p));
+            CameraProp::Projection(p.ok_or_else(|| wrong(keyword))?)
+        }
+        "ortho-size" => CameraProp::OrthoSize(within(0.01, MAX_DISTANCE)?),
+        "near" => CameraProp::Near(within(0.001, 1000.0)?),
+        "far" => CameraProp::Far(within(0.01, MAX_DISTANCE)?),
+        "viewport" => {
+            let [x, y, w, h] = args else { return Err(wrong(keyword)) };
+            let n = |s: &str| number(s).and_then(|v| limit(v, (0.0..=1.0).contains(&v), keyword, "from 0 to 1"));
+            let v = Viewport { x: n(x)?, y: n(y)?, width: n(w)?, height: n(h)? };
+            if v.width <= 0.0 || v.height <= 0.0 {
+                return Err(bad("out_of_range", "the viewport has no area", "give it a WIDTH and HEIGHT above 0"));
+            }
+            if v.x + v.width > 1.0 + 1e-6 || v.y + v.height > 1.0 + 1e-6 {
+                let what = "the viewport goes past the window's edge";
+                return Err(bad("out_of_range", what, "keep X + WIDTH and Y + HEIGHT at most 1"));
+            }
+            CameraProp::Viewport(v)
+        }
+        "show" => match args {
+            [on] if on.eq_ignore_ascii_case("on") => CameraProp::Show(true),
+            [off] if off.eq_ignore_ascii_case("off") => CameraProp::Show(false),
+            _ => return Err(wrong(keyword)),
+        },
+        "hide" if !args.is_empty() => CameraProp::Hide(args.iter().map(|s| s.to_string()).collect()),
+        "hide" => return Err(wrong(keyword)),
         other => {
             let what = format!("unknown camera line '{other}'");
             return Err(bad("unknown_property", what, format!("use one of: {}", CameraProp::KEYWORDS.join(", "))));

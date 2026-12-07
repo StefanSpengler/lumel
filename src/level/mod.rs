@@ -27,13 +27,19 @@
 //!   pitch [START] MIN MAX   fov DEGREES        (vertical; wider pictures see more to the sides)
 //!   smooth HALF-LIFE   collide RADIUS   ease-out SECONDS   hold SECONDS   fade-near METRES
 //!   priority N
+//!   projection perspective|orthographic   ortho-size HEIGHT (metres shown, orthographic)
+//!   near METRES   far METRES               (default 0.1 and 500)
+//!   viewport X Y WIDTH HEIGHT              (fractions of the window from its top-left; default 0 0 1 1)
+//!   show on|off   order N                  (drawn every frame, live or not; higher draws on top)
+//!   hide LAYER...                          (objects in these layers aren't drawn by this camera)
 //!
-//! object NAME                          starts an object; names are unique in any case
+//! object NAME                         starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
 //!   solid off|box   see-through (cameras look through it and never pull in for it)
+//!   layer NAME...   (any names, at most 16 in a level; a camera's `hide` leaves them out)
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   trigger camera CAMERA   spawner SECONDS MAX NAME   template
 //!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
@@ -42,7 +48,10 @@
 //! Cameras: a level without `camera` lines is seen from the player's eyes,
 //! as always. With them, the player's body is drawn (hidden while the live
 //! camera is within `fade-near` of it) and switches blend in orbit space
-//! (`game::cameras` runs them; `rig` holds every default).
+//! (`game::cameras` runs them; `rig` holds every default). How and where
+//! each draws (lens, viewport, shown cameras, layers) is `views`; a frame
+//! draws the live camera and every `show on` camera (`game::panes`), and
+//! the UI once over the whole window after them.
 //!
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
 //! REACH metres from its centre each way, and a model is fitted to 1 m on its
@@ -134,6 +143,9 @@ mod tests;
 mod texture_tests;
 mod textures;
 mod values;
+pub mod views;
+#[cfg(test)]
+mod views_tests;
 mod walk;
 mod write;
 
@@ -142,6 +154,7 @@ pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
 pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
+pub use views::CameraView;
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;
@@ -238,6 +251,8 @@ pub enum Property {
     Solid(Solid),
     /// Cameras see through it: it never pulls a camera in or hides its target.
     SeeThrough,
+    /// The layers it is in, as written (any names): a camera's `hide` line leaves them out.
+    Layer(Vec<String>),
     /// Radians a second.
     Spin(Vec3),
     /// Slides to `to` over `seconds` and back; `waiting` until a trigger starts it.
@@ -322,7 +337,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    pub const KEYWORDS: [&'static str; 22] = [
+    pub const KEYWORDS: [&'static str; 23] = [
         "shape",
         "at",
         "size",
@@ -336,6 +351,7 @@ impl Property {
         "shadow",
         "solid",
         "see-through",
+        "layer",
         "spin",
         "mover",
         "collectible",
@@ -363,15 +379,16 @@ impl Property {
             Property::Shadow(_) => 10,
             Property::Solid(_) => 11,
             Property::SeeThrough => 12,
-            Property::Spin(_) => 13,
-            Property::Mover { .. } => 14,
-            Property::Collectible => 15,
-            Property::Kill => 16,
-            Property::Trigger { .. } => 17,
-            Property::Spawner { .. } => 18,
-            Property::Template => 19,
-            Property::Sound(_) => 20,
-            Property::Emitter(_) => 21,
+            Property::Layer(_) => 13,
+            Property::Spin(_) => 14,
+            Property::Mover { .. } => 15,
+            Property::Collectible => 16,
+            Property::Kill => 17,
+            Property::Trigger { .. } => 18,
+            Property::Spawner { .. } => 19,
+            Property::Template => 20,
+            Property::Sound(_) => 21,
+            Property::Emitter(_) => 22,
         }
     }
 

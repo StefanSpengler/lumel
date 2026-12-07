@@ -284,6 +284,7 @@ fn property_text(p: &Property) -> String {
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
         Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
+        Property::Layer(names) => names.join(" "),
     };
     format!("{keyword} {rest}")
 }
