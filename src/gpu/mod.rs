@@ -288,7 +288,6 @@ impl GpuRenderer {
         }
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         self.textures.sync(&self.device, scene)?;
-        self.timer.begin(&self.ctx)?;
         let full = [0, 0, w as usize, h as usize];
         if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some(full) {
             let output = self.output.as_ref().expect("an output exists outside resize");
@@ -300,6 +299,7 @@ impl GpuRenderer {
             self.draw_pane(scene, pane, area, time, (i == 0, i + 1 == drawn))?;
         }
         if drawn == 0 {
+            self.timer.begin(&self.ctx)?;
             self.timer.mark(&self.ctx, 1);
             self.timer.mark(&self.ctx, 2);
             self.timer.mark(&self.ctx, 3);
@@ -347,8 +347,12 @@ impl GpuRenderer {
             size: (w as usize, h as usize),
             origin: (x as usize, y as usize),
         };
+        self.ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
+        if first {
+            // The frame's clock starts once the first uploads are made, as it always did.
+            self.timer.begin(&self.ctx)?;
+        }
         let ctx = &self.ctx;
-        ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
         ctx.ps_shader_views(0, &[None, None]);
         ctx.vs_constant_buffers(0, &[&self.pipe.frame]);
         ctx.ps_constant_buffers(0, &[&self.pipe.frame]);
