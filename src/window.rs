@@ -115,7 +115,7 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
                         pending = pending.press(toggle);
                     }
                     if code == vk::letter(b'R') {
-                        let place = (cli.world, watch.as_ref());
+                        let place = (cli.world, watch.as_mut());
                         recording = toggle_recording(recording.take(), &mut game, &mut player, &settings, place);
                         (camera_before, time_before) = (player.camera, player.time());
                         notice.clear();
@@ -306,7 +306,7 @@ fn toggle_recording(
     game: &mut Game,
     player: &mut Player,
     settings: &lumel::render::RenderSettings,
-    place: (World, Option<&LevelWatch>),
+    (world, mut watch): (World, Option<&mut LevelWatch>),
 ) -> Option<Script> {
     match recording {
         Some(script) => {
@@ -314,7 +314,8 @@ fn toggle_recording(
             None
         }
         None => {
-            if let Some(watch) = place.1 {
+            if let Some(watch) = watch.as_deref_mut() {
+                // (`fresh` also brings the fingerprint up to date with the models.)
                 match watch.fresh() {
                     Ok(fresh) => *game = fresh,
                     Err(e) => {
@@ -323,7 +324,7 @@ fn toggle_recording(
                     }
                 }
             }
-            Some(new_recording(player, settings, place))
+            Some(new_recording(player, settings, (world, watch.as_deref())))
         }
     }
 }
@@ -574,13 +575,14 @@ mod tests {
         let fresh = || Game::from_level(&level, std::path::Path::new(".")).unwrap();
         let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
         let mut player = Player::new(level.start_camera(), 1.0, false);
-        let watch = LevelWatch::new(path).unwrap();
+        let mut watch = LevelWatch::new(path).unwrap();
         let mut recording = None;
         let mut states = Vec::new();
         for i in 0..400 {
             if i == 100 {
                 assert!(game.score() >= 1 && game.steps() == 100, "a coin is gone already: {}", game.summary());
-                recording = toggle_recording(recording, &mut game, &mut player, &settings, (World::Demo, Some(&watch)));
+                recording =
+                    toggle_recording(recording, &mut game, &mut player, &settings, (World::Demo, Some(&mut watch)));
             }
             let input = if i % 200 < 150 { Input::default().hold(Key::W) } else { Input::default().hold(Key::S) };
             step(&mut player, &mut game, &mut settings, input, &mut recording);
@@ -597,6 +599,26 @@ mod tests {
         crate::play::replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p, _, _| {
             assert_eq!((g.summary(), *p), states[f - 1], "step {f} of the recording");
         });
+    }
+
+    #[test]
+    fn a_recording_takes_the_fingerprint_of_the_models_as_they_are_now() {
+        let dir = std::env::temp_dir().join(format!("lumel-rec-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        std::fs::write(dir.join("tri.obj"), obj).unwrap();
+        let path = dir.join("here.lvl");
+        std::fs::write(&path, "lumel level 1\nobject tri\n  shape model tri.obj\n").unwrap();
+        let mut watch = LevelWatch::new(path.to_str().unwrap()).unwrap();
+        // The model changes; the level file doesn't, so nothing reloads.
+        std::fs::write(dir.join("tri.obj"), obj.replace("v 0 1 0", "v 0 2 0")).unwrap();
+        let mut game = Game::from_scene(Default::default(), Camera::new(Default::default()));
+        let mut player = Player::new(Camera::new(Default::default()), 0.0, false);
+        let place = (World::Demo, Some(&mut watch));
+        let script = toggle_recording(None, &mut game, &mut player, &Default::default(), place).unwrap();
+        let now = lumel::level::read(path.to_str().unwrap()).unwrap().0.fingerprint(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(script.fingerprint, Some(now), "play would refuse a recording that matches");
     }
 
     #[test]

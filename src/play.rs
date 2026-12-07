@@ -14,6 +14,7 @@ use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
 use lumel::control::{Input, Key, Player, Toggle, STEPS_PER_SECOND};
 use lumel::game::{self, Event, Game};
+use lumel::level::Action;
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
@@ -60,6 +61,24 @@ struct Frame {
     score: u32,
     events: Vec<String>,
     killed: bool,
+    /// What a trigger removed in this frame's step, by name.
+    removed: Vec<String>,
+}
+
+impl Frame {
+    fn of(game: &Game, player: &Player, events: &[Event]) -> Frame {
+        let removed = events.iter().filter_map(|e| match e {
+            Event::Triggered { action: Action::Remove, target, .. } => Some(target.clone()),
+            _ => None,
+        });
+        Frame {
+            sample: Sample { camera: player.camera, time: player.time() },
+            score: game.score(),
+            events: events.iter().map(Event::to_string).collect(),
+            killed: events.iter().any(|e| matches!(e, Event::Killed(_))),
+            removed: removed.collect(),
+        }
+    }
 }
 
 /// Runs `script` (read from `script_path`) from `camera` with `settings` in
@@ -88,21 +107,13 @@ pub fn run(
         if let Some(film) = &mut film {
             film.shoot(frame, game.scene(), player, *settings);
         }
-        let sample = Sample { camera: player.camera, time: player.time() };
-        let killed = events.iter().any(|e| matches!(e, Event::Killed(_)));
-        frames.push(Frame {
-            sample,
-            score: game.score(),
-            events: events.iter().map(Event::to_string).collect(),
-            killed,
-        });
+        frames.push(Frame::of(game, player, events));
     };
     look(0, &game, &player, &settings, &[]);
     replay(&mut game, &mut player, &mut settings, &script.steps, look);
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
-    let killed: Vec<bool> = frames.iter().map(|f| f.killed).collect();
-    let flags = motion_flags(&still, &samples, &killed);
+    let flags = motion_of(&still, &frames);
     if let Some(path) = &cli.trace {
         write_trace(path, &frames, &script.steps)?;
     }
@@ -142,10 +153,16 @@ pub fn run(
 }
 
 /// The motion check of a run; `killed[i]` says frame `i` was sent back to the start.
-/// A kill sends the player back to the start on purpose: that move is not
-/// motion, for any kind of flag.
-fn motion_flags(still: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
-    motion::check_with_cuts(still, samples, |frame| killed[frame])
+/// The motion check of a run against the world's still things. A kill sends
+/// the player back to the start on purpose: that move is not motion, for any
+/// kind of flag. What a trigger removes is solid until the step that removes it.
+fn motion_of(still: &Scene, frames: &[Frame]) -> Vec<Flag> {
+    let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
+    let removed = |i: usize| {
+        let name = &still.objects[i].name;
+        frames.iter().position(|f| f.removed.iter().any(|r| r.eq_ignore_ascii_case(name)))
+    };
+    motion::check_with(still, &samples, |frame| frames[frame].killed, removed)
 }
 
 /// What differs from `expect`, or `None` if it holds.
@@ -317,6 +334,39 @@ mod tests {
         let copy = game.find("spare #1").unwrap();
         assert!(game.remove(copy));
         assert_eq!(differs(&gone("SPARE #1"), &game, &p), None, "made, then removed: gone");
+    }
+
+    /// Flies the camera from (0, 1, 6) through a gate at z = 2 (about step 48),
+    /// touching the gate's button at (0, 1, `button_z`) on the way.
+    fn through_gate(button_z: f32) -> Vec<Flag> {
+        let text = format!(
+            "lumel level 1\nstart 0 1 6 0 0\nobject gate\n  shape box\n  at 0 1 2\n  size 6 3 0.2\n\
+             object button\n  shape box\n  at 0 1 {button_z}\n  size 0.2\n  trigger remove gate\n"
+        );
+        let level = lumel::level::parse(&text).0;
+        let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let still = game.still_scene();
+        let mut frames = vec![Frame::of(&game, &player, &[])];
+        let steps = vec![Input::default().hold(Key::W); 80];
+        replay(&mut game, &mut player, &mut RenderSettings::default(), &steps, |_, g, p, _, events| {
+            frames.push(Frame::of(g, p, events))
+        });
+        motion_of(&still, &frames)
+    }
+
+    #[test]
+    fn a_gate_blocks_until_its_button_removes_it() {
+        let flags = through_gate(-3.0);
+        assert!(flags.iter().any(|f| f.detail.contains("gate")), "not pressed yet: {flags:?}");
+        let flags = through_gate(4.0);
+        assert!(flags.is_empty(), "pressed at z = 4, gone at z = 2: {flags:?}");
+    }
+
+    fn motion_flags(scene: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
+        let frame = |(&sample, &killed)| Frame { sample, score: 0, events: vec![], killed, removed: vec![] };
+        let frames: Vec<Frame> = samples.iter().zip(killed).map(frame).collect();
+        motion_of(scene, &frames)
     }
 
     #[test]

@@ -36,21 +36,24 @@ impl Level {
     /// What recordings store to know their level: the 64-bit FNV-1a hash of
     /// the level saved in the fixed order without its comments, so editing
     /// comments, spacing or the order of lines doesn't change it. Then the
-    /// bytes of each model file the level uses, in file order (paths relative
+    /// bytes of each model file the level uses, once each, by path (relative
     /// to `dir`), so a changed model changes it too. Without models it is the
     /// hash of the text alone.
     pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
         let mut hash = fnv1a(self.bare_text().as_bytes());
-        for object in &self.objects {
-            for p in &object.properties {
-                if let Property::Shape(Shape::Model(path)) = &p.value {
-                    hash = fnv1a_more(hash, format!("\nmodel {path}\n").as_bytes());
-                    hash = match std::fs::read(dir.join(path)) {
-                        Ok(bytes) => fnv1a_more(hash, &bytes),
-                        Err(_) => fnv1a_more(hash, b"missing"),
-                    };
-                }
-            }
+        // Each file once (many objects may share a big model), sorted by path.
+        let models: std::collections::BTreeSet<&str> = (self.objects.iter().flat_map(|o| &o.properties))
+            .filter_map(|p| match &p.value {
+                Property::Shape(Shape::Model(path)) => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        for path in models {
+            hash = fnv1a_more(hash, format!("\nmodel {path}\n").as_bytes());
+            hash = match std::fs::read(dir.join(path)) {
+                Ok(bytes) => fnv1a_more(hash, &bytes),
+                Err(_) => fnv1a_more(hash, b"missing"),
+            };
         }
         hash
     }
@@ -79,7 +82,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// Goes on hashing `bytes` after `hash`, as if they followed the bytes hashed so far.
-fn fnv1a_more(hash: u64, bytes: &[u8]) -> u64 {
+pub(super) fn fnv1a_more(hash: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(hash, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 

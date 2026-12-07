@@ -2,3 +2,5 @@
 *.png
 !/docs/*.png
 !/tests/pictures/*.png
+# Copies of a level the window saves when a reload ends a recording.
+*-rec-[0-9]*.lvl

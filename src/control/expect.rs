@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! expect score N        the score is N
-//! expect gone NAME      no object called NAME is alive (collected, removed or never made)
+//! expect gone NAME      an object called NAME was in the world and is no longer
+//!                       alive (collected or removed); a name no object ever had fails
 //! expect exists NAME    an object called NAME is alive
 //! expect at-start       the camera is at the level's start (after a kill, say)
 //! ```

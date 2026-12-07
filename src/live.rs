@@ -41,9 +41,12 @@ impl LevelWatch {
         &self.path
     }
 
-    /// A fresh world of the level running now (not of the file, which may have changed since).
-    pub fn fresh(&self) -> Result<Game, String> {
-        build(&self.path, &self.text).map(|(game, _)| game)
+    /// A fresh world of the level running now (not of the file, which may
+    /// have changed since), and its fingerprint with the models as they are now.
+    pub fn fresh(&mut self) -> Result<Game, String> {
+        let (game, fingerprint) = build(&self.path, &self.text)?;
+        self.fingerprint = fingerprint;
+        Ok(game)
     }
 
     /// If the file changed since the last look and reads without errors,

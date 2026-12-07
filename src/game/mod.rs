@@ -292,20 +292,19 @@ impl Game {
         }
     }
 
-    /// The scene without what the player is meant to touch or what moves
-    /// or goes out of the way (touch parts, slides, what a trigger removes):
-    /// the still things the camera should not fly through, for the motion check.
+    /// The scene without what the player is meant to touch or what moves out
+    /// of the way (touch parts, slides): the still things the camera should
+    /// not fly through, for the motion check, each by its own name. What a
+    /// trigger removes is in it: it is solid until the step that removes it
+    /// (`play` knows when from the events).
     pub fn still_scene(&self) -> Scene {
         let mut scene = self.scene.clone();
         scene.objects.clear();
-        let removed: Vec<&str> = (self.things().flat_map(|(_, t)| &t.triggers))
-            .filter(|(action, _)| *action == Action::Remove)
-            .map(|(_, target)| target.as_str())
-            .collect();
-        let removable = |name: &str| removed.iter().any(|r| r.eq_ignore_ascii_case(name));
-        for (_, t) in self.things().filter(|(_, t)| !t.template && !t.touchable() && !removable(&t.name)) {
+        for (_, t) in self.things().filter(|(_, t)| !t.template && !t.touchable()) {
             if let Some(object) = t.object.as_ref().filter(|o| o.slide.is_none()) {
-                scene.objects.push(object.clone());
+                let mut object = object.clone();
+                object.name = t.name.as_str().into();
+                scene.objects.push(object);
             }
         }
         scene

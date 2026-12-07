@@ -37,18 +37,29 @@ pub struct Flag {
 
 /// Checks a run, one sample per frame.
 pub fn check(scene: &Scene, samples: &[Sample]) -> Vec<Flag> {
-    check_with_cuts(scene, samples, |_| false)
+    check_with(scene, samples, |_| false, |_| None)
 }
 
-/// [`check`], where `cut(frame)` says the move into that frame is not motion
-/// (a kill sending the player back to the start): no jump, snap or through there.
-pub fn check_with_cuts(scene: &Scene, samples: &[Sample], cut: impl Fn(usize) -> bool) -> Vec<Flag> {
+/// [`check`] for a run whose world changes: `cut(frame)` says the move into
+/// that frame is not motion (a kill sending the player back to the start: no
+/// jump, snap or through there), and `removed(object)` is the frame whose
+/// step removed that object; after that frame it is no longer there.
+pub fn check_with(
+    scene: &Scene,
+    samples: &[Sample],
+    cut: impl Fn(usize) -> bool,
+    removed: impl Fn(usize) -> Option<usize>,
+) -> Vec<Flag> {
     let mut flags = Vec::new();
     // For each object, the frame where the camera went inside its box, while it is inside.
     let mut inside_since: Vec<Option<usize>> = vec![None; scene.objects.len()];
+    let removed: Vec<Option<usize>> = (0..scene.objects.len()).map(removed).collect();
     let max_move = FAST_MOVE_SPEED * STEP * 1.001 + 1e-5;
     for (frame, s) in samples.iter().enumerate() {
-        let boxes: Vec<Option<Aabb>> = (0..scene.objects.len()).map(|i| scene.object_bounds(i, s.time)).collect();
+        // The move into frame N happens in step N before its removals, so the object is there for it.
+        let there = |i: usize| !matches!(removed[i], Some(r) if frame > r);
+        let boxes: Vec<Option<Aabb>> =
+            (0..scene.objects.len()).map(|i| scene.object_bounds(i, s.time).filter(|_| there(i))).collect();
         if frame > 0 && !cut(frame) {
             let before = &samples[frame - 1];
             let moved = (s.camera.position - before.camera.position).length();

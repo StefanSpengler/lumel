@@ -254,13 +254,13 @@ fn the_same_inputs_give_the_same_world() {
 }
 
 #[test]
-fn what_a_trigger_removes_is_not_a_still_thing() {
+fn the_still_scene_has_what_a_trigger_removes_by_name() {
     let game = world(
         "object wall\n  shape box\n  at 0 1 -3\nobject gate\n  shape box\n  at 0 1 -6\n\
          object button\n  shape box\n  at 2 1 0\n  trigger remove GATE\n",
     );
     let still: Vec<_> = game.still_scene().objects.iter().map(|o| o.name.to_string()).collect();
-    assert_eq!(still, ["wall"], "the gate goes away when the button is touched");
+    assert_eq!(still, ["wall", "gate"], "the gate is solid until the button removes it (play knows when)");
 }
 
 #[test]

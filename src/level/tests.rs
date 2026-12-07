@@ -137,6 +137,22 @@ fn the_fingerprint_counts_the_models_a_level_uses() {
     assert!(missing != before && missing != after, "so does a missing one");
 }
 
+#[test]
+fn a_model_used_by_many_objects_is_hashed_once() {
+    let dir = std::env::temp_dir().join(format!("lumel-print-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(dir.join("tri.obj"), obj).unwrap();
+    let objects: String = (0..3).map(|i| format!("object tri {i}\n  shape model tri.obj\n")).collect();
+    let level = parse(&format!("lumel level 1\n{objects}")).0;
+    let print = level.fingerprint(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    // The text, then the model's path and bytes once.
+    let text = super::write::fnv1a(level.to_text().as_bytes());
+    let once = super::write::fnv1a_more(super::write::fnv1a_more(text, b"\nmodel tri.obj\n"), obj.as_bytes());
+    assert_eq!(print, once);
+}
+
 /// The fingerprint of the box level in the test above (its fnv1a is checked there too).
 const PINNED: u64 = 0x3fad_0bd5_488b_373b;
 
