@@ -227,6 +227,46 @@ fn a_kill_cuts_back_with_the_player() {
 }
 
 #[test]
+fn a_kill_that_also_switches_cameras_cuts() {
+    let text = LEVEL.replace("  trigger camera room\n", "  kill\n  trigger camera room\n");
+    let text = text.replace("pitch 0 -30 30", "pitch -10 -30 30");
+    let (mut game, mut player) = start(&text);
+    let mut settings = RenderSettings::default();
+    for _ in 0..120 {
+        let mut input = Input::default().hold(Key::W);
+        input.turn = [0, 300];
+        let events = advance(&mut player, &mut game, &input, &mut settings);
+        if events.iter().any(Event::sends_back) {
+            let c = game.cameras().unwrap();
+            assert_eq!(c.live().name, "room", "the switch still happens");
+            assert_eq!(c.before, c.now, "sent back: a cut");
+            advance(&mut player, &mut game, &Input::default(), &mut settings);
+            let c = game.cameras().unwrap();
+            assert_eq!(c.before, c.now, "the fixed camera stays still, no swing from where the player died");
+            return;
+        }
+    }
+    panic!("never reached the lava mat");
+}
+
+#[test]
+fn going_back_to_the_start_starts_the_live_cameras_pitch_again() {
+    let text = LEVEL.replace("  trigger camera room\n", "  kill\n").replace("pitch 0 -30 30", "pitch -10 -30 30");
+    let (mut game, mut player) = start(&text);
+    let mut settings = RenderSettings::default();
+    for _ in 0..120 {
+        let mut input = Input::default().hold(Key::W);
+        input.turn = [0, 300];
+        if advance(&mut player, &mut game, &input, &mut settings).iter().any(Event::sends_back) {
+            assert!((player.camera.pitch + 10f32.to_radians()).abs() < 1e-5, "{}", player.camera.pitch);
+            return;
+        }
+        assert!((player.camera.pitch + 10f32.to_radians()).abs() > 1e-3, "the turns moved the pitch");
+    }
+    panic!("never reached the lava mat");
+}
+
+#[test]
 fn the_view_before_the_first_step_is_the_first_live_camera() {
     let (game, player) = start(LEVEL);
     let view = game.view(&player);

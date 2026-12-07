@@ -161,9 +161,13 @@ impl Cameras {
         if let Some(next) = self.asked.take().filter(|&n| n != self.live) {
             let seconds = self.setup.blend_seconds(&self.live().name, &self.setup.rigs[next].name);
             let steps = steps(seconds);
-            self.blend = (steps > 0).then_some(Blending { from: self.now, steps, done: 0 });
+            // Sent back in the same step: no swing from where the player was.
+            self.blend = (steps > 0 && !sent_back).then_some(Blending { from: self.now, steps, done: 0 });
             cut |= steps == 0;
             self.live = next;
+            self.go_live(player);
+        } else if sent_back {
+            // Back at the start, as it began: its start pitch again.
             self.go_live(player);
         }
         let to = self.place(game, player);
