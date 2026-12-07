@@ -42,6 +42,8 @@
 //!
 //! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
 //! remove, the drawn Scene; Thing: an object and its parts; summary),
+//! `physics.rs` (physics bodies from objects, their poses drawn between
+//! steps, the player's push, hits; `physics_tests.rs`),
 //! `step.rs` (advance: player, then the world's step, then the cameras; the
 //! step order; Event), `cameras.rs` (Cameras: the live camera, switches,
 //! blends, follow, wall pull-in with hold and ease-out, see-through, look

@@ -269,6 +269,64 @@ fn textured_views_match_the_cpu_on_warp() {
 }
 
 #[test]
+fn physics_bodies_match_the_cpu_between_steps_and_move_on_the_card() {
+    use lumel::control::{Input, Player};
+    use lumel::game::{advance, Game};
+    let (level, _) = lumel::level::read("levels/physics.lvl").unwrap();
+    let mut game = Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+    let camera = Camera::new(Vec3::new(-1.0, 3.0, 4.0)).looking_at(Vec3::new(-1.0, 1.5, -3.5));
+    let mut player = Player::new(camera, 0.0, false);
+    let mut gpu = open(settings(View::Lit, false), false);
+    let mut pictures = Vec::new();
+    // Falling and rolling, then later; each seen half way between two steps.
+    for steps in [12, 30] {
+        for _ in 0..steps {
+            advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+        }
+        let time = player.time() - 0.5 / 60.0;
+        let mut cpu = Renderer::with_settings(W, H, settings(View::Lit, false));
+        cpu.render(game.scene(), &camera, time);
+        // The same renderer each time: what it kept of last frame's places must follow the bodies.
+        gpu.render(game.scene(), &camera, time).unwrap();
+        let card = gpu.pixels().unwrap();
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let (most, mean) = allowed(false);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "after {steps} steps: {d:?}");
+        pictures.push(card);
+    }
+    assert!(pictures[0] != pictures[1], "they moved");
+}
+
+#[test]
+fn a_body_turning_in_place_turns_on_the_card() {
+    use lumel::control::{Input, Player};
+    use lumel::game::{advance, Game};
+    // No gravity: the crate stays where it is and only turns (its place on the card must still update).
+    let text = "lumel level 1\nstart 0 1 4 look 0 1 0\ngravity 0 0 0\nobject crate\n  shape box\n  at 0 1 0\n  \
+                spin 0 2 0.5\n  body\n";
+    let level = lumel::level::parse(text).0;
+    let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+    let camera = level.start_camera();
+    let mut player = Player::new(camera, 0.0, false);
+    let mut gpu = open(settings(View::Lit, false), false);
+    let mut pictures = Vec::new();
+    for _ in 0..2 {
+        for _ in 0..20 {
+            advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+        }
+        let mut cpu = Renderer::with_settings(W, H, settings(View::Lit, false));
+        cpu.render(game.scene(), &camera, player.time());
+        gpu.render(game.scene(), &camera, player.time()).unwrap();
+        let card = gpu.pixels().unwrap();
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let (most, mean) = allowed(false);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{d:?}");
+        pictures.push(card);
+    }
+    assert!(pictures[0] != pictures[1], "it turned");
+}
+
+#[test]
 fn sliding_objects_match_the_cpu_and_move_on_the_card() {
     // Movers going back and forth, spinning too, seen while they move (culling picks their slid places).
     let text = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject lift\n  shape box\n  at -2 0.5 0\n  mover -2 3 0 1.5\n  \

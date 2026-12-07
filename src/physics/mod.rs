@@ -6,7 +6,63 @@
 //! a kinematic capsule ([`Pusher`]) that pushes bodies with a capped force
 //! and is never pushed back.
 //!
-//! (notes are filled in below)
+//! # How it works
+//!
+//! One step (`step.rs` has the order): wake what moving solids and the
+//! moving player reach; find contacts (sort and sweep between bodies, the
+//! game's solids tree for the rest, every box grown by how far it can go
+//! this step, so fast bodies get speculative contacts instead of tunnelling);
+//! solve them with Box2D v3's soft step (`solver.rs`: 4 substeps of one
+//! soft solve and one relax, warm started, then a restitution pass); then
+//! sleep (`sleep.rs`). Contacts are manifolds of up to 4 points
+//! (`collide.rs` for balls, `boxes.rs` for box-box clipping), each point
+//! with a feature id so the next step starts from its impulse: that is what
+//! lets a 10-box stack stand without creeping. Shapes: balls, and turned
+//! boxes for everything else (models, rings, stretched balls); still solids
+//! are boxes, balls or flat rectangles (grids). Mixing: friction
+//! sqrt(a x b), bounce the higher. The player pushes through the body's
+//! middle height (a shove slides a crate rather than tipping it), at the
+//! velocity it wanted, at most `push` newtons, and with no friction.
+//!
+//! Rules: single-threaded, f32, a fixed order everywhere (bodies by slot,
+//! pairs sorted, contacts by (lower slot, higher slot)), no `HashMap`, no
+//! sines or exponentials in the step (turns integrate as quaternions,
+//! `quat.rs`). Same inputs give the same bits: `World::state_hash` and the
+//! pinned hashes in `tests.rs` and `game::physics_tests` check it.
+//!
+//! Files: `mod.rs` (World, Statics, Pusher, Hit, State, the constants),
+//! `body.rs` (Body, Part: a level object's lines, Desc, Form, mass_of),
+//! `quat.rs` (Quat, Mat3), `collide.rs` (Manifold, Point, balls),
+//! `boxes.rs` (separating axes, clipping, cutting to four), `broad.rs` (sort
+//! and sweep), `solver.rs` (the soft step), `step.rs` (one step), `sleep.rs`
+//! (groups, sleep and waking), `tests.rs` (falling against the closed form,
+//! a 10-box stack for 10 s, bounce, friction on a ramp, sleep and waking,
+//! the capped push, hits, a pinned hash). The game's side (bodies from
+//! level objects, poses into objects, the player) is `game/physics.rs`.
+//!
+//! # How to tune
+//!
+//! - Stiffer or softer contacts: `CONTACT_HERTZ` and `DAMPING_RATIO`
+//!   (`solver.rs`); overlap is pushed out at most `PUSH_SPEED`.
+//! - Steadier tall stacks: more `SUBSTEPS` (each costs one solve and relax).
+//! - Bodies fall asleep sooner or later: `SLEEP_SPEED`, `SLEEP_TIME`.
+//! - Games set gravity, push, mass, bounce and friction in their level
+//!   files (`lumel help level`), never here.
+//!
+//! # How to add a body shape
+//!
+//! 1. A `Form` variant with its mass and inertia in `mass_of` and its world
+//!    shape in `Body::shape` (add a `collision::Shape` variant if none fits).
+//! 2. Its contacts against every other shape in `collide::collide`, normal
+//!    from the first to the second, with stable point ids.
+//! 3. The game picks it in `Thing::body_desc` (`game/physics.rs`); test it
+//!    in `tests.rs` (rests, rolls or slides, sleeps).
+//!
+//! # How to read contacts (for events)
+//!
+//! `World::hits` (and `Game::hits`, by object ID) lists the pairs that
+//! started pushing in the last step, sorted by (lower, higher), with point,
+//! normal (lower to higher) and the step's normal impulse.
 
 mod body;
 mod boxes;
