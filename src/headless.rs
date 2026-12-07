@@ -1,12 +1,14 @@
 //! The headless commands. Each prints exactly one JSON line on stdout; the
 //! key order of every line is pinned by `tests/cli.rs`.
 
+use crate::cli::ShotText;
 use crate::json::{self, JsonLine};
 use crate::Place;
 use lumel::camera::Camera;
 use lumel::compare;
 use lumel::control::{Input, Player};
 use lumel::doctor::{self, Warning};
+use lumel::font::Font;
 use lumel::game::{self, Game};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
@@ -15,11 +17,40 @@ use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::text::{self, Glyphs, Layout, TextDraw};
 use std::time::Instant;
 
-pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
+/// `--text` laid out in its font, ready to draw over a shot.
+pub struct Caption {
+    layout: Layout,
+    at: (i32, i32),
+    color: u32,
+}
+
+impl Caption {
+    pub fn read(t: &ShotText) -> Result<Caption, String> {
+        let font = Font::load(&t.font)?;
+        Ok(Caption { layout: text::layout(&font, t.size, &t.text, t.width, t.align), at: t.at, color: t.color })
+    }
+
+    fn draw(&self) -> [TextDraw<'_>; 1] {
+        [TextDraw::new(&self.layout, self.at.0, self.at.1, self.color)]
+    }
+}
+
+pub fn shot(
+    scene: &Scene,
+    renderer: &mut Renderer,
+    camera: &Camera,
+    time: f32,
+    path: &str,
+    caption: Option<&Caption>,
+) -> Result<(), String> {
     let start = Instant::now();
     let stats = renderer.render(scene, camera, time);
+    if let Some(c) = caption {
+        renderer.draw_text(&mut Glyphs::default(), &c.draw());
+    }
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
     let size = (renderer.width(), renderer.height());
@@ -53,9 +84,19 @@ fn shot_line(
 /// `shot` on the graphics card. `ms` is the wall time of the frame
 /// including waiting for the card; the `ms_*` times are measured on the card.
 #[cfg(windows)]
-pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
+pub fn shot_gpu(
+    scene: &Scene,
+    gpu: &mut GpuRenderer,
+    camera: &Camera,
+    time: f32,
+    path: &str,
+    caption: Option<&Caption>,
+) -> Result<(), String> {
     let start = Instant::now();
     let mut stats = gpu.render(scene, camera, time)?;
+    if let Some(c) = caption {
+        gpu.draw_text(&mut Glyphs::default(), &c.draw())?;
+    }
     stats.ms = gpu.finish()?.unwrap_or_default();
     let pixels = gpu.pixels()?;
     let ms = start.elapsed().as_secs_f64() * 1000.0;

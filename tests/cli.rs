@@ -688,3 +688,34 @@ fn missing_obj_file_exits_with_code_1() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't read"));
 }
+
+#[test]
+fn shot_draws_text_in_the_font_it_is_given() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    let (plain, text) = (dir.join(format!("lumel_text_plain_{id}.png")), dir.join(format!("lumel_text_{id}.png")));
+    let base = ["--size", "160x90", "--threads", "2"];
+    let out = lumel(&[&["shot", plain.to_str().unwrap()][..], &base].concat());
+    assert!(out.status.success());
+    let words =
+        ["--text", "Hi AV", "--font", "levels/fonts/strokes.ttf", "--text-size", "24", "--text-color", "ff0000"];
+    let out = lumel(&[&["shot", text.to_str().unwrap()][..], &base, &words].concat());
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json_keys(&String::from_utf8(out.stdout).unwrap()), SHOT_KEYS, "the same line as any shot");
+    let (a, b) =
+        (lumel::png::load(plain.to_str().unwrap()).unwrap(), lumel::png::load(text.to_str().unwrap()).unwrap());
+    std::fs::remove_file(&plain).ok();
+    std::fs::remove_file(&text).ok();
+    let red = b.pixels.iter().filter(|&&p| p == 0xff0000).count();
+    assert!(red > 30, "{red} pure red pixels");
+    let changed = a.pixels.iter().zip(&b.pixels).filter(|(x, y)| x != y).count();
+    assert!(changed < 160 * 90 / 4, "only the text changed: {changed}");
+    // No font: a clear error with usage (2); a font that isn't one: a runtime error (1).
+    let out = lumel(&["shot", "x.png", "--text", "Hi"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--text needs --font FILE.ttf"));
+    let out = lumel(&["shot", "x.png", "--text", "Hi", "--font", "levels/bricks.png"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("levels/bricks.png: this is not a TrueType font file"), "{err}");
+}

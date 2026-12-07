@@ -117,8 +117,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
+    let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software)?);
+        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software, caption.as_ref())?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let scene = game.scene();
@@ -128,7 +129,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let script = script.expect("read above");
             play::run(game, cli, path, script, camera, renderer.settings)?
         }
-        Command::Shot { path } => headless::shot(scene, &mut renderer, &camera, cli.time, path)?,
+        Command::Shot { path } => headless::shot(scene, &mut renderer, &camera, cli.time, path, caption.as_ref())?,
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel),
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
@@ -275,17 +276,26 @@ fn run_gpu(
     settings: RenderSettings,
     camera: Camera,
     software: bool,
+    caption: Option<&headless::Caption>,
 ) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
-        Command::Shot { path } => headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path),
+        Command::Shot { path } => headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path, caption),
         _ => headless::bench_gpu(game, place, &mut gpu, cli.frames),
     }
 }
 
 #[cfg(not(windows))]
-fn run_gpu(_: &Cli, _: &Place, _: &mut Game, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
+fn run_gpu(
+    _: &Cli,
+    _: &Place,
+    _: &mut Game,
+    _: RenderSettings,
+    _: Camera,
+    _: bool,
+    _: Option<&headless::Caption>,
+) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 
