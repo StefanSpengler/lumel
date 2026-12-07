@@ -111,6 +111,34 @@ pub const CAMERA: Section = Section {
             "whole number within 1000000; the highest starts live (default 0)",
             "priority 2",
         ),
+        line(
+            "projection",
+            "projection perspective|orthographic",
+            "orthographic: parallel rays, sizes don't shrink with distance (default perspective)",
+            "projection orthographic",
+        ),
+        line(
+            "ortho-size",
+            "ortho-size HEIGHT",
+            "metres an orthographic picture shows top to bottom, 0.01 to 100000 (default 10)",
+            "ortho-size 24",
+        ),
+        line("near", "near METRES", "nothing closer is drawn, 0.001 to 1000, below far (default 0.1)", "near 0.05"),
+        line("far", "far METRES", "nothing farther is drawn, 0.01 to 100000 (default 500)", "far 2000"),
+        line(
+            "viewport",
+            "viewport X Y WIDTH HEIGHT",
+            "the part of the window it draws in, fractions 0 to 1 from the top-left (default 0 0 1 1)",
+            "viewport 0.7 0.05 0.25 0.35",
+        ),
+        line("show", "show on|off", "drawn every frame in its viewport even when not live (default off)", "show on"),
+        line(
+            "order",
+            "order N",
+            "which drawn camera goes on top: higher over lower, ties the live one then file order (default 0)",
+            "order 1",
+        ),
+        line("hide", "hide LAYER...", "objects in these layers aren't drawn by this camera", "hide roof"),
     ],
 };
 
@@ -158,6 +186,12 @@ pub const OBJECT: Section = Section {
             "solid off",
         ),
         line("see-through", "see-through", "cameras look through it and never pull in for it", "see-through"),
+        line(
+            "layer",
+            "layer NAME...",
+            "the layers it is in (any names, at most 16 in a level); a camera's hide line leaves them out",
+            "layer roof",
+        ),
         line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
         line(
             "mover",
