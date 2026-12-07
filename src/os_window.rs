@@ -1,5 +1,6 @@
 //! The app's window, made with the Win32 API directly (no window library):
-//! opens it, turns its messages into [`Event`]s, and closes it. Windows only.
+//! opens it, turns its messages into [`Event`]s (the mouse's raw counts
+//! too, from `WM_INPUT`), and closes it. Windows only.
 
 use lumel::sys::win32::*;
 use std::cell::RefCell;
@@ -12,6 +13,9 @@ pub enum Event {
     Key { code: u32, down: bool, repeat: bool },
     /// The mouse moved; client-area pixels.
     Mouse { x: i32, y: i32 },
+    /// The mouse itself moved by these counts (raw input: no pointer speed
+    /// or acceleration, and it goes on at the screen's edge). Right and down are positive.
+    RawMouse { dx: i32, dy: i32 },
     /// A mouse button (left or right) went down or up.
     Button { right: bool, down: bool },
     /// The client area's new size; zero when minimized.
@@ -45,6 +49,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         }
         WM_KEYUP | WM_SYSKEYUP => Some(Event::Key { code: wparam as u32, down: false, repeat: false }),
         WM_MOUSEMOVE => Some(Event::Mouse { x: low, y: high }),
+        WM_INPUT => raw_mouse(lparam),
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             SetCapture(hwnd);
             Some(Event::Button { right: msg == WM_RBUTTONDOWN, down: true })
@@ -68,6 +73,22 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         WM_SYSCOMMAND if wparam & 0xFFF0 == SC_KEYMENU => 0,
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+/// The mouse's move in a `WM_INPUT` message, if it is a mouse that moved.
+unsafe fn raw_mouse(handle: isize) -> Option<Event> {
+    let mut input = std::mem::MaybeUninit::<RawInputMouse>::zeroed();
+    let mut size = std::mem::size_of::<RawInputMouse>() as u32;
+    let header = std::mem::size_of::<RawInputHeader>() as u32;
+    let read = GetRawInputData(handle as *mut _, RID_INPUT, input.as_mut_ptr().cast(), &mut size, header);
+    // A keyboard's or another device's input is smaller or larger: not ours.
+    if read == u32::MAX || read < std::mem::size_of::<RawInputMouse>() as u32 {
+        return None;
+    }
+    let input = input.assume_init();
+    let m = input.mouse;
+    let moved = input.header.kind == RIM_TYPEMOUSE && m.flags & MOUSE_MOVE_ABSOLUTE == 0;
+    (moved && (m.last_x, m.last_y) != (0, 0)).then_some(Event::RawMouse { dx: m.last_x, dy: m.last_y })
 }
 
 pub struct Window {
@@ -117,6 +138,15 @@ impl Window {
             if hwnd.is_null() {
                 return Err("can't open a window".to_string());
             }
+            // The mouse's own counts while the window is in front (if Windows
+            // refuses, looking falls back to the pointer's pixels).
+            let mouse = RawInputDevice {
+                usage_page: HID_USAGE_PAGE_GENERIC,
+                usage: HID_USAGE_GENERIC_MOUSE,
+                flags: 0,
+                target: hwnd,
+            };
+            RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RawInputDevice>() as u32);
             Ok(Window { hwnd })
         }
     }

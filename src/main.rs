@@ -12,6 +12,8 @@ mod level_file;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
+mod mouse_look;
+#[cfg(windows)]
 mod os_window;
 mod play;
 mod ui_run;

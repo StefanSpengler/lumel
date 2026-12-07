@@ -15,11 +15,12 @@
 use crate::cli::{Backend, Cli};
 use crate::json::JsonLine;
 use crate::live::LevelWatch;
+use crate::mouse_look::{Look, Turns};
 use crate::os_window::{Event, Window};
 use crate::ui_run::Session;
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
-use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
+use lumel::control::{milli_degrees_to_radians, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
@@ -30,8 +31,6 @@ use lumel::ui::{Request, Values};
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
-/// Radians per pixel of mouse drag.
-const MOUSE_SENSITIVITY: f32 = 0.005;
 const SCREENSHOT_FILE: &str = "screenshot.png";
 const RECORDING_FILE: &str = "recording.txt";
 /// Longest stall (in seconds) that is caught up on afterwards; longer ones are skipped.
@@ -96,6 +95,12 @@ pub fn run(
     let mut recording: Option<Script> = None;
     let mut held: HashSet<u32> = HashSet::new();
     let (mut buttons, mut last_mouse): (u8, Option<(i32, i32)>) = (0, None);
+    // Raw mouse counts have arrived (then pixel moves no longer turn the view).
+    let mut raw = false;
+    let mut look = Look::default();
+    // The mouse's turn in the last step, in radians: already in the player's
+    // yaw and pitch, so frames show it whole instead of blending it in.
+    let mut stepped_turn = [0.0f32; 2];
     let (mut lag, mut last_frame) = (0.0f32, Instant::now());
     let mut title = TitleClock::new();
     let mut report = Report::new();
@@ -146,7 +151,7 @@ pub fn run(
                         if let Some(script) = &mut recording {
                             record_ui(script, &session);
                         }
-                        (camera_before, time_before) = (player.camera, player.time());
+                        (camera_before, time_before, stepped_turn) = (player.camera, player.time(), [0.0; 2]);
                         notice.clear();
                     }
                     screenshot |= code == vk::F2;
@@ -164,11 +169,17 @@ pub fn run(
                     }
                     mouse_at = Some(at);
                     if buttons > 0 {
-                        if let Some((lx, ly)) = last_mouse {
-                            pending.turn[0] += radians_to_milli_degrees((x - lx) as f32 * MOUSE_SENSITIVITY);
-                            pending.turn[1] += radians_to_milli_degrees(-(y - ly) as f32 * MOUSE_SENSITIVITY);
+                        // Pixels stand in for counts only until raw input arrives.
+                        if let (Some((lx, ly)), false) = (last_mouse, raw) {
+                            look.add(&mut pending, (x - lx, y - ly), session.mouse(&game));
                         }
                         last_mouse = Some((x, y));
+                    }
+                }
+                Event::RawMouse { dx, dy } => {
+                    raw = true;
+                    if buttons > 0 {
+                        look.add(&mut pending, (dx, dy), session.mouse(&game));
                     }
                 }
                 Event::Button { right, down } => {
@@ -208,7 +219,7 @@ pub fn run(
             let mut ui_paths = None;
             if let Some(old) = w.check(&mut game, &mut player) {
                 // The world jumps to the new one: no blending from the old.
-                (camera_before, time_before) = (player.camera, player.time());
+                (camera_before, time_before, stepped_turn) = (player.camera, player.time(), [0.0; 2]);
                 println!("reloaded {}", w.path());
                 if let Some(script) = recording.take() {
                     notice = end_recording_on_reload(script, w.path(), &old);
@@ -235,10 +246,11 @@ pub fn run(
         let keys: Vec<Key> = HELD.iter().filter(|(k, _)| held.contains(k)).map(|&(_, key)| key).collect();
         while lag >= STEP {
             let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
+            stepped_turn = input.turn.map(milli_degrees_to_radians);
             (camera_before, time_before) = (player.camera, player.time());
             if step(&mut player, &mut game, &mut settings, input, &mut recording, &mut session) {
                 // Sent back to the start: show it there, not sliding across the world.
-                camera_before = player.camera;
+                (camera_before, stepped_turn) = (player.camera, [0.0; 2]);
             }
             lag -= STEP;
             if session.quit {
@@ -248,12 +260,21 @@ pub fn run(
         }
 
         let blend = lag / STEP;
-        let shown = Camera {
-            position: camera_before.position.lerp(player.camera.position, blend),
-            yaw: camera_before.yaw + (player.camera.yaw - camera_before.yaw) * blend,
-            pitch: camera_before.pitch + (player.camera.pitch - camera_before.pitch) * blend,
-            ..player.camera
+        let turns = Turns { stepped: stepped_turn, pending: pending.turn.map(milli_degrees_to_radians), blend };
+        let limits = player.pitch_limits;
+        let shown = match game.cameras().filter(|c| c.begun()) {
+            Some(cameras) => turns.pose(cameras, limits).camera(),
+            // A fresh world (a reload, a recording's start) places its first camera at its first step.
+            None if game.cameras().is_some() => game.view(&player),
+            None => Camera {
+                position: camera_before.position.lerp(player.camera.position, blend),
+                yaw: turns.yaw(camera_before.yaw, player.camera.yaw),
+                pitch: turns.pitch(camera_before.pitch, player.camera.pitch, limits),
+                ..player.camera
+            },
         };
+        // The player's body (levels with cameras) stands where the frame's eyes are.
+        game.place_body(camera_before.position.lerp(player.camera.position, blend));
         let time = time_before + (player.time() - time_before) * blend;
         let scene = game.scene();
         let ui = session.frame((width, height), &Values { fps: fps_now, ..Values::of(&game) });

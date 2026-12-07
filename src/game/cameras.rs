@@ -145,7 +145,8 @@ impl Cameras {
         self.begun = true;
     }
 
-    pub(super) fn begun(&self) -> bool {
+    /// Whether the first view is placed ([`Cameras::before`] and [`Cameras::now`] hold views).
+    pub fn begun(&self) -> bool {
         self.begun
     }
 

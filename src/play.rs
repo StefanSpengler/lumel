@@ -44,6 +44,9 @@ pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> 
     Player::of_script(script, camera, time, game.mode())
 }
 
+/// Script lines that act before a step: (the step, the element or camera named).
+type AtSteps<'a> = &'a [(usize, String)];
+
 /// Runs `steps` one by one through the UI and [`game::advance`]
 /// ([`Session::step`]), as the window does, calling `each` with the frame
 /// number (1 for the first step) and what happened in it. `clicks` are a
@@ -55,7 +58,7 @@ pub fn replay(
     player: &mut Player,
     settings: &mut RenderSettings,
     session: &mut Session,
-    (steps, clicks, cameras): (&[Input], &[(usize, String)], &[(usize, String)]),
+    (steps, clicks, cameras): (&[Input], AtSteps, AtSteps),
     mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
 ) -> Result<(), String> {
     for (i, input) in steps.iter().enumerate() {
