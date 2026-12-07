@@ -1,0 +1,73 @@
+//! The shared `sound` line: every option read and written back the same,
+//! every mistake named; and a bank that grows while voices play.
+
+use super::*;
+use crate::audio::cues::{read_cue, CueLine};
+use std::sync::Arc;
+
+fn read(line: &str) -> Result<CueLine, &'static str> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    read_cue(&words).map_err(|(kind, ..)| kind)
+}
+
+#[test]
+fn every_option_reads_and_writes_back() {
+    let line = "coin a.wav B.QOA volume 0.5 pitch 0.9 1.1 priority 200 copies 3 bus ui 3d 2 30 loop";
+    let cue = read(line).unwrap();
+    assert_eq!(cue.files, ["a.wav", "B.QOA"]);
+    let c = &cue.cue;
+    assert_eq!((c.volume, c.pitch, c.priority, c.max_copies, c.bus), (0.5, (0.9, 1.1), 200, 3, Bus::Ui));
+    assert_eq!((c.distance.map(|d| (d.reference, d.max)), c.looping), (Some((2.0, 30.0)), true));
+    assert_eq!(cue.text(), line);
+    // Only what differs from the defaults is written; options in any order and case.
+    assert_eq!(read("hum a.wav LOOP 3d pitch 2 volume 1").unwrap().text(), "hum a.wav pitch 2 3d loop");
+    assert_eq!(read("x a.wav 3d 1 50 pitch 1").unwrap().text(), "x a.wav 3d");
+    assert_eq!(read("x a.wav").unwrap().cue, Cue { sounds: vec![], ..Cue::plain(SoundId(0)) });
+}
+
+#[test]
+fn every_mistake_is_named() {
+    for (line, kind) in [
+        ("", "syntax"),
+        ("a.wav", "syntax"),
+        ("coin", "syntax"),
+        ("coin coin.mp3", "syntax"),
+        ("coin a.wav volume", "syntax"),
+        ("coin a.wav volume loud", "syntax"),
+        ("coin a.wav volume 5", "out_of_range"),
+        ("coin a.wav pitch 2 1", "out_of_range"),
+        ("coin a.wav pitch 0.1", "out_of_range"),
+        ("coin a.wav priority 256", "out_of_range"),
+        ("coin a.wav copies 65", "out_of_range"),
+        ("coin a.wav bus drums", "syntax"),
+        ("coin a.wav 3d 5", "syntax"),
+        ("coin a.wav 3d 5 2", "out_of_range"),
+        ("coin a.wav loop loop", "duplicate_property"),
+        ("coin a.wav fast", "syntax"),
+    ] {
+        assert_eq!(read(line), Err(kind), "{line}");
+    }
+}
+
+#[test]
+fn a_bank_that_grows_mid_play_mixes_like_the_whole_bank() {
+    let small =
+        Bank { sounds: vec![tone(440.0, 6000, 0.3)], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let mut whole = small.clone();
+    whole.sounds.push(tone(880.0, 3000, 0.3));
+    whole.cues.push(Cue::plain(SoundId(1)));
+    let events = [
+        Timed::at_step(0, 0, Event::Play(Play::new(VoiceId(1), Source::Cue(CueId(0))))),
+        Timed::at_step(3, 0, Event::Play(Play::new(VoiceId(2), Source::Cue(CueId(1))))),
+    ];
+    let reference = render(&whole, &MixerSettings::default(), &events, 8000);
+    let mut pump = Pump::new(Arc::new(small), MixerSettings::default());
+    pump.accept(events[0]);
+    let mut out = vec![0.0; 8000 * 2];
+    pump.fill(&mut out[..1600 * 2], 2400);
+    // The game sends the bigger bank, then the event that needs it.
+    pump.set_bank(Arc::new(whole));
+    pump.accept(events[1]);
+    pump.fill(&mut out[1600 * 2..], 8000);
+    assert_eq!(hash(&out), hash(&reference));
+}

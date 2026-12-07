@@ -4,6 +4,7 @@
 //! render block for block (`device`). Every sound is made in code.
 
 mod broken;
+mod cues;
 mod device;
 mod files;
 mod live;

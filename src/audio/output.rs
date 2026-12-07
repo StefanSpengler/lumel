@@ -86,6 +86,7 @@ struct Shared {
 /// The game's handle on the live device. Dropping it stops the thread.
 pub struct Output {
     sender: Sender,
+    banks: std::sync::mpsc::Sender<Arc<Bank>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -108,11 +109,20 @@ impl Output {
         });
         let pump = Pump::new(bank, settings.mixer);
         let s = shared.clone();
+        let (banks, new_banks) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("lumel audio".into())
-            .spawn(move || run(&s, pump, receiver, mute))
+            .spawn(move || run(&s, Feed { pump, rx: receiver, banks: new_banks }, mute))
             .expect("the audio thread");
-        Output { sender, shared, thread: Some(thread) }
+        Output { sender, banks, shared, thread: Some(thread) }
+    }
+
+    /// Mixes from `bank` from now on: a bigger one with every sound and cue
+    /// of the last at the same places (a new level, a changed file). Call it
+    /// before sending events that use what is new; the device takes it after
+    /// reading those events and before mixing them.
+    pub fn set_bank(&mut self, bank: Arc<Bank>) {
+        let _ = self.banks.send(bank);
     }
 
     /// Adds an event to the step being built.
@@ -162,7 +172,26 @@ impl Drop for Output {
     }
 }
 
-fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
+/// What the thread mixes from: the pump, the queue and new banks.
+struct Feed {
+    pump: Pump,
+    rx: Receiver,
+    banks: std::sync::mpsc::Receiver<Arc<Bank>>,
+}
+
+impl Feed {
+    /// Takes the queued events, then any new bank (sent before those events);
+    /// returns the committed time.
+    fn take(&mut self) -> u64 {
+        let committed = self.pump.take_from(&mut self.rx);
+        while let Ok(bank) = self.banks.try_recv() {
+            self.pump.set_bank(bank);
+        }
+        committed
+    }
+}
+
+fn run(shared: &Shared, mut feed: Feed, mute: bool) {
     let _com = ComThread::init();
     let _pro = ProAudio::start();
     let watch = if mute {
@@ -173,7 +202,7 @@ fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
     let Ok(buffer_event) = Event::new() else {
         // No event to wait on a device with: stay a silent device (still reading the queue) until stopped.
         while !shared.stop.load(Ordering::Acquire) {
-            silent(shared, &mut pump, &mut rx, false);
+            silent(shared, &mut feed, false);
         }
         return;
     };
@@ -198,22 +227,23 @@ fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
                     buffer_frames: stream.buffer_frames,
                 };
                 drop(info);
-                play(shared, &stream, &buffer_event, &mut pump, &mut rx);
+                play(shared, &stream, &buffer_event, &mut feed);
                 stream.stop();
             }
             Err(why) => {
                 *info = Info { silent_because: Some(why), ..Info::default() };
                 drop(info);
-                silent(shared, &mut pump, &mut rx, watch.is_ok());
+                silent(shared, &mut feed, watch.is_ok());
             }
         }
     }
 }
 
 /// Feeds the stream until the thread stops, the default output changes, or the device is lost.
-fn play(shared: &Shared, stream: &Stream, buffer_event: &Event, pump: &mut Pump, rx: &mut Receiver) {
+fn play(shared: &Shared, stream: &Stream, buffer_event: &Event, from: &mut Feed) {
     let mut feed = || -> Result<(), i32> {
-        let committed = pump.take_from(rx);
+        let committed = from.take();
+        let pump = &mut from.pump;
         let room = stream.room()?;
         if room > 0 {
             stream.write(room, |out| pump.fill(out, committed))?;
@@ -237,14 +267,14 @@ fn play(shared: &Shared, stream: &Stream, buffer_event: &Event, pump: &mut Pump,
 
 /// No device: keep taking events and mixing on pace, and try the default
 /// output again every second (at once when Windows says it changed).
-fn silent(shared: &Shared, pump: &mut Pump, rx: &mut Receiver, retry: bool) {
+fn silent(shared: &Shared, feed: &mut Feed, retry: bool) {
     for _ in 0..if retry { 100 } else { u32::MAX } {
         wait_any(&[&shared.wake], 10);
         if shared.stop.load(Ordering::Acquire) || shared.changed.load(Ordering::Acquire) {
             return;
         }
-        let committed = pump.take_from(rx);
-        pump.catch_up(committed);
-        shared.waiting_dropped.store(pump.dropped, Ordering::Relaxed);
+        let committed = feed.take();
+        feed.pump.catch_up(committed);
+        shared.waiting_dropped.store(feed.pump.dropped, Ordering::Relaxed);
     }
 }

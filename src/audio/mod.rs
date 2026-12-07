@@ -10,6 +10,7 @@
 //! - `wav`, `qoa`: reading sound files (and writing WAV and QOA)
 //! - `resample`: every sound is brought to 48 kHz once, at load
 //! - `maths`: sine without the platform's maths library, so results match on any PC
+//! - `cues`: the `sound NAME FILE...` line level and UI files share
 //! - `event`: what the game says to the mixer ([`Event`], [`Timed`]), cues and the [`Bank`]
 //! - `spatial`: distance falloff and stereo pan from the listener
 //! - `mixer`: voices, buses, stealing; one block at a time
@@ -18,6 +19,7 @@
 //! - `queue`: the fixed-size one-way queue from the game thread
 //! - `output`: the live device thread (WASAPI) or a silent device
 
+mod cues;
 mod event;
 mod maths;
 mod mixer;
@@ -34,6 +36,7 @@ mod output;
 #[cfg(test)]
 mod tests;
 
+pub use cues::{is_sound_file, read_cue, CueBad, CueLine};
 pub use event::{Bank, Bus, Cue, CueId, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
 pub use mixer::{Mixer, MixerSettings, MixerStats, VoiceInfo};
 #[cfg(windows)]
