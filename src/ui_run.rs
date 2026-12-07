@@ -153,7 +153,8 @@ impl Session {
                 Err(e) => eprintln!("error: {e}"),
             }
         }
-        self.sound.end_step(game, &player.camera);
+        // Heard from the camera that is seen: a level's live camera, or the player's eyes.
+        self.sound.end_step(game, &game.view(player));
         stepped
     }
 

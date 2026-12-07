@@ -68,6 +68,23 @@ fn listen_runs_a_script_exactly_as_play_does() {
 }
 
 #[test]
+fn the_listener_is_the_camera_you_see_through() {
+    let dir = Folder::new("camera");
+    std::fs::copy("levels/sounds/hum.wav", dir.0.join("hum.wav")).unwrap();
+    let level = "lumel level 1\nstart 0 1.6 8 0 -8\nplayer walk\nsound hum hum.wav 3d 2 30 loop\n\n\
+                 camera side\n  mode fixed\n  at -12 3 8\n  look 0 1.6 8\n\n\
+                 object engine\n  shape box\n  at 4 0.5 4\n  emitter hum\n";
+    std::fs::write(dir.0.join("a.lvl"), level).unwrap();
+    let gains = |out: &str| {
+        let at = out.find(r#""cue":"hum""#).expect("the hum plays") + r#""cue":"hum","bus":"effects","gains":"#.len();
+        out[at..at + out[at..].find(']').unwrap() + 1].to_string()
+    };
+    let seen = gains(&stdout(&lumel(&["inspect", "--level", &dir.path("a.lvl")])));
+    let heard = gains(&stdout(&lumel(&["listen", &dir.path("a.lvl"), "--out", &dir.path("a.wav")])));
+    assert_eq!(heard, seen, "listen hears from the camera inspect looks through");
+}
+
+#[test]
 fn listen_renders_the_run_the_same_every_time() {
     let dir = Folder::new("listen");
     let mut hashes = Vec::new();
