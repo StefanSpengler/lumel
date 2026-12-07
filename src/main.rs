@@ -14,6 +14,7 @@ mod live;
 #[cfg(windows)]
 mod os_window;
 mod play;
+mod ui_run;
 #[cfg(windows)]
 mod window;
 
@@ -25,6 +26,7 @@ mod window {
         _: lumel::camera::Camera,
         _: &crate::cli::Cli,
         _: Option<lumel::level::LevelTextures>,
+        _: crate::ui_run::Session,
     ) -> Result<(), String> {
         Err("the window needs Windows for now; every headless command works here".into())
     }
@@ -117,26 +119,57 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
+    let mut session = session(cli, &place, script.as_ref())?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software)?);
+        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software, &session)?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
+    let values = lumel::ui::Values::of(&game);
     let scene = game.scene();
     match &cli.command {
-        Command::Window => window::run(game, renderer, camera, cli, place.into_textures())?,
+        Command::Window => window::run(game, renderer, camera, cli, place.into_textures(), session)?,
         Command::Play { script: path } => {
             let script = script.expect("read above");
-            play::run(game, cli, path, script, camera, renderer.settings)?
+            if let Some(words) = &script.ui_state {
+                session.state =
+                    lumel::ui::UiState::from_words(&session.ui, words).map_err(|e| format!("{path} {e}"))?;
+            }
+            play::run(game, cli, path, script, camera, renderer.settings, &mut session)?
         }
-        Command::Shot { path } => headless::shot(scene, &mut renderer, &camera, cli.time, path)?,
-        Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames),
-        Command::Inspect => headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel),
+        Command::Shot { path } => {
+            let quads = session.quads((cli.width, cli.height), &values);
+            headless::shot(scene, &mut renderer, &camera, cli.time, path, &quads)?
+        }
+        Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
+        Command::Inspect => {
+            let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
+            headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel, tree)
+        }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
             unreachable!("handled above")
         }
     }
     Ok(())
+}
+
+/// The UI the command runs: the level's UI files, then a play script's
+/// (relative to the script), then `--ui`; `--show` screens on top.
+fn session(cli: &Cli, place: &Place, script: Option<&Script>) -> Result<ui_run::Session, Failure> {
+    let mut extra = Vec::new();
+    if let (Some(script), Command::Play { script: path }) = (script, &cli.command) {
+        let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+        extra.extend(script.ui.iter().map(|u| dir.join(u).to_string_lossy().into_owned()));
+    }
+    extra.extend(cli.ui.iter().cloned());
+    let level = match place {
+        Place::Level { path, level, .. } => Some((path.as_str(), &**level)),
+        Place::World(_) => None,
+    };
+    let paths = ui_run::paths(level, &extra);
+    let mut session = ui_run::Session::new(&paths, &extra, level.map(|l| l.0), cli.world, (cli.width, cli.height))?;
+    session.show(&cli.show).map_err(Failure::Usage)?;
+    Ok(session)
 }
 
 /// What a command runs in: a built-in world, or a level file (with its
@@ -245,8 +278,8 @@ fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli,
     }
     // A recording only replays the same in the level it was made in. (An
     // unreadable level is reported when it is read, below.)
-    if let (Some(recorded), Ok((level, _))) = (script.fingerprint, lumel::level::read(&path)) {
-        let now = level.fingerprint(Path::new(&path).parent().unwrap_or(Path::new("")));
+    if let (Some(recorded), Ok((level, _, textures))) = (script.fingerprint, lumel::level::read_with_images(&path)) {
+        let now = lumel::ui::level_fingerprint(&level, Path::new(&path).parent().unwrap_or(Path::new("")), &textures);
         if now != recorded {
             return Err(Failure::Usage(format!(
                 "{path} has changed since the script was recorded: its fingerprint is {now:016x}, \
@@ -275,17 +308,30 @@ fn run_gpu(
     settings: RenderSettings,
     camera: Camera,
     software: bool,
+    session: &ui_run::Session,
 ) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
-        Command::Shot { path } => headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path),
-        _ => headless::bench_gpu(game, place, &mut gpu, cli.frames),
+        Command::Shot { path } => {
+            let quads = session.quads((cli.width, cli.height), &lumel::ui::Values::of(game));
+            headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path, &quads)
+        }
+        _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
     }
 }
 
 #[cfg(not(windows))]
-fn run_gpu(_: &Cli, _: &Place, _: &mut Game, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn run_gpu(
+    _: &Cli,
+    _: &Place,
+    _: &mut Game,
+    _: RenderSettings,
+    _: Camera,
+    _: bool,
+    _: &ui_run::Session,
+) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 

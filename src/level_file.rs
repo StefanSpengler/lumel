@@ -1,20 +1,45 @@
-//! The `check` and `format` commands on level files, one JSON line each.
-//! `check` lists every problem (line, kind, what, fix) and exits 1 if any is
-//! an error; `format` rewrites a level in the fixed order, refusing one with
-//! errors (it couldn't be written back faithfully).
+//! The `check` and `format` commands on level files and UI files (by the
+//! `.ui` ending), one JSON line each. `check` lists every problem (line,
+//! kind, what, fix) and exits 1 if any is an error; a level's check also
+//! lists the problems of its UI files, at its `ui` line. `format` rewrites a
+//! file in the fixed order, refusing one with errors (it couldn't be written
+//! back faithfully).
 
 use crate::json::{self, JsonLine};
 use lumel::level::{self, Problem};
+use lumel::ui;
 
-/// Prints every problem in the level at `path`; `Err` (exit 1) if any is an error.
+fn is_ui(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".ui")
+}
+
+/// Prints every problem in the file at `path`; `Err` (exit 1) if any is an error.
 pub fn check(path: &str) -> Result<(), String> {
-    let (level, problems) = level::read(path)?;
+    let (count_key, count, problems) = if is_ui(path) {
+        let (file, problems) = ui::read(path)?;
+        ("elements", file.elements.len(), problems)
+    } else {
+        let (level, mut problems) = level::read(path)?;
+        let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
+        // Each UI file's own problems (a screen another file has is no problem
+        // here), then those across the files; at the level's `ui` line.
+        let (mut files, mut lines) = (Vec::new(), Vec::new());
+        for line in &level.ui {
+            let Ok((file, inside)) = ui::read(&dir.join(&line.value).to_string_lossy()) else { continue };
+            problems.extend(inside.into_iter().filter(|p| p.kind != "unknown_screen").map(|p| at_ui_line(line, p)));
+            files.push((line.value.clone(), file));
+            lines.push(line);
+        }
+        problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
+        problems.sort_by_key(|p| p.line);
+        ("objects", level.objects.len(), problems)
+    };
     let errors = problems.iter().filter(|p| p.error).count();
     let line = JsonLine::start()
         .str("command", "check")
         .str("file", path)
         .bool("ok", errors == 0)
-        .int("objects", level.objects.len())
+        .int(count_key, count)
         .int("errors", errors)
         .int("warnings", problems.len() - errors)
         .raw("problems", &json::array(problems.iter().map(problem_json)));
@@ -25,14 +50,20 @@ pub fn check(path: &str) -> Result<(), String> {
     }
 }
 
-/// Rewrites the level at `path` in the fixed order (only if that changes it).
+/// Rewrites the file at `path` in the fixed order (only if that changes it).
 pub fn format(path: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
-    let (level, problems) = level::parse(&text);
+    let what = if is_ui(path) { "UI file" } else { "level" };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {what} {path}: {e}"))?;
+    let (formatted, count_key, count, problems) = if is_ui(path) {
+        let (file, problems) = ui::parse(&text);
+        (file.to_text(), "elements", file.elements.len(), problems)
+    } else {
+        let (level, problems) = level::parse(&text);
+        (level.to_text(), "objects", level.objects.len(), problems)
+    };
     if let Some(errors) = level::errors(path, &problems) {
-        return Err(format!("{errors}\nformat only rewrites a level without errors"));
+        return Err(format!("{errors}\nformat only rewrites a {what} without errors"));
     }
-    let formatted = level.to_text();
     let changed = formatted != text;
     if changed {
         std::fs::write(path, &formatted).map_err(|e| format!("can't write {path}: {e}"))?;
@@ -41,10 +72,15 @@ pub fn format(path: &str) -> Result<(), String> {
         .str("command", "format")
         .str("file", path)
         .bool("changed", changed)
-        .int("objects", level.objects.len())
+        .int(count_key, count)
         .int("warnings", problems.len());
     println!("{}", line.finish());
     Ok(())
+}
+
+/// A problem in a level's UI file, put at the level's `ui` line that names the file.
+fn at_ui_line(line: &level::Placed<String>, p: Problem) -> Problem {
+    Problem { line: line.line, what: format!("{} line {}: {}", line.value, p.line, p.what), ..p }
 }
 
 fn problem_json(p: &Problem) -> String {

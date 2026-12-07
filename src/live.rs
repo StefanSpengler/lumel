@@ -43,7 +43,7 @@ impl LevelWatch {
         let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
         let level = lumel::level::parse(&text).0;
         let textures = textures.unwrap_or_else(|| LevelTextures::load(&level, dir(path)));
-        let fingerprint = level.fingerprint_with(dir(path), &textures);
+        let fingerprint = lumel::ui::level_fingerprint(&level, dir(path), &textures);
         Ok(LevelWatch { path: path.to_string(), modified, text, fingerprint, error: None, textures })
     }
 
@@ -58,7 +58,7 @@ impl LevelWatch {
     pub fn fresh(&mut self) -> Result<Game, String> {
         let level = level_of(&self.path, &self.text)?;
         let game = game_of(&self.path, &level, &self.textures)?;
-        self.fingerprint = level.fingerprint_with(dir(&self.path), &self.textures);
+        self.fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &self.textures);
         Ok(game)
     }
 
@@ -90,7 +90,8 @@ impl LevelWatch {
                 player.restart_clock();
                 // Its slots are the old world's: what it stood on is something else now.
                 player.walker.forget_world();
-                (self.fingerprint, self.error) = (level.fingerprint_with(dir(&self.path), &textures), None);
+                let fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &textures);
+                (self.fingerprint, self.error) = (fingerprint, None);
                 self.textures = textures;
                 Some(std::mem::replace(&mut self.text, text))
             }

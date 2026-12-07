@@ -16,15 +16,17 @@ use crate::cli::{Backend, Cli};
 use crate::json::JsonLine;
 use crate::live::LevelWatch;
 use crate::os_window::{Event, Window};
+use crate::ui_run::Session;
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
-use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle, STEP, STEPS_PER_SECOND};
+use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::level::LevelTextures;
 use lumel::render::Renderer;
 use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
+use lumel::ui::Values;
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
@@ -66,9 +68,14 @@ pub fn run(
     camera: Camera,
     cli: &Cli,
     textures: Option<LevelTextures>,
+    mut session: Session,
 ) -> Result<(), String> {
     let window = Window::open("lumel", cli.width, cli.height)?;
     let (mut width, mut height) = window.size();
+    session.state.size = (width.max(1), height.max(1));
+    // Where the mouse is, for a click on a menu.
+    let mut mouse_at: Option<[i16; 2]> = None;
+    let mut fps_now = 0u32;
     let mut settings = cpu.settings;
     let software = matches!(cli.backend(), Backend::Gpu { software: true });
     let options = GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
@@ -119,9 +126,16 @@ pub fn run(
         };
         let mut screenshot = false;
         for event in window.poll(wait_ms) {
+            if let Some(key) = ui_key(&session, &event) {
+                pending = pending.press_ui(key);
+            }
             match event {
                 Event::Close => break 'frames,
-                Event::Key { code: vk::ESCAPE, down: true, .. } => break 'frames,
+                // Escape goes to the UI when a shown screen takes it; else it quits, as without UI.
+                Event::Key { code: vk::ESCAPE, down: true, .. } if session.state.back_screen(&session.ui).is_none() => {
+                    break 'frames
+                }
+                Event::Key { code: vk::ESCAPE, .. } => {}
                 Event::Key { code, down: true, repeat: false } => {
                     if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
                         pending = pending.press(toggle);
@@ -129,6 +143,9 @@ pub fn run(
                     if code == vk::letter(b'R') {
                         let place = (cli.world, watch.as_mut());
                         recording = toggle_recording(recording.take(), &mut game, &mut player, &settings, place);
+                        if let Some(script) = &mut recording {
+                            record_ui(script, &session);
+                        }
                         (camera_before, time_before) = (player.camera, player.time());
                         notice.clear();
                     }
@@ -141,6 +158,11 @@ pub fn run(
                     }
                 }
                 Event::Mouse { x, y } => {
+                    let at = [x.clamp(-32768, 32767) as i16, y.clamp(-32768, 32767) as i16];
+                    if session.state.input_screen(&session.ui).is_some() && mouse_at != Some(at) {
+                        pending.pointer = Some(at);
+                    }
+                    mouse_at = Some(at);
                     if buttons > 0 {
                         if let Some((lx, ly)) = last_mouse {
                             pending.turn[0] += radians_to_milli_degrees((x - lx) as f32 * MOUSE_SENSITIVITY);
@@ -150,6 +172,10 @@ pub fn run(
                     }
                 }
                 Event::Button { right, down } => {
+                    if !right && down && session.state.input_screen(&session.ui).is_some() {
+                        pending.pointer = mouse_at;
+                        pending = pending.press_ui(UiKey::Click);
+                    }
                     let bit = if right { 2 } else { 1 };
                     buttons = if down { buttons | bit } else { buttons & !bit };
                     if buttons == 0 {
@@ -159,6 +185,7 @@ pub fn run(
                 Event::Resized { width: w, height: h, minimized } => {
                     if !minimized && w > 0 && h > 0 && (w, h) != (width, height) {
                         (width, height) = (w, h);
+                        session.state.size = (w, h);
                         gpu.resize(width, height)?;
                         if cpu.is_some() {
                             cpu = Some(Renderer::with_settings(width, height, settings));
@@ -178,6 +205,7 @@ pub fn run(
         }
         if let Some(w) = watch.as_mut().filter(|_| last_look.elapsed().as_secs_f32() >= 0.5) {
             last_look = Instant::now();
+            let mut ui_paths = None;
             if let Some(old) = w.check(&mut game, &mut player) {
                 // The world jumps to the new one: no blending from the old.
                 (camera_before, time_before) = (player.camera, player.time());
@@ -185,6 +213,17 @@ pub fn run(
                 if let Some(script) = recording.take() {
                     notice = end_recording_on_reload(script, w.path(), &old);
                 }
+                // Its `ui` lines may name other files now.
+                let level = std::fs::read_to_string(w.path()).map(|text| lumel::level::parse(&text).0);
+                ui_paths = level.ok().map(|level| session.paths_for(w.path(), &level));
+            }
+            if session.reload(ui_paths) {
+                println!("reloaded the UI");
+            }
+        } else if watch.is_none() && last_look.elapsed().as_secs_f32() >= 0.5 {
+            last_look = Instant::now();
+            if session.reload(None) {
+                println!("reloaded the UI");
             }
         }
 
@@ -197,11 +236,14 @@ pub fn run(
         while lag >= STEP {
             let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
             (camera_before, time_before) = (player.camera, player.time());
-            if step(&mut player, &mut game, &mut settings, input, &mut recording) {
+            if step(&mut player, &mut game, &mut settings, input, &mut recording, &mut session) {
                 // Sent back to the start: show it there, not sliding across the world.
                 camera_before = player.camera;
             }
             lag -= STEP;
+            if session.quit {
+                break 'frames;
+            }
         }
 
         let blend = lag / STEP;
@@ -213,16 +255,24 @@ pub fn run(
         };
         let time = time_before + (player.time() - time_before) * blend;
         let scene = game.scene();
+        let quads = match session.ui.is_empty() {
+            true => Vec::new(),
+            false => session.quads((width, height), &Values { fps: fps_now, ..Values::of(&game) }),
+        };
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;
                 let stats = r.render(scene, &shown, time);
+                let (w, h) = (r.width(), r.height());
+                lumel::ui::paint(&quads, r.pixels_mut(), w, h);
                 gpu.show_pixels(r.pixels(), r.width(), r.height())?;
                 stats.triangles
             }
             None => {
                 gpu.settings = settings;
-                gpu.render(scene, &shown, time)?.triangles
+                let triangles = gpu.render(scene, &shown, time)?.triangles;
+                gpu.draw_ui(&quads)?;
+                triangles
             }
         };
         if screenshot {
@@ -252,6 +302,7 @@ pub fn run(
 
         report.frame();
         if let Some(fps) = title.tick() {
+            fps_now = fps.round() as u32;
             let what = if cpu.is_some() { "CPU".to_string() } else { format!("GPU {}", gpu.adapter()) };
             let gpu_ms = gpu
                 .times()
@@ -261,7 +312,8 @@ pub fn run(
             let score = if game.keeps_score() { format!(" | score {}", game.score()) } else { String::new() };
             // A broken level file comes first: it is what needs fixing.
             let broken = watch.as_ref().and_then(|w| w.error.as_deref()).map(|e| format!(" | level error: {e}"));
-            let broken = broken.unwrap_or_default();
+            let broken_ui = session.error.as_deref().map(|e| format!(" | UI error: {e}")).unwrap_or_default();
+            let broken = broken.unwrap_or_default() + &broken_ui;
             window.set_title(&format!(
                 "lumel{broken}{notice}{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B) | {} (G){}{}",
                 gpu_ms.unwrap_or_default(),
@@ -297,8 +349,9 @@ fn step(
     settings: &mut lumel::render::RenderSettings,
     input: Input,
     recording: &mut Option<Script>,
+    session: &mut Session,
 ) -> bool {
-    let events = game::advance(player, game, &input, settings);
+    let events = session.step(player, game, &input, settings).events;
     if let Some(script) = recording {
         script.steps.push(input);
         // `play` reads at most this many frames, so stop here.
@@ -365,6 +418,42 @@ fn new_recording(
         walker: (player.mode == Mode::Walk).then_some(player.walker),
         settings: StartSettings::of(settings),
         ..Script::default()
+    }
+}
+
+/// A recording with UI files names the extra ones (`--ui`) and the UI's
+/// state now, so `play` starts it where the window was.
+fn record_ui(script: &mut Script, session: &Session) {
+    if !session.ui.is_empty() {
+        script.ui = session.extra().to_vec();
+        script.ui_state = Some(session.state.to_words(&session.ui));
+    }
+}
+
+/// The menu key a window event presses, if the UI wants it: arrows and
+/// Enter while a shown screen takes keys (also W A S D and Space with
+/// `input ui`), Escape while one takes it. Held keys go on as before; the
+/// step decides what the game still gets.
+fn ui_key(session: &Session, event: &Event) -> Option<UiKey> {
+    let Event::Key { code, down: true, .. } = *event else { return None };
+    let (ui, state) = (&session.ui, &session.state);
+    if code == vk::ESCAPE {
+        return state.back_screen(ui).map(|_| UiKey::Back);
+    }
+    state.input_screen(ui)?;
+    let every = state.takes_every_key(ui);
+    match code {
+        vk::UP => Some(UiKey::Up),
+        vk::DOWN => Some(UiKey::Down),
+        vk::LEFT => Some(UiKey::Left),
+        vk::RIGHT => Some(UiKey::Right),
+        vk::RETURN => Some(UiKey::Accept),
+        vk::SPACE if every => Some(UiKey::Accept),
+        c if every && c == vk::letter(b'W') => Some(UiKey::Up),
+        c if every && c == vk::letter(b'S') => Some(UiKey::Down),
+        c if every && c == vk::letter(b'A') => Some(UiKey::Left),
+        c if every && c == vk::letter(b'D') => Some(UiKey::Right),
+        _ => None,
     }
 }
 
@@ -564,7 +653,7 @@ mod tests {
             if i % 70 < 10 {
                 input = input.hold(Key::Space);
             }
-            step(&mut player, &mut game, &mut settings, input, &mut recording);
+            step(&mut player, &mut game, &mut settings, input, &mut recording, &mut Session::none());
             states.push((game.summary(), player));
         }
         assert!(game.score() >= 2, "the run collects something: {}", game.summary());
@@ -576,16 +665,10 @@ mod tests {
         script.settings.apply(&mut replay_settings);
         let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
         let mut k = 0;
-        crate::play::replay(
-            &mut replayed,
-            &mut replay_player,
-            &mut replay_settings,
-            &script.steps,
-            |frame, g, p, _, _| {
-                assert_eq!((g.summary(), *p), states[frame - 1], "step {frame}");
-                k = frame;
-            },
-        );
+        replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |frame, g, p| {
+            assert_eq!((g.summary(), *p), states[frame - 1], "step {frame}");
+            k = frame;
+        });
         assert_eq!(k, 400);
     }
 
@@ -612,7 +695,7 @@ mod tests {
                 if i % 110 < 15 {
                     input = input.hold(Key::Space);
                 }
-                step(&mut player, &mut game, &mut settings, input, &mut recording);
+                step(&mut player, &mut game, &mut settings, input, &mut recording, &mut Session::none());
                 states.push((game.summary(), player, game.touched().join(",")));
             }
             (states, recording.unwrap())
@@ -629,7 +712,7 @@ mod tests {
         let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
         let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
         let mut k = 0;
-        crate::play::replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p, _, _| {
+        replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p| {
             assert_eq!((g.summary(), *p, g.touched().join(",")), states[f - 1], "step {f}");
             k = f;
         });
@@ -644,7 +727,8 @@ mod tests {
         player.set_mode(game.mode());
         let mut settings = lumel::render::RenderSettings::default();
         player.camera.position.y = -60.0;
-        assert!(step(&mut player, &mut game, &mut settings, Input::default(), &mut None), "no blend from below");
+        let back = step(&mut player, &mut game, &mut settings, Input::default(), &mut None, &mut Session::none());
+        assert!(back, "no blend from below");
         assert_eq!(player.camera.position, level.start_camera().position);
     }
 
@@ -669,7 +753,7 @@ mod tests {
                     toggle_recording(recording, &mut game, &mut player, &settings, (World::Demo, Some(&mut watch)));
             }
             let input = if i % 200 < 150 { Input::default().hold(Key::W) } else { Input::default().hold(Key::S) };
-            step(&mut player, &mut game, &mut settings, input, &mut recording);
+            step(&mut player, &mut game, &mut settings, input, &mut recording, &mut Session::none());
             if i >= 100 {
                 states.push((game.summary(), player));
             }
@@ -680,9 +764,22 @@ mod tests {
         let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
         script.settings.apply(&mut replay_settings);
         let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
-        crate::play::replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p, _, _| {
+        replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p| {
             assert_eq!((g.summary(), *p), states[f - 1], "step {f} of the recording");
         });
+    }
+
+    /// `play::replay` without UI, calling `each` with the frame, the world and the player.
+    fn replay(
+        game: &mut Game,
+        player: &mut Player,
+        settings: &mut lumel::render::RenderSettings,
+        steps: &[Input],
+        mut each: impl FnMut(usize, &Game, &Player),
+    ) {
+        let mut session = Session::none();
+        crate::play::replay(game, player, settings, &mut session, (steps, &[]), |f, g, p, _, _, _| each(f, g, p))
+            .unwrap();
     }
 
     #[test]

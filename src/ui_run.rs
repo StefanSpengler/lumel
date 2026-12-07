@@ -1,0 +1,287 @@
+//! The UI around the commands and the window: which UI files run (the
+//! level's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
+//! UI with the game and does what it asks (restart, another level, quit),
+//! what `inspect` prints of it, and the UI `expect` lines of `play`.
+//! (binary only)
+
+use crate::json::{self, JsonLine};
+use lumel::control::expect::Expect;
+use lumel::control::{Input, Player, Walker};
+use lumel::demo::World;
+use lumel::game::Game;
+use lumel::level::Level;
+use lumel::render::RenderSettings;
+use lumel::ui::{self, Laid, Quad, Request, Stepped, Ui, UiState, Values};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The UI files of a level (its `ui` lines, found from the level's folder), then `extra`.
+pub fn paths(level: Option<(&str, &Level)>, extra: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = match level {
+        Some((path, level)) => {
+            let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+            level.ui.iter().map(|u| dir.join(&u.value).to_string_lossy().into_owned()).collect()
+        }
+        None => Vec::new(),
+    };
+    out.extend(extra.iter().cloned());
+    out
+}
+
+/// A game's UI and its state, stepped with the game.
+pub struct Session {
+    pub ui: Ui,
+    pub state: UiState,
+    /// UI files from the command line or a script: they stay when a `level` action loads another level.
+    extra: Vec<String>,
+    /// The level file running (for restart and the next level's UI), or the built-in world.
+    level: Option<String>,
+    world: World,
+    /// A `quit` action ran.
+    pub quit: bool,
+    /// When the UI and font files last changed, as [`Session::reload`] last saw them.
+    stamps: Vec<Option<SystemTime>>,
+    /// The first error of a UI file that is broken now (the window's title shows it).
+    pub error: Option<String>,
+}
+
+impl Session {
+    /// The UI of `paths`, its state at the start (`size` is the picture's).
+    pub fn new(
+        paths: &[String],
+        extra: &[String],
+        level: Option<&str>,
+        world: World,
+        size: (usize, usize),
+    ) -> Result<Session, String> {
+        let ui = if paths.is_empty() { Ui::default() } else { Ui::read(paths)? };
+        let mut state = UiState::start(&ui);
+        state.size = size;
+        let stamps = stamps(&ui);
+        let level = level.map(str::to_string);
+        Ok(Session { ui, state, extra: extra.to_vec(), level, world, quit: false, stamps, error: None })
+    }
+
+    /// No UI at all: steps are exactly the game's.
+    #[cfg(test)]
+    pub fn none() -> Session {
+        Session::new(&[], &[], None, World::Demo, (1920, 1080)).expect("no files to read")
+    }
+
+    /// The UI files of the level at `path` now, plus the extra ones (after a level reload).
+    pub fn paths_for(&self, path: &str, level: &Level) -> Vec<String> {
+        paths(Some((path, level)), &self.extra)
+    }
+
+    /// The extra UI files, as given (a recording names them).
+    pub fn extra(&self) -> &[String] {
+        &self.extra
+    }
+
+    /// One fixed step ([`ui::advance`]), then what the UI asked for.
+    pub fn step(
+        &mut self,
+        player: &mut Player,
+        game: &mut Game,
+        input: &Input,
+        settings: &mut RenderSettings,
+    ) -> Stepped {
+        let stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
+        for request in &stepped.requests {
+            let done = match request {
+                Request::Quit => {
+                    self.quit = true;
+                    Ok(())
+                }
+                Request::Restart => self.fresh().map(|fresh| *game = fresh),
+                Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
+            };
+            match done {
+                Ok(()) if *request != Request::Quit => to_start(player, game),
+                Ok(()) => {}
+                Err(e) => eprintln!("error: {e}"),
+            }
+        }
+        stepped
+    }
+
+    /// A fresh game of what runs now.
+    fn fresh(&self) -> Result<Game, String> {
+        match &self.level {
+            Some(path) => {
+                let (level, problems, textures) = lumel::level::read_with_images(path)?;
+                if let Some(errors) = lumel::level::errors(path, &problems) {
+                    return Err(errors);
+                }
+                let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+                Game::from_level_with(&level, dir, &textures).map_err(|e| format!("{path} {e}"))
+            }
+            None => Ok(Game::from_scene(self.world.build(None), self.world.default_camera())),
+        }
+    }
+
+    /// Switches to the level at `path` and its UI (plus the extra files); on an error nothing changes.
+    fn load_level(&mut self, path: &str) -> Result<Game, String> {
+        let before = self.level.replace(path.to_string());
+        let loaded = self.fresh().and_then(|game| {
+            let (level, _) = lumel::level::read(path)?;
+            let ui = Ui::read(&paths(Some((path, &level)), &self.extra))?;
+            Ok((game, ui))
+        });
+        match loaded {
+            Ok((game, ui)) => {
+                let size = self.state.size;
+                self.ui = ui;
+                self.state = UiState::start(&self.ui);
+                self.state.size = size;
+                Ok(game)
+            }
+            Err(e) => {
+                self.level = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// What the UI draws on a `size` picture now.
+    pub fn quads(&self, size: (usize, usize), values: &Values) -> Vec<Quad> {
+        if self.ui.is_empty() {
+            return Vec::new();
+        }
+        let laid = ui::layout(&self.ui, &self.state, size, values);
+        ui::quads(&self.ui, &self.state, &laid)
+    }
+
+    /// Shows exactly the screens `names`, in order (bottom first), instead of
+    /// the ones the files show at the start (`--show`); none given changes nothing.
+    pub fn show(&mut self, names: &[String]) -> Result<(), String> {
+        if !names.is_empty() {
+            let size = self.state.size;
+            self.state = UiState::start(&self.ui);
+            self.state.stack.clear();
+            self.state.focus.iter_mut().for_each(|f| *f = None);
+            self.state.size = size;
+        }
+        for name in names {
+            let s = self.ui.screen(name).ok_or_else(|| {
+                let all: Vec<&str> = self.ui.screens.iter().map(|&n| self.ui.nodes[n].path.as_str()).collect();
+                format!("--show: there is no screen '{name}'. The screens are: {}", all.join(", "))
+            })?;
+            self.state.show(&self.ui, s);
+        }
+        Ok(())
+    }
+
+    /// Live reload, for the window (which decides when to look): reads the
+    /// UI files again (all of them, or `paths` when the level's list
+    /// changed) if one of them or one of their fonts changed since the last
+    /// look. The new UI keeps the shown screens, focus, pause and text size
+    /// where their names still exist; a broken file keeps the old UI and puts
+    /// its first error in [`Session::error`]. True when the UI changed.
+    pub fn reload(&mut self, paths: Option<Vec<String>>) -> bool {
+        let now = stamps(&self.ui);
+        if paths.is_none() && now == self.stamps {
+            return false;
+        }
+        self.stamps = now;
+        let paths = paths.unwrap_or_else(|| self.ui.files.clone());
+        let ui = if paths.is_empty() { Ok(Ui::default()) } else { Ui::read(&paths) };
+        match ui {
+            Ok(ui) => {
+                let mut state = UiState::start(&ui);
+                state.stack =
+                    self.state.stack.iter().filter_map(|&s| ui.screen(&self.ui.screen_node(s).path)).collect();
+                for (s, focus) in self.state.focus.iter().enumerate() {
+                    let found = focus.and_then(|f| ui.find(&self.ui.nodes[f].path));
+                    if let (Some(new), Some(f)) = (ui.screen(&self.ui.screen_node(s).path), found) {
+                        state.focus[new] = Some(f);
+                    }
+                }
+                (state.paused, state.text_size, state.size) =
+                    (self.state.paused, self.state.text_size, self.state.size);
+                (self.ui, self.state, self.error) = (ui, state, None);
+                self.stamps = stamps(&self.ui);
+                true
+            }
+            Err(e) => {
+                self.error = e.lines().next().map(str::to_string);
+                false
+            }
+        }
+    }
+
+    /// The middle of `path` now, in pixels of the state's size (a script's `click PATH`).
+    pub fn middle_of(&self, path: &str, values: &Values) -> Result<[i16; 2], String> {
+        let i = self.ui.find(path).ok_or(format!("click: the UI has no element '{path}'"))?;
+        let laid = ui::layout(&self.ui, &self.state, self.state.size, values);
+        let [x0, y0, x1, y1] = laid[i].rect;
+        Ok([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16])
+    }
+}
+
+/// When each UI file and font file of `ui` last changed (`None`: can't be looked at).
+fn stamps(ui: &Ui) -> Vec<Option<SystemTime>> {
+    let files = ui.files.iter().map(PathBuf::from).chain(ui.fonts.iter().map(|f| f.path.clone()));
+    files.map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
+}
+
+/// The player back at the start of `game`, standing still, its clock going on.
+pub fn to_start(player: &mut Player, game: &Game) {
+    player.camera = game.start_camera();
+    player.paused = false;
+    player.set_mode(game.mode());
+    player.walker = Walker::default();
+    player.restart_clock();
+}
+
+/// Every element as JSON, laid out on a `size` picture: path, kind, rectangle
+/// (x, y, width, height in pixels), text after values, shown, focused.
+pub fn tree_json(session: &Session, size: (usize, usize), values: &Values) -> String {
+    let (ui, state) = (&session.ui, &session.state);
+    let laid = ui::layout(ui, state, size, values);
+    let focused = state.focused(ui);
+    json::array(ui.nodes.iter().zip(&laid).enumerate().map(|(i, (node, at))| {
+        let [x0, y0, x1, y1] = at.rect;
+        JsonLine::start()
+            .str("path", &node.path)
+            .str("kind", node.kind.name())
+            .raw("rect", &format!("[{x0},{y0},{},{}]", x1 - x0, y1 - y0))
+            .opt_str("text", at.text.as_deref())
+            .bool("visible", at.visible)
+            .bool("focused", focused == Some(i))
+            .finish()
+    }))
+}
+
+/// What differs from a UI `expect` line, `Some(None)` if it holds; `None`
+/// for an expect that isn't about the UI.
+pub fn differs(expect: &Expect, session: &Session, values: &Values) -> Option<Option<String>> {
+    let (ui, state) = (&session.ui, &session.state);
+    let find = |path: &str| ui.find(path).ok_or(format!("the UI has no element '{path}'"));
+    let laid = || -> Vec<Laid> { ui::layout(ui, state, state.size, values) };
+    Some(match expect {
+        Expect::Focus(path) => match (find(path), state.focused(ui)) {
+            (Err(e), _) => Some(e),
+            (Ok(i), Some(f)) if i == f => None,
+            (Ok(_), Some(f)) => Some(format!("the focus is on '{}'", ui.nodes[f].path)),
+            (Ok(_), None) => Some("nothing has the focus".into()),
+        },
+        Expect::Visible(path) | Expect::Hidden(path) => match find(path) {
+            Err(e) => Some(e),
+            Ok(i) => {
+                let shown = state.stack.contains(&ui.nodes[i].screen);
+                let want = matches!(expect, Expect::Visible(_));
+                (shown != want).then(|| format!("'{path}' is {}", if shown { "shown" } else { "hidden" }))
+            }
+        },
+        Expect::Text(path, text) => match find(path) {
+            Err(e) => Some(e),
+            Ok(i) => match &laid()[i].text {
+                Some(now) if now.split_whitespace().eq(text.split_whitespace()) => None,
+                Some(now) => Some(format!("'{path}' shows \"{now}\"")),
+                None => Some(format!("'{path}' has no text")),
+            },
+        },
+        _ => return None,
+    })
+}

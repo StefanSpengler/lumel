@@ -18,8 +18,9 @@ usage:
                                    check the camera path for jumps and clipping, one JSON line
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
   lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
-                                   line; exit code 1 if any is an error
+                                   line; exit code 1 if any is an error (also FILE.ui)
   lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
+                                   (also FILE.ui)
   lumel help                      show this text
 
 options:
@@ -40,6 +41,10 @@ options:
   --objects N         objects in the stress or textured world (default 10000)
   --level FILE.lvl    the world from a level file instead of --scene (see levels/demo.lvl);
                       play uses the level a script names (its `level` line)
+  --ui FILE.ui        also run this UI file (menus, HUD; more than once for several); a
+                      level's own `ui` lines always run
+  --show SCREEN       shot, inspect and bench: show this UI screen instead of the ones shown
+                      at the start (more than once for several, bottom first)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -59,7 +64,9 @@ window controls:
   drag with the mouse (either button) or arrow keys  look around
   F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
   P  pause    G  walk/fly    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
-  Esc  quit";
+  Esc  quit (with UI files: what the top screen's `back` says, else quit)
+  menus: arrow keys move the focus, Enter presses (and W A S D, Space on a screen with
+  `input ui`), the mouse focuses what it is over and a click presses it";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -127,6 +134,10 @@ pub struct Cli {
     pub vsync: bool,
     /// Window: close after this many seconds and print a report.
     pub seconds: Option<f32>,
+    /// UI files to run besides the level's (`--ui`).
+    pub ui: Vec<String>,
+    /// UI screens to show on top (`--show`).
+    pub show: Vec<String>,
 }
 
 impl Cli {
@@ -167,6 +178,8 @@ impl Default for Cli {
             backend: None,
             vsync: true,
             seconds: None,
+            ui: Vec::new(),
+            show: Vec::new(),
         }
     }
 }
@@ -218,6 +231,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--obj" => cli.obj = Some(value("--obj")?),
             "--level" => cli.level = Some(value("--level")?),
+            "--ui" => cli.ui.push(value("--ui")?),
+            "--show" => cli.show.push(value("--show")?),
             "--scene" => {
                 cli.scene_given = true;
                 (stress, textured) = match value("--scene")?.as_str() {
@@ -318,6 +333,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     if !window && (!cli.vsync || cli.seconds.is_some()) {
         return Err("--no-vsync and --seconds only work with the window".into());
+    }
+    if !cli.ui.is_empty() && (level_file_command || matches!(cli.command, Command::Diff { .. })) {
+        return Err(format!("--ui {with_world}"));
+    }
+    if !cli.show.is_empty() && !matches!(cli.command, Command::Shot { .. } | Command::Inspect | Command::Bench) {
+        return Err("--show only works with shot, inspect and bench".into());
     }
     if cli.frame.is_some() && cli.look.is_some() {
         return Err("--frame and --look both choose what to look at; use one of them".into());
@@ -505,6 +526,25 @@ mod tests {
             assert!(err.contains(wanted), "{args}: {err}");
         }
         assert!(parse_str("diff a.png b.png --scene demo").is_ok(), "as before levels came");
+    }
+
+    #[test]
+    fn ui_files_and_screens_to_show() {
+        let cli = parse_str("shot x.png --ui a.ui --ui b.ui --show pause --show options").unwrap();
+        assert_eq!(
+            (cli.ui, cli.show),
+            (vec!["a.ui".to_string(), "b.ui".into()], vec!["pause".to_string(), "options".into()])
+        );
+        assert_eq!(parse_str("play r.txt --ui a.ui").unwrap().ui, ["a.ui"]);
+        for (args, wanted) in [
+            ("check a.ui --ui b.ui", "--ui only works with shot"),
+            ("play r.txt --show pause", "--show only works with shot, inspect and bench"),
+            ("--show pause", "--show only works"),
+            ("shot x.png --ui", "--ui needs a value"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
     }
 
     #[test]
