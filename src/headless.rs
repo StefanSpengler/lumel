@@ -227,17 +227,48 @@ pub fn doctor(scene: &Scene, camera: &Camera, time: f32) {
     println!("{}", line.finish());
 }
 
+/// Warnings of one kind printed to stderr before the rest are summed up in one line.
+const WARNINGS_SHOWN_PER_KIND: usize = 3;
+
 /// Adds where the camera is and looks, and how many doctor warnings the
-/// scene has; each warning also goes to stderr so a person sees it.
+/// scene has. The warnings also go to stderr so a person sees them, at most
+/// a few of each kind: a big world can have thousands of one kind.
 fn viewpoint(line: JsonLine, scene: &Scene, camera: &Camera, time: f32) -> JsonLine {
     let warnings = doctor::check(scene, Some(camera), time);
-    for w in &warnings {
-        eprintln!("warning: {} (fix: {}; run `lumel doctor` for all of them as JSON)", w.problem, w.fix);
+    for text in warning_lines(&warnings) {
+        eprintln!("{text}");
     }
     line.num("time", time as f64)
         .nums("camera", &xyz(camera.position))
         .nums("looking", &xyz(camera.forward()))
         .int("warnings", warnings.len())
+}
+
+/// The stderr lines for `warnings`: the first few of each kind in full, then
+/// "... and N more KIND warnings" for each kind with more, in the order kinds first appear.
+fn warning_lines(warnings: &[Warning]) -> Vec<String> {
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    let mut lines = Vec::new();
+    for w in warnings {
+        let k = match kinds.iter().position(|(kind, _)| *kind == w.kind) {
+            Some(k) => k,
+            None => {
+                kinds.push((w.kind, 0));
+                kinds.len() - 1
+            }
+        };
+        kinds[k].1 += 1;
+        if kinds[k].1 <= WARNINGS_SHOWN_PER_KIND {
+            lines.push(format!("warning: {} (fix: {}; run `lumel doctor` for all of them as JSON)", w.problem, w.fix));
+        }
+    }
+    for (kind, count) in kinds {
+        if count > WARNINGS_SHOWN_PER_KIND {
+            let more = count - WARNINGS_SHOWN_PER_KIND;
+            lines.push(format!("warning: ... and {more} more {kind} warnings (`lumel doctor` lists them all)"));
+        }
+    }
+    lines
 }
 
 fn warning_json(scene: &Scene, w: &Warning) -> String {
