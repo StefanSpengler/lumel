@@ -1,0 +1,21 @@
+# Fly mode with every key, turn and press: its trace and play line are pinned
+# (every-key.jsonl, every-key.json) from the build before walking existed.
+camera 0.5 2 9 10 -5
+time 1.5
+hold W 20
+hold W Shift turn 45 -10 30
+hold Space D 15
+hold Q A 15
+hold Up Left 10
+hold Down Right 10
+press F
+press T
+wait 1
+press V
+hold S 5
+press B
+turn -30 5 12
+press P
+hold W 10
+press P
+wait 3

@@ -1,0 +1,1 @@
+{"command":"play","script":"tests/fly/stress.txt","frames":50,"seconds":0.83,"start":[0.00,7.00,14.00],"end":[0.00,5.33,11.50],"looking":[0.00,-0.22,-0.97],"travelled":4.17,"trace":"TRACE","film":null,"problems":0,"flags":[],"score":0,"expects":0,"expects_failed":0}

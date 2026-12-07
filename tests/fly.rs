@@ -1,0 +1,48 @@
+//! Fly mode must not change: every play script in `levels/` and in
+//! `tests/fly/` gives the very same play line and trace, byte for byte, as
+//! the build before walking existed. The pinned outputs sit next to each
+//! script in `tests/fly/` (NAME.json: the play line with the trace path as
+//! TRACE; NAME.jsonl: the trace). Regenerate them only on purpose, with
+//! `lumel play SCRIPT --trace T.jsonl` from the crate folder.
+
+use std::process::Command;
+
+/// Every pinned script, as given to `play` from the crate folder.
+const SCRIPTS: [&str; 4] =
+    ["levels/coins-run.txt", "tests/fly/every-key.txt", "tests/fly/stress.txt", "tests/fly/shapes.txt"];
+
+/// Text with Windows line endings made plain, so a checkout that converts them still compares.
+fn plain(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+#[test]
+fn every_fly_script_plays_byte_for_byte_as_before() {
+    for script in SCRIPTS {
+        let name = std::path::Path::new(script).file_stem().unwrap().to_str().unwrap();
+        let trace = std::env::temp_dir().join(format!("lumel_{}_fly_{name}.jsonl", std::process::id()));
+        let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
+            .args(["play", script, "--trace", trace.to_str().unwrap()])
+            .output()
+            .expect("binary runs");
+        assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let stdout = stdout.replace(&trace.to_str().unwrap().replace('\\', "\\\\"), "TRACE");
+        let written = std::fs::read_to_string(&trace).unwrap();
+        std::fs::remove_file(&trace).ok();
+        let pinned = |ext: &str| plain(&std::fs::read_to_string(format!("tests/fly/{name}.{ext}")).unwrap());
+        assert_eq!(plain(&stdout), pinned("json"), "{script}: the play line changed");
+        assert!(plain(&written) == pinned("jsonl"), "{script}: the trace changed");
+    }
+}
+
+#[test]
+fn every_play_script_in_levels_is_pinned() {
+    for entry in std::fs::read_dir("levels").unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "txt") {
+            let name = format!("levels/{}", path.file_name().unwrap().to_str().unwrap());
+            assert!(SCRIPTS.contains(&name.as_str()), "{name} is not in SCRIPTS: pin its output");
+        }
+    }
+}

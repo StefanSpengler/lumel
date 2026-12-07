@@ -1,0 +1,4 @@
+# Fly through the stress world; pinned like every-key.txt.
+world stress 300
+hold W 30
+hold Q 20
