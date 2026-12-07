@@ -1,0 +1,286 @@
+//! Level files: a world as plain text that people and agents write, diff and
+//! check. This module owns the format: reading it (`parse`, every problem with
+//! its line and a fix), writing it back in one fixed order (`write`), and
+//! turning it into a [`Scene`] and its cameras (`build`). What the parts do
+//! while the game runs belongs to the engine's step, not here.
+//!
+//! ```text
+//! # comments start with # and stay with the line below them (or the line they end)
+//! lumel level 1                        header with the format's version, always first
+//! start X Y Z YAW PITCH                where the camera starts, angles in degrees, or
+//! start X Y Z look X Y Z               ...looking at a point (optional, before the first object)
+//!
+//! object NAME                          starts an object; names are unique in any case
+//!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
+//!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
+//!   color R G B   checker R G B R G B TILE   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
+//!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
+//!   trigger start|stop|remove NAME   spawner SECONDS MAX NAME   template
+//! ```
+//!
+//! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
+//! REACH metres from its centre each way, and a model is fitted to 1 m on its
+//! longest side; `size` scales all of them. A model's path is relative to the
+//! level file. An object without a shape is not drawn (a spawner, say).
+//! Numbers are written in their shortest form that reads back to the same
+//! bits, so load then save gives the same bytes.
+
+mod build;
+mod parse;
+#[cfg(test)]
+mod tests;
+mod values;
+mod write;
+
+pub use parse::parse;
+
+use crate::math::Vec3;
+
+/// The format version this engine reads and writes (`lumel level 1`).
+pub const VERSION: u32 = 1;
+
+/// A parsed level file: the starting state of a world.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Level {
+    /// Comments on the header line.
+    pub header: Notes,
+    pub start: Option<Placed<Start>>,
+    pub objects: Vec<LevelObject>,
+    /// Comments after the last line.
+    pub tail: Vec<String>,
+}
+
+/// Comments that belong to a line: the comment lines right above it, and one at its end.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notes {
+    pub above: Vec<String>,
+    pub after: Option<String>,
+}
+
+/// A value and the line it was read from (0 for one made in code).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed<T> {
+    pub line: usize,
+    pub notes: Notes,
+    pub value: T,
+}
+
+/// Where the camera starts. Angles are radians.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Start {
+    Angles { position: Vec3, yaw: f32, pitch: f32 },
+    Look { position: Vec3, target: Vec3 },
+}
+
+/// One `object NAME` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelObject {
+    pub name: String,
+    pub line: usize,
+    pub notes: Notes,
+    /// In file order; written back in [`Property::rank`] order.
+    pub properties: Vec<Placed<Property>>,
+}
+
+/// One property or part line inside an object.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Property {
+    Shape(Shape),
+    At(Vec3),
+    Size(Vec3),
+    /// Radians (written in degrees).
+    Turn(Vec3),
+    Color(Vec3),
+    /// Both colors of a checkerboard and the side of one square.
+    Checker {
+        a: Vec3,
+        b: Vec3,
+        tile: f32,
+    },
+    Shiny {
+        strength: f32,
+        power: f32,
+    },
+    Reflect(f32),
+    Shadow(bool),
+    /// Radians a second.
+    Spin(Vec3),
+    /// Slides to `to` over `seconds` and back; `waiting` until a trigger starts it.
+    Mover {
+        to: Vec3,
+        seconds: f32,
+        waiting: bool,
+    },
+    Collectible,
+    Kill,
+    Trigger {
+        action: Action,
+        target: String,
+    },
+    /// Every `seconds` a copy of `template`, at most `max` alive.
+    Spawner {
+        seconds: f32,
+        max: u32,
+        template: String,
+    },
+    Template,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Box,
+    Ball {
+        rings: u32,
+        segments: u32,
+    },
+    Ring {
+        thickness: f32,
+        rings: u32,
+        sides: u32,
+    },
+    Grid {
+        reach: f32,
+        cells: u32,
+    },
+    /// Path as written, relative to the level file.
+    Model(String),
+}
+
+/// What a trigger does to the object it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Start,
+    Stop,
+    Remove,
+}
+
+impl Action {
+    pub const ALL: [Action; 3] = [Action::Start, Action::Stop, Action::Remove];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Start => "start",
+            Action::Stop => "stop",
+            Action::Remove => "remove",
+        }
+    }
+}
+
+/// Defaults of the shapes' detail numbers.
+pub const BALL_DETAIL: (u32, u32) = (32, 64);
+pub const RING_THICKNESS: f32 = 0.35;
+pub const RING_DETAIL: (u32, u32) = (64, 32);
+
+impl Property {
+    /// Every keyword, in the order a saved object lists them.
+    pub const KEYWORDS: [&'static str; 16] = [
+        "shape",
+        "at",
+        "size",
+        "turn",
+        "color",
+        "checker",
+        "shiny",
+        "reflect",
+        "shadow",
+        "spin",
+        "mover",
+        "collectible",
+        "kill",
+        "trigger",
+        "spawner",
+        "template",
+    ];
+
+    /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
+    pub fn rank(&self) -> usize {
+        match self {
+            Property::Shape(_) => 0,
+            Property::At(_) => 1,
+            Property::Size(_) => 2,
+            Property::Turn(_) => 3,
+            Property::Color(_) => 4,
+            Property::Checker { .. } => 5,
+            Property::Shiny { .. } => 6,
+            Property::Reflect(_) => 7,
+            Property::Shadow(_) => 8,
+            Property::Spin(_) => 9,
+            Property::Mover { .. } => 10,
+            Property::Collectible => 11,
+            Property::Kill => 12,
+            Property::Trigger { .. } => 13,
+            Property::Spawner { .. } => 14,
+            Property::Template => 15,
+        }
+    }
+
+    pub fn keyword(&self) -> &'static str {
+        Property::KEYWORDS[self.rank()]
+    }
+
+    /// A part (a behaviour, from `spin` on) rather than a look or a place.
+    pub fn is_part(&self) -> bool {
+        self.rank() >= 9
+    }
+
+    /// The object this line names, if any (triggers and spawners).
+    pub fn names(&self) -> Option<&str> {
+        match self {
+            Property::Trigger { target, .. } => Some(target),
+            Property::Spawner { template, .. } => Some(template),
+            _ => None,
+        }
+    }
+}
+
+impl LevelObject {
+    /// The first property `pick` accepts.
+    pub fn get<T>(&self, pick: impl Fn(&Property) -> Option<T>) -> Option<T> {
+        self.properties.iter().find_map(|p| pick(&p.value))
+    }
+
+    /// Whether a line with this keyword is in the object.
+    pub fn has(&self, keyword: &str) -> bool {
+        self.properties.iter().any(|p| p.value.keyword() == keyword)
+    }
+}
+
+impl Level {
+    /// The object called `name`, in any case.
+    pub fn find(&self, name: &str) -> Option<&LevelObject> {
+        self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))
+    }
+}
+
+/// One thing wrong with a level file, and how to fix it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub line: usize,
+    /// Short stable code: "syntax", "unknown_property", "unknown_shape",
+    /// "duplicate_property", "duplicate_name", "missing_object",
+    /// "out_of_range", "version"; warnings: "unused_template", "does_nothing".
+    pub kind: &'static str,
+    pub what: String,
+    pub fix: String,
+    /// Errors stop the level from loading; warnings don't.
+    pub error: bool,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "line {}: {} (fix: {})", self.line, self.what, self.fix)
+    }
+}
+
+/// Reads and parses a level file. `Err` names the file and lists every
+/// error, one per line; warnings come back with the level.
+pub fn load(path: &str) -> Result<(Level, Vec<Problem>), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
+    let (level, problems) = parse(&text);
+    let errors: Vec<String> = problems.iter().filter(|p| p.error).map(|p| format!("{path} {p}")).collect();
+    if errors.is_empty() {
+        Ok((level, problems))
+    } else {
+        Err(format!("{} (run `lumel check {path}`)", errors.join("\n")))
+    }
+}

@@ -15,6 +15,8 @@
 //! - [`framing`] pointing the camera at one object from a clear side
 //! - [`control`] moving the camera from input in fixed steps, input scripts,
 //!   and the motion check
+//! - [`level`]  level files: reading, checking and writing them, and building
+//!   their scene and cameras
 //! - [`png`]    saving and reading pictures
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
@@ -32,6 +34,7 @@ pub mod doctor;
 pub mod framing;
 #[cfg(windows)]
 pub mod gpu;
+pub mod level;
 pub mod math;
 pub mod mesh;
 pub mod png;

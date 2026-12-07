@@ -1,0 +1,173 @@
+//! Reading level files line by line. Every problem in the file is collected,
+//! not only the first, each with its line, what is wrong and how to fix it,
+//! so `check` can list them all at once. The values on each line are read in
+//! `values`; this file owns the file's structure (header, start, objects,
+//! comments) and the checks across objects (names, references).
+
+use super::values::{bad, property, start, Bad};
+use super::{Level, LevelObject, Notes, Placed, Problem, Property, VERSION};
+
+/// Reads a level file. The level holds every line that could be read; it is
+/// only usable if none of the problems is an error.
+pub fn parse(text: &str) -> (Level, Vec<Problem>) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text); // a byte-order mark some editors add
+    let mut parser = Parser::default();
+    for (i, raw) in text.lines().enumerate() {
+        parser.line(i + 1, raw);
+    }
+    parser.finish()
+}
+
+#[derive(Default)]
+struct Parser {
+    level: Level,
+    problems: Vec<Problem>,
+    /// Comment lines waiting for the next line with something on it.
+    pending: Vec<String>,
+    header_seen: bool,
+}
+
+impl Parser {
+    fn report(&mut self, line: usize, (kind, what, fix): Bad, error: bool) {
+        self.problems.push(Problem { line, kind, what, fix, error });
+    }
+
+    fn line(&mut self, number: usize, raw: &str) {
+        let (code, comment) = match raw.split_once('#') {
+            Some((code, comment)) => (code, Some(comment.trim().to_string())),
+            None => (raw, None),
+        };
+        let words: Vec<&str> = code.split_whitespace().collect();
+        if words.is_empty() {
+            self.pending.extend(comment);
+            return;
+        }
+        let notes = Notes { above: std::mem::take(&mut self.pending), after: comment };
+        if !self.header_seen {
+            self.header_seen = true;
+            if words.len() >= 2 && words[0].eq_ignore_ascii_case("lumel") && words[1].eq_ignore_ascii_case("level") {
+                self.level.header = notes;
+                if let Err(b) = version(&words[2..]) {
+                    self.report(number, b, true);
+                }
+                return;
+            }
+            let b =
+                bad("syntax", "a level file starts with the line 'lumel level 1'", "add 'lumel level 1' at the top");
+            self.report(number, b, true);
+        }
+        if let Err(b) = self.content(number, &words, notes) {
+            self.report(number, b, true);
+        }
+    }
+
+    fn content(&mut self, line: usize, words: &[&str], notes: Notes) -> Result<(), Bad> {
+        let keyword = words[0].to_ascii_lowercase();
+        let args = &words[1..];
+        match keyword.as_str() {
+            "lumel" => return Err(bad("syntax", "the 'lumel level' header can only be the first line", "remove it")),
+            "start" => {
+                if !self.level.objects.is_empty() {
+                    return Err(bad("syntax", "start must come before the first object", "move it under the header"));
+                }
+                if let Some(first) = &self.level.start {
+                    let what = format!("start is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one start line"));
+                }
+                self.level.start = Some(Placed { line, notes, value: start(args)? });
+            }
+            "object" => {
+                let name = args.join(" ");
+                if name.is_empty() {
+                    return Err(bad("syntax", "object needs a name", "write it like 'object red ball'"));
+                }
+                if name.bytes().all(|b| b.is_ascii_digit()) {
+                    let what = format!("the name '{name}' is only a number, which commands read as an object's index");
+                    return Err(bad("syntax", what, format!("add a word, like 'coin {name}'")));
+                }
+                self.level.objects.push(LevelObject { name, line, notes, properties: Vec::new() });
+            }
+            _ => {
+                let Some(object) = self.level.objects.last_mut() else {
+                    let what = format!("'{keyword}' must be inside an object");
+                    return Err(bad("syntax", what, "start an object above it with 'object NAME'"));
+                };
+                let value = property(&keyword, args)?;
+                let twice = object.properties.iter().find(|p| p.value.rank() == value.rank());
+                if let (Some(first), false) = (twice, matches!(value, Property::Trigger { .. })) {
+                    let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
+                    return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
+                }
+                let clash = match value.keyword() {
+                    "color" => "checker",
+                    "checker" => "color",
+                    _ => "",
+                };
+                if object.has(clash) {
+                    let what = format!("'{}' has both color and checker, and checker sets the color", object.name);
+                    return Err(bad("duplicate_property", what, "drop the color line or the checker line"));
+                }
+                object.properties.push(Placed { line, notes, value });
+            }
+        }
+        Ok(())
+    }
+
+    /// The checks across objects, then every problem in line order.
+    fn finish(mut self) -> (Level, Vec<Problem>) {
+        if !self.header_seen {
+            let b = bad("syntax", "the file is empty; a level file starts with 'lumel level 1'", "add that line");
+            self.report(1, b, true);
+        }
+        self.level.tail = std::mem::take(&mut self.pending);
+        let level = &self.level;
+        let mut found = Vec::new();
+        for (i, object) in level.objects.iter().enumerate() {
+            if let Some(first) = level.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
+                let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);
+                found.push((object.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
+            }
+            for p in &object.properties {
+                if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {
+                    let what =
+                        format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
+                    let fix = "write the name of an object in this file, last on the line";
+                    found.push((p.line, bad("missing_object", what, fix), true));
+                }
+            }
+            let spawned = |o: &LevelObject| {
+                o.properties.iter().any(|p| {
+                    matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
+                })
+            };
+            if object.has("template") && !level.objects.iter().any(spawned) {
+                let what = format!("template '{}' is never used by a spawner", object.name);
+                found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
+            }
+            if !object.has("shape") && !object.properties.iter().any(|p| p.value.is_part()) {
+                let what = format!("'{}' has no shape and no parts, so it does nothing", object.name);
+                found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
+            }
+        }
+        for (line, b, error) in found {
+            self.report(line, b, error);
+        }
+        self.problems.sort_by_key(|p| p.line);
+        (self.level, self.problems)
+    }
+}
+
+fn version(args: &[&str]) -> Result<(), Bad> {
+    match args {
+        [n] => match n.parse::<u32>() {
+            Ok(VERSION) => Ok(()),
+            Ok(v) if v > VERSION => Err(bad(
+                "version",
+                format!("this is a version {v} level, but this lumel reads version {VERSION}"),
+                "update lumel",
+            )),
+            _ => Err(bad("version", format!("'{n}' is not a level version"), format!("write 'lumel level {VERSION}'"))),
+        },
+        _ => Err(bad("version", "the header needs one version number", format!("write 'lumel level {VERSION}'"))),
+    }
+}

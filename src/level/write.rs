@@ -1,0 +1,125 @@
+//! Writing level files in one fixed order: the header, the start, then the
+//! objects in file order with their lines in [`Property::rank`] order, one
+//! blank line before each object, comments kept with their lines. Numbers
+//! are Rust's shortest text that reads back to the same `f32` bits, so
+//! writing what was read from a written file gives the same bytes.
+
+use super::{Level, Notes, Property, Shape, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION};
+use crate::math::Vec3;
+
+impl Level {
+    /// The level as text, in the fixed order (what `lumel format` saves).
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        write_line(&mut out, "", &format!("lumel level {VERSION}"), &self.header);
+        if let Some(start) = &self.start {
+            write_line(&mut out, "", &start_text(start.value), &start.notes);
+        }
+        for object in &self.objects {
+            out.push('\n');
+            write_line(&mut out, "", &format!("object {}", object.name), &object.notes);
+            let mut lines: Vec<_> = object.properties.iter().collect();
+            lines.sort_by_key(|p| p.value.rank()); // stable: triggers keep their order
+            for p in lines {
+                write_line(&mut out, "  ", &property_text(&p.value), &p.notes);
+            }
+        }
+        if !self.tail.is_empty() {
+            out.push('\n');
+            for text in &self.tail {
+                out += &format!("{}\n", comment(text));
+            }
+        }
+        out
+    }
+}
+
+fn comment(text: &str) -> String {
+    if text.is_empty() {
+        "#".into()
+    } else {
+        format!("# {text}")
+    }
+}
+
+fn write_line(out: &mut String, indent: &str, text: &str, notes: &Notes) {
+    for above in &notes.above {
+        *out += &format!("{indent}{}\n", comment(above));
+    }
+    *out += &format!("{indent}{text}");
+    if let Some(after) = &notes.after {
+        *out += &format!("  {}", comment(after));
+    }
+    out.push('\n');
+}
+
+/// The shortest text that reads back to exactly `v`.
+pub(super) fn number(v: f32) -> String {
+    format!("{v}")
+}
+
+fn vec3(v: Vec3) -> String {
+    format!("{} {} {}", number(v.x), number(v.y), number(v.z))
+}
+
+/// An angle in radians as degrees that read back (through `f64`) to exactly
+/// `radians`: the `f32` form when that is enough, else the longer `f64` form.
+pub(super) fn degrees(radians: f32) -> String {
+    let d = (radians as f64).to_degrees();
+    let short = number(d as f32);
+    let back = |s: &str| s.parse::<f64>().map(|d| (d.to_radians() as f32).to_bits());
+    if back(&short) == Ok(radians.to_bits()) {
+        short
+    } else {
+        format!("{d}")
+    }
+}
+
+fn start_text(start: Start) -> String {
+    match start {
+        Start::Angles { position, yaw, pitch } => {
+            format!("start {} {} {}", vec3(position), degrees(yaw), degrees(pitch))
+        }
+        Start::Look { position, target } => format!("start {} look {}", vec3(position), vec3(target)),
+    }
+}
+
+fn shape_text(shape: &Shape) -> String {
+    match shape {
+        Shape::Box => "box".into(),
+        Shape::Ball { rings, segments } if (*rings, *segments) == BALL_DETAIL => "ball".into(),
+        Shape::Ball { rings, segments } => format!("ball {rings} {segments}"),
+        Shape::Ring { thickness, rings, sides } if (*rings, *sides) == RING_DETAIL => {
+            if thickness.to_bits() == RING_THICKNESS.to_bits() {
+                "ring".into()
+            } else {
+                format!("ring {}", number(*thickness))
+            }
+        }
+        Shape::Ring { thickness, rings, sides } => format!("ring {} {rings} {sides}", number(*thickness)),
+        Shape::Grid { reach, cells } => format!("grid {} {cells}", number(*reach)),
+        Shape::Model(path) => format!("model {path}"),
+    }
+}
+
+fn property_text(p: &Property) -> String {
+    let keyword = p.keyword();
+    let rest = match p {
+        Property::Shape(shape) => shape_text(shape),
+        Property::At(v) | Property::Color(v) | Property::Spin(v) => vec3(*v),
+        Property::Size(s) if s.x == s.y && s.y == s.z => number(s.x),
+        Property::Size(s) => vec3(*s),
+        Property::Turn(t) => format!("{} {} {}", degrees(t.x), degrees(t.y), degrees(t.z)),
+        Property::Checker { a, b, tile } => format!("{} {} {}", vec3(*a), vec3(*b), number(*tile)),
+        Property::Shiny { strength, power } => format!("{} {}", number(*strength), number(*power)),
+        Property::Reflect(r) => number(*r),
+        Property::Shadow(on) => (if *on { "on" } else { "off" }).into(),
+        Property::Mover { to, seconds, waiting } => {
+            format!("{} {}{}", vec3(*to), number(*seconds), if *waiting { " waiting" } else { "" })
+        }
+        Property::Collectible | Property::Kill | Property::Template => return keyword.into(),
+        Property::Trigger { action, target } => format!("{} {target}", action.name()),
+        Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
+    };
+    format!("{keyword} {rest}")
+}

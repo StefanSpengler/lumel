@@ -1,0 +1,252 @@
+//! Tests for level files: round trips, exact numbers, every problem kind, building.
+
+use super::write::{degrees, number};
+use super::*;
+use crate::math::Vec3;
+use crate::mesh::Mesh;
+use std::path::Path;
+
+/// The example from the design, with every part keyword.
+const EXAMPLE: &str = "\
+# comments start with #
+lumel level 1
+start 0 3.2 9.5 0 -13          # camera X Y Z, yaw and pitch in degrees
+
+object floor
+  checker 0.5 0.48 0.45 0.11 0.12 0.14 2
+  shape grid 120 48
+  reflect 0.02
+  shadow off
+
+object coin 1
+  spin 0 2 0
+  shape ring
+  at 2 1 0
+  size 0.5
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  collectible
+
+object door
+  shape box
+  at 0 1.5 -6
+  size 2 3 0.3
+  mover 0 4.5 -6 2 waiting      # slides to (0,4.5,-6) over 2 s when started
+
+object button
+  shape box
+  at 3 0.1 -4
+  size 1 0.2 1
+  trigger start door            # the object's name always comes last on a line
+  trigger remove Coin 1
+
+object lava
+  shape box
+  at -4 0.05 0
+  size 3 0.1 3
+  color 1 0.2 0
+  kill
+
+object coin template
+  shape ring 0.2 16 8
+  template                      # not in the world; spawners copy it
+
+object coin spawner
+  at 0 1 4
+  spawner 3 5 coin template     # every 3 s a copy, at most 5 alive; template name last
+";
+
+fn problems_of(text: &str) -> Vec<Problem> {
+    parse(text).1
+}
+
+#[test]
+fn the_example_reads_without_problems_and_keeps_every_part() {
+    let (level, problems) = parse(EXAMPLE);
+    assert_eq!(problems, []);
+    assert_eq!(level.objects.len(), 7);
+    let button = level.find("BUTTON").unwrap();
+    let triggers: Vec<_> = button.properties.iter().filter_map(|p| p.value.names()).collect();
+    assert_eq!(triggers, ["door", "Coin 1"], "names keep their spaces and case");
+    let door = level.find("door").unwrap();
+    assert_eq!(door.get(|p| if let Property::Mover { waiting, .. } = p { Some(*waiting) } else { None }), Some(true));
+    assert!(level.find("coin 1").unwrap().has("collectible") && level.find("lava").unwrap().has("kill"));
+    assert!(level.find("coin template").unwrap().has("template"));
+    let spawner = level.find("coin spawner").unwrap();
+    let wanted = Property::Spawner { seconds: 3.0, max: 5, template: "coin template".into() };
+    assert_eq!(spawner.properties[1].value, wanted);
+}
+
+#[test]
+fn saving_sorts_lines_keeps_comments_and_reads_back_to_the_same_bytes() {
+    let (level, _) = parse(EXAMPLE);
+    let saved = level.to_text();
+    assert!(saved.starts_with("# comments start with #\nlumel level 1\nstart 0 3.2 9.5 0 -13  # camera X Y Z"));
+    assert!(saved.contains("object coin 1\n  shape ring\n  at 2 1 0\n  size 0.5\n"), "{saved}");
+    assert!(saved.contains("  spin 0 2 0\n  collectible\n"), "parts after the look, in the fixed order: {saved}");
+    assert!(saved.contains("  shape ring 0.2 16 8\n"), "{saved}");
+    assert!(saved.contains("trigger start door  # the object's name always comes last on a line\n"));
+    let (again, problems) = parse(&saved);
+    assert_eq!(problems, []);
+    assert_eq!(again.to_text(), saved, "load then save gives the same bytes");
+    let mut messy = String::from("\u{feff}");
+    messy += &saved.replace("\n  ", "\n\t\t").replace('\n', "\r\n");
+    assert_eq!(parse(&messy).0.to_text(), saved, "tabs, CRLF and a byte-order mark make no difference");
+}
+
+#[test]
+fn comments_stay_with_their_line_and_at_the_end() {
+    let text = "lumel level 1\n# about the box\n\nobject box\n  # why so big\n  size 3\n  shape box\n# the end\n";
+    let saved = parse(text).0.to_text();
+    let wanted = "lumel level 1\n\n# about the box\nobject box\n  shape box\n  # why so big\n  size 3\n\n# the end\n";
+    assert_eq!(saved, wanted);
+    assert_eq!(parse(&saved).0.to_text(), saved);
+}
+
+/// Awkward `f32` values: results of sin and cos, tiny, huge, and negative zero.
+fn awkward() -> Vec<f32> {
+    let mut values: Vec<f32> =
+        (0..400).flat_map(|i| [(i as f32 * 0.37).sin(), (i as f32 * 1.3).cos() * 11.0]).collect();
+    values.extend([0.0, -0.0, 1e-30, -3.4e38, 0.1, 1.0 / 3.0, f32::MIN_POSITIVE, 16_777_217.0]);
+    values
+}
+
+#[test]
+fn numbers_are_written_short_and_read_back_to_the_same_bits() {
+    for v in awkward() {
+        let text = number(v);
+        assert_eq!(text.parse::<f32>().unwrap().to_bits(), v.to_bits(), "{v} -> {text}");
+    }
+    assert_eq!([number(0.85), number(2.0), number(-0.0)], ["0.85", "2", "-0"]);
+}
+
+#[test]
+fn turns_written_in_degrees_read_back_to_the_same_radians() {
+    let angles = awkward().into_iter().filter(|v| v.abs() < 1000.0); // a turn is at most a million degrees
+    for v in angles.chain((0..360).map(|i| -(i as f32 / 360.0 * std::f32::consts::TAU))) {
+        let level = format!("lumel level 1\nobject a\n  turn {} 0 0\n  shape box\n", degrees(v));
+        let (read, problems) = parse(&level);
+        assert_eq!(problems, [], "{v}");
+        let turn = read.objects[0].get(|p| if let Property::Turn(t) = p { Some(t.x) } else { None }).unwrap();
+        assert_eq!(turn.to_bits(), v.to_bits(), "{v} -> {}", degrees(v));
+    }
+    assert_eq!(degrees(-36f32.to_radians()), "-36");
+}
+
+#[test]
+fn every_problem_names_its_line_kind_and_fix() {
+    let head = "lumel level 1\n";
+    for (text, line, kind, wanted) in [
+        ("object a\n  shape box\n", 1, "syntax", "starts with the line 'lumel level 1'"),
+        ("", 1, "syntax", "the file is empty"),
+        ("lumel level 2\n", 1, "version", "version 2 level"),
+        ("lumel level x\n", 1, "version", "'x' is not a level version"),
+        ("lumel level\n", 1, "version", "one version number"),
+        (&*format!("{head}object a\n  shape box\n  at 1 2\n"), 4, "syntax", "this at line doesn't read"),
+        (&*format!("{head}object a\n  shape box\n  at 1 two 3\n"), 4, "syntax", "'two' is not a number"),
+        (&*format!("{head}shape box\n"), 2, "syntax", "must be inside an object"),
+        (&*format!("{head}object\n"), 2, "syntax", "object needs a name"),
+        (&*format!("{head}object 7\n  shape box\n"), 2, "syntax", "only a number"),
+        (&*format!("{head}object a\n  shape box\nstart 0 1 0 0 0\n"), 4, "syntax", "before the first object"),
+        (&*format!("{head}object a\n  shape box\n  glow 1\n"), 4, "unknown_property", "unknown property 'glow'"),
+        (&*format!("{head}object a\n  shape cone\n"), 3, "unknown_shape", "unknown shape 'cone'"),
+        (
+            &*format!("{head}object a\n  shape box\n  at 0 0 0\n  at 1 1 1\n"),
+            5,
+            "duplicate_property",
+            "first on line 4",
+        ),
+        (
+            &*format!("{head}object a\n  shape box\n  color 1 1 1\n  checker 1 1 1 0 0 0 1\n"),
+            5,
+            "duplicate_property",
+            "both color and checker",
+        ),
+        (&*format!("{head}start 0 1 0 0 0\nstart 0 1 0 0 0\n"), 3, "duplicate_property", "start is set twice"),
+        (
+            &*format!("{head}object Coin\n  shape box\nobject coin\n  shape box\n"),
+            4,
+            "duplicate_name",
+            "other is on line 2",
+        ),
+        (&*format!("{head}object b\n  shape box\n  trigger start door\n"), 4, "missing_object", "names 'door'"),
+        (&*format!("{head}object s\n  spawner 1 2 ghost\n"), 3, "missing_object", "spawner names 'ghost'"),
+        (&*format!("{head}object a\n  shape box\n  size 0\n"), 4, "out_of_range", "size is 0"),
+        (&*format!("{head}object a\n  shape box\n  color 2 0 0\n"), 4, "out_of_range", "a color is 2"),
+        (&*format!("{head}object a\n  shape ring 1.5\n"), 3, "out_of_range", "thickness is 1.5"),
+        (&*format!("{head}object a\n  shape box\n  spawner 1 0 a\n"), 4, "out_of_range", "maximum is 0"),
+        (&*format!("{head}start 0 1 0 0 89\n"), 2, "out_of_range", "the pitch"),
+        (&*format!("{head}start 1 1 1 look 1 1 1\n"), 2, "out_of_range", "its own position"),
+        (&*format!("{head}object a\n  shape box\n  turn 0 1e7 0\n"), 4, "out_of_range", "an angle is 10000000"),
+    ] {
+        let problems = problems_of(text);
+        let found = problems.iter().find(|p| p.kind == kind && p.what.contains(wanted));
+        let p = found.unwrap_or_else(|| panic!("{text:?}: wanted {kind} '{wanted}', got {problems:?}"));
+        assert_eq!((p.line, p.error), (line, true), "{text:?}: {p:?}");
+        assert!(!p.fix.is_empty() && p.to_string().starts_with(&format!("line {line}: ")), "{p}");
+    }
+}
+
+#[test]
+fn every_problem_in_a_file_is_listed_at_once_in_line_order() {
+    let problems = problems_of("lumel level 1\nobject a\n  shape cone\n  glow\nobject A\n  at 1\n");
+    let found: Vec<_> = problems.iter().filter(|p| p.error).map(|p| (p.line, p.kind)).collect();
+    assert_eq!(found, [(3, "unknown_shape"), (4, "unknown_property"), (5, "duplicate_name"), (6, "syntax")]);
+}
+
+#[test]
+fn warnings_do_not_stop_a_level_from_loading() {
+    let text = "lumel level 1\nobject marker\n  at 1 2 3\nobject spare\n  shape box\n  template\n";
+    let problems = problems_of(text);
+    let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
+    assert_eq!(kinds, [(2, "does_nothing", false), (4, "unused_template", false)]);
+}
+
+#[test]
+fn a_level_builds_its_scene_and_cameras() {
+    let dir = std::env::temp_dir().join(format!("lumel_level_build_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(dir.join("models").join("tri.obj"), "v 0 0 0\nv 4 0 0\nv 0 2 0\nf 1 2 3\n").unwrap();
+    let text = "lumel level 1\nstart 0 2 5 90 -10\n\
+        object a\n  shape box\n  turn 0 90 0\n  checker 1 1 1 0 0 0 0.5\n  shiny 2 30\n\
+        object marker\n  spin 0 1 0\n\
+        object b\n  shape box\n  at 3 0 0\n  size 1 2 3\n  shadow off\n\
+        object c\n  shape ball 4 8\n\
+        object m\n  shape model models/tri.obj\n";
+    let (level, problems) = parse(text);
+    assert_eq!(problems, []);
+    let scene = level.build(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let names: Vec<_> = scene.objects.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c", "m"], "an object without a shape isn't drawn");
+    assert_eq!(scene.meshes().len(), 3, "the two boxes share a mesh");
+    let (a, b) = (&scene.objects[0], &scene.objects[1]);
+    assert_eq!((a.rotation.y, a.material.specular, a.material.shininess), (90f32.to_radians(), 2.0, 30.0));
+    assert_eq!(a.material.checker.map(|c| c.tile), Some(0.5));
+    assert_eq!(
+        (b.position, b.scale, b.casts_shadow, b.material.color),
+        (Vec3::new(3.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 3.0), false, build::DEFAULT_COLOR)
+    );
+    let model = scene.object_bounds(3, 0.0).unwrap().size();
+    assert!((model.x - 1.0).abs() < 1e-6 && (model.y - 0.5).abs() < 1e-6, "fitted to 1 m: {model:?}");
+    let camera = level.start_camera();
+    assert!((camera.yaw - 90f32.to_radians()).abs() < 1e-6 && (camera.pitch + 10f32.to_radians()).abs() < 1e-6);
+    assert!(((level.look_at() - camera.position).length() - 10.0).abs() < 1e-4);
+    let orbit = level.orbit_camera(0.0);
+    assert_eq!(orbit.position.y, 2.0, "the orbit flies at the start's height");
+
+    let missing = parse("lumel level 1\nobject m\n  shape model nope.obj\n").0.build(Path::new(".")).unwrap_err();
+    assert!(missing.starts_with("line 3: ") && missing.contains("can't read"), "{missing}");
+    assert!(Mesh::cube(1.0).bounds().is_some());
+}
+
+#[test]
+fn load_names_the_file_and_every_error() {
+    let path = std::env::temp_dir().join(format!("lumel_level_load_{}.lvl", std::process::id()));
+    std::fs::write(&path, "lumel level 1\nobject a\n  shape cone\n  glow 1\n").unwrap();
+    let err = load(path.to_str().unwrap()).unwrap_err();
+    std::fs::remove_file(&path).ok();
+    assert!(err.contains("line 3: unknown shape 'cone'") && err.contains("line 4: unknown property"), "{err}");
+    assert!(err.contains("lumel check"), "{err}");
+    assert!(load("does-not-exist.lvl").unwrap_err().contains("can't read level"));
+}

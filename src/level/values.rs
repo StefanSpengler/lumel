@@ -1,0 +1,229 @@
+//! Reading the values on one line of a level file: numbers, colors, angles,
+//! the start, shapes and every property, each checked against its range. A
+//! bad value comes back as a [`Bad`]: its problem kind, what is wrong and the
+//! fix. Numbers are read straight as `f32` (angles as `f64` before turning
+//! them into radians), so written text reads back exactly.
+
+use super::{Action, Property, Shape, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS};
+use crate::math::Vec3;
+
+/// Largest distance from the world's centre accepted, in metres.
+const MAX_DISTANCE: f32 = 100_000.0;
+/// Largest size or checker tile accepted, in metres.
+const MAX_SIZE: f32 = 10_000.0;
+/// Largest angle accepted, in degrees (the same as input scripts).
+const MAX_DEGREES: f64 = 1_000_000.0;
+/// Steepest start pitch, in radians (the camera's own limit).
+const MAX_PITCH: f32 = 1.5;
+/// Longest time a mover or spawner takes, in seconds.
+const MAX_SECONDS: f32 = 3600.0;
+
+/// What is wrong with a line: its problem kind, what, and the fix.
+pub(super) type Bad = (&'static str, String, String);
+
+pub(super) fn bad(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> Bad {
+    (kind, what.into(), fix.into())
+}
+
+/// How each keyword is written, for error messages.
+fn usage(keyword: &str) -> &'static str {
+    match keyword {
+        "start" => "start X Y Z YAW PITCH, or start X Y Z look X Y Z",
+        "shape" => "shape box, shape ball, shape ring, shape grid REACH CELLS or shape model FILE.obj",
+        "at" => "at X Y Z",
+        "size" => "size S or size X Y Z",
+        "turn" => "turn X Y Z (degrees)",
+        "color" => "color R G B (each 0 to 1)",
+        "checker" => "checker R G B R G B TILE",
+        "shiny" => "shiny STRENGTH POWER",
+        "reflect" => "reflect AMOUNT (0 to 1)",
+        "shadow" => "shadow on or shadow off",
+        "spin" => "spin X Y Z (radians a second)",
+        "mover" => "mover X Y Z SECONDS, or mover X Y Z SECONDS waiting",
+        "trigger" => "trigger start NAME, trigger stop NAME or trigger remove NAME",
+        "spawner" => "spawner SECONDS MAX NAME",
+        _ => "the keyword alone",
+    }
+}
+
+fn wrong(keyword: &str) -> Bad {
+    bad("syntax", format!("this {keyword} line doesn't read"), format!("write it as {}", usage(keyword)))
+}
+
+fn number(s: &str) -> Result<f32, Bad> {
+    s.parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| bad("syntax", format!("'{s}' is not a number"), "write a number like 1.5"))
+}
+
+fn whole(s: &str) -> Result<u32, Bad> {
+    s.parse::<u32>().map_err(|_| bad("syntax", format!("'{s}' is not a whole number"), "write a whole number like 3"))
+}
+
+/// `v` if `ok`, else an out-of-range problem saying what `range` it must be in.
+fn limit<T: std::fmt::Display>(v: T, ok: bool, what: &str, range: &str) -> Result<T, Bad> {
+    if ok {
+        Ok(v)
+    } else {
+        Err(bad("out_of_range", format!("{what} is {v}, but it must be {range}"), format!("use a value {range}")))
+    }
+}
+
+/// Three numbers, each at most `max` from 0.
+fn vec3(args: &[&str], keyword: &str, max: f32) -> Result<Vec3, Bad> {
+    let [x, y, z] = args else { return Err(wrong(keyword)) };
+    let n = |s: &str| number(s).and_then(|v| limit(v, v.abs() <= max, keyword, &format!("from -{max} to {max}")));
+    Ok(Vec3::new(n(x)?, n(y)?, n(z)?))
+}
+
+/// An angle written in degrees, as radians.
+fn degrees(s: &str) -> Result<f32, Bad> {
+    let not_a_number = || bad("syntax", format!("'{s}' is not a number"), "write a number like 45");
+    let d = s.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(not_a_number)?;
+    let d = limit(d, d.abs() <= MAX_DEGREES, "an angle", &format!("from -{MAX_DEGREES} to {MAX_DEGREES} degrees"))?;
+    Ok(d.to_radians() as f32)
+}
+
+fn color(args: &[&str], keyword: &str) -> Result<Vec3, Bad> {
+    let [r, g, b] = args else { return Err(wrong(keyword)) };
+    let channel = |s: &str| number(s).and_then(|v| limit(v, (0.0..=1.0).contains(&v), "a color", "from 0 to 1"));
+    Ok(Vec3::new(channel(r)?, channel(g)?, channel(b)?))
+}
+
+/// The words after `start`.
+pub(super) fn start(args: &[&str]) -> Result<Start, Bad> {
+    let place = |a: &[&str]| vec3(a, "start", MAX_DISTANCE);
+    match args {
+        [p @ .., look, tx, ty, tz] if p.len() == 3 && look.eq_ignore_ascii_case("look") => {
+            let (position, target) = (place(p)?, place(&[tx, ty, tz])?);
+            if position == target {
+                return Err(bad("out_of_range", "start looks at its own position", "look at another point"));
+            }
+            Ok(Start::Look { position, target })
+        }
+        [x, y, z, yaw, pitch] => {
+            let pitch_radians = degrees(pitch)?;
+            let pitch = limit(pitch_radians, pitch_radians.abs() <= MAX_PITCH, "the pitch", "within 85 degrees")?;
+            Ok(Start::Angles { position: place(&[x, y, z])?, yaw: degrees(yaw)?, pitch })
+        }
+        _ => Err(wrong("start")),
+    }
+}
+
+/// A property line inside an object: its lowercase keyword and the words after it.
+pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
+    let positive = |s: &str, what: &str, max: f32| {
+        number(s).and_then(|v| limit(v, v > 0.0 && v <= max, what, &format!("above 0 and at most {max}")))
+    };
+    let alone = |p: Property| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
+    Ok(match keyword {
+        "shape" => Property::Shape(shape(args)?),
+        "at" => Property::At(vec3(args, keyword, MAX_DISTANCE)?),
+        "size" => match args {
+            [s] => Property::Size(Vec3::splat(positive(s, "size", MAX_SIZE)?)),
+            [x, y, z] => {
+                let n = |s| positive(s, "size", MAX_SIZE);
+                Property::Size(Vec3::new(n(x)?, n(y)?, n(z)?))
+            }
+            _ => return Err(wrong(keyword)),
+        },
+        "turn" => {
+            let [x, y, z] = args else { return Err(wrong(keyword)) };
+            Property::Turn(Vec3::new(degrees(x)?, degrees(y)?, degrees(z)?))
+        }
+        "color" => Property::Color(color(args, keyword)?),
+        "checker" => {
+            let [a @ .., tile] = args else { return Err(wrong(keyword)) };
+            let (a, b) = (a.get(..3).unwrap_or_default(), a.get(3..).unwrap_or_default());
+            let (a, b) = (color(a, keyword)?, color(b, keyword)?);
+            Property::Checker { a, b, tile: positive(tile, "a checker tile", MAX_SIZE)? }
+        }
+        "shiny" => {
+            let [s, p] = args else { return Err(wrong(keyword)) };
+            let strength =
+                number(s).and_then(|v| limit(v, (0.0..=100.0).contains(&v), "shiny strength", "0 to 100"))?;
+            let power = number(p).and_then(|v| limit(v, (1.0..=10_000.0).contains(&v), "shiny power", "1 to 10000"))?;
+            Property::Shiny { strength, power }
+        }
+        "reflect" => {
+            let [r] = args else { return Err(wrong(keyword)) };
+            Property::Reflect(number(r).and_then(|v| limit(v, (0.0..=1.0).contains(&v), "reflect", "from 0 to 1"))?)
+        }
+        "shadow" => match args {
+            [on] if on.eq_ignore_ascii_case("on") => Property::Shadow(true),
+            [off] if off.eq_ignore_ascii_case("off") => Property::Shadow(false),
+            _ => return Err(wrong(keyword)),
+        },
+        "spin" => Property::Spin(vec3(args, keyword, 100.0)?),
+        "mover" => {
+            let (numbers, waiting) = match args {
+                [n @ .., w] if w.eq_ignore_ascii_case("waiting") => (n, true),
+                n => (n, false),
+            };
+            let [x, y, z, s] = numbers else { return Err(wrong(keyword)) };
+            let to = vec3(&[x, y, z], keyword, MAX_DISTANCE)?;
+            Property::Mover { to, seconds: positive(s, "a mover's time", MAX_SECONDS)?, waiting }
+        }
+        "collectible" => alone(Property::Collectible)?,
+        "kill" => alone(Property::Kill)?,
+        "template" => alone(Property::Template)?,
+        "trigger" => {
+            let [action, name @ ..] = args else { return Err(wrong(keyword)) };
+            let action = Action::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(action));
+            match (action, name.is_empty()) {
+                (Some(action), false) => Property::Trigger { action, target: name.join(" ") },
+                _ => return Err(wrong(keyword)),
+            }
+        }
+        "spawner" => {
+            let [s, max, name @ ..] = args else { return Err(wrong(keyword)) };
+            if name.is_empty() {
+                return Err(wrong(keyword));
+            }
+            let seconds = positive(s, "a spawner's time", MAX_SECONDS)?;
+            let max = whole(max).and_then(|m| limit(m, (1..=1000).contains(&m), "a spawner's maximum", "1 to 1000"))?;
+            Property::Spawner { seconds, max, template: name.join(" ") }
+        }
+        other => {
+            let what = format!("unknown property '{other}'");
+            return Err(bad("unknown_property", what, format!("use one of: {}", Property::KEYWORDS.join(", "))));
+        }
+    })
+}
+
+fn shape(args: &[&str]) -> Result<Shape, Bad> {
+    let Some((kind, rest)) = args.split_first() else { return Err(wrong("shape")) };
+    let count = |s: &str, lo: u32, hi: u32, what: &str| {
+        whole(s).and_then(|n| limit(n, (lo..=hi).contains(&n), what, &format!("from {lo} to {hi}")))
+    };
+    let ring =
+        |t: &str| number(t).and_then(|v| limit(v, v > 0.0 && v < 1.0, "a ring's thickness", "above 0 and below 1"));
+    let kind = kind.to_ascii_lowercase();
+    Ok(match (kind.as_str(), rest) {
+        ("box", []) => Shape::Box,
+        ("ball", []) => Shape::Ball { rings: BALL_DETAIL.0, segments: BALL_DETAIL.1 },
+        ("ball", [r, s]) => Shape::Ball {
+            rings: count(r, 2, 512, "a ball's rings")?,
+            segments: count(s, 3, 1024, "a ball's segments")?,
+        },
+        ("ring", []) => Shape::Ring { thickness: RING_THICKNESS, rings: RING_DETAIL.0, sides: RING_DETAIL.1 },
+        ("ring", [t]) => Shape::Ring { thickness: ring(t)?, rings: RING_DETAIL.0, sides: RING_DETAIL.1 },
+        ("ring", [t, r, s]) => Shape::Ring {
+            thickness: ring(t)?,
+            rings: count(r, 3, 1024, "a ring's rings")?,
+            sides: count(s, 3, 1024, "a ring's sides")?,
+        },
+        ("grid", [reach, cells]) => {
+            let reach = number(reach)
+                .and_then(|v| limit(v, v > 0.0 && v <= MAX_DISTANCE, "a grid's reach", "above 0, at most 100000"))?;
+            Shape::Grid { reach, cells: count(cells, 1, 1024, "a grid's cells")? }
+        }
+        ("model", path) if !path.is_empty() => Shape::Model(path.join(" ")),
+        ("box" | "ball" | "ring" | "grid" | "model", _) => return Err(wrong("shape")),
+        (other, _) => {
+            let what = format!("unknown shape '{other}'");
+            return Err(bad("unknown_shape", what, "use box, ball, ring, grid REACH CELLS or model FILE.obj"));
+        }
+    })
+}
