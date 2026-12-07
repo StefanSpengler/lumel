@@ -3,6 +3,7 @@
 //! the disc) and for reflections. [`fill_background`] is the background pass.
 
 use super::color;
+use super::lanes::{Vec3x4, F4};
 use super::target::Band;
 use crate::camera::RayBasis;
 use crate::math::Vec3;
@@ -35,20 +36,76 @@ pub fn haze_color(env: &Environment, dir: Vec3) -> Vec3 {
     base + env.sun_color * glow
 }
 
+/// [`sky_color`] for four directions at once, bit for bit the same per lane.
+pub fn sky_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
+    let cos = dir.dot(Vec3x4::splat(env.sun_dir));
+    let disc = (cos - F4::splat(SUN_EDGE_COS)) / F4::splat(SUN_DISC_COS - SUN_EDGE_COS);
+    // `clamp(0.0, 1.0)`, which keeps NaN.
+    let (zero, one) = (F4::splat(0.0), F4::splat(1.0));
+    let disc = zero.gt(disc).select(zero, disc);
+    let disc = disc.gt(one).select(one, disc);
+    haze_color4(env, dir) + Vec3x4::splat(env.sun_color) * (disc * F4::splat(SUN_DISC_BRIGHTNESS))
+}
+
+/// [`haze_color`] for four directions at once, bit for bit the same per lane.
+pub fn haze_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
+    let horizon = Vec3x4::splat(env.horizon);
+    let above = horizon.lerp(Vec3x4::splat(env.zenith), dir.y.sqrt());
+    let below = horizon.lerp(Vec3x4::splat(env.ground_bounce), (-dir.y * F4::splat(4.0)).min(F4::splat(1.0)));
+    let base = Vec3x4::select(dir.y.ge(F4::splat(0.0)), above, below);
+    let toward_sun = dir.dot(Vec3x4::splat(env.sun_dir)).max(F4::splat(0.0));
+    // powi(8) and powi(64) by repeated squaring, as the compiler expands them.
+    let p2 = toward_sun * toward_sun;
+    let p8 = {
+        let p4 = p2 * p2;
+        p4 * p4
+    };
+    let p64 = {
+        let p16 = p8 * p8;
+        let p32 = p16 * p16;
+        p32 * p32
+    };
+    let glow = p8 * F4::splat(0.06) + p64 * F4::splat(0.25);
+    base + Vec3x4::splat(env.sun_color) * glow
+}
+
 /// Background pass, run after the triangles: paints the sky into every pixel
-/// of the band that no surface covered (depth still infinite).
+/// of the band that no surface covered (depth still infinite). Four sky
+/// pixels at a time; the colors are the same as one at a time.
 pub fn fill_background(band: &mut Band, env: &Environment, rays: &RayBasis) {
     let (width, height) = (band.width, band.image_height as f32);
     let Some(color) = band.color.as_deref_mut() else { return };
-    let rows = color.chunks_exact_mut(width).zip(band.depth.chunks_exact(width)).zip(band.y0..band.y1);
-    for ((color_row, depth_row), y) in rows {
+    // Sky pixels waiting for their color: index into the band, ndc x, ndc y.
+    let mut queue = [(0usize, 0.0f32, 0.0f32); 4];
+    let mut queued = 0;
+    let paint = |queue: &[(usize, f32, f32); 4], count: usize, color: &mut [u32]| {
+        let (nx, ny) = (F4::new(queue.map(|q| q.1)), F4::new(queue.map(|q| q.2)));
+        // RayBasis::dir: (forward + right * ndc_x + up * ndc_y).normalize()
+        let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
+        let pixels = color::encode4(sky_color4(env, dir.normalize()));
+        for (q, p) in queue.iter().zip(pixels).take(count) {
+            color[q.0] = p;
+        }
+    };
+    for (row, y) in (band.y0..band.y1).enumerate() {
         let ndc_y = 1.0 - 2.0 * (y as f32 + 0.5) / height;
-        for (x, (pixel, depth)) in color_row.iter_mut().zip(depth_row).enumerate() {
+        let start = row * width;
+        for (x, depth) in band.depth[start..start + width].iter().enumerate() {
             if depth.is_infinite() {
                 let ndc_x = 2.0 * (x as f32 + 0.5) / width as f32 - 1.0;
-                *pixel = color::encode(sky_color(env, rays.dir(ndc_x, ndc_y)));
+                queue[queued] = (start + x, ndc_x, ndc_y);
+                queued += 1;
+                if queued == 4 {
+                    paint(&queue, 4, color);
+                    queued = 0;
+                }
             }
         }
+    }
+    if queued > 0 {
+        let first = queue[0];
+        queue[queued..].fill(first); // spare lanes repeat a real pixel; only `queued` are written
+        paint(&queue, queued, color);
     }
 }
 
@@ -64,6 +121,27 @@ mod tests {
         let horizon = haze_color(&env, Vec3::new(-env.sun_dir.x, 0.0, -env.sun_dir.z).normalize());
         assert!(up.z > up.x, "straight up is blue");
         assert!(up.x + up.y + up.z < horizon.x + horizon.y + horizon.z, "and darker than the horizon");
+    }
+
+    #[test]
+    fn four_directions_at_once_match_one_at_a_time() {
+        let env = Environment::default();
+        let same = |a: Vec3, b: Vec3| [a.x, a.y, a.z].map(f32::to_bits) == [b.x, b.y, b.z].map(f32::to_bits);
+        // Directions all over the sphere, plus straight at the sun, its edge and the horizon.
+        let mut dirs = vec![env.sun_dir, Vec3::UP, -Vec3::UP, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, -0.0, 1.0)];
+        dirs.push((env.sun_dir + Vec3::new(0.02, 0.0, 0.0)).normalize());
+        for i in 0..400 {
+            let (a, b) = (i as f32 * 0.37, i as f32 * 0.11 - 20.0);
+            dirs.push(Vec3::new(a.sin() * b.cos(), b.sin(), a.cos() * b.cos()));
+        }
+        for quad in dirs.chunks(4) {
+            let d: [Vec3; 4] = std::array::from_fn(|i| quad[i % quad.len()]);
+            let (sky, haze) = (sky_color4(&env, Vec3x4::new(d)), haze_color4(&env, Vec3x4::new(d)));
+            for (i, &dir) in d.iter().enumerate() {
+                assert!(same(sky.lane(i), sky_color(&env, dir)), "sky {dir:?}");
+                assert!(same(haze.lane(i), haze_color(&env, dir)), "haze {dir:?}");
+            }
+        }
     }
 
     #[test]

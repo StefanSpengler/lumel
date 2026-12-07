@@ -5,9 +5,10 @@
 //! 2. `shadow`: depth of the scene as seen from the sun (skipped when shadows are off)
 //! 3. `geometry`: move every mesh into place and set up its screen triangles, once
 //! 4. per band of rows, in parallel (`parallel`, `target`): `raster` fills
-//!    triangles with a depth test, `shading` lights each visible pixel,
-//!    `color::encode` turns it into an 8-bit display color, then `sky` paints
-//!    the pixels no triangle covered. From here on the image is 8-bit sRGB.
+//!    triangles with a depth test, `shading` lights the visible pixels four
+//!    at a time (`lanes`), `color` turns them into 8-bit display colors, then
+//!    `sky` paints the pixels no triangle covered. From here on the image is
+//!    8-bit sRGB.
 //!    A debug [`View`] swaps shading for `debug` colors and the sky for black.
 //! 5. `post`: full-image effects (anti-aliasing) write the output image
 //! 6. `overlay`: if asked, object boxes and index labels on top
@@ -20,6 +21,7 @@ pub(crate) mod color;
 pub(crate) mod debug;
 pub(crate) mod geometry;
 pub(crate) mod inspect;
+pub(crate) mod lanes;
 pub(crate) mod overlay;
 pub(crate) mod parallel;
 pub(crate) mod post;
@@ -184,7 +186,9 @@ impl Renderer {
             for t in triangles {
                 let material = &scene.objects[t.object].material;
                 shaded += match view {
-                    View::Lit => raster::fill(&mut band, t, |f| color::encode(shading::shade(&ctx, material, f))),
+                    View::Lit => raster::fill_quads(&mut band, t, |world, normal| {
+                        color::encode4(shading::shade4(&ctx, material, world, normal))
+                    }),
                     _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object)),
                 };
             }

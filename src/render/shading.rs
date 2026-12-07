@@ -1,8 +1,10 @@
 //! Lighting for one visible pixel. Pure function of its inputs:
 //! sky and ground fill light, sun light (with shadow), the sun's highlight,
 //! a sky reflection that grows at grazing angles, then distance fog.
-//! Returns linear HDR color; `post::encode` makes it displayable.
+//! Returns linear HDR color; `color` makes it displayable. [`shade4`] does
+//! four pixels at once with the same result; the renderer uses that one.
 
+use super::lanes::{Vec3x4, F4};
 use super::raster::Fragment;
 use super::shadow::ShadowMap;
 use super::sky;
@@ -51,6 +53,46 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     color.lerp(sky::haze_color(env, -v), fog)
 }
 
+/// [`shade`] for four pixels of one material at once, bit for bit the same
+/// per lane. Reflective materials take the one-pixel path.
+pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4) -> Vec3x4 {
+    if mat.reflectivity > 0.0 {
+        let lane = |i: usize| shade(ctx, mat, &Fragment { world: world.lane(i), normal: normal.lane(i) });
+        return Vec3x4::new([lane(0), lane(1), lane(2), lane(3)]);
+    }
+    let env = ctx.env;
+    let n = normal.normalize();
+    let to_eye = Vec3x4::splat(ctx.eye) - world;
+    let dist = to_eye.length().max(F4::splat(1e-6));
+    let v = to_eye * (F4::splat(1.0) / dist);
+
+    let sun_dir = Vec3x4::splat(env.sun_dir);
+    let n_dot_l = n.dot(sun_dir).max(F4::splat(0.0));
+    let lit = n_dot_l.to_array();
+    let sun = F4::new(std::array::from_fn(|i| {
+        if lit[i] > 0.0 {
+            ctx.shadow.map_or(1.0, |s| s.sample(world.lane(i), n.lane(i)))
+        } else {
+            0.0
+        }
+    }));
+
+    let ambient =
+        Vec3x4::splat(env.ground_bounce).lerp(Vec3x4::splat(env.sky_ambient()), n.y * F4::splat(0.5) + F4::splat(0.5));
+    let fill = ambient * F4::splat(env.ambient);
+    let albedo = Vec3x4::new(std::array::from_fn(|i| mat.albedo_at(world.lane(i))));
+    let sun_color = Vec3x4::splat(env.sun_color);
+    let diffuse = albedo * (fill + sun_color * (n_dot_l * sun));
+
+    let half = (sun_dir + v).normalize();
+    let spot = n.dot(half).max(F4::splat(0.0)).map(|x| x.powf(mat.shininess));
+    let highlight = sun_color * (spot * F4::splat(mat.specular) * sun);
+    let color = diffuse + highlight;
+
+    let fog = F4::splat(1.0) - (-dist * F4::splat(env.fog_density)).map(f32::exp);
+    color.lerp(sky::haze_color4(env, -v), fog)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +123,47 @@ mod tests {
         let c = shade(&ctx, &Material::matte(Vec3::ZERO), &frag_at_origin());
         let sky = sky::haze_color(&env, Vec3::new(0.0, 0.0, -1.0));
         assert!((c - sky).length() < 1e-3, "{c:?} vs {sky:?}");
+    }
+
+    #[test]
+    fn four_pixels_at_once_match_one_at_a_time() {
+        use crate::render::color;
+        let scene = crate::demo::build_scene(None);
+        let models: Vec<_> = scene.objects.iter().map(|o| o.model_matrix(1.0)).collect();
+        let mut map = ShadowMap::new(512);
+        map.build(&scene, &models, 4);
+        let mut seed = 5u32;
+        let mut rand = move |lo: f32, hi: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            lo + (hi - lo) * (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let mut compared = 0;
+        for shadow in [Some(&map), None] {
+            let ctx = ShadeContext { env: &scene.env, eye: Vec3::new(0.5, 3.2, 9.5), shadow };
+            // Every material of the demo, including the checkered floor and the mirrors.
+            for object in &scene.objects {
+                for _ in 0..60 {
+                    let frags: [Fragment; 4] = std::array::from_fn(|_| Fragment {
+                        world: Vec3::new(rand(-15.0, 15.0), rand(-0.5, 5.0), rand(-15.0, 15.0)),
+                        normal: Vec3::new(rand(-1.0, 1.0), rand(-1.0, 1.0), rand(-1.0, 1.0)) * rand(0.5, 2.0),
+                    });
+                    let world = Vec3x4::new(frags.each_ref().map(|f| f.world));
+                    let normal = Vec3x4::new(frags.each_ref().map(|f| f.normal));
+                    let four = shade4(&ctx, &object.material, world, normal);
+                    let one = frags.each_ref().map(|f| shade(&ctx, &object.material, f));
+                    // Same bits, except that a zero may come out with the other sign
+                    // (`max(-0.0, 0.0)` may give either), which no pixel can show.
+                    let same = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a == 0.0 && b == 0.0);
+                    for (i, c) in one.iter().enumerate() {
+                        let l = four.lane(i);
+                        assert!(same(l.x, c.x) && same(l.y, c.y) && same(l.z, c.z), "{}: {l:?} vs {c:?}", object.name);
+                    }
+                    assert_eq!(color::encode4(four), one.map(color::encode), "{}", object.name);
+                    compared += 4;
+                }
+            }
+        }
+        assert!(compared > 4000);
     }
 
     #[test]

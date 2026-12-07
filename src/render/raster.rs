@@ -7,6 +7,7 @@
 //! edge with bit-identical math ([`EdgeFn`]), and a pixel exactly on the edge
 //! goes to exactly one of them. So no pixel is drawn twice or left as a hole.
 
+use super::lanes::Vec3x4;
 use super::target::Band;
 use crate::math::Vec3;
 
@@ -160,7 +161,60 @@ pub struct Fragment {
 /// their depth written and, if the band has color, `shade`'s result.
 /// Returns the number of pixels written (0 right away if `t` misses the band).
 pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment) -> u32) -> usize {
-    let (y_start, y_end) = (t.y0.max(band.y0), t.y1.min(band.y1));
+    let rows = (band.y0, band.y1, band.width);
+    match band.color.as_deref_mut() {
+        Some(color) => walk(band.depth, rows, t, true, |i, f| color[i] = shade(f)),
+        None => walk(band.depth, rows, t, false, |_, _| {}),
+    }
+}
+
+/// Like [`fill`], but hands the shader four pixels at a time (in the order
+/// [`fill`] visits them), as world positions and normals. `shade4` returns
+/// the four colors. The last group of a triangle may be short: its spare
+/// lanes repeat a real pixel and their colors are thrown away.
+pub fn fill_quads(band: &mut Band, t: &ScreenTriangle, mut shade4: impl FnMut(Vec3x4, Vec3x4) -> [u32; 4]) -> usize {
+    let rows = (band.y0, band.y1, band.width);
+    let Some(color) = band.color.as_deref_mut() else {
+        return walk(band.depth, rows, t, false, |_, _| {});
+    };
+    let (mut index, mut world, mut normal, mut queued) = ([0; 4], [Vec3::ZERO; 4], [Vec3::ZERO; 4], 0);
+    let written = walk(band.depth, rows, t, true, |i, f| {
+        (index[queued], world[queued], normal[queued]) = (i, f.world, f.normal);
+        queued += 1;
+        if queued == 4 {
+            let colors = shade4(Vec3x4::new(world), Vec3x4::new(normal));
+            for (&i, c) in index.iter().zip(colors) {
+                color[i] = c;
+            }
+            queued = 0;
+        }
+    });
+    if queued > 0 {
+        for k in queued..4 {
+            (world[k], normal[k]) = (world[0], normal[0]);
+        }
+        let colors = shade4(Vec3x4::new(world), Vec3x4::new(normal));
+        for (&i, c) in index.iter().zip(colors).take(queued) {
+            color[i] = c;
+        }
+    }
+    written
+}
+
+/// The pixels of `t` in rows `rows.0..rows.1` (of an image `rows.2` wide)
+/// that pass the depth test against `depth` (which holds just those rows).
+/// Writes their depth and, if `frags`, calls `visit` with each one's index
+/// into `depth` and its interpolated values. Returns how many passed.
+#[inline(always)]
+fn walk(
+    depth: &mut [f32],
+    rows: (usize, usize, usize),
+    t: &ScreenTriangle,
+    frags: bool,
+    mut visit: impl FnMut(usize, &Fragment),
+) -> usize {
+    let (band_y0, band_y1, width) = rows;
+    let (y_start, y_end) = (t.y0.max(band_y0), t.y1.min(band_y1));
     if y_start >= y_end {
         return 0;
     }
@@ -169,7 +223,7 @@ pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment
     let mut written = 0;
     for py in y_start..y_end {
         let fy = py as f32 + 0.5;
-        let row = (py - band.y0) * band.width;
+        let row = (py - band_y0) * width;
         let rows = [e0.row_part(fy), e1.row_part(fy), e2.row_part(fy)];
         // Narrow triangles just test every pixel of the box; finding the span costs more there.
         let (x_start, x_end) = if t.x1 - t.x0 > NARROW { row_span(t, &rows, fy) } else { (t.x0, t.x1) };
@@ -184,11 +238,11 @@ pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment
             let (b0, b1, b2) = (w0 * t.inv_area, w1 * t.inv_area, w2 * t.inv_area);
             let z = b0 * a.z + b1 * b.z + b2 * c.z;
             let i = row + px;
-            if !(0.0..=1.0).contains(&z) || z >= band.depth[i] {
+            if !(0.0..=1.0).contains(&z) || z >= depth[i] {
                 continue;
             }
-            band.depth[i] = z;
-            if let Some(color) = band.color.as_deref_mut() {
+            depth[i] = z;
+            if frags {
                 // Perspective-correct weights.
                 let (q0, q1, q2) = (b0 * a.inv_w, b1 * b.inv_w, b2 * c.inv_w);
                 let s = 1.0 / (q0 + q1 + q2);
@@ -197,7 +251,7 @@ pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment
                     world: a.world * q0 + b.world * q1 + c.world * q2,
                     normal: a.normal * q0 + b.normal * q1 + c.normal * q2,
                 };
-                color[i] = shade(&frag);
+                visit(i, &frag);
             }
             written += 1;
         }
@@ -375,6 +429,35 @@ mod tests {
         }
         assert_eq!(plain.color, fast.color);
         assert!(plain.depth.iter().zip(&fast.depth).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    #[test]
+    fn four_at_a_time_fill_matches_one_at_a_time() {
+        let shade = |world: Vec3, normal: Vec3| world.x.to_bits() ^ normal.z.to_bits().rotate_left(3);
+        let (w, h) = (40, 30);
+        let (mut one, mut four) = (Framebuffer::new(w, h), Framebuffer::new(w, h));
+        let mut list = Vec::new();
+        // Triangles of 1 to hundreds of pixels, so groups end full and short.
+        for (i, s) in [0.03, 0.08, 0.2, 0.5, 0.9, 1.0].into_iter().enumerate() {
+            let k = i as f32 * 0.1;
+            let corner = |x: f32, y: f32| ClipVertex {
+                clip: Vec4::new(x * s - k, y * s + k, k - 0.3, 1.0),
+                world: Vec3::new(x, y, k),
+                normal: Vec3::new(y, k, x),
+            };
+            setup_triangle(&[corner(-1.0, -1.0), corner(1.0, -0.6), corner(0.1, 1.0)], (w, h), Cull::Off, 0, &mut list);
+        }
+        let (mut a, mut b) = (0, 0);
+        for t in &list {
+            a += fill(&mut whole(&mut one), t, |f| shade(f.world, f.normal));
+            for mut band in four.bands(3) {
+                b += fill_quads(&mut band, t, |world, normal| {
+                    std::array::from_fn(|i| shade(world.lane(i), normal.lane(i)))
+                });
+            }
+        }
+        assert_eq!(a, b);
+        assert_eq!(one.color, four.color);
     }
 
     #[test]
