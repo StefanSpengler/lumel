@@ -108,14 +108,33 @@ fn the_fingerprint_is_fnv1a_of_the_saved_text_without_comments() {
     assert_eq!(super::write::fnv1a(b""), 0xcbf2_9ce4_8422_2325);
     assert_eq!(super::write::fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     assert_eq!(super::write::fnv1a(b"foobar"), 0x8594_4171_f739_67e8);
+    let print = |text: &str| parse(text).0.fingerprint(Path::new("."));
     let text = "lumel level 1\n\nobject box\n  shape box\n  at 0 1 0\n";
     assert_eq!(parse(text).0.to_text(), text, "already in the fixed order");
-    assert_eq!(super::write::fnv1a(text.as_bytes()), parse(text).0.fingerprint());
-    assert_eq!(parse(text).0.fingerprint(), PINNED, "pinned: recordings made before must keep matching");
+    assert_eq!(super::write::fnv1a(text.as_bytes()), print(text));
+    assert_eq!(print(text), PINNED, "pinned: recordings made before must keep matching");
     let messy = "# a box\nlumel level 1\r\n\nobject box   # mine\n\tat 0 1.0 0\n  shape  box\n# end\n";
-    assert_eq!(parse(messy).0.fingerprint(), PINNED, "comments, spacing and line order don't count");
+    assert_eq!(print(messy), PINNED, "comments, spacing and line order don't count");
     let moved = "lumel level 1\nobject box\n  shape box\n  at 0 1.5 0\n";
-    assert_ne!(parse(moved).0.fingerprint(), PINNED);
+    assert_ne!(print(moved), PINNED);
+}
+
+#[test]
+fn the_fingerprint_counts_the_models_a_level_uses() {
+    let dir = std::env::temp_dir().join(format!("lumel-print-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(dir.join("tri.obj"), obj).unwrap();
+    let level = parse("lumel level 1\nobject tri\n  shape model tri.obj\n").0;
+    let before = level.fingerprint(&dir);
+    assert_eq!(before, level.fingerprint(&dir), "the same files, the same fingerprint");
+    std::fs::write(dir.join("tri.obj"), obj.replace("v 0 1 0", "v 0 2 0")).unwrap();
+    let after = level.fingerprint(&dir);
+    std::fs::remove_file(dir.join("tri.obj")).unwrap();
+    let missing = level.fingerprint(&dir);
+    let _ = std::fs::remove_dir(&dir);
+    assert_ne!(before, after, "a changed model changes the level");
+    assert!(missing != before && missing != after, "so does a missing one");
 }
 
 /// The fingerprint of the box level in the test above (its fnv1a is checked there too).
@@ -171,6 +190,8 @@ fn every_problem_names_its_line_kind_and_fix() {
         ("lumel level\n", 1, "version", "one version number"),
         (&*format!("{head}object a\n  shape box\n  at 1 2\n"), 4, "syntax", "this at line doesn't read"),
         (&*format!("{head}object a\n  shape box\n  at 1 two 3\n"), 4, "syntax", "'two' is not a number"),
+        (&*format!("{head}object a\n  shape box\n  at 1 1e40 3\n"), 4, "out_of_range", "'1e40' is too big for this"),
+        (&*format!("{head}object a\n  shape box\n  turn 0 -1e400 0\n"), 4, "out_of_range", "'-1e400' is too big"),
         (&*format!("{head}shape box\n"), 2, "syntax", "must be inside an object"),
         (&*format!("{head}object\n"), 2, "syntax", "object needs a name"),
         (&*format!("{head}object 7\n  shape box\n"), 2, "syntax", "only a number"),

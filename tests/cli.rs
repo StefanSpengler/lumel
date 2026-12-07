@@ -583,7 +583,7 @@ fn play_refuses_a_level_changed_since_the_recording() {
     let dir = TempDir::new("fingerprint");
     let text = std::fs::read_to_string("levels/coins.lvl").unwrap();
     std::fs::write(dir.0.join("coins.lvl"), &text).unwrap();
-    let right = lumel::level::parse(&text).0.fingerprint();
+    let right = lumel::level::parse(&text).0.fingerprint(&dir.0);
     let ok = dir.file("ok.txt", &format!("level coins.lvl {right:016x}\nhold W 60\nexpect score 1\n"));
     let out = lumel(&["play", &ok]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -593,7 +593,7 @@ fn play_refuses_a_level_changed_since_the_recording() {
     assert!(lumel(&["play", &ok]).status.success(), "a comment edit still plays");
     let moved = text.replace("at 0 0.8 4", "at 0 0.8 3.5");
     std::fs::write(dir.0.join("coins.lvl"), &moved).unwrap();
-    let now = lumel::level::parse(&moved).0.fingerprint();
+    let now = lumel::level::parse(&moved).0.fingerprint(&dir.0);
     let out = lumel(&["play", &ok]);
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);

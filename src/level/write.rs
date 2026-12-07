@@ -35,8 +35,28 @@ impl Level {
 
     /// What recordings store to know their level: the 64-bit FNV-1a hash of
     /// the level saved in the fixed order without its comments, so editing
-    /// comments, spacing or the order of lines doesn't change it.
-    pub fn fingerprint(&self) -> u64 {
+    /// comments, spacing or the order of lines doesn't change it. Then the
+    /// bytes of each model file the level uses, in file order (paths relative
+    /// to `dir`), so a changed model changes it too. Without models it is the
+    /// hash of the text alone.
+    pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
+        let mut hash = fnv1a(self.bare_text().as_bytes());
+        for object in &self.objects {
+            for p in &object.properties {
+                if let Property::Shape(Shape::Model(path)) = &p.value {
+                    hash = fnv1a_more(hash, format!("\nmodel {path}\n").as_bytes());
+                    hash = match std::fs::read(dir.join(path)) {
+                        Ok(bytes) => fnv1a_more(hash, &bytes),
+                        Err(_) => fnv1a_more(hash, b"missing"),
+                    };
+                }
+            }
+        }
+        hash
+    }
+
+    /// The text in the fixed order without its comments.
+    fn bare_text(&self) -> String {
         let mut bare = self.clone();
         bare.header = Notes::default();
         bare.tail.clear();
@@ -49,13 +69,18 @@ impl Level {
                 p.notes = Notes::default();
             }
         }
-        fnv1a(bare.to_text().as_bytes())
+        bare.to_text()
     }
 }
 
 /// The 64-bit FNV-1a hash (Fowler, Noll and Vo): simple, fast and the same everywhere.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    fnv1a_more(0xcbf2_9ce4_8422_2325, bytes)
+}
+
+/// Goes on hashing `bytes` after `hash`, as if they followed the bytes hashed so far.
+fn fnv1a_more(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn comment(text: &str) -> String {

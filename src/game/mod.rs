@@ -140,6 +140,8 @@ pub struct Game {
     /// The slots the step looks at (touchable things and spawners), in slot
     /// order, so a big world of plain objects costs the step nothing.
     active: Vec<u32>,
+    /// Every name an object has had since the start, lowercase (for `expect gone`).
+    names: std::collections::HashSet<String>,
     start: Camera,
     score: u32,
     /// World steps since the start (spawner timers count these).
@@ -170,9 +172,10 @@ impl Game {
 
     fn new(scene: Scene, things: Vec<Thing>, start: Camera) -> Game {
         let active = (0..things.len() as u32).filter(|&i| things[i as usize].active()).collect();
+        let names = things.iter().map(|t| t.name.to_ascii_lowercase()).collect();
         let slots = things.into_iter().map(|t| Slot { generation: 0, thing: Some(t) }).collect();
         let (free, score, steps) = (Vec::new(), 0, 0);
-        let mut game = Game { scene, slots, free, active, start, score, steps, begun: false, dirty: true };
+        let mut game = Game { scene, slots, free, active, names, start, score, steps, begun: false, dirty: true };
         game.sync();
         game
     }
@@ -224,9 +227,15 @@ impl Game {
         self.things().find(|(_, t)| t.name.eq_ignore_ascii_case(name)).map(|(id, _)| id)
     }
 
+    /// Whether an object called `name` (any case) was ever in this world, alive now or not.
+    pub fn ever_had(&self, name: &str) -> bool {
+        self.names.contains(&name.to_ascii_lowercase())
+    }
+
     /// Adds an object, in the last freed slot if there is one.
     pub fn spawn(&mut self, thing: Thing) -> ObjectId {
         self.dirty = true;
+        self.names.insert(thing.name.to_ascii_lowercase());
         let active = thing.active();
         let id = match self.free.pop() {
             Some(index) => {
@@ -284,12 +293,17 @@ impl Game {
     }
 
     /// The scene without what the player is meant to touch or what moves
-    /// out of the way (touch parts, slides): the still things the camera
-    /// should not fly through, for the motion check.
+    /// or goes out of the way (touch parts, slides, what a trigger removes):
+    /// the still things the camera should not fly through, for the motion check.
     pub fn still_scene(&self) -> Scene {
         let mut scene = self.scene.clone();
         scene.objects.clear();
-        for (_, t) in self.things().filter(|(_, t)| !t.template && !t.touchable()) {
+        let removed: Vec<&str> = (self.things().flat_map(|(_, t)| &t.triggers))
+            .filter(|(action, _)| *action == Action::Remove)
+            .map(|(_, target)| target.as_str())
+            .collect();
+        let removable = |name: &str| removed.iter().any(|r| r.eq_ignore_ascii_case(name));
+        for (_, t) in self.things().filter(|(_, t)| !t.template && !t.touchable() && !removable(&t.name)) {
             if let Some(object) = t.object.as_ref().filter(|o| o.slide.is_none()) {
                 scene.objects.push(object.clone());
             }

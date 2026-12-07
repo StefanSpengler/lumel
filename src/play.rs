@@ -101,9 +101,8 @@ pub fn run(
     replay(&mut game, &mut player, &mut settings, &script.steps, look);
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
-    let mut flags = motion::check(&still, &samples);
-    // A kill sends the player back to the start on purpose: that is not a jump.
-    flags.retain(|f| !(f.kind == "jump" && frames[f.frame].killed));
+    let killed: Vec<bool> = frames.iter().map(|f| f.killed).collect();
+    let flags = motion_flags(&still, &samples, &killed);
     if let Some(path) = &cli.trace {
         write_trace(path, &frames, &script.steps)?;
     }
@@ -142,10 +141,20 @@ pub fn run(
     }
 }
 
+/// The motion check of a run; `killed[i]` says frame `i` was sent back to the start.
+/// A kill sends the player back to the start on purpose: that move is not
+/// motion, for any kind of flag.
+fn motion_flags(still: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
+    motion::check_with_cuts(still, samples, |frame| killed[frame])
+}
+
 /// What differs from `expect`, or `None` if it holds.
 fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
     match expect {
         Expect::Score(n) => (game.score() != *n).then(|| format!("the score is {}", game.score())),
+        Expect::Gone(name) if !game.ever_had(name) => {
+            Some(format!("there never was an object called '{name}' (a typo?)"))
+        }
         Expect::Gone(name) => game.find(name).map(|_| format!("'{name}' is still there")),
         Expect::Exists(name) => game.find(name).is_none().then(|| format!("there is no '{name}'")),
         Expect::AtStart => {
@@ -266,5 +275,60 @@ mod tests {
         let picks = film_frames(601);
         assert_eq!((picks.len(), picks[0], picks[11]), (12, 0, 600));
         assert!(picks.windows(2).all(|w| w[1] > w[0]));
+    }
+
+    /// Walking towards -z, then sent back to the start (0, 0.6, 8) facing
+    /// another way at frame `kill`, past a wall at z = 2 between the two.
+    fn killed_run(yaw_after: f32) -> (Scene, Vec<Sample>, Vec<bool>) {
+        let text = "lumel level 1\nstart 0 0.6 8 0 0\nobject wall\n  shape box\n  at 0 1 2\n  size 6 3 0.4\n";
+        let level = lumel::level::parse(text).0;
+        let scene = level.build(std::path::Path::new(".")).unwrap();
+        let mut samples = Vec::new();
+        let mut camera = Camera::new(lumel::math::Vec3::new(0.0, 0.6, -2.0));
+        for i in 0..10 {
+            camera.position.z -= 0.05;
+            samples.push(Sample { camera, time: i as f32 / 60.0 });
+        }
+        let mut start = level.start_camera();
+        start.yaw += yaw_after;
+        samples.push(Sample { camera: start, time: 10.0 / 60.0 });
+        samples.push(Sample { camera: start, time: 11.0 / 60.0 });
+        let mut killed = vec![false; samples.len()];
+        killed[10] = true;
+        (scene, samples, killed)
+    }
+
+    #[test]
+    fn expect_gone_fails_for_a_name_that_never_was() {
+        let text = "lumel level 1\nobject coin\n  shape box\n  collectible\nobject spare\n  shape box\n  \
+            template\nobject maker\n  spawner 1 2 spare\n";
+        let level = lumel::level::parse(text).0;
+        let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let player = Player::new(level.start_camera(), 0.0, false);
+        let gone = |name: &str| Expect::Gone(name.into());
+        let typo = differs(&gone("coni"), &game, &player).expect("a typo must not pass");
+        assert!(typo.contains("there never was an object called 'coni'"), "{typo}");
+        assert!(differs(&gone("coin"), &game, &player).unwrap().contains("still there"));
+        assert!(differs(&gone("spare #1"), &game, &player).unwrap().contains("never was"), "not made yet");
+        let (mut p, mut s) = (player, RenderSettings::default());
+        for _ in 0..60 {
+            game::advance(&mut p, &mut game, &Input::default(), &mut s);
+        }
+        let copy = game.find("spare #1").unwrap();
+        assert!(game.remove(copy));
+        assert_eq!(differs(&gone("SPARE #1"), &game, &p), None, "made, then removed: gone");
+    }
+
+    #[test]
+    fn being_sent_back_by_a_kill_is_not_motion() {
+        let (scene, samples, killed) = killed_run(0.0);
+        let flags = motion_flags(&scene, &samples, &killed);
+        assert!(flags.is_empty(), "through the wall on the way back: {flags:?}");
+        let (scene, samples, killed) = killed_run(2.0);
+        let flags = motion_flags(&scene, &samples, &killed);
+        assert!(flags.is_empty(), "turned back to the start's view: {flags:?}");
+        let mut not_killed = killed;
+        not_killed[10] = false;
+        assert!(!motion_flags(&scene, &samples, &not_killed).is_empty(), "the same path without a kill is flagged");
     }
 }

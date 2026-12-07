@@ -236,7 +236,7 @@ fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli,
     // A recording only replays the same in the level it was made in. (An
     // unreadable level is reported when it is read, below.)
     if let (Some(recorded), Ok((level, _))) = (script.fingerprint, lumel::level::read(&path)) {
-        let now = level.fingerprint();
+        let now = level.fingerprint(Path::new(&path).parent().unwrap_or(Path::new("")));
         if now != recorded {
             return Err(Failure::Usage(format!(
                 "{path} has changed since the script was recorded: its fingerprint is {now:016x}, \

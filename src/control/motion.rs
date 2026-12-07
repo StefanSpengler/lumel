@@ -37,13 +37,19 @@ pub struct Flag {
 
 /// Checks a run, one sample per frame.
 pub fn check(scene: &Scene, samples: &[Sample]) -> Vec<Flag> {
+    check_with_cuts(scene, samples, |_| false)
+}
+
+/// [`check`], where `cut(frame)` says the move into that frame is not motion
+/// (a kill sending the player back to the start): no jump, snap or through there.
+pub fn check_with_cuts(scene: &Scene, samples: &[Sample], cut: impl Fn(usize) -> bool) -> Vec<Flag> {
     let mut flags = Vec::new();
     // For each object, the frame where the camera went inside its box, while it is inside.
     let mut inside_since: Vec<Option<usize>> = vec![None; scene.objects.len()];
     let max_move = FAST_MOVE_SPEED * STEP * 1.001 + 1e-5;
     for (frame, s) in samples.iter().enumerate() {
         let boxes: Vec<Option<Aabb>> = (0..scene.objects.len()).map(|i| scene.object_bounds(i, s.time)).collect();
-        if frame > 0 {
+        if frame > 0 && !cut(frame) {
             let before = &samples[frame - 1];
             let moved = (s.camera.position - before.camera.position).length();
             if moved > max_move {

@@ -51,10 +51,16 @@ fn wrong(keyword: &str) -> Bad {
 }
 
 fn number(s: &str) -> Result<f32, Bad> {
-    s.parse::<f32>()
-        .ok()
-        .filter(|v| v.is_finite())
-        .ok_or_else(|| bad("syntax", format!("'{s}' is not a number"), "write a number like 1.5"))
+    match s.parse::<f32>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) if s.bytes().any(|b| b.is_ascii_digit()) => Err(too_big(s)),
+        _ => Err(bad("syntax", format!("'{s}' is not a number"), "write a number like 1.5")),
+    }
+}
+
+/// A number written right but too big to keep (like 1e40; "inf" is no number at all).
+fn too_big(s: &str) -> Bad {
+    bad("out_of_range", format!("'{s}' is too big for this field"), "use a smaller number")
 }
 
 fn whole(s: &str) -> Result<u32, Bad> {
@@ -79,8 +85,11 @@ fn vec3(args: &[&str], keyword: &str, max: f32) -> Result<Vec3, Bad> {
 
 /// An angle written in degrees, as radians.
 fn degrees(s: &str) -> Result<f32, Bad> {
-    let not_a_number = || bad("syntax", format!("'{s}' is not a number"), "write a number like 45");
-    let d = s.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(not_a_number)?;
+    let d = match s.parse::<f64>() {
+        Ok(d) if d.is_finite() => d,
+        Ok(_) if s.bytes().any(|b| b.is_ascii_digit()) => return Err(too_big(s)),
+        _ => return Err(bad("syntax", format!("'{s}' is not a number"), "write a number like 45")),
+    };
     let d = limit(d, d.abs() <= MAX_DEGREES, "an angle", &format!("from -{MAX_DEGREES} to {MAX_DEGREES} degrees"))?;
     Ok(d.to_radians() as f32)
 }
