@@ -146,7 +146,11 @@ impl Game {
 
         let copies = self.due_copies();
         for id in removals {
-            self.remove(id);
+            // The ID is this slot's thing now: what the body stood on is gone,
+            // and the slot may hold something else from the next copy on.
+            if self.remove(id) && player.walker.standing_on == Some(id.index) {
+                (player.walker.standing_on, player.walker.on_ground) = (None, false);
+            }
         }
         for (spawner, copy) in copies {
             events.push(Event::Spawned(copy.name.clone()));

@@ -182,6 +182,27 @@ fn a_walking_body_that_falls_out_of_the_world_starts_again() {
 }
 
 #[test]
+fn a_walking_body_stands_on_nothing_once_its_ground_is_removed() {
+    // A plate that removes itself when touched, over a floor far below.
+    let mut game = world(
+        "object plate\n  shape box\n  at 0 0.5 0\n  size 4 1 4\n  trigger remove plate\nobject floor\n  \
+         shape box\n  at 0 -5 0\n  size 20 1 20\n",
+    );
+    let mut player = player_at(0.0, 0.0);
+    player.set_mode(crate::control::Mode::Walk);
+    player.camera.position = Vec3::new(0.0, 3.0, 0.0);
+    let mut settings = RenderSettings::default();
+    for step in 0..60 {
+        let events = advance(&mut player, &mut game, &Input::default(), &mut settings);
+        if events.iter().any(|e| e.to_string() == "plate triggered remove plate") {
+            assert_eq!((player.walker.standing_on, player.walker.on_ground), (None, false), "step {step}");
+            return;
+        }
+    }
+    panic!("the plate was never touched");
+}
+
+#[test]
 fn spawners_copy_their_template_on_time_up_to_their_maximum() {
     let mut game = world(
         "object coin template\n  shape box\n  at 50 0 0\n  size 0.5\n  collectible\n  template\n\
