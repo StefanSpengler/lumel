@@ -1,11 +1,17 @@
 //! Sky color for any view direction: a gradient from horizon to zenith, a
 //! warm glow around the sun and the sun's disc. Also used for fog (without
 //! the disc) and for reflections. [`fill_background`] is the background pass.
+//!
+//! The renderer runs the four-direction forms ([`sky_color4`],
+//! [`haze_color4`]). `sky_color` and `haze_color` (tests only) are the same
+//! math for one direction, written plainly; tests hold the four-direction
+//! forms to them bit for bit, so change both together.
 
 use super::color;
 use super::lanes::{Vec3x4, F4};
 use super::target::Band;
 use crate::camera::RayBasis;
+#[cfg(test)]
 use crate::math::Vec3;
 use crate::scene::Environment;
 
@@ -17,6 +23,7 @@ const SUN_EDGE_COS: f32 = 0.99956;
 const SUN_DISC_BRIGHTNESS: f32 = 30.0;
 
 /// Full sky color looking along `dir` (unit vector), including the sun disc.
+#[cfg(test)]
 pub fn sky_color(env: &Environment, dir: Vec3) -> Vec3 {
     let cos = dir.dot(env.sun_dir);
     let disc = ((cos - SUN_EDGE_COS) / (SUN_DISC_COS - SUN_EDGE_COS)).clamp(0.0, 1.0);
@@ -24,6 +31,7 @@ pub fn sky_color(env: &Environment, dir: Vec3) -> Vec3 {
 }
 
 /// Sky color without the sun disc. This is the color fog fades into.
+#[cfg(test)]
 pub fn haze_color(env: &Environment, dir: Vec3) -> Vec3 {
     let base = if dir.y >= 0.0 {
         env.horizon.lerp(env.zenith, dir.y.sqrt())
@@ -36,7 +44,7 @@ pub fn haze_color(env: &Environment, dir: Vec3) -> Vec3 {
     base + env.sun_color * glow
 }
 
-/// [`sky_color`] for four directions at once, bit for bit the same per lane.
+/// Full sky color looking along each of four unit directions, including the sun disc.
 pub fn sky_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
     let cos = dir.dot(Vec3x4::splat(env.sun_dir));
     let disc = (cos - F4::splat(SUN_EDGE_COS)) / F4::splat(SUN_DISC_COS - SUN_EDGE_COS);
@@ -47,7 +55,7 @@ pub fn sky_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
     haze_color4(env, dir) + Vec3x4::splat(env.sun_color) * (disc * F4::splat(SUN_DISC_BRIGHTNESS))
 }
 
-/// [`haze_color`] for four directions at once, bit for bit the same per lane.
+/// Sky color without the sun disc, for four directions. This is the color fog fades into.
 pub fn haze_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
     let horizon = Vec3x4::splat(env.horizon);
     let above = horizon.lerp(Vec3x4::splat(env.zenith), dir.y.sqrt());

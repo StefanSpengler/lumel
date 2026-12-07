@@ -7,6 +7,7 @@
 //! `Environment::in_shadow_box` define. Casters outside the box cast no shadow.
 
 use super::geometry::{Cull, TriangleList};
+use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::raster;
 use super::target::split_bands;
@@ -124,6 +125,55 @@ impl ShadowMap {
         }
         lit / 9.0
     }
+
+    /// [`ShadowMap::sample`] for four points at once, bit for bit the same per lane.
+    pub fn sample4(&self, world: Vec3x4, normal: Vec3x4) -> F4 {
+        let p = world + normal * F4::splat(NORMAL_OFFSET);
+        // Mat4::transform of a point: each row's x, y, z terms in order, then w = 1.
+        let row = |r: &[f32; 4]| {
+            F4::splat(r[0]) * p.x + F4::splat(r[1]) * p.y + F4::splat(r[2]) * p.z + F4::splat(r[3]) * F4::splat(1.0)
+        };
+        let m = &self.light_vp.m;
+        let (px, py, pz) = (row(&m[0]), row(&m[1]), row(&m[2]));
+        let (half, one, size) = (F4::splat(0.5), F4::splat(1.0), F4::splat(self.size as f32));
+        let u = ((px + one) * half * size).to_array();
+        let v = ((one - py) * half * size).to_array();
+        let depth = (pz * half + half).to_array();
+
+        // Per lane: is it on the map, and which texels does it read?
+        let (sizef, last) = (self.size as f32, self.size as isize - 1);
+        let mut on_map = [false; 4];
+        let (mut tx, mut ty) = ([0.0; 4], [0.0; 4]);
+        let (mut columns, mut rows) = ([[0usize; 4]; 4], [[0usize; 4]; 4]);
+        for k in 0..4 {
+            let beyond = depth[k] > 1.0; // a NaN depth is not beyond, as in `sample`
+            on_map[k] = (0.0..sizef).contains(&u[k]) && (0.0..sizef).contains(&v[k]) && !beyond;
+            if !on_map[k] {
+                continue; // reads texel 0 below; the result becomes 1.0
+            }
+            let (fx, fy) = (u[k] - 0.5, v[k] - 0.5);
+            let (floor_x, floor_y) = (floor(fx), floor(fy));
+            (tx[k], ty[k]) = (fx - floor_x, fy - floor_y);
+            let (x0, y0) = (floor_x as isize - 1, floor_y as isize - 1);
+            for i in 0..4 {
+                columns[k][i] = (x0 + i as isize).clamp(0, last) as usize;
+                rows[k][i] = (y0 + i as isize).clamp(0, last) as usize * self.size;
+            }
+        }
+        let (tx, ty) = (F4::new(tx), F4::new(ty));
+        let (wx, wy) = ([one - tx, one, one, tx], [one - ty, one, one, ty]);
+        let test = F4::new(depth) - F4::splat(self.bias);
+        // As in `sample`: failing taps add 0.0, which changes nothing.
+        let (zero, mut lit) = (F4::splat(0.0), F4::splat(0.0));
+        for (j, weight_y) in wy.iter().enumerate() {
+            for (i, weight_x) in wx.iter().enumerate() {
+                let texel = F4::new(std::array::from_fn(|k| self.depth[rows[k][j] + columns[k][i]]));
+                lit = lit + test.le(texel).select(*weight_x * *weight_y, zero);
+            }
+        }
+        let lit = (lit / F4::splat(9.0)).to_array();
+        F4::new(std::array::from_fn(|k| if on_map[k] { lit[k] } else { 1.0 }))
+    }
 }
 
 #[cfg(test)]
@@ -192,7 +242,14 @@ mod tests {
                 for y in [0.0, 1.0, 2.9] {
                     let p = Vec3::new(-r + 2.0 * r * i as f32 / 80.0, y, -r + 2.0 * r * j as f32 / 80.0);
                     let n = Vec3::new(0.3, 0.9, 0.1).normalize();
-                    assert_eq!(map.sample(p, n).to_bits(), reference_sample(&map, p, n).to_bits(), "at {p:?}");
+                    let want = reference_sample(&map, p, n);
+                    assert_eq!(map.sample(p, n).to_bits(), want.to_bits(), "at {p:?}");
+                    // The four-lane lookup, with this point in each lane in turn.
+                    let k = checked % 4;
+                    let mut points = [Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, Vec3::new(-30.0, 0.0, 0.0), p];
+                    points.swap(k, 3);
+                    let four = map.sample4(Vec3x4::new(points), Vec3x4::splat(n)).to_array();
+                    assert_eq!(four[k].to_bits(), want.to_bits(), "four lanes at {p:?}");
                     checked += 1;
                 }
             }

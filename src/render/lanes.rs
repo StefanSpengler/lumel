@@ -64,6 +64,10 @@ mod imp {
         pub fn ge(self, o: F4) -> Mask4 {
             Mask4(F4(unsafe { _mm_cmpge_ps(self.0, o.0) }))
         }
+        #[inline(always)]
+        pub fn le(self, o: F4) -> Mask4 {
+            Mask4(F4(unsafe { _mm_cmple_ps(self.0, o.0) }))
+        }
         /// Truncates each lane to an integer, like `as usize` for values in 0..2^31.
         #[inline(always)]
         pub fn to_index(self) -> [usize; 4] {
@@ -138,6 +142,9 @@ mod imp {
         }
         pub fn ge(self, o: F4) -> Mask4 {
             Mask4(F4(std::array::from_fn(|i| if self.0[i] >= o.0[i] { 1.0 } else { 0.0 })))
+        }
+        pub fn le(self, o: F4) -> Mask4 {
+            Mask4(F4(std::array::from_fn(|i| if self.0[i] <= o.0[i] { 1.0 } else { 0.0 })))
         }
         /// Truncates each lane to an integer, like `as usize` for values in 0..2^31.
         pub fn to_index(self) -> [usize; 4] {
@@ -334,6 +341,7 @@ mod tests {
                 }
                 check(fa.gt(fb).select(fa, fb), &|x| if x > k { x } else { k }, "gt");
                 check(fa.ge(fb).select(fa, fb), &|x| if x >= k { x } else { k }, "ge");
+                check(fa.le(fb).select(fa, fb), &|x| if x <= k { x } else { k }, "le");
             }
         }
     }

@@ -1,10 +1,14 @@
-//! Lighting for one visible pixel. Pure function of its inputs:
+//! Lighting for visible pixels. Pure function of its inputs:
 //! sky and ground fill light, sun light (with shadow), the sun's highlight,
 //! a sky reflection that grows at grazing angles, then distance fog.
-//! Returns linear HDR color; `color` makes it displayable. [`shade4`] does
-//! four pixels at once with the same result; the renderer uses that one.
+//! Returns linear HDR color; `color` makes it displayable.
+//!
+//! The renderer runs [`shade4`], four pixels at once. `shade` (tests only)
+//! is the same math for one pixel, written plainly; tests hold `shade4` to
+//! it bit for bit, so change both together.
 
 use super::lanes::{Vec3x4, F4};
+#[cfg(test)]
 use super::raster::Fragment;
 use super::shadow::ShadowMap;
 use super::sky;
@@ -21,6 +25,7 @@ pub struct ShadeContext<'a> {
     pub shadow: Option<&'a ShadowMap>,
 }
 
+#[cfg(test)]
 pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     let env = ctx.env;
     let n = frag.normal.normalize();
@@ -53,13 +58,9 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     color.lerp(sky::haze_color(env, -v), fog)
 }
 
-/// [`shade`] for four pixels of one material at once, bit for bit the same
-/// per lane. Reflective materials take the one-pixel path.
+/// Lights four pixels of one material at once: their world positions and
+/// interpolated (not normalized) normals in, linear HDR colors out.
 pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4) -> Vec3x4 {
-    if mat.reflectivity > 0.0 {
-        let lane = |i: usize| shade(ctx, mat, &Fragment { world: world.lane(i), normal: normal.lane(i) });
-        return Vec3x4::new([lane(0), lane(1), lane(2), lane(3)]);
-    }
     let env = ctx.env;
     let n = normal.normalize();
     let to_eye = Vec3x4::splat(ctx.eye) - world;
@@ -68,14 +69,12 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4)
 
     let sun_dir = Vec3x4::splat(env.sun_dir);
     let n_dot_l = n.dot(sun_dir).max(F4::splat(0.0));
-    let lit = n_dot_l.to_array();
-    let sun = F4::new(std::array::from_fn(|i| {
-        if lit[i] > 0.0 {
-            ctx.shadow.map_or(1.0, |s| s.sample(world.lane(i), n.lane(i)))
-        } else {
-            0.0
-        }
-    }));
+    // Lanes facing away get no sun; the shadow map is only read if some lane faces it.
+    let (zero, facing) = (F4::splat(0.0), n_dot_l.gt(F4::splat(0.0)));
+    let sun = match ctx.shadow {
+        Some(map) if n_dot_l.to_array().iter().any(|&l| l > 0.0) => facing.select(map.sample4(world, n), zero),
+        _ => facing.select(F4::splat(1.0), zero),
+    };
 
     let ambient =
         Vec3x4::splat(env.ground_bounce).lerp(Vec3x4::splat(env.sky_ambient()), n.y * F4::splat(0.5) + F4::splat(0.5));
@@ -87,7 +86,18 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4)
     let half = (sun_dir + v).normalize();
     let spot = n.dot(half).max(F4::splat(0.0)).map(|x| x.powf(mat.shininess));
     let highlight = sun_color * (spot * F4::splat(mat.specular) * sun);
-    let color = diffuse + highlight;
+    let mut color = diffuse + highlight;
+
+    if mat.reflectivity > 0.0 {
+        let one = F4::splat(1.0);
+        let x = one - n.dot(v).max(F4::splat(0.0));
+        let grazing = x * ((x * x) * (x * x)); // powi(5) as the compiler expands it
+        let fresnel = F4::splat(mat.reflectivity) + F4::splat(1.0 - mat.reflectivity) * grazing;
+        // Vec3::reflect: d - n * (2 * d.dot(n)), with d = -v.
+        let d = -v;
+        let mirrored = d - n * (F4::splat(2.0) * d.dot(n));
+        color = color * (one - fresnel) + sky::sky_color4(env, mirrored) * fresnel;
+    }
 
     let fog = F4::splat(1.0) - (-dist * F4::splat(env.fog_density)).map(f32::exp);
     color.lerp(sky::haze_color4(env, -v), fog)
