@@ -95,6 +95,50 @@ fn a_full_queue_never_loses_a_stop() {
 }
 
 #[test]
+fn repeated_stops_go_first_once_starts_and_replaced_settings_are_gone() {
+    let bank = Bank::default();
+    let (mut tx, mut rx) = Queue::channel(2);
+    let stops = [Event::Stop(VoiceId(1)), Event::Stop(VoiceId(1)), Event::Stop(VoiceId(0)), Event::Stop(VoiceId(1))];
+    stops.iter().enumerate().for_each(|(i, e)| tx.send(Timed { time: i as u64, event: *e }));
+    // Later stops of voice 1 do nothing more, and a stop of no name does nothing at all: the newest two go.
+    assert_eq!((tx.commit(&bank, 800), tx.held()), (2, 0));
+    let sent: Vec<u64> = std::iter::from_fn(|| rx.pop()).map(|e| e.time).collect();
+    assert_eq!(sent, [0, 1]);
+    // A stop after the voice was started again is not a repeat.
+    let again = [Event::Stop(VoiceId(1)), play(0, 1, 0).event, Event::Stop(VoiceId(1)), Event::StopAll, Event::StopAll];
+    again.iter().enumerate().for_each(|(i, e)| tx.send(Timed { time: 800 + i as u64, event: *e }));
+    tx.commit(&bank, 1600);
+    let kept: Vec<u64> = std::iter::from_fn(|| rx.pop()).map(|e| e.time).chain(std::iter::once(0)).collect();
+    // Room for 2 of 5: the start goes (a start is dropped first), then the repeated StopAll.
+    assert_eq!((kept, tx.held()), (vec![800, 802, 0], 1));
+}
+
+#[test]
+fn the_game_side_never_holds_more_than_four_queues_of_events() {
+    let bank = Bank::default();
+    let (mut tx, _rx) = Queue::channel(4); // the device never reads (its thread is gone)
+    for round in 0..10u32 {
+        for i in 0..100 {
+            tx.send(Timed { time: 0, event: Event::Stop(VoiceId(1 + round * 100 + i)) });
+        }
+        tx.commit(&bank, 800);
+        assert!(tx.held() <= 16, "{}", tx.held());
+    }
+}
+
+#[test]
+fn making_room_takes_time_in_proportion_to_the_events() {
+    let bank = Bank::default();
+    let (mut tx, _rx) = Queue::channel(4);
+    for i in 0..200_000u32 {
+        tx.send(Timed { time: 0, event: Event::SetVolume(VoiceId(i), 1.0) });
+    }
+    let start = std::time::Instant::now();
+    tx.commit(&bank, 800);
+    assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
+}
+
+#[test]
 fn a_waiting_list_full_of_settings_still_takes_a_stop() {
     let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
     let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());

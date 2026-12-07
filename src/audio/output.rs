@@ -170,7 +170,13 @@ fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
     } else {
         Enumerator::new().and_then(|e| DefaultOutputWatch::new(e, shared.changed.clone(), shared.wake.clone()))
     };
-    let Ok(buffer_event) = Event::new() else { return };
+    let Ok(buffer_event) = Event::new() else {
+        // No event to wait on a device with: stay a silent device (still reading the queue) until stopped.
+        while !shared.stop.load(Ordering::Acquire) {
+            silent(shared, &mut pump, &mut rx, false);
+        }
+        return;
+    };
     let mut first = true;
     while !shared.stop.load(Ordering::Acquire) {
         shared.changed.store(false, Ordering::Release);
