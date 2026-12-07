@@ -11,9 +11,10 @@ renderer that draws the exact same picture on the processor alone.
 
 On an RTX 3060 Ti the window runs the demo world above at **the monitor's full
 refresh rate (120 frames per second) while using 1 to 3% of the processor**. Left
-uncapped it draws about **4,700 frames per second at 1280x720**. The processor
-renderer does about 60 frames per second on an Intel i5-12600KF using all 16
-threads.
+uncapped it draws about **4,700 frames per second at 1280x720**. A game-sized
+world of **10,000 objects costs the graphics card 0.3 ms a frame and the
+processor under 1 ms**. The processor renderer does about 120 frames per
+second (8 ms a frame) on an Intel i5-12600KF using all 16 threads.
 
 Every pixel comes from the engine's own code: soft sun shadows, shiny and
 mirror-like surfaces that reflect the sky, distance fog, a sky with a sun
@@ -71,7 +72,7 @@ cargo run --release -- help                  # every command and option
 Each command prints one line of JSON, so a script can read the result:
 
 ```json
-{"command":"bench","frames":120,"width":1280,"height":720,"renderer":"cpu","adapter":null,"threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"triangles":16892,"ms_per_frame":16.39,"fps":61.00,"ms_shadow":2.29,"ms_geometry":0.57,"ms_pixels":10.83,"ms_post":2.71}
+{"command":"bench","frames":120,"width":1280,"height":720,"renderer":"cpu","adapter":null,"threads":16,"shadows":true,"antialias":true,"view":"lit","boxes":false,"triangles":16892,"ms_per_frame":8.00,"fps":125.03,"ms_shadow":1.27,"ms_geometry":0.54,"ms_pixels":5.17,"ms_post":1.02,"cpu_ms_per_frame":84.90,"wall_ms_per_frame":8.00,"scene":"demo","objects":25}
 ```
 
 The `ms_` numbers show how long each step of a frame took, in milliseconds.
@@ -201,7 +202,8 @@ with `UPDATE_PICTURES=1 cargo test --release --test pictures`.
    it goes behind the camera, dropped if it faces away, and turned into pixel
    coordinates.
 4. **Pixels.** The image is split into horizontal strips that all CPU threads
-   work on at once. For each pixel a depth buffer keeps only the nearest
+   work on at once, and each thread lights four pixels at a time with exactly
+   the same math as one at a time. For each pixel a depth buffer keeps only the nearest
    surface, which then gets its light: sun, sky light, a highlight, sky
    reflections and fog. Neighbouring triangles share their edges exactly, so
    there are no gaps or doubled pixels along the seams. Anything nothing covers
@@ -220,9 +222,10 @@ stays almost idle: it skips every object that lies wholly outside the
 camera's view (or, for shadows, outside the sun's shadow box), puts what is
 left in one buffer, and draws all objects that share a shape with one call.
 In the 10,000-object stress world the bench's camera sees about 3,000 of
-them and the shadow box holds about 370, sent in at most 4 draw calls per pass. The shaders are compiled while lumel is built, so
-the program doesn't spend its start compiling them. Each frame waits until the monitor can take it and only
-then reads the keys and mouse, so what you press is on screen about 17 ms
+them and the shadow box holds about 370, sent in at most 4 draw calls per
+pass. The shaders are compiled while lumel is built, so the program doesn't
+spend its start compiling them. Each frame waits until the monitor can take
+it and only then reads the keys and mouse, so what you press is on screen about 17 ms
 later on a 120 Hz monitor (42 ms without that wait). A fixed
 60-steps-a-second clock moves the camera, so movement is the same at any
 frame rate.
