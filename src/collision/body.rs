@@ -8,14 +8,18 @@
 //!    times; if it is still inside, it goes back to the last safe place.
 //! 3. Walk: across with steps climbed, then up or down, each sliding along
 //!    what it meets ([`slide`](super::slide())).
-//! 4. Ground: felt for just below, snapping down steps and slopes.
+//! 4. Ground: felt for just below ([`ground`]). If it stood on the ground
+//!    last step and is not going up, it sticks to it ([`stick`]): down a
+//!    step, or down a slope the across pass walked off flat, as far as a
+//!    step plus the steepest walkable slope's drop over the sideways move.
+//!    Further down than that, it falls.
 //!
 //! The velocity comes in already worked out (input, jump, gravity); the step
 //! takes from it whatever pushes into a surface and gives it back. Leaving a
 //! platform adds the platform's velocity, so a jump off a moving one keeps
 //! its speed.
 
-use super::slide::{ground, slide, step_up, Pass, Settings, Touched};
+use super::slide::{ground, slide, step_up, stick, Pass, Settings, Touched};
 use super::{overlaps, push_out, Capsule, Carry, Shape, Solids, FALL_LIMIT};
 use crate::math::{Aabb, Vec3};
 use crate::scene::Object;
@@ -152,7 +156,12 @@ impl Body {
         let mut c = self.capsule.moved(carried.moved);
         // Everything this step can reach, found once: as far as the move, a
         // step up, the probe down, or a push out (at most the body's size).
-        let reach = travel.length() + settings.step_height + settings.probe + (c.b - c.a).length() + 2.0 * c.radius;
+        let across = Vec3::new(travel.x, 0.0, travel.z);
+        let reach = travel.length()
+            + settings.stick_reach(across.length())
+            + settings.probe
+            + (c.b - c.a).length()
+            + 2.0 * c.radius;
         let (here, safe) = (c.bounds(), self.safe.bounds());
         let area = Aabb::new(here.min.min(safe.min) - Vec3::splat(reach), here.max.max(safe.max) + Vec3::splat(reach));
         let near = solids.near(&area, shape);
@@ -169,7 +178,6 @@ impl Body {
             }
         }
         let mut v = velocity;
-        let across = Vec3::new(travel.x, 0.0, travel.z);
         let from = c;
         c = slide(near, c, across, &mut v, Pass::Across, settings, &mut done.touched);
         if was_on.is_some() {
@@ -178,8 +186,15 @@ impl Body {
         c = slide(near, c, Vec3::new(0.0, travel.y, 0.0), &mut v, Pass::UpDown, settings, &mut done.touched);
         self.standing_on = None;
         if v.y <= 0.0 {
-            let (snapped, on) = ground(near, c, settings);
-            if on.is_some() {
+            let (snapped, mut on) = ground(near, c, settings);
+            let mut snapped = Some(snapped).filter(|_| on.is_some());
+            if on.is_none() && was_on.is_some() && velocity.y <= 0.0 && travel.y <= 0.0 {
+                let sideways = Vec3::new(c.a.x - from.a.x, 0.0, c.a.z - from.a.z).length();
+                if let Some((stuck, slot)) = stick(near, c, sideways, settings) {
+                    (snapped, on) = (Some(stuck), Some(slot));
+                }
+            }
+            if let Some(snapped) = snapped {
                 c = snapped;
                 v.y = 0.0;
             }

@@ -167,6 +167,58 @@ fn walks_up_a_walkable_slope_but_not_a_steep_one() {
     assert!(body.capsule.a.y <= start.y + 0.05, "climbed a 60 degree slope: {start:?} -> {:?}", body.capsule.a);
 }
 
+/// The walk feel's ground: steps of 0.3 m, slopes up to 45 degrees.
+const FEEL: Settings = Settings { step_height: 0.3, walkable: std::f32::consts::FRAC_1_SQRT_2, probe: 0.05 };
+
+/// Walks along -x at `speed` for `steps` steps as the walk maths does (no
+/// fall speed while on the ground); returns on_ground after each step.
+fn walk_downhill(world: &World, body: &mut Body, speed: f32, steps: usize) -> Vec<bool> {
+    (0..steps)
+        .map(|i| {
+            let fall = if body.on_ground() { 0.0 } else { body.velocity.y + GRAVITY * DT };
+            let velocity = v(-speed, fall, 0.0);
+            let t = i as f32 * DT;
+            body.step(velocity, DT, Carry::default(), &world.solids, &|slot| world.shape(slot, t), &FEEL);
+            body.on_ground()
+        })
+        .collect()
+}
+
+#[test]
+fn walking_and_running_down_slopes_and_steps_stays_on_the_ground() {
+    let s = scene();
+    for degrees in [20.0, 35.0, 44.0] {
+        let world = World::new(vec![slope(&s, degrees)]);
+        for speed in [5.0, 9.0] {
+            let mut body = body_at(v(0.0, 0.5, 0.0));
+            world.walk(&mut body, Vec3::ZERO, 0, 60);
+            let start = body.feet();
+            let on = walk_downhill(&world, &mut body, speed, 40);
+            assert!(on.iter().all(|&o| o), "{degrees} degrees at {speed} m/s: in the air at {:?}", on);
+            assert!(body.feet().y < start.y - 1.0, "went down the slope: {start:?} -> {:?}", body.feet());
+        }
+    }
+    // A 0.3 m step down: a top at y = 0 for x > 0, at -0.3 for x < 0.
+    let step = |drop: f32| {
+        World::new(vec![
+            block(&s, v(10.0, -0.5, 0.0), v(20.0, 1.0, 20.0)),
+            block(&s, v(-10.0, -0.5 - drop, 0.0), v(20.0, 1.0, 20.0)),
+        ])
+    };
+    for speed in [5.0, 9.0] {
+        let world = step(0.3);
+        let mut body = body_at(v(1.0, 0.0, 0.0));
+        world.walk(&mut body, Vec3::ZERO, 0, 10);
+        assert!(walk_downhill(&world, &mut body, speed, 30).iter().all(|&o| o), "0.3 m step at {speed} m/s");
+        assert_eq!(body.standing_on, Some(1));
+        // 0.5 m down is a fall.
+        let world = step(0.5);
+        let mut body = body_at(v(1.0, 0.0, 0.0));
+        world.walk(&mut body, Vec3::ZERO, 0, 10);
+        assert!(walk_downhill(&world, &mut body, speed, 30).iter().any(|&o| !o), "0.5 m drop at {speed} m/s");
+    }
+}
+
 #[test]
 fn climbs_a_low_step_but_not_a_high_one() {
     let s = scene();

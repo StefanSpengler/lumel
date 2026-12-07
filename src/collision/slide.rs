@@ -8,7 +8,9 @@
 //! steep to walk block it, flattened to upright so they never lift the body;
 //! walkable slopes turn it up or down the slope. Up and down (jumping,
 //! falling): a walkable floor stops a fall dead, so standing on a slope
-//! never creeps; ceilings and steep slopes slide.
+//! never creeps; ceilings and steep slopes slide. Neither pass follows a
+//! slope or step down: [`ground`] feels 0.05 m below, and [`stick`] snaps a
+//! body that was on the ground back down onto it.
 
 use super::{boxes_meet, separation, sweep, Capsule, Shape};
 use crate::math::Vec3;
@@ -31,6 +33,12 @@ pub struct Settings {
 impl Settings {
     /// Steps of 0.35 m, slopes up to 50 degrees, the ground felt 0.05 m down.
     pub const DEFAULT: Settings = Settings { step_height: 0.35, walkable: 0.642_787_6, probe: 0.05 };
+
+    /// How far [`stick`] reaches down after a sideways move of `across` metres.
+    pub fn stick_reach(&self, across: f32) -> f32 {
+        let w = self.walkable;
+        self.step_height + across * (1.0 - w * w).max(0.0).sqrt() / w
+    }
 }
 
 /// What the move touched: each slot once, in the order first touched.
@@ -180,10 +188,31 @@ pub fn step_up(
 /// air, or on a slope too steep to stand on).
 pub fn ground(near: &Near, capsule: Capsule, settings: &Settings) -> (Capsule, Option<u32>) {
     let down = Vec3::new(0.0, -settings.probe, 0.0);
-    match landing(near, &capsule, down, settings) {
+    match stand(near, capsule, down, settings) {
         Some((landed, slot)) => (landed, Some(slot)),
         None => (capsule, None),
     }
+}
+
+/// [`landing`] for standing: on a lip (the round bottom resting on an edge,
+/// not a face) it stands where it is instead of being lowered, so walking
+/// off a ledge never rolls down around it a little each step until the drop
+/// fits in [`stick`]'s reach.
+fn stand(near: &Near, capsule: Capsule, down: Vec3, settings: &Settings) -> Option<(Capsule, u32)> {
+    let (landed, slot) = landing(near, &capsule, down, settings)?;
+    let (_, shape) = near.iter().find(|(s, _)| *s == slot)?;
+    let lip = separation(&landed, shape).normal.y < footing(shape, &landed).y - 1e-4;
+    Some((if lip { capsule } else { landed }, slot))
+}
+
+/// Keeping a body that walked off the ground on it: down by up to a step
+/// plus how far the steepest walkable slope falls over `across` (this
+/// step's sideways move), onto walkable ground only. The plain probe is too
+/// short for that: walking downhill, the across pass leaves the slope by
+/// `across` times the slope's tangent, and a step down drops a whole step.
+/// Further down than that is a fall.
+pub fn stick(near: &Near, capsule: Capsule, across: f32, settings: &Settings) -> Option<(Capsule, u32)> {
+    stand(near, capsule, Vec3::new(0.0, -settings.stick_reach(across), 0.0), settings)
 }
 
 /// Moving down by `down`, where the body lands on walkable ground, and the slot.
