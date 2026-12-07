@@ -284,6 +284,7 @@ pub fn inspect(
     time: f32,
     pixel: Option<(usize, usize)>,
     ui: Option<String>,
+    sound: Option<String>,
 ) {
     let report = renderer.inspect(scene, camera, time);
     let size = (renderer.width(), renderer.height());
@@ -295,6 +296,9 @@ pub fn inspect(
     }
     if let Some(tree) = ui {
         line = line.raw("ui", &tree);
+    }
+    if let Some(voices) = sound {
+        line = line.raw("sound", &voices);
     }
     println!("{}", line.finish());
 }

@@ -35,6 +35,10 @@ pub enum Expect {
     Visible(String),
     Hidden(String),
     Text(String, String),
+    /// The cue started in this step (1), or in the last N steps.
+    Sound(String, usize),
+    /// No voice is playing.
+    Silent,
 }
 
 /// An [`Expect`] and the step it is checked at (0 = before the first frame).
@@ -59,6 +63,9 @@ impl std::fmt::Display for Expect {
             Expect::Visible(path) => write!(f, "expect visible {path}"),
             Expect::Hidden(path) => write!(f, "expect hidden {path}"),
             Expect::Text(path, text) => write!(f, "expect text {path} \"{text}\""),
+            Expect::Sound(cue, 1) => write!(f, "expect sound {cue}"),
+            Expect::Sound(cue, n) => write!(f, "expect sound {cue} within {n}"),
+            Expect::Silent => write!(f, "expect silent"),
         }
     }
 }
@@ -67,7 +74,7 @@ impl Expect {
     /// The words after `expect`.
     pub fn parse(args: &[&str]) -> Result<Expect, String> {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
-                     standing-on NAME, focus PATH, visible PATH, hidden PATH or text PATH \"TEXT\"";
+                     standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\",                      sound CUE [within N] or silent";
         let Some((what, rest)) = args.split_first() else { return Err(usage.into()) };
         Ok(match (what.to_ascii_lowercase().as_str(), rest) {
             ("score", [n]) => {
@@ -96,6 +103,12 @@ impl Expect {
                 let inside = inside.ok_or_else(|| format!("expect text needs the text in quotes, got '{text}'"))?;
                 Expect::Text(path.to_string(), inside.to_string())
             }
+            ("sound", [cue]) => Expect::Sound(cue.to_string(), 1),
+            ("sound", [cue, within, n]) if within.eq_ignore_ascii_case("within") => {
+                let n = n.parse().ok().filter(|n| (1..=3600).contains(n));
+                Expect::Sound(cue.to_string(), n.ok_or("expect sound CUE within N needs 1 to 3600 steps")?)
+            }
+            ("silent", []) => Expect::Silent,
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -121,6 +134,9 @@ mod tests {
             "expect hidden menu/list/play",
             "expect text hud/score \"Score: 3\"",
             "expect text hud/empty \"\"",
+            "expect sound coin",
+            "expect sound music within 30",
+            "expect silent",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -134,6 +150,8 @@ mod tests {
             (&["standing-on"], "standing-on NAME"),
             (&["text", "hud/score", "Score"], "in quotes"),
             (&["focus", "a", "b"], "focus PATH"),
+            (&["sound", "coin", "within", "0"], "1 to 3600"),
+            (&["silent", "now"], "silent"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

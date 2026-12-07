@@ -173,6 +173,7 @@ pub fn run(
     session: &mut Session,
 ) -> Result<(), String> {
     let mut player = start_player(&script, &game, camera, cli.time);
+    session.sound.follow(false);
     let mut settings = settings;
     script.settings.apply(&mut settings);
     let still = game.still_scene();
@@ -184,7 +185,9 @@ pub fn run(
         |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, ui: &Session, did: &Stepped| {
             let values = Values::of(game);
             for e in script.expects.iter().filter(|e| e.step == frame) {
-                let what = ui_run::differs(&e.check, ui, &values).unwrap_or_else(|| differs(&e.check, game, player));
+                let what = ui_run::differs(&e.check, ui, &values)
+                    .or_else(|| crate::listen::differs(&e.check, &ui.sound, frame))
+                    .unwrap_or_else(|| differs(&e.check, game, player));
                 if let Some(what) = what {
                     failures.push(format!("step {frame}: {}, but {what}", e.check));
                 }
@@ -192,8 +195,13 @@ pub fn run(
             if let Some(film) = &mut film {
                 film.shoot(frame, game.scene(), player, *settings, &ui.frame((cli.width / 4, cli.height / 4), &values));
             }
+            // The cues this step started (the steps so far are 0..frame).
+            let started = ui.sound.started.iter().rev().take_while(|(s, _)| *s + 1 == frame as u64);
+            let mut sounds: Vec<String> = started.map(|(_, cue)| format!("sound {cue}")).collect();
+            sounds.reverse();
             let mut frame = Frame::of(game, player, &did.events, frames.last());
             frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
+            frame.events.extend(sounds);
             // A restart or another level sends the player to the start on purpose, like a kill.
             if did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Level(_))) {
                 frame.killed = true;
@@ -363,6 +371,8 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
         Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {
             Some("it is about the UI, which play checks elsewhere".into())
         }
+        // `listen::differs` answers these.
+        Expect::Sound(..) | Expect::Silent => Some("it is about sound, which play checks elsewhere".into()),
     }
 }
 

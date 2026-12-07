@@ -9,6 +9,7 @@ mod cli;
 mod headless;
 mod json;
 mod level_file;
+mod listen;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
@@ -95,6 +96,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     // A script names the world or level it was recorded in; play replays it there.
     let script = match &cli.command {
         Command::Play { script } => Some(play::read(script)?),
+        Command::Listen => cli.script.as_deref().map(play::read).transpose()?,
         _ => None,
     };
     let with_place;
@@ -142,9 +144,19 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             headless::shot(scene, &mut renderer, &camera, cli.time, path, &ui, caption.as_ref())?
         }
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
+        Command::Listen => {
+            let out = cli.out.as_deref().expect("listen needs --out");
+            listen::run(game, cli, script.as_ref(), camera, renderer.settings, &mut session, out)?
+        }
         Command::Inspect => {
             let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
-            headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel, tree)
+            // What plays once the first step starts it (music, emitters), for a level with sounds.
+            let sound = session.sound.active().then(|| {
+                session.sound.follow(false);
+                session.sound.end_step(&game, &camera);
+                listen::voices_json(&session.sound)
+            });
+            headless::inspect(game.scene(), &mut renderer, &camera, cli.time, cli.pixel, tree, sound)
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {

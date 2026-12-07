@@ -17,6 +17,9 @@ usage:
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
   lumel play SCRIPT [options]     run an input script (see the script format in README.md),
                                    check the camera path for jumps and clipping, one JSON line
+  lumel listen LEVEL.lvl --out FILE.wav [--script SCRIPT]
+                                  run the script (or 5 s standing still) and write its sound
+                                   to a WAV file; one JSON line with its loudness and hash
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
   lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
                                    line; exit code 1 if any is an error (also FILE.ui)
@@ -34,7 +37,11 @@ options:
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --trace FILE        play only: write where the camera is at every frame, one JSON line each
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
-  --out FILE.png      diff only: save a picture with the different pixels in red
+  --out FILE.png      diff only: save a picture with the different pixels in red (listen:
+                      the WAV file it writes)
+  --script FILE       listen only: the input script to run
+  --mute              window: no sound from the speakers (also LUMEL_MUTE=1); the game's
+                      sound still runs the same
   --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
   --scene NAME        the world: demo (default), stress (thousands of objects, for speed) or
                       textured (the stress world with images); play uses the world a script
@@ -80,14 +87,27 @@ window controls:
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Window,
-    Shot { path: String },
+    Shot {
+        path: String,
+    },
     Bench,
     Inspect,
     Doctor,
-    Play { script: String },
-    Diff { a: String, b: String },
-    Check { path: String },
-    Format { path: String },
+    Play {
+        script: String,
+    },
+    Diff {
+        a: String,
+        b: String,
+    },
+    Check {
+        path: String,
+    },
+    Format {
+        path: String,
+    },
+    /// Render a run's sound offline (the level goes in `Cli::level`).
+    Listen,
     Help,
 }
 
@@ -134,6 +154,10 @@ pub struct Cli {
     pub film: Option<String>,
     /// Picture file for `diff`'s red differences.
     pub out: Option<String>,
+    /// `listen`'s input script.
+    pub script: Option<String>,
+    /// Window: a silent sound device.
+    pub mute: bool,
     /// `diff`'s tolerance, if given.
     pub tolerance: Option<u8>,
     /// What draws: the window uses the graphics card unless told otherwise,
@@ -198,6 +222,8 @@ impl Default for Cli {
             trace: None,
             film: None,
             out: None,
+            script: None,
+            mute: false,
             tolerance: None,
             backend: None,
             vsync: true,
@@ -251,6 +277,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
             "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
             "help" if no_command_yet => cli.command = Command::Help,
+            "listen" if no_command_yet => {
+                cli.command = Command::Listen;
+                cli.level = Some(value("listen")?);
+            }
+            "--script" => cli.script = Some(value("--script")?),
+            "--mute" => cli.mute = true,
             "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
             "--camera" => cli.camera = Some(parse_vec3(&value("--camera")?)?),
@@ -423,8 +455,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
         return Err("--trace and --film only work with play".into());
     }
-    if !matches!(cli.command, Command::Diff { .. }) && (cli.out.is_some() || cli.tolerance.is_some()) {
+    if cli.command == Command::Listen {
+        if cli.out.is_none() {
+            return Err("listen needs --out FILE.wav".into());
+        }
+    } else if !matches!(cli.command, Command::Diff { .. }) && (cli.out.is_some() || cli.tolerance.is_some()) {
         return Err("--out and --tolerance only work with diff".into());
+    }
+    if cli.command == Command::Listen && cli.tolerance.is_some() {
+        return Err("--tolerance only works with diff".into());
+    }
+    if cli.script.is_some() && cli.command != Command::Listen {
+        return Err("--script only works with listen (play takes its script after the word play)".into());
+    }
+    if cli.mute && !window {
+        return Err("--mute only works with the window (the other commands never open a sound device)".into());
     }
     // Each filmstrip frame is a quarter of --size and needs room for its frame number.
     if cli.film.is_some() && (cli.width < 160 || cli.height < 90) {

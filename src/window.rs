@@ -11,12 +11,18 @@
 //! frame first waits until the window can take it, and with vsync presenting
 //! waits for the monitor, so the processor sleeps between frames instead of
 //! spinning. `--seconds N` closes after N seconds and prints a JSON report.
+//!
+//! Sound: once the game has a cue, each step's sound events go to the live
+//! device ([`Output`]; silent with `--mute` or `LUMEL_MUTE=1`), committed
+//! through the step's end. A world without sounds never opens the device.
+//! Changed sound files reload with the level's live reload.
 
 use crate::cli::{Backend, Cli};
 use crate::json::JsonLine;
 use crate::live::LevelWatch;
 use crate::os_window::{Event, Window};
 use crate::ui_run::Session;
+use lumel::audio::{Output, OutputSettings};
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
@@ -25,6 +31,7 @@ use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::level::LevelTextures;
 use lumel::render::Renderer;
+use lumel::sound::GameSound;
 use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
 use lumel::ui::{Request, Values};
 use std::collections::{HashSet, VecDeque};
@@ -107,6 +114,8 @@ pub fn run(
     let mut last_look = Instant::now();
     // Said in the title until the next recording starts.
     let mut notice = String::new();
+    // The sound device, from the first step with a cue on, and the bank version it has.
+    let mut audio: Option<(Output, u64)> = None;
 
     'frames: loop {
         // Seconds left of a `--seconds` run; checked first so a minimized window quits too.
@@ -217,13 +226,24 @@ pub fn run(
                 let level = std::fs::read_to_string(w.path()).map(|text| lumel::level::parse(&text).0);
                 ui_paths = level.ok().map(|level| session.paths_for(w.path(), &level));
             }
+            let level_changed = ui_paths.is_some();
             if session.reload(ui_paths) {
                 println!("reloaded the UI");
+                session.load_sound();
+            } else if level_changed {
+                session.load_sound();
+            }
+            if session.sound.reload() {
+                println!("reloaded the sounds");
             }
         } else if watch.is_none() && last_look.elapsed().as_secs_f32() >= 0.5 {
             last_look = Instant::now();
             if session.reload(None) {
                 println!("reloaded the UI");
+                session.load_sound();
+            }
+            if session.sound.reload() {
+                println!("reloaded the sounds");
             }
         }
 
@@ -240,6 +260,7 @@ pub fn run(
                 // Sent back to the start: show it there, not sliding across the world.
                 camera_before = player.camera;
             }
+            feed_sound(&mut audio, &session.sound, cli.mute);
             lag -= STEP;
             if session.quit {
                 break 'frames;
@@ -360,6 +381,26 @@ fn step(
     }
     let restarted = stepped.requests.iter().any(|r| matches!(r, Request::Restart | Request::Level(_)));
     restarted || stepped.events.iter().any(game::Event::sends_back)
+}
+
+/// Sends the last step's sound events to the device, which starts with the
+/// first cue (a bigger bank goes first, so the events can use it).
+fn feed_sound(audio: &mut Option<(Output, u64)>, sound: &GameSound, mute: bool) {
+    if audio.is_none() && !sound.active() {
+        return;
+    }
+    let (output, version) = audio.get_or_insert_with(|| {
+        let settings = OutputSettings { mute, ..OutputSettings::default() };
+        (Output::start(sound.bank().clone(), settings), sound.bank_version)
+    });
+    if *version != sound.bank_version {
+        output.set_bank(sound.bank().clone());
+        *version = sound.bank_version;
+    }
+    for e in sound.last_events() {
+        output.send(*e);
+    }
+    output.commit(sound.bank(), sound.time());
 }
 
 /// After a `level FILE` action: live reload watches the level running now.
