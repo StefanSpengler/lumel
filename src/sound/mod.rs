@@ -216,14 +216,14 @@ impl GameSound {
         sound
     }
 
-    /// The sound in a file (silence if it won't read).
-    fn decode(path: &Path) -> Sound {
-        let sound = std::fs::read(path).ok().and_then(|b| crate::audio::load_shared(&b).ok());
-        sound.unwrap_or(Sound { channels: 1, samples: Vec::new().into() })
+    /// The sound in a file, or why it won't read.
+    fn decode(path: &Path) -> Result<Sound, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        crate::audio::load_shared(&bytes)
     }
 
     fn read(&mut self, path: &Path) -> SoundId {
-        let sound = Self::decode(path);
+        let sound = Self::decode(path).unwrap_or(Sound { channels: 1, samples: Vec::new().into() });
         let bank = self.grow();
         bank.sounds.push(sound);
         SoundId(bank.sounds.len() as u32 - 1)
@@ -232,20 +232,35 @@ impl GameSound {
     /// Live reload: reads every sound file that changed since it was loaded
     /// into the same place in the bank, so saving a file again and again
     /// keeps one copy (voices still playing it go on with the new samples).
-    /// True if something changed.
-    pub fn reload(&mut self) -> bool {
-        let mut changed = false;
+    /// A file that won't read (half written, broken) keeps its old sound and
+    /// is named in the error; one that reads again after holding nothing
+    /// starts the music and emitters using it again. True if something changed.
+    pub fn reload(&mut self) -> Result<bool, String> {
+        let (mut changed, mut broken) = (false, Vec::new());
         for i in 0..self.files.len() {
             let now = stamp(&self.files[i].path);
-            if now != self.files[i].stamp {
-                let sound = Self::decode(&self.files[i].path);
-                let at = self.files[i].sound.0 as usize;
-                self.grow().sounds[at] = sound;
-                self.files[i].stamp = now;
-                changed = true;
+            if now == self.files[i].stamp {
+                continue;
+            }
+            self.files[i].stamp = now;
+            let id = self.files[i].sound;
+            match Self::decode(&self.files[i].path) {
+                Ok(sound) => {
+                    let was_empty = self.bank.sounds[id.0 as usize].samples.is_empty();
+                    self.grow().sounds[id.0 as usize] = sound;
+                    if was_empty {
+                        self.revive(id);
+                    }
+                    changed = true;
+                }
+                Err(e) => broken.push(format!("{}: {e} (the old sound plays on)", self.files[i].path.display())),
             }
         }
-        changed
+        if broken.is_empty() {
+            Ok(changed)
+        } else {
+            Err(broken.join("; "))
+        }
     }
 
     /// Finishes this step's events and mixes them, if following.

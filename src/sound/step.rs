@@ -2,7 +2,7 @@
 //! them, then the listener, emitters and music fades as the step ends.
 
 use super::{Fade, GameSound, Scope, CROSSFADE_STEPS};
-use crate::audio::{Bus, CueId, Event, Listener, Play, Source, Timed, VoiceId};
+use crate::audio::{Bus, CueId, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
 use crate::camera::Camera;
 use crate::game::{Event as GameEvent, Game, ObjectId};
 use crate::math::Vec3;
@@ -12,6 +12,7 @@ use crate::ui::{Request, Stepped};
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Emitter {
     object: ObjectId,
+    cue: CueId,
     voice: VoiceId,
     at: Vec3,
 }
@@ -144,7 +145,7 @@ impl GameSound {
         for (object, cue, at) in new {
             let voice = self.voice();
             self.start(cue, voice, 1.0, Some(at));
-            self.emitters.push(Emitter { object, voice, at });
+            self.emitters.push(Emitter { object, cue, voice, at });
         }
     }
 
@@ -188,6 +189,25 @@ impl GameSound {
                 self.fades.push(Fade { voice, from: 0.0, to: 1.0, done: 0, stop_after: false });
             }
             self.music = Some((voice, cue));
+        }
+    }
+
+    /// `sound` holds samples again (its file read after failing): the music
+    /// and emitters using it ended at once, so they start again next step.
+    pub(super) fn revive(&mut self, sound: SoundId) {
+        let uses = |s: &GameSound, cue: CueId| s.bank.cues[cue.0 as usize].sounds.contains(&sound);
+        if let Some((voice, cue)) = self.music.filter(|m| uses(self, m.1)) {
+            self.fades.retain(|f| f.voice != voice);
+            self.push(Event::Stop(voice));
+            let voice = self.voice();
+            self.start(cue, voice, 1.0, None);
+            self.music = Some((voice, cue));
+        }
+        for i in (0..self.emitters.len()).rev() {
+            if uses(self, self.emitters[i].cue) {
+                self.push(Event::Stop(self.emitters[i].voice));
+                self.emitters.remove(i);
+            }
         }
     }
 

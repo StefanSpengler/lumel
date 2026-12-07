@@ -79,7 +79,7 @@ fn a_looping_voice_whose_sound_is_reloaded_empty_just_ends() {
     pump.accept(Timed::at_step(0, 0, Event::Play(Play::new(VoiceId(1), Source::Cue(CueId(0))))));
     let mut out = vec![0.0; 800 * 2];
     pump.fill(&mut out, 800);
-    // The file is saved broken: its place in the bank holds no samples now.
+    // The file is saved with no samples in it: its place in the bank holds none now.
     pump.set_bank(Arc::new(looped(Sound { channels: 1, samples: vec![].into() })));
     pump.fill(&mut out, 1600);
     assert!(out.iter().all(|&s| s == 0.0) && pump.mixer.voices().count() == 0);

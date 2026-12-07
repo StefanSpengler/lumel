@@ -70,7 +70,7 @@ impl Voice {
         let (stereo, flat) = (sound.channels == 2, self.distance.is_none());
         let s = &sound.samples;
         if frames == 0 {
-            // Its sound was swapped for an empty one (a file reloaded broken).
+            // Its sound was swapped for an empty one (a file saved with no samples).
             self.done = true;
             return;
         }

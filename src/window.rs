@@ -244,8 +244,10 @@ pub fn run(
             } else if level_changed {
                 session.load_sound();
             }
-            if session.sound.reload() {
-                println!("reloaded the sounds");
+            match session.sound.reload() {
+                Ok(true) => println!("reloaded the sounds"),
+                Ok(false) => {}
+                Err(e) => eprintln!("error: {e}"),
             }
         } else if watch.is_none() && last_look.elapsed().as_secs_f32() >= 0.5 {
             last_look = Instant::now();
@@ -253,8 +255,10 @@ pub fn run(
                 println!("reloaded the UI");
                 session.load_sound();
             }
-            if session.sound.reload() {
-                println!("reloaded the sounds");
+            match session.sound.reload() {
+                Ok(true) => println!("reloaded the sounds"),
+                Ok(false) => {}
+                Err(e) => eprintln!("error: {e}"),
             }
         }
 

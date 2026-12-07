@@ -154,11 +154,11 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
     sound.load(Some((&level, &dir)), &Ui::default());
     let mut events = Vec::new();
     events.extend(step(&mut sound, &Stepped::default(), &game));
-    assert!(!sound.reload(), "nothing changed");
+    assert_eq!(sound.reload(), Ok(false), "nothing changed");
     let before = (sound.cue(Scope::Level, "coin").unwrap(), sound.bank_version);
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
-    assert!(sound.reload());
+    assert_eq!(sound.reload(), Ok(true));
     let after = sound.cue(Scope::Level, "coin").unwrap();
     assert!(after == before.0 && sound.bank_version > before.1, "the same cue, its sound read again");
     let got = Stepped { events: vec![GameEvent::Collected("coin".into())], ..Stepped::default() };
@@ -229,11 +229,70 @@ fn saving_a_sound_file_again_and_again_keeps_one_copy() {
         let path = dir.join("coin.wav");
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(i as u64 + 1);
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
-        assert!(sound.reload(), "save {i}");
+        assert_eq!(sound.reload(), Ok(true), "save {i}");
     }
     assert_eq!(sound.bank().sounds.len(), sounds, "the bank holds each file once");
     let coin = sound.bank().cues[sound.cue(Scope::Level, "coin").unwrap().0 as usize].sounds[0];
     assert_eq!(sound.bank().sounds[coin.0 as usize].frames(), 1000 + 19, "the last save");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Saves `bytes` as `file` with a later change time than any save before it.
+fn save(dir: &Path, file: &str, bytes: &[u8], later_by: u64) {
+    let path = dir.join(file);
+    std::fs::write(&path, bytes).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(later_by);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+}
+
+fn playing(sound: &GameSound, voice: VoiceId) -> bool {
+    sound.mixer().unwrap().voices().any(|v| v.voice == voice && !v.fading)
+}
+
+#[test]
+fn a_broken_save_keeps_the_old_sound_playing() {
+    let (dir, level) = setup("broken");
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.follow(false);
+    sound.load(Some((&level, &dir)), &Ui::default());
+    step(&mut sound, &Stepped::default(), &game);
+    // Half written: the music's file won't read.
+    save(&dir, "song.wav", b"RIFF....WAVEjunk", 1);
+    let err = sound.reload().unwrap_err();
+    assert!(err.contains("song.wav"), "{err}");
+    for _ in 0..3 {
+        step(&mut sound, &Stepped::default(), &game);
+    }
+    assert!(playing(&sound, VoiceId(1)), "the music goes on with the old sound");
+    let song = sound.bank().cues[sound.cue(Scope::Level, "song").unwrap().0 as usize].sounds[0];
+    assert_eq!(sound.bank().sounds[song.0 as usize].frames(), 1000);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn music_and_emitters_whose_file_was_broken_play_once_it_is_fixed() {
+    let (dir, level) = setup("fixed");
+    save(&dir, "song.wav", b"RIFF....WAVEjunk", 1);
+    save(&dir, "hum.wav", b"RIFF....WAVEjunk", 1);
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.follow(false);
+    sound.load(Some((&level, &dir)), &Ui::default());
+    step(&mut sound, &Stepped::default(), &game);
+    step(&mut sound, &Stepped::default(), &game);
+    assert!(!playing(&sound, VoiceId(1)) && !playing(&sound, VoiceId(2)), "nothing to play");
+    // The level restarts: still the same music, still nothing.
+    sound.load(Some((&level, &dir)), &Ui::default());
+    step(&mut sound, &Stepped::default(), &game);
+    save(&dir, "song.wav", &encode_wav(&vec![0.125; 2000]), 2);
+    save(&dir, "hum.wav", &encode_wav(&vec![0.25; 2000]), 2);
+    assert_eq!(sound.reload(), Ok(true));
+    let events = step(&mut sound, &Stepped::default(), &game);
+    let started: Vec<&str> = sound.started.iter().filter(|s| s.0 == 3).map(|s| s.1.as_str()).collect();
+    assert_eq!(started, ["song", "hum"], "{events:?}");
+    let live = sound.mixer().unwrap().voices().filter(|v| !v.fading).count();
+    assert_eq!(live, 2, "the music and the engine's hum play again");
     let _ = std::fs::remove_dir_all(dir);
 }
 
