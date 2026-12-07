@@ -1,0 +1,384 @@
+//! The running UI inside the fixed step: which screens are shown (a stack,
+//! the top one last), where focus is on each, the pause and the text size.
+//! [`advance`] is the one step for the window, `play` and replays: the UI
+//! takes this step's keys first, then the game steps with what is left
+//! (nothing while a shown screen pauses it). It reads no clock and draws
+//! nothing, so a recording replays exactly; the window's layout size is part
+//! of the state ([`UiState::size`]) because focus by direction and the mouse
+//! use the layout.
+//!
+//! Routing: the input screen is the top shown screen with `input ui` or
+//! `input both`. It gets the arrow keys (focus by direction: a button's
+//! neighbour line, else the nearest button whose middle lies that way, the
+//! sideways distance counting twice), Enter (press) and the mouse (hover
+//! focuses, a click presses). With `input ui` the game gets no keys at all
+//! (no movement, mouse turns or toggles); with `both` only the arrow keys
+//! stop there. A held key the UI took stays away from the game until it is
+//! let go ([`UiState::taken`]).
+//! Escape goes to the top shown screen with a `back` line or an input
+//! screen, and runs its `back` action (default: hide that screen).
+
+use super::build::Ui;
+use super::layout::{layout, Values};
+use super::{Action, InputMode, Side, TEXT_SIZES};
+use crate::control::{Input, Key, Player, UiKey};
+use crate::game::{self, Event, Game};
+use crate::render::RenderSettings;
+use std::path::PathBuf;
+
+/// What a UI's state is between steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiState {
+    /// Shown screens by number, the top one last.
+    pub stack: Vec<usize>,
+    /// The focused button of each screen (by node), while it is shown.
+    pub focus: Vec<Option<usize>>,
+    /// Paused by a `pause` action (screens with `pause on` pause too while shown).
+    pub paused: bool,
+    /// Text size in percent (100 to 200).
+    pub text_size: u16,
+    /// The picture size focus and the mouse lay the screens out at.
+    pub size: (usize, usize),
+    /// Held keys the UI took (one bit per [`Key`]): the game doesn't get them
+    /// until they are let go.
+    pub taken: u16,
+}
+
+/// What the game around the UI must do: the UI can't do these itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Start the level again (the UI already resumed).
+    Restart,
+    Quit,
+    /// Load this level file (found from the UI file's folder).
+    Level(PathBuf),
+}
+
+/// What one step did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stepped {
+    /// The world's events (none while paused).
+    pub events: Vec<Event>,
+    /// What the UI did, as text: "pressed PATH", "show NAME", "hide NAME", "focus PATH".
+    pub ui: Vec<String>,
+    pub requests: Vec<Request>,
+}
+
+impl UiState {
+    /// The state a game starts with: the `shown` screens in file order, each
+    /// input screen focused on its first button.
+    pub fn start(ui: &Ui) -> UiState {
+        let mut state = UiState {
+            stack: Vec::new(),
+            focus: vec![None; ui.screens.len()],
+            paused: false,
+            text_size: TEXT_SIZES.0 as u16,
+            size: (1920, 1080),
+            taken: 0,
+        };
+        for s in 0..ui.screens.len() {
+            if ui.screen_node(s).shown {
+                state.show(ui, s);
+            }
+        }
+        state
+    }
+
+    /// Shows screen `s` on top (moving it there if shown), focusing its first
+    /// button if it takes keys and has no focus yet.
+    pub fn show(&mut self, ui: &Ui, s: usize) {
+        self.stack.retain(|&o| o != s);
+        self.stack.push(s);
+        if self.focus[s].is_none() && ui.screen_node(s).input != InputMode::Game {
+            self.focus[s] = ui.buttons(s).next();
+        }
+    }
+
+    fn hide(&mut self, s: usize) {
+        self.stack.retain(|&o| o != s);
+        self.focus[s] = None;
+    }
+
+    /// The top shown screen that takes keys (`input ui` or `both`).
+    pub fn input_screen(&self, ui: &Ui) -> Option<usize> {
+        self.stack.iter().rev().copied().find(|&s| ui.screen_node(s).input != InputMode::Game)
+    }
+
+    /// The button keys go to now, if any.
+    pub fn focused(&self, ui: &Ui) -> Option<usize> {
+        self.input_screen(ui).and_then(|s| self.focus[s])
+    }
+
+    /// Whether the game step stops: paused, or a shown screen pauses.
+    pub fn pauses(&self, ui: &Ui) -> bool {
+        self.paused || self.stack.iter().any(|&s| ui.screen_node(s).pause)
+    }
+
+    /// The screen Escape goes to, if any (else the window quits, as without UI).
+    pub fn back_screen(&self, ui: &Ui) -> Option<usize> {
+        self.stack.iter().rev().copied().find(|&s| {
+            let node = ui.screen_node(s);
+            !node.back.is_empty() || node.input != InputMode::Game
+        })
+    }
+
+    /// Whether the input screen takes every key (then W A S D and Space move
+    /// focus and press too, in the window).
+    pub fn takes_every_key(&self, ui: &Ui) -> bool {
+        self.input_screen(ui).is_some_and(|s| ui.screen_node(s).input == InputMode::Ui)
+    }
+
+    /// The state as words for a recording's `ui-state` line: text size,
+    /// paused or running, the size, `taken=KEY+KEY` when held keys are
+    /// taken, then each shown screen bottom first, with `:BUTTON` when one is
+    /// focused.
+    pub fn to_words(&self, ui: &Ui) -> String {
+        let mut words = vec![
+            self.text_size.to_string(),
+            (if self.paused { "paused" } else { "running" }).to_string(),
+            format!("{}x{}", self.size.0, self.size.1),
+        ];
+        if self.taken != 0 {
+            let keys: Vec<&str> =
+                Key::ALL.iter().filter(|&&k| self.taken & (1 << k as u16) != 0).map(|k| k.name()).collect();
+            words.push(format!("taken={}", keys.join("+")));
+        }
+        for &s in &self.stack {
+            let name = &ui.screen_node(s).path;
+            words.push(match self.focus[s] {
+                Some(f) => format!("{name}:{}", ui.nodes[f].path.rsplit('/').next().unwrap_or_default()),
+                None => name.clone(),
+            });
+        }
+        words.join(" ")
+    }
+
+    /// Reads what [`UiState::to_words`] wrote.
+    pub fn from_words(ui: &Ui, words: &str) -> Result<UiState, String> {
+        let mut state = UiState { stack: Vec::new(), ..UiState::start(ui) };
+        state.focus.iter_mut().for_each(|f| *f = None);
+        let parts: Vec<&str> = words.split_whitespace().collect();
+        let [size, run, wh, screens @ ..] = &parts[..] else {
+            return Err("ui-state needs TEXT_SIZE paused|running WxH and the shown screens".into());
+        };
+        state.text_size =
+            size.parse().ok().filter(|n| (100..=200).contains(n)).ok_or(format!("bad text size '{size}'"))?;
+        state.paused = match *run {
+            "paused" => true,
+            "running" => false,
+            other => return Err(format!("ui-state needs paused or running, got '{other}'")),
+        };
+        let (w, h) = wh.split_once('x').ok_or(format!("bad size '{wh}'"))?;
+        state.size =
+            (w.parse().map_err(|_| format!("bad size '{wh}'"))?, h.parse().map_err(|_| format!("bad size '{wh}'"))?);
+        for word in screens {
+            if let Some(keys) = word.strip_prefix("taken=") {
+                for name in keys.split('+') {
+                    let key = Key::from_name(name).ok_or(format!("ui-state: '{name}' is not a key"))?;
+                    state.taken |= 1 << key as u16;
+                }
+                continue;
+            }
+            let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
+            let s =
+                ui.screen(name).ok_or(format!("ui-state names the screen '{name}', which the UI files don't have"))?;
+            state.stack.push(s);
+            if let Some(f) = focus {
+                let path = format!("{name}/{f}");
+                state.focus[s] = Some(
+                    ui.buttons(s)
+                        .find(|&b| ui.nodes[b].path.ends_with(&format!("/{f}")))
+                        .ok_or(format!("ui-state focuses '{path}', which is not a button"))?,
+                );
+            }
+        }
+        Ok(state)
+    }
+}
+
+impl Values {
+    /// The values of `game` now (`fps` is the window's to fill in).
+    pub fn of(game: &Game) -> Values {
+        let coins_left = game.things().filter(|(_, t)| t.collectible && !t.template).count();
+        Values { score: game.score(), steps: game.steps(), coins_left, fps: 0 }
+    }
+}
+
+/// One fixed step: the UI takes its keys, then (unless paused) the player and
+/// the world step with the rest ([`game::advance`]). With no screens at all
+/// this is exactly [`game::advance`].
+pub fn advance(
+    ui: &Ui,
+    state: &mut UiState,
+    player: &mut Player,
+    game: &mut Game,
+    input: &Input,
+    settings: &mut RenderSettings,
+) -> Stepped {
+    let mut out = Stepped::default();
+    // Kept even with no screens, for UI files a reload brings.
+    if let Some([w, h]) = input.resize {
+        state.size = (w as usize, h as usize);
+    }
+    if ui.is_empty() {
+        out.events = game::advance(player, game, input, settings);
+        return out;
+    }
+    let mut left = *input;
+    (left.ui, left.pointer, left.resize) = (0, None, None);
+    const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
+    let taken: &[Key] = match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
+        Some(InputMode::Ui) => {
+            // The game gets nothing: no keys, no mouse turns, no toggles (G, P, F...).
+            left = left.without_presses();
+            left.turn = [0, 0];
+            &Key::ALL
+        }
+        Some(InputMode::Both) => &ARROWS,
+        _ => &[],
+    };
+    // A key the UI took stays taken until it is let go, so the Space that
+    // pressed Play doesn't also jump in the step after the menu closes.
+    for key in Key::ALL {
+        let bit = 1 << key as u16;
+        if !input.is_held(key) {
+            state.taken &= !bit;
+            continue;
+        }
+        if taken.contains(&key) {
+            state.taken |= bit;
+        }
+        if state.taken & bit != 0 {
+            left = left.release(key);
+        }
+    }
+    keys(ui, state, input, &Values::of(game), &mut out);
+    if !state.pauses(ui) {
+        out.events = game::advance(player, game, &left, settings);
+    }
+    out
+}
+
+/// The UI's part of a step: the mouse, Escape, the arrows, Enter.
+fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut Stepped) {
+    let laid = |state: &UiState| layout(ui, state, state.size, values);
+    if let (Some(at), Some(s)) = (input.pointer, state.input_screen(ui)) {
+        let rects = laid(state);
+        let inside = |b: &usize| {
+            let [x0, y0, x1, y1] = rects[*b].rect;
+            (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+        };
+        if let Some(b) = ui.buttons(s).find(inside) {
+            if state.focus[s] != Some(b) {
+                state.focus[s] = Some(b);
+                out.ui.push(format!("focus {}", ui.nodes[b].path));
+            }
+            if input.is_ui_pressed(UiKey::Click) {
+                press(ui, state, b, out);
+            }
+        }
+    }
+    if input.is_ui_pressed(UiKey::Back) {
+        if let Some(s) = state.back_screen(ui) {
+            let actions = match &ui.screen_node(s).back {
+                none if none.is_empty() => vec![Action::Back],
+                some => some.clone(),
+            };
+            for action in &actions {
+                run(ui, state, action, s, out);
+            }
+        }
+    }
+    let Some(s) = state.input_screen(ui) else { return };
+    for (key, side) in
+        [(UiKey::Up, Side::Up), (UiKey::Down, Side::Down), (UiKey::Left, Side::Left), (UiKey::Right, Side::Right)]
+    {
+        if !input.is_ui_pressed(key) {
+            continue;
+        }
+        let to = match state.focus[s] {
+            None => ui.buttons(s).next(),
+            Some(from) => ui.neighbour(from, side).or_else(|| nearest(ui, &laid(state), s, from, side)),
+        };
+        if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
+            state.focus[s] = Some(to);
+            out.ui.push(format!("focus {}", ui.nodes[to].path));
+        }
+    }
+    if input.is_ui_pressed(UiKey::Accept) {
+        if let Some(b) = state.focus[s] {
+            press(ui, state, b, out);
+        }
+    }
+}
+
+/// The nearest button of screen `s` from `from` towards `side`.
+fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> Option<usize> {
+    let middle = |i: usize| {
+        let [x0, y0, x1, y1] = laid[i].rect;
+        ((x0 + x1) as i64, (y0 + y1) as i64) // twice the middle: whole numbers
+    };
+    let (fx, fy) = middle(from);
+    let score = |b: usize| {
+        let (x, y) = middle(b);
+        let (along, across) = match side {
+            Side::Up => (fy - y, (x - fx).abs()),
+            Side::Down => (y - fy, (x - fx).abs()),
+            Side::Left => (fx - x, (y - fy).abs()),
+            Side::Right => (x - fx, (y - fy).abs()),
+        };
+        (along > 0).then_some(along + 2 * across)
+    };
+    ui.buttons(s).filter(|&b| b != from).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
+}
+
+fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped) {
+    out.ui.push(format!("pressed {}", ui.nodes[b].path));
+    for action in &ui.nodes[b].press {
+        run(ui, state, action, ui.nodes[b].screen, out);
+    }
+}
+
+/// Runs `action`, which came from screen `from`.
+fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Stepped) {
+    let shown = |state: &UiState, s: usize| state.stack.contains(&s);
+    match action {
+        Action::Show(name) | Action::Hide(name) | Action::Toggle(name) => {
+            let Some(s) = ui.screen(name) else { return };
+            let show = match action {
+                Action::Show(_) => true,
+                Action::Hide(_) => false,
+                _ => !shown(state, s),
+            };
+            if show {
+                state.show(ui, s);
+                out.ui.push(format!("show {name}"));
+            } else if shown(state, s) {
+                state.hide(s);
+                out.ui.push(format!("hide {name}"));
+            }
+        }
+        Action::Back => {
+            state.hide(from);
+            out.ui.push(format!("hide {}", ui.screen_node(from).path));
+        }
+        Action::Pause => state.paused = true,
+        Action::Resume | Action::Restart => {
+            state.paused = false;
+            for s in state.stack.clone().into_iter().filter(|&s| ui.screen_node(s).pause) {
+                state.hide(s);
+                out.ui.push(format!("hide {}", ui.screen_node(s).path));
+            }
+            if *action == Action::Restart {
+                out.requests.push(Request::Restart);
+            }
+        }
+        Action::Quit => out.requests.push(Request::Quit),
+        Action::Level(path) => out.requests.push(Request::Level(ui.screen_node(from).dir.join(path))),
+        Action::TextSize { percent, relative } => {
+            let (lo, hi) = TEXT_SIZES;
+            let wanted = if *relative { state.text_size as i32 + percent } else { *percent };
+            state.text_size = wanted.clamp(lo, hi) as u16;
+        }
+    }
+}

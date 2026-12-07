@@ -1,0 +1,405 @@
+//! Where every element goes on a picture of a given size. No constraint
+//! solver: one pass up (each element's natural size: its text, or its
+//! children in a row or column, plus padding and gaps, unless `width` or
+//! `height` fixes it; screens too) and one pass down (a screen at its anchor; each
+//! container hands its children their natural size along its direction plus
+//! a `grow` share of the spare room, and across it either all of it
+//! (`stretch`, the default) or their natural size at the start, center or end).
+//!
+//! Sizes are worked out in pixels of 1920x1080 and turned into the picture's
+//! pixels by one factor per screen (its height over 1080, or its width over
+//! 1920 with `scale width`), each edge rounded to the nearest pixel, so
+//! neighbours never gap or overlap. Text is measured at its final pixel size
+//! (times the text-size setting) and placed on whole pixels. Sizes count
+//! `{fps}` as three digits whatever it shows, so only the drawn text moves.
+
+use super::build::{Node, Ui};
+use super::state::UiState;
+use super::text_adapter;
+use super::{Align, Direction, Kind, AUTHORED};
+
+/// The game values a label can show (the list in the module notes).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Values {
+    pub score: u32,
+    /// Steps the game has taken (60 a second): `{time}`.
+    pub steps: u64,
+    pub coins_left: usize,
+    pub fps: u32,
+}
+
+/// Where one element landed on the picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Laid {
+    /// Pixels: columns `x0..x1`, rows `y0..y1`.
+    pub rect: [i32; 4],
+    /// Its label with the values filled in.
+    pub text: Option<String>,
+    /// The text's size in pixels and its top-left corner.
+    pub text_px: f32,
+    pub text_at: (i32, i32),
+    /// Its screen is shown.
+    pub visible: bool,
+}
+
+/// The `{fps}` sizes are measured with: room for three digits.
+pub const FPS_ROOM: u32 = 999;
+
+/// The size an image has when nothing sets one.
+const IMAGE_SIZE: f32 = 64.0;
+
+/// Every node of `ui` laid out on a `size` picture, with `state`'s text size.
+pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -> Vec<Laid> {
+    let mut out = vec![Laid::default(); ui.nodes.len()];
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    for (s, &root) in ui.screens.iter().enumerate() {
+        let screen = &ui.nodes[root];
+        let f = if screen.scale_width { w / AUTHORED.0 } else { h / AUTHORED.1 };
+        let pass = Pass { ui, f, text_scale: state.text_size as f32 / 100.0, values, state };
+        let canvas = (w / f, h / f);
+        let (bw, bh) = pass.natural(root);
+        let (ax, ay) = screen.anchor.0.fraction();
+        let x = canvas.0 * ax + screen.anchor.1 - bw * ax;
+        let y = canvas.1 * ay + screen.anchor.2 - bh * ay;
+        let visible = state.stack.contains(&s);
+        pass.place(root, [x, y, x + bw, y + bh], &mut out);
+        for (i, laid) in out.iter_mut().enumerate() {
+            if ui.nodes[i].screen == s {
+                laid.visible = visible;
+            }
+        }
+    }
+    out
+}
+
+/// The label with its values filled in.
+pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
+    let seconds = values.steps / crate::control::STEPS_PER_SECOND as u64;
+    label
+        .replace("{score}", &values.score.to_string())
+        .replace("{time}", &format!("{}:{:02}", seconds / 60, seconds % 60))
+        .replace("{coins_left}", &values.coins_left.to_string())
+        .replace("{fps}", &values.fps.to_string())
+        .replace("{text_size}", &format!("{text_size}%"))
+}
+
+struct Pass<'a> {
+    ui: &'a Ui,
+    /// Picture pixels per 1920x1080 pixel.
+    f: f32,
+    text_scale: f32,
+    values: &'a Values,
+    state: &'a UiState,
+}
+
+impl Pass<'_> {
+    fn px(&self, v: f32) -> i32 {
+        (v * self.f).round() as i32
+    }
+
+    /// The text of `node` and its size in picture pixels. `sizing`: as it
+    /// counts for sizes, with `{fps}` always [`FPS_ROOM`], so the frame rate
+    /// (which only the window knows) never moves anything: the mouse hits
+    /// what is drawn, and a replay hits the same.
+    fn text(&self, node: &Node, sizing: bool) -> Option<(String, f32, (i32, i32))> {
+        let label = node.label.as_ref()?;
+        let room = Values { fps: FPS_ROOM, ..*self.values };
+        let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
+        let px = node.size * self.f * self.text_scale;
+        let font = node.font.map(|f| &self.ui.fonts[f]);
+        let measured = text_adapter::measure(&self.ui.blocks, font, px, &text);
+        Some((text, px, measured))
+    }
+
+    /// Width and height `i` wants, in 1920x1080 pixels.
+    fn natural(&self, i: usize) -> (f32, f32) {
+        let node = &self.ui.nodes[i];
+        let [t, r, b, l] = node.padding;
+        let content = match node.kind {
+            Kind::Text | Kind::Button => {
+                self.text(node, true).map_or((0.0, 0.0), |(_, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
+            }
+            Kind::Image => (IMAGE_SIZE, IMAGE_SIZE),
+            Kind::Screen | Kind::Panel => {
+                let column = node.layout == Direction::Column;
+                let sizes: Vec<(f32, f32)> = node
+                    .children
+                    .iter()
+                    .map(|&c| {
+                        let (w, h) = self.natural(c);
+                        if column {
+                            (h, w)
+                        } else {
+                            (w, h)
+                        }
+                    })
+                    .collect();
+                let gaps = node.gap * sizes.len().saturating_sub(1) as f32;
+                let grows = node.children.iter().map(|&c| self.ui.nodes[c].grow);
+                let sum = match node.share_whole {
+                    // Room for every growing child to get its share at its own natural size.
+                    true => {
+                        let per_grow = sizes
+                            .iter()
+                            .zip(grows.clone())
+                            .filter(|(_, g)| *g > 0.0)
+                            .map(|(s, g)| s.0 / g)
+                            .fold(0.0, f32::max);
+                        sizes.iter().zip(grows).map(|(s, g)| if g > 0.0 { per_grow * g } else { s.0 }).sum::<f32>()
+                    }
+                    false => sizes.iter().map(|s| s.0).sum::<f32>(),
+                };
+                let max = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
+                match node.layout {
+                    Direction::Column => (max, sum + gaps),
+                    Direction::Row => (sum + gaps, max),
+                }
+            }
+        };
+        let padded = match node.kind {
+            Kind::Image => content,
+            _ => (content.0 + l + r, content.1 + t + b),
+        };
+        (node.width.unwrap_or(padded.0).max(node.min[0]), node.height.unwrap_or(padded.1).max(node.min[1]))
+    }
+
+    /// Puts `i` at `rect` (1920x1080 pixels: x0, y0, x1, y1), then its children.
+    fn place(&self, i: usize, rect: [f32; 4], out: &mut [Laid]) {
+        let node = &self.ui.nodes[i];
+        let [t, r, b, l] = node.padding;
+        let pixels = [self.px(rect[0]), self.px(rect[1]), self.px(rect[2]), self.px(rect[3])];
+        out[i].rect = pixels;
+        if let Some((text, px, (tw, th))) = self.text(node, false) {
+            let inner =
+                [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];
+            let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };
+            let x = match node.align.unwrap_or(default) {
+                Align::Start | Align::Stretch => inner[0],
+                Align::Center => inner[0] + (inner[2] - inner[0] - tw).div_euclid(2),
+                Align::End => inner[2] - tw,
+            };
+            let y = inner[1] + (inner[3] - inner[1] - th).div_euclid(2);
+            (out[i].text, out[i].text_px, out[i].text_at) = (Some(text), px, (x, y));
+        }
+        if !node.kind.holds() || node.children.is_empty() {
+            return;
+        }
+        let inner = [rect[0] + l, rect[1] + t, rect[2] - r, rect[3] - b];
+        let column = node.layout == Direction::Column;
+        let (main_len, cross_len) = match column {
+            true => (inner[3] - inner[1], inner[2] - inner[0]),
+            false => (inner[2] - inner[0], inner[3] - inner[1]),
+        };
+        let sizes: Vec<(f32, f32)> = node
+            .children
+            .iter()
+            .map(|&c| {
+                let (w, h) = self.natural(c);
+                if column {
+                    (h, w)
+                } else {
+                    (w, h)
+                }
+            })
+            .collect();
+        let gaps = node.gap * (sizes.len() - 1) as f32;
+        let grow: f32 = node.children.iter().map(|&c| self.ui.nodes[c].grow).sum();
+        // What growing children split: the room left over, or with `share whole`
+        // everything but the gaps and the children that don't grow.
+        let counted = |(s, &c): (&(f32, f32), &usize)| match node.share_whole && self.ui.nodes[c].grow > 0.0 {
+            true => 0.0,
+            false => s.0,
+        };
+        let spare = (main_len - gaps - sizes.iter().zip(&node.children).map(counted).sum::<f32>()).max(0.0);
+        let mains = self.split(node, &sizes, spare, grow);
+        let mut at = if column { inner[1] } else { inner[0] };
+        for ((&c, &(_, cross)), &main) in node.children.iter().zip(&sizes).zip(&mains) {
+            let child = &self.ui.nodes[c];
+            let fixed_cross = if column { child.width } else { child.height };
+            let (cross_at, cross) = match node.align.unwrap_or(Align::Stretch) {
+                Align::Stretch if fixed_cross.is_none() => (0.0, cross_len),
+                Align::Start | Align::Stretch => (0.0, cross),
+                Align::Center => ((cross_len - cross) / 2.0, cross),
+                Align::End => (cross_len - cross, cross),
+            };
+            let child_rect = match column {
+                true => [inner[0] + cross_at, at, inner[0] + cross_at + cross, at + main],
+                false => [at, inner[1] + cross_at, at + main, inner[1] + cross_at + cross],
+            };
+            self.place(c, child_rect, out);
+            at += main + node.gap;
+        }
+    }
+
+    /// Each child's main length: its natural size plus its part of `spare` by
+    /// `grow`. With `share whole` a growing child gets its part of `spare`
+    /// alone, but never less than its natural size (which holds its min-width or
+    /// min-height): such a child keeps its natural size and the others split
+    /// what is left, again by grow, until every part fits.
+    fn split(&self, node: &Node, sizes: &[(f32, f32)], spare: f32, grow: f32) -> Vec<f32> {
+        let grows: Vec<f32> = node.children.iter().map(|&c| self.ui.nodes[c].grow).collect();
+        if !node.share_whole {
+            return sizes
+                .iter()
+                .zip(&grows)
+                .map(|(s, &g)| s.0 + if grow > 0.0 { spare * g / grow } else { 0.0 })
+                .collect();
+        }
+        let mut fixed = vec![false; sizes.len()];
+        loop {
+            let open = |i: usize| grows[i] > 0.0 && !fixed[i];
+            let (mut pool, mut total) = (spare, 0.0);
+            for i in 0..sizes.len() {
+                match open(i) {
+                    true => total += grows[i],
+                    false if grows[i] > 0.0 => pool -= sizes[i].0,
+                    false => {}
+                }
+            }
+            let part = |i: usize| pool * grows[i] / total;
+            let short: Vec<usize> = (0..sizes.len()).filter(|&i| open(i) && part(i) < sizes[i].0).collect();
+            if short.is_empty() {
+                return (0..sizes.len()).map(|i| if open(i) { part(i) } else { sizes[i].0 }).collect();
+            }
+            for i in short {
+                fixed[i] = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::parse;
+
+    fn lay(text: &str, size: (usize, usize)) -> (Ui, Vec<Laid>) {
+        let (file, problems) = parse(text);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        let ui = Ui::build(&[("t.ui".to_string(), file)]);
+        let state = UiState::start(&ui);
+        let laid = layout(&ui, &state, size, &Values::default());
+        (ui, laid)
+    }
+
+    fn rect(ui: &Ui, laid: &[Laid], path: &str) -> [i32; 4] {
+        laid[ui.find(path).unwrap()].rect
+    }
+
+    const MENU: &str = "lumel ui 1\nscreen m\n  anchor top-left 100 50\n  width 400\n  height 300\n  padding 10\n  \
+        gap 20\n  shown\npanel m/a\n  height 50\npanel m/b\n  height 30\n  grow 1\npanel m/c\n  width 100\n  \
+        height 40\n  grow 3\n";
+
+    #[test]
+    fn share_whole_splits_the_whole_row_by_grow_and_fits_the_widest() {
+        // Two growing panels of natural widths 100 and 40, a fixed 30 one, gaps of 10.
+        let row = "lumel ui 1\nscreen s\n  anchor top-left\n  layout row\n  gap 10\n  share whole\n  shown\n\
+            panel s/a\n  width 100\n  height 20\n  grow 1\npanel s/b\n  width 40\n  height 20\n  grow 1\n\
+            panel s/c\n  width 30\n  height 20\n";
+        let (ui, laid) = lay(row, (1920, 1080));
+        // The row fits each growing panel at the widest one's share: 100 + 100 + 30 + 2 gaps = 250.
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 250, 20]);
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 100, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [110, 0, 210, 20], "equal to a, not 40 + a share of the spare");
+        assert_eq!(rect(&ui, &laid, "s/c"), [220, 0, 250, 20], "not growing: its own width");
+        // In a wider row they still come out equal: (400 - 30 - 20) / 2 = 175 each.
+        let (ui, laid) = lay(&row.replace("  share whole\n", "  share whole\n  width 400\n"), (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 175, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [185, 0, 360, 20]);
+        // `share spare` (the default) keeps natural sizes plus equal spare: 100 + 50, 40 + 50.
+        let (ui, laid) = lay(&row.replace("  share whole\n", "  width 290\n"), (1920, 1080));
+        assert_eq!((rect(&ui, &laid, "s/a"), rect(&ui, &laid, "s/b")), ([0, 0, 150, 20], [160, 0, 250, 20]));
+    }
+
+    #[test]
+    fn share_whole_never_cuts_a_child_below_its_natural_size() {
+        // An equal half of 400 is 200, but a is at least 300: it keeps 300, b gets the rest.
+        let row = "lumel ui 1\nscreen s\n  anchor top-left\n  layout row\n  width 400\n  share whole\n  shown\n\
+            panel s/a\n  min-width 300\n  height 20\n  grow 1\npanel s/b\n  height 20\n  grow 1\n";
+        let (ui, laid) = lay(row, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 300, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [300, 0, 400, 20]);
+        // Three children, one held: the other two split what is left equally.
+        let three = row.replace("width 400", "width 700") + "panel s/c\n  height 20\n  grow 1\n";
+        let (ui, laid) = lay(&three, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 300, 20]);
+        assert_eq!((rect(&ui, &laid, "s/b"), rect(&ui, &laid, "s/c")), ([300, 0, 500, 20], [500, 0, 700, 20]));
+    }
+
+    #[test]
+    fn min_sizes_hold_until_the_content_is_bigger() {
+        let text = "lumel ui 1\nscreen s\n  anchor top-left\n  min-width 300\n  min-height 50\n  shown\n\
+            panel s/a\n  width 120\n  height 80\n";
+        let (ui, laid) = lay(text, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 300, 80], "300 wide at least; 80 tall from its child");
+        let (ui, laid) = lay(&text.replace("width 120", "width 420"), (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 420, 80], "wider content grows it, never clipped");
+    }
+
+    #[test]
+    fn a_column_stacks_its_children_and_shares_spare_room_by_grow() {
+        let (ui, laid) = lay(MENU, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "m"), [100, 50, 500, 350]);
+        // Inside: 60..490 across, 60..340 down. Children 50 + 30 + 40 + two gaps of 20 = 160; spare 120.
+        assert_eq!(rect(&ui, &laid, "m/a"), [110, 60, 490, 110], "stretched across");
+        assert_eq!(rect(&ui, &laid, "m/b"), [110, 130, 490, 190], "30 + a quarter of 120");
+        assert_eq!(rect(&ui, &laid, "m/c"), [110, 210, 210, 340], "40 + three quarters; its own width");
+        assert!(laid.iter().all(|l| l.visible));
+    }
+
+    #[test]
+    fn the_scale_follows_the_height_and_rounds_each_edge() {
+        let (ui, laid) = lay(MENU, (1280, 720));
+        // Two thirds of each number above, each edge rounded.
+        assert_eq!(rect(&ui, &laid, "m"), [67, 33, 333, 233]);
+        assert_eq!(rect(&ui, &laid, "m/b"), [73, 87, 327, 127]);
+        let wide = MENU.replace("  shown\n", "  shown\n  scale width\n");
+        let (ui, laid) = lay(&wide, (960, 1080));
+        assert_eq!(rect(&ui, &laid, "m"), [50, 25, 250, 175], "half, from the width");
+    }
+
+    #[test]
+    fn anchors_place_a_screen_on_any_of_nine_points() {
+        for (point, wanted) in [
+            ("top-left", [0, 0, 200, 100]),
+            ("center", [860, 490, 1060, 590]),
+            ("bottom-right", [1720, 980, 1920, 1080]),
+            ("top 0 30", [860, 30, 1060, 130]),
+            ("left -10 0", [-10, 490, 190, 590]),
+        ] {
+            let text = format!("lumel ui 1\nscreen s\n  anchor {point}\n  width 200\n  height 100\n");
+            let (ui, laid) = lay(&text, (1920, 1080));
+            assert_eq!(rect(&ui, &laid, "s"), wanted, "{point}");
+            assert!(!laid[0].visible, "not shown");
+        }
+        // A wider picture than 16:9 keeps the height's scale: the canvas is wider.
+        let (ui, laid) = lay("lumel ui 1\nscreen s\n  anchor right\n  width 200\n  height 100\n", (2560, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [2360, 490, 2560, 590]);
+    }
+
+    #[test]
+    fn a_row_with_text_sizes_to_its_text_and_aligns_across() {
+        let text = "lumel ui 1\nfont f levels/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  width 1000\n  \
+            height 100\n  layout row\n  align center\n  font f\n  size 14\ntext s/a\n  label \"AB\"\nbutton s/b\n  \
+            label \"C\"\n  padding 5\n";
+        let (ui, laid) = lay(text, (1920, 1080));
+        // Each text is as big as the font says at 14 px; centred across the 100 high row.
+        let (aw, ah) = text_adapter::measure(&ui.blocks, Some(&ui.fonts[0]), 14.0, "AB");
+        let (cw, ch) = text_adapter::measure(&ui.blocks, Some(&ui.fonts[0]), 14.0, "C");
+        assert!(aw > cw && cw > 0 && ah == ch && ah > 0, "{aw}x{ah} {cw}x{ch}");
+        let middle = |h: i32| ((100 - h) as f32 / 2.0).round() as i32; // edges round to the nearest pixel
+        let top = middle(ah);
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, top, aw, top + ah]);
+        assert_eq!(laid[ui.find("s/a").unwrap()].text_at, (0, top));
+        // "C" plus 5 all round, right after "AB", centred across.
+        let top = middle(ch + 10);
+        assert_eq!(rect(&ui, &laid, "s/b"), [aw, top, aw + cw + 10, top + ch + 10]);
+        assert_eq!(laid[ui.find("s/b").unwrap()].text_at, (aw + 5, top + 5));
+    }
+
+    #[test]
+    fn values_fill_in() {
+        let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144 };
+        assert_eq!(fill("{score} {time} {coins_left} {fps} {text_size}", &v, 150), "7 1:15 3 144 150%");
+    }
+}

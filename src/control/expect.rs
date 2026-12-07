@@ -13,6 +13,11 @@
 //! expect near NAME R    the eyes are within R metres of NAME itself (what the
 //!                       walking body collides with, or its turned box)
 //! expect standing-on NAME   the walking body stands on NAME
+//! expect focus PATH     the UI button PATH has the focus (keys go to it)
+//! expect visible PATH   the UI screen or element PATH is shown
+//! expect hidden PATH    the UI screen or element PATH is not shown
+//! expect text PATH "TEXT"   the UI element PATH shows TEXT (values filled in;
+//!                       runs of spaces in TEXT read as one)
 //! ```
 
 /// One thing a script expects.
@@ -26,6 +31,10 @@ pub enum Expect {
     InAir,
     Near(String, f32),
     StandingOn(String),
+    Focus(String),
+    Visible(String),
+    Hidden(String),
+    Text(String, String),
 }
 
 /// An [`Expect`] and the step it is checked at (0 = before the first frame).
@@ -46,6 +55,10 @@ impl std::fmt::Display for Expect {
             Expect::InAir => write!(f, "expect in-air"),
             Expect::Near(name, r) => write!(f, "expect near {name} {r}"),
             Expect::StandingOn(name) => write!(f, "expect standing-on {name}"),
+            Expect::Focus(path) => write!(f, "expect focus {path}"),
+            Expect::Visible(path) => write!(f, "expect visible {path}"),
+            Expect::Hidden(path) => write!(f, "expect hidden {path}"),
+            Expect::Text(path, text) => write!(f, "expect text {path} \"{text}\""),
         }
     }
 }
@@ -53,8 +66,8 @@ impl std::fmt::Display for Expect {
 impl Expect {
     /// The words after `expect`.
     pub fn parse(args: &[&str]) -> Result<Expect, String> {
-        let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R \
-                     or standing-on NAME";
+        let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
+                     standing-on NAME, focus PATH, visible PATH, hidden PATH or text PATH \"TEXT\"";
         let Some((what, rest)) = args.split_first() else { return Err(usage.into()) };
         Ok(match (what.to_ascii_lowercase().as_str(), rest) {
             ("score", [n]) => {
@@ -74,6 +87,15 @@ impl Expect {
                 Expect::Near(name.join(" "), r)
             }
             ("standing-on", name) if !name.is_empty() => Expect::StandingOn(name.join(" ")),
+            ("focus", [path]) => Expect::Focus(path.to_string()),
+            ("visible", [path]) => Expect::Visible(path.to_string()),
+            ("hidden", [path]) => Expect::Hidden(path.to_string()),
+            ("text", [path, text @ ..]) if !text.is_empty() => {
+                let text = text.join(" ");
+                let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
+                let inside = inside.ok_or_else(|| format!("expect text needs the text in quotes, got '{text}'"))?;
+                Expect::Text(path.to_string(), inside.to_string())
+            }
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -94,6 +116,11 @@ mod tests {
             "expect in-air",
             "expect near red door 1.5",
             "expect standing-on moving platform",
+            "expect focus pause/resume",
+            "expect visible pause",
+            "expect hidden menu/list/play",
+            "expect text hud/score \"Score: 3\"",
+            "expect text hud/empty \"\"",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -105,6 +132,8 @@ mod tests {
             (&["near", "door"], "near NAME R"),
             (&["near", "door", "-1"], "distance in metres"),
             (&["standing-on"], "standing-on NAME"),
+            (&["text", "hud/score", "Score"], "in quotes"),
+            (&["focus", "a", "b"], "focus PATH"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

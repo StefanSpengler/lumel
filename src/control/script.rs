@@ -21,14 +21,20 @@
 //! turn RIGHT UP N               turn by these degrees, spread evenly over N frames
 //! hold KEY... turn RIGHT UP N   both at once
 //! press KEY                     flip a setting on the next frame: F shadows,
-//!                               T anti-aliasing, V view, B boxes, P pause, G walk or fly
+//!                               T anti-aliasing, V view, B boxes, P pause, G walk or fly;
+//!                               or a menu key: up down left right enter (or space) escape click
+//! mouse X Y                     the mouse moves to pixel X Y on the next frame (menus: hover)
+//! click PATH                    on the next frame, click the middle of the UI element PATH
+//! ui FILE.ui                    also run this UI file, relative to the script (optional, at the top)
+//! ui-state ...                  the UI's state at the start (recordings: `ui::UiState::to_words`)
 //! expect ...                    what must be true here (see `expect`): score N, gone NAME,
 //!                               exists NAME, at-start, on-ground, in-air,
-//!                               near NAME R, standing-on NAME
+//!                               near NAME R, standing-on NAME, focus PATH, visible PATH,
+//!                               hidden PATH, text PATH "TEXT"
 //! ```
 
 use super::expect::{Expect, Expectation};
-use super::{Input, Key, Mode, Toggle, Walker};
+use super::{Input, Key, Mode, Toggle, UiKey, Walker};
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::render::{RenderSettings, View};
@@ -60,6 +66,12 @@ pub struct Script {
     pub steps: Vec<Input>,
     /// What must be true after a number of steps, in script order.
     pub expects: Vec<Expectation>,
+    /// UI files to run besides the level's, as written (relative to the script's folder).
+    pub ui: Vec<String>,
+    /// The UI's state at the start, as words (`None`: the files' own start).
+    pub ui_state: Option<String>,
+    /// `click PATH` lines: the step whose input clicks, and the element.
+    pub clicks: Vec<(usize, String)>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -128,6 +140,8 @@ impl Script {
                 "shadows",
                 "antialias",
                 "boxes",
+                "ui",
+                "ui-state",
             ];
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
@@ -207,15 +221,48 @@ impl Script {
                     } = Some(on);
                 }
                 "press" => {
-                    let key = one("one key: F, T, V, B, P or G")?;
-                    let toggle = Toggle::from_key_name(key)
-                        .ok_or_else(|| at(format!("press needs F, T, V, B, P or G, got '{key}'")))?;
-                    if pending.is_pressed(toggle) {
-                        return Err(at(format!("{key} is already pressed for the next frame; put 'wait 1' between")));
+                    let key = one("one key: F, T, V, B, P or G, or a menu key")?;
+                    let again = || at(format!("{key} is already pressed for the next frame; put 'wait 1' between"));
+                    match (Toggle::from_key_name(key), UiKey::from_name(key)) {
+                        (Some(toggle), _) if pending.is_pressed(toggle) => return Err(again()),
+                        (Some(toggle), _) => pending = pending.press(toggle),
+                        (None, Some(k)) if pending.is_ui_pressed(k) => return Err(again()),
+                        (None, Some(k)) => pending = pending.press_ui(k),
+                        (None, None) => {
+                            return Err(at(format!(
+                                "press needs F, T, V, B, P or G, or a menu key (up, down, left, right, enter, \
+                                 space, escape, click), got '{key}'"
+                            )))
+                        }
                     }
-                    pending = pending.press(toggle);
                     last_press_line = Some(number);
                 }
+                "mouse" => {
+                    let [x, y] = args else { return Err(at("mouse needs X Y in pixels".into())) };
+                    let n = |s: &str| s.parse::<i16>().map_err(|_| at(format!("mouse needs whole pixels, got '{s}'")));
+                    pending.pointer = Some([n(x)?, n(y)?]);
+                    last_press_line = Some(number);
+                }
+                "ui-size" => {
+                    let [w, h] = args else { return Err(at("ui-size needs WIDTH HEIGHT in pixels".into())) };
+                    let n = |s: &str| {
+                        s.parse::<u16>()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| at(format!("ui-size needs pixels, got '{s}'")))
+                    };
+                    pending.resize = Some([n(w)?, n(h)?]);
+                    last_press_line = Some(number);
+                }
+                "click" => {
+                    let path = one("one element path, like menu/play")?;
+                    script.clicks.push((script.steps.len(), path.to_string()));
+                    pending = pending.press_ui(UiKey::Click);
+                    last_press_line = Some(number);
+                }
+                "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
+                "ui" => script.ui.push(args.join(" ")),
+                "ui-state" => script.ui_state = Some(args.join(" ")),
                 "expect" => {
                     if last_press_line.is_some() {
                         return Err(at("expect can't come between press and its frame".into()));
@@ -229,16 +276,23 @@ impl Script {
                         return Err(at(format!("the script is longer than {MAX_FRAMES} frames (one hour)")));
                     }
                     for (i, turn) in turns.into_iter().enumerate() {
-                        let pressed = if i == 0 { std::mem::take(&mut pending).pressed } else { 0 };
-                        script.steps.push(Input { pressed, turn, ..held });
+                        let once = if i == 0 { std::mem::take(&mut pending) } else { Input::default() };
+                        script.steps.push(Input {
+                            pressed: once.pressed,
+                            ui: once.ui,
+                            pointer: once.pointer,
+                            resize: once.resize,
+                            turn,
+                            ..held
+                        });
                     }
                     last_press_line = None;
                 }
                 other => {
                     return Err(at(format!(
-                        "unknown command '{other}' (wait, hold, turn, press, expect, world, level, camera, time, \
-                         paused, mode, walk-state, view, shadows, antialias, boxes)"
-                    )))
+                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, expect, world, level, \
+                         camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, ui-state)"
+                )))
                 }
             }
         }

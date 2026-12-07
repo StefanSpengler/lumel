@@ -1,8 +1,9 @@
 //! Plain 2D drawing on `0x00RRGGBB` pixel buffers: lines, filled rectangles,
 //! number labels and pasting one picture into another. Debug overlays and
-//! filmstrips draw with this. Imports nothing from the rest of the crate.
+//! filmstrips draw with this (and UI text, until real fonts join). Imports
+//! nothing from the rest of the crate.
 
-mod font;
+pub mod font;
 
 /// A pixel buffer to draw on, row by row from the top-left. Drawing outside
 /// it is clipped, never a panic.

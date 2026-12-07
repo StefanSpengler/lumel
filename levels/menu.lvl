@@ -1,0 +1,56 @@
+# A start menu, a HUD and a pause menu, all made in UI files (menu.ui,
+# hud.ui): Play, Options with a text size, Quit; Escape pauses. Walk ahead to
+# collect the three coins. A run through all of it: menu-run.txt.
+lumel level 1
+start 0 1.6 8 0 -8
+player walk
+ui menu.ui
+ui hud.ui
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 16 1 16
+  color 0.3 0.45 0.32
+
+object coin 1
+  shape ring
+  at 0 1 4
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  spin 0 2 0
+  collectible
+
+object coin 2
+  shape ring
+  at 0 1 1
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  spin 0 2 0
+  collectible
+
+object coin 3
+  shape ring
+  at 0 1 -2
+  size 0.3
+  turn 90 0 0
+  color 0.95 0.58 0.1
+  shiny 1.5 60
+  spin 0 2 0
+  collectible
+
+object tower
+  shape box
+  at -4 1.5 -6
+  size 2 3 2
+  color 0.62 0.62 0.7
+
+object ball
+  shape ball
+  at 4 1 -5
+  color 0.8 0.3 0.28
+  shiny 1 40

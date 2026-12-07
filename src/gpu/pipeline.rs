@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 12] = [
+pub const SHADERS: [(&str, &[u8]); 18] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -27,7 +27,18 @@ pub const SHADERS: [(&str, &[u8]); 12] = [
     ("ps_fxaa", shader!("ps_fxaa")),
     ("ps_copy", shader!("ps_copy")),
     ("ps_overlay", shader!("ps_overlay")),
+    ("vs_text", shader!("vs_text")),
+    ("ps_text_zero", shader!("ps_text_zero")),
+    ("ps_text_add", shader!("ps_text_add")),
+    ("ps_text", shader!("ps_text")),
+    ("vs_ui", shader!("vs_ui")),
+    ("ps_ui", shader!("ps_ui")),
 ];
+
+/// The bytecode of one entry point in [`SHADERS`].
+pub fn bytecode(entry: &str) -> &'static [u8] {
+    SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1
+}
 
 /// Bytes per scene vertex: position then normal, 3 floats each.
 pub const SCENE_STRIDE: u32 = 24;
@@ -65,11 +76,52 @@ pub struct Pipeline {
     pub depth_empty: DepthState,
     pub depth_off: DepthState,
     pub frame: Buffer,
+    /// UI rectangles (`gpu/ui.rs`): their shaders, layout and alpha blending.
+    pub ui: UiPipeline,
+}
+
+/// What the UI pass binds.
+pub struct UiPipeline {
+    pub vs: VertexShader,
+    pub ps: PixelShader,
+    pub layout: InputLayout,
+    /// `src * a + dst * (1 - a)` on the color; the picture's alpha is not used.
+    pub blend: BlendState,
+}
+
+/// Bytes per UI vertex: clip position (4 floats) then color with alpha (4 floats).
+pub const UI_STRIDE: u32 = 32;
+
+impl UiPipeline {
+    fn new(device: &Device, code: impl Fn(&str) -> &'static [u8]) -> Result<Self, String> {
+        let elements = [
+            element(b"POSITION\0", 0, FORMAT_R32G32B32A32_FLOAT, 0, 0),
+            element(b"COLOR\0", 0, FORMAT_R32G32B32A32_FLOAT, 0, 16),
+        ];
+        let target = RenderTargetBlendDesc {
+            blend_enable: 1,
+            src_blend: BLEND_SRC_ALPHA,
+            dest_blend: BLEND_INV_SRC_ALPHA,
+            blend_op: BLEND_OP_ADD,
+            src_blend_alpha: BLEND_ONE,
+            dest_blend_alpha: BLEND_ZERO,
+            blend_op_alpha: BLEND_OP_ADD,
+            render_target_write_mask: COLOR_WRITE_ALL,
+        };
+        let mut desc = BlendDesc::default();
+        desc.render_target[0] = target;
+        Ok(UiPipeline {
+            vs: device.vertex_shader(code("vs_ui"))?,
+            ps: device.pixel_shader(code("ps_ui"))?,
+            layout: device.input_layout(&elements, code("vs_ui"))?,
+            blend: device.blend_state(&desc)?,
+        })
+    }
 }
 
 impl Pipeline {
     pub fn new(device: &Device, frame_bytes: usize) -> Result<Self, String> {
-        let code = |entry: &str| SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1;
+        let code = bytecode;
         let vs = |entry: &str| device.vertex_shader(code(entry));
         let ps = |entry: &str| device.pixel_shader(code(entry));
         // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s). Slot 2: UVs.
@@ -117,12 +169,13 @@ impl Pipeline {
             depth_empty: device.depth_state(&depth(true, DEPTH_WRITE_ZERO, COMPARISON_LESS_EQUAL))?,
             depth_off: device.depth_state(&depth(false, DEPTH_WRITE_ZERO, COMPARISON_ALWAYS))?,
             frame: constant_buffer(device, frame_bytes)?,
+            ui: UiPipeline::new(device, code)?,
         })
     }
 }
 
 /// A per-vertex input element; `name` ends with a NUL byte.
-fn element(name: &'static [u8], index: u32, format: u32, slot: u32, offset: u32) -> InputElementDesc {
+pub fn element(name: &'static [u8], index: u32, format: u32, slot: u32, offset: u32) -> InputElementDesc {
     InputElementDesc {
         semantic_name: name.as_ptr() as *const c_char,
         semantic_index: index,

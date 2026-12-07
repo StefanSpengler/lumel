@@ -225,6 +225,26 @@ impl Context {
         unsafe { com_call!(self.0, 44, fn(u32, *const Viewport) -> (), 1, &vp) }
     }
 
+    /// Copies `area` of subresource 0 of `src` to the same place in subresource 0 of
+    /// `dst` (CopySubresourceRegion, slot 46). Both must have the same format family.
+    pub fn copy_area(&self, dst: &Com, src: &Com, area: &TexelBox) {
+        unsafe {
+            com_call!(
+                self.0,
+                46,
+                fn(*mut c_void, u32, u32, u32, u32, *mut c_void, u32, *const TexelBox) -> (),
+                dst.as_raw(),
+                0,
+                area.left,
+                area.top,
+                0,
+                src.as_raw(),
+                0,
+                area
+            )
+        }
+    }
+
     pub fn copy_resource(&self, dst: &Com, src: &Com) {
         unsafe { com_call!(self.0, 47, fn(*mut c_void, *mut c_void) -> (), dst.as_raw(), src.as_raw()) }
     }

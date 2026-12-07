@@ -1,0 +1,251 @@
+//! Reading the values on one line of a UI file: numbers, colors, labels,
+//! actions and every property, each checked against its range. A bad value
+//! comes back as a [`Bad`]: its problem kind, what is wrong and the fix, as
+//! in level files. Numbers are read straight as `f32`, so written text reads
+//! back exactly.
+
+use super::{Action, Align, Anchor, Direction, InputMode, Prop, Side, TEXT_SIZES, VALUES};
+
+/// Largest size, gap, padding or offset accepted, in pixels at 1920x1080.
+const MAX_PIXELS: f32 = 100_000.0;
+/// Largest text size accepted, in pixels at 1920x1080.
+const MAX_TEXT: f32 = 1000.0;
+
+/// What is wrong with a line: its problem kind, what, and the fix.
+pub(super) type Bad = (&'static str, String, String);
+
+pub(super) fn bad(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> Bad {
+    (kind, what.into(), fix.into())
+}
+
+/// How each keyword is written, for error messages.
+pub(super) fn usage(keyword: &str) -> &'static str {
+    match keyword {
+        "anchor" => {
+            "anchor POINT or anchor POINT X Y (POINT: top-left, top, top-right, left, center, right, \
+                     bottom-left, bottom, bottom-right)"
+        }
+        "scale" => "scale height or scale width",
+        "input" => "input ui, input game or input both",
+        "pause" => "pause on or pause off",
+        "back" | "press" => {
+            "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
+                             level FILE.lvl or text-size N|+N|-N"
+        }
+        "layout" => "layout column or layout row",
+        "width" | "height" | "min-width" | "min-height" | "gap" => "a number of pixels, like 24",
+        "share" => "share spare or share whole",
+        "padding" => "padding N, padding V H or padding T R B L",
+        "align" => "align start, center, end or stretch",
+        "grow" => "grow N (0 or more)",
+        "color" | "focus-color" | "text-color" => "R G B or R G B A (each 0 to 1)",
+        "font" => "font NAME (a font line's name)",
+        "size" => "size PX (above 0, at most 1000)",
+        "label" => "label \"TEXT\" (values like {score} allowed)",
+        "file" => "file FILE.png",
+        "up" | "down" | "left" | "right" => "a button's name or path",
+        _ => "the keyword alone",
+    }
+}
+
+fn wrong(keyword: &str) -> Bad {
+    bad("syntax", format!("this {keyword} line doesn't read"), format!("write it as {keyword} {}", usage(keyword)))
+}
+
+fn number(s: &str) -> Result<f32, Bad> {
+    match s.parse::<f32>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        _ => Err(bad("syntax", format!("'{s}' is not a number"), "write a number like 24")),
+    }
+}
+
+/// `v` if `ok`, else an out-of-range problem saying what `range` it must be in.
+fn limit(v: f32, ok: bool, what: &str, range: &str) -> Result<f32, Bad> {
+    if ok {
+        Ok(v)
+    } else {
+        Err(bad("out_of_range", format!("{what} is {v}, but it must be {range}"), format!("use a value {range}")))
+    }
+}
+
+fn pixels(s: &str, what: &str) -> Result<f32, Bad> {
+    number(s).and_then(|v| limit(v, (0.0..=MAX_PIXELS).contains(&v), what, &format!("from 0 to {MAX_PIXELS}")))
+}
+
+fn color(args: &[&str], keyword: &str) -> Result<[f32; 4], Bad> {
+    let channel = |s: &str| number(s).and_then(|v| limit(v, (0.0..=1.0).contains(&v), "a color", "from 0 to 1"));
+    match args {
+        [r, g, b] => Ok([channel(r)?, channel(g)?, channel(b)?, 1.0]),
+        [r, g, b, a] => Ok([channel(r)?, channel(g)?, channel(b)?, channel(a)?]),
+        _ => Err(wrong(keyword)),
+    }
+}
+
+/// One word from `words`, ignoring case.
+fn pick<T: Copy>(word: &str, words: &[(&str, T)], keyword: &str) -> Result<T, Bad> {
+    words.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map(|&(_, v)| v).ok_or_else(|| wrong(keyword))
+}
+
+/// A one-word name (no spaces, no slashes).
+fn name(args: &[&str], keyword: &str) -> Result<String, Bad> {
+    match args {
+        [n] if !n.contains('/') || matches!(keyword, "up" | "down" | "left" | "right") => Ok(n.to_string()),
+        _ => Err(wrong(keyword)),
+    }
+}
+
+/// A property line: its lowercase keyword and the words after it. `quoted`
+/// is the text between the line's quotes, for `label`.
+pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Result<Prop, Bad> {
+    let alone = |p: Prop| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
+    let one = || match args {
+        [w] => Ok(*w),
+        _ => Err(wrong(keyword)),
+    };
+    let on_off = || pick(one()?, &[("on", true), ("off", false)], keyword);
+    Ok(match keyword {
+        "anchor" => {
+            let anchors = Anchor::ALL.map(|a| (a.name(), a));
+            match args {
+                [p] => Prop::Anchor { point: pick(p, &anchors, keyword)?, x: 0.0, y: 0.0 },
+                [p, x, y] => {
+                    let offset =
+                        |s: &str| number(s).and_then(|v| limit(v, v.abs() <= MAX_PIXELS, "an offset", "within 100000"));
+                    Prop::Anchor { point: pick(p, &anchors, keyword)?, x: offset(x)?, y: offset(y)? }
+                }
+                _ => return Err(wrong(keyword)),
+            }
+        }
+        "scale" => Prop::ScaleWidth(pick(one()?, &[("width", true), ("height", false)], keyword)?),
+        "input" => Prop::Input(pick(
+            one()?,
+            &[("ui", InputMode::Ui), ("game", InputMode::Game), ("both", InputMode::Both)],
+            keyword,
+        )?),
+        "pause" => Prop::Pause(on_off()?),
+        "shown" => alone(Prop::Shown)?,
+        "back" => Prop::Back(action(args)?),
+        "press" => Prop::Press(action(args)?),
+        "layout" => Prop::Layout(pick(one()?, &[("column", Direction::Column), ("row", Direction::Row)], keyword)?),
+        "width" => Prop::Width(pixels(one()?, "a width")?),
+        "height" => Prop::Height(pixels(one()?, "a height")?),
+        "min-width" => Prop::MinWidth(pixels(one()?, "a min-width")?),
+        "min-height" => Prop::MinHeight(pixels(one()?, "a min-height")?),
+        "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),
+        "gap" => Prop::Gap(pixels(one()?, "a gap")?),
+        "padding" => {
+            let p = |s: &str| pixels(s, "padding");
+            Prop::Padding(match args {
+                [a] => [p(a)?; 4],
+                [v, h] => [p(v)?, p(h)?, p(v)?, p(h)?],
+                [t, r, b, l] => [p(t)?, p(r)?, p(b)?, p(l)?],
+                _ => return Err(wrong(keyword)),
+            })
+        }
+        "align" => Prop::Align(pick(
+            one()?,
+            &[("start", Align::Start), ("center", Align::Center), ("end", Align::End), ("stretch", Align::Stretch)],
+            keyword,
+        )?),
+        "grow" => Prop::Grow(number(one()?).and_then(|v| limit(v, (0.0..=1000.0).contains(&v), "grow", "0 to 1000"))?),
+        "color" => Prop::Color(color(args, keyword)?),
+        "focus-color" => Prop::FocusColor(color(args, keyword)?),
+        "text-color" => Prop::TextColor(color(args, keyword)?),
+        "font" => Prop::Font(name(args, keyword)?),
+        "size" => Prop::Size(
+            number(one()?).and_then(|v| limit(v, v > 0.0 && v <= MAX_TEXT, "size", "above 0 and at most 1000"))?,
+        ),
+        "label" => Prop::Label(label(quoted.ok_or_else(|| wrong(keyword))?)?),
+        "file" if !args.is_empty() => Prop::File(args.join(" ")),
+        "file" => return Err(wrong(keyword)),
+        "up" | "down" | "left" | "right" => {
+            let side = Side::ALL.into_iter().find(|s| s.name() == keyword).expect("one of the four");
+            Prop::Neighbour(side, name(args, keyword)?)
+        }
+        other => {
+            let what = format!("unknown property '{other}'");
+            return Err(bad("unknown_property", what, format!("use one of: {}", Prop::KEYWORDS.join(", "))));
+        }
+    })
+}
+
+/// A label's text: every `{value}` must be one of [`VALUES`].
+fn label(text: &str) -> Result<String, Bad> {
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}') else {
+            return Err(bad("syntax", format!("'{{' in \"{text}\" is never closed"), "close it with '}'"));
+        };
+        let value = &rest[open + 1..open + close];
+        if !VALUES.contains(&value) {
+            let what = format!("unknown value '{{{value}}}' in \"{text}\"");
+            return Err(bad("unknown_value", what, format!("use one of: {{{}}}", VALUES.join("}, {"))));
+        }
+        rest = &rest[open + close + 1..];
+    }
+    if rest.contains('}') {
+        return Err(bad("syntax", format!("'}}' in \"{text}\" has no '{{' before it"), "remove it"));
+    }
+    Ok(text.to_string())
+}
+
+/// The words of an action (after `press` or `back`).
+pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
+    let unknown = |what: String| bad("unknown_action", what, format!("use {}", usage("press")));
+    let Some((word, rest)) = args.split_first() else { return Err(unknown("an action is missing".into())) };
+    let word = word.to_ascii_lowercase();
+    let screen = |make: fn(String) -> Action| match rest {
+        [s] if !s.contains('/') => Ok(make(s.to_string())),
+        _ => Err(bad("syntax", format!("{word} needs one screen name"), format!("write it as {word} SCREEN"))),
+    };
+    let alone = |a: Action| match rest {
+        [] => Ok(a),
+        _ => Err(bad("syntax", format!("{word} takes nothing after it"), format!("write it as {word} alone"))),
+    };
+    match word.as_str() {
+        "show" => screen(Action::Show),
+        "hide" => screen(Action::Hide),
+        "toggle" => screen(Action::Toggle),
+        "back" => alone(Action::Back),
+        "pause" => alone(Action::Pause),
+        "resume" => alone(Action::Resume),
+        "restart" => alone(Action::Restart),
+        "quit" => alone(Action::Quit),
+        "level" if !rest.is_empty() => Ok(Action::Level(rest.join(" "))),
+        "level" => Err(bad("syntax", "level needs a level file", "write it as level FILE.lvl")),
+        "text-size" => {
+            let [n] = rest else {
+                return Err(bad("syntax", "text-size needs a percent", "write it as text-size 150, +25 or -25"));
+            };
+            let relative = n.starts_with('+') || n.starts_with('-');
+            let percent: i32 =
+                n.parse().map_err(|_| bad("syntax", format!("'{n}' is not a whole number"), "use 150, +25 or -25"))?;
+            let (lo, hi) = TEXT_SIZES;
+            let ok = if relative { percent.abs() <= hi - lo } else { (lo..=hi).contains(&percent) };
+            if !ok {
+                let what = format!("text-size {n} is out of range");
+                return Err(bad("out_of_range", what, format!("set {lo} to {hi}, or change by at most {}", hi - lo)));
+            }
+            Ok(Action::TextSize { percent, relative })
+        }
+        other => Err(unknown(format!("unknown action '{other}'"))),
+    }
+}
+
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Action::Show(s) => write!(f, "show {s}"),
+            Action::Hide(s) => write!(f, "hide {s}"),
+            Action::Toggle(s) => write!(f, "toggle {s}"),
+            Action::Back => write!(f, "back"),
+            Action::Pause => write!(f, "pause"),
+            Action::Resume => write!(f, "resume"),
+            Action::Restart => write!(f, "restart"),
+            Action::Quit => write!(f, "quit"),
+            Action::Level(path) => write!(f, "level {path}"),
+            Action::TextSize { percent, relative: true } => write!(f, "text-size {percent:+}"),
+            Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
+        }
+    }
+}

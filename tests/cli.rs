@@ -583,6 +583,65 @@ fn the_obby_run_finishes_the_walking_course_with_no_problems() {
 }
 
 #[test]
+fn the_menu_run_goes_through_every_screen_the_same_twice() {
+    let out = lumel(&["check", "levels/menu.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "menu.lvl checks clean");
+    for file in ["levels/menu.ui", "levels/hud.ui"] {
+        let out = lumel(&["check", file]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.contains(r#""errors":0"#), "{file}: {stdout}");
+        assert!(stdout.contains(r#""elements":"#), "{file}: {stdout}");
+    }
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("menu{run}.jsonl"));
+        let out = lumel(&["play", "levels/menu-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(r#""frames":292,"#), "{stdout}");
+        assert!(
+            stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":34,"expects_failed":0,"mode":"walk"}"#),
+            "{stdout}"
+        );
+        let text = std::fs::read_to_string(&trace.0).unwrap();
+        assert!(
+            text.contains(r#""events":["ui pressed menu/play","ui hide menu","ui show hud"]"#),
+            "the trace says what the menu did"
+        );
+        traces.push(text);
+    }
+    assert!(traces[0] == traces[1], "the menu run twice gives the same trace");
+}
+
+#[test]
+fn the_space_that_presses_play_or_resume_does_not_also_jump() {
+    let dir = TempDir::new("menuspace");
+    let level = format!("{}/levels/menu.lvl", env!("CARGO_MANIFEST_DIR"));
+    // Space on Play, held on for 6 steps; then Escape, Space on Resume, held on.
+    let run = format!(
+        "level {level}\nmode walk\nwait 2\npress space\nhold Space 6\nexpect on-ground\nwait 2\npress escape\n\
+         wait 1\nexpect visible pause\npress space\nhold Space 6\nexpect hidden pause\nexpect on-ground\n"
+    );
+    let script = dir.file("run.txt", &run);
+    let out = lumel(&["play", &script]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains(r#""end":[0.00,1.60,8.00]"#), "{stdout}");
+}
+
+#[test]
+fn inspect_lists_the_ui_tree_last_and_show_opens_a_screen() {
+    let out = lumel(&["inspect", "--level", "levels/menu.lvl", "--show", "pause"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.trim_end().ends_with("]}") && stdout.contains(r#","ui":["#), "{stdout}");
+    assert!(stdout.contains(r#""path":"pause/resume","kind":"button""#), "{stdout}");
+    assert!(stdout.contains(r#""focused":true"#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/demo.lvl"]);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(r#""ui""#), "levels without UI print what they did");
+}
+
+#[test]
 fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
     let (script, trace) = (TempFile::new("walk.txt"), TempFile::new("walk.jsonl"));
     // Flies 10 frames, then G: drops to the demo's floor, walks, jumps and lands on it.
@@ -687,4 +746,35 @@ fn missing_obj_file_exits_with_code_1() {
     let out = lumel(&["shot", "x.png", "--obj", "does-not-exist.obj"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't read"));
+}
+
+#[test]
+fn shot_draws_text_in_the_font_it_is_given() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    let (plain, text) = (dir.join(format!("lumel_text_plain_{id}.png")), dir.join(format!("lumel_text_{id}.png")));
+    let base = ["--size", "160x90", "--threads", "2"];
+    let out = lumel(&[&["shot", plain.to_str().unwrap()][..], &base].concat());
+    assert!(out.status.success());
+    let words =
+        ["--text", "Hi AV", "--font", "levels/fonts/strokes.ttf", "--text-size", "24", "--text-color", "ff0000"];
+    let out = lumel(&[&["shot", text.to_str().unwrap()][..], &base, &words].concat());
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json_keys(&String::from_utf8(out.stdout).unwrap()), SHOT_KEYS, "the same line as any shot");
+    let (a, b) =
+        (lumel::png::load(plain.to_str().unwrap()).unwrap(), lumel::png::load(text.to_str().unwrap()).unwrap());
+    std::fs::remove_file(&plain).ok();
+    std::fs::remove_file(&text).ok();
+    let red = b.pixels.iter().filter(|&&p| p == 0xff0000).count();
+    assert!(red > 30, "{red} pure red pixels");
+    let changed = a.pixels.iter().zip(&b.pixels).filter(|(x, y)| x != y).count();
+    assert!(changed < 160 * 90 / 4, "only the text changed: {changed}");
+    // No font: a clear error with usage (2); a font that isn't one: a runtime error (1).
+    let out = lumel(&["shot", "x.png", "--text", "Hi"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--text needs --font FILE.ttf"));
+    let out = lumel(&["shot", "x.png", "--text", "Hi", "--font", "levels/bricks.png"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("levels/bricks.png: this is not a TrueType font file"), "{err}");
 }

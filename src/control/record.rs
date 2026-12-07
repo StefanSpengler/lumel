@@ -46,6 +46,12 @@ impl Script {
                 out += &format!("{name} {}\n", if on { "on" } else { "off" });
             }
         }
+        for file in &self.ui {
+            out += &format!("ui {file}\n");
+        }
+        if let Some(state) = &self.ui_state {
+            out += &format!("ui-state {state}\n");
+        }
         let expects_at = |out: &mut String, step: usize| {
             for e in self.expects.iter().filter(|e| e.step == step) {
                 *out += &format!("{}\n", e.check);
@@ -62,6 +68,15 @@ impl Script {
             let n = (1 + same).min(next_expect - i);
             for toggle in first.pressed_toggles() {
                 out += &format!("press {}\n", toggle.key_name());
+            }
+            if let Some([w, h]) = first.resize {
+                out += &format!("ui-size {w} {h}\n");
+            }
+            if let Some([x, y]) = first.pointer {
+                out += &format!("mouse {x} {y}\n");
+            }
+            for key in first.ui_keys() {
+                out += &format!("press {}\n", key.name());
             }
             let keys: Vec<&str> = plain.held_keys().map(Key::name).collect();
             let mut line = if keys.is_empty() { String::new() } else { format!("hold {} ", keys.join(" ")) };
@@ -244,6 +259,17 @@ mod tests {
         }
         assert_eq!(replay, player, "bit for bit");
         assert_eq!(player.mode, Mode::Fly, "G was pressed and recorded");
+    }
+
+    #[test]
+    fn a_resize_is_written_on_its_step_and_reads_back() {
+        let resized = Input { resize: Some([800, 450]), ..Input::default().hold(Key::W) };
+        let script =
+            Script { steps: vec![Input::default(), resized, Input::default().hold(Key::W)], ..Script::default() };
+        let text = script.to_text();
+        assert!(text.ends_with("wait 1\nui-size 800 450\nhold W 2\n"), "{text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+        assert!(Script::parse("ui-size 0 5\nwait 1").unwrap_err().contains("line 1: ui-size needs pixels"));
     }
 
     #[test]

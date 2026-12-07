@@ -11,6 +11,9 @@
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
 //! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 5. overlay: the boxes and labels, if on
+//! 6. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
+//!
+//! Text goes on afterwards when the caller asks ([`GpuRenderer::draw_text`], `text.rs`).
 //!
 //! The CPU renderer stays the exact reference: the same scene, camera and
 //! settings give a picture within a few levels of it (tests/gpu.rs). Every
@@ -23,8 +26,10 @@ mod meshes;
 mod overlay;
 mod pipeline;
 mod targets;
+mod text;
 mod textures;
 mod timer;
+mod ui;
 
 use crate::camera::Camera;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
@@ -65,7 +70,11 @@ pub struct GpuRenderer {
     cull: bool,
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
+    /// The UI's vertex buffer and its size in bytes ([`GpuRenderer::draw_ui`]).
+    ui: Option<(Buffer, usize)>,
     upload: Option<(Texture2d, ShaderView, u32, u32)>,
+    /// Made the first time text is drawn.
+    text: Option<text::GpuText>,
     adapter: String,
     software: bool,
 }
@@ -119,7 +128,9 @@ impl GpuRenderer {
             textures: GpuTextures::new(&device)?,
             cull: true,
             overlay: None,
+            ui: None,
             upload: None,
+            text: None,
             pipe,
             adapter,
             software,
@@ -307,6 +318,25 @@ impl GpuRenderer {
         Ok(())
     }
 
+    /// Draws text over the output's finished picture (after [`GpuRenderer::render`]
+    /// or [`GpuRenderer::show_pixels`], before [`GpuRenderer::present`]): the
+    /// same pixels as `Renderer::draw_text` (the rule is in `text::draw`).
+    pub fn draw_text(
+        &mut self,
+        glyphs: &mut crate::text::Glyphs,
+        items: &[crate::text::TextDraw],
+    ) -> Result<(), String> {
+        if self.text.is_none() {
+            self.text = Some(text::GpuText::new(&self.device)?);
+        }
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        // The output is always the size of the scene targets (see `resize`).
+        let size = (self.scene_targets.width, self.scene_targets.height);
+        let states = (&self.pipe.cull_none, &self.pipe.depth_off);
+        let text = self.text.as_mut().expect("made above");
+        text.draw(&self.device, &self.ctx, (output.texture(), output.view()), size, states, glyphs, items)
+    }
+
     /// Waits until the window can take another frame (at most 100 ms), so the
     /// next frame starts, and reads input, as late as possible: one frame of
     /// lag, not three. Returns at once for a headless renderer.
@@ -438,6 +468,64 @@ impl GpuRenderer {
         ctx.vs_shader(&self.pipe.vs_overlay);
         ctx.ps_shader(Some(&self.pipe.ps_overlay));
         ctx.draw(overlay::count(vertices), 0);
+        Ok(())
+    }
+}
+
+impl GpuRenderer {
+    /// Draws a UI frame over the picture in the output, its parts in order
+    /// (after [`GpuRenderer::render`] or [`GpuRenderer::show_pixels`], before
+    /// `pixels` or `present`): the same pixels as `ui::draw_frame` on the CPU.
+    pub fn draw_ui(&mut self, frame: &crate::ui::Frame, glyphs: &mut crate::text::Glyphs) -> Result<(), String> {
+        for part in &frame.parts {
+            match part {
+                crate::ui::Part::Panels(quads) => self.draw_ui_panels(quads)?,
+                crate::ui::Part::Text(texts) => {
+                    let items: Vec<crate::text::TextDraw> = texts.iter().map(crate::ui::Text::draw).collect();
+                    self.draw_text(glyphs, &items)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws UI rectangles over the frame in the output, in order, blended
+    /// as `ui::paint` does on the CPU.
+    pub fn draw_ui_panels(&mut self, quads: &[crate::ui::Quad]) -> Result<(), String> {
+        let vertices = ui::vertices(quads, self.width(), self.height());
+        if vertices.is_empty() {
+            return Ok(());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), vertices.len() * 4) };
+        if !matches!(&self.ui, Some((_, capacity)) if *capacity >= bytes.len()) {
+            let capacity = bytes.len().next_power_of_two();
+            let desc = BufferDesc {
+                byte_width: capacity as u32,
+                usage: USAGE_DYNAMIC,
+                bind_flags: BIND_VERTEX_BUFFER,
+                cpu_access_flags: CPU_ACCESS_WRITE,
+                ..Default::default()
+            };
+            self.ui = Some((self.device.buffer(&desc, None)?, capacity));
+        }
+        let (buffer, _) = self.ui.as_ref().expect("made above");
+        let m = self.ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.data.cast::<u8>(), bytes.len()) };
+        self.ctx.unmap(&buffer.0);
+        let (ctx, ui) = (&self.ctx, &self.pipe.ui);
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        ctx.render_targets(&[output.view()], None);
+        ctx.viewport(self.scene_targets.width, self.scene_targets.height);
+        ctx.depth_state(&self.pipe.depth_off);
+        ctx.rasterizer_state(&self.pipe.cull_none);
+        ctx.input_layout(Some(&ui.layout));
+        ctx.vertex_buffer(0, buffer, pipeline::UI_STRIDE);
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.vs_shader(&ui.vs);
+        ctx.ps_shader(Some(&ui.ps));
+        ctx.blend_state(Some(&ui.blend));
+        ctx.draw((vertices.len() / ui::FLOATS) as u32, 0);
+        ctx.blend_state(None);
         Ok(())
     }
 }

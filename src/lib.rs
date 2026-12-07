@@ -5,6 +5,10 @@
 //!
 //! Module map:
 //! - [`math`]   vectors, matrices and boxes
+//! - [`font`]   TrueType fonts: reading `.ttf` files, glyph outlines, kerning,
+//!   exact glyph coverage
+//! - [`text`]   laying out text in a font (shaping step, wrapping, alignment),
+//!   glyph atlases, and drawing text over finished pictures
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
@@ -21,6 +25,8 @@
 //! - [`level`]  level files: reading, checking and writing them, and building
 //!   their scene and cameras
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
+//! - [`ui`]     menus and HUDs from `.ui` files: reading, checking, writing, layout,
+//!   screens and focus inside the step, and what they draw
 //! - [`png`]    saving and reading pictures
 //! - [`audio`]  sound: reading WAV and QOA, the mixer (a pure function of
 //!   timed events), offline renders to WAV, and the live device (Windows)
@@ -39,6 +45,7 @@ pub mod compare;
 pub mod control;
 pub mod demo;
 pub mod doctor;
+pub mod font;
 pub mod framing;
 pub mod game;
 #[cfg(windows)]
@@ -51,4 +58,6 @@ pub mod render;
 pub mod scene;
 #[cfg(windows)]
 pub mod sys;
+pub mod text;
 pub mod texture;
+pub mod ui;

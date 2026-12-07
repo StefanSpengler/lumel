@@ -1,0 +1,262 @@
+//! The one place UI text meets the engine's text: fonts are read with
+//! [`crate::font::Font`] and text is laid out with [`crate::text::layout`] at
+//! its final pixel size (the screen's scale times the text-size setting), so
+//! it is rasterized at that size, never stretched. A font file that is
+//! missing or not a font draws every character as the missing-character box
+//! (a built-in font with no glyphs stands in for it), never a crash.
+
+use crate::text::{self, Align, Layout};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A font a UI file declares: its name, its file, and the font read from it
+/// (`None` if it can't be: its text draws as boxes).
+#[derive(Clone, Debug)]
+pub struct Font {
+    pub name: String,
+    /// The file, as found from the UI file's folder.
+    pub path: std::path::PathBuf,
+    pub font: Option<crate::font::Font>,
+}
+
+impl PartialEq for Font {
+    fn eq(&self, other: &Font) -> bool {
+        self.name == other.name && self.path == other.path && self.font == other.font
+    }
+}
+
+impl Font {
+    /// Reads the font file at `path`.
+    pub fn load(name: &str, path: std::path::PathBuf) -> Font {
+        let font = std::fs::read(&path).ok().and_then(|bytes| crate::font::Font::parse(&bytes).ok());
+        Font { name: name.to_string(), path, font }
+    }
+
+    /// Why the file can't be used, or `None` if it can.
+    pub fn problem(path: &std::path::Path) -> Option<String> {
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.is_empty() => Some("is empty".into()),
+            Ok(bytes) => crate::font::Font::parse(&bytes).err().map(|e| format!("is not a usable font: {e}")),
+            Err(e) => Some(format!("can't be read ({e})")),
+        }
+    }
+}
+
+/// `text` laid out in `font` (boxes without one) at `px` pixels, one line per
+/// `\n`, from `blocks` if it was laid out before.
+pub fn block(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> Arc<Layout> {
+    inked(blocks, font, px, text).0
+}
+
+/// [`block`], with its [`ink`].
+pub fn inked(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (Arc<Layout>, Ink) {
+    let font = font.and_then(|f| f.font.as_ref()).unwrap_or_else(|| no_glyphs());
+    let px = px.max(1.0);
+    blocks.get((font.id(), px.to_bits(), text), || text::layout(font, px, text, None, Align::Left))
+}
+
+/// Every pixel a block's glyphs can cover, from its top-left corner: (x0, y0,
+/// x1, y1), or None if it draws nothing.
+pub type Ink = Option<[i32; 4]>;
+
+/// The [`Ink`] of `layout`: the union of its glyphs' outline boxes (the
+/// missing box's too, as `text::atlas` draws it), widened to whole pixels as
+/// the rasterizer does: exactly the union of the glyph quads drawn for it.
+pub fn ink(layout: &Layout) -> Ink {
+    let (font, em) = (&layout.font, layout.font.units_per_em() as f64);
+    let to_px = |units: f32| units as f64 * layout.px as f64 / em;
+    layout
+        .glyphs
+        .iter()
+        .filter_map(|g| {
+            let (x0, y0, x1, y1) = match g.glyph {
+                text::MISSING => {
+                    let advance = text::shape::advance(font, g.glyph) as f32;
+                    (advance * 0.1, 0.0, advance * 0.9, em as f32 * 0.7)
+                }
+                n => font.outline(n as u16).bounds()?,
+            };
+            let left = g.x + to_px(x0).floor() as i32;
+            let top = g.y + (-to_px(y1)).floor() as i32;
+            let right = g.x + to_px(x1).ceil() as i32;
+            let bottom = g.y + (-to_px(y0)).ceil() as i32;
+            Some([left, top, right, bottom])
+        })
+        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+}
+
+/// Width and height of `text` at `px` pixels, in whole pixels.
+pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i32, i32) {
+    let (w, h) = block(blocks, font, px, text).size();
+    (w as i32, h as i32)
+}
+
+/// A cached block's key: font id, pixel size bits, text.
+type Key = (u64, u32, String);
+
+/// Laid-out text by font (its id: the file's bytes), pixel size (its bits)
+/// and text. UI text never wraps and is always laid out left-aligned (the
+/// layout places it), so those aren't in the key. A layout depends on nothing
+/// else, so a hit is exactly what laying out again would give. A new font
+/// file is a new id; a new text size is a new `px`. Holds at most
+/// [`Blocks::MOST`] (then starts again empty), so changing values like
+/// `{time}` don't pile up. Each [`super::Ui`] has its own, empty after a reload.
+#[derive(Default)]
+pub struct Blocks {
+    map: Mutex<HashMap<Key, (Arc<Layout>, Ink)>>,
+    made: AtomicU64,
+}
+
+impl Blocks {
+    pub const MOST: usize = 1024;
+
+    fn get(&self, key: (u64, u32, &str), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let full = (key.0, key.1, key.2.to_string());
+        if let Some(found) = map.get(&full) {
+            return found.clone();
+        }
+        if map.len() >= Self::MOST {
+            map.clear();
+        }
+        self.made.fetch_add(1, Ordering::Relaxed);
+        map.entry(full)
+            .or_insert_with(|| {
+                let layout = make();
+                let ink = ink(&layout);
+                (Arc::new(layout), ink)
+            })
+            .clone()
+    }
+
+    /// How many layouts were made (not found) so far.
+    pub fn made(&self) -> u64 {
+        self.made.load(Ordering::Relaxed)
+    }
+}
+
+impl Clone for Blocks {
+    /// A copy starts empty (layouts are made again on demand).
+    fn clone(&self) -> Blocks {
+        Blocks::default()
+    }
+}
+
+impl std::fmt::Debug for Blocks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Blocks({} made)", self.made())
+    }
+}
+
+/// A font with one empty glyph and no characters: every character of a text
+/// in it is the missing-character box. Made here, once.
+fn no_glyphs() -> &'static crate::font::Font {
+    static FONT: std::sync::OnceLock<crate::font::Font> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| crate::font::Font::parse(&no_glyphs_file()).expect("the built-in empty font reads"))
+}
+
+/// The TrueType file of [`no_glyphs`]: 1000 units per em, ascender 800,
+/// descender -200, one glyph (no outline, 600 wide), a format 4 character
+/// map with only its closing segment.
+fn no_glyphs_file() -> Vec<u8> {
+    let be16 = |v: &[u16]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let be32 = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let head = [
+        be32(&[0x0001_0000, 0x0001_0000, 0, 0x5f0f_3cf5]),
+        be16(&[0, 1000]),
+        be32(&[0; 4]),
+        be16(&[0, 0, 0, 0, 0, 8, 2, 0, 0]),
+    ]
+    .concat();
+    let hhea =
+        [be32(&[0x0001_0000]), be16(&[800, (-200i16) as u16, 0, 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, 1])].concat();
+    let maxp = [be32(&[0x0000_5000]), be16(&[1])].concat();
+    let hmtx = be16(&[600, 0]);
+    let cmap4 = be16(&[4, 24, 0, 2, 0, 0, 0, 0xffff, 0, 0xffff, 1, 0]);
+    let cmap = [be16(&[0, 1, 3, 1]), be32(&[12]), cmap4].concat();
+    let loca = be16(&[0, 0]);
+    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"cmap", cmap),
+        (b"glyf", Vec::new()),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|t| *t.0);
+    let n = tables.len() as u16;
+    let mut out = [be32(&[0x0001_0000]), be16(&[n, 64, 2, n * 16 - 64])].concat();
+    let mut at = 12 + 16 * tables.len();
+    let mut body = Vec::new();
+    for (tag, data) in &tables {
+        out.extend_from_slice(*tag);
+        out.extend(be32(&[0, at as u32, data.len() as u32]));
+        body.extend_from_slice(data);
+        while body.len() % 4 != 0 {
+            body.push(0);
+        }
+        at = 12 + 16 * tables.len() + body.len();
+    }
+    out.extend(body);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strokes() -> Font {
+        Font::load("f", "levels/fonts/strokes.ttf".into())
+    }
+
+    #[test]
+    fn text_is_measured_by_the_font_at_its_pixel_size() {
+        let (f, b) = (strokes(), Blocks::default());
+        assert!(f.font.is_some(), "the repo's font reads");
+        let (w, h) = measure(&b, Some(&f), 32.0, "Play");
+        let (w2, h2) = measure(&b, Some(&f), 64.0, "Play");
+        assert!(w > 0 && h > 0 && (w2 - 2 * w).abs() <= 2 && (h2 - 2 * h).abs() <= 1, "{w}x{h} {w2}x{h2}");
+        assert!(measure(&b, Some(&f), 32.0, "").1 == h, "an empty line is still a line tall");
+    }
+
+    #[test]
+    fn a_block_is_laid_out_once_and_found_after_that() {
+        let (f, b) = (strokes(), Blocks::default());
+        let first = block(&b, Some(&f), 32.0, "Score: 1");
+        for _ in 0..10 {
+            assert!(Arc::ptr_eq(&block(&b, Some(&f), 32.0, "Score: 1"), &first));
+        }
+        assert_eq!(b.made(), 1);
+        let fresh = text::layout(f.font.as_ref().unwrap(), 32.0, "Score: 1", None, Align::Left);
+        assert_eq!(
+            (first.glyphs.clone(), first.size()),
+            (fresh.glyphs.clone(), fresh.size()),
+            "the same as laying out"
+        );
+        block(&b, Some(&f), 48.0, "Score: 1");
+        block(&b, Some(&f), 32.0, "Score: 2");
+        block(&b, None, 32.0, "Score: 1");
+        assert_eq!(b.made(), 4, "another size, text or font is another layout");
+        for i in 0..Blocks::MOST + 5 {
+            block(&b, Some(&f), 10.0, &i.to_string());
+        }
+        assert!(b.map.lock().unwrap().len() <= Blocks::MOST, "it never grows past MOST");
+    }
+
+    #[test]
+    fn a_missing_font_draws_every_character_as_a_box() {
+        let gone = Font::load("g", "no/such.ttf".into());
+        assert!(gone.font.is_none() && Font::problem(&gone.path).is_some());
+        let blocks = Blocks::default();
+        let block = |font, text| block(&blocks, font, 20.0, text);
+        let b = block(Some(&gone), "Hi?");
+        assert!(b.glyphs.len() == 3 && b.size().0 > 0, "three boxes");
+        let mut glyphs = text::Glyphs::default();
+        let mut px = vec![0u32; 80 * 40];
+        text::draw(&mut px, 80, 40, &mut glyphs, &[text::TextDraw::new(&b, 2, 2, 0xffffff)]);
+        assert!(px.iter().any(|&p| p != 0), "the boxes are drawn");
+        assert!(block(None, "x").glyphs.len() == 1, "no font named at all: a box too");
+    }
+}

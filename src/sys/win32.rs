@@ -151,6 +151,7 @@ pub const SIZE_MINIMIZED: usize = 1;
 
 /// Virtual-key codes for the keys the app uses.
 pub mod vk {
+    pub const RETURN: u32 = 0x0D;
     pub const SHIFT: u32 = 0x10;
     pub const ESCAPE: u32 = 0x1B;
     pub const SPACE: u32 = 0x20;

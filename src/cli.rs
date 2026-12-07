@@ -3,6 +3,7 @@
 use lumel::demo::{World, STRESS_OBJECTS};
 use lumel::math::Vec3;
 use lumel::render::View;
+use lumel::text::Align;
 
 pub const USAGE: &str = "\
 lumel - a 3D engine written from scratch: draws on the graphics card (Direct3D 11),
@@ -18,8 +19,9 @@ usage:
                                    check the camera path for jumps and clipping, one JSON line
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
   lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
-                                   line; exit code 1 if any is an error
+                                   line; exit code 1 if any is an error (also FILE.ui)
   lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
+                                   (also FILE.ui)
   lumel help                      show this text
 
 options:
@@ -40,6 +42,10 @@ options:
   --objects N         objects in the stress or textured world (default 10000)
   --level FILE.lvl    the world from a level file instead of --scene (see levels/demo.lvl);
                       play uses the level a script names (its `level` line)
+  --ui FILE.ui        also run this UI file (menus, HUD; more than once for several); a
+                      level's own `ui` lines always run
+  --show SCREEN       shot, inspect and bench: show this UI screen instead of the ones shown
+                      at the start (more than once for several, bottom first)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -53,13 +59,23 @@ options:
   --no-vsync          window: don't wait for the monitor; draw as fast as possible
   --seconds N         window: close after N seconds and print one JSON line with the
                       frame rate and processor use
+  --text TEXT         shot only: draw TEXT over the picture (\\n starts a new line);
+                      needs --font (the engine has no built-in font)
+  --font FILE.ttf     the TrueType font for --text
+  --text-size PX      its em size in pixels (default 32)
+  --text-at X,Y       its top-left corner in pixels (default 16,16)
+  --text-width PX     wrap lines to this width (default: no wrapping)
+  --text-align NAME   left (default), center or right
+  --text-color RRGGBB its color in hex (default ffffff)
 
 window controls:
   W A S D  move    Space / Q  up / down (walking: Space jumps)    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
   F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
   P  pause    G  walk/fly    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
-  Esc  quit";
+  Esc  quit (with UI files: what the top screen's `back` says, else quit)
+  menus: arrow keys move the focus, Enter presses (and W A S D, Space on a screen with
+  `input ui`), the mouse focuses what it is over and a click presses it";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -127,6 +143,25 @@ pub struct Cli {
     pub vsync: bool,
     /// Window: close after this many seconds and print a report.
     pub seconds: Option<f32>,
+    /// UI files to run besides the level's (`--ui`).
+    pub ui: Vec<String>,
+    /// UI screens to show on top (`--show`).
+    pub show: Vec<String>,
+    /// `shot`: text to draw over the picture.
+    pub text: Option<ShotText>,
+}
+
+/// `--text` and its options, checked: the font is a path, loaded later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShotText {
+    pub text: String,
+    pub font: String,
+    pub size: f32,
+    pub at: (i32, i32),
+    pub width: Option<f32>,
+    pub align: Align,
+    /// 0x00RRGGBB.
+    pub color: u32,
 }
 
 impl Cli {
@@ -167,6 +202,9 @@ impl Default for Cli {
             backend: None,
             vsync: true,
             seconds: None,
+            ui: Vec::new(),
+            show: Vec::new(),
+            text: None,
         }
     }
 }
@@ -188,6 +226,16 @@ pub fn parse_os(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cl
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut cli = Cli::default();
     let (mut stress, mut textured, mut objects) = (false, false, None);
+    let (mut text, mut font, mut text_options) = (None, None, false);
+    let mut shot_text = ShotText {
+        text: String::new(),
+        font: String::new(),
+        size: 32.0,
+        at: (16, 16),
+        width: None,
+        align: Align::Left,
+        color: 0xffffff,
+    };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         // A command word is only accepted while no command has been chosen yet.
@@ -218,6 +266,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--obj" => cli.obj = Some(value("--obj")?),
             "--level" => cli.level = Some(value("--level")?),
+            "--ui" => cli.ui.push(value("--ui")?),
+            "--show" => cli.show.push(value("--show")?),
             "--scene" => {
                 cli.scene_given = true;
                 (stress, textured) = match value("--scene")?.as_str() {
@@ -276,8 +326,50 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 }
                 cli.seconds = Some(s);
             }
+            "--text" => text = Some(value("--text")?.replace("\\n", "\n")),
+            "--font" => font = Some(value("--font")?),
+            "--text-size" | "--text-at" | "--text-width" | "--text-align" | "--text-color" => {
+                text_options = true;
+                let v = value(&arg)?;
+                match arg.as_str() {
+                    "--text-size" => shot_text.size = parse_pixels(&v, "--text-size")?,
+                    "--text-width" => shot_text.width = Some(parse_pixels(&v, "--text-width")?),
+                    "--text-at" => {
+                        let err = || format!("--text-at needs X,Y in whole pixels like 16,16, got '{v}'");
+                        let (x, y) = v.split_once(',').ok_or_else(err)?;
+                        shot_text.at = (x.trim().parse().map_err(|_| err())?, y.trim().parse().map_err(|_| err())?);
+                    }
+                    "--text-align" => {
+                        shot_text.align = Align::from_name(&v)
+                            .ok_or(format!("--text-align needs left, center or right, got '{v}'"))?
+                    }
+                    _ => {
+                        let hex = v.trim_start_matches('#');
+                        shot_text.color = u32::from_str_radix(hex, 16)
+                            .ok()
+                            .filter(|_| hex.len() == 6)
+                            .ok_or(format!("--text-color needs a hex color like ffcc00, got '{v}'"))?;
+                    }
+                }
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
+    }
+    match (text, font) {
+        (Some(text), Some(font)) => cli.text = Some(ShotText { text, font, ..shot_text }),
+        (Some(_), None) => {
+            return Err(
+                "--text needs --font FILE.ttf: the engine has no built-in font, so name the font to draw with".into()
+            )
+        }
+        (None, Some(_)) => return Err("--font only goes with --text".into()),
+        (None, None) if text_options => {
+            return Err("--text-size, --text-at, --text-width, --text-align and --text-color go with --text".into())
+        }
+        (None, None) => {}
+    }
+    if cli.text.is_some() && !matches!(cli.command, Command::Shot { .. }) {
+        return Err("--text only works with shot".into());
     }
     let window = cli.command == Command::Window;
     let with_world = "only works with shot, bench, inspect, doctor, play and the window";
@@ -319,6 +411,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if !window && (!cli.vsync || cli.seconds.is_some()) {
         return Err("--no-vsync and --seconds only work with the window".into());
     }
+    if !cli.ui.is_empty() && (level_file_command || matches!(cli.command, Command::Diff { .. })) {
+        return Err(format!("--ui {with_world}"));
+    }
+    if !cli.show.is_empty() && !matches!(cli.command, Command::Shot { .. } | Command::Inspect | Command::Bench) {
+        return Err("--show only works with shot, inspect and bench".into());
+    }
     if cli.frame.is_some() && cli.look.is_some() {
         return Err("--frame and --look both choose what to look at; use one of them".into());
     }
@@ -348,6 +446,14 @@ fn parse_pixel(s: &str) -> Result<(usize, usize), String> {
 
 fn parse_number(s: &str, name: &str) -> Result<f32, String> {
     s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("{name} needs a number, got '{s}'"))
+}
+
+/// A size in pixels: above 0 and at most 4096.
+fn parse_pixels(s: &str, name: &str) -> Result<f32, String> {
+    s.parse::<f32>()
+        .ok()
+        .filter(|v| *v > 0.0 && *v <= 4096.0)
+        .ok_or(format!("{name} needs a number of pixels above 0 and at most 4096, got '{s}'"))
 }
 
 /// A whole number of at least 1.
@@ -505,6 +611,58 @@ mod tests {
             assert!(err.contains(wanted), "{args}: {err}");
         }
         assert!(parse_str("diff a.png b.png --scene demo").is_ok(), "as before levels came");
+    }
+
+    #[test]
+    fn ui_files_and_screens_to_show() {
+        let cli = parse_str("shot x.png --ui a.ui --ui b.ui --show pause --show options").unwrap();
+        assert_eq!(
+            (cli.ui, cli.show),
+            (vec!["a.ui".to_string(), "b.ui".into()], vec!["pause".to_string(), "options".into()])
+        );
+        assert_eq!(parse_str("play r.txt --ui a.ui").unwrap().ui, ["a.ui"]);
+        for (args, wanted) in [
+            ("check a.ui --ui b.ui", "--ui only works with shot"),
+            ("play r.txt --show pause", "--show only works with shot, inspect and bench"),
+            ("--show pause", "--show only works"),
+            ("shot x.png --ui", "--ui needs a value"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
+    }
+
+    #[test]
+    fn text_on_a_shot_needs_a_font() {
+        let cli = parse_str("shot x.png --text Hi\\nthere --font f.ttf --text-size 18 --text-at 5,-3 --text-width 200 --text-align center --text-color #ff8000").unwrap();
+        let wanted = ShotText {
+            text: "Hi\nthere".into(),
+            font: "f.ttf".into(),
+            size: 18.0,
+            at: (5, -3),
+            width: Some(200.0),
+            align: Align::Center,
+            color: 0xff8000,
+        };
+        assert_eq!(cli.text, Some(wanted));
+        let plain = parse_str("shot x.png --text Hi --font f.ttf").unwrap().text.unwrap();
+        assert_eq!(
+            (plain.size, plain.at, plain.width, plain.align, plain.color),
+            (32.0, (16, 16), None, Align::Left, 0xffffff)
+        );
+        for (args, wanted) in [
+            ("shot x.png --text Hi", "--text needs --font FILE.ttf: the engine has no built-in font"),
+            ("shot x.png --font f.ttf", "--font only goes with --text"),
+            ("shot x.png --text-size 20", "go with --text"),
+            ("bench --text Hi --font f.ttf", "--text only works with shot"),
+            ("shot x.png --text Hi --font f.ttf --text-size 0", "above 0"),
+            ("shot x.png --text Hi --font f.ttf --text-at 5", "X,Y"),
+            ("shot x.png --text Hi --font f.ttf --text-align middle", "left, center or right"),
+            ("shot x.png --text Hi --font f.ttf --text-color red", "hex color"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
     }
 
     #[test]

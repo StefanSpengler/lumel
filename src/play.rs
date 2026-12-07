@@ -7,6 +7,7 @@
 use crate::cli::Cli;
 use crate::headless::xyz;
 use crate::json::{self, JsonLine};
+use crate::ui_run::{self, Session};
 use lumel::camera::Camera;
 use lumel::canvas::{Canvas, LABEL_PLATE};
 use lumel::collision::{separation, sweep, Capsule, Ground};
@@ -14,12 +15,13 @@ use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
 use lumel::control::{Input, Key, Mode, Player, Toggle, STEPS_PER_SECOND};
-use lumel::game::{self, Event, Game};
+use lumel::game::{Event, Game};
 use lumel::level::Action;
 use lumel::math::{Aabb, Vec3};
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::ui::{Request, Stepped, Values};
 use std::io::Write;
 
 /// Frames in a filmstrip, and how many sit side by side.
@@ -42,20 +44,34 @@ pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> 
     Player::of_script(script, camera, time, game.mode())
 }
 
-/// Runs `steps` one by one through [`game::advance`], as the window does,
-/// calling `each` with the frame number (1 for the first step) and what
-/// happened in it.
+/// Runs `steps` one by one through the UI and [`game::advance`]
+/// ([`Session::step`]), as the window does, calling `each` with the frame
+/// number (1 for the first step) and what happened in it. `clicks` are a
+/// script's `click PATH` lines: that step's mouse goes to the element's
+/// middle. Stops early when the UI quits.
 pub fn replay(
     game: &mut Game,
     player: &mut Player,
     settings: &mut RenderSettings,
-    steps: &[Input],
-    mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &[Event]),
-) {
+    session: &mut Session,
+    (steps, clicks): (&[Input], &[(usize, String)]),
+    mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
+) -> Result<(), String> {
     for (i, input) in steps.iter().enumerate() {
-        let events = game::advance(player, game, input, settings);
-        each(i + 1, game, player, settings, &events);
+        let mut input = *input;
+        if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
+            // At the size this step lays out at (a `ui-size` line on it counts).
+            let size = input.resize.map_or(session.state.size, |[w, h]| (w as usize, h as usize));
+            input.pointer = Some(session.middle_of(path, size, &Values::of(game))?);
+        }
+        let stepped = session.step(player, game, &input, settings);
+        each(i + 1, game, player, settings, session, &stepped);
+        if session.quit {
+            eprintln!("the UI quit at step {}: the rest of the script is not run", i + 1);
+            break;
+        }
     }
+    Ok(())
 }
 
 /// What one frame of a run left behind for the trace.
@@ -154,6 +170,7 @@ pub fn run(
     script: Script,
     camera: Camera,
     settings: RenderSettings,
+    session: &mut Session,
 ) -> Result<(), String> {
     let mut player = start_player(&script, &game, camera, cli.time);
     let mut settings = settings;
@@ -163,20 +180,30 @@ pub fn run(
     let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
     let mut failures = Vec::new();
     let mut frames = Vec::with_capacity(script.steps.len() + 1);
-    let mut look = |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, events: &[Event]| {
-        for e in script.expects.iter().filter(|e| e.step == frame) {
-            if let Some(what) = differs(&e.check, game, player) {
-                failures.push(format!("step {frame}: {}, but {what}", e.check));
+    let mut look =
+        |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, ui: &Session, did: &Stepped| {
+            let values = Values::of(game);
+            for e in script.expects.iter().filter(|e| e.step == frame) {
+                let what = ui_run::differs(&e.check, ui, &values).unwrap_or_else(|| differs(&e.check, game, player));
+                if let Some(what) = what {
+                    failures.push(format!("step {frame}: {}, but {what}", e.check));
+                }
             }
-        }
-        if let Some(film) = &mut film {
-            film.shoot(frame, game.scene(), player, *settings);
-        }
-        let frame = Frame::of(game, player, events, frames.last());
-        frames.push(frame);
-    };
-    look(0, &game, &player, &settings, &[]);
-    replay(&mut game, &mut player, &mut settings, &script.steps, look);
+            if let Some(film) = &mut film {
+                film.shoot(frame, game.scene(), player, *settings, &ui.frame((cli.width / 4, cli.height / 4), &values));
+            }
+            let mut frame = Frame::of(game, player, &did.events, frames.last());
+            frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
+            // A restart or another level sends the player to the start on purpose, like a kill.
+            if did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Level(_))) {
+                frame.killed = true;
+                frame.walk = (player.mode == Mode::Walk).then(|| Walked::of(game, player, None));
+            }
+            frames.push(frame);
+        };
+    look(0, &game, &player, &settings, session, &Stepped::default());
+    let steps = (&script.steps[..], &script.clicks[..]);
+    replay(&mut game, &mut player, &mut settings, session, steps, look)?;
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
     let flags = motion_of(&still, &solid, &frames);
@@ -332,6 +359,10 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                 None => Some("the body stands on nothing".into()),
             }
         }
+        // `ui_run::differs` answers these.
+        Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {
+            Some("it is about the UI, which play checks elsewhere".into())
+        }
     }
 }
 
@@ -352,7 +383,8 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
     for (frame, f) in frames.iter().enumerate() {
         let (s, input) = (f.sample, frame.checked_sub(1).map(|i| steps[i]).unwrap_or_default());
         let keys: Vec<&str> = input.held_keys().map(Key::name).collect();
-        let pressed: Vec<&str> = input.pressed_toggles().map(Toggle::key_name).collect();
+        let toggles = input.pressed_toggles().map(Toggle::key_name);
+        let pressed: Vec<&str> = toggles.chain(input.ui_keys().map(|k| k.name())).collect();
         let events: Vec<&str> = f.events.iter().map(String::as_str).collect();
         let line = JsonLine::start()
             .int("frame", frame)
@@ -398,18 +430,21 @@ struct Film {
     renderer: Renderer,
     /// Each chosen frame's pixels, in order.
     shots: Vec<Vec<u32>>,
+    glyphs: lumel::text::Glyphs,
 }
 
 impl Film {
     fn new(frames: usize, size: (usize, usize), settings: RenderSettings) -> Film {
         let renderer = Renderer::with_settings(size.0 / 4, size.1 / 4, settings);
-        Film { picks: film_frames(frames), renderer, shots: Vec::new() }
+        Film { picks: film_frames(frames), renderer, shots: Vec::new(), glyphs: Default::default() }
     }
 
-    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings) {
+    /// Draws `frame` if it is one of the picks, with the UI (laid out at its size) over it.
+    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings, ui: &lumel::ui::Frame) {
         if self.picks.contains(&frame) {
             self.renderer.settings = settings;
             self.renderer.render(scene, &player.camera, player.time());
+            crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
             self.shots.push(self.renderer.pixels().to_vec());
         }
     }
@@ -494,7 +529,7 @@ mod tests {
         assert!(differs(&gone("spare #1"), &game, &player).unwrap().contains("never was"), "not made yet");
         let (mut p, mut s) = (player, RenderSettings::default());
         for _ in 0..60 {
-            game::advance(&mut p, &mut game, &Input::default(), &mut s);
+            lumel::game::advance(&mut p, &mut game, &Input::default(), &mut s);
         }
         let copy = game.find("spare #1").unwrap();
         assert!(game.remove(copy));
@@ -514,10 +549,12 @@ mod tests {
         let still = game.still_scene();
         let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
-        replay(&mut game, &mut player, &mut RenderSettings::default(), &steps, |_, g, p, _, events| {
-            let frame = Frame::of(g, p, events, frames.last());
+        let mut settings = RenderSettings::default();
+        replay(&mut game, &mut player, &mut settings, &mut Session::none(), (&steps, &[]), |_, g, p, _, _, did| {
+            let frame = Frame::of(g, p, &did.events, frames.last());
             frames.push(frame)
-        });
+        })
+        .unwrap();
         motion_of(&still, &solid_in(&game, &still), &frames)
     }
 

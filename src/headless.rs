@@ -1,12 +1,15 @@
 //! The headless commands. Each prints exactly one JSON line on stdout; the
 //! key order of every line is pinned by `tests/cli.rs`.
 
+use crate::cli::ShotText;
 use crate::json::{self, JsonLine};
+use crate::ui_run::Session;
 use crate::Place;
 use lumel::camera::Camera;
 use lumel::compare;
 use lumel::control::{Input, Player};
 use lumel::doctor::{self, Warning};
+use lumel::font::Font;
 use lumel::game::{self, Game};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
@@ -15,11 +18,45 @@ use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::text::{self, Glyphs, Layout, TextDraw};
+use lumel::ui::{Frame, Values};
 use std::time::Instant;
 
-pub fn shot(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
+/// `--text` laid out in its font, ready to draw over a shot.
+pub struct Caption {
+    layout: Layout,
+    at: (i32, i32),
+    color: u32,
+}
+
+impl Caption {
+    pub fn read(t: &ShotText) -> Result<Caption, String> {
+        let font = Font::load(&t.font)?;
+        Ok(Caption { layout: text::layout(&font, t.size, &t.text, t.width, t.align), at: t.at, color: t.color })
+    }
+
+    fn draw(&self) -> [TextDraw<'_>; 1] {
+        [TextDraw::new(&self.layout, self.at.0, self.at.1, self.color)]
+    }
+}
+
+/// `ui` is drawn over the picture (nothing without UI files), then `caption`.
+pub fn shot(
+    scene: &Scene,
+    renderer: &mut Renderer,
+    camera: &Camera,
+    time: f32,
+    path: &str,
+    ui: &Frame,
+    caption: Option<&Caption>,
+) -> Result<(), String> {
     let start = Instant::now();
     let stats = renderer.render(scene, camera, time);
+    let mut glyphs = Glyphs::default();
+    draw_ui(renderer, ui, &mut glyphs);
+    if let Some(c) = caption {
+        renderer.draw_text(&mut glyphs, &c.draw());
+    }
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
     let size = (renderer.width(), renderer.height());
@@ -53,9 +90,22 @@ fn shot_line(
 /// `shot` on the graphics card. `ms` is the wall time of the frame
 /// including waiting for the card; the `ms_*` times are measured on the card.
 #[cfg(windows)]
-pub fn shot_gpu(scene: &Scene, gpu: &mut GpuRenderer, camera: &Camera, time: f32, path: &str) -> Result<(), String> {
+pub fn shot_gpu(
+    scene: &Scene,
+    gpu: &mut GpuRenderer,
+    camera: &Camera,
+    time: f32,
+    path: &str,
+    ui: &Frame,
+    caption: Option<&Caption>,
+) -> Result<(), String> {
     let start = Instant::now();
     let mut stats = gpu.render(scene, camera, time)?;
+    let mut glyphs = Glyphs::default();
+    gpu.draw_ui(ui, &mut glyphs)?;
+    if let Some(c) = caption {
+        gpu.draw_text(&mut glyphs, &c.draw())?;
+    }
     stats.ms = gpu.finish()?.unwrap_or_default();
     let pixels = gpu.pixels()?;
     let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -92,13 +142,20 @@ impl Stepper {
 
 /// Renders `frames` frames with the world's orbit camera, stepping the
 /// world before each, and prints the average speed.
-pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: usize) {
+pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: usize, session: &Session) {
     let mut stepper = Stepper::new(place);
     let clock = Clock::start();
     let (mut triangles, mut total) = (0, PassTimes::default());
+    let size = (renderer.width(), renderer.height());
+    // Kept across frames, as the window keeps it: each glyph is baked once.
+    let mut glyphs = Glyphs::default();
     for i in 0..frames {
         let time = stepper.step(game, place, i);
         let stats = renderer.render(game.scene(), &place.orbit_camera(time), time);
+        // The UI is laid out and drawn every frame, as the window does.
+        if !session.ui.is_empty() {
+            draw_ui(renderer, &session.frame(size, &Values::of(game)), &mut glyphs);
+        }
         triangles = stats.triangles;
         total += stats.ms;
     }
@@ -113,9 +170,18 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
 /// them (no window, no vsync); `ms_per_frame` is wall time over all of them
 /// once the card has finished, the `ms_*` times are averages measured on the card.
 #[cfg(windows)]
-pub fn bench_gpu(game: &mut Game, place: &Place, gpu: &mut GpuRenderer, frames: usize) -> Result<(), String> {
+pub fn bench_gpu(
+    game: &mut Game,
+    place: &Place,
+    gpu: &mut GpuRenderer,
+    frames: usize,
+    session: &Session,
+) -> Result<(), String> {
+    let size = (gpu.width(), gpu.height());
     // One frame first so mesh uploads and shader warm-up aren't timed.
     gpu.render(game.scene(), &place.orbit_camera(0.0), 0.0)?;
+    let mut glyphs = Glyphs::default();
+    gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
     gpu.finish()?;
     gpu.take_average_times();
     let mut stepper = Stepper::new(place);
@@ -124,6 +190,9 @@ pub fn bench_gpu(game: &mut Game, place: &Place, gpu: &mut GpuRenderer, frames: 
     for i in 0..frames {
         let time = stepper.step(game, place, i);
         triangles = gpu.render(game.scene(), &place.orbit_camera(time), time)?.triangles;
+        if !session.ui.is_empty() {
+            gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
+        }
     }
     gpu.finish()?;
     let spent = clock.per_frame(frames);
@@ -206,8 +275,16 @@ pub fn report_debug_messages(gpu: &GpuRenderer) {
     }
 }
 
-/// Prints what the camera sees of every object, and of one pixel if asked.
-pub fn inspect(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f32, pixel: Option<(usize, usize)>) {
+/// Prints what the camera sees of every object, and of one pixel if asked;
+/// then `ui`, the UI tree as a JSON array, if the game has UI files.
+pub fn inspect(
+    scene: &Scene,
+    renderer: &mut Renderer,
+    camera: &Camera,
+    time: f32,
+    pixel: Option<(usize, usize)>,
+    ui: Option<String>,
+) {
     let report = renderer.inspect(scene, camera, time);
     let size = (renderer.width(), renderer.height());
     let line = JsonLine::start().str("command", "inspect").append(describe(size, &renderer.settings, None));
@@ -216,7 +293,18 @@ pub fn inspect(scene: &Scene, renderer: &mut Renderer, camera: &Camera, time: f3
     if let Some((x, y)) = pixel {
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
+    if let Some(tree) = ui {
+        line = line.raw("ui", &tree);
+    }
     println!("{}", line.finish());
+}
+
+/// Draws the UI over the renderer's finished picture.
+pub fn draw_ui(renderer: &mut Renderer, frame: &Frame, glyphs: &mut Glyphs) {
+    if !frame.is_empty() {
+        let (w, h) = (renderer.width(), renderer.height());
+        lumel::ui::draw_frame(frame, renderer.pixels_mut(), w, h, glyphs);
+    }
 }
 
 /// Prints how two pictures differ, and saves the red differences if asked.

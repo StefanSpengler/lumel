@@ -20,6 +20,9 @@ impl Level {
         if let Some(player) = &self.player {
             write_line(&mut out, "", &format!("player {}", player.value.name()), &player.notes);
         }
+        for ui in &self.ui {
+            write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
+        }
         for object in &self.objects {
             out.push('\n');
             write_line(&mut out, "", &format!("object {}", object.name), &object.notes);
@@ -103,6 +106,9 @@ impl Level {
         }
         if let Some(player) = &mut bare.player {
             player.notes = Notes::default();
+        }
+        for ui in &mut bare.ui {
+            ui.notes = Notes::default();
         }
         for object in &mut bare.objects {
             object.notes = Notes::default();
