@@ -187,7 +187,7 @@ impl Body {
         self.standing_on = None;
         if v.y <= 0.0 {
             let (snapped, mut on) = ground(near, c, settings);
-            let mut snapped = Some(snapped).filter(|_| on.is_some());
+            let mut snapped = on.is_some().then_some(snapped);
             if on.is_none() && was_on.is_some() && velocity.y <= 0.0 && travel.y <= 0.0 {
                 let sideways = Vec3::new(c.a.x - from.a.x, 0.0, c.a.z - from.a.z).length();
                 if let Some((stuck, slot)) = stick(near, c, sideways, settings) {
