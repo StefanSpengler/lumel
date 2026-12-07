@@ -20,31 +20,41 @@ fn raw<T>(x: Option<&T>, com: impl Fn(&T) -> &Com) -> *mut c_void {
     x.map_or(null_mut(), |x| com(x).as_raw())
 }
 
+/// Most things one binding call takes here (the calls are made every frame,
+/// so the pointer list lives on the stack, not the heap).
+const MAX_BOUND: usize = 8;
+
+/// The raw pointers of `items` and how many there are.
+fn pointers<T>(items: &[T], raw: impl Fn(&T) -> *mut c_void) -> ([*mut c_void; MAX_BOUND], u32) {
+    assert!(items.len() <= MAX_BOUND, "at most {MAX_BOUND} bindings in one call, got {}", items.len());
+    let mut list = [null_mut(); MAX_BOUND];
+    for (slot, item) in list.iter_mut().zip(items) {
+        *slot = raw(item);
+    }
+    (list, items.len() as u32)
+}
+
 impl Context {
     pub fn vs_constant_buffers(&self, start: u32, buffers: &[&Buffer]) {
-        let list: Vec<*mut c_void> = buffers.iter().map(|b| b.0.as_raw()).collect();
-        unsafe { com_call!(self.0, 7, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr()) }
+        let (list, n) = pointers(buffers, |b| b.0.as_raw());
+        unsafe { com_call!(self.0, 7, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
     }
 
     pub fn ps_constant_buffers(&self, start: u32, buffers: &[&Buffer]) {
-        let list: Vec<*mut c_void> = buffers.iter().map(|b| b.0.as_raw()).collect();
-        unsafe {
-            com_call!(self.0, 16, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr())
-        }
+        let (list, n) = pointers(buffers, |b| b.0.as_raw());
+        unsafe { com_call!(self.0, 16, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
     }
 
     /// Binds textures for pixel shaders; `None` unbinds a slot (needed before
     /// the same texture is drawn into).
     pub fn ps_shader_views(&self, start: u32, views: &[Option<&ShaderView>]) {
-        let list: Vec<*mut c_void> = views.iter().map(|v| raw(*v, |v| &v.0)).collect();
-        unsafe { com_call!(self.0, 8, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr()) }
+        let (list, n) = pointers(views, |v| raw(*v, |v| &v.0));
+        unsafe { com_call!(self.0, 8, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
     }
 
     pub fn ps_samplers(&self, start: u32, samplers: &[&Sampler]) {
-        let list: Vec<*mut c_void> = samplers.iter().map(|s| s.0.as_raw()).collect();
-        unsafe {
-            com_call!(self.0, 10, fn(u32, u32, *const *mut c_void) -> (), start, list.len() as u32, list.as_ptr())
-        }
+        let (list, n) = pointers(samplers, |s| s.0.as_raw());
+        unsafe { com_call!(self.0, 10, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
     }
 
     pub fn vs_shader(&self, shader: &VertexShader) {
@@ -68,6 +78,12 @@ impl Context {
 
     pub fn draw_indexed(&self, count: u32, start: u32, base_vertex: i32) {
         unsafe { com_call!(self.0, 12, fn(u32, u32, i32) -> (), count, start, base_vertex) }
+    }
+
+    /// Draws `instances` copies of `count` indices; instance-rate vertex
+    /// buffers start reading at instance `start_instance`.
+    pub fn draw_indexed_instanced(&self, count: u32, instances: u32, start_instance: u32) {
+        unsafe { com_call!(self.0, 20, fn(u32, u32, u32, i32, u32) -> (), count, instances, 0, 0, start_instance) }
     }
 
     pub fn draw(&self, count: u32, start: u32) {
@@ -176,11 +192,9 @@ impl Context {
     }
 
     pub fn render_targets(&self, targets: &[&RenderView], depth: Option<&DepthView>) {
-        let list: Vec<*mut c_void> = targets.iter().map(|t| t.0.as_raw()).collect();
+        let (list, n) = pointers(targets, |t| t.0.as_raw());
         let d = raw(depth, |d| &d.0);
-        unsafe {
-            com_call!(self.0, 33, fn(u32, *const *mut c_void, *mut c_void) -> (), list.len() as u32, list.as_ptr(), d)
-        }
+        unsafe { com_call!(self.0, 33, fn(u32, *const *mut c_void, *mut c_void) -> (), n, list.as_ptr(), d) }
     }
 
     /// `None` = no blending.
