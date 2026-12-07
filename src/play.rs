@@ -48,16 +48,20 @@ pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> 
 /// ([`Session::step`]), as the window does, calling `each` with the frame
 /// number (1 for the first step) and what happened in it. `clicks` are a
 /// script's `click PATH` lines: that step's mouse goes to the element's
-/// middle. Stops early when the UI quits.
+/// middle. `cameras` are its `use-camera NAME` lines: that camera is asked
+/// for right before the step. Stops early when the UI quits.
 pub fn replay(
     game: &mut Game,
     player: &mut Player,
     settings: &mut RenderSettings,
     session: &mut Session,
-    (steps, clicks): (&[Input], &[(usize, String)]),
+    (steps, clicks, cameras): (&[Input], &[(usize, String)], &[(usize, String)]),
     mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
 ) -> Result<(), String> {
     for (i, input) in steps.iter().enumerate() {
+        for (_, name) in cameras.iter().filter(|(step, _)| *step == i) {
+            game.use_camera(name).map_err(|e| format!("use-camera before frame {}: {e}", i + 1))?;
+        }
         let mut input = *input;
         if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
             // At the size this step lays out at (a `ui-size` line on it counts).
@@ -84,6 +88,8 @@ struct Frame {
     removed: Vec<String>,
     /// While walking: what the body did.
     walk: Option<Walked>,
+    /// In a level with cameras: the live one's name and where it is.
+    view: Option<(String, Vec3)>,
 }
 
 /// One frame of the walking body.
@@ -157,6 +163,7 @@ impl Frame {
             killed,
             removed: removed.collect(),
             walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player, from)),
+            view: game.cameras().map(|c| (c.live().name.clone(), c.now.camera().position)),
         }
     }
 }
@@ -190,7 +197,8 @@ pub fn run(
                 }
             }
             if let Some(film) = &mut film {
-                film.shoot(frame, game.scene(), player, *settings, &ui.frame((cli.width / 4, cli.height / 4), &values));
+                let ui = ui.frame((cli.width / 4, cli.height / 4), &values);
+                film.shoot(frame, (game.scene(), game.view(player)), player, *settings, &ui);
             }
             let mut frame = Frame::of(game, player, &did.events, frames.last());
             frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
@@ -201,8 +209,15 @@ pub fn run(
             }
             frames.push(frame);
         };
+    if game.cameras().is_some() {
+        // The first camera may set the pitch: frame 0 shows what the first step starts from.
+        for (_, name) in script.cameras.iter().filter(|(step, _)| *step == 0) {
+            game.use_camera(name).map_err(|e| format!("use-camera at the start: {e}"))?;
+        }
+        game.start(&mut player);
+    }
     look(0, &game, &player, &settings, session, &Stepped::default());
-    let steps = (&script.steps[..], &script.clicks[..]);
+    let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
@@ -359,6 +374,17 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                 None => Some("the body stands on nothing".into()),
             }
         }
+        Expect::Camera(_) | Expect::CameraDistance(..) | Expect::TargetVisible => {
+            let Some(live) = game.camera_report(player) else { return Some("the level has no cameras".into()) };
+            match expect {
+                Expect::Camera(name) => {
+                    (!live.name.eq_ignore_ascii_case(name)).then(|| format!("the live camera is '{}'", live.name))
+                }
+                Expect::CameraDistance(min, max) => (live.distance < *min || live.distance > *max)
+                    .then(|| format!("'{}' is {:.2} m from its target", live.name, live.distance)),
+                _ => (!live.target_visible).then(|| format!("something solid hides the target from '{}'", live.name)),
+            }
+        }
         // `ui_run::differs` answers these.
         Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {
             Some("it is about the UI, which play checks elsewhere".into())
@@ -407,6 +433,11 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
                     .strs("hit", &hit)
             }
             None => line,
+        };
+        // Levels with cameras add the live camera; others stay as they were.
+        let line = match &f.view {
+            Some((name, at)) => line.str("live_camera", name).nums("view", &xyz(*at)),
+            None => line,
         }
         .finish();
         writeln!(out, "{line}").map_err(error)?;
@@ -439,11 +470,19 @@ impl Film {
         Film { picks: film_frames(frames), renderer, shots: Vec::new(), glyphs: Default::default() }
     }
 
-    /// Draws `frame` if it is one of the picks, with the UI (laid out at its size) over it.
-    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings, ui: &lumel::ui::Frame) {
+    /// Draws `frame` if it is one of the picks from `view` (the live camera's,
+    /// or the player's own), with the UI (laid out at its size) over it.
+    fn shoot(
+        &mut self,
+        frame: usize,
+        (scene, view): (&Scene, Camera),
+        player: &Player,
+        settings: RenderSettings,
+        ui: &lumel::ui::Frame,
+    ) {
         if self.picks.contains(&frame) {
             self.renderer.settings = settings;
-            self.renderer.render(scene, &player.camera, player.time());
+            self.renderer.render(scene, &view, player.time());
             crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
             self.shots.push(self.renderer.pixels().to_vec());
         }
@@ -550,7 +589,8 @@ mod tests {
         let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
         let mut settings = RenderSettings::default();
-        replay(&mut game, &mut player, &mut settings, &mut Session::none(), (&steps, &[]), |_, g, p, _, _, did| {
+        let no_lines = (&steps[..], &[][..], &[][..]);
+        replay(&mut game, &mut player, &mut settings, &mut Session::none(), no_lines, |_, g, p, _, _, did| {
             let frame = Frame::of(g, p, &did.events, frames.last());
             frames.push(frame)
         })
@@ -653,8 +693,15 @@ mod tests {
     }
 
     fn motion_flags(scene: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {
-        let frame =
-            |(&sample, &killed)| Frame { sample, score: 0, events: vec![], killed, removed: vec![], walk: None };
+        let frame = |(&sample, &killed)| Frame {
+            sample,
+            score: 0,
+            events: vec![],
+            killed,
+            removed: vec![],
+            walk: None,
+            view: None,
+        };
         let frames: Vec<Frame> = samples.iter().zip(killed).map(frame).collect();
         motion_of(scene, &vec![false; scene.objects.len()], &frames)
     }

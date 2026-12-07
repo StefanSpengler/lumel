@@ -53,7 +53,9 @@
 //! Actions (a fixed list until scripts exist): `show SCREEN`, `hide SCREEN`,
 //! `toggle SCREEN`, `back` (hide the screen it came from), `pause`, `resume`
 //! (also hides the shown screens that pause), `restart`, `quit`, `level
-//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200).
+//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
+//! `camera NAME` (the level's camera goes live), `sensitivity DEGREES` (per
+//! mouse count) and `invert-y on|off` (the mouse's up and down).
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
 
@@ -258,7 +260,7 @@ impl Side {
 }
 
 /// What a button or Escape does (the fixed list in the module notes).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Show(String),
     Hide(String),
@@ -275,6 +277,12 @@ pub enum Action {
         percent: i32,
         relative: bool,
     },
+    /// Makes the level's camera with this name live.
+    Camera(String),
+    /// Degrees the view turns per mouse count.
+    Sensitivity(f32),
+    /// Swaps looking up and down (on) or not.
+    InvertY(bool),
 }
 
 /// Text size limits, in percent.

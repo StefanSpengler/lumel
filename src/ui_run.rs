@@ -1,6 +1,7 @@
 //! The UI around the commands and the window: which UI files run (the
 //! level's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
-//! UI with the game and does what it asks (restart, another level, quit),
+//! UI with the game and does what it asks (restart, another level, quit, a
+//! camera, the mouse's sensitivity and invert-y),
 //! what `inspect` prints of it, and the UI `expect` lines of `play`.
 //! (binary only)
 
@@ -9,7 +10,7 @@ use lumel::control::expect::Expect;
 use lumel::control::{Input, Player, Walker};
 use lumel::demo::World;
 use lumel::game::Game;
-use lumel::level::Level;
+use lumel::level::{Level, Mouse};
 use lumel::render::RenderSettings;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,9 @@ pub struct Session {
     stamps: Vec<Option<SystemTime>>,
     /// The first error of a UI file that is broken now (the window's title shows it).
     pub error: Option<String>,
+    /// The mouse as `sensitivity` and `invert-y` actions set it (kept over
+    /// restarts and levels); `None`: the level's `mouse` line.
+    mouse: Option<Mouse>,
 }
 
 impl Session {
@@ -63,7 +67,13 @@ impl Session {
         let wanted = paths.to_vec();
         let stamps = stamps(&wanted, &ui);
         let level = level.map(str::to_string);
-        Ok(Session { ui, state, extra: extra.to_vec(), level, world, quit: false, wanted, stamps, error: None })
+        let extra = extra.to_vec();
+        Ok(Session { ui, state, extra, level, world, quit: false, wanted, stamps, error: None, mouse: None })
+    }
+
+    /// How the mouse turns the view: as the UI's actions set it, else as the level says.
+    pub fn mouse(&self, game: &Game) -> Mouse {
+        self.mouse.unwrap_or(game.mouse())
     }
 
     /// The level file running now (a `level FILE` action changes it), if not a built-in world.
@@ -104,9 +114,19 @@ impl Session {
                 }
                 Request::Restart => self.fresh().map(|fresh| *game = fresh),
                 Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
+                // Asked for now, live from the next step (as a trigger's would be).
+                Request::Camera(name) => game.use_camera(name),
+                Request::Sensitivity(degrees) => {
+                    self.mouse = Some(Mouse { sensitivity: *degrees, ..self.mouse(game) });
+                    Ok(())
+                }
+                Request::InvertY(on) => {
+                    self.mouse = Some(Mouse { invert_y: *on, ..self.mouse(game) });
+                    Ok(())
+                }
             };
             match done {
-                Ok(()) if *request != Request::Quit => to_start(player, game),
+                Ok(()) if matches!(request, Request::Restart | Request::Level(_)) => to_start(player, game),
                 Ok(()) => {}
                 Err(e) => eprintln!("error: {e}"),
             }

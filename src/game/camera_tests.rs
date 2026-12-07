@@ -170,7 +170,10 @@ fn a_zero_blend_cuts_and_top_down_holds_its_pitch() {
     assert_eq!(cams.before, cams.now, "a cut: no in-between frames");
     let r = report(&game, &player);
     assert!((r.position.y - (1.601 - 1.6 + 1.6 + 10.0 * 60f32.to_radians().sin())).abs() < 1e-3, "{r:?}");
-    assert!((player.camera.pitch.to_degrees() + 60.0).abs() < 1e-3, "the player can't turn it");
+    assert!((player.camera.pitch.to_degrees() - 20.0).abs() < 1e-3, "the player's pitch is left alone");
+    run(&mut game, &mut player, up(20_000), 1);
+    let now = game.cameras().unwrap().now;
+    assert!((now.pitch.to_degrees() + 60.0).abs() < 1e-3, "the player can't turn it: {now:?}");
     assert!(game.use_camera("nowhere").is_err());
 }
 

@@ -30,7 +30,8 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "pause" => "pause on or pause off",
         "back" | "press" => {
             "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
-                             level FILE.lvl or text-size N|+N|-N"
+                             level FILE.lvl, text-size N|+N|-N, camera NAME, sensitivity DEGREES or \
+                             invert-y on|off"
         }
         "layout" => "layout column or layout row",
         "width" | "height" | "min-width" | "min-height" | "gap" => "a number of pixels, like 24",
@@ -228,6 +229,32 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
             }
             Ok(Action::TextSize { percent, relative })
         }
+        "camera" => match rest {
+            [name] => Ok(Action::Camera(name.to_string())),
+            _ => Err(bad("syntax", "camera needs one camera name", "write it as camera NAME")),
+        },
+        "sensitivity" => {
+            let degrees = match rest {
+                [n] => n.parse::<f32>().ok().filter(|v| v.is_finite()),
+                _ => None,
+            };
+            let degrees = degrees.ok_or_else(|| {
+                bad("syntax", "sensitivity needs degrees per mouse count", "write it as sensitivity 0.3")
+            })?;
+            if !(degrees > 0.0 && degrees <= 100.0) {
+                return Err(bad(
+                    "out_of_range",
+                    format!("sensitivity {degrees} is out of range"),
+                    "use above 0, up to 100",
+                ));
+            }
+            Ok(Action::Sensitivity(degrees))
+        }
+        "invert-y" => match rest {
+            [on] if on.eq_ignore_ascii_case("on") => Ok(Action::InvertY(true)),
+            [off] if off.eq_ignore_ascii_case("off") => Ok(Action::InvertY(false)),
+            _ => Err(bad("syntax", "invert-y needs on or off", "write it as invert-y on or invert-y off")),
+        },
         other => Err(unknown(format!("unknown action '{other}'"))),
     }
 }
@@ -246,6 +273,9 @@ impl std::fmt::Display for Action {
             Action::Level(path) => write!(f, "level {path}"),
             Action::TextSize { percent, relative: true } => write!(f, "text-size {percent:+}"),
             Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
+            Action::Camera(name) => write!(f, "camera {name}"),
+            Action::Sensitivity(degrees) => write!(f, "sensitivity {degrees}"),
+            Action::InvertY(on) => write!(f, "invert-y {}", if *on { "on" } else { "off" }),
         }
     }
 }

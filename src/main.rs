@@ -35,9 +35,10 @@ mod window {
 use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
 use lumel::control::script::Script;
+use lumel::control::Player;
 use lumel::demo::World;
 use lumel::framing;
-use lumel::game::Game;
+use lumel::game::{Game, Report};
 use lumel::level::{Level, LevelTextures, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
@@ -119,6 +120,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
+    let (camera, live) = match level_view(cli, &mut game, camera)? {
+        Some((view, live)) => (view, Some(live)),
+        None => (camera, None),
+    };
     let mut session = session(cli, &place, script.as_ref())?;
     let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
@@ -144,7 +149,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
         Command::Inspect => {
             let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
-            headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel, tree)
+            let live = live.as_ref().map(headless::camera_json);
+            headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel, (live, tree))
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
@@ -337,6 +343,28 @@ fn run_gpu(
     _: Option<&headless::Caption>,
 ) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
+}
+
+/// Shot and inspect in a level with cameras look through its live camera
+/// (or `--camera NAME`) with the world started from the start (the
+/// player's body standing there), unless `--camera X,Y,Z`, `--look` or
+/// `--frame` choose the view. The view and the live camera's report.
+fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<(Camera, Report)>, Failure> {
+    let chosen = cli.camera.is_some() || cli.look.is_some() || cli.frame.is_some();
+    if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) || chosen || game.cameras().is_none() {
+        return match &cli.camera_name {
+            Some(name) => Err(Failure::Usage(format!("--camera {name}: this level has no camera lines"))),
+            None => Ok(None),
+        };
+    }
+    if let Some(name) = &cli.camera_name {
+        game.use_camera(name).map_err(|e| Failure::Usage(format!("--camera {name}: {e}")))?;
+    }
+    let mut player = Player::new(start, cli.time, false);
+    player.set_mode(game.mode());
+    game.start(&mut player);
+    let report = game.camera_report(&player).expect("the level has cameras");
+    Ok(Some((game.view(&player), report)))
 }
 
 /// The camera from `--camera`/`--look`, or one pointed at the `--frame` object.

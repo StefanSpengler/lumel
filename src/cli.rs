@@ -27,6 +27,8 @@ usage:
 options:
   --size WxH          image size (default 1280x720)
   --camera X,Y,Z      camera position, not for bench (default: the demo's camera)
+  --camera NAME       shot and inspect: look through the level's camera NAME (default: its
+                      live camera, if the level has camera lines)
   --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
   --frame OBJECT      point the camera at an object (index or name) from a side where
                       it is not hidden; --camera then only hints the side. Not for bench
@@ -115,6 +117,8 @@ pub struct Cli {
     pub width: usize,
     pub height: usize,
     pub camera: Option<Vec3>,
+    /// `--camera NAME`: a level's camera to look through.
+    pub camera_name: Option<String>,
     pub look: Option<Vec3>,
     pub time: f32,
     pub frames: usize,
@@ -184,6 +188,7 @@ impl Default for Cli {
             width: 1280,
             height: 720,
             camera: None,
+            camera_name: None,
             look: None,
             time: 1.0,
             frames: 120,
@@ -253,7 +258,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "help" if no_command_yet => cli.command = Command::Help,
             "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
-            "--camera" => cli.camera = Some(parse_vec3(&value("--camera")?)?),
+            // A position has commas; anything else names one of the level's cameras.
+            "--camera" => match value("--camera")? {
+                v if v.contains(',') => cli.camera = Some(parse_vec3(&v)?),
+                name => cli.camera_name = Some(name),
+            },
             "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
             "--time" => cli.time = parse_number(&value("--time")?, "--time")?,
             "--frames" => cli.frames = parse_count(&value("--frames")?, "--frames")?,
@@ -420,6 +429,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if cli.frame.is_some() && cli.look.is_some() {
         return Err("--frame and --look both choose what to look at; use one of them".into());
     }
+    if let Some(name) = &cli.camera_name {
+        if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) {
+            return Err(format!("--camera {name} (a level's camera) only works with shot and inspect"));
+        }
+        if cli.level.is_none() || cli.frame.is_some() || cli.look.is_some() {
+            return Err(format!("--camera {name} needs --level, and no --frame or --look"));
+        }
+    }
     if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
         return Err("--trace and --film only work with play".into());
     }
@@ -488,6 +505,20 @@ mod tests {
     #[test]
     fn no_arguments_opens_the_window_with_defaults() {
         assert_eq!(parse_str("").unwrap(), Cli::default());
+    }
+
+    #[test]
+    fn camera_takes_a_position_or_a_levels_camera_name() {
+        let cli = parse_str("shot out.png --level a.lvl --camera room").unwrap();
+        assert_eq!((cli.camera, cli.camera_name.as_deref()), (None, Some("room")));
+        assert!(parse_str("inspect --level a.lvl --camera room").is_ok());
+        for (bad, wanted) in [
+            ("play run.txt --camera room", "only works with shot and inspect"),
+            ("shot out.png --camera room", "needs --level"),
+            ("shot out.png --level a.lvl --camera room --look 0,0,0", "no --frame or --look"),
+        ] {
+            assert!(parse_str(bad).unwrap_err().contains(wanted), "{bad}");
+        }
     }
 
     #[test]

@@ -25,12 +25,14 @@
 //!                               or a menu key: up down left right enter (or space) escape click
 //! mouse X Y                     the mouse moves to pixel X Y on the next frame (menus: hover)
 //! click PATH                    on the next frame, click the middle of the UI element PATH
+//! use-camera NAME               the level's camera NAME goes live at the next frame (blending as the level says)
 //! ui FILE.ui                    also run this UI file, relative to the script (optional, at the top)
 //! ui-state ...                  the UI's state at the start (recordings: `ui::UiState::to_words`)
 //! expect ...                    what must be true here (see `expect`): score N, gone NAME,
 //!                               exists NAME, at-start, on-ground, in-air,
 //!                               near NAME R, standing-on NAME, focus PATH, visible PATH,
-//!                               hidden PATH, text PATH "TEXT"
+//!                               hidden PATH, text PATH "TEXT", camera NAME,
+//!                               camera-distance MIN MAX, target-visible
 //! ```
 
 use super::expect::{Expect, Expectation};
@@ -72,6 +74,8 @@ pub struct Script {
     pub ui_state: Option<String>,
     /// `click PATH` lines: the step whose input clicks, and the element.
     pub clicks: Vec<(usize, String)>,
+    /// `use-camera NAME` lines: the step before which that camera is asked for, and its name.
+    pub cameras: Vec<(usize, String)>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -260,6 +264,10 @@ impl Script {
                     pending = pending.press_ui(UiKey::Click);
                     last_press_line = Some(number);
                 }
+                "use-camera" => {
+                    let name = one("one camera name, like use-camera follow")?;
+                    script.cameras.push((script.steps.len(), name.to_string()));
+                }
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
                 "ui-state" => script.ui_state = Some(args.join(" ")),
@@ -290,8 +298,9 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, expect, world, level, \
-                         camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, ui-state)"
+                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
+                         world, level, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
+                         ui-state)"
                 )))
                 }
             }
@@ -431,6 +440,14 @@ mod tests {
         assert_eq!(split_comment("#"), ("", Some("")));
         let s = Script::parse("expect gone coin #12 # collected\nwait 1").unwrap();
         assert_eq!(s.expects[0].check, Expect::Gone("coin #12".into()));
+    }
+
+    #[test]
+    fn use_camera_lands_before_the_next_frame() {
+        let s = Script::parse("wait 3\nuse-camera room\nwait 1\nexpect camera room").unwrap();
+        assert_eq!(s.cameras, [(3, "room".to_string())]);
+        assert_eq!(s.expects[0].check, Expect::Camera("room".into()));
+        assert!(Script::parse("use-camera\nwait 1").unwrap_err().contains("line 1: use-camera needs one camera name"));
     }
 
     #[test]

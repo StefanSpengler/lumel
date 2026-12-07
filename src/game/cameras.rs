@@ -20,7 +20,7 @@
 use super::view::{ease, Follow, Pose};
 use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground, EYE_HEIGHT};
-use crate::control::{Player, STEP, STEPS_PER_SECOND};
+use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
 use crate::level::{CameraMode, CameraSetup, Look, Rig};
 use crate::math::Vec3;
 
@@ -83,6 +83,10 @@ pub struct Report {
     /// The player's body is hidden (the camera is within `fade-near` of it).
     pub body_hidden: bool,
 }
+
+/// The ball swept for a blend towards a camera that doesn't collide itself
+/// (a fixed one): the orbit's default, which covers the near plane.
+const BLEND_COLLIDE: f32 = 0.2;
 
 fn steps(seconds: f32) -> u32 {
     (seconds * STEPS_PER_SECOND as f32).round() as u32
@@ -163,18 +167,18 @@ impl Cameras {
         }
         let to = self.place(game, player);
         self.now = match &mut self.blend {
+            Some(b) if b.done + 1 >= b.steps => {
+                self.blend = None;
+                to
+            }
             Some(b) => {
                 b.done += 1;
                 let pose = Pose::blend(&b.from, &to, ease(b.done as f32 / b.steps as f32));
-                if b.done >= b.steps {
-                    self.blend = None;
-                }
-                // Both ends were clear of walls; the way between may not be.
+                // Both ends see their pivots; the swing between may pass behind
+                // a wall (into a room): keep it on the pivot's side.
                 let (rig, own) = (&self.setup.rigs[self.live], self.states[self.live].object.map(|id| id.index));
-                match rig.collide > 0.0 {
-                    true => pose.pulled(clear(game, pose.pivot, pose.offset(), rig.collide, player.time(), own)),
-                    false => pose,
-                }
+                let radius = if rig.collide > 0.0 { rig.collide } else { BLEND_COLLIDE };
+                pose.pulled(clear(game, pose.pivot, pose.offset(), radius, player.time(), own))
             }
             None => to,
         };
@@ -183,10 +187,16 @@ impl Cameras {
         }
     }
 
-    /// The live camera starts afresh and sets the player's pitch and limits.
+    /// The live camera starts afresh. One the player's pitch turns (first
+    /// person, orbit) sets its limits and its start pitch; the others leave
+    /// the pitch alone (a top-down camera keeps its own) with the widest limits.
     fn go_live(&mut self, player: &mut Player) {
         self.states[self.live].fresh = true;
         let rig = &self.setup.rigs[self.live];
+        if !matches!(rig.mode, CameraMode::FirstPerson | CameraMode::Orbit) {
+            player.pitch_limits = [-MAX_PITCH, MAX_PITCH];
+            return;
+        }
         player.pitch_limits = rig.pitch_limits;
         let pitch = rig.pitch.unwrap_or(player.camera.pitch);
         player.camera.pitch = pitch.clamp(rig.pitch_limits[0], rig.pitch_limits[1]);

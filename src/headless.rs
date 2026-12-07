@@ -10,7 +10,7 @@ use lumel::compare;
 use lumel::control::{Input, Player};
 use lumel::doctor::{self, Warning};
 use lumel::font::Font;
-use lumel::game::{self, Game};
+use lumel::game::{self, Game, Report};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
 use lumel::level::Problem;
@@ -276,14 +276,15 @@ pub fn report_debug_messages(gpu: &GpuRenderer) {
 }
 
 /// Prints what the camera sees of every object, and of one pixel if asked;
-/// then `ui`, the UI tree as a JSON array, if the game has UI files.
+/// then `live_camera` ([`camera_json`]) if the level has cameras, and `ui`,
+/// the UI tree as a JSON array, if the game has UI files.
 pub fn inspect(
     scene: &Scene,
     renderer: &mut Renderer,
     camera: &Camera,
     time: f32,
     pixel: Option<(usize, usize)>,
-    ui: Option<String>,
+    (live, ui): (Option<String>, Option<String>),
 ) {
     let report = renderer.inspect(scene, camera, time);
     let size = (renderer.width(), renderer.height());
@@ -293,10 +294,32 @@ pub fn inspect(
     if let Some((x, y)) = pixel {
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
+    if let Some(live) = live {
+        line = line.raw("live_camera", &live);
+    }
     if let Some(tree) = ui {
         line = line.raw("ui", &tree);
     }
     println!("{}", line.finish());
+}
+
+/// The live camera as a JSON object: name, mode, position, target, vertical
+/// fov in degrees, wanted and actual distance from the target, blend
+/// progress (1: no switch going on), whether the target is in sight, and
+/// whether the player's body is hidden (too close).
+pub fn camera_json(r: &Report) -> String {
+    JsonLine::start()
+        .str("name", &r.name)
+        .str("mode", r.mode.name())
+        .nums("position", &xyz(r.position))
+        .nums("target", &xyz(r.target))
+        .num("fov", r.fov.to_degrees() as f64)
+        .num("wanted_distance", r.wanted as f64)
+        .num("distance", r.distance as f64)
+        .num("blend", r.blend as f64)
+        .bool("target_visible", r.target_visible)
+        .bool("body_hidden", r.body_hidden)
+        .finish()
 }
 
 /// Draws the UI over the renderer's finished picture.

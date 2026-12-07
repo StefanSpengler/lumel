@@ -45,13 +45,19 @@ pub struct UiState {
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Start the level again (the UI already resumed).
     Restart,
     Quit,
     /// Load this level file (found from the UI file's folder).
     Level(PathBuf),
+    /// Make the level's camera with this name live.
+    Camera(String),
+    /// Degrees the view turns per mouse count, from now on.
+    Sensitivity(f32),
+    /// The mouse's up and down swapped, from now on.
+    InvertY(bool),
 }
 
 /// What one step did.
@@ -380,5 +386,8 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
             let wanted = if *relative { state.text_size as i32 + percent } else { *percent };
             state.text_size = wanted.clamp(lo, hi) as u16;
         }
+        Action::Camera(name) => out.requests.push(Request::Camera(name.clone())),
+        Action::Sensitivity(degrees) => out.requests.push(Request::Sensitivity(*degrees)),
+        Action::InvertY(on) => out.requests.push(Request::InvertY(*on)),
     }
 }
