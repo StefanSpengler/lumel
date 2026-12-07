@@ -106,14 +106,16 @@ impl Parser {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }
-                let clash = match value.keyword() {
-                    "color" => "checker",
-                    "checker" => "color",
-                    _ => "",
+                let clashes: &[(&str, &str)] = match value.keyword() {
+                    "color" => &[("checker", "checker sets the color")],
+                    "texture" => &[("checker", "both cover the surface")],
+                    "checker" => &[("color", "checker sets the color"), ("texture", "both cover the surface")],
+                    _ => &[],
                 };
-                if object.has(clash) {
-                    let what = format!("'{}' has both color and checker, and checker sets the color", object.name);
-                    return Err(bad("duplicate_property", what, "drop the color line or the checker line"));
+                if let Some((other, why)) = clashes.iter().find(|(other, _)| object.has(other)) {
+                    let (name, mine) = (&object.name, value.keyword());
+                    let what = format!("'{name}' has both {other} and {mine}, and {why}");
+                    return Err(bad("duplicate_property", what, format!("drop the {other} line or the {mine} line")));
                 }
                 object.properties.push(Placed { line, notes, value });
             }
@@ -161,6 +163,16 @@ impl Parser {
                 );
                 let fix = "give each spawner its own template (copy the template object under a new name)";
                 found.push((second.line, bad("shared_template", what, fix), false));
+            }
+            if let Some(tile) = object.properties.iter().find(|p| p.value.keyword() == "tile") {
+                if !object.has("texture") {
+                    let what = format!("'{}' has a tile line but no texture, so it does nothing", object.name);
+                    found.push((
+                        tile.line,
+                        bad("unused_tile", what, "add 'texture FILE.png' or drop the tile line"),
+                        false,
+                    ));
+                }
             }
             if !object.has("shape") && !object.properties.iter().any(|p| p.value.is_part()) {
                 let what = format!("'{}' has no shape and no parts, so it does nothing", object.name);

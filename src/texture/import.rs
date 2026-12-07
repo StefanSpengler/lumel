@@ -30,6 +30,13 @@ pub const MAX_SIDE: usize = 4096;
 
 /// Imports PNG file bytes as a texture with its full mip chain.
 pub fn import(bytes: &[u8]) -> Result<Texture, String> {
+    let image = decode(bytes)?;
+    Ok(from_rgba(image.width as u32, image.height as u32, image.pixels))
+}
+
+/// Decodes PNG file bytes and checks they can be a texture, without making
+/// the mips (what `check` needs to know).
+pub fn decode(bytes: &[u8]) -> Result<png::Rgba, String> {
     let image = png::decode_rgba(bytes)?;
     if image.width > MAX_SIDE || image.height > MAX_SIDE {
         return Err(format!(
@@ -37,7 +44,7 @@ pub fn import(bytes: &[u8]) -> Result<Texture, String> {
             image.width, image.height
         ));
     }
-    Ok(from_rgba(image.width as u32, image.height as u32, image.pixels))
+    Ok(image)
 }
 
 /// A texture from 8-bit RGBA texels (sRGB color, straight alpha, rows top to
@@ -185,7 +192,7 @@ mod tests {
     #[test]
     fn the_srgb_curve_matches_the_standard_and_round_trips() {
         let table = &tables().linear;
-        for k in 0..=255 {
+        for (k, &linear) in table.iter().enumerate() {
             let wanted = {
                 let s = k as f64 / 255.0;
                 if s <= 0.04045 {
@@ -194,8 +201,8 @@ mod tests {
                     ((s + 0.055) / 1.055).powf(2.4)
                 }
             };
-            assert!((table[k] as f64 - wanted).abs() < 1e-7, "{k}: {} vs {wanted}", table[k]);
-            let back = tables().thresholds.partition_point(|&t| t <= table[k]);
+            assert!((linear as f64 - wanted).abs() < 1e-7, "{k}: {linear} vs {wanted}");
+            let back = tables().thresholds.partition_point(|&t| t <= linear);
             assert_eq!(back, k, "encoding the linear value of {k} gives {k} back");
         }
         assert_eq!((table[0], table[255]), (0.0, 1.0));
