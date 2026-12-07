@@ -124,7 +124,12 @@ impl Shape {
         match as_ {
             CollideAs::Box => Shape::Box(obb),
             CollideAs::Rect => Shape::Rect(obb),
-            CollideAs::Sphere => Shape::Sphere { center, radius: half.x },
+            // A ball's corners lie on a sphere around its origin, and its
+            // poles always reach it; at low detail the box is narrower or off
+            // centre, so the box would cut corners that are drawn.
+            CollideAs::Sphere => {
+                Shape::Sphere { center: object.position_at(time), radius: local.max.y.max(-local.min.y) * s.x.abs() }
+            }
         }
     }
 

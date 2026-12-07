@@ -161,6 +161,20 @@ fn shapes_from_objects() {
     assert!(close(o.axes[0].x, 0.5f32.cos(), 1e-6));
 }
 
+#[test]
+fn low_detail_balls_collide_as_the_sphere_their_corners_lie_on() {
+    // A ball's corners lie on a sphere of radius 1 around its origin; few of
+    // them make a box narrower than that (3 rings, 4 segments) or off centre (2 rings, 3 segments).
+    let mut scene = Scene::default();
+    for (rings, segments) in [(3, 4), (2, 3), (32, 64)] {
+        let mesh = scene.add_mesh(Mesh::uv_sphere(1.0, rings, segments));
+        let ball = crate::scene::Object::new(mesh, Material::matte(Vec3::ONE)).at(1.0, 2.0, 3.0).scaled(0.5, 0.5, 0.5);
+        let shape = Shape::of(&ball, scene.mesh(mesh).bounds().unwrap(), CollideAs::Sphere, 0.0);
+        let Shape::Sphere { center, radius } = shape else { panic!() };
+        assert_eq!((center, radius), (v(1.0, 2.0, 3.0), 0.5), "{rings} rings, {segments} segments");
+    }
+}
+
 // ---- sweep ----
 
 #[test]
