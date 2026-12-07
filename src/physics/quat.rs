@@ -26,16 +26,7 @@ impl Quat {
         let qy = Quat { x: 0.0, y: sy, z: 0.0, w: cy };
         let qx = Quat { x: sx, y: 0.0, z: 0.0, w: cx };
         let qz = Quat { x: 0.0, y: 0.0, z: sz, w: cz };
-        qy.mul(qx).mul(qz).normalized()
-    }
-
-    pub fn mul(self, o: Quat) -> Quat {
-        Quat {
-            x: self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,
-            y: self.w * o.y - self.x * o.z + self.y * o.w + self.z * o.x,
-            z: self.w * o.z + self.x * o.y - self.y * o.x + self.z * o.w,
-            w: self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
-        }
+        (qy * qx * qz).normalized()
     }
 
     /// The opposite turn (for a unit quaternion).
@@ -63,7 +54,7 @@ impl Quat {
     /// Turned on by angular velocity `w` (radians a second) for `h` seconds:
     /// q + h/2 (w, 0) q, made unit again. Exact to first order, no sines.
     pub fn integrate(self, w: Vec3, h: f32) -> Quat {
-        let spin = Quat { x: w.x, y: w.y, z: w.z, w: 0.0 }.mul(self);
+        let spin = Quat { x: w.x, y: w.y, z: w.z, w: 0.0 } * self;
         let k = 0.5 * h;
         Quat { x: self.x + spin.x * k, y: self.y + spin.y * k, z: self.z + spin.z * k, w: self.w + spin.w * k }
             .normalized()
@@ -81,6 +72,20 @@ impl Quat {
 
     pub fn to_array(self) -> [f32; 4] {
         [self.x, self.y, self.z, self.w]
+    }
+}
+
+/// `a * b` turns by `b`, then by `a`.
+impl std::ops::Mul for Quat {
+    type Output = Quat;
+
+    fn mul(self, o: Quat) -> Quat {
+        Quat {
+            x: self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,
+            y: self.w * o.y - self.x * o.z + self.y * o.w + self.z * o.x,
+            z: self.w * o.z + self.x * o.y - self.y * o.x + self.z * o.w,
+            w: self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
+        }
     }
 }
 

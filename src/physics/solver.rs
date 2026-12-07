@@ -204,7 +204,7 @@ pub fn solve(bodies: &mut [Body], awake: &[u32], constraints: &mut [Constraint],
             b.center += b.velocity * h;
             b.moved += b.velocity * h;
             b.turn = b.turn.integrate(b.spin, h);
-            b.turned = b.turn.mul(b.start_turn.conjugate());
+            b.turned = b.turn * b.start_turn.conjugate();
         }
         for c in constraints.iter_mut() {
             solve_one(bodies, c, h, (i + 1) as f32 * h, false);

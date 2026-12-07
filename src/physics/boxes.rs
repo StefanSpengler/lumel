@@ -24,18 +24,12 @@ const ABSOLUTE: f32 = 0.5 * super::LINEAR_SLOP;
 pub fn boxes(a: &Obb, b: &Obb, margin: f32) -> Manifold {
     let d = b.center - a.center;
     let (ha, hb) = (a.half, b.half);
-    let mut c = [[0.0f32; 3]; 3];
-    let mut abs = [[0.0f32; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            c[i][j] = a.axes[i].dot(b.axes[j]);
-            // A little extra so nearly parallel edges never give a false gap.
-            abs[i][j] = c[i][j].abs() + 1e-6;
-        }
-    }
+    // |a_i . b_j|, a little extra so nearly parallel edges never give a false gap.
+    let abs: [[f32; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| a.axes[i].dot(b.axes[j]).abs() + 1e-6));
+    let cell = |i: usize, j: usize| abs[i][j];
     let mut face_a = (f32::MIN, 0);
     for i in 0..3 {
-        let reach = comp(ha, i) + (0..3).map(|j| comp(hb, j) * abs[i][j]).sum::<f32>();
+        let reach = comp(ha, i) + (0..3).map(|j| comp(hb, j) * cell(i, j)).sum::<f32>();
         let sep = d.dot(a.axes[i]).abs() - reach;
         if sep > margin {
             return Manifold::default();
@@ -46,7 +40,7 @@ pub fn boxes(a: &Obb, b: &Obb, margin: f32) -> Manifold {
     }
     let mut face_b = (f32::MIN, 0);
     for j in 0..3 {
-        let reach = comp(hb, j) + (0..3).map(|i| comp(ha, i) * abs[i][j]).sum::<f32>();
+        let reach = comp(hb, j) + (0..3).map(|i| comp(ha, i) * cell(i, j)).sum::<f32>();
         let sep = d.dot(b.axes[j]).abs() - reach;
         if sep > margin {
             return Manifold::default();
