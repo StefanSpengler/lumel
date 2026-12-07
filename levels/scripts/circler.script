@@ -1,5 +1,5 @@
 -- A platform that circles where it started, facing the way it goes;
--- holding jump doubles its speed. Attach it to the platform object.
+-- holding space doubles its speed. Attach it to the platform object.
 
 local centre = nil
 local radius = 3
@@ -11,7 +11,7 @@ end
 
 function on_step()
   local speed = 0.02
-  if held("jump") then
+  if held("space") then
     speed = speed * 2
   end
   angle = angle + speed

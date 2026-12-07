@@ -159,6 +159,23 @@ impl Compiler<'_> {
                     self.emitted.push(event);
                 }
             }
+            "held" | "pressed" => {
+                if let Some((key, line)) = text(0) {
+                    let keys: Vec<String> = self.schema.inputs().iter().map(|s| s.to_string()).collect();
+                    if !keys.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
+                        let hint = did_you_mean(&key, keys.iter().map(String::as_str));
+                        let fix = "keys as bind lines name them: a to z, 0 to 9, space, shift, mouse-left... (lumel help level)";
+                        self.error(line, "unknown_input", format!("no key or button called {key}{hint}"), fix);
+                    }
+                }
+            }
+            "run" => {
+                if let Some((command, line)) = text(0) {
+                    if let Err((what, fix)) = self.schema.command(&command) {
+                        self.error(line, "command", format!("run(\"{command}\"): {what}"), fix);
+                    }
+                }
+            }
             _ => {}
         }
     }

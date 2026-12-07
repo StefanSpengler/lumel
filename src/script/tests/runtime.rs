@@ -54,7 +54,8 @@ const ERRORS: &[(&str, &str, u32)] = &[
     ("function f(a, b) return get(a, b) end\nf(self, \"nope\")", "objects have no property nope", 1),
     ("self.at = vec(0, 0, 0)\nfunction f(a, b) self.at = a end\nf(1, 2)", "at takes a vec, not a number", 2),
     ("destroy(self)\nprint(self.at)", "door was destroyed", 2),
-    ("print(held(\"dance\"))", "no input action called dance", 1),
+    ("function f(a, b) return held(a) end\nf(\"dance\", 1)", "no key or button called dance", 1),
+    ("function f(a, b) run(a) end\nf(\"fly away\", 1)", "fly", 1),
     ("print(spawn(\"ghost\", vec(0, 0, 0)))", "no template called ghost", 1),
     (
         "function f(a, b) return spawn(\"coin\", a) end\nf(1, 2)",

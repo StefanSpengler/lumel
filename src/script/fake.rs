@@ -1,8 +1,9 @@
 //! A small world for building and testing scripts without the game: named
 //! objects with the draft schema's properties, a step count, a seed, held
-//! and pressed actions, and one log of everything that happened (`print`
-//! lines as written, world changes starting with `> `), which golden tests
-//! compare. Used by the tests here and in `tests/`, and by the speed test.
+//! and pressed keys (the draft's key names), and one log of everything that
+//! happened (`print` lines as written, world changes and commands starting
+//! with `> `), which golden tests compare. Used by the tests here and in
+//! `tests/`, and by the speed test.
 
 use super::host::{Host, Input, ObjectId, Place, Schema, DRAFT};
 use super::value::Value;
@@ -21,14 +22,12 @@ pub struct FakeWorld {
     pub held: Vec<String>,
     pub pressed: Vec<String>,
     pub log: Vec<String>,
-    /// Actions `held` and `pressed` know (others are an error).
-    pub actions: Vec<String>,
 }
 
 impl FakeWorld {
     /// A world with these objects, each at the origin.
     pub fn with(names: &[&str]) -> FakeWorld {
-        let mut w = FakeWorld { seed: 1, actions: vec!["jump".into(), "fire".into()], ..FakeWorld::default() };
+        let mut w = FakeWorld { seed: 1, ..FakeWorld::default() };
         for n in names {
             w.add(n);
         }
@@ -149,12 +148,17 @@ impl Host for FakeWorld {
     fn seed(&self) -> u64 {
         self.seed
     }
-    fn input(&mut self, action: &str, how: Input) -> Result<bool, String> {
-        if !self.actions.iter().any(|a| a == action) {
-            return Err(format!("no input action called {action}"));
+    fn input(&mut self, key: &str, how: Input) -> Result<bool, String> {
+        if !DRAFT.inputs().iter().any(|k| k.eq_ignore_ascii_case(key)) {
+            return Err(format!("no key or button called {key}"));
         }
         let list = if how == Input::Held { &self.held } else { &self.pressed };
-        Ok(list.iter().any(|a| a == action))
+        Ok(list.iter().any(|k| k.eq_ignore_ascii_case(key)))
+    }
+    fn run(&mut self, command: &str) -> Result<(), String> {
+        DRAFT.command(command).map_err(|(what, fix)| format!("{what} ({fix})"))?;
+        self.log.push(format!("> run {command}"));
+        Ok(())
     }
     fn emit(&mut self, event: &str, args: &[Value]) -> Result<(), String> {
         let shown: Vec<String> = args.iter().map(|a| self.show(a)).collect();

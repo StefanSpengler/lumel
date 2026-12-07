@@ -68,6 +68,8 @@ const CASES: &[(&str, &str, usize, &str, &str)] = &[
     ("function f()\nreturn 1\nprint(2)\nend", "unreachable", 3, "never runs", "remove"),
     ("function f()\nlocal x = 1\nend", "unused_local", 2, "never used", "_"),
     ("function f()\nlocal x = 1\nlocal x = 2\nprint(x)\nend", "redeclared", 3, "already declared on line 2", "drop the local"),
+    ("print(held(\"spcae\"))", "unknown_input", 1, "no key or button called spcae (did you mean space?)", "bind lines"),
+    ("run(\"set camera\")", "command", 1, "run(\"set camera\")", ""),
     ("print(1 == \"1\")", "never_equal", 1, "always false", "same type"),
 ];
 

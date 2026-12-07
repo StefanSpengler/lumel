@@ -6,7 +6,8 @@
 //! has an instruction budget, runtime errors stop only that run, and
 //! nothing reads a clock or iterates a hash map, so the same input gives
 //! the same run. Scripts reach the world only through the [`host::Host`]
-//! and [`host::Schema`] traits. Imports only `help`.
+//! and [`host::Schema`] traits. Imports only `help`, and `control` for the
+//! draft schema's key names and command parser.
 //!
 //! # The language in brief
 //!
@@ -14,7 +15,7 @@
 //! -- comments start with two dashes
 //! local speed = 2                     -- a top-level local is the script's global
 //! function on_touched(other)          -- a handler: on_ + an event name
-//!   if other.name == "player" and not held("jump") then
+//!   if other.name == "player" and not held("space") then
 //!     set(self, "at", self.at + vec(0, speed, 0), 0.5, "out")
 //!   elseif other.name != "wall" then
 //!     print("hit " .. other.name)
@@ -131,8 +132,10 @@ impl std::fmt::Display for Problem {
 
 /// Every problem kind the check gives (errors and warnings), for the docs
 /// and the test that each one is produced.
-pub const KINDS: [&str; 30] = [
+pub const KINDS: [&str; 32] = [
     "never_equal",
+    "unknown_input",
+    "command",
     "syntax",
     "habit",
     "too_deep",

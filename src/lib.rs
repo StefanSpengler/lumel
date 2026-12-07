@@ -56,8 +56,9 @@
 //! `sys` and `help` import nothing from the crate, except that `texture` also
 //! imports `png`; `text` imports only `font`. `audio` imports only `math`
 //! and `help` (and `sys` for its device), so any module may import it
-//! (`level` and `ui` do, for the `sound` line). `script` imports only `help`
-//! (the world reaches it through its `Host` trait). Any module may import `help`.
+//! (`level` and `ui` do, for the `sound` line). `script` comes after `control`
+//! and imports only `help` and `control` (key names, the command parser); the
+//! world reaches it through its `Host` trait, so `game` may import it. Any module may import `help`.
 //! Tests may import anything.
 //!
 //! # Same input, same pixels

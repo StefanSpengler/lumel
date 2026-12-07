@@ -124,13 +124,14 @@ function on_start()
   attach(copy, self)
   detach(copy)
   destroy(copy)
-  print(alive(copy), step(), held("jump"), pressed("jump"), held("fire"))
+  print(alive(copy), step(), held("space"), pressed("SPACE"), held("mouse-left"))
   emit("door_opened", self, 2)
+  run("set camera follow fov 40 0.2")
 end
 "#;
     let mut w = world();
     w.step = 120;
-    w.held.push("jump".into());
+    w.held.push("space".into());
     let log = run_in(&mut w, src).unwrap();
     let want = "\
 door coin nil true false door vec(0, 0, 0)
@@ -143,7 +144,8 @@ vec(1, 2, 3) vec(1, 0, 0)
 > detach coin #3
 > destroy coin #3
 false 120 true false false
-> emit door_opened(door, 2)";
+> emit door_opened(door, 2)
+> run set camera follow fov 40 0.2";
     assert_eq!(log, want);
 }
 
@@ -203,7 +205,7 @@ fn play(source: &str, me: Option<&str>, steps: u64, events: &[(u64, &str, &str)]
     for step in 1..=steps {
         w.step = step;
         if step == 1 {
-            w.held.push("jump".into());
+            w.held.push("space".into());
         }
         for (_, event, name) in events.iter().filter(|e| e.0 == step) {
             let arg = Value::Obj(w.find(name).unwrap());
@@ -242,7 +244,7 @@ fn the_example_scripts_run() {
     assert_eq!(coins.matches("> spawn coin").count(), 2, "a coin every 300 steps: {coins}");
 
     let circler = play(include_str!("../../../levels/scripts/circler.script"), Some("door"), 3, &[]);
-    // Jump is held, so it turns 0.04 radians a step: 3 cos(0.04) = 2.9976...
+    // Space is held, so it turns 0.04 radians a step: 3 cos(0.04) = 2.9976...
     assert!(circler.starts_with("> set door.at = vec(2.9976003199829337, 0, 0.11996800255990248)"), "{circler}");
     assert_eq!(circler.lines().count(), 6, "at and turn each step: {circler}");
 }

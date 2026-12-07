@@ -11,8 +11,14 @@
 //! object words, and the events touched, collected, spawned, destroyed,
 //! timer, finished, start, plus step) until the game's own property table
 //! implements [`Schema`]; `lumel check FILE.script` checks against it.
+//! Any command line (`control::command`: `set camera ...`, `play-track`,
+//! and the object commands the world adds) goes through [`Host::run`], and
+//! the draft checks a literal one with the same parser. `held` and
+//! `pressed` take the key names `bind` lines use (`control::bind`).
 
 use super::value::Value;
+use crate::control::bind::Button;
+use crate::control::command::Command;
 
 /// An object in the world, opaque to scripts (the game packs its slot and
 /// generation into it). Equal ids are the same object.
@@ -97,6 +103,11 @@ pub trait Schema {
     fn events(&self) -> Vec<&str>;
     /// The ease names `set` takes (the first is the default).
     fn eases(&self) -> Vec<&str>;
+    /// The key and button names `held` and `pressed` take (a level's `bind` lines use the same).
+    fn inputs(&self) -> Vec<&str>;
+    /// Whether a command line (`run("set camera follow fov 40 0.2")`) reads
+    /// without an error; `Err((what, fix))` when it doesn't.
+    fn command(&self, line: &str) -> Result<(), (String, String)>;
 }
 
 /// The world as a running script sees it. Every call that can fail returns
@@ -123,8 +134,12 @@ pub trait Host {
     fn step(&self) -> u64;
     /// The seed a script's `random` starts from (read once, when it loads).
     fn seed(&self) -> u64;
-    /// Whether the input action is held or was just pressed.
-    fn input(&mut self, action: &str, how: Input) -> Result<bool, String>;
+    /// Whether a key or mouse button (named as in `bind` lines: `space`,
+    /// `e`, `mouse-left`...) is held or was just pressed this step.
+    fn input(&mut self, key: &str, how: Input) -> Result<bool, String>;
+    /// Runs one command line, the same lines a level part, a UI button or a
+    /// `bind` line runs (`set camera follow fov 40 0.2`, `play-track intro`).
+    fn run(&mut self, command: &str) -> Result<(), String>;
     /// Sends a custom event to every handler of it (`on_NAME`), in the world's order.
     fn emit(&mut self, event: &str, args: &[Value]) -> Result<(), String>;
     /// One line from `print`.
@@ -180,5 +195,11 @@ impl Schema for Draft {
     }
     fn eases(&self) -> Vec<&str> {
         vec!["linear", "in", "out", "in-out"]
+    }
+    fn inputs(&self) -> Vec<&str> {
+        Button::all().map(Button::name).filter(|n| !n.is_empty()).collect()
+    }
+    fn command(&self, line: &str) -> Result<(), (String, String)> {
+        Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
     }
 }

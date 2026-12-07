@@ -137,7 +137,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 45] = [
+pub const BUILTINS: [Builtin; 46] = [
     Builtin {
         name: "print",
         params: "*",
@@ -220,6 +220,7 @@ pub const BUILTINS: [Builtin; 45] = [
         ret: Nil,
         run: |c, a| c.host.emit(text(a, 0, "emit")?, &a[1..]).map(|_| Value::Nil),
     },
+    Builtin { name: "run", params: "s", ret: Nil, run: |c, a| c.host.run(text(a, 0, "run")?).map(|_| Value::Nil) },
     Builtin { name: "held", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Held, "held") },
     Builtin { name: "pressed", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Pressed, "pressed") },
     Builtin { name: "step", params: "", ret: N, run: |c, _| n(c.host.step() as f64) },
