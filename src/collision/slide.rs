@@ -48,16 +48,25 @@ pub type Touched = Vec<u32>;
 /// The solids near the body: slot and shape, by slot.
 pub type Near = [(u32, Shape)];
 
-/// The first thing `capsule` touches moving by `motion`: the time (0 to 1),
-/// the surface's direction and the slot. Equal times go to the lowest slot.
+/// How far into a surface a move must go, as a part of its length, to be
+/// stopped by it. Sliding along a turned surface leaves a rounding hair of
+/// the move pointing into it; counted as a hit at time 0, that stops the body
+/// dead against any wall not lined up with the axes. Convex shapes touched
+/// while moving along them are left, never entered, so skipping is safe.
+const INTO: f32 = 1e-4;
+
+/// The first thing `capsule` touches moving by `motion` (and moving into):
+/// the time (0 to 1), the surface's direction and the slot. Equal times go
+/// to the lowest slot.
 pub fn first_hit(near: &Near, capsule: &Capsule, motion: Vec3) -> Option<(f32, Vec3, u32)> {
     let area = capsule.swept_bounds(motion);
     let mut first: Option<(f32, Vec3, u32)> = None;
+    let into = -INTO * motion.length();
     for (slot, shape) in near {
         if !boxes_meet(&shape.bounds(), &area) {
             continue;
         }
-        if let Some(hit) = sweep(capsule, motion, shape) {
+        if let Some(hit) = sweep(capsule, motion, shape).filter(|hit| motion.dot(hit.normal) < into) {
             if !matches!(first, Some((kept, ..)) if hit.time >= kept) {
                 first = Some((hit.time, hit.normal, *slot));
             }

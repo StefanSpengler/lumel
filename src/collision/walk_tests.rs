@@ -220,6 +220,21 @@ fn walking_and_running_down_slopes_and_steps_stays_on_the_ground() {
 }
 
 #[test]
+fn walking_straight_into_a_turned_wall_slides_along_it() {
+    let s = scene();
+    // A wall at 37 degrees to the walk (its sliding move rounds a hair into it).
+    let wall = block(&s, v(0.0, 1.0, 0.0), v(5.0, 2.0, 0.4)).rotated(0.0, -36.87f32.to_radians(), 0.0);
+    let world = World::new(vec![floor(&s), wall]);
+    let mut body = body_at(v(-0.5, 0.0, -3.0));
+    world.walk(&mut body, v(0.0, 0.0, 5.0), 0, 40);
+    let stuck = body.capsule.a;
+    world.walk(&mut body, v(0.0, 0.0, 5.0), 40, 20);
+    // Along the wall's direction (0.8, 0, 0.6), at 5 m/s into it: 2.4 m/s along x.
+    assert!(body.capsule.a.x > stuck.x + 0.6, "slides: {stuck:?} -> {:?}", body.capsule.a);
+    assert!(!inside_any(&world, &body, 1.0) && body.on_ground());
+}
+
+#[test]
 fn climbs_a_low_step_but_not_a_high_one() {
     let s = scene();
     for (height, climbs) in [(0.3, true), (0.5, false)] {
