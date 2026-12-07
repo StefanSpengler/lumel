@@ -1,0 +1,181 @@
+//! One world step, the only place the world changes. In this order:
+//! 1. (before) the player moves (`Player::advance`);
+//! 2. touches: every object whose box the player's touch sphere entered
+//!    this step (outside at the last step, inside now), in slot order, with
+//!    positions at this step's time;
+//! 3. their effects, object by object in that order: collect (score +1, the
+//!    object is removed), each trigger (start or stop its slide from this
+//!    step, or remove the named object), kill (queued);
+//! 4. spawners whose timer is due (every N steps from the start) make a copy
+//!    of their template if fewer than their maximum are alive;
+//! 5. removals, then the copies, then a queued kill sends the player to the start.
+//!
+//! An object removed this step still had its touch counted. Triggering a
+//! missing or removed object does nothing. A removed template makes its
+//! spawners stop. Touching again needs leaving the box first.
+
+use super::{Game, ObjectId, Thing};
+use crate::control::{Input, Player};
+use crate::level::Action;
+use crate::render::RenderSettings;
+
+/// Something that happened in a step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Collected(String),
+    Triggered {
+        by: String,
+        action: Action,
+        target: String,
+    },
+    /// Sent back to the start by this object.
+    Killed(String),
+    Spawned(String),
+}
+
+impl std::fmt::Display for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Event::Collected(name) => write!(f, "collected {name}"),
+            Event::Triggered { by, action, target } => write!(f, "{by} triggered {} {target}", action.name()),
+            Event::Killed(by) => write!(f, "killed by {by}"),
+            Event::Spawned(name) => write!(f, "spawned {name}"),
+        }
+    }
+}
+
+/// One fixed step for the window and `play`: the player moves, then, if the
+/// clock ran (not paused), the world takes its step. Returns what happened.
+pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &mut RenderSettings) -> Vec<Event> {
+    if !game.begun {
+        game.begin(player);
+    }
+    let before = player.time();
+    player.advance(input, settings);
+    if player.time() == before {
+        return Vec::new();
+    }
+    game.step(player)
+}
+
+impl Game {
+    /// Sets what the player is inside of where it starts, so that only entering counts as a touch.
+    fn begin(&mut self, player: &Player) {
+        let (point, time) = (player.camera.position, player.time());
+        for slot in &mut self.slots {
+            if let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) {
+                t.touching = t.touches(point, time);
+            }
+        }
+        self.begun = true;
+    }
+
+    /// The world's step at the player's clock. Use [`advance`], which also
+    /// moves the player and skips the step while the clock is paused.
+    pub fn step(&mut self, player: &mut Player) -> Vec<Event> {
+        if !self.begun {
+            self.begin(player);
+        }
+        self.steps += 1;
+        let (point, time) = (player.camera.position, player.time());
+        let mut entered = Vec::new();
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) else { continue };
+            let inside = t.touches(point, time);
+            if inside && !t.touching {
+                entered.push(ObjectId { index: i as u32, generation: slot.generation });
+            }
+            t.touching = inside;
+        }
+
+        let (mut events, mut removals, mut kill) = (Vec::new(), Vec::new(), false);
+        for id in entered {
+            let t = self.get(id).expect("touched objects are removed only below");
+            let (name, collectible, killer, triggers) = (t.name.clone(), t.collectible, t.kill, t.triggers.clone());
+            if collectible {
+                self.score += 1;
+                removals.push(id);
+                events.push(Event::Collected(name.clone()));
+            }
+            for (action, target) in triggers {
+                if let Some(target_id) = self.find(&target) {
+                    match action {
+                        Action::Remove => removals.push(target_id),
+                        Action::Start | Action::Stop => {
+                            let thing = self.get_mut(target_id).expect("found above");
+                            if let Some(slide) = thing.object.as_mut().and_then(|o| o.slide.as_mut()) {
+                                match action {
+                                    Action::Start => slide.start(time),
+                                    _ => slide.stop(time),
+                                }
+                                self.dirty = true;
+                            }
+                        }
+                    }
+                }
+                events.push(Event::Triggered { by: name.clone(), action, target });
+            }
+            if killer {
+                kill = true;
+                events.push(Event::Killed(name.clone()));
+            }
+        }
+
+        let copies = self.due_copies();
+        for id in removals {
+            self.remove(id);
+        }
+        for (spawner, copy) in copies {
+            events.push(Event::Spawned(copy.name.clone()));
+            let id = self.spawn(copy);
+            // Its copies still alive, and the new one (the list never outgrows what is alive).
+            // A spawner removed this step made its copy already, but keeps no list.
+            let Some(s) = self.get(spawner).and_then(|t| t.spawner.as_ref()) else { continue };
+            let alive = s.alive.iter().copied().filter(|&c| self.get(c).is_some()).chain([id]).collect();
+            self.spawner_mut(spawner).alive = alive;
+        }
+        if kill {
+            player.camera = self.start;
+        }
+        self.sync();
+        events
+    }
+
+    /// The copies due this step: (the spawner, its copy), in slot order.
+    /// A spawner whose template is gone makes nothing.
+    fn due_copies(&mut self) -> Vec<(ObjectId, Thing)> {
+        let due: Vec<ObjectId> = self
+            .things()
+            .filter(|(_, t)| !t.template && t.spawner.as_ref().is_some_and(|s| self.steps % s.every == 0))
+            .map(|(id, _)| id)
+            .collect();
+        let mut copies = Vec::new();
+        for id in due {
+            let thing = self.get(id).expect("listed above");
+            let spawner = thing.spawner.as_ref().expect("listed above");
+            let alive = spawner.alive.iter().filter(|&&copy| self.get(copy).is_some()).count();
+            let Some(template) = self.find(&spawner.template).and_then(|t| self.get(t)) else { continue };
+            if alive >= spawner.max as usize {
+                continue;
+            }
+            let mut copy = template.clone();
+            copy.name = format!("{} #{}", template.name, spawner.made + 1);
+            let shift = thing.at - template.at;
+            copy.at = thing.at;
+            if let Some(object) = copy.object.as_mut() {
+                object.position += shift;
+                if let Some(slide) = object.slide.as_mut() {
+                    slide.to += shift;
+                }
+            }
+            (copy.template, copy.touching) = (false, false);
+            self.spawner_mut(id).made += 1;
+            copies.push((id, copy));
+        }
+        copies
+    }
+
+    fn spawner_mut(&mut self, id: ObjectId) -> &mut super::Spawner {
+        self.get_mut(id).and_then(|t| t.spawner.as_mut()).expect("a live spawner")
+    }
+}

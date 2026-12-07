@@ -1,0 +1,221 @@
+//! Tests for the running world: IDs, every part, the step order and each tie-break.
+
+use super::*;
+use crate::control::{Input, Key, Player, Toggle};
+use crate::render::RenderSettings;
+
+/// A world from level lines (after the header); problems are not checked, so
+/// a trigger may name an object that doesn't exist.
+fn world(lines: &str) -> Game {
+    let (level, _) = crate::level::parse(&format!("lumel level 1\nstart 0 1 10 0 0\n{lines}"));
+    Game::from_level(&level, Path::new(".")).unwrap()
+}
+
+/// A player standing still at (x, 1, z) from time 0.
+fn player_at(x: f32, z: f32) -> Player {
+    Player::new(Camera::new(Vec3::new(x, 1.0, z)), 0.0, false)
+}
+
+/// Moves the player to (x, 1, z), then takes one step; returns what happened as text.
+fn step_at(game: &mut Game, player: &mut Player, x: f32, z: f32) -> Vec<String> {
+    player.camera.position = Vec3::new(x, 1.0, z);
+    let events = advance(player, game, &Input::default(), &mut RenderSettings::default());
+    events.iter().map(|e| e.to_string()).collect()
+}
+
+fn alive(game: &Game, name: &str) -> bool {
+    game.find(name).is_some()
+}
+
+const COIN: &str = "  shape box\n  size 0.5\n  collectible\n";
+
+#[test]
+fn a_removed_id_never_finds_a_new_object() {
+    let mut game = world(&format!("object a\n{COIN}  at 0 1 0\nobject b\n{COIN}  at 5 1 0\n"));
+    let a = game.find("a").unwrap();
+    let copy = game.get(a).unwrap().clone();
+    assert!(game.remove(a) && !game.remove(a), "removing twice does nothing the second time");
+    let new = game.spawn(Thing { name: "new".into(), ..copy });
+    assert_ne!(new, a);
+    assert!(game.get(a).is_none() && game.get(new).unwrap().name == "new", "the slot is reused, the old ID stays dead");
+    game.sync();
+    let names: Vec<_> = game.scene().objects.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["new", "b"], "the scene follows the slots");
+}
+
+#[test]
+fn touching_a_coin_collects_it_once_and_staying_inside_does_nothing_more() {
+    let mut game = world(&format!("object coin\n{COIN}  at 0 1 0\n"));
+    let mut player = player_at(0.0, 3.0);
+    assert!(step_at(&mut game, &mut player, 0.0, 3.0).is_empty());
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.5), ["collected coin"], "the sphere reaches the box");
+    assert_eq!((game.score(), alive(&game, "coin"), game.scene().objects.len()), (1, false, 0));
+    assert!(step_at(&mut game, &mut player, 0.0, 0.0).is_empty());
+}
+
+#[test]
+fn the_touch_sphere_has_its_radius() {
+    let mut game = world(&format!("object coin\n{COIN}  at 0 1 0\n"));
+    let mut player = player_at(0.0, 3.0);
+    // The box ends at z = 0.25: 0.4 m away is a touch, a little more is not.
+    assert!(step_at(&mut game, &mut player, 0.0, 0.66).is_empty());
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.64), ["collected coin"]);
+}
+
+#[test]
+fn a_trigger_fires_once_per_entry_not_every_step_inside() {
+    let mut game = world("object button\n  shape box\n  at 0 1 0\n  trigger start door\nobject door\n  shape box\n  at 9 1 0\n  mover 9 5 0 2 waiting\n");
+    let mut player = player_at(0.0, 5.0);
+    let mut fired = 0;
+    for z in [5.0, 0.0, 0.0, 0.1, 5.0, 0.0, 0.0] {
+        fired += step_at(&mut game, &mut player, 0.0, z).len();
+    }
+    assert_eq!(fired, 2, "entered twice");
+}
+
+#[test]
+fn a_trigger_starts_a_mover_from_this_step() {
+    let mut game = world("object button\n  shape box\n  at 0 1 0\n  trigger start door\nobject door\n  shape box\n  at 9 1 0\n  mover 9 5 0 2 waiting\n");
+    let mut player = player_at(0.0, 5.0);
+    let door = |game: &Game, time: f32| game.scene().objects[1].position_at(time).y;
+    for _ in 0..30 {
+        step_at(&mut game, &mut player, 0.0, 5.0);
+    }
+    assert_eq!(door(&game, 9.0), 1.0, "waits");
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["button triggered start door"]);
+    let now = player.time();
+    assert_eq!((door(&game, now), door(&game, now + 1.0), door(&game, now + 60.0)), (1.0, 3.0, 5.0));
+}
+
+#[test]
+fn an_object_removed_this_step_still_had_its_touch_counted() {
+    // The button comes first in slot order and removes the coin, touched in the same step.
+    let mut game = world(&format!(
+        "object button\n  shape box\n  at 0 1 0\n  trigger remove coin\nobject coin\n{COIN}  at 0 1 0.3\n"
+    ));
+    let mut player = player_at(0.0, 5.0);
+    step_at(&mut game, &mut player, 0.0, 5.0);
+    let events = step_at(&mut game, &mut player, 0.0, 0.2);
+    assert_eq!(events, ["button triggered remove coin", "collected coin"]);
+    assert_eq!((game.score(), alive(&game, "coin")), (1, false));
+}
+
+#[test]
+fn triggering_a_missing_or_removed_object_does_nothing() {
+    let mut game = world(&format!(
+        "object a\n  shape box\n  at 0 1 0\n  trigger remove coin\n  trigger start ghost\n  trigger stop coin\n\
+         object coin\n{COIN}  at 20 1 0\n"
+    ));
+    let mut player = player_at(0.0, 5.0);
+    for z in [5.0, 0.0, 5.0, 0.0] {
+        step_at(&mut game, &mut player, 0.0, z);
+    }
+    assert!(!alive(&game, "coin") && alive(&game, "a"), "the second entry finds nothing to remove or stop");
+    assert_eq!(game.score(), 0);
+}
+
+#[test]
+fn a_kill_waits_for_the_end_of_the_step_and_keeps_the_score() {
+    let mut game = world(&format!("object lava\n  shape box\n  at 0 1 0\n  kill\nobject coin\n{COIN}  at 0 1 0.2\n"));
+    let mut player = player_at(0.0, 5.0);
+    step_at(&mut game, &mut player, 0.0, 5.0);
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["killed by lava", "collected coin"]);
+    assert_eq!((player.camera.position, game.score()), (game.start_camera().position, 1));
+}
+
+#[test]
+fn spawners_copy_their_template_on_time_up_to_their_maximum() {
+    let mut game = world(
+        "object coin template\n  shape box\n  at 50 0 0\n  size 0.5\n  collectible\n  template\n\
+         object maker\n  at 3 1 0\n  spawner 0.5 2 coin template\n",
+    );
+    assert!(game.scene().objects.is_empty(), "templates are not drawn");
+    let mut player = player_at(50.0, 0.0);
+    let mut events = Vec::new();
+    for _ in 0..120 {
+        events.extend(step_at(&mut game, &mut player, 50.0, -1.0)); // away from the spawner
+    }
+    assert_eq!(events, ["spawned coin template #1", "spawned coin template #2"], "every 30 steps, at most 2");
+    assert_eq!(game.score(), 0);
+    let copy = game.get(game.find("coin template #1").unwrap()).unwrap();
+    assert_eq!(copy.object.as_ref().unwrap().position, Vec3::new(3.0, 1.0, 0.0), "at the spawner");
+    assert_eq!(game.scene().objects.len(), 2);
+    // Collect one: the next due step makes #3.
+    assert_eq!(step_at(&mut game, &mut player, 3.0, 0.0), ["collected coin template #1", "collected coin template #2"]);
+    let mut later = Vec::new();
+    for _ in 0..30 {
+        later.extend(step_at(&mut game, &mut player, 50.0, -1.0));
+    }
+    assert_eq!(later, ["spawned coin template #3"]);
+}
+
+#[test]
+fn removing_a_template_stops_its_spawners() {
+    let mut game = world(
+        "object coin template\n  shape box\n  at 50 0 0\n  collectible\n  template\n\
+         object maker\n  at 3 1 0\n  spawner 0.5 9 coin template\n\
+         object off switch\n  shape box\n  at -9 1 0\n  trigger remove coin template\n",
+    );
+    let mut player = player_at(0.0, 5.0);
+    for _ in 0..30 {
+        step_at(&mut game, &mut player, 0.0, 5.0);
+    }
+    assert!(alive(&game, "coin template #1"));
+    step_at(&mut game, &mut player, -9.0, 0.0);
+    let mut events = Vec::new();
+    for _ in 0..90 {
+        events.extend(step_at(&mut game, &mut player, 0.0, 5.0));
+    }
+    assert!(events.is_empty() && !alive(&game, "coin template"), "{events:?}");
+}
+
+#[test]
+fn the_world_waits_while_the_clock_is_paused() {
+    let mut game = world("object maker\n  at 3 1 0\n  spawner 0.1 9 t\nobject t\n  shape box\n  template\n");
+    let (mut player, mut settings) = (player_at(0.0, 5.0), RenderSettings::default());
+    advance(&mut player, &mut game, &Input::default().press(Toggle::Pause), &mut settings);
+    for _ in 0..30 {
+        advance(&mut player, &mut game, &Input::default().hold(Key::W), &mut settings);
+    }
+    assert_eq!((game.steps(), game.things().count()), (0, 2), "the camera flies, the world stands still");
+    advance(&mut player, &mut game, &Input::default().press(Toggle::Pause), &mut settings);
+    assert_eq!(game.steps(), 1, "the step that starts the clock again is a world step");
+}
+
+#[test]
+fn starting_inside_something_is_not_a_touch() {
+    let mut game = world(&format!("object coin\n{COIN}  at 0 1 0\n"));
+    let mut player = player_at(0.0, 0.0);
+    assert!(step_at(&mut game, &mut player, 0.0, 0.0).is_empty());
+    step_at(&mut game, &mut player, 0.0, 5.0);
+    assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["collected coin"]);
+}
+
+#[test]
+fn the_same_inputs_give_the_same_world() {
+    let run = || {
+        let mut game = world(&format!(
+            "object a\n{COIN}  at 0 1 -3\n  spin 0 2 0\nobject b\n  shape box\n  at 2 1 -6\n  mover 2 3 -6 1\n  \
+             trigger remove a\nobject s\n  at 0 1 -8\n  spawner 0.25 3 c\nobject c\n{COIN}  template\n"
+        ));
+        let (mut player, mut settings) = (player_at(0.0, 0.0), RenderSettings::default());
+        for i in 0..600 {
+            let input = if i % 200 < 100 { Input::default().hold(Key::W) } else { Input::default().hold(Key::S) };
+            advance(&mut player, &mut game, &input, &mut settings);
+        }
+        (game.summary(), player)
+    };
+    let (a, b) = (run(), run());
+    assert!(a.0.contains("score"), "{}", a.0);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn a_built_world_without_parts_draws_the_same_scene() {
+    let scene = crate::demo::build_scene(None);
+    let names: Vec<String> = scene.objects.iter().map(|o| o.name.clone()).collect();
+    let game = Game::from_scene(scene, crate::demo::default_camera());
+    let after: Vec<String> = game.scene().objects.iter().map(|o| o.name.clone()).collect();
+    assert_eq!(after, names);
+    assert!(!game.keeps_score() && game.still_scene().objects.len() == names.len());
+}

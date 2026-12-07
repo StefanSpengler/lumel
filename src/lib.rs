@@ -17,6 +17,7 @@
 //!   and the motion check
 //! - [`level`]  level files: reading, checking and writing them, and building
 //!   their scene and cameras
+//! - [`game`]   the running world: objects in slots, their parts, the step, the score
 //! - [`png`]    saving and reading pictures
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
@@ -32,6 +33,7 @@ pub mod control;
 pub mod demo;
 pub mod doctor;
 pub mod framing;
+pub mod game;
 #[cfg(windows)]
 pub mod gpu;
 pub mod level;
