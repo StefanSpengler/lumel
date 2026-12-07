@@ -18,6 +18,7 @@ use super::{Level, Problem, Property};
 use crate::texture::import::{decode, import};
 use crate::texture::Texture;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// Every image a level uses, imported, and what each object wears.
@@ -91,6 +92,15 @@ impl LevelTextures {
             })
             .collect();
         LevelTextures { images, objects, version: old.version + 1 }
+    }
+
+    /// The images for `Scene::textures`, in [`LevelTextures::images`] order
+    /// (what [`Surface::image`] indexes); one that can't be read is an empty
+    /// texture, which both renderers draw as the magenta and black checker.
+    pub fn scene_textures(&self) -> Vec<Arc<Texture>> {
+        let empty = Arc::new(Texture { mips: Vec::new() });
+        let texture = |i: &LevelImage| i.texture.clone().map_or_else(|| empty.clone(), Arc::new);
+        self.images.iter().map(texture).collect()
     }
 
     /// Reads again the images whose files changed (see the module notes).

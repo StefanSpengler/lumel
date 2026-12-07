@@ -15,7 +15,7 @@ use std::path::Path;
 
 mod textures;
 
-pub use textures::build_textured;
+pub use textures::{build_textured, images};
 
 /// The point the demo cameras look at.
 pub const LOOK_AT: Vec3 = Vec3::new(0.0, 1.0, 0.0);

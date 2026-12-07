@@ -3,7 +3,7 @@
 //! sharing one mesh), each object's parts for the game to run, and the
 //! level's cameras.
 
-use super::{Level, LevelObject, Property, Shape, Start};
+use super::{Level, LevelObject, LevelTextures, Property, Shape, Start, Surface};
 use crate::camera::Camera;
 use crate::collision::CollideAs;
 use crate::math::Vec3;
@@ -47,9 +47,11 @@ impl Level {
     /// Errors name the line of the shape.
     pub fn build_objects(&self, dir: &Path) -> Result<(Scene, Vec<Built>), String> {
         let mut scene = Scene::default();
+        let textures = LevelTextures::load(self, dir);
+        scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
         let mut built = Vec::new();
-        for object in &self.objects {
+        for (index, object) in self.objects.iter().enumerate() {
             let shape = object.properties.iter().find_map(|p| match &p.value {
                 Property::Shape(shape) => Some((p.line, shape)),
                 _ => None,
@@ -69,7 +71,7 @@ impl Level {
             let parts = object.properties.iter().map(|p| &p.value);
             let parts = parts.filter(|p| p.is_part() && !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
-            let drawn = mesh.map(|m| object_of(object, m));
+            let drawn = mesh.map(|m| wearing(object_of(object, m), object, textures.objects[index]));
             built.push(Built {
                 name: object.name.clone(),
                 at,
@@ -136,6 +138,20 @@ fn mesh(shape: &Shape, dir: &Path) -> Result<Mesh, String> {
         Shape::Grid { reach, cells } => Mesh::grid(*reach, *cells as usize),
         Shape::Model(path) => Mesh::load_obj(&dir.join(path).to_string_lossy())?.fit(1.0),
     })
+}
+
+/// `object` showing the image `surface` names (`Scene::textures` holds
+/// [`LevelTextures::images`] in the same order), white unless a color line
+/// tints it. An image that can't be read is an empty texture there, so both
+/// renderers draw the magenta and black checker for it.
+fn wearing(mut object: Object, o: &LevelObject, surface: Option<Surface>) -> Object {
+    if let Some(s) = surface {
+        if o.get(|p| if let Property::Color(c) = p { Some(*c) } else { None }).is_none() {
+            object.material.color = Vec3::ONE;
+        }
+        object.material = object.material.textured(s.image as u32, s.tile);
+    }
+    object
 }
 
 fn object_of(o: &LevelObject, mesh: MeshId) -> Object {

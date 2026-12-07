@@ -63,7 +63,10 @@ impl LevelWatch {
     /// load of it and the player's clock restarts from its time (so it equals
     /// a new player there). Returns the text of the level it replaced if it reloaded.
     pub fn check(&mut self, game: &mut Game, player: &mut Player) -> Option<String> {
-        self.textures.refresh(dir(&self.path));
+        if self.textures.refresh(dir(&self.path)) {
+            // The renderers notice the new list and upload it again.
+            game.set_textures(self.textures.scene_textures());
+        }
         let now = modified(&self.path);
         if now == self.modified {
             return None;
@@ -81,6 +84,8 @@ impl LevelWatch {
                 let dir = dir(&self.path);
                 (self.fingerprint, self.error) = (level.fingerprint(dir), None);
                 self.textures = LevelTextures::load_keeping(&level, dir, &self.textures);
+                // The watch's images: an image half-written right now keeps its old texture.
+                game.set_textures(self.textures.scene_textures());
                 Some(std::mem::replace(&mut self.text, text))
             }
             Err(e) => {
@@ -283,12 +288,15 @@ mod tests {
         assert!(watch.check(&mut game, &mut player).is_none(), "the level itself didn't change");
         assert_eq!((texel(&watch, 0), texel(&watch, 1), watch.textures.version), (Some(10), Some(30), version + 1));
         assert_eq!(game.summary(), state, "the world never depends on the images");
+        let drawn = |g: &Game, i: usize| g.scene().textures[i].mips.first().map(|m| m.texels[0][0]);
+        assert_eq!((drawn(&game, 0), drawn(&game, 1)), (Some(10), Some(30)), "the scene draws the new image");
 
         // The level moves on to a new image; the unchanged one is kept, the missing one has none.
         file.write(&level.replace("b.png", "c.png"), 1);
         assert!(watch.check(&mut game, &mut player).is_some());
         let paths: Vec<_> = watch.textures.images.iter().map(|i| i.path.as_str()).collect();
         assert_eq!((paths, texel(&watch, 0), texel(&watch, 1)), (vec!["a.png", "c.png"], Some(10), None));
+        assert_eq!((drawn(&game, 0), drawn(&game, 1)), (Some(10), None), "c.png is missing: an empty texture");
     }
 
     #[test]

@@ -297,6 +297,12 @@ impl Game {
         &self.scene
     }
 
+    /// Swaps the images objects show (a changed image file was read again).
+    /// Only the picture changes: the world never depends on images.
+    pub fn set_textures(&mut self, textures: Vec<std::sync::Arc<crate::texture::Texture>>) {
+        self.scene.textures = textures;
+    }
+
     pub fn score(&self) -> u32 {
         self.score
     }

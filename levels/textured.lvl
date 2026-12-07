@@ -1,0 +1,47 @@
+# Images on surfaces: each shape wears a PNG from this folder (made by
+# tests/textured_level.rs), one image is missing on purpose (the magenta and
+# black checker), and the floor repeats its tiles once per 2 metres.
+# Try: lumel shot textured.png --level levels/textured.lvl
+lumel level 1
+start 0 3 8 0 -14
+
+object brick box
+  shape box
+  at -2.6 0.75 0
+  size 1.5
+  turn 0 30 0
+  texture bricks.png
+  spin 0 0.4 0
+
+object plank ball
+  shape ball
+  at 0 1 0
+  texture planks.png
+  tile 2
+  shiny 0.4 30
+
+object ring of rings
+  shape ring 0.25
+  at 2.6 1.2 0
+  turn 90 0 0
+  color 1 0.85 0.6
+  texture rings.png
+  spin 0 1 0
+
+object tower
+  shape box
+  at 0 2 -4
+  size 1 4 1
+  texture bricks.png
+
+object lost
+  shape box
+  at 1.5 0.4 2
+  size 0.8
+  texture no-such-image.png
+
+object floor
+  shape grid 30 30
+  texture tiles.png
+  tile 0.5
+  shadow off
