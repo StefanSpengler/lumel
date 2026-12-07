@@ -290,7 +290,7 @@ pub fn inspect(
     time: f32,
     pixel: Option<(usize, usize)>,
     (live, views, ui): (Option<String>, Option<String>, Option<String>),
-    sound: Option<String>,
+    (sound, bodies): (Option<String>, Option<String>),
 ) {
     let report = renderer.inspect_pane(scene, pane, time);
     let size = (renderer.width(), renderer.height());
@@ -306,6 +306,9 @@ pub fn inspect(
     if let Some(views) = views {
         line = line.raw("views", &views);
     }
+    if let Some(bodies) = bodies {
+        line = line.raw("bodies", &bodies);
+    }
     if let Some(tree) = ui {
         line = line.raw("ui", &tree);
     }
@@ -313,6 +316,21 @@ pub fn inspect(
         line = line.raw("sound", &voices);
     }
     println!("{}", line.finish());
+}
+
+/// The world's physics bodies as a JSON array, by slot, if it has any: each
+/// `{name, position (its object's), velocity, asleep}`.
+pub fn bodies_json(game: &Game) -> Option<String> {
+    let bodies = game.bodies();
+    let one = |(_, name, at, state): &(_, &str, Vec3, lumel::physics::State)| {
+        JsonLine::start()
+            .str("name", name)
+            .nums("position", &xyz(*at))
+            .nums("velocity", &xyz(state.velocity))
+            .bool("asleep", !state.awake)
+            .finish()
+    };
+    (!bodies.is_empty()).then(|| json::array(bodies.iter().map(one)))
 }
 
 /// The live camera as a JSON object: name, mode, position, target, vertical

@@ -170,7 +170,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let views = game.cameras().filter(|c| c.setup().views).map(|c| headless::views_json(c, size));
             let live = live.as_ref().map(|(report, _)| headless::camera_json(report, game.cameras()));
             let scene = game.scene();
-            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, (live, views, tree), sound)
+            let bodies = headless::bodies_json(&game);
+            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, (live, views, tree), (sound, bodies))
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {

@@ -129,6 +129,9 @@
 //! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that
 //!   `check` passes (`tests/script_cli.rs`) and that run in the fake world
 //!   (`script` tests).
+//! - `physics.lvl` (a ten-crate stack, balls down a ramp, a light and a heavy
+//!   crate) and `physics-run.txt` (pushes one, not the other; `tests/cli.rs`
+//!   pins it, `game::physics_tests` pins its 10 s state hash).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

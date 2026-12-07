@@ -585,6 +585,23 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
 }
 
 #[test]
+fn the_physics_run_pushes_one_crate_and_not_the_other_and_inspect_lists_bodies() {
+    let out = lumel(&["check", "levels/physics.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "physics.lvl checks clean");
+    let out = lumel(&["play", "levels/physics-run.txt"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""end":[3.75,1.60,5.95]"#), "stopped by the heavy crate: {stdout}");
+    assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":4,"expects_failed":0"#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/physics.lvl"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let light = r#"{"name":"crate light","position":[0.00,0.40,5.00],"velocity":[0.00,0.00,0.00],"asleep":false}"#;
+    assert!(stdout.contains(r#""bodies":[{"name":"stack 1""#) && stdout.contains(light), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/obby.lvl"]);
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("bodies"), "no bodies, no key");
+}
+
+#[test]
 fn the_obby_run_finishes_the_walking_course_with_no_problems() {
     let out = lumel(&["check", "levels/obby.lvl"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "obby.lvl checks clean");

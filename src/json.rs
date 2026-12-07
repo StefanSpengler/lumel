@@ -67,6 +67,8 @@
 //!   `inspect` adds `"sound"` last, the voices playing after the first step
 //!   `{cue, bus, gains [left, right], fading, position (null: flat)}`;
 //!   `play`'s trace adds "sound CUE" to `"events"` in the step a cue starts.
+//! - With physics bodies (only then): `inspect` adds `"bodies"` (before
+//!   `"ui"`), each `{name, position (its object's), velocity, asleep}`, by slot.
 
 pub struct JsonLine {
     out: String,
