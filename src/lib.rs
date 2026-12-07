@@ -150,6 +150,7 @@ pub mod help;
 pub mod level;
 pub mod math;
 pub mod mesh;
+pub mod physics;
 pub mod png;
 pub mod render;
 pub mod scene;

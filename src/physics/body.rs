@@ -1,0 +1,163 @@
+//! One physics body: its shape, mass, turn and motion, and what a level
+//! object's physics lines ([`Part`]) say about it.
+
+use super::quat::{Mat3, Quat};
+use super::{DEFAULT_BOUNCE, DEFAULT_DENSITY, DEFAULT_FRICTION};
+use crate::collision::{Obb, Shape};
+use crate::math::{Aabb, Vec3};
+
+/// The physics lines of one level object (`body`, `mass`, `bounce`,
+/// `friction`). An object without `body` but with `bounce` or `friction`
+/// is a still collider with that surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    /// It moves: falls, is pushed, bounces.
+    pub body: bool,
+    /// Kilograms; `None`: from its size at [`DEFAULT_DENSITY`].
+    pub mass: Option<f32>,
+    /// 0 (dead) to 1 (bounces back as fast as it came).
+    pub bounce: f32,
+    /// How hard it is to slide along: the Coulomb coefficient.
+    pub friction: f32,
+}
+
+impl Default for Part {
+    fn default() -> Self {
+        Part { body: false, mass: None, bounce: DEFAULT_BOUNCE, friction: DEFAULT_FRICTION }
+    }
+}
+
+/// What a body collides as, in its own frame (centred on its centre of mass).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    /// Half its size along each of its axes.
+    Box(Vec3),
+    Ball(f32),
+}
+
+/// What a body is made of when it is added: everything that never changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Desc {
+    pub form: Form,
+    /// Its centre of mass (the middle of its shape) and turn at the start.
+    pub center: Vec3,
+    pub turn: Quat,
+    /// Metres a second and radians a second at the start.
+    pub velocity: Vec3,
+    pub spin: Vec3,
+    pub part: Part,
+}
+
+/// One moving body, kept in slot order.
+#[derive(Clone, Debug)]
+pub(super) struct Body {
+    pub slot: u32,
+    pub form: Form,
+    pub center: Vec3,
+    pub turn: Quat,
+    pub velocity: Vec3,
+    pub spin: Vec3,
+    pub inv_mass: f32,
+    /// The inverse inertia along its own axes.
+    pub inv_inertia: Vec3,
+    pub mass: f32,
+    pub friction: f32,
+    pub bounce: f32,
+    pub awake: bool,
+    /// Seconds it has been nearly still.
+    pub still_for: f32,
+    /// While asleep: the group it fell asleep with (they wake together).
+    pub group: u32,
+    /// The pose the last step started from (frames show the move between).
+    pub before: (Vec3, Quat),
+    /// The step's own working values: the inverse inertia in the world, and
+    /// the move and turn since the step began.
+    pub inv_inertia_world: Mat3,
+    pub moved: Vec3,
+    pub turned: Quat,
+    pub start_turn: Quat,
+}
+
+impl Body {
+    pub fn new(slot: u32, d: &Desc) -> Body {
+        let (mass, inertia) = mass_of(d.form, d.part.mass);
+        let inv = |v: f32| if v > 0.0 { 1.0 / v } else { 0.0 };
+        Body {
+            slot,
+            form: d.form,
+            center: d.center,
+            turn: d.turn,
+            velocity: d.velocity,
+            spin: d.spin,
+            inv_mass: inv(mass),
+            inv_inertia: Vec3::new(inv(inertia.x), inv(inertia.y), inv(inertia.z)),
+            mass,
+            friction: d.part.friction,
+            bounce: d.part.bounce,
+            awake: true,
+            still_for: 0.0,
+            group: 0,
+            before: (d.center, d.turn),
+            inv_inertia_world: Mat3::default(),
+            moved: Vec3::ZERO,
+            turned: Quat::IDENTITY,
+            start_turn: d.turn,
+        }
+    }
+
+    /// Its shape in the world now.
+    pub fn shape(&self) -> Shape {
+        match self.form {
+            Form::Box(half) => Shape::Box(Obb { center: self.center, axes: self.turn.axes(), half }),
+            Form::Ball(radius) => Shape::Sphere { center: self.center, radius },
+        }
+    }
+
+    /// The box around it now.
+    pub fn bounds(&self) -> Aabb {
+        self.shape().bounds()
+    }
+
+    /// Its farthest point from the centre (for the sleep test's turning speed).
+    pub fn extent(&self) -> f32 {
+        match self.form {
+            Form::Box(h) => h.length(),
+            Form::Ball(r) => r,
+        }
+    }
+
+    /// The velocity of its point at `r` from the centre.
+    pub fn point_velocity(&self, r: Vec3) -> Vec3 {
+        self.velocity + self.spin.cross(r)
+    }
+}
+
+/// Mass (kg) and inertia about its own axes of a solid `form`, `mass` if
+/// given, else from its volume at [`DEFAULT_DENSITY`].
+pub fn mass_of(form: Form, mass: Option<f32>) -> (f32, Vec3) {
+    match form {
+        Form::Box(h) => {
+            let m = mass.unwrap_or(DEFAULT_DENSITY * 8.0 * h.x * h.y * h.z);
+            let (x, y, z) = (4.0 * h.x * h.x, 4.0 * h.y * h.y, 4.0 * h.z * h.z);
+            (m, Vec3::new(y + z, x + z, x + y) * (m / 12.0))
+        }
+        Form::Ball(r) => {
+            let m = mass.unwrap_or(DEFAULT_DENSITY * 4.0 / 3.0 * std::f32::consts::PI * r * r * r);
+            (m, Vec3::splat(0.4 * m * r * r))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mass_comes_from_the_size_unless_given() {
+        let (m, i) = mass_of(Form::Box(Vec3::new(0.5, 0.5, 0.5)), None);
+        assert_eq!(m, DEFAULT_DENSITY);
+        assert!((i.x - m / 6.0).abs() < 1e-3, "a cube's inertia is m s^2 / 6: {i:?}");
+        let (m, i) = mass_of(Form::Ball(1.0), Some(10.0));
+        assert_eq!((m, i), (10.0, Vec3::splat(4.0)));
+    }
+}
