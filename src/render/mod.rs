@@ -27,6 +27,9 @@
 //!    through `text::draw`); the card draws the same frame with
 //!    `GpuRenderer::draw_ui`, same pixels.
 //!
+//! Steps 1 and 2 are the frame's; 3 to 6 are one camera's. Several cameras
+//! in one frame (viewports, hidden layers) are `panes` ([`Renderer::render_panes`]).
+//!
 //! Text goes on afterwards, when the caller asks ([`Renderer::draw_text`]).
 //! [`FrameStats`] returns counts and [`PassTimes`] (ms per step).
 //! [`Renderer::inspect`] draws the same `TriangleList` into an object-id
@@ -119,6 +122,7 @@ pub(crate) mod geometry;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
 pub(crate) mod overlay;
+pub(crate) mod panes;
 pub(crate) mod parallel;
 pub(crate) mod post;
 pub(crate) mod raster;
@@ -131,6 +135,7 @@ pub(crate) mod target;
 
 pub use debug::View;
 pub use inspect::{Inspection, ObjectReport, PixelReport};
+pub use panes::Pane;
 
 use crate::camera::Camera;
 use crate::canvas::Canvas;
@@ -209,6 +214,8 @@ pub struct Renderer {
     shadow: ShadowMap,
     geometry: TriangleList,
     bins: Bins,
+    /// A pane smaller than the window draws here first (`panes`).
+    pane: Option<Box<panes::PaneTarget>>,
 }
 
 impl Renderer {
@@ -226,6 +233,7 @@ impl Renderer {
             shadow: ShadowMap::new(shadow::SHADOW_MAP_SIZE),
             geometry,
             bins: Bins::default(),
+            pane: None,
         }
     }
 
@@ -249,46 +257,77 @@ impl Renderer {
 
     /// Draws one frame of `scene` from `camera`, with animation at `time` seconds.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> FrameStats {
-        debug_assert!((scene.env.sun_dir.length() - 1.0).abs() < 1e-3, "Environment::sun_dir must be normalized");
-        let threads = self.settings.threads.max(1);
-        let mut ms = PassTimes::default();
-        let mut clock = Instant::now();
-        let mut lap = || {
-            let elapsed = clock.elapsed().as_secs_f32() * 1000.0;
-            clock = Instant::now();
-            elapsed
-        };
+        self.render_panes(scene, &[Pane::full(*camera)], time)
+    }
 
+    /// Model matrices, then the sun's shadow map (if on): the part of a frame
+    /// every camera in it shares.
+    fn begin_frame(&mut self, scene: &Scene, time: f32) -> Vec<Mat4> {
+        debug_assert!((scene.env.sun_dir.length() - 1.0).abs() < 1e-3, "Environment::sun_dir must be normalized");
         // 1. Model matrices.
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
-
         // 2. Shadows.
-        let shadow = if self.settings.shadows {
-            self.shadow.build(scene, &models, threads);
-            Some(&self.shadow)
-        } else {
-            None
-        };
-        ms.shadow = lap();
+        if self.settings.shadows {
+            self.shadow.build(scene, &models, self.settings.threads.max(1));
+        }
+        models
+    }
+}
 
+/// Where one camera's picture goes: a framebuffer and an output image of the same size.
+pub(crate) struct Target<'a> {
+    frame: &'a mut Framebuffer,
+    output: &'a mut [u32],
+}
+
+/// The reusable buffers of one camera's steps (geometry and band lists).
+pub(crate) struct Work<'a> {
+    geometry: &'a mut TriangleList,
+    bins: &'a mut Bins,
+    shadow: Option<&'a ShadowMap>,
+    settings: RenderSettings,
+}
+
+/// Steps 3 to 6 for one camera into `target`, the objects in its hidden
+/// layers left out; adds the time of each step to `ms`. (triangles on
+/// screen, pixels shaded).
+fn draw_view(
+    work: Work,
+    target: Target,
+    scene: &Scene,
+    models: &[Mat4],
+    (camera, hide): (&Camera, crate::scene::Layers),
+    time: f32,
+    ms: &mut PassTimes,
+) -> (usize, usize) {
+    let Work { geometry, bins, shadow, settings } = work;
+    let Target { frame, output } = target;
+    let threads = settings.threads.max(1);
+    let mut clock = Instant::now();
+    let mut lap = || {
+        let elapsed = clock.elapsed().as_secs_f32() * 1000.0;
+        clock = Instant::now();
+        elapsed
+    };
+    {
         // 3. Geometry.
-        let (width, height) = (self.frame.width, self.frame.height);
+        let (width, height) = (frame.width, frame.height);
         let aspect = width as f32 / height as f32;
         let view_proj = camera.projection(aspect) * camera.view();
-        self.geometry.begin(view_proj, width, height, Cull::Back);
-        self.geometry.add_scene(scene, &models, |_| true);
-        ms.geometry = lap();
+        geometry.begin(view_proj, width, height, Cull::Back);
+        geometry.add_scene(scene, models, |o| o.layers & hide == 0);
+        ms.geometry += lap();
 
         // 4. Raster, shading and sky, one band of rows per task.
-        let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow };
+        let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel() };
         let rays = camera.ray_basis(aspect);
-        let triangles = &self.geometry.triangles;
-        self.bins.sort(triangles, height, parallel::rows_per_band(height, threads));
-        let bins = &self.bins;
-        let view = self.settings.view;
-        let uvs = &self.geometry.uvs;
+        let triangles = &geometry.triangles;
+        bins.sort(triangles, height, parallel::rows_per_band(height, threads));
+        let bins = &*bins;
+        let view = settings.view;
+        let uvs = &geometry.uvs;
         let surfaces = surfaces(scene, time);
-        let pixels_per_band = parallel::run_each(self.frame.bands(threads), threads, |mut band| {
+        let pixels_per_band = parallel::run_each(frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
             for &index in bins.of(&band) {
@@ -317,29 +356,25 @@ impl Renderer {
             }
             shaded
         });
-        ms.pixels = lap();
+        ms.pixels += lap();
 
         // 5. Full-image effects.
-        if self.settings.antialias && view == View::Lit {
-            post::fxaa(&self.frame.color, &mut self.output, width, height, threads);
+        if settings.antialias && view == View::Lit {
+            post::fxaa(&frame.color, output, width, height, threads);
         } else {
-            self.output.copy_from_slice(&self.frame.color);
+            output.copy_from_slice(&frame.color);
         }
 
         // 6. Overlay.
-        if self.settings.boxes {
-            overlay::draw_boxes(&mut Canvas::new(&mut self.output, width, height), scene, &view_proj, time);
+        if settings.boxes {
+            overlay::draw_boxes(&mut Canvas::new(output, width, height), scene, &view_proj, time);
         }
-        ms.post = lap();
-
-        FrameStats {
-            triangles: scene.triangle_count(),
-            on_screen: triangles.len(),
-            pixels_shaded: pixels_per_band.iter().sum(),
-            ms,
-        }
+        ms.post += lap();
+        (triangles.len(), pixels_per_band.iter().sum())
     }
+}
 
+impl Renderer {
     /// Draws text over the last frame's finished picture (after post and the
     /// boxes), each glyph baked once into `glyphs`. The rule is in [`crate::text::draw()`].
     pub fn draw_text(&mut self, glyphs: &mut Glyphs, items: &[TextDraw]) {
@@ -349,6 +384,12 @@ impl Renderer {
     /// Reports what `camera` sees of each object at `time` (see [`Inspection`]),
     /// at this renderer's size and with its shadow setting. The picture is not touched.
     pub fn inspect(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Inspection {
+        self.inspect_pane(scene, &Pane::full(*camera), time)
+    }
+
+    /// [`Renderer::inspect`] for one camera's pane: at the size of its
+    /// viewport, its hidden layers left out; [`Inspection::at`] takes window pixels.
+    pub fn inspect_pane(&mut self, scene: &Scene, pane: &Pane, time: f32) -> Inspection {
         let threads = self.settings.threads.max(1);
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
         let shadow = if self.settings.shadows {
@@ -357,11 +398,15 @@ impl Renderer {
         } else {
             None
         };
-        let (width, height) = (self.frame.width, self.frame.height);
+        let (full_w, full_h) = (self.frame.width, self.frame.height);
+        let [x, y, width, height] = pane.viewport.pixels(full_w, full_h).unwrap_or([0, 0, full_w, full_h]);
+        let camera = &pane.camera;
         let view_proj = camera.projection(width as f32 / height as f32) * camera.view();
         self.geometry.begin(view_proj, width, height, Cull::Back);
-        self.geometry.add_scene(scene, &models, |_| true);
-        inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads)
+        self.geometry.add_scene(scene, &models, |o| o.layers & pane.hide == 0);
+        let mut report = inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads);
+        report.origin = (x, y);
+        report
     }
 }
 

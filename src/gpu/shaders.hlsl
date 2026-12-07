@@ -18,8 +18,16 @@ cbuffer Frame : register(b0) {
     float3 ground_bounce;  float shadow_size;
     float3 ray_forward;    float width;
     float3 ray_right;      float height;
-    float3 ray_up;         float frame_pad;
+    float3 ray_up;         float parallel;   // 1: orthographic, every pixel looks along ray_forward
+    float2 origin;         float2 frame_pad; // the viewport's top-left pixel; width and height are its size
 };
+
+// shading.rs's to_eye: the camera position, or for an orthographic camera
+// the spot on its plane behind the surface.
+float3 to_eye_of(float3 world) {
+    float3 to_eye = eye - world;
+    return parallel > 0.5 ? ray_forward * dot(to_eye, ray_forward) : to_eye;
+}
 
 // One drawn object, read per instance from the instance buffer.
 struct Instance {
@@ -242,7 +250,7 @@ float3 surface_albedo(float3 world, float3 c, float3 n, float3 dx, float3 dy, Ma
 
 float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float3 n = normalize(normal);
-    float3 to_eye = eye - world;
+    float3 to_eye = to_eye_of(world);
     float dist = max(length(to_eye), 1e-6);
     float3 v = to_eye / dist;
 
@@ -372,7 +380,7 @@ float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);
     float3 c = i.pick.xyz;
     if (mode == 1) {
-        c = 1.0 / (1.0 + length(i.world - eye) / DEPTH_HALF_GRAY);
+        c = 1.0 / (1.0 + length(to_eye_of(i.world)) / DEPTH_HALF_GRAY);
     } else if (mode == 2) {
         c = normalize(i.normal) * 0.5 + 0.5;
     } else if (mode == 3) {
@@ -390,16 +398,18 @@ float4 vs_full(uint id : SV_VertexID) : SV_Position {
 }
 
 float4 ps_sky(float4 pos : SV_Position) : SV_Target {
-    float ndc_x = 2.0 * pos.x / width - 1.0;
-    float ndc_y = 1.0 - 2.0 * pos.y / height;
+    float ndc_x = 2.0 * (pos.x - origin.x) / width - 1.0;
+    float ndc_y = 1.0 - 2.0 * (pos.y - origin.y) / height;
     return float4(encode(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y))), 1.0);
 }
 
 // ---- post.rs: FXAA on the 8-bit picture, channels 0..255 ----
+// Pixels are counted from the viewport's corner and kept inside it, as the
+// CPU does for a picture of the viewport's size.
 
 float3 texel(int2 p) {
     p = clamp(p, int2(0, 0), int2((int)width - 1, (int)height - 1));
-    return scene_color.Load(int3(p, 0)).rgb * 255.0;
+    return scene_color.Load(int3(p + int2(origin), 0)).rgb * 255.0;
 }
 
 float luma(float3 c) {
@@ -417,7 +427,7 @@ float3 bilinear(float2 at) {
 }
 
 float4 ps_fxaa(float4 pos : SV_Position) : SV_Target {
-    int2 p = int2(pos.xy);
+    int2 p = int2(pos.xy) - int2(origin);
     float3 centre = texel(p);
     float nw = luma(texel(p + int2(-1, -1))), ne = luma(texel(p + int2(1, -1)));
     float sw = luma(texel(p + int2(-1, 1))), se = luma(texel(p + int2(1, 1)));

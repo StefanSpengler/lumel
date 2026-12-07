@@ -106,7 +106,7 @@ mod ui;
 
 use crate::camera::Camera;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
-use crate::render::{FrameStats, PassTimes, RenderSettings, View};
+use crate::render::{FrameStats, Pane, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::{self, STATUS_OCCLUDED};
@@ -264,19 +264,69 @@ impl GpuRenderer {
     /// output. The card doesn't count triangles on screen or pixels shaded,
     /// so those are 0 in the stats; `ms` is the newest finished frame's times.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Result<FrameStats, String> {
+        self.render_panes(scene, &[Pane::full(*camera)], time)
+    }
+
+    /// Draws one frame through every pane in order, as
+    /// `Renderer::render_panes` does: one shadow pass for the frame, then
+    /// per pane the scene, sky, post and boxes inside its viewport (post
+    /// reads only that viewport's pixels), later panes over earlier ones,
+    /// black where none draws. With several panes, `ms.pixels` and `ms.post`
+    /// span from the shadow pass to the last pane's scene and post.
+    pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         if self.meshes.sync(&self.device, scene)? {
             // Another scene (a reloaded level): what was kept of the old one is no use.
             self.instances = Instances::default();
         }
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
+        self.textures.sync(&self.device, scene)?;
+        self.timer.begin(&self.ctx)?;
+        let full = [0, 0, w as usize, h as usize];
+        if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some(full) {
+            let output = self.output.as_ref().expect("an output exists outside resize");
+            self.ctx.clear_target(output.view(), [0.0, 0.0, 0.0, 1.0]);
+        }
+        let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
+        let drawn = panes.iter().filter(|p| area(p).is_some()).count();
+        for (i, (pane, area)) in panes.iter().filter_map(|p| Some((p, area(p)?))).enumerate() {
+            self.draw_pane(scene, pane, area, time, (i == 0, i + 1 == drawn))?;
+        }
+        if drawn == 0 {
+            self.timer.mark(&self.ctx, 1);
+            self.timer.mark(&self.ctx, 2);
+            self.timer.mark(&self.ctx, 3);
+        }
+        self.ctx.ps_shader_views(0, &[None, None]);
+        self.timer.mark(&self.ctx, 4);
+        self.timer.end(&self.ctx);
+
+        let triangles = self.instances.triangles;
+        Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
+    }
+
+    /// One pane: culls and uploads its instances, then (the frame's `first`
+    /// pane only) the shadow pass, then scene, sky, post and boxes inside
+    /// `area` (x, y, width, height in pixels). The pass timestamps are taken
+    /// once a frame: the shadow's in the first pane, the scene's and sky's in the `last`.
+    fn draw_pane(
+        &mut self,
+        scene: &Scene,
+        pane: &Pane,
+        area: [usize; 4],
+        time: f32,
+        (first, last): (bool, bool),
+    ) -> Result<(), String> {
+        let camera = &pane.camera;
+        let [x, y, w, h] = area.map(|v| v as u32);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
         let shadow = self.settings.shadows.then(|| {
             let (light_vp, bias) = sun_projection(&scene.env);
             ShadowSetup { light_vp, bias, size: self.shadow.size as usize }
         });
-        let sun = shadow.as_ref().map(|s| Frustum::new(&s.light_vp));
-        let views = Views { camera: &Frustum::new(&view_proj), sun: sun.as_ref(), cull: self.cull };
-        self.textures.sync(&self.device, scene)?;
+        // Later panes read the shadow map the first one drew.
+        let cast = shadow.as_ref().filter(|_| first);
+        let sun = cast.map(|s| Frustum::new(&s.light_vp));
+        let views = Views { camera: &Frustum::new(&view_proj), sun: sun.as_ref(), cull: self.cull, hide: pane.hide };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
         let view = self.settings.view;
@@ -287,10 +337,10 @@ impl GpuRenderer {
             shadow: shadow.as_ref(),
             view,
             size: (w as usize, h as usize),
+            origin: (x as usize, y as usize),
         };
         let ctx = &self.ctx;
         ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
-        self.timer.begin(ctx)?;
         ctx.ps_shader_views(0, &[None, None]);
         ctx.vs_constant_buffers(0, &[&self.pipe.frame]);
         ctx.ps_constant_buffers(0, &[&self.pipe.frame]);
@@ -302,7 +352,7 @@ impl GpuRenderer {
         }
 
         // 1. Shadows.
-        if shadow.is_some() {
+        if cast.is_some() {
             ctx.render_targets(&[], Some(&self.shadow.depth));
             ctx.clear_depth(&self.shadow.depth, 1.0);
             ctx.viewport(self.shadow.size, self.shadow.size);
@@ -312,14 +362,16 @@ impl GpuRenderer {
             ctx.ps_shader(None);
             self.instances.shadow.iter().for_each(|b| self.draw_batch(b));
         }
-        self.timer.mark(&self.ctx, 1);
+        if first {
+            self.timer.mark(&self.ctx, 1);
+        }
 
         // 2. The scene.
         let ctx = &self.ctx;
         ctx.render_targets(&[&self.scene_targets.color_target], Some(&self.scene_targets.depth));
         ctx.clear_target(&self.scene_targets.color_target, [0.0, 0.0, 0.0, 1.0]);
         ctx.clear_depth(&self.scene_targets.depth, 1.0);
-        ctx.viewport(w, h);
+        ctx.viewport_at(x, y, w, h);
         ctx.rasterizer_state(&self.pipe.cull_back);
         ctx.depth_state(&self.pipe.depth_write);
         ctx.vs_shader(&self.pipe.vs_scene);
@@ -342,7 +394,9 @@ impl GpuRenderer {
             }
             self.draw_batch(b);
         }
-        self.timer.mark(&self.ctx, 2);
+        if last {
+            self.timer.mark(&self.ctx, 2);
+        }
 
         // 3. The sky, where nothing was drawn (debug views keep black).
         let ctx = &self.ctx;
@@ -355,23 +409,22 @@ impl GpuRenderer {
             ctx.ps_shader(Some(&self.pipe.ps_sky));
             ctx.draw(3, 0);
         }
-        self.timer.mark(&self.ctx, 3);
+        if last {
+            self.timer.mark(&self.ctx, 3);
+        }
 
         // 4. Anti-aliasing (or a copy) into the output.
         let fxaa = self.settings.antialias && view == View::Lit;
-        self.post(if fxaa { Post::Fxaa } else { Post::Copy });
+        self.post(if fxaa { Post::Fxaa } else { Post::Copy }, [x, y, w, h]);
 
-        // 5. Boxes.
+        // 5. Boxes (the viewport is still the pane's).
         if self.settings.boxes {
             let overlay = crate::render::overlay::boxes(scene, &view_proj, time, w as usize, h as usize);
             self.draw_overlay(&overlay::vertices(&overlay, w as usize, h as usize))?;
         }
+        // The next pane draws into the picture post just read.
         self.ctx.ps_shader_views(0, &[None, None]);
-        self.timer.mark(&self.ctx, 4);
-        self.timer.end(&self.ctx);
-
-        let triangles = self.instances.triangles;
-        Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
+        Ok(())
     }
 
     /// Shows a finished picture made elsewhere (the CPU renderer's
@@ -386,7 +439,7 @@ impl GpuRenderer {
         let (tex, _, _, _) = self.upload.as_ref().expect("made above");
         let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), pixels.len() * 4) };
         self.ctx.update_texture(tex, bytes, w * 4)?;
-        self.post(Post::Upload);
+        self.post(Post::Upload, [0, 0, w, h]);
         self.ctx.ps_shader_views(0, &[None, None]);
         Ok(())
     }
@@ -489,8 +542,9 @@ impl GpuRenderer {
         self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start);
     }
 
-    /// A screen-sized pass from a texture into the output.
-    fn post(&self, kind: Post) {
+    /// A pass over `area` (x, y, width, height) from a texture into the
+    /// same pixels of the output.
+    fn post(&self, kind: Post, area: [u32; 4]) {
         let ctx = &self.ctx;
         let output = self.output.as_ref().expect("an output exists outside resize");
         let (source, shader) = match kind {
@@ -498,12 +552,9 @@ impl GpuRenderer {
             Post::Copy => (&self.scene_targets.color_view, &self.pipe.ps_copy),
             Post::Upload => (&self.upload.as_ref().expect("uploaded").1, &self.pipe.ps_copy),
         };
-        let (w, h) = match kind {
-            Post::Upload => self.upload.as_ref().map(|u| (u.2, u.3)).expect("uploaded"),
-            _ => (self.scene_targets.width, self.scene_targets.height),
-        };
+        let [x, y, w, h] = area;
         ctx.render_targets(&[output.view()], None);
-        ctx.viewport(w, h);
+        ctx.viewport_at(x, y, w, h);
         ctx.ps_shader_views(1, &[Some(source)]);
         ctx.depth_state(&self.pipe.depth_off);
         ctx.rasterizer_state(&self.pipe.cull_none);

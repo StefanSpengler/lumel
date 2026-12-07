@@ -1,6 +1,16 @@
 //! A first-person camera: a position plus yaw (turn left/right) and pitch
 //! (look up/down). No roll, so the horizon always stays level. Also
 //! `RayBasis`: a screen position -> its view direction.
+//!
+//! Its lens: perspective (`fov_y`) or orthographic (parallel rays; `ortho_size`
+//! is the world height the picture shows, its width follows the aspect), and
+//! the `near` and `far` planes, for both. An orthographic camera has no eye
+//! point: each pixel looks along `forward` from its own spot on the camera's
+//! plane, so shading's view direction is `-forward` everywhere and fog counts
+//! the distance from that plane ([`Camera::eye_of`]); its sky is the one its
+//! `fov_y` would show (a sky has no place, only directions, and parallel rays
+//! would paint it one flat color). [`Viewport`] is the part of the window a
+//! camera draws into.
 
 use crate::math::{Mat4, Vec3};
 
@@ -15,6 +25,55 @@ pub struct Camera {
     pub fov_y: f32,
     pub near: f32,
     pub far: f32,
+    pub projection: Projection,
+    /// Orthographic only: the world height the picture shows, in metres.
+    pub ortho_size: f32,
+}
+
+/// How a camera maps the world onto the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    /// Rays from one eye point: far things look smaller.
+    Perspective,
+    /// Parallel rays: sizes don't change with distance (maps, plans, 2D views).
+    Orthographic,
+}
+
+impl Projection {
+    pub const ALL: [Projection; 2] = [Projection::Perspective, Projection::Orthographic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Projection::Perspective => "perspective",
+            Projection::Orthographic => "orthographic",
+        }
+    }
+}
+
+/// Part of the window, as fractions of its width and height from the
+/// top-left corner (0..1). Both renderers turn it into the same whole
+/// pixels ([`Viewport::pixels`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Viewport {
+    /// The whole window.
+    pub const FULL: Viewport = Viewport { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+
+    /// Its pixels in a `width` x `height` window: x, y, width, height. Each
+    /// edge is rounded to the nearest pixel line and kept inside the window;
+    /// `None` when nothing is left.
+    pub fn pixels(&self, width: usize, height: usize) -> Option<[usize; 4]> {
+        let edge = |f: f32, n: usize| ((f.max(0.0) * n as f32).round() as usize).min(n);
+        let (x0, x1) = (edge(self.x, width), edge(self.x + self.width, width));
+        let (y0, y1) = (edge(self.y, height), edge(self.y + self.height, height));
+        (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
+    }
 }
 
 const MAX_PITCH: f32 = 1.5;
@@ -23,7 +82,16 @@ const FRAME_MARGIN: f32 = 1.15;
 
 impl Camera {
     pub fn new(position: Vec3) -> Self {
-        Self { position, yaw: 0.0, pitch: 0.0, fov_y: 60f32.to_radians(), near: 0.1, far: 500.0 }
+        Self {
+            position,
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_y: 60f32.to_radians(),
+            near: 0.1,
+            far: 500.0,
+            projection: Projection::Perspective,
+            ortho_size: 10.0,
+        }
     }
 
     /// A camera that looks at `center` from `direction` (pointing from the
@@ -74,7 +142,51 @@ impl Camera {
     }
 
     pub fn projection(&self, aspect: f32) -> Mat4 {
-        Mat4::perspective(self.fov_y, aspect, self.near, self.far)
+        match self.projection {
+            Projection::Perspective => Mat4::perspective(self.fov_y, aspect, self.near, self.far),
+            Projection::Orthographic => {
+                let (h, w) = (self.ortho_size * 0.5, self.ortho_size * 0.5 * aspect);
+                Mat4::orthographic(-w, w, -h, h, self.near, self.far)
+            }
+        }
+    }
+
+    /// The unit `forward` when the camera is orthographic (its rays' one direction).
+    pub fn parallel(&self) -> Option<Vec3> {
+        (self.projection == Projection::Orthographic).then(|| self.forward())
+    }
+
+    /// Where a pixel showing `world` looks from: the camera's position, or
+    /// for an orthographic camera the spot on its plane straight behind `world`.
+    pub fn eye_of(&self, world: Vec3) -> Vec3 {
+        match self.parallel() {
+            None => self.position,
+            Some(f) => world - f * (world - self.position).dot(f),
+        }
+    }
+
+    /// The ray through a screen position (`ndc_x`, `ndc_y` from -1 to 1): where
+    /// it starts and its unit direction.
+    pub fn ray(&self, aspect: f32, ndc_x: f32, ndc_y: f32) -> (Vec3, Vec3) {
+        match self.projection {
+            Projection::Perspective => (self.position, self.ray_basis(aspect).dir(ndc_x, ndc_y)),
+            Projection::Orthographic => {
+                let h = self.ortho_size * 0.5;
+                let at = self.position + self.right() * (ndc_x * h * aspect) + self.up() * (ndc_y * h);
+                (at, self.forward())
+            }
+        }
+    }
+
+    /// Distance along the view axis of a depth-buffer value (0 = near, 1 = far).
+    pub fn depth_distance(&self, depth: f32) -> f32 {
+        let z_ndc = depth * 2.0 - 1.0;
+        match self.projection {
+            Projection::Perspective => {
+                2.0 * self.far * self.near / (self.far + self.near - z_ndc * (self.far - self.near))
+            }
+            Projection::Orthographic => self.near + depth * (self.far - self.near),
+        }
     }
 
     /// Everything needed to find the view direction through any pixel.
@@ -134,6 +246,36 @@ mod tests {
         }
         let fallback = Camera::framing(Vec3::ZERO, 1.0, Vec3::ZERO, 1.0);
         assert!(fallback.position.z > 0.0 && fallback.position.y > 0.0, "no direction: front and above");
+    }
+
+    #[test]
+    fn orthographic_rays_are_parallel_and_match_the_projection() {
+        let mut cam = Camera::new(Vec3::new(1.0, 8.0, 3.0)).looking_at(Vec3::new(0.0, 0.0, 2.0));
+        (cam.projection, cam.ortho_size) = (Projection::Orthographic, 6.0);
+        let aspect = 2.0;
+        let (from, dir) = cam.ray(aspect, 0.5, -0.25);
+        assert!((dir - cam.forward()).length() < 1e-6, "every ray looks along forward");
+        let clip = (cam.projection(aspect) * cam.view()).transform(Vec4::point(from + dir * 4.0));
+        assert!((clip.x / clip.w - 0.5).abs() < 1e-4 && (clip.y / clip.w + 0.25).abs() < 1e-4, "{clip:?}");
+        // The picture is ortho_size high whatever the distance.
+        let top = cam.position + cam.up() * 3.0 + cam.forward() * 50.0;
+        let clip = (cam.projection(aspect) * cam.view()).transform(Vec4::point(top));
+        assert!((clip.y - 1.0).abs() < 1e-4 && (clip.w - 1.0).abs() < 1e-6, "{clip:?}");
+        // Depth is linear between near and far, and eye_of is on the camera's plane.
+        assert!((cam.depth_distance(0.5) - (cam.near + cam.far) * 0.5).abs() < 1e-3);
+        let world = Vec3::new(0.3, 0.0, 1.0);
+        assert!((cam.eye_of(world) - cam.position).dot(cam.forward()).abs() < 1e-4);
+        assert_eq!(Camera::new(Vec3::ZERO).eye_of(world), Vec3::ZERO, "perspective: the position");
+    }
+
+    #[test]
+    fn viewports_round_to_whole_pixels_inside_the_window() {
+        assert_eq!(Viewport::FULL.pixels(1280, 720), Some([0, 0, 1280, 720]));
+        let corner = Viewport { x: 0.75, y: 0.05, width: 0.2, height: 0.3 };
+        assert_eq!(corner.pixels(1280, 720), Some([960, 36, 256, 216]));
+        let past = Viewport { x: 0.9, y: 0.9, width: 0.5, height: 0.5 };
+        assert_eq!(past.pixels(100, 100), Some([90, 90, 10, 10]), "kept inside the window");
+        assert_eq!(Viewport { x: 0.5, y: 0.5, width: 0.001, height: 0.5 }.pixels(100, 100), None);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use super::constants::{placement, Instance, Slot};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
-use crate::scene::{Object, Pattern, Scene};
+use crate::scene::{Layers, Object, Pattern, Scene};
 use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance buffer.
@@ -46,6 +46,9 @@ pub struct Views<'a> {
     pub sun: Option<&'a Frustum>,
     /// Off draws everything (the same picture, slower).
     pub cull: bool,
+    /// Layers the camera doesn't show: their objects stay out of the scene
+    /// pass (they still cast shadows).
+    pub hide: Layers,
 }
 
 /// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
@@ -204,7 +207,7 @@ impl Instances {
             }
             let radius = object_radius(mesh.radius, object.scale);
             let position = object.position_at(time);
-            if !views.cull || views.camera.touches(position, radius) {
+            if object.layers & views.hide == 0 && (!views.cull || views.camera.touches(position, radius)) {
                 self.scene_picked.add(i, group(m, object.material.is_textured()));
             }
             if let Some(sun) = views.sun.filter(|_| object.casts_shadow) {

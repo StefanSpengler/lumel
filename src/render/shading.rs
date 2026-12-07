@@ -23,13 +23,28 @@ pub struct ShadeContext<'a> {
     pub eye: Vec3,
     /// `None` when shadows are off.
     pub shadow: Option<&'a ShadowMap>,
+    /// An orthographic camera's unit forward (`Camera::parallel`): every
+    /// pixel then looks along it from the camera's plane, so the way to the
+    /// eye is `eye - world` cut down to its part along `forward`.
+    pub parallel: Option<Vec3>,
+}
+
+impl ShadeContext<'_> {
+    /// From a surface point to where its pixel looks from (see `parallel`).
+    pub fn eye_offset(&self, world: Vec3) -> Vec3 {
+        let to_eye = self.eye - world;
+        match self.parallel {
+            None => to_eye,
+            Some(f) => f * to_eye.dot(f),
+        }
+    }
 }
 
 #[cfg(test)]
 pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     let env = ctx.env;
     let n = frag.normal.normalize();
-    let to_eye = ctx.eye - frag.world;
+    let to_eye = ctx.eye_offset(frag.world);
     let dist = to_eye.length().max(1e-6);
     let v = to_eye * (1.0 / dist);
 
@@ -65,6 +80,10 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
     let env = ctx.env;
     let n = normal.normalize();
     let to_eye = Vec3x4::splat(ctx.eye) - world;
+    let to_eye = match ctx.parallel {
+        None => to_eye,
+        Some(f) => Vec3x4::splat(f) * to_eye.dot(Vec3x4::splat(f)),
+    };
     let dist = to_eye.length().max(F4::splat(1e-6));
     let v = to_eye * (F4::splat(1.0) / dist);
 
@@ -118,7 +137,7 @@ mod tests {
     #[test]
     fn surface_facing_the_sun_is_brighter_than_one_facing_away() {
         let env = Environment { fog_density: 0.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 5.0, 5.0), shadow: None };
+        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 5.0, 5.0), shadow: None, parallel: None };
         let mat = Material::matte(Vec3::splat(0.5));
         let lit = shade(&ctx, &mat, &Fragment { world: Vec3::ZERO, normal: env.sun_dir });
         let dark = shade(&ctx, &mat, &Fragment { world: Vec3::ZERO, normal: -env.sun_dir });
@@ -129,10 +148,23 @@ mod tests {
     #[test]
     fn fog_turns_far_surfaces_into_sky() {
         let env = Environment { fog_density: 1.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 100.0), shadow: None };
+        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 100.0), shadow: None, parallel: None };
         let c = shade(&ctx, &Material::matte(Vec3::ZERO), &frag_at_origin());
         let sky = sky::haze_color(&env, Vec3::new(0.0, 0.0, -1.0));
         assert!((c - sky).length() < 1e-3, "{c:?} vs {sky:?}");
+    }
+
+    #[test]
+    fn an_orthographic_view_fogs_by_the_distance_from_its_plane() {
+        // A camera far off to the side but looking down -z from z = 2: only 2 m of fog.
+        let env = Environment { fog_density: 0.2, ..Default::default() };
+        let parallel = Some(Vec3::new(0.0, 0.0, -1.0));
+        let side = ShadeContext { env: &env, eye: Vec3::new(40.0, 0.0, 2.0), shadow: None, parallel };
+        let near = ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 2.0), shadow: None, parallel: None };
+        let mat = Material::matte(Vec3::splat(0.5));
+        assert_eq!(side.eye_offset(Vec3::ZERO), Vec3::new(0.0, 0.0, 2.0));
+        let (a, b) = (shade(&side, &mat, &frag_at_origin()), shade(&near, &mat, &frag_at_origin()));
+        assert!((a - b).length() < 1e-5, "the same as a camera straight in front: {a:?} vs {b:?}");
     }
 
     #[test]
@@ -148,8 +180,9 @@ mod tests {
             lo + (hi - lo) * (seed >> 8) as f32 / (1 << 24) as f32
         };
         let mut compared = 0;
-        for shadow in [Some(&map), None] {
-            let ctx = ShadeContext { env: &scene.env, eye: Vec3::new(0.5, 3.2, 9.5), shadow };
+        let down = Some(Vec3::new(0.1, -0.9, -0.3).normalize());
+        for (shadow, parallel) in [(Some(&map), None), (None, None), (Some(&map), down)] {
+            let ctx = ShadeContext { env: &scene.env, eye: Vec3::new(0.5, 3.2, 9.5), shadow, parallel };
             // Every material of the demo, including the checkered floor and the mirrors.
             for object in &scene.objects {
                 for _ in 0..60 {
@@ -180,7 +213,7 @@ mod tests {
     #[test]
     fn mirror_shows_the_sky() {
         let env = Environment { fog_density: 0.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 1.0, 0.0), shadow: None };
+        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 1.0, 0.0), shadow: None, parallel: None };
         let mirror = Material::matte(Vec3::ZERO).reflective(1.0);
         let c = shade(&ctx, &mirror, &frag_at_origin());
         let straight_up = sky::sky_color(&env, Vec3::UP);

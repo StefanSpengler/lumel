@@ -221,7 +221,19 @@ impl Context {
     }
 
     pub fn viewport(&self, width: u32, height: u32) {
-        let vp = Viewport { width: width as f32, height: height as f32, max_depth: 1.0, ..Default::default() };
+        self.viewport_at(0, 0, width, height);
+    }
+
+    /// Draws into the `width` x `height` pixels whose top-left is (`x`, `y`).
+    pub fn viewport_at(&self, x: u32, y: u32, width: u32, height: u32) {
+        let vp = Viewport {
+            top_left_x: x as f32,
+            top_left_y: y as f32,
+            width: width as f32,
+            height: height as f32,
+            max_depth: 1.0,
+            ..Default::default()
+        };
         unsafe { com_call!(self.0, 44, fn(u32, *const Viewport) -> (), 1, &vp) }
     }
 

@@ -72,7 +72,16 @@ pub struct Object {
     pub slide: Option<Box<Slide>>,
     pub material: Material,
     pub casts_shadow: bool,
+    /// The layers it is in, a bit each (a level's `layer` names): a camera
+    /// that hides one of them doesn't draw it (`render::Pane::hide`). 0: none.
+    pub layers: Layers,
 }
+
+/// A set of layers, one bit each: at most [`MAX_LAYERS`] (16 bits keep
+/// [`Object`] at 128 bytes; a wider set made it 136).
+pub type Layers = u16;
+/// How many layer names one world can have.
+pub const MAX_LAYERS: usize = Layers::BITS as usize;
 
 /// A slide from the object's `position` to `to`: back and forth for ever
 /// (`repeat`), or once and then it stays. Where it is depends only on the
@@ -133,6 +142,7 @@ impl Object {
             slide: None,
             material,
             casts_shadow: true,
+            layers: 0,
         }
     }
 
@@ -207,6 +217,9 @@ pub struct Scene {
     /// scene copies no texels; renderers notice a different list by its pointers.
     pub textures: Vec<Arc<Texture>>,
     pub env: Environment,
+    /// The names of the layer bits in [`Object::layers`] (bit `i` is
+    /// `layers[i]`), for reports; drawing reads only the bits.
+    pub layers: Vec<String>,
 }
 
 /// The next `Scene::meshes_id` (only ever counts up; never part of a picture).
@@ -225,6 +238,7 @@ impl Default for Scene {
             objects: Vec::new(),
             textures: Vec::new(),
             env: Environment::default(),
+            layers: Vec::new(),
         }
     }
 }

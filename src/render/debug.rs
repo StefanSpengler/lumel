@@ -60,7 +60,7 @@ impl View {
 /// [`View::Lit`] goes through `shading` instead; here it falls back to `Objects`.
 pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> u32 {
     match view {
-        View::Depth => gray(1.0 / (1.0 + (frag.world - ctx.eye).length() / DEPTH_HALF_GRAY)),
+        View::Depth => gray(1.0 / (1.0 + ctx.eye_offset(frag.world).length() / DEPTH_HALF_GRAY)),
         View::Normals => rgb(frag.normal.normalize() * 0.5 + Vec3::splat(0.5)),
         View::Shadow => {
             let n = frag.normal.normalize();
@@ -131,7 +131,7 @@ mod tests {
     use crate::scene::Environment;
 
     fn ctx(env: &Environment) -> ShadeContext<'_> {
-        ShadeContext { env, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None }
+        ShadeContext { env, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None, parallel: None }
     }
 
     #[test]

@@ -31,7 +31,11 @@ pub struct FrameConstants {
     pub ray_right: [f32; 3],
     pub height: f32,
     pub ray_up: [f32; 3],
-    pub pad: f32,
+    /// 1 for an orthographic camera (the view direction is `ray_forward` everywhere), else 0.
+    pub parallel: f32,
+    /// The camera's viewport's top-left pixel in the window (`width` and `height` are its size).
+    pub origin: [f32; 2],
+    pub pad: [f32; 2],
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`
@@ -76,7 +80,9 @@ pub struct FrameInputs<'a> {
     pub view_proj: Mat4,
     pub shadow: Option<&'a ShadowSetup>,
     pub view: View,
+    /// The camera's picture: its size, and its top-left pixel in the window.
     pub size: (usize, usize),
+    pub origin: (usize, usize),
 }
 
 impl FrameConstants {
@@ -104,7 +110,9 @@ impl FrameConstants {
             ray_right: v3(rays.right),
             height: height as f32,
             ray_up: v3(rays.up),
-            pad: 0.0,
+            parallel: if f.camera.parallel().is_some() { 1.0 } else { 0.0 },
+            origin: [f.origin.0 as f32, f.origin.1 as f32],
+            pad: [0.0; 2],
         }
     }
 }
@@ -200,8 +208,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 9 rows of 16 bytes; Instance is 9 float4s.
-        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 9 * 16);
+        // shaders.hlsl: Frame is 2 matrices + 10 rows of 16 bytes; Instance is 9 float4s.
+        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 10 * 16);
         assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
     }
 

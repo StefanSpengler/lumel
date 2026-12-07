@@ -76,11 +76,14 @@ pub struct Inspection {
     ids: Vec<u32>,
     depth: Vec<f32>,
     camera: Camera,
+    /// Where the inspected camera's picture starts in the window (its viewport's top-left pixel).
+    pub origin: (usize, usize),
 }
 
 impl Inspection {
-    /// What pixel (x, y) shows, or `None` for sky or a pixel outside the image.
+    /// What window pixel (x, y) shows, or `None` for sky or a pixel outside the camera's picture.
     pub fn at(&self, x: usize, y: usize) -> Option<PixelReport> {
+        let (x, y) = (x.checked_sub(self.origin.0)?, y.checked_sub(self.origin.1)?);
         if x >= self.width || y >= self.height {
             return None;
         }
@@ -89,17 +92,11 @@ impl Inspection {
         let cam = &self.camera;
         let (ndc_x, ndc_y) =
             ((x as f32 + 0.5) / self.width as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / self.height as f32 * 2.0);
-        let dir = cam.ray_basis(self.width as f32 / self.height as f32).dir(ndc_x, ndc_y);
-        // Undo the perspective depth mapping to get the distance along the view axis.
-        let z_ndc = self.depth[i] * 2.0 - 1.0;
-        let along_view = 2.0 * cam.far * cam.near / (cam.far + cam.near - z_ndc * (cam.far - cam.near));
+        let (from, dir) = cam.ray(self.width as f32 / self.height as f32, ndc_x, ndc_y);
+        // Undo the depth mapping to get the distance along the view axis.
+        let along_view = cam.depth_distance(self.depth[i]);
         let distance = along_view / dir.dot(cam.forward()).max(1e-6);
-        Some(PixelReport {
-            object,
-            distance,
-            point: cam.position + dir * distance,
-            sunlit: self.ids[i] & 0xff >= SUNLIT,
-        })
+        Some(PixelReport { object, distance, point: from + dir * distance, sunlit: self.ids[i] & 0xff >= SUNLIT })
     }
 }
 
@@ -158,7 +155,7 @@ pub(crate) fn inspect(
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
     }
-    Inspection { width, height, objects, ids, depth, camera: *camera }
+    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0) }
 }
 
 /// Pixels object `index` covers when its triangles are drawn with nothing else.
