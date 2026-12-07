@@ -3,6 +3,7 @@
 //! the renderers cope with a game-sized scene). Change them only in this file.
 
 use crate::camera::Camera;
+use crate::control::script::WorldTag;
 use crate::math::Vec3;
 use crate::mesh::Mesh;
 use crate::scene::{Material, Object, Scene};
@@ -29,6 +30,22 @@ impl World {
         match self {
             World::Demo => "demo",
             World::Stress { .. } => "stress",
+        }
+    }
+
+    /// How an input script names this world (its `world` line).
+    pub fn tag(self) -> WorldTag {
+        match self {
+            World::Demo => WorldTag::Demo,
+            World::Stress { objects } => WorldTag::Stress { objects },
+        }
+    }
+
+    /// The world an input script names (`None`, no `world` line: the demo).
+    pub fn from_tag(tag: Option<WorldTag>) -> World {
+        match tag {
+            None | Some(WorldTag::Demo) => World::Demo,
+            Some(WorldTag::Stress { objects }) => World::Stress { objects },
         }
     }
 

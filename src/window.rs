@@ -17,6 +17,7 @@ use crate::os_window::{Event, Window};
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
+use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::Renderer;
 use lumel::scene::Scene;
@@ -107,7 +108,7 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                         pending = pending.press(toggle);
                     }
                     if code == vk::letter(b'R') {
-                        recording = toggle_recording(recording.take(), &mut player, &settings);
+                        recording = toggle_recording(recording.take(), &mut player, &settings, cli.world);
                     }
                     screenshot |= code == vk::F2;
                     held.insert(code);
@@ -258,23 +259,29 @@ fn toggle_recording(
     recording: Option<Script>,
     player: &mut Player,
     settings: &lumel::render::RenderSettings,
+    world: World,
 ) -> Option<Script> {
     match recording {
         Some(script) => {
             save_recording(&script);
             None
         }
-        None => {
-            // Start the clock afresh so the script's start time is exactly the window's.
-            player.restart_clock();
-            Some(Script {
-                camera: Some(player.camera),
-                time: Some(player.time()),
-                paused: player.paused,
-                settings: StartSettings::of(settings),
-                steps: Vec::new(),
-            })
-        }
+        None => Some(new_recording(player, settings, world)),
+    }
+}
+
+/// An empty recording that starts where the window is now: the world, the
+/// camera, the time and the settings, so `play` replays it in the same place.
+fn new_recording(player: &mut Player, settings: &lumel::render::RenderSettings, world: World) -> Script {
+    // Start the clock afresh so the script's start time is exactly the window's.
+    player.restart_clock();
+    Script {
+        world: Some(world.tag()),
+        camera: Some(player.camera),
+        time: Some(player.time()),
+        paused: player.paused,
+        settings: StartSettings::of(settings),
+        steps: Vec::new(),
     }
 }
 
@@ -411,5 +418,22 @@ fn save_recording(script: &Script) {
             script.steps.len()
         ),
         Err(e) => eprintln!("can't write {RECORDING_FILE}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumel::control::script::WorldTag;
+
+    #[test]
+    fn a_recording_names_the_world_it_was_made_in() {
+        let world = World::Stress { objects: 777 };
+        let mut player = Player::new(world.default_camera(), 1.0, false);
+        let mut script = new_recording(&mut player, &Default::default(), world);
+        script.steps.push(Input::default().hold(Key::W));
+        let back = Script::parse(&script.to_text()).unwrap();
+        assert_eq!(back.world, Some(WorldTag::Stress { objects: 777 }));
+        assert_eq!(World::from_tag(back.world), world);
     }
 }

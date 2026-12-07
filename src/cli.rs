@@ -31,7 +31,8 @@ options:
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --out FILE.png      diff only: save a picture with the different pixels in red
   --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
-  --scene NAME        the world: demo (default) or stress (thousands of objects, for speed)
+  --scene NAME        the world: demo (default) or stress (thousands of objects, for speed);
+                      play uses the world a script names (its `world` line)
   --objects N         objects in the stress world (default 10000)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
@@ -262,8 +263,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let window = cli.command == Command::Window;
     if stress {
         cli.world = World::Stress { objects: objects.unwrap_or(STRESS_OBJECTS) };
-        if matches!(cli.command, Command::Play { .. } | Command::Diff { .. }) {
-            return Err("--scene only works with shot, bench, inspect, doctor and the window".into());
+        if matches!(cli.command, Command::Diff { .. }) {
+            return Err("--scene only works with shot, bench, inspect, doctor, play and the window".into());
         }
         if cli.obj.is_some() {
             return Err("--obj only works with the demo world".into());
@@ -439,7 +440,7 @@ mod tests {
             ("bench --objects 5", "only works with --scene stress"),
             ("--scene stress --objects 0", "above 0"),
             ("--scene stress --objects 2000000", "limited to"),
-            ("play run.txt --scene stress", "only works with shot, bench"),
+            ("diff a.png b.png --scene stress", "only works with shot, bench"),
             ("shot x.png --scene stress --obj m.obj", "only works with the demo world"),
         ] {
             let err = parse_str(args).unwrap_err();

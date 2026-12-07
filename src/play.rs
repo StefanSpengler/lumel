@@ -23,16 +23,22 @@ const FILM_GAP: usize = 2;
 /// Border around a frame when a flag happened since the frame before it.
 const FLAG_BORDER: u32 = 0xff3030;
 
-/// Runs `script_path` from `camera` with `settings`, as `lumel play` does.
+/// Reads and parses the script at `path`.
+pub fn read(path: &str) -> Result<Script, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {path}: {e}"))?;
+    Script::parse(&text).map_err(|e| format!("{path} {e}"))
+}
+
+/// Runs `script` (read from `script_path`) from `camera` with `settings`, as
+/// `lumel play` does. `scene` is the world the script names.
 pub fn run(
     scene: &Scene,
     cli: &Cli,
     script_path: &str,
+    script: Script,
     camera: Camera,
     settings: RenderSettings,
 ) -> Result<(), String> {
-    let text = std::fs::read_to_string(script_path).map_err(|e| format!("can't read {script_path}: {e}"))?;
-    let script = Script::parse(&text).map_err(|e| format!("{script_path} {e}"))?;
     let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(cli.time), script.paused);
     let mut settings = settings;
     script.settings.apply(&mut settings);

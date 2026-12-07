@@ -2,13 +2,18 @@
 //! saved: the text reads back with `Script::parse` to the very same script,
 //! so a replay matches the recording bit for bit.
 
-use super::script::Script;
+use super::script::{Script, WorldTag};
 use super::Key;
 
 impl Script {
     /// The script as text. Frames that repeat the same input become one line.
     pub fn to_text(&self) -> String {
         let mut out = String::from("# lumel input script (60 frames a second). Replay: lumel play FILE\n");
+        match self.world {
+            Some(WorldTag::Demo) => out += "world demo\n",
+            Some(WorldTag::Stress { objects }) => out += &format!("world stress {objects}\n"),
+            None => {}
+        }
         if let Some(c) = self.camera {
             let (yaw, pitch) = ((c.yaw as f64).to_degrees(), (c.pitch as f64).to_degrees());
             out += &format!("camera {} {} {} {yaw} {pitch}\n", c.position.x, c.position.y, c.position.z);
@@ -82,10 +87,25 @@ mod tests {
         steps.push(Input { turn: [5, 0], ..Input::default() }.press(Toggle::Pause).press(Toggle::View));
         let settings =
             StartSettings { view: Some(View::Shadow), shadows: Some(true), antialias: Some(false), boxes: None };
-        let script = Script { camera: Some(camera), time: Some(1.0 + 1.0 / 3.0), paused: true, settings, steps };
+        let world = Some(WorldTag::Stress { objects: 4321 });
+        let script = Script { world, camera: Some(camera), time: Some(1.0 + 1.0 / 3.0), paused: true, settings, steps };
         let text = script.to_text();
         assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
+        assert!(text.contains("world stress 4321\n"), "{text}");
         assert!(text.contains("press B\nhold W 2\n"), "{text}");
+    }
+
+    #[test]
+    fn the_world_line_reads_back_and_a_script_without_one_means_the_demo() {
+        for world in [None, Some(WorldTag::Demo), Some(WorldTag::Stress { objects: 1 })] {
+            let script = Script { world, steps: vec![Input::default()], ..Script::default() };
+            assert_eq!(Script::parse(&script.to_text()).unwrap().world, world);
+        }
+        for (bad, wanted) in [("world city\nwait 1", "'demo' or 'stress N'"), ("world stress 0\nwait 1", "1 to")] {
+            assert!(Script::parse(bad).unwrap_err().contains(wanted), "{bad}");
+        }
+        let late = Script::parse("wait 1\nworld demo").unwrap_err();
+        assert!(late.contains("before the first frame"), "{late}");
     }
 
     #[test]
@@ -102,7 +122,7 @@ mod tests {
         player.restart_clock();
         let (camera, time) = (Some(player.camera), Some(player.time()));
         let mut recording =
-            Script { camera, time, paused: false, settings: StartSettings::of(&settings), steps: vec![] };
+            Script { world: None, camera, time, paused: false, settings: StartSettings::of(&settings), steps: vec![] };
         for i in 0..200 {
             let mouse =
                 [radians_to_milli_degrees(0.0137 * (i % 7) as f32), radians_to_milli_degrees(-0.0051 * (i % 3) as f32)];

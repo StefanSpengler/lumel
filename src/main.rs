@@ -26,6 +26,7 @@ mod window {
 
 use cli::{Backend, Cli, Command};
 use lumel::camera::Camera;
+use lumel::demo::World;
 use lumel::framing;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer};
@@ -76,6 +77,27 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         _ => {}
     }
+    // A script names the world it was recorded in; play replays it there.
+    let script = match &cli.command {
+        Command::Play { script } => Some(play::read(script)?),
+        _ => None,
+    };
+    let with_world;
+    let cli = match &script {
+        Some(s) if s.world.is_some() => {
+            let world = World::from_tag(s.world);
+            if cli.world != World::Demo && cli.world != world {
+                return Err(Failure::Usage(format!(
+                    "--scene {} doesn't match the script, which was made in the {} world",
+                    cli.world.name(),
+                    world.name()
+                )));
+            }
+            with_world = Cli { world, ..cli.clone() };
+            &with_world
+        }
+        _ => cli,
+    };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
     let scene = cli.world.build(extra);
     let settings = RenderSettings {
@@ -92,7 +114,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     match &cli.command {
         Command::Window => window::run(&scene, renderer, camera, cli)?,
-        Command::Play { script } => play::run(&scene, cli, script, camera, renderer.settings)?,
+        Command::Play { script: path } => {
+            let script = script.expect("read above");
+            play::run(&scene, cli, path, script, camera, renderer.settings)?
+        }
         Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
         Command::Bench => headless::bench(&scene, cli.world, &mut renderer, cli.frames),
         Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),

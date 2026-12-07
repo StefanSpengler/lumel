@@ -147,6 +147,21 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
 }
 
 #[test]
+fn a_big_world_keeps_stderr_short_but_counts_every_warning() {
+    // 2,000 stress objects: most lie outside the sun's shadow box, each one a warning.
+    let path = TempFile::new("crowd.png");
+    let out = lumel(&["shot", path.path(), "--size", "32x18", "--scene", "stress", "--objects", "2000"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.lines().count() <= 20, "{} lines on stderr", stderr.lines().count());
+    let summary = stderr.lines().find(|l| l.contains("more outside_shadow_area warnings")).expect("a summary line");
+    let more: usize = summary.split_whitespace().nth(3).unwrap().parse().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let count: usize = stdout.split(r#""warnings":"#).nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+    assert!(count > 1_000 && more == count - 3, "the JSON still counts all {count}; {summary}");
+}
+
+#[test]
 fn the_stress_world_draws_and_benches_on_both_renderers() {
     let path = TempFile::new("stress.png");
     let mut runs = vec![vec!["bench", "--frames", "2", "--size", "64x36", "--scene", "stress", "--objects", "300"]];
@@ -268,6 +283,33 @@ fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
         runs.push((stdout, trace_text, std::fs::read(&film.0).unwrap()));
     }
     assert!(runs[0] == runs[1], "the same script gives the same result every time");
+}
+
+#[test]
+fn play_replays_a_script_in_the_world_it_names() {
+    let trace_of = |text: &str, extra: &[&str]| {
+        let (script, trace) = (TempFile::new("world.txt"), TempFile::new("world.jsonl"));
+        std::fs::write(&script.0, text).unwrap();
+        let out = lumel(&[&["play", script.path(), "--trace", trace.path()], extra].concat());
+        assert!(out.status.success(), "{text}: {}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(&trace.0).unwrap()
+    };
+    let flight = "hold W 30\n";
+    let demo = trace_of(flight, &[]);
+    let stress = trace_of(&format!("world stress 300\n{flight}"), &[]);
+    assert_ne!(stress, demo, "the stress world starts from its own camera");
+    assert_eq!(
+        trace_of(flight, &["--scene", "stress", "--objects", "300"]),
+        stress,
+        "--scene for a script without one"
+    );
+    assert_eq!(trace_of(&format!("world demo\n{flight}"), &[]), demo);
+
+    let script = TempFile::new("mismatch.txt");
+    std::fs::write(&script.0, format!("world stress 300\n{flight}")).unwrap();
+    let out = lumel(&["play", script.path(), "--scene", "stress", "--objects", "5"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("doesn't match the script"));
 }
 
 #[test]

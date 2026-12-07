@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! # a comment
-//! camera X Y Z YAW PITCH        start here, angles in degrees    (optional, at the top)
+//! world demo | world stress N   the built-in world it was made in (optional, at the top; demo if left out)
+//! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
 //! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
@@ -30,12 +31,25 @@ const MAX_DEGREES: f64 = 1_000_000.0;
 /// A parsed script: where to start and one [`Input`] per frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Script {
+    /// The world the script was made in; `None` means the demo world.
+    pub world: Option<WorldTag>,
     pub camera: Option<Camera>,
     pub time: Option<f32>,
     pub paused: bool,
     pub settings: StartSettings,
     pub steps: Vec<Input>,
 }
+
+/// A built-in world named in a script's `world` line (`demo::World` builds it;
+/// this module comes before `demo`, so it only names it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldTag {
+    Demo,
+    Stress { objects: usize },
+}
+
+/// Most objects a `world stress N` line accepts (the same limit as `--objects`).
+pub const MAX_WORLD_OBJECTS: usize = 1_000_000;
 
 /// The render settings a script starts with; `None` keeps what the player has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -79,7 +93,7 @@ impl Script {
             let command = command.to_ascii_lowercase();
             let at = |message: String| format!("line {number}: {message}");
             let at_the_top = script.steps.is_empty() && last_press_line.is_none();
-            let start_only = ["camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
+            let start_only = ["world", "camera", "time", "paused", "view", "shadows", "antialias", "boxes"];
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
             }
@@ -88,6 +102,19 @@ impl Script {
                 _ => Err(at(format!("{command} needs {what}"))),
             };
             match command.as_str() {
+                "world" => {
+                    script.world = Some(match args {
+                        [name] if name.eq_ignore_ascii_case("demo") => WorldTag::Demo,
+                        [name, n] if name.eq_ignore_ascii_case("stress") => {
+                            let objects = n.parse::<usize>().ok().filter(|&n| n > 0 && n <= MAX_WORLD_OBJECTS);
+                            let objects = objects.ok_or_else(|| {
+                                at(format!("world stress needs 1 to {MAX_WORLD_OBJECTS} objects, got '{n}'"))
+                            })?;
+                            WorldTag::Stress { objects }
+                        }
+                        _ => return Err(at("world needs 'demo' or 'stress N'".into())),
+                    })
+                }
                 "camera" => {
                     let [x, y, z, yaw, pitch] = args else { return Err(at("camera needs X Y Z YAW PITCH".into())) };
                     let n = |s: &str| number_arg::<f32>(s).map_err(at);
@@ -142,7 +169,7 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                        "unknown command '{other}' (wait, hold, turn, press, camera, time, paused, view, \
+                        "unknown command '{other}' (wait, hold, turn, press, world, camera, time, paused, view, \
                          shadows, antialias, boxes)"
                     )))
                 }
