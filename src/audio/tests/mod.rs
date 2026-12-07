@@ -1,8 +1,10 @@
-//! Sound tests: files read and written exactly (`files`) and damaged files
-//! never panic (`broken`). Every sound is made in code.
+//! Sound tests: files read and written exactly (`files`), damaged files
+//! never panic (`broken`), and the mixer's behaviours one at a time and its
+//! pinned output (`mixing`). Every sound is made in code.
 
 mod broken;
 mod files;
+mod mixing;
 
 use super::*;
 
@@ -12,6 +14,19 @@ pub fn tone(hz: f64, frames: usize, amplitude: f64) -> Sound {
         .map(|i| (amplitude * maths::sin(std::f64::consts::TAU * hz * i as f64 / RATE as f64)) as f32)
         .collect();
     Sound { channels: 1, samples }
+}
+
+/// A mono sound holding one value.
+pub fn level(value: f32, frames: usize) -> Sound {
+    Sound { channels: 1, samples: vec![value; frames] }
+}
+
+/// 64-bit FNV-1a over the samples' bits.
+pub fn hash(samples: &[f32]) -> u64 {
+    samples
+        .iter()
+        .flat_map(|s| s.to_bits().to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// A deterministic random number generator (xorshift), as in the PNG tests.
