@@ -246,7 +246,9 @@ expect gone coin 3
 expect exists door
 ```
 
-Also `expect at-start` (sent back by something deadly). The JSON gives the
+Also `expect at-start` (sent back by something deadly), and while walking
+`expect on-ground`, `expect in-air`, `expect near NAME R` (within R metres)
+and `expect standing-on NAME`. The JSON gives the
 final `score`, and `--trace` lists what happened at every frame
 (`"events":["collected coin 1"]`). `levels/coins-run.txt` collects every coin
 in `levels/coins.lvl`.
