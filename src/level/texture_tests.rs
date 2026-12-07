@@ -106,6 +106,21 @@ fn check_warns_once_per_image_that_cant_be_used_and_the_level_still_loads() {
 }
 
 #[test]
+fn check_warns_about_an_image_size_past_the_cards_arrays() {
+    let folder = Folder::new("sizes");
+    let mut text = String::from("lumel level 1\n");
+    for w in 1..=17u32 {
+        folder.write(&format!("w{w:02}.png"), &encode_rgba(w, 2, &vec![[9, 9, 9, 255]; (w * 2) as usize]));
+        text += &format!("object o{w}\n  shape box\n  texture w{w:02}.png\n");
+    }
+    folder.write("level.lvl", text.as_bytes());
+    let (_, problems) = read(folder.0.join("level.lvl").to_str().unwrap()).unwrap();
+    let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
+    assert_eq!(found, [(52, "too_many_texture_sizes", false)], "the 17th size, on its texture line: {problems:?}");
+    assert!(problems[0].what.contains("'w17.png'") && problems[0].what.contains("16"), "{}", problems[0]);
+}
+
+#[test]
 fn every_image_is_imported_once_and_each_object_knows_its_own() {
     let folder = Folder::new("load");
     folder.write("b.png", &image([255, 0, 0, 255]));

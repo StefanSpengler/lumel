@@ -18,6 +18,7 @@
 use super::values::bad;
 use super::write::fnv1a;
 use super::{Level, Problem, Property};
+use crate::render::sample::{arrays, MAX_ARRAYS};
 use crate::texture::import::import;
 use crate::texture::Texture;
 use std::cell::Cell;
@@ -198,8 +199,10 @@ fn texture_of(o: &super::LevelObject) -> Option<&str> {
 }
 
 /// A warning for each image of `textures` (a fresh load of `level`) that
-/// can't be used, at the first line naming it.
+/// can't be used or is a size past the card's arrays, at the first line naming it.
 pub(super) fn problems(level: &Level, textures: &LevelTextures) -> Vec<Problem> {
+    let empty = Texture { mips: Vec::new() };
+    let (places, _) = arrays(textures.images.iter().map(|i| i.texture.as_ref().unwrap_or(&empty)));
     let mut found: Vec<Problem> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for object in &level.objects {
@@ -209,13 +212,24 @@ pub(super) fn problems(level: &Level, textures: &LevelTextures) -> Vec<Problem> 
             continue;
         }
         seen.push(path);
-        let error = textures.images.iter().find(|i| i.path == *path).and_then(|i| i.error.as_ref());
-        if let Some(e) = error {
-            let what = format!("texture '{path}' can't be used ({e}), so it shows a magenta and black checker");
-            let fix = "put a PNG at that path (relative to the level file), or fix the path";
-            let (kind, what, fix) = bad("missing_texture", what, fix);
-            found.push(Problem { line: line.line, kind, what, fix, error: false });
-        }
+        let Some(i) = textures.images.iter().position(|i| i.path == *path) else { continue };
+        let (kind, what, fix) = match &textures.images[i] {
+            LevelImage { error: Some(e), .. } => bad(
+                "missing_texture",
+                format!("texture '{path}' can't be used ({e}), so it shows a magenta and black checker"),
+                "put a PNG at that path (relative to the level file), or fix the path",
+            ),
+            LevelImage { texture: Some(_), .. } if places[i].is_none() => bad(
+                "too_many_texture_sizes",
+                format!(
+                    "texture '{path}' is one image size more than the {MAX_ARRAYS} the graphics card holds, so \
+                     it shows a magenta and black checker"
+                ),
+                "give it the width and height of another image of the level",
+            ),
+            _ => continue,
+        };
+        found.push(Problem { line: line.line, kind, what, fix, error: false });
     }
     found
 }

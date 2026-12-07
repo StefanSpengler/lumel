@@ -3,23 +3,22 @@
 //! read through an `_SRGB` view so filtering happens in linear light like
 //! `render::sample`. Each image's place is (group, layer), carried per
 //! instance, so objects keep one instanced draw per mesh whatever they show.
-//! Uploaded once, and again when the scene's list of images changes.
+//! Which image goes where is `render::sample::arrays`, the rule both
+//! renderers share. Uploaded once, and again when the scene's list of images changes.
 //!
 //! Slots: t2..t17 hold the groups (unused ones a 1x1 stand-in, so every
 //! slot the shader names is bound), b1 each group's size and mip count, s0
 //! the trilinear, wrapping sampler.
 
 use super::constants::Slot;
-use crate::render::sample::usable;
+use crate::render::sample::{arrays, MAX_ARRAYS};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 use crate::texture::Texture;
 use std::sync::Arc;
 
 /// Texture arrays the shader can read (`image0` to `image15` in `shaders.hlsl`).
-pub const MAX_GROUPS: usize = 16;
-/// Layers per array (Direct3D 11's limit).
-const MAX_LAYERS: usize = 2048;
+pub const MAX_GROUPS: usize = MAX_ARRAYS;
 /// The first shader-resource slot of the arrays.
 pub const FIRST_SLOT: u32 = 2;
 
@@ -61,43 +60,24 @@ impl GpuTextures {
         })
     }
 
-    /// Uploads the scene's images if they aren't on the card yet. Fails if
-    /// they need more than [`MAX_GROUPS`] arrays.
+    /// Uploads the scene's images if they aren't on the card yet. Images of
+    /// more sizes than [`MAX_GROUPS`] draw as missing (on the CPU too).
     pub fn sync(&mut self, device: &Device, scene: &Scene) -> Result<(), String> {
         let same = scene.textures.len() == self.uploaded.len()
             && scene.textures.iter().zip(&self.uploaded).all(|(t, u)| Arc::ptr_eq(t, u));
         if same {
             return Ok(()); // the usual frame: nothing allocated
         }
-        // Group usable images by (width, height, levels), in the scene's order.
-        let mut groups: Vec<((u32, u32, u32), Vec<usize>)> = Vec::new();
-        let mut slots = vec![None; scene.textures.len()];
-        for (i, t) in scene.textures.iter().enumerate().filter(|(_, t)| usable(t)) {
-            let key = (t.mips[0].width, t.mips[0].height, t.mips.len() as u32);
-            let g = match groups.iter().position(|(k, members)| *k == key && members.len() < MAX_LAYERS) {
-                Some(g) => g,
-                None => {
-                    groups.push((key, Vec::new()));
-                    groups.len() - 1
-                }
-            };
-            slots[i] = Some((g as u32, groups[g].1.len() as u32));
-            groups[g].1.push(i);
-        }
-        if groups.len() > MAX_GROUPS {
-            return Err(format!(
-                "the images need {} texture arrays (one per size, 2048 images each); the graphics card renderer \
-                 takes {MAX_GROUPS}: give more of them the same size",
-                groups.len()
-            ));
-        }
+        // The same rule as the CPU's: one array per size; past the last, missing.
+        let (slots, groups) = arrays(scene.textures.iter().map(|t| &**t));
         self.uploaded.clear(); // until the upload below has worked
         self.arrays.clear();
         let mut sizes = Vec::new();
-        for (key, members) in &groups {
+        for (g, key) in groups.iter().enumerate() {
+            // Layer order is scene order (as `arrays` counts them).
+            let members = slots.iter().enumerate().filter(|(_, s)| s.is_some_and(|(a, _)| a as usize == g));
             let layers: Vec<Vec<&[u8]>> = members
-                .iter()
-                .map(|&i| scene.textures[i].mips.iter().map(|m| m.texels.as_flattened()).collect())
+                .map(|(i, _)| scene.textures[i].mips.iter().map(|m| m.texels.as_flattened()).collect())
                 .collect();
             let layers: Vec<&[&[u8]]> = layers.iter().map(|l| l.as_slice()).collect();
             self.arrays.push(array(device, *key, &layers)?.1);

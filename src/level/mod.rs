@@ -357,7 +357,7 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version"; warnings: "unused_template", "shared_template", "does_nothing",
-    /// "missing_texture", "unused_tile",
+    /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,
     pub what: String,

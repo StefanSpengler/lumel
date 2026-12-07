@@ -43,6 +43,42 @@ pub fn usable(t: &Texture) -> bool {
     })
 }
 
+/// Texture arrays the graphics card binds, one per image size (width,
+/// height and level count). Images of any further size draw as missing on
+/// both renderers, so the two pictures stay the same.
+pub const MAX_ARRAYS: usize = 16;
+/// Images per array (Direct3D 11's limit); more of one size take another array.
+pub const MAX_LAYERS: usize = 2048;
+
+/// Where an image is on the card: (array, layer), or `None`: drawn as missing.
+pub type Place = Option<(u32, u32)>;
+/// An array's image size: width, height, levels.
+pub type ArraySize = (u32, u32, u32);
+
+/// Where each of `textures` goes on the card, `None` if it draws as
+/// missing (not [`usable`], or past [`MAX_ARRAYS`] arrays). Arrays are made
+/// in the order the images first need them; also returns each array's size.
+pub fn arrays<'a>(textures: impl IntoIterator<Item = &'a Texture>) -> (Vec<Place>, Vec<ArraySize>) {
+    let mut places = Vec::new();
+    let mut arrays: Vec<(ArraySize, u32)> = Vec::new(); // size and layers used
+    for t in textures {
+        let size = usable(t).then(|| (t.mips[0].width, t.mips[0].height, t.mips.len() as u32));
+        let array = size.and_then(|size| match arrays.iter().position(|&(s, n)| s == size && n < MAX_LAYERS as u32) {
+            Some(a) => Some(a),
+            None if arrays.len() < MAX_ARRAYS => {
+                arrays.push((size, 0));
+                Some(arrays.len() - 1)
+            }
+            None => None,
+        });
+        places.push(array.map(|a| {
+            arrays[a].1 += 1;
+            (a as u32, arrays[a].1 - 1)
+        }));
+    }
+    (places, arrays.into_iter().map(|(size, _)| size).collect())
+}
+
 /// The level of detail for coordinates that change by `dx` from one pixel
 /// to the next across the screen and by `dy` down it (in texture units:
 /// 1 = the whole image), on a texture whose largest level is `size`:
@@ -229,5 +265,17 @@ pub(crate) mod tests {
         let mut partial = good;
         partial.mips.pop();
         assert!(usable(&partial), "a chain may stop early");
+    }
+
+    #[test]
+    fn images_share_an_array_per_size_and_sizes_past_the_last_array_draw_as_missing() {
+        let mut images: Vec<Texture> = (1..=MAX_ARRAYS as u32 + 1).map(|w| flat(w, 4, [9; 4])).collect();
+        images.insert(1, Texture { mips: vec![] });
+        images.push(flat(3, 4, [7; 4])); // the size of the third
+        let (places, sizes) = arrays(&images);
+        assert_eq!(places[..4], [Some((0, 0)), None, Some((1, 0)), Some((2, 0))], "unusable: missing");
+        assert_eq!(places[MAX_ARRAYS + 1], None, "a 17th size: missing");
+        assert_eq!(places[MAX_ARRAYS + 2], Some((2, 1)), "a size seen before: the next layer of its array");
+        assert_eq!((sizes.len(), sizes[2]), (MAX_ARRAYS, (3, 4, 3)));
     }
 }

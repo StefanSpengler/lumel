@@ -41,7 +41,7 @@ pub use inspect::{Inspection, ObjectReport, PixelReport};
 use crate::camera::Camera;
 use crate::canvas::Canvas;
 use crate::math::Mat4;
-use crate::scene::Scene;
+use crate::scene::{Object, Pattern, Scene};
 use geometry::{Cull, TriangleList};
 use lanes::Vec3x4;
 use shading::ShadeContext;
@@ -266,11 +266,19 @@ impl Renderer {
 
 /// Each object's [`surface::Surface`] at `time` if it shows an image (or the
 /// missing-image checker); empty when none does, so plain scenes pay nothing.
-fn surfaces(scene: &Scene, time: f32) -> Vec<Option<surface::Surface<'_>>> {
+/// An image the card has no array for draws as missing here too ([`sample::arrays`]).
+fn surfaces<'a>(scene: &'a Scene, time: f32) -> Vec<Option<surface::Surface<'a>>> {
     if !scene.objects.iter().any(|o| o.material.is_textured()) {
         return Vec::new();
     }
-    let surface = |o| surface::Surface::new(o, &scene.textures, scene.mesh(o.mesh).has_uvs(), time);
+    let (places, _) = sample::arrays(scene.textures.iter().map(|t| &**t));
+    let surface = |o: &'a Object| {
+        let mut s = surface::Surface::new(o, &scene.textures, scene.mesh(o.mesh).has_uvs(), time);
+        if let Pattern::Texture(t) = o.material.pattern {
+            s.texture = s.texture.filter(|_| places.get(t.index as usize).is_some_and(Option::is_some));
+        }
+        s
+    };
     scene.objects.iter().map(|o| o.material.is_textured().then(|| surface(o))).collect()
 }
 

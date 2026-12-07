@@ -215,14 +215,24 @@ fn a_new_image_where_a_dropped_one_was_is_still_uploaded() {
 }
 
 #[test]
-fn too_many_image_sizes_for_the_card_is_a_clear_error() {
+fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
+    // 17 sizes: the 17th has no array, so the near box shows the missing checker on both renderers.
     let (mut scene, camera) = close_up();
-    scene.textures = (1..=17).map(|w| flat_image(w, 4, [200, 200, 200])).collect();
-    let mut gpu = open(settings(View::Lit, false), false);
-    let e = gpu.render(&scene, &camera, TIME).expect_err("17 sizes need 17 arrays");
-    assert!(e.contains("17 texture arrays") && e.contains("takes 16"), "{e}");
-    scene.textures.truncate(16);
-    gpu.render(&scene, &camera, TIME).expect("16 fit");
+    scene.textures = (1..=17).map(|w| flat_image(w, 4, [40, 200, 40])).collect();
+    let near = scene.objects.iter().position(|o| &*o.name == "near box").unwrap();
+    scene.objects[near].material = scene.objects[near].material.textured(16, [1.0, 1.0]);
+    let s = settings(View::Lit, false);
+    let mut gpu = open(s, false);
+    gpu.render(&scene, &camera, TIME).expect("too many sizes is not an error");
+    let mut cpu = Renderer::with_settings(W, H, s);
+    cpu.render(&scene, &camera, TIME);
+    let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
+    let (most, mean) = allowed(false);
+    assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{} differ", d.different);
+    let mut missing = Renderer::with_settings(W, H, s);
+    scene.objects[near].material.pattern = Pattern::Missing;
+    missing.render(&scene, &camera, TIME);
+    assert!(missing.pixels() == cpu.pixels(), "the CPU draws it as missing");
 }
 
 #[test]
