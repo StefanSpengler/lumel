@@ -531,7 +531,7 @@ mod tests {
 
     /// A coin, a button that starts a door, and a spawner, on a floor.
     const LEVEL: &str = "lumel level 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 2\n  size 0.5\n  \
-        spin 0 2 0\n  collectible\nobject button\n  shape box\n  at 0 1 0\n  trigger start door\nobject door\n  \
+        spin 0 2 0\n  collectible\nobject button\n  shape box\n  at 0 1 0\n  solid off\n  trigger start door\nobject door\n  \
         shape box\n  at 0 1 -3\n  mover 0 4 -3 1 waiting\nobject maker\n  at 0 1 -5\n  spawner 0.5 3 coin copy\n\
         object coin copy\n  shape box\n  size 0.5\n  collectible\n  template\nobject floor\n  shape grid 30 4\n";
 
@@ -558,8 +558,7 @@ mod tests {
             step(&mut player, &mut game, &mut settings, input, &mut recording);
             states.push((game.summary(), player));
         }
-        // Walking, the solid button stops the body, so fewer copies are reached than flying.
-        assert!(game.score() >= 1, "the run collects something: {}", game.summary());
+        assert!(game.score() >= 2, "the run collects something: {}", game.summary());
         assert!(states.iter().any(|(_, p)| p.mode == Mode::Walk && !p.walker.on_ground), "it jumped while walking");
         assert!(states.iter().any(|(_, p)| p.walker.standing_on.is_some()), "it stood on the floor");
 
