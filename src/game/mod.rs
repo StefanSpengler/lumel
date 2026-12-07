@@ -157,7 +157,7 @@ impl Game {
     pub fn from_level(level: &Level, dir: &Path) -> Result<Game, String> {
         let (scene, built) = level.build_objects(dir)?;
         let things =
-            built.into_iter().map(|Built { name, at, object, parts }| Thing::new(name, at, object, &parts, &scene));
+            built.into_iter().map(|Built { name, at, object, parts, .. }| Thing::new(name, at, object, &parts, &scene));
         let things: Vec<Thing> = things.collect();
         Ok(Game::new(scene, things, level.start_camera()))
     }

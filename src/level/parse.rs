@@ -4,7 +4,7 @@
 //! `values`; this file owns the file's structure (header, start, objects,
 //! comments) and the checks across objects (names, references).
 
-use super::values::{bad, property, start, Bad};
+use super::values::{bad, mode, property, start, Bad};
 use super::{Level, LevelObject, Notes, Placed, Problem, Property, VERSION};
 
 /// Reads a level file. The level holds every line that could be read; it is
@@ -73,6 +73,16 @@ impl Parser {
                     return Err(bad("duplicate_property", what, "keep one start line"));
                 }
                 self.level.start = Some(Placed { line, notes, value: start(args)? });
+            }
+            "player" => {
+                if !self.level.objects.is_empty() {
+                    return Err(bad("syntax", "player must come before the first object", "move it under the header"));
+                }
+                if let Some(first) = &self.level.player {
+                    let what = format!("player is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one player line"));
+                }
+                self.level.player = Some(Placed { line, notes, value: mode(args)? });
             }
             "object" => {
                 let name = args.join(" ");

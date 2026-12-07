@@ -242,6 +242,11 @@ fn every_problem_names_its_line_kind_and_fix() {
         (&*format!("{head}start 0 1 0 0 89\n"), 2, "out_of_range", "the pitch"),
         (&*format!("{head}start 1 1 1 look 1 1 1\n"), 2, "out_of_range", "its own position"),
         (&*format!("{head}object a\n  shape box\n  turn 0 1e7 0\n"), 4, "out_of_range", "an angle is 10000000"),
+        (&*format!("{head}object a\n  shape box\n  solid on\n"), 4, "syntax", "this solid line doesn't read"),
+        (&*format!("{head}object a\n  shape box\n  solid off\n  solid box\n"), 5, "duplicate_property", "solid is set"),
+        (&*format!("{head}player run\n"), 2, "syntax", "this player line doesn't read"),
+        (&*format!("{head}object a\n  shape box\nplayer walk\n"), 4, "syntax", "player must come before"),
+        (&*format!("{head}player walk\nplayer fly\n"), 3, "duplicate_property", "player is set twice"),
     ] {
         let problems = problems_of(text);
         let found = problems.iter().find(|p| p.kind == kind && p.what.contains(wanted));
@@ -329,4 +334,108 @@ fn reading_names_the_file_and_every_error() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(errors(name, &warnings), None);
     assert!(read("does-not-exist.lvl").unwrap_err().contains("can't read level"));
+}
+
+#[test]
+fn every_level_in_the_repo_formats_to_the_same_bytes() {
+    let mut count = 0;
+    for entry in std::fs::read_dir("levels").unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "lvl") {
+            // As stored in git: a Windows checkout may turn line ends into CRLF.
+            let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            let (level, problems) = parse(&text);
+            assert!(problems.iter().all(|p| !p.error), "{}: {problems:?}", path.display());
+            assert_eq!(level.to_text(), text, "{}", path.display());
+            count += 1;
+        }
+    }
+    assert!(count >= 3, "only {count} levels found");
+}
+
+#[test]
+fn solid_and_player_lines_read_and_write_back() {
+    let text = "lumel level 1\nplayer walk  # walking\nstart 0 2 0 0 0\n\
+                object ring\n  spin 0 1 0\n  solid box\n  shape ring\n  shadow off\n";
+    let (level, problems) = parse(text);
+    assert_eq!(problems, []);
+    assert_eq!(level.player.as_ref().map(|p| p.value), Some(Mode::Walk));
+    let saved = level.to_text();
+    assert_eq!(
+        saved,
+        "lumel level 1\nstart 0 2 0 0 0\nplayer walk  # walking\n\n\
+         object ring\n  shape ring\n  shadow off\n  solid box\n  spin 0 1 0\n"
+    );
+    assert_eq!(parse(&saved).0.to_text(), saved);
+    assert_eq!(parse("lumel level 1\nPLAYER Fly\n").0.player.map(|p| p.value), Some(Mode::Fly));
+    // A level without a player line is written as before.
+    assert!(!parse(EXAMPLE).0.to_text().contains("player"));
+    // `solid` is not a part: an object with only `solid off` does nothing.
+    let kinds: Vec<_> = problems_of("lumel level 1\nobject x\n  solid off\n").iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, ["does_nothing"]);
+}
+
+#[test]
+fn what_each_object_collides_as() {
+    use crate::collision::CollideAs::{self, Box, Rect, Sphere};
+    let cases: [(&str, Option<CollideAs>, bool); 14] = [
+        ("shape box", Some(Box), false),
+        ("shape ball", Some(Sphere), false),
+        ("shape ball\n  size 2", Some(Sphere), false),
+        ("shape ball\n  size 1 2 1", Some(Box), true),
+        ("shape grid 10 4", Some(Rect), false),
+        ("shape model m.obj", Some(Box), true),
+        ("shape model m.obj\n  solid box", Some(Box), false),
+        ("shape ring", None, false),
+        ("shape ring\n  solid box", Some(Box), false),
+        ("shape box\n  solid off", None, false),
+        ("shape box\n  collectible", None, false),
+        ("shape box\n  kill", Some(Box), false),
+        ("shape box\n  template\n  solid box", None, false),
+        ("at 1 2 3\n  solid box", None, false),
+    ];
+    for (lines, wanted, noted) in cases {
+        let level = parse(&format!("lumel level 1\nobject x\n  {lines}\n")).0;
+        let o = &level.objects[0];
+        assert_eq!((o.collides_as(), o.collides_as_its_box()), (wanted, noted), "{lines}");
+    }
+    // A trigger is solid (standing on a button presses it).
+    let level = parse("lumel level 1\nobject d\n  shape box\nobject b\n  shape box\n  trigger start d\n").0;
+    assert_eq!(level.objects[1].collides_as(), Some(Box));
+}
+
+/// The problems `read` finds in `text`, saved as a level file.
+fn read_problems(text: &str, tag: &str) -> Vec<(usize, &'static str)> {
+    let path = std::env::temp_dir().join(format!("lumel_walk_{tag}_{}.lvl", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let (_, problems) = read(path.to_str().unwrap()).unwrap();
+    std::fs::remove_file(&path).ok();
+    problems.iter().filter(|p| !p.error).map(|p| (p.line, p.kind)).collect()
+}
+
+#[test]
+fn walk_levels_check_the_start_and_round_shapes() {
+    let floor = "object floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n";
+    // Standing on the floor (eyes 1.6 m up): nothing to say.
+    assert_eq!(read_problems(&format!("lumel level 1\nstart 0 1.6 0 0 0\nplayer walk\n{floor}"), "ok"), []);
+    // The same in a fly level: no walking checks at all.
+    let ball = "object egg\n  shape ball\n  at 5 3 0\n  size 1 2 1\n";
+    let fly = format!("lumel level 1\nstart 0 0.5 0 0 0\n{floor}{ball}");
+    assert_eq!(read_problems(&fly, "fly"), []);
+    // Sunk into the floor, and a stretched ball: two notes.
+    let walk = format!("lumel level 1\nstart 0 0.5 0 0 0\nplayer walk\n{floor}{ball}");
+    let found = read_problems(&walk, "inside");
+    assert_eq!(found, [(2, "start_inside_solid"), (8, "collides_as_box")]);
+    // Off the floor's edge: nothing below.
+    let walk = format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}");
+    assert_eq!(read_problems(&walk, "void"), [(2, "nothing_under_start")]);
+    // A floor far below still counts; a ring below doesn't.
+    let deep = "object deep\n  shape grid 5 1\n  at 30 -40 0\n";
+    assert_eq!(read_problems(&format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{deep}"), "deep"), []);
+    let ring = "object hoop\n  shape ring\n  at 30 0 0\n  turn 90 0 0\n  size 3\n";
+    let found = read_problems(&format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{ring}"), "ring");
+    assert_eq!(found, [(2, "nothing_under_start")]);
+    // No start line: the notes go on the player line.
+    let found = read_problems(&format!("lumel level 1\nplayer walk\n{floor}"), "nostart");
+    assert!(found.iter().all(|(line, _)| *line == 2), "{found:?}");
 }

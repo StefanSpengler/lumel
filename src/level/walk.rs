@@ -1,0 +1,46 @@
+//! The checks only a walk level gets (`player walk`): the body can't start
+//! inside something solid, something must be under it, and objects that
+//! collide as their box (models, stretched balls) are pointed out so it is
+//! never a surprise. Solids are placed as they are at the start (time 0).
+
+use super::values::bad;
+use super::{Level, Mode, Problem};
+use crate::collision::{overlaps, sweep_all, Capsule, Shape, FALL_LIMIT};
+use crate::math::Vec3;
+use std::path::Path;
+
+/// The walking problems of `level` (none unless it is a walk level that builds).
+pub(super) fn problems(level: &Level, dir: &Path) -> Vec<Problem> {
+    let Some(player) = level.player.as_ref().filter(|p| p.value == Mode::Walk) else { return Vec::new() };
+    let Ok((scene, built)) = level.build_objects(dir) else { return Vec::new() };
+    let mut found = Vec::new();
+    let mut report = |line: usize, (kind, what, fix): (&'static str, String, String)| {
+        found.push(Problem { line, kind, what, fix, error: false });
+    };
+    let mut solids = Vec::new();
+    let mut names = Vec::new();
+    for (b, object) in built.iter().zip(&level.objects) {
+        let (Some(as_), Some(o)) = (b.solid, &b.object) else { continue };
+        let Some(local) = scene.mesh(o.mesh).bounds() else { continue };
+        solids.push(Shape::of(o, local, as_, 0.0));
+        names.push(&b.name);
+        if object.collides_as_its_box() {
+            let what = format!("'{}' collides as its box, not its round shape", object.name);
+            report(object.line, bad("collides_as_box", what, "add 'solid box' to say so, or 'solid off'"));
+        }
+    }
+    let eyes = level.start_camera().position;
+    let line = level.start.as_ref().map_or(player.line, |s| s.line);
+    let body = Capsule::body(eyes);
+    if let Some(i) = solids.iter().position(|s| overlaps(&body, s)) {
+        let what = format!("the player starts inside '{}'", names[i]);
+        report(line, bad("start_inside_solid", what, "move the start, or make that object 'solid off'"));
+    } else {
+        let fall = Vec3::new(0.0, FALL_LIMIT - body.bounds().min.y, 0.0);
+        if fall.y < 0.0 && sweep_all(&body, fall, &solids).is_none() {
+            let what = "nothing solid is under the start, so the player falls out of the world";
+            report(line, bad("nothing_under_start", what, "put a floor under the start, or move the start"));
+        }
+    }
+    found
+}

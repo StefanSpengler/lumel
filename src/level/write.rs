@@ -1,10 +1,10 @@
-//! Writing level files in one fixed order: the header, the start, then the
+//! Writing level files in one fixed order: the header, the start, the player, then the
 //! objects in file order with their lines in [`Property::rank`] order, one
 //! blank line before each object, comments kept with their lines. Numbers
 //! are Rust's shortest text that reads back to the same `f32` bits, so
 //! writing what was read from a written file gives the same bytes.
 
-use super::{Level, Notes, Property, Shape, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION};
+use super::{Level, Notes, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION};
 use crate::math::Vec3;
 
 impl Level {
@@ -14,6 +14,9 @@ impl Level {
         write_line(&mut out, "", &format!("lumel level {VERSION}"), &self.header);
         if let Some(start) = &self.start {
             write_line(&mut out, "", &start_text(start.value), &start.notes);
+        }
+        if let Some(player) = &self.player {
+            write_line(&mut out, "", &format!("player {}", player.value.name()), &player.notes);
         }
         for object in &self.objects {
             out.push('\n');
@@ -65,6 +68,9 @@ impl Level {
         bare.tail.clear();
         if let Some(start) = &mut bare.start {
             start.notes = Notes::default();
+        }
+        if let Some(player) = &mut bare.player {
+            player.notes = Notes::default();
         }
         for object in &mut bare.objects {
             object.notes = Notes::default();
@@ -166,6 +172,8 @@ fn property_text(p: &Property) -> String {
         Property::Shiny { strength, power } => format!("{} {}", number(*strength), number(*power)),
         Property::Reflect(r) => number(*r),
         Property::Shadow(on) => (if *on { "on" } else { "off" }).into(),
+        Property::Solid(Solid::Off) => "off".into(),
+        Property::Solid(Solid::Box) => "box".into(),
         Property::Mover { to, seconds, waiting } => {
             format!("{} {}{}", vec3(*to), number(*seconds), if *waiting { " waiting" } else { "" })
         }

@@ -4,7 +4,7 @@
 //! fix. Numbers are read straight as `f32` (angles as `f64` before turning
 //! them into radians), so written text reads back exactly.
 
-use super::{Action, Property, Shape, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS};
+use super::{Action, Mode, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS};
 use crate::math::Vec3;
 
 /// Largest distance from the world's centre accepted, in metres.
@@ -29,6 +29,8 @@ pub(super) fn bad(kind: &'static str, what: impl Into<String>, fix: impl Into<St
 fn usage(keyword: &str) -> &'static str {
     match keyword {
         "start" => "start X Y Z YAW PITCH, or start X Y Z look X Y Z",
+        "player" => "player walk or player fly",
+        "solid" => "solid off or solid box",
         "shape" => "shape box, shape ball, shape ring, shape grid REACH CELLS or shape model FILE.obj",
         "at" => "at X Y Z",
         "size" => "size S or size X Y Z",
@@ -120,6 +122,12 @@ pub(super) fn start(args: &[&str]) -> Result<Start, Bad> {
     }
 }
 
+/// The words after `player`.
+pub(super) fn mode(args: &[&str]) -> Result<Mode, Bad> {
+    let [word] = args else { return Err(wrong("player")) };
+    Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(word)).ok_or_else(|| wrong("player"))
+}
+
 /// A property line inside an object: its lowercase keyword and the words after it.
 pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
     let positive = |s: &str, what: &str, max: f32| {
@@ -162,6 +170,11 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "shadow" => match args {
             [on] if on.eq_ignore_ascii_case("on") => Property::Shadow(true),
             [off] if off.eq_ignore_ascii_case("off") => Property::Shadow(false),
+            _ => return Err(wrong(keyword)),
+        },
+        "solid" => match args {
+            [off] if off.eq_ignore_ascii_case("off") => Property::Solid(Solid::Off),
+            [b] if b.eq_ignore_ascii_case("box") => Property::Solid(Solid::Box),
             _ => return Err(wrong(keyword)),
         },
         "spin" => Property::Spin(vec3(args, keyword, 100.0)?),

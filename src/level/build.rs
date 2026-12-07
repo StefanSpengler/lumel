@@ -5,6 +5,7 @@
 
 use super::{Level, LevelObject, Property, Shape, Start};
 use crate::camera::Camera;
+use crate::collision::CollideAs;
 use crate::math::Vec3;
 use crate::mesh::Mesh;
 use crate::scene::{Material, MeshId, Object, Scene, Slide};
@@ -28,6 +29,8 @@ pub struct Built {
     pub object: Option<Object>,
     /// Collectible, kill, trigger, spawner and template lines, in file order.
     pub parts: Vec<Property>,
+    /// What a walking player collides with it as; `None` if it isn't solid.
+    pub solid: Option<CollideAs>,
 }
 
 impl Built {
@@ -65,7 +68,8 @@ impl Level {
             let parts = object.properties.iter().map(|p| &p.value);
             let parts = parts.filter(|p| p.is_part() && !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
-            built.push(Built { name: object.name.clone(), at, object: mesh.map(|m| object_of(object, m)), parts });
+            let drawn = mesh.map(|m| object_of(object, m));
+            built.push(Built { name: object.name.clone(), at, object: drawn, parts, solid: object.collides_as() });
         }
         Ok((scene, built))
     }
