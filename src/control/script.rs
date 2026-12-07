@@ -17,8 +17,11 @@
 //! hold KEY... turn RIGHT UP N   both at once
 //! press KEY                     flip a setting on the next frame: F shadows,
 //!                               T anti-aliasing, V view, B boxes, P pause
+//! expect ...                    what must be true here (see `expect`): score N, gone NAME,
+//!                               exists NAME, at-start
 //! ```
 
+use super::expect::{Expect, Expectation};
 use super::{Input, Key, Toggle};
 use crate::camera::Camera;
 use crate::math::Vec3;
@@ -42,6 +45,8 @@ pub struct Script {
     pub paused: bool,
     pub settings: StartSettings,
     pub steps: Vec<Input>,
+    /// What must be true after a number of steps, in script order.
+    pub expects: Vec<Expectation>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -163,6 +168,13 @@ impl Script {
                     pending = pending.press(toggle);
                     last_press_line = Some(number);
                 }
+                "expect" => {
+                    if last_press_line.is_some() {
+                        return Err(at("expect can't come between press and its frame".into()));
+                    }
+                    let check = Expect::parse(args).map_err(at)?;
+                    script.expects.push(Expectation { step: script.steps.len(), check });
+                }
                 "wait" | "hold" | "turn" => {
                     let (turns, held) = frames_line(&command, args).map_err(at)?;
                     if script.steps.len() + turns.len() > MAX_FRAMES {
@@ -176,8 +188,8 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                        "unknown command '{other}' (wait, hold, turn, press, world, level, camera, time, paused, \
-                         view, shadows, antialias, boxes)"
+                        "unknown command '{other}' (wait, hold, turn, press, expect, world, level, camera, time, \
+                         paused, view, shadows, antialias, boxes)"
                     )))
                 }
             }

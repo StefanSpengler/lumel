@@ -36,11 +36,20 @@ impl Script {
                 out += &format!("{name} {}\n", if on { "on" } else { "off" });
             }
         }
+        let expects_at = |out: &mut String, step: usize| {
+            for e in self.expects.iter().filter(|e| e.step == step) {
+                *out += &format!("{}\n", e.check);
+            }
+        };
         let mut i = 0;
         while i < self.steps.len() {
+            expects_at(&mut out, i);
             let first = self.steps[i];
             let plain = first.without_presses();
-            let n = 1 + self.steps[i + 1..].iter().take_while(|&&s| s == plain).count();
+            // A run of the same input ends where an expect line goes.
+            let next_expect = self.expects.iter().map(|e| e.step).filter(|&s| s > i).min().unwrap_or(usize::MAX);
+            let same = self.steps[i + 1..].iter().take_while(|&&s| s == plain).count();
+            let n = (1 + same).min(next_expect - i);
             for toggle in first.pressed_toggles() {
                 out += &format!("press {}\n", toggle.key_name());
             }
@@ -56,6 +65,7 @@ impl Script {
             out += &format!("{line}{n}\n");
             i += n;
         }
+        expects_at(&mut out, self.steps.len());
         out
     }
 }
@@ -92,7 +102,7 @@ mod tests {
             StartSettings { view: Some(View::Shadow), shadows: Some(true), antialias: Some(false), boxes: None };
         let world = Some(WorldTag::Stress { objects: 4321 });
         let time = Some(1.0 + 1.0 / 3.0);
-        let script = Script { world, level: None, camera: Some(camera), time, paused: true, settings, steps };
+        let script = Script { world, camera: Some(camera), time, paused: true, settings, steps, ..Script::default() };
         let text = script.to_text();
         assert_eq!(Script::parse(&text).unwrap(), script, "{text}");
         assert!(text.contains("world stress 4321\n"), "{text}");
@@ -110,6 +120,21 @@ mod tests {
         }
         let late = Script::parse("wait 1\nworld demo").unwrap_err();
         assert!(late.contains("before the first frame"), "{late}");
+    }
+
+    #[test]
+    fn expect_lines_land_on_their_step_and_read_back() {
+        let text =
+            "expect score 0\nhold W 10\nexpect gone coin 1\nexpect exists door\nhold W 5\nwait 2\nexpect at-start\n";
+        let script = Script::parse(text).unwrap();
+        let steps: Vec<usize> = script.expects.iter().map(|e| e.step).collect();
+        assert_eq!(steps, [0, 10, 10, 17]);
+        let written = script.to_text();
+        assert!(written.ends_with("expect score 0\nhold W 10\nexpect gone coin 1\nexpect exists door\nhold W 5\nwait 2\nexpect at-start\n"), "{written}");
+        assert_eq!(Script::parse(&written).unwrap(), script);
+        let err = Script::parse("press V\nexpect score 1\nwait 1").unwrap_err();
+        assert!(err.contains("line 2: expect can't come between press"), "{err}");
+        assert!(Script::parse("expect level 3").unwrap_err().contains("line 1: expect needs"));
     }
 
     #[test]

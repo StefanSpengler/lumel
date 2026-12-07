@@ -1,9 +1,11 @@
 //! Moving the camera from input in fixed steps, so the window, input scripts
 //! and replays move it in exactly the same way. An [`Input`] says what is
 //! held, turned and pressed during one step; [`Player::advance`] applies it.
-//! `script` reads input scripts and `record` writes them; `motion` checks a
-//! run for jumps, snaps and passing through objects.
+//! `script` reads input scripts and `record` writes them; `expect` holds a
+//! script's checks on the world; `motion` checks a run for jumps, snaps and
+//! passing through objects.
 
+pub mod expect;
 pub mod motion;
 mod record;
 pub mod script;
