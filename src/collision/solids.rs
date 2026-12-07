@@ -55,9 +55,13 @@ impl Solids {
         Solids { slots, tree: Bvh::build(boxes), extra: Vec::new(), every: false }
     }
 
-    /// Adds a solid made after the start (a spawned copy).
+    /// Adds a solid made after the start (a spawned copy), replacing what
+    /// was added for its slot before.
     pub fn add(&mut self, slot: u32, reach: Aabb) {
-        self.extra.push((slot, reach));
+        match self.extra.iter_mut().find(|(s, _)| *s == slot) {
+            Some(entry) => entry.1 = reach,
+            None => self.extra.push((slot, reach)),
+        }
     }
 
     /// The same solids, but every query tests all of them: the slowdown the

@@ -321,7 +321,7 @@ fn the_same_1200_steps_give_the_same_body_twice() {
             let walk = v(t.sin() * 5.0, 0.0, (t * 0.7).cos() * 5.0);
             let jump = if i % 97 == 0 && body.on_ground() { 7.0 } else { body.velocity.y + GRAVITY * DT };
             let stepped = world.step(&mut body, v(walk.x, jump, walk.z), i);
-            trace.push((body.clone(), stepped));
+            trace.push((body, stepped));
         }
         trace
     };

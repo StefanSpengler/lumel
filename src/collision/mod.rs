@@ -33,7 +33,7 @@ mod tests;
 #[cfg(test)]
 mod walk_tests;
 
-pub use body::{Body, Stepped};
+pub use body::{Body, Ground, NoGround, Stepped};
 pub use bvh::Bvh;
 pub use carry::{carry, Carry};
 pub use grid::Grid;

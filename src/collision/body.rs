@@ -18,9 +18,47 @@
 use super::slide::{ground, slide, step_up, Pass, Settings, Touched};
 use super::{overlaps, push_out, Capsule, Carry, Shape, Solids, FALL_LIMIT};
 use crate::math::{Aabb, Vec3};
+use crate::scene::Object;
+
+/// What the walking body needs from its world.
+pub trait Ground {
+    /// The solid objects.
+    fn solids(&self) -> &Solids;
+    /// A slot's shape at animation time `time`; `None` if it is gone or not solid.
+    fn shape(&self, slot: u32, time: f32) -> Option<Shape>;
+    /// A slot's object (to ride it); `None` if it is gone.
+    fn object(&self, slot: u32) -> Option<&Object>;
+}
+
+/// A world with nothing solid in it.
+pub struct NoGround(Solids);
+
+impl NoGround {
+    pub fn new() -> NoGround {
+        NoGround(Solids::new(Vec::new()))
+    }
+}
+
+impl Default for NoGround {
+    fn default() -> Self {
+        NoGround::new()
+    }
+}
+
+impl Ground for NoGround {
+    fn solids(&self) -> &Solids {
+        &self.0
+    }
+    fn shape(&self, _: u32, _: f32) -> Option<Shape> {
+        None
+    }
+    fn object(&self, _: u32) -> Option<&Object> {
+        None
+    }
+}
 
 /// The walking body between steps.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub capsule: Capsule,
     /// Metres a second, as the last step left it.
@@ -74,13 +112,47 @@ impl Body {
         shape: &dyn Fn(u32) -> Option<Shape>,
         settings: &Settings,
     ) -> Stepped {
+        self.step_by(velocity * dt, velocity, dt, carried, solids, shape, settings)
+    }
+
+    /// One step on `ground` from animation time `from` to `to`: carried by
+    /// what it stood on, then [`Body::step_by`].
+    pub fn walk(
+        &mut self,
+        travel: Vec3,
+        velocity: Vec3,
+        ground: &dyn Ground,
+        (from, to): (f32, f32),
+        settings: &Settings,
+    ) -> Stepped {
+        let feet = self.feet();
+        let carried = self
+            .standing_on
+            .and_then(|slot| ground.object(slot))
+            .map_or(Carry::default(), |o| super::carry(o, feet, from, to));
+        let shape = |slot: u32| ground.shape(slot, to);
+        self.step_by(travel, velocity, to - from, carried, ground.solids(), &shape, settings)
+    }
+
+    /// [`Body::step`] moving by `travel` this step (the walk maths' exact
+    /// distance) while ending at `velocity`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_by(
+        &mut self,
+        travel: Vec3,
+        velocity: Vec3,
+        dt: f32,
+        carried: Carry,
+        solids: &Solids,
+        shape: &dyn Fn(u32) -> Option<Shape>,
+        settings: &Settings,
+    ) -> Stepped {
         let mut done = Stepped { yaw: carried.yaw, ..Stepped::default() };
         let was_on = self.standing_on;
         let mut c = self.capsule.moved(carried.moved);
         // Everything this step can reach, found once: as far as the move, a
         // step up, the probe down, or a push out (at most the body's size).
-        let reach =
-            (velocity * dt).length() + settings.step_height + settings.probe + (c.b - c.a).length() + 2.0 * c.radius;
+        let reach = travel.length() + settings.step_height + settings.probe + (c.b - c.a).length() + 2.0 * c.radius;
         let (here, safe) = (c.bounds(), self.safe.bounds());
         let area = Aabb::new(here.min.min(safe.min) - Vec3::splat(reach), here.max.max(safe.max) + Vec3::splat(reach));
         let near = solids.near(&area, shape);
@@ -97,13 +169,13 @@ impl Body {
             }
         }
         let mut v = velocity;
-        let across = Vec3::new(v.x, 0.0, v.z) * dt;
+        let across = Vec3::new(travel.x, 0.0, travel.z);
         let from = c;
         c = slide(near, c, across, &mut v, Pass::Across, settings, &mut done.touched);
         if was_on.is_some() {
             c = step_up(near, from, across, c, &mut v, settings, &mut done.touched);
         }
-        c = slide(near, c, Vec3::new(0.0, v.y * dt, 0.0), &mut v, Pass::UpDown, settings, &mut done.touched);
+        c = slide(near, c, Vec3::new(0.0, travel.y, 0.0), &mut v, Pass::UpDown, settings, &mut done.touched);
         self.standing_on = None;
         if v.y <= 0.0 {
             let (snapped, on) = ground(near, c, settings);
