@@ -269,21 +269,86 @@ fn sweeps_match_stepping_along_the_move() {
         // Mostly towards the shape, so most moves hit; the rest pass by or stop short.
         let towards = shape.bounds().center() - body.a;
         let motion = towards * rng.range(0.3, 1.6) + rng.vec(1.5);
-        let found = sweep(&body, motion, &shape);
-        let end = found.map_or(1.0, |h| h.time);
-        for k in 0..400 {
-            let t = end * k as f32 / 400.0;
-            let gap = separation(&body.moved(motion * t), &shape).gap;
-            assert!(gap > 0.0, "case {case}: overlaps at {t} before the hit at {end} (gap {gap})");
-        }
-        if let Some(hit) = found {
+        if let Some(hit) = stepped_sweep(&body, motion, &shape, case) {
             hits += 1;
-            let gap = separation(&body.moved(motion * hit.time), &shape).gap;
-            assert!(close(gap, CONTACT_EPS, 2e-4), "case {case}: gap {gap} at the hit");
             assert!(close(hit.normal.length(), 1.0, 1e-4));
+            // Resting there, it moves again: it must stop or stay clear, never pass in.
+            let rest = body.moved(motion * hit.time);
+            stepped_sweep(&rest, rng.vec(1.5), &shape, case);
         }
     }
     assert!(hits > 300, "only {hits} hits: the cases don't test much");
+}
+
+/// [`sweep()`], checked by stepping along the move: nothing overlaps before
+/// the hit (400 points), and the hit leaves the contact distance.
+fn stepped_sweep(body: &Capsule, motion: Vec3, shape: &Shape, case: usize) -> Option<Hit> {
+    let found = sweep(body, motion, shape);
+    let end = found.map_or(1.0, |h| h.time);
+    for k in 1..=400 {
+        let t = end * k as f32 / 400.0;
+        let gap = separation(&body.moved(motion * t), shape).gap;
+        assert!(gap > 0.0, "case {case}: overlaps at {t} before the hit at {end} (gap {gap}, {found:?})");
+    }
+    if let Some(hit) = found.filter(|h| h.time > 0.0) {
+        let gap = separation(&body.moved(motion * hit.time), shape).gap;
+        assert!(close(gap, CONTACT_EPS, 2e-4), "case {case}: gap {gap} at the hit");
+    }
+    found
+}
+
+/// A box turned by `angles` (radians about x, y and z, in the scene's order).
+fn rotated(c: Vec3, h: Vec3, angles: Vec3) -> Shape {
+    let turn = Mat4::rotation_y(angles.y) * Mat4::rotation_x(angles.x) * Mat4::rotation_z(angles.z);
+    let axes = [0, 1, 2].map(|k| v(turn.m[0][k], turn.m[1][k], turn.m[2][k]));
+    Shape::Box(Obb { center: c, axes, half: h })
+}
+
+#[test]
+fn moving_on_from_rest_against_an_edge_stops() {
+    // A body resting the contact distance off a box's vertical edge, then pushed past it.
+    let b = cube(v(3.7, 0.0, 1.369), v(0.5, 5.0, 0.5));
+    let body = Capsule { a: v(4.54548, -0.2, 1.931006), b: v(4.54548, 0.2, 1.931006), radius: 0.35 };
+    let push = v(-0.09842728, 0.0, -0.01766553);
+    let hit = sweep(&body, push, &b);
+    assert!(!overlaps(&body.moved(push * hit.map_or(1.0, |h| h.time)), &b), "went in: {hit:?}");
+}
+
+/// Bodies brought to rest against random edges and corners of random
+/// (also turned) boxes, then pushed again in random directions: none passes in.
+#[test]
+fn resting_on_edges_and_corners_then_pushing_never_passes_in() {
+    let mut rng = Lcg(3);
+    let mut rested = 0;
+    for case in 0..4000 {
+        let h = v(rng.range(0.2, 2.0), rng.range(0.2, 2.0), rng.range(0.2, 2.0));
+        let angles =
+            if case % 2 == 0 { Vec3::ZERO } else { v(rng.range(0.0, 6.3), rng.range(0.0, 6.3), rng.range(0.0, 6.3)) };
+        let shape = rotated(rng.vec(2.0), h, angles);
+        let Shape::Box(o) = shape else { unreachable!() };
+        // A corner, or a point on an edge: two or three local coordinates at the box's faces.
+        let sign = |rng: &mut Lcg| if rng.next() < 0.5 { -1.0 } else { 1.0 };
+        let mut local = [sign(&mut rng) * h.x, sign(&mut rng) * h.y, sign(&mut rng) * h.z];
+        if case % 3 != 0 {
+            let k = case % 3;
+            local[k] = rng.range(-1.0, 1.0) * [h.x, h.y, h.z][k];
+        }
+        let feature = o.center + o.axes[0] * local[0] + o.axes[1] * local[1] + o.axes[2] * local[2];
+        let out = (feature - o.center).normalize() + rng.vec(0.3);
+        let radius = rng.range(0.1, 0.6);
+        let a = feature + out.normalize() * (radius + 1.0);
+        let body = Capsule { a, b: a + rng.vec(0.5), radius };
+        if separation(&body, &shape).gap <= CONTACT_EPS {
+            continue;
+        }
+        let Some(hit) = stepped_sweep(&body, (feature - a) * 1.5, &shape, case) else { continue };
+        rested += 1;
+        let rest = body.moved((feature - a) * 1.5 * hit.time);
+        for _ in 0..3 {
+            stepped_sweep(&rest, rng.vec(0.2), &shape, case);
+        }
+    }
+    assert!(rested > 2000, "only {rested} came to rest");
 }
 
 // ---- push-out ----

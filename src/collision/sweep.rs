@@ -104,10 +104,11 @@ fn box_toi(a: Vec3, b: Vec3, v: Vec3, h: Vec3, r: f32) -> Option<f32> {
             let (i, j) = ((k + 1) % 3, (k + 2) % 3);
             for s in signs {
                 // The face across axis k: the ball's centre reaches the plane r out from it.
+                // Already within r of it (rounding at rest): at once, if moving in.
                 let (pk, vk) = (s * get(p, k), s * get(v, k));
                 let plane = get(h, k) + r;
-                if pk >= plane && vk < 0.0 {
-                    let t = (plane - pk) / vk;
+                if pk > get(h, k) && vk < 0.0 {
+                    let t = ((plane - pk) / vk).max(0.0);
                     let q = p + v * t;
                     if get(q, i).abs() <= get(h, i) && get(q, j).abs() <= get(h, j) {
                         first.offer(Some(t));
@@ -202,10 +203,15 @@ fn side_toi(a: Vec3, b: Vec3, r: f32, p: Vec3, v: Vec3) -> Option<f32> {
 }
 
 /// The first root of `qa t² + qb t + qc = 0`, for a point that starts
-/// outside (`qc > 0`) and moves in; `None` if it never gets there.
+/// outside (`qc > 0`) and moves in; `None` if it never gets there. One that
+/// starts on or inside (`qc <= 0`, only by rounding: [`sweep()`] has ruled
+/// out a real start inside) and moves in enters at once.
 fn entry(qa: f32, qb: f32, qc: f32) -> Option<f32> {
-    if qa <= 0.0 || qc <= 0.0 || qb >= 0.0 {
+    if qa <= 0.0 || qb >= 0.0 {
         return None;
+    }
+    if qc <= 0.0 {
+        return Some(0.0);
     }
     let disc = qb * qb - 4.0 * qa * qc;
     if disc < 0.0 {
@@ -227,11 +233,11 @@ fn lines_toi(a: Vec3, b: Vec3, v: Vec3, e0: Vec3, e1: Vec3, r: f32) -> Option<f3
     }
     let n = n * (1.0 / len);
     let (start, speed) = ((a - e0).dot(n), v.dot(n));
-    // Only while they close in, from farther than r.
-    if start.abs() <= r || speed == 0.0 || start * speed > 0.0 {
+    // Only while they close in; already within r (rounding at rest) is at once.
+    if speed == 0.0 || start * speed > 0.0 {
         return None;
     }
-    let t = (r.copysign(start) - start) / speed;
+    let t = ((r.copysign(start) - start) / speed).max(0.0);
     // The closest points of the two lines at that time.
     let w = a + v * t - e0;
     let (aa, bb, cc, dd, ee) = (d1.dot(d1), d1.dot(d2), d2.dot(d2), d1.dot(w), d2.dot(w));
