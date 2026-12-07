@@ -90,6 +90,55 @@ inspect, doctor and the window all take it.
 Exit codes: 0 = it worked, 1 = something failed while running (for example a
 model file that can't be read), 2 = a wrong argument.
 
+## Levels
+
+A level is a plain text file that lists the objects of a world, one block
+per object and one setting per line. Lines starting with `#` are comments.
+This is part of `levels/coins.lvl`:
+
+```
+lumel level 1
+start 0 0.6 8 0 -8          # where the camera starts: X Y Z, then turn and tilt in degrees
+
+object coin 1
+  shape ring
+  at 0 0.8 4
+  size 0.3
+  color 0.95 0.58 0.1
+  spin 0 2 0
+  collectible
+
+object lava
+  shape box
+  at 3 0.2 -9
+  size 2 0.4 2
+  color 1 0.25 0.05
+  kill
+```
+
+Every object has a unique name. Besides its look (`shape`, `at`, `size`,
+`turn`, `color`, `shiny` and more), an object can have parts that make it act:
+
+- `spin X Y Z`: turns all the time, this many radians a second around each axis.
+- `mover X Y Z SECONDS`: slides to X Y Z and back. With `waiting` at the end it waits for a trigger, then goes once.
+- `collectible`: touching it removes it and adds 1 to the score.
+- `kill`: touching it sends you back to the start (the score stays).
+- `trigger start NAME` (or `stop`, `remove`): touching it starts or stops another object's mover, or removes that object.
+- `spawner SECONDS MAX NAME`: makes a copy of the object NAME every SECONDS, at most MAX at a time. The copies are called "NAME #1", "NAME #2" and so on.
+- `template`: the object is not in the world itself; it is only there for a spawner to copy.
+
+```
+cargo run --release -- check levels/coins.lvl     # every problem, with its line and a fix
+cargo run --release -- format my.lvl              # tidy it into the standard order
+cargo run --release -- --level levels/coins.lvl   # play it in the window
+```
+
+`check` exits with code 1 if the level has an error. `format` keeps your
+comments. `--level` also works with `shot`, `bench`, `inspect`, `doctor` and
+`play`. While the window runs, it reloads the level every time you save the
+file, keeping the camera where it is; if the file has an error, the old
+level stays and the error shows in the window title.
+
 ## Tools for checking your work
 
 ### What is the picture made of? Debug views
