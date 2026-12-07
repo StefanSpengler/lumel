@@ -163,3 +163,26 @@ fn a_muted_output_is_silent_and_keeps_pace() {
     assert!(start.elapsed().as_millis() < 500, "stops at once");
     assert_eq!((stats.device, stats.played, stats.dropped), (None, 0, 0));
 }
+
+#[cfg(windows)]
+#[test]
+fn the_stats_count_what_the_device_side_dropped() {
+    use crate::audio::pump::PENDING;
+    use std::sync::Arc;
+    let bank = Arc::new(Bank { sounds: vec![level(0.1, 100)], cues: vec![Cue::plain(SoundId(0))] });
+    let mut out = Output::start(bank.clone(), OutputSettings { mute: true, ..OutputSettings::default() });
+    // More far-future starts than the device's waiting list holds, in two commits.
+    for round in 0..2u64 {
+        for i in 0..PENDING / 2 + 100 {
+            out.send(Timed { time: 480_000, event: Event::Play(Play::new(VoiceId(i as u32), Source::Cue(CueId(0)))) });
+        }
+        out.commit(&bank, (round + 1) * STEP);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let start = Instant::now();
+    while out.stats().waiting_dropped == 0 && start.elapsed().as_secs() < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let stats = out.stats();
+    assert_eq!((stats.waiting_dropped, stats.held), (200, 0), "{stats:?}");
+}

@@ -56,6 +56,10 @@ pub struct OutputStats {
     pub reopened: u32,
     /// Events dropped because the queue was full (starts, replaced settings).
     pub dropped: u64,
+    /// Events the device dropped because its waiting list was full (far-future starts first).
+    pub waiting_dropped: u64,
+    /// Events that didn't fit in the queue and wait in the game for the next commit.
+    pub held: usize,
 }
 
 #[derive(Default)]
@@ -73,6 +77,7 @@ struct Shared {
     played: AtomicU64,
     gaps: AtomicU64,
     skipped: AtomicU64,
+    waiting_dropped: AtomicU64,
     reopened: AtomicU32,
     /// Written only when the stream opens or fails, never in the steady loop.
     info: Mutex<Info>,
@@ -97,6 +102,7 @@ impl Output {
             played: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
             skipped: AtomicU64::new(0),
+            waiting_dropped: AtomicU64::new(0),
             reopened: AtomicU32::new(0),
             info: Mutex::new(Info::default()),
         });
@@ -140,6 +146,8 @@ impl Output {
             skipped: s.skipped.load(Ordering::Relaxed),
             reopened: s.reopened.load(Ordering::Relaxed),
             dropped: self.sender.queue().dropped(),
+            waiting_dropped: s.waiting_dropped.load(Ordering::Relaxed),
+            held: self.sender.held(),
         }
     }
 }
@@ -207,6 +215,7 @@ fn play(shared: &Shared, stream: &Stream, buffer_event: &Event, pump: &mut Pump,
             shared.gaps.store(pump.gaps, Ordering::Relaxed);
             shared.skipped.store(pump.skipped, Ordering::Relaxed);
         }
+        shared.waiting_dropped.store(pump.dropped, Ordering::Relaxed);
         Ok(())
     };
     if feed().is_err() || stream.start().is_err() {
@@ -230,5 +239,6 @@ fn silent(shared: &Shared, pump: &mut Pump, rx: &mut Receiver, retry: bool) {
         }
         let committed = pump.take_from(rx);
         pump.catch_up(committed);
+        shared.waiting_dropped.store(pump.dropped, Ordering::Relaxed);
     }
 }
