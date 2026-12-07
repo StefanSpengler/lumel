@@ -11,8 +11,10 @@
 //! `input both`. It gets the arrow keys (focus by direction: a button's
 //! neighbour line, else the nearest button whose middle lies that way, the
 //! sideways distance counting twice), Enter (press) and the mouse (hover
-//! focuses, a click presses). With `input ui` the game gets none of the
-//! movement keys or mouse turns; with `both` only the arrow keys stop there.
+//! focuses, a click presses). With `input ui` the game gets no keys at all
+//! (no movement, mouse turns or toggles); with `both` only the arrow keys
+//! stop there. A held key the UI took stays away from the game until it is
+//! let go ([`UiState::taken`]).
 //! Escape goes to the top shown screen with a `back` line or an input
 //! screen, and runs its `back` action (default: hide that screen).
 
@@ -37,6 +39,9 @@ pub struct UiState {
     pub text_size: u16,
     /// The picture size focus and the mouse lay the screens out at.
     pub size: (usize, usize),
+    /// Held keys the UI took (one bit per [`Key`]): the game doesn't get them
+    /// until they are let go.
+    pub taken: u16,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -69,6 +74,7 @@ impl UiState {
             paused: false,
             text_size: TEXT_SIZES.0 as u16,
             size: (1920, 1080),
+            taken: 0,
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -123,14 +129,20 @@ impl UiState {
     }
 
     /// The state as words for a recording's `ui-state` line: text size,
-    /// paused or running, the size, then each shown screen bottom first,
-    /// with `:BUTTON` when one is focused.
+    /// paused or running, the size, `taken=KEY+KEY` when held keys are
+    /// taken, then each shown screen bottom first, with `:BUTTON` when one is
+    /// focused.
     pub fn to_words(&self, ui: &Ui) -> String {
         let mut words = vec![
             self.text_size.to_string(),
             (if self.paused { "paused" } else { "running" }).to_string(),
             format!("{}x{}", self.size.0, self.size.1),
         ];
+        if self.taken != 0 {
+            let keys: Vec<&str> =
+                Key::ALL.iter().filter(|&&k| self.taken & (1 << k as u16) != 0).map(|k| k.name()).collect();
+            words.push(format!("taken={}", keys.join("+")));
+        }
         for &s in &self.stack {
             let name = &ui.screen_node(s).path;
             words.push(match self.focus[s] {
@@ -160,6 +172,13 @@ impl UiState {
         state.size =
             (w.parse().map_err(|_| format!("bad size '{wh}'"))?, h.parse().map_err(|_| format!("bad size '{wh}'"))?);
         for word in screens {
+            if let Some(keys) = word.strip_prefix("taken=") {
+                for name in keys.split('+') {
+                    let key = Key::from_name(name).ok_or(format!("ui-state: '{name}' is not a key"))?;
+                    state.taken |= 1 << key as u16;
+                }
+                continue;
+            }
             let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
             let s =
                 ui.screen(name).ok_or(format!("ui-state names the screen '{name}', which the UI files don't have"))?;
@@ -201,21 +220,36 @@ pub fn advance(
         out.events = game::advance(player, game, input, settings);
         return out;
     }
+    if let Some([w, h]) = input.resize {
+        state.size = (w as usize, h as usize);
+    }
     let mut left = *input;
-    (left.ui, left.pointer) = (0, None);
-    match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
+    (left.ui, left.pointer, left.resize) = (0, None, None);
+    const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
+    let taken: &[Key] = match state.input_screen(ui).map(|s| ui.screen_node(s).input) {
         Some(InputMode::Ui) => {
+            // The game gets nothing: no keys, no mouse turns, no toggles (G, P, F...).
+            left = left.without_presses();
             left.turn = [0, 0];
-            for key in Key::ALL {
-                left = left.release(key);
-            }
+            &Key::ALL
         }
-        Some(InputMode::Both) => {
-            for key in [Key::Up, Key::Down, Key::Left, Key::Right] {
-                left = left.release(key);
-            }
+        Some(InputMode::Both) => &ARROWS,
+        _ => &[],
+    };
+    // A key the UI took stays taken until it is let go, so the Space that
+    // pressed Play doesn't also jump in the step after the menu closes.
+    for key in Key::ALL {
+        let bit = 1 << key as u16;
+        if !input.is_held(key) {
+            state.taken &= !bit;
+            continue;
         }
-        _ => {}
+        if taken.contains(&key) {
+            state.taken |= bit;
+        }
+        if state.taken & bit != 0 {
+            left = left.release(key);
+        }
     }
     keys(ui, state, input, &Values::of(game), &mut out);
     if !state.pauses(ui) {

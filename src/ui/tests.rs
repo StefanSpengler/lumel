@@ -3,7 +3,7 @@
 //! the same steps giving the same state).
 
 use super::*;
-use crate::control::{Input, Key, Player, UiKey};
+use crate::control::{Input, Key, Player, Toggle, UiKey};
 use crate::game::Game;
 use crate::render::RenderSettings;
 
@@ -125,6 +125,7 @@ fn every_problem_names_its_line_kind_and_fix() {
         ("screen s\n  width \"9\"\n", 4, "syntax"),
         ("screen s\ntext s/t\n  label \"a\n", 5, "syntax"),
         ("font f f.ttf\n", 3, "duplicate_name"),
+        ("screen s\nbutton s/b\nscreen t\nbutton t/c\n  up s/b\n", 7, "bad_neighbour"),
     ] {
         let text = format!("{head}{body}");
         let (_, problems) = parse(&text);
@@ -321,6 +322,83 @@ fn input_both_lets_the_game_keep_every_key_but_the_arrows() {
     assert!(w.1.camera.position.z < 6.0, "W still moves");
     assert_eq!(w.1.camera.yaw, yaw, "the held arrow stopped at the menu");
     assert_eq!(focus(&ui, &state), "side/b");
+}
+
+#[test]
+fn a_held_key_that_pressed_a_button_stays_away_from_the_game_until_let_go() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    // Space down: presses A (`back`), the pause screen hides, the game runs again.
+    let space = Input::default().hold(Key::Space);
+    let s = step(&ui, &mut state, &mut w, space.press_ui(UiKey::Accept));
+    assert_eq!(s.ui, ["pressed pause/top/a", "hide pause"]);
+    let y = w.1.camera.position.y;
+    assert!(state.to_words(&ui).contains(" taken=Space "), "{}", state.to_words(&ui));
+    assert_eq!(UiState::from_words(&ui, &state.to_words(&ui)).unwrap(), state);
+    for _ in 0..6 {
+        step(&ui, &mut state, &mut w, space);
+    }
+    assert_eq!(w.1.camera.position.y, y, "the same Space still held: flying up would be a second use of it");
+    step(&ui, &mut state, &mut w, Input::default());
+    step(&ui, &mut state, &mut w, space);
+    assert!(w.1.camera.position.y > y, "let go and pressed again, it is the game's");
+}
+
+#[test]
+fn input_ui_keeps_the_toggle_keys_from_the_game_too() {
+    // A menu that takes the keys but doesn't pause, so the game steps.
+    let text = "lumel ui 1\nscreen side\n  input ui\n  shown\nbutton side/a\n";
+    let ui = Ui::build(&[("s.ui".into(), parsed(text))]);
+    let mut state = UiState::start(&ui);
+    let mut w = world();
+    let mode = w.1.mode;
+    let mut settings = RenderSettings::default();
+    let input = Input::default().press(Toggle::Mode).press(Toggle::Shadows);
+    advance(&ui, &mut state, &mut w.1, &mut w.0, &input, &mut settings);
+    assert_eq!((w.1.mode, settings.shadows), (mode, RenderSettings::default().shadows), "G and F stop at the menu");
+}
+
+#[test]
+fn a_resize_is_a_step_event_and_clicks_land_at_the_new_size() {
+    let (ui, mut state) = grid();
+    let mut w = world();
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Back));
+    let mut input = Input::default();
+    input.resize = Some([640, 360]);
+    let small = UiState { size: (640, 360), ..state.clone() };
+    let laid = layout::layout(&ui, &small, small.size, &Values::default());
+    let [x0, y0, x1, y1] = laid[ui.find("pause/low/f").unwrap()].rect;
+    input.pointer = Some([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16]);
+    let s = step(&ui, &mut state, &mut w, input.press_ui(UiKey::Click));
+    assert_eq!((state.size, s.requests), ((640, 360), vec![Request::Restart]));
+}
+
+#[test]
+fn the_frame_rate_never_moves_what_the_mouse_hits() {
+    let text = "lumel ui 1\nfont f f.ttf\nscreen s\n  layout row\n  input ui\n  shown\n  font f\ntext s/fps\n  \
+        label \"{fps} FPS\"\nbutton s/b\n  label \"Go\"\n";
+    let ui = Ui::build(&[("s.ui".into(), parsed(text))]);
+    let state = UiState::start(&ui);
+    let at = |fps| layout::layout(&ui, &state, (1280, 720), &Values { fps, ..Values::default() });
+    let rects = |laid: Vec<Laid>| laid.iter().map(|l| l.rect).collect::<Vec<_>>();
+    assert_eq!(rects(at(0)), rects(at(1234)), "the step lays out with no frame rate, the window with one");
+    assert_eq!(at(1234)[1].text.as_deref(), Some("1234 FPS"), "it still shows the real one");
+}
+
+#[test]
+fn a_level_a_button_loads_is_in_the_fingerprint() {
+    let dir = std::env::temp_dir().join(format!("lumel-ui-next-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("m.ui"), "lumel ui 1\nscreen s\nbutton s/b\n  press level two.lvl\n").unwrap();
+    std::fs::write(dir.join("two.lvl"), "lumel level 1\n").unwrap();
+    let level = crate::level::parse("lumel level 1\nui m.ui\n").0;
+    let print = || level_fingerprint(&level, &dir, &Default::default());
+    let before = print();
+    std::fs::write(dir.join("two.lvl"), "lumel level 1\nstart 0 2 0 0 0\n").unwrap();
+    let after = print();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(before, after, "a replay would switch to a changed level unwarned");
 }
 
 #[test]

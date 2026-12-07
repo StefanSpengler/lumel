@@ -151,6 +151,8 @@ pub struct Input {
     pub ui: u8,
     /// Where the mouse moved to this step, in pixels of the UI's size (menus only).
     pub pointer: Option<[i16; 2]>,
+    /// The picture's new size, from this step on, when the window was resized (menus only).
+    pub resize: Option<[u16; 2]>,
 }
 
 impl Input {
@@ -181,9 +183,9 @@ impl Input {
     }
 
     /// The same input with nothing pressed (presses happen once, holds last;
-    /// menu presses and the mouse's move happen once too).
+    /// menu presses, the mouse's move and a resize happen once too).
     pub fn without_presses(mut self) -> Self {
-        (self.pressed, self.ui, self.pointer) = (0, 0, None);
+        (self.pressed, self.ui, self.pointer, self.resize) = (0, 0, None, None);
         self
     }
 

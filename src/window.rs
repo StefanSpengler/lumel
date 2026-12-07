@@ -26,7 +26,7 @@ use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::level::LevelTextures;
 use lumel::render::Renderer;
 use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
-use lumel::ui::Values;
+use lumel::ui::{Request, Values};
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
@@ -185,7 +185,10 @@ pub fn run(
                 Event::Resized { width: w, height: h, minimized } => {
                     if !minimized && w > 0 && h > 0 && (w, h) != (width, height) {
                         (width, height) = (w, h);
-                        session.state.size = (w, h);
+                        // A step event, so a recording replays its clicks at the size they were made at.
+                        if !session.ui.is_empty() {
+                            pending.resize = Some([w.min(u16::MAX as usize) as u16, h.min(u16::MAX as usize) as u16]);
+                        }
                         gpu.resize(width, height)?;
                         if cpu.is_some() {
                             cpu = Some(Renderer::with_settings(width, height, settings));
@@ -244,6 +247,7 @@ pub fn run(
             if session.quit {
                 break 'frames;
             }
+            follow_level(&mut watch, &session);
         }
 
         let blend = lag / STEP;
@@ -351,7 +355,7 @@ fn step(
     recording: &mut Option<Script>,
     session: &mut Session,
 ) -> bool {
-    let events = session.step(player, game, &input, settings).events;
+    let stepped = session.step(player, game, &input, settings);
     if let Some(script) = recording {
         script.steps.push(input);
         // `play` reads at most this many frames, so stop here.
@@ -361,7 +365,20 @@ fn step(
             *recording = None;
         }
     }
-    events.iter().any(game::Event::sends_back)
+    let restarted = stepped.requests.iter().any(|r| matches!(r, Request::Restart | Request::Level(_)));
+    restarted || stepped.events.iter().any(game::Event::sends_back)
+}
+
+/// After a `level FILE` action: live reload watches the level running now.
+fn follow_level(watch: &mut Option<LevelWatch>, session: &Session) {
+    let Some(path) = session.level() else { return };
+    if watch.as_ref().is_some_and(|w| w.path() == path) {
+        return;
+    }
+    match LevelWatch::new(path, None) {
+        Ok(new) => *watch = Some(new),
+        Err(e) => eprintln!("error: {e}"),
+    }
 }
 
 /// R: saves the recording that runs, or starts one. In a level, a new one
@@ -435,7 +452,8 @@ fn record_ui(script: &mut Script, session: &Session) {
 /// `input ui`), Escape while one takes it. Held keys go on as before; the
 /// step decides what the game still gets.
 fn ui_key(session: &Session, event: &Event) -> Option<UiKey> {
-    let Event::Key { code, down: true, .. } = *event else { return None };
+    // Auto-repeat presses nothing: a held Escape or Enter is one press.
+    let Event::Key { code, down: true, repeat: false } = *event else { return None };
     let (ui, state) = (&session.ui, &session.state);
     if code == vk::ESCAPE {
         return state.back_screen(ui).map(|_| UiKey::Back);
@@ -767,6 +785,90 @@ mod tests {
         replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p| {
             assert_eq!((g.summary(), *p), states[f - 1], "step {f} of the recording");
         });
+    }
+
+    /// The menu level's UI, its start menu up.
+    fn menu_session(level: Option<&str>) -> Session {
+        let files = ["levels/menu.ui".to_string(), "levels/hud.ui".to_string()];
+        Session::new(&files, &[], level, World::Demo, (1280, 720)).unwrap()
+    }
+
+    #[test]
+    fn auto_repeat_presses_nothing_in_a_menu() {
+        let session = menu_session(None);
+        let key = |code, repeat| Event::Key { code, down: true, repeat };
+        assert_eq!(ui_key(&session, &key(vk::RETURN, false)), Some(UiKey::Accept));
+        assert_eq!(ui_key(&session, &key(vk::ESCAPE, false)), Some(UiKey::Back));
+        for code in [vk::RETURN, vk::ESCAPE, vk::DOWN, vk::SPACE] {
+            assert_eq!(ui_key(&session, &key(code, true)), None, "held Escape must not run the menu's `back quit`");
+        }
+    }
+
+    #[test]
+    fn a_level_action_cuts_to_the_new_start_and_live_reload_follows_it() {
+        let dir = std::env::temp_dir().join(format!("lumel-next-level-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ui = "lumel ui 1\nscreen m\n  input ui\n  shown\nbutton m/next\n  press level two.lvl\n\
+            button m/again\n  press restart\n";
+        std::fs::write(dir.join("m.ui"), ui).unwrap();
+        std::fs::write(dir.join("one.lvl"), "lumel level 1\nstart 0 1 6 0 0\nui m.ui\n").unwrap();
+        std::fs::write(dir.join("two.lvl"), "lumel level 1\nstart 5 1 5 0 0\nui m.ui\n").unwrap();
+        let one = dir.join("one.lvl").to_str().unwrap().to_string();
+        let mut session =
+            Session::new(&[dir.join("m.ui").to_str().unwrap().into()], &[], Some(&one), World::Demo, (1280, 720))
+                .unwrap();
+        let mut watch = Some(LevelWatch::new(&one, None).unwrap());
+        let level = lumel::level::read(&one).unwrap().0;
+        let mut game = Game::from_level(&level, &dir).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let mut settings = lumel::render::RenderSettings::default();
+        let press = Input::default().press_ui(UiKey::Accept);
+        let back = step(&mut player, &mut game, &mut settings, press, &mut None, &mut session);
+        follow_level(&mut watch, &session);
+        let two = dir.join("two.lvl").to_str().unwrap().to_string();
+        assert!(back, "no blended frame sliding from the old level's spot");
+        assert_eq!(player.camera.position.x, 5.0, "at the new level's start");
+        assert_eq!(watch.as_ref().map(|w| w.path()), Some(two.as_str()), "R and edits go to the level running now");
+        let down = Input::default().press_ui(UiKey::Down);
+        step(&mut player, &mut game, &mut settings, down, &mut None, &mut session);
+        let back = step(&mut player, &mut game, &mut settings, press, &mut None, &mut session);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(back, "restart cuts too");
+    }
+
+    #[test]
+    fn a_window_resized_while_recording_replays_its_clicks_the_same() {
+        let level = lumel::level::read("levels/menu.lvl").unwrap().0;
+        let fresh = || Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+        let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let mut session = menu_session(Some("levels/menu.lvl"));
+        let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, None)));
+        record_ui(recording.as_mut().unwrap(), &session);
+        // Resized to 640x360, then a click on Options where it is at that size.
+        let mut resized = Input::default();
+        resized.resize = Some([640, 360]);
+        step(&mut player, &mut game, &mut settings, resized, &mut recording, &mut session);
+        let mut click = Input::default().press_ui(UiKey::Click);
+        click.pointer = Some(session.middle_of("menu/options", (640, 360), &Values::of(&game)).unwrap());
+        step(&mut player, &mut game, &mut settings, click, &mut recording, &mut session);
+        assert!(session.state.stack.contains(&session.ui.screen("options").unwrap()), "the click opened Options");
+
+        let script = Script::parse(&recording.unwrap().to_text()).unwrap();
+        let mut again = menu_session(Some("levels/menu.lvl"));
+        again.state = lumel::ui::UiState::from_words(&again.ui, script.ui_state.as_deref().unwrap()).unwrap();
+        let (mut replayed, mut player2) =
+            (fresh(), crate::play::start_player(&script, &game, level.start_camera(), 9.0));
+        crate::play::replay(
+            &mut replayed,
+            &mut player2,
+            &mut settings,
+            &mut again,
+            (&script.steps, &[]),
+            |_, _, _, _, _, _| {},
+        )
+        .unwrap();
+        assert_eq!(again.state, session.state, "the replay opened Options too");
     }
 
     /// `play::replay` without UI, calling `each` with the frame, the world and the player.

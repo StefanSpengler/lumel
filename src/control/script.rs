@@ -243,6 +243,17 @@ impl Script {
                     pending.pointer = Some([n(x)?, n(y)?]);
                     last_press_line = Some(number);
                 }
+                "ui-size" => {
+                    let [w, h] = args else { return Err(at("ui-size needs WIDTH HEIGHT in pixels".into())) };
+                    let n = |s: &str| {
+                        s.parse::<u16>()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| at(format!("ui-size needs pixels, got '{s}'")))
+                    };
+                    pending.resize = Some([n(w)?, n(h)?]);
+                    last_press_line = Some(number);
+                }
                 "click" => {
                     let path = one("one element path, like menu/play")?;
                     script.clicks.push((script.steps.len(), path.to_string()));
@@ -270,6 +281,7 @@ impl Script {
                             pressed: once.pressed,
                             ui: once.ui,
                             pointer: once.pointer,
+                            resize: once.resize,
                             turn,
                             ..held
                         });
@@ -278,9 +290,9 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                        "unknown command '{other}' (wait, hold, turn, press, mouse, click, expect, world, level, \
+                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, expect, world, level, \
                          camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, ui-state)"
-                    )))
+                )))
                 }
             }
         }

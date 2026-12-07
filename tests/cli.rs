@@ -614,6 +614,22 @@ fn the_menu_run_goes_through_every_screen_the_same_twice() {
 }
 
 #[test]
+fn the_space_that_presses_play_or_resume_does_not_also_jump() {
+    let dir = TempDir::new("menuspace");
+    let level = format!("{}/levels/menu.lvl", env!("CARGO_MANIFEST_DIR"));
+    // Space on Play, held on for 6 steps; then Escape, Space on Resume, held on.
+    let run = format!(
+        "level {level}\nmode walk\nwait 2\npress space\nhold Space 6\nexpect on-ground\nwait 2\npress escape\n\
+         wait 1\nexpect visible pause\npress space\nhold Space 6\nexpect hidden pause\nexpect on-ground\n"
+    );
+    let script = dir.file("run.txt", &run);
+    let out = lumel(&["play", &script]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains(r#""end":[0.00,1.60,8.00]"#), "{stdout}");
+}
+
+#[test]
 fn inspect_lists_the_ui_tree_last_and_show_opens_a_screen() {
     let out = lumel(&["inspect", "--level", "levels/menu.lvl", "--show", "pause"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

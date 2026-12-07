@@ -60,7 +60,9 @@ pub fn replay(
     for (i, input) in steps.iter().enumerate() {
         let mut input = *input;
         if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
-            input.pointer = Some(session.middle_of(path, &Values::of(game))?);
+            // At the size this step lays out at (a `ui-size` line on it counts).
+            let size = input.resize.map_or(session.state.size, |[w, h]| (w as usize, h as usize));
+            input.pointer = Some(session.middle_of(path, size, &Values::of(game))?);
         }
         let stepped = session.step(player, game, &input, settings);
         each(i + 1, game, player, settings, session, &stepped);
