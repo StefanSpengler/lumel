@@ -990,4 +990,29 @@ mod tests {
         let back = Script::parse(&text).unwrap();
         assert_eq!((back.level.as_deref(), back.fingerprint), (Some("levels/demo.lvl"), Some(fingerprint)));
     }
+
+    #[test]
+    fn the_window_sends_each_step_of_sound_to_a_muted_device_and_none_without_sound() {
+        let mut settings = lumel::render::RenderSettings::default();
+        let mut run = |level: &str, steps: usize| {
+            let (lvl, _) = lumel::level::read(level).unwrap();
+            let dir = std::path::Path::new(level).parent().unwrap();
+            let mut game = Game::from_level(&lvl, dir).unwrap();
+            let mut player = Player::new(lvl.start_camera(), 1.0, false);
+            let ui = crate::ui_run::paths(Some((level, &lvl)), &[]);
+            let mut session = Session::new(&ui, &[], Some(level), World::Demo, (1280, 720)).unwrap();
+            let mut audio = None;
+            for i in 0..steps {
+                let input =
+                    if i == 2 { Input::default().press_ui(UiKey::Accept) } else { Input::default().hold(Key::W) };
+                session.step(&mut player, &mut game, &input, &mut settings);
+                feed_sound(&mut audio, &session.sound, true);
+            }
+            audio.map(|(output, _): (Output, u64)| (output.stats(), session.sound.time()))
+        };
+        assert!(run("levels/menu.lvl", 30).is_none(), "a level without sounds opens no device");
+        let (stats, time) = run("levels/sound.lvl", 120).expect("a level with sounds plays");
+        assert_eq!(time, 120 * 800);
+        assert_eq!((stats.dropped, stats.held, stats.device.as_deref()), (0, 0, None), "{stats:?}");
+    }
 }
