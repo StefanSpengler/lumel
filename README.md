@@ -20,6 +20,10 @@ Every pixel comes from the engine's own code: soft sun shadows, shiny and
 mirror-like surfaces that reflect the sky, distance fog, a sky with a sun
 disc, and smoothed edges.
 
+Worlds are plain text level files, one block per object: coins to collect,
+buttons that open doors, lava that sends you back, spawners that make more.
+The window reloads a level the moment you save it (see [Levels](#levels)).
+
 It is also built to be checked without looking at a screen: every tool below
 answers one question as a line of JSON, so a script or an AI coding agent can
 tell whether a change worked.
