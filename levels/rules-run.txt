@@ -1,31 +1,31 @@
 # Flies through rules.lvl and checks what its rules did. 200 frames.
 # Try: lumel play levels/rules-run.txt --film film.png --trace trace.jsonl
 level rules.lvl
-expect property door at 0 1.5 -2
+expect object door at 0 1.5 -2
 expect exists glass wall
-expect property platform at 1 0.5 -5
+expect object platform at 1 0.5 -5
 # The lamp is made in the first step, on the platform, and attached to it.
 wait 1
-expect property lamp #1 parent platform
-expect property lamp #1 at 0.9667 0.5 -5
+expect object lamp #1 parent platform
+expect object lamp #1 at 0.9667 0.5 -5
 # The gem takes the glass wall away at the end of the step it is collected in.
 hold W 28
 expect score 1
 expect gone glass wall
-# The button: the door starts up (1.5 s, smooth) and the button turns yellow.
+# The button: the door starts up (1.5 s, in-out) and the button turns yellow.
 hold W 50
-expect property button color 0.9 0.8 0.2
-expect property door at 0 1.5 -2
+expect object button color 0.9 0.8 0.2
+expect object door at 0 1.5 -2
 wait 1
-expect property door at 0 1.5011 -2
+expect object door at 0 1.5011 -2
 wait 44
-expect property door at 0 3.05 -2
+expect object door at 0 3.05 -2
 wait 45
-expect property door at 0 4.6 -2
-expect property door color 0.3 0.7 0.3
+expect object door at 0 4.6 -2
+expect object door color 0.3 0.7 0.3
 # The lamp still rides the platform; a lantern came each second.
 wait 31
-expect property lamp #1 at -0.3333 0.5 -5
-expect property platform at -0.3333 0.5 -5
+expect object lamp #1 at -0.3333 0.5 -5
+expect object platform at -0.3333 0.5 -5
 expect exists lantern #3
-expect property lantern #1 size 0.3 0.3 0.3
+expect object lantern #1 size 0.3 0.3 0.3

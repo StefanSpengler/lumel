@@ -278,16 +278,16 @@ impl Binding {
             k if UI_ACTIONS.contains(&k) => BindAction::Ui(rest.iter().map(|w| w.to_string()).collect()),
             other => {
                 let what = format!("'{other}' is not an action");
-                let fix = format!(
-                    "use set, add, play-track, stop-track, camera NAME or a UI action ({})",
-                    UI_ACTIONS.join(", ")
-                );
+                let commands = super::command::KEYWORDS.join(", ");
+                let fix = format!("use a command ({commands}), camera NAME or a UI action ({})", UI_ACTIONS.join(", "));
                 return Err(wrong("unknown_action", what, fix));
             }
         };
-        if input.is_axis() && (release || !matches!(action, BindAction::Command(Command::Add { .. }))) {
+        let adds = matches!(action, BindAction::Command(Command::Add { .. } | Command::AddObject { .. }));
+        if input.is_axis() && (release || !adds) {
             let what = format!("{} turns by amounts, so it can only add", input.name());
-            return Err(wrong("syntax", what, format!("write bind {} add camera NAME PROPERTY AMOUNT", input.name())));
+            let fix = format!("write bind {} add camera|object NAME PROPERTY AMOUNT", input.name());
+            return Err(wrong("syntax", what, fix));
         }
         Ok(Binding { input, release, action })
     }

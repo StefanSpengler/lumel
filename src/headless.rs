@@ -340,12 +340,12 @@ pub fn bodies_json(game: &Game) -> Option<String> {
 /// level text) at `time`, the timers with the step each fires next, and the
 /// running tweens.
 pub fn rules_json(game: &Game, time: f32) -> String {
-    use lumel::game::props::PROPS;
+    use lumel::control::command::ObjectValue;
     let objects = game.things().filter(|(_, t)| !t.template).map(|(id, _)| {
         let mut line = JsonLine::start();
-        for (i, p) in PROPS.iter().enumerate() {
-            if let Ok(v) = game.property_at(id, i, time) {
-                line = line.str(p.name, &p.text(&v));
+        for p in ObjectValue::ALL {
+            if let Ok(v) = game.property_at(id, p, time) {
+                line = line.str(p.name(), &p.text(&v));
             }
         }
         line.finish()
@@ -359,10 +359,10 @@ pub fn rules_json(game: &Game, time: f32) -> String {
         .finish()
     });
     let tweens = game.tweens().iter().map(|t| {
-        let p = &PROPS[t.prop];
+        let p = t.prop;
         JsonLine::start()
             .str("object", game.get(t.id).map_or("?", |o| o.name.as_str()))
-            .str("property", p.name)
+            .str("property", p.name())
             .str("from", &p.text(&t.from))
             .str("to", &p.text(&t.to))
             .int("start_step", t.start as usize)

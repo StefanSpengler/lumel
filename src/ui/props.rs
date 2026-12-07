@@ -193,6 +193,11 @@ fn label(text: &str) -> Result<String, Bad> {
     Ok(text.to_string())
 }
 
+/// A command action (`control::command`).
+fn command(word: &str, rest: &[&str]) -> Result<Action, Bad> {
+    Ok(Action::Do(crate::control::command::Command::parse(word, rest)?))
+}
+
 /// The words of an action (after `press` or `back`).
 pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
     let unknown = |what: String| bad("unknown_action", what, format!("use {}", usage("press")));
@@ -207,9 +212,9 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         _ => Err(bad("syntax", format!("{word} takes nothing after it"), format!("write it as {word} alone"))),
     };
     match word.as_str() {
-        "set" | "add" | "play-track" | "stop-track" => {
-            Ok(Action::Do(crate::control::command::Command::parse(&word, rest)?))
-        }
+        "set" | "add" | "play-track" | "stop-track" => command(&word, rest),
+        "spawn" | "destroy" | "attach" | "detach" => command(&word, rest),
+        "start" | "stop" | "use-camera" | "emit" => command(&word, rest),
         "show" => screen(Action::Show),
         "hide" => screen(Action::Hide),
         "toggle" => screen(Action::Toggle),

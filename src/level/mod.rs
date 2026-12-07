@@ -197,11 +197,10 @@ pub use build::Built;
 pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
-pub use rules::{Command, Place, Rule, Target, Timer, When, MAX_SECONDS as MAX_RULE_SECONDS};
+pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
 pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
 pub use track::{LevelTrack, TrackLine, TrackRig};
 pub use views::CameraView;
-pub use write::{degrees as degrees_text, number as number_text};
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;

@@ -111,7 +111,7 @@
 //!   `shapes.lvl`: one of each shape; `coins.lvl`: every part, with
 //!   `coins-run.txt`, a play script that collects every coin; `rules.lvl`:
 //!   on, timer, set, spawn, destroy and attach lines only, with
-//!   `rules-run.txt` (pinned in `tests/fly/`), which checks each with `expect property`.
+//!   `rules-run.txt` (pinned in `tests/fly/`), which checks each with `expect object`.
 //! - `obby.lvl`: the walking course (gaps sized to the jump, a lift, a wall, a
 //!   spinner) and `obby-run.txt` (mode walk: finishes it; `tests/cli.rs` pins
 //!   it at 0 problems).

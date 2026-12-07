@@ -472,14 +472,11 @@ impl Game {
         }
     }
 
-    /// Carries out a command (`set`, `add`, `play-track`, `stop-track`) now;
-    /// it shows from the cameras' next step.
+    /// Carries out a command (any `control::command` form) now: a camera's
+    /// shows from the cameras' next step, an object's as `rules.rs` says
+    /// (`self` and `other` name nothing here: see [`Game::run_in`]).
     pub fn run(&mut self, command: &crate::control::command::Command) -> Result<(), String> {
-        let steps = self.steps;
-        match self.cameras.as_mut() {
-            Some(cameras) => cameras.run(command, steps),
-            None => Err(format!("this world has no cameras, so it can't '{command}'")),
-        }
+        self.run_in(command, None, None)
     }
 
     /// How the mouse turns the view.

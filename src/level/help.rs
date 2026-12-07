@@ -299,8 +299,8 @@ pub const OBJECT: Section = Section {
         ),
         line(
             "set",
-            "set camera NAME PROPERTY VALUE... [SECONDS]",
-            "touching it sets a camera property, eased over SECONDS (fov, distance, offset, rotate, at, look, \
+            "set camera|object NAME PROPERTY VALUE... [SECONDS]",
+            "touching it sets a property (an object's: below; self is this one), eased over SECONDS; a camera's: (fov, distance, offset, rotate, at, look, \
              smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with, projection, ortho-size, near, \
              far, viewport, show, order, hide; values as its camera line takes them); repeatable",
             "set camera follow fov 40 0.5",
@@ -394,17 +394,27 @@ pub const EVENTS: Section = Section {
     ],
 };
 
-/// The commands an `on` line runs (NAME may be self or other).
+/// Every command (`control::command`): what `on` lines, touching an object,
+/// `bind` lines, UI actions and play scripts run.
 pub const COMMANDS: Section = Section {
-    title: "Commands (after on EVENT; NAME may be self or other)",
+    title: "Commands (after on EVENT, in an object, a bind line or a UI action; NAME may be self in an object's \
+            lines, other in on spawned/destroyed/event)",
     lines: &[
         line(
             "set",
-            "set object NAME PROPERTY VALUE [SECONDS [EASE]]",
-            "sets a property (below) now, or over SECONDS (0 to 3600) with EASE linear (default), smooth, in or \
-             out; a new set starts from where it is",
-            "set object door at 0 4 -6 1.5 smooth",
+            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
+            "sets a property (camera ones above, object ones below) now, or over SECONDS (0 to 600); an object's \
+             with EASE linear (default), in, out or in-out, starting from where it is",
+            "set object door at 0 4 -6 1.5 in-out",
         ),
+        line(
+            "add",
+            "add camera|object NAME PROPERTY AMOUNT...",
+            "adds to a number property now, kept in its range (a bound wheel or mouse scales it)",
+            "add object door turn 0 15 0",
+        ),
+        line("play-track", "play-track NAME", "plays the track NAME from its start", "play-track sweep"),
+        line("stop-track", "stop-track NAME", "stops the track NAME where it is", "stop-track sweep"),
         line(
             "spawn",
             "spawn TEMPLATE [at X Y Z | at NAME]",
@@ -417,26 +427,26 @@ pub const COMMANDS: Section = Section {
             "removes NAME and what is attached to it, at the end of the step",
             "destroy door",
         ),
-        line("remove", "remove NAME", "the same as destroy (the trigger's word)", "remove door"),
         line(
             "attach",
             "attach NAME to PARENT",
             "NAME moves, turns and scales with PARENT from now on, keeping where it is",
-            "attach door to self",
+            "attach door to thing",
         ),
         line("detach", "detach NAME", "NAME stays where it is and moves on its own again", "detach door"),
         line("start", "start NAME", "starts NAME's mover", "start door"),
         line("stop", "stop NAME", "stops NAME's mover where it is", "stop door"),
-        line("camera", "camera CAMERA", "makes the level's camera CAMERA the live one", "camera follow"),
+        line("use-camera", "use-camera CAMERA", "makes the level's camera CAMERA the live one", "use-camera follow"),
         line("emit", "emit NAME", "sends the event NAME to every on event NAME line (one word)", "emit open"),
     ],
 };
 
-/// The properties `set object` changes and `expect property` checks, from the one table.
+/// The properties `set object` changes and `expect object` checks, from the one list.
 fn properties() -> Section {
+    use crate::control::command::ObjectValue;
     let lines: Vec<crate::help::Line> =
-        crate::game::props::PROPS.iter().map(|p| line(p.name, p.form, p.meaning, "")).collect();
-    let title = "Object properties (set object NAME ..., expect property NAME ...; at, turn and spin are now)";
+        ObjectValue::ALL.iter().map(|p| line(p.name(), p.form(), p.meaning(), "")).collect();
+    let title = "Object properties (set object NAME ..., expect object NAME ...; at, turn and spin are now)";
     Section { title, lines: Box::leak(lines.into_boxed_slice()) }
 }
 
@@ -506,10 +516,9 @@ mod tests {
         let saved: Vec<String> = crate::level::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&CAMERA), &saved);
         same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
-        same_words("commands", &keys(&COMMANDS), &arms(include_str!("rules.rs"), "command"));
-        let commands: Vec<String> = super::super::rules::COMMANDS.iter().map(|k| k.to_string()).collect();
+        let commands: Vec<String> = crate::control::command::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("command keywords", &keys(&COMMANDS), &commands);
-        let table: Vec<String> = crate::game::props::PROPS.iter().map(|p| p.name.to_string()).collect();
+        let table: Vec<String> = crate::control::command::ObjectValue::ALL.iter().map(|p| p.name().into()).collect();
         same_words("properties", &keys(&properties()), &table);
     }
 

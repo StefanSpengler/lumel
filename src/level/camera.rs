@@ -4,6 +4,7 @@
 //! written back), which lines each mode uses, and [`super::Rig`]: a camera with
 //! every default filled in, which the running game moves (`game::cameras`).
 
+use super::rules::Selves;
 use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};
 use super::write::{degrees as degrees_text, number as number_text};
 use super::{Notes, Placed};
@@ -431,14 +432,16 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             }
         }
         if let super::Property::Do(command) = &p.value {
-            found.extend(command_problems(level, command).into_iter().map(|(b, error)| (p.line, b, error)));
+            let selves = Selves { this: true, other: false };
+            found.extend(command_problems(level, command, selves).into_iter().map(|(b, error)| (p.line, b, error)));
         }
     }
     use crate::control::bind::BindAction;
     for b in &level.binds {
         match &b.value.action {
             BindAction::Command(command) => {
-                found.extend(command_problems(level, command).into_iter().map(|(p, error)| (b.line, p, error)));
+                let selves = Selves { this: false, other: false };
+                found.extend(command_problems(level, command, selves).into_iter().map(|(p, error)| (b.line, p, error)));
             }
             BindAction::Camera(name) if !camera(name) => found.push((b.line, missing(name), true)),
             BindAction::Camera(_) => {}
@@ -455,12 +458,21 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
 }
 
 /// What a command names that the level doesn't have: its camera, its
-/// track, the object its value names (errors), a layer it hides (a warning,
-/// as on a camera's hide line). (problem, error).
-pub(super) fn command_problems(level: &super::Level, command: &crate::control::command::Command) -> Vec<(Bad, bool)> {
+/// track, the objects it names (errors; `self` and `other` only where
+/// `selves` says they mean something), a layer it hides (a warning, as on
+/// a camera's hide line). (problem, error).
+pub(super) fn command_problems(
+    level: &super::Level,
+    command: &crate::control::command::Command,
+    selves: Selves,
+) -> Vec<(Bad, bool)> {
     use crate::control::command::{CameraValue, Command, Value};
     let mut found = Vec::new();
-    if let Some(name) = command.camera().filter(|n| !level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(n))) {
+    let camera = command.camera().or(match command {
+        Command::UseCamera(name) => Some(name.as_str()),
+        _ => None,
+    });
+    if let Some(name) = camera.filter(|n| !level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(n))) {
         let what = format!("there is no camera called '{name}' in this file");
         let fix = "write the name of a camera line in this file, or add that camera";
         found.push((bad("missing_camera", what, fix), true));
@@ -470,9 +482,15 @@ pub(super) fn command_problems(level: &super::Level, command: &crate::control::c
         let fix = "write the name of a track block in this file, or add that track";
         found.push((bad("missing_track", what, fix), true));
     }
-    if let Some(name) = command.object().filter(|n| level.find(n).is_none()) {
-        let what = format!("{command} names '{name}', but no object in this file has that name");
-        found.push((bad("missing_object", what, "write the name of an object in this file"), true));
+    // A camera's target or look-at is a plain name; an object command's may be self or other.
+    let plain = matches!(command, Command::Set { .. } | Command::Add { .. });
+    for name in command.objects() {
+        if !plain && Selves::is_one(name) {
+            found.extend(selves.problem(name, command).map(|b| (b, true)));
+        } else if level.find(name).is_none() {
+            let what = format!("{command} names '{name}', but no object in this file has that name");
+            found.push((bad("missing_object", what, "write the name of an object in this file"), true));
+        }
     }
     if let Command::Set { prop: CameraValue::Hide, value: Value::Name(names), .. } = command {
         let layers = level.layer_names();

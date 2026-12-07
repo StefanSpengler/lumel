@@ -43,6 +43,10 @@ impl Game {
                     let amount = amount.map(|a| a * n as f32);
                     let _ = self.run(&Command::Add { kind, name, prop, amount });
                 }
+                BindAction::Command(Command::AddObject { name, prop, amount }) => {
+                    let amount = amount.map(|a| a * n as f32);
+                    let _ = self.run(&Command::AddObject { name, prop, amount });
+                }
                 BindAction::Command(command) => {
                     let _ = self.run(&command);
                 }

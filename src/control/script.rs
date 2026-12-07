@@ -302,10 +302,11 @@ impl Script {
                     pending.mouse = [pending.mouse[0].saturating_add(n(x)?), pending.mouse[1].saturating_add(n(y)?)];
                     last_press_line = Some(number);
                 }
-                "set" | "add" | "play-track" | "stop-track" => {
-                    let command = super::command::Command::parse(&command, args)
-                        .map_err(|(_, what, fix)| at(format!("{what} (fix: {fix})")))?;
-                    script.commands.push((script.steps.len(), command));
+                "set" | "add" | "play-track" | "stop-track" | "spawn" | "destroy" => {
+                    script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
+                }
+                "attach" | "detach" | "start" | "stop" | "emit" => {
+                    script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
                 }
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
@@ -371,6 +372,11 @@ pub fn split_comment(line: &str) -> (&str, Option<&str>) {
         Some(i) => (&line[..i], Some(&line[i + 1..])),
         None => (line, None),
     }
+}
+
+/// A command line (`control::command`), run before the next frame.
+fn command_line(keyword: &str, args: &[&str]) -> Result<super::command::Command, String> {
+    super::command::Command::parse(keyword, args).map_err(|(_, what, fix)| format!("{what} (fix: {fix})"))
 }
 
 /// A `wait`, `hold` or `turn` line: the turn of each frame, and an input

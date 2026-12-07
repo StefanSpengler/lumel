@@ -9,7 +9,7 @@
 //! another one after it is gone. Changes made between steps take effect at
 //! once, as if a rule had made them at the last step's time.
 
-use super::props::{Effect, Now, Value, PROPS};
+use super::props::{row, Effect, Now, ObjectValue, Value};
 use super::rules::{EventKind, NOT_DRAWN};
 use super::{Ease, Event, Game, ObjectId, Thing};
 use crate::control::Player;
@@ -27,21 +27,22 @@ impl Thing {
 }
 
 impl Game {
-    /// Property `prop` (an index into [`PROPS`], see [`super::props::find`]) of `id` now.
-    pub fn property(&self, id: ObjectId, prop: usize) -> Result<Value, String> {
+    /// Property `prop` of `id` now.
+    pub fn property(&self, id: ObjectId, prop: ObjectValue) -> Result<Value, String> {
         self.property_now(id, prop)
     }
 
-    pub(super) fn property_now(&self, id: ObjectId, prop: usize) -> Result<Value, String> {
+    pub(super) fn property_now(&self, id: ObjectId, prop: ObjectValue) -> Result<Value, String> {
         self.property_at(id, prop, self.rules.time)
     }
 
     /// [`Game::property`] at animation time `time` (where movers and spinners are then).
-    pub fn property_at(&self, id: ObjectId, prop: usize, time: f32) -> Result<Value, String> {
+    pub fn property_at(&self, id: ObjectId, prop: ObjectValue, time: f32) -> Result<Value, String> {
         let t = self.get(id).ok_or("that object is gone")?;
         let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
-        let p = PROPS.get(prop).ok_or("there is no such property")?;
-        (p.get)(t, &Now { time, parent }).ok_or_else(|| format!("'{}' has no shape, so it has no {}", t.name, p.name))
+        let name = prop.name();
+        (row(prop).get)(t, &Now { time, parent })
+            .ok_or_else(|| format!("'{}' has no shape, so it has no {name}", t.name))
     }
 
     /// Whether the world has rules, timers or a listener (then `inspect` lists its properties).
@@ -64,30 +65,38 @@ impl Game {
     pub fn set_property(
         &mut self,
         id: ObjectId,
-        prop: usize,
+        prop: ObjectValue,
         value: Value,
         seconds: f32,
         ease: Ease,
     ) -> Result<(), String> {
-        let p = PROPS.get(prop).ok_or("there is no such property")?;
-        if !p.settable() {
-            return Err(format!("{} is read-only", p.name));
+        if !prop.settable() {
+            return Err(format!("{} is read-only", prop.name()));
         }
-        if let Some(what) = p.check(&value) {
+        if let Some(what) = prop.check(&value) {
             return Err(what);
         }
-        let most = crate::level::MAX_RULE_SECONDS;
+        let most = crate::control::command::MAX_SECONDS;
         if !(0.0..=most).contains(&seconds) {
             return Err(format!("{seconds} is not a time (use 0 to {most} seconds)"));
         }
         self.tween(id, prop, value, seconds, ease)
     }
 
+    /// Adds `amount` to number property `prop` of `id` now, each number kept in its range.
+    pub fn add_property(&mut self, id: ObjectId, prop: ObjectValue, amount: [f32; 4]) -> Result<(), String> {
+        if !prop.settable() || !prop.blends() {
+            return Err(format!("{} is not a number property commands can change", prop.name()));
+        }
+        let now = self.property_now(id, prop)?;
+        self.tween(id, prop, super::props::added(prop, &now, &amount), 0.0, Ease::Linear)
+    }
+
     /// Sets `prop` of `id` now and updates what depends on it.
-    pub(super) fn put(&mut self, id: ObjectId, prop: usize, value: &Value) -> Result<(), String> {
+    pub(super) fn put(&mut self, id: ObjectId, prop: ObjectValue, value: &Value) -> Result<(), String> {
         let time = self.rules.time;
         self.property_now(id, prop)?; // alive, and has it
-        let p = &PROPS[prop];
+        let p = row(prop);
         let thing = self.get_mut(id).expect("checked above");
         p.apply(thing, value, time);
         let linked = thing.link.is_some();

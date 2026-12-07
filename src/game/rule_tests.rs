@@ -2,8 +2,9 @@
 //! cascade cap, tweens at exact steps and between frames, spawn, destroy,
 //! slot reuse, attach, carrying, the API and replays.
 
-use super::props::{self, Setter, Value, PROPS};
+use super::props::{row, ObjectValue, Setter, Value};
 use super::*;
+use crate::control::command::Shape;
 use crate::control::{Input, Mode, Player};
 use crate::render::RenderSettings;
 
@@ -30,17 +31,21 @@ fn wait(game: &mut Game, player: &mut Player, n: usize) -> Vec<String> {
     (0..n).flat_map(|_| step_at(game, player, 0.0, 50.0)).collect()
 }
 
-fn prop(name: &str) -> usize {
-    props::find(name).unwrap()
+fn prop(name: &str) -> ObjectValue {
+    ObjectValue::from_name(name).unwrap()
 }
 
 fn get(game: &Game, name: &str, p: &str) -> Value {
     game.property(game.find(name).unwrap_or_else(|| panic!("no {name}")), prop(p)).unwrap()
 }
 
+fn v3(x: f32, y: f32, z: f32) -> Value {
+    Value::numbers(&[x, y, z])
+}
+
 fn at(game: &Game, name: &str) -> Vec3 {
     match get(game, name, "at") {
-        Value::Vec3(v) => v,
+        Value::Numbers([x, y, z, _]) => Vec3::new(x, y, z),
         v => panic!("{v:?}"),
     }
 }
@@ -114,7 +119,7 @@ fn every_field_is_a_property_or_says_why_not() {
         "shiny",
         "reflect",
     ];
-    let mut table: Vec<&str> = PROPS.iter().map(|p| p.name).collect();
+    let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
     let mut listed = listed.to_vec();
     listed.sort_unstable();
@@ -123,20 +128,16 @@ fn every_field_is_a_property_or_says_why_not() {
 
 #[test]
 fn the_table_is_consistent() {
-    for (i, p) in PROPS.iter().enumerate() {
-        assert_eq!(props::find(&p.name.to_uppercase()), Some(i), "{} is found by name, any case", p.name);
-        assert!(p.form.starts_with(p.name), "{}: its form starts with its name", p.name);
-        assert_eq!(p.blend.is_some(), p.kind.blends() && p.settable(), "{}: number properties blend", p.name);
-        assert_eq!(p.settable(), p.kind != props::Type::Text, "{}: only names are read-only", p.name);
-        if let Setter::Object(_) = p.set {
-            assert!(p.kind.blends() || p.name == "shadow", "{}", p.name);
-        }
-        for also in p.also {
-            assert_eq!(props::closest(also), Some(p.name), "{also} suggests {}", p.name);
+    for p in ObjectValue::ALL {
+        let r = row(p);
+        assert_eq!(r.blend.is_some(), p.blends() && p.settable(), "{}: number properties blend", p.name());
+        let named = matches!(p.shape(), Shape::Name { .. });
+        assert_eq!(p.settable(), !named, "{}: only names are read-only", p.name());
+        assert_eq!(matches!(r.set, Setter::ReadOnly), !p.settable(), "{}", p.name());
+        if let Setter::Object(_) = r.set {
+            assert!(p.blends() || p == ObjectValue::Shadow, "{}", p.name());
         }
     }
-    assert_eq!(props::closest("colr"), Some("color"));
-    assert_eq!(props::closest("zzzzzz"), None);
 }
 
 #[test]
@@ -159,22 +160,29 @@ fn every_settable_property_reads_back_what_was_set() {
         ("kill", "on"),
     ];
     for (name, text) in samples {
-        let p = &PROPS[prop(name)];
+        let p = prop(name);
         let words: Vec<&str> = text.split(' ').collect();
         let value = p.read(&words).unwrap();
-        game.set_property(id, prop(name), value.clone(), 0.0, Ease::Linear).unwrap();
-        let back = game.property(id, prop(name)).unwrap();
-        let close = p.shown(&back).iter().zip(p.shown(&value)).all(|(a, b)| (a - b).abs() < 1e-4);
+        game.set_property(id, p, value.clone(), 0.0, Ease::Linear).unwrap();
+        let back = game.property(id, p).unwrap();
+        let close = match (&back, &value) {
+            (Value::Numbers(a), Value::Numbers(b)) => a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4),
+            _ => false,
+        };
         assert!(back == value || close, "{name}: {back:?} vs {value:?}");
         assert_eq!(p.text(&value), text, "{name} writes back as read");
     }
-    let settable = PROPS.iter().filter(|p| p.settable()).count();
+    let settable = ObjectValue::ALL.iter().filter(|p| p.settable()).count();
     assert_eq!(samples.len(), settable, "every settable property is tried");
     assert!(game.scene().objects.is_empty() || game.dirty, "visible off takes it out of the drawn scene");
-    let err = game.set_property(id, prop("color"), Value::Vec3(Vec3::new(2.0, 0.0, 0.0)), 0.0, Ease::Linear);
+    let err = game.set_property(id, prop("color"), v3(2.0, 0.0, 0.0), 0.0, Ease::Linear);
     assert!(err.unwrap_err().contains("out of range"));
-    assert!(game.set_property(id, prop("name"), Value::Text("b".into()), 0.0, Ease::Linear).is_err());
-    assert!(game.set_property(id, prop("kill"), Value::Number(1.0), 0.0, Ease::Linear).is_err(), "wrong type");
+    assert!(game.set_property(id, prop("name"), Value::Name("b".into()), 0.0, Ease::Linear).is_err());
+    assert!(game.set_property(id, prop("kill"), Value::numbers(&[1.0]), 0.0, Ease::Linear).is_err(), "wrong type");
+    // add: every number moves, kept in range.
+    game.add_property(id, prop("color"), [0.5, 0.5, 2.0, 0.0]).unwrap();
+    assert_eq!(get(&game, "a", "color"), v3(0.6, 0.7, 1.0));
+    assert!(game.add_property(id, prop("kill"), [1.0; 4]).is_err(), "switches can't be added to");
     let shapeless = world("object s\n  spawner 1 1 s\n");
     let err = shapeless.property(shapeless.find("s").unwrap(), prop("color")).unwrap_err();
     assert!(err.contains("has no shape"), "{err}");
@@ -182,7 +190,7 @@ fn every_settable_property_reads_back_what_was_set() {
 
 #[test]
 fn a_tween_is_exact_at_every_step_for_each_ease() {
-    for (ease, mid) in [("linear", 2.0), ("smooth", 2.0), ("in", 1.0), ("out", 3.0)] {
+    for (ease, mid) in [("linear", 2.0), ("in-out", 2.0), ("in", 1.0), ("out", 3.0)] {
         // 4 m up over 1 s (60 steps): halfway along, each ease is here.
         let mut game =
             world(&format!("object door\n  shape box\n  at 0 0 0\n  on event go set object self at 0 4 0 1 {ease}\n"));
@@ -324,7 +332,7 @@ fn spawn_names_copies_places_them_and_reuses_freed_slots_last_freed_first() {
     assert_eq!(at(&game, "crate #1"), Vec3::new(0.0, 5.0, 0.0), "where the template is");
     assert_eq!(at(&game, "crate #2"), Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(at(&game, "crate #3"), Vec3::new(7.0, 1.0, 7.0), "where the marker is");
-    assert_eq!(get(&game, "crate #3", "color"), Value::Vec3(Vec3::new(1.0, 0.0, 0.0)), "its spawned rule ran");
+    assert_eq!(get(&game, "crate #3", "color"), v3(1.0, 0.0, 0.0), "its spawned rule ran");
     // Free a's slot, then b's: the next copies take b's slot, then a's.
     let (a, b) = (game.find("a").unwrap(), game.find("b").unwrap());
     game.destroy(a);
@@ -350,7 +358,7 @@ fn destroy_waits_for_the_end_of_the_step_and_takes_what_is_attached() {
     );
     let mut p = player_at(0.0, 50.0);
     wait(&mut game, &mut p, 1);
-    assert_eq!(get(&game, "hub", "parent"), Value::Text("wheel".into()));
+    assert_eq!(get(&game, "hub", "parent"), Value::Name("wheel".into()));
     let events = step_at(&mut game, &mut p, 0.0, 0.0);
     assert_eq!(
         fired(&game),
@@ -373,7 +381,7 @@ fn an_attached_object_keeps_its_place_and_follows_movers_and_spinners() {
     );
     let mut p = player_at(0.0, 50.0);
     let turns = |game: &Game| match (get(game, "rim", "turn"), get(game, "wheel", "turn")) {
-        (Value::Vec3(rim), Value::Vec3(wheel)) => rim.y - wheel.y,
+        (Value::Numbers(rim), Value::Numbers(wheel)) => rim[1] - wheel[1],
         _ => panic!(),
     };
     wait(&mut game, &mut p, 1);
@@ -387,13 +395,13 @@ fn an_attached_object_keeps_its_place_and_follows_movers_and_spinners() {
     // The rim keeps 1 m from the spinning wheel's centre and turns with it.
     let rim = at(&game, "rim") - Vec3::new(2.0, 0.0, 0.0);
     assert!((rim.length() - 1.0).abs() < 1e-4 && rim.x < 0.99, "it went round: {rim:?}");
-    assert!((turns(&game) - turned).abs() < 1e-4, "it turns as the wheel does");
+    assert!((turns(&game) - turned).abs() < 6e-3, "it turns as the wheel does (degrees)");
     game.emit_event("off", None);
     wait(&mut game, &mut p, 1);
     let left = at(&game, "lamp");
     wait(&mut game, &mut p, 10);
     assert_eq!(at(&game, "lamp"), left, "detached, it stays");
-    assert_eq!(get(&game, "lamp", "parent"), Value::Text("none".into()));
+    assert_eq!(get(&game, "lamp", "parent"), Value::Name("none".into()));
     // No loops.
     let (cart, lamp) = (game.find("cart").unwrap(), game.find("lamp").unwrap());
     game.attach(lamp, cart).unwrap();
@@ -483,8 +491,7 @@ impl Listener for Painter {
         self.0.borrow_mut().push(game.event_text(event));
         if event.kind == EventKind::Custom("ping".into()) {
             let id = event.other.unwrap();
-            let red = Value::Vec3(Vec3::new(1.0, 0.0, 0.0));
-            game.set_property(id, props::find("color").unwrap(), red, 0.5, Ease::Out).unwrap();
+            game.set_property(id, ObjectValue::Color, v3(1.0, 0.0, 0.0), 0.5, Ease::Out).unwrap();
             game.emit_event("pong", Some(id));
         }
     }
@@ -503,7 +510,7 @@ fn a_listener_hears_every_event_after_the_rules_and_can_change_the_world() {
     assert_eq!(*heard.borrow(), ["event ping", "start", "event pong"], "sent before the step, so first");
     assert_eq!(game.events()[2].depth, 1, "what the listener caused is one deeper");
     wait(&mut game, &mut p, 30);
-    assert_eq!(get(&game, "a", "color"), Value::Vec3(Vec3::new(1.0, 0.0, 0.0)));
+    assert_eq!(get(&game, "a", "color"), v3(1.0, 0.0, 0.0));
 }
 
 #[test]
@@ -536,4 +543,35 @@ fn a_level_without_rules_records_nothing_and_steps_as_before() {
     let events = step_at(&mut game, &mut p, 0.0, 0.0);
     assert_eq!(events, ["collected coin"]);
     assert!(game.events().is_empty() && game.rules.tweens.is_empty() && game.rules.linked.is_empty());
+}
+
+#[test]
+fn bindings_and_touches_run_object_commands_without_any_on_line() {
+    use crate::control::bind::Button;
+    let mut game = world(
+        "bind e spawn crate at 0 3 0\nbind wheel add object door at 0 0.5 0\nbind r destroy door\n\
+         object door\n  shape box\n  at 0 0 -9\nobject pad\n  shape box\n  at 0 1 0\n  size 0.5\n  \
+         set object self color 1 0 0\n  set object door visible off\nobject crate\n  shape box\n  template\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    fn press(game: &mut Game, p: &mut Player, f: &dyn Fn(&mut Input)) -> Vec<String> {
+        let mut input = Input::default();
+        f(&mut input);
+        p.camera.position = Vec3::new(0.0, 1.0, 50.0);
+        advance(p, game, &input, &mut RenderSettings::default()).iter().map(|e| e.to_string()).collect()
+    }
+    let events = press(&mut game, &mut p, &|i| i.bound_down = Button::from_name("e").unwrap().bit());
+    assert_eq!(events, ["spawned crate #1"]);
+    assert_eq!(at(&game, "crate #1"), Vec3::new(0.0, 3.0, 0.0));
+    press(&mut game, &mut p, &|i| i.wheel = 3);
+    assert_eq!(at(&game, "door"), Vec3::new(0.0, 1.5, -9.0), "three notches, scaled like a camera's add");
+    // Touching the pad runs its own set lines: self is the pad.
+    let events = step_at(&mut game, &mut p, 0.0, 0.0);
+    assert!(events.iter().any(|e| e == "pad ran set object self color 1 0 0"), "{events:?}");
+    assert_eq!(get(&game, "pad", "color"), v3(1.0, 0.0, 0.0));
+    assert_eq!(get(&game, "door", "visible"), Value::Switch(false));
+    let events = press(&mut game, &mut p, &|i| i.bound_down = Button::from_name("r").unwrap().bit());
+    assert_eq!(events, ["destroyed door"]);
+    assert!(game.find("door").is_none());
+    assert!(game.moved_by_rules().iter().any(|n| n == "door"), "what commands change is left out of the still world");
 }

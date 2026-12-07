@@ -35,7 +35,7 @@ object button
   size 1 0.4 1
   color 0.2 0.6 0.9
   shiny 0.6 40
-  on touched set object door at 0 4.6 -2 1.5 smooth
+  on touched set object door at 0 4.6 -2 1.5 in-out
   on touched set object self color 0.9 0.8 0.2
 
 object door

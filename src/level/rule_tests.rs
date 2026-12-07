@@ -14,7 +14,7 @@ on event open set object door turn 0 90 0 0.5 in
 
 object cart
   shape box
-  on touched set object self at 0 1 -3.25 2 smooth
+  on touched set object self at 0 1 -3.25 2 in-out
   on touched set object Red Door color 1 0 0
   on left set object self visible off
   on finished at set object self spin 0 1 0
@@ -25,12 +25,12 @@ object door
   on collected destroy self
   on destroyed spawn crate at self
   on spawned detach other
-  on event open remove cart
+  on event open destroy cart
   on start start door
 
 object Red Door
   shape box
-  on touched camera follow
+  on touched add object self turn 0 15 0
   on touched set object Red Door solid off
 
 object crate
@@ -52,22 +52,22 @@ fn every_rule_line_reads_and_writes_back_the_same_bytes() {
     let cart = level.find("cart").unwrap();
     let Property::On(rule) = &cart.properties[1].value else { panic!("an on line") };
     assert_eq!(rule.when, When::Touched);
-    let Command::Set { target, prop, value, seconds, ease } = &rule.command else { panic!("a set") };
-    assert_eq!(*target, Target::This);
-    assert_eq!(crate::game::props::PROPS[*prop].name, "at");
-    assert_eq!(*value, crate::game::props::Value::Vec3(Vec3::new(0.0, 1.0, -3.25)));
-    assert_eq!((*seconds, *ease), (Some(2.0), Some(crate::game::Ease::Smooth)));
+    use crate::control::command::{Command, Ease, ObjectValue, Value};
+    let Command::SetObject { name, prop, value, seconds, ease } = &rule.command else { panic!("a set") };
+    assert_eq!((name.as_str(), *prop), ("self", ObjectValue::At));
+    assert_eq!(*value, Value::numbers(&[0.0, 1.0, -3.25]));
+    assert_eq!((*seconds, *ease), (2.0, Ease::InOut));
     let Property::On(named) = &cart.properties[2].value else { panic!("an on line") };
-    assert!(matches!(&named.command, Command::Set { target: Target::Named(n), .. } if n == "Red Door"));
+    assert!(matches!(&named.command, Command::SetObject { name, .. } if name == "Red Door"));
 }
 
 #[test]
 fn rule_words_ignore_case_and_names_end_at_the_property() {
-    let text = "lumel level 1\nobject Big Door\n  shape box\n  ON TOUCHED SET OBJECT big door AT 1 2 3 0.5 SMOOTH\n";
+    let text = "lumel level 1\nobject Big Door\n  shape box\n  ON TOUCHED SET OBJECT big door AT 1 2 3 0.5 IN-OUT\n";
     let (level, problems) = parse(text);
     assert_eq!(problems, []);
     let rule = level.objects[0].get(|p| if let Property::On(r) = p { Some(r.clone()) } else { None }).unwrap();
-    assert_eq!(rule.to_string(), "touched set object big door at 1 2 3 0.5 smooth");
+    assert_eq!(rule.to_string(), "touched set object big door at 1 2 3 0.5 in-out");
     // A name ends at the first property word: "my at home" reads as "my", then at with "home".
     let text = "lumel level 1\nobject my at home\n  shape box\n  on touched set object my at home 1 2 3\n";
     let problems = parse(text).1;
@@ -83,10 +83,12 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         ("on touched set object door at 1 2", "syntax", "at X Y Z"),
         ("on touched set object door visible off 2", "syntax", "drop the seconds"),
         ("on touched set object door name x", "syntax", "set one of"),
-        ("on touched set object door at 1 2 3 1 bouncy", "syntax", "linear, smooth, in or out"),
-        ("on touched set object door at 1 2 3 9999", "out_of_range", "from 0 to 3600"),
-        ("on touched set light door at 1 2 3", "syntax", "set object NAME"),
-        ("on touched jump door", "syntax", "set, spawn, destroy"),
+        ("on touched set object door at 1 2 3 1 bouncy", "syntax", "linear, in, out or in-out"),
+        ("on touched set object door at 1 2 3 9999", "out_of_range", "0 to 600"),
+        ("on touched set light door at 1 2 3", "syntax", "camera|object NAME"),
+        ("on touched jump door", "syntax", "set, add, play-track"),
+        ("on touched use-camera nowhere", "missing_camera", "camera line"),
+        ("on touched set object self at 1 2 3 1", "", ""),
         ("on touched", "syntax", "after the event"),
         ("on hovered destroy door", "syntax", "touched, left"),
         ("on finished colour destroy door", "unknown_property", "did you mean color?"),
@@ -94,12 +96,16 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         ("on touched spawn at 1 2 3", "syntax", "spawn TEMPLATE"),
         ("on touched destroy ghost", "missing_object", "name of an object"),
         ("on timer nope destroy door", "missing_timer", "timer nope SECONDS"),
-        ("on touched destroy other", "syntax", "spawned, destroyed or event"),
-        ("on touched emit two words", "syntax", "emit NAME"),
+        ("on touched destroy other", "syntax", "on spawned"),
+        ("on touched emit two words", "syntax", "emit EVENT"),
     ];
     for (line, kind, fix) in cases {
         let text = format!("lumel level 1\nobject door\n  shape box\nobject thing\n  shape box\n  {line}\n");
         let problems = parse(&text).1;
+        if kind.is_empty() {
+            assert!(problems.is_empty(), "{line}: {problems:?}");
+            continue;
+        }
         let p = problems.iter().find(|p| p.line == 6 && p.error).unwrap_or_else(|| panic!("{line}: {problems:?}"));
         assert_eq!(p.kind, *kind, "{line}: {p:?}");
         assert!(p.fix.contains(fix) || p.what.contains(fix), "{line}: {p:?}");
@@ -111,10 +117,17 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         ("on start destroy self", "syntax", true),
         ("on touched destroy door", "syntax", true),
         ("timer lonely 1", "unused_timer", false),
+        ("bind e destroy self", "syntax", true),
+        ("bind e destroy ghost", "missing_object", true),
+        ("bind wheel add object door at 0 0.1 0", "", false),
     ];
     for (lines, kind, error) in file {
         let text = format!("lumel level 1\n{lines}\nobject door\n  shape box\n");
         let problems = parse(&text).1;
+        if kind.is_empty() {
+            assert!(problems.is_empty(), "{lines}: {problems:?}");
+            continue;
+        }
         assert!(problems.iter().any(|p| p.kind == *kind && p.error == *error), "{lines}: {problems:?}");
     }
     let late = parse("lumel level 1\nobject door\n  shape box\ntimer t 1\n").1;

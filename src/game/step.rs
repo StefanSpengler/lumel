@@ -193,7 +193,7 @@ impl Game {
             }
             for command in commands {
                 // `check` makes sure what it names is there; a world without it ignores it.
-                if self.run(&command).is_ok() {
+                if self.run_in(&command, Some(id), None).is_ok() {
                     events.push(Event::Ran { by: name.clone(), command: command.to_string() });
                 }
             }

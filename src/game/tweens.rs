@@ -12,51 +12,15 @@
 //! and sliding objects already do. Only the drawn scene changes there; the
 //! world itself changes only in the step.
 
-use super::props::{Value, PROPS};
+use super::props::{mix, row, ObjectValue, Value};
 use super::{Game, ObjectId};
-
-/// How a tween moves from its start to its end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ease {
-    /// The same speed all the way.
-    Linear,
-    /// Starts and ends gently (smoothstep).
-    Smooth,
-    /// Starts slowly (quadratic).
-    In,
-    /// Ends slowly (quadratic).
-    Out,
-}
-
-impl Ease {
-    pub const ALL: [Ease; 4] = [Ease::Linear, Ease::Smooth, Ease::In, Ease::Out];
-
-    pub fn name(self) -> &'static str {
-        ["linear", "smooth", "in", "out"][self as usize]
-    }
-
-    pub fn from_name(name: &str) -> Option<Ease> {
-        Ease::ALL.into_iter().find(|e| e.name().eq_ignore_ascii_case(name))
-    }
-
-    /// How far along at `u` of the time (0 to 1; 0 and 1 map to themselves exactly).
-    pub fn apply(self, u: f32) -> f32 {
-        let u = u.clamp(0.0, 1.0);
-        match self {
-            Ease::Linear => u,
-            Ease::Smooth => u * u * (3.0 - 2.0 * u),
-            Ease::In => u * u,
-            Ease::Out => 1.0 - (1.0 - u) * (1.0 - u),
-        }
-    }
-}
+pub use crate::control::command::Ease;
 
 /// A property of one object on its way to a value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tween {
     pub id: ObjectId,
-    /// Index into [`PROPS`].
-    pub prop: usize,
+    pub prop: ObjectValue,
     /// The step it was made in (its value then is `from`).
     pub start: u64,
     /// Steps it takes (at least 1).
@@ -76,7 +40,7 @@ impl Tween {
     pub fn at(&self, step: u64, fraction: f32) -> Value {
         let done = (step as f32 - self.start as f32 + fraction) / self.steps as f32;
         let t = if step >= self.end() { 1.0 } else { self.ease.apply(done) };
-        Value::mix(&self.from, &self.to, t).expect("only blending properties get tweens")
+        mix(&self.from, &self.to, t).expect("only blending properties get tweens")
     }
 }
 
@@ -86,7 +50,7 @@ impl Game {
     pub(super) fn tween(
         &mut self,
         id: ObjectId,
-        prop: usize,
+        prop: ObjectValue,
         to: Value,
         seconds: f32,
         ease: Ease,
@@ -99,8 +63,8 @@ impl Game {
         if steps == 0 {
             return self.put(id, prop, &to);
         }
-        if !PROPS[prop].kind.blends() {
-            return Err(format!("{} is on or off, so it can't change over time", PROPS[prop].name));
+        if !prop.blends() {
+            return Err(format!("{} is on or off, so it can't change over time", prop.name()));
         }
         let from = self.property_now(id, prop)?;
         let tween = Tween { id, prop, start: self.steps, steps, from, to, ease };
@@ -145,7 +109,7 @@ impl Game {
         }
         let blend = blend.clamp(0.0, 1.0);
         for t in &self.rules.tweens {
-            let Some(look) = PROPS[t.prop].blend else { continue };
+            let Some(look) = row(t.prop).blend else { continue };
             let Some(&i) = self.drawn.get(t.id.index as usize) else { continue };
             if let Some(o) = self.scene.objects.get_mut(i as usize).filter(|_| i != super::rules::NOT_DRAWN) {
                 look(o, &t.at(self.steps.saturating_sub(1), blend), time);

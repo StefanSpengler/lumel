@@ -11,10 +11,22 @@
 //!                                              by wheel notches or mouse counts)
 //! play-track NAME                              start a level's track from its beginning
 //! stop-track NAME                              stop it where it is (its values stay)
+//! set object NAME PROPERTY VALUE... [SECONDS [EASE]]   EASE: linear (default), in, out, in-out
+//! add object NAME PROPERTY AMOUNT...
+//! spawn TEMPLATE [at X Y Z | at NAME]          a copy, "TEMPLATE #N", now (at the template's place)
+//! destroy NAME                                 it goes at the end of the step, and all attached to it
+//! attach NAME to PARENT   detach NAME          it follows PARENT, keeping where it is now
+//! start NAME   stop NAME                       its mover slides on or stops
+//! use-camera CAMERA                            that camera goes live
+//! emit EVENT                                   sends EVENT to every `on event EVENT` line
 //! ```
 //!
-//! THING is `camera` for now; the form is "set PROPERTY of THING" so
-//! objects, sound and light can take the same lines later. Camera
+//! THING is `camera` or `object`; the form is "set PROPERTY of THING" so
+//! sound and light can take the same lines later. Object properties are
+//! [`ObjectValue`] (`object_value.rs`); an object's NAME (any number of
+//! words) ends at the first word that is one of them. In an object's own
+//! lines (`on ...`, or a command touching it runs) NAME may be `self`, and
+//! in a rule whose event has a cause, `other` (`level::rules`). Camera
 //! properties ([`CameraValue`]): fov (degrees), distance, offset RIGHT UP
 //! BACK, rotate YAW PITCH ROLL (degrees), at X Y Z, look X Y Z, smooth,
 //! collide, ease-out, hold, fade-near, target NAME|player, look-at NAME,
@@ -50,7 +62,45 @@ pub enum Command {
     },
     PlayTrack(String),
     StopTrack(String),
+    /// Object `name`'s `prop` becomes `value`, blended over `seconds` with `ease` (0: now).
+    SetObject {
+        name: String,
+        prop: ObjectValue,
+        value: Value,
+        seconds: f32,
+        ease: Ease,
+    },
+    /// A number property of object `name` goes up by `amount` (kept in range).
+    AddObject {
+        name: String,
+        prop: ObjectValue,
+        amount: Numbers,
+    },
+    Spawn {
+        template: String,
+        at: Option<Place>,
+    },
+    Destroy(String),
+    Attach {
+        child: String,
+        parent: String,
+    },
+    Detach(String),
+    Start(String),
+    Stop(String),
+    UseCamera(String),
+    Emit(String),
 }
+
+/// Where `spawn` puts a copy.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Point([f32; 3]),
+    /// Where that object is now.
+    Object(String),
+}
+
+pub use super::object_value::{Ease, ObjectValue};
 
 /// The kind of thing a `set` or `add` changes (the word after it). Only
 /// cameras now; objects, sound and light join here with their own property
@@ -137,7 +187,20 @@ pub enum Shape {
 }
 
 /// The keywords that start a command.
-pub const KEYWORDS: [&str; 4] = ["set", "add", "play-track", "stop-track"];
+pub const KEYWORDS: [&str; 12] = [
+    "set",
+    "add",
+    "play-track",
+    "stop-track",
+    "spawn",
+    "destroy",
+    "attach",
+    "detach",
+    "start",
+    "stop",
+    "use-camera",
+    "emit",
+];
 
 /// Longest blend a `set` takes, in seconds.
 pub const MAX_SECONDS: f32 = 600.0;
@@ -294,6 +357,16 @@ impl Command {
             Command::Add { .. } => "add",
             Command::PlayTrack(_) => "play-track",
             Command::StopTrack(_) => "stop-track",
+            Command::SetObject { .. } => "set",
+            Command::AddObject { .. } => "add",
+            Command::Spawn { .. } => "spawn",
+            Command::Destroy(_) => "destroy",
+            Command::Attach { .. } => "attach",
+            Command::Detach(_) => "detach",
+            Command::Start(_) => "start",
+            Command::Stop(_) => "stop",
+            Command::UseCamera(_) => "use-camera",
+            Command::Emit(_) => "emit",
         }
     }
 
@@ -335,14 +408,20 @@ impl Command {
         match keyword.as_str() {
             "play-track" => return one_name("play-track").map(Command::PlayTrack),
             "stop-track" => return one_name("stop-track").map(Command::StopTrack),
+            "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("object")) => {
+                return super::object_command::set_or_add(&keyword, &args[1..]);
+            }
             "set" | "add" => {}
+            "spawn" | "destroy" | "attach" | "detach" | "start" | "stop" | "use-camera" | "emit" => {
+                return super::object_command::parse(&keyword, args);
+            }
             other => {
                 let what = format!("'{other}' is not a command");
                 return Err(wrong("syntax", what, format!("start with one of: {}", KEYWORDS.join(", "))));
             }
         }
         let usage = format!(
-            "write {keyword} camera NAME PROPERTY VALUE...{}",
+            "write {keyword} camera|object NAME PROPERTY VALUE...{}",
             if keyword == "set" { " [SECONDS]" } else { "" }
         );
         let [thing, name, prop, rest @ ..] = args else {
@@ -350,7 +429,7 @@ impl Command {
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(thing));
         let Some(kind) = kind else {
-            return Err(wrong("syntax", format!("{keyword} can change a camera, not '{thing}'"), usage));
+            return Err(wrong("syntax", format!("{keyword} can change a camera or an object, not '{thing}'"), usage));
         };
         let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
         let prop = CameraValue::from_name(prop).ok_or_else(|| {
@@ -384,7 +463,7 @@ impl Command {
     pub fn parse_line(line: &str) -> Result<Command, Wrong> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let Some((keyword, args)) = words.split_first() else {
-            return Err(wrong("syntax", "the command is empty", "write set, add, play-track or stop-track"));
+            return Err(wrong("syntax", "the command is empty", format!("start with one of: {}", KEYWORDS.join(", "))));
         };
         Command::parse(keyword, args)
     }
@@ -405,6 +484,7 @@ impl std::fmt::Display for Command {
             }
             Command::PlayTrack(t) => write!(f, "play-track {t}"),
             Command::StopTrack(t) => write!(f, "stop-track {t}"),
+            other => super::object_command::write(other, f),
         }
     }
 }

@@ -1,0 +1,448 @@
+//! Object properties a command can read or change, beside the cameras'
+//! [`CameraValue`](super::command::CameraValue) and in the same shape: a
+//! name, the values it takes (each number's range), how a line writes it,
+//! and what it means. This is the one list of object properties: `set
+//! object` and `add object` commands and their blends, the game's API and
+//! its table of how each is read and changed (`game::props`), `inspect`,
+//! `expect object` in play scripts, `check` ("did you mean") and `lumel help
+//! level` all read it. Names are the level file's own words (`at`, `turn`,
+//! `size`...), and values are written as there (angles in degrees, colors 0
+//! to 1, switches on/off).
+//!
+//! # How to add a property
+//!
+//! 1. A variant here, its row in `INFO` (same order as [`ObjectValue::ALL`]).
+//! 2. Its row in `game::prop_table` (how it is read and set, and what else
+//!    changes with it); a missing row stops the game from compiling.
+//! 3. `every_field_is_a_property_or_says_why_not` (`game/rule_tests.rs`)
+//!    names every field of an object; list the new field there.
+
+use super::command::{Numbers, Shape, Value, Wrong};
+
+/// An object property commands can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ObjectValue {
+    Name,
+    At,
+    Turn,
+    Size,
+    Color,
+    Shiny,
+    Reflect,
+    Shadow,
+    Visible,
+    Solid,
+    SeeThrough,
+    Spin,
+    Collectible,
+    Kill,
+    Parent,
+}
+
+/// What a property takes and means.
+struct Info {
+    name: &'static str,
+    /// Each number's range (`lo`, `hi`); one entry covers all; none for a name or a switch.
+    ranges: &'static [(f32, f32)],
+    count: usize,
+    /// Numbers must be above `lo`, not equal to it (sizes).
+    above: bool,
+    settable: bool,
+    form: &'static str,
+    meaning: &'static str,
+    /// Words people try for it (only for "did you mean").
+    also: &'static [&'static str],
+}
+
+const FAR: f32 = 100_000.0;
+const SWITCH: &[(f32, f32)] = &[];
+
+#[allow(clippy::too_many_arguments)]
+const fn info(
+    name: &'static str,
+    count: usize,
+    ranges: &'static [(f32, f32)],
+    settable: bool,
+    form: &'static str,
+    meaning: &'static str,
+    also: &'static [&'static str],
+) -> Info {
+    Info { name, ranges, count, above: false, settable, form, meaning, also }
+}
+
+const INFO: [Info; 15] = [
+    info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
+    info(
+        "at",
+        3,
+        &[(-FAR, FAR)],
+        true,
+        "at X Y Z",
+        "where its centre is now (a mover's slide moves with it)",
+        &["position", "pos", "place", "location", "move"],
+    ),
+    info(
+        "turn",
+        3,
+        &[(-1.0e6, 1.0e6)],
+        true,
+        "turn X Y Z",
+        "rotation now in degrees about X, Y and Z (a spin goes on from it)",
+        &["rotation", "rotate", "angle", "angles", "orientation"],
+    ),
+    Info {
+        above: true,
+        ..info(
+            "size",
+            3,
+            &[(0.0, 10_000.0)],
+            true,
+            "size X Y Z",
+            "scale along X, Y and Z (a box is 1 m a side)",
+            &["scale", "scaling", "dimensions"],
+        )
+    },
+    info(
+        "color",
+        3,
+        &[(0.0, 1.0)],
+        true,
+        "color R G B",
+        "base color, each 0 to 1 (a checker's first color; multiplies a texture)",
+        &["colour", "tint", "rgb"],
+    ),
+    info(
+        "shiny",
+        2,
+        &[(0.0, 100.0), (1.0, 10_000.0)],
+        true,
+        "shiny STRENGTH POWER",
+        "the sun's highlight: strength 0 to 100, power 1 to 10000",
+        &["specular", "shininess", "gloss"],
+    ),
+    info(
+        "reflect",
+        1,
+        &[(0.0, 1.0)],
+        true,
+        "reflect AMOUNT",
+        "how much it mirrors the sky, 0 to 1",
+        &["reflectivity", "mirror"],
+    ),
+    info("shadow", 0, SWITCH, true, "shadow on|off", "whether it casts a shadow", &["shadows", "casts-shadow"]),
+    info(
+        "visible",
+        0,
+        SWITCH,
+        true,
+        "visible on|off",
+        "whether it is drawn (a hidden object is still solid and touched)",
+        &["hidden", "show", "hide", "shown", "draw"],
+    ),
+    info(
+        "solid",
+        0,
+        SWITCH,
+        true,
+        "solid on|off",
+        "whether a walking player collides with it (on: as its level shape, or its turned box)",
+        &["collide", "collides", "collision"],
+    ),
+    info(
+        "see-through",
+        0,
+        SWITCH,
+        true,
+        "see-through on|off",
+        "cameras look through it and never pull in for it",
+        &["seethrough", "transparent"],
+    ),
+    info(
+        "spin",
+        3,
+        &[(-100.0, 100.0)],
+        true,
+        "spin X Y Z",
+        "radians a second about each axis (its turn now stays where it is)",
+        &["spinning", "angular", "rotate-speed"],
+    ),
+    info(
+        "collectible",
+        0,
+        SWITCH,
+        true,
+        "collectible on|off",
+        "touching it scores 1 and removes it",
+        &["collect", "pickup", "coin"],
+    ),
+    info(
+        "kill",
+        0,
+        SWITCH,
+        true,
+        "kill on|off",
+        "touching it sends the player back to the start",
+        &["deadly", "hurt", "lava"],
+    ),
+    info(
+        "parent",
+        0,
+        SWITCH,
+        false,
+        "parent",
+        "the object it is attached to, or none (read-only: attach and detach change it)",
+        &["attached", "attached-to", "owner"],
+    ),
+];
+
+impl ObjectValue {
+    pub const ALL: [ObjectValue; 15] = [
+        ObjectValue::Name,
+        ObjectValue::At,
+        ObjectValue::Turn,
+        ObjectValue::Size,
+        ObjectValue::Color,
+        ObjectValue::Shiny,
+        ObjectValue::Reflect,
+        ObjectValue::Shadow,
+        ObjectValue::Visible,
+        ObjectValue::Solid,
+        ObjectValue::SeeThrough,
+        ObjectValue::Spin,
+        ObjectValue::Collectible,
+        ObjectValue::Kill,
+        ObjectValue::Parent,
+    ];
+
+    fn info(self) -> &'static Info {
+        &INFO[self as usize]
+    }
+
+    pub fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    pub fn from_name(name: &str) -> Option<ObjectValue> {
+        ObjectValue::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(name))
+    }
+
+    /// The values it takes (the widest range of its numbers; [`ObjectValue::check`] has each one's).
+    pub fn shape(self) -> Shape {
+        let i = self.info();
+        match (i.count, self) {
+            (0, ObjectValue::Name | ObjectValue::Parent) => Shape::Name { many: false },
+            (0, _) => Shape::Switch,
+            (count, _) => {
+                let lo = i.ranges.iter().map(|r| r.0).fold(f32::INFINITY, f32::min);
+                let hi = i.ranges.iter().map(|r| r.1).fold(f32::NEG_INFINITY, f32::max);
+                Shape::Numbers { count, lo, hi }
+            }
+        }
+    }
+
+    /// How many numbers it holds (0 for a name or a switch).
+    pub fn count(self) -> usize {
+        self.info().count
+    }
+
+    /// Whether commands can change it (`name` and `parent` are read-only).
+    pub fn settable(self) -> bool {
+        self.info().settable
+    }
+
+    /// Whether it can blend over time (numbers can; switches and names switch at once).
+    pub fn blends(self) -> bool {
+        self.count() > 0
+    }
+
+    /// How a line writes it, for help and errors ("at X Y Z").
+    pub fn form(self) -> &'static str {
+        self.info().form
+    }
+
+    /// What it means, for `lumel help level`.
+    pub fn meaning(self) -> &'static str {
+        self.info().meaning
+    }
+
+    /// The range of number `i`: (lo, hi, above lo only).
+    pub fn range(self, i: usize) -> (f32, f32, bool) {
+        let i_ = self.info();
+        let (lo, hi) = i_.ranges[i.min(i_.ranges.len() - 1)];
+        (lo, hi, i_.above)
+    }
+
+    /// `None` if `value` is of its kind and in its range, else what is wrong.
+    pub fn check(self, value: &Value) -> Option<String> {
+        let fits = matches!(
+            (self.shape(), value),
+            (Shape::Numbers { .. }, Value::Numbers(_))
+                | (Shape::Switch, Value::Switch(_))
+                | (Shape::Name { .. }, Value::Name(_))
+        );
+        if !fits {
+            return Some(format!("{} takes {}", self.name(), self.form()));
+        }
+        let Value::Numbers(n) = value else { return None };
+        for (i, v) in n[..self.count()].iter().enumerate() {
+            let (lo, hi, above) = self.range(i);
+            let inside = *v <= hi && if above { *v > lo } else { *v >= lo };
+            if !v.is_finite() || !inside {
+                let from = if above { "above" } else { "from" };
+                return Some(format!("{} {v} is out of range (use a value {from} {lo} to {hi})", self.name()));
+            }
+        }
+        None
+    }
+
+    /// Reads its value from exactly its words, each number checked against its range.
+    pub fn read(self, words: &[&str]) -> Result<Value, Wrong> {
+        self.read_checked(words, true)
+    }
+
+    /// Reads its value; numbers checked against their ranges only if `ranged`
+    /// (an amount to add may be anything; the sum is kept in range).
+    pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
+        let usage = || ("syntax", format!("{} needs other values", self.name()), format!("write {}", self.form()));
+        let value = match self.shape() {
+            Shape::Numbers { count, .. } => {
+                if words.len() != count {
+                    return Err(usage());
+                }
+                let mut v: Numbers = [0.0; 4];
+                for (slot, w) in v.iter_mut().zip(words) {
+                    *slot = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(usage)?;
+                }
+                Value::Numbers(v)
+            }
+            Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("on") => Value::Switch(true),
+            Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("off") => Value::Switch(false),
+            Shape::Name { .. } if !words.is_empty() => Value::Name(words.join(" ")),
+            _ => return Err(usage()),
+        };
+        match self.check(&value).filter(|_| ranged) {
+            Some(what) => Err(("out_of_range", what, format!("write {}", self.form()))),
+            None => Ok(value),
+        }
+    }
+
+    /// The text of its value, as commands write it (reads back to the same bits).
+    pub fn text(self, value: &Value) -> String {
+        match value {
+            Value::Numbers(v) => v[..self.count()].iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(" "),
+            Value::Name(name) => name.clone(),
+            Value::Switch(on) => (if *on { "on" } else { "off" }).into(),
+        }
+    }
+
+    /// The property most like `word`: one it is also called, or one a typo or
+    /// two away; `None` if nothing is close.
+    pub fn closest(word: &str) -> Option<ObjectValue> {
+        let word = word.to_ascii_lowercase();
+        let words = ObjectValue::ALL
+            .into_iter()
+            .flat_map(|p| [p.name()].into_iter().chain(p.info().also.iter().copied()).map(move |w| (p, w)));
+        let (best, cost) = words.map(|(p, w)| (p, edits(&word, w))).min_by_key(|(_, c)| *c)?;
+        (cost <= 2.min(word.len().saturating_sub(1))).then_some(best)
+    }
+
+    /// The fix for an unknown property `word`: "did you mean X?" and every name.
+    pub fn did_you_mean(word: &str) -> String {
+        let names = ObjectValue::ALL.map(|p| p.name()).join(", ");
+        match ObjectValue::closest(word) {
+            Some(p) => format!("did you mean {}? (properties: {names})", p.name()),
+            None => format!("use one of: {names}"),
+        }
+    }
+}
+
+/// How many single-letter changes turn `a` into `b` (Levenshtein).
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = (last + usize::from(ca != *cb)).min(row[j] + 1).min(here + 1);
+            last = here;
+        }
+    }
+    row[b.len()]
+}
+
+/// How a blend over time moves from its start to its end (`set object ... SECONDS EASE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ease {
+    /// The same speed all the way.
+    Linear,
+    /// Starts slowly (quadratic).
+    In,
+    /// Ends slowly (quadratic).
+    Out,
+    /// Starts and ends gently (smoothstep).
+    InOut,
+}
+
+impl Ease {
+    pub const ALL: [Ease; 4] = [Ease::Linear, Ease::In, Ease::Out, Ease::InOut];
+
+    pub fn name(self) -> &'static str {
+        ["linear", "in", "out", "in-out"][self as usize]
+    }
+
+    pub fn from_name(name: &str) -> Option<Ease> {
+        Ease::ALL.into_iter().find(|e| e.name().eq_ignore_ascii_case(name))
+    }
+
+    /// How far along at `u` of the time (0 to 1; 0 and 1 map to themselves exactly).
+    pub fn apply(self, u: f32) -> f32 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Ease::Linear => u,
+            Ease::InOut => u * u * (3.0 - 2.0 * u),
+            Ease::In => u * u,
+            Ease::Out => 1.0 - (1.0 - u) * (1.0 - u),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_property_reads_its_text_back_and_checks_its_range() {
+        for p in ObjectValue::ALL {
+            assert_eq!(ObjectValue::from_name(&p.name().to_uppercase()), Some(p));
+            assert!(p.form().starts_with(p.name()), "{}", p.form());
+            let words: Vec<&str> = match p.shape() {
+                Shape::Numbers { count, .. } => vec!["1"; count],
+                Shape::Switch => vec!["on"],
+                _ => vec!["a", "b"],
+            };
+            let value = p.read(&words).unwrap();
+            assert_eq!(p.text(&value), words.join(" "), "{}", p.name());
+        }
+        assert_eq!(ObjectValue::Size.read(&["0", "1", "1"]).unwrap_err().0, "out_of_range", "a size is above 0");
+        assert_eq!(ObjectValue::Shiny.read(&["1", "0.5"]).unwrap_err().0, "out_of_range", "power from 1");
+        assert!(ObjectValue::Shiny.read(&["100", "1"]).is_ok());
+        assert_eq!(ObjectValue::Color.read(&["1", "1"]).unwrap_err().0, "syntax");
+        assert!(ObjectValue::At.read_checked(&["1e9", "0", "0"], false).is_ok(), "amounts aren't ranged");
+        assert_eq!(ObjectValue::closest("position"), Some(ObjectValue::At));
+        assert_eq!(ObjectValue::closest("colr"), Some(ObjectValue::Color));
+        assert_eq!(ObjectValue::closest("banana"), None);
+        assert!(ObjectValue::did_you_mean("rotation").starts_with("did you mean turn?"));
+    }
+
+    #[test]
+    fn eases_start_and_end_exactly() {
+        for e in Ease::ALL {
+            assert_eq!(Ease::from_name(e.name()), Some(e));
+            assert_eq!((e.apply(0.0), e.apply(1.0)), (0.0, 1.0), "{e:?}");
+        }
+        assert_eq!(Ease::InOut.apply(0.5), 0.5);
+        assert!(Ease::In.apply(0.5) < 0.5 && Ease::Out.apply(0.5) > 0.5);
+    }
+}

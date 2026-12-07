@@ -485,4 +485,9 @@ fn every_ui_action_a_level_may_bind_is_one_the_ui_knows() {
     assert_eq!(read_action(&["jump"]).unwrap_err().0, "unknown_action");
     let set = read_action(&["set", "camera", "follow", "fov", "40", "0.5"]).unwrap();
     assert_eq!(set.to_string(), "set camera follow fov 40 0.5", "a UI button runs game commands too");
+    for words in
+        [&["spawn", "crate", "at", "0", "1", "0"][..], &["set", "object", "door", "visible", "off"], &["emit", "go"]]
+    {
+        assert_eq!(read_action(words).unwrap().to_string(), words.join(" "), "object commands too");
+    }
 }

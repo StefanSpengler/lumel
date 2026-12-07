@@ -28,8 +28,9 @@
 //! expect sound CUE [within N]   the cue started in this step, or in the last
 //!                       N steps (1 to 3600)
 //! expect silent         no voice is playing
-//! expect property NAME PROPERTY VALUE [TOLERANCE]   the object's property (the table
-//!                       in `game::props`) is VALUE, numbers within TOLERANCE (0.001)
+//! expect object NAME PROPERTY VALUE [TOLERANCE]   the object's property (`object_value`)
+//!                       is VALUE now, numbers within TOLERANCE (0.001); NAME ends at
+//!                       the first property name
 //! ```
 
 /// One thing a script expects.
@@ -56,18 +57,18 @@ pub enum Expect {
     CameraValue(String, super::command::CameraValue, super::command::Value),
     CameraDistance(f32, f32),
     TargetVisible,
-    /// The object's property (an index into `game::props::PROPS`) has the
-    /// value, each number within the tolerance if one is given (else 0.001).
-    Property {
+    /// The object's property has the value, each number within the
+    /// tolerance if one is given (else [`OBJECT_TOLERANCE`]).
+    Object {
         name: String,
-        prop: usize,
-        value: crate::game::props::Value,
+        prop: super::command::ObjectValue,
+        value: super::command::Value,
         tolerance: Option<f32>,
     },
 }
 
-/// How far a number may be from an `expect property` value without a tolerance.
-pub const PROPERTY_TOLERANCE: f32 = 0.001;
+/// How far a number may be from an `expect object` value without a tolerance.
+pub const OBJECT_TOLERANCE: f32 = 0.001;
 
 /// An [`Expect`] and the step it is checked at (0 = before the first frame).
 #[derive(Clone, Debug, PartialEq)]
@@ -100,9 +101,8 @@ impl std::fmt::Display for Expect {
             }
             Expect::CameraDistance(min, max) => write!(f, "expect camera-distance {min} {max}"),
             Expect::TargetVisible => write!(f, "expect target-visible"),
-            Expect::Property { name, prop, value, tolerance } => {
-                let p = &crate::game::props::PROPS[*prop];
-                write!(f, "expect property {name} {} {}", p.name, p.text(value))?;
+            Expect::Object { name, prop, value, tolerance } => {
+                write!(f, "expect object {name} {} {}", prop.name(), prop.text(value))?;
                 match tolerance {
                     Some(t) => write!(f, " {t}"),
                     None => Ok(()),
@@ -118,7 +118,7 @@ impl Expect {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
                      camera-distance MIN MAX, target-visible, sound CUE [within N], silent \
-                     or property NAME PROPERTY VALUE [TOLERANCE]";
+                     or object NAME PROPERTY VALUE [TOLERANCE]";
         let Some((what, rest)) = args.split_first() else { return Err(usage.into()) };
         Ok(match (what.to_ascii_lowercase().as_str(), rest) {
             ("score", [n]) => {
@@ -168,37 +168,40 @@ impl Expect {
                 }
             }
             ("target-visible", []) => Expect::TargetVisible,
-            ("property", words) if !words.is_empty() => property(words)?,
+            ("object", words) if !words.is_empty() => object(words)?,
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
 }
 
-/// The words after `expect property`: `NAME PROP VALUE [TOLERANCE]`; the name
+/// The words after `expect object`: `NAME PROP VALUE [TOLERANCE]`; the name
 /// ends at the first word that is a property's name.
-fn property(words: &[&str]) -> Result<Expect, String> {
-    use crate::game::props;
-    let form = "expect property NAME PROPERTY VALUE [TOLERANCE]";
-    let Some(at) = words.iter().skip(1).position(|w| props::find(w).is_some()).map(|i| i + 1) else {
-        let guess = words.iter().rev().find(|w| props::closest(w).is_some()).copied().unwrap_or("");
-        return Err(format!("{form}: no property named ({})", props::did_you_mean(guess)));
+fn object(words: &[&str]) -> Result<Expect, String> {
+    use super::command::{ObjectValue, Shape};
+    let form = "expect object NAME PROPERTY VALUE [TOLERANCE]";
+    let Some(at) = words.iter().skip(1).position(|w| ObjectValue::from_name(w).is_some()).map(|i| i + 1) else {
+        let guess = words.iter().rev().find(|w| ObjectValue::closest(w).is_some()).copied().unwrap_or("");
+        return Err(format!("{form}: no property named ({})", ObjectValue::did_you_mean(guess)));
     };
-    let prop = props::find(words[at]).expect("found above");
-    let p = &props::PROPS[prop];
+    let prop = ObjectValue::from_name(words[at]).expect("found above");
     let rest = &words[at + 1..];
-    let count = p.kind.words().unwrap_or(rest.len());
+    let count = match prop.shape() {
+        Shape::Numbers { count, .. } => count,
+        Shape::Switch => 1,
+        _ => rest.len(),
+    };
     let tolerance = match rest.len().checked_sub(count) {
         Some(0) => None,
-        Some(1) if p.kind.blends() => {
+        Some(1) if prop.blends() => {
             let t = rest[count].parse::<f32>().ok().filter(|t| t.is_finite() && *t >= 0.0);
             Some(
                 t.ok_or_else(|| format!("{form}: the tolerance must be a number of 0 or more, got '{}'", rest[count]))?,
             )
         }
-        _ => return Err(format!("{form}: {} takes {}", p.name, p.form)),
+        _ => return Err(format!("{form}: {} takes {}", prop.name(), prop.form())),
     };
-    let value = p.read(&rest[..count]).map_err(|(_, what, fix)| format!("{form}: {what} ({fix})"))?;
-    Ok(Expect::Property { name: words[..at].join(" "), prop, value, tolerance })
+    let value = prop.read(&rest[..count]).map_err(|(_, what, fix)| format!("{form}: {what} ({fix})"))?;
+    Ok(Expect::Object { name: words[..at].join(" "), prop, value, tolerance })
 }
 
 #[cfg(test)]
@@ -230,11 +233,12 @@ mod tests {
             "expect camera ride target cart",
             "expect camera-distance 1.5 4",
             "expect target-visible",
-            "expect property red door at 0 3 -6",
-            "expect property lift color 1 0.5 0 0.01",
-            "expect property door visible off",
-            "expect property door turn 0 90 0 0.5",
-            "expect property lamp parent cart",
+            "expect object red door at 0 3 -6",
+            "expect object lift color 1 0.5 0 0.01",
+            "expect object door visible off",
+            "expect object door turn 0 90 0 0.5",
+            "expect object lamp parent cart",
+            "expect object lamp #1 parent moving cart",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -252,11 +256,12 @@ mod tests {
             (&["silent", "now"], "silent"),
             (&["camera-distance", "4", "1"], "MIN MAX in metres"),
             (&["camera"], "camera NAME"),
-            (&["property", "door", "position", "1", "2", "3"], "did you mean at"),
-            (&["property", "door", "at", "1", "2"], "at X Y Z"),
-            (&["property", "door", "color", "2", "0", "0"], "out of range"),
-            (&["property", "door", "visible", "on", "1"], "visible on|off"),
-            (&["property", "door", "at", "1", "2", "3", "-1"], "tolerance"),
+            (&["object", "door", "position", "1", "2", "3"], "did you mean at"),
+            (&["object", "door", "at", "1", "2"], "at X Y Z"),
+            (&["object", "door", "color", "2", "0", "0"], "out of range"),
+            (&["object", "door", "visible", "on", "1"], "visible on|off"),
+            (&["object", "door", "at", "1", "2", "3", "-1"], "tolerance"),
+            (&["object", "door", "parent"], "parent"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

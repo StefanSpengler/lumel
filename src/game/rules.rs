@@ -35,9 +35,9 @@
 //! [`MAX_EVENTS`] events. Nothing is recorded in a world without rules or a
 //! listener, so plain levels pay nothing.
 
-use super::props::PROPS;
 use super::{Event, Game, ObjectId};
-use crate::level::{Command, Place, Rule, Target, Timer, When};
+use crate::control::command::{Command, ObjectValue, Place};
+use crate::level::{Rule, Timer, When};
 
 /// How deep events may cause events in one step.
 pub const MAX_DEPTH: u8 = 10;
@@ -60,8 +60,8 @@ pub enum EventKind {
     Spawned,
     /// It goes at the end of this step (`other`: the object whose rule destroyed it).
     Destroyed,
-    /// A tween of this property (an index into `PROPS`) ended.
-    Finished(usize),
+    /// A tween of this property ended.
+    Finished(ObjectValue),
     Timer(String),
     /// Sent by an `emit` command or [`Game::emit_event`] (`other`: the sender).
     Custom(String),
@@ -266,43 +266,52 @@ impl Game {
         for (this, rule) in runs {
             let owner = this.and_then(|id| self.get(id)).map_or("level".to_string(), |t| t.name.clone());
             self.rules.report.push(Event::Rule(format!("{owner} on {}: {}", rule.when, rule.command)));
-            if let Err(e) = self.run_rule(&rule.command, this, event.other) {
+            if let Err(e) = self.run_in(&rule.command, this, event.other) {
                 self.rules.report.push(Event::Error(format!("{owner} on {}: {} ({e})", rule.when, rule.command)));
             }
         }
     }
 
-    /// The object `target` names, for a rule whose self is `this` and other `other`.
-    fn target(&self, target: &Target, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<ObjectId, String> {
+    /// The object `name` names (`self`, `other` or an object's name, any
+    /// case), for a command whose self is `this` and other `other`.
+    fn target(&self, name: &str, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<ObjectId, String> {
         let alive = |id: Option<ObjectId>, what: &str| {
             id.filter(|&id| self.get(id).is_some()).ok_or_else(|| format!("{what} is not there"))
         };
-        match target {
-            Target::This => alive(this, "self"),
-            Target::Other => alive(other, "other"),
-            Target::Named(name) => self.find(name).ok_or_else(|| format!("there is no '{name}'")),
+        if name.eq_ignore_ascii_case("self") {
+            alive(this, "self")
+        } else if name.eq_ignore_ascii_case("other") {
+            alive(other, "other")
+        } else {
+            self.find(name).ok_or_else(|| format!("there is no '{name}'"))
         }
     }
 
-    /// Carries out `command` for a rule whose self is `this` and other `other`.
-    pub fn run_rule(
-        &mut self,
-        command: &Command,
-        this: Option<ObjectId>,
-        other: Option<ObjectId>,
-    ) -> Result<(), String> {
+    /// Carries out `command` (a rule's, or one touching `this` runs) whose
+    /// self is `this` and other `other`; camera commands go to the cameras.
+    pub fn run_in(&mut self, command: &Command, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<(), String> {
         let time = self.rules.time;
         match command {
-            Command::Set { target, prop, value, seconds, ease } => {
-                let id = self.target(target, this, other)?;
-                let ease = ease.unwrap_or(super::Ease::Linear);
-                self.tween(id, *prop, value.clone(), seconds.unwrap_or(0.0), ease)
+            Command::Set { .. } | Command::Add { .. } | Command::PlayTrack(_) | Command::StopTrack(_) => {
+                let steps = self.steps;
+                match self.cameras.as_mut() {
+                    Some(cameras) => cameras.run(command, steps),
+                    None => Err(format!("this world has no cameras, so it can't '{command}'")),
+                }
+            }
+            Command::SetObject { name, prop, value, seconds, ease } => {
+                let id = self.target(name, this, other)?;
+                self.set_property(id, *prop, value.clone(), *seconds, *ease)
+            }
+            Command::AddObject { name, prop, amount } => {
+                let id = self.target(name, this, other)?;
+                self.add_property(id, *prop, *amount)
             }
             Command::Spawn { template, at } => {
                 let source = self.target(template, this, other)?;
                 let point = match at {
                     None => None,
-                    Some(Place::Point(p)) => Some(*p),
+                    Some(Place::Point([x, y, z])) => Some(crate::math::Vec3::new(*x, *y, *z)),
                     Some(Place::Object(t)) => {
                         let id = self.target(t, this, other)?;
                         Some(self.get(id).map_or(crate::math::Vec3::ZERO, |t| t.place_at(time)))
@@ -310,7 +319,7 @@ impl Game {
                 };
                 self.spawn_copy(source, point, this).map(|_| ())
             }
-            Command::Destroy(t) | Command::Remove(t) => {
+            Command::Destroy(t) => {
                 let id = self.target(t, this, other)?;
                 self.destroy_by(id, this);
                 Ok(())
@@ -336,7 +345,7 @@ impl Game {
                 let id = self.target(t, this, other)?;
                 self.detach(id)
             }
-            Command::Camera(name) => self.use_camera(name),
+            Command::UseCamera(name) => self.use_camera(name),
             Command::Emit(name) => {
                 self.emit(EventKind::Custom(name.clone()), None, this);
                 Ok(())
@@ -344,20 +353,29 @@ impl Game {
         }
     }
 
-    /// The names of objects rules may move, hide or remove (for `play`'s
+    /// The names of objects commands may move, hide or remove (for `play`'s
     /// motion check, which leaves them out of the still world): every object
-    /// with `on` lines, everything attached, and every name a command targets.
+    /// with `on` lines or object commands, everything attached, and every
+    /// object a rule, touch command or binding names.
     pub fn moved_by_rules(&self) -> Vec<String> {
         let mut names = Vec::new();
-        let level = self.rules.level.iter().map(|r| (None, r));
-        let things = self.things().flat_map(|(_, t)| t.rules.iter().map(move |r| (Some(t), r)));
-        for (owner, rule) in level.chain(things) {
-            names.extend(owner.map(|t| t.name.clone()));
-            for target in rule.command.targets() {
-                if let Target::Named(name) = target {
-                    names.push(name.clone());
-                }
+        let level = self.rules.level.iter().map(|r| (None, &r.command));
+        let rules = self.things().flat_map(|(_, t)| t.rules.iter().map(move |r| (Some(t), &r.command)));
+        let touch = self.things().flat_map(|(_, t)| t.commands.iter().map(move |c| (Some(t), c)));
+        let binds = self.binds.list.iter().filter_map(|b| match &b.action {
+            crate::control::bind::BindAction::Command(c) => Some((None, c)),
+            _ => None,
+        });
+        for (owner, command) in level.chain(rules).chain(touch).chain(binds) {
+            // A camera's target or look-at object only gets looked at.
+            if matches!(command, Command::Set { .. } | Command::Add { .. }) {
+                continue;
             }
+            names.extend(owner.map(|t| t.name.clone()));
+            let named = command.objects().into_iter();
+            names.extend(
+                named.filter(|n| !n.eq_ignore_ascii_case("self") && !n.eq_ignore_ascii_case("other")).map(String::from),
+            );
         }
         names.extend(self.things().filter(|(_, t)| t.link.is_some()).map(|(_, t)| t.name.clone()));
         names
@@ -375,7 +393,7 @@ impl Game {
             EventKind::Collected => "collected",
             EventKind::Spawned => "spawned",
             EventKind::Destroyed => "destroyed",
-            EventKind::Finished(p) => return format!("finished {} {}", PROPS[*p].name, name(e.about)),
+            EventKind::Finished(p) => return format!("finished {} {}", p.name(), name(e.about)),
         };
         format!("{what} {}", name(e.about))
     }

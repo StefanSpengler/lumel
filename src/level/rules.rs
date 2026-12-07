@@ -1,10 +1,10 @@
 //! Rules in level files: `on EVENT COMMAND` lines (inside an object block,
-//! about that object; above the first object, about the level), `timer`
-//! lines, and the commands both run. This file owns their text: reading
-//! (every problem with its line and fix), writing back the same bytes, and
-//! the checks across the file (names, timers, `self` and `other`). What a
-//! command does while the game runs is `game::rules`; the property names
-//! and values come from the one table, `game::props`.
+//! about that object; above the first object, about the level) and `timer`
+//! lines. This file owns their text: reading (every problem with its line
+//! and fix), writing back the same bytes, and the checks across the file
+//! (names, timers, `self` and `other`). The commands are the shared ones of
+//! `control::command` (the same lines bindings, UI actions and play scripts
+//! run); what they do while the game runs is `game::rules`.
 //!
 //! ```text
 //! timer NAME SECONDS [repeat]          fires SECONDS after the start (and every SECONDS with repeat)
@@ -13,93 +13,20 @@
 //! on event NAME COMMAND                when an `emit NAME` command (or the Rust API) sends NAME
 //! (inside an object, also:)
 //! on touched|left|collected|spawned|destroyed COMMAND
-//! on finished [PROPERTY] COMMAND       a tween of its PROPERTY (any, without one) ended
-//!
-//! set object NAME PROPERTY VALUE [SECONDS [EASE]]   EASE: linear (default), smooth, in, out
-//! spawn TEMPLATE [at X Y Z | at NAME]  destroy NAME   remove NAME
-//! attach NAME to PARENT   detach NAME   start NAME   stop NAME   camera CAMERA   emit NAME
+//! on finished [PROPERTY] COMMAND       a blend of its PROPERTY (any, without one) ended
 //! ```
 //!
-//! NAME may be `self` (the object the line is in, or the copy that was just
-//! spawned) or `other` (the object that caused the event: the spawner of a
-//! spawned copy, the object whose command destroyed this one, the sender of
-//! an event). A `set object` name ends at the first word that is a property
-//! name, so object names that commands use can't contain one (`check` says
-//! when a name then finds no object).
+//! In a command, NAME may be `self` (the object the line is in, or the copy
+//! that was just spawned) or `other` (the object that caused the event: the
+//! spawner of a spawned copy, the object whose command destroyed this one,
+//! the sender of an event).
 
 use super::values::{bad, Bad};
 use super::{Level, Property};
-use crate::game::props::{self, Value, PROPS};
-use crate::game::Ease;
-use crate::math::Vec3;
+use crate::control::command::{Command, ObjectValue, KEYWORDS};
 
-/// Longest tween and longest timer, in seconds.
+/// Longest timer, in seconds.
 pub const MAX_SECONDS: f32 = 3600.0;
-
-/// An object a command names.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Target {
-    /// `self`: the object the rule belongs to (the event is about it).
-    This,
-    /// `other`: the object that caused the event.
-    Other,
-    Named(String),
-}
-
-impl Target {
-    fn read(words: &[&str]) -> Target {
-        match words {
-            [w] if w.eq_ignore_ascii_case("self") => Target::This,
-            [w] if w.eq_ignore_ascii_case("other") => Target::Other,
-            _ => Target::Named(words.join(" ")),
-        }
-    }
-
-    pub fn text(&self) -> &str {
-        match self {
-            Target::This => "self",
-            Target::Other => "other",
-            Target::Named(name) => name,
-        }
-    }
-}
-
-/// Where `spawn` puts a copy.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    Point(Vec3),
-    /// Where that object is now.
-    Object(Target),
-}
-
-/// One command: what a rule does when its event comes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Command {
-    /// `prop` is an index into [`PROPS`]; `seconds` and `ease` as written.
-    Set {
-        target: Target,
-        prop: usize,
-        value: Value,
-        seconds: Option<f32>,
-        ease: Option<Ease>,
-    },
-    Spawn {
-        template: Target,
-        at: Option<Place>,
-    },
-    Destroy(Target),
-    /// The same as destroy (the trigger's old word).
-    Remove(Target),
-    Start(Target),
-    Stop(Target),
-    Attach {
-        child: Target,
-        parent: Target,
-    },
-    Detach(Target),
-    Camera(String),
-    Emit(String),
-}
 
 /// What a rule waits for.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,8 +37,8 @@ pub enum When {
     Collected,
     Spawned,
     Destroyed,
-    /// A tween ended (of this property only, if given).
-    Finished(Option<usize>),
+    /// A blend ended (of this property only, if given).
+    Finished(Option<ObjectValue>),
     Timer(String),
     Event(String),
 }
@@ -138,119 +65,8 @@ impl Timer {
     }
 }
 
-/// The words that start a command.
-pub const COMMANDS: [&str; 10] =
-    ["set", "spawn", "destroy", "remove", "attach", "detach", "start", "stop", "camera", "emit"];
-
 fn wrong(keyword: &str, form: &str) -> Bad {
     bad("syntax", format!("this {keyword} line doesn't read"), format!("write it as {form}"))
-}
-
-fn seconds(s: &str, what: &str) -> Result<f32, Bad> {
-    let v = super::values::number(s)?;
-    super::values::limit(v, (0.0..=MAX_SECONDS).contains(&v), what, &format!("from 0 to {MAX_SECONDS}"))
-}
-
-/// Reads a command: its keyword (any case) and the words after it.
-pub fn command(keyword: &str, args: &[&str]) -> Result<Command, Bad> {
-    let named = |form: &str| if args.is_empty() { Err(wrong(keyword, form)) } else { Ok(Target::read(args)) };
-    let one = |form: &str| match args {
-        [name] => Ok(name.to_string()),
-        _ => Err(wrong(keyword, form)),
-    };
-    Ok(match keyword.to_ascii_lowercase().as_str() {
-        "set" => set(args)?,
-        "spawn" => {
-            let form = "spawn TEMPLATE, spawn TEMPLATE at X Y Z or spawn TEMPLATE at NAME";
-            let at = args.iter().rposition(|w| w.eq_ignore_ascii_case("at"));
-            let (template, place) = match at {
-                Some(i) => (&args[..i], Some(&args[i + 1..])),
-                None => (args, None),
-            };
-            if template.is_empty() || place.is_some_and(|p| p.is_empty()) {
-                return Err(wrong(keyword, form));
-            }
-            let at = place.map(|p| match p {
-                [x, y, z] if [x, y, z].iter().all(|w| w.parse::<f32>().is_ok()) => {
-                    let n = |s: &str| super::values::number(s);
-                    Ok::<_, Bad>(Place::Point(Vec3::new(n(x)?, n(y)?, n(z)?)))
-                }
-                words => Ok(Place::Object(Target::read(words))),
-            });
-            Command::Spawn { template: Target::read(template), at: at.transpose()? }
-        }
-        "destroy" => Command::Destroy(named("destroy NAME")?),
-        "remove" => Command::Remove(named("remove NAME")?),
-        "start" => Command::Start(named("start NAME")?),
-        "stop" => Command::Stop(named("stop NAME")?),
-        "detach" => Command::Detach(named("detach NAME")?),
-        "attach" => {
-            let to = args.iter().position(|w| w.eq_ignore_ascii_case("to"));
-            match to {
-                Some(i) if i > 0 && i + 1 < args.len() => {
-                    Command::Attach { child: Target::read(&args[..i]), parent: Target::read(&args[i + 1..]) }
-                }
-                _ => return Err(wrong(keyword, "attach NAME to PARENT")),
-            }
-        }
-        "camera" => Command::Camera(one("camera CAMERA")?),
-        "emit" => Command::Emit(one("emit NAME (one word)")?),
-        other => {
-            let what = format!("'{other}' is not a command");
-            return Err(bad("syntax", what, format!("start the command with one of: {}", COMMANDS.join(", "))));
-        }
-    })
-}
-
-/// The words after `set`.
-fn set(args: &[&str]) -> Result<Command, Bad> {
-    let form = "set object NAME PROPERTY VALUE [SECONDS [EASE]]";
-    let Some((kind, rest)) = args.split_first() else { return Err(wrong("set", form)) };
-    if !kind.eq_ignore_ascii_case("object") {
-        let what = format!("set can change an object, not '{kind}'");
-        return Err(bad("syntax", what, format!("write it as {form}")));
-    }
-    let Some(at) = rest.iter().skip(1).position(|w| props::find(w).is_some()).map(|i| i + 1) else {
-        // No property word: name the closest one to a word that is not a number.
-        let guess = rest.iter().rev().find(|w| w.parse::<f32>().is_err() && props::closest(w).is_some());
-        let what = match guess {
-            Some(w) => format!("objects have no property '{w}'"),
-            None => "this set line names no property".to_string(),
-        };
-        return Err(bad("unknown_property", what, props::did_you_mean(guess.unwrap_or(&""))));
-    };
-    let prop = props::find(rest[at]).expect("found above");
-    let p = &PROPS[prop];
-    if !p.settable() {
-        let what = format!("{} is read-only", p.name);
-        return Err(bad("syntax", what, format!("set one of: {}", settable_names())));
-    }
-    let count = p.kind.words().expect("settable properties have a fixed size");
-    let after = &rest[at + 1..];
-    if after.len() < count {
-        return Err(bad("syntax", format!("{} needs other values", p.name), format!("write {}", p.form)));
-    }
-    let value = p.read(&after[..count])?;
-    let (seconds, ease) = match &after[count..] {
-        [] => (None, None),
-        [s] => (Some(self::seconds(s, "a set's time")?), None),
-        [s, e] => {
-            let ease = Ease::from_name(e)
-                .ok_or_else(|| bad("syntax", format!("'{e}' is not an ease"), "use linear, smooth, in or out"))?;
-            (Some(self::seconds(s, "a set's time")?), Some(ease))
-        }
-        _ => return Err(wrong("set", form)),
-    };
-    if seconds.is_some_and(|s| s > 0.0) && !p.kind.blends() {
-        let what = format!("{} is on or off, so it can't change over time", p.name);
-        return Err(bad("syntax", what, "drop the seconds (it switches at once)"));
-    }
-    Ok(Command::Set { target: Target::read(&rest[..at]), prop, value, seconds, ease })
-}
-
-/// Names of every property `set` can change.
-pub fn settable_names() -> String {
-    PROPS.iter().filter(|p| p.settable()).map(|p| p.name).collect::<Vec<_>>().join(", ")
 }
 
 /// Reads the words after `on`: the event, then the command.
@@ -269,9 +85,9 @@ pub fn rule(args: &[&str]) -> Result<Rule, Bad> {
         "spawned" => (When::Spawned, rest),
         "destroyed" => (When::Destroyed, rest),
         "finished" => match rest {
-            [p, rest @ ..] if !COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(p)) => {
-                let prop = props::find(p).ok_or_else(|| {
-                    bad("unknown_property", format!("objects have no property '{p}'"), props::did_you_mean(p))
+            [p, rest @ ..] if !KEYWORDS.iter().any(|c| c.eq_ignore_ascii_case(p)) => {
+                let prop = ObjectValue::from_name(p).ok_or_else(|| {
+                    bad("unknown_property", format!("objects have no property '{p}'"), ObjectValue::did_you_mean(p))
                 })?;
                 (When::Finished(Some(prop)), rest)
             }
@@ -292,7 +108,7 @@ pub fn rule(args: &[&str]) -> Result<Rule, Bad> {
             "write a command after the event, like on touched destroy self",
         ));
     };
-    Ok(Rule { when, command: command(keyword, args)? })
+    Ok(Rule { when, command: Command::parse(keyword, args)? })
 }
 
 /// Reads the words after `timer`.
@@ -308,46 +124,6 @@ pub fn timer(args: &[&str]) -> Result<Timer, Bad> {
     Ok(Timer { name: name.to_string(), seconds, repeat })
 }
 
-impl std::fmt::Display for Command {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Command::Set { target, prop, value, seconds, ease } => {
-                let p = &PROPS[*prop];
-                write!(f, "set object {} {} {}", target.text(), p.name, p.text(value))?;
-                if let Some(s) = seconds {
-                    write!(f, " {}", super::write::number(*s))?;
-                }
-                if let Some(e) = ease {
-                    write!(f, " {}", e.name())?;
-                }
-                Ok(())
-            }
-            Command::Spawn { template, at } => {
-                write!(f, "spawn {}", template.text())?;
-                match at {
-                    Some(Place::Point(v)) => write!(
-                        f,
-                        " at {} {} {}",
-                        super::write::number(v.x),
-                        super::write::number(v.y),
-                        super::write::number(v.z)
-                    ),
-                    Some(Place::Object(t)) => write!(f, " at {}", t.text()),
-                    None => Ok(()),
-                }
-            }
-            Command::Destroy(t) => write!(f, "destroy {}", t.text()),
-            Command::Remove(t) => write!(f, "remove {}", t.text()),
-            Command::Start(t) => write!(f, "start {}", t.text()),
-            Command::Stop(t) => write!(f, "stop {}", t.text()),
-            Command::Attach { child, parent } => write!(f, "attach {} to {}", child.text(), parent.text()),
-            Command::Detach(t) => write!(f, "detach {}", t.text()),
-            Command::Camera(c) => write!(f, "camera {c}"),
-            Command::Emit(e) => write!(f, "emit {e}"),
-        }
-    }
-}
-
 impl std::fmt::Display for When {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
@@ -358,7 +134,7 @@ impl std::fmt::Display for When {
             When::Spawned => write!(f, "spawned"),
             When::Destroyed => write!(f, "destroyed"),
             When::Finished(None) => write!(f, "finished"),
-            When::Finished(Some(p)) => write!(f, "finished {}", PROPS[*p].name),
+            When::Finished(Some(p)) => write!(f, "finished {}", p.name()),
             When::Timer(n) => write!(f, "timer {n}"),
             When::Event(n) => write!(f, "event {n}"),
         }
@@ -395,26 +171,6 @@ impl When {
     }
 }
 
-impl Command {
-    /// Every object it names, and whether each must be alive (the template of a spawn may be one).
-    pub fn targets(&self) -> Vec<&Target> {
-        match self {
-            Command::Set { target, .. }
-            | Command::Destroy(target)
-            | Command::Remove(target)
-            | Command::Start(target)
-            | Command::Stop(target)
-            | Command::Detach(target) => vec![target],
-            Command::Spawn { template, at } => match at {
-                Some(Place::Object(t)) => vec![template, t],
-                _ => vec![template],
-            },
-            Command::Attach { child, parent } => vec![child, parent],
-            Command::Camera(_) | Command::Emit(_) => vec![],
-        }
-    }
-}
-
 /// Every rule of the level: (the object whose block it is in, its line, the rule), file order.
 fn all(level: &Level) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
     let file = level.rules.iter().map(|r| (None, r.line, &r.value));
@@ -426,15 +182,26 @@ fn all(level: &Level) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
     }))
 }
 
-/// Whether a `spawn` command copies the object called `name`.
+/// Whether a `spawn` command (a rule's, a touch's or a binding's) copies the object called `name`.
 pub(super) fn spawns(level: &Level, name: &str) -> bool {
-    all(level).any(|(_, _, r)| {
-        matches!(&r.command, Command::Spawn { template: Target::Named(t), .. } if t.eq_ignore_ascii_case(name))
-    })
+    let rules = all(level).map(|(_, _, r)| &r.command);
+    let touches = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        Property::Do(c) => Some(c),
+        _ => None,
+    });
+    let binds = level.binds.iter().filter_map(|b| match &b.value.action {
+        crate::control::bind::BindAction::Command(c) => Some(c),
+        _ => None,
+    });
+    rules
+        .chain(touches)
+        .chain(binds)
+        .any(|c| matches!(c, Command::Spawn { template, .. } if template.eq_ignore_ascii_case(name)))
 }
 
-/// The checks across the file: names that find no object, timers, `self` and
-/// `other` where the event has none, and templates both a spawner and a spawn copy.
+/// The checks across the file: timers, `self` and `other` where the event
+/// has none, what each rule's command names (`camera::command_problems`),
+/// and templates both a spawner and a spawn copy.
 pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
     for (i, t) in level.timers.iter().enumerate() {
@@ -456,30 +223,14 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
                 ));
             }
         }
-        for target in rule.command.targets() {
-            match target {
-                Target::Named(name) if level.find(name).is_none() => {
-                    let what = format!("{} names '{name}', but no object in this file has that name", rule.command);
-                    let fix = "write the name of an object in this file (or self, or other)";
-                    found.push((line, bad("missing_object", what, fix), true));
-                }
-                Target::This if owner.is_none() => {
-                    let what = format!("'self' in a level line: on {} is about no object", rule.when);
-                    found.push((line, bad("syntax", what, "name the object, or move the line into its block"), true));
-                }
-                Target::Other if !rule.when.has_other() => {
-                    let what = format!("'other' in on {}: that event has no other object", rule.when);
-                    let fix = "use other only with spawned, destroyed or event NAME";
-                    found.push((line, bad("syntax", what, fix), true));
-                }
-                _ => {}
-            }
-        }
+        let selves = Selves { this: owner.is_some(), other: rule.when.has_other() };
+        let named = super::camera::command_problems(level, &rule.command, selves);
+        found.extend(named.into_iter().map(|(b, error)| (line, b, error)));
         if owner.is_none() && rule.when.about_an_object() {
             let what = format!("on {} is about one object, but this line is above the objects", rule.when);
             found.push((line, bad("syntax", what, "move it into the object's block"), true));
         }
-        if let Command::Spawn { template: Target::Named(name), .. } = &rule.command {
+        if let Command::Spawn { template: name, .. } = &rule.command {
             let spawner = level.objects.iter().find(|o| {
                 o.properties.iter().any(
                     |p| matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(name)),
@@ -504,4 +255,33 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
         }
     }
     found
+}
+
+/// Whether a command's `self` and `other` name something where it is written.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Selves {
+    /// `self`: in an object's block (its rules, or a command touching it runs).
+    pub this: bool,
+    /// `other`: in a rule whose event has a cause.
+    pub other: bool,
+}
+
+impl Selves {
+    /// The problem with `name` here, if it is `self` or `other` and means nothing.
+    pub(super) fn problem(self, name: &str, command: &Command) -> Option<Bad> {
+        if name.eq_ignore_ascii_case("self") && !self.this {
+            let what = format!("'self' in '{command}' is no object here");
+            Some(bad("syntax", what, "name the object, or move the line into its block"))
+        } else if name.eq_ignore_ascii_case("other") && !self.other {
+            let what = format!("'other' in '{command}': nothing here has another object");
+            Some(bad("syntax", what, "use other only in on spawned, on destroyed or on event NAME lines"))
+        } else {
+            None
+        }
+    }
+
+    /// Whether `name` is `self` or `other` (checked by [`Selves::problem`], not as an object's name).
+    pub(super) fn is_one(name: &str) -> bool {
+        name.eq_ignore_ascii_case("self") || name.eq_ignore_ascii_case("other")
+    }
 }

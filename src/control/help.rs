@@ -98,18 +98,30 @@ pub const FRAMES: Section = Section {
         ),
         line(
             "set",
-            "set camera NAME PROPERTY VALUE... [SECONDS]",
-            "runs before the next frame, as a level's set line (`lumel help level`)",
+            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
+            "runs before the next frame, as the command does in a level (`lumel help level` lists every command)",
             "set camera follow fov 40 0.5",
         ),
         line(
             "add",
-            "add camera NAME PROPERTY AMOUNT...",
+            "add camera|object NAME PROPERTY AMOUNT...",
             "runs before the next frame, adding",
             "add camera follow fov 5",
         ),
         line("play-track", "play-track NAME", "the level's track NAME plays from its start", "play-track intro"),
         line("stop-track", "stop-track NAME", "the level's track NAME stops where it is", "stop-track intro"),
+        line(
+            "spawn",
+            "spawn TEMPLATE [at X Y Z | at NAME]",
+            "a copy of TEMPLATE, before the next frame",
+            "spawn crate",
+        ),
+        line("destroy", "destroy NAME", "NAME goes at the end of the next step", "destroy door"),
+        line("attach", "attach NAME to PARENT", "NAME follows PARENT from now on", "attach lamp to cart"),
+        line("detach", "detach NAME", "NAME moves on its own again", "detach lamp"),
+        line("start", "start NAME", "NAME's mover slides on", "start lift"),
+        line("stop", "stop NAME", "NAME's mover stops", "stop lift"),
+        line("emit", "emit EVENT", "sends EVENT to the level's on event EVENT lines", "emit open"),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
     ],
 };
@@ -171,11 +183,11 @@ pub const EXPECT: Section = Section {
             "expect target-visible",
         ),
         line(
-            "property",
-            "property NAME PROPERTY VALUE [TOLERANCE]",
+            "object",
+            "object NAME PROPERTY VALUE [TOLERANCE]",
             "the object's property (lumel help level lists them) is VALUE as a level writes it; numbers within \
              TOLERANCE (default 0.001; angles in degrees)",
-            "expect property door at 0 4.5 -6 0.01",
+            "expect object door at 0 4.5 -6 0.01",
         ),
     ],
 };

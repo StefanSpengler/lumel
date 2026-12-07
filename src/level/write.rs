@@ -265,7 +265,7 @@ fn write_line(out: &mut String, indent: &str, text: &str, notes: &Notes) {
 }
 
 /// The shortest text that reads back to exactly `v`.
-pub fn number(v: f32) -> String {
+pub(super) fn number(v: f32) -> String {
     format!("{v}")
 }
 
@@ -275,7 +275,7 @@ fn vec3(v: Vec3) -> String {
 
 /// An angle in radians as degrees that read back (through `f64`) to exactly
 /// `radians`: the `f32` form when that is enough, else the longer `f64` form.
-pub fn degrees(radians: f32) -> String {
+pub(super) fn degrees(radians: f32) -> String {
     let d = (radians as f64).to_degrees();
     let short = number(d as f32);
     let back = |s: &str| s.parse::<f64>().map(|d| (d.to_radians() as f32).to_bits());

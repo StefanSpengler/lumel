@@ -422,23 +422,20 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                 _ => (!live.target_visible).then(|| format!("something solid hides the target from '{}'", live.name)),
             }
         }
-        Expect::Property { name, prop, value, tolerance } => {
+        Expect::Object { name, prop, value, tolerance } => {
+            use lumel::control::command::Value;
             let Some(id) = game.find(name) else { return Some(format!("there is no '{name}'")) };
-            let p = &lumel::game::props::PROPS[*prop];
             let now = match game.property(id, *prop) {
                 Ok(now) => now,
                 Err(e) => return Some(e),
             };
-            let off = |a: &[f32], b: &[f32]| {
-                let most = tolerance.unwrap_or(lumel::control::expect::PROPERTY_TOLERANCE);
-                a.len() != b.len() || a.iter().zip(b).any(|(x, y)| (x - y).abs() > most)
-            };
+            let most = tolerance.unwrap_or(lumel::control::expect::OBJECT_TOLERANCE);
             let differs = match (&now, value) {
-                (lumel::game::props::Value::Text(a), lumel::game::props::Value::Text(b)) => !a.eq_ignore_ascii_case(b),
-                _ if p.kind.blends() => off(&p.shown(&now), &p.shown(value)),
+                (Value::Name(a), Value::Name(b)) => !a.eq_ignore_ascii_case(b),
+                (Value::Numbers(a), Value::Numbers(b)) => a.iter().zip(b).any(|(x, y)| (x - y).abs() > most),
                 _ => now != *value,
             };
-            differs.then(|| format!("{} of '{name}' is {}", p.name, p.text(&now)))
+            differs.then(|| format!("{} of '{name}' is {}", prop.name(), prop.text(&now)))
         }
         // `ui_run::differs` answers these.
         Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {
