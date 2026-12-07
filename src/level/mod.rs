@@ -259,7 +259,7 @@ pub struct Problem {
     pub line: usize,
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
-    /// "out_of_range", "version"; warnings: "unused_template", "does_nothing".
+    /// "out_of_range", "version"; warnings: "unused_template", "shared_template", "does_nothing".
     pub kind: &'static str,
     pub what: String,
     pub fix: String,

@@ -10,6 +10,8 @@ mod headless;
 mod json;
 mod level_file;
 #[cfg(windows)]
+mod live;
+#[cfg(windows)]
 mod os_window;
 mod play;
 #[cfg(windows)]
@@ -230,6 +232,18 @@ fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli,
     }
     if let Some(given) = cli.level.as_ref().filter(|given| !same_file(given, &path)) {
         return Err(mismatch(format!("--level {given}"), format!("the level {path}")));
+    }
+    // A recording only replays the same in the level it was made in. (An
+    // unreadable level is reported when it is read, below.)
+    if let (Some(recorded), Ok((level, _))) = (script.fingerprint, lumel::level::read(&path)) {
+        let now = level.fingerprint();
+        if now != recorded {
+            return Err(Failure::Usage(format!(
+                "{path} has changed since the script was recorded: its fingerprint is {now:016x}, \
+                 the script's is {recorded:016x} (record it again, or remove the fingerprint from \
+                 the script's level line to play it anyway)"
+            )));
+        }
     }
     Ok(Cli { level: Some(path), ..cli.clone() })
 }

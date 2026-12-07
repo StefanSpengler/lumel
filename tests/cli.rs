@@ -579,6 +579,33 @@ fn a_failed_expect_exits_1_and_names_the_step() {
 }
 
 #[test]
+fn play_refuses_a_level_changed_since_the_recording() {
+    let dir = TempDir::new("fingerprint");
+    let text = std::fs::read_to_string("levels/coins.lvl").unwrap();
+    std::fs::write(dir.0.join("coins.lvl"), &text).unwrap();
+    let right = lumel::level::parse(&text).0.fingerprint();
+    let ok = dir.file("ok.txt", &format!("level coins.lvl {right:016x}\nhold W 60\nexpect score 1\n"));
+    let out = lumel(&["play", &ok]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // Comments don't count; moving a coin does.
+    std::fs::write(dir.0.join("coins.lvl"), format!("# my notes\n{text}")).unwrap();
+    assert!(lumel(&["play", &ok]).status.success(), "a comment edit still plays");
+    let moved = text.replace("at 0 0.8 4", "at 0 0.8 3.5");
+    std::fs::write(dir.0.join("coins.lvl"), &moved).unwrap();
+    let now = lumel::level::parse(&moved).0.fingerprint();
+    let out = lumel(&["play", &ok]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("coins.lvl has changed since the script was recorded"), "{stderr}");
+    assert!(stderr.contains(&format!("{now:016x}")) && stderr.contains(&format!("{right:016x}")), "{stderr}");
+
+    // Written by hand, without a fingerprint: it plays any version.
+    let by_hand = dir.file("hand.txt", "level coins.lvl\nhold W 60\n");
+    assert!(lumel(&["play", &by_hand]).status.success());
+}
+
+#[test]
 fn templates_and_spawner_markers_are_not_drawn() {
     let out = lumel(&["inspect", "--size", "64x36", "--level", "levels/coins.lvl"]);
     let stdout = String::from_utf8(out.stdout).unwrap();

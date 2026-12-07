@@ -138,9 +138,19 @@ impl Parser {
                     matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
                 })
             };
-            if object.has("template") && !level.objects.iter().any(spawned) {
+            let spawners: Vec<&LevelObject> = level.objects.iter().filter(|o| spawned(o)).collect();
+            if object.has("template") && spawners.is_empty() {
                 let what = format!("template '{}' is never used by a spawner", object.name);
                 found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
+            }
+            if let [first, second, ..] = spawners[..] {
+                // Each spawner counts its own copies, so both would make "NAME #1".
+                let what = format!(
+                    "'{}' and '{}' both copy '{}', so their copies get the same names",
+                    first.name, second.name, object.name
+                );
+                let fix = "give each spawner its own template (copy the template object under a new name)";
+                found.push((second.line, bad("shared_template", what, fix), false));
             }
             if !object.has("shape") && !object.properties.iter().any(|p| p.value.is_part()) {
                 let what = format!("'{}' has no shape and no parts, so it does nothing", object.name);

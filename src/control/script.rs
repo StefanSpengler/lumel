@@ -5,7 +5,9 @@
 //! ```text
 //! # a comment
 //! world demo | world stress N   the built-in world it was made in (optional, at the top; demo if left out)
-//! level FILE.lvl                or the level file it was made in, relative to the script (optional, at the top)
+//! level FILE.lvl [FINGERPRINT]  or the level file it was made in, relative to the script (optional, at the top);
+//!                               recordings add the level's fingerprint (16 hex digits) and `play`
+//!                               refuses a level that has changed since
 //! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
@@ -40,6 +42,9 @@ pub struct Script {
     /// The level file the script was made in, as written (relative to the
     /// script's folder unless absolute). A script names a world or a level.
     pub level: Option<String>,
+    /// The level's fingerprint when the script was recorded (`Level::fingerprint`);
+    /// `None` in hand-written scripts, which then play any version of the level.
+    pub fingerprint: Option<u64>,
     pub camera: Option<Camera>,
     pub time: Option<f32>,
     pub paused: bool,
@@ -126,7 +131,19 @@ impl Script {
                 }
                 // The path is the rest of the line: it may have spaces (single ones; runs become one).
                 "level" if args.is_empty() => return Err(at("level needs the level file's path".into())),
-                "level" => script.level = Some(args.join(" ")),
+                // A recorder's line ends with the level's fingerprint: 16 hex digits.
+                "level" => {
+                    let fingerprint = match args {
+                        [.., last]
+                            if args.len() > 1 && last.len() == 16 && last.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                        {
+                            u64::from_str_radix(last, 16).ok()
+                        }
+                        _ => None,
+                    };
+                    let path = if fingerprint.is_some() { &args[..args.len() - 1] } else { args };
+                    (script.level, script.fingerprint) = (Some(path.join(" ")), fingerprint);
+                }
                 "camera" => {
                     let [x, y, z, yaw, pitch] = args else { return Err(at("camera needs X Y Z YAW PITCH".into())) };
                     let n = |s: &str| number_arg::<f32>(s).map_err(at);

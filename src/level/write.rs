@@ -32,6 +32,30 @@ impl Level {
         }
         out
     }
+
+    /// What recordings store to know their level: the 64-bit FNV-1a hash of
+    /// the level saved in the fixed order without its comments, so editing
+    /// comments, spacing or the order of lines doesn't change it.
+    pub fn fingerprint(&self) -> u64 {
+        let mut bare = self.clone();
+        bare.header = Notes::default();
+        bare.tail.clear();
+        if let Some(start) = &mut bare.start {
+            start.notes = Notes::default();
+        }
+        for object in &mut bare.objects {
+            object.notes = Notes::default();
+            for p in &mut object.properties {
+                p.notes = Notes::default();
+            }
+        }
+        fnv1a(bare.to_text().as_bytes())
+    }
+}
+
+/// The 64-bit FNV-1a hash (Fowler, Noll and Vo): simple, fast and the same everywhere.
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn comment(text: &str) -> String {

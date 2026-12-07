@@ -13,6 +13,7 @@
 
 use crate::cli::{Backend, Cli};
 use crate::json::JsonLine;
+use crate::live::LevelWatch;
 use crate::os_window::{Event, Window};
 use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
@@ -79,6 +80,11 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
     let mut visible = true;
     // A wait not yet followed by a present (minimized in between): don't wait again.
     let mut waited = false;
+    // Live reload: the level file is looked at about twice a second.
+    let mut watch = cli.level.as_deref().map(LevelWatch::new);
+    let mut last_look = Instant::now();
+    // Said in the title until the next recording starts.
+    let mut notice = "";
 
     'frames: loop {
         // Seconds left of a `--seconds` run; checked first so a minimized window quits too.
@@ -108,8 +114,10 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
                         pending = pending.press(toggle);
                     }
                     if code == vk::letter(b'R') {
-                        let place = (cli.world, cli.level.as_deref());
+                        let fingerprint = watch.as_ref().and_then(|w| w.fingerprint);
+                        let place = (cli.world, cli.level.as_deref(), fingerprint);
                         recording = toggle_recording(recording.take(), &mut player, &settings, place);
+                        notice = "";
                     }
                     screenshot |= code == vk::F2;
                     held.insert(code);
@@ -154,6 +162,19 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
             // Nothing to show; `poll` sleeps until the window comes back.
             last_frame = Instant::now();
             continue;
+        }
+        if let Some(w) = watch.as_mut().filter(|_| last_look.elapsed().as_secs_f32() >= 0.5) {
+            last_look = Instant::now();
+            if w.check(&mut game, &mut player) {
+                // The world jumps to the new one: no blending from the old.
+                (camera_before, time_before) = (player.camera, player.time());
+                println!("reloaded {}", cli.level.as_deref().unwrap_or_default());
+                if let Some(script) = recording.take() {
+                    // It was made in the old level, so it ends here.
+                    save_recording(&script);
+                    notice = " | recording saved: the level reloaded";
+                }
+            }
         }
 
         // Input is in: from here to the frame on screen is the input lag.
@@ -227,8 +248,11 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
                 .map(|t| format!(" | {:.2} ms on GPU", t.shadow + t.pixels + t.post));
             let on_off = |b: bool| if b { "on" } else { "off" };
             let score = if game.keeps_score() { format!(" | score {}", game.score()) } else { String::new() };
+            // A broken level file comes first: it is what needs fixing.
+            let broken = watch.as_ref().and_then(|w| w.error.as_deref()).map(|e| format!(" | level error: {e}"));
+            let broken = broken.unwrap_or_default();
             window.set_title(&format!(
-                "lumel{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
+                "lumel{broken}{notice}{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
                 gpu_ms.unwrap_or_default(),
                 on_off(settings.shadows),
                 on_off(settings.antialias),
@@ -279,7 +303,7 @@ fn toggle_recording(
     recording: Option<Script>,
     player: &mut Player,
     settings: &lumel::render::RenderSettings,
-    place: (World, Option<&str>),
+    place: (World, Option<&str>, Option<u64>),
 ) -> Option<Script> {
     match recording {
         Some(script) => {
@@ -292,18 +316,19 @@ fn toggle_recording(
 
 /// An empty recording that starts where the window is now: the world (or
 /// the level file, as given on the command line, so relative to the folder
-/// the recording is saved in), the camera, the time and the settings, so
-/// `play` replays it in the same place.
+/// the recording is saved in, with the level's fingerprint), the camera,
+/// the time and the settings, so `play` replays it in the same place.
 fn new_recording(
     player: &mut Player,
     settings: &lumel::render::RenderSettings,
-    (world, level): (World, Option<&str>),
+    (world, level, fingerprint): (World, Option<&str>, Option<u64>),
 ) -> Script {
     // Start the clock afresh so the script's start time is exactly the window's.
     player.restart_clock();
     Script {
         world: level.is_none().then(|| world.tag()),
         level: level.map(String::from),
+        fingerprint: level.and(fingerprint),
         camera: Some(player.camera),
         time: Some(player.time()),
         paused: player.paused,
@@ -457,7 +482,7 @@ mod tests {
     fn a_recording_names_the_world_it_was_made_in() {
         let world = World::Stress { objects: 777 };
         let mut player = Player::new(world.default_camera(), 1.0, false);
-        let mut script = new_recording(&mut player, &Default::default(), (world, None));
+        let mut script = new_recording(&mut player, &Default::default(), (world, None, None));
         script.steps.push(Input::default().hold(Key::W));
         let back = Script::parse(&script.to_text()).unwrap();
         assert_eq!(back.world, Some(WorldTag::Stress { objects: 777 }));
@@ -474,7 +499,7 @@ mod tests {
         let fresh = || Game::from_level(&level, std::path::Path::new(".")).unwrap();
         let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
         let mut player = Player::new(level.start_camera(), 1.0, false);
-        let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, Some("here.lvl"))));
+        let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, Some("here.lvl"), None)));
         let mut states = Vec::new();
         for i in 0..400 {
             let mut input = if i % 200 < 150 { Input::default().hold(Key::W) } else { Input::default().hold(Key::S) };
@@ -507,10 +532,15 @@ mod tests {
     #[test]
     fn a_recording_made_in_a_level_names_the_level_file() {
         let mut player = Player::new(World::Demo.default_camera(), 1.0, false);
-        let mut script = new_recording(&mut player, &Default::default(), (World::Demo, Some("levels/demo.lvl")));
+        let watch = crate::live::LevelWatch::new("levels/demo.lvl");
+        let place = (World::Demo, Some("levels/demo.lvl"), watch.fingerprint);
+        let mut script = new_recording(&mut player, &Default::default(), place);
         script.steps.push(Input::default());
         let text = script.to_text();
-        assert!(text.contains("\nlevel levels/demo.lvl\n") && !text.contains("world"), "{text}");
-        assert_eq!(Script::parse(&text).unwrap().level.as_deref(), Some("levels/demo.lvl"));
+        let fingerprint = lumel::level::read("levels/demo.lvl").unwrap().0.fingerprint();
+        assert!(text.contains(&format!("\nlevel levels/demo.lvl {fingerprint:016x}\n")), "{text}");
+        assert!(!text.contains("world"), "{text}");
+        let back = Script::parse(&text).unwrap();
+        assert_eq!((back.level.as_deref(), back.fingerprint), (Some("levels/demo.lvl"), Some(fingerprint)));
     }
 }

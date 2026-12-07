@@ -15,7 +15,10 @@ impl Script {
             None => {}
         }
         if let Some(level) = &self.level {
-            out += &format!("level {level}\n");
+            match self.fingerprint {
+                Some(f) => out += &format!("level {level} {f:016x}\n"),
+                None => out += &format!("level {level}\n"),
+            }
         }
         if let Some(c) = self.camera {
             let (yaw, pitch) = ((c.yaw as f64).to_degrees(), (c.pitch as f64).to_degrees());
@@ -144,6 +147,18 @@ mod tests {
         let text = script.to_text();
         assert!(text.contains("\nlevel my levels/coins.lvl\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
+    }
+
+    #[test]
+    fn a_recorded_level_line_keeps_its_fingerprint() {
+        let level = Some("my levels/coins.lvl".to_string());
+        let fingerprint = Some(0x03fa_d0bd_5488_b37b);
+        let script = Script { level, fingerprint, steps: vec![Input::default()], ..Script::default() };
+        let text = script.to_text();
+        assert!(text.contains("\nlevel my levels/coins.lvl 03fad0bd5488b37b\n"), "{text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+        let by_hand = Script::parse("level coins.lvl\nwait 1").unwrap();
+        assert_eq!((by_hand.level.as_deref(), by_hand.fingerprint), (Some("coins.lvl"), None));
     }
 
     #[test]

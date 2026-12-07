@@ -103,6 +103,25 @@ fn a_name_may_hold_a_hash_and_a_number_like_a_spawned_copy() {
 }
 
 #[test]
+fn the_fingerprint_is_fnv1a_of_the_saved_text_without_comments() {
+    // The published FNV-1a test values.
+    assert_eq!(super::write::fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(super::write::fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+    assert_eq!(super::write::fnv1a(b"foobar"), 0x8594_4171_f739_67e8);
+    let text = "lumel level 1\n\nobject box\n  shape box\n  at 0 1 0\n";
+    assert_eq!(parse(text).0.to_text(), text, "already in the fixed order");
+    assert_eq!(super::write::fnv1a(text.as_bytes()), parse(text).0.fingerprint());
+    assert_eq!(parse(text).0.fingerprint(), PINNED, "pinned: recordings made before must keep matching");
+    let messy = "# a box\nlumel level 1\r\n\nobject box   # mine\n\tat 0 1.0 0\n  shape  box\n# end\n";
+    assert_eq!(parse(messy).0.fingerprint(), PINNED, "comments, spacing and line order don't count");
+    let moved = "lumel level 1\nobject box\n  shape box\n  at 0 1.5 0\n";
+    assert_ne!(parse(moved).0.fingerprint(), PINNED);
+}
+
+/// The fingerprint of the box level in the test above (its fnv1a is checked there too).
+const PINNED: u64 = 0x3fad_0bd5_488b_373b;
+
+#[test]
 fn comments_stay_with_their_line_and_at_the_end() {
     let text = "lumel level 1\n# about the box\n\nobject box\n  # why so big\n  size 3\n  shape box\n# the end\n";
     let saved = parse(text).0.to_text();
@@ -208,6 +227,16 @@ fn warnings_do_not_stop_a_level_from_loading() {
     let problems = problems_of(text);
     let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(kinds, [(2, "does_nothing", false), (4, "unused_template", false)]);
+}
+
+#[test]
+fn two_spawners_of_one_template_get_a_warning() {
+    let text = "lumel level 1\nobject coin\n  shape box\n  template\nobject left\n  spawner 1 2 coin\n\
+                object right\n  spawner 1 2 coin\nobject other\n  spawner 1 2 coin\n";
+    let problems = problems_of(text);
+    let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
+    assert_eq!(kinds, [(7, "shared_template", false)], "one warning, at the second spawner");
+    assert!(problems[0].what.contains("'left' and 'right' both copy 'coin'"), "{}", problems[0].what);
 }
 
 #[test]
