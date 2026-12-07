@@ -1,8 +1,8 @@
-//! Which cameras a frame draws and where ([`render::Pane`]s): the live one,
+//! Which cameras a frame draws and where ([`Pane`]s): the live one,
 //! plus every other camera with `show on`, each in its viewport with its
 //! lens and hidden layers, in draw order (`order`, higher on top; ties: the
 //! live camera first, then file order). A shown camera that isn't live is
-//! placed every step like the live one ([`Cameras::place_rig`]: it follows
+//! placed every step like the live one (`Cameras::place_rig`: it follows
 //! its target, pulls in for walls), from step state only, and frames
 //! between steps blend its last two places. Without `show` and `viewport`
 //! lines the frame is the live camera alone over the whole window, exactly
