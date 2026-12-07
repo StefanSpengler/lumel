@@ -1,7 +1,7 @@
 //! Level files: a world as plain text that people and agents write, diff and
 //! check. This module owns the format: reading it (`parse`, every problem with
 //! its line and a fix), writing it back in one fixed order (`write`), and
-//! turning it into a [`Scene`] and its cameras (`build`). What the parts do
+//! turning it into a [`Scene`](crate::scene::Scene) and its cameras (`build`). What the parts do
 //! while the game runs belongs to the engine's step, not here.
 //!
 //! ```text
