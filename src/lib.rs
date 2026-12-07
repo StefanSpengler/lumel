@@ -8,6 +8,8 @@
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`scene`]  what to draw: objects, materials, sun, sky and fog settings
+//! - [`collision`] what solid objects collide as, and the player capsule's
+//!   questions: overlap, sweep, push-out, and finding what is near
 //! - [`camera`] where we look from
 //! - [`doctor`] warnings for scenes that will silently draw wrong
 //! - [`render`] how it becomes pixels: shadows, rasterizer, shading, sky, post,
@@ -28,6 +30,7 @@
 
 pub mod camera;
 pub mod canvas;
+pub mod collision;
 pub mod compare;
 pub mod control;
 pub mod demo;

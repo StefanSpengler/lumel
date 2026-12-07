@@ -1,0 +1,201 @@
+//! Collision for a walking player: the shapes solid objects collide as, and
+//! the questions the player's step asks of them. The player is a capsule (a
+//! segment with a radius). For each shape this answers: do they overlap
+//! ([`overlaps`]), when does a moving capsule first touch it ([`sweep()`]), and
+//! the shortest way out of everything it overlaps ([`push_out`]). A
+//! [`Broadphase`] finds the solid objects that never move near a place
+//! without testing every one; there are two, [`Bvh`] and [`Grid`], measured
+//! against each other (see `tests/collision_speed.rs`). The tree is the one
+//! to use: it stays fast on worlds of very mixed sizes, where the grid slows
+//! down, and has no cell size to tune.
+//!
+//! Rules every query keeps: one contact distance, [`CONTACT_EPS`]; ties go to
+//! the earliest hit, then the lowest index; f32 math in a fixed order, no
+//! hashing, nothing that depends on threads. So the same moves give the
+//! same results on any machine.
+
+mod bvh;
+mod distance;
+mod grid;
+mod push;
+mod sweep;
+#[cfg(test)]
+mod tests;
+
+pub use bvh::Bvh;
+pub use grid::Grid;
+pub use push::{push_out, Squeezed};
+pub use sweep::{sweep, sweep_all, Hit};
+
+use crate::math::{Aabb, Mat4, Vec3};
+use crate::scene::Object;
+
+/// How close counts as touching, in metres: a sweep stops this far from what
+/// it hits, and a push-out leaves this much room.
+pub const CONTACT_EPS: f32 = 0.001;
+
+/// The walking player's body: a capsule this wide (radius) and tall, in metres.
+pub const BODY_RADIUS: f32 = 0.35;
+pub const BODY_HEIGHT: f32 = 1.8;
+/// The eyes (the camera) above the feet, in metres.
+pub const EYE_HEIGHT: f32 = 1.6;
+/// Below this height a walking player has fallen out of the world.
+pub const FALL_LIMIT: f32 = -50.0;
+
+/// A segment from `a` to `b` with a radius: every point within `radius` of it.
+/// The player's body is one standing upright.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capsule {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub radius: f32,
+}
+
+impl Capsule {
+    /// An upright capsule whose bottom touches `feet`, `height` tall in all.
+    pub fn standing(feet: Vec3, radius: f32, height: f32) -> Capsule {
+        let up = (height - 2.0 * radius).max(0.0);
+        let a = feet + Vec3::new(0.0, radius, 0.0);
+        Capsule { a, b: a + Vec3::new(0.0, up, 0.0), radius }
+    }
+
+    /// The walking player's body with its eyes at `eyes`.
+    pub fn body(eyes: Vec3) -> Capsule {
+        Capsule::standing(eyes - Vec3::new(0.0, EYE_HEIGHT, 0.0), BODY_RADIUS, BODY_HEIGHT)
+    }
+
+    /// The same capsule moved by `by`.
+    pub fn moved(&self, by: Vec3) -> Capsule {
+        Capsule { a: self.a + by, b: self.b + by, ..*self }
+    }
+
+    /// The box around it.
+    pub fn bounds(&self) -> Aabb {
+        let r = Vec3::splat(self.radius);
+        Aabb::new(self.a.min(self.b) - r, self.a.max(self.b) + r)
+    }
+
+    /// The box around everything it passes through while moving by `by`.
+    pub fn swept_bounds(&self, by: Vec3) -> Aabb {
+        let (from, to) = (self.bounds(), self.moved(by).bounds());
+        Aabb::new(from.min.min(to.min), from.max.max(to.max))
+    }
+}
+
+/// A box turned in space: its centre, its three unit axes and half its size
+/// along each. With a half size of 0 along one axis it is a flat rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Obb {
+    pub center: Vec3,
+    pub axes: [Vec3; 3],
+    pub half: Vec3,
+}
+
+/// What a solid object collides as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// Boxes, and models and stretched balls (as the box around them).
+    Box(Obb),
+    /// A ball with the same size along every axis.
+    Sphere { center: Vec3, radius: f32 },
+    /// A grid: its flat rectangle (the box's half size is 0 across it).
+    Rect(Obb),
+}
+
+/// Which [`Shape`] an object collides as (the level's solid rules pick it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollideAs {
+    Box,
+    Sphere,
+    Rect,
+}
+
+impl Shape {
+    /// The shape of `object` at animation time `time`; `local` is the box
+    /// around its mesh before placing (`Mesh::bounds`).
+    pub fn of(object: &Object, local: Aabb, as_: CollideAs, time: f32) -> Shape {
+        let r = object.rotation + object.spin * time;
+        let turn = Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z);
+        let axes = [0, 1, 2].map(|c| Vec3::new(turn.m[0][c], turn.m[1][c], turn.m[2][c]));
+        let s = object.scale;
+        let half = local.size() * 0.5 * Vec3::new(s.x.abs(), s.y.abs(), s.z.abs());
+        let center = object.model_matrix(time).transform_point(local.center());
+        let obb = Obb { center, axes, half };
+        match as_ {
+            CollideAs::Box => Shape::Box(obb),
+            CollideAs::Rect => Shape::Rect(obb),
+            CollideAs::Sphere => Shape::Sphere { center, radius: half.x },
+        }
+    }
+
+    /// The box, lined up with the world axes, around the shape.
+    pub fn bounds(&self) -> Aabb {
+        match self {
+            Shape::Box(o) | Shape::Rect(o) => {
+                let reach = |k: usize| {
+                    let axis = |i: usize| [o.axes[i].x, o.axes[i].y, o.axes[i].z][k].abs();
+                    o.half.x * axis(0) + o.half.y * axis(1) + o.half.z * axis(2)
+                };
+                let r = Vec3::new(reach(0), reach(1), reach(2));
+                Aabb::new(o.center - r, o.center + r)
+            }
+            Shape::Sphere { center, radius } => {
+                Aabb::new(*center - Vec3::splat(*radius), *center + Vec3::splat(*radius))
+            }
+        }
+    }
+}
+
+/// How a capsule and a shape lie: the gap between their surfaces (negative
+/// when they overlap), the direction from the shape towards the capsule at
+/// the closest points (zero when the capsule's segment is inside the shape),
+/// and the closest point of the shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Separation {
+    pub gap: f32,
+    pub normal: Vec3,
+    pub point: Vec3,
+}
+
+/// How `capsule` and `shape` lie (see [`Separation`]).
+pub fn separation(capsule: &Capsule, shape: &Shape) -> Separation {
+    let (seg_point, shape_point) = distance::closest(capsule.a, capsule.b, shape);
+    let between = seg_point - shape_point;
+    let dist = between.length();
+    let normal = if dist > 0.0 { between * (1.0 / dist) } else { Vec3::ZERO };
+    Separation { gap: dist - capsule.radius, normal, point: shape_point }
+}
+
+/// Whether they overlap. Touching (a gap of 0 or more) is not overlapping.
+pub fn overlaps(capsule: &Capsule, shape: &Shape) -> bool {
+    separation(capsule, shape).gap < 0.0
+}
+
+/// Finds which of a fixed set of boxes meet a given box, faster than
+/// testing each. Every broadphase must give exactly [`brute_force`]'s answer.
+pub trait Broadphase {
+    /// Built once over `boxes`: each an object's index and its box. Indices should be unique.
+    fn build(boxes: Vec<(u32, Aabb)>) -> Self
+    where
+        Self: Sized;
+    /// The indices of every box that meets `area` (touching counts),
+    /// ascending, into `out` (cleared first).
+    fn query(&self, area: &Aabb, out: &mut Vec<u32>);
+}
+
+/// What a [`Broadphase`] query must find, by testing every box.
+pub fn brute_force(boxes: &[(u32, Aabb)], area: &Aabb, out: &mut Vec<u32>) {
+    out.clear();
+    out.extend(boxes.iter().filter(|(_, b)| boxes_meet(b, area)).map(|(id, _)| *id));
+    out.sort_unstable();
+}
+
+/// Whether two boxes overlap or touch.
+pub fn boxes_meet(a: &Aabb, b: &Aabb) -> bool {
+    a.min.x <= b.max.x
+        && b.min.x <= a.max.x
+        && a.min.y <= b.max.y
+        && b.min.y <= a.max.y
+        && a.min.z <= b.max.z
+        && b.min.z <= a.max.z
+}
