@@ -24,6 +24,18 @@ pub const FILE: Section = Section {
             "start 0 1.6 8 0 -10",
         ),
         line("player", "player walk|fly", "how the player moves unless a script says (default fly)", "player walk"),
+        line(
+            "gravity",
+            "gravity X Y Z",
+            "what pulls physics bodies, metres a second squared, each within 1000 (default 0 -9.81 0)",
+            "gravity 0 -3.7 0",
+        ),
+        line(
+            "push",
+            "push NEWTONS",
+            "how hard the walking player pushes bodies, 0 to 1000000 (default 800; 0: never)",
+            "push 400",
+        ),
         line("ui", "ui FILE.ui", "a UI file (menus, HUD) relative to the level; any number", "ui hud.ui"),
         line(
             "sound",
@@ -289,6 +301,26 @@ pub const OBJECT: Section = Section {
         ),
         line("play-track", "play-track NAME", "touching it plays the track NAME from its start", "play-track sweep"),
         line("stop-track", "stop-track NAME", "touching it stops the track NAME where it is", "stop-track sweep"),
+        line(
+            "body",
+            "body",
+            "a physics body: falls, stacks, is pushed (as a ball if it is one, else its turned box); turn and \
+             spin set how it starts; not with mover",
+            "body",
+        ),
+        line("mass", "mass KG", "a body's mass, above 0 to 1000000 (default 100 kg a cubic metre)", "mass 20"),
+        line(
+            "bounce",
+            "bounce AMOUNT",
+            "0 to 1: how much of a hit's speed comes back (default 0; a pair takes the higher)",
+            "bounce 0.5",
+        ),
+        line(
+            "friction",
+            "friction AMOUNT",
+            "0 to 2: grip against sliding, on bodies and solids (default 0.6; a pair takes sqrt(a x b))",
+            "friction 0.1",
+        ),
     ],
 };
 

@@ -5,7 +5,7 @@
 //! comments) and the checks across objects (names, references).
 
 use super::camera::{blend, camera_prop, mouse, CameraProp, LevelCamera};
-use super::values::{bad, mode, property, start, Bad};
+use super::values::{bad, gravity, mode, property, push, start, Bad};
 use super::{Level, LevelObject, Notes, Placed, Problem, Property, VERSION};
 
 /// Reads a level file. The level holds every line that could be read; it is
@@ -110,6 +110,22 @@ impl Parser {
                     return Err(bad("duplicate_property", what, "keep one player line"));
                 }
                 self.level.player = Some(Placed { line, notes, value: mode(args)? });
+            }
+            "gravity" => {
+                before_objects(&self.level, "gravity")?;
+                if let Some(first) = &self.level.gravity {
+                    let what = format!("gravity is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one gravity line"));
+                }
+                self.level.gravity = Some(Placed { line, notes, value: gravity(args)? });
+            }
+            "push" => {
+                before_objects(&self.level, "push")?;
+                if let Some(first) = &self.level.push {
+                    let what = format!("push is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one push line"));
+                }
+                self.level.push = Some(Placed { line, notes, value: push(args)? });
             }
             "ui" => {
                 if !self.level.objects.is_empty() {
@@ -230,6 +246,8 @@ impl Parser {
                     "color" => &[("checker", "checker sets the color")],
                     "texture" => &[("checker", "both cover the surface")],
                     "checker" => &[("color", "checker sets the color"), ("texture", "both cover the surface")],
+                    "body" => &[("mover", "both would move it")],
+                    "mover" => &[("body", "both would move it")],
                     _ => &[],
                 };
                 if let Some((other, why)) = clashes.iter().find(|(other, _)| object.has(other)) {
@@ -302,6 +320,7 @@ impl Parser {
         found.extend(super::camera::problems(level));
         found.extend(super::views::problems(level));
         found.extend(super::track::problems(level));
+        found.extend(super::bodies::problems(level));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

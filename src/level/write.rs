@@ -1,6 +1,6 @@
 //! Writing level files in one fixed order: the header, the start, the player,
-//! the UI files, the mouse, the blends, the cursor, the binds, the cameras (each in file order, its
-//! lines in [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
+//! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the cameras (each in
+//! file order, its lines in [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
 //! blank line before each object, comments kept with their lines. Numbers
@@ -22,6 +22,12 @@ impl Level {
         }
         if let Some(player) = &self.player {
             write_line(&mut out, "", &format!("player {}", player.value.name()), &player.notes);
+        }
+        if let Some(g) = &self.gravity {
+            write_line(&mut out, "", &format!("gravity {}", vec3(g.value)), &g.notes);
+        }
+        if let Some(push) = &self.push {
+            write_line(&mut out, "", &format!("push {}", number(push.value)), &push.notes);
         }
         for ui in &self.ui {
             write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
@@ -161,6 +167,12 @@ sound {path}
         }
         if let Some(player) = &mut bare.player {
             player.notes = Notes::default();
+        }
+        if let Some(g) = &mut bare.gravity {
+            g.notes = Notes::default();
+        }
+        if let Some(push) = &mut bare.push {
+            push.notes = Notes::default();
         }
         for ui in &mut bare.ui {
             ui.notes = Notes::default();
@@ -314,6 +326,8 @@ fn property_text(p: &Property) -> String {
         Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
         Property::Layer(names) => names.join(" "),
         Property::Do(command) => return command.to_string(),
+        Property::Body => return keyword.into(),
+        Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
     };
     format!("{keyword} {rest}")
 }

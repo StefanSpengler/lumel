@@ -49,6 +49,11 @@ fn usage(keyword: &str) -> &'static str {
         "sound" => "sound CUE (a sound line's name)",
         "emitter" => "emitter CUE (a sound line's name)",
         "layer" => "layer NAME... (one or more layer names)",
+        "gravity" => "gravity X Y Z (metres a second squared, each within 1000)",
+        "push" => "push NEWTONS (0 to 1000000)",
+        "mass" => "mass KG (above 0, at most 1000000)",
+        "bounce" => "bounce AMOUNT (0 to 1)",
+        "friction" => "friction AMOUNT (0 to 2)",
         _ => "the keyword alone",
     }
 }
@@ -133,6 +138,23 @@ pub(super) fn mode(args: &[&str]) -> Result<Mode, Bad> {
     Mode::from_name(word).ok_or_else(|| wrong("player"))
 }
 
+/// The words after `gravity`: what pulls physics bodies.
+pub(super) fn gravity(args: &[&str]) -> Result<Vec3, Bad> {
+    vec3(args, "gravity", 1000.0)
+}
+
+/// The words after `push`: the walking player's push on bodies, newtons.
+pub(super) fn push(args: &[&str]) -> Result<f32, Bad> {
+    let [n] = args else { return Err(wrong("push")) };
+    number(n).and_then(|v| limit(v, (0.0..=1_000_000.0).contains(&v), "push", "from 0 to 1000000"))
+}
+
+/// One number of a physics line, in `range` (`ok` checks it).
+fn amount(args: &[&str], keyword: &str, ok: impl Fn(f32) -> bool, range: &str) -> Result<f32, Bad> {
+    let [n] = args else { return Err(wrong(keyword)) };
+    number(n).and_then(|v| limit(v, ok(v), keyword, range))
+}
+
 /// A property line inside an object: its lowercase keyword and the words after it.
 pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
     let positive = |s: &str, what: &str, max: f32| {
@@ -211,6 +233,10 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "collectible" => alone(Property::Collectible)?,
         "kill" => alone(Property::Kill)?,
         "template" => alone(Property::Template)?,
+        "body" => alone(Property::Body)?,
+        "mass" => Property::Mass(amount(args, keyword, |v| v > 0.0 && v <= 1_000_000.0, "above 0, at most 1000000")?),
+        "bounce" => Property::Bounce(amount(args, keyword, |v| (0.0..=1.0).contains(&v), "from 0 to 1")?),
+        "friction" => Property::Friction(amount(args, keyword, |v| (0.0..=2.0).contains(&v), "from 0 to 2")?),
         "sound" | "emitter" => {
             let [cue] = args else { return Err(wrong(keyword)) };
             match keyword {

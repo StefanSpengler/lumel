@@ -10,6 +10,8 @@
 //! start X Y Z YAW PITCH                where the camera starts, angles in degrees, or
 //! start X Y Z look X Y Z               ...looking at a point (optional, before the first object)
 //! player walk | player fly             how the player moves by default (optional, before the first object)
+//! gravity X Y Z                        what pulls physics bodies, m/s^2 (default 0 -9.81 0)
+//! push NEWTONS                         how hard the walking player pushes bodies (default 800)
 //! ui FILE.ui                           a UI file (menus, HUD) relative to the level; any number,
 //!                                      before the first object (`crate::ui` owns the format)
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
@@ -60,6 +62,8 @@
 //!   set camera NAME PROPERTY VALUE... [SECONDS]   add camera NAME PROPERTY AMOUNT...
 //!   play-track NAME   stop-track NAME  commands touching it runs, in file order (any number;
 //!                                      the forms are in `control::command`)
+//!   body (falls, is pushed, bounces)   mass KG   bounce 0..1   friction 0..2 (bounce and friction
+//!   also on still solids: what bodies feel there)
 //! ```
 //!
 //! Cameras: a level without `camera` lines is seen from the player's eyes,
@@ -69,6 +73,12 @@
 //! each draws (lens, viewport, shown cameras, layers) is `views`; a frame
 //! draws the live camera and every `show on` camera (`game::panes`), and
 //! the UI once over the whole window after them.
+//!
+//! Physics bodies (`crate::physics` runs them): a `body` collides as a ball
+//! if a walking player would (a ball with one size), else as its turned box;
+//! its `turn` is where it starts turned and its `spin` how fast it starts
+//! turning. Without a `mass` line it weighs 100 kg a cubic metre. A body
+//! can't also have a `mover` (both would move it).
 //!
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
 //! REACH metres from its centre each way, and a model is fitted to 1 m on its
@@ -93,7 +103,8 @@
 //! Files: `mod.rs` (Level, LevelObject, Property: every keyword and its save
 //! order, Shape, Mode: player walk|fly, Solid, collides_as: the solid rules,
 //! Problem, read, errors), `parse.rs` (lines, comments, header, objects,
-//! checks across objects: names), `values.rs` (the values on one line, with
+//! checks across objects: names), `bodies.rs` (physics lines that do
+//! nothing), `values.rs` (the values on one line, with
 //! ranges), `write.rs` (to_text, number, the fingerprint), `build.rs`
 //! (Level -> Scene: shared meshes, models; start/look/orbit cameras;
 //! build_objects: every object with its parts, for `game`; loads the
@@ -111,7 +122,8 @@
 //! one line each with its reason; CameraSetup: blend_seconds, the most
 //! specific rule; `Level::camera_setup`), `walk.rs` (walk-level checks: start
 //! inside a solid, nothing under it, models colliding as their box),
-//! `help.rs` (`lumel help level`), and tests: `tests.rs` (round trips, exact
+//! `help.rs` (`lumel help level`), and tests: `physics_tests.rs` (gravity,
+//! push and the body lines: round trip, ranges, checks), `tests.rs` (round trips, exact
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
 //! lines, warnings, import, fingerprint, read once), `sound_tests.rs` (sound
 //! lines, problems, fingerprint), `camera_tests.rs` (round trip,
@@ -144,12 +156,15 @@
 //! `nothing_under_start`, and `collides_as_box` for each model or stretched
 //! ball without a `solid` line.
 
+mod bodies;
 mod build;
 pub mod camera;
 #[cfg(test)]
 mod camera_tests;
 pub mod help;
 mod parse;
+#[cfg(test)]
+mod physics_tests;
 mod rig;
 #[cfg(test)]
 mod sound_tests;
@@ -192,6 +207,10 @@ pub struct Level {
     pub start: Option<Placed<Start>>,
     /// The `player` line: how the player moves when nothing else says.
     pub player: Option<Placed<Mode>>,
+    /// The `gravity` line: what pulls physics bodies, metres a second squared.
+    pub gravity: Option<Placed<Vec3>>,
+    /// The `push` line: how hard the walking player pushes bodies, newtons.
+    pub push: Option<Placed<f32>>,
     /// The `ui` lines: UI files as written, relative to the level file.
     pub ui: Vec<Placed<String>>,
     /// The `sound` lines: cues, their files relative to the level file.
@@ -307,6 +326,14 @@ pub enum Property {
     Emitter(String),
     /// A command touching it runs (`set ...`, `add ...`, `play-track`, `stop-track`).
     Do(crate::control::command::Command),
+    /// It is a physics body: it falls, is pushed, bounces (`crate::physics`).
+    Body,
+    /// A body's mass in kilograms.
+    Mass(f32),
+    /// 0 to 1: how much of an impact's speed comes back.
+    Bounce(f32),
+    /// How hard it is to slide along (body or solid).
+    Friction(f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -367,7 +394,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 27] = [
+    pub const KEYWORDS: [&'static str; 31] = [
         "shape",
         "at",
         "size",
@@ -395,6 +422,10 @@ impl Property {
         "add",
         "play-track",
         "stop-track",
+        "body",
+        "mass",
+        "bounce",
+        "friction",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -424,6 +455,11 @@ impl Property {
             Property::Sound(_) => 21,
             Property::Emitter(_) => 22,
             Property::Do(_) => 23,
+            // 24 to 26 are the other command keywords (they rank as `set`).
+            Property::Body => 27,
+            Property::Mass(_) => 28,
+            Property::Bounce(_) => 29,
+            Property::Friction(_) => 30,
         }
     }
 
@@ -512,6 +548,16 @@ impl Level {
     /// How the player moves unless a script says otherwise (its `player` line, else flying).
     pub fn mode(&self) -> Mode {
         self.player.as_ref().map_or(Mode::Fly, |p| p.value)
+    }
+
+    /// What pulls physics bodies (its `gravity` line, else real gravity).
+    pub fn gravity(&self) -> Vec3 {
+        self.gravity.as_ref().map_or(crate::physics::DEFAULT_GRAVITY, |g| g.value)
+    }
+
+    /// How hard the walking player pushes bodies, newtons (its `push` line).
+    pub fn push(&self) -> f32 {
+        self.push.as_ref().map_or(crate::physics::DEFAULT_PUSH, |p| p.value)
     }
 
     /// The cue called `name`, in any case.
