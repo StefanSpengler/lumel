@@ -65,6 +65,13 @@ pub struct Walker {
 }
 
 impl Walker {
+    /// Forgets everything about the world it walked in (what it stood on,
+    /// that thing's speed, its last safe place), keeping its own motion: for a
+    /// new world, whose slots mean other things.
+    pub fn forget_world(&mut self) {
+        (self.standing_on, self.platform_velocity, self.safe) = (None, Vec3::ZERO, None);
+    }
+
     /// One step from animation time `from` to `to`: W A S D walk along the
     /// camera's turn, Shift runs, Space jumps; `ground` is what it walks on.
     pub fn advance(

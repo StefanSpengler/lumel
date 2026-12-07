@@ -66,6 +66,8 @@ impl LevelWatch {
             Ok((text, (fresh, fingerprint))) => {
                 *game = fresh;
                 player.restart_clock();
+                // Its slots are the old world's: what it stood on is something else now.
+                player.walker.forget_world();
                 (self.fingerprint, self.error) = (fingerprint, None);
                 Some(std::mem::replace(&mut self.text, text))
             }
@@ -190,6 +192,31 @@ mod tests {
             assert_eq!((game.summary(), player), (fresh.summary(), fresh_player), "step {step} after the reload");
         }
         assert!(game.score() >= 2, "the new coins are collected: {}", game.summary());
+    }
+
+    #[test]
+    fn a_reload_forgets_what_the_walking_body_stood_on() {
+        // Standing on a spinning platform; the reload moves it up and away.
+        let spinner = |at: &str| {
+            format!(
+                "lumel level 1\nstart 0 1.651 0 0 0\nplayer walk\nobject spinner\n  shape box\n  at {at}\n  \
+                 size 3 0.5 3\n  spin 0 90 0\nobject floor\n  shape box\n  at 0 -1.5 0\n  size 40 1 40\n"
+            )
+        };
+        let file = File::new("walker", &spinner("0 -0.25 0.5"));
+        let (mut game, mut player, mut watch) = start(&file);
+        player.set_mode(game.mode());
+        let mut settings = RenderSettings::default();
+        for _ in 0..30 {
+            lumel::game::advance(&mut player, &mut game, &Input::default(), &mut settings);
+        }
+        assert_eq!(player.walker.standing_on, Some(0), "riding the spinner");
+        file.write(&spinner("6 3 0"), 1);
+        assert!(watch.check(&mut game, &mut player).is_some());
+        let (yaw, x, z) = (player.camera.yaw, player.camera.position.x, player.camera.position.z);
+        lumel::game::advance(&mut player, &mut game, &Input::default(), &mut settings);
+        assert_eq!((player.camera.yaw, player.camera.position.x, player.camera.position.z), (yaw, x, z), "not carried");
+        assert_eq!((player.walker.standing_on, player.walker.platform_velocity), (None, lumel::math::Vec3::ZERO));
     }
 
     #[test]
