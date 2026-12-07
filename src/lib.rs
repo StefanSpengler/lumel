@@ -27,6 +27,8 @@
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
 //! - [`ui`]     menus and HUDs from `.ui` files: reading, checking, writing, layout,
 //!   screens and focus inside the step, and what they draw
+//! - [`sound`]  a game's sound: cues from level and UI files turned into timed
+//!   mixer events in the step (touches, emitters, music, UI sounds)
 //! - [`png`]    saving and reading pictures
 //! - [`audio`]  sound: reading WAV and QOA, the mixer (a pure function of
 //!   timed events), offline renders to WAV, and the live device (Windows)
@@ -56,6 +58,7 @@ pub mod mesh;
 pub mod png;
 pub mod render;
 pub mod scene;
+pub mod sound;
 #[cfg(windows)]
 pub mod sys;
 pub mod text;

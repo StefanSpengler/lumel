@@ -1,7 +1,8 @@
 //! The UI around the commands and the window: which UI files run (the
 //! level's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
 //! UI with the game and does what it asks (restart, another level, quit),
-//! what `inspect` prints of it, and the UI `expect` lines of `play`.
+//! what `inspect` prints of it, and the UI `expect` lines of `play`. The
+//! session also runs the game's sound ([`GameSound`]) with its steps.
 //! (binary only)
 
 use crate::json::{self, JsonLine};
@@ -11,6 +12,7 @@ use lumel::demo::World;
 use lumel::game::Game;
 use lumel::level::Level;
 use lumel::render::RenderSettings;
+use lumel::sound::GameSound;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -46,6 +48,8 @@ pub struct Session {
     stamps: Vec<Option<SystemTime>>,
     /// The first error of a UI file that is broken now (the window's title shows it).
     pub error: Option<String>,
+    /// The level's and the UI's sounds, stepped with the game.
+    pub sound: GameSound,
 }
 
 impl Session {
@@ -63,7 +67,20 @@ impl Session {
         let wanted = paths.to_vec();
         let stamps = stamps(&wanted, &ui);
         let level = level.map(str::to_string);
-        Ok(Session { ui, state, extra: extra.to_vec(), level, world, quit: false, wanted, stamps, error: None })
+        let sound = GameSound::new();
+        let mut session =
+            Session { ui, state, extra: extra.to_vec(), level, world, quit: false, wanted, stamps, error: None, sound };
+        session.load_sound();
+        Ok(session)
+    }
+
+    /// The sounds of the level running now and of the UI (a new game: see [`GameSound::load`]).
+    pub fn load_sound(&mut self) {
+        let level = self.level.as_ref().and_then(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            Some((lumel::level::parse(&text).0, Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf()))
+        });
+        self.sound.load(level.as_ref().map(|(l, dir)| (l, dir.as_path())), &self.ui);
     }
 
     /// The level file running now (a `level FILE` action changes it), if not a built-in world.
@@ -96,21 +113,26 @@ impl Session {
         settings: &mut RenderSettings,
     ) -> Stepped {
         let stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
+        self.sound.react(&stepped, game);
         for request in &stepped.requests {
             let done = match request {
                 Request::Quit => {
                     self.quit = true;
-                    Ok(())
+                    continue;
                 }
+                Request::Sound { .. } | Request::Volume { .. } => continue,
                 Request::Restart => self.fresh().map(|fresh| *game = fresh),
                 Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
             };
             match done {
-                Ok(()) if *request != Request::Quit => to_start(player, game),
-                Ok(()) => {}
+                Ok(()) => {
+                    to_start(player, game);
+                    self.load_sound();
+                }
                 Err(e) => eprintln!("error: {e}"),
             }
         }
+        self.sound.end_step(game, &player.camera);
         stepped
     }
 

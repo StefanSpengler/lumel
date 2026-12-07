@@ -1,0 +1,174 @@
+//! A game's sound step by step: touches, emitters, music kept or
+//! crossfaded, UI sounds and volumes, reloads, and the mix following it.
+
+use super::*;
+use crate::audio::{encode_wav, render, Bus, Event, Source};
+use crate::camera::Camera;
+use crate::game::{Event as GameEvent, Game};
+use crate::math::Vec3;
+use crate::ui::{Request, Stepped};
+
+const LEVEL: &str = "\
+lumel level 1
+sound coin coin.wav
+sound hum hum.wav 3d loop
+sound song song.wav bus music loop
+music song
+
+object coin
+  shape ring
+  template
+  collectible
+  sound coin
+
+object engine
+  shape box
+  at 3 0 0
+  emitter hum
+";
+
+/// A folder with the three sounds and the level, and the level read.
+fn setup(name: &str) -> (PathBuf, Level) {
+    let dir = std::env::temp_dir().join(format!("lumel-game-sound-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, value) in [("coin.wav", 0.5), ("hum.wav", 0.25), ("song.wav", 0.125)] {
+        std::fs::write(dir.join(file), encode_wav(&vec![value; 2000])).unwrap();
+    }
+    let level = crate::level::parse(LEVEL).0;
+    (dir, level)
+}
+
+fn plays(events: &[Timed]) -> Vec<(u32, Option<Vec3>, f32)> {
+    events
+        .iter()
+        .filter_map(|e| match e.event {
+            Event::Play(p) => Some((p.voice.0, p.position, p.volume)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn step(sound: &mut GameSound, stepped: &Stepped, game: &Game) -> Vec<Timed> {
+    sound.react(stepped, game);
+    sound.end_step(game, &Camera::new(Vec3::ZERO));
+    sound.last_events().to_vec()
+}
+
+#[test]
+fn without_cues_nothing_happens() {
+    let mut sound = GameSound::new();
+    sound.load(None, &Ui::default());
+    let game = Game::from_scene(crate::scene::Scene::default(), Camera::new(Vec3::ZERO));
+    assert!(!sound.active());
+    assert_eq!(step(&mut sound, &Stepped::default(), &game), []);
+    assert_eq!(sound.time(), 800);
+}
+
+#[test]
+fn touches_emitters_and_music_play_at_their_steps() {
+    let (dir, level) = setup("parts");
+    let mut game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.follow(false);
+    sound.load(Some((&level, &dir)), &Ui::default());
+    // Step 0: the music, the listener, the engine's hum at the engine.
+    let first = step(&mut sound, &Stepped::default(), &game);
+    assert_eq!(plays(&first), [(1, None, 1.0), (2, Some(Vec3::new(3.0, 0.0, 0.0)), 1.0)]);
+    assert!(matches!(first[1].event, Event::SetListener(_)), "{first:?}");
+    assert_eq!(sound.started, [(0, "song".to_string()), (0, "hum".to_string())]);
+    // A copy of the coin template is collected: the coin cue, unnamed.
+    let got = Stepped { events: vec![GameEvent::Collected("coin #3".into())], ..Stepped::default() };
+    let second = step(&mut sound, &got, &game);
+    assert_eq!(plays(&second), [(0, None, 1.0)]);
+    assert!(second.iter().all(|e| e.time == 800));
+    // The engine goes: its voice stops.
+    game.remove(game.find("engine").unwrap());
+    let third = step(&mut sound, &Stepped::default(), &game);
+    assert!(third.iter().any(|e| e.event == Event::Stop(VoiceId(2))), "{third:?}");
+    assert_eq!(sound.mixer().unwrap().voices().filter(|v| v.voice == VoiceId(2) && !v.fading).count(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn music_carries_on_for_the_same_cue_and_crossfades_to_another() {
+    let (dir, level) = setup("music");
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    step(&mut sound, &Stepped::default(), &game);
+    // A restart: the same music goes on; the emitter starts again.
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let again = step(&mut sound, &Stepped::default(), &game);
+    assert_eq!(plays(&again).iter().map(|p| p.0).collect::<Vec<_>>(), [3]);
+    // Another level with other music: the old fades out over a second, the new in.
+    let other = crate::level::parse(&LEVEL.replace("music song", "music hum")).0;
+    sound.load(Some((&other, &dir)), &Ui::default());
+    let mut all = Vec::new();
+    for _ in 0..CROSSFADE_STEPS + 1 {
+        all.extend(step(&mut sound, &Stepped::default(), &game));
+    }
+    let volumes = |v: u32| -> Vec<f32> {
+        all.iter()
+            .filter_map(|e| if let Event::SetVolume(VoiceId(x), to) = e.event { (x == v).then_some(to) } else { None })
+            .collect()
+    };
+    let (out, into) = (volumes(1), volumes(4));
+    assert_eq!((out.len(), into.len()), (CROSSFADE_STEPS as usize, CROSSFADE_STEPS as usize));
+    assert_eq!((out[0], out[59], into[0], into[59]), (1.0 - 1.0 / 60.0, 0.0, 1.0 / 60.0, 1.0));
+    assert!(all.iter().any(|e| e.event == Event::Stop(VoiceId(1))));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ui_sounds_and_bus_volumes() {
+    let (dir, _) = setup("ui");
+    std::fs::write(dir.join("m.ui"), "lumel ui 1\nsound click coin.wav bus ui\n").unwrap();
+    let ui = Ui::read(&[dir.join("m.ui").to_string_lossy().into_owned()]).unwrap();
+    let game = Game::from_scene(crate::scene::Scene::default(), Camera::new(Vec3::ZERO));
+    let mut sound = GameSound::new();
+    sound.load(None, &ui);
+    let requests = vec![
+        Request::Sound { file: 0, cue: "CLICK".into() },
+        Request::Sound { file: 1, cue: "click".into() }, // no such file: nothing
+        Request::Volume { bus: Bus::Music, percent: -30, relative: true },
+        Request::Volume { bus: Bus::Music, percent: -90, relative: true },
+    ];
+    let events = step(&mut sound, &Stepped { requests, ..Stepped::default() }, &game);
+    let cue = sound.cue(Scope::Ui(0), "click").unwrap();
+    assert!(matches!(events[0].event, Event::Play(p) if p.source == Source::Cue(cue)));
+    assert_eq!(
+        (events[1].event, events[2].event),
+        (Event::SetBusVolume(Bus::Music, 0.7), Event::SetBusVolume(Bus::Music, 0.0))
+    );
+    assert_eq!(sound.volume(Bus::Music), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
+    let (dir, level) = setup("reload");
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.follow(true);
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let mut events = Vec::new();
+    events.extend(step(&mut sound, &Stepped::default(), &game));
+    assert!(!sound.reload(), "nothing changed");
+    let before = (sound.cue(Scope::Level, "coin").unwrap(), sound.bank_version);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
+    assert!(sound.reload());
+    let after = sound.cue(Scope::Level, "coin").unwrap();
+    assert!(after != before.0 && sound.bank_version > before.1);
+    let got = Stepped { events: vec![GameEvent::Collected("coin".into())], ..Stepped::default() };
+    events.extend(step(&mut sound, &got, &game));
+    let played_new = |e: &Timed| matches!(e.event, Event::Play(p) if p.source == Source::Cue(after));
+    assert!(events.iter().any(played_new), "the coin plays the new sound");
+    for _ in 0..3 {
+        events.extend(step(&mut sound, &Stepped::default(), &game));
+    }
+    let offline = render(sound.bank(), &MixerSettings::default(), &events, 5 * 800);
+    assert_eq!(sound.recording.as_deref(), Some(&offline[..]));
+    let _ = std::fs::remove_dir_all(dir);
+}

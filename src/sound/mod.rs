@@ -1,0 +1,260 @@
+//! A game's sound: the cues its level and UI files declare, turned into
+//! timed mixer events inside the fixed step.
+//!
+//! [`GameSound`] loads every sound file once (by path) into one [`Bank`]
+//! that only grows, so voices keep playing across a restart, a new level or
+//! a reloaded file, and the live device can swap to the bigger bank at any
+//! time. Each step it says what to play: the listener (the camera), touch
+//! sounds (`sound CUE` on a collectible, kill or trigger), emitters (a
+//! looping voice that follows its object while it lives), the level's music
+//! (kept when the next level plays the same cue, else crossfaded over
+//! [`CROSSFADE_STEPS`]), UI press and focus sounds, `play CUE` and `volume
+//! BUS N` actions. Every event of step `s` is at frame `s * 800`, in the
+//! order the step made them, so a run's sound is a pure function of its
+//! input: `listen` renders it, `play` checks it, the window plays it.
+//!
+//! Without cues it makes no events and costs nothing.
+
+mod step;
+#[cfg(test)]
+mod tests;
+
+use crate::audio::{Bank, CueId, CueLine, Mixer, MixerSettings, Sound, SoundId, Timed, VoiceId, BLOCK};
+use crate::level::{Level, Property};
+use crate::ui::Ui;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+/// Steps a music change takes: the old fades out while the new fades in (1 s).
+pub const CROSSFADE_STEPS: u32 = 60;
+
+/// Where a cue name is declared: the level, or UI file number N.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Level,
+    Ui(usize),
+}
+
+/// One declared cue: its line, its file's folder and its place in the bank.
+#[derive(Clone, Debug)]
+struct Def {
+    scope: Scope,
+    line: CueLine,
+    dir: PathBuf,
+    id: CueId,
+}
+
+/// A sound file as last loaded.
+#[derive(Clone, Debug)]
+struct Loaded {
+    path: PathBuf,
+    stamp: Option<SystemTime>,
+    sound: SoundId,
+}
+
+/// A voice going from one volume to another over some steps.
+#[derive(Clone, Copy, Debug)]
+struct Fade {
+    voice: VoiceId,
+    from: f32,
+    to: f32,
+    done: u32,
+    stop_after: bool,
+}
+
+/// See the module notes.
+#[derive(Default)]
+pub struct GameSound {
+    bank: Arc<Bank>,
+    /// Goes up whenever the bank grows (the live device takes the new one).
+    pub bank_version: u64,
+    files: Vec<Loaded>,
+    defs: Vec<Def>,
+    /// Lowercase object name: its touch cue and its emitter cue.
+    objects: Vec<(String, Option<CueId>, Option<CueId>)>,
+    emitters: Vec<step::Emitter>,
+    music: Option<(VoiceId, CueId)>,
+    fades: Vec<Fade>,
+    next_voice: u32,
+    /// Steps since the start; the next step's events are at `step * 800`.
+    step: u64,
+    /// Bus volumes in percent, by [`crate::audio::Bus::index`].
+    volumes: [i32; 4],
+    /// The events of the step being made, in order.
+    events: Vec<Timed>,
+    /// The last finished step's events.
+    finished: Vec<Timed>,
+    /// Every start so far: the step and the cue's name.
+    pub started: Vec<(u64, String)>,
+    /// Mixes each step as it ends (for `play`, `inspect` and `listen`).
+    mixer: Option<Mixer>,
+    /// Every mixed frame, stereo, when recording (`listen`).
+    pub recording: Option<Vec<f32>>,
+}
+
+impl GameSound {
+    /// No sound yet; [`GameSound::load`] brings a level's and a UI's cues.
+    pub fn new() -> GameSound {
+        GameSound { volumes: [100; 4], next_voice: 1, ..GameSound::default() }
+    }
+
+    /// Also mixes every step here (`record`: and keeps every frame).
+    pub fn follow(&mut self, record: bool) {
+        self.mixer = Some(Mixer::new(MixerSettings::default()));
+        self.recording = record.then(Vec::new);
+    }
+
+    /// Whether any file declares a cue: else the step does nothing.
+    pub fn active(&self) -> bool {
+        !self.bank.cues.is_empty()
+    }
+
+    pub fn bank(&self) -> &Arc<Bank> {
+        &self.bank
+    }
+
+    /// The frame the next step's events are at (everything before is final).
+    pub fn time(&self) -> u64 {
+        self.step * crate::audio::STEP
+    }
+
+    /// The mixer following the steps, if any.
+    pub fn mixer(&self) -> Option<&Mixer> {
+        self.mixer.as_ref()
+    }
+
+    /// The last finished step's events (the window sends them to the device).
+    pub fn last_events(&self) -> &[Timed] {
+        &self.finished
+    }
+
+    /// The cue `name` of `scope`, in any case.
+    pub fn cue(&self, scope: Scope, name: &str) -> Option<CueId> {
+        self.defs.iter().find(|d| d.scope == scope && d.line.name.eq_ignore_ascii_case(name)).map(|d| d.id)
+    }
+
+    /// The name of cue `id` (the latest declaration using it).
+    pub fn cue_name(&self, id: CueId) -> Option<&str> {
+        self.defs.iter().rev().find(|d| d.id == id).map(|d| d.line.name.as_str())
+    }
+
+    /// The cues of `level` (read from `dir`; none for a built-in world) and
+    /// of `ui`, for a new game: emitters start again, and the music carries
+    /// on if it is the same cue, else crossfades to the new one.
+    pub fn load(&mut self, level: Option<(&Level, &Path)>, ui: &Ui) {
+        let mut lines: Vec<(Scope, CueLine, PathBuf)> = Vec::new();
+        if let Some((level, dir)) = level {
+            lines.extend(level.sounds.iter().map(|c| (Scope::Level, c.value.clone(), dir.to_path_buf())));
+        }
+        for (file, line) in &ui.sounds {
+            lines.push((Scope::Ui(*file), line.clone(), crate::ui::dir(&ui.files[*file]).to_path_buf()));
+        }
+        if lines.is_empty() && !self.active() {
+            return;
+        }
+        self.defs.clear();
+        for (scope, line, dir) in lines {
+            let id = self.add_cue(&line, &dir);
+            self.defs.push(Def { scope, line, dir, id });
+        }
+        self.objects.clear();
+        if let Some((level, _)) = level {
+            for o in &level.objects {
+                let cue = |pick: fn(&Property) -> Option<&String>| {
+                    o.properties.iter().find_map(|p| pick(&p.value)).and_then(|c| self.cue(Scope::Level, c))
+                };
+                let touch = cue(|p| if let Property::Sound(c) = p { Some(c) } else { None });
+                let emitter = cue(|p| if let Property::Emitter(c) = p { Some(c) } else { None });
+                if touch.is_some() || emitter.is_some() {
+                    self.objects.push((o.name.to_ascii_lowercase(), touch, emitter));
+                }
+            }
+        }
+        let music = level.and_then(|(l, _)| l.music.as_ref()).and_then(|m| self.cue(Scope::Level, &m.value));
+        self.restart(music);
+    }
+
+    /// The cue for `line` in the bank (the same one if it is there already).
+    fn add_cue(&mut self, line: &CueLine, dir: &Path) -> CueId {
+        let sounds: Vec<SoundId> = line.files.iter().map(|f| self.file(&dir.join(f))).collect();
+        let cue = crate::audio::Cue { sounds, ..line.cue.clone() };
+        if let Some(i) = self.bank.cues.iter().position(|c| *c == cue) {
+            return CueId(i as u32);
+        }
+        self.grow().cues.push(cue);
+        CueId(self.bank.cues.len() as u32 - 1)
+    }
+
+    /// The bank, to add to (a copy if the device still has the old one).
+    fn grow(&mut self) -> &mut Bank {
+        self.bank_version += 1;
+        Arc::make_mut(&mut self.bank)
+    }
+
+    /// The sound at `path`, loaded once (a file that won't read is silence: `check` names it).
+    fn file(&mut self, path: &Path) -> SoundId {
+        if let Some(f) = self.files.iter().find(|f| f.path == path) {
+            return f.sound;
+        }
+        let sound = self.read(path);
+        let stamp = stamp(path);
+        self.files.push(Loaded { path: path.to_path_buf(), stamp, sound });
+        sound
+    }
+
+    fn read(&mut self, path: &Path) -> SoundId {
+        let sound = std::fs::read(path).ok().and_then(|b| crate::audio::load(&b).ok());
+        let bank = self.grow();
+        bank.sounds.push(sound.unwrap_or(Sound { channels: 1, samples: Vec::new() }));
+        SoundId(bank.sounds.len() as u32 - 1)
+    }
+
+    /// Live reload: reads every sound file that changed since it was loaded
+    /// and points the cues at the new sounds (playing voices finish the old
+    /// ones). True if something changed.
+    pub fn reload(&mut self) -> bool {
+        let mut changed = false;
+        for i in 0..self.files.len() {
+            let now = stamp(&self.files[i].path);
+            if now != self.files[i].stamp {
+                let path = self.files[i].path.clone();
+                self.files[i].sound = self.read(&path);
+                self.files[i].stamp = now;
+                changed = true;
+            }
+        }
+        if changed {
+            for i in 0..self.defs.len() {
+                let (line, dir) = (self.defs[i].line.clone(), self.defs[i].dir.clone());
+                let old = self.defs[i].id;
+                let new = self.add_cue(&line, &dir);
+                self.defs[i].id = new;
+                for o in &mut self.objects {
+                    for c in [&mut o.1, &mut o.2].into_iter().flatten() {
+                        if *c == old {
+                            *c = new;
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Finishes this step's events and mixes them, if following.
+    fn mix(&mut self) {
+        self.finished.clear();
+        std::mem::swap(&mut self.finished, &mut self.events);
+        let Some(mixer) = &mut self.mixer else { return };
+        let mut block = vec![0.0; BLOCK * 2];
+        mixer.render_block(&self.bank, &self.finished, &mut block);
+        if let Some(r) = &mut self.recording {
+            r.extend_from_slice(&block);
+        }
+    }
+}
+
+fn stamp(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
