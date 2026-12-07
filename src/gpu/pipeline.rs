@@ -14,8 +14,10 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 10] = [
+pub const SHADERS: [(&str, &[u8]); 12] = [
     ("vs_scene", shader!("vs_scene")),
+    ("vs_textured", shader!("vs_textured")),
+    ("ps_textured", shader!("ps_textured")),
     ("vs_shadow", shader!("vs_shadow")),
     ("vs_full", shader!("vs_full")),
     ("vs_overlay", shader!("vs_overlay")),
@@ -27,15 +29,22 @@ pub const SHADERS: [(&str, &[u8]); 10] = [
     ("ps_overlay", shader!("ps_overlay")),
 ];
 
-/// Bytes per scene vertex: position and normal (3 floats each), then UV (2 floats).
-pub const SCENE_STRIDE: u32 = 32;
+/// Bytes per scene vertex: position then normal, 3 floats each.
+pub const SCENE_STRIDE: u32 = 24;
+/// Bytes per UV in a mesh's UV stream (2 floats).
+pub const UV_STRIDE: u32 = 8;
 /// Bytes per overlay vertex: clip position (4 floats) then color (3 floats).
 pub const OVERLAY_STRIDE: u32 = 28;
 /// The vertex buffer slot of the instance buffer (slot 0 holds the mesh's vertices).
 pub const INSTANCE_SLOT: u32 = 1;
+/// The vertex buffer slot of a mesh's UVs (a mesh without them: one pair of zeros, stride 0).
+pub const UV_SLOT: u32 = 2;
 
 pub struct Pipeline {
     pub vs_scene: VertexShader,
+    /// Objects showing an image (or the missing checker): `vs_textured` and `ps_textured`.
+    pub vs_textured: VertexShader,
+    pub ps_textured: PixelShader,
     pub vs_shadow: VertexShader,
     pub vs_full: VertexShader,
     pub vs_overlay: VertexShader,
@@ -63,7 +72,7 @@ impl Pipeline {
         let code = |entry: &str| SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1;
         let vs = |entry: &str| device.vertex_shader(code(entry));
         let ps = |entry: &str| device.pixel_shader(code(entry));
-        // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s).
+        // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s). Slot 2: UVs.
         let vertex = |name: &'static [u8], format, offset| element(name, 0, format, 0, offset);
         let instance = |name: &'static [u8], index, offset| InputElementDesc {
             input_slot_class: INPUT_PER_INSTANCE,
@@ -73,7 +82,7 @@ impl Pipeline {
         let scene_elements = [
             vertex(b"POSITION\0", FORMAT_R32G32B32_FLOAT, 0),
             vertex(b"NORMAL\0", FORMAT_R32G32B32_FLOAT, 12),
-            vertex(b"TEXCOORD\0", FORMAT_R32G32_FLOAT, 24),
+            element(b"TEXCOORD\0", 0, FORMAT_R32G32_FLOAT, UV_SLOT, 0),
             instance(b"MODEL\0", 0, 0),
             instance(b"MODEL\0", 1, 16),
             instance(b"MODEL\0", 2, 32),
@@ -88,6 +97,8 @@ impl Pipeline {
             [vertex(b"POSITION\0", FORMAT_R32G32B32A32_FLOAT, 0), vertex(b"COLOR\0", FORMAT_R32G32B32_FLOAT, 16)];
         Ok(Pipeline {
             vs_scene: vs("vs_scene")?,
+            vs_textured: vs("vs_textured")?,
+            ps_textured: ps("ps_textured")?,
             vs_shadow: vs("vs_shadow")?,
             vs_full: vs("vs_full")?,
             vs_overlay: vs("vs_overlay")?,
@@ -97,7 +108,8 @@ impl Pipeline {
             ps_fxaa: ps("ps_fxaa")?,
             ps_copy: ps("ps_copy")?,
             ps_overlay: ps("ps_overlay")?,
-            scene_layout: device.input_layout(&scene_elements, code("vs_scene"))?,
+            // vs_textured reads every element (vs_scene and vs_shadow a part of them).
+            scene_layout: device.input_layout(&scene_elements, code("vs_textured"))?,
             overlay_layout: device.input_layout(&overlay_elements, code("vs_overlay"))?,
             cull_back: device.rasterizer_state(&rasterizer(CULL_BACK))?,
             cull_none: device.rasterizer_state(&rasterizer(CULL_NONE))?,

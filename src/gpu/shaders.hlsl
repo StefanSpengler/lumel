@@ -276,17 +276,26 @@ struct SceneIn {
     float2 uv : TEXCOORD;
 };
 
+// Plain and checkered objects (and every object in a debug view) take
+// vs_scene and ps_lit, which pass and do no more than before images existed;
+// objects showing an image or the missing checker take vs_textured and
+// ps_textured (instances.rs batches them apart).
 struct SceneOut {
     float4 clip : SV_Position;
     float3 world : WORLD;
     float3 normal : NORMAL;
-    float3 local : LOCAL;                        // object-frame position (surface.rs), or the UV
-    float3 local_normal : LOCALNORMAL;           // object-frame normal, to a positive scale
     nointerpolation float4 albedo : ALBEDO;      // w: the pattern
     nointerpolation float4 checker : CHECKER;    // w: specular
     nointerpolation float4 pick : PICK;          // w: shininess
+    nointerpolation float reflectivity : REFLECTIVITY;
+};
+
+struct TexturedOut {
+    SceneOut s;
+    float3 local : LOCAL;                        // object-frame position (surface.rs), or the UV
+    float3 local_normal : LOCALNORMAL;           // object-frame normal, to a positive scale
     nointerpolation float4 image : IMAGE;        // tile U, V, layer, group
-    nointerpolation float2 extra : EXTRA;        // reflectivity, 1 if UVs place images
+    nointerpolation float uv : UVMODE;           // 1 if UVs place images
 };
 
 // The model matrix (its last row is always 0, 0, 0, 1) applied to a point.
@@ -301,17 +310,24 @@ SceneOut vs_scene(SceneIn i, Instance o) {
     s.world = world.xyz;
     s.normal = float3(dot(o.normal0.xyz, i.normal), dot(o.normal1.xyz, i.normal), dot(o.normal2.xyz, i.normal));
     s.clip = to_d3d_clip(mul(view_proj, world));
-    // surface.rs's LocalFrame: the position times the object's size (each model column's length).
-    float3 size = float3(length(float3(o.model0.x, o.model1.x, o.model2.x)),
-        length(float3(o.model0.y, o.model1.y, o.model2.y)), length(float3(o.model0.z, o.model1.z, o.model2.z)));
-    s.local = o.pick.w > 0.5 ? float3(i.uv, 0.0) : i.pos * size;
-    s.local_normal = i.normal * float3(size.y * size.z, size.x * size.z, size.x * size.y);
     s.albedo = o.albedo;
     s.checker = float4(o.checker.xyz, o.normal0.w);
     s.pick = float4(o.pick.xyz, o.normal1.w);
-    s.image = o.checker;
-    s.extra = float2(o.normal2.w, o.pick.w);
+    s.reflectivity = o.normal2.w;
     return s;
+}
+
+TexturedOut vs_textured(SceneIn i, Instance o) {
+    TexturedOut t;
+    t.s = vs_scene(i, o);
+    // surface.rs's LocalFrame: the position times the object's size (each model column's length).
+    float3 size = float3(length(float3(o.model0.x, o.model1.x, o.model2.x)),
+        length(float3(o.model0.y, o.model1.y, o.model2.y)), length(float3(o.model0.z, o.model1.z, o.model2.z)));
+    t.local = o.pick.w > 0.5 ? float3(i.uv, 0.0) : i.pos * size;
+    t.local_normal = i.normal * float3(size.y * size.z, size.x * size.z, size.x * size.y);
+    t.image = o.checker;
+    t.uv = o.pick.w;
+    return t;
 }
 
 float4 vs_shadow(SceneIn i, Instance o) : SV_Position {
@@ -326,20 +342,29 @@ Material material_of(SceneOut i) {
     m.specular = i.checker.w;
     m.object_color = i.pick.xyz;
     m.shininess = i.pick.w;
-    m.reflectivity = i.extra.x;
-    m.tile = i.image.xy;
-    m.layer = i.image.z;
-    m.group = (int)i.image.w;
-    m.uv = i.extra.y > 0.5;
+    m.reflectivity = i.reflectivity;
+    m.tile = float2(1.0, 1.0);
+    m.layer = 0.0;
+    m.group = 0;
+    m.uv = false;
     return m;
 }
 
 float4 ps_lit(SceneOut i) : SV_Target {
-    // raster/textured.rs: the steps within each 2x2 block, before any branch.
-    float3 dx = ddx_fine(i.local), dy = ddy_fine(i.local);
     Material m = material_of(i);
-    float3 albedo = surface_albedo(i.world, i.local, i.local_normal, dx, dy, m);
-    return float4(encode(shade(i.world, i.normal, m, albedo)), 1.0);
+    return float4(encode(shade(i.world, i.normal, m, albedo_at(i.world, m))), 1.0);
+}
+
+float4 ps_textured(TexturedOut t) : SV_Target {
+    // raster/textured.rs: the steps within each 2x2 block, before any branch.
+    float3 dx = ddx_fine(t.local), dy = ddy_fine(t.local);
+    Material m = material_of(t.s);
+    m.tile = t.image.xy;
+    m.layer = t.image.z;
+    m.group = (int)t.image.w;
+    m.uv = t.uv > 0.5;
+    float3 albedo = surface_albedo(t.s.world, t.local, t.local_normal, dx, dy, m);
+    return float4(encode(shade(t.s.world, t.s.normal, m, albedo)), 1.0);
 }
 
 // debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.

@@ -7,8 +7,10 @@
 
 /// Every entry point in `shaders.hlsl` and its shader model. Keep in step
 /// with the `shader!` uses in `src/gpu/pipeline.rs`.
-const ENTRIES: [(&str, &str); 10] = [
+const ENTRIES: [(&str, &str); 12] = [
     ("vs_scene", "vs_5_0"),
+    ("vs_textured", "vs_5_0"),
+    ("ps_textured", "ps_5_0"),
     ("vs_shadow", "vs_5_0"),
     ("vs_full", "vs_5_0"),
     ("vs_overlay", "vs_5_0"),
@@ -30,7 +32,7 @@ fn main() {
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     let source = std::fs::read_to_string(SOURCE).expect("src/gpu/shaders.hlsl is readable");
-    // The ten shaders compile at the same time: a clean build waits for the slowest, not the sum.
+    // The shaders compile at the same time: a clean build waits for the slowest, not the sum.
     let compiled: Vec<(&str, Result<Vec<u8>, String>)> = std::thread::scope(|s| {
         let jobs: Vec<_> =
             ENTRIES.iter().map(|&(entry, target)| (entry, s.spawn(|| compile(&source, entry, target)))).collect();

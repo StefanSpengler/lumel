@@ -36,7 +36,7 @@ use constants::{bytes_of, FrameConstants, FrameInputs, ShadowSetup};
 use cull::Frustum;
 use instances::{Batch, Instances, Views, INSTANCE_STRIDE};
 use meshes::Meshes;
-use pipeline::{Pipeline, INSTANCE_SLOT, OVERLAY_STRIDE, SCENE_STRIDE};
+use pipeline::{Pipeline, INSTANCE_SLOT, OVERLAY_STRIDE, SCENE_STRIDE, UV_SLOT, UV_STRIDE};
 use std::ffi::c_void;
 use targets::{Output, SceneTargets, ShadowTarget};
 use textures::GpuTextures;
@@ -244,7 +244,20 @@ impl GpuRenderer {
         ctx.ps_shader_views(textures::FIRST_SLOT, &self.textures.views());
         ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
         ctx.ps_samplers(0, &[&self.textures.sampler]);
-        self.instances.scene.iter().for_each(|b| self.draw_batch(b));
+        // Textured groups switch to the textured shaders and back (debug views draw all alike).
+        let mut textured = false;
+        for b in &self.instances.scene {
+            if view == View::Lit && b.textured != textured {
+                textured = b.textured;
+                let (vs, ps) = match textured {
+                    true => (&self.pipe.vs_textured, &self.pipe.ps_textured),
+                    false => (&self.pipe.vs_scene, &self.pipe.ps_lit),
+                };
+                self.ctx.vs_shader(vs);
+                self.ctx.ps_shader(Some(ps));
+            }
+            self.draw_batch(b);
+        }
         self.timer.mark(&self.ctx, 2);
 
         // 3. The sky, where nothing was drawn (debug views keep black).
@@ -365,6 +378,10 @@ impl GpuRenderer {
     fn draw_batch(&self, batch: &Batch) {
         let mesh = self.meshes.meshes[batch.mesh].as_ref().expect("only meshes with triangles are batched");
         self.ctx.vertex_buffer(0, &mesh.vertices, SCENE_STRIDE);
+        match &mesh.uvs {
+            Some(uvs) => self.ctx.vertex_buffer(UV_SLOT, uvs, UV_STRIDE),
+            None => self.ctx.vertex_buffer(UV_SLOT, self.meshes.no_uvs.as_ref().expect("made by sync"), 0),
+        }
         self.ctx.index_buffer(&mesh.indices, FORMAT_R32_UINT);
         self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start);
     }

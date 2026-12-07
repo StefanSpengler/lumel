@@ -1,7 +1,8 @@
 //! What each pass draws this frame. Culling picks the objects that can show
 //! up in the scene pass and in the shadow pass; those are grouped by mesh
-//! (one instanced draw per mesh and pass) and their [`Instance`] data goes
-//! into one buffer, written with one map per frame.
+//! (one instanced draw per mesh and pass; in the scene pass a mesh shown
+//! both plain and with images is two, as those take other shaders) and their
+//! [`Instance`] data goes into one buffer, written with one map per frame.
 //!
 //! Groups are drawn in the order the scene first uses their mesh, so the
 //! floor, added last, is drawn last; within a group, objects keep the
@@ -26,6 +27,15 @@ pub struct Batch {
     pub mesh: usize,
     pub start: u32,
     pub count: u32,
+    /// They show images (or the missing checker): the scene pass draws them
+    /// with the textured shaders. Always false in the shadow pass.
+    pub textured: bool,
+}
+
+/// Which group an object is drawn in: two per mesh, plain then textured.
+/// The shadow pass doesn't tell them apart.
+fn group(mesh: usize, textured: bool) -> usize {
+    mesh * 2 + textured as usize
 }
 
 /// What [`Instances::prepare`] culls against.
@@ -37,12 +47,12 @@ pub struct Views<'a> {
     pub cull: bool,
 }
 
-/// The objects one pass draws: their indices in scene order, and how many use each mesh.
+/// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
 #[derive(Default)]
 struct Picked {
     objects: Vec<u32>,
-    per_mesh: Vec<u32>,
-    /// Where each mesh's next instance goes while writing.
+    per_group: Vec<u32>,
+    /// Where each group's next instance goes while writing.
     cursor: Vec<u32>,
 }
 
@@ -50,14 +60,14 @@ impl Picked {
     fn reset(&mut self, objects: usize, meshes: usize) {
         self.objects.clear();
         self.objects.reserve(objects);
-        self.per_mesh.clear();
-        self.per_mesh.resize(meshes, 0);
-        self.cursor.resize(meshes, 0);
+        self.per_group.clear();
+        self.per_group.resize(meshes * 2, 0);
+        self.cursor.resize(meshes * 2, 0);
     }
 
-    fn add(&mut self, object: usize, mesh: usize) {
+    fn add(&mut self, object: usize, group: usize) {
         self.objects.push(object as u32);
-        self.per_mesh[mesh] += 1;
+        self.per_group[group] += 1;
     }
 }
 
@@ -126,11 +136,14 @@ impl Instances {
         {
             batches.clear();
             for &mesh in &self.order {
-                let count = picked.per_mesh[mesh];
-                picked.cursor[mesh] = next;
-                if count > 0 {
-                    batches.push(Batch { mesh, start: next, count });
-                    next += count;
+                for textured in [false, true] {
+                    let g = group(mesh, textured);
+                    let count = picked.per_group[g];
+                    picked.cursor[g] = next;
+                    if count > 0 {
+                        batches.push(Batch { mesh, start: next, count, textured });
+                        next += count;
+                    }
                 }
             }
         }
@@ -152,7 +165,7 @@ impl Instances {
         let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
         // SAFETY: the mapped buffer holds `capacity` instances and stays mapped until `unmap` below.
         let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<Instance>(), *capacity) };
-        for picked in [&mut self.scene_picked, &mut self.shadow_picked] {
+        for (picked, pass_tells_apart) in [(&mut self.scene_picked, true), (&mut self.shadow_picked, false)] {
             for &i in &picked.objects {
                 let (i, object) = (i as usize, &scene.objects[i as usize]);
                 let mesh = object.mesh.index();
@@ -160,8 +173,8 @@ impl Instances {
                     Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
                     _ => None,
                 };
-                let uv = meshes.meshes[mesh].as_ref().is_some_and(|m| m.has_uvs);
-                let next = &mut picked.cursor[mesh];
+                let uv = meshes.meshes[mesh].as_ref().is_some_and(|m| m.has_uvs());
+                let next = &mut picked.cursor[group(mesh, pass_tells_apart && object.material.is_textured())];
                 out[*next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
                 *next += 1;
             }
@@ -191,11 +204,11 @@ impl Instances {
             let radius = object_radius(mesh.radius, object.scale);
             let position = object.position_at(time);
             if !views.cull || views.camera.touches(position, radius) {
-                self.scene_picked.add(i, m);
+                self.scene_picked.add(i, group(m, object.material.is_textured()));
             }
             if let Some(sun) = views.sun.filter(|_| object.casts_shadow) {
                 if !views.cull || sun.touches(position, radius) {
-                    self.shadow_picked.add(i, m);
+                    self.shadow_picked.add(i, group(m, false));
                 }
             }
         }
