@@ -26,6 +26,8 @@ pub struct Ui {
     pub fonts: Vec<Font>,
     /// The files, as given.
     pub files: Vec<String>,
+    /// Text laid out so far: a label lays out once per change, not per frame.
+    pub blocks: super::text_adapter::Blocks,
 }
 
 /// One element, its looks resolved.

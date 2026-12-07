@@ -107,7 +107,7 @@ impl Pass<'_> {
         let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
         let px = node.size * self.f * self.text_scale;
         let font = node.font.map(|f| &self.ui.fonts[f]);
-        let measured = text_adapter::measure(font, px, &text);
+        let measured = text_adapter::measure(&self.ui.blocks, font, px, &text);
         Some((text, px, measured))
     }
 
@@ -277,8 +277,8 @@ mod tests {
             label \"C\"\n  padding 5\n";
         let (ui, laid) = lay(text, (1920, 1080));
         // Each text is as big as the font says at 14 px; centred across the 100 high row.
-        let (aw, ah) = text_adapter::measure(Some(&ui.fonts[0]), 14.0, "AB");
-        let (cw, ch) = text_adapter::measure(Some(&ui.fonts[0]), 14.0, "C");
+        let (aw, ah) = text_adapter::measure(&ui.blocks, Some(&ui.fonts[0]), 14.0, "AB");
+        let (cw, ch) = text_adapter::measure(&ui.blocks, Some(&ui.fonts[0]), 14.0, "C");
         assert!(aw > cw && cw > 0 && ah == ch && ah > 0, "{aw}x{ah} {cw}x{ch}");
         let middle = |h: i32| ((100 - h) as f32 / 2.0).round() as i32; // edges round to the nearest pixel
         let top = middle(ah);

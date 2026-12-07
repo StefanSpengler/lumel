@@ -43,13 +43,16 @@ pub fn paint(quads: &[Quad], pixels: &mut [u32], width: usize, height: usize) {
         let (x0, x1) = (q.x0.clamp(0, width as i32) as usize, q.x1.clamp(0, width as i32) as usize);
         let (y0, y1) = (q.y0.clamp(0, height as i32) as usize, q.y1.clamp(0, height as i32) as usize);
         let [r, g, b, a] = q.rgba;
-        if a == 0 || x0 >= x1 {
+        if a == 0 || x0 >= x1 || y0 >= y1 {
             continue;
         }
+        // Every result of the rule for this quad, by the level under it: three lookups a pixel.
+        let table =
+            |s: u8, shift: u32| -> [u32; 256] { std::array::from_fn(|d| (blend(s, d as u8, a) as u32) << shift) };
+        let (tr, tg, tb) = (table(r, 16), table(g, 8), table(b, 0));
         for row in y0..y1 {
             for p in &mut pixels[row * width + x0..row * width + x1] {
-                let (dr, dg, db) = ((*p >> 16) as u8, (*p >> 8) as u8, *p as u8);
-                *p = (blend(r, dr, a) as u32) << 16 | (blend(g, dg, a) as u32) << 8 | blend(b, db, a) as u32;
+                *p = tr[(*p >> 16 & 0xff) as usize] | tg[(*p >> 8 & 0xff) as usize] | tb[(*p & 0xff) as usize];
             }
         }
     }
@@ -67,7 +70,8 @@ pub const IMAGE: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 /// color (`0x00RRGGBB`) and opacity.
 #[derive(Clone, Debug)]
 pub struct Text {
-    pub layout: Layout,
+    /// Shared with the UI's layout cache.
+    pub layout: std::sync::Arc<Layout>,
     pub x: i32,
     pub y: i32,
     pub color: u32,
@@ -77,6 +81,16 @@ pub struct Text {
 impl Text {
     pub fn draw(&self) -> TextDraw<'_> {
         TextDraw { layout: &self.layout, x: self.x, y: self.y, color: self.color, alpha: self.alpha }
+    }
+
+    /// Whether `q` may cover any of its pixels: its block grown by a whole em
+    /// on every side, for ink past the block (bearings, accents, the box).
+    fn touches(&self, q: &Quad) -> bool {
+        let m = self.layout.px.ceil() as i32 + 1;
+        let (w, h) = self.layout.size();
+        let (x0, y0) = (self.x - m, self.y - m);
+        let (x1, y1) = (self.x + w.max(self.layout.box_width) as i32 + m, self.y + h as i32 + m);
+        q.x0 < x1 && x0 < q.x1 && q.y0 < y1 && y0 < q.y1
     }
 }
 
@@ -90,7 +104,9 @@ pub enum Part {
 /// Everything the UI draws over one picture, in order: every element's
 /// fill, then its text, then its children, screen by screen from the bottom
 /// of the stack. So a later panel covers earlier text, and a parent's text
-/// lies under its children. Runs of the same kind go in one [`Part`].
+/// lies under its children. Runs of the same kind go in one [`Part`], and a
+/// panel that touches no text since the last panels joins those (same
+/// pixels, fewer passes).
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub parts: Vec<Part>,
@@ -101,7 +117,17 @@ impl Frame {
         self.parts.is_empty()
     }
 
+    /// Adds a panel. One that touches none of the text since the last panels
+    /// joins those panels instead: drawing it before that text gives the
+    /// same pixels, and the card then needs one text pass per screen, not one
+    /// per element.
     fn panel(&mut self, q: Quad) {
+        if let [.., Part::Panels(qs), Part::Text(ts)] = self.parts.as_mut_slice() {
+            if !ts.iter().any(|t| t.touches(&q)) {
+                qs.push(q);
+                return;
+            }
+        }
         match self.parts.last_mut() {
             Some(Part::Panels(qs)) => qs.push(q),
             _ => self.parts.push(Part::Panels(vec![q])),
@@ -163,7 +189,7 @@ pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
                 };
                 let [r, g, b, a] = rgba8(node.text_color.unwrap_or(default));
                 let font = node.font.map(|f| &ui.fonts[f]);
-                let layout = text_adapter::block(font, at.text_px, text);
+                let layout = text_adapter::block(&ui.blocks, font, at.text_px, text);
                 let color = (r as u32) << 16 | (g as u32) << 8 | b as u32;
                 out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a });
             }
@@ -200,5 +226,49 @@ mod tests {
         assert_eq!((px[0], px[4 + 1], px[2 * 4 + 3]), (0xff0000, 0x0000ff, 0x0000ff));
         assert_eq!(px[2 * 4], 0x333333, "a fifth of white over black");
         assert_eq!(px[3], 0, "outside every quad");
+    }
+
+    #[test]
+    fn a_panel_joins_the_last_panels_only_when_it_misses_the_text_between() {
+        let font = text_adapter::Font::load("f", "levels/fonts/strokes.ttf".into());
+        let blocks = text_adapter::Blocks::default();
+        let text = |x, y| Text {
+            layout: text_adapter::block(&blocks, Some(&font), 20.0, "Hi"),
+            x,
+            y,
+            color: 0xffffff,
+            alpha: 255,
+        };
+        let quad = |x0, y0, x1, y1| Quad { x0, y0, x1, y1, rgba: [200, 30, 30, 160] };
+        let mut frame = Frame::default();
+        frame.panel(quad(0, 0, 200, 100));
+        frame.text(text(10, 10));
+        frame.panel(quad(120, 60, 190, 95)); // far from the text: joins the first panels
+        frame.text(text(130, 65));
+        frame.panel(quad(125, 60, 160, 90)); // over the second text: a new run, drawn after it
+        let kinds: Vec<(char, usize)> = frame
+            .parts
+            .iter()
+            .map(|p| match p {
+                Part::Panels(q) => ('p', q.len()),
+                Part::Text(t) => ('t', t.len()),
+            })
+            .collect();
+        assert_eq!(kinds, [('p', 2), ('t', 2), ('p', 1)]);
+        // The same pixels as drawing every element in its own run, in order.
+        let mut joined = vec![0x203040; 200 * 100];
+        draw_frame(&frame, &mut joined, 200, 100, &mut Glyphs::default());
+        let one_by_one = Frame {
+            parts: vec![
+                Part::Panels(vec![quad(0, 0, 200, 100)]),
+                Part::Text(vec![text(10, 10)]),
+                Part::Panels(vec![quad(120, 60, 190, 95)]),
+                Part::Text(vec![text(130, 65)]),
+                Part::Panels(vec![quad(125, 60, 160, 90)]),
+            ],
+        };
+        let mut separate = vec![0x203040; 200 * 100];
+        draw_frame(&one_by_one, &mut separate, 200, 100, &mut Glyphs::default());
+        assert!(joined == separate, "joining changes no pixel");
     }
 }

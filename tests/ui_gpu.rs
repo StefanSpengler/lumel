@@ -40,7 +40,7 @@ fn frame() -> Frame {
     let laid = ui::layout(&ui, &state, (W, H), &Values { score: 12, ..Values::default() });
     let mut frame = ui::frame(&ui, &state, &laid);
     let texts: Vec<_> = frame.parts.iter().filter(|p| matches!(p, Part::Text(_))).cloned().collect();
-    assert!(texts.len() >= 3, "panels and text take turns: {}", frame.parts.len());
+    assert!(!texts.is_empty(), "text and panels: {}", frame.parts.len());
     let quads = (0..256)
         .map(|i| {
             let (x, y) = ((i * 37 % W) as i32, (i * 23 % H) as i32);

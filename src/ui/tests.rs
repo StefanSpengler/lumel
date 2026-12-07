@@ -402,6 +402,26 @@ fn a_level_a_button_loads_is_in_the_fingerprint() {
 }
 
 #[test]
+fn a_still_menu_lays_out_each_label_once_over_many_frames() {
+    let ui = Ui::read(&["levels/menu.ui".to_string(), "levels/hud.ui".to_string()]).unwrap();
+    let mut state = UiState::start(&ui);
+    state.size = (1280, 720);
+    let labels = ui.nodes.iter().filter(|n| n.label.is_some()).count();
+    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60 };
+    let first = frame(&ui, &state, &layout::layout(&ui, &state, state.size, &values));
+    let made = ui.blocks.made();
+    assert!(made > 0 && made as usize <= labels + 1, "{made} layouts for {labels} labels (+1: {{fps}} sizes as 999)");
+    for _ in 0..200 {
+        let again = frame(&ui, &state, &layout::layout(&ui, &state, state.size, &values));
+        assert_eq!(again.parts.len(), first.parts.len());
+    }
+    assert_eq!(ui.blocks.made(), made, "200 more frames of the same menu lay nothing out again");
+    let later = Values { steps: 660, ..values };
+    layout::layout(&ui, &state, state.size, &later);
+    assert_eq!(ui.blocks.made(), made + 1, "a second later only the time's label changes");
+}
+
+#[test]
 fn no_ui_is_exactly_the_game_step() {
     let ui = Ui::default();
     let mut state = UiState::start(&ui);
