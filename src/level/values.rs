@@ -125,7 +125,7 @@ pub(super) fn start(args: &[&str]) -> Result<Start, Bad> {
 /// The words after `player`.
 pub(super) fn mode(args: &[&str]) -> Result<Mode, Bad> {
     let [word] = args else { return Err(wrong("player")) };
-    Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(word)).ok_or_else(|| wrong("player"))
+    Mode::from_name(word).ok_or_else(|| wrong("player"))
 }
 
 /// A property line inside an object: its lowercase keyword and the words after it.

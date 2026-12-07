@@ -20,7 +20,7 @@ pub(super) fn problems(level: &Level, dir: &Path) -> Vec<Problem> {
     let mut solids = Vec::new();
     let mut names = Vec::new();
     for (b, object) in built.iter().zip(&level.objects) {
-        let (Some(as_), Some(o)) = (b.solid, &b.object) else { continue };
+        let (Some(as_), Some(o), false) = (b.solid, &b.object, b.is_template()) else { continue };
         let Some(local) = scene.mesh(o.mesh).bounds() else { continue };
         solids.push(Shape::of(o, local, as_, 0.0));
         names.push(&b.name);

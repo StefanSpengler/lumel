@@ -567,7 +567,7 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
 #[test]
 fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
     let (script, trace) = (TempFile::new("walk.txt"), TempFile::new("walk.jsonl"));
-    // Flies 10 frames, then G: walks, jumps and lands on the placeholder floor.
+    // Flies 10 frames, then G: drops to the demo's floor, walks, jumps and lands on it.
     std::fs::write(&script.0, "hold W 10\npress G\nhold W Space 20\nhold W 60\n").unwrap();
     let out = lumel(&["play", script.path(), "--trace", trace.path()]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -575,14 +575,42 @@ fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
     let keys = ["command", "script", "frames", "seconds", "start", "end", "looking", "travelled", "trace", "film"];
     let world = ["problems", "flags", "score", "expects", "expects_failed", "mode"];
     assert_eq!(json_keys(&stdout), [&keys[..], &world].concat());
-    assert!(stdout.contains(r#""end":[0.00,3.20,"#) && stdout.ends_with("\"mode\":\"walk\"}\n"), "{stdout}");
+    // Standing on the demo's floor: the eyes 1.6 m (and the contact's 1 mm) up.
+    assert!(stdout.contains(r#""end":[0.00,1.60,"#) && stdout.ends_with("\"mode\":\"walk\"}\n"), "{stdout}");
     let text = std::fs::read_to_string(&trace.0).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     let fly = ["frame", "time", "camera", "looking", "yaw", "pitch", "keys", "pressed", "score", "events"];
     assert_eq!(json_keys(lines[10]), fly, "flying frames are as they were");
-    assert_eq!(json_keys(lines[11]), [&fly[..], &["velocity", "on_ground"]].concat());
-    assert!(lines[11].contains(r#""pressed":["G"]"#) && lines[11].ends_with(r#""on_ground":false}"#), "{}", lines[11]);
-    assert!(lines[90].ends_with(r#""velocity":[0.00,0.00,-5.00],"on_ground":true}"#), "{}", lines[90]);
+    assert_eq!(json_keys(lines[11]), [&fly[..], &["velocity", "on_ground", "standing_on", "hit"]].concat());
+    let air = r#""on_ground":false,"standing_on":null,"hit":[]}"#;
+    assert!(lines[11].contains(r#""pressed":["G"]"#) && lines[11].ends_with(air), "{}", lines[11]);
+    let ground = r#""velocity":[0.00,0.00,-5.00],"on_ground":true,"standing_on":"floor","hit":[]}"#;
+    assert!(lines[90].ends_with(ground), "{}", lines[90]);
+    assert!(lines.iter().any(|l| l.contains(r#""hit":["floor"]"#)), "landing hits the floor");
+}
+
+#[test]
+fn a_walk_level_walks_and_its_expect_lines_check_the_body() {
+    let dir = TempDir::new("walklevel");
+    let level = "lumel level 1\nstart 0 1.601 4 0 0\nplayer walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  \
+                 size 20 1 20\nobject block\n  shape box\n  at 0 0.5 -3\n  size 4 1 4\nobject coin\n  shape box\n  \
+                 at 0 0.2 0\n  size 0.3\n  collectible\n";
+    dir.file("walk.lvl", level);
+    // No mode line: the level's `player walk` decides. Walk into the block, jump onto it.
+    let run = "level walk.lvl\nwait 2\nexpect on-ground\nexpect standing-on floor\nhold W 70\nexpect score 1\n\
+               expect near block 1\nhold W Space 8\nexpect in-air\nhold W Space 16\nhold W 4\nwait 30\n\
+               expect standing-on block\n";
+    let script = dir.file("run.txt", run);
+    let out = lumel(&["play", &script]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains(r#""problems":0"#) && stdout.contains(r#""expects":6,"expects_failed":0"#), "{stdout}");
+    // The same run flying: the body checks fail and say why.
+    let fly = dir.file("fly.txt", &run.replace("level walk.lvl\n", "level walk.lvl\nmode fly\n"));
+    let out = lumel(&["play", &fly]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("step 2: expect on-ground, but the player is flying"), "{stderr}");
 }
 
 #[test]

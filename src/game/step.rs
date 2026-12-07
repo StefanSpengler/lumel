@@ -1,6 +1,9 @@
 //! One world step, the only place the world changes. In this order:
-//! 1. (before) the player moves (`Player::advance`);
-//! 2. touches: every object whose box the player's touch sphere entered
+//! 1. (before) the player moves (`Player::advance_on`, a walking body
+//!    against the solid objects); a walking body that fell below the world
+//!    starts again;
+//! 2. touches: every object whose box the player's touch sphere (walking:
+//!    the body grown by `BODY_TOUCH`) entered
 //!    this step (outside at the last step, inside now), in slot order, with
 //!    positions at this step's time;
 //! 3. their effects, object by object in that order: collect (score +1, the
@@ -15,7 +18,8 @@
 //! spawners stop. Touching again needs leaving the box first.
 
 use super::{Game, ObjectId, Thing};
-use crate::control::{Input, Player};
+use crate::collision::{Capsule, FALL_LIMIT};
+use crate::control::{Input, Mode, Player, Walker};
 use crate::level::Action;
 use crate::render::RenderSettings;
 
@@ -31,6 +35,8 @@ pub enum Event {
     /// Sent back to the start by this object.
     Killed(String),
     Spawned(String),
+    /// The walking body fell out of the world and starts again.
+    Fell,
 }
 
 impl std::fmt::Display for Event {
@@ -40,6 +46,7 @@ impl std::fmt::Display for Event {
             Event::Triggered { by, action, target } => write!(f, "{by} triggered {} {target}", action.name()),
             Event::Killed(by) => write!(f, "killed by {by}"),
             Event::Spawned(name) => write!(f, "spawned {name}"),
+            Event::Fell => write!(f, "fell out of the world"),
         }
     }
 }
@@ -50,7 +57,8 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     if !game.begun {
         game.begin(player);
     }
-    player.advance(input, settings);
+    let walked = player.advance_on(input, settings, game);
+    game.touched = walked.touched;
     // The clock ran unless paused (its f32 time may not show a step at late times).
     if player.paused {
         return Vec::new();
@@ -61,10 +69,10 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
 impl Game {
     /// Sets what the player is inside of where it starts, so that only entering counts as a touch.
     fn begin(&mut self, player: &Player) {
-        let (point, time) = (player.camera.position, player.time());
+        let time = player.time();
         for &index in &self.active {
             if let Some(t) = self.slots[index as usize].thing.as_mut().filter(|t| t.touchable()) {
-                t.touching = t.touches(point, time);
+                t.touching = t.touched_by(player, time);
             }
         }
         self.begun = true;
@@ -77,19 +85,26 @@ impl Game {
             self.begin(player);
         }
         self.steps += 1;
-        let (point, time) = (player.camera.position, player.time());
+        let mut fell = Vec::new();
+        // A walking body that fell out of the world starts again.
+        if player.mode == Mode::Walk && Capsule::body(player.camera.position).bounds().min.y < FALL_LIMIT {
+            player.camera = self.start;
+            player.walker = Walker::at(&player.camera);
+            fell.push(Event::Fell);
+        }
+        let time = player.time();
         let mut entered = Vec::new();
         for &index in &self.active {
             let slot = &mut self.slots[index as usize];
             let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) else { continue };
-            let inside = t.touches(point, time);
+            let inside = t.touched_by(player, time);
             if inside && !t.touching {
                 entered.push(ObjectId { index, generation: slot.generation });
             }
             t.touching = inside;
         }
 
-        let (mut events, mut removals, mut kill) = (Vec::new(), Vec::new(), false);
+        let (mut events, mut removals, mut kill) = (fell, Vec::new(), false);
         for id in entered {
             let t = self.get(id).expect("touched objects are removed only below");
             let (name, collectible, killer, triggers) = (t.name.clone(), t.collectible, t.kill, t.triggers.clone());
@@ -137,8 +152,8 @@ impl Game {
         }
         if kill {
             player.camera = self.start;
-            // A walking body starts again too: standing still, on a floor at the start.
-            player.walker = crate::control::Walker::at(&player.camera);
+            // A walking body starts again too, standing still.
+            player.walker = Walker::at(&player.camera);
         }
         self.sync();
         events

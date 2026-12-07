@@ -30,6 +30,7 @@ pub struct Built {
     /// Collectible, kill, trigger, spawner and template lines, in file order.
     pub parts: Vec<Property>,
     /// What a walking player collides with it as; `None` if it isn't solid.
+    /// A template has its copies' (it is never in the world itself).
     pub solid: Option<CollideAs>,
 }
 
@@ -69,7 +70,13 @@ impl Level {
             let parts = parts.filter(|p| p.is_part() && !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
             let drawn = mesh.map(|m| object_of(object, m));
-            built.push(Built { name: object.name.clone(), at, object: drawn, parts, solid: object.collides_as() });
+            built.push(Built {
+                name: object.name.clone(),
+                at,
+                object: drawn,
+                parts,
+                solid: object.copies_collide_as(),
+            });
         }
         Ok((scene, built))
     }

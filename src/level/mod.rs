@@ -45,6 +45,7 @@ pub use build::Built;
 pub use parse::parse;
 
 use crate::collision::CollideAs;
+pub use crate::control::Mode;
 use crate::math::Vec3;
 
 /// The format version this engine reads and writes (`lumel level 1`).
@@ -83,25 +84,6 @@ pub struct Placed<T> {
 pub enum Start {
     Angles { position: Vec3, yaw: f32, pitch: f32 },
     Look { position: Vec3, target: Vec3 },
-}
-
-/// How the player moves: flying (the camera goes anywhere) or walking (a
-/// body that stands on solid objects).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Walk,
-    Fly,
-}
-
-impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::Walk, Mode::Fly];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Mode::Walk => "walk",
-            Mode::Fly => "fly",
-        }
-    }
 }
 
 /// One `object NAME` block.
@@ -290,10 +272,15 @@ impl LevelObject {
     /// What a walking player collides with this object as, or `None` if it is
     /// not solid (the rules are in the module's notes).
     pub fn collides_as(&self) -> Option<CollideAs> {
-        let shape = self.get(|p| if let Property::Shape(s) = p { Some(s.clone()) } else { None })?;
         if self.has("template") {
             return None;
         }
+        self.copies_collide_as()
+    }
+
+    /// What its copies collide as, for a template; for anything else, [`LevelObject::collides_as`].
+    pub fn copies_collide_as(&self) -> Option<CollideAs> {
+        let shape = self.get(|p| if let Property::Shape(s) = p { Some(s.clone()) } else { None })?;
         match self.get(|p| if let Property::Solid(s) = p { Some(*s) } else { None }) {
             Some(Solid::Off) => return None,
             Some(Solid::Box) => return Some(CollideAs::Box),
@@ -330,6 +317,11 @@ impl LevelObject {
 }
 
 impl Level {
+    /// How the player moves unless a script says otherwise (its `player` line, else flying).
+    pub fn mode(&self) -> Mode {
+        self.player.as_ref().map_or(Mode::Fly, |p| p.value)
+    }
+
     /// The object called `name`, in any case.
     pub fn find(&self, name: &str) -> Option<&LevelObject> {
         self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))

@@ -69,6 +69,8 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
         (cli.backend() == Backend::Cpu).then(|| Renderer::with_settings(width.max(1), height.max(1), settings));
 
     let mut player = Player::new(camera, cli.time, false);
+    // A level with `player walk` starts walking.
+    player.set_mode(game.mode());
     // The camera and time before the last step; frames are blended from here.
     let (mut camera_before, mut time_before) = (player.camera, player.time());
     // Presses and mouse turns waiting for the next step.
@@ -527,11 +529,11 @@ mod tests {
         assert_eq!(World::from_tag(back.world), world);
     }
 
-    /// A coin, a button that starts a door, and a spawner.
+    /// A coin, a button that starts a door, and a spawner, on a floor.
     const LEVEL: &str = "lumel level 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 2\n  size 0.5\n  \
         spin 0 2 0\n  collectible\nobject button\n  shape box\n  at 0 1 0\n  trigger start door\nobject door\n  \
         shape box\n  at 0 1 -3\n  mover 0 4 -3 1 waiting\nobject maker\n  at 0 1 -5\n  spawner 0.5 3 coin copy\n\
-        object coin copy\n  shape box\n  size 0.5\n  collectible\n  template\n";
+        object coin copy\n  shape box\n  size 0.5\n  collectible\n  template\nobject floor\n  shape grid 30 4\n";
 
     #[test]
     fn the_window_and_play_reach_the_same_world_at_every_step() {
@@ -556,13 +558,15 @@ mod tests {
             step(&mut player, &mut game, &mut settings, input, &mut recording);
             states.push((game.summary(), player));
         }
-        assert!(game.score() >= 2, "the run collects something: {}", game.summary());
+        // Walking, the solid button stops the body, so fewer copies are reached than flying.
+        assert!(game.score() >= 1, "the run collects something: {}", game.summary());
         assert!(states.iter().any(|(_, p)| p.mode == Mode::Walk && !p.walker.on_ground), "it jumped while walking");
+        assert!(states.iter().any(|(_, p)| p.walker.standing_on.is_some()), "it stood on the floor");
 
         let script = Script::parse(&recording.unwrap().to_text()).unwrap();
         let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
         script.settings.apply(&mut replay_settings);
-        let mut replay_player = crate::play::start_player(&script, level.start_camera(), 9.0);
+        let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
         let mut k = 0;
         crate::play::replay(
             &mut replayed,
@@ -575,6 +579,53 @@ mod tests {
             },
         );
         assert_eq!(k, 400);
+    }
+
+    /// A walk level: a floor, a moving platform, a step, a wall and a coin.
+    const WALK_LEVEL: &str = "lumel level 1\nstart 3 2.101 0 0 0\nplayer walk\nobject floor\n  shape box\n  \
+        at 0 -0.5 0\n  size 40 1 40\nobject lift\n  shape box\n  at 3 0.25 0\n  size 3 0.5 3\n  mover 3 2 -4 2\n\
+        object step\n  shape box\n  at -3 0.15 2\n  size 2 0.3 2\nobject wall\n  shape box\n  at 0 1.5 -8\n  \
+        size 12 3 1\nobject coin\n  shape box\n  at -3 0.6 0\n  size 0.4\n  collectible\n";
+
+    #[test]
+    fn a_1200_step_walk_is_the_same_twice_and_in_play() {
+        let level = lumel::level::parse(WALK_LEVEL).0;
+        let fresh = || Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let run = || {
+            let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
+            let mut player = Player::new(level.start_camera(), 0.0, false);
+            player.set_mode(game.mode());
+            let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, None)));
+            let mut states = Vec::new();
+            for i in 0..1200u32 {
+                let keys = [Key::W, Key::A, Key::S, Key::D];
+                let mut input = Input::default().hold(keys[(i / 90) as usize % 4]);
+                input.turn = [((i / 40) % 3) as i32 * 900 - 900, 0];
+                if i % 110 < 15 {
+                    input = input.hold(Key::Space);
+                }
+                step(&mut player, &mut game, &mut settings, input, &mut recording);
+                states.push((game.summary(), player, game.touched().join(",")));
+            }
+            (states, recording.unwrap())
+        };
+        let (states, recording) = run();
+        assert_eq!(run().0, states, "the same 1,200 steps give the same world twice");
+        assert!(states.iter().any(|(_, p, _)| p.walker.standing_on == Some(1)), "it rode the lift");
+        assert!(states.iter().any(|(_, p, _)| !p.walker.on_ground), "it jumped");
+        let walls = states.iter().filter(|(_, _, hit)| hit.split(',').any(|h| ["step", "wall"].contains(&h)));
+        assert!(walls.count() > 0, "it walked into the step or the wall");
+
+        let script = Script::parse(&recording.to_text()).unwrap();
+        assert_eq!(script.mode, Some(Mode::Walk), "the recording says it walks");
+        let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
+        let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
+        let mut k = 0;
+        crate::play::replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p, _, _| {
+            assert_eq!((g.summary(), *p, g.touched().join(",")), states[f - 1], "step {f}");
+            k = f;
+        });
+        assert_eq!(k, 1200);
     }
 
     #[test]
@@ -608,7 +659,7 @@ mod tests {
         assert_eq!(script.steps.len(), 300);
         let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
         script.settings.apply(&mut replay_settings);
-        let mut replay_player = crate::play::start_player(&script, level.start_camera(), 9.0);
+        let mut replay_player = crate::play::start_player(&script, &replayed, level.start_camera(), 9.0);
         crate::play::replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p, _, _| {
             assert_eq!((g.summary(), *p), states[f - 1], "step {f} of the recording");
         });

@@ -235,7 +235,7 @@ mod tests {
         assert!(text.contains("\nmode walk\nwalk-state "), "{text}");
         let script = Script::parse(&text).unwrap();
         assert_eq!(script, recording);
-        let mut replay = Player::of_script(&script, Camera::new(Vec3::ZERO), 0.0);
+        let mut replay = Player::of_script(&script, Camera::new(Vec3::ZERO), 0.0, Mode::Fly);
         for input in &script.steps {
             replay.advance(input, &mut RenderSettings::default());
         }

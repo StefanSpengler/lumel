@@ -23,7 +23,8 @@
 //! press KEY                     flip a setting on the next frame: F shadows,
 //!                               T anti-aliasing, V view, B boxes, P pause, G walk or fly
 //! expect ...                    what must be true here (see `expect`): score N, gone NAME,
-//!                               exists NAME, at-start
+//!                               exists NAME, at-start, on-ground, in-air,
+//!                               near NAME R, standing-on NAME
 //! ```
 
 use super::expect::{Expect, Expectation};
@@ -402,7 +403,7 @@ mod tests {
             ("press Z\nwait 1", "F, T, V, B, P or G"),
             ("mode swim\nwait 1", "line 1: mode needs walk or fly, got 'swim'"),
             ("wait 1\nmode walk", "line 2: 'mode' must come before"),
-            ("walk-state 0 0 0 ground 0 0 free 1\nwait 1", "walk-state needs 'mode walk'"),
+            ("walk-state 0 0 0 ground 0 0 free - 0 0 0 -\nwait 1", "walk-state needs 'mode walk'"),
             ("mode walk\nwalk-state 0 0\nwait 1", "line 2: walk-state needs VX"),
             ("wait 300000", "longer than one hour"),
             ("level\nwait 1", "line 1: level needs the level file's path"),

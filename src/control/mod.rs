@@ -14,6 +14,7 @@ pub mod walk;
 pub mod walking;
 
 use crate::camera::Camera;
+use crate::collision::{Ground, NoGround, Stepped};
 use crate::math::Vec3;
 use crate::render::RenderSettings;
 use walk::WalkSettings;
@@ -184,10 +185,10 @@ impl Player {
     }
 
     /// The player a script starts with: its camera line or `camera`, its time
-    /// or `time`, its pause, its mode and walking body.
-    pub fn of_script(script: &script::Script, camera: Camera, time: f32) -> Self {
+    /// or `time`, its pause, its mode or `mode` (the level's), and walking body.
+    pub fn of_script(script: &script::Script, camera: Camera, time: f32, mode: Mode) -> Self {
         let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(time), script.paused);
-        player.set_mode(script.mode.unwrap_or_default());
+        player.set_mode(script.mode.unwrap_or(mode));
         if let Some(walker) = script.walker {
             player.walker = walker;
         }
@@ -212,8 +213,15 @@ impl Player {
         (self.clock_start, self.clock_steps) = (self.time(), 0);
     }
 
-    /// One step: settings flip first, then the camera turns and moves, then the clock runs.
-    pub fn advance(&mut self, input: &Input, settings: &mut RenderSettings) {
+    /// [`Player::advance_on`] with nothing solid: a walking body just falls.
+    pub fn advance(&mut self, input: &Input, settings: &mut RenderSettings) -> Stepped {
+        self.advance_on(input, settings, &NoGround::new())
+    }
+
+    /// One step: settings flip first, then the camera turns and moves (a
+    /// walking body against `ground`, at this step's time), then the clock
+    /// runs. Returns what the walking body did (nothing while flying).
+    pub fn advance_on(&mut self, input: &Input, settings: &mut RenderSettings, ground: &dyn Ground) -> Stepped {
         for toggle in input.pressed_toggles() {
             match toggle {
                 Toggle::Shadows => settings.shadows = !settings.shadows,
@@ -230,15 +238,21 @@ impl Player {
             }
         }
         turn_camera(&mut self.camera, input);
+        // The platforms are where this step's time puts them; the body moves after them.
+        let from = self.time();
+        if !self.paused {
+            self.clock_steps += 1;
+        }
         match self.mode {
             Mode::Fly => {
                 fly(&mut self.camera, input);
                 self.walker.motion.jump_held = input.is_held(Key::Space);
+                Stepped::default()
             }
-            Mode::Walk => self.walker.advance(&mut self.camera, input, &self.feel),
-        }
-        if !self.paused {
-            self.clock_steps += 1;
+            Mode::Walk => {
+                let to = self.time();
+                self.walker.advance(&mut self.camera, input, &self.feel, ground, (from, to))
+            }
         }
     }
 }

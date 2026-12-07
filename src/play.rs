@@ -9,6 +9,7 @@ use crate::headless::xyz;
 use crate::json::{self, JsonLine};
 use lumel::camera::Camera;
 use lumel::canvas::{Canvas, LABEL_PLATE};
+use lumel::collision::{separation, Capsule, Ground};
 use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
@@ -35,10 +36,10 @@ pub fn read(path: &str) -> Result<Script, String> {
     Script::parse(&text).map_err(|e| format!("{path} {e}"))
 }
 
-/// The player a script starts with: its camera line or `camera`, its time or
-/// `time`, its mode (see [`Player::of_script`]).
-pub fn start_player(script: &Script, camera: Camera, time: f32) -> Player {
-    Player::of_script(script, camera, time)
+/// The player a script starts with in `game`: its camera line or `camera`,
+/// its time or `time`, its mode or the level's (see [`Player::of_script`]).
+pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> Player {
+    Player::of_script(script, camera, time, game.mode())
 }
 
 /// Runs `steps` one by one through [`game::advance`], as the window does,
@@ -65,8 +66,46 @@ struct Frame {
     killed: bool,
     /// What a trigger removed in this frame's step, by name.
     removed: Vec<String>,
-    /// While walking: the body's velocity and whether it stands on something.
-    walk: Option<(Vec3, bool)>,
+    /// While walking: what the body did.
+    walk: Option<Walked>,
+}
+
+/// One frame of the walking body.
+struct Walked {
+    velocity: Vec3,
+    on_ground: bool,
+    /// What it stands on, by name.
+    standing_on: Option<String>,
+    /// What it touched while moving this step, by name, in the order touched.
+    hit: Vec<String>,
+    /// A solid object the body is inside (a collision bug), by name.
+    inside: Option<String>,
+}
+
+/// How deep the body may sit in a solid before the motion check calls it
+/// inside: rounding, not a bug (contacts keep 1 mm of room).
+const INSIDE_SLACK: f32 = 1e-3;
+
+impl Walked {
+    fn of(game: &Game, player: &Player) -> Walked {
+        let w = &player.walker;
+        let body = Capsule::body(player.camera.position);
+        let time = player.time();
+        let shape = |slot: u32| game.shape(slot, time);
+        let inside = game
+            .solids()
+            .near(&body.bounds(), &shape)
+            .into_iter()
+            .find(|(_, s)| separation(&body, s).gap < -INSIDE_SLACK)
+            .and_then(|(slot, _)| game.slot_name(slot).map(str::to_string));
+        Walked {
+            velocity: w.motion.velocity,
+            on_ground: w.on_ground,
+            standing_on: w.standing_on.and_then(|slot| game.slot_name(slot)).map(str::to_string),
+            hit: game.touched().into_iter().map(str::to_string).collect(),
+            inside,
+        }
+    }
 }
 
 impl Frame {
@@ -79,9 +118,9 @@ impl Frame {
             sample: Sample { camera: player.camera, time: player.time() },
             score: game.score(),
             events: events.iter().map(Event::to_string).collect(),
-            killed: events.iter().any(|e| matches!(e, Event::Killed(_))),
+            killed: events.iter().any(|e| matches!(e, Event::Killed(_) | Event::Fell)),
             removed: removed.collect(),
-            walk: (player.mode == Mode::Walk).then_some((player.walker.motion.velocity, player.walker.on_ground)),
+            walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player)),
         }
     }
 }
@@ -96,7 +135,7 @@ pub fn run(
     camera: Camera,
     settings: RenderSettings,
 ) -> Result<(), String> {
-    let mut player = start_player(&script, camera, cli.time);
+    let mut player = start_player(&script, &game, camera, cli.time);
     let mut settings = settings;
     script.settings.apply(&mut settings);
     let still = game.still_scene();
@@ -163,13 +202,53 @@ pub fn run(
 /// The motion check of a run against the world's still things. A kill sends
 /// the player back to the start on purpose: that move is not motion, for any
 /// kind of flag. What a trigger removes is solid until the step that removes it.
+///
+/// A walking body moves as its own speed says (a long fall is fast, not a
+/// jump), and is flagged instead if it ends up inside a solid object: it went
+/// through something, a collision bug.
 fn motion_of(still: &Scene, frames: &[Frame]) -> Vec<Flag> {
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
     let removed = |i: usize| {
         let name = &still.objects[i].name;
         frames.iter().position(|f| f.removed.iter().any(|r| r.eq_ignore_ascii_case(name)))
     };
-    motion::check_with(still, &samples, |frame| frames[frame].killed, removed)
+    let mut flags = motion::check_with(still, &samples, |frame| frames[frame].killed, removed);
+    flags.retain(|f| f.kind != "jump" || !walked_there(frames, f.frame));
+    let mut since: Option<(usize, &str)> = None;
+    for (frame, f) in frames.iter().enumerate() {
+        let now = f.walk.as_ref().and_then(|w| w.inside.as_deref());
+        match (since, now) {
+            (Some((start, name)), now) if now != Some(name) => {
+                flags.push(inside_solid(still, name, start, frame - 1));
+                since = now.map(|n| (frame, n));
+            }
+            (None, Some(name)) => since = Some((frame, name)),
+            _ => {}
+        }
+    }
+    if let Some((start, name)) = since {
+        flags.push(inside_solid(still, name, start, frames.len() - 1));
+    }
+    flags.sort_by_key(|f| f.frame);
+    flags
+}
+
+/// Whether the move into `frame` was a walking body's own (no faster than
+/// its speed at either end, plus a step's climb or snap).
+fn walked_there(frames: &[Frame], frame: usize) -> bool {
+    let (Some(before), Some(now)) = (frames[frame - 1].walk.as_ref(), frames[frame].walk.as_ref()) else {
+        return false;
+    };
+    let moved = (frames[frame].sample.camera.position - frames[frame - 1].sample.camera.position).length();
+    let speed = before.velocity.length().max(now.velocity.length());
+    moved <= speed / STEPS_PER_SECOND as f32 * 1.01 + 0.5
+}
+
+fn inside_solid(still: &Scene, name: &str, start: usize, last: usize) -> Flag {
+    let object = still.objects.iter().position(|o| o.name.eq_ignore_ascii_case(name));
+    let detail =
+        format!("the walking body is inside '{name}' from frame {start} to {last}: it went through a solid object");
+    Flag { frame: start, last, kind: "through", object, detail }
 }
 
 /// What differs from `expect`, or `None` if it holds.
@@ -184,6 +263,27 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
         Expect::AtStart => {
             let (at, start) = (player.camera.position, game.start_camera().position);
             (at != start).then(|| format!("the camera is at {:?}, the start at {:?}", xyz(at), xyz(start)))
+        }
+        Expect::OnGround if player.mode != Mode::Walk => Some("the player is flying".into()),
+        Expect::OnGround => (!player.walker.on_ground).then(|| "the body is in the air".into()),
+        Expect::InAir => (player.mode == Mode::Walk && player.walker.on_ground).then(|| {
+            let on = player.walker.standing_on.and_then(|s| game.slot_name(s)).unwrap_or("something");
+            format!("the body stands on '{on}'")
+        }),
+        Expect::Near(name, r) => {
+            let Some(id) = game.find(name) else { return Some(format!("there is no '{name}'")) };
+            let eyes = player.camera.position;
+            let Some(b) = game.box_of(id, player.time()) else { return Some(format!("'{name}' has no shape")) };
+            let far = (b.closest_point(eyes) - eyes).length();
+            (far > *r).then(|| format!("the eyes are {far:.2} m from '{name}'"))
+        }
+        Expect::StandingOn(name) => {
+            let on = player.walker.standing_on.filter(|_| player.mode == Mode::Walk).and_then(|s| game.slot_name(s));
+            match on {
+                Some(on) if on.eq_ignore_ascii_case(name) => None,
+                Some(on) => Some(format!("the body stands on '{on}'")),
+                None => Some("the body stands on nothing".into()),
+            }
         }
     }
 }
@@ -219,8 +319,14 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
             .int("score", f.score as usize)
             .strs("events", &events);
         // Walking frames add the body's motion; flying frames stay as they were.
-        let line = match f.walk {
-            Some((velocity, on_ground)) => line.nums("velocity", &xyz(velocity)).bool("on_ground", on_ground),
+        let line = match &f.walk {
+            Some(w) => {
+                let hit: Vec<&str> = w.hit.iter().map(String::as_str).collect();
+                line.nums("velocity", &xyz(w.velocity))
+                    .bool("on_ground", w.on_ground)
+                    .opt_str("standing_on", w.standing_on.as_deref())
+                    .strs("hit", &hit)
+            }
             None => line,
         }
         .finish();
@@ -373,6 +479,26 @@ mod tests {
         assert!(flags.iter().any(|f| f.detail.contains("gate")), "not pressed yet: {flags:?}");
         let flags = through_gate(4.0);
         assert!(flags.is_empty(), "pressed at z = 4, gone at z = 2: {flags:?}");
+    }
+
+    #[test]
+    fn a_walking_body_inside_a_solid_is_flagged_as_through() {
+        let text = "lumel level 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 2\n  \
+                    size 6 3 0.4\n";
+        let level = lumel::level::parse(text).0;
+        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        player.set_mode(game.mode());
+        let still = game.still_scene();
+        let mut frames = Vec::new();
+        for z in [6.0, 2.6, 2.0, 2.1, 1.0] {
+            player.camera.position.z = z;
+            frames.push(Frame::of(&game, &player, &[]));
+        }
+        let through: Vec<_> = motion_of(&still, &frames).into_iter().filter(|f| f.kind == "through").collect();
+        assert_eq!(through.len(), 1, "{through:?}");
+        assert_eq!((through[0].frame, through[0].last), (2, 3));
+        assert!(through[0].detail.contains("'wall'"), "{}", through[0].detail);
     }
 
     fn motion_flags(scene: &Scene, samples: &[Sample], killed: &[bool]) -> Vec<Flag> {

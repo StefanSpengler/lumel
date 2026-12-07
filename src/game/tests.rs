@@ -135,11 +135,50 @@ fn a_kill_while_walking_stands_the_body_still_at_the_start() {
     let mut player = player_at(0.0, 5.0);
     step_at(&mut game, &mut player, 0.0, 5.0);
     player.set_mode(crate::control::Mode::Walk);
-    // Mid-jump, over a floor far from the start's height.
+    // Mid-jump, off a platform.
     player.walker.motion.velocity = Vec3::new(1.0, 5.0, 0.0);
-    (player.walker.on_ground, player.walker.floor) = (false, -3.0);
+    (player.walker.on_ground, player.walker.standing_on) = (false, Some(3));
+    player.walker.platform_velocity = Vec3::new(0.0, 2.0, 0.0);
     assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["killed by lava"]);
-    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no speed, timers or old floor kept");
+    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no speed, timers or platform kept");
+}
+
+/// One step far away, then one with the eyes at `eyes` in `mode`; returns
+/// what happened in the second as text.
+fn step_from(game: &mut Game, mode: crate::control::Mode, eyes: Vec3) -> Vec<String> {
+    let mut player = player_at(0.0, 9.0);
+    advance(&mut player, game, &Input::default(), &mut RenderSettings::default());
+    player.set_mode(mode);
+    player.camera.position = eyes;
+    let events = advance(&mut player, game, &Input::default(), &mut RenderSettings::default());
+    events.iter().map(|e| e.to_string()).collect()
+}
+
+#[test]
+fn a_walking_body_touches_a_low_coin_the_flying_sphere_does_not() {
+    use crate::control::Mode;
+    let coin = "object coin\n  shape box\n  at 0 0.1 0\n  size 0.2\n  collectible\n";
+    // Eyes 1.6 m up, 0.45 m from the coin's middle: the feet are beside it.
+    let eyes = Vec3::new(0.0, 1.6, 0.45);
+    assert!(step_from(&mut world(coin), Mode::Fly, eyes).is_empty(), "the sphere is 1.4 m above it");
+    assert_eq!(step_from(&mut world(coin), Mode::Walk, eyes), ["collected coin"]);
+    let far = Vec3::new(0.0, 1.6, 0.56);
+    assert!(step_from(&mut world(coin), Mode::Walk, far).is_empty(), "more than 0.05 m past the body");
+}
+
+#[test]
+fn a_walking_body_that_falls_out_of_the_world_starts_again() {
+    let mut game = world("");
+    let mut player = player_at(0.0, 5.0);
+    player.set_mode(crate::control::Mode::Walk);
+    player.camera.position = Vec3::new(0.0, -40.0, 5.0);
+    let events = advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+    assert!(events.is_empty(), "still above the limit");
+    player.camera.position = Vec3::new(0.0, -60.0, 5.0);
+    let events = advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+    assert_eq!(events, [Event::Fell]);
+    assert_eq!(player.camera.position, game.start_camera().position);
+    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no fall speed kept");
 }
 
 #[test]

@@ -14,6 +14,8 @@ mod tests;
 pub use step::{advance, Event};
 
 use crate::camera::Camera;
+use crate::collision::{boxes_meet, reach, separation, Capsule, CollideAs, Ground, Shape, Solids};
+use crate::control::{Mode, Player};
 use crate::level::{Action, Built, Level, Property};
 use crate::math::{Aabb, Vec3};
 use crate::scene::{Object, Scene};
@@ -21,6 +23,12 @@ use std::path::Path;
 
 /// Radius of the player's touch sphere around the camera, in metres.
 pub const TOUCH_RADIUS: f32 = 0.4;
+/// How far past its surface a walking body touches things, in metres.
+pub const BODY_TOUCH: f32 = 0.05;
+
+fn grown(b: Aabb, by: f32) -> Aabb {
+    Aabb::new(b.min - Vec3::splat(by), b.max + Vec3::splat(by))
+}
 
 /// Names one object for as long as it lives: once it is removed, its ID
 /// finds nothing, even after a new object takes its slot.
@@ -45,6 +53,8 @@ pub struct Thing {
     pub spawner: Option<Spawner>,
     /// Not in the world: not drawn, not touched; spawners copy it.
     pub template: bool,
+    /// What a walking body collides with it as (for a template, its copies); `None`: not solid.
+    pub solid: Option<CollideAs>,
     /// The box around its mesh before it is placed.
     local_box: Option<Aabb>,
     /// The touch sphere was inside its box at the last step.
@@ -74,6 +84,7 @@ impl Thing {
             triggers: Vec::new(),
             spawner: None,
             template: false,
+            solid: None,
             local_box,
             touching: false,
         };
@@ -104,6 +115,39 @@ impl Thing {
         self.touchable() || (!self.template && self.spawner.is_some())
     }
 
+    /// The box it can never leave, if it is solid and in the world.
+    fn reach(&self) -> Option<Aabb> {
+        let (Some(_), Some(local), Some(object), false) = (self.solid, self.local_box, &self.object, self.template)
+        else {
+            return None;
+        };
+        Some(reach(object, local))
+    }
+
+    /// Its solid shape at `time`, if it is solid and in the world.
+    fn shape(&self, time: f32) -> Option<Shape> {
+        let (Some(as_), Some(local), Some(object), false) = (self.solid, self.local_box, &self.object, self.template)
+        else {
+            return None;
+        };
+        Some(Shape::of(object, local, as_, time))
+    }
+
+    /// Whether the player touches it: while flying the touch sphere around
+    /// the camera, while walking the body grown by [`BODY_TOUCH`], against its box at `time`.
+    fn touched_by(&self, player: &Player, time: f32) -> bool {
+        match player.mode {
+            Mode::Fly => self.touches(player.camera.position, time),
+            Mode::Walk => {
+                let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
+                let body = Capsule::body(player.camera.position);
+                let placed = Shape::of(object, local, CollideAs::Box, time);
+                boxes_meet(&body.bounds(), &grown(placed.bounds(), BODY_TOUCH))
+                    && separation(&body, &placed).gap <= BODY_TOUCH
+            }
+        }
+    }
+
     /// Whether the touch sphere around `point` reaches its box at `time`.
     fn touches(&self, point: Vec3, time: f32) -> bool {
         let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
@@ -130,6 +174,21 @@ struct Slot {
     thing: Option<Thing>,
 }
 
+/// The walking body walks on the live solid objects, by slot.
+impl Ground for Game {
+    fn solids(&self) -> &Solids {
+        &self.solids
+    }
+
+    fn shape(&self, slot: u32, time: f32) -> Option<Shape> {
+        self.slots.get(slot as usize)?.thing.as_ref()?.shape(time)
+    }
+
+    fn object(&self, slot: u32) -> Option<&Object> {
+        self.slots.get(slot as usize)?.thing.as_ref()?.object.as_ref()
+    }
+}
+
 /// The running world. See the module doc.
 pub struct Game {
     /// What the renderers draw: every live object with a shape that is not a template, in slot order.
@@ -150,34 +209,86 @@ pub struct Game {
     begun: bool,
     /// The scene needs rebuilding.
     dirty: bool,
+    /// Every solid object, found fast (for a walking body).
+    solids: Solids,
+    /// How the player moves unless a script says otherwise (the level's `player` line).
+    mode: Mode,
+    /// What the walking body touched in the last step, by slot.
+    touched: Vec<u32>,
 }
 
 impl Game {
     /// The world of a level; model paths are relative to `dir`.
     pub fn from_level(level: &Level, dir: &Path) -> Result<Game, String> {
         let (scene, built) = level.build_objects(dir)?;
-        let things =
-            built.into_iter().map(|Built { name, at, object, parts, .. }| Thing::new(name, at, object, &parts, &scene));
+        let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
+            solid,
+            ..Thing::new(name, at, object, &parts, &scene)
+        });
         let things: Vec<Thing> = things.collect();
-        Ok(Game::new(scene, things, level.start_camera()))
+        let mut game = Game::new(scene, things, level.start_camera());
+        game.mode = level.mode();
+        Ok(game)
     }
 
-    /// A world from a built scene (objects with no parts); `start` is where a kill sends the player.
+    /// A world from a built scene (objects with no parts, every one solid as
+    /// its box); `start` is where a kill sends the player.
     pub fn from_scene(mut scene: Scene, start: Camera) -> Game {
         let objects = std::mem::take(&mut scene.objects);
-        let things: Vec<Thing> =
-            objects.into_iter().map(|o| Thing::new(o.name.to_string(), o.position, Some(o), &[], &scene)).collect();
+        let things: Vec<Thing> = objects
+            .into_iter()
+            .map(|o| Thing {
+                solid: Some(CollideAs::Box),
+                ..Thing::new(o.name.to_string(), o.position, Some(o), &[], &scene)
+            })
+            .collect();
         Game::new(scene, things, start)
     }
 
     fn new(scene: Scene, things: Vec<Thing>, start: Camera) -> Game {
         let active = (0..things.len() as u32).filter(|&i| things[i as usize].active()).collect();
         let names = things.iter().map(|t| t.name.to_ascii_lowercase()).collect();
+        let solids = Solids::new(things.iter().enumerate().filter_map(|(i, t)| Some((i as u32, t.reach()?))).collect());
         let slots = things.into_iter().map(|t| Slot { generation: 0, thing: Some(t) }).collect();
         let (free, score, steps) = (Vec::new(), 0, 0);
-        let mut game = Game { scene, slots, free, active, names, start, score, steps, begun: false, dirty: true };
+        let mut game = Game {
+            scene,
+            slots,
+            free,
+            active,
+            names,
+            start,
+            score,
+            steps,
+            begun: false,
+            dirty: true,
+            solids,
+            mode: Mode::Fly,
+            touched: Vec::new(),
+        };
         game.sync();
         game
+    }
+
+    /// How the player moves unless a script says otherwise.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The names of what the walking body touched in the last step, in the order touched.
+    pub fn touched(&self) -> Vec<&str> {
+        self.touched.iter().filter_map(|&slot| self.slot_name(slot)).collect()
+    }
+
+    /// The box around the live object `id` at `time`, if it has a shape.
+    pub fn box_of(&self, id: ObjectId, time: f32) -> Option<Aabb> {
+        let t = self.get(id)?;
+        Some(t.local_box?.transformed(&t.object.as_ref()?.model_matrix(time)))
+    }
+
+    /// The name of the object in `slot`, if one is there.
+    pub fn slot_name(&self, slot: u32) -> Option<&str> {
+        self.slots.get(slot as usize)?.thing.as_ref().map(|t| t.name.as_str())
     }
 
     /// What to draw now.
@@ -237,6 +348,7 @@ impl Game {
         self.dirty = true;
         self.names.insert(thing.name.to_ascii_lowercase());
         let active = thing.active();
+        let reach = thing.reach();
         let id = match self.free.pop() {
             Some(index) => {
                 let slot = &mut self.slots[index as usize];
@@ -252,6 +364,9 @@ impl Game {
             if let Err(at) = self.active.binary_search(&id.index) {
                 self.active.insert(at, id.index);
             }
+        }
+        if let Some(reach) = reach {
+            self.solids.add(id.index, reach);
         }
         id
     }
