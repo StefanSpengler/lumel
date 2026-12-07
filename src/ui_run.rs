@@ -7,7 +7,7 @@
 
 use crate::json::{self, JsonLine};
 use lumel::control::expect::Expect;
-use lumel::control::{Input, Player, Walker};
+use lumel::control::{Input, Player, Walker, MAX_PITCH};
 use lumel::demo::World;
 use lumel::game::Game;
 use lumel::level::{Level, Mouse};
@@ -267,6 +267,8 @@ pub fn to_start(player: &mut Player, game: &Game) {
     player.paused = false;
     player.set_mode(game.mode());
     player.walker = Walker::default();
+    // A camera of the old game may have narrowed them; the new game's sets its own.
+    player.pitch_limits = [-MAX_PITCH, MAX_PITCH];
     player.restart_clock();
 }
 
@@ -344,5 +346,34 @@ mod tests {
         let reloaded = session.reload(None);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(reloaded && session.ui.screen("b").is_some() && session.error.is_none(), "fixed: b.ui runs");
+    }
+
+    #[test]
+    fn a_camera_levels_look_limits_go_with_it() {
+        let orbit = "lumel level 1\ncamera o\n  mode orbit\n  pitch -20 -30 -10\n";
+        let game = |text| Game::from_level(&lumel::level::parse(text).0, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(game("lumel level 1\n").start_camera(), 0.0, false);
+        game(orbit).start(&mut player);
+        assert_ne!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "the orbit narrowed them");
+        to_start(&mut player, &game("lumel level 1\n"));
+        assert_eq!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "a level without cameras looks as before");
+    }
+
+    #[test]
+    fn only_an_input_ui_screen_takes_the_mouses_turns() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-turns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let takes = |input: &str| {
+            let file = dir.join(format!("{input}.ui"));
+            std::fs::write(&file, format!("lumel ui 1\nscreen m\n  input {input}\n  shown\n")).unwrap();
+            let session = Session::new(&[file.to_str().unwrap().to_string()], &[], None, World::Demo, (1280, 720));
+            let session = session.unwrap();
+            session.state.takes_turns(&session.ui)
+        };
+        let (ui, both, game) = (takes("ui"), takes("both"), takes("game"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ui && !both && !game, "ui {ui}, both {both}, game {game}");
+        let none = Session::none();
+        assert!(!none.state.takes_turns(&none.ui));
     }
 }

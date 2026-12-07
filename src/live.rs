@@ -90,6 +90,8 @@ impl LevelWatch {
                 player.restart_clock();
                 // Its slots are the old world's: what it stood on is something else now.
                 player.walker.forget_world();
+                // An old camera's look limits; the new level's cameras set their own.
+                player.pitch_limits = [-lumel::control::MAX_PITCH, lumel::control::MAX_PITCH];
                 let fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &textures);
                 (self.fingerprint, self.error) = (fingerprint, None);
                 self.textures = textures;
