@@ -92,6 +92,9 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
     (w as i32, h as i32)
 }
 
+/// A cached block's key: font id, pixel size bits, text.
+type Key = (u64, u32, String);
+
 /// Laid-out text by font (its id: the file's bytes), pixel size (its bits)
 /// and text. UI text never wraps and is always laid out left-aligned (the
 /// layout places it), so those aren't in the key. A layout depends on nothing
@@ -101,7 +104,7 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
 /// `{time}` don't pile up. Each [`super::Ui`] has its own, empty after a reload.
 #[derive(Default)]
 pub struct Blocks {
-    map: Mutex<HashMap<(u64, u32, String), (Arc<Layout>, Ink)>>,
+    map: Mutex<HashMap<Key, (Arc<Layout>, Ink)>>,
     made: AtomicU64,
 }
 
