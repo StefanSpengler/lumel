@@ -9,6 +9,7 @@ pub mod expect;
 pub mod motion;
 mod record;
 pub mod script;
+pub mod walk;
 
 use crate::camera::Camera;
 use crate::math::Vec3;
