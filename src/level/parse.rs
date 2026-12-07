@@ -157,9 +157,21 @@ impl Parser {
                 let camera = self.level.cameras.last_mut().expect("in_camera is set by a camera line");
                 let value = camera_prop(&keyword, args)?;
                 let look = |k: &str| k == "look" || k == "look-at";
-                let same = |p: &CameraProp| p.rank() == value.rank() || look(p.keyword()) && look(value.keyword());
+                let place = |k: &str| k == "offset" || k == "height" || k == "shoulder";
+                let same = |p: &CameraProp| {
+                    let (a, b) = (p.keyword(), value.keyword());
+                    p.rank() == value.rank()
+                        || look(a) && look(b)
+                        || place(a) && place(b) && (a == "offset" || b == "offset")
+                };
                 if let Some(first) = camera.properties.iter().find(|p| same(&p.value)) {
                     let (name, other) = (&camera.name, first.value.keyword());
+                    if other != value.keyword() && place(other) {
+                        let what = format!("camera '{name}' has both {other} (line {}) and {keyword}", first.line);
+                        let fix =
+                            "keep only offset RIGHT UP BACK (height H is offset 0 H 0, shoulder S is offset S 0 0)";
+                        return Err(bad("duplicate_property", what, fix));
+                    }
                     let what = format!("{other} is already set in camera '{name}' (on line {})", first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {other} line")));
                 }

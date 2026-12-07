@@ -40,6 +40,8 @@ pub enum Look {
     Point(Vec3),
     /// An object's centre, by name.
     Object(String),
+    /// No look line: where its target faces (a camera riding on an object).
+    Ahead,
 }
 
 /// One camera with every value decided. Angles in radians, times in seconds.
@@ -52,8 +54,19 @@ pub struct Rig {
     pub at: Vec3,
     pub look: Look,
     pub distance: f32,
+    /// The offset from the target (`offset RIGHT UP BACK`, or the old
+    /// `shoulder` and `height` lines): metres up from its feet (orbit) or
+    /// centre (a fixed camera riding on it), to the right, and back along the ground.
     pub height: f32,
     pub shoulder: f32,
+    pub back: f32,
+    /// Radians the view turns from where it faces: yaw, pitch, roll.
+    pub rotate: Vec3,
+    /// The offset and rotation turn with the target object's heading.
+    pub turn_with: bool,
+    /// A fixed camera with a target: it stands at the target plus the
+    /// offset instead of at `at` (looking ahead unless it has a look line).
+    pub rides: bool,
     /// The pitch it sets on going live, if any.
     pub pitch: Option<f32>,
     /// Lowest and highest pitch the player can turn to while it is live.
@@ -192,12 +205,20 @@ fn rig(c: &LevelCamera, v: CameraView) -> Rig {
         Some(CameraProp::Target(t)) if !t.eq_ignore_ascii_case("player") => Some(t.clone()),
         _ => None,
     };
+    let rides = mode == CameraMode::Fixed && get("target").is_some();
     let look = match (get("look"), get("look-at")) {
         (Some(CameraProp::Look(p)), _) => Look::Point(*p),
         (_, Some(CameraProp::LookAt(name))) => Look::Object(name.clone()),
+        _ if rides => Look::Ahead,
         _ => Look::Point(Vec3::ZERO),
     };
     let distance = if mode == CameraMode::TopDown { TOP_DOWN_DISTANCE } else { ORBIT_DISTANCE };
+    // An orbit's pivot is at eye height; anything else sits right at its target.
+    let offset = match get("offset") {
+        Some(CameraProp::Offset(o)) => *o,
+        _ if follows => Vec3::new(num("shoulder", 0.0), num("height", HEIGHT), 0.0),
+        _ => Vec3::ZERO,
+    };
     Rig {
         name: c.name.clone(),
         mode,
@@ -208,8 +229,15 @@ fn rig(c: &LevelCamera, v: CameraView) -> Rig {
         },
         look,
         distance: if follows { num("distance", distance) } else { 0.0 },
-        height: num("height", HEIGHT),
-        shoulder: if follows { num("shoulder", 0.0) } else { 0.0 },
+        height: offset.y,
+        shoulder: offset.x,
+        back: offset.z,
+        rotate: match get("rotate") {
+            Some(CameraProp::Rotate(r)) => *r,
+            _ => Vec3::ZERO,
+        },
+        turn_with: matches!(get("turn-with"), Some(CameraProp::TurnWith(true))),
+        rides,
         pitch,
         pitch_limits: limits,
         fov: num("fov", FOV),

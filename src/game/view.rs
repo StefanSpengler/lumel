@@ -19,11 +19,21 @@ pub struct Pose {
     pub distance: f32,
     /// Metres to the right of the line through the pivot.
     pub shoulder: f32,
+    /// Metres further back along the ground (behind the yaw), past `distance`.
+    pub back: f32,
     /// Vertical field of view.
     pub fov: f32,
+    /// The view turned from where the orbit faces: yaw, pitch, roll (radians).
+    /// It never moves the camera, only where it looks.
+    pub rotate: Vec3,
 }
 
 impl Pose {
+    /// At `pivot` turned by `yaw` and `pitch`, nothing else.
+    pub fn at(pivot: Vec3, yaw: f32, pitch: f32, fov: f32) -> Pose {
+        Pose { pivot, yaw, pitch, distance: 0.0, shoulder: 0.0, back: 0.0, fov, rotate: Vec3::ZERO }
+    }
+
     /// Looking along yaw and pitch (the same as `Camera::forward`).
     pub fn forward(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
@@ -34,20 +44,32 @@ impl Pose {
     /// From the pivot to the camera.
     pub fn offset(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
-        Vec3::new(cy, 0.0, sy) * self.shoulder - self.forward() * self.distance
+        let side = Vec3::new(cy, 0.0, sy) * self.shoulder - self.forward() * self.distance;
+        // Only when set, so poses without it keep their exact bits.
+        if self.back == 0.0 {
+            side
+        } else {
+            side + Vec3::new(-sy, 0.0, cy) * self.back
+        }
     }
 
     /// The camera it gives. At distance 0 with no shoulder, exactly at the pivot.
     pub fn camera(&self) -> Camera {
-        let at = if self.distance == 0.0 && self.shoulder == 0.0 { self.pivot } else { self.pivot + self.offset() };
+        let still = self.distance == 0.0 && self.shoulder == 0.0 && self.back == 0.0;
+        let at = if still { self.pivot } else { self.pivot + self.offset() };
         let mut camera = Camera::new(at);
         (camera.yaw, camera.pitch, camera.fov_y) = (self.yaw, self.pitch, self.fov);
+        if self.rotate != Vec3::ZERO {
+            camera.yaw += self.rotate.x;
+            camera.pitch = (camera.pitch + self.rotate.y).clamp(-crate::control::MAX_PITCH, crate::control::MAX_PITCH);
+            camera.roll = self.rotate.z;
+        }
         camera
     }
 
     /// The same pose with the camera `scale` of the way out (a wall pulled it in).
     pub fn pulled(self, scale: f32) -> Pose {
-        Pose { distance: self.distance * scale, shoulder: self.shoulder * scale, ..self }
+        Pose { distance: self.distance * scale, shoulder: self.shoulder * scale, back: self.back * scale, ..self }
     }
 
     /// `t` of the way from `a` to `b` (0 = a, 1 = b); yaw takes the short way round.
@@ -59,14 +81,16 @@ impl Pose {
             pitch: mix(a.pitch, b.pitch),
             distance: mix(a.distance, b.distance),
             shoulder: mix(a.shoulder, b.shoulder),
+            back: mix(a.back, b.back),
             fov: mix(a.fov, b.fov),
+            rotate: if a.rotate == b.rotate { a.rotate } else { a.rotate.lerp(b.rotate, t) },
         }
     }
 
     /// A camera at `at` looking at `look`, as a pose around `look`.
     pub fn looking(at: Vec3, look: Vec3, fov: f32) -> Pose {
         let probe = Camera::new(at).looking_at(look);
-        Pose { pivot: look, yaw: probe.yaw, pitch: probe.pitch, distance: (look - at).length(), shoulder: 0.0, fov }
+        Pose { distance: (look - at).length(), ..Pose::at(look, probe.yaw, probe.pitch, fov) }
     }
 }
 
@@ -131,15 +155,16 @@ mod tests {
             pitch: eyes.pitch,
             distance: 0.0,
             shoulder: 0.0,
+            back: 0.0,
             fov: eyes.fov_y,
+            rotate: Vec3::ZERO,
         };
         assert_eq!(pose.camera(), eyes);
     }
 
     #[test]
     fn an_orbit_sits_behind_the_pivot_and_its_shoulder_to_the_right() {
-        let pose =
-            Pose { pivot: Vec3::new(0.0, 1.0, 0.0), yaw: 0.0, pitch: 0.0, distance: 4.0, shoulder: 0.5, fov: 1.0 };
+        let pose = Pose { distance: 4.0, shoulder: 0.5, ..Pose::at(Vec3::new(0.0, 1.0, 0.0), 0.0, 0.0, 1.0) };
         let c = pose.camera();
         assert!((c.position - Vec3::new(0.5, 1.0, 4.0)).length() < 1e-6, "{:?}", c.position);
         assert!((c.forward() - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6, "looks the way the player faces");
@@ -149,7 +174,7 @@ mod tests {
 
     #[test]
     fn blends_turn_the_short_way_and_end_exactly_at_the_target() {
-        let a = Pose { pivot: Vec3::ZERO, yaw: 3.0, pitch: 0.0, distance: 4.0, shoulder: 0.0, fov: 1.0 };
+        let a = Pose { distance: 4.0, ..Pose::at(Vec3::ZERO, 3.0, 0.0, 1.0) };
         let b = Pose { yaw: -3.0, distance: 0.0, ..a };
         let mid = Pose::blend(&a, &b, 0.5);
         assert!((mid.yaw - (3.0 + (std::f32::consts::TAU - 6.0) / 2.0)).abs() < 1e-5, "through pi, not through 0");

@@ -75,6 +75,7 @@
 //!    `--gpu`) for each camera and look; a play script with `expect camera`,
 //!    `expect camera-distance`, `expect target-visible` proves the switches.
 
+use super::target::{anchor, box_of, turned};
 use super::view::{ease, Follow, Pose};
 use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground, EYE_HEIGHT};
@@ -121,6 +122,8 @@ struct RigState {
     fresh: bool,
     /// The object it follows or looks at, found once.
     object: Option<ObjectId>,
+    /// The object a camera riding on its target looks at, found once.
+    looked: Option<ObjectId>,
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -154,8 +157,9 @@ fn steps(seconds: f32) -> u32 {
 
 impl Cameras {
     pub fn new(setup: CameraSetup) -> Cameras {
-        let fresh = RigState { follow: Follow::new(Vec3::ZERO), reach: 0.0, hold: 0, fresh: true, object: None };
-        let pose = Pose { pivot: Vec3::ZERO, yaw: 0.0, pitch: 0.0, distance: 0.0, shoulder: 0.0, fov: 1.0 };
+        let fresh =
+            RigState { follow: Follow::new(Vec3::ZERO), reach: 0.0, hold: 0, fresh: true, object: None, looked: None };
+        let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
             states: vec![fresh; setup.rigs.len()],
             setup,
@@ -293,10 +297,12 @@ impl Cameras {
             }
             st.follow.at
         };
-        let wanted = match rig.mode {
+        let offset = Vec3::new(rig.shoulder, rig.height, rig.back);
+        let mut wanted = match rig.mode {
             CameraMode::FirstPerson => {
-                let (pivot, yaw, pitch) = (eyes.position, eyes.yaw, eyes.pitch);
-                Pose { pivot, yaw, pitch, distance: 0.0, shoulder: 0.0, fov: rig.fov }
+                // Only when set, so eyes without an offset keep their exact bits.
+                let at = if offset == Vec3::ZERO { eyes.position } else { eyes.position + turned(eyes.yaw, offset) };
+                Pose::at(at, eyes.yaw, eyes.pitch, rig.fov)
             }
             CameraMode::Orbit | CameraMode::TopDown => {
                 let feet = match &rig.target {
@@ -307,17 +313,37 @@ impl Cameras {
                 };
                 let pivot = follow(feet + Vec3::new(0.0, rig.height, 0.0), st);
                 let pitch = if rig.mode == CameraMode::TopDown { rig.pitch_limits[0] } else { eyes.pitch };
-                let (distance, shoulder) = (rig.distance, rig.shoulder);
-                Pose { pivot, yaw: eyes.yaw, pitch, distance, shoulder, fov: rig.fov }
+                let yaw = match (&rig.target, rig.turn_with) {
+                    (Some(name), true) => eyes.yaw + anchor(game, player, Some(name), &mut st.object, time).heading,
+                    _ => eyes.yaw,
+                };
+                let (distance, shoulder, back) = (rig.distance, rig.shoulder, rig.back);
+                Pose { distance, shoulder, back, ..Pose::at(pivot, yaw, pitch, rig.fov) }
+            }
+            CameraMode::Fixed if rig.rides => {
+                let a = anchor(game, player, rig.target.as_deref(), &mut st.object, time);
+                let heading = if rig.turn_with { a.heading } else { 0.0 };
+                let at = follow(a.feet + turned(heading, offset), st);
+                match &rig.look {
+                    Look::Ahead => Pose::at(at, heading, 0.0, rig.fov),
+                    Look::Point(p) => Pose::looking(at, *p, rig.fov),
+                    Look::Object(name) => {
+                        let seen = box_of(game, name, &mut st.looked, time)
+                            .map_or(at + Vec3::new(0.0, 0.0, -1.0), |b| b.center());
+                        Pose::looking(at, seen, rig.fov)
+                    }
+                }
             }
             CameraMode::Fixed => {
                 let look = match &rig.look {
                     Look::Point(p) => *p,
                     Look::Object(name) => box_of(game, name, &mut st.object, time).map_or(rig.at, |b| b.center()),
+                    Look::Ahead => rig.at + Vec3::new(0.0, 0.0, -1.0),
                 };
                 Pose::looking(rig.at, follow(look, st), rig.fov)
             }
         };
+        wanted.rotate = rig.rotate;
         let pose = pull_in(st, rig, wanted, game, time);
         st.fresh = false;
         pose
@@ -327,7 +353,8 @@ impl Cameras {
     pub fn report(&self, game: &Game, player: &Player) -> Report {
         let rig = self.live();
         let camera = self.now.camera();
-        let wanted = Pose { distance: rig.distance, shoulder: rig.shoulder, ..self.now }.offset().length();
+        let wanted =
+            Pose { distance: rig.distance, shoulder: rig.shoulder, back: rig.back, ..self.now }.offset().length();
         let to_target = self.now.pivot - camera.position;
         // The target's own box doesn't hide it.
         let own = self.states[self.live].object.map(|id| id.index);
@@ -355,15 +382,6 @@ impl Cameras {
         let t = ((p - body.a).dot(along) / along.dot(along)).clamp(0.0, 1.0);
         (p - (body.a + along * t)).length() - body.radius < self.live().fade_near
     }
-}
-
-/// The box of the object called `name` at `time`, found once and kept in `id`.
-fn box_of(game: &Game, name: &str, id: &mut Option<ObjectId>, time: f32) -> Option<crate::math::Aabb> {
-    if !matches!(*id, Some(alive) if game.get(alive).is_some()) {
-        *id = game.find(name);
-    }
-    let thing = game.get((*id)?)?;
-    Some(thing.local_box?.transformed(&thing.object.as_ref()?.model_matrix(time)))
 }
 
 /// Pulls `wanted` in for walls (see the module doc), keeping the state in `st`.

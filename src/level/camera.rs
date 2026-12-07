@@ -53,12 +53,18 @@ pub enum CameraProp {
     Mode(CameraMode),
     /// `player` or an object's name.
     Target(String),
+    /// The offset and rotation turn with the target's heading.
+    TurnWith(bool),
     At(Vec3),
     Look(Vec3),
     LookAt(String),
     Distance(f32),
     Height(f32),
     Shoulder(f32),
+    /// Metres from the target: right, up, back (the general form of shoulder and height).
+    Offset(Vec3),
+    /// Radians the view turns from where it faces: yaw, pitch, roll.
+    Rotate(Vec3),
     /// Radians: the pitch it sets on going live (if given), the lowest and the highest.
     Pitch {
         start: Option<f32>,
@@ -94,15 +100,18 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 24] = [
+    pub const KEYWORDS: [&'static str; 27] = [
         "mode",
         "target",
+        "turn-with",
         "at",
         "look",
         "look-at",
         "distance",
         "height",
         "shoulder",
+        "offset",
+        "rotate",
         "pitch",
         "fov",
         "smooth",
@@ -127,28 +136,31 @@ impl CameraProp {
         match self {
             Mode(_) => 0,
             Target(_) => 1,
-            At(_) => 2,
-            Look(_) => 3,
-            LookAt(_) => 4,
-            Distance(_) => 5,
-            Height(_) => 6,
-            Shoulder(_) => 7,
-            Pitch { .. } => 8,
-            Fov(_) => 9,
-            Smooth(_) => 10,
-            Collide(_) => 11,
-            EaseOut(_) => 12,
-            Hold(_) => 13,
-            FadeNear(_) => 14,
-            Priority(_) => 15,
-            Projection(_) => 16,
-            OrthoSize(_) => 17,
-            Near(_) => 18,
-            Far(_) => 19,
-            Viewport(_) => 20,
-            Show(_) => 21,
-            Order(_) => 22,
-            Hide(_) => 23,
+            TurnWith(_) => 2,
+            At(_) => 3,
+            Look(_) => 4,
+            LookAt(_) => 5,
+            Distance(_) => 6,
+            Height(_) => 7,
+            Shoulder(_) => 8,
+            Offset(_) => 9,
+            Rotate(_) => 10,
+            Pitch { .. } => 11,
+            Fov(_) => 12,
+            Smooth(_) => 13,
+            Collide(_) => 14,
+            EaseOut(_) => 15,
+            Hold(_) => 16,
+            FadeNear(_) => 17,
+            Priority(_) => 18,
+            Projection(_) => 19,
+            OrthoSize(_) => 20,
+            Near(_) => 21,
+            Far(_) => 22,
+            Viewport(_) => 23,
+            Show(_) => 24,
+            Order(_) => 25,
+            Hide(_) => 26,
         }
     }
 
@@ -172,8 +184,10 @@ impl CameraProp {
             return true; // how and where it draws: every mode
         }
         match mode {
-            CameraMode::FirstPerson => matches!(k, "mode" | "pitch" | "fov" | "fade-near" | "priority"),
-            CameraMode::Fixed => !matches!(k, "target" | "distance" | "height" | "shoulder" | "pitch"),
+            CameraMode::FirstPerson => {
+                matches!(k, "mode" | "pitch" | "fov" | "fade-near" | "priority" | "offset" | "rotate")
+            }
+            CameraMode::Fixed => !matches!(k, "distance" | "height" | "shoulder" | "pitch"),
             CameraMode::Orbit | CameraMode::TopDown => !matches!(k, "at" | "look" | "look-at"),
         }
     }
@@ -185,7 +199,9 @@ impl CameraProp {
         let rest = match self {
             Mode(m) => m.name().to_string(),
             Target(s) | LookAt(s) => s.clone(),
-            At(p) | Look(p) => v(*p),
+            At(p) | Look(p) | Offset(p) => v(*p),
+            Rotate(r) => format!("{} {} {}", degrees_text(r.x), degrees_text(r.y), degrees_text(r.z)),
+            TurnWith(on) => (if *on { "on" } else { "off" }).to_string(),
             Distance(n) | Height(n) | Shoulder(n) | Smooth(n) | Collide(n) | EaseOut(n) | Hold(n) | FadeNear(n) => {
                 number_text(*n)
             }
@@ -212,6 +228,9 @@ fn usage(keyword: &str) -> &'static str {
         "at" => "at X Y Z",
         "look" => "look X Y Z",
         "look-at" => "look-at NAME",
+        "turn-with" => "turn-with on or turn-with off",
+        "offset" => "offset RIGHT UP BACK (metres, each within 100)",
+        "rotate" => "rotate YAW PITCH ROLL (degrees, each within 360)",
         "pitch" => "pitch MIN MAX or pitch START MIN MAX (degrees, within 85)",
         "fov" => "fov DEGREES (vertical, 1 to 170)",
         "priority" => "priority N (a whole number)",
@@ -255,6 +274,22 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
         "distance" => CameraProp::Distance(within(0.0, 1000.0)?),
         "height" => CameraProp::Height(within(-100.0, 100.0)?),
         "shoulder" => CameraProp::Shoulder(within(-100.0, 100.0)?),
+        "offset" => {
+            let [x, y, z] = args else { return Err(wrong(keyword)) };
+            let n = |s: &str| number(s).and_then(|v| limit(v, v.abs() <= 100.0, keyword, "from -100 to 100"));
+            CameraProp::Offset(Vec3::new(n(x)?, n(y)?, n(z)?))
+        }
+        "rotate" => {
+            let [x, y, z] = args else { return Err(wrong(keyword)) };
+            let full = 360f32.to_radians();
+            let n = |s: &str| degrees(s).and_then(|v| limit(v, v.abs() <= full, keyword, "within 360 degrees"));
+            CameraProp::Rotate(Vec3::new(n(x)?, n(y)?, n(z)?))
+        }
+        "turn-with" => match args {
+            [on] if on.eq_ignore_ascii_case("on") => CameraProp::TurnWith(true),
+            [off] if off.eq_ignore_ascii_case("off") => CameraProp::TurnWith(false),
+            _ => return Err(wrong(keyword)),
+        },
         "pitch" => {
             let angles = args.iter().map(|s| degrees(s)).collect::<Result<Vec<f32>, Bad>>()?;
             let steep = |a: f32| limit(a, a.abs() <= MAX_PITCH, "a camera's pitch", "within 85 degrees");
@@ -357,9 +392,11 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             found.push((c.line, bad("syntax", what, "add 'mode orbit' (or first-person, fixed, top-down)"), true));
             continue;
         };
-        if mode == CameraMode::Fixed && (!has("at") || !(has("look") || has("look-at"))) {
+        // A fixed camera with a target rides on it (offset, turn-with) and may look where it faces.
+        if mode == CameraMode::Fixed && !has("target") && (!has("at") || !(has("look") || has("look-at"))) {
             let what = format!("fixed camera '{}' needs an at line and a look or look-at line", c.name);
-            found.push((c.line, bad("syntax", what, "add 'at X Y Z' and 'look X Y Z' (or 'look-at NAME')"), true));
+            let fix = "add 'at X Y Z' and 'look X Y Z' (or 'look-at NAME'), or 'target NAME' to ride on an object";
+            found.push((c.line, bad("syntax", what, fix), true));
         }
         for p in &c.properties {
             if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {

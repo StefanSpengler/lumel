@@ -147,6 +147,38 @@ fn every_camera_problem_names_its_line_kind_and_fix() {
 }
 
 #[test]
+fn offset_rotate_and_turn_with_read_save_back_and_fill_the_rig() {
+    let text = "lumel level 1\n\ncamera ride\n  mode fixed\n  target cart\n  turn-with on\n  offset 0.5 1.25 -2\n  \
+                rotate 10 -5 12.5\n\ncamera eyes\n  mode first-person\n  rotate 0 0 -15\n\nobject cart\n  shape box\n";
+    let (level, problems) = parse(text);
+    assert_eq!(problems, []);
+    assert_eq!(level.to_text(), text, "saved in the fixed order, byte for byte");
+    let setup = level.camera_setup().unwrap();
+    let ride = &setup.rigs[0];
+    assert_eq!((ride.shoulder, ride.height, ride.back, ride.turn_with, ride.rides), (0.5, 1.25, -2.0, true, true));
+    assert_eq!(ride.look, Look::Ahead, "no look line: it looks where the cart faces");
+    assert!((ride.rotate.z - 12.5f32.to_radians()).abs() < 1e-7);
+    let old = parse("lumel level 1\ncamera f\n  mode orbit\n  shoulder 0.5\n").0.camera_setup().unwrap();
+    let new = parse("lumel level 1\ncamera f\n  mode orbit\n  offset 0.5 1.6 0\n").0.camera_setup().unwrap();
+    assert_eq!(old.rigs[0], new.rigs[0], "shoulder and height read as an offset");
+    let head = "lumel level 1\ncamera a\n";
+    for (text, line, kind) in [
+        ("  mode orbit\n  height 2\n  offset 0 1 0\n", 5, "duplicate_property"),
+        ("  mode orbit\n  offset 0 1\n", 4, "syntax"),
+        ("  mode orbit\n  offset 0 101 0\n", 4, "out_of_range"),
+        ("  mode orbit\n  rotate 0 0 400\n", 4, "out_of_range"),
+        ("  mode orbit\n  turn-with maybe\n", 4, "syntax"),
+        ("  mode first-person\n  turn-with on\n", 4, "unused_camera_line"),
+        ("  mode fixed\n  turn-with on\n", 2, "syntax"),
+    ] {
+        let problems = parse(&format!("{head}{text}")).1;
+        let p = problems.iter().find(|p| (p.kind, p.line) == (kind, line));
+        let p = p.unwrap_or_else(|| panic!("{text:?}: {problems:?}"));
+        assert!(!p.fix.is_empty(), "{text:?}");
+    }
+}
+
+#[test]
 fn a_camera_named_by_a_trigger_is_not_an_object() {
     let text = "lumel level 1\ncamera room\n  mode orbit\nobject mat\n  shape box\n  trigger camera ROOM\n";
     let (level, problems) = parse(text);

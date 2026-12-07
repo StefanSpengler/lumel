@@ -293,6 +293,30 @@ fn sliding_objects_match_the_cpu_and_move_on_the_card() {
 }
 
 #[test]
+fn a_rolled_camera_matches_the_cpu_and_tilts_the_picture() {
+    // Roll goes into the view only (camera::Camera::view and ray_basis): sky, shadows and culling follow it.
+    let world = World::Demo;
+    let scene = world.build(None);
+    let level = world.default_camera();
+    let s = settings(View::Lit, false);
+    let mut pictures = Vec::new();
+    for roll in [0.0, 0.35, -1.2] {
+        let camera = Camera { roll, ..level };
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        let mut gpu = open(s, false);
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let card = gpu.pixels().unwrap();
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let (most, mean) = allowed(false);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "roll {roll}: {d:?}");
+        pictures.push(cpu.pixels().to_vec());
+    }
+    assert_eq!(pictures[0], cpu_picture(world, s), "roll 0 is the old picture exactly");
+    assert!(pictures[1] != pictures[0] && pictures[2] != pictures[1], "rolling tilts it");
+}
+
+#[test]
 fn a_new_scene_on_the_same_renderer_draws_like_a_fresh_one() {
     // The window keeps its renderer when a level reloads: fewer and different meshes.
     let small = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject floor\n  shape grid 30 20\n\

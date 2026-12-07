@@ -54,10 +54,13 @@
 
 mod body;
 #[cfg(test)]
+mod camera_block_tests;
+#[cfg(test)]
 mod camera_tests;
 pub mod cameras;
 pub mod panes;
 mod step;
+pub mod target;
 #[cfg(test)]
 mod tests;
 pub mod view;

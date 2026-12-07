@@ -24,6 +24,12 @@
 //!   target player|NAME                 in the file) until a switch: `trigger camera NAME`, a UI
 //!   at X Y Z   look X Y Z | look-at NAME      `camera NAME` action or a script's `use-camera`
 //!   distance D   height H   shoulder S         (orbit and top-down: behind the target's feet + H)
+//!   offset RIGHT UP BACK               metres from the target's feet (the general form of
+//!                                      shoulder and height: `shoulder S` = offset S 1.6 0)
+//!   rotate YAW PITCH ROLL              degrees the view turns from where it faces (roll banks it)
+//!   turn-with on|off                   the offset and rotate turn with the target object's heading
+//!                                      (a fixed camera with a target rides on it: no at needed,
+//!                                      and without look lines it looks where the target faces)
 //!   pitch [START] MIN MAX   fov DEGREES        (vertical; wider pictures see more to the sides)
 //!   smooth HALF-LIFE   collide RADIUS   ease-out SECONDS   hold SECONDS   fade-near METRES
 //!   priority N

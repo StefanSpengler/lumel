@@ -1,6 +1,9 @@
-//! A first-person camera: a position plus yaw (turn left/right) and pitch
-//! (look up/down). No roll, so the horizon always stays level. Also
-//! `RayBasis`: a screen position -> its view direction.
+//! A camera: a position plus yaw (turn left/right), pitch (look up/down)
+//! and roll (tilt around the view direction). The player's camera never
+//! rolls, so its horizon stays level; a level's camera may (`rotate` in a
+//! camera block). Roll 0 takes exactly the unrolled maths, so it costs
+//! nothing and changes no pixel. Also `RayBasis`: a screen position -> its
+//! view direction.
 //!
 //! Its lens: perspective (`fov_y`) or orthographic (parallel rays; `ortho_size`
 //! is the world height the picture shows, its width follows the aspect), and
@@ -21,6 +24,9 @@ pub struct Camera {
     pub yaw: f32,
     /// Radians, kept within about +-86 degrees. Positive looks up.
     pub pitch: f32,
+    /// Radians around the view direction; positive banks right (the camera's
+    /// top leans right, so the world in the picture turns the other way).
+    pub roll: f32,
     /// Vertical field of view in radians.
     pub fov_y: f32,
     pub near: f32,
@@ -86,6 +92,7 @@ impl Camera {
             position,
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
             fov_y: 60f32.to_radians(),
             near: 0.1,
             far: 500.0,
@@ -125,7 +132,12 @@ impl Camera {
     }
 
     pub fn right(&self) -> Vec3 {
-        self.forward().cross(Vec3::UP).normalize()
+        let level = self.forward().cross(Vec3::UP).normalize();
+        if self.roll == 0.0 {
+            return level;
+        }
+        let (s, c) = self.roll.sin_cos();
+        level * c - level.cross(self.forward()) * s
     }
 
     pub fn up(&self) -> Vec3 {
@@ -138,7 +150,8 @@ impl Camera {
     }
 
     pub fn view(&self) -> Mat4 {
-        Mat4::look_at(self.position, self.position + self.forward(), Vec3::UP)
+        let up = if self.roll == 0.0 { Vec3::UP } else { self.up() };
+        Mat4::look_at(self.position, self.position + self.forward(), up)
     }
 
     pub fn projection(&self, aspect: f32) -> Mat4 {
@@ -285,5 +298,21 @@ mod tests {
         let point = cam.position + cam.ray_basis(aspect).dir(0.5, -0.25) * 7.0;
         let clip = (cam.projection(aspect) * cam.view()).transform(Vec4::point(point));
         assert!((clip.x / clip.w - 0.5).abs() < 1e-4 && (clip.y / clip.w + 0.25).abs() < 1e-4, "{clip:?}");
+    }
+
+    #[test]
+    fn roll_banks_the_view_and_rays_still_match_the_projection() {
+        let level = Camera::new(Vec3::new(1.0, 2.0, 3.0)).looking_at(Vec3::new(0.0, 0.0, -5.0));
+        let banked = Camera { roll: std::f32::consts::FRAC_PI_2, ..level };
+        assert!((banked.up() - level.right()).length() < 1e-5, "a quarter turn right: up is the old right");
+        assert!((banked.right() + level.up()).length() < 1e-5);
+        assert_eq!(banked.forward(), level.forward(), "roll never changes where it looks");
+        let aspect = 16.0 / 9.0;
+        let tilted = Camera { roll: 0.3, ..level };
+        let point = tilted.position + tilted.ray_basis(aspect).dir(0.5, -0.25) * 7.0;
+        let clip = (tilted.projection(aspect) * tilted.view()).transform(Vec4::point(point));
+        assert!((clip.x / clip.w - 0.5).abs() < 1e-4 && (clip.y / clip.w + 0.25).abs() < 1e-4, "{clip:?}");
+        let unrolled = Camera { roll: 0.0, ..level };
+        assert_eq!(unrolled.view(), Mat4::look_at(level.position, level.position + level.forward(), Vec3::UP));
     }
 }
