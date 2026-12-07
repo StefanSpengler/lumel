@@ -170,7 +170,10 @@ fn the_stats_count_what_the_device_side_dropped() {
     use crate::audio::pump::{PENDING, RESERVE};
     use std::sync::Arc;
     let bank = Arc::new(Bank { sounds: vec![level(0.1, 100)], cues: vec![Cue::plain(SoundId(0))] });
-    let mut out = Output::start(bank.clone(), OutputSettings { mute: true, ..OutputSettings::default() });
+    // A queue that holds both rounds, so none are dropped on the game's side
+    // however late the device thread reads them.
+    let settings = OutputSettings { mute: true, queue: 2 * PENDING, ..OutputSettings::default() };
+    let mut out = Output::start(bank.clone(), settings);
     // More far-future starts than the device's waiting list holds, in two commits.
     for round in 0..2u64 {
         for i in 0..PENDING / 2 + 100 {
@@ -186,5 +189,5 @@ fn the_stats_count_what_the_device_side_dropped() {
     let stats = out.stats();
     // Starts may use all but the stops' reserve.
     let over = 2 * (PENDING / 2 + 100) - (PENDING - RESERVE);
-    assert_eq!((stats.waiting_dropped, stats.held), (over as u64, 0), "{stats:?}");
+    assert_eq!((stats.waiting_dropped, stats.dropped, stats.held), (over as u64, 0, 0), "{stats:?}");
 }
