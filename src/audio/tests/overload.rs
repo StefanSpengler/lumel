@@ -1,9 +1,9 @@
-//! The device side under stress: a waiting list full of far-future events,
-//! a game that stalls and then catches up, and a queue with no room left
-//! when a stop arrives. Sound must keep flowing, catch up, and stop.
+//! The device side under stress: waiting lists and queues full of
+//! far-future events, settings and stops. Sound must keep flowing, match
+//! the offline render, and stop. (Stalls: `pacing`.)
 
 use super::*;
-use crate::audio::pump::{MAX_LEAD, PENDING, RESERVE};
+use crate::audio::pump::{PENDING, RESERVE};
 use crate::audio::voice::FADE;
 use std::sync::Arc;
 
@@ -32,38 +32,6 @@ fn far_future_events_never_stall_the_present() {
     // (Starts beyond what the stops' reserve leaves were dropped as they came, too.)
     assert_eq!(pump.dropped, 1 + RESERVE as u64);
     assert_eq!(out, render(&bank, &MixerSettings::default(), &events, 1600));
-}
-
-#[test]
-fn after_a_stall_the_sound_catches_up() {
-    let bank = Bank { sounds: vec![tone(500.0, 200_000, 0.3)], cues: vec![Cue::plain(SoundId(0))] };
-    let events: Vec<Timed> = (0..12).map(|i| play(i * 8000, 0, 0)).collect();
-    let reference = render(&bank, &MixerSettings::default(), &events, 200_000);
-    let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());
-    events.iter().for_each(|e| assert!(pump.accept(*e)));
-    let stall = 24_000..31_200; // the game stops for 150 ms, then runs the missed steps at once
-    let mut buffer = vec![0.0; 480 * 2];
-    let mut worst_after = 0;
-    for tick in 0..300u64 {
-        let now = tick * 480; // the device's clock, in frames
-        let game = if stall.contains(&now) { stall.start } else { now };
-        let committed = (game / STEP + 1) * STEP;
-        let gaps = pump.gaps;
-        pump.fill(&mut buffer, committed);
-        if now < stall.start {
-            assert_eq!(pump.skipped, 0, "steady play never skips");
-        }
-        // Whatever played is the offline render, from the frame it says it is at.
-        let played = 480 - (pump.gaps - gaps) as usize;
-        let end = pump.playing_at() as usize;
-        assert_eq!(buffer[..played * 2], reference[(end - played) * 2..end * 2], "tick {tick}");
-        let lead = committed - pump.playing_at();
-        if now >= stall.end + 480 {
-            worst_after = worst_after.max(lead);
-        }
-    }
-    // At most 3 blocks (50 ms) behind the game once it is running again.
-    assert!(worst_after <= 3 * STEP && MAX_LEAD == 3 * STEP, "{worst_after} frames behind the game");
 }
 
 #[test]

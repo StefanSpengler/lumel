@@ -7,14 +7,18 @@
 //! a block once the game has committed past its end; until then the device
 //! gets silence (counted in `gaps`).
 //!
-//! The lag rule: the device may play at most [`MAX_LEAD`] frames (3 blocks,
-//! 50 ms) behind what the game has committed. Further behind (after a
-//! hitch, or gaps while the game stalled), the frames in between are mixed
-//! and thrown away (counted in `skipped`), so one stall never makes every
-//! later sound late. Three blocks is above the normal lead: the game
-//! commits one 800-frame step at a time, the device takes 128-960 frames at
-//! a time, and a frame that runs two steps adds one more block; so steady
-//! play never skips, and after a stall sounds are back in time at once.
+//! The lag rule. The lead is how far the game's committed time is past the
+//! frame the device plays next, looked at before every fill. Its normal size
+//! depends on the device (a fill of N frames needs up to N + 799 committed,
+//! and a gap can leave up to N more) and on the game (commits come in whole
+//! steps, two at once at 30 fps), so a fixed limit either lets stalls pile up
+//! or skips in steady play. Instead, over each [`WINDOW`] of device time the
+//! pump keeps the smallest lead it saw and the biggest fill. Only if even
+//! the smallest lead was above 2 x fill + [`MAX_LEAD_STEPS`] steps (more
+//! than steady play can reach) is the surplus mixed and thrown away (counted
+//! in `skipped`), down to fill + 2 steps, which still covers a fill. So
+//! steady play never skips, and after a stall the sound is back in time
+//! within half a second.
 //!
 //! Events waiting for a later block are held in a fixed list of
 //! [`PENDING`], the last [`RESERVE`] of them for stops only, so a stop is
@@ -33,8 +37,11 @@ use std::sync::Arc;
 pub const PENDING: usize = 4096;
 /// Places in the waiting list only stops may take.
 pub const RESERVE: usize = 256;
-/// How far (in frames) the device may play behind the game: 3 blocks, 50 ms.
-pub const MAX_LEAD: u64 = 3 * BLOCK as u64;
+/// Device frames the lag rule looks over at once (0.5 s).
+pub const WINDOW: u64 = 24_000;
+/// Steps of lead past twice the biggest fill that count as falling behind.
+pub const MAX_LEAD_STEPS: u64 = 3;
+const STEP: u64 = super::STEP;
 
 pub struct Pump {
     pub mixer: Mixer,
@@ -49,6 +56,10 @@ pub struct Pump {
     pub skipped: u64,
     /// Events dropped because the waiting list was full.
     pub dropped: u64,
+    /// This window's smallest lead, biggest fill and device frames so far.
+    lowest: u64,
+    widest: u64,
+    seen: u64,
 }
 
 fn is_start(e: &Timed) -> bool {
@@ -70,6 +81,9 @@ impl Pump {
             gaps: 0,
             skipped: 0,
             dropped: 0,
+            lowest: u64::MAX,
+            widest: 0,
+            seen: 0,
         }
     }
 
@@ -132,15 +146,16 @@ impl Pump {
     /// Fills `out` (stereo, interleaved) with the next frames, the game
     /// having committed every event before frame `committed`.
     pub fn fill(&mut self, out: &mut [f32], committed: u64) {
-        if committed > self.playing_at() + MAX_LEAD {
-            self.skipped += (BLOCK - self.read) as u64;
-            self.read = BLOCK;
-            while committed > self.mixer.time() + MAX_LEAD {
-                self.next_block();
-                self.read = BLOCK;
-                self.skipped += BLOCK as u64;
+        let frames = (out.len() / 2) as u64;
+        self.lowest = self.lowest.min(committed.saturating_sub(self.playing_at()));
+        self.widest = self.widest.max(frames);
+        if self.seen >= WINDOW {
+            if self.lowest > 2 * self.widest + MAX_LEAD_STEPS * STEP {
+                self.discard(self.lowest - (self.widest + 2 * STEP), committed);
             }
+            (self.lowest, self.widest, self.seen) = (u64::MAX, 0, 0);
         }
+        self.seen += frames;
         let mut at = 0;
         while at < out.len() {
             if self.read == BLOCK {
@@ -155,6 +170,22 @@ impl Pump {
             out[at..at + n].copy_from_slice(&self.block[self.read * 2..self.read * 2 + n]);
             self.read += n / 2;
             at += n;
+        }
+    }
+
+    /// Mixes and throws away the next `frames` frames (as far as committed).
+    fn discard(&mut self, mut frames: u64, committed: u64) {
+        while frames > 0 {
+            if self.read == BLOCK {
+                if committed < self.mixer.time() + BLOCK as u64 {
+                    return;
+                }
+                self.next_block();
+            }
+            let n = ((BLOCK - self.read) as u64).min(frames);
+            self.read += n as usize;
+            self.skipped += n;
+            frames -= n;
         }
     }
 

@@ -29,9 +29,9 @@ fn scene() -> (Bank, Vec<Timed>) {
     (bank, events)
 }
 
-/// Runs the pump with the game `lead` frames ahead of what the device has
-/// taken, in the given chunk sizes; returns the frames that weren't gaps.
-fn pumped(lead: impl Fn(usize) -> u64, chunks: &[usize], frames: usize) -> (Vec<f32>, Pump) {
+/// Runs the pump with the game's committed time `committed(fill, frames
+/// taken)`, in the given chunk sizes; returns the frames that weren't gaps.
+fn pumped(committed: impl Fn(usize, u64) -> u64, chunks: &[usize], frames: usize) -> (Vec<f32>, Pump) {
     let (bank, events) = scene();
     let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());
     for e in &events {
@@ -46,7 +46,7 @@ fn pumped(lead: impl Fn(usize) -> u64, chunks: &[usize], frames: usize) -> (Vec<
         }
         let n = chunks[i % chunks.len()];
         let gaps = pump.gaps;
-        pump.fill(&mut buffer[..n * 2], taken + lead(i));
+        pump.fill(&mut buffer[..n * 2], committed(i, taken));
         let gap = (pump.gaps - gaps) as usize;
         kept.extend_from_slice(&buffer[..(n - gap) * 2]);
         taken += n as u64;
@@ -59,27 +59,37 @@ fn pumped(lead: impl Fn(usize) -> u64, chunks: &[usize], frames: usize) -> (Vec<
 fn the_device_plays_exactly_the_offline_render() {
     let (bank, events) = scene();
     let reference = render(&bank, &MixerSettings::default(), &events, 48_000);
-    // The game a block more than the largest chunk ahead (and under MAX_LEAD): never a gap or skip.
-    let (out, pump) = pumped(|_| 2000, &[1, 441, 480, 1000, 7, 999], 48_000);
+    // The game a little more than the largest chunk ahead: never a gap or skip.
+    let (out, pump) = pumped(|_, taken| taken + 3000, &[1, 441, 480, 1000, 7, 2048], 48_000);
     assert_eq!(hash(&out), hash(&reference));
     assert_eq!((pump.gaps, pump.skipped), (0, 0));
+    // Two steps per game frame (30 fps) with 2048-frame fills: gaps maybe, never a skip.
+    let (out, pump) = pumped(|_, taken| (taken + 3000) / 1600 * 1600, &[2048], 48_000);
+    assert_eq!(hash(&out), hash(&reference));
+    assert_eq!(pump.skipped, 0);
     // A game that is sometimes late: gaps of silence, then the same stream continues.
-    let (out, pump) = pumped(|i| if i % 5 == 0 { 0 } else { 900 }, &[480, 333], 48_000);
+    let (out, pump) = pumped(|i, taken| if i % 5 == 0 { taken } else { taken + 900 }, &[480, 333], 48_000);
     assert!(pump.gaps > 0);
     assert_eq!(hash(&out), hash(&reference));
 }
 
 #[test]
-fn a_device_far_behind_skips_whole_blocks() {
+fn a_device_far_behind_skips_down_to_a_fill_and_two_steps() {
     let (bank, events) = scene();
     let reference = render(&bank, &MixerSettings::default(), &events, 48_000);
     let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());
     events.iter().for_each(|e| assert!(pump.accept(*e)));
     let mut out = vec![0.0; 480 * 2];
-    pump.fill(&mut out, 20 * BLOCK as u64);
-    // 20 blocks committed, at most 3 may wait: 17 are skipped and the 18th plays.
-    assert_eq!(pump.skipped, 17 * BLOCK as u64);
-    assert_eq!(out, reference[17 * BLOCK * 2..(17 * BLOCK + 480) * 2]);
+    // The game stays 20 blocks ahead: after half a second the surplus goes at once.
+    for _ in 0..60 {
+        let committed = pump.playing_at() + 20 * BLOCK as u64;
+        let gaps = pump.gaps;
+        pump.fill(&mut out, committed);
+        assert_eq!(pump.gaps, gaps);
+        let at = pump.playing_at() as usize;
+        assert_eq!(out, reference[(at - 480) * 2..at * 2]);
+    }
+    assert_eq!(pump.skipped, 20 * BLOCK as u64 - (480 + 2 * STEP));
 }
 
 #[test]
