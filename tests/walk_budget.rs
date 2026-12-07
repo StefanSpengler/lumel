@@ -69,6 +69,42 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
+/// Microseconds a step of the whole obby run (the walking body and the
+/// world's step together, as `play` runs it).
+fn obby_run() -> f64 {
+    use lumel::control::script::Script;
+    let script = Script::parse(&std::fs::read_to_string("levels/obby-run.txt").unwrap()).unwrap();
+    let level = lumel::level::read("levels/obby.lvl").unwrap().0;
+    let mut game = lumel::game::Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+    let mut player = lumel::control::Player::of_script(&script, level.start_camera(), 1.0, game.mode());
+    let mut settings = lumel::render::RenderSettings::default();
+    let started = Instant::now();
+    for input in &script.steps {
+        lumel::game::advance(&mut player, &mut game, input, &mut settings);
+    }
+    assert_eq!(game.score(), 1, "the run finished the course");
+    started.elapsed().as_secs_f64() * 1e6 / script.steps.len() as f64
+}
+
+/// Median, lowest and highest.
+fn spread(mut v: Vec<f64>) -> (f64, f64, f64) {
+    v.sort_by(f64::total_cmp);
+    (v[v.len() / 2], v[0], v[v.len() - 1])
+}
+
+/// The numbers for the performance page: 15 runs each, median (lowest - highest).
+/// `cargo test --release --test walk_budget -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn walk_step_times() {
+    let world = Stress::new();
+    let solids = world.solids();
+    let (m, lo, hi) = spread((0..15).map(|_| world.walk(&solids, 2000)).collect());
+    println!("stress world, every object solid: {m:.2} us a step ({lo:.2} - {hi:.2})");
+    let (m, lo, hi) = spread((0..15).map(|_| obby_run()).collect());
+    println!("obby run, body and world step: {m:.2} us a step ({lo:.2} - {hi:.2})");
+}
+
 #[test]
 fn a_walk_step_fits_its_budget_on_the_stress_world() {
     if cfg!(debug_assertions) {
