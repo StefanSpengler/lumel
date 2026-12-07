@@ -89,7 +89,7 @@ impl Game {
         // A walking body that fell out of the world starts again.
         if player.mode == Mode::Walk && Capsule::body(player.camera.position).bounds().min.y < FALL_LIMIT {
             player.camera = self.start;
-            player.walker = Walker::at(&player.camera);
+            player.walker = Walker::default();
             fell.push(Event::Fell);
         }
         let time = player.time();
@@ -153,7 +153,7 @@ impl Game {
         if kill {
             player.camera = self.start;
             // A walking body starts again too, standing still.
-            player.walker = Walker::at(&player.camera);
+            player.walker = Walker::default();
         }
         self.sync();
         events

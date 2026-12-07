@@ -180,7 +180,7 @@ pub struct Player {
 impl Player {
     /// A flying player.
     pub fn new(camera: Camera, time: f32, paused: bool) -> Self {
-        let (mode, walker, feel) = (Mode::Fly, Walker::at(&camera), WalkSettings::default());
+        let (mode, walker, feel) = (Mode::Fly, Walker::default(), WalkSettings::default());
         Self { camera, paused, mode, walker, feel, clock_start: time, clock_steps: 0 }
     }
 
@@ -198,7 +198,7 @@ impl Player {
     /// Switches to `mode`. Starting to walk stands the body still where the camera is.
     pub fn set_mode(&mut self, mode: Mode) {
         if mode != self.mode {
-            (self.mode, self.walker) = (mode, Walker::at(&self.camera));
+            (self.mode, self.walker) = (mode, Walker::default());
         }
     }
 

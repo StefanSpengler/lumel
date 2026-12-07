@@ -140,7 +140,7 @@ fn a_kill_while_walking_stands_the_body_still_at_the_start() {
     (player.walker.on_ground, player.walker.standing_on) = (false, Some(3));
     player.walker.platform_velocity = Vec3::new(0.0, 2.0, 0.0);
     assert_eq!(step_at(&mut game, &mut player, 0.0, 0.0), ["killed by lava"]);
-    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no speed, timers or platform kept");
+    assert_eq!(player.walker, crate::control::Walker::default(), "no speed, timers or platform kept");
 }
 
 /// One step far away, then one with the eyes at `eyes` in `mode`; returns
@@ -178,7 +178,7 @@ fn a_walking_body_that_falls_out_of_the_world_starts_again() {
     let events = advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
     assert_eq!(events, [Event::Fell]);
     assert_eq!(player.camera.position, game.start_camera().position);
-    assert_eq!(player.walker, crate::control::Walker::at(&game.start_camera()), "no fall speed kept");
+    assert_eq!(player.walker, crate::control::Walker::default(), "no fall speed kept");
 }
 
 #[test]

@@ -65,11 +65,6 @@ pub struct Walker {
 }
 
 impl Walker {
-    /// Standing still where `camera` is (the ground is felt for on the first step).
-    pub fn at(_camera: &Camera) -> Walker {
-        Walker::default()
-    }
-
     /// One step from animation time `from` to `to`: W A S D walk along the
     /// camera's turn, Shift runs, Space jumps; `ground` is what it walks on.
     pub fn advance(
@@ -217,7 +212,7 @@ mod tests {
     fn walking_on_a_floor_jumps_and_lands_back_on_it() {
         let floor = Boxes::floor();
         let mut camera = Camera::new(eyes());
-        let mut walker = Walker::at(&camera);
+        let mut walker = Walker::default();
         let feel = WalkSettings::default();
         let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
         for i in 0..240 {
@@ -235,7 +230,7 @@ mod tests {
     #[test]
     fn with_nothing_under_it_the_body_falls() {
         let mut camera = Camera::new(Vec3::ZERO);
-        let mut walker = Walker::at(&camera);
+        let mut walker = Walker::default();
         for i in 0..60 {
             let t = i as f32 / 60.0;
             walker.advance(&mut camera, &Input::default(), &WalkSettings::default(), &NoGround::new(), (t, t));
@@ -248,7 +243,7 @@ mod tests {
         let floor = Boxes::floor();
         let mut camera = Camera::new(eyes());
         camera.rotate(0.0, -1.5);
-        let mut walker = Walker::at(&camera);
+        let mut walker = Walker::default();
         for _ in 0..60 {
             walker.advance(&mut camera, &Input::default().hold(Key::W), &WalkSettings::default(), &floor, (0.0, 0.0));
         }
@@ -265,7 +260,7 @@ mod tests {
             .spinning(0.0, 0.8, 0.0);
         let world = Boxes::new(vec![disc]);
         let mut camera = Camera::new(eyes() + Vec3::new(2.0, 0.0, 0.0));
-        let mut walker = Walker::at(&camera);
+        let mut walker = Walker::default();
         for i in 0..90 {
             let t = i as f32 / 60.0;
             walker.advance(&mut camera, &Input::default(), &WalkSettings::default(), &world, (t, t + 1.0 / 60.0));
@@ -297,7 +292,7 @@ mod tests {
         p.advance_on(&Input::default(), &mut settings, &floor);
         assert_eq!((p.mode, p.camera.position.y), (Mode::Fly, height), "flying again: no gravity");
         p.set_mode(Mode::Walk);
-        assert_eq!(p.walker, Walker::at(&p.camera), "walking starts standing where the camera is");
+        assert_eq!(p.walker, Walker::default(), "walking starts standing where the camera is");
     }
 
     #[test]
