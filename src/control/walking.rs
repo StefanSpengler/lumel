@@ -38,6 +38,10 @@ impl Mode {
     }
 }
 
+/// Largest speed (m/s) and floor height (m) a `walk-state` line accepts.
+const MAX_SPEED: f32 = 1000.0;
+const MAX_FLOOR: f32 = 1_000_000.0;
+
 /// The walking body's state between steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Walker {
@@ -84,7 +88,15 @@ impl Walker {
     pub fn from_words(words: &[&str]) -> Result<Walker, String> {
         let usage = "walk-state needs VX VY VZ ground|air COYOTE BUFFER held|free FLOOR";
         let [x, y, z, ground, coyote, buffer, held, floor] = words else { return Err(usage.into()) };
-        let number = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("{usage}, got '{s}'"));
+        // Sane sizes only: an absurd speed would overflow the walk maths to infinity.
+        let within = |s: &str, most: f32, what: &str| {
+            let v = s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("{usage}, got '{s}'"))?;
+            if v.abs() > most {
+                return Err(format!("walk-state: a {what} of {s} is too large (at most {most})"));
+            }
+            Ok(v)
+        };
+        let number = |s: &str| within(s, MAX_SPEED, "speed");
         let steps = |s: &str| s.parse::<u32>().map_err(|_| format!("{usage}, got '{s}'"));
         let either = |s: &str, yes: &str, no: &str| match s {
             _ if s.eq_ignore_ascii_case(yes) => Ok(true),
@@ -98,7 +110,8 @@ impl Walker {
             buffer: steps(buffer)?,
             jump_held: either(held, "held", "free")?,
         };
-        Ok(Walker { motion, on_ground: either(ground, "ground", "air")?, floor: number(floor)? })
+        let floor = within(floor, MAX_FLOOR, "floor height")?;
+        Ok(Walker { motion, on_ground: either(ground, "ground", "air")?, floor })
     }
 }
 
@@ -161,6 +174,11 @@ mod tests {
         assert!(Walker::from_words(&["1", "2"]).unwrap_err().contains("walk-state needs"));
         let bad = ["0", "0", "0", "flying", "0", "0", "free", "0"];
         assert!(Walker::from_words(&bad).unwrap_err().contains("got 'flying'"));
+        let huge = ["3e38", "0", "0", "air", "0", "0", "free", "0"];
+        assert!(Walker::from_words(&huge).unwrap_err().contains("a speed of 3e38 is too large"));
+        let deep = ["0", "0", "0", "air", "0", "0", "free", "-2e6"];
+        assert!(Walker::from_words(&deep).unwrap_err().contains("floor height of -2e6 is too large"));
+        assert!(Walker::from_words(&["-1000", "0", "0", "air", "0", "0", "free", "0"]).is_ok(), "the edge is allowed");
         assert_eq!((Mode::from_name("WALK"), Mode::Walk.other()), (Some(Mode::Walk), Mode::Fly));
     }
 }
