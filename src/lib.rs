@@ -36,6 +36,7 @@ pub mod compare;
 pub mod control;
 pub mod demo;
 pub mod doctor;
+pub mod font;
 pub mod framing;
 pub mod game;
 #[cfg(windows)]
