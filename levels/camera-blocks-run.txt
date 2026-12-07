@@ -27,10 +27,10 @@ expect camera follow fov 40
 key-up mouse-right
 wait 20
 expect camera follow fov 60
-key-down r
+key-down x
 wait 30
 expect camera follow rotate 0 0 12
-key-up r
+key-up x
 wait 30
 expect camera follow rotate 0 0 0
 key-down c

@@ -1,7 +1,7 @@
 # The camera building blocks, all from this file: a fly-over on a track
 # while the level starts, then the view goes behind the player at the mat.
 # The wheel zooms, Q and E move the camera over the left or right shoulder,
-# the right mouse button aims in while held, R leans (rolls) the view while
+# the right mouse button aims in while held, X leans (rolls) the view while
 # held, C rides on the cart (it turns with it) and V comes back.
 # A run with expect lines: camera-blocks-run.txt.
 lumel level 1
@@ -13,8 +13,8 @@ bind q set camera follow offset -0.6 1.6 0 0.25
 bind e set camera follow offset 0.6 1.6 0 0.25
 bind mouse-right set camera follow fov 40 0.2
 bind mouse-right release set camera follow fov 60 0.2
-bind r set camera follow rotate 0 0 12 0.3
-bind r release set camera follow rotate 0 0 0 0.3
+bind x set camera follow rotate 0 0 12 0.3
+bind x release set camera follow rotate 0 0 0 0.3
 bind c camera ride
 bind v camera follow
 

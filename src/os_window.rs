@@ -28,7 +28,13 @@ pub enum Event {
     Close,
     /// Another window took the keyboard: held keys no longer report going up.
     FocusLost,
+    /// The window has the keyboard (again).
+    FocusGained,
 }
+
+/// `wparam`'s flags of the mouse buttons still down (left, right, middle, side 1 and 2).
+const MK_BUTTONS: usize = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
+const WM_SETFOCUS: u32 = 0x0007;
 
 const WM_SYSCOMMAND: u32 = 0x0112;
 const SC_KEYMENU: usize = 0xF100;
@@ -54,21 +60,21 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         WM_KEYUP | WM_SYSKEYUP => Some(Event::Key { code: wparam as u32, down: false, repeat: false }),
         WM_MOUSEMOVE => Some(Event::Mouse { x: low, y: high }),
         WM_INPUT => raw_mouse(lparam),
-        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+        // Any button down keeps the mouse's messages coming outside the window,
+        // so its release is never lost; the capture ends when the last one goes up.
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
             SetCapture(hwnd);
-            Some(Event::Button { right: msg == WM_RBUTTONDOWN, down: true })
+            Some(button_event(msg, wparam, true))
         }
-        WM_LBUTTONUP | WM_RBUTTONUP => {
-            ReleaseCapture();
-            Some(Event::Button { right: msg == WM_RBUTTONUP, down: false })
-        }
-        WM_MBUTTONDOWN | WM_MBUTTONUP => Some(Event::OtherButton { button: 2, down: msg == WM_MBUTTONDOWN }),
-        WM_XBUTTONDOWN | WM_XBUTTONUP => {
-            let button = if (wparam >> 16) & 0xffff == 2 { 4 } else { 3 };
-            Some(Event::OtherButton { button, down: msg == WM_XBUTTONDOWN })
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => {
+            if wparam & MK_BUTTONS == 0 {
+                ReleaseCapture();
+            }
+            Some(button_event(msg, wparam, false))
         }
         WM_MOUSEWHEEL => Some(Event::Wheel { delta: ((wparam >> 16) & 0xffff) as u16 as i16 as i32 }),
         WM_KILLFOCUS => Some(Event::FocusLost),
+        WM_SETFOCUS => Some(Event::FocusGained),
         _ => None,
     };
     if let Some(e) = event {
@@ -84,6 +90,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         // Side buttons: handled, so Windows doesn't also send "back" and "forward".
         WM_XBUTTONDOWN | WM_XBUTTONUP => 1,
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+/// A button message's event.
+fn button_event(msg: u32, wparam: usize, down: bool) -> Event {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => Event::Button { right: false, down },
+        WM_RBUTTONDOWN | WM_RBUTTONUP => Event::Button { right: true, down },
+        WM_MBUTTONDOWN | WM_MBUTTONUP => Event::OtherButton { button: 2, down },
+        _ => Event::OtherButton { button: if (wparam >> 16) & 0xffff == 2 { 4 } else { 3 }, down },
     }
 }
 

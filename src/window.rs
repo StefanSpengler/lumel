@@ -77,9 +77,19 @@ const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'G'), Toggle::Mode),
 ];
 
+/// A bound mouse button went down or up: the step hears it, and `held` keeps
+/// what is down so losing the keyboard can let it go.
+fn bound_button(pending: &mut Input, held: &mut u64, b: Button, down: bool) {
+    if down {
+        (pending.bound_down, *held) = (pending.bound_down | b.bit(), *held | b.bit());
+    } else if *held & b.bit() != 0 {
+        (pending.bound_up, *held) = (pending.bound_up | b.bit(), *held & !b.bit());
+    }
+}
+
 /// The bindable key with this code, if the level binds it (then it does
-/// only that; Escape, R and F2 are never bound: `Button` has no Escape, and
-/// R and F2 keep the window's jobs as well).
+/// only that, R's recording and F2's picture included; Escape is never
+/// bound: `Button` has no Escape).
 fn bound_key(game: &Game, code: u32) -> Option<Button> {
     Button::from_virtual_key(code).filter(|&b| game.binds(BindInput::Button(b)))
 }
@@ -131,8 +141,11 @@ pub fn run(
     let (mut buttons, mut last_mouse): (u8, Option<(i32, i32)>) = (0, None);
     // Raw mouse counts have arrived (then pixel moves no longer turn the view).
     let mut raw = false;
-    // The window has the keyboard (the cursor locks only then), and the wheel's part of a notch.
-    let (mut focused, mut wheel_left) = (true, 0i32);
+    // The window has the keyboard (the cursor locks only then; Windows says so
+    // as the window opens), and the wheel's part of a notch.
+    let (mut focused, mut wheel_left) = (false, 0i32);
+    // Bound keys and buttons down now: losing the keyboard lets them go.
+    let mut bound_held = 0u64;
     let mut locked = false;
     let mut look = Look::default();
     // The mouse's turn in the last step, in radians: already in the player's
@@ -192,10 +205,12 @@ pub fn run(
                     let bound = bound_key(&game, code);
                     if let Some(b) = bound {
                         pending.bound_down |= b.bit();
+                        bound_held |= b.bit();
                     } else if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
                         pending = pending.press(toggle);
                     }
-                    if code == vk::letter(b'R') {
+                    // R records and F2 saves a picture, unless the level binds them.
+                    if bound.is_none() && code == vk::letter(b'R') {
                         let place = (cli.world, watch.as_mut());
                         recording = toggle_recording(recording.take(), &mut game, &mut player, &settings, place);
                         if let Some(script) = &mut recording {
@@ -204,15 +219,16 @@ pub fn run(
                         (camera_before, time_before, stepped_turn) = (player.camera, player.time(), [0.0; 2]);
                         notice.clear();
                     }
-                    screenshot |= code == vk::F2;
+                    screenshot |= bound.is_none() && code == vk::F2;
                     if bound.is_none() {
                         held.insert(code);
                     }
                 }
                 Event::Key { code, down, .. } => {
                     if !down {
-                        if let Some(b) = bound_key(&game, code) {
+                        if let Some(b) = bound_key(&game, code).filter(|b| bound_held & b.bit() != 0) {
                             pending.bound_up |= b.bit();
+                            bound_held &= !b.bit();
                         }
                         held.remove(&code);
                     }
@@ -248,7 +264,7 @@ pub fn run(
                     let b = if right { Button::MOUSE_RIGHT } else { Button::MOUSE_LEFT };
                     if game.binds(BindInput::Button(b)) {
                         // A bound button does what its bind lines say, not drag the view.
-                        *(if down { &mut pending.bound_down } else { &mut pending.bound_up }) |= b.bit();
+                        bound_button(&mut pending, &mut bound_held, b, down);
                         continue;
                     }
                     let bit = if right { 2 } else { 1 };
@@ -260,7 +276,7 @@ pub fn run(
                 Event::OtherButton { button, down } => {
                     let b = [Button::MOUSE_MIDDLE, Button::MOUSE_4, Button::MOUSE_5][(button - 2).min(2) as usize];
                     if game.binds(BindInput::Button(b)) {
-                        *(if down { &mut pending.bound_down } else { &mut pending.bound_up }) |= b.bit();
+                        bound_button(&mut pending, &mut bound_held, b, down);
                     }
                 }
                 Event::Wheel { delta } => {
@@ -285,7 +301,10 @@ pub fn run(
                 Event::FocusLost => {
                     held.clear();
                     (buttons, last_mouse, focused) = (0, None, false);
+                    // Their releases won't arrive: `release` bindings fire now.
+                    pending.bound_up |= std::mem::take(&mut bound_held);
                 }
+                Event::FocusGained => focused = true,
             }
         }
         if window.minimized() {
@@ -789,6 +808,21 @@ fn save_recording(script: &Script) {
 mod tests {
     use super::*;
     use lumel::control::script::WorldTag;
+
+    #[test]
+    fn a_bound_button_goes_up_once_and_only_after_it_went_down() {
+        let (mut pending, mut held) = (Input::default(), 0u64);
+        let aim = Button::MOUSE_RIGHT;
+        bound_button(&mut pending, &mut held, aim, false);
+        assert_eq!((pending.bound_up, held), (0, 0), "a release without a press (it went down elsewhere)");
+        bound_button(&mut pending, &mut held, aim, true);
+        assert_eq!((pending.bound_down, held), (aim.bit(), aim.bit()));
+        // Losing the keyboard lets it go, as the window does on FocusLost.
+        pending.bound_up |= std::mem::take(&mut held);
+        assert_eq!(pending.bound_up, aim.bit());
+        bound_button(&mut pending, &mut held, aim, false);
+        assert_eq!(held, 0, "the late release changes nothing more");
+    }
 
     #[test]
     fn a_recording_names_the_world_it_was_made_in() {
