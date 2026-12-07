@@ -1,9 +1,12 @@
 //! Sound tests: files read and written exactly (`files`), damaged files
-//! never panic (`broken`), and the mixer's behaviours one at a time and its
-//! pinned output (`mixing`). Every sound is made in code.
+//! never panic (`broken`), the mixer's behaviours one at a time and its
+//! pinned output (`mixing`), and the device side matching the offline
+//! render block for block (`device`). Every sound is made in code.
 
 mod broken;
+mod device;
 mod files;
+mod live;
 mod mixing;
 
 use super::*;

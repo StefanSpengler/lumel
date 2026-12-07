@@ -1,10 +1,11 @@
-//! Sound: loading sound files and mixing them.
+//! Sound: loading sound files, mixing them, and playing the mix.
 //!
 //! Everything runs at one rate, [`RATE`] (48 kHz), in stereo float. Audio
 //! time is game time: one 60 Hz step is [`STEP`] (800) sample frames, and an
 //! event at step `s` happens at frame `s * 800 + offset`. The mix is a pure
 //! function of the loaded sounds and the list of timed events
-//! ([`render`]), so the same events always give the same bits.
+//! ([`render`]), so the same events always give the same bits, and the live
+//! device ([`Output`], Windows) plays exactly the blocks [`render`] makes.
 //!
 //! - `wav`, `qoa`: reading sound files (and writing WAV and QOA)
 //! - `resample`: every sound is brought to 48 kHz once, at load
@@ -13,22 +14,33 @@
 //! - `spatial`: distance falloff and stereo pan from the listener
 //! - `mixer`: voices, buses, stealing; one block at a time
 //! - `voice`: one playing voice (position, gains, fade) and the master limiter
+//! - `pump`: the device side: events in, blocks out, in any chunk size
+//! - `queue`: the fixed-size one-way queue from the game thread
+//! - `output`: the live device thread (WASAPI) or a silent device
 
 mod event;
 mod maths;
 mod mixer;
+mod pump;
 mod qoa;
+mod queue;
 mod resample;
 mod spatial;
 mod voice;
 mod wav;
 
+#[cfg(windows)]
+mod output;
 #[cfg(test)]
 mod tests;
 
 pub use event::{Bank, Bus, Cue, CueId, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
 pub use mixer::{Mixer, MixerSettings, MixerStats, VoiceInfo};
+#[cfg(windows)]
+pub use output::{Output, OutputSettings, OutputStats};
+pub use pump::Pump;
 pub use qoa::{decode_qoa, encode_qoa};
+pub use queue::{Queue, Sender};
 pub use resample::resample;
 pub use wav::{decode_wav, encode_wav, write_wav};
 
@@ -61,7 +73,8 @@ pub fn load(bytes: &[u8]) -> Result<Sound, String> {
 }
 
 /// Renders a whole event list offline: `frames` sample frames of stereo,
-/// interleaved. Events apply in time order, ties in list order.
+/// interleaved. Events apply in time order, ties in list order. This is the
+/// reference the live device matches block for block.
 pub fn render(bank: &Bank, settings: &MixerSettings, events: &[Timed], frames: usize) -> Vec<f32> {
     let mut sorted = events.to_vec();
     sorted.sort_by_key(|e| e.time); // stable: ties keep list order
