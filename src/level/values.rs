@@ -37,6 +37,8 @@ fn usage(keyword: &str) -> &'static str {
         "turn" => "turn X Y Z (degrees)",
         "color" => "color R G B (each 0 to 1)",
         "checker" => "checker R G B R G B TILE",
+        "texture" => "texture FILE.png",
+        "tile" => "tile N or tile U V (repeats, above 0)",
         "shiny" => "shiny STRENGTH POWER",
         "reflect" => "reflect AMOUNT (0 to 1)",
         "shadow" => "shadow on or shadow off",
@@ -155,6 +157,16 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             let (a, b) = (a.get(..3).unwrap_or_default(), a.get(3..).unwrap_or_default());
             let (a, b) = (color(a, keyword)?, color(b, keyword)?);
             Property::Checker { a, b, tile: positive(tile, "a checker tile", MAX_SIZE)? }
+        }
+        "texture" if !args.is_empty() => Property::Texture(args.join(" ")),
+        "texture" => return Err(wrong(keyword)),
+        "tile" => {
+            let n = |s| positive(s, "tile", MAX_SIZE);
+            match args {
+                [s] => Property::Tile { u: n(s)?, v: n(s)? },
+                [u, v] => Property::Tile { u: n(u)?, v: n(v)? },
+                _ => return Err(wrong(keyword)),
+            }
         }
         "shiny" => {
             let [s, p] = args else { return Err(wrong(keyword)) };

@@ -40,19 +40,35 @@ impl Level {
     /// the level saved in the fixed order without its comments, so editing
     /// comments, spacing or the order of lines doesn't change it. Then the
     /// bytes of each model file the level uses, once each, by path (relative
-    /// to `dir`), so a changed model changes it too. Without models it is the
-    /// hash of the text alone.
+    /// to `dir`), so a changed model changes it too, then the same for each
+    /// texture image. Without models and images it is the hash of the text alone.
     pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
         let mut hash = fnv1a(self.bare_text().as_bytes());
-        // Each file once (many objects may share a big model), sorted by path.
-        let models: std::collections::BTreeSet<&str> = (self.objects.iter().flat_map(|o| &o.properties))
-            .filter_map(|p| match &p.value {
-                Property::Shape(Shape::Model(path)) => Some(path.as_str()),
-                _ => None,
-            })
-            .collect();
-        for path in models {
-            hash = fnv1a_more(hash, format!("\nmodel {path}\n").as_bytes());
+        hash = self.hash_files(hash, dir, "model", |p| match p {
+            Property::Shape(Shape::Model(path)) => Some(path.as_str()),
+            _ => None,
+        });
+        self.hash_files(
+            hash,
+            dir,
+            "texture",
+            |p| if let Property::Texture(path) = p { Some(path.as_str()) } else { None },
+        )
+    }
+
+    /// Goes on hashing each file `pick` names, once each (many objects may
+    /// share a big one), sorted by path, as "\nKIND PATH\n" then its bytes.
+    fn hash_files(
+        &self,
+        mut hash: u64,
+        dir: &std::path::Path,
+        kind: &str,
+        pick: impl Fn(&Property) -> Option<&str>,
+    ) -> u64 {
+        let paths: std::collections::BTreeSet<&str> =
+            self.objects.iter().flat_map(|o| &o.properties).filter_map(|p| pick(&p.value)).collect();
+        for path in paths {
+            hash = fnv1a_more(hash, format!("\n{kind} {path}\n").as_bytes());
             hash = match std::fs::read(dir.join(path)) {
                 Ok(bytes) => fnv1a_more(hash, &bytes),
                 Err(_) => fnv1a_more(hash, b"missing"),
@@ -169,6 +185,9 @@ fn property_text(p: &Property) -> String {
         Property::Size(s) => vec3(*s),
         Property::Turn(t) => format!("{} {} {}", degrees(t.x), degrees(t.y), degrees(t.z)),
         Property::Checker { a, b, tile } => format!("{} {} {}", vec3(*a), vec3(*b), number(*tile)),
+        Property::Texture(path) => path.clone(),
+        Property::Tile { u, v } if u.to_bits() == v.to_bits() => number(*u),
+        Property::Tile { u, v } => format!("{} {}", number(*u), number(*v)),
         Property::Shiny { strength, power } => format!("{} {}", number(*strength), number(*power)),
         Property::Reflect(r) => number(*r),
         Property::Shadow(on) => (if *on { "on" } else { "off" }).into(),

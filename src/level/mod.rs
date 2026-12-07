@@ -14,7 +14,8 @@
 //! object NAME                          starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
-//!   color R G B   checker R G B R G B TILE   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
+//!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
+//!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
 //!   solid off|box
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   spawner SECONDS MAX NAME   template
@@ -24,6 +25,12 @@
 //! REACH metres from its centre each way, and a model is fitted to 1 m on its
 //! longest side; `size` scales all of them. A model's path is relative to the
 //! level file. An object without a shape is not drawn (a spawner, say).
+//!
+//! `texture` puts a PNG (relative to the level file) on the object; `color`
+//! multiplies it, and it can't go with `checker`. `tile` is how often it
+//! repeats (per metre, or per UV unit on a model; 1 when not given). An image
+//! that is missing or can't be read is a warning, not an error: the object
+//! draws a magenta and black checker instead (`textures` owns this).
 //!
 //! What a walking player collides with ([`LevelObject::collides_as`]): boxes,
 //! balls, grids and models are solid; rings, collectibles and templates are
@@ -37,12 +44,16 @@ mod build;
 mod parse;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod texture_tests;
+mod textures;
 mod values;
 mod walk;
 mod write;
 
 pub use build::Built;
 pub use parse::parse;
+pub use textures::{LevelImage, LevelTextures, Surface};
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;
@@ -110,6 +121,13 @@ pub enum Property {
         a: Vec3,
         b: Vec3,
         tile: f32,
+    },
+    /// A PNG's path as written, relative to the level file.
+    Texture(String),
+    /// How often the texture repeats across and down (`tile N` sets both).
+    Tile {
+        u: f32,
+        v: f32,
     },
     Shiny {
         strength: f32,
@@ -196,13 +214,15 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    pub const KEYWORDS: [&'static str; 17] = [
+    pub const KEYWORDS: [&'static str; 19] = [
         "shape",
         "at",
         "size",
         "turn",
         "color",
         "checker",
+        "texture",
+        "tile",
         "shiny",
         "reflect",
         "shadow",
@@ -225,17 +245,19 @@ impl Property {
             Property::Turn(_) => 3,
             Property::Color(_) => 4,
             Property::Checker { .. } => 5,
-            Property::Shiny { .. } => 6,
-            Property::Reflect(_) => 7,
-            Property::Shadow(_) => 8,
-            Property::Solid(_) => 9,
-            Property::Spin(_) => 10,
-            Property::Mover { .. } => 11,
-            Property::Collectible => 12,
-            Property::Kill => 13,
-            Property::Trigger { .. } => 14,
-            Property::Spawner { .. } => 15,
-            Property::Template => 16,
+            Property::Texture(_) => 6,
+            Property::Tile { .. } => 7,
+            Property::Shiny { .. } => 8,
+            Property::Reflect(_) => 9,
+            Property::Shadow(_) => 10,
+            Property::Solid(_) => 11,
+            Property::Spin(_) => 12,
+            Property::Mover { .. } => 13,
+            Property::Collectible => 14,
+            Property::Kill => 15,
+            Property::Trigger { .. } => 16,
+            Property::Spawner { .. } => 17,
+            Property::Template => 18,
         }
     }
 
@@ -245,7 +267,7 @@ impl Property {
 
     /// A part (a behaviour, from `spin` on) rather than a look or a place.
     pub fn is_part(&self) -> bool {
-        self.rank() >= 10
+        self.rank() >= Property::Spin(Vec3::ZERO).rank()
     }
 
     /// The object this line names, if any (triggers and spawners).
@@ -335,6 +357,7 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "missing_texture", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,
     pub what: String,
@@ -350,13 +373,14 @@ impl std::fmt::Display for Problem {
 }
 
 /// Reads and parses a level file: the level and every problem in it, with
-/// the walking checks for a walk level that loads. `Err` only if the file
-/// can't be read.
+/// the image checks and the walking checks for a level that loads. `Err`
+/// only if the file can't be read.
 pub fn read(path: &str) -> Result<(Level, Vec<Problem>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
     let (level, mut problems) = parse(&text);
     if !problems.iter().any(|p| p.error) {
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
+        problems.extend(textures::problems(&level, dir));
         problems.extend(walk::problems(&level, dir));
         problems.sort_by_key(|p| p.line);
     }

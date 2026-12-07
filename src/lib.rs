@@ -7,7 +7,7 @@
 //! - [`math`]   vectors, matrices and boxes
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
-//! - [`texture`] images on surfaces: a texture and its mip levels
+//! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
 //! - [`scene`]  what to draw: objects, materials, textures, sun, sky and fog settings
 //! - [`collision`] what solid objects collide as, and the player capsule's
 //!   questions: overlap, sweep, push-out, and finding what is near
