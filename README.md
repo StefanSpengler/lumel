@@ -198,6 +198,41 @@ Play scripts can check walking too: `expect on-ground`, `expect in-air`,
 `expect standing-on NAME` and `expect near NAME R` (your eyes within R metres
 of the object's real shape, so a turned wall counts only where it really is).
 
+## Sound
+
+Sounds are set in the level and UI files too. A `sound` line names a cue and
+its files (WAV or QOA, relative to the file), with how it plays:
+
+```
+sound chime sounds/chime.wav pitch 0.95 1.05 copies 4
+sound hum sounds/hum.wav volume 0.6 3d 2 30 loop
+sound song sounds/song.qoa volume 0.4 bus music loop
+music song
+```
+
+Options: `volume V`, `pitch LO HI` (picked per play), `priority N`, `copies N`
+(at most N at once), `bus master|music|effects|ui`, `3d REF MAX` (full volume
+up to REF metres, quieter out to MAX, panned from the camera) and `loop`.
+Several files: each play picks one. `music CUE` plays from the start and
+crossfades when a level with other music loads. On an object, `sound CUE`
+plays when it is collected, kills or triggers, and `emitter CUE` plays from it
+for as long as it is there. In UI files, buttons take `press-sound CUE` and
+`focus-sound CUE`, and the actions `play CUE` and `volume BUS -10` work like
+`text-size`.
+
+The sound is part of the fixed step, so a run always sounds the same:
+
+```
+cargo run --release -- listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
+```
+
+writes the run's sound to a WAV file and prints how loud it is. Play scripts
+check it with `expect sound CUE` (it started in this frame), `expect sound
+CUE within N` and `expect silent`. `--mute` (or `LUMEL_MUTE=1`) keeps the
+window quiet. `levels/sound.lvl` has music, a humming engine, coins that
+chime and a menu that clicks; its sounds are made in code by
+`tests/sound_files.rs`.
+
 ## Tools for checking your work
 
 ### What is the picture made of? Debug views
@@ -381,6 +416,8 @@ a PC without a graphics card.
 | `src/doctor.rs` | the scene warnings |
 | `src/framing.rs` | pointing the camera at one object |
 | `src/control/` | moving the camera in fixed steps, input scripts, the motion check |
+| `src/audio/` | sound files, the mixer and the sound device |
+| `src/sound/` | a game's sounds: cues from level and UI files, played in the step |
 | `src/png/` | saving and reading compressed pictures |
 | `src/compare.rs` | how two pictures differ |
 | `src/demo.rs` | the demo world |
