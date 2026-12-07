@@ -132,6 +132,28 @@ Every object has a unique name. Besides its look (`shape`, `at`, `size`,
 - `spawner SECONDS MAX NAME`: makes a copy of the object NAME every SECONDS, at most MAX at a time. The copies are called "NAME #1", "NAME #2" and so on.
 - `template`: the object is not in the world itself; it is only there for a spawner to copy.
 
+### Images on surfaces
+
+Put a PNG on any object with `texture`, and choose how often it repeats with `tile`:
+
+```
+object wall
+  shape box
+  size 4 2 0.5
+  texture bricks.png     # path from the level file
+  tile 2                 # the image repeats twice per metre (or `tile U V`)
+  color 1 0.9 0.9        # optional: tints the image
+```
+
+Boxes, balls and floors need no setup: the image is projected onto them from
+three sides and sticks to the object when it moves or spins. Models (`.obj`)
+use their own texture coordinates. A missing or broken image draws as a
+magenta and black checker and `check` names the file, so a level never
+crashes on a bad image. Saving a changed image while the window runs shows it
+right away. `levels/textured.lvl` shows each case:
+
+![Bricks on a cube and a pillar, wood on a ball, stone on a ring, blue tiles on the floor, and a magenta checker where an image is missing](docs/textured.png)
+
 ```
 cargo run --release -- check levels/coins.lvl     # every problem, with its line and a fix
 cargo run --release -- format my.lvl              # tidy it into the standard order
