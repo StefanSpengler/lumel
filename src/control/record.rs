@@ -46,6 +46,12 @@ impl Script {
                 out += &format!("{name} {}\n", if on { "on" } else { "off" });
             }
         }
+        for file in &self.ui {
+            out += &format!("ui {file}\n");
+        }
+        if let Some(state) = &self.ui_state {
+            out += &format!("ui-state {state}\n");
+        }
         let expects_at = |out: &mut String, step: usize| {
             for e in self.expects.iter().filter(|e| e.step == step) {
                 *out += &format!("{}\n", e.check);
@@ -62,6 +68,12 @@ impl Script {
             let n = (1 + same).min(next_expect - i);
             for toggle in first.pressed_toggles() {
                 out += &format!("press {}\n", toggle.key_name());
+            }
+            if let Some([x, y]) = first.pointer {
+                out += &format!("mouse {x} {y}\n");
+            }
+            for key in first.ui_keys() {
+                out += &format!("press {}\n", key.name());
             }
             let keys: Vec<&str> = plain.held_keys().map(Key::name).collect();
             let mut line = if keys.is_empty() { String::new() } else { format!("hold {} ", keys.join(" ")) };

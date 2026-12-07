@@ -106,6 +106,39 @@ impl Toggle {
     }
 }
 
+/// A key press for on-screen menus (`ui`): focus moves, presses, Escape and a mouse click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Enter (and Space where the menu takes every key): press the focused button.
+    Accept,
+    /// Escape.
+    Back,
+    /// A mouse click where [`Input::pointer`] is.
+    Click,
+}
+
+impl UiKey {
+    pub const ALL: [UiKey; 7] =
+        [UiKey::Up, UiKey::Down, UiKey::Left, UiKey::Right, UiKey::Accept, UiKey::Back, UiKey::Click];
+
+    /// Its name in scripts (`press up`).
+    pub fn name(self) -> &'static str {
+        ["up", "down", "left", "right", "enter", "escape", "click"][self as usize]
+    }
+
+    /// The key with this name, ignoring case (`space` is Enter).
+    pub fn from_name(name: &str) -> Option<UiKey> {
+        if name.eq_ignore_ascii_case("space") {
+            return Some(UiKey::Accept);
+        }
+        UiKey::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+}
+
 /// What the player does during one step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Input {
@@ -114,6 +147,10 @@ pub struct Input {
     /// Extra turn this step (from the mouse) in thousandths of a degree:
     /// [right, up]. Whole numbers, so a recording replays exactly.
     pub turn: [i32; 2],
+    /// Menu presses this step, one bit per [`UiKey`].
+    pub ui: u8,
+    /// Where the mouse moved to this step, in pixels of the UI's size (menus only).
+    pub pointer: Option<[i16; 2]>,
 }
 
 impl Input {
@@ -143,10 +180,30 @@ impl Input {
         Toggle::ALL.into_iter().filter(|&t| self.is_pressed(t))
     }
 
-    /// The same input with nothing pressed (presses happen once, holds last).
+    /// The same input with nothing pressed (presses happen once, holds last;
+    /// menu presses and the mouse's move happen once too).
     pub fn without_presses(mut self) -> Self {
-        self.pressed = 0;
+        (self.pressed, self.ui, self.pointer) = (0, 0, None);
         self
+    }
+
+    /// The same input with `key` not held.
+    pub fn release(mut self, key: Key) -> Self {
+        self.held &= !(1 << key as u16);
+        self
+    }
+
+    pub fn press_ui(mut self, key: UiKey) -> Self {
+        self.ui |= 1 << key as u8;
+        self
+    }
+
+    pub fn is_ui_pressed(&self, key: UiKey) -> bool {
+        self.ui & (1 << key as u8) != 0
+    }
+
+    pub fn ui_keys(&self) -> impl Iterator<Item = UiKey> + '_ {
+        UiKey::ALL.into_iter().filter(|&k| self.is_ui_pressed(k))
     }
 }
 
