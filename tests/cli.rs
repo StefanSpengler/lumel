@@ -583,6 +583,49 @@ fn the_obby_run_finishes_the_walking_course_with_no_problems() {
 }
 
 #[test]
+fn the_menu_run_goes_through_every_screen_the_same_twice() {
+    let out = lumel(&["check", "levels/menu.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "menu.lvl checks clean");
+    for file in ["levels/menu.ui", "levels/hud.ui"] {
+        let out = lumel(&["check", file]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.contains(r#""errors":0"#), "{file}: {stdout}");
+        assert!(stdout.contains(r#""elements":"#), "{file}: {stdout}");
+    }
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("menu{run}.jsonl"));
+        let out = lumel(&["play", "levels/menu-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(r#""frames":292,"#), "{stdout}");
+        assert!(
+            stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":34,"expects_failed":0,"mode":"walk"}"#),
+            "{stdout}"
+        );
+        let text = std::fs::read_to_string(&trace.0).unwrap();
+        assert!(
+            text.contains(r#""events":["ui pressed menu/play","ui hide menu","ui show hud"]"#),
+            "the trace says what the menu did"
+        );
+        traces.push(text);
+    }
+    assert!(traces[0] == traces[1], "the menu run twice gives the same trace");
+}
+
+#[test]
+fn inspect_lists_the_ui_tree_last_and_show_opens_a_screen() {
+    let out = lumel(&["inspect", "--level", "levels/menu.lvl", "--show", "pause"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.trim_end().ends_with("]}") && stdout.contains(r#","ui":["#), "{stdout}");
+    assert!(stdout.contains(r#""path":"pause/resume","kind":"button""#), "{stdout}");
+    assert!(stdout.contains(r#""focused":true"#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/demo.lvl"]);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(r#""ui""#), "levels without UI print what they did");
+}
+
+#[test]
 fn a_walking_run_adds_its_mode_and_the_bodys_motion_at_the_end() {
     let (script, trace) = (TempFile::new("walk.txt"), TempFile::new("walk.jsonl"));
     // Flies 10 frames, then G: drops to the demo's floor, walks, jumps and lands on it.

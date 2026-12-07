@@ -1,0 +1,19 @@
+# The HUD of levels/menu.lvl: score, time and coins left in the top-left corner.
+lumel ui 1
+font body fonts/placeholder.ttf
+
+# Shown by the start menu's Play. Escape shows the pause menu (menu.ui).
+screen hud
+  anchor top-left 32 32
+  back show pause
+  padding 16 24
+  gap 10
+  color 0 0 0 0.45
+  font body
+  size 36
+  text hud/score
+    label "Score: {score}"
+  text hud/time
+    label "Time: {time}"
+  text hud/coins
+    label "Coins left: {coins_left}"

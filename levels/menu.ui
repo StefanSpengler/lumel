@@ -1,0 +1,94 @@
+# The start menu, its options and the pause menu of levels/menu.lvl.
+lumel ui 1
+# A placeholder until the engine's own text drawing joins: the file only has to be there.
+font body fonts/placeholder.ttf
+
+# Shown at the start; the game waits behind it.
+screen menu
+  width 720
+  input ui
+  pause on
+  shown
+  back quit
+  padding 48 72
+  gap 20
+  color 0.05 0.06 0.09 0.86
+  font body
+  size 40
+  text menu/title
+    height 140
+    align center
+    size 84
+    label "Coin Run"
+  button menu/play
+    label "Play"
+    press hide menu
+    press show hud
+  button menu/options
+    label "Options"
+    press hide menu
+    press show options
+  button menu/quit
+    label "Quit"
+    press quit
+
+screen options
+  width 720
+  input ui
+  pause on
+  back hide options
+  back show menu
+  padding 48 72
+  gap 20
+  color 0.05 0.06 0.09 0.86
+  font body
+  size 40
+  text options/title
+    height 120
+    align center
+    size 64
+    label "Options"
+  text options/size
+    height 64
+    align center
+    label "Text size: {text_size}"
+  panel options/sizes
+    layout row
+    gap 20
+    button options/sizes/smaller
+      width 278
+      label "Smaller"
+      press text-size -25
+    button options/sizes/bigger
+      width 278
+      label "Bigger"
+      press text-size +25
+  button options/back
+    label "Back"
+    press hide options
+    press show menu
+
+# Escape in the game (hud.ui) shows it.
+screen pause
+  width 640
+  input ui
+  pause on
+  padding 48 72
+  gap 20
+  color 0.05 0.06 0.09 0.86
+  font body
+  size 40
+  text pause/title
+    height 140
+    align center
+    size 72
+    label "Paused"
+  button pause/resume
+    label "Resume"
+    press resume
+  button pause/restart
+    label "Restart"
+    press restart
+  button pause/quit
+    label "Quit"
+    press quit

@@ -1,0 +1,74 @@
+# Through the start menu, its options, the game and the pause menu of menu.lvl.
+level menu.lvl
+mode walk
+
+# The start menu is up, the game waits behind it.
+expect visible menu
+expect hidden hud
+expect focus menu/play
+hold W 30
+expect at-start
+
+# Options: one size bigger, then back.
+press down
+wait 1
+expect focus menu/options
+press enter
+wait 1
+expect visible options
+expect hidden menu
+expect focus options/sizes/smaller
+expect text options/size "Text size: 100%"
+press right
+wait 1
+press enter
+wait 1
+expect focus options/sizes/bigger
+expect text options/size "Text size: 125%"
+press down
+wait 1
+expect focus options/back
+press enter
+wait 1
+expect hidden options
+expect visible menu
+expect focus menu/play
+
+# Play: the HUD shows, the game runs.
+press enter
+wait 1
+expect hidden menu
+expect visible hud
+expect text hud/score "Score: 0"
+expect text hud/coins "Coins left: 3"
+hold W 130
+expect on-ground
+expect score 3
+expect text hud/score "Score: 3"
+expect text hud/coins "Coins left: 0"
+expect text hud/time "Time: 0:02"
+
+# Escape pauses: nothing moves until Resume.
+press escape
+wait 1
+expect visible pause
+expect focus pause/resume
+hold W 120
+expect text hud/time "Time: 0:02"
+click pause/resume
+wait 1
+expect hidden pause
+expect visible hud
+
+# Pause again and restart: the coins are back, the player at the start.
+press escape
+wait 1
+press down
+wait 1
+expect focus pause/restart
+press enter
+wait 1
+expect hidden pause
+expect at-start
+expect score 0
+expect text hud/coins "Coins left: 3"
