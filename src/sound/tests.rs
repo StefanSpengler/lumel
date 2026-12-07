@@ -236,3 +236,80 @@ fn saving_a_sound_file_again_and_again_keeps_one_copy() {
     assert_eq!(sound.bank().sounds[coin.0 as usize].frames(), 1000 + 19, "the last save");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_name_ending_in_a_number_is_its_own_object_and_copies_find_their_template() {
+    let (dir, _) = setup("names");
+    let text = "lumel level 1
+sound coin coin.wav
+sound hum hum.wav 3d loop
+
+object engine #1
+  shape box
+                  emitter hum
+
+object coin #1
+  shape box
+  collectible
+  sound coin
+";
+    let level = crate::level::parse(text).0;
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let first = step(&mut sound, &Stepped::default(), &game);
+    assert_eq!(plays(&first).len(), 1, "engine #1 hums: {first:?}");
+    let got = Stepped { events: vec![GameEvent::Collected("coin #1".into())], ..Stepped::default() };
+    assert_eq!(plays(&step(&mut sound, &got, &game)).len(), 1, "coin #1 has its own sound line");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn one_touch_plays_an_objects_sound_once_however_many_parts_it_has() {
+    let (dir, level) = setup("once-a-step");
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    step(&mut sound, &Stepped::default(), &game);
+    let triggered =
+        |by: &str| GameEvent::Triggered { by: by.into(), action: crate::level::Action::Start, target: "x".into() };
+    let events = vec![
+        GameEvent::Collected("coin #2".into()),
+        triggered("coin #2"),
+        triggered("coin #2"),
+        GameEvent::Collected("coin #3".into()),
+    ];
+    let got = step(&mut sound, &Stepped { events, ..Stepped::default() }, &game);
+    assert_eq!(plays(&got).len(), 2, "once for each of the two copies: {got:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn switching_music_mid_crossfade_fades_from_where_it_is() {
+    let (dir, level) = setup("refade");
+    let game = Game::from_level(&level, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default()); // song, voice 1
+    step(&mut sound, &Stepped::default(), &game);
+    let other = crate::level::parse(&LEVEL.replace("music song", "music hum")).0;
+    sound.load(Some((&other, &dir)), &Ui::default()); // hum fades in
+    let mut last = Vec::new();
+    for _ in 0..CROSSFADE_STEPS / 2 {
+        last = step(&mut sound, &Stepped::default(), &game);
+    }
+    let hum = |events: &[Timed]| -> Vec<(u32, f32)> {
+        events
+            .iter()
+            .filter_map(|e| if let Event::SetVolume(v, to) = e.event { Some((v.0, to)) } else { None })
+            .collect()
+    };
+    // Voice 1 is the song fading out; the other one is the hum fading in.
+    let (voice, half) = *hum(&last).iter().find(|(v, _)| *v != 1).expect("the new music fading in");
+    assert!(half > 0.4 && half < 0.6, "{half}");
+    // Back to the first level's music half way: the hum fades out from half, not from full.
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let next = step(&mut sound, &Stepped::default(), &game);
+    let out = hum(&next).into_iter().find(|(v, _)| *v == voice).expect("the hum fades").1;
+    assert!(out < half && out > half - 0.05, "{out} after {half}");
+    let _ = std::fs::remove_dir_all(dir);
+}

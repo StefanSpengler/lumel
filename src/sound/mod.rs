@@ -62,6 +62,14 @@ struct Fade {
     stop_after: bool,
 }
 
+impl Fade {
+    /// Its volume after `done` steps.
+    fn volume(&self) -> f32 {
+        let t = (self.done as f32 / CROSSFADE_STEPS as f32).min(1.0);
+        self.from + (self.to - self.from) * t
+    }
+}
+
 /// See the module notes.
 #[derive(Default)]
 pub struct GameSound {
@@ -72,6 +80,9 @@ pub struct GameSound {
     defs: Vec<Def>,
     /// Lowercase object name: its touch cue and its emitter cue.
     objects: Vec<(String, Option<CueId>, Option<CueId>)>,
+    /// Every object name in the level, lowercase (a copy's " #N" is only
+    /// its template's when no object has that name).
+    names: Vec<String>,
     emitters: Vec<step::Emitter>,
     music: Option<(VoiceId, CueId)>,
     fades: Vec<Fade>,
@@ -158,6 +169,7 @@ impl GameSound {
             self.defs.push(Def { scope, line, id });
         }
         self.objects.clear();
+        self.names = level.map_or(Vec::new(), |(l, _)| l.objects.iter().map(|o| o.name.to_ascii_lowercase()).collect());
         if let Some((level, _)) = level {
             for o in &level.objects {
                 let cue = |pick: fn(&Property) -> Option<&String>| {

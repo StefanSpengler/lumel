@@ -46,10 +46,15 @@ impl GameSound {
         self.push(Event::Play(Play { volume, position, ..Play::new(voice, Source::Cue(cue)) }));
     }
 
-    /// The object called `name`'s touch or emitter cue.
+    /// The object called `name`'s touch or emitter cue: its own lines, or
+    /// for a spawned copy ("T #N", no object of its own), its template's.
     fn object_cue(&self, name: &str, emitter: bool) -> Option<CueId> {
-        let name = template_name(name);
-        let o = self.objects.iter().find(|o| o.0.eq_ignore_ascii_case(name))?;
+        let find = |name: &str| self.objects.iter().find(|o| o.0.eq_ignore_ascii_case(name));
+        let o = match find(name) {
+            Some(o) => o,
+            None if self.names.iter().any(|n| n.eq_ignore_ascii_case(name)) => return None,
+            None => find(template_name(name))?,
+        };
         if emitter {
             o.2
         } else {
@@ -63,11 +68,17 @@ impl GameSound {
         if !self.active() {
             return;
         }
+        // One touch can be several events (collected, and each trigger): one sound per object.
+        let mut played: Vec<&str> = Vec::new();
         for e in &stepped.events {
             let (GameEvent::Collected(name) | GameEvent::Triggered { by: name, .. } | GameEvent::Killed(name)) = e
             else {
                 continue;
             };
+            if played.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            played.push(name);
             if let Some(cue) = self.object_cue(name, false) {
                 let at = game.find(name).and_then(|id| position(game, id));
                 self.start(cue, VoiceId(0), 1.0, at);
@@ -141,8 +152,7 @@ impl GameSound {
         let mut stops = Vec::new();
         for f in &mut self.fades {
             f.done += 1;
-            let t = f.done as f32 / CROSSFADE_STEPS as f32;
-            let volume = f.from + (f.to - f.from) * t.min(1.0);
+            let volume = f.volume();
             self.events.push(Timed::at_step(self.step, 0, Event::SetVolume(f.voice, volume)));
             if f.done >= CROSSFADE_STEPS && f.stop_after {
                 stops.push(f.voice);
@@ -165,8 +175,10 @@ impl GameSound {
         }
         let first = self.music.is_none();
         if let Some((voice, _)) = self.music.take() {
+            // From where it is now: it may still be fading in.
+            let now = self.fades.iter().find(|f| f.voice == voice).map_or(1.0, Fade::volume);
             self.fades.retain(|f| f.voice != voice);
-            self.fades.push(Fade { voice, from: 1.0, to: 0.0, done: 0, stop_after: true });
+            self.fades.push(Fade { voice, from: now, to: 0.0, done: 0, stop_after: true });
         }
         if let Some(cue) = music {
             let voice = self.voice();
