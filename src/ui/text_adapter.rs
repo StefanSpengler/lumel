@@ -46,9 +46,44 @@ impl Font {
 /// `text` laid out in `font` (boxes without one) at `px` pixels, one line per
 /// `\n`, from `blocks` if it was laid out before.
 pub fn block(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> Arc<Layout> {
+    inked(blocks, font, px, text).0
+}
+
+/// [`block`], with its [`ink`].
+pub fn inked(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (Arc<Layout>, Ink) {
     let font = font.and_then(|f| f.font.as_ref()).unwrap_or_else(|| no_glyphs());
     let px = px.max(1.0);
     blocks.get((font.id(), px.to_bits(), text), || text::layout(font, px, text, None, Align::Left))
+}
+
+/// Every pixel a block's glyphs can cover, from its top-left corner: (x0, y0,
+/// x1, y1), or None if it draws nothing.
+pub type Ink = Option<[i32; 4]>;
+
+/// The [`Ink`] of `layout`: the union of its glyphs' outline boxes (the
+/// missing box's too, as `text::atlas` draws it), widened to whole pixels as
+/// the rasterizer does: exactly the union of the glyph quads drawn for it.
+pub fn ink(layout: &Layout) -> Ink {
+    let (font, em) = (&layout.font, layout.font.units_per_em() as f64);
+    let to_px = |units: f32| units as f64 * layout.px as f64 / em;
+    layout
+        .glyphs
+        .iter()
+        .filter_map(|g| {
+            let (x0, y0, x1, y1) = match g.glyph {
+                text::MISSING => {
+                    let advance = text::shape::advance(font, g.glyph) as f32;
+                    (advance * 0.1, 0.0, advance * 0.9, em as f32 * 0.7)
+                }
+                n => font.outline(n as u16).bounds()?,
+            };
+            let left = g.x + to_px(x0).floor() as i32;
+            let top = g.y + (-to_px(y1)).floor() as i32;
+            let right = g.x + to_px(x1).ceil() as i32;
+            let bottom = g.y + (-to_px(y0)).ceil() as i32;
+            Some([left, top, right, bottom])
+        })
+        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 
 /// Width and height of `text` at `px` pixels, in whole pixels.
@@ -66,14 +101,14 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
 /// `{time}` don't pile up. Each [`super::Ui`] has its own, empty after a reload.
 #[derive(Default)]
 pub struct Blocks {
-    map: Mutex<HashMap<(u64, u32, String), Arc<Layout>>>,
+    map: Mutex<HashMap<(u64, u32, String), (Arc<Layout>, Ink)>>,
     made: AtomicU64,
 }
 
 impl Blocks {
     pub const MOST: usize = 1024;
 
-    fn get(&self, key: (u64, u32, &str), make: impl FnOnce() -> Layout) -> Arc<Layout> {
+    fn get(&self, key: (u64, u32, &str), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         let full = (key.0, key.1, key.2.to_string());
         if let Some(found) = map.get(&full) {
@@ -83,7 +118,13 @@ impl Blocks {
             map.clear();
         }
         self.made.fetch_add(1, Ordering::Relaxed);
-        map.entry(full).or_insert_with(|| Arc::new(make())).clone()
+        map.entry(full)
+            .or_insert_with(|| {
+                let layout = make();
+                let ink = ink(&layout);
+                (Arc::new(layout), ink)
+            })
+            .clone()
     }
 
     /// How many layouts were made (not found) so far.

@@ -211,14 +211,10 @@ impl Pass<'_> {
             false => s.0,
         };
         let spare = (main_len - gaps - sizes.iter().zip(&node.children).map(counted).sum::<f32>()).max(0.0);
+        let mains = self.split(node, &sizes, spare, grow);
         let mut at = if column { inner[1] } else { inner[0] };
-        for (&c, &(main, cross)) in node.children.iter().zip(&sizes) {
+        for ((&c, &(_, cross)), &main) in node.children.iter().zip(&sizes).zip(&mains) {
             let child = &self.ui.nodes[c];
-            let share = if grow > 0.0 { spare * child.grow / grow } else { 0.0 };
-            let main = match node.share_whole && child.grow > 0.0 {
-                true => share,
-                false => main + share,
-            };
             let fixed_cross = if column { child.width } else { child.height };
             let (cross_at, cross) = match node.align.unwrap_or(Align::Stretch) {
                 Align::Stretch if fixed_cross.is_none() => (0.0, cross_len),
@@ -232,6 +228,42 @@ impl Pass<'_> {
             };
             self.place(c, child_rect, out);
             at += main + node.gap;
+        }
+    }
+
+    /// Each child's main length: its natural size plus its part of `spare` by
+    /// `grow`. With `share whole` a growing child gets its part of `spare`
+    /// alone, but never less than its natural size (which holds its min-width or
+    /// min-height): such a child keeps its natural size and the others split
+    /// what is left, again by grow, until every part fits.
+    fn split(&self, node: &Node, sizes: &[(f32, f32)], spare: f32, grow: f32) -> Vec<f32> {
+        let grows: Vec<f32> = node.children.iter().map(|&c| self.ui.nodes[c].grow).collect();
+        if !node.share_whole {
+            return sizes
+                .iter()
+                .zip(&grows)
+                .map(|(s, &g)| s.0 + if grow > 0.0 { spare * g / grow } else { 0.0 })
+                .collect();
+        }
+        let mut fixed = vec![false; sizes.len()];
+        loop {
+            let open = |i: usize| grows[i] > 0.0 && !fixed[i];
+            let (mut pool, mut total) = (spare, 0.0);
+            for i in 0..sizes.len() {
+                match open(i) {
+                    true => total += grows[i],
+                    false if grows[i] > 0.0 => pool -= sizes[i].0,
+                    false => {}
+                }
+            }
+            let part = |i: usize| pool * grows[i] / total;
+            let short: Vec<usize> = (0..sizes.len()).filter(|&i| open(i) && part(i) < sizes[i].0).collect();
+            if short.is_empty() {
+                return (0..sizes.len()).map(|i| if open(i) { part(i) } else { sizes[i].0 }).collect();
+            }
+            for i in short {
+                fixed[i] = true;
+            }
         }
     }
 }
@@ -277,6 +309,21 @@ mod tests {
         // `share spare` (the default) keeps natural sizes plus equal spare: 100 + 50, 40 + 50.
         let (ui, laid) = lay(&row.replace("  share whole\n", "  width 290\n"), (1920, 1080));
         assert_eq!((rect(&ui, &laid, "s/a"), rect(&ui, &laid, "s/b")), ([0, 0, 150, 20], [160, 0, 250, 20]));
+    }
+
+    #[test]
+    fn share_whole_never_cuts_a_child_below_its_natural_size() {
+        // An equal half of 400 is 200, but a is at least 300: it keeps 300, b gets the rest.
+        let row = "lumel ui 1\nscreen s\n  anchor top-left\n  layout row\n  width 400\n  share whole\n  shown\n\
+            panel s/a\n  min-width 300\n  height 20\n  grow 1\npanel s/b\n  height 20\n  grow 1\n";
+        let (ui, laid) = lay(row, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 300, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [300, 0, 400, 20]);
+        // Three children, one held: the other two split what is left equally.
+        let three = row.replace("width 400", "width 700") + "panel s/c\n  height 20\n  grow 1\n";
+        let (ui, laid) = lay(&three, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 300, 20]);
+        assert_eq!((rect(&ui, &laid, "s/b"), rect(&ui, &laid, "s/c")), ([300, 0, 500, 20], [500, 0, 700, 20]));
     }
 
     #[test]

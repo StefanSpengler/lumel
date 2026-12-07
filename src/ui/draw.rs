@@ -76,6 +76,8 @@ pub struct Text {
     pub y: i32,
     pub color: u32,
     pub alpha: u8,
+    /// Every pixel its glyphs can cover, from (x, y) ([`text_adapter::ink`]).
+    pub ink: text_adapter::Ink,
 }
 
 impl Text {
@@ -83,13 +85,10 @@ impl Text {
         TextDraw { layout: &self.layout, x: self.x, y: self.y, color: self.color, alpha: self.alpha }
     }
 
-    /// Whether `q` may cover any of its pixels: its block grown by a whole em
-    /// on every side, for ink past the block (bearings, accents, the box).
+    /// Whether `q` overlaps any pixel its glyphs can cover.
     fn touches(&self, q: &Quad) -> bool {
-        let m = self.layout.px.ceil() as i32 + 1;
-        let (w, h) = self.layout.size();
-        let (x0, y0) = (self.x - m, self.y - m);
-        let (x1, y1) = (self.x + w.max(self.layout.box_width) as i32 + m, self.y + h as i32 + m);
+        let Some([x0, y0, x1, y1]) = self.ink else { return false };
+        let (x0, y0, x1, y1) = (self.x + x0, self.y + y0, self.x + x1, self.y + y1);
         q.x0 < x1 && x0 < q.x1 && q.y0 < y1 && y0 < q.y1
     }
 }
@@ -189,9 +188,9 @@ pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
                 };
                 let [r, g, b, a] = rgba8(node.text_color.unwrap_or(default));
                 let font = node.font.map(|f| &ui.fonts[f]);
-                let layout = text_adapter::block(&ui.blocks, font, at.text_px, text);
+                let (layout, ink) = text_adapter::inked(&ui.blocks, font, at.text_px, text);
                 let color = (r as u32) << 16 | (g as u32) << 8 | b as u32;
-                out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a });
+                out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a, ink });
             }
         }
     }
@@ -232,12 +231,9 @@ mod tests {
     fn a_panel_joins_the_last_panels_only_when_it_misses_the_text_between() {
         let font = text_adapter::Font::load("f", "levels/fonts/strokes.ttf".into());
         let blocks = text_adapter::Blocks::default();
-        let text = |x, y| Text {
-            layout: text_adapter::block(&blocks, Some(&font), 20.0, "Hi"),
-            x,
-            y,
-            color: 0xffffff,
-            alpha: 255,
+        let text = |x, y| {
+            let (layout, ink) = text_adapter::inked(&blocks, Some(&font), 20.0, "Hi");
+            Text { layout, x, y, color: 0xffffff, alpha: 255, ink }
         };
         let quad = |x0, y0, x1, y1| Quad { x0, y0, x1, y1, rgba: [200, 30, 30, 160] };
         let mut frame = Frame::default();
@@ -270,5 +266,30 @@ mod tests {
         let mut separate = vec![0x203040; 200 * 100];
         draw_frame(&one_by_one, &mut separate, 200, 100, &mut Glyphs::default());
         assert!(joined == separate, "joining changes no pixel");
+    }
+
+    #[test]
+    fn a_panel_counts_as_touching_text_exactly_where_its_glyphs_can_draw() {
+        let font = text_adapter::Font::load("f", "levels/fonts/strokes.ttf".into());
+        let gone = text_adapter::Font::load("g", "no/such.ttf".into());
+        let blocks = text_adapter::Blocks::default();
+        for (font, words) in [(&font, "Hi, Ågj 100%"), (&gone, "boxes")] {
+            let (layout, ink) = text_adapter::inked(&blocks, Some(font), 40.0, words);
+            let [x0, y0, x1, y1] = ink.expect("draws something");
+            let t = Text { layout, x: 300, y: 200, color: 0, alpha: 255, ink };
+            // Every glyph quad drawn lies inside the ink, and the ink is no bigger than they are.
+            let quads = crate::text::quads(&mut Glyphs::default(), &[t.draw()]);
+            let hull = quads.iter().fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |a, q| {
+                [a[0].min(q.x), a[1].min(q.y), a[2].max(q.x + q.width as i32), a[3].max(q.y + q.height as i32)]
+            });
+            assert_eq!(hull, [300 + x0, 200 + y0, 300 + x1, 200 + y1], "{words}");
+            // A panel one pixel past the ink misses it; one on its edge pixel touches it.
+            let q = |x0, y0, x1, y1| Quad { x0, y0, x1, y1, rgba: [0; 4] };
+            let (l, top, r, b) = (hull[0], hull[1], hull[2], hull[3]);
+            assert!(!t.touches(&q(r, top, r + 50, b)) && t.touches(&q(r - 1, top, r + 50, b)));
+            assert!(!t.touches(&q(l - 50, top, l, b)) && t.touches(&q(l - 50, top, l + 1, b)));
+            assert!(!t.touches(&q(l, top - 50, r, top)) && t.touches(&q(l, top - 50, r, top + 1)));
+            assert!(!t.touches(&q(l, b, r, b + 50)) && t.touches(&q(l, b - 1, r, b + 50)));
+        }
     }
 }
