@@ -30,7 +30,7 @@ const SHOT_KEYS: [&str; 23] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 22] = [
+const BENCH_KEYS: [&str; 23] = [
     "command",
     "frames",
     "width",
@@ -53,6 +53,7 @@ const BENCH_KEYS: [&str; 22] = [
     "wall_ms_per_frame",
     "scene",
     "objects",
+    "ms_step",
 ];
 
 fn lumel(args: &[&str]) -> std::process::Output {
@@ -176,7 +177,7 @@ fn the_stress_world_draws_and_benches_on_both_renderers() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         if args[0] == "bench" {
             assert_eq!(json_keys(&stdout), BENCH_KEYS);
-            assert!(stdout.contains(r#""scene":"stress","objects":301}"#), "300 objects and the floor: {stdout}");
+            assert!(stdout.contains(r#""scene":"stress","objects":301,"#), "300 objects and the floor: {stdout}");
             assert!(!stdout.contains(r#""cpu_ms_per_frame":null"#) || !cfg!(windows), "{stdout}");
         } else {
             assert_eq!(json_keys(&stdout), SHOT_KEYS);
@@ -271,7 +272,8 @@ fn play_replays_a_script_exactly_with_a_trace_and_a_film() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
         let keys = ["command", "script", "frames", "seconds", "start", "end", "looking", "travelled", "trace", "film"];
-        assert_eq!(json_keys(&stdout), [&keys[..], &["problems", "flags"]].concat());
+        let world = ["score", "expects", "expects_failed"];
+        assert_eq!(json_keys(&stdout), [&keys[..], &["problems", "flags"], &world].concat());
         assert!(stdout.contains(r#""frames":92,"seconds":1.53,"#), "{stdout}");
         let trace_text = std::fs::read_to_string(&trace.0).unwrap();
         assert_eq!(trace_text.lines().count(), 93, "one line per frame, the start included");
@@ -449,7 +451,7 @@ fn every_world_command_takes_a_level() {
     let out = lumel(&[&["bench", "--frames", "2", "--size", "64x36"][..], &level].concat());
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
-    assert!(stdout.contains(r#""scene":"level","objects":6}"#), "{stdout}");
+    assert!(stdout.contains(r#""scene":"level","objects":6,"#), "{stdout}");
 
     let out = lumel(&[&["inspect", "--size", "160x90", "--pixel", "80,40"][..], &level].concat());
     let stdout = String::from_utf8(out.stdout).unwrap();

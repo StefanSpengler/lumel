@@ -18,9 +18,9 @@ use lumel::camera::Camera;
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{radians_to_milli_degrees, Input, Key, Player, Toggle, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
+use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::Renderer;
-use lumel::scene::Scene;
 use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
@@ -54,7 +54,7 @@ const TOGGLES: [(u32, Toggle); 5] = [
     (vk::letter(b'P'), Toggle::Pause),
 ];
 
-pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(), String> {
+pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(), String> {
     let window = Window::open("lumel", cli.width, cli.height)?;
     let (mut width, mut height) = window.size();
     let mut settings = cpu.settings;
@@ -165,15 +165,9 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
         while lag >= STEP {
             let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
             (camera_before, time_before) = (player.camera, player.time());
-            player.advance(&input, &mut settings);
-            if let Some(script) = &mut recording {
-                script.steps.push(input);
-                // `play` reads at most this many frames, so stop here.
-                if script.steps.len() == MAX_FRAMES {
-                    save_recording(script);
-                    println!("recording stopped: one hour is the longest a script can be");
-                    recording = None;
-                }
+            if step(&mut player, &mut game, &mut settings, input, &mut recording) {
+                // Sent back to the start: show it there, not sliding across the world.
+                camera_before = player.camera;
             }
             lag -= STEP;
         }
@@ -186,6 +180,7 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
             ..player.camera
         };
         let time = time_before + (player.time() - time_before) * blend;
+        let scene = game.scene();
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;
@@ -231,8 +226,9 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
                 .filter(|_| cpu.is_none())
                 .map(|t| format!(" | {:.2} ms on GPU", t.shadow + t.pixels + t.post));
             let on_off = |b: bool| if b { "on" } else { "off" };
+            let score = if game.keeps_score() { format!(" | score {}", game.score()) } else { String::new() };
             window.set_title(&format!(
-                "lumel | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
+                "lumel{score} | {fps:.0} FPS | {what}{} | {triangles} triangles | shadows {} (F) | anti-aliasing {} (T) | view {} (V) | boxes {} (B){}{}",
                 gpu_ms.unwrap_or_default(),
                 on_off(settings.shadows),
                 on_off(settings.antialias),
@@ -254,6 +250,29 @@ pub fn run(scene: &Scene, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<()
         println!("{}", report.finish(renderer, gpu.adapter(), (width, height), cli.vsync));
     }
     Ok(())
+}
+
+/// One fixed step of the window: the player and the world move exactly as in
+/// `play` ([`game::advance`]), and the input goes into the recording if one
+/// runs. True if the player was sent back to the start.
+fn step(
+    player: &mut Player,
+    game: &mut Game,
+    settings: &mut lumel::render::RenderSettings,
+    input: Input,
+    recording: &mut Option<Script>,
+) -> bool {
+    let events = game::advance(player, game, &input, settings);
+    if let Some(script) = recording {
+        script.steps.push(input);
+        // `play` reads at most this many frames, so stop here.
+        if script.steps.len() == MAX_FRAMES {
+            save_recording(script);
+            println!("recording stopped: one hour is the longest a script can be");
+            *recording = None;
+        }
+    }
+    events.iter().any(|e| matches!(e, game::Event::Killed(_)))
 }
 
 fn toggle_recording(
@@ -289,7 +308,7 @@ fn new_recording(
         time: Some(player.time()),
         paused: player.paused,
         settings: StartSettings::of(settings),
-        steps: Vec::new(),
+        ..Script::default()
     }
 }
 
@@ -443,6 +462,46 @@ mod tests {
         let back = Script::parse(&script.to_text()).unwrap();
         assert_eq!(back.world, Some(WorldTag::Stress { objects: 777 }));
         assert_eq!(World::from_tag(back.world), world);
+    }
+
+    #[test]
+    fn the_window_and_play_reach_the_same_world_at_every_step() {
+        let text = "lumel level 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 2\n  size 0.5\n  spin 0 2 0\n  \
+            collectible\nobject button\n  shape box\n  at 0 1 0\n  trigger start door\nobject door\n  shape box\n  \
+            at 0 1 -3\n  mover 0 4 -3 1 waiting\nobject maker\n  at 0 1 -5\n  spawner 0.5 3 coin copy\n\
+            object coin copy\n  shape box\n  size 0.5\n  collectible\n  template\n";
+        let level = lumel::level::parse(text).0;
+        let fresh = || Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
+        let mut player = Player::new(level.start_camera(), 1.0, false);
+        let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, Some("here.lvl"))));
+        let mut states = Vec::new();
+        for i in 0..400 {
+            let mut input = if i % 200 < 150 { Input::default().hold(Key::W) } else { Input::default().hold(Key::S) };
+            if i == 200 || i == 230 {
+                input = input.press(Toggle::Pause);
+            }
+            step(&mut player, &mut game, &mut settings, input, &mut recording);
+            states.push((game.summary(), player));
+        }
+        assert!(game.score() >= 2, "the run collects something: {}", game.summary());
+
+        let script = Script::parse(&recording.unwrap().to_text()).unwrap();
+        let (mut replayed, mut replay_settings) = (fresh(), lumel::render::RenderSettings::default());
+        script.settings.apply(&mut replay_settings);
+        let mut replay_player = crate::play::start_player(&script, level.start_camera(), 9.0);
+        let mut k = 0;
+        crate::play::replay(
+            &mut replayed,
+            &mut replay_player,
+            &mut replay_settings,
+            &script.steps,
+            |frame, g, p, _, _| {
+                assert_eq!((g.summary(), *p), states[frame - 1], "step {frame}");
+                k = frame;
+            },
+        );
+        assert_eq!(k, 400);
     }
 
     #[test]

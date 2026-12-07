@@ -18,7 +18,7 @@ mod window;
 #[cfg(not(windows))]
 mod window {
     pub fn run(
-        _: &lumel::scene::Scene,
+        _: lumel::game::Game,
         _: lumel::render::Renderer,
         _: lumel::camera::Camera,
         _: &crate::cli::Cli,
@@ -32,6 +32,7 @@ use lumel::camera::Camera;
 use lumel::control::script::Script;
 use lumel::demo::World;
 use lumel::framing;
+use lumel::game::Game;
 use lumel::level::{Level, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
@@ -104,7 +105,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         None => Place::World(cli.world),
     };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
-    let scene = place.build(extra)?;
+    let mut game = place.game(extra)?;
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,
@@ -112,21 +113,22 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         view: cli.view,
         boxes: cli.boxes,
     };
-    let camera = start_camera(cli, &place, &scene, settings.threads)?;
+    let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &place, &scene, settings, camera, software)?);
+        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software)?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
+    let scene = game.scene();
     match &cli.command {
-        Command::Window => window::run(&scene, renderer, camera, cli)?,
+        Command::Window => window::run(game, renderer, camera, cli)?,
         Command::Play { script: path } => {
             let script = script.expect("read above");
-            play::run(&scene, cli, path, script, camera, renderer.settings)?
+            play::run(game, cli, path, script, camera, renderer.settings)?
         }
-        Command::Shot { path } => headless::shot(&scene, &mut renderer, &camera, cli.time, path)?,
-        Command::Bench => headless::bench(&scene, &place, &mut renderer, cli.frames),
-        Command::Inspect => headless::inspect(&scene, &mut renderer, &camera, cli.time, cli.pixel),
-        Command::Doctor => headless::doctor(&scene, &camera, cli.time, place.problems()),
+        Command::Shot { path } => headless::shot(scene, &mut renderer, &camera, cli.time, path)?,
+        Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames),
+        Command::Inspect => headless::inspect(scene, &mut renderer, &camera, cli.time, cli.pixel),
+        Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
             unreachable!("handled above")
         }
@@ -154,13 +156,13 @@ impl Place {
         Ok(Place::Level { path: path.to_string(), level: Box::new(level), problems })
     }
 
-    /// The scene. `extra` (a loaded model) only goes into the demo world.
-    fn build(&self, extra: Option<Mesh>) -> Result<Scene, String> {
+    /// The running world at its start. `extra` (a loaded model) only goes into the demo world.
+    fn game(&self, extra: Option<Mesh>) -> Result<Game, String> {
         match self {
-            Place::World(world) => Ok(world.build(extra)),
+            Place::World(world) => Ok(Game::from_scene(world.build(extra), world.default_camera())),
             Place::Level { path, level, .. } => {
                 let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                level.build(dir).map_err(|e| format!("{path} {e}"))
+                Game::from_level(level, dir).map_err(|e| format!("{path} {e}"))
             }
         }
     }
@@ -245,7 +247,7 @@ fn same_file(a: &str, b: &str) -> bool {
 fn run_gpu(
     cli: &Cli,
     place: &Place,
-    scene: &Scene,
+    game: &mut Game,
     settings: RenderSettings,
     camera: Camera,
     software: bool,
@@ -253,13 +255,13 @@ fn run_gpu(
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
-        Command::Shot { path } => headless::shot_gpu(scene, &mut gpu, &camera, cli.time, path),
-        _ => headless::bench_gpu(scene, place, &mut gpu, cli.frames),
+        Command::Shot { path } => headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path),
+        _ => headless::bench_gpu(game, place, &mut gpu, cli.frames),
     }
 }
 
 #[cfg(not(windows))]
-fn run_gpu(_: &Cli, _: &Place, _: &Scene, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
+fn run_gpu(_: &Cli, _: &Place, _: &mut Game, _: RenderSettings, _: Camera, _: bool) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 

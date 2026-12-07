@@ -1,15 +1,19 @@
 //! The `play` command: runs an input script through the same steps as the
-//! window, checks the camera path with the motion check, prints one JSON
-//! line, and can write a trace (one JSON line per frame) and a filmstrip.
+//! window (the player, then the world), checks the script's `expect` lines
+//! and the camera path (the motion check), prints one JSON line, and can
+//! write a trace (one JSON line per frame, with the world's events) and a
+//! filmstrip.
 
 use crate::cli::Cli;
 use crate::headless::xyz;
 use crate::json::{self, JsonLine};
 use lumel::camera::Camera;
 use lumel::canvas::{Canvas, LABEL_PLATE};
+use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
 use lumel::control::{Input, Key, Player, Toggle, STEPS_PER_SECOND};
+use lumel::game::{self, Event, Game};
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
@@ -29,31 +33,82 @@ pub fn read(path: &str) -> Result<Script, String> {
     Script::parse(&text).map_err(|e| format!("{path} {e}"))
 }
 
-/// Runs `script` (read from `script_path`) from `camera` with `settings`, as
-/// `lumel play` does. `scene` is the world the script names.
+/// The player a script starts with: its camera line or `camera`, its time or `time`.
+pub fn start_player(script: &Script, camera: Camera, time: f32) -> Player {
+    Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(time), script.paused)
+}
+
+/// Runs `steps` one by one through [`game::advance`], as the window does,
+/// calling `each` with the frame number (1 for the first step) and what
+/// happened in it.
+pub fn replay(
+    game: &mut Game,
+    player: &mut Player,
+    settings: &mut RenderSettings,
+    steps: &[Input],
+    mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &[Event]),
+) {
+    for (i, input) in steps.iter().enumerate() {
+        let events = game::advance(player, game, input, settings);
+        each(i + 1, game, player, settings, &events);
+    }
+}
+
+/// What one frame of a run left behind for the trace.
+struct Frame {
+    sample: Sample,
+    score: u32,
+    events: Vec<String>,
+    killed: bool,
+}
+
+/// Runs `script` (read from `script_path`) from `camera` with `settings` in
+/// `game`, the world or level the script names, as `lumel play` does.
 pub fn run(
-    scene: &Scene,
+    mut game: Game,
     cli: &Cli,
     script_path: &str,
     script: Script,
     camera: Camera,
     settings: RenderSettings,
 ) -> Result<(), String> {
-    let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(cli.time), script.paused);
+    let mut player = start_player(&script, camera, cli.time);
     let mut settings = settings;
     script.settings.apply(&mut settings);
-    let mut frames = vec![(Sample { camera: player.camera, time: player.time() }, settings)];
-    for input in &script.steps {
-        player.advance(input, &mut settings);
-        frames.push((Sample { camera: player.camera, time: player.time() }, settings));
-    }
-    let samples: Vec<Sample> = frames.iter().map(|f| f.0).collect();
-    let flags = motion::check(scene, &samples);
+    let still = game.still_scene();
+    let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
+    let mut failures = Vec::new();
+    let mut frames = Vec::with_capacity(script.steps.len() + 1);
+    let mut look = |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, events: &[Event]| {
+        for e in script.expects.iter().filter(|e| e.step == frame) {
+            if let Some(what) = differs(&e.check, game, player) {
+                failures.push(format!("step {frame}: {}, but {what}", e.check));
+            }
+        }
+        if let Some(film) = &mut film {
+            film.shoot(frame, game.scene(), player, *settings);
+        }
+        let sample = Sample { camera: player.camera, time: player.time() };
+        let killed = events.iter().any(|e| matches!(e, Event::Killed(_)));
+        frames.push(Frame {
+            sample,
+            score: game.score(),
+            events: events.iter().map(Event::to_string).collect(),
+            killed,
+        });
+    };
+    look(0, &game, &player, &settings, &[]);
+    replay(&mut game, &mut player, &mut settings, &script.steps, look);
+
+    let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
+    let mut flags = motion::check(&still, &samples);
+    // A kill sends the player back to the start on purpose: that is not a jump.
+    flags.retain(|f| !(f.kind == "jump" && frames[f.frame].killed));
     if let Some(path) = &cli.trace {
-        write_trace(path, &samples, &script.steps)?;
+        write_trace(path, &frames, &script.steps)?;
     }
-    if let Some(path) = &cli.film {
-        film(scene, &frames, &flags, (cli.width, cli.height), path)?;
+    if let (Some(path), Some(film)) = (&cli.film, film) {
+        film.save(&flags, path)?;
     }
 
     let travelled: f32 = samples.windows(2).map(|w| (w[1].camera.position - w[0].camera.position).length()).sum();
@@ -70,9 +125,34 @@ pub fn run(
         .opt_str("trace", cli.trace.as_deref())
         .opt_str("film", cli.film.as_deref())
         .int("problems", flags.len())
-        .raw("flags", &json::array(flags.iter().map(|f| flag_json(scene, f))));
+        .raw("flags", &json::array(flags.iter().map(|f| flag_json(&still, f))))
+        .int("score", game.score() as usize)
+        .int("expects", script.expects.len())
+        .int("expects_failed", failures.len());
     println!("{}", line.finish());
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{script_path}: {} of {} expect lines failed\n{}",
+            failures.len(),
+            script.expects.len(),
+            failures.join("\n")
+        ))
+    }
+}
+
+/// What differs from `expect`, or `None` if it holds.
+fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
+    match expect {
+        Expect::Score(n) => (game.score() != *n).then(|| format!("the score is {}", game.score())),
+        Expect::Gone(name) => game.find(name).map(|_| format!("'{name}' is still there")),
+        Expect::Exists(name) => game.find(name).is_none().then(|| format!("there is no '{name}'")),
+        Expect::AtStart => {
+            let (at, start) = (player.camera.position, game.start_camera().position);
+            (at != start).then(|| format!("the camera is at {:?}, the start at {:?}", xyz(at), xyz(start)))
+        }
+    }
 }
 
 fn flag_json(scene: &Scene, f: &Flag) -> String {
@@ -84,14 +164,16 @@ fn flag_json(scene: &Scene, f: &Flag) -> String {
     line.str("detail", &f.detail).finish()
 }
 
-/// One JSON line per frame: the camera, and what was held and pressed to get there.
-fn write_trace(path: &str, samples: &[Sample], steps: &[Input]) -> Result<(), String> {
+/// One JSON line per frame: the camera, what was held and pressed to get
+/// there, the score and what happened in the world.
+fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), String> {
     let error = |e: std::io::Error| format!("can't write {path}: {e}");
     let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(error)?);
-    for (frame, s) in samples.iter().enumerate() {
-        let input = frame.checked_sub(1).map(|i| steps[i]).unwrap_or_default();
+    for (frame, f) in frames.iter().enumerate() {
+        let (s, input) = (f.sample, frame.checked_sub(1).map(|i| steps[i]).unwrap_or_default());
         let keys: Vec<&str> = input.held_keys().map(Key::name).collect();
         let pressed: Vec<&str> = input.pressed_toggles().map(Toggle::key_name).collect();
+        let events: Vec<&str> = f.events.iter().map(String::as_str).collect();
         let line = JsonLine::start()
             .int("frame", frame)
             .num("time", s.time as f64)
@@ -101,6 +183,8 @@ fn write_trace(path: &str, samples: &[Sample], steps: &[Input]) -> Result<(), St
             .num("pitch", s.camera.pitch.to_degrees() as f64)
             .strs("keys", &keys)
             .strs("pressed", &pressed)
+            .int("score", f.score as usize)
+            .strs("events", &events)
             .finish();
         writeln!(out, "{line}").map_err(error)?;
     }
@@ -116,44 +200,60 @@ fn film_frames(count: usize) -> Vec<usize> {
     }
 }
 
-/// Saves the filmstrip: the chosen frames, each a quarter of `size`, labelled
-/// with its frame number, with a red border when a flag happened since the frame before.
-fn film(
-    scene: &Scene,
-    frames: &[(Sample, RenderSettings)],
-    flags: &[Flag],
-    size: (usize, usize),
-    path: &str,
-) -> Result<(), String> {
-    let (cell_w, cell_h) = (size.0 / 4, size.1 / 4);
-    let picks = film_frames(frames.len());
-    let (columns, rows) = (picks.len().min(FILM_COLUMNS), picks.len().div_ceil(FILM_COLUMNS));
-    let (width, height) = (columns * (cell_w + FILM_GAP) + FILM_GAP, rows * (cell_h + FILM_GAP) + FILM_GAP);
-    let mut pixels = vec![LABEL_PLATE; width * height];
-    let mut renderer = Renderer::with_settings(cell_w, cell_h, frames[0].1);
-    let scale = (cell_w / 160).max(1);
-    for (k, &frame) in picks.iter().enumerate() {
-        let (sample, settings) = frames[frame];
-        renderer.settings = settings;
-        renderer.render(scene, &sample.camera, sample.time);
-        let (x, y) =
-            (FILM_GAP + (k % FILM_COLUMNS) * (cell_w + FILM_GAP), FILM_GAP + (k / FILM_COLUMNS) * (cell_h + FILM_GAP));
-        let mut canvas = Canvas::new(&mut pixels, width, height);
-        canvas.paste(renderer.pixels(), cell_w, x, y);
-        // A problem that happened since the frame before this one, or is still going on.
-        let since = if k == 0 { 0 } else { picks[k - 1] + 1 };
-        if flags.iter().any(|f| f.frame <= frame && f.last >= since) {
-            let (x, y, b) = (x as i64, y as i64, 2 * scale);
-            canvas.fill_rect(x, y, cell_w, b, FLAG_BORDER);
-            canvas.fill_rect(x, y + cell_h.saturating_sub(b) as i64, cell_w, b.min(cell_h), FLAG_BORDER);
-            canvas.fill_rect(x, y, b, cell_h, FLAG_BORDER);
-            canvas.fill_rect(x + cell_w.saturating_sub(b) as i64, y, b.min(cell_w), cell_h, FLAG_BORDER);
-        }
-        let text = frame.to_string();
-        let text_width = (text.len() * 4 - 1) * scale;
-        canvas.label((x + 4 * scale + text_width / 2) as f32, (y + 4 * scale + 5 * scale / 2) as f32, &text, scale);
+/// A filmstrip shot while the run goes (the world changes, so each frame is
+/// drawn when it happens): the chosen frames, each a quarter of the size.
+struct Film {
+    picks: Vec<usize>,
+    renderer: Renderer,
+    /// Each chosen frame's pixels, in order.
+    shots: Vec<Vec<u32>>,
+}
+
+impl Film {
+    fn new(frames: usize, size: (usize, usize), settings: RenderSettings) -> Film {
+        let renderer = Renderer::with_settings(size.0 / 4, size.1 / 4, settings);
+        Film { picks: film_frames(frames), renderer, shots: Vec::new() }
     }
-    png::save(path, width, height, &pixels)
+
+    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings) {
+        if self.picks.contains(&frame) {
+            self.renderer.settings = settings;
+            self.renderer.render(scene, &player.camera, player.time());
+            self.shots.push(self.renderer.pixels().to_vec());
+        }
+    }
+
+    /// Saves the strip, each frame labelled with its number, with a red
+    /// border when a flag happened since the frame before.
+    fn save(self, flags: &[Flag], path: &str) -> Result<(), String> {
+        let (cell_w, cell_h) = (self.renderer.width(), self.renderer.height());
+        let picks = &self.picks;
+        let (columns, rows) = (picks.len().min(FILM_COLUMNS), picks.len().div_ceil(FILM_COLUMNS));
+        let (width, height) = (columns * (cell_w + FILM_GAP) + FILM_GAP, rows * (cell_h + FILM_GAP) + FILM_GAP);
+        let mut pixels = vec![LABEL_PLATE; width * height];
+        let scale = (cell_w / 160).max(1);
+        for (k, (&frame, shot)) in picks.iter().zip(&self.shots).enumerate() {
+            let (x, y) = (
+                FILM_GAP + (k % FILM_COLUMNS) * (cell_w + FILM_GAP),
+                FILM_GAP + (k / FILM_COLUMNS) * (cell_h + FILM_GAP),
+            );
+            let mut canvas = Canvas::new(&mut pixels, width, height);
+            canvas.paste(shot, cell_w, x, y);
+            // A problem that happened since the frame before this one, or is still going on.
+            let since = if k == 0 { 0 } else { picks[k - 1] + 1 };
+            if flags.iter().any(|f| f.frame <= frame && f.last >= since) {
+                let (x, y, b) = (x as i64, y as i64, 2 * scale);
+                canvas.fill_rect(x, y, cell_w, b, FLAG_BORDER);
+                canvas.fill_rect(x, y + cell_h.saturating_sub(b) as i64, cell_w, b.min(cell_h), FLAG_BORDER);
+                canvas.fill_rect(x, y, b, cell_h, FLAG_BORDER);
+                canvas.fill_rect(x + cell_w.saturating_sub(b) as i64, y, b.min(cell_w), cell_h, FLAG_BORDER);
+            }
+            let text = frame.to_string();
+            let text_width = (text.len() * 4 - 1) * scale;
+            canvas.label((x + 4 * scale + text_width / 2) as f32, (y + 4 * scale + 5 * scale / 2) as f32, &text, scale);
+        }
+        png::save(path, width, height, &pixels)
+    }
 }
 
 #[cfg(test)]
