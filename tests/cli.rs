@@ -553,7 +553,7 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(stdout.contains(r#""frames":600,"#), "{stdout}");
-        assert!(stdout.contains(r#""problems":0,"flags":[],"score":10,"expects":13,"expects_failed":0}"#), "{stdout}");
+        assert!(stdout.contains(r#""problems":0,"flags":[],"score":10,"expects":15,"expects_failed":0}"#), "{stdout}");
         let text = std::fs::read_to_string(&trace.0).unwrap();
         assert_eq!(text.lines().count(), 601);
         assert!(text.contains(r#""score":1,"events":["collected coin 1"]}"#), "the trace says what happened");

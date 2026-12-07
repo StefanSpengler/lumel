@@ -175,7 +175,11 @@ with a red border where something was flagged:
 ![A filmstrip of 12 frames flying towards the red sphere and into it; the frames inside the sphere have a red border](docs/film.png)
 
 Press R in the window to record your own flight; `play recording.txt` replays
-it exactly, down to the last bit.
+it exactly, down to the last bit. A recording made in a level stores the
+level's fingerprint, and `play` refuses the level if it has changed since
+(comments and spacing don't count). With `--level`, the window reloads the
+level file whenever you save it, keeping the camera where it is; a file with
+an error keeps the old level and shows the error in the title.
 
 In a level with coins, buttons and spawners, `expect` lines check the world
 at that frame, and `play` exits with code 1 naming each one that failed:

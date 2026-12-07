@@ -2,24 +2,37 @@
 # Try: lumel play levels/coins-run.txt --film film.png --trace trace.jsonl
 level coins.lvl
 expect score 0
+# Along the path to the button, which opens the door.
 hold W 120
 expect score 3
 expect gone coin 3
-# The button opened the door; give it a second.
-wait 60
-hold W 60
-expect score 4
+# Step back off the button and watch the door go up.
+hold S 24
+wait 40
 expect exists door
-# Three coins waited at the spawner; on it, each new one is collected as it appears.
-hold W 24
+# Through the door, past coin 4, and stop in front of the spawner.
+hold W 89
+expect score 4
+# Three coins waited at the spawner: collect them, back off, and collect
+# each new one as it appears (one a second).
+hold W 17
 expect score 7
 expect gone coin template #3
-wait 200
+hold S 24
+hold W 24
+expect score 8
+hold S 24
+hold W 24
+expect score 9
+hold S 24
+wait 10
+hold W 24
 expect score 10
 expect exists coin template
 expect gone coin template #6
+# Into the lava: back to the start, the score kept.
 hold D 20
 expect at-start
 expect score 10
-wait 116
+wait 136
 expect score 10
