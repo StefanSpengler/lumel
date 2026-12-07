@@ -144,6 +144,37 @@ comments. `--level` also works with `shot`, `bench`, `inspect`, `doctor` and
 file, keeping the camera where it is; if the file has an error, the old
 level stays and the error shows in the window title.
 
+## Walking
+
+Press G to switch between flying and walking. Walking, you are a body 1.8 m
+tall that stands on things, bumps into walls and slides along them:
+
+- W A S D walk at 5 m/s, Shift runs at 9 m/s.
+- Space jumps. Hold it for a full jump (1.5 m high, 0.4 s to the top), tap
+  it for a short hop (about 0.6 m). A jump pressed just before landing, or
+  just after walking off an edge, still counts.
+- Steps up to 0.3 m and slopes up to 45 degrees walk up by themselves.
+- Standing on something that moves or spins carries you with it.
+- Falling below the world puts you back at the start.
+
+Boxes, balls, grids and models are solid. Rings, collectibles and templates
+are not. `solid off` makes an object one you walk through (a pressure
+plate), and `solid box` makes a ring or model collide as its box. A line
+`player walk` near the top of a level starts it walking.
+
+`levels/obby.lvl` is a short course to try it: steps, a ramp, a gap to
+jump at a walk and a longer one that needs a run, a lift, a slanted wall to
+slide along, a spinning platform, lava and a coin behind a door.
+`levels/obby-run.txt` finishes it:
+
+```
+cargo run --release -- --level levels/obby.lvl
+cargo run --release -- play levels/obby-run.txt --film film.png
+```
+
+Play scripts can check walking too: `expect on-ground`, `expect in-air`,
+`expect standing-on NAME` and `expect near NAME R` (within R metres of it).
+
 ## Tools for checking your work
 
 ### What is the picture made of? Debug views
