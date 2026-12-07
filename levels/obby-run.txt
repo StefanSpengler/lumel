@@ -47,6 +47,8 @@ hold W 40
 expect near wall 0.4
 hold W 30
 expect near wall 0.4
+# Slid along it, not stuck where it first met it: the spinner is close now.
+expect near spinner 3
 hold W 10
 turn 20 0 10
 hold W 6

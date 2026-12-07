@@ -572,7 +572,7 @@ fn the_obby_run_finishes_the_walking_course_with_no_problems() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(
-        stdout.contains(r#""problems":0,"flags":[],"score":1,"expects":16,"expects_failed":0,"mode":"walk"}"#),
+        stdout.contains(r#""problems":0,"flags":[],"score":1,"expects":17,"expects_failed":0,"mode":"walk"}"#),
         "{stdout}"
     );
 }
