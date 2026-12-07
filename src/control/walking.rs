@@ -166,6 +166,22 @@ mod tests {
     }
 
     #[test]
+    fn space_held_from_flying_is_no_jump_when_g_switches_to_walking() {
+        use crate::control::{Player, Toggle};
+        let mut p = Player::new(Camera::new(Vec3::ZERO), 1.0, false);
+        let mut settings = crate::render::RenderSettings::default();
+        let space = Input::default().hold(Key::Space);
+        p.advance(&space, &mut settings);
+        p.advance(&space.press(Toggle::Mode), &mut settings);
+        let height = p.camera.position.y;
+        p.advance(&space, &mut settings);
+        assert_eq!((p.camera.position.y, p.walker.on_ground), (height, true), "still holding: no jump");
+        p.advance(&Input::default(), &mut settings);
+        p.advance(&space, &mut settings);
+        assert!(p.camera.position.y > height, "a new press jumps");
+    }
+
+    #[test]
     fn the_walk_state_line_reads_back_exactly() {
         let motion = Motion { velocity: Vec3::new(0.1, -7.333_333, 1e-9), coyote: 3, buffer: 0, jump_held: true };
         let walker = Walker { motion, on_ground: false, floor: -2.25 };

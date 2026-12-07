@@ -221,12 +221,20 @@ impl Player {
                 Toggle::View => settings.view = settings.view.next(),
                 Toggle::Boxes => settings.boxes = !settings.boxes,
                 Toggle::Pause => self.paused = !self.paused,
-                Toggle::Mode => self.set_mode(self.mode.other()),
+                Toggle::Mode => {
+                    // Space held in the last step stays a hold, not a press: no jump.
+                    let held = self.walker.motion.jump_held;
+                    self.set_mode(self.mode.other());
+                    self.walker.motion.jump_held = held;
+                }
             }
         }
         turn_camera(&mut self.camera, input);
         match self.mode {
-            Mode::Fly => fly(&mut self.camera, input),
+            Mode::Fly => {
+                fly(&mut self.camera, input);
+                self.walker.motion.jump_held = input.is_held(Key::Space);
+            }
             Mode::Walk => self.walker.advance(&mut self.camera, input, &self.feel),
         }
         if !self.paused {
