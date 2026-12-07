@@ -8,8 +8,13 @@
 use std::process::Command;
 
 /// Every pinned script, as given to `play` from the crate folder.
-const SCRIPTS: [&str; 4] =
-    ["levels/coins-run.txt", "tests/fly/every-key.txt", "tests/fly/stress.txt", "tests/fly/shapes.txt"];
+const SCRIPTS: [&str; 5] = [
+    "levels/coins-run.txt",
+    "levels/rules-run.txt",
+    "tests/fly/every-key.txt",
+    "tests/fly/stress.txt",
+    "tests/fly/shapes.txt",
+];
 
 /// Text with Windows line endings made plain, so a checkout that converts them still compares.
 fn plain(text: &str) -> String {

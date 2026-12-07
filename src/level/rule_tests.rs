@@ -1,0 +1,140 @@
+//! Tests for rule lines: every form reads and writes back, and every problem.
+
+use super::*;
+
+/// A level with every rule line, saved in the fixed order.
+const RULES: &str = "\
+lumel level 1
+timer drop 1.5 repeat
+timer once 2
+on start attach lamp to cart
+on timer drop spawn crate at 0 5 -2.5
+on timer once emit open
+on event open set object door turn 0 90 0 0.5 in
+
+object cart
+  shape box
+  on touched set object self at 0 1 -3.25 2 smooth
+  on touched set object Red Door color 1 0 0
+  on left set object self visible off
+  on finished at set object self spin 0 1 0
+  on finished stop door
+
+object door
+  shape box
+  on collected destroy self
+  on destroyed spawn crate at self
+  on spawned detach other
+  on event open remove cart
+  on start start door
+
+object Red Door
+  shape box
+  on touched camera follow
+  on touched set object Red Door solid off
+
+object crate
+  shape box
+  template
+  on spawned set object self size 0.5 1 2 0.25 out
+
+object lamp
+  shape ball
+";
+
+#[test]
+fn every_rule_line_reads_and_writes_back_the_same_bytes() {
+    let (level, problems) = parse(RULES);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    assert_eq!(level.to_text(), RULES);
+    assert_eq!((level.timers.len(), level.rules.len()), (2, 4));
+    assert_eq!(level.timers[0].value.steps(), 90);
+    let cart = level.find("cart").unwrap();
+    let Property::On(rule) = &cart.properties[1].value else { panic!("an on line") };
+    assert_eq!(rule.when, When::Touched);
+    let Command::Set { target, prop, value, seconds, ease } = &rule.command else { panic!("a set") };
+    assert_eq!(*target, Target::This);
+    assert_eq!(crate::game::props::PROPS[*prop].name, "at");
+    assert_eq!(*value, crate::game::props::Value::Vec3(Vec3::new(0.0, 1.0, -3.25)));
+    assert_eq!((*seconds, *ease), (Some(2.0), Some(crate::game::Ease::Smooth)));
+    let Property::On(named) = &cart.properties[2].value else { panic!("an on line") };
+    assert!(matches!(&named.command, Command::Set { target: Target::Named(n), .. } if n == "Red Door"));
+}
+
+#[test]
+fn rule_words_ignore_case_and_names_end_at_the_property() {
+    let text = "lumel level 1\nobject Big Door\n  shape box\n  ON TOUCHED SET OBJECT big door AT 1 2 3 0.5 SMOOTH\n";
+    let (level, problems) = parse(text);
+    assert_eq!(problems, []);
+    let rule = level.objects[0].get(|p| if let Property::On(r) = p { Some(r.clone()) } else { None }).unwrap();
+    assert_eq!(rule.to_string(), "touched set object big door at 1 2 3 0.5 smooth");
+    // A name ends at the first property word: "my at home" reads as "my", then at with "home".
+    let text = "lumel level 1\nobject my at home\n  shape box\n  on touched set object my at home 1 2 3\n";
+    let problems = parse(text).1;
+    assert!(problems.iter().any(|p| p.line == 4 && p.error && p.fix.contains("at X Y Z")), "{problems:?}");
+}
+
+#[test]
+fn every_rule_problem_names_its_line_kind_and_fix() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("on touched set object door position 1 2 3", "unknown_property", "did you mean at?"),
+        ("on touched set object door colour 1 0 0", "unknown_property", "did you mean color?"),
+        ("on touched set object door color 2 0 0", "out_of_range", "color R G B"),
+        ("on touched set object door at 1 2", "syntax", "at X Y Z"),
+        ("on touched set object door visible off 2", "syntax", "drop the seconds"),
+        ("on touched set object door name x", "syntax", "set one of"),
+        ("on touched set object door at 1 2 3 1 bouncy", "syntax", "linear, smooth, in or out"),
+        ("on touched set object door at 1 2 3 9999", "out_of_range", "from 0 to 3600"),
+        ("on touched set light door at 1 2 3", "syntax", "set object NAME"),
+        ("on touched jump door", "syntax", "set, spawn, destroy"),
+        ("on touched", "syntax", "after the event"),
+        ("on hovered destroy door", "syntax", "touched, left"),
+        ("on finished colour destroy door", "unknown_property", "did you mean color?"),
+        ("on touched attach door", "syntax", "attach NAME to PARENT"),
+        ("on touched spawn at 1 2 3", "syntax", "spawn TEMPLATE"),
+        ("on touched destroy ghost", "missing_object", "name of an object"),
+        ("on timer nope destroy door", "missing_timer", "timer nope SECONDS"),
+        ("on touched destroy other", "syntax", "spawned, destroyed or event"),
+        ("on touched emit two words", "syntax", "emit NAME"),
+    ];
+    for (line, kind, fix) in cases {
+        let text = format!("lumel level 1\nobject door\n  shape box\nobject thing\n  shape box\n  {line}\n");
+        let problems = parse(&text).1;
+        let p = problems.iter().find(|p| p.line == 6 && p.error).unwrap_or_else(|| panic!("{line}: {problems:?}"));
+        assert_eq!(p.kind, *kind, "{line}: {p:?}");
+        assert!(p.fix.contains(fix) || p.what.contains(fix), "{line}: {p:?}");
+    }
+    let file: &[(&str, &str, bool)] = &[
+        ("timer drop 0", "out_of_range", true),
+        ("timer drop", "syntax", true),
+        ("timer drop 1\ntimer DROP 2", "duplicate_name", true),
+        ("on start destroy self", "syntax", true),
+        ("on touched destroy door", "syntax", true),
+        ("timer lonely 1", "unused_timer", false),
+    ];
+    for (lines, kind, error) in file {
+        let text = format!("lumel level 1\n{lines}\nobject door\n  shape box\n");
+        let problems = parse(&text).1;
+        assert!(problems.iter().any(|p| p.kind == *kind && p.error == *error), "{lines}: {problems:?}");
+    }
+    let late = parse("lumel level 1\nobject door\n  shape box\ntimer t 1\n").1;
+    assert!(late.iter().any(|p| p.what.contains("before the first object")), "{late:?}");
+}
+
+#[test]
+fn a_template_a_spawn_copies_is_used_and_one_shared_with_a_spawner_is_warned() {
+    let text = "lumel level 1\nobject crate\n  shape box\n  template\nobject maker\n  on touched spawn crate\n";
+    assert!(parse(text).1.iter().all(|p| p.kind != "unused_template"), "{:?}", parse(text).1);
+    let shared = format!("{text}object spawner\n  spawner 1 2 crate\n");
+    assert!(parse(&shared).1.iter().any(|p| p.kind == "shared_template" && !p.error), "{:?}", parse(&shared).1);
+}
+
+#[test]
+fn rules_change_the_fingerprint_but_their_comments_do_not() {
+    let dir = std::path::Path::new(".");
+    let base = parse(RULES).0.fingerprint(dir);
+    let commented = parse(&RULES.replace("timer once 2", "timer once 2  # later")).0.fingerprint(dir);
+    let changed = parse(&RULES.replace("timer once 2", "timer once 3")).0.fingerprint(dir);
+    assert_eq!(base, commented);
+    assert_ne!(base, changed);
+}

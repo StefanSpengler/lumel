@@ -252,6 +252,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
                 _ => return Err(wrong(keyword)),
             }
         }
+        "on" => Property::On(super::rules::rule(args)?),
         "spawner" => {
             let [s, max, name @ ..] = args else { return Err(wrong(keyword)) };
             if name.is_empty() {

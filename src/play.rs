@@ -161,7 +161,7 @@ impl Frame {
         let killed = events.iter().any(Event::sends_back);
         let from = last.filter(|_| !killed).map(|f| f.sample.camera.position);
         let removed = events.iter().filter_map(|e| match e {
-            Event::Triggered { action: Action::Remove, target, .. } => Some(target.clone()),
+            Event::Triggered { action: Action::Remove, target, .. } | Event::Destroyed(target) => Some(target.clone()),
             _ => None,
         });
         Frame {
@@ -235,8 +235,9 @@ pub fn run(
         for (_, name) in script.cameras.iter().filter(|(step, _)| *step == 0) {
             game.use_camera(name).map_err(|e| format!("use-camera at the start: {e}"))?;
         }
-        game.start(&mut player);
     }
+    // As the first step would (frame 0's expects read properties at the start's time).
+    game.start(&mut player);
     look(0, &game, &player, &settings, session, &Stepped::default());
     let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..], &script.commands[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
@@ -420,6 +421,24 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                     .then(|| format!("'{}' is {:.2} m from its target", live.name, live.distance)),
                 _ => (!live.target_visible).then(|| format!("something solid hides the target from '{}'", live.name)),
             }
+        }
+        Expect::Property { name, prop, value, tolerance } => {
+            let Some(id) = game.find(name) else { return Some(format!("there is no '{name}'")) };
+            let p = &lumel::game::props::PROPS[*prop];
+            let now = match game.property(id, *prop) {
+                Ok(now) => now,
+                Err(e) => return Some(e),
+            };
+            let off = |a: &[f32], b: &[f32]| {
+                let most = tolerance.unwrap_or(lumel::control::expect::PROPERTY_TOLERANCE);
+                a.len() != b.len() || a.iter().zip(b).any(|(x, y)| (x - y).abs() > most)
+            };
+            let differs = match (&now, value) {
+                (lumel::game::props::Value::Text(a), lumel::game::props::Value::Text(b)) => !a.eq_ignore_ascii_case(b),
+                _ if p.kind.blends() => off(&p.shown(&now), &p.shown(value)),
+                _ => now != *value,
+            };
+            differs.then(|| format!("{} of '{name}' is {}", p.name, p.text(&now)))
         }
         // `ui_run::differs` answers these.
         Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {

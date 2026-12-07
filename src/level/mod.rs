@@ -24,6 +24,9 @@
 //!                                      command, `camera NAME` or a UI action (`control::bind`;
 //!                                      no bind lines: the default controls, as always)
 //! cursor locked|free                   locked: hidden and every mouse move turns the view
+//! timer NAME SECONDS [repeat]          fires once (or every SECONDS) from the start (before the first object)
+//! on start|timer NAME|event NAME COMMAND   a rule of the level (before the first object; the
+//!                                      events are in `rules.rs`, the commands in `control::command`)
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
@@ -64,6 +67,7 @@
 //!                                      the forms are in `control::command`)
 //!   body (falls, is pushed, bounces)   mass KG   bounce 0..1   friction 0..2 (bounce and friction
 //!   also on still solids: what bodies feel there)
+//!   on EVENT COMMAND   (touched, left, collected, spawned, destroyed, finished...: `rules.rs`; repeatable)
 //! ```
 //!
 //! Cameras: a level without `camera` lines is seen from the player's eyes,
@@ -122,8 +126,10 @@
 //! one line each with its reason; CameraSetup: blend_seconds, the most
 //! specific rule; `Level::camera_setup`), `walk.rs` (walk-level checks: start
 //! inside a solid, nothing under it, models colliding as their box),
-//! `help.rs` (`lumel help level`), and tests: `physics_tests.rs` (gravity,
-//! push and the body lines: round trip, ranges, checks), `tests.rs` (round trips, exact
+//! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
+//! the file), `help.rs` (`lumel help level`), and tests: `physics_tests.rs`
+//! (gravity, push and the body lines: round trip, ranges, checks),
+//! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
 //! lines, warnings, import, fingerprint, read once), `sound_tests.rs` (sound
 //! lines, problems, fingerprint), `camera_tests.rs` (round trip,
@@ -167,6 +173,9 @@ mod parse;
 mod physics_tests;
 mod rig;
 #[cfg(test)]
+mod rule_tests;
+mod rules;
+#[cfg(test)]
 mod sound_tests;
 mod sounds;
 #[cfg(test)]
@@ -188,9 +197,11 @@ pub use build::Built;
 pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
+pub use rules::{Command, Place, Rule, Target, Timer, When, MAX_SECONDS as MAX_RULE_SECONDS};
 pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
 pub use track::{LevelTrack, TrackLine, TrackRig};
 pub use views::CameraView;
+pub use write::{degrees as degrees_text, number as number_text};
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;
@@ -225,6 +236,9 @@ pub struct Level {
     pub binds: Vec<Placed<crate::control::bind::Binding>>,
     /// The `cursor` line.
     pub cursor: Option<Placed<crate::control::bind::Cursor>>,
+    /// The `timer` lines and the level's own `on` lines (`rules.rs`), in file order.
+    pub timers: Vec<Placed<Timer>>,
+    pub rules: Vec<Placed<Rule>>,
     pub cameras: Vec<LevelCamera>,
     /// The `track` blocks: keyframes that move cameras.
     pub tracks: Vec<LevelTrack>,
@@ -334,6 +348,8 @@ pub enum Property {
     Bounce(f32),
     /// How hard it is to slide along (body or solid).
     Friction(f32),
+    /// `on EVENT COMMAND`: what it does when something happens to it (`rules.rs`).
+    On(Rule),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -394,7 +410,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 31] = [
+    pub const KEYWORDS: [&'static str; 32] = [
         "shape",
         "at",
         "size",
@@ -426,6 +442,7 @@ impl Property {
         "mass",
         "bounce",
         "friction",
+        "on",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -460,6 +477,7 @@ impl Property {
             Property::Mass(_) => 28,
             Property::Bounce(_) => 29,
             Property::Friction(_) => 30,
+            Property::On(_) => 31,
         }
     }
 
@@ -578,8 +596,8 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
-    /// "broken_sound"; warnings: "unused_template", "shared_template", "does_nothing",
-    /// "unused_camera_line", "unused_sound", "unused_bind",
+    /// "broken_sound", "missing_timer"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,

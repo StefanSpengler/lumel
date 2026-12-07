@@ -170,6 +170,13 @@ pub const EXPECT: Section = Section {
             "nothing solid (and not see-through) is between the live camera and its target",
             "expect target-visible",
         ),
+        line(
+            "property",
+            "property NAME PROPERTY VALUE [TOLERANCE]",
+            "the object's property (lumel help level lists them) is VALUE as a level writes it; numbers within \
+             TOLERANCE (default 0.001; angles in degrees)",
+            "expect property door at 0 4.5 -6 0.01",
+        ),
     ],
 };
 

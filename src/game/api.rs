@@ -1,0 +1,255 @@
+//! The world's API for rules and code (a script host is written on top of
+//! it without touching the step): find an object, read and set any property
+//! (now or over time), spawn, destroy, attach and detach, send an event,
+//! and read the last step's events (`rules.rs`). Everything here goes
+//! through the property table (`props.rs`), so a property set in code does
+//! exactly what the same `set object` line does.
+//!
+//! IDs ([`ObjectId`]) stay valid while the object lives and never find
+//! another one after it is gone. Changes made between steps take effect at
+//! once, as if a rule had made them at the last step's time.
+
+use super::props::{Effect, Now, Value, PROPS};
+use super::rules::{EventKind, NOT_DRAWN};
+use super::{Ease, Event, Game, ObjectId, Thing};
+use crate::control::Player;
+use crate::math::Vec3;
+
+/// Something going at the end of the step: what, who asked, its event's
+/// depth, and whether a command asked (then the step's events say so).
+type Doomed = (ObjectId, Option<ObjectId>, u8, bool);
+
+impl Thing {
+    /// Where it is at `time` (its slide's place, or where it was put).
+    pub fn place_at(&self, time: f32) -> Vec3 {
+        self.object.as_ref().map_or(self.at, |o| o.position_at(time))
+    }
+}
+
+impl Game {
+    /// Property `prop` (an index into [`PROPS`], see [`super::props::find`]) of `id` now.
+    pub fn property(&self, id: ObjectId, prop: usize) -> Result<Value, String> {
+        self.property_now(id, prop)
+    }
+
+    pub(super) fn property_now(&self, id: ObjectId, prop: usize) -> Result<Value, String> {
+        self.property_at(id, prop, self.rules.time)
+    }
+
+    /// [`Game::property`] at animation time `time` (where movers and spinners are then).
+    pub fn property_at(&self, id: ObjectId, prop: usize, time: f32) -> Result<Value, String> {
+        let t = self.get(id).ok_or("that object is gone")?;
+        let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
+        let p = PROPS.get(prop).ok_or("there is no such property")?;
+        (p.get)(t, &Now { time, parent }).ok_or_else(|| format!("'{}' has no shape, so it has no {}", t.name, p.name))
+    }
+
+    /// Whether the world has rules, timers or a listener (then `inspect` lists its properties).
+    pub fn has_rules(&self) -> bool {
+        self.rules.listening || !self.rules.clocks.is_empty()
+    }
+
+    /// The level's timers: name and the step each fires next (`None`: a one-shot that has fired).
+    pub fn timers(&self) -> Vec<(&str, Option<u64>)> {
+        self.rules.clocks.iter().map(|c| (c.name.as_str(), c.next)).collect()
+    }
+
+    /// The running tweens, in (slot, property) order.
+    pub fn tweens(&self) -> &[super::Tween] {
+        &self.rules.tweens
+    }
+
+    /// Sets property `prop` of `id` to `value`, at once (`seconds` 0) or
+    /// blending there over `seconds` with `ease`; checks the value's type and range.
+    pub fn set_property(
+        &mut self,
+        id: ObjectId,
+        prop: usize,
+        value: Value,
+        seconds: f32,
+        ease: Ease,
+    ) -> Result<(), String> {
+        let p = PROPS.get(prop).ok_or("there is no such property")?;
+        if !p.settable() {
+            return Err(format!("{} is read-only", p.name));
+        }
+        if let Some(what) = p.check(&value) {
+            return Err(what);
+        }
+        let most = crate::level::MAX_RULE_SECONDS;
+        if !(0.0..=most).contains(&seconds) {
+            return Err(format!("{seconds} is not a time (use 0 to {most} seconds)"));
+        }
+        self.tween(id, prop, value, seconds, ease)
+    }
+
+    /// Sets `prop` of `id` now and updates what depends on it.
+    pub(super) fn put(&mut self, id: ObjectId, prop: usize, value: &Value) -> Result<(), String> {
+        let time = self.rules.time;
+        self.property_now(id, prop)?; // alive, and has it
+        let p = &PROPS[prop];
+        let thing = self.get_mut(id).expect("checked above");
+        p.apply(thing, value, time);
+        let linked = thing.link.is_some();
+        match p.effect {
+            Effect::Looks => self.refresh(id.index),
+            Effect::Place | Effect::Solid => {
+                if linked && p.effect == Effect::Place {
+                    self.relink(id);
+                }
+                self.moved(id.index);
+            }
+            Effect::Touch => self.reactivate(id.index),
+            Effect::Drawn => self.dirty = true,
+            Effect::None => {}
+        }
+        Ok(())
+    }
+
+    /// Copies a slot's object into the drawn scene again (nothing if it isn't drawn).
+    pub(super) fn refresh(&mut self, slot: u32) {
+        let i = self.drawn.get(slot as usize).copied().unwrap_or(NOT_DRAWN);
+        if self.dirty || i == NOT_DRAWN {
+            return;
+        }
+        let Some(o) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.object.as_ref()) else { return };
+        let drawn = &mut self.scene.objects[i as usize];
+        (drawn.position, drawn.rotation, drawn.scale, drawn.spin) = (o.position, o.rotation, o.scale, o.spin);
+        (drawn.material, drawn.casts_shadow) = (o.material, o.casts_shadow);
+        drawn.slide.clone_from(&o.slide);
+    }
+
+    /// A slot moved, turned or changed size or solidness: its solid's reach and its drawn object.
+    pub(super) fn moved(&mut self, slot: u32) {
+        if let Some(reach) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.reach()) {
+            self.solids.add(slot, reach);
+        }
+        self.refresh(slot);
+    }
+
+    /// Puts a slot in the step's active list, or takes it out, as its touch parts now say.
+    pub(super) fn reactivate(&mut self, slot: u32) {
+        let active = self.slots[slot as usize].thing.as_ref().is_some_and(|t| t.active());
+        match (self.active.binary_search(&slot), active) {
+            (Err(at), true) => self.active.insert(at, slot),
+            (Ok(at), false) => {
+                self.active.remove(at);
+            }
+            _ => {}
+        }
+    }
+
+    /// A copy of `source` (a template or any live object) at `at` (else
+    /// where the source is), named "SOURCE #N" (its own count, from 1); it
+    /// sends `spawned` with `cause` as its other. Spawned now, into the slot
+    /// freed last, if any.
+    pub fn spawn_copy(
+        &mut self,
+        source: ObjectId,
+        at: Option<Vec3>,
+        cause: Option<ObjectId>,
+    ) -> Result<ObjectId, String> {
+        let s = self.get_mut(source).ok_or("the object to copy is gone")?;
+        s.copies += 1;
+        let mut copy = s.clone();
+        copy.name = format!("{} #{}", s.name, s.copies);
+        let shift = at.map_or(Vec3::ZERO, |p| p - copy.at);
+        copy.at += shift;
+        if let Some(o) = copy.object.as_mut() {
+            o.position += shift;
+            if let Some(slide) = o.slide.as_mut() {
+                slide.to += shift;
+            }
+        }
+        (copy.template, copy.touching, copy.link, copy.copies) = (false, false, None, 0);
+        if let Some(spawner) = copy.spawner.as_mut() {
+            (spawner.made, spawner.alive) = (0, Vec::new());
+        }
+        self.rules.report.push(Event::Spawned(copy.name.clone()));
+        let id = self.spawn(copy);
+        self.emit(EventKind::Spawned, Some(id), cause);
+        Ok(id)
+    }
+
+    /// Destroys `id` (and what is attached to it) at the end of this step,
+    /// or of the next one between steps; false if it is gone already.
+    pub fn destroy(&mut self, id: ObjectId) -> bool {
+        self.destroy_by(id, None)
+    }
+
+    /// [`Game::destroy`], asked for by `cause` (the `other` of its `destroyed` event).
+    pub(super) fn destroy_by(&mut self, id: ObjectId, cause: Option<ObjectId>) -> bool {
+        if self.get(id).is_none() {
+            return false;
+        }
+        if !self.rules.doomed.iter().any(|d| d.0 == id) {
+            let depth = self.rules.depth_now();
+            self.rules.doomed.push((id, cause, depth));
+        }
+        true
+    }
+
+    /// The end of the step's removals: `first` (collected and triggered
+    /// removals, in order), then every destroy asked for, in rounds: each
+    /// round adds what is attached to them, sends `destroyed` while they
+    /// are still there, drains, then removes them.
+    pub(super) fn remove_doomed(&mut self, first: Vec<ObjectId>, player: &mut Player) {
+        let mut batch: Vec<Doomed> = first.into_iter().map(|id| (id, None, 0, false)).collect();
+        loop {
+            batch.extend(std::mem::take(&mut self.rules.doomed).into_iter().map(|(id, c, d)| (id, c, d, true)));
+            if batch.is_empty() {
+                return;
+            }
+            batch = self.with_children(batch);
+            if self.rules.listening {
+                for &(id, cause, depth, _) in &batch {
+                    self.rules.set_depth(depth);
+                    if self.get(id).is_some() {
+                        self.emit(EventKind::Destroyed, Some(id), cause);
+                    }
+                }
+                self.rules.set_depth(0);
+                self.drain();
+            }
+            let mut unlinked = false;
+            for (id, _, _, said) in std::mem::take(&mut batch) {
+                let Some(t) = self.get(id) else { continue };
+                unlinked |= t.link.is_some();
+                if said {
+                    let name = t.name.clone();
+                    self.rules.report.push(Event::Destroyed(name));
+                }
+                // The ID is this slot's thing now: what the body stood on is gone,
+                // and the slot may hold something else from the next copy on.
+                if self.remove(id) && player.walker.standing_on == Some(id.index) {
+                    (player.walker.standing_on, player.walker.on_ground) = (None, false);
+                }
+            }
+            if unlinked {
+                self.order_links();
+            }
+        }
+    }
+
+    /// `batch` with everything attached to its objects after them (parents first), each once.
+    fn with_children(&self, batch: Vec<Doomed>) -> Vec<Doomed> {
+        let mut out: Vec<Doomed> = Vec::with_capacity(batch.len());
+        for item in batch {
+            if !out.iter().any(|o| o.0 == item.0) {
+                out.push(item);
+            }
+        }
+        // Linked slots are parents first, so one pass finds grandchildren too.
+        for &slot in &self.rules.linked {
+            let Some(t) = self.slots[slot as usize].thing.as_ref() else { continue };
+            let id = ObjectId { index: slot, generation: self.slots[slot as usize].generation };
+            let parent = t.link.as_ref().expect("linked").parent;
+            if let Some(&(_, cause, depth, said)) = out.iter().find(|o| o.0 == parent) {
+                if !out.iter().any(|o| o.0 == id) {
+                    out.push((id, cause, depth, said));
+                }
+            }
+        }
+        out
+    }
+}

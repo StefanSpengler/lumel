@@ -842,6 +842,21 @@ fn templates_and_spawner_markers_are_not_drawn() {
 }
 
 #[test]
+fn inspect_lists_the_properties_and_timers_of_a_level_with_rules_only() {
+    let out = lumel(&["inspect", "--size", "64x36", "--level", "levels/rules.lvl"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let rules = &stdout[stdout.find(r#""rules":"#).expect("a rules key")..];
+    assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
+    assert!(
+        rules.contains(r#""parent":"none"}"#) && !rules.contains(r#""name":"lantern""#),
+        "templates are not listed"
+    );
+    assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");
+    let plain = lumel(&["inspect", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    assert!(!String::from_utf8(plain.stdout).unwrap().contains(r#""rules":"#));
+}
+
+#[test]
 fn missing_obj_file_exits_with_code_1() {
     let out = lumel(&["shot", "x.png", "--obj", "does-not-exist.obj"]);
     assert_eq!(out.status.code(), Some(1));

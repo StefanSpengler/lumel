@@ -289,7 +289,7 @@ pub fn inspect(
     pane: &Pane,
     time: f32,
     pixel: Option<(usize, usize)>,
-    (live, views, ui): (Option<String>, Option<String>, Option<String>),
+    (live, views, rules, ui): (Option<String>, Option<String>, Option<String>, Option<String>),
     (sound, bodies): (Option<String>, Option<String>),
 ) {
     let report = renderer.inspect_pane(scene, pane, time);
@@ -308,6 +308,9 @@ pub fn inspect(
     }
     if let Some(bodies) = bodies {
         line = line.raw("bodies", &bodies);
+    }
+    if let Some(rules) = rules {
+        line = line.raw("rules", &rules);
     }
     if let Some(tree) = ui {
         line = line.raw("ui", &tree);
@@ -331,6 +334,47 @@ pub fn bodies_json(game: &Game) -> Option<String> {
             .finish()
     };
     (!bodies.is_empty()).then(|| json::array(bodies.iter().map(one)))
+}
+
+/// A world with rules as a JSON object: every live object's properties (as
+/// level text) at `time`, the timers with the step each fires next, and the
+/// running tweens.
+pub fn rules_json(game: &Game, time: f32) -> String {
+    use lumel::game::props::PROPS;
+    let objects = game.things().filter(|(_, t)| !t.template).map(|(id, _)| {
+        let mut line = JsonLine::start();
+        for (i, p) in PROPS.iter().enumerate() {
+            if let Ok(v) = game.property_at(id, i, time) {
+                line = line.str(p.name, &p.text(&v));
+            }
+        }
+        line.finish()
+    });
+    let timers = game.timers().into_iter().map(|(name, next)| {
+        let line = JsonLine::start().str("name", name);
+        match next {
+            Some(step) => line.int("next_step", step as usize),
+            None => line.null("next_step"),
+        }
+        .finish()
+    });
+    let tweens = game.tweens().iter().map(|t| {
+        let p = &PROPS[t.prop];
+        JsonLine::start()
+            .str("object", game.get(t.id).map_or("?", |o| o.name.as_str()))
+            .str("property", p.name)
+            .str("from", &p.text(&t.from))
+            .str("to", &p.text(&t.to))
+            .int("start_step", t.start as usize)
+            .int("end_step", t.end() as usize)
+            .str("ease", t.ease.name())
+            .finish()
+    });
+    JsonLine::start()
+        .raw("objects", &json::array(objects))
+        .raw("timers", &json::array(timers))
+        .raw("tweens", &json::array(tweens))
+        .finish()
 }
 
 /// The live camera as a JSON object: name, mode, position, target, vertical

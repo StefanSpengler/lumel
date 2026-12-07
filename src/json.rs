@@ -44,7 +44,13 @@
 //!   "step N: expect ..., but ...", and the exit code is 1); each `--trace`
 //!   line ends with `"score"` and `"events"` (that step's, as text:
 //!   "collected X", "X triggered start Y", "killed by X", "spawned X"). A run
-//!   that walked adds more (the `control::walking` notes).
+//!   that walked adds more (the `control::walking` notes). Levels with rules
+//!   add "rule OBJECT on EVENT: COMMAND" for each rule that ran, "destroyed
+//!   X" for what a destroy took, and "rule error: ..." when one could not run.
+//! - With rules (only then: a level with `on` or `timer` lines): `inspect`
+//!   adds `"rules"` (after `"live_camera"`): `{objects: [every property of
+//!   each live object, as level text], timers: [{name, next_step}], tweens:
+//!   [{object, property, from, to, start_step, end_step, ease}]}`.
 //! - In a level, `bench` says `"scene":"level"`, and `doctor` lists the
 //!   level's own problems first (kind as in `check`, object null, the problem
 //!   starting with "line N: "); a level with errors stops every command with

@@ -1,0 +1,539 @@
+//! Tests for rules: the property table, every command, event order, the
+//! cascade cap, tweens at exact steps and between frames, spawn, destroy,
+//! slot reuse, attach, carrying, the API and replays.
+
+use super::props::{self, Setter, Value, PROPS};
+use super::*;
+use crate::control::{Input, Mode, Player};
+use crate::render::RenderSettings;
+
+/// A world from level lines (after the header and a start far from everything).
+fn world(lines: &str) -> Game {
+    let (level, problems) = crate::level::parse(&format!("lumel level 1\nstart 0 1 50 0 0\n{lines}"));
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    Game::from_level(&level, Path::new(".")).unwrap()
+}
+
+/// A flying player at (x, 1, z) from time 0.
+fn player_at(x: f32, z: f32) -> Player {
+    Player::new(Camera::new(Vec3::new(x, 1.0, z)), 0.0, false)
+}
+
+/// One step with the player at (x, 1, z); the step's events as text.
+fn step_at(game: &mut Game, player: &mut Player, x: f32, z: f32) -> Vec<String> {
+    player.camera.position = Vec3::new(x, 1.0, z);
+    advance(player, game, &Input::default(), &mut RenderSettings::default()).iter().map(|e| e.to_string()).collect()
+}
+
+/// `n` steps far away from everything.
+fn wait(game: &mut Game, player: &mut Player, n: usize) -> Vec<String> {
+    (0..n).flat_map(|_| step_at(game, player, 0.0, 50.0)).collect()
+}
+
+fn prop(name: &str) -> usize {
+    props::find(name).unwrap()
+}
+
+fn get(game: &Game, name: &str, p: &str) -> Value {
+    game.property(game.find(name).unwrap_or_else(|| panic!("no {name}")), prop(p)).unwrap()
+}
+
+fn at(game: &Game, name: &str) -> Vec3 {
+    match get(game, name, "at") {
+        Value::Vec3(v) => v,
+        v => panic!("{v:?}"),
+    }
+}
+
+/// The last step's events as text.
+fn fired(game: &Game) -> Vec<String> {
+    assert_eq!(game.events().len(), game.event_lines().len());
+    game.event_lines().to_vec()
+}
+
+#[test]
+fn every_field_is_a_property_or_says_why_not() {
+    // No `..` below: a new field stops this compiling until it is listed
+    // here, as a property (by its name in the table) or with why it is not one.
+    let game = world("object a\n  shape box\n");
+    let t = game.get(game.find("a").unwrap()).unwrap().clone();
+    let Thing {
+        name: _,        // name (read-only)
+        at: _,          // at (with the object's position)
+        object,         // below
+        collectible: _, // collectible
+        kill: _,        // kill
+        triggers: _,    // not a property: what touching does (trigger lines; rules do it now)
+        spawner: _,     // not a property: a spawner's timer (spawner lines)
+        template: _,    // not a property: templates are not in the world
+        solid: _,       // solid
+        see_through: _, // see-through
+        local_box: _,   // not a property: the mesh's box
+        touching: _,    // not a property: the touch state of the last step
+        rules: _,       // not a property: the on lines
+        hidden: _,      // visible
+        solid_as: _,    // not a property: what solid on collides as
+        link: _,        // parent (read-only; attach and detach change it)
+        copies: _,      // not a property: names spawn's copies
+        commands: _,    // not a property: what touching runs (set/add lines; `on touched` does it too)
+        physics: _,     // not yet a property: body, mass, bounce, friction (the physics lane's, for the join)
+    } = t;
+    let crate::scene::Object {
+        name: _,         // name
+        mesh: _,         // not a property: the shape is chosen when the level loads
+        position: _,     // at
+        rotation: _,     // turn
+        scale: _,        // size
+        spin: _,         // spin
+        slide: _,        // not a property: the mover (start and stop commands drive it)
+        material,        // below
+        casts_shadow: _, // shadow
+        layers: _,       // not a property: layer names become one mask for the whole level when it loads
+    } = object.unwrap();
+    let crate::scene::Material {
+        color: _,        // color
+        pattern: _,      // not a property: checker and texture are chosen when the level loads
+        specular: _,     // shiny
+        shininess: _,    // shiny
+        reflectivity: _, // reflect
+    } = material;
+    let listed = [
+        "name",
+        "at",
+        "collectible",
+        "kill",
+        "solid",
+        "see-through",
+        "visible",
+        "parent",
+        "turn",
+        "size",
+        "spin",
+        "shadow",
+        "color",
+        "shiny",
+        "reflect",
+    ];
+    let mut table: Vec<&str> = PROPS.iter().map(|p| p.name).collect();
+    table.sort_unstable();
+    let mut listed = listed.to_vec();
+    listed.sort_unstable();
+    assert_eq!(table, listed, "the table and the fields above name the same properties");
+}
+
+#[test]
+fn the_table_is_consistent() {
+    for (i, p) in PROPS.iter().enumerate() {
+        assert_eq!(props::find(&p.name.to_uppercase()), Some(i), "{} is found by name, any case", p.name);
+        assert!(p.form.starts_with(p.name), "{}: its form starts with its name", p.name);
+        assert_eq!(p.blend.is_some(), p.kind.blends() && p.settable(), "{}: number properties blend", p.name);
+        assert_eq!(p.settable(), p.kind != props::Type::Text, "{}: only names are read-only", p.name);
+        if let Setter::Object(_) = p.set {
+            assert!(p.kind.blends() || p.name == "shadow", "{}", p.name);
+        }
+        for also in p.also {
+            assert_eq!(props::closest(also), Some(p.name), "{also} suggests {}", p.name);
+        }
+    }
+    assert_eq!(props::closest("colr"), Some("color"));
+    assert_eq!(props::closest("zzzzzz"), None);
+}
+
+#[test]
+fn every_settable_property_reads_back_what_was_set() {
+    let mut game = world("object a\n  shape box\n  at 1 2 3\n");
+    let id = game.find("a").unwrap();
+    let samples = [
+        ("at", "4 5 6"),
+        ("turn", "10 20 30"),
+        ("size", "2 3 4"),
+        ("color", "0.1 0.2 0.3"),
+        ("shiny", "5 60"),
+        ("reflect", "0.25"),
+        ("shadow", "off"),
+        ("visible", "off"),
+        ("solid", "off"),
+        ("see-through", "on"),
+        ("spin", "0 1 0"),
+        ("collectible", "on"),
+        ("kill", "on"),
+    ];
+    for (name, text) in samples {
+        let p = &PROPS[prop(name)];
+        let words: Vec<&str> = text.split(' ').collect();
+        let value = p.read(&words).unwrap();
+        game.set_property(id, prop(name), value.clone(), 0.0, Ease::Linear).unwrap();
+        let back = game.property(id, prop(name)).unwrap();
+        let close = p.shown(&back).iter().zip(p.shown(&value)).all(|(a, b)| (a - b).abs() < 1e-4);
+        assert!(back == value || close, "{name}: {back:?} vs {value:?}");
+        assert_eq!(p.text(&value), text, "{name} writes back as read");
+    }
+    let settable = PROPS.iter().filter(|p| p.settable()).count();
+    assert_eq!(samples.len(), settable, "every settable property is tried");
+    assert!(game.scene().objects.is_empty() || game.dirty, "visible off takes it out of the drawn scene");
+    let err = game.set_property(id, prop("color"), Value::Vec3(Vec3::new(2.0, 0.0, 0.0)), 0.0, Ease::Linear);
+    assert!(err.unwrap_err().contains("out of range"));
+    assert!(game.set_property(id, prop("name"), Value::Text("b".into()), 0.0, Ease::Linear).is_err());
+    assert!(game.set_property(id, prop("kill"), Value::Number(1.0), 0.0, Ease::Linear).is_err(), "wrong type");
+    let shapeless = world("object s\n  spawner 1 1 s\n");
+    let err = shapeless.property(shapeless.find("s").unwrap(), prop("color")).unwrap_err();
+    assert!(err.contains("has no shape"), "{err}");
+}
+
+#[test]
+fn a_tween_is_exact_at_every_step_for_each_ease() {
+    for (ease, mid) in [("linear", 2.0), ("smooth", 2.0), ("in", 1.0), ("out", 3.0)] {
+        // 4 m up over 1 s (60 steps): halfway along, each ease is here.
+        let mut game =
+            world(&format!("object door\n  shape box\n  at 0 0 0\n  on event go set object self at 0 4 0 1 {ease}\n"));
+        let mut p = player_at(0.0, 50.0);
+        game.emit_event("go", None);
+        wait(&mut game, &mut p, 1);
+        assert_eq!(at(&game, "door").y, 0.0, "{ease}: the step it starts in, it is still there");
+        wait(&mut game, &mut p, 30);
+        assert!((at(&game, "door").y - mid).abs() < 1e-5, "{ease}: {:?}", at(&game, "door"));
+        let u = 1.0f32 / 60.0;
+        let first = Ease::from_name(ease).unwrap().apply(u) * 4.0;
+        let mut g2 = world(&format!("object door\n  shape box\n  on event go set object self at 0 4 0 1 {ease}\n"));
+        g2.emit_event("go", None);
+        wait(&mut g2, &mut p, 2);
+        assert_eq!(at(&g2, "door").y, first, "{ease}: one step in, worked out from the start, not added up");
+        wait(&mut game, &mut p, 29);
+        assert!(at(&game, "door").y < 4.0, "{ease}: not there one step before the end");
+        wait(&mut game, &mut p, 1);
+        assert_eq!(at(&game, "door"), Vec3::new(0.0, 4.0, 0.0), "{ease} ends exactly");
+        assert_eq!(fired(&game), ["finished at door"], "{ease}: finished in the step it ends");
+        wait(&mut game, &mut p, 5);
+        assert_eq!(at(&game, "door"), Vec3::new(0.0, 4.0, 0.0), "it stays");
+        assert!(game.rules.tweens.is_empty(), "dropped the step after it ended");
+    }
+}
+
+#[test]
+fn a_new_set_starts_from_where_it_is_and_seconds_zero_is_now() {
+    let mut game = world(
+        "object door\n  shape box\n  on event up set object self at 0 6 0 1\n  on event down set object self at 0 0 0 1\n  \
+         on event snap set object self at 5 5 5\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    game.emit_event("up", None);
+    wait(&mut game, &mut p, 31); // 30 steps of 60: y = 3
+    assert!((at(&game, "door").y - 3.0).abs() < 1e-5);
+    // Sent between steps, it runs in step 32, after the up tween moved to 6 * 31 / 60 = 3.1.
+    game.emit_event("down", None);
+    wait(&mut game, &mut p, 31);
+    assert!((at(&game, "door").y - 1.55).abs() < 1e-5, "halfway from 3.1 to 0: {:?}", at(&game, "door"));
+    assert_eq!(game.rules.tweens.len(), 1, "one tween per property");
+    game.emit_event("snap", None);
+    wait(&mut game, &mut p, 1);
+    assert_eq!(at(&game, "door"), Vec3::new(5.0, 5.0, 5.0));
+    assert!(game.rules.tweens.is_empty(), "a set now ends the running tween");
+    wait(&mut game, &mut p, 40);
+    assert_eq!(at(&game, "door"), Vec3::new(5.0, 5.0, 5.0));
+}
+
+#[test]
+fn frames_between_steps_show_the_tween_in_between_and_leave_the_world_alone() {
+    let mut game = world("object door\n  shape box\n  on event go set object self at 0 6 0 1\n");
+    let mut p = player_at(0.0, 50.0);
+    game.emit_event("go", None);
+    wait(&mut game, &mut p, 11); // made in step 1; at step 11 it is 10/60 of the way
+    let before = game.summary();
+    game.blend_frame(0.5, p.time());
+    let drawn = game.scene().objects[0].position.y;
+    assert!((drawn - 6.0 * 9.5 / 60.0).abs() < 1e-5, "half a step before step 11's value: {drawn}");
+    assert_eq!(game.summary(), before, "only the drawn scene changed");
+    game.blend_frame(1.0, p.time());
+    assert_eq!(game.scene().objects[0].position.y, at(&game, "door").y, "a whole step is the step's value");
+    wait(&mut game, &mut p, 1);
+    assert_eq!(
+        game.scene().objects[0].position,
+        game.get(game.find("door").unwrap()).unwrap().object.as_ref().unwrap().position
+    );
+    // A world without tweens or attachments: nothing to do.
+    let mut plain = world("object a\n  shape box\n  spin 0 1 0\n");
+    let scene = format!("{:?}", plain.scene().objects);
+    plain.blend_frame(0.5, 0.3);
+    assert_eq!(format!("{:?}", plain.scene().objects), scene);
+}
+
+#[test]
+fn events_run_in_a_fixed_order_through_the_phases_of_a_step() {
+    // In one step: start, then timers in file order, then a finished tween,
+    // then touches in slot order (touched, collected), then what the rules caused.
+    let mut game = world(
+        "timer b 0.0167\ntimer a 0.0167\non start emit hello\non timer b emit from-b\non timer a emit from-a\n\
+         object first\n  shape box\n  at 0 1 0\n  size 0.5\n  collectible\n  on touched emit touched-first\n\
+         object second\n  shape box\n  at 0 1 0\n  size 0.5\n  on touched emit touched-second\n",
+    );
+    let mut p = player_at(0.0, 0.0);
+    // The player starts inside both: entering counts, so step away and back first.
+    step_at(&mut game, &mut p, 0.0, 50.0);
+    assert_eq!(fired(&game), ["start", "timer b", "timer a", "event hello", "event from-b", "event from-a"]);
+    step_at(&mut game, &mut p, 0.0, 0.0);
+    assert_eq!(
+        fired(&game),
+        [
+            "touched first",
+            "collected first",
+            "touched second",
+            "event touched-first",
+            "event touched-second",
+            "destroyed first"
+        ]
+    );
+    step_at(&mut game, &mut p, 0.0, 50.0);
+    assert_eq!(fired(&game), ["left second"]);
+}
+
+#[test]
+fn a_cascade_stops_at_depth_ten_with_an_error() {
+    let mut game = world("on event ping emit ping\nobject a\n  shape box\n");
+    let mut p = player_at(0.0, 50.0);
+    game.emit_event("ping", None);
+    let events = wait(&mut game, &mut p, 1);
+    let pings: Vec<u8> = game.events().iter().filter(|e| e.kind != EventKind::Start).map(|e| e.depth).collect();
+    assert_eq!(pings, (0..=MAX_DEPTH).collect::<Vec<_>>(), "depths 0 to 10");
+    let errors: Vec<_> = events.iter().filter(|e| e.starts_with("rule error")).collect();
+    assert_eq!(errors.len(), 1, "{events:?}");
+    assert!(errors[0].contains("more than 10 deep") && errors[0].contains("event ping"), "{}", errors[0]);
+    assert!(wait(&mut game, &mut p, 1).is_empty(), "the next step is quiet again");
+    // Fan-out is capped by the total.
+    let mut wide = world("on event ping emit ping\non event ping emit ping\nobject a\n  shape box\n");
+    wide.emit_event("ping", None);
+    let events = wait(&mut wide, &mut p, 1);
+    assert!(wide.events().len() <= MAX_EVENTS, "{}", wide.events().len());
+    let errors = events.iter().filter(|e| e.starts_with("rule error")).count();
+    assert_eq!(errors, 1, "the depth stops 2048 events, said once");
+}
+
+#[test]
+fn spawn_names_copies_places_them_and_reuses_freed_slots_last_freed_first() {
+    let mut game = world(
+        "object crate\n  shape box\n  at 0 5 0\n  template\n  on spawned set object self color 1 0 0\n\
+         object marker\n  shape box\n  at 7 1 7\n\
+         on event make spawn crate\non event there spawn crate at 1 2 3\non event marked spawn crate at marker\n\
+         object a\n  shape box\nobject b\n  shape box\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    for e in ["make", "there", "marked"] {
+        game.emit_event(e, None);
+    }
+    let events = wait(&mut game, &mut p, 1);
+    assert!(events.contains(&"spawned crate #1".to_string()) && events.contains(&"spawned crate #3".to_string()));
+    assert_eq!(at(&game, "crate #1"), Vec3::new(0.0, 5.0, 0.0), "where the template is");
+    assert_eq!(at(&game, "crate #2"), Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(at(&game, "crate #3"), Vec3::new(7.0, 1.0, 7.0), "where the marker is");
+    assert_eq!(get(&game, "crate #3", "color"), Value::Vec3(Vec3::new(1.0, 0.0, 0.0)), "its spawned rule ran");
+    // Free a's slot, then b's: the next copies take b's slot, then a's.
+    let (a, b) = (game.find("a").unwrap(), game.find("b").unwrap());
+    game.destroy(a);
+    wait(&mut game, &mut p, 1);
+    game.destroy(b);
+    wait(&mut game, &mut p, 1);
+    game.emit_event("make", None);
+    game.emit_event("make", None);
+    wait(&mut game, &mut p, 1);
+    let (c4, c5) = (game.find("crate #4").unwrap(), game.find("crate #5").unwrap());
+    assert_eq!((c4.index, c5.index), (b.index, a.index), "last freed first");
+    assert!(game.get(a).is_none() && game.get(b).is_none(), "the old IDs stay dead");
+}
+
+#[test]
+fn destroy_waits_for_the_end_of_the_step_and_takes_what_is_attached() {
+    let mut game = world(
+        "on start attach wheel to cart\non start attach hub to wheel\n\
+         object cart\n  shape box\n  at 0 1 0\n  size 0.5\n  on touched destroy self\n  \
+         on destroyed spawn puff at self\n  on destroyed set object self color 0 0 1\n\
+         object wheel\n  shape box\n  at 0 0 2\n  on destroyed spawn puff at self\n\
+         object hub\n  shape box\n  at 0 0 3\nobject puff\n  shape box\n  template\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    wait(&mut game, &mut p, 1);
+    assert_eq!(get(&game, "hub", "parent"), Value::Text("wheel".into()));
+    let events = step_at(&mut game, &mut p, 0.0, 0.0);
+    assert_eq!(
+        fired(&game),
+        ["touched cart", "destroyed cart", "destroyed wheel", "destroyed hub", "spawned puff #1", "spawned puff #2"]
+    );
+    assert!(events.contains(&"destroyed cart".to_string()) && events.contains(&"destroyed hub".to_string()));
+    assert!(!events.iter().any(|e| e.starts_with("rule error")), "self was still there for its rules: {events:?}");
+    assert_eq!(at(&game, "puff #1"), Vec3::new(0.0, 1.0, 0.0), "made where the cart was");
+    assert_eq!(at(&game, "puff #2"), Vec3::new(0.0, 0.0, 2.0));
+    assert!(game.find("cart").is_none() && game.find("wheel").is_none() && game.find("hub").is_none());
+    assert!(game.rules.linked.is_empty());
+}
+
+#[test]
+fn an_attached_object_keeps_its_place_and_follows_movers_and_spinners() {
+    let mut game = world(
+        "object cart\n  shape box\n  at 0 0 0\n  mover 6 0 0 1\nobject lamp\n  shape ball\n  at 0 1 0\n  size 0.2\n\
+         object wheel\n  shape box\n  at 2 0 0\n  spin 0 1 0\nobject rim\n  shape box\n  at 3 0 0\n\
+         on start attach lamp to cart\non start attach rim to wheel\non event off detach lamp\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    let turns = |game: &Game| match (get(game, "rim", "turn"), get(game, "wheel", "turn")) {
+        (Value::Vec3(rim), Value::Vec3(wheel)) => rim.y - wheel.y,
+        _ => panic!(),
+    };
+    wait(&mut game, &mut p, 1);
+    assert!((at(&game, "lamp") - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-5, "it kept its world place");
+    let offset = at(&game, "lamp") - at(&game, "cart");
+    let turned = turns(&game);
+    wait(&mut game, &mut p, 17);
+    let cart = at(&game, "cart");
+    assert!(cart.x > 1.0, "the cart moved: {cart:?}");
+    assert!((at(&game, "lamp") - (cart + offset)).length() < 1e-4, "{:?}", at(&game, "lamp"));
+    // The rim keeps 1 m from the spinning wheel's centre and turns with it.
+    let rim = at(&game, "rim") - Vec3::new(2.0, 0.0, 0.0);
+    assert!((rim.length() - 1.0).abs() < 1e-4 && rim.x < 0.99, "it went round: {rim:?}");
+    assert!((turns(&game) - turned).abs() < 1e-4, "it turns as the wheel does");
+    game.emit_event("off", None);
+    wait(&mut game, &mut p, 1);
+    let left = at(&game, "lamp");
+    wait(&mut game, &mut p, 10);
+    assert_eq!(at(&game, "lamp"), left, "detached, it stays");
+    assert_eq!(get(&game, "lamp", "parent"), Value::Text("none".into()));
+    // No loops.
+    let (cart, lamp) = (game.find("cart").unwrap(), game.find("lamp").unwrap());
+    game.attach(lamp, cart).unwrap();
+    assert!(game.attach(cart, lamp).unwrap_err().contains("can't be attached"));
+    assert!(game.attach(cart, cart).is_err());
+}
+
+#[test]
+fn frames_between_steps_show_attached_objects_on_their_moving_parent() {
+    let mut game = world(
+        "on start attach lamp to cart\nobject cart\n  shape box\n  mover 6 0 0 1\nobject lamp\n  shape box\n  at 0 1 0\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    wait(&mut game, &mut p, 2);
+    let offset = at(&game, "lamp") - at(&game, "cart");
+    let before = game.summary();
+    let frame = p.time() - 0.5 / 60.0;
+    game.blend_frame(0.5, frame);
+    let cart = game.scene().objects[0].position_at(frame);
+    let lamp = game.scene().objects[1].position_at(frame);
+    assert!(cart.x < at(&game, "cart").x, "the frame is before the step");
+    assert!((lamp - (cart + offset)).length() < 1e-5, "the lamp is on the cart in the frame too: {lamp:?} {cart:?}");
+    assert_eq!(game.summary(), before);
+}
+
+#[test]
+fn a_walking_player_rides_what_a_tween_moves() {
+    let text = "player walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n\
+                object lift\n  shape box\n  at 0 0.25 0\n  size 4 0.5 4\n  on event up set object self at 0 3.25 0 1\n";
+    let (level, _) = crate::level::parse(&format!("lumel level 1\nstart 0 2.1 0 0 0\n{text}"));
+    let mut game = Game::from_level(&level, Path::new(".")).unwrap();
+    let mut p = Player::new(level.start_camera(), 0.0, false);
+    p.set_mode(Mode::Walk);
+    let mut settings = RenderSettings::default();
+    for _ in 0..30 {
+        advance(&mut p, &mut game, &Input::default(), &mut settings);
+    }
+    let lift = game.find("lift").map(|id| id.index);
+    assert_eq!(p.walker.standing_on, lift, "standing on the lift");
+    let feet = p.camera.position.y;
+    game.emit_event("up", None);
+    for _ in 0..70 {
+        advance(&mut p, &mut game, &Input::default(), &mut settings);
+        assert_eq!(p.walker.standing_on, lift, "still on it at y {}", p.camera.position.y);
+    }
+    assert!((p.camera.position.y - (feet + 3.0)).abs() < 0.01, "carried up 3 m: {} from {feet}", p.camera.position.y);
+}
+
+#[test]
+fn moved_solids_collide_where_they_are_now() {
+    let mut game = world("object wall\n  shape box\n  on event go set object self at 10 0 0\n");
+    let mut p = player_at(0.0, 50.0);
+    let near = |game: &Game, x: f32| {
+        let area = Aabb::new(Vec3::new(x - 0.1, -0.1, -0.1), Vec3::new(x + 0.1, 0.1, 0.1));
+        game.solids().near(&area, &|slot| game.shape(slot, 0.0)).len()
+    };
+    assert_eq!((near(&game, 0.0), near(&game, 10.0)), (1, 0));
+    game.emit_event("go", None);
+    wait(&mut game, &mut p, 1);
+    assert_eq!((near(&game, 0.0), near(&game, 10.0)), (0, 1));
+}
+
+#[test]
+fn rule_errors_are_said_and_the_game_goes_on() {
+    let mut game = world(
+        "object a\n  shape box\n  on event go set object b at 1 1 1\n  on event go start self\n  \
+         on event go set object self at 2 2 2\nobject b\n  shape box\n  on event go destroy self\n",
+    );
+    let mut p = player_at(0.0, 50.0);
+    wait(&mut game, &mut p, 1);
+    let b = game.find("b").unwrap();
+    game.destroy(b);
+    wait(&mut game, &mut p, 1);
+    game.emit_event("go", None);
+    let events = wait(&mut game, &mut p, 1);
+    let errors: Vec<_> = events.iter().filter(|e| e.starts_with("rule error")).collect();
+    assert_eq!(errors.len(), 2, "{events:?}");
+    assert!(errors[0].contains("there is no 'b'") && errors[1].contains("has no mover"), "{errors:?}");
+    assert_eq!(at(&game, "a"), Vec3::new(2.0, 2.0, 2.0), "the next rule still ran");
+}
+
+/// Hears every event and answers `ping` by turning its sender red.
+struct Painter(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl Listener for Painter {
+    fn heard(&mut self, game: &mut Game, event: &WorldEvent) {
+        self.0.borrow_mut().push(game.event_text(event));
+        if event.kind == EventKind::Custom("ping".into()) {
+            let id = event.other.unwrap();
+            let red = Value::Vec3(Vec3::new(1.0, 0.0, 0.0));
+            game.set_property(id, props::find("color").unwrap(), red, 0.5, Ease::Out).unwrap();
+            game.emit_event("pong", Some(id));
+        }
+    }
+}
+
+#[test]
+fn a_listener_hears_every_event_after_the_rules_and_can_change_the_world() {
+    let mut game = world("object a\n  shape box\n  color 0 0 1\n");
+    assert!(!game.rules.listening, "a level without rules records nothing");
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    game.set_listener(Box::new(Painter(heard.clone())));
+    let a = game.find("a").unwrap();
+    game.emit_event("ping", Some(a));
+    let mut p = player_at(0.0, 50.0);
+    wait(&mut game, &mut p, 1);
+    assert_eq!(*heard.borrow(), ["event ping", "start", "event pong"], "sent before the step, so first");
+    assert_eq!(game.events()[2].depth, 1, "what the listener caused is one deeper");
+    wait(&mut game, &mut p, 30);
+    assert_eq!(get(&game, "a", "color"), Value::Vec3(Vec3::new(1.0, 0.0, 0.0)));
+}
+
+#[test]
+fn the_same_inputs_give_the_same_world_with_rules_at_every_step() {
+    let text = std::fs::read_to_string("levels/rules.lvl").unwrap();
+    let level = crate::level::parse(&text).0;
+    let run = || {
+        let mut game = Game::from_level(&level, Path::new("levels")).unwrap();
+        let mut p = Player::new(level.start_camera(), 1.0, false);
+        let mut settings = RenderSettings::default();
+        let mut states = Vec::new();
+        for i in 0..240 {
+            let input = if i < 160 { Input::default().hold(crate::control::Key::W) } else { Input::default() };
+            let events = advance(&mut p, &mut game, &input, &mut settings);
+            states.push((game.summary(), events, p));
+        }
+        states
+    };
+    let (a, b) = (run(), run());
+    assert!(a.iter().zip(&b).all(|(x, y)| x == y), "two runs differ");
+    let last = &a.last().unwrap().0;
+    assert!(last.contains("lantern #4") && !last.contains("glass wall"), "{last}");
+}
+
+#[test]
+fn a_level_without_rules_records_nothing_and_steps_as_before() {
+    let mut game = world("object coin\n  shape box\n  at 0 1 0\n  size 0.5\n  collectible\n");
+    let mut p = player_at(0.0, 50.0);
+    wait(&mut game, &mut p, 1);
+    let events = step_at(&mut game, &mut p, 0.0, 0.0);
+    assert_eq!(events, ["collected coin"]);
+    assert!(game.events().is_empty() && game.rules.tweens.is_empty() && game.rules.linked.is_empty());
+}

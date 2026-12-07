@@ -1,6 +1,7 @@
 //! Writing level files in one fixed order: the header, the start, the player,
-//! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the cameras (each in
-//! file order, its lines in [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
+//! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the timers, the
+//! level's `on` lines, the cameras (each in file order, its lines in
+//! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
 //! blank line before each object, comments kept with their lines. Numbers
@@ -49,6 +50,12 @@ impl Level {
         }
         for bind in &self.binds {
             write_line(&mut out, "", &format!("bind {}", bind.value.text()), &bind.notes);
+        }
+        for timer in &self.timers {
+            write_line(&mut out, "", &format!("timer {}", timer.value.text()), &timer.notes);
+        }
+        for rule in &self.rules {
+            write_line(&mut out, "", &format!("on {}", rule.value), &rule.notes);
         }
         for camera in &self.cameras {
             out.push('\n');
@@ -195,6 +202,12 @@ sound {path}
         for bind in &mut bare.binds {
             bind.notes = Notes::default();
         }
+        for timer in &mut bare.timers {
+            timer.notes = Notes::default();
+        }
+        for rule in &mut bare.rules {
+            rule.notes = Notes::default();
+        }
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();
             for p in &mut camera.properties {
@@ -252,7 +265,7 @@ fn write_line(out: &mut String, indent: &str, text: &str, notes: &Notes) {
 }
 
 /// The shortest text that reads back to exactly `v`.
-pub(super) fn number(v: f32) -> String {
+pub fn number(v: f32) -> String {
     format!("{v}")
 }
 
@@ -262,7 +275,7 @@ fn vec3(v: Vec3) -> String {
 
 /// An angle in radians as degrees that read back (through `f64`) to exactly
 /// `radians`: the `f32` form when that is enough, else the longer `f64` form.
-pub(super) fn degrees(radians: f32) -> String {
+pub fn degrees(radians: f32) -> String {
     let d = (radians as f64).to_degrees();
     let short = number(d as f32);
     let back = |s: &str| s.parse::<f64>().map(|d| (d.to_radians() as f32).to_bits());
@@ -328,6 +341,7 @@ fn property_text(p: &Property) -> String {
         Property::Do(command) => return command.to_string(),
         Property::Body => return keyword.into(),
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
+        Property::On(rule) => rule.to_string(),
     };
     format!("{keyword} {rest}")
 }

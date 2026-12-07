@@ -3,24 +3,33 @@
 //! 1. (before) the player moves (`Player::advance_on`, a walking body
 //!    against the solid objects); a walking body that fell below the world
 //!    starts again;
-//! 2. touches: every object whose box the player's touch sphere (walking:
+//! 2. rules: `start` (first step), due timers, then tweens move (`rules.rs`,
+//!    `tweens.rs`);
+//! 3. touches: every object whose box the player's touch sphere (walking:
 //!    the body grown by `BODY_TOUCH`) entered
 //!    this step (outside at the last step, inside now), in slot order, with
-//!    positions at this step's time;
-//! 3. their effects, object by object in that order: collect (score +1, the
+//!    positions at this step's time (and `left` for those it left);
+//! 4. their effects, object by object in that order: collect (score +1, the
 //!    object is removed), each trigger (start or stop its slide from this
 //!    step, remove the named object, or ask for the named camera), each
 //!    command (`set`, `add`, `play-track`, `stop-track`: `Game::run`), kill (queued);
-//! 4. spawners whose timer is due (every N steps from the start) make a copy
+//! 5. spawners whose timer is due (every N steps from the start) make a copy
 //!    of their template if fewer than their maximum are alive;
-//! 5. removals, then the copies, then physics bodies move (`physics.rs`, the
-//!    walking player pushing), then a queued kill sends the player to the start;
-//! 6. (after) the cameras place the view (`cameras`), while paused too.
+//! 6. the rules' drain (each event's `on` lines and the listener);
+//! 7. removals and destroys (each sends `destroyed` first, then a drain),
+//!    then the copies (`spawned`, a drain, removals again), then physics
+//!    bodies move (`physics.rs`, the walking player pushing), then attached
+//!    objects follow their parents and a rider is carried, then a queued
+//!    kill sends the player to the start;
+//! 8. (after) the cameras place the view (`cameras`), while paused too.
 //!
 //! An object removed this step still had its touch counted. Triggering a
 //! missing or removed object does nothing. A removed template makes its
-//! spawners stop. Touching again needs leaving the box first.
+//! spawners stop. Touching again needs leaving the box first. A level
+//! without rules does exactly what it did before rules existed: no events
+//! are made, and steps 2, 6 and the rule parts of 7 do nothing.
 
+use super::rules::EventKind;
 use super::{Game, ObjectId, Thing};
 use crate::collision::{Capsule, FALL_LIMIT};
 use crate::control::{Input, Mode, Player, Walker};
@@ -46,6 +55,12 @@ pub enum Event {
         by: String,
         command: String,
     },
+    /// A destroy or remove command (or its parent's) removed it.
+    Destroyed(String),
+    /// A rule ran: "OBJECT on EVENT: COMMAND" ("level" for the level's own lines).
+    Rule(String),
+    /// A rule's command could not be done, or too many events: what and why.
+    Error(String),
 }
 
 impl Event {
@@ -64,6 +79,9 @@ impl std::fmt::Display for Event {
             Event::Spawned(name) => write!(f, "spawned {name}"),
             Event::Fell => write!(f, "fell out of the world"),
             Event::Ran { by, command } => write!(f, "{by} ran {command}"),
+            Event::Destroyed(name) => write!(f, "destroyed {name}"),
+            Event::Rule(rule) => write!(f, "rule {rule}"),
+            Event::Error(what) => write!(f, "rule error: {what}"),
         }
     }
 }
@@ -92,6 +110,7 @@ impl Game {
     /// entering counts as a touch, and places the first camera.
     pub(super) fn begin(&mut self, player: &mut Player) {
         let time = player.time();
+        self.rules.time = time;
         for &index in &self.active {
             if let Some(t) = self.slots[index as usize].thing.as_mut().filter(|t| t.touchable()) {
                 t.touching = t.touched_by(player, time);
@@ -118,19 +137,28 @@ impl Game {
             fell.push(Event::Fell);
         }
         let time = player.time();
-        let mut entered = Vec::new();
+        // Rules (`rules.rs`): start, timers and tweens come first.
+        let ride = self.rider(player);
+        self.begin_rules(time);
+        self.advance_tweens();
+        let mut changed = Vec::new();
         for &index in &self.active {
             let slot = &mut self.slots[index as usize];
             let Some(t) = slot.thing.as_mut().filter(|t| t.touchable()) else { continue };
             let inside = t.touched_by(player, time);
-            if inside && !t.touching {
-                entered.push(ObjectId { index, generation: slot.generation });
+            if inside != t.touching {
+                changed.push((ObjectId { index, generation: slot.generation }, inside));
             }
             t.touching = inside;
         }
 
         let (mut events, mut removals, mut kill) = (fell, Vec::new(), false);
-        for id in entered {
+        for (id, entered) in changed {
+            if !entered {
+                self.emit(EventKind::Left, Some(id), None);
+                continue;
+            }
+            self.emit(EventKind::Touched, Some(id), None);
             let t = self.get(id).expect("touched objects are removed only below");
             let (name, collectible, killer, triggers) = (t.name.clone(), t.collectible, t.kill, t.triggers.clone());
             let commands = t.commands.clone();
@@ -138,6 +166,7 @@ impl Game {
                 self.score += 1;
                 removals.push(id);
                 events.push(Event::Collected(name.clone()));
+                self.emit(EventKind::Collected, Some(id), None);
             }
             for (action, target) in triggers {
                 if action == Action::Camera {
@@ -175,23 +204,29 @@ impl Game {
         }
 
         let copies = self.due_copies();
-        for id in removals {
-            // The ID is this slot's thing now: what the body stood on is gone,
-            // and the slot may hold something else from the next copy on.
-            if self.remove(id) && player.walker.standing_on == Some(id.index) {
-                (player.walker.standing_on, player.walker.on_ground) = (None, false);
-            }
-        }
+        self.drain();
+        events.append(&mut self.rules.report);
+        self.remove_doomed(removals, player);
+        events.append(&mut self.rules.report);
         for (spawner, copy) in copies {
             events.push(Event::Spawned(copy.name.clone()));
             let id = self.spawn(copy);
+            self.emit(EventKind::Spawned, Some(id), Some(spawner));
             // Its copies still alive, and the new one (the list never outgrows what is alive).
             // A spawner removed this step made its copy already, but keeps no list.
             let Some(s) = self.get(spawner).and_then(|t| t.spawner.as_ref()) else { continue };
             let alive = s.alive.iter().copied().filter(|&c| self.get(c).is_some()).chain([id]).collect();
             self.spawner_mut(spawner).alive = alive;
         }
+        self.drain();
+        self.remove_doomed(Vec::new(), player);
         self.step_physics(player, time);
+        if !self.rules.linked.is_empty() {
+            self.place_children();
+        }
+        self.carry_rider(ride, player);
+        self.end_rules();
+        events.append(&mut self.rules.report);
         if kill {
             player.camera = self.start;
             // A walking body starts again too, standing still.

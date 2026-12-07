@@ -187,6 +187,13 @@ impl Parser {
                 self.level.tracks.push(track);
                 (self.in_track, self.in_camera) = (true, false);
             }
+            "timer" => {
+                before_objects(&self.level, "timer")?;
+                self.level.timers.push(Placed { line, notes, value: super::rules::timer(args)? });
+            }
+            "on" if self.level.objects.is_empty() => {
+                self.level.rules.push(Placed { line, notes, value: super::rules::rule(args)? });
+            }
             "camera" => {
                 before_objects(&self.level, "camera")?;
                 let [name] = args else {
@@ -238,7 +245,8 @@ impl Parser {
                 };
                 let value = property(&keyword, args)?;
                 let twice = object.properties.iter().find(|p| p.value.rank() == value.rank());
-                if let (Some(first), false) = (twice, matches!(value, Property::Trigger { .. } | Property::Do(_))) {
+                let many = matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_));
+                if let (Some(first), false) = (twice, many) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }
@@ -289,7 +297,7 @@ impl Parser {
                 })
             };
             let spawners: Vec<&LevelObject> = level.objects.iter().filter(|o| spawned(o)).collect();
-            if object.has("template") && spawners.is_empty() {
+            if object.has("template") && spawners.is_empty() && !super::rules::spawns(level, &object.name) {
                 let what = format!("template '{}' is never used by a spawner", object.name);
                 found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
             }
@@ -321,6 +329,7 @@ impl Parser {
         found.extend(super::views::problems(level));
         found.extend(super::track::problems(level));
         found.extend(super::bodies::problems(level));
+        found.extend(super::rules::problems(level));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

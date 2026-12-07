@@ -394,6 +394,8 @@ pub fn run(
         // The player's body (levels with cameras) stands where the frame's eyes are.
         game.place_body(camera_before.position.lerp(player.camera.position, blend));
         let time = time_before + (player.time() - time_before) * blend;
+        // Tweens and attached objects show their in-between place, as spinners and movers do.
+        game.blend_frame(blend, time);
         // The live view, plus every camera shown in a corner (`show on`), in draw order.
         let panes = game.panes(&player, shown, blend);
         let scene = game.scene();

@@ -40,12 +40,26 @@
 //! target of `trigger remove` is solid until the step whose events remove it
 //! (`play::motion_of`).
 //!
+//! Rules (block 2-4 of the fundamentals): every object property is in one
+//! table (`props.rs`, with how to add one); `on EVENT COMMAND` lines and
+//! timers run through one event queue per step (`rules.rs`, with the event
+//! order); `set` blends with tweens (`tweens.rs`); objects are spawned,
+//! destroyed, attached and detached (`api.rs`, `attach.rs`). Code (a script
+//! host) uses the same API: [`Game::find`], [`Game::property`],
+//! [`Game::set_property`], [`Game::spawn_copy`], [`Game::destroy`],
+//! [`Game::attach`], [`Game::detach`], [`Game::emit_event`],
+//! [`Game::events`], [`Game::run`] (a parsed command) and
+//! [`Game::set_listener`] to hear every event.
+//!
 //! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
 //! remove, the drawn Scene; Thing: an object and its parts; summary),
 //! `physics.rs` (physics bodies from objects, their poses drawn between
 //! steps, the player's push, hits; `physics_tests.rs`),
 //! `step.rs` (advance: player, then the world's step, then the cameras; the
-//! step order; Event), `cameras.rs` (Cameras: the live camera, switches,
+//! step order; Event), `props.rs` (the property table), `rules.rs` (events,
+//! the queue, timers, commands, Listener), `tweens.rs` (Ease, Tween, frames
+//! between steps), `api.rs` (properties, spawn, destroy), `attach.rs`
+//! (attached objects, carrying a rider), `rule_tests.rs`, `cameras.rs` (Cameras: the live camera, switches,
 //! blends, follow, wall pull-in with hold and ease-out, see-through, look
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
@@ -54,6 +68,8 @@
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world).
 
+mod api;
+mod attach;
 mod binds;
 mod body;
 #[cfg(test)]
@@ -66,15 +82,24 @@ pub mod panes;
 mod physics;
 #[cfg(test)]
 mod physics_tests;
+mod prop_table;
+pub mod props;
+#[cfg(test)]
+mod rule_tests;
+mod rules;
 mod step;
 pub mod target;
 #[cfg(test)]
 mod tests;
+mod tweens;
 pub mod view;
 
+pub use attach::Link;
 pub use cameras::{Blocks, Cameras, Report};
 pub use physics::Hit;
+pub use rules::{EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
 pub use step::{advance, Event};
+pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
 use crate::collision::{boxes_meet, reach, separation, Capsule, CollideAs, Ground, Shape, Solids};
@@ -128,6 +153,16 @@ pub struct Thing {
     local_box: Option<Aabb>,
     /// The touch sphere was inside its box at the last step.
     touching: bool,
+    /// Its `on` lines, in file order (`rules.rs`).
+    pub rules: Vec<crate::level::Rule>,
+    /// Not drawn (`visible off`); still solid and touched.
+    pub hidden: bool,
+    /// What `solid on` makes it collide as.
+    solid_as: CollideAs,
+    /// The object it is attached to, and where it is on it (`attach.rs`).
+    link: Option<Box<attach::Link>>,
+    /// Copies `spawn` made of it (names them "NAME #N").
+    copies: u32,
 }
 
 /// A spawner part: a copy of `template` every `every` steps while fewer than `max` of its copies are alive.
@@ -159,6 +194,11 @@ impl Thing {
             physics: None,
             local_box,
             touching: false,
+            rules: Vec::new(),
+            hidden: false,
+            solid_as: CollideAs::Box,
+            link: None,
+            copies: 0,
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -166,6 +206,7 @@ impl Thing {
                 continue;
             }
             match part {
+                Property::On(rule) => thing.rules.push(rule.clone()),
                 Property::Collectible => thing.collectible = true,
                 Property::Kill => thing.kill = true,
                 Property::Template => thing.template = true,
@@ -185,7 +226,11 @@ impl Thing {
 
     /// Whether touching it does something (and it can be touched at all).
     pub fn touchable(&self) -> bool {
-        let acts = self.collectible || self.kill || !self.triggers.is_empty() || !self.commands.is_empty();
+        let acts = self.collectible
+            || self.kill
+            || !self.triggers.is_empty()
+            || !self.commands.is_empty()
+            || self.rules.iter().any(|r| r.when.touches());
         !self.template && self.local_box.is_some() && acts
     }
 
@@ -316,6 +361,8 @@ pub struct Game {
     drawn: Vec<u32>,
     /// The velocity the walking player wanted in its last step (it pushes bodies with it).
     wanted: crate::math::Vec3,
+    /// Events, rules, timers, tweens and attachments (`rules.rs`).
+    rules: rules::Rules,
 }
 
 impl Game {
@@ -329,14 +376,19 @@ impl Game {
         let (scene, built) = level.build_objects_with(dir, textures)?;
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
+            solid_as: solid.unwrap_or(CollideAs::Box),
             ..Thing::new(name, at, object, &parts, &scene)
         });
         let things: Vec<Thing> = things.collect();
+        let listening = !level.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
         let mut game = Game::new(scene, things, level.start_camera());
         game.mode = level.mode();
         game.mouse = level.mouse();
         game.set_binds(level);
         game.set_physics(level.gravity(), level.push());
+        let timers: Vec<_> = level.timers.iter().map(|t| t.value.clone()).collect();
+        let rules = level.rules.iter().map(|r| r.value.clone()).collect();
+        game.rules = rules::Rules::new(&timers, rules, listening);
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
@@ -384,6 +436,7 @@ impl Game {
             physics: None,
             drawn: Vec::new(),
             wanted: crate::math::Vec3::ZERO,
+            rules: rules::Rules::default(),
         };
         game.start_physics();
         game.sync();
@@ -613,7 +666,8 @@ impl Game {
         self.drawn.clear();
         self.drawn.resize(self.slots.len(), u32::MAX);
         for (slot, thing) in self.slots.iter().enumerate().filter_map(|(i, s)| Some((i, s.thing.as_ref()?))) {
-            if let (Some(object), false) = (&thing.object, thing.template) {
+            // A hidden object (`visible off`) is not drawn, but is still there.
+            if let (Some(object), false) = (&thing.object, thing.template || thing.hidden) {
                 // Reports and --frame know it by its own name (a copy's, not its template's).
                 let mut object = object.clone();
                 object.name = thing.name.as_str().into();
@@ -634,7 +688,10 @@ impl Game {
     pub fn still_scene(&self) -> Scene {
         let mut scene = self.scene.clone();
         scene.objects.clear();
-        for (_, t) in self.things().filter(|(_, t)| !t.template && !t.touchable()) {
+        let moving = self.moved_by_rules();
+        let still =
+            |t: &Thing| !t.template && !t.touchable() && !moving.iter().any(|n| n.eq_ignore_ascii_case(&t.name));
+        for (_, t) in self.things().filter(|(_, t)| still(t)) {
             if let Some(object) = t.object.as_ref().filter(|o| o.slide.is_none()) {
                 let mut object = object.clone();
                 object.name = t.name.as_str().into();
@@ -649,7 +706,15 @@ impl Game {
         let mut out = format!("steps {} score {}\n", self.steps, self.score);
         for (id, t) in self.things() {
             let slide = t.object.as_ref().and_then(|o| o.slide.as_deref().copied());
-            out += &format!("{id:?} {} {:?} {:?} touching {}\n", t.name, t.at, slide, t.touching);
+            out += &format!("{id:?} {} {:?} {:?} touching {}", t.name, t.at, slide, t.touching);
+            if let Some(o) = t.object.as_ref().filter(|_| self.rules.listening) {
+                let m = &o.material;
+                out += &format!(
+                    " {:?} {:?} {:?} {:?} {:?} hidden {}",
+                    o.position, o.rotation, o.scale, o.spin, m.color, t.hidden
+                );
+            }
+            out += "\n";
         }
         out
     }

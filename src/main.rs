@@ -169,9 +169,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let size = (cli.width, cli.height);
             let views = game.cameras().filter(|c| c.setup().views).map(|c| headless::views_json(c, size));
             let live = live.as_ref().map(|(report, _)| headless::camera_json(report, game.cameras()));
+            let rules = game.has_rules().then(|| headless::rules_json(&game, cli.time));
             let scene = game.scene();
             let bodies = headless::bodies_json(&game);
-            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, (live, views, tree), (sound, bodies))
+            let more = (live, views, rules, tree);
+            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies))
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
         Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {

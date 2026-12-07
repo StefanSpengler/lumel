@@ -8,7 +8,7 @@ pub const NOTES: &str = "\
 A level is plain text: one line each, `#` starts a comment (a `#` right before a digit is part of
 a name: `coin #3`). Keywords and words like on/off ignore case; names are unique in any case.
 File lines go above the first object; then `camera NAME` blocks (their lines follow), then
-`object NAME` blocks (their lines follow, each keyword once except trigger). `lumel check FILE`
+`object NAME` blocks (their lines follow, each keyword once except trigger and on). `lumel check FILE`
 lists every problem with its line and a fix; `lumel format FILE` saves it in the fixed order.
 Distances are metres, angles degrees, positions within 100000 of the centre.";
 
@@ -71,6 +71,18 @@ pub const FILE: Section = Section {
             "cursor locked|free",
             "locked: hidden and kept in the window, every move turns the view (default free)",
             "cursor locked",
+        ),
+        line(
+            "timer",
+            "timer NAME SECONDS [repeat]",
+            "fires SECONDS (above 0 to 3600) after the start, and again every SECONDS with repeat; one-word name",
+            "timer drop 2 repeat",
+        ),
+        line(
+            "on",
+            "on start|timer NAME|event NAME COMMAND",
+            "a rule of the level: runs COMMAND when the level begins, the timer fires or the event is sent",
+            "on timer clock spawn door",
         ),
         line(
             "camera",
@@ -321,6 +333,12 @@ pub const OBJECT: Section = Section {
             "0 to 2: grip against sliding, on bodies and solids (default 0.6; a pair takes sqrt(a x b))",
             "friction 0.1",
         ),
+        line(
+            "on",
+            "on EVENT COMMAND",
+            "runs COMMAND when EVENT happens to this object (events and commands below); repeatable, in order",
+            "on touched set object self color 1 0 0",
+        ),
     ],
 };
 
@@ -339,6 +357,88 @@ pub const TRACK: Section = Section {
         ),
     ],
 };
+
+/// The words after `on`.
+pub const EVENTS: Section = Section {
+    title: "Events (after on; self is the object the event is about, other the one that caused it)",
+    lines: &[
+        line("start", "start", "the level began (its first step)", "on start start door"),
+        line("touched", "touched", "the player touched it (entered its box)", "on touched destroy door"),
+        line("left", "left", "the player left its box", "on left set object self visible on"),
+        line(
+            "collected",
+            "collected",
+            "it was collected (it is gone at the end of the step)",
+            "on collected destroy door",
+        ),
+        line(
+            "spawned",
+            "spawned",
+            "it was just made (a copy: other is its spawner or the spawn's owner)",
+            "on spawned set object self spin 0 2 0",
+        ),
+        line(
+            "destroyed",
+            "destroyed",
+            "it goes at the end of this step (collected, removed or destroyed; still there for its rules)",
+            "on destroyed spawn door at self",
+        ),
+        line(
+            "finished",
+            "finished [PROPERTY]",
+            "a tween of its PROPERTY (any, without one) ended",
+            "on finished at set object self color 0 1 0",
+        ),
+        line("timer", "timer NAME", "the level's timer NAME fired", "on timer clock destroy door"),
+        line("event", "event NAME", "an emit NAME command (or the game's code) sent NAME", "on event open start door"),
+    ],
+};
+
+/// The commands an `on` line runs (NAME may be self or other).
+pub const COMMANDS: Section = Section {
+    title: "Commands (after on EVENT; NAME may be self or other)",
+    lines: &[
+        line(
+            "set",
+            "set object NAME PROPERTY VALUE [SECONDS [EASE]]",
+            "sets a property (below) now, or over SECONDS (0 to 3600) with EASE linear (default), smooth, in or \
+             out; a new set starts from where it is",
+            "set object door at 0 4 -6 1.5 smooth",
+        ),
+        line(
+            "spawn",
+            "spawn TEMPLATE [at X Y Z | at NAME]",
+            "a copy of TEMPLATE (\"TEMPLATE #N\") at its own place, a point or where NAME is",
+            "spawn door at 0 5 0",
+        ),
+        line(
+            "destroy",
+            "destroy NAME",
+            "removes NAME and what is attached to it, at the end of the step",
+            "destroy door",
+        ),
+        line("remove", "remove NAME", "the same as destroy (the trigger's word)", "remove door"),
+        line(
+            "attach",
+            "attach NAME to PARENT",
+            "NAME moves, turns and scales with PARENT from now on, keeping where it is",
+            "attach door to self",
+        ),
+        line("detach", "detach NAME", "NAME stays where it is and moves on its own again", "detach door"),
+        line("start", "start NAME", "starts NAME's mover", "start door"),
+        line("stop", "stop NAME", "stops NAME's mover where it is", "stop door"),
+        line("camera", "camera CAMERA", "makes the level's camera CAMERA the live one", "camera follow"),
+        line("emit", "emit NAME", "sends the event NAME to every on event NAME line (one word)", "emit open"),
+    ],
+};
+
+/// The properties `set object` changes and `expect property` checks, from the one table.
+fn properties() -> Section {
+    let lines: Vec<crate::help::Line> =
+        crate::game::props::PROPS.iter().map(|p| line(p.name, p.form, p.meaning, "")).collect();
+    let title = "Object properties (set object NAME ..., expect property NAME ...; at, turn and spin are now)";
+    Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
 
 /// The words after `shape`.
 pub const SHAPES: Section = Section {
@@ -374,7 +474,9 @@ pub const SHAPES: Section = Section {
 
 /// The whole `lumel help level` text.
 pub fn text() -> String {
-    crate::help::text("Level files (.lvl)", NOTES, &[&FILE, &CAMERA, &TRACK, &OBJECT, &SHAPES, &crate::audio::CUE_HELP])
+    let props = properties();
+    let sections = [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &props, &SHAPES, &crate::audio::CUE_HELP];
+    crate::help::text("Level files (.lvl)", NOTES, &sections)
 }
 
 #[cfg(test)]
@@ -403,11 +505,17 @@ mod tests {
         same_words("object keywords", &keys(&OBJECT), &saved);
         let saved: Vec<String> = crate::level::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&CAMERA), &saved);
+        same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
+        same_words("commands", &keys(&COMMANDS), &arms(include_str!("rules.rs"), "command"));
+        let commands: Vec<String> = super::super::rules::COMMANDS.iter().map(|k| k.to_string()).collect();
+        same_words("command keywords", &keys(&COMMANDS), &commands);
+        let table: Vec<String> = crate::game::props::PROPS.iter().map(|p| p.name.to_string()).collect();
+        same_words("properties", &keys(&properties()), &table);
     }
 
     /// A level with every name the examples use, the example on its last line.
     fn with(section: &Section, example: &str) -> String {
-        let head = "lumel level 1\nsound coin coin.wav\ncamera follow\nmode orbit\n";
+        let head = "lumel level 1\nsound coin coin.wav\ntimer clock 1\ncamera follow\nmode orbit\n";
         let (tracks, objects) = ("track sweep\ncamera follow\nkey 0 fov 60\n", "object door\nshape box\n");
         let tail = format!("{tracks}{objects}");
         let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
@@ -425,13 +533,14 @@ mod tests {
                 let key = if example.starts_with("key") { "" } else { "key 0 fov 60\n" };
                 format!("{head}track other\n{camera}{key}{example}\n{tail}")
             }
+            t if t == COMMANDS.title => format!("{head}{tail}object thing\non touched {example}\n"),
             _ => format!("{head}{tail}object thing\n{example}\n"),
         }
     }
 
     #[test]
     fn every_example_reads_without_an_error() {
-        for section in [&FILE, &CAMERA, &TRACK, &OBJECT, &SHAPES] {
+        for section in [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);
