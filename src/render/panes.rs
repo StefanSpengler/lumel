@@ -38,6 +38,10 @@ impl Pane {
     }
 }
 
+/// Pane buffers of this many sizes are kept between frames (more panes of
+/// other sizes still draw, making buffers as they go).
+const KEPT_SIZES: usize = 8;
+
 /// The buffers of a pane smaller than the window, kept between frames.
 pub(crate) struct PaneTarget {
     frame: Framebuffer,
@@ -68,11 +72,18 @@ impl Renderer {
                 draw_view(work, target, scene, &models, what, time, &mut ms)
             } else {
                 let [x, y, w, h] = area;
-                let keep = matches!(&self.pane, Some(p) if (p.frame.width, p.frame.height) == (w, h));
-                if !keep {
-                    self.pane = Some(Box::new(PaneTarget { frame: Framebuffer::new(w, h), output: vec![0; w * h] }));
-                }
-                let p = self.pane.as_deref_mut().expect("made above");
+                // One kept buffer per pane size; a few at most (sizes change only on a resize).
+                let index = match self.panes.iter().position(|p| (p.frame.width, p.frame.height) == (w, h)) {
+                    Some(i) => i,
+                    None => {
+                        if self.panes.len() >= KEPT_SIZES {
+                            self.panes.remove(0);
+                        }
+                        self.panes.push(PaneTarget { frame: Framebuffer::new(w, h), output: vec![0; w * h] });
+                        self.panes.len() - 1
+                    }
+                };
+                let p = &mut self.panes[index];
                 let target = Target { frame: &mut p.frame, output: &mut p.output };
                 let counts = draw_view(work, target, scene, &models, what, time, &mut ms);
                 for (row, line) in p.output.chunks_exact(w).enumerate() {
@@ -149,5 +160,40 @@ mod tests {
         let report = hidden.inspect_pane(&scene, &Pane { hide: 0b10, ..Pane::full(camera) }, 1.0);
         assert_eq!(report.objects[red].visible_pixels, 0, "hidden from this camera");
         assert_ne!(hidden.pixels(), plain.pixels());
+    }
+
+    #[test]
+    fn inspecting_a_pane_speaks_in_window_pixels() {
+        let scene = crate::demo::build_scene(None);
+        let camera = crate::demo::default_camera();
+        let red = scene.find("red sphere").expect("the demo has it");
+        let pane = Pane { viewport: Viewport { x: 0.5, y: 0.25, width: 0.5, height: 0.75 }, ..Pane::full(camera) };
+        let report = renderer(96, 64).inspect_pane(&scene, &pane, 1.0);
+        let [x0, y0, x1, y1] = report.objects[red].screen_box.expect("the sphere shows");
+        assert!(x0 >= 48 && y0 >= 16, "inside the pane: {:?}", [x0, y0, x1, y1]);
+        let hit = report.at((x0 + x1) / 2, (y0 + y1) / 2).expect("its box's centre shows something");
+        assert_eq!(hit.object, red, "the box's centre is the sphere");
+        // A viewport too small for one pixel draws nothing, so it sees nothing.
+        let none = Pane { viewport: Viewport { x: 0.0, y: 0.0, width: 0.001, height: 1.0 }, ..Pane::full(camera) };
+        let report = renderer(96, 64).inspect_pane(&scene, &none, 1.0);
+        assert!(report.objects.iter().all(|o| o.visible_pixels == 0 && o.screen_box.is_none()));
+        assert_eq!(report.at(0, 0), None);
+    }
+
+    #[test]
+    fn panes_of_two_sizes_keep_their_buffers_between_frames() {
+        let scene = crate::demo::build_scene(None);
+        let camera = crate::demo::default_camera();
+        let small = Viewport { x: 0.0, y: 0.0, width: 0.25, height: 0.25 };
+        let wide = Viewport { x: 0.5, y: 0.5, width: 0.5, height: 0.25 };
+        let panes = [Pane { viewport: small, ..Pane::full(camera) }, Pane { viewport: wide, ..Pane::full(camera) }];
+        let mut r = renderer(96, 64);
+        r.render_panes(&scene, &panes, 1.0);
+        let first = r.pixels().to_vec();
+        let kept: Vec<*const u32> = r.panes.iter().map(|p| p.output.as_ptr()).collect();
+        r.render_panes(&scene, &panes, 1.0);
+        assert_eq!(r.pixels(), first);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(r.panes.iter().map(|p| p.output.as_ptr()).collect::<Vec<_>>(), kept, "no new buffers");
     }
 }

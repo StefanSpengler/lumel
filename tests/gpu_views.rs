@@ -60,19 +60,24 @@ fn open(software: bool) -> GpuRenderer {
 }
 
 /// The same limits as every other view (tests/gpu.rs `allowed`): at most
-/// 0.5% of pixels off by more than 3 levels, mean under 0.5.
+/// 0.5% of pixels off by more than 3 levels, mean under 0.5; with the boxes
+/// on, 1.5% and 1.5 (the ends of the box lines). The boxes go on per pane.
 fn check(software: bool) {
-    for view in [View::Lit, View::Depth, View::Objects] {
+    let views = [View::Lit, View::Depth, View::Objects].map(|v| (v, false));
+    for (view, boxes) in views.into_iter().chain([(View::Lit, true)]) {
         for (name, scene, panes) in cases() {
-            let mut cpu = Renderer::with_settings(W, H, settings(view));
+            let s = RenderSettings { boxes, ..settings(view) };
+            let mut cpu = Renderer::with_settings(W, H, s);
             cpu.render_panes(&scene, &panes, TIME);
             let mut gpu = open(software);
-            gpu.settings = settings(view);
+            gpu.settings = s;
             gpu.render_panes(&scene, &panes, TIME).expect("the frame draws");
             let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
             let share = d.different as f64 / (W * H) as f64;
-            println!("{} {name} {view:?}: {:.3}% of pixels differ, mean {:.3}", gpu.adapter(), share * 100.0, d.mean);
-            assert!(share <= 0.005 && d.mean <= 0.5, "{name} {view:?}: {} pixels differ, mean {}", d.different, d.mean);
+            let what = format!("{} {name} {view:?} boxes={boxes}", gpu.adapter());
+            println!("{what}: {:.3}% of pixels differ, mean {:.3}", share * 100.0, d.mean);
+            let (most, mean) = if boxes { (0.015, 1.5) } else { (0.005, 0.5) };
+            assert!(share <= most && d.mean <= mean, "{what}: {} pixels differ, mean {}", d.different, d.mean);
         }
     }
 }
