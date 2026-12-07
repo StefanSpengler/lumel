@@ -3,7 +3,7 @@
 
 use super::parallel::{self, rows_per_band};
 use super::target::row_chunks;
-use crate::math::Vec3;
+use crate::math::{floor, Vec3};
 
 // FXAA settings (the classic values from Timothy Lottes' FXAA).
 const EDGE_THRESHOLD: f32 = 1.0 / 8.0;
@@ -18,27 +18,65 @@ pub fn fxaa(src: &[u32], dst: &mut [u32], width: usize, height: usize, threads: 
     assert!(src.len() == width * height && dst.len() == src.len(), "fxaa buffers have the wrong size");
     let chunks: Vec<_> = row_chunks(dst, width, rows_per_band(height, threads)).collect();
     parallel::run_each(chunks, threads, |(y0, out)| {
+        // The brightness of the rows above, at and below the current row,
+        // each pixel's computed once per band instead of five times.
+        let luma_row = |y: usize, row: &mut Vec<f32>| {
+            row.clear();
+            row.extend(src[y * width..(y + 1) * width].iter().map(|&p| luma(p)));
+        };
+        let (mut up, mut mid, mut down) = (Vec::with_capacity(width), Vec::new(), Vec::with_capacity(width));
+        luma_row(y0.saturating_sub(1), &mut up);
+        luma_row(y0, &mut mid);
         for (row, y) in out.chunks_exact_mut(width).zip(y0..) {
+            luma_row((y + 1).min(height - 1), &mut down);
             for (x, pixel) in row.iter_mut().enumerate() {
-                *pixel = fxaa_pixel(src, width, height, x, y);
+                let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
+                let lumas = [up[left], up[right], down[left], down[right], mid[x]];
+                *pixel = fxaa_pixel(src, width, height, x, y, lumas);
             }
+            std::mem::swap(&mut up, &mut mid);
+            std::mem::swap(&mut mid, &mut down);
         }
     });
 }
 
-fn fxaa_pixel(img: &[u32], width: usize, height: usize, x: usize, y: usize) -> u32 {
-    let at = |dx: isize, dy: isize| {
-        let xx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
-        let yy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
-        img[yy * width + xx]
-    };
-    let centre = at(0, 0);
-    let (nw, ne, sw, se, m) = (luma(at(-1, -1)), luma(at(1, -1)), luma(at(-1, 1)), luma(at(1, 1)), luma(centre));
-    let lo = m.min(nw).min(ne).min(sw).min(se);
-    let hi = m.max(nw).max(ne).max(sw).max(se);
-    if hi - lo < (hi * EDGE_THRESHOLD).max(EDGE_THRESHOLD_MIN) {
-        return centre; // not an edge
+/// One output pixel. `lumas` is the brightness of the pixels at the four
+/// diagonal neighbours (north-west, north-east, south-west, south-east,
+/// clamped at the border) and of the pixel itself.
+#[inline(always)]
+fn fxaa_pixel(img: &[u32], width: usize, height: usize, x: usize, y: usize, lumas: [f32; 5]) -> u32 {
+    let [nw, ne, sw, se, m] = lumas;
+    // Lumas are never NaN, so these plain comparisons give exactly what
+    // `f32::min` and `f32::max` would, at a fraction of the cost.
+    let lo = min(min(min(min(m, nw), ne), sw), se);
+    let hi = max(max(max(max(m, nw), ne), sw), se);
+    if hi - lo < max(hi * EDGE_THRESHOLD, EDGE_THRESHOLD_MIN) {
+        return img[y * width + x]; // not an edge
     }
+    blend_edge(img, width, height, x, y, lumas, lo, hi)
+}
+
+fn min(a: f32, b: f32) -> f32 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn max(a: f32, b: f32) -> f32 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The blend for a pixel on an edge (about one pixel in twenty).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn blend_edge(img: &[u32], width: usize, height: usize, x: usize, y: usize, lumas: [f32; 5], lo: f32, hi: f32) -> u32 {
+    let [nw, ne, sw, se, _] = lumas;
 
     // Edge direction, scaled so the shorter axis is about one pixel.
     let (dir_x, dir_y) = (-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
@@ -76,7 +114,7 @@ fn pack(c: Vec3) -> u32 {
 /// Blends the 4 pixels around (`x`, `y`); pixel centres are at +0.5.
 fn bilinear(img: &[u32], width: usize, height: usize, x: f32, y: f32) -> Vec3 {
     let (fx, fy) = (x - 0.5, y - 0.5);
-    let (x0, y0) = (fx.floor(), fy.floor());
+    let (x0, y0) = (floor(fx), floor(fy));
     let (tx, ty) = (fx - x0, fy - y0);
     let px = |xi: f32, yi: f32| {
         let xi = (xi as isize).clamp(0, width as isize - 1) as usize;
@@ -110,6 +148,78 @@ mod tests {
         let in_between = dst.iter().filter(|&&p| p != 0 && p != 0xffffff).count();
         assert!(in_between > 0, "edge pixels get blended");
         assert_eq!(dst[(h - 1) * w], 0xffffff, "the bottom-left corner is far from the edge and stays");
+    }
+
+    /// The plain per-pixel FXAA from before the luma rows: five clamped reads,
+    /// the standard `min`/`max`, `f32::floor`. The fast version must match it bit for bit.
+    fn reference(img: &[u32], width: usize, height: usize) -> Vec<u32> {
+        let bilinear = |x: f32, y: f32| {
+            let (fx, fy) = (x - 0.5, y - 0.5);
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (tx, ty) = (fx - x0, fy - y0);
+            let px = |xi: f32, yi: f32| {
+                let xi = (xi as isize).clamp(0, width as isize - 1) as usize;
+                let yi = (yi as isize).clamp(0, height as isize - 1) as usize;
+                unpack(img[yi * width + xi])
+            };
+            let top = px(x0, y0).lerp(px(x0 + 1.0, y0), tx);
+            let bottom = px(x0, y0 + 1.0).lerp(px(x0 + 1.0, y0 + 1.0), tx);
+            top.lerp(bottom, ty)
+        };
+        let mut out = Vec::with_capacity(img.len());
+        for y in 0..height {
+            for x in 0..width {
+                let at = |dx: isize, dy: isize| {
+                    let xx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
+                    let yy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
+                    img[yy * width + xx]
+                };
+                let centre = at(0, 0);
+                let (nw, ne, sw, se) = (luma(at(-1, -1)), luma(at(1, -1)), luma(at(-1, 1)), luma(at(1, 1)));
+                let m = luma(centre);
+                let lo = m.min(nw).min(ne).min(sw).min(se);
+                let hi = m.max(nw).max(ne).max(sw).max(se);
+                if hi - lo < (hi * EDGE_THRESHOLD).max(EDGE_THRESHOLD_MIN) {
+                    out.push(centre);
+                    continue;
+                }
+                let (dir_x, dir_y) = (-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+                let reduce = ((nw + ne + sw + se) * 0.25 * REDUCE_MUL).max(REDUCE_MIN);
+                let scale = 1.0 / (dir_x.abs().min(dir_y.abs()) + reduce);
+                let (dir_x, dir_y) =
+                    ((dir_x * scale).clamp(-SPAN_MAX, SPAN_MAX), (dir_y * scale).clamp(-SPAN_MAX, SPAN_MAX));
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let sample = |t: f32| bilinear(cx + dir_x * t, cy + dir_y * t);
+                let near = (sample(1.0 / 3.0 - 0.5) + sample(2.0 / 3.0 - 0.5)) * 0.5;
+                let far = near * 0.5 + (sample(-0.5) + sample(0.5)) * 0.25;
+                let far_luma = luma_of(far);
+                out.push(pack(if far_luma < lo || far_luma > hi { near } else { far }));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fxaa_matches_the_plain_version_bit_for_bit() {
+        // Noise with hard edges, at sizes that leave short last bands and one-pixel sides.
+        let mut seed = 12345u32;
+        for (w, h) in [(37, 23), (1, 9), (9, 1), (64, 64), (5, 2)] {
+            let img: Vec<u32> = (0..w * h)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    if seed >> 31 == 1 {
+                        seed >> 8
+                    } else {
+                        0x102030
+                    }
+                })
+                .collect();
+            for threads in [1, 3, 16] {
+                let mut dst = vec![0; w * h];
+                fxaa(&img, &mut dst, w, h, threads);
+                assert_eq!(dst, reference(&img, w, h), "{w}x{h}, {threads} threads");
+            }
+        }
     }
 
     #[test]
