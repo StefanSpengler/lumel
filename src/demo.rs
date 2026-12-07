@@ -1,13 +1,16 @@
 //! The built-in worlds and their cameras, used by the app and the tests: the
-//! small demo world, and the stress world (thousands of objects, to see how
-//! the renderers cope with a game-sized scene). Change them only in this file.
+//! small demo world (the level file `levels/demo.lvl`, built into the
+//! program), and the stress world (thousands of objects, made in code, to see
+//! how the renderers cope with a game-sized scene).
 
 use crate::camera::Camera;
 use crate::control::script::WorldTag;
+use crate::level::{self, Level};
 use crate::math::Vec3;
 use crate::mesh::Mesh;
 use crate::scene::{Material, Object, Scene};
 use std::f32::consts::TAU;
+use std::path::Path;
 
 /// The point the demo cameras look at.
 pub const LOOK_AT: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -164,58 +167,32 @@ fn unit(n: u32, salt: u32) -> f32 {
     (hash(n, salt) >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// Builds the demo world. `extra` is an optional loaded model shown up front.
-///
-/// Layout, seen from [`default_camera`] (at z = 9.5, looking towards -z):
-/// a row of objects along x from -3.4 to 3.4 around z = 0 (cube, red sphere
-/// at the centre of the view, gold ring), a chrome ball at (1.6, 1.9), the
-/// extra model at (-1.4, 2.4), ten pillars on a circle of radius 11, and the
-/// floor. Open floor that is still in view: x from -6 to 6 with z from 3 to 6,
-/// and x beyond +-5 with z from -2 to 2.
+/// The demo world as a level file, built into the program so it runs alone.
+pub const DEMO_LEVEL: &str = include_str!("../levels/demo.lvl");
+
+/// The demo level, read from [`DEMO_LEVEL`]. A test keeps it free of problems.
+pub fn demo_level() -> Level {
+    let (level, problems) = level::parse(DEMO_LEVEL);
+    assert!(problems.is_empty(), "levels/demo.lvl has problems: {problems:?}");
+    level
+}
+
+/// Builds the demo world from `levels/demo.lvl` (its comments describe the
+/// layout). `extra` is an optional loaded model, shown up front at
+/// (-1.4, 1.3, 2.4) just before the floor, which stays last.
 pub fn build_scene(extra: Option<Mesh>) -> Scene {
-    let mut s = Scene::default();
-    let cube = s.add_mesh(Mesh::cube(1.0));
-    let sphere = s.add_mesh(Mesh::uv_sphere(1.0, 32, 64));
-    let torus = s.add_mesh(Mesh::torus(1.0, 0.35, 64, 32));
-    let floor = s.add_mesh(Mesh::grid(120.0, 48));
-
-    let orange = Material::shiny(Vec3::new(0.85, 0.28, 0.05), 0.4, 40.0);
-    let red = Material::shiny(Vec3::new(0.62, 0.03, 0.05), 1.2, 120.0).reflective(0.06);
-    let gold = Material::shiny(Vec3::new(0.95, 0.58, 0.1), 1.5, 60.0).reflective(0.18);
-    let chrome = Material::shiny(Vec3::splat(0.05), 2.0, 200.0).reflective(0.75);
-    let stone = Material::shiny(Vec3::new(0.45, 0.46, 0.5), 0.1, 16.0);
-    let floor_material =
-        Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
-
-    s.add(
-        Object::new(cube, orange).named("orange cube").at(-3.4, 1.6, 0.0).scaled(1.6, 1.6, 1.6).spinning(0.5, 0.8, 0.0),
-    );
-    s.add(Object::new(sphere, red).named("red sphere").at(0.0, 1.2, -1.8).scaled(1.2, 1.2, 1.2));
-    s.add(Object::new(torus, gold).named("gold ring").at(3.4, 1.6, 0.0).spinning(0.9, 0.3, 0.0));
-    s.add(Object::new(sphere, chrome).named("chrome ball").at(1.6, 0.55, 1.9).scaled(0.55, 0.55, 0.55));
-
-    for i in 0..10 {
-        let a = i as f32 / 10.0 * TAU;
-        let (x, z) = (a.cos() * 11.0, a.sin() * 11.0);
-        let pillar = Object::new(cube, stone).named(&format!("pillar {i}"));
-        s.add(pillar.at(x, 2.0, z).scaled(0.9, 4.0, 0.9).rotated(0.0, -a, 0.0));
-        let top =
-            Object::new(cube, Material::shiny(rainbow(i as f32 / 10.0), 0.6, 48.0)).named(&format!("pillar {i} top"));
-        s.add(top.at(x, 4.6, z).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.2, 0.0));
-    }
-
+    let mut s = demo_level().build(Path::new(".")).expect("the demo level loads no files");
     if let Some(mesh) = extra {
+        let floor = s.objects.pop().expect("the demo world ends with its floor");
         let id = s.add_mesh(mesh.fit(2.2));
         let blue = Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0);
         s.add(Object::new(id, blue).named("loaded model").at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
+        s.objects.push(floor);
     }
-
-    // The floor stays last (see `Scene::objects`). Add new objects above this line.
-    s.add(Object::new(floor, floor_material).named("floor").no_shadow());
     s
 }
 
-/// Where the app and `shot` look from unless told otherwise.
+/// Where the app and `shot` look from unless told otherwise (the demo level's start).
 pub fn default_camera() -> Camera {
     Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(LOOK_AT)
 }
@@ -227,18 +204,83 @@ pub fn orbit_camera(time: f32) -> Camera {
     Camera::new(Vec3::new(angle.sin() * 10.0, 3.2, angle.cos() * 10.0)).looking_at(LOOK_AT)
 }
 
-/// A bright color around the color wheel (`t` from 0 to 1).
-fn rainbow(t: f32) -> Vec3 {
-    let channel = |offset: f32| {
-        let x = ((t + offset) * TAU).cos() * 0.5 + 0.5;
-        0.04 + 0.8 * x * x
-    };
-    Vec3::new(channel(0.0), channel(-1.0 / 3.0), channel(-2.0 / 3.0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The demo world as the code built it before it became a level file.
+    fn reference_demo(extra: Option<Mesh>) -> Scene {
+        let rainbow = |t: f32| {
+            let channel = |offset: f32| {
+                let x = ((t + offset) * TAU).cos() * 0.5 + 0.5;
+                0.04 + 0.8 * x * x
+            };
+            Vec3::new(channel(0.0), channel(-1.0 / 3.0), channel(-2.0 / 3.0))
+        };
+        let mut s = Scene::default();
+        let cube = s.add_mesh(Mesh::cube(1.0));
+        let sphere = s.add_mesh(Mesh::uv_sphere(1.0, 32, 64));
+        let torus = s.add_mesh(Mesh::torus(1.0, 0.35, 64, 32));
+        let floor = s.add_mesh(Mesh::grid(120.0, 48));
+        let stone = Material::shiny(Vec3::new(0.45, 0.46, 0.5), 0.1, 16.0);
+        let orange = Material::shiny(Vec3::new(0.85, 0.28, 0.05), 0.4, 40.0);
+        s.add(
+            Object::new(cube, orange)
+                .named("orange cube")
+                .at(-3.4, 1.6, 0.0)
+                .scaled(1.6, 1.6, 1.6)
+                .spinning(0.5, 0.8, 0.0),
+        );
+        let red = Material::shiny(Vec3::new(0.62, 0.03, 0.05), 1.2, 120.0).reflective(0.06);
+        s.add(Object::new(sphere, red).named("red sphere").at(0.0, 1.2, -1.8).scaled(1.2, 1.2, 1.2));
+        let gold = Material::shiny(Vec3::new(0.95, 0.58, 0.1), 1.5, 60.0).reflective(0.18);
+        s.add(Object::new(torus, gold).named("gold ring").at(3.4, 1.6, 0.0).spinning(0.9, 0.3, 0.0));
+        let chrome = Material::shiny(Vec3::splat(0.05), 2.0, 200.0).reflective(0.75);
+        s.add(Object::new(sphere, chrome).named("chrome ball").at(1.6, 0.55, 1.9).scaled(0.55, 0.55, 0.55));
+        for i in 0..10 {
+            let a = i as f32 / 10.0 * TAU;
+            let (x, z) = (a.cos() * 11.0, a.sin() * 11.0);
+            let pillar = Object::new(cube, stone).named(&format!("pillar {i}"));
+            s.add(pillar.at(x, 2.0, z).scaled(0.9, 4.0, 0.9).rotated(0.0, -a, 0.0));
+            let top = Material::shiny(rainbow(i as f32 / 10.0), 0.6, 48.0);
+            let top = Object::new(cube, top).named(&format!("pillar {i} top"));
+            s.add(top.at(x, 4.6, z).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.2, 0.0));
+        }
+        if let Some(mesh) = extra {
+            let id = s.add_mesh(mesh.fit(2.2));
+            let blue = Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0);
+            s.add(Object::new(id, blue).named("loaded model").at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
+        }
+        let floor_material =
+            Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
+        s.add(Object::new(floor, floor_material).named("floor").no_shadow());
+        s
+    }
+
+    #[test]
+    fn the_demo_level_builds_exactly_the_world_the_code_built() {
+        let model = Mesh::uv_sphere(0.3, 4, 8);
+        for extra in [None, Some(model)] {
+            let (old, new) = (reference_demo(extra.clone()), build_scene(extra));
+            assert_eq!(old.objects.len(), new.objects.len());
+            let positions = |s: &Scene| -> Vec<Vec<Vec3>> {
+                s.meshes().iter().map(|m| m.vertices.iter().map(|v| v.pos).collect()).collect()
+            };
+            assert!(positions(&old) == positions(&new), "the same meshes in the same order");
+            for (a, b) in old.objects.iter().zip(&new.objects) {
+                // -0 and 0 count as equal here: a turn of -0 draws the same as none.
+                let same = (a.name == b.name && a.mesh == b.mesh && a.material == b.material)
+                    && (a.position == b.position && a.rotation == b.rotation)
+                    && (a.scale == b.scale && a.spin == b.spin && a.casts_shadow == b.casts_shadow);
+                assert!(same, "{a:?}\n{b:?}");
+            }
+        }
+        let level = demo_level();
+        assert_eq!(level.start_camera(), default_camera());
+        assert_eq!(level.look_at(), LOOK_AT);
+        let file = DEMO_LEVEL.replace("\r\n", "\n"); // however git checked it out
+        assert_eq!(level.to_text(), file, "the built-in file is saved in the fixed order");
+    }
 
     #[test]
     fn the_stress_world_is_the_same_every_time_and_mostly_out_of_view() {
