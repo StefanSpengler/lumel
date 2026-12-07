@@ -16,15 +16,15 @@ use super::*;
 
 /// A mono sine at 48 kHz.
 pub fn tone(hz: f64, frames: usize, amplitude: f64) -> Sound {
-    let samples = (0..frames)
+    let samples: Vec<f32> = (0..frames)
         .map(|i| (amplitude * maths::sin(std::f64::consts::TAU * hz * i as f64 / RATE as f64)) as f32)
         .collect();
-    Sound { channels: 1, samples }
+    Sound { channels: 1, samples: samples.into() }
 }
 
 /// A mono sound holding one value.
 pub fn level(value: f32, frames: usize) -> Sound {
-    Sound { channels: 1, samples: vec![value; frames] }
+    Sound { channels: 1, samples: vec![value; frames].into() }
 }
 
 /// 64-bit FNV-1a over the samples' bits.

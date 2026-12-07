@@ -55,11 +55,12 @@ pub const STEP: u64 = 800;
 pub const BLOCK: usize = 800;
 
 /// A sound ready to play: 48 kHz, one or two channels, samples interleaved
-/// (left, right) in -1..1.
+/// (left, right) in -1..1. The samples are shared: copying a sound (or a
+/// bank of them) copies no samples.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sound {
     pub channels: u8,
-    pub samples: Vec<f32>,
+    pub samples: std::sync::Arc<[f32]>,
 }
 
 impl Sound {
@@ -72,7 +73,7 @@ impl Sound {
 /// Reads a WAV or QOA file (told apart by its first bytes) and brings it to 48 kHz.
 pub fn load(bytes: &[u8]) -> Result<Sound, String> {
     let (rate, channels, samples) = if bytes.starts_with(b"qoaf") { decode_qoa(bytes)? } else { decode_wav(bytes)? };
-    Ok(Sound { channels, samples: resample(&samples, channels, rate)? })
+    Ok(Sound { channels, samples: resample(&samples, channels, rate)?.into() })
 }
 
 /// Renders a whole event list offline: `frames` sample frames of stereo,

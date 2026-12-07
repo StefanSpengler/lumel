@@ -172,3 +172,20 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
     assert_eq!(sound.recording.as_deref(), Some(&offline[..]));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn growing_a_bank_the_device_holds_copies_no_samples() {
+    let (dir, level) = setup("grow");
+    let mut sound = GameSound::new();
+    sound.load(Some((&level, &dir)), &Ui::default());
+    let device = sound.bank().clone(); // the device thread's copy
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
+    assert!(sound.reload());
+    let grown = sound.bank();
+    assert!(!std::sync::Arc::ptr_eq(&device, grown) && grown.sounds.len() == device.sounds.len() + 1);
+    for (old, new) in device.sounds.iter().zip(&grown.sounds) {
+        assert!(std::sync::Arc::ptr_eq(&old.samples, &new.samples), "the same samples, not a copy");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -186,7 +186,9 @@ impl GameSound {
         CueId(self.bank.cues.len() as u32 - 1)
     }
 
-    /// The bank, to add to (a copy if the device still has the old one).
+    /// The bank, to add to: a new list if the device still has the old one,
+    /// sharing every sound's samples (nothing big is copied, or freed on the
+    /// device's thread when it lets the old list go).
     fn grow(&mut self) -> &mut Bank {
         self.bank_version += 1;
         Arc::make_mut(&mut self.bank)
@@ -206,7 +208,7 @@ impl GameSound {
     fn read(&mut self, path: &Path) -> SoundId {
         let sound = std::fs::read(path).ok().and_then(|b| crate::audio::load(&b).ok());
         let bank = self.grow();
-        bank.sounds.push(sound.unwrap_or(Sound { channels: 1, samples: Vec::new() }));
+        bank.sounds.push(sound.unwrap_or(Sound { channels: 1, samples: Vec::new().into() }));
         SoundId(bank.sounds.len() as u32 - 1)
     }
 

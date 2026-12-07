@@ -79,7 +79,7 @@ fn qoa_round_trips_closely() {
     for i in 0..12_000 {
         both.extend([left.samples[i], right.samples[i]]);
     }
-    let input = pcm(&Sound { channels: 2, samples: both });
+    let input = pcm(&Sound { channels: 2, samples: both.into() });
     let file = encode_qoa(&input, 2, 44_100);
     assert_eq!(file.len(), 8 + 3 * (8 + 32) + 8 * 2 * (256 + 256 + 88));
     let (rate, ch, out) = decode_qoa(&file).unwrap();

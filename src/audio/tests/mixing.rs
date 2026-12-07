@@ -216,7 +216,7 @@ fn three_d_sounds_pan_and_fade_with_distance() {
 
 #[test]
 fn bad_names_and_values_are_refused_or_tamed() {
-    let b = bank(vec![level(0.5, 100), Sound { channels: 1, samples: vec![] }]);
+    let b = bank(vec![level(0.5, 100), Sound { channels: 1, samples: vec![].into() }]);
     let mut m = Mixer::new(MixerSettings::default());
     let mut out = vec![0.0; BLOCK * 2];
     let mut wild = Play::new(VoiceId(1), Source::Cue(CueId(0)));
