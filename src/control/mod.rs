@@ -7,6 +7,7 @@
 //! `walking` the walk mode's body, which G switches to.
 
 pub mod expect;
+pub mod help;
 pub mod motion;
 mod record;
 pub mod script;

@@ -1,0 +1,175 @@
+//! `lumel help script`: every line an input script (`lumel play`) can have,
+//! from the same words the parser reads (tests below prove the two match).
+
+use crate::help::{line, Section};
+
+/// The notes above the tables.
+pub const NOTES: &str = "\
+An input script says what is held, turned and pressed, frame by frame (60 frames a second);
+`lumel play SCRIPT` runs it, checks its expect lines and the camera path, and the window's R
+records one. `#` starts a comment (a `#` right before a digit is part of a name: `coin #3`).
+Start lines go at the top, before the first frame. A press, mouse, click or ui-size lands on the
+next frame, so a wait, hold or turn line must follow it. Angles are degrees, kept to thousandths.";
+
+/// Lines that set up the start (before the first frame).
+pub const START: Section = Section {
+    title: "Start lines (at the top)",
+    lines: &[
+        line(
+            "world",
+            "world demo | world stress N | world textured N",
+            "the built-in world it runs in (N objects, 1 to 1000000; default demo)",
+            "world stress 500",
+        ),
+        line(
+            "level",
+            "level FILE.lvl [FINGERPRINT]",
+            "or the level it runs in, relative to the script; recordings add the level's fingerprint (16 hex \
+             digits) and play refuses a level changed since",
+            "level coins.lvl",
+        ),
+        line("camera", "camera X Y Z YAW PITCH", "where the camera starts", "camera 0 1.6 8 0 -10"),
+        line("time", "time SECONDS", "the animation time at the start", "time 2.5"),
+        line("paused", "paused", "start with the world paused", "paused"),
+        line("mode", "mode walk|fly", "start walking or flying (default: the level's player line)", "mode walk"),
+        line(
+            "walk-state",
+            "walk-state VX VY VZ ground|air COYOTE BUFFER held|free ON|- PX PY PZ SX SY SZ|-",
+            "the walking body's exact state: velocity, on the ground, coyote and buffer steps left, jump held, \
+             the object slot it stands on, its platform's velocity, the last safe place (recordings; needs \
+             mode walk)",
+            "walk-state 0 0 0 ground 0 0 free - 0 0 0 -",
+        ),
+        line("view", "view lit|depth|normals|shadow|objects", "start in this view", "view depth"),
+        line("shadows", "shadows on|off", "start with shadows on or off", "shadows off"),
+        line("antialias", "antialias on|off", "start with anti-aliasing on or off", "antialias off"),
+        line("boxes", "boxes on|off", "start with object boxes on or off", "boxes on"),
+        line("ui", "ui FILE.ui", "also run this UI file, relative to the script", "ui hud.ui"),
+        line("ui-state", "ui-state ...", "the UI's state at the start (recordings write it)", "ui-state shown menu"),
+    ],
+};
+
+/// Lines that make frames or land on the next one.
+pub const FRAMES: Section = Section {
+    title: "Frame lines",
+    lines: &[
+        line("wait", "wait N", "nothing held for N frames (above 0; a script is at most one hour)", "wait 60"),
+        line(
+            "hold",
+            "hold KEY... N | hold KEY... turn RIGHT UP N",
+            "keys held for N frames (W A S D Space Q Shift Up Down Left Right), turning too if asked",
+            "hold W Shift 30",
+        ),
+        line("turn", "turn RIGHT UP N", "turn by these degrees, spread evenly over N frames", "turn 90 -10 30"),
+        line(
+            "press",
+            "press KEY",
+            "on the next frame: F shadows, T anti-aliasing, V view, B boxes, P pause, G walk or fly; or a menu \
+             key: up down left right enter (or space) escape click",
+            "press G",
+        ),
+        line("mouse", "mouse X Y", "the mouse moves to pixel X Y on the next frame (menus: hover)", "mouse 640 360"),
+        line("click", "click PATH", "on the next frame, click the middle of the UI element PATH", "click menu/play"),
+        line(
+            "ui-size",
+            "ui-size W H",
+            "the window was resized to W by H pixels on the next frame (recordings write it)",
+            "ui-size 1920 1080",
+        ),
+        line(
+            "use-camera",
+            "use-camera NAME",
+            "the level's camera NAME goes live at the next frame (blending as the level says)",
+            "use-camera follow",
+        ),
+        line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
+    ],
+};
+
+/// The words after `expect`.
+pub const EXPECT: Section = Section {
+    title: "Checks (after expect; play exits 1 naming the step when one fails)",
+    lines: &[
+        line("score", "score N", "the score is N", "expect score 3"),
+        line(
+            "gone",
+            "gone NAME",
+            "an object called NAME was in the world and is gone (a name none ever had fails)",
+            "expect gone coin #2",
+        ),
+        line("exists", "exists NAME", "an object called NAME is alive", "expect exists door"),
+        line("at-start", "at-start", "the camera is at the level's start (after a kill, say)", "expect at-start"),
+        line("on-ground", "on-ground", "the walking body stands on something", "expect on-ground"),
+        line("in-air", "in-air", "the walking body stands on nothing (or the player flies)", "expect in-air"),
+        line(
+            "near",
+            "near NAME R",
+            "the eyes are within R metres of NAME's exact shape (its solid shape, or its turned box)",
+            "expect near red door 1.5",
+        ),
+        line("standing-on", "standing-on NAME", "the walking body stands on NAME", "expect standing-on lift"),
+        line("focus", "focus PATH", "the UI button PATH has the focus", "expect focus menu/play"),
+        line("visible", "visible PATH", "the UI screen or element PATH is shown", "expect visible pause"),
+        line("hidden", "hidden PATH", "the UI screen or element PATH is not shown", "expect hidden pause"),
+        line(
+            "text",
+            "text PATH \"TEXT\"",
+            "the UI element PATH shows TEXT (values filled in; runs of spaces read as one)",
+            "expect text hud/score \"Score: 3\"",
+        ),
+        line(
+            "sound",
+            "sound CUE [within N]",
+            "the cue started in this step, or in the last N steps (1 to 3600)",
+            "expect sound coin within 30",
+        ),
+        line("silent", "silent", "no voice is playing", "expect silent"),
+        line("camera", "camera NAME", "the level's camera NAME is the live one", "expect camera follow"),
+        line(
+            "camera-distance",
+            "camera-distance MIN MAX",
+            "the live camera is MIN to MAX metres from its target (after any pull-in by walls)",
+            "expect camera-distance 1.5 4",
+        ),
+        line(
+            "target-visible",
+            "target-visible",
+            "nothing solid (and not see-through) is between the live camera and its target",
+            "expect target-visible",
+        ),
+    ],
+};
+
+/// The whole `lumel help script` text.
+pub fn text() -> String {
+    crate::help::text("Input scripts (lumel play)", NOTES, &[&START, &FRAMES, &EXPECT])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::script::Script;
+    use crate::help::{arms, same_words};
+
+    #[test]
+    fn the_help_lists_every_line_the_parser_reads() {
+        let lines: Vec<&str> = START.lines.iter().chain(FRAMES.lines).map(|l| l.key).collect();
+        same_words("script lines", &lines, &arms(include_str!("script.rs"), "parse"));
+        let checks: Vec<&str> = EXPECT.lines.iter().map(|l| l.key).collect();
+        same_words("expect checks", &checks, &arms(include_str!("expect.rs"), "parse"));
+    }
+
+    #[test]
+    fn every_example_reads_without_an_error() {
+        for l in START.lines {
+            let walk = if l.key == "walk-state" { "mode walk\n" } else { "" };
+            let text = format!("{walk}{}\nwait 1\n", l.example);
+            assert!(Script::parse(&text).is_ok(), "{text}: {:?}", Script::parse(&text));
+        }
+        for l in FRAMES.lines.iter().chain(EXPECT.lines) {
+            let text = format!("wait 1\n{}\nwait 1\n", l.example);
+            assert!(Script::parse(&text).is_ok(), "{text}: {:?}", Script::parse(&text));
+            assert!(l.example.split(' ').any(|w| w == l.key), "{} shows {}", l.example, l.key);
+        }
+    }
+}

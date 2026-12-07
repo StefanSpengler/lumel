@@ -33,6 +33,46 @@ pub struct CueLine {
 pub const USAGE: &str = "sound NAME FILE.wav [volume V] [pitch LO HI] [priority N] [copies N] \
                          [bus master|music|effects|ui] [3d [REF MAX]] [loop]";
 
+/// The options after a `sound` line's files, for `lumel help` (tests prove
+/// they match [`read_cue`]).
+pub const HELP: crate::help::Section = crate::help::Section {
+    title: "Sound options (after a sound line's files, in any order, each at most once)",
+    lines: &[
+        crate::help::line("volume", "volume V", "0 to 4 (default 1)", "sound hit hit.wav volume 0.5"),
+        crate::help::line(
+            "pitch",
+            "pitch P | pitch LO HI",
+            "0.25 to 4, or a range picked per play (default 1)",
+            "sound hit hit.wav pitch 0.9 1.1",
+        ),
+        crate::help::line(
+            "priority",
+            "priority N",
+            "0 to 255, higher wins a voice (default 128)",
+            "sound hit hit.wav priority 200",
+        ),
+        crate::help::line(
+            "copies",
+            "copies N",
+            "at most N playing at once, 0 to 64 (default 0: no limit)",
+            "sound hit hit.wav copies 4",
+        ),
+        crate::help::line(
+            "bus",
+            "bus master|music|effects|ui",
+            "the volume group it plays in (default effects)",
+            "sound theme theme.qoa bus music",
+        ),
+        crate::help::line(
+            "3d",
+            "3d | 3d REF MAX",
+            "sounds from where it plays: full volume to REF m, quieter to MAX m (default 1 and 50; 0.01 to 10000); else flat",
+            "sound engine engine.wav 3d 2 40",
+        ),
+        crate::help::line("loop", "loop", "plays again from the start when it ends", "sound engine engine.wav loop"),
+    ],
+};
+
 fn bad(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> CueBad {
     (kind, what.into(), fix.into())
 }

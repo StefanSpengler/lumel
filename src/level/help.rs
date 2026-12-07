@@ -1,0 +1,285 @@
+//! `lumel help level`: every line a level file can have, from the same
+//! words the parser reads (tests below prove the two match).
+
+use crate::help::{line, Section};
+
+/// The notes above the tables.
+pub const NOTES: &str = "\
+A level is plain text: one line each, `#` starts a comment (a `#` right before a digit is part of
+a name: `coin #3`). Keywords and words like on/off ignore case; names are unique in any case.
+File lines go above the first object; then `camera NAME` blocks (their lines follow), then
+`object NAME` blocks (their lines follow, each keyword once except trigger). `lumel check FILE`
+lists every problem with its line and a fix; `lumel format FILE` saves it in the fixed order.
+Distances are metres, angles degrees, positions within 100000 of the centre.";
+
+/// The lines above the first object.
+pub const FILE: Section = Section {
+    title: "File lines",
+    lines: &[
+        line("lumel", "lumel level 1", "the header with the format's version, always the first line", "lumel level 1"),
+        line(
+            "start",
+            "start X Y Z YAW PITCH | start X Y Z look X Y Z",
+            "where the camera starts (pitch within 85 degrees), or looking at a point",
+            "start 0 1.6 8 0 -10",
+        ),
+        line("player", "player walk|fly", "how the player moves unless a script says (default fly)", "player walk"),
+        line("ui", "ui FILE.ui", "a UI file (menus, HUD) relative to the level; any number", "ui hud.ui"),
+        line(
+            "sound",
+            "sound NAME FILE.wav|FILE.qoa... [OPTIONS]",
+            "a sound cue, files relative to the level (several: one picked per play); options below",
+            "sound chime chime.wav pitch 0.9 1.1",
+        ),
+        line("music", "music CUE", "the cue the level plays as music, once", "music coin"),
+        line(
+            "mouse",
+            "mouse DEGREES [invert-y]",
+            "degrees the view turns per mouse count, above 0 to 100 (default about 0.29)",
+            "mouse 0.2 invert-y",
+        ),
+        line(
+            "blend",
+            "blend SECONDS | blend FROM TO SECONDS",
+            "how long a switch between cameras takes, 0 to 60 (default 0.5; 0 cuts); FROM/TO name cameras \
+             or * for any, the most specific rule wins",
+            "blend follow * 1",
+        ),
+        line(
+            "camera",
+            "camera NAME",
+            "starts a camera block (one-word name); the live camera is the highest priority, ties the first",
+            "camera room",
+        ),
+        line(
+            "object",
+            "object NAME",
+            "starts an object block; the name may have spaces but not be only digits",
+            "object red ball",
+        ),
+    ],
+};
+
+/// The lines of a `camera NAME` block.
+pub const CAMERA: Section = Section {
+    title: "Camera lines (inside camera NAME; check warns about lines the mode doesn't use)",
+    lines: &[
+        line(
+            "mode",
+            "mode first-person|orbit|fixed|top-down",
+            "required: at the eyes, behind the target, standing still, or an orbit looking down",
+            "mode orbit",
+        ),
+        line("target", "target player|NAME", "what orbit and top-down follow (default player)", "target player"),
+        line("at", "at X Y Z", "where a fixed camera stands (fixed: required)", "at 0 5 10"),
+        line("look", "look X Y Z", "the point a fixed camera looks at (fixed: this or look-at)", "look 0 0 0"),
+        line("look-at", "look-at NAME", "the object whose centre a fixed camera looks at", "look-at door"),
+        line("distance", "distance D", "metres behind the pivot, 0 to 1000 (default 4; top-down 12)", "distance 5"),
+        line("height", "height H", "pivot above the target's feet, -100 to 100 (default 1.6)", "height 1.8"),
+        line("shoulder", "shoulder S", "metres to the side, -100 to 100 (default 0)", "shoulder 0.5"),
+        line(
+            "pitch",
+            "pitch [START] MIN MAX",
+            "look limits in degrees, within 85 (default orbit -70 to 70; top-down a fixed -60); START is set \
+             on going live",
+            "pitch -10 -60 60",
+        ),
+        line("fov", "fov DEGREES", "vertical field of view, 1 to 170 (default 60)", "fov 70"),
+        line(
+            "smooth",
+            "smooth HALF-LIFE",
+            "seconds the pivot takes to close half the gap, 0 to 10 (default 0: exact)",
+            "smooth 0.1",
+        ),
+        line(
+            "collide",
+            "collide RADIUS",
+            "ball swept for walls, 0 to 10 (default 0.2; fixed 0; 0 never pulls in)",
+            "collide 0.3",
+        ),
+        line("ease-out", "ease-out SECONDS", "time to move back out after a wall, 0 to 60 (default 0.5)", "ease-out 1"),
+        line("hold", "hold SECONDS", "time held in after a wall goes, 0 to 60 (default 0.2)", "hold 0.3"),
+        line(
+            "fade-near",
+            "fade-near METRES",
+            "the player's body hides when the view is this close, 0 to 100 (default 0.4)",
+            "fade-near 0.5",
+        ),
+        line(
+            "priority",
+            "priority N",
+            "whole number within 1000000; the highest starts live (default 0)",
+            "priority 2",
+        ),
+    ],
+};
+
+/// The lines of an `object NAME` block.
+pub const OBJECT: Section = Section {
+    title: "Object lines (inside object NAME; looks and places first, then parts from spin on)",
+    lines: &[
+        line("shape", "shape SHAPE", "what it looks like (shapes below); without one it is not drawn", "shape box"),
+        line("at", "at X Y Z", "its centre", "at 0 1 -2"),
+        line("size", "size S | size X Y Z", "scale, above 0 to 10000 (a box is 1 m a side)", "size 2 1 2"),
+        line("turn", "turn X Y Z", "rotation in degrees about X, Y and Z", "turn 0 45 0"),
+        line("color", "color R G B", "base color, each 0 to 1 (multiplies a texture)", "color 1 0.2 0.2"),
+        line(
+            "checker",
+            "checker R G B R G B TILE",
+            "world-space checkerboard of two colors, TILE metres a square (above 0 to 10000); not with \
+             color or texture",
+            "checker 1 1 1 0.2 0.2 0.2 1",
+        ),
+        line(
+            "texture",
+            "texture FILE.png",
+            "an image relative to the level (each side at most 4096); missing: a magenta checker and a warning",
+            "texture bricks.png",
+        ),
+        line(
+            "tile",
+            "tile N | tile U V",
+            "how often the texture repeats per metre (or per UV unit), above 0 to 10000 (default 1)",
+            "tile 2",
+        ),
+        line(
+            "shiny",
+            "shiny STRENGTH POWER",
+            "the sun's highlight: strength 0 to 100, power 1 to 10000",
+            "shiny 0.5 32",
+        ),
+        line("reflect", "reflect AMOUNT", "how much it mirrors the sky, 0 to 1", "reflect 0.3"),
+        line("shadow", "shadow on|off", "whether it casts a shadow (default on)", "shadow off"),
+        line(
+            "solid",
+            "solid off|box",
+            "not solid, or solid as its turned box (default: boxes, balls, grids, models solid; rings, \
+             collectibles, templates not)",
+            "solid off",
+        ),
+        line("see-through", "see-through", "cameras look through it and never pull in for it", "see-through"),
+        line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
+        line(
+            "mover",
+            "mover X Y Z SECONDS [waiting]",
+            "slides to X Y Z and back, SECONDS each way (above 0 to 3600); waiting: once, when a trigger \
+             starts it",
+            "mover 0 3 -2 2",
+        ),
+        line("collectible", "collectible", "touching it scores 1 and removes it", "collectible"),
+        line("kill", "kill", "touching it sends the player back to the start (score kept)", "kill"),
+        line(
+            "trigger",
+            "trigger start|stop|remove NAME | trigger camera CAMERA",
+            "touching it starts or stops NAME's mover, removes NAME, or makes CAMERA live; repeatable",
+            "trigger remove door",
+        ),
+        line(
+            "spawner",
+            "spawner SECONDS MAX NAME",
+            "every SECONDS (above 0 to 3600) a copy of the template NAME (\"NAME #N\"), at most MAX (1 to 1000) alive",
+            "spawner 2 5 door",
+        ),
+        line("template", "template", "not drawn or touched itself; spawners copy it", "template"),
+        line(
+            "sound",
+            "sound CUE",
+            "the cue played at the object when a collectible, kill or trigger is touched",
+            "sound coin",
+        ),
+        line(
+            "emitter",
+            "emitter CUE",
+            "a cue that plays from the object, following it, while it lives",
+            "emitter coin",
+        ),
+    ],
+};
+
+/// The words after `shape`.
+pub const SHAPES: Section = Section {
+    title: "Shapes (after shape)",
+    lines: &[
+        line("box", "box", "a cube, 1 m a side", "shape box"),
+        line(
+            "ball",
+            "ball [RINGS SEGMENTS]",
+            "a ball of radius 1; detail rings 2 to 512, segments 3 to 1024 (default 32 64)",
+            "shape ball 16 32",
+        ),
+        line(
+            "ring",
+            "ring [THICKNESS [RINGS SIDES]]",
+            "a ring of radius 1, thickness above 0 below 1 (default 0.35); detail 3 to 1024 each (default 64 32)",
+            "shape ring 0.2",
+        ),
+        line(
+            "grid",
+            "grid REACH CELLS",
+            "a flat grid reaching REACH m each way (above 0 to 100000), CELLS 1 to 1024 a side",
+            "shape grid 10 20",
+        ),
+        line(
+            "model",
+            "model FILE.obj",
+            "an .obj file relative to the level, fitted to 1 m on its longest side",
+            "shape model ship.obj",
+        ),
+    ],
+};
+
+/// The whole `lumel help level` text.
+pub fn text() -> String {
+    crate::help::text("Level files (.lvl)", NOTES, &[&FILE, &CAMERA, &OBJECT, &SHAPES, &crate::audio::CUE_HELP])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::help::{arms, same_words};
+
+    fn keys(section: &Section) -> Vec<&'static str> {
+        section.lines.iter().map(|l| l.key).collect()
+    }
+
+    #[test]
+    fn the_help_lists_every_line_the_parser_reads() {
+        same_words("file lines", &keys(&FILE), &arms(include_str!("parse.rs"), "content"));
+        same_words("camera lines", &keys(&CAMERA), &arms(include_str!("camera.rs"), "camera_prop"));
+        same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
+        same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
+        let saved: Vec<String> = crate::level::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        same_words("object keywords", &keys(&OBJECT), &saved);
+        let saved: Vec<String> = crate::level::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        same_words("camera keywords", &keys(&CAMERA), &saved);
+    }
+
+    /// A level with every name the examples use, the example on its last line.
+    fn with(section: &Section, example: &str) -> String {
+        let head = "lumel level 1\nsound coin coin.wav\ncamera follow\nmode orbit\n";
+        let tail = "object door\nshape box\n";
+        let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
+        match section.title {
+            t if t == FILE.title && example.starts_with("lumel") => example.to_string(),
+            t if t == FILE.title && example.starts_with("camera") => format!("{head}{example}\nmode orbit\n{tail}"),
+            t if t == FILE.title => format!("{head}{example}\n{tail}"),
+            t if t == CAMERA.title => format!("{head}camera other\n{mode}{example}\n{tail}"),
+            _ => format!("{head}{tail}object thing\n{example}\n"),
+        }
+    }
+
+    #[test]
+    fn every_example_reads_without_an_error() {
+        for section in [&FILE, &CAMERA, &OBJECT, &SHAPES] {
+            for l in section.lines {
+                assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
+                assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);
+                let text = with(section, l.example);
+                let (_, problems) = crate::level::parse(&text);
+                let errors: Vec<_> = problems.iter().filter(|p| p.error).collect();
+                assert!(errors.is_empty(), "{:?} in\n{text}\n{errors:?}", l.example);
+            }
+        }
+        assert!(text().contains("Sound options"), "the shared sound options are in the level's help");
+    }
+}

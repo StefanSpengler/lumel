@@ -52,6 +52,7 @@ pub mod framing;
 pub mod game;
 #[cfg(windows)]
 pub mod gpu;
+pub mod help;
 pub mod level;
 pub mod math;
 pub mod mesh;

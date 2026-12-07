@@ -366,6 +366,21 @@ fn bad_arguments_exit_with_code_2_and_show_usage() {
     assert!(stderr.contains("WIDTHxHEIGHT") && stderr.contains("usage:"), "{stderr}");
 }
 
+#[test]
+fn help_prints_each_file_format() {
+    for (topic, first, line) in [
+        ("level", "Level files (.lvl)", "spawner SECONDS MAX NAME"),
+        ("ui", "UI files (.ui)", "press ACTION"),
+        ("script", "Input scripts (lumel play)", "expect CHECK"),
+    ] {
+        let out = lumel(&["help", topic]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.starts_with(first) && stdout.contains(line), "{topic}: {stdout}");
+    }
+    let out = lumel(&["help", "nope"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
 /// A folder in the temp folder, unique to this test run, removed when dropped.
 struct TempDir(std::path::PathBuf);
 

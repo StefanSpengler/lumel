@@ -84,8 +84,9 @@ fn main() {
 
 fn run(cli: &Cli) -> Result<(), Failure> {
     match &cli.command {
-        Command::Help => {
-            println!("{}", cli::USAGE);
+        Command::Help { topic } => {
+            let text = cli::help_text(topic.as_deref());
+            println!("{}", text.trim_end());
             return Ok(());
         }
         Command::Diff { a, b } => {
@@ -166,7 +167,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             headless::inspect(game.scene(), &mut renderer, &camera, cli.time, cli.pixel, (live, tree), sound)
         }
         Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
-        Command::Help | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
+        Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
             unreachable!("handled above")
         }
     }

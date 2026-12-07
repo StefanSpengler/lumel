@@ -1,0 +1,245 @@
+//! `lumel help ui`: every line a UI file can have, from the same words the
+//! parser reads (tests below prove the two match).
+
+use crate::help::{line, Section};
+
+/// The notes above the tables.
+pub const NOTES: &str = "\
+A UI file is plain text like a level: one line each, `#` starts a comment (not inside a quoted
+label). Fonts and sounds go above the first screen. Each element line starts a block; its path
+`screen/parent/name` is written out, its parent (a screen or panel) comes before it, and names
+are unique within a screen. Sizes are pixels of a 1920x1080 picture; each screen scales them by
+one factor to the real picture. `lumel check FILE.ui` lists every problem with its line and fix.";
+
+/// The lines above and between element blocks.
+pub const FILE: Section = Section {
+    title: "File lines",
+    lines: &[
+        line("lumel", "lumel ui 1", "the header with the format's version, always the first line", "lumel ui 1"),
+        line(
+            "font",
+            "font NAME FILE.ttf",
+            "a font relative to this file, before the first screen (the engine ships none)",
+            "font body body.ttf",
+        ),
+        line(
+            "sound",
+            "sound NAME FILE.wav|FILE.qoa... [OPTIONS]",
+            "a sound cue as in level files, before the first screen; a file's cue names are its own",
+            "sound click click.wav bus ui",
+        ),
+        line("screen", "screen NAME", "a screen: placed on the picture, shown or hidden as a whole", "screen options"),
+        line("panel", "panel SCREEN/.../NAME", "a box that lays out its children", "panel menu/box"),
+        line("text", "text SCREEN/.../NAME", "a line of text", "text menu/heading"),
+        line("button", "button SCREEN/.../NAME", "a text that can be focused and pressed", "button menu/list/go"),
+        line("image", "image SCREEN/.../NAME", "a picture (drawn as its color for now)", "image menu/picture"),
+    ],
+};
+
+/// The lines inside an element block.
+pub const ELEMENT: Section = Section {
+    title: "Element lines (each once, except press and back; check says which elements take which)",
+    lines: &[
+        line(
+            "anchor",
+            "anchor POINT [X Y]",
+            "screen: top-left top top-right left center right bottom-left bottom bottom-right, moved X right \
+             and Y down (default center)",
+            "anchor top-left 24 24",
+        ),
+        line("width", "width W", "any element: fixed width, 0 to 100000 (default: what it needs)", "width 600"),
+        line("height", "height H", "any element: fixed height, 0 to 100000", "height 80"),
+        line("min-width", "min-width W", "any element: at least this wide (content still grows it)", "min-width 400"),
+        line("min-height", "min-height H", "any element: at least this tall", "min-height 60"),
+        line(
+            "scale",
+            "scale height|width",
+            "screen: which side of 1920x1080 it follows (default height)",
+            "scale width",
+        ),
+        line(
+            "input",
+            "input ui|game|both",
+            "screen: who gets the keys while it is on top (default game; both: the menu takes arrows, Enter, Escape)",
+            "input ui",
+        ),
+        line("pause", "pause on|off", "screen: the game step stops while it is shown (default off)", "pause on"),
+        line("shown", "shown", "screen: shown when the game starts", "shown"),
+        line(
+            "back",
+            "back ACTION",
+            "screen: what Escape does, several run in order (default for ui and both screens: back)",
+            "back hide pause",
+        ),
+        line("layout", "layout column|row", "screen, panel: the direction children go (default column)", "layout row"),
+        line(
+            "padding",
+            "padding N | padding V H | padding T R B L",
+            "screen, panel, text, button: room inside the edge, 0 to 100000",
+            "padding 12 24",
+        ),
+        line("gap", "gap N", "screen, panel: room between children, 0 to 100000 (default 0)", "gap 16"),
+        line(
+            "share",
+            "share spare|whole",
+            "screen, panel: growing children split the spare room (default) or the whole length, so grow 1 \
+             children come out equal",
+            "share whole",
+        ),
+        line(
+            "align",
+            "align start|center|end|stretch",
+            "text, button: the text inside it; screen, panel: the children across the layout",
+            "align center",
+        ),
+        line("grow", "grow N", "any element: its share of spare room, 0 to 1000 (default 0)", "grow 1"),
+        line("color", "color R G B [A]", "any element: its fill, each 0 to 1", "color 0.1 0.1 0.2 0.8"),
+        line("focus-color", "focus-color R G B [A]", "button: its fill while focused", "focus-color 0.3 0.3 0.6"),
+        line(
+            "text-color",
+            "text-color R G B [A]",
+            "screen, panel, text, button: the text's color (children inherit it)",
+            "text-color 1 1 1",
+        ),
+        line("font", "font NAME", "screen, panel, text, button: a font line's name (children inherit it)", "font main"),
+        line(
+            "size",
+            "size PX",
+            "screen, panel, text, button: text size at 1920x1080, above 0 to 1000 (children inherit it)",
+            "size 48",
+        ),
+        line(
+            "label",
+            "label \"TEXT\"",
+            "text, button: the text; values in braces (below) are filled in while it runs",
+            "label \"Score: {score}\"",
+        ),
+        line("file", "file FILE.png", "image: its file, relative to this file", "file logo.png"),
+        line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
+        line("up", "up NAME|PATH", "button: the button focus goes to on up (default: the nearest)", "up play"),
+        line("down", "down NAME|PATH", "button: the button focus goes to on down", "down play"),
+        line("left", "left NAME|PATH", "button: the button focus goes to on left", "left play"),
+        line("right", "right NAME|PATH", "button: the button focus goes to on right", "right play"),
+        line("press-sound", "press-sound CUE", "button: a cue of this file played when pressed", "press-sound tick"),
+        line(
+            "focus-sound",
+            "focus-sound CUE",
+            "button: a cue of this file played when focus comes to it",
+            "focus-sound tick",
+        ),
+    ],
+};
+
+/// The words after `press` or `back`.
+pub const ACTIONS: Section = Section {
+    title: "Actions (after press or back)",
+    lines: &[
+        line("show", "show SCREEN", "shows a screen (on top)", "show pause"),
+        line("hide", "hide SCREEN", "hides a screen", "hide pause"),
+        line("toggle", "toggle SCREEN", "shows it if hidden, else hides it", "toggle pause"),
+        line("back", "back", "hides the screen it came from", "back"),
+        line("pause", "pause", "pauses the game step", "pause"),
+        line("resume", "resume", "runs the game step again and hides the shown screens that pause", "resume"),
+        line("restart", "restart", "starts the level again", "restart"),
+        line("quit", "quit", "closes the game", "quit"),
+        line("level", "level FILE.lvl", "loads another level, relative to this file", "level next.lvl"),
+        line(
+            "text-size",
+            "text-size N|+N|-N",
+            "text size in percent: set 100 to 200, or change by up to 100",
+            "text-size +25",
+        ),
+        line("camera", "camera NAME", "the level's camera NAME goes live", "camera follow"),
+        line(
+            "sensitivity",
+            "sensitivity DEGREES",
+            "degrees the view turns per mouse count, above 0 to 100",
+            "sensitivity 0.3",
+        ),
+        line("invert-y", "invert-y on|off", "swaps the mouse's up and down", "invert-y on"),
+        line("play", "play CUE", "plays a cue of this file", "play tick"),
+        line(
+            "volume",
+            "volume master|music|effects|ui N|+N|-N",
+            "a bus's volume in percent: set 0 to 100, or change by up to 100 (each starts at 100)",
+            "volume music -10",
+        ),
+    ],
+};
+
+/// The values a label can show.
+pub const VALUES: Section = Section {
+    title: "Values (inside a label, in braces)",
+    lines: &[
+        line("score", "{score}", "the world's score", "label \"{score}\""),
+        line("time", "{time}", "the game's own clock as M:SS", "label \"{time}\""),
+        line("coins_left", "{coins_left}", "collectibles still in the world", "label \"{coins_left}\""),
+        line("fps", "{fps}", "the window's frame rate (0 in headless commands; sized as 3 digits)", "label \"{fps}\""),
+        line("text_size", "{text_size}", "the text size setting, like 125%", "label \"{text_size}\""),
+    ],
+};
+
+/// The whole `lumel help ui` text.
+pub fn text() -> String {
+    crate::help::text("UI files (.ui)", NOTES, &[&FILE, &ELEMENT, &ACTIONS, &VALUES, &crate::audio::CUE_HELP])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::help::{arms, same_words};
+    use crate::ui::{Kind, Prop};
+
+    fn keys(section: &Section) -> Vec<&'static str> {
+        section.lines.iter().map(|l| l.key).collect()
+    }
+
+    fn strings(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn the_help_lists_every_line_the_parser_reads() {
+        let mut file = arms(include_str!("parse.rs"), "content");
+        file.extend(Kind::ALL.map(|k| k.name().to_string()));
+        same_words("file lines", &keys(&FILE), &file);
+        same_words("element lines", &keys(&ELEMENT), &arms(include_str!("props.rs"), "property"));
+        same_words("element keywords", &keys(&ELEMENT), &strings(&Prop::KEYWORDS));
+        same_words("actions", &keys(&ACTIONS), &arms(include_str!("props.rs"), "action"));
+        same_words("values", &keys(&VALUES), &strings(&crate::ui::VALUES));
+    }
+
+    const HEAD: &str = "lumel ui 1\nfont main main.ttf\nsound tick tick.wav\nscreen menu\nfont main\n\
+                        panel menu/list\nbutton menu/list/play\nlabel \"Play\"\nscreen pause\n";
+
+    fn errors(text: &str) -> Vec<crate::ui::Problem> {
+        crate::ui::parse(text).1.into_iter().filter(|p| p.error).collect()
+    }
+
+    #[test]
+    fn every_example_reads_without_an_error() {
+        for l in FILE.lines {
+            let text = match l.key {
+                "lumel" => l.example.to_string(),
+                "font" | "sound" => format!("lumel ui 1\n{}\nscreen menu\n", l.example),
+                _ => format!("{HEAD}{}\n", l.example),
+            };
+            assert!(errors(&text).is_empty(), "{text}: {:?}", errors(&text));
+        }
+        // Each element line must read on at least one kind of element.
+        let on_some_kind = |example: &str| {
+            Kind::ALL.iter().any(|kind| {
+                let path = if *kind == Kind::Screen { "thing".to_string() } else { "menu/thing".to_string() };
+                errors(&format!("{HEAD}{} {path}\n{example}\n", kind.name())).is_empty()
+            })
+        };
+        for l in ELEMENT.lines.iter().chain(VALUES.lines) {
+            assert!(on_some_kind(l.example), "{} reads on no kind of element", l.example);
+        }
+        for l in ACTIONS.lines {
+            assert!(on_some_kind(&format!("press {}", l.example)), "press {} doesn't read", l.example);
+            assert!(l.example.split(' ').next() == Some(l.key), "{} starts with {}", l.example, l.key);
+        }
+        assert!(text().contains("Sound options"), "the shared sound options are in the UI's help");
+    }
+}

@@ -66,6 +66,7 @@
 
 mod build;
 mod draw;
+pub mod help;
 mod layout;
 mod parse;
 mod props;

@@ -26,6 +26,18 @@ fn every_option_reads_and_writes_back() {
 }
 
 #[test]
+fn the_help_lists_every_option_the_line_reads() {
+    let keys: Vec<&str> = crate::audio::cues::HELP.lines.iter().map(|l| l.key).collect();
+    crate::help::same_words("sound options", &keys, &crate::help::arms(include_str!("../cues.rs"), "read_cue"));
+    for l in crate::audio::cues::HELP.lines {
+        let words: Vec<&str> = l.example.split_whitespace().collect();
+        assert_eq!(words[0], "sound", "{}", l.example);
+        assert!(words.iter().any(|w| w.eq_ignore_ascii_case(l.key)), "{} shows {}", l.example, l.key);
+        assert!(read_cue(&words[1..]).is_ok(), "{}", l.example);
+    }
+}
+
+#[test]
 fn every_mistake_is_named() {
     for (line, kind) in [
         ("", "syntax"),

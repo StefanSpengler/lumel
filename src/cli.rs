@@ -15,7 +15,7 @@ usage:
   lumel bench [options]           render frames, print one JSON line
   lumel inspect [options]         what the camera sees of every object, as one JSON line
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
-  lumel play SCRIPT [options]     run an input script (see the script format in README.md),
+  lumel play SCRIPT [options]     run an input script (its format: lumel help script),
                                    check the camera path for jumps and clipping, one JSON line
   lumel listen LEVEL.lvl --out FILE.wav [--script SCRIPT]
                                   run the script (or 5 s standing still) and write its sound
@@ -26,6 +26,8 @@ usage:
   lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
                                    (also FILE.ui)
   lumel help                      show this text
+  lumel help level|ui|script      every line a level file, UI file or input script can have:
+                                   its words, ranges and meaning
 
 options:
   --size WxH          image size (default 1280x720)
@@ -110,7 +112,24 @@ pub enum Command {
     },
     /// Render a run's sound offline (the level goes in `Cli::level`).
     Listen,
-    Help,
+    /// The usage text, or with a topic (one of [`HELP_TOPICS`]) that file format's lines.
+    Help {
+        topic: Option<String>,
+    },
+}
+
+/// The file formats `lumel help TOPIC` describes.
+pub const HELP_TOPICS: [&str; 3] = ["level", "ui", "script"];
+
+/// What `lumel help` prints: the usage, or every line of one file format,
+/// from the tables next to each parser.
+pub fn help_text(topic: Option<&str>) -> String {
+    match topic {
+        Some("level") => lumel::level::help::text(),
+        Some("ui") => lumel::ui::help::text(),
+        Some("script") => lumel::control::help::text(),
+        _ => USAGE.to_string(),
+    }
 }
 
 /// Channel differences `diff` ignores unless told otherwise.
@@ -281,14 +300,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
             "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
-            "help" if no_command_yet => cli.command = Command::Help,
+            "help" if no_command_yet => cli.command = Command::Help { topic: None },
             "listen" if no_command_yet => {
                 cli.command = Command::Listen;
                 cli.level = Some(value("listen")?);
             }
             "--script" => cli.script = Some(value("--script")?),
             "--mute" => cli.mute = true,
-            "--help" | "-h" => return Ok(Cli { command: Command::Help, ..Cli::default() }),
+            "--help" | "-h" => return Ok(Cli { command: Command::Help { topic: None }, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
             // A position has commas; anything else names one of the level's cameras.
             "--camera" => match value("--camera")? {
@@ -392,6 +411,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                             .ok_or(format!("--text-color needs a hex color like ffcc00, got '{v}'"))?;
                     }
                 }
+            }
+            topic if cli.command == (Command::Help { topic: None }) && !topic.starts_with('-') => {
+                if !HELP_TOPICS.contains(&topic) {
+                    return Err(format!("help needs {}, got '{topic}'", HELP_TOPICS.join(", ")));
+                }
+                cli.command = Command::Help { topic: Some(topic.to_string()) };
             }
             other => return Err(format!("unknown argument '{other}'")),
         }
@@ -592,7 +617,25 @@ mod tests {
         assert_eq!((cli.trace.as_deref(), cli.film.as_deref()), (Some("t.jsonl"), Some("f.png")));
         assert!(parse_str("shot x.png --film f.png").unwrap_err().contains("only work with play"));
         assert!(parse_str("play run.txt --film f.png --size 7x7").unwrap_err().contains("at least 160x90"));
-        assert_eq!(parse_str("--help shot x.png").unwrap().command, Command::Help, "help wins wherever it is");
+        assert_eq!(
+            parse_str("--help shot x.png").unwrap().command,
+            Command::Help { topic: None },
+            "help wins wherever it is"
+        );
+    }
+
+    #[test]
+    fn help_takes_a_file_format_topic() {
+        assert_eq!(parse_str("help").unwrap().command, Command::Help { topic: None });
+        for topic in HELP_TOPICS {
+            let cli = parse_str(&format!("help {topic}")).unwrap();
+            assert_eq!(cli.command, Command::Help { topic: Some(topic.into()) });
+            let text = help_text(Some(topic));
+            assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
+        }
+        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, script, got 'sky'"));
+        assert!(parse_str("help level ui").unwrap_err().contains("unknown argument 'ui'"));
+        assert_eq!(help_text(None), USAGE);
     }
 
     #[test]

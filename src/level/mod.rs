@@ -67,6 +67,7 @@ mod build;
 pub mod camera;
 #[cfg(test)]
 mod camera_tests;
+pub mod help;
 mod parse;
 mod rig;
 #[cfg(test)]
