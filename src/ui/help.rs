@@ -151,6 +151,20 @@ pub const ACTIONS: Section = Section {
         ),
         line("camera", "camera NAME", "the level's camera NAME goes live", "camera follow"),
         line(
+            "set",
+            "set camera NAME PROPERTY VALUE... [SECONDS]",
+            "sets a camera property of the level, eased over SECONDS (as a level's set line)",
+            "set camera follow fov 40 0.5",
+        ),
+        line(
+            "add",
+            "add camera NAME PROPERTY AMOUNT...",
+            "adds to a camera's number property",
+            "add camera follow fov 5",
+        ),
+        line("play-track", "play-track NAME", "the level's track NAME plays from its start", "play-track intro"),
+        line("stop-track", "stop-track NAME", "the level's track NAME stops where it is", "stop-track intro"),
+        line(
             "sensitivity",
             "sensitivity DEGREES",
             "degrees the view turns per mouse count, above 0 to 100",

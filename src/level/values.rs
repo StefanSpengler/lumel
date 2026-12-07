@@ -237,7 +237,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         }
         other => {
             let what = format!("unknown property '{other}'");
-            let fix = format!("use one of: {}, add, play-track, stop-track", Property::KEYWORDS.join(", "));
+            let fix = format!("use one of: {}", Property::KEYWORDS.join(", "));
             return Err(bad("unknown_property", what, fix));
         }
     })

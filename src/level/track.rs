@@ -20,6 +20,9 @@ use super::write::number as number_text;
 use super::{Notes, Placed};
 use crate::control::command::{CameraValue, Value};
 
+/// The lines a track block has, in their save order.
+pub const KEYWORDS: [&str; 4] = ["camera", "loop", "playing", "key"];
+
 /// Longest a key may be from a track's start, in seconds (one hour).
 pub const MAX_KEY_SECONDS: f32 = 3600.0;
 
@@ -63,7 +66,7 @@ impl TrackLine {
     }
 
     pub fn keyword(&self) -> &'static str {
-        ["camera", "loop", "playing", "key"][self.rank()]
+        KEYWORDS[self.rank()]
     }
 
     pub fn text(&self) -> String {

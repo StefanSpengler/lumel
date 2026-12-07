@@ -46,10 +46,32 @@ pub const FILE: Section = Section {
             "blend follow * 1",
         ),
         line(
+            "bind",
+            "bind INPUT [release] ACTION...",
+            "INPUT (a key a-z 0-9 f1-f12 space enter tab backspace shift ctrl alt up down left right, mouse-left \
+             mouse-right mouse-middle mouse-4 mouse-5, wheel, mouse-x, mouse-y) runs ACTION: a command (object \
+             lines set to stop-track), camera NAME, or a UI action; axes take only add (scaled by notches or \
+             counts); a bound key loses its default job; repeatable",
+            "bind wheel add camera follow fov -2",
+        ),
+        line(
+            "cursor",
+            "cursor locked|free",
+            "locked: hidden and kept in the window, every move turns the view (default free)",
+            "cursor locked",
+        ),
+        line(
             "camera",
             "camera NAME",
             "starts a camera block (one-word name); the live camera is the highest priority, ties the first",
             "camera room",
+        ),
+        line(
+            "track",
+            "track NAME",
+            "starts a track block (one-word name, track lines below) after the cameras: keyframes moving one \
+             camera's numbers",
+            "track intro",
         ),
         line(
             "object",
@@ -70,13 +92,37 @@ pub const CAMERA: Section = Section {
             "required: at the eyes, behind the target, standing still, or an orbit looking down",
             "mode orbit",
         ),
-        line("target", "target player|NAME", "what orbit and top-down follow (default player)", "target player"),
+        line(
+            "target",
+            "target player|NAME",
+            "what orbit and top-down follow, or the object a fixed camera rides (default player)",
+            "target player",
+        ),
+        line(
+            "turn-with",
+            "turn-with on|off",
+            "turn with the target's heading: orbit stays behind it, a riding fixed camera turns with it",
+            "turn-with on",
+        ),
         line("at", "at X Y Z", "where a fixed camera stands (fixed: required)", "at 0 5 10"),
         line("look", "look X Y Z", "the point a fixed camera looks at (fixed: this or look-at)", "look 0 0 0"),
         line("look-at", "look-at NAME", "the object whose centre a fixed camera looks at", "look-at door"),
         line("distance", "distance D", "metres behind the pivot, 0 to 1000 (default 4; top-down 12)", "distance 5"),
         line("height", "height H", "pivot above the target's feet, -100 to 100 (default 1.6)", "height 1.8"),
         line("shoulder", "shoulder S", "metres to the side, -100 to 100 (default 0)", "shoulder 0.5"),
+        line(
+            "offset",
+            "offset RIGHT UP BACK",
+            "the pivot's place from the target in its own axes, each -100 to 100 (in place of shoulder and \
+             height: offset S H 0)",
+            "offset 0.5 1.6 0",
+        ),
+        line(
+            "rotate",
+            "rotate YAW PITCH ROLL",
+            "turns the view on top of where it looks, degrees within 360 (roll tilts the picture)",
+            "rotate 0 0 10",
+        ),
         line(
             "pitch",
             "pitch [START] MIN MAX",
@@ -227,6 +273,37 @@ pub const OBJECT: Section = Section {
             "a cue that plays from the object, following it, while it lives",
             "emitter coin",
         ),
+        line(
+            "set",
+            "set camera NAME PROPERTY VALUE... [SECONDS]",
+            "touching it sets a camera property, eased over SECONDS (fov, distance, offset, rotate, at, look, \
+             smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with); repeatable",
+            "set camera follow fov 40 0.5",
+        ),
+        line(
+            "add",
+            "add camera NAME PROPERTY AMOUNT...",
+            "touching it adds to a number property (kept in its range); repeatable",
+            "add camera follow distance 1",
+        ),
+        line("play-track", "play-track NAME", "touching it plays the track NAME from its start", "play-track sweep"),
+        line("stop-track", "stop-track NAME", "touching it stops the track NAME where it is", "stop-track sweep"),
+    ],
+};
+
+/// The lines of a `track NAME` block.
+pub const TRACK: Section = Section {
+    title: "Track lines (inside track NAME; keys are linear unless smooth, each property's in time order)",
+    lines: &[
+        line("camera", "camera NAME", "required: the camera it moves", "camera follow"),
+        line("loop", "loop", "start again at the end (else it plays once and stops)", "loop"),
+        line("playing", "playing", "plays from the level's start (else play-track starts it)", "playing"),
+        line(
+            "key",
+            "key SECONDS PROPERTY VALUE... [smooth]",
+            "at SECONDS (0 to 3600) PROPERTY is VALUE; any number property set can take",
+            "key 2 fov 45 smooth",
+        ),
     ],
 };
 
@@ -264,7 +341,7 @@ pub const SHAPES: Section = Section {
 
 /// The whole `lumel help level` text.
 pub fn text() -> String {
-    crate::help::text("Level files (.lvl)", NOTES, &[&FILE, &CAMERA, &OBJECT, &SHAPES, &crate::audio::CUE_HELP])
+    crate::help::text("Level files (.lvl)", NOTES, &[&FILE, &CAMERA, &TRACK, &OBJECT, &SHAPES, &crate::audio::CUE_HELP])
 }
 
 #[cfg(test)]
@@ -280,6 +357,9 @@ mod tests {
     fn the_help_lists_every_line_the_parser_reads() {
         same_words("file lines", &keys(&FILE), &arms(include_str!("parse.rs"), "content"));
         same_words("camera lines", &keys(&CAMERA), &arms(include_str!("camera.rs"), "camera_prop"));
+        same_words("track lines", &keys(&TRACK), &arms(include_str!("track.rs"), "track_line"));
+        let saved: Vec<String> = crate::level::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        same_words("track keywords", &keys(&TRACK), &saved);
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
         let saved: Vec<String> = crate::level::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
@@ -291,20 +371,30 @@ mod tests {
     /// A level with every name the examples use, the example on its last line.
     fn with(section: &Section, example: &str) -> String {
         let head = "lumel level 1\nsound coin coin.wav\ncamera follow\nmode orbit\n";
-        let tail = "object door\nshape box\n";
+        let (tracks, objects) = ("track sweep\ncamera follow\nkey 0 fov 60\n", "object door\nshape box\n");
+        let tail = format!("{tracks}{objects}");
         let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
         match section.title {
             t if t == FILE.title && example.starts_with("lumel") => example.to_string(),
             t if t == FILE.title && example.starts_with("camera") => format!("{head}{example}\nmode orbit\n{tail}"),
+            t if t == FILE.title && example.starts_with("track") => {
+                format!("{head}{example}\ncamera follow\nkey 0 fov 60\n{tail}")
+            }
+            t if t == FILE.title && example.starts_with("object") => format!("{head}{tracks}{example}\n{objects}"),
             t if t == FILE.title => format!("{head}{example}\n{tail}"),
             t if t == CAMERA.title => format!("{head}camera other\n{mode}{example}\n{tail}"),
+            t if t == TRACK.title => {
+                let camera = if example.starts_with("camera") { "" } else { "camera follow\n" };
+                let key = if example.starts_with("key") { "" } else { "key 0 fov 60\n" };
+                format!("{head}track other\n{camera}{key}{example}\n{tail}")
+            }
             _ => format!("{head}{tail}object thing\n{example}\n"),
         }
     }
 
     #[test]
     fn every_example_reads_without_an_error() {
-        for section in [&FILE, &CAMERA, &OBJECT, &SHAPES] {
+        for section in [&FILE, &CAMERA, &TRACK, &OBJECT, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

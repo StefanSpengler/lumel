@@ -366,8 +366,8 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 
 impl Property {
     /// Every keyword, in the order a saved object lists them.
-    /// (`set` stands for every command: `add`, `play-track` and `stop-track` save in its place.)
-    pub const KEYWORDS: [&'static str; 24] = [
+    /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
+    pub const KEYWORDS: [&'static str; 27] = [
         "shape",
         "at",
         "size",
@@ -392,6 +392,9 @@ impl Property {
         "sound",
         "emitter",
         "set",
+        "add",
+        "play-track",
+        "stop-track",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).

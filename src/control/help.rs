@@ -82,6 +82,34 @@ pub const FRAMES: Section = Section {
             "the level's camera NAME goes live at the next frame (blending as the level says)",
             "use-camera follow",
         ),
+        line(
+            "key-down",
+            "key-down KEY",
+            "on the next frame a bound key or mouse button goes down (the level's bind lines; names as bind takes)",
+            "key-down mouse-right",
+        ),
+        line("key-up", "key-up KEY", "on the next frame a bound key or mouse button comes up", "key-up mouse-right"),
+        line("wheel", "wheel N", "the wheel turns N whole notches on the next frame (up is +)", "wheel -2"),
+        line(
+            "mouse-move",
+            "mouse-move DX DY",
+            "the mouse moves DX DY counts on the next frame, for mouse-x and mouse-y bindings",
+            "mouse-move 40 0",
+        ),
+        line(
+            "set",
+            "set camera NAME PROPERTY VALUE... [SECONDS]",
+            "runs before the next frame, as a level's set line (`lumel help level`)",
+            "set camera follow fov 40 0.5",
+        ),
+        line(
+            "add",
+            "add camera NAME PROPERTY AMOUNT...",
+            "runs before the next frame, adding",
+            "add camera follow fov 5",
+        ),
+        line("play-track", "play-track NAME", "the level's track NAME plays from its start", "play-track intro"),
+        line("stop-track", "stop-track NAME", "the level's track NAME stops where it is", "stop-track intro"),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
     ],
 };
@@ -124,7 +152,12 @@ pub const EXPECT: Section = Section {
             "expect sound coin within 30",
         ),
         line("silent", "silent", "no voice is playing", "expect silent"),
-        line("camera", "camera NAME", "the level's camera NAME is the live one", "expect camera follow"),
+        line(
+            "camera",
+            "camera NAME | camera NAME PROPERTY VALUE...",
+            "the level's camera NAME is the live one, or its PROPERTY (as set takes it) is VALUE now",
+            "expect camera follow fov 45",
+        ),
         line(
             "camera-distance",
             "camera-distance MIN MAX",

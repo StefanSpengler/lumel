@@ -308,8 +308,7 @@ impl Game {
         let mut game = Game::new(scene, things, level.start_camera());
         game.mode = level.mode();
         game.mouse = level.mouse();
-        let cursor = level.cursor.as_ref().map_or(Default::default(), |c| c.value);
-        game.binds = binds::Binds::new(level.binds.iter().map(|b| b.value.clone()).collect(), cursor);
+        game.set_binds(level);
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
@@ -357,6 +356,12 @@ impl Game {
         };
         game.sync();
         game
+    }
+
+    /// Gives the world a level's `bind` and `cursor` lines (any world, a built one too).
+    pub fn set_binds(&mut self, level: &Level) {
+        let cursor = level.cursor.as_ref().map_or(Default::default(), |c| c.value);
+        self.binds = binds::Binds::new(level.binds.iter().map(|b| b.value.clone()).collect(), cursor);
     }
 
     /// Gives the world cameras (a level's, or any made in code): from now on

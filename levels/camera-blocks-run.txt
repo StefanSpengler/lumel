@@ -1,0 +1,42 @@
+# Runs the camera blocks in camera-blocks.lvl: the fly-over track half way
+# and at its end, the mat to the follow camera, then every binding: wheel
+# zoom, shoulder swap, aim while held, lean while held, riding the cart and
+# back. tests/cli.rs pins it: 0 problems, every expect holds.
+level camera-blocks.lvl
+mode walk
+expect camera intro
+expect camera intro fov 70
+wait 120
+# Half way through the fly-over: eased, so half way between the keys.
+expect camera intro fov 60
+wait 120
+expect camera intro at 10 5 12
+expect camera intro fov 50
+hold W 40
+# On the mat: behind the player.
+expect camera follow
+wheel 2
+wait 1
+expect camera follow distance 3
+key-down q
+wait 30
+expect camera follow offset -0.6 1.6 0
+key-down mouse-right
+wait 20
+expect camera follow fov 40
+key-up mouse-right
+wait 20
+expect camera follow fov 60
+key-down r
+wait 30
+expect camera follow rotate 0 0 12
+key-up r
+wait 30
+expect camera follow rotate 0 0 0
+key-down c
+wait 1
+expect camera ride
+wait 60
+key-down v
+wait 1
+expect camera follow

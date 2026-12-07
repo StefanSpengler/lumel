@@ -75,9 +75,20 @@ impl Parser {
     fn content(&mut self, line: usize, words: &[&str], notes: Notes) -> Result<(), Bad> {
         let keyword = words[0].to_ascii_lowercase();
         let args = &words[1..];
-        if self.in_track && !matches!(keyword.as_str(), "camera" | "loop" | "playing" | "key") {
-            self.in_track = false;
+        // A track's own lines; anything else ends the track (so camera blocks go above tracks).
+        if self.in_track && super::track::KEYWORDS.contains(&keyword.as_str()) {
+            let track = self.level.tracks.last_mut().expect("in_track is set by a track line");
+            let value = super::track::track_line(&keyword, args)?;
+            let once = !matches!(value, super::track::TrackLine::Key(_));
+            if let Some(first) = track.lines.iter().find(|l| once && l.value.rank() == value.rank()) {
+                let (name, k) = (&track.name, value.keyword());
+                let what = format!("{k} is already in track '{name}' (on line {})", first.line);
+                return Err(bad("duplicate_property", what, format!("keep one {k} line")));
+            }
+            track.lines.push(Placed { line, notes, value });
+            return Ok(());
         }
+        self.in_track = false;
         match keyword.as_str() {
             "lumel" => return Err(bad("syntax", "the 'lumel level' header can only be the first line", "remove it")),
             "start" => {
@@ -150,18 +161,6 @@ impl Parser {
                     return Err(bad("duplicate_property", what, "keep one cursor line"));
                 }
                 self.level.cursor = Some(Placed { line, notes, value: crate::control::bind::cursor(args)? });
-            }
-            // A track's own lines; anything else ends the track (so camera blocks go above tracks).
-            "camera" | "loop" | "playing" | "key" if self.in_track => {
-                let track = self.level.tracks.last_mut().expect("in_track is set by a track line");
-                let value = super::track::track_line(&keyword, args)?;
-                let once = !matches!(value, super::track::TrackLine::Key(_));
-                if let Some(first) = track.lines.iter().find(|l| once && l.value.rank() == value.rank()) {
-                    let (name, k) = (&track.name, value.keyword());
-                    let what = format!("{k} is already in track '{name}' (on line {})", first.line);
-                    return Err(bad("duplicate_property", what, format!("keep one {k} line")));
-                }
-                track.lines.push(Placed { line, notes, value });
             }
             "track" => {
                 before_objects(&self.level, "track")?;

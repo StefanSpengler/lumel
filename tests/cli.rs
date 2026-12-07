@@ -652,6 +652,28 @@ fn the_camera_run_switches_every_camera_the_same_twice() {
 }
 
 #[test]
+fn the_camera_blocks_run_plays_its_track_and_bindings_the_same_twice() {
+    let out = lumel(&["check", "levels/camera-blocks.lvl"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#),
+        "camera-blocks.lvl checks clean"
+    );
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("blocks{run}.jsonl"));
+        let out = lumel(&["play", "levels/camera-blocks-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":14,"expects_failed":0"#), "{stdout}");
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the blocks run twice gives the same trace");
+    let out = lumel(&["inspect", "--level", "levels/camera-blocks.lvl", "--size", "320x180", "--camera", "ride"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""turn_with":true"#) && stdout.contains(r#""tracks":["#), "{stdout}");
+}
+
+#[test]
 fn inspect_and_shot_look_through_a_levels_cameras() {
     let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--size", "320x180"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
