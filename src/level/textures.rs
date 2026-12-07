@@ -11,15 +11,35 @@
 //! file looks the same; after that only a change makes it try again, so a
 //! broken file is not decoded twice a second. Imports are keyed on the
 //! file's bytes: a reload whose bytes didn't change keeps the texture it had.
+//!
+//! Each file is read once per load: the `check` warnings, the world and the
+//! fingerprint all use the same [`LevelTextures`] ([`image_reads`] counts).
 
 use super::values::bad;
 use super::write::fnv1a;
 use super::{Level, Problem, Property};
-use crate::texture::import::{decode, import};
+use crate::texture::import::import;
 use crate::texture::Texture;
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
+
+thread_local! {
+    static READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many image files this thread has read so far (tests check that each
+/// file is read once per load).
+pub fn image_reads() -> usize {
+    READS.with(Cell::get)
+}
+
+/// Reads one image file, counted in [`image_reads`].
+pub(super) fn read_image(file: &Path) -> std::io::Result<Vec<u8>> {
+    READS.with(|n| n.set(n.get() + 1));
+    std::fs::read(file)
+}
 
 /// Every image a level uses, imported, and what each object wears.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +68,8 @@ pub struct LevelImage {
     retry: bool,
     /// The hash of the bytes `texture` was made from.
     hash: u64,
+    /// The file's bytes as last read (`None` if it couldn't be read), for the fingerprint.
+    bytes: Option<Arc<[u8]>>,
 }
 
 /// What one object wears.
@@ -76,7 +98,15 @@ impl LevelTextures {
             .iter()
             .map(|&path| match old.images.iter().find(|i| i.path == path) {
                 Some(kept) => LevelImage { retry: true, ..kept.clone() },
-                None => LevelImage { path: path.into(), texture: None, error: None, stamp: None, retry: true, hash: 0 },
+                None => LevelImage {
+                    path: path.into(),
+                    texture: None,
+                    error: None,
+                    stamp: None,
+                    retry: true,
+                    hash: 0,
+                    bytes: None,
+                },
             })
             .collect();
         for image in &mut images {
@@ -101,6 +131,11 @@ impl LevelTextures {
         let empty = Arc::new(Texture { mips: Vec::new() });
         let texture = |i: &LevelImage| i.texture.clone().map_or_else(|| empty.clone(), Arc::new);
         self.images.iter().map(texture).collect()
+    }
+
+    /// The bytes of the image at `path` as last read, if it could be read.
+    pub(super) fn bytes(&self, path: &str) -> Option<&[u8]> {
+        self.images.iter().find(|i| i.path == path)?.bytes.as_deref()
     }
 
     /// Reads again the images whose files changed (see the module notes).
@@ -128,10 +163,14 @@ impl LevelImage {
             return false;
         }
         (self.stamp, self.retry) = (stamp, false);
-        let bytes = match std::fs::read(&file) {
-            Ok(bytes) => bytes,
-            Err(e) => return self.failed(format!("can't read {}: {e}", file.display()), retried),
+        let bytes: Arc<[u8]> = match read_image(&file) {
+            Ok(bytes) => bytes.into(),
+            Err(e) => {
+                self.bytes = None;
+                return self.failed(format!("can't read it: {e}"), retried);
+            }
         };
+        self.bytes = Some(bytes.clone());
         let hash = fnv1a(&bytes);
         if self.texture.is_some() && hash == self.hash {
             self.error = None;
@@ -142,7 +181,7 @@ impl LevelImage {
                 (self.texture, self.error, self.hash) = (Some(texture), None, hash);
                 true
             }
-            Err(e) => self.failed(format!("{}: {e}", file.display()), retried),
+            Err(e) => self.failed(e, retried),
         }
     }
 
@@ -158,8 +197,9 @@ fn texture_of(o: &super::LevelObject) -> Option<&str> {
     o.properties.iter().find_map(|p| if let Property::Texture(path) = &p.value { Some(path.as_str()) } else { None })
 }
 
-/// A warning for each image that can't be used, at the first line naming it.
-pub(super) fn problems(level: &Level, dir: &Path) -> Vec<Problem> {
+/// A warning for each image of `textures` (a fresh load of `level`) that
+/// can't be used, at the first line naming it.
+pub(super) fn problems(level: &Level, textures: &LevelTextures) -> Vec<Problem> {
     let mut found: Vec<Problem> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for object in &level.objects {
@@ -169,9 +209,8 @@ pub(super) fn problems(level: &Level, dir: &Path) -> Vec<Problem> {
             continue;
         }
         seen.push(path);
-        let file = dir.join(path);
-        let usable = std::fs::read(&file).map_err(|e| format!("can't read it: {e}")).and_then(|b| decode(&b).map(drop));
-        if let Err(e) = usable {
+        let error = textures.images.iter().find(|i| i.path == *path).and_then(|i| i.error.as_ref());
+        if let Some(e) = error {
             let what = format!("texture '{path}' can't be used ({e}), so it shows a magenta and black checker");
             let fix = "put a PNG at that path (relative to the level file), or fix the path";
             let (kind, what, fix) = bad("missing_texture", what, fix);

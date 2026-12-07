@@ -16,7 +16,7 @@ pub use step::{advance, Event};
 use crate::camera::Camera;
 use crate::collision::{boxes_meet, reach, separation, Capsule, CollideAs, Ground, Shape, Solids};
 use crate::control::{Mode, Player};
-use crate::level::{Action, Built, Level, Property};
+use crate::level::{Action, Built, Level, LevelTextures, Property};
 use crate::math::{Aabb, Vec3};
 use crate::scene::{Object, Scene};
 use std::path::Path;
@@ -220,7 +220,12 @@ pub struct Game {
 impl Game {
     /// The world of a level; model paths are relative to `dir`.
     pub fn from_level(level: &Level, dir: &Path) -> Result<Game, String> {
-        let (scene, built) = level.build_objects(dir)?;
+        Game::from_level_with(level, dir, &LevelTextures::load(level, dir))
+    }
+
+    /// [`Game::from_level`] with the level's images already read (`textures`, a load of `level`).
+    pub fn from_level_with(level: &Level, dir: &Path, textures: &LevelTextures) -> Result<Game, String> {
+        let (scene, built) = level.build_objects_with(dir, textures)?;
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
             ..Thing::new(name, at, object, &parts, &scene)

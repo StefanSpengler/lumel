@@ -46,8 +46,13 @@ impl Level {
     /// the folder model paths are relative to (the level file's folder).
     /// Errors name the line of the shape.
     pub fn build_objects(&self, dir: &Path) -> Result<(Scene, Vec<Built>), String> {
+        self.build_objects_with(dir, &LevelTextures::load(self, dir))
+    }
+
+    /// [`Level::build_objects`] with the level's images already read
+    /// (`textures`, a load of this level), so no image file is read again.
+    pub fn build_objects_with(&self, dir: &Path, textures: &LevelTextures) -> Result<(Scene, Vec<Built>), String> {
         let mut scene = Scene::default();
-        let textures = LevelTextures::load(self, dir);
         scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
         let mut built = Vec::new();

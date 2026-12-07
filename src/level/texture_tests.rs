@@ -127,7 +127,7 @@ fn every_image_is_imported_once_and_each_object_knows_its_own() {
     let blue = textures.images[0].texture.as_ref().unwrap();
     assert_eq!((blue.mips.len(), blue.mips[0].texels[0]), (3, [0, 0, 255, 255]));
     assert_eq!(textures.images[2].texture, None, "missing: the drawing shows the checker");
-    assert!(textures.images[2].error.as_deref().unwrap().contains("nope.png"));
+    assert!(textures.images[2].error.as_deref().unwrap().starts_with("can't read it"), "{:?}", textures.images[2]);
 }
 
 #[test]

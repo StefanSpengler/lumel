@@ -4,7 +4,9 @@
 //! are Rust's shortest text that reads back to the same `f32` bits, so
 //! writing what was read from a written file gives the same bytes.
 
-use super::{Level, Notes, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION};
+use super::{
+    Level, LevelTextures, Notes, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION,
+};
 use crate::math::Vec3;
 
 impl Level {
@@ -43,36 +45,50 @@ impl Level {
     /// to `dir`), so a changed model changes it too, then the same for each
     /// texture image. Without models and images it is the hash of the text alone.
     pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
+        let file = super::textures::read_image;
+        self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, file(&dir.join(path)).ok().as_deref()))
+    }
+
+    /// [`Level::fingerprint`] with the images' bytes as `textures` (a load
+    /// of this level) last read them, so no image file is read again.
+    pub fn fingerprint_with(&self, dir: &std::path::Path, textures: &LevelTextures) -> u64 {
+        self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, textures.bytes(path)))
+    }
+
+    /// The fingerprint, with `image` going on hashing an image's bytes.
+    fn fingerprint_hashing(&self, dir: &std::path::Path, image: impl Fn(u64, &str) -> u64) -> u64 {
         let mut hash = fnv1a(self.bare_text().as_bytes());
-        hash = self.hash_files(hash, dir, "model", |p| match p {
-            Property::Shape(Shape::Model(path)) => Some(path.as_str()),
-            _ => None,
-        });
+        hash = self.hash_files(
+            hash,
+            "model",
+            |p| match p {
+                Property::Shape(Shape::Model(path)) => Some(path.as_str()),
+                _ => None,
+            },
+            |hash, path| file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref()),
+        );
         self.hash_files(
             hash,
-            dir,
             "texture",
             |p| if let Property::Texture(path) = p { Some(path.as_str()) } else { None },
+            image,
         )
     }
 
     /// Goes on hashing each file `pick` names, once each (many objects may
-    /// share a big one), sorted by path, as "\nKIND PATH\n" then its bytes.
+    /// share a big one), sorted by path, as "\nKIND PATH\n" then its bytes (`file`).
     fn hash_files(
         &self,
         mut hash: u64,
-        dir: &std::path::Path,
         kind: &str,
         pick: impl Fn(&Property) -> Option<&str>,
+        file: impl Fn(u64, &str) -> u64,
     ) -> u64 {
         let paths: std::collections::BTreeSet<&str> =
             self.objects.iter().flat_map(|o| &o.properties).filter_map(|p| pick(&p.value)).collect();
         for path in paths {
             hash = fnv1a_more(hash, format!("\n{kind} {path}\n").as_bytes());
-            hash = match std::fs::read(dir.join(path)) {
-                Ok(bytes) => fnv1a_more(hash, &bytes),
-                Err(_) => fnv1a_more(hash, b"missing"),
-            };
+            hash = file(hash, path);
         }
         hash
     }
@@ -106,6 +122,11 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 /// Goes on hashing `bytes` after `hash`, as if they followed the bytes hashed so far.
 pub(super) fn fnv1a_more(hash: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(hash, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Goes on hashing a file's bytes, or "missing" if it couldn't be read.
+fn file_bytes(hash: u64, bytes: Option<&[u8]>) -> u64 {
+    fnv1a_more(hash, bytes.unwrap_or(b"missing"))
 }
 
 fn comment(text: &str) -> String {

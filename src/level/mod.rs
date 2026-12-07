@@ -53,7 +53,7 @@ mod write;
 
 pub use build::Built;
 pub use parse::parse;
-pub use textures::{LevelImage, LevelTextures, Surface};
+pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;
@@ -376,15 +376,23 @@ impl std::fmt::Display for Problem {
 /// the image checks and the walking checks for a level that loads. `Err`
 /// only if the file can't be read.
 pub fn read(path: &str) -> Result<(Level, Vec<Problem>), String> {
+    read_with_images(path).map(|(level, problems, _)| (level, problems))
+}
+
+/// [`read`], and the level's images (none for a level with errors), each
+/// file read once: build the world from them with [`Level::build_objects_with`].
+pub fn read_with_images(path: &str) -> Result<(Level, Vec<Problem>, LevelTextures), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
     let (level, mut problems) = parse(&text);
+    let mut images = LevelTextures::default();
     if !problems.iter().any(|p| p.error) {
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
-        problems.extend(textures::problems(&level, dir));
-        problems.extend(walk::problems(&level, dir));
+        images = LevelTextures::load(&level, dir);
+        problems.extend(textures::problems(&level, &images));
+        problems.extend(walk::problems(&level, dir, &images));
         problems.sort_by_key(|p| p.line);
     }
-    Ok((level, problems))
+    Ok((level, problems, images))
 }
 
 /// The errors among `problems` as one message, one line each starting with

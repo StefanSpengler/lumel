@@ -36,12 +36,14 @@ pub struct LevelWatch {
 }
 
 impl LevelWatch {
-    /// Watches `path`, whose level is running now.
-    pub fn new(path: &str) -> Result<LevelWatch, String> {
+    /// Watches `path`, whose level is running now with the images `textures`
+    /// (read once with the world; `None` reads them here).
+    pub fn new(path: &str, textures: Option<LevelTextures>) -> Result<LevelWatch, String> {
         let modified = modified(path);
         let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
         let level = lumel::level::parse(&text).0;
-        let (fingerprint, textures) = (level.fingerprint(dir(path)), LevelTextures::load(&level, dir(path)));
+        let textures = textures.unwrap_or_else(|| LevelTextures::load(&level, dir(path)));
+        let fingerprint = level.fingerprint_with(dir(path), &textures);
         Ok(LevelWatch { path: path.to_string(), modified, text, fingerprint, error: None, textures })
     }
 
@@ -52,9 +54,11 @@ impl LevelWatch {
 
     /// A fresh world of the level running now (not of the file, which may
     /// have changed since), and its fingerprint with the models as they are now.
+    /// Its images are the watch's: none is read again.
     pub fn fresh(&mut self) -> Result<Game, String> {
-        let (game, level) = build(&self.path, &self.text)?;
-        self.fingerprint = level.fingerprint(dir(&self.path));
+        let level = level_of(&self.path, &self.text)?;
+        let game = game_of(&self.path, &level, &self.textures)?;
+        self.fingerprint = level.fingerprint_with(dir(&self.path), &self.textures);
         Ok(game)
     }
 
@@ -74,18 +78,20 @@ impl LevelWatch {
         self.modified = now;
         let loaded = std::fs::read_to_string(&self.path)
             .map_err(|e| format!("can't read level {}: {e}", self.path))
-            .and_then(|text| build(&self.path, &text).map(|built| (text, built)));
+            .and_then(|text| level_of(&self.path, &text).map(|level| (text, level)))
+            .and_then(|(text, level)| {
+                // Each image is read once; one half-written right now keeps its old texture.
+                let textures = LevelTextures::load_keeping(&level, dir(&self.path), &self.textures);
+                game_of(&self.path, &level, &textures).map(|fresh| (text, level, textures, fresh))
+            });
         match loaded {
-            Ok((text, (fresh, level))) => {
+            Ok((text, level, textures, fresh)) => {
                 *game = fresh;
                 player.restart_clock();
                 // Its slots are the old world's: what it stood on is something else now.
                 player.walker.forget_world();
-                let dir = dir(&self.path);
-                (self.fingerprint, self.error) = (level.fingerprint(dir), None);
-                self.textures = LevelTextures::load_keeping(&level, dir, &self.textures);
-                // The watch's images: an image half-written right now keeps its old texture.
-                game.set_textures(self.textures.scene_textures());
+                (self.fingerprint, self.error) = (level.fingerprint_with(dir(&self.path), &textures), None);
+                self.textures = textures;
                 Some(std::mem::replace(&mut self.text, text))
             }
             Err(e) => {
@@ -106,14 +112,18 @@ fn dir(path: &str) -> &Path {
     Path::new(path).parent().unwrap_or(Path::new(""))
 }
 
-/// The world of the level `text` (from the file at `path`) and the level, or its first error.
-fn build(path: &str, text: &str) -> Result<(Game, Level), String> {
+/// The level `text` (from the file at `path`), or its first error.
+fn level_of(path: &str, text: &str) -> Result<Level, String> {
     let (level, problems) = lumel::level::parse(text);
-    if let Some(first) = problems.iter().find(|p| p.error) {
-        return Err(format!("{path} {first}"));
+    match problems.iter().find(|p| p.error) {
+        Some(first) => Err(format!("{path} {first}")),
+        None => Ok(level),
     }
-    let game = Game::from_level(&level, dir(path)).map_err(|e| format!("{path} {e}"))?;
-    Ok((game, level))
+}
+
+/// The world of `level` (from the file at `path`) wearing `textures`.
+fn game_of(path: &str, level: &Level, textures: &LevelTextures) -> Result<Game, String> {
+    Game::from_level_with(level, dir(path), textures).map_err(|e| format!("{path} {e}"))
 }
 
 /// Saves `text` (a level that was replaced) next to the level file at
@@ -175,10 +185,12 @@ mod tests {
         }
     }
 
+    /// Starts as the window does: the level's images are read once, for the checks, the world and the watch.
     fn start(file: &File) -> (Game, Player, LevelWatch) {
-        let level = lumel::level::read(file.path()).unwrap().0;
-        let game = Game::from_level(&level, Path::new("")).unwrap();
-        (game, Player::new(level.start_camera(), 1.0, false), LevelWatch::new(file.path()).unwrap())
+        let (level, _, textures) = lumel::level::read_with_images(file.path()).unwrap();
+        let game = Game::from_level_with(&level, dir(file.path()), &textures).unwrap();
+        let watch = LevelWatch::new(file.path(), Some(textures)).unwrap();
+        (game, Player::new(level.start_camera(), 1.0, false), watch)
     }
 
     fn run(game: &mut Game, player: &mut Player, steps: usize) {
@@ -297,6 +309,34 @@ mod tests {
         let paths: Vec<_> = watch.textures.images.iter().map(|i| i.path.as_str()).collect();
         assert_eq!((paths, texel(&watch, 0), texel(&watch, 1)), (vec!["a.png", "c.png"], Some(10), None));
         assert_eq!((drawn(&game, 0), drawn(&game, 1)), (Some(10), None), "c.png is missing: an empty texture");
+    }
+
+    #[test]
+    fn each_image_is_read_once_at_the_start_and_on_a_reload() {
+        let file = File::new("reads", "");
+        let folder = file.0.parent().unwrap();
+        for (name, c) in [("a.png", 10), ("b.png", 20)] {
+            std::fs::write(folder.join(name), lumel::png::encode_rgba(2, 2, &[[c, c, c, 255]; 4])).unwrap();
+        }
+        // A walk level: its checks build the world too.
+        let level = "lumel level 1\nplayer walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n  \
+            texture a.png\nobject b\n  shape box\n  at 3 1 0\n  texture b.png\nobject c\n  shape ball\n  texture a.png\n";
+        file.write(level, 0);
+        let reads = lumel::level::image_reads;
+        let before = reads();
+        let (mut game, mut player, mut watch) = start(&file);
+        assert_eq!(reads() - before, 2, "checks, world, watch and fingerprint share one read of each image");
+        let read_now = lumel::level::read(file.path()).unwrap().0;
+        assert_eq!(watch.fingerprint, read_now.fingerprint(dir(file.path())), "the same fingerprint as reading");
+
+        file.write(&level.replace("at 3 1 0", "at 4 1 0"), 1);
+        let before = reads();
+        assert!(watch.check(&mut game, &mut player).is_some(), "it reloaded");
+        assert_eq!(reads() - before, 2, "a reload reads each image once");
+        assert_eq!(game.scene().textures[1].mips[0].texels[0][0], 20, "and the world wears them");
+        let before = reads();
+        watch.fresh().unwrap();
+        assert_eq!(reads() - before, 0, "a recording's fresh world reads none");
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod window {
         _: lumel::render::Renderer,
         _: lumel::camera::Camera,
         _: &crate::cli::Cli,
+        _: Option<lumel::level::LevelTextures>,
     ) -> Result<(), String> {
         Err("the window needs Windows for now; every headless command works here".into())
     }
@@ -35,7 +36,7 @@ use lumel::control::script::Script;
 use lumel::demo::World;
 use lumel::framing;
 use lumel::game::Game;
-use lumel::level::{Level, Problem};
+use lumel::level::{Level, LevelTextures, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer};
@@ -122,7 +123,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let scene = game.scene();
     match &cli.command {
-        Command::Window => window::run(game, renderer, camera, cli)?,
+        Command::Window => window::run(game, renderer, camera, cli, place.into_textures())?,
         Command::Play { script: path } => {
             let script = script.expect("read above");
             play::run(game, cli, path, script, camera, renderer.settings)?
@@ -138,34 +139,43 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What a command runs in: a built-in world, or a level file (with its warnings).
+/// What a command runs in: a built-in world, or a level file (with its
+/// warnings and its images, each file read once).
 pub enum Place {
     World(World),
-    Level { path: String, level: Box<Level>, problems: Vec<Problem> },
+    Level { path: String, level: Box<Level>, problems: Vec<Problem>, textures: LevelTextures },
 }
 
 impl Place {
     /// Reads the level at `path`. A level with errors can't be used: the
     /// errors are the run's error, and `doctor` first prints them as its warnings.
     fn read_level(path: &str, cli: &Cli) -> Result<Place, Failure> {
-        let (level, problems) = lumel::level::read(path)?;
+        let (level, problems, textures) = lumel::level::read_with_images(path)?;
         if let Some(errors) = lumel::level::errors(path, &problems) {
             if cli.command == Command::Doctor {
                 headless::doctor(&Scene::default(), &level.start_camera(), cli.time, &problems);
             }
             return Err(Failure::Runtime(errors));
         }
-        Ok(Place::Level { path: path.to_string(), level: Box::new(level), problems })
+        Ok(Place::Level { path: path.to_string(), level: Box::new(level), problems, textures })
     }
 
     /// The running world at its start. `extra` (a loaded model) only goes into the demo world.
     fn game(&self, extra: Option<Mesh>) -> Result<Game, String> {
         match self {
             Place::World(world) => Ok(Game::from_scene(world.build(extra), world.default_camera())),
-            Place::Level { path, level, .. } => {
+            Place::Level { path, level, textures, .. } => {
                 let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                Game::from_level(level, dir).map_err(|e| format!("{path} {e}"))
+                Game::from_level_with(level, dir, textures).map_err(|e| format!("{path} {e}"))
             }
+        }
+    }
+
+    /// The level's images, for the window's live reload to keep current.
+    fn into_textures(self) -> Option<LevelTextures> {
+        match self {
+            Place::World(_) => None,
+            Place::Level { textures, .. } => Some(textures),
         }
     }
 

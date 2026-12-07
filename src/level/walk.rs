@@ -4,15 +4,16 @@
 //! never a surprise. Solids are placed as they are at the start (time 0).
 
 use super::values::bad;
-use super::{Level, Mode, Problem};
+use super::{Level, LevelTextures, Mode, Problem};
 use crate::collision::{overlaps, sweep_all, Capsule, Shape, FALL_LIMIT};
 use crate::math::Vec3;
 use std::path::Path;
 
-/// The walking problems of `level` (none unless it is a walk level that builds).
-pub(super) fn problems(level: &Level, dir: &Path) -> Vec<Problem> {
+/// The walking problems of `level` (none unless it is a walk level that
+/// builds); `images` are its images, already read.
+pub(super) fn problems(level: &Level, dir: &Path, images: &LevelTextures) -> Vec<Problem> {
     let Some(player) = level.player.as_ref().filter(|p| p.value == Mode::Walk) else { return Vec::new() };
-    let Ok((scene, built)) = level.build_objects(dir) else { return Vec::new() };
+    let Ok((scene, built)) = level.build_objects_with(dir, images) else { return Vec::new() };
     let mut found = Vec::new();
     let mut report = |line: usize, (kind, what, fix): (&'static str, String, String)| {
         found.push(Problem { line, kind, what, fix, error: false });

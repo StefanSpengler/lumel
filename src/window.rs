@@ -22,6 +22,7 @@ use lumel::control::{radians_to_milli_degrees, Input, Key, Mode, Player, Toggle,
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::level::LevelTextures;
 use lumel::render::Renderer;
 use lumel::sys::win32::{process_cpu_seconds, qpc_ms, qpc_now, vk, INFINITE};
 use std::collections::{HashSet, VecDeque};
@@ -57,7 +58,15 @@ const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'G'), Toggle::Mode),
 ];
 
-pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(), String> {
+/// Runs `game` in a window; `textures` are the images of the level file
+/// (`cli.level`) as already read, which live reload keeps current.
+pub fn run(
+    mut game: Game,
+    cpu: Renderer,
+    camera: Camera,
+    cli: &Cli,
+    textures: Option<LevelTextures>,
+) -> Result<(), String> {
     let window = Window::open("lumel", cli.width, cli.height)?;
     let (mut width, mut height) = window.size();
     let mut settings = cpu.settings;
@@ -85,7 +94,7 @@ pub fn run(mut game: Game, cpu: Renderer, camera: Camera, cli: &Cli) -> Result<(
     // A wait not yet followed by a present (minimized in between): don't wait again.
     let mut waited = false;
     // Live reload: the level file is looked at about twice a second.
-    let mut watch = cli.level.as_deref().map(LevelWatch::new).transpose()?;
+    let mut watch = cli.level.as_deref().map(|path| LevelWatch::new(path, textures)).transpose()?;
     let mut last_look = Instant::now();
     // Said in the title until the next recording starts.
     let mut notice = String::new();
@@ -650,7 +659,7 @@ mod tests {
         let fresh = || Game::from_level(&level, std::path::Path::new(".")).unwrap();
         let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
         let mut player = Player::new(level.start_camera(), 1.0, false);
-        let mut watch = LevelWatch::new(path).unwrap();
+        let mut watch = LevelWatch::new(path, None).unwrap();
         let mut recording = None;
         let mut states = Vec::new();
         for i in 0..400 {
@@ -684,7 +693,7 @@ mod tests {
         std::fs::write(dir.join("tri.obj"), obj).unwrap();
         let path = dir.join("here.lvl");
         std::fs::write(&path, "lumel level 1\nobject tri\n  shape model tri.obj\n").unwrap();
-        let mut watch = LevelWatch::new(path.to_str().unwrap()).unwrap();
+        let mut watch = LevelWatch::new(path.to_str().unwrap(), None).unwrap();
         // The model changes; the level file doesn't, so nothing reloads.
         std::fs::write(dir.join("tri.obj"), obj.replace("v 0 1 0", "v 0 2 0")).unwrap();
         let mut game = Game::from_scene(Default::default(), Camera::new(Default::default()));
@@ -699,7 +708,7 @@ mod tests {
     #[test]
     fn a_recording_made_in_a_level_names_the_level_file() {
         let mut player = Player::new(World::Demo.default_camera(), 1.0, false);
-        let watch = LevelWatch::new("levels/demo.lvl").unwrap();
+        let watch = LevelWatch::new("levels/demo.lvl", None).unwrap();
         let mut script = new_recording(&mut player, &Default::default(), (World::Demo, Some(&watch)));
         script.steps.push(Input::default());
         let text = script.to_text();
