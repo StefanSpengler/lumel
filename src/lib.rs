@@ -49,4 +49,5 @@ pub mod render;
 pub mod scene;
 #[cfg(windows)]
 pub mod sys;
+pub mod text;
 pub mod texture;

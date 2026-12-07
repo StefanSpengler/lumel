@@ -129,10 +129,12 @@ fn randomly_damaged_files_never_panic() {
                 // Whatever was read must be usable without a panic too.
                 for g in 0..font.glyph_count() as u16 {
                     let o = font.outline(g);
-                    raster::rasterize(o, 0.05);
+                    raster::rasterize(o, 50.0, font.units_per_em());
                     font.kerning(g, 2);
                 }
-                "ABCD".chars().for_each(|c| drop(font.glyph(c)));
+                for c in "ABCD".chars() {
+                    let _ = font.glyph(c);
+                }
             }
             Err(e) => {
                 assert!(!e.is_empty());

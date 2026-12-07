@@ -1,0 +1,165 @@
+//! Glyph atlases: each glyph of a (font, pixel size) rasterized once
+//! (`font::raster`) into one coverage image, packed in rows (shelves). The
+//! atlas grows (taller) as new glyphs come; [`Atlas::version`] changes with
+//! every new glyph, so the graphics card knows when to upload it again.
+//! Nothing is ever scaled: another size is another atlas.
+
+use super::shape::MISSING;
+use crate::font::{rasterize, Font, Outline};
+
+/// Where one glyph sits in its atlas, and where its top-left pixel goes
+/// relative to the pen on the baseline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub left: i32,
+    pub top: i32,
+}
+
+/// The baked glyphs of one font at one pixel size.
+#[derive(Clone, Debug)]
+pub struct Atlas {
+    pub font: Font,
+    pub px: f32,
+    pub width: u32,
+    pub height: u32,
+    /// Coverage, `width` x `height`, rows from the top (0 empty, 255 full).
+    pub pixels: Vec<u8>,
+    /// Changes every time a glyph is added.
+    pub version: u64,
+    /// (glyph, entry), sorted by glyph.
+    entries: Vec<(u32, Entry)>,
+    shelf_x: u32,
+    shelf_y: u32,
+    shelf_height: u32,
+}
+
+/// Space between glyphs in the atlas.
+const GAP: u32 = 1;
+
+impl Atlas {
+    pub fn new(font: &Font, px: f32) -> Atlas {
+        // Wide enough for about eight glyphs a row, at least 256, at most 4096.
+        let width = ((px * 8.0).ceil() as u32).next_power_of_two().clamp(256, 4096);
+        Atlas {
+            font: font.clone(),
+            px,
+            width,
+            height: 0,
+            pixels: Vec::new(),
+            version: 0,
+            entries: Vec::new(),
+            shelf_x: 0,
+            shelf_y: 0,
+            shelf_height: 0,
+        }
+    }
+
+    /// Glyph `glyph` (or [`MISSING`]), baked the first time it is asked for.
+    pub fn entry(&mut self, glyph: u32) -> Entry {
+        match self.entries.binary_search_by_key(&glyph, |e| e.0) {
+            Ok(i) => self.entries[i].1,
+            Err(i) => {
+                let e = self.bake(glyph);
+                self.entries.insert(i, (glyph, e));
+                e
+            }
+        }
+    }
+
+    /// An already baked glyph (None if it was never asked for).
+    pub fn get(&self, glyph: u32) -> Option<Entry> {
+        self.entries.binary_search_by_key(&glyph, |e| e.0).ok().map(|i| self.entries[i].1)
+    }
+
+    /// Coverage at (x, y) in the atlas.
+    pub fn at(&self, x: u32, y: u32) -> u8 {
+        self.pixels[(y * self.width + x) as usize]
+    }
+
+    fn bake(&mut self, glyph: u32) -> Entry {
+        let (px, em) = (self.px, self.font.units_per_em());
+        let bitmap = match glyph {
+            MISSING => rasterize(&missing_box(&self.font, self.font.scale(px)), px, em),
+            g => rasterize(self.font.outline(g as u16), px, em),
+        };
+        let (w, h) = (bitmap.width as u32, bitmap.height as u32);
+        self.version += 1;
+        if w == 0 || h == 0 {
+            return Entry { left: bitmap.left, top: bitmap.top, ..Entry::default() };
+        }
+        // Too wide for an atlas row (a huge size): widen the atlas, keeping what is there.
+        if w + GAP > self.width {
+            self.resize(w + GAP, self.height);
+        }
+        if self.shelf_x + w + GAP > self.width {
+            self.shelf_y += self.shelf_height;
+            (self.shelf_x, self.shelf_height) = (0, 0);
+        }
+        self.shelf_height = self.shelf_height.max(h + GAP);
+        let needed = self.shelf_y + self.shelf_height;
+        if needed > self.height {
+            self.resize(self.width, needed.next_power_of_two().max(64));
+        }
+        let (x, y) = (self.shelf_x, self.shelf_y);
+        for row in 0..h {
+            let from = (row * w) as usize;
+            let to = ((y + row) * self.width + x) as usize;
+            self.pixels[to..to + w as usize].copy_from_slice(&bitmap.coverage[from..from + w as usize]);
+        }
+        self.shelf_x += w + GAP;
+        Entry { x, y, width: w, height: h, left: bitmap.left, top: bitmap.top }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        let mut pixels = vec![0u8; (width * height) as usize];
+        for row in 0..self.height.min(height) {
+            let from = (row * self.width) as usize;
+            let to = (row * width) as usize;
+            let n = self.width.min(width) as usize;
+            pixels[to..to + n].copy_from_slice(&self.pixels[from..from + n]);
+        }
+        (self.width, self.height, self.pixels) = (width, height, pixels);
+    }
+}
+
+/// The box drawn for a missing character: a rectangle outline as wide as
+/// most of its advance and as tall as 70% of the em, its stroke 6% of the
+/// em but at least one pixel.
+fn missing_box(font: &Font, scale: f32) -> Outline {
+    let em = font.units_per_em() as f32;
+    let advance = super::shape::advance(font, MISSING) as f32;
+    let (x0, x1, y0, y1) = (advance * 0.1, advance * 0.9, 0.0, em * 0.7);
+    let t = (em * 0.06).max(1.0 / scale);
+    let rect = |a: f32, b: f32, c: f32, d: f32, clockwise: bool| {
+        let mut p = vec![(a, c, true), (a, d, true), (b, d, true), (b, c, true)];
+        if !clockwise {
+            p.reverse();
+        }
+        p
+    };
+    let mut points = rect(x0, x1, y0, y1, true);
+    points.extend(rect(x0 + t, x1 - t, y0 + t, y1 - t, false));
+    Outline { points, ends: vec![4, 8] }
+}
+
+/// Every atlas in use, one per (font, pixel size). Keep one for as long as
+/// the fonts are in use: each glyph is baked once, the first time it is drawn.
+#[derive(Clone, Debug, Default)]
+pub struct Glyphs {
+    pub atlases: Vec<Atlas>,
+}
+
+impl Glyphs {
+    /// The index of the atlas for `font` at `px` in [`Glyphs::atlases`], made if new.
+    pub fn atlas(&mut self, font: &Font, px: f32) -> usize {
+        let found = self.atlases.iter().position(|a| a.font.id() == font.id() && a.px.to_bits() == px.to_bits());
+        found.unwrap_or_else(|| {
+            self.atlases.push(Atlas::new(font, px));
+            self.atlases.len() - 1
+        })
+    }
+}

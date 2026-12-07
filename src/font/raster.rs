@@ -25,11 +25,13 @@ pub struct Bitmap {
     pub coverage: Vec<u8>,
 }
 
-/// Draws `outline` (font units, y up) scaled by `scale` pixels per unit,
-/// with the pen at a whole pixel corner.
-pub fn rasterize(outline: &Outline, scale: f32) -> Bitmap {
-    let s = scale as f64;
-    let to_px = |p: (f32, f32)| (p.0 as f64 * s, -(p.1 as f64) * s);
+/// Draws `outline` (font units, y up) with an em of `px` pixels in a font of
+/// `units_per_em`, with the pen at a whole pixel corner. (A unit is
+/// `units * px / units_per_em` pixels, multiplied first so whole units at
+/// whole sizes land exactly.)
+pub fn rasterize(outline: &Outline, px: f32, units_per_em: u16) -> Bitmap {
+    let (px, em) = (px as f64, units_per_em as f64);
+    let to_px = |p: (f32, f32)| (p.0 as f64 * px / em, -(p.1 as f64) * px / em);
     let Some((x0, y0, x1, y1)) = outline.bounds() else { return Bitmap::default() };
     let (a, b) = (to_px((x0, y1)), to_px((x1, y0)));
     let (left, top) = (a.0.floor(), a.1.floor());
@@ -150,17 +152,17 @@ mod tests {
     #[test]
     fn a_square_on_pixel_edges_is_fully_covered_inside_only() {
         // 4x4 units at scale 1, clockwise like TrueType outer contours.
-        let b = rasterize(&shape(&[(0.0, 0.0, true), (0.0, 4.0, true), (4.0, 4.0, true), (4.0, 0.0, true)]), 1.0);
+        let b = rasterize(&shape(&[(0.0, 0.0, true), (0.0, 4.0, true), (4.0, 4.0, true), (4.0, 0.0, true)]), 1.0, 1);
         assert_eq!((b.width, b.height, b.left, b.top), (4, 4, 0, -4));
         assert!(b.coverage.iter().all(|&c| c == 255), "{:?}", b.coverage);
         // Either direction draws the same.
-        let ccw = rasterize(&shape(&[(0.0, 0.0, true), (4.0, 0.0, true), (4.0, 4.0, true), (0.0, 4.0, true)]), 1.0);
+        let ccw = rasterize(&shape(&[(0.0, 0.0, true), (4.0, 0.0, true), (4.0, 4.0, true), (0.0, 4.0, true)]), 1.0, 1);
         assert_eq!(ccw, b);
     }
 
     #[test]
     fn a_square_half_a_pixel_off_has_half_covered_edges() {
-        let b = rasterize(&shape(&[(0.5, 0.5, true), (0.5, 2.5, true), (2.5, 2.5, true), (2.5, 0.5, true)]), 1.0);
+        let b = rasterize(&shape(&[(0.5, 0.5, true), (0.5, 2.5, true), (2.5, 2.5, true), (2.5, 0.5, true)]), 1.0, 1);
         assert_eq!((b.width, b.height), (3, 3));
         #[rustfmt::skip]
         assert_eq!(b.coverage, [
@@ -175,7 +177,7 @@ mod tests {
         // Area 0.5 * 7 * 5 = 17.5 pixels at scale 1; at scale 2.5 times 6.25.
         let tri = shape(&[(0.3, 0.2, true), (3.1, 5.2, true), (7.3, 0.2, true)]);
         for (scale, area) in [(1.0, 17.5), (2.5, 17.5 * 6.25)] {
-            let got = total(&rasterize(&tri, scale));
+            let got = total(&rasterize(&tri, scale, 1));
             assert!((got - area).abs() < 0.02 * scale as f64, "scale {scale}: {got} vs {area}");
         }
     }
@@ -185,17 +187,17 @@ mod tests {
         // A parabola arch from (0,0) over control (5,8) to (10,0), closed by
         // the baseline: area = 2/3 of the triangle's 40 = 26.667.
         let arch = shape(&[(0.0, 0.0, true), (5.0, 8.0, false), (10.0, 0.0, true)]);
-        let got = total(&rasterize(&arch, 1.0));
+        let got = total(&rasterize(&arch, 1.0, 1));
         // (Its two control lines would cover the whole triangle, 40.)
         assert!((got - 80.0 / 3.0).abs() < 0.02, "{got}");
         // Pixel by pixel: the column at x = 4..5 is covered up to the curve's
         // height there (the curve's area over that column), within rounding.
-        let b = rasterize(&arch, 1.0);
+        let b = rasterize(&arch, 1.0, 1);
         let column: f64 = (0..b.height).map(|y| b.coverage[y * b.width + 4] as f64 / 255.0).sum();
         // x = 10t, y = 16t(1 - t), so y = 0.16 x (10 - x); from 4 to 5 that is
         // 0.16 * [5x^2 - x^3/3] = 0.16 * (83.333 - 58.667) = 3.9467.
         assert!((column - 3.9467).abs() < 0.01, "{column}");
-        assert!(rasterize(&arch, 1.0) == b, "same input, same bits");
+        assert!(rasterize(&arch, 1.0, 1) == b, "same input, same bits");
     }
 
     #[test]
@@ -214,7 +216,7 @@ mod tests {
             ],
             ends: vec![4, 8],
         };
-        let b = rasterize(&ring, 1.0);
+        let b = rasterize(&ring, 1.0, 1);
         assert_eq!(b.coverage.iter().filter(|&&c| c == 0).count(), 4);
         // Two overlapping squares wound the same way: the overlap is not 2x.
         let two = Outline {
@@ -230,11 +232,11 @@ mod tests {
             ],
             ends: vec![4, 8],
         };
-        assert!(rasterize(&two, 1.0).coverage.iter().all(|&c| c == 255));
+        assert!(rasterize(&two, 1.0, 1).coverage.iter().all(|&c| c == 255));
     }
 
     #[test]
     fn an_empty_outline_is_an_empty_bitmap() {
-        assert_eq!(rasterize(&Outline::default(), 3.0).coverage.len(), 0);
+        assert_eq!(rasterize(&Outline::default(), 3.0, 1).coverage.len(), 0);
     }
 }

@@ -19,7 +19,7 @@ mod kern;
 pub mod raster;
 mod read;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use glyf::{Outline, Segment};
 pub use raster::{rasterize, Bitmap};
