@@ -97,6 +97,21 @@ fn every_problem_reads_with_its_line_and_fix() {
 }
 
 #[test]
+fn long_chains_are_too_deep_not_a_crash() {
+    // Each link is a level of the tree the compiler recurses into; 5000 of
+    // them overflowed the stack before chains counted towards the depth.
+    let sums = format!("local x = 1{}", "+1".repeat(5000));
+    let fields = format!("local m = {{}}\nlocal x = m{}", ".a".repeat(5000));
+    let calls = format!("function f(x) return f end\nlocal x = f{}", "(1)".repeat(5000));
+    for src in [sums, fields, calls] {
+        let problems = check(&src, &DRAFT);
+        assert!(problems.iter().any(|p| p.kind == "too_deep"), "{problems:?}");
+    }
+    let fine = format!("print(1{})", "+1".repeat(50));
+    assert!(check(&fine, &DRAFT).is_empty(), "a chain of 50 is fine");
+}
+
+#[test]
 fn a_function_with_too_many_values_is_too_big() {
     let locals: String = (0..251).map(|i| format!("local v{i} = {i}\nprint(v{i})\n")).collect();
     let problems = check(&format!("function f()\n{locals}end"), &DRAFT);

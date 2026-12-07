@@ -203,7 +203,9 @@ pub fn number_text(n: f64) -> String {
     }
 }
 
-/// How `str` and `print` show a value; `name` gives an object's name.
+/// How `str` and `print` show a value; `name` gives an object's name. A
+/// list or map stops adding items once the text passes [`MAX_TEXT`] (a list
+/// holding itself many times would otherwise print gigabytes).
 pub fn show(value: &Value, name: &mut dyn FnMut(ObjectId) -> String, functions: &[String], out: &mut String) {
     show_at(value, name, functions, out, 0)
 }
@@ -231,6 +233,10 @@ fn show_at(value: &Value, name: &mut dyn FnMut(ObjectId) -> String, f: &[String]
                 if i > 0 {
                     out.push_str(", ");
                 }
+                if out.len() > MAX_TEXT {
+                    out.push_str("...");
+                    break;
+                }
                 show_at(item, name, f, out, depth + 1);
             }
             out.push(']');
@@ -240,6 +246,10 @@ fn show_at(value: &Value, name: &mut dyn FnMut(ObjectId) -> String, f: &[String]
             for (i, (k, v)) in m.0.borrow().entries.iter().enumerate() {
                 if i > 0 {
                     out.push_str(", ");
+                }
+                if out.len() > MAX_TEXT {
+                    out.push_str("...");
+                    break;
                 }
                 match k {
                     Key::Str(s) if is_name(s) => out.push_str(s),

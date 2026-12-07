@@ -58,7 +58,8 @@
 //! each function has up to 250 registers on one shared stack, an op is 8
 //! bytes, and numbers never allocate. Calls are frames on a list, not Rust
 //! recursion, so deep recursion is an error, not a stack overflow; the
-//! parser stops at 60 nested blocks or brackets for the same reason, and
+//! parser stops at 60 nested blocks, brackets or chained operators, fields
+//! and calls (each is a level the compiler recurses into) for the same reason, and
 //! nested lists drop without recursion (`value`). `fake` is a test world.
 //!
 //! # How to add a built-in

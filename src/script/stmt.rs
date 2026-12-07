@@ -307,12 +307,13 @@ impl Compiler<'_> {
         ) = &cond.kind
         {
             use super::ast::BinOp::*;
-            let (lhs, rhs) = if matches!(op, Lt | Le) { (a, b) } else { (b, a) };
-            let (l, lt) = self.expr_any(lhs);
-            let (r, rt) = self.expr_any(rhs);
-            if let Err((what, fix)) = super::types::binary(*op, lt, rt) {
+            // Values are worked out left to right; only the registers swap for > and >=.
+            let (first, ft) = self.expr_any(a);
+            let (second, st) = self.expr_any(b);
+            if let Err((what, fix)) = super::types::binary(*op, ft, st) {
                 self.error(cond.line, "type", what, fix);
             }
+            let (l, r) = if matches!(op, Lt | Le) { (first, second) } else { (second, first) };
             self.line = cond.line;
             return self.emit(if matches!(op, Lt | Gt) { Op::JumpNotLt(l, r, 0) } else { Op::JumpNotLe(l, r, 0) });
         }

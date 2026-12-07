@@ -12,6 +12,24 @@ fn cant(verb: &str, a: &Value, b: &Value, fix: &str) -> String {
     format!("can't {verb} a {} and a {} ({fix})", a.ty().name(), b.ty().name())
 }
 
+/// Extra budget for work that grows with a text's length (comparing,
+/// hashing, counting its letters): one instruction per 64 bytes.
+pub fn cost(v: &Value) -> u64 {
+    match v {
+        Value::Str(s) => s.len() as u64 / 64,
+        _ => 0,
+    }
+}
+
+/// Extra budget for setting a map key to nil: removing it moves every later
+/// key (the same as the `remove` built-in charges).
+pub fn removal_cost(target: &Value, value: &Value) -> u64 {
+    match (target, value) {
+        (Value::Map(m), Value::Nil) => m.0.borrow().entries.len() as u64 / 8,
+        _ => 0,
+    }
+}
+
 pub fn not_finite(x: f64, y: f64) -> String {
     format!("{} and {} give a number too big to keep", number_text(x), number_text(y))
 }

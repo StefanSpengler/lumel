@@ -176,6 +176,16 @@ fn and_or_into_a_local_keep_the_old_value_until_the_end() {
 }
 
 #[test]
+fn comparisons_work_out_their_values_left_to_right() {
+    // In an if or while, > and >= once worked out the right side first.
+    let src = "local n = 0\nfunction tick() n = n + 1 return n end\n\
+               if tick() > tick() then print(\"yes\") else print(\"no\") end\n\
+               if tick() >= tick() then print(\"yes\") else print(\"no\") end\n\
+               print(tick() > tick(), tick() < tick())";
+    assert_eq!(run(src), "no\nno\nfalse true");
+}
+
+#[test]
 fn random_follows_the_seed() {
     let src = "print(random(), random_int(1, 6), random_int(1, 6), random_int(-3, -3))";
     let one = run(src);

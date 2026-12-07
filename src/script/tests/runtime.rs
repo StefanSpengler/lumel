@@ -122,6 +122,57 @@ fn the_budget_stops_at_the_exact_instruction() {
     assert_eq!(short.used(), needed - 1);
 }
 
+/// Runs `setup` with a big budget, then `f` with `budget`: the error of `f`, if any.
+fn after_setup(setup: &str, budget: u64) -> Option<String> {
+    let mut w = world();
+    let mut s = Script::new(program(setup), None);
+    s.start(&mut w, 10_000_000).unwrap();
+    let f = s.program().protos.iter().position(|p| p.name == "f").unwrap() as u16;
+    s.call(f, &[], &mut w, budget).err().map(|e| e.message)
+}
+
+#[test]
+fn removing_map_keys_with_nil_costs_budget() {
+    // Each removal moves the keys after it; it once cost one instruction, so
+    // 2000 removals from a 50000-key map ran for seconds inside a small budget.
+    let setup = "local m = {}\nfor i = 1, 50000 do m[i] = i end\nfunction f()\nfor i = 1, 2000 do m[i] = nil end\nend";
+    let e = after_setup(setup, 30_000).expect("the budget stops it");
+    assert!(e.contains("budget"), "{e}");
+    let fields = "local m = {}\nfor i = 1, 50000 do m[str(i)] = i end\nm.a = 1\nfunction f()\nfor i = 1, 2000 do m.a = nil m.a = 1 end\nend";
+    assert!(after_setup(fields, 30_000).expect("the budget stops it").contains("budget"));
+}
+
+#[test]
+fn work_on_long_texts_costs_budget() {
+    // len, == and < look at every byte of a text; once one instruction each.
+    let text = "local s = \"x\"\nfor i = 1, 16 do s = s .. s end\n";
+    for body in ["local n = len(s)", "local same = s == s", "local less = s < s", "local m = {[s] = 1}"] {
+        let setup = format!("{text}function f()\nfor i = 1, 1000 do {body} end\nend");
+        let e = after_setup(&setup, 20_000).unwrap_or_else(|| panic!("{body}: ran within the budget"));
+        assert!(e.contains("budget"), "{body}: {e}");
+    }
+}
+
+#[test]
+fn printing_a_list_inside_itself_stays_small() {
+    // 20 copies of itself, 6 deep, once built a text of hundreds of MB however small the budget.
+    let setup = "local l = []\nfor i = 1, 20 do push(l, l) end\nfunction f()\nprint(len(str(l)))\nend";
+    let mut w = world();
+    let mut s = Script::new(program(setup), None);
+    s.start(&mut w, BUDGET).unwrap();
+    let f = s.program().protos.iter().position(|p| p.name == "f").unwrap() as u16;
+    let started = std::time::Instant::now();
+    let result = s.call(f, &[], &mut w, 1000);
+    assert!(started.elapsed().as_millis() < 200, "{:?}", started.elapsed());
+    if result.is_ok() {
+        let n: f64 = w.log.last().unwrap().parse().unwrap();
+        assert!(n < 2.5e6, "{n}");
+    }
+    if let Value::List(l) = &s.globals[1] {
+        l.0.borrow_mut().clear(); // break the cycle so the test doesn't leak
+    }
+}
+
 #[test]
 fn a_big_builtin_costs_budget_by_its_size() {
     let src = "local m = {}\nfor i = 1, 2000 do m[i] = i end\nfunction f() local n = 0 for k in m do n = n + 1 end return keys(m) end";

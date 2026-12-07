@@ -1,7 +1,9 @@
 //! Tokens into statements (expressions are in `expr.rs`). The first syntax
 //! error stops the parse with its line and a fix that names what to write;
 //! a missing `end` names the line of the block it closes. Nesting deeper
-//! than [`MAX_DEPTH`] is an error, so no script can overflow the parser's stack.
+//! than [`MAX_DEPTH`] is an error (an operator chain `a + b + c` or a
+//! `.field`/`[index]`/call chain counts one level a link, since the tree is
+//! that deep), so no script can overflow the parser's or compiler's stack.
 
 use super::ast::{Block, Expr, ExprKind, Stmt, StmtKind};
 use super::habits;
@@ -95,8 +97,8 @@ impl Parser {
             return Err(Problem::error(
                 self.line(),
                 "too_deep",
-                format!("blocks and brackets nest more than {MAX_DEPTH} deep"),
-                "move the inner part into its own function",
+                format!("blocks, brackets and chains (a + b + ..., a.b.c...) nest more than {MAX_DEPTH} deep"),
+                "split it into locals, or move the inner part into its own function",
             ));
         }
         Ok(())

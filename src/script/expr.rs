@@ -39,6 +39,9 @@ impl Parser {
     fn binary(&mut self, min: u8) -> Parsed<Expr> {
         self.enter()?;
         let mut left = self.unary()?;
+        // Each operator in a chain is one more level of the tree the
+        // compiler walks, so it counts towards the depth like a bracket.
+        let mut links = 0;
         loop {
             if let Tok::Habit(h) = self.peek() {
                 return Err(habits::problem(self.line(), h));
@@ -48,6 +51,8 @@ impl Parser {
                 break;
             }
             let line = self.line();
+            self.enter()?;
+            links += 1;
             self.next();
             let right = Box::new(self.binary(prec + 1)?);
             let left_box = Box::new(left);
@@ -59,7 +64,7 @@ impl Parser {
             };
             left = Expr { kind, line };
         }
-        self.depth -= 1;
+        self.depth -= 1 + links;
         Ok(left)
     }
 
@@ -80,8 +85,13 @@ impl Parser {
 
     fn postfix(&mut self) -> Parsed<Expr> {
         let mut e = self.primary()?;
+        let mut links = 0;
         loop {
             let line = self.line();
+            if matches!(self.peek(), Tok::LParen | Tok::Dot | Tok::LBracket) {
+                self.enter()?; // a call, field or index is one more level, like an operator
+                links += 1;
+            }
             match self.peek() {
                 Tok::LParen => {
                     self.next();
@@ -104,7 +114,10 @@ impl Parser {
                 Tok::Str(_) | Tok::LBrace if matches!(e.kind, ExprKind::Name(_)) && line == e.line => {
                     return Err(self.error("calls need brackets", "write f(\"text\"), not f \"text\""));
                 }
-                _ => return Ok(e),
+                _ => {
+                    self.depth -= links;
+                    return Ok(e);
+                }
             }
         }
     }

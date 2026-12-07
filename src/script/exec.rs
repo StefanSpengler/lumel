@@ -105,14 +105,26 @@ impl Script {
                     *left = left.saturating_sub(s.len() as u64 / 64);
                     r!(a) = Value::Str(s);
                 }
-                Op::Eq(a, b, c) => r!(a) = Value::Bool(r!(b).equals(&r!(c))),
-                Op::Ne(a, b, c) => r!(a) = Value::Bool(!r!(b).equals(&r!(c))),
+                Op::Eq(a, b, c) => {
+                    *left = left.saturating_sub(ops::cost(&r!(b)));
+                    r!(a) = Value::Bool(r!(b).equals(&r!(c)))
+                }
+                Op::Ne(a, b, c) => {
+                    *left = left.saturating_sub(ops::cost(&r!(b)));
+                    r!(a) = Value::Bool(!r!(b).equals(&r!(c)))
+                }
                 Op::Lt(a, b, c) => match ops::less(&r!(b), &r!(c), false) {
-                    Ok(t) => r!(a) = Value::Bool(t),
+                    Ok(t) => {
+                        *left = left.saturating_sub(ops::cost(&r!(b)));
+                        r!(a) = Value::Bool(t)
+                    }
                     Err(e) => fail!(e),
                 },
                 Op::Le(a, b, c) => match ops::less(&r!(b), &r!(c), true) {
-                    Ok(t) => r!(a) = Value::Bool(t),
+                    Ok(t) => {
+                        *left = left.saturating_sub(ops::cost(&r!(b)));
+                        r!(a) = Value::Bool(t)
+                    }
                     Err(e) => fail!(e),
                 },
                 Op::Neg(a, b) => {
@@ -152,7 +164,10 @@ impl Script {
                     let t = match (&r!(a), &r!(b)) {
                         (Value::Num(x), Value::Num(y)) => *x < *y || or_equal && *x == *y,
                         (x, y) => match ops::less(x, y, or_equal) {
-                            Ok(t) => t,
+                            Ok(t) => {
+                                *left = left.saturating_sub(ops::cost(x));
+                                t
+                            }
                             Err(e) => fail!(e),
                         },
                     };
@@ -242,7 +257,8 @@ impl Script {
                         fail!(format!("{} takes {fewest} to {most} values, got {argc}", b.name));
                     }
                     let start = fb + base as usize;
-                    let mut ctx = Ctx { host: &mut *host, rng: &mut self.rng, extra: 0, functions: &self.names };
+                    let texts: u64 = self.stack[start..start + argc as usize].iter().map(ops::cost).sum();
+                    let mut ctx = Ctx { host: &mut *host, rng: &mut self.rng, extra: texts, functions: &self.names };
                     let result = (b.run)(&mut ctx, &self.stack[start..start + argc as usize]);
                     *left = left.saturating_sub(ctx.extra);
                     match result {
@@ -273,16 +289,22 @@ impl Script {
                     r!(a) = Value::list(self.stack[start..start + n as usize].to_vec());
                 }
                 Op::Map(a, b, n) => {
-                    match ops::map_literal(&self.stack[fb + b as usize..fb + b as usize + 2 * n as usize]) {
+                    let pairs = &self.stack[fb + b as usize..fb + b as usize + 2 * n as usize];
+                    *left = left.saturating_sub(pairs.iter().map(ops::cost).sum());
+                    match ops::map_literal(pairs) {
                         Ok(m) => r!(a) = m,
                         Err(e) => fail!(e),
                     }
                 }
                 Op::Index(a, b, c) => match ops::index(&r!(b), &r!(c)) {
-                    Ok(v) => r!(a) = v,
+                    Ok(v) => {
+                        *left = left.saturating_sub(ops::cost(&r!(c)));
+                        r!(a) = v
+                    }
                     Err(e) => fail!(e),
                 },
                 Op::SetIndex(a, b, c) => {
+                    *left = left.saturating_sub(ops::cost(&r!(b)) + ops::removal_cost(&r!(a), &r!(c)));
                     if let Err(e) = ops::set_index(&r!(a), &r!(b), r!(c).clone()) {
                         fail!(e);
                     }
@@ -292,6 +314,7 @@ impl Script {
                     Err(e) => fail!(e),
                 },
                 Op::SetField(a, k, c) => {
+                    *left = left.saturating_sub(ops::removal_cost(&r!(a), &r!(c)));
                     if let Err(e) = ops::set_field(&r!(a), &program.consts[k as usize], &r!(c), host) {
                         fail!(e);
                     }
