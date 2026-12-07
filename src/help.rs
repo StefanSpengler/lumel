@@ -1,4 +1,4 @@
-//! `lumel help TOPIC`: every line a file format can have, with its words,
+//! `lumel help TOPIC` (level, ui, play): every line a file format can have, with its words,
 //! their ranges and a one-line meaning. Each format keeps its own table next
 //! to its parser (`level::help`, `ui::help`, `control::help`, and
 //! `audio::CUE_HELP` for the `sound` line both files share); this module

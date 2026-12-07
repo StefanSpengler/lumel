@@ -1,4 +1,4 @@
-//! `lumel help script`: every line an input script (`lumel play`) can have,
+//! `lumel help play`: every line an input script (`lumel play`) can have,
 //! from the same words the parser reads (tests below prove the two match).
 
 use crate::help::{line, Section};
@@ -140,9 +140,9 @@ pub const EXPECT: Section = Section {
     ],
 };
 
-/// The whole `lumel help script` text.
+/// The whole `lumel help play` text.
 pub fn text() -> String {
-    crate::help::text("Input scripts (lumel play)", NOTES, &[&START, &FRAMES, &EXPECT])
+    crate::help::text("Play scripts (lumel play)", NOTES, &[&START, &FRAMES, &EXPECT])
 }
 
 #[cfg(test)]
@@ -157,6 +157,24 @@ mod tests {
         same_words("script lines", &lines, &arms(include_str!("script.rs"), "parse"));
         let checks: Vec<&str> = EXPECT.lines.iter().map(|l| l.key).collect();
         same_words("expect checks", &checks, &arms(include_str!("expect.rs"), "parse"));
+    }
+
+    #[test]
+    fn the_help_names_every_view_and_key() {
+        let form = |key: &str| START.lines.iter().chain(FRAMES.lines).find(|l| l.key == key).unwrap();
+        for view in crate::render::View::ALL {
+            assert!(form("view").form.split(['|', ' ']).any(|w| w == view.name()), "view {}", view.name());
+        }
+        for toggle in crate::control::Toggle::ALL {
+            let key = format!("{} ", toggle.key_name());
+            assert!(form("press").meaning.contains(&key), "press {key}");
+        }
+        for key in crate::control::Key::ALL {
+            assert!(form("hold").meaning.split([' ', '(', ')']).any(|w| w == key.name()), "hold {}", key.name());
+        }
+        for key in crate::control::UiKey::ALL {
+            assert!(form("press").meaning.split([' ', '(', ')']).any(|w| w == key.name()), "press {}", key.name());
+        }
     }
 
     #[test]

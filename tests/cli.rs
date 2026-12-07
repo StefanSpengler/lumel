@@ -371,7 +371,7 @@ fn help_prints_each_file_format() {
     for (topic, first, line) in [
         ("level", "Level files (.lvl)", "spawner SECONDS MAX NAME"),
         ("ui", "UI files (.ui)", "press ACTION"),
-        ("script", "Input scripts (lumel play)", "expect CHECK"),
+        ("play", "Play scripts (lumel play)", "expect CHECK"),
     ] {
         let out = lumel(&["help", topic]);
         let stdout = String::from_utf8_lossy(&out.stdout);

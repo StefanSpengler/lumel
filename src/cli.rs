@@ -1,4 +1,22 @@
-//! Command-line parsing for the app. No side effects, so it is unit-tested.
+//! Command-line parsing for the app (`USAGE` is what `lumel help` prints;
+//! `help_text` adds the file formats). No side effects, so it is unit-tested.
+//!
+//! # How to add a command-line option
+//!
+//! 1. A field and its default in `Cli`, a match arm in `parse`, a line in
+//!    `USAGE`, and a test (all here). If it only works with one command,
+//!    reject it for the others at the end of `parse`.
+//! 2. Use it in `main.rs`. Headless output goes through `JsonLine`.
+//!
+//! A setting that switches on and off (like shadows) has its own recipe in
+//! the `render` module's notes.
+//!
+//! # How to add a command
+//!
+//! A `Command` variant and its word in `parse`, a line under `usage:` in
+//! `USAGE`, the work in `headless.rs` (or its own binary file if it is long),
+//! the dispatch in `run` in `main.rs`, and a test in `tests/cli.rs` that pins
+//! its JSON keys.
 
 use lumel::demo::{World, STRESS_OBJECTS};
 use lumel::math::Vec3;
@@ -15,7 +33,7 @@ usage:
   lumel bench [options]           render frames, print one JSON line
   lumel inspect [options]         what the camera sees of every object, as one JSON line
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
-  lumel play SCRIPT [options]     run an input script (its format: lumel help script),
+  lumel play SCRIPT [options]     run an input script (its format: lumel help play),
                                    check the camera path for jumps and clipping, one JSON line
   lumel listen LEVEL.lvl --out FILE.wav [--script SCRIPT]
                                   run the script (or 5 s standing still) and write its sound
@@ -26,7 +44,7 @@ usage:
   lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
                                    (also FILE.ui)
   lumel help                      show this text
-  lumel help level|ui|script      every line a level file, UI file or input script can have:
+  lumel help level|ui|play        every line a level file, UI file or play script can have:
                                    its words, ranges and meaning
 
 options:
@@ -119,7 +137,7 @@ pub enum Command {
 }
 
 /// The file formats `lumel help TOPIC` describes.
-pub const HELP_TOPICS: [&str; 3] = ["level", "ui", "script"];
+pub const HELP_TOPICS: [&str; 3] = ["level", "ui", "play"];
 
 /// What `lumel help` prints: the usage, or every line of one file format,
 /// from the tables next to each parser.
@@ -127,7 +145,7 @@ pub fn help_text(topic: Option<&str>) -> String {
     match topic {
         Some("level") => lumel::level::help::text(),
         Some("ui") => lumel::ui::help::text(),
-        Some("script") => lumel::control::help::text(),
+        Some("play") => lumel::control::help::text(),
         _ => USAGE.to_string(),
     }
 }
@@ -633,7 +651,7 @@ mod tests {
             let text = help_text(Some(topic));
             assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
         }
-        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, script, got 'sky'"));
+        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, play, got 'sky'"));
         assert!(parse_str("help level ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
     }
