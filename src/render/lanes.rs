@@ -16,7 +16,7 @@ use std::arch::x86_64::*;
 #[derive(Clone, Copy, Debug)]
 pub struct F4(#[cfg(target_arch = "x86_64")] __m128, #[cfg(not(target_arch = "x86_64"))] [f32; 4]);
 
-/// Four booleans from a comparison of two [`F4`]s, for [`F4::select`].
+/// Four booleans from a comparison of two [`F4`]s, for [`Mask4::select`].
 #[derive(Clone, Copy, Debug)]
 pub struct Mask4(F4);
 
