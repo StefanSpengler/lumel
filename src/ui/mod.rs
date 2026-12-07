@@ -30,7 +30,8 @@
 //!   min-width W   min-height H        at least this big (bigger content still grows it)
 //!   share spare|whole                 on a screen or panel: growing children split only the
 //!                                     spare room (default) or the whole length by grow, so
-//!                                     `grow 1` children come out equal
+//!                                     `grow 1` children come out equal (one that needs more
+//!                                     keeps its natural size; the others split the rest)
 //!   color R G B [A]   focus-color R G B [A]   text-color R G B [A]   (each 0 to 1)
 //!   font NAME   size PX               the font and its size at 1920x1080 (children inherit both)
 //!   label "TEXT {score}"              the text; values in braces are filled in while it runs
@@ -300,7 +301,7 @@ pub enum Prop {
     MinWidth(f32),
     MinHeight(f32),
     /// `share whole` (true): growing children split the whole row or column
-    /// by `grow`, not only the room left over.
+    /// by `grow`, not only the room left over, never below a child's natural size.
     ShareWhole(bool),
     /// Top, right, bottom, left.
     Padding([f32; 4]),
