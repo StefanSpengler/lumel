@@ -1,7 +1,7 @@
 //! The device side: whatever chunk sizes the device asks for, and whatever
 //! order a step's events arrive in, the pump hands out exactly the offline
-//! render, with silence only where it waited for the game. The queue drops
-//! the least important starts when full, and nothing else.
+//! render, with silence only where it waited for the game, and skips when
+//! far behind. The queue drops the least important starts first when full.
 
 use super::*;
 use crate::math::Vec3;
@@ -59,8 +59,8 @@ fn pumped(lead: impl Fn(usize) -> u64, chunks: &[usize], frames: usize) -> (Vec<
 fn the_device_plays_exactly_the_offline_render() {
     let (bank, events) = scene();
     let reference = render(&bank, &MixerSettings::default(), &events, 48_000);
-    // The game a little more than the largest chunk ahead: never a gap.
-    let (out, pump) = pumped(|_| 3000, &[1, 441, 480, 1000, 7, 2048], 48_000);
+    // The game a block more than the largest chunk ahead (and under MAX_LEAD): never a gap or skip.
+    let (out, pump) = pumped(|_| 2000, &[1, 441, 480, 1000, 7, 999], 48_000);
     assert_eq!(hash(&out), hash(&reference));
     assert_eq!((pump.gaps, pump.skipped), (0, 0));
     // A game that is sometimes late: gaps of silence, then the same stream continues.
@@ -77,9 +77,9 @@ fn a_device_far_behind_skips_whole_blocks() {
     events.iter().for_each(|e| assert!(pump.accept(*e)));
     let mut out = vec![0.0; 480 * 2];
     pump.fill(&mut out, 20 * BLOCK as u64);
-    // 20 blocks committed, 12 may wait behind the one playing: 8 are skipped and the 9th plays.
-    assert_eq!(pump.skipped, 8 * BLOCK as u64);
-    assert_eq!(out, reference[8 * BLOCK * 2..(8 * BLOCK + 480) * 2]);
+    // 20 blocks committed, at most 3 may wait: 17 are skipped and the 18th plays.
+    assert_eq!(pump.skipped, 17 * BLOCK as u64);
+    assert_eq!(out, reference[17 * BLOCK * 2..(17 * BLOCK + 480) * 2]);
 }
 
 #[test]

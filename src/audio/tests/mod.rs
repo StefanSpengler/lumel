@@ -8,6 +8,7 @@ mod device;
 mod files;
 mod live;
 mod mixing;
+mod overload;
 
 use super::*;
 

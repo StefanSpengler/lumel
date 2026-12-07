@@ -5,9 +5,13 @@
 //! The game adds a step's events with [`Sender::send`] and then calls
 //! [`Sender::commit`] with the game time the step ends at; the device only
 //! mixes a block once the game has committed past its end. When the ring
-//! has no room for a step's events, starts are dropped, lowest priority
-//! first (newest on ties), and counted; stops, volumes and positions are
-//! never dropped for a start.
+//! has no room for a step's events, starts are dropped first (lowest
+//! priority, newest on ties), then settings that a later event of the same
+//! step replaces (an older volume of the same voice, say), all counted.
+//! Stops and the latest of each setting are never dropped: what still
+//! doesn't fit waits in the sender and goes with the next commit (a stop
+//! then lands a little late, at the start of the block being mixed, but it
+//! always lands).
 
 use super::event::{Bank, Event, Timed};
 use std::cell::UnsafeCell;
@@ -70,25 +74,15 @@ impl Sender {
     }
 
     /// Hands the step's events to the device and says the game has reached
-    /// frame `through` (exclusive). Returns how many starts were dropped.
+    /// frame `through` (exclusive). Returns how many events were dropped.
     pub fn commit(&mut self, bank: &Bank, through: u64) -> usize {
+        let n = self.queue.slots.len();
+        let tail = self.queue.tail.load(Ordering::Relaxed);
+        let free = n - (tail - self.queue.head.load(Ordering::Acquire));
+        let dropped = if self.outbox.len() > free { self.make_room(bank, self.outbox.len() - free) } else { 0 };
         let q = &self.queue;
-        let n = q.slots.len();
-        let tail = q.tail.load(Ordering::Relaxed);
-        let free = n - (tail - q.head.load(Ordering::Acquire));
-        let mut dropped = 0;
-        while self.outbox.len() > free {
-            // The lowest priority start, the newest on ties; with no start left, the newest event.
-            let rank = |e: &Timed| match e.event {
-                Event::Play(p) => bank.priority(p.source) as u16,
-                _ => 256,
-            };
-            let i = (0..self.outbox.len()).rev().min_by_key(|&i| rank(&self.outbox[i])).unwrap();
-            self.outbox.remove(i);
-            dropped += 1;
-        }
-        let written = self.outbox.len();
-        for (k, e) in self.outbox.drain(..).enumerate() {
+        let written = self.outbox.len().min(free);
+        for (k, e) in self.outbox.drain(..written).enumerate() {
             // The slot is free: the reader is done with everything before `head`.
             unsafe { (*q.slots[(tail + k) % n].get()).write(e) };
         }
@@ -100,6 +94,54 @@ impl Sender {
 
     pub fn queue(&self) -> &Queue {
         &self.queue
+    }
+
+    /// Events that didn't fit and wait for the next commit.
+    pub fn held(&self) -> usize {
+        self.outbox.len()
+    }
+
+    /// Drops up to `excess` events from the outbox: starts first (lowest
+    /// priority, newest on ties), then settings that a later event in the
+    /// outbox replaces. Returns how many went.
+    fn make_room(&mut self, bank: &Bank, excess: usize) -> usize {
+        #[derive(PartialEq)]
+        enum Key {
+            Volume(u32),
+            Position(u32),
+            Listener,
+            Bus(usize),
+        }
+        let mut seen = Vec::new();
+        let mut rank = vec![None; self.outbox.len()];
+        for (i, e) in self.outbox.iter().enumerate().rev() {
+            let key = match e.event {
+                Event::Play(p) => {
+                    rank[i] = Some((0, bank.priority(p.source)));
+                    continue;
+                }
+                Event::Stop(_) | Event::StopAll => continue,
+                Event::SetVolume(v, _) => Key::Volume(v.0),
+                Event::SetPosition(v, _) => Key::Position(v.0),
+                Event::SetListener(_) => Key::Listener,
+                Event::SetBusVolume(b, _) => Key::Bus(b.index()),
+            };
+            if seen.contains(&key) {
+                rank[i] = Some((1, 0));
+            } else {
+                seen.push(key);
+            }
+        }
+        let mut order: Vec<usize> = (0..rank.len()).filter(|&i| rank[i].is_some()).collect();
+        order.sort_by_key(|&i| (rank[i], std::cmp::Reverse(i)));
+        let mut gone = vec![false; rank.len()];
+        order.iter().take(excess).for_each(|&i| gone[i] = true);
+        let mut i = 0;
+        self.outbox.retain(|_| {
+            i += 1;
+            !gone[i - 1]
+        });
+        excess.min(order.len())
     }
 }
 

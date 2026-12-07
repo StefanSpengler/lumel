@@ -1,0 +1,107 @@
+//! The device side under stress: a waiting list full of far-future events,
+//! a game that stalls and then catches up, and a queue with no room left
+//! when a stop arrives. Sound must keep flowing, catch up, and stop.
+
+use super::*;
+use crate::audio::pump::{MAX_LEAD, PENDING};
+use crate::audio::voice::FADE;
+use std::sync::Arc;
+
+fn play(time: u64, voice: u32, cue: u32) -> Timed {
+    Timed { time, event: Event::Play(Play::new(VoiceId(voice), Source::Cue(CueId(cue)))) }
+}
+
+#[test]
+fn far_future_events_never_stall_the_present() {
+    let bank = Bank { sounds: vec![level(0.25, 48_000)], cues: vec![Cue::plain(SoundId(0))] };
+    let (mut tx, mut rx) = Queue::channel(2 * PENDING);
+    let mut events: Vec<Timed> = (0..PENDING).map(|i| play(480_000, i as u32 + 10, 0)).collect();
+    // Step 0 plans a lot 10 s ahead; step 1 plays something now.
+    events.iter().for_each(|e| tx.send(*e));
+    tx.commit(&bank, 800);
+    events.push(play(800, 1, 0));
+    tx.send(events[PENDING]);
+    tx.commit(&bank, 1600);
+    let mut pump = Pump::new(Arc::new(bank.clone()), MixerSettings::default());
+    let committed = pump.take_from(&mut rx);
+    let mut out = vec![0.0; 1600 * 2];
+    pump.fill(&mut out, committed);
+    assert_eq!(pump.gaps, 0);
+    assert_eq!(out[800 * 2], 0.25);
+    // The furthest-future start made room; the first 1600 frames are the offline render.
+    assert_eq!(pump.dropped, 1);
+    assert_eq!(out, render(&bank, &MixerSettings::default(), &events, 1600));
+}
+
+#[test]
+fn after_a_stall_the_sound_catches_up() {
+    let bank = Bank { sounds: vec![tone(500.0, 200_000, 0.3)], cues: vec![Cue::plain(SoundId(0))] };
+    let events: Vec<Timed> = (0..12).map(|i| play(i * 8000, 0, 0)).collect();
+    let reference = render(&bank, &MixerSettings::default(), &events, 200_000);
+    let mut pump = Pump::new(Arc::new(bank), MixerSettings::default());
+    events.iter().for_each(|e| assert!(pump.accept(*e)));
+    let stall = 24_000..31_200; // the game stops for 150 ms, then runs the missed steps at once
+    let mut buffer = vec![0.0; 480 * 2];
+    let mut worst_after = 0;
+    for tick in 0..300u64 {
+        let now = tick * 480; // the device's clock, in frames
+        let game = if stall.contains(&now) { stall.start } else { now };
+        let committed = (game / STEP + 1) * STEP;
+        let gaps = pump.gaps;
+        pump.fill(&mut buffer, committed);
+        if now < stall.start {
+            assert_eq!(pump.skipped, 0, "steady play never skips");
+        }
+        // Whatever played is the offline render, from the frame it says it is at.
+        let played = 480 - (pump.gaps - gaps) as usize;
+        let end = pump.playing_at() as usize;
+        assert_eq!(buffer[..played * 2], reference[(end - played) * 2..end * 2], "tick {tick}");
+        let lead = committed - pump.playing_at();
+        if now >= stall.end + 480 {
+            worst_after = worst_after.max(lead);
+        }
+    }
+    // At most 3 blocks (50 ms) behind the game once it is running again.
+    assert!(worst_after <= 3 * STEP && MAX_LEAD == 3 * STEP, "{worst_after} frames behind the game");
+}
+
+#[test]
+fn a_full_queue_never_loses_a_stop() {
+    let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![Cue { looping: true, ..Cue::plain(SoundId(0)) }] };
+    let (mut tx, mut rx) = Queue::channel(4);
+    let mut pump = Pump::new(Arc::new(bank.clone()), MixerSettings::default());
+    let mut out = vec![0.0; 1600 * 2];
+    tx.send(play(0, 1, 0));
+    tx.commit(&bank, 800);
+    let c = pump.take_from(&mut rx);
+    pump.fill(&mut out[..1600], c); // frames 0..800
+                                    // The device is slow: the queue fills up, then the stop comes.
+    for i in 0..4 {
+        tx.send(Timed { time: 800, event: Event::SetVolume(VoiceId(9 + i), 1.0) });
+    }
+    tx.commit(&bank, 1600);
+    tx.send(Timed { time: 1600, event: Event::Stop(VoiceId(1)) });
+    assert_eq!(tx.commit(&bank, 2400), 0);
+    let c = pump.take_from(&mut rx);
+    pump.fill(&mut out[..1600], c); // frames 800..1600
+    assert_eq!(out[1599], 0.25);
+    tx.commit(&bank, 3200); // room again: the held stop goes now
+    let c = pump.take_from(&mut rx);
+    pump.fill(&mut out, c); // frames 1600..3200
+    assert_eq!(out[0], 0.25);
+    assert!(out[FADE as usize * 2..].iter().all(|&s| s == 0.0), "the loop stopped");
+    assert_eq!((tx.queue().dropped(), pump.gaps), (0, 0));
+}
+
+#[test]
+fn a_full_queue_drops_settings_that_a_later_one_replaces() {
+    let bank = Bank { sounds: vec![level(0.25, 100)], cues: vec![] };
+    let (mut tx, mut rx) = Queue::channel(3);
+    for (i, v) in [0.5, 0.4, 0.3].into_iter().enumerate() {
+        tx.send(Timed { time: i as u64, event: Event::SetVolume(VoiceId(1), v) });
+    }
+    tx.send(Timed { time: 5, event: Event::Stop(VoiceId(1)) });
+    assert_eq!(tx.commit(&bank, 800), 1);
+    let got: Vec<Event> = std::iter::from_fn(|| rx.pop()).map(|e| e.event).collect();
+    assert_eq!(got, [Event::SetVolume(VoiceId(1), 0.5), Event::SetVolume(VoiceId(1), 0.3), Event::Stop(VoiceId(1))]);
+}

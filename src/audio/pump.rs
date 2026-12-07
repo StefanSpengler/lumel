@@ -2,23 +2,36 @@
 //! frames go out in whatever chunk sizes the device asks for.
 //!
 //! The pump mixes block after block with the same [`Mixer`] and the same
-//! event order as [`super::render`] (time, then arrival), so the stream of
-//! blocks is exactly the offline render. It only mixes a block once the
-//! game has committed past its end; until then the device gets silence
-//! (counted in `gaps`), and the stream simply continues after the gap. If
-//! the game gets more than [`MAX_AHEAD`] blocks ahead (the device fell
-//! behind), whole blocks are mixed and thrown away (counted in `skipped`)
-//! so the delay can't grow. No allocation after `new`.
+//! event order as [`super::render`] (time, then arrival), so every frame it
+//! hands out is the offline render's frame at that game time. It only mixes
+//! a block once the game has committed past its end; until then the device
+//! gets silence (counted in `gaps`).
+//!
+//! The lag rule: the device may play at most [`MAX_LEAD`] frames (3 blocks,
+//! 50 ms) behind what the game has committed. Further behind (after a
+//! hitch, or gaps while the game stalled), the frames in between are mixed
+//! and thrown away (counted in `skipped`), so one stall never makes every
+//! later sound late. Three blocks is above the normal lead: the game
+//! commits one 800-frame step at a time, the device takes 128-960 frames at
+//! a time, and a frame that runs two steps adds one more block; so steady
+//! play never skips, and after a stall sounds are back in time at once.
+//!
+//! Events waiting for a later block are held in a fixed list of
+//! [`PENDING`]. When it is full, the furthest-future start makes room (or
+//! the new event, if it is that start), counted in `dropped`, so events
+//! planned far ahead never stop the present from playing. No allocation
+//! after `new`.
 
-use super::event::{Bank, Timed};
+use super::event::{Bank, Event, Timed};
 use super::mixer::{Mixer, MixerSettings};
+use super::queue::Receiver;
 use super::BLOCK;
 use std::sync::Arc;
 
 /// Events waiting for their block, at most.
 pub const PENDING: usize = 4096;
-/// Blocks the game may be ahead of the device before blocks are skipped (200 ms).
-pub const MAX_AHEAD: u64 = 12;
+/// How far (in frames) the device may play behind the game: 3 blocks, 50 ms.
+pub const MAX_LEAD: u64 = 3 * BLOCK as u64;
 
 pub struct Pump {
     pub mixer: Mixer,
@@ -31,6 +44,12 @@ pub struct Pump {
     pub gaps: u64,
     /// Frames mixed and thrown away to catch up.
     pub skipped: u64,
+    /// Events dropped because the waiting list was full.
+    pub dropped: u64,
+}
+
+fn is_start(e: &Timed) -> bool {
+    matches!(e.event, Event::Play(_))
 }
 
 impl Pump {
@@ -43,23 +62,47 @@ impl Pump {
             read: BLOCK,
             gaps: 0,
             skipped: 0,
+            dropped: 0,
         }
     }
 
-    /// Whether [`Pump::accept`] can take another event.
-    pub fn has_room(&self) -> bool {
-        self.pending.len() < PENDING
+    /// The game frame the device gets next.
+    pub fn playing_at(&self) -> u64 {
+        self.mixer.time() - (BLOCK - self.read) as u64
     }
 
-    /// Takes an event; false (and nothing taken) when the waiting list is full.
+    /// Takes an event; false if it was the one dropped to keep the list's size.
     pub fn accept(&mut self, e: Timed) -> bool {
         if self.pending.len() == PENDING {
-            return false;
+            self.dropped += 1;
+            // The list is in time order: the last start is the furthest-future one.
+            let victim = match self.pending.iter().rposition(is_start) {
+                Some(i) if !(is_start(&e) && e.time >= self.pending[i].time) => Some(i),
+                Some(_) => None,
+                // No start waiting at all: the latest event, if later than this one.
+                None => Some(PENDING - 1).filter(|&i| self.pending[i].time > e.time),
+            };
+            match victim {
+                Some(i) => {
+                    self.pending.remove(i);
+                }
+                None => return false,
+            }
         }
         // After every event at the same time or earlier: ties keep arrival order.
         let at = self.pending.iter().rposition(|p| p.time <= e.time).map_or(0, |i| i + 1);
         self.pending.insert(at, e);
         true
+    }
+
+    /// Moves every event from the queue into the pump; returns the time the
+    /// game has committed through.
+    pub fn take_from(&mut self, rx: &mut Receiver) -> u64 {
+        let committed = rx.queue().committed(); // before popping: every event before it is in the queue
+        while let Some(e) = rx.pop() {
+            self.accept(e);
+        }
+        committed
     }
 
     fn next_block(&mut self) {
@@ -73,13 +116,18 @@ impl Pump {
     /// Fills `out` (stereo, interleaved) with the next frames, the game
     /// having committed every event before frame `committed`.
     pub fn fill(&mut self, out: &mut [f32], committed: u64) {
+        if committed > self.playing_at() + MAX_LEAD {
+            self.skipped += (BLOCK - self.read) as u64;
+            self.read = BLOCK;
+            while committed > self.mixer.time() + MAX_LEAD {
+                self.next_block();
+                self.read = BLOCK;
+                self.skipped += BLOCK as u64;
+            }
+        }
         let mut at = 0;
         while at < out.len() {
             if self.read == BLOCK {
-                while committed >= self.mixer.time() + BLOCK as u64 * (MAX_AHEAD + 1) {
-                    self.next_block();
-                    self.skipped += BLOCK as u64;
-                }
                 if committed < self.mixer.time() + BLOCK as u64 {
                     out[at..].fill(0.0);
                     self.gaps += (out.len() - at) as u64 / 2;

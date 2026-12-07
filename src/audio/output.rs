@@ -54,7 +54,7 @@ pub struct OutputStats {
     pub skipped: u64,
     /// Times the stream was opened again (device change or loss).
     pub reopened: u32,
-    /// Starts dropped because the queue was full.
+    /// Events dropped because the queue was full (starts, replaced settings).
     pub dropped: u64,
 }
 
@@ -115,7 +115,7 @@ impl Output {
     }
 
     /// Hands the step's events over; the game has reached frame `through`.
-    /// Returns how many starts were dropped (queue full).
+    /// Returns how many events were dropped (queue full); stops never are.
     pub fn commit(&mut self, bank: &Bank, through: u64) -> usize {
         self.sender.commit(bank, through)
     }
@@ -152,21 +152,6 @@ impl Drop for Output {
             let _ = t.join();
         }
     }
-}
-
-/// Moves events from the queue into the pump; returns the committed time
-/// the pump may mix up to (held back if events had to stay in the queue).
-fn drain(rx: &mut Receiver, pump: &mut Pump) -> u64 {
-    let committed = rx.queue().committed(); // before popping: every event before it is in the queue
-    while pump.has_room() {
-        match rx.pop() {
-            Some(e) => {
-                pump.accept(e);
-            }
-            None => return committed,
-        }
-    }
-    rx.peek().map_or(committed, |e| committed.min(e.time))
 }
 
 fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
@@ -214,7 +199,7 @@ fn run(shared: &Shared, mut pump: Pump, mut rx: Receiver, mute: bool) {
 /// Feeds the stream until the thread stops, the default output changes, or the device is lost.
 fn play(shared: &Shared, stream: &Stream, buffer_event: &Event, pump: &mut Pump, rx: &mut Receiver) {
     let mut feed = || -> Result<(), i32> {
-        let committed = drain(rx, pump);
+        let committed = pump.take_from(rx);
         let room = stream.room()?;
         if room > 0 {
             stream.write(room, |out| pump.fill(out, committed))?;
@@ -243,7 +228,7 @@ fn silent(shared: &Shared, pump: &mut Pump, rx: &mut Receiver, retry: bool) {
         if shared.stop.load(Ordering::Acquire) || shared.changed.load(Ordering::Acquire) {
             return;
         }
-        let committed = drain(rx, pump);
+        let committed = pump.take_from(rx);
         pump.catch_up(committed);
     }
 }
