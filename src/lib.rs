@@ -22,6 +22,8 @@
 //!   their scene and cameras
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
 //! - [`png`]    saving and reading pictures
+//! - [`audio`]  sound: reading WAV and QOA, the mixer (a pure function of
+//!   timed events), offline renders to WAV, and the live device (Windows)
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
 //! - `gpu`      the graphics card renderer (Windows): the same frame as `render`,
@@ -29,6 +31,7 @@
 //! - `sys`      hand-written bindings to Windows: the window, Direct3D 11, DXGI
 //!   and the shader compiler (Windows)
 
+pub mod audio;
 pub mod camera;
 pub mod canvas;
 pub mod collision;
