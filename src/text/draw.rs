@@ -65,8 +65,8 @@ pub fn quads(glyphs: &mut Glyphs, items: &[TextDraw]) -> Vec<Quad> {
             out.push(Quad {
                 item,
                 atlas,
-                x: d.x + g.x + e.left,
-                y: d.y + g.y + e.top,
+                x: d.x.saturating_add(g.x + e.left),
+                y: d.y.saturating_add(g.y + e.top),
                 width: e.width,
                 height: e.height,
                 atlas_x: e.x,

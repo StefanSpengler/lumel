@@ -163,6 +163,22 @@ mod gpu {
     }
 
     #[test]
+    fn two_glyph_caches_for_the_same_font_and_size_never_mix_up() {
+        // Each cache bakes two different glyphs: same font, size and number of glyphs.
+        let font = Font::load(FONT).unwrap();
+        let mut gpu = open(false);
+        for words in ["ab", "xy", "ab"] {
+            let l = text::layout(&font, 30.0, words, None, Align::Left);
+            let item = [TextDraw::new(&l, 5, 5, 0xffffff)];
+            let mut cpu = backdrop();
+            text::draw(&mut cpu, W, H, &mut Glyphs::default(), &item);
+            gpu.show_pixels(&backdrop(), W, H).unwrap();
+            gpu.draw_text(&mut Glyphs::default(), &item).unwrap();
+            assert_eq!(compare(&cpu, &gpu.pixels().unwrap(), W, 0).different, 0, "{words}");
+        }
+    }
+
+    #[test]
     fn an_atlas_that_grew_is_uploaded_again() {
         let font = Font::load(FONT).unwrap();
         let mut glyphs = Glyphs::default();

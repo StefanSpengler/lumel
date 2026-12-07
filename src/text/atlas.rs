@@ -1,11 +1,13 @@
 //! Glyph atlases: each glyph of a (font, pixel size) rasterized once
 //! (`font::raster`) into one coverage image, packed in rows (shelves). The
 //! atlas grows (taller) as new glyphs come; [`Atlas::version`] changes with
-//! every new glyph, so the graphics card knows when to upload it again.
+//! every new glyph (to a number unique in the process), so the graphics card
+//! knows when to upload it again.
 //! Nothing is ever scaled: another size is another atlas.
 
 use super::shape::MISSING;
 use crate::font::{rasterize, Font, Outline};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Where one glyph sits in its atlas, and where its top-left pixel goes
 /// relative to the pen on the baseline.
@@ -28,7 +30,10 @@ pub struct Atlas {
     pub height: u32,
     /// Coverage, `width` x `height`, rows from the top (0 empty, 255 full).
     pub pixels: Vec<u8>,
-    /// Changes every time a glyph is added.
+    /// Changes every time a glyph is added, to a number no other atlas in
+    /// this process has had: two atlases share a version only when one is an
+    /// unchanged clone of the other (same pixels), so the card can key its
+    /// uploads by it.
     pub version: u64,
     /// (glyph, entry), sorted by glyph.
     entries: Vec<(u32, Entry)>,
@@ -40,6 +45,13 @@ pub struct Atlas {
 /// Space between glyphs in the atlas.
 const GAP: u32 = 1;
 
+/// The next atlas version, shared by every atlas (it never touches pixels).
+static VERSIONS: AtomicU64 = AtomicU64::new(1);
+
+fn next_version() -> u64 {
+    VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Atlas {
     pub fn new(font: &Font, px: f32) -> Atlas {
         // Wide enough for about eight glyphs a row, at least 256, at most 4096.
@@ -50,7 +62,7 @@ impl Atlas {
             width,
             height: 0,
             pixels: Vec::new(),
-            version: 0,
+            version: next_version(),
             entries: Vec::new(),
             shelf_x: 0,
             shelf_y: 0,
@@ -87,7 +99,7 @@ impl Atlas {
             g => rasterize(self.font.outline(g as u16), px, em),
         };
         let (w, h) = (bitmap.width as u32, bitmap.height as u32);
-        self.version += 1;
+        self.version = next_version();
         if w == 0 || h == 0 {
             return Entry { left: bitmap.left, top: bitmap.top, ..Entry::default() };
         }
