@@ -9,14 +9,14 @@ use crate::headless::xyz;
 use crate::json::{self, JsonLine};
 use lumel::camera::Camera;
 use lumel::canvas::{Canvas, LABEL_PLATE};
-use lumel::collision::{separation, Capsule, Ground};
+use lumel::collision::{separation, sweep, Capsule, Ground};
 use lumel::control::expect::Expect;
 use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
 use lumel::control::{Input, Key, Mode, Player, Toggle, STEPS_PER_SECOND};
 use lumel::game::{self, Event, Game};
 use lumel::level::Action;
-use lumel::math::Vec3;
+use lumel::math::{Aabb, Vec3};
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
@@ -80,6 +80,9 @@ struct Walked {
     hit: Vec<String>,
     /// A solid object the body is inside (a collision bug), by name.
     inside: Option<String>,
+    /// A solid object the eyes went into on the way from the last frame (a
+    /// collision bug even if the body is out again, under a thin floor say), by name.
+    crossed: Option<String>,
 }
 
 /// How deep the body may sit in a solid before the motion check calls it
@@ -87,29 +90,46 @@ struct Walked {
 const INSIDE_SLACK: f32 = 1e-3;
 
 impl Walked {
-    fn of(game: &Game, player: &Player) -> Walked {
+    /// The walking body now; `from` is where the eyes were in the last frame
+    /// (`None` at the first frame, or when it was sent back to the start).
+    fn of(game: &Game, player: &Player, from: Option<Vec3>) -> Walked {
         let w = &player.walker;
-        let body = Capsule::body(player.camera.position);
+        let eyes = player.camera.position;
+        let body = Capsule::body(eyes);
         let time = player.time();
         let shape = |slot: u32| game.shape(slot, time);
+        let name = |slot: u32| game.slot_name(slot).map(str::to_string);
         let inside = game
             .solids()
             .near(&body.bounds(), &shape)
             .into_iter()
             .find(|(_, s)| separation(&body, s).gap < -INSIDE_SLACK)
-            .and_then(|(slot, _)| game.slot_name(slot).map(str::to_string));
+            .and_then(|(slot, _)| name(slot));
+        // The eyes stay a body's radius from every solid: reaching one on the
+        // way here means the body went into it. The first one reached counts.
+        let crossed = from.and_then(|from| {
+            let point = Capsule { a: from, b: from, radius: 0.0 };
+            let way = Aabb::new(from.min(eyes), from.max(eyes));
+            let hits = game.solids().near(&way, &shape).into_iter();
+            let first = hits.filter_map(|(slot, s)| Some((sweep(&point, eyes - from, &s)?.time, slot)));
+            first.min_by(|a, b| a.0.total_cmp(&b.0)).and_then(|(_, slot)| name(slot))
+        });
         Walked {
             velocity: w.motion.velocity,
             on_ground: w.on_ground,
             standing_on: w.standing_on.and_then(|slot| game.slot_name(slot)).map(str::to_string),
             hit: game.touched().into_iter().map(str::to_string).collect(),
             inside,
+            crossed,
         }
     }
 }
 
 impl Frame {
-    fn of(game: &Game, player: &Player, events: &[Event]) -> Frame {
+    /// This frame of a run; `last` is the frame before it, if any.
+    fn of(game: &Game, player: &Player, events: &[Event], last: Option<&Frame>) -> Frame {
+        let killed = events.iter().any(Event::sends_back);
+        let from = last.filter(|_| !killed).map(|f| f.sample.camera.position);
         let removed = events.iter().filter_map(|e| match e {
             Event::Triggered { action: Action::Remove, target, .. } => Some(target.clone()),
             _ => None,
@@ -118,9 +138,9 @@ impl Frame {
             sample: Sample { camera: player.camera, time: player.time() },
             score: game.score(),
             events: events.iter().map(Event::to_string).collect(),
-            killed: events.iter().any(Event::sends_back),
+            killed,
             removed: removed.collect(),
-            walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player)),
+            walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player, from)),
         }
     }
 }
@@ -152,7 +172,8 @@ pub fn run(
         if let Some(film) = &mut film {
             film.shoot(frame, game.scene(), player, *settings);
         }
-        frames.push(Frame::of(game, player, events));
+        let frame = Frame::of(game, player, events, frames.last());
+        frames.push(frame);
     };
     look(0, &game, &player, &settings, &[]);
     replay(&mut game, &mut player, &mut settings, &script.steps, look);
@@ -205,10 +226,11 @@ pub fn run(
 /// kind of flag. What a trigger removes is solid until the step that removes it.
 ///
 /// A walking body moves as its own speed says (a long fall is fast, not a
-/// jump), and is flagged instead if it ends up inside a solid object: it went
-/// through something, a collision bug. That exact check replaces the camera
-/// against the box around a solid object (`solid[i]`) while walking: around a
-/// turned wall, that box covers the floor beside it, where the body may walk.
+/// jump), and is flagged instead if it ends up inside a solid object or its
+/// eyes went into one between two frames: it went through something, a
+/// collision bug. Those exact checks replace the camera against the box
+/// around a solid object (`solid[i]`) while walking: around a turned wall,
+/// that box covers the floor beside it, where the body may walk.
 fn motion_of(still: &Scene, solid: &[bool], frames: &[Frame]) -> Vec<Flag> {
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
     let removed = |i: usize| {
@@ -236,6 +258,15 @@ fn motion_of(still: &Scene, solid: &[bool], frames: &[Frame]) -> Vec<Flag> {
     }
     if let Some((start, name)) = since {
         flags.push(inside_solid(still, name, start, frames.len() - 1));
+    }
+    // Went into one between frames and out again (still inside is said above).
+    for (frame, f) in frames.iter().enumerate() {
+        let Some(w) = &f.walk else { continue };
+        if let Some(name) = w.crossed.as_deref().filter(|&name| w.inside.as_deref() != Some(name)) {
+            let object = still.objects.iter().position(|o| o.name.eq_ignore_ascii_case(name));
+            let detail = format!("the walking body went into '{name}' between frames {} and {frame}", frame - 1);
+            flags.push(Flag { frame, last: frame, kind: "through", object, detail });
+        }
     }
     flags.sort_by_key(|f| f.frame);
     flags
@@ -481,10 +512,11 @@ mod tests {
         let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
         let mut player = Player::new(level.start_camera(), 0.0, false);
         let still = game.still_scene();
-        let mut frames = vec![Frame::of(&game, &player, &[])];
+        let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
         replay(&mut game, &mut player, &mut RenderSettings::default(), &steps, |_, g, p, _, events| {
-            frames.push(Frame::of(g, p, events))
+            let frame = Frame::of(g, p, events, frames.last());
+            frames.push(frame)
         });
         motion_of(&still, &solid_in(&game, &still), &frames)
     }
@@ -509,13 +541,36 @@ mod tests {
         let mut frames = Vec::new();
         for z in [6.0, 2.6, 2.0, 2.1, 1.0] {
             player.camera.position.z = z;
-            frames.push(Frame::of(&game, &player, &[]));
+            frames.push(Frame::of(&game, &player, &[], frames.last()));
         }
         let solid = solid_in(&game, &still);
         let through: Vec<_> = motion_of(&still, &solid, &frames).into_iter().filter(|f| f.kind == "through").collect();
         assert_eq!(through.len(), 1, "{through:?}");
         assert_eq!((through[0].frame, through[0].last), (2, 3));
         assert!(through[0].detail.contains("'wall'"), "{}", through[0].detail);
+    }
+
+    #[test]
+    fn a_walking_body_that_drops_through_a_thin_floor_between_two_frames_is_flagged() {
+        let text = "lumel level 1\nstart 0 1.601 0 0 0\nplayer walk\nobject floor\n  shape box\n  at 0 -0.05 0\n  \
+                    size 20 0.1 20\n";
+        let level = lumel::level::parse(text).0;
+        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(level.start_camera(), 0.0, false);
+        player.set_mode(game.mode());
+        let still = game.still_scene();
+        let mut frames = Vec::new();
+        // On the floor, then wholly under it a frame later: never inside it at a frame.
+        for y in [1.601, 1.601, -2.0, -2.2] {
+            player.camera.position.y = y;
+            let frame = Frame::of(&game, &player, &[], frames.last());
+            frames.push(frame);
+        }
+        let flags = motion_of(&still, &solid_in(&game, &still), &frames);
+        let through: Vec<_> = flags.iter().filter(|f| f.kind == "through").collect();
+        assert_eq!(through.len(), 1, "{flags:?}");
+        assert_eq!((through[0].frame, through[0].object), (2, Some(0)));
+        assert!(through[0].detail.contains("went into 'floor' between frames 1 and 2"), "{}", through[0].detail);
     }
 
     #[test]
@@ -548,7 +603,8 @@ mod tests {
             let mut frames = Vec::new();
             for t in [-0.1, -0.05, 0.0, 0.05, 0.1] {
                 player.camera.position = lumel::math::Vec3::new(0.5 + t, 1.6, 0.5 - t);
-                frames.push(Frame::of(&game, player, &[]));
+                let frame = Frame::of(&game, player, &[], frames.last());
+                frames.push(frame);
             }
             frames
         };
