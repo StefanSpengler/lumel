@@ -176,16 +176,20 @@ fn simple(t: Table, contours: usize) -> Result<Outline, String> {
         }
     }
     let mut read_axis = |short: u8, same: u8| -> Result<Vec<f32>, String> {
-        let mut v = 0i32;
+        let mut v = 0i64;
         let mut out = Vec::with_capacity(count);
         for &f in &flags {
             if f & short != 0 {
-                let d = t.u8(at)? as i32;
+                let d = t.u8(at)? as i64;
                 at += 1;
                 v += if f & same != 0 { d } else { -d };
             } else if f & same == 0 {
-                v += t.i16(at)? as i32;
+                v += t.i16(at)? as i64;
                 at += 2;
+            }
+            // Coordinates are 16-bit in TrueType; further out is damage (and a huge bitmap).
+            if v < i16::MIN as i64 || v > i16::MAX as i64 {
+                return Err(format!("a point lies at {v}, outside the 16-bit range glyphs use"));
             }
             out.push(v as f32);
         }

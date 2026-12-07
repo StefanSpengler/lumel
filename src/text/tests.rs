@@ -139,6 +139,24 @@ fn each_glyph_is_baked_once_per_font_and_size() {
     assert!(atlas.width >= 2400 && atlas.height >= 210);
 }
 
+#[test]
+fn a_full_atlas_stops_at_the_cards_limit_and_skips_the_glyph() {
+    // At 5800 px: A and V 3480 x 4060, x 2900 x 2900, o 2320 x 2900, the box 4060 tall.
+    // One a row; four rows fill 13,924 of 16,384 rows, so the box no longer fits.
+    let f = font();
+    let mut glyphs = Glyphs::default();
+    let a = glyphs.atlas(&f, 5800.0);
+    let atlas = &mut glyphs.atlases[a];
+    for g in [1, 2, 5, 6] {
+        assert!(atlas.entry(g).width > 2000, "glyph {g}");
+    }
+    assert_eq!(atlas.entry(MISSING).width, 0);
+    assert_eq!(atlas.height, atlas::MAX_HEIGHT);
+    // A glyph past the rasterizer's 4096 px draws nothing either.
+    let huge = glyphs.atlas(&f, 9000.0);
+    assert_eq!(glyphs.atlases[huge].entry(1).width, 0);
+}
+
 fn picture(w: usize, h: usize, color: u32) -> Vec<u32> {
     vec![color; w * h]
 }

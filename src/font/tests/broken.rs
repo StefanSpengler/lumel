@@ -145,6 +145,61 @@ fn randomly_damaged_files_never_panic() {
     assert!(errors > 100, "only {errors} damaged files were refused: is the damage landing?");
 }
 
+/// A GPOS table with one kern lookup holding `sub` (the layout the writer uses).
+fn gpos_with(sub: &[u8]) -> Vec<u8> {
+    let mut g = Vec::new();
+    for v in [1u16, 0, 10, 12, 26, 0, 1] {
+        g.extend_from_slice(&v.to_be_bytes());
+    }
+    g.extend_from_slice(b"kern");
+    for v in [8u16, 0, 1, 0, 1, 4, 2, 0, 1, 8] {
+        g.extend_from_slice(&v.to_be_bytes());
+    }
+    g.extend_from_slice(sub);
+    g
+}
+
+fn words(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+#[test]
+fn small_files_that_would_unpack_into_gigabytes_are_turned_away() {
+    // Pair classes 65535 x 65535 without any advance change: nothing is kept, reads 0.
+    let classes = words(&[2, 16, 0, 0, 22, 22, 0xffff, 0xffff, 1, 1, 1, 2, 0]);
+    let font = Font::parse(&with_table(b"GPOS", gpos_with(&classes))).unwrap();
+    assert_eq!(font.kerning(1, 2), 0);
+    // 100 pair sets all pointing at one set of 65,535 pairs: 6.5 million values.
+    let sets = 100;
+    let mut pairs = words(&[1, 10 + sets * 2, 4, 0, sets]);
+    pairs.extend(words(&vec![10 + sets * 2 + 6; sets as usize]));
+    pairs.extend(words(&[1, 1, 1])); // coverage: glyph 1
+    pairs.extend(words(&[0xffff]));
+    pairs.extend((0..0xffffu16).flat_map(|g| [g.to_be_bytes(), [0, 1]]).flatten());
+    let err = Font::parse(&with_table(b"GPOS", gpos_with(&pairs))).unwrap_err();
+    assert!(err.contains("more than 4000000 values"), "{err}");
+    // cmap format 4 segments that overlap are refused before they are expanded.
+    let mut cmap = words(&[0, 1, 3, 1, 0, 12]);
+    cmap.extend(words(&[4, 38, 0, 6, 0, 0, 0, 100, 200, 0xffff, 0, 0, 50, 0xffff, 1, 1, 1, 0, 0, 0]));
+    let err = Font::parse(&with_table(b"cmap", cmap)).unwrap_err();
+    assert!(err.contains("ranges overlap"), "{err}");
+    // A point 16-bit coordinates can't hold (deltas adding up past 32767).
+    let far = Spec {
+        glyphs: vec![
+            Glyph::default(),
+            Glyph {
+                advance: 1,
+                shape: Shape::Simple(vec![vec![(30000, 0, true), (-30000, 0, true), (30000, 10, true)]]),
+            },
+        ],
+        ..Spec::default()
+    };
+    // The writer stores the jump of -60000 as a wrapped 16-bit delta (+5536): read back, the
+    // second point lands at 35536.
+    let err = Font::parse(&writer::write(&far)).unwrap_err();
+    assert!(err.contains("outside the 16-bit range"), "{err}");
+}
+
 #[test]
 fn huge_counts_are_turned_away_before_memory_is_asked_for() {
     // A cmap format 12 claiming 4 billion groups, and a glyph claiming 65,535 points.

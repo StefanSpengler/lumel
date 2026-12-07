@@ -147,6 +147,7 @@ fn parse_gpos(t: Table) -> Result<Vec<Vec<PairTable>>, String> {
     indices.sort_unstable();
     indices.dedup();
     let mut lookups = Vec::new();
+    let mut budget = MAX_VALUES;
     for index in indices {
         if index >= lookup_list.u16(0)? {
             return Err(format!("the GPOS kern feature names lookup {index}, which doesn't exist"));
@@ -163,7 +164,7 @@ fn parse_gpos(t: Table) -> Result<Vec<Vec<PairTable>>, String> {
                 sub = sub.from(sub.u32(4)? as usize)?;
             }
             if sub_kind == 2 {
-                tables.push(pair_table(sub).map_err(|e| format!("GPOS lookup {index}: {e}"))?);
+                tables.push(pair_table(sub, &mut budget).map_err(|e| format!("GPOS lookup {index}: {e}"))?);
             }
         }
         if !tables.is_empty() {
@@ -183,7 +184,18 @@ fn x_advance_at(format: u16) -> Option<usize> {
     (format & 4 != 0).then(|| (format & 3).count_ones() as usize * 2)
 }
 
-fn pair_table(t: Table) -> Result<PairTable, String> {
+/// Most kerning values a font may store (all subtables together): a small
+/// file can point many offsets at one big table, so the count is capped
+/// before memory is asked for.
+pub const MAX_VALUES: usize = 4_000_000;
+
+/// Takes `n` values from what is left of [`MAX_VALUES`].
+fn spend(budget: &mut usize, n: usize) -> Result<(), String> {
+    *budget = budget.checked_sub(n).ok_or(format!("its kerning has more than {MAX_VALUES} values"))?;
+    Ok(())
+}
+
+fn pair_table(t: Table, budget: &mut usize) -> Result<PairTable, String> {
     let format = t.u16(0)?;
     let coverage = coverage(t.from(t.u16(2)? as usize)?)?;
     let (f1, f2) = (t.u16(4)?, t.u16(6)?);
@@ -201,6 +213,7 @@ fn pair_table(t: Table) -> Result<PairTable, String> {
                 let set = t.from(t.u16(10 + s * 2)? as usize)?;
                 let count = set.u16(0)? as usize;
                 set.slice(2, count * pair)?;
+                spend(budget, count)?;
                 let mut pairs = Vec::with_capacity(count);
                 for p in 0..count {
                     let r = 2 + p * pair;
@@ -220,7 +233,12 @@ fn pair_table(t: Table) -> Result<PairTable, String> {
             let second = class_def(t.from(t.u16(10)? as usize)?)?;
             let (rows, columns) = (t.u16(12)? as usize, t.u16(14)? as usize);
             let size = pair - 2;
+            if x_advance_at(f1).is_none() {
+                // No advance changes at all: nothing to keep (every pair reads 0).
+                return Ok(PairTable::Classes { coverage, first, second, columns, values: Vec::new() });
+            }
             t.slice(16, rows * columns * size)?;
+            spend(budget, rows * columns)?;
             let mut values = Vec::with_capacity(rows * columns);
             for i in 0..rows * columns {
                 values.push(value(16 + i * size)?);

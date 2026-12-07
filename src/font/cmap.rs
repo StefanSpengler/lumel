@@ -72,12 +72,18 @@ fn format4(t: Table) -> Result<Vec<Run>, String> {
     let deltas = starts + segments * 2;
     let range_offsets = deltas + segments * 2;
     let mut runs: Vec<Run> = Vec::new();
+    let mut previous_end = None;
     for s in 0..segments {
         let (end, start) = (t.u16(ends + s * 2)? as u32, t.u16(starts + s * 2)? as u32);
         let (delta, range) = (t.u16(deltas + s * 2)?, t.u16(range_offsets + s * 2)? as usize);
         if start > end {
             return Err(format!("the cmap format 4 segment {s} starts at {start} after its end {end}"));
         }
+        // Sorted and apart, checked before expanding: at most 65,536 characters in all.
+        if previous_end.is_some_and(|p| start <= p) {
+            return Err("the cmap table maps one character twice (its ranges overlap)".into());
+        }
+        previous_end = Some(end);
         for c in start..=end {
             if c == 0xffff {
                 break; // the closing segment

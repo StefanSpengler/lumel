@@ -25,6 +25,9 @@ pub struct Bitmap {
     pub coverage: Vec<u8>,
 }
 
+/// The largest glyph bitmap side, in pixels; bigger glyphs come back empty.
+pub const MAX_SIDE: usize = 4096;
+
 /// Draws `outline` (font units, y up) with an em of `px` pixels in a font of
 /// `units_per_em`, with the pen at a whole pixel corner. (A unit is
 /// `units * px / units_per_em` pixels, multiplied first so whole units at
@@ -35,7 +38,12 @@ pub fn rasterize(outline: &Outline, px: f32, units_per_em: u16) -> Bitmap {
     let Some((x0, y0, x1, y1)) = outline.bounds() else { return Bitmap::default() };
     let (a, b) = (to_px((x0, y1)), to_px((x1, y0)));
     let (left, top) = (a.0.floor(), a.1.floor());
-    let (width, height) = ((b.0.ceil() - left) as usize, (b.1.ceil() - top) as usize);
+    let (w, h) = (b.0.ceil() - left, b.1.ceil() - top);
+    // A glyph bigger than MAX_SIDE pixels either way draws nothing (and asks for no memory).
+    if !(w <= MAX_SIDE as f64 && h <= MAX_SIDE as f64) {
+        return Bitmap::default();
+    }
+    let (width, height) = (w as usize, h as usize);
     if width == 0 || height == 0 {
         return Bitmap { left: left as i32, top: top as i32, ..Bitmap::default() };
     }
@@ -238,5 +246,14 @@ mod tests {
     #[test]
     fn an_empty_outline_is_an_empty_bitmap() {
         assert_eq!(rasterize(&Outline::default(), 3.0, 1).coverage.len(), 0);
+    }
+
+    #[test]
+    fn a_glyph_too_big_draws_nothing_instead_of_asking_for_gigabytes() {
+        let big = shape(&[(-32768.0, -32768.0, true), (-32768.0, 32767.0, true), (32767.0, 0.0, true)]);
+        let b = rasterize(&big, 4096.0, 16);
+        assert_eq!((b.width, b.height, b.coverage.len()), (0, 0, 0));
+        let just = shape(&[(0.0, 0.0, true), (0.0, 4096.0, true), (4096.0, 0.0, true)]);
+        assert_eq!(rasterize(&just, 1.0, 1).width, MAX_SIDE);
     }
 }

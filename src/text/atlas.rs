@@ -45,6 +45,10 @@ pub struct Atlas {
 /// Space between glyphs in the atlas.
 const GAP: u32 = 1;
 
+/// The tallest an atlas gets: the biggest texture Direct3D 11 makes. Glyphs
+/// are at most `font::raster::MAX_SIDE` (4096) wide, so the width always fits.
+pub const MAX_HEIGHT: u32 = 16384;
+
 /// The next atlas version, shared by every atlas (it never touches pixels).
 static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -107,14 +111,20 @@ impl Atlas {
         if w + GAP > self.width {
             self.resize(w + GAP, self.height);
         }
-        if self.shelf_x + w + GAP > self.width {
-            self.shelf_y += self.shelf_height;
-            (self.shelf_x, self.shelf_height) = (0, 0);
+        let new_shelf = self.shelf_x + w + GAP > self.width;
+        let shelf_y = if new_shelf { self.shelf_y + self.shelf_height } else { self.shelf_y };
+        let shelf_height = if new_shelf { h + GAP } else { self.shelf_height.max(h + GAP) };
+        let needed = shelf_y + shelf_height;
+        if needed > MAX_HEIGHT {
+            // Full (only with many huge glyphs): this glyph draws nothing, on both renderers.
+            return Entry { left: bitmap.left, top: bitmap.top, ..Entry::default() };
         }
-        self.shelf_height = self.shelf_height.max(h + GAP);
-        let needed = self.shelf_y + self.shelf_height;
+        if new_shelf {
+            (self.shelf_x, self.shelf_y) = (0, shelf_y);
+        }
+        self.shelf_height = shelf_height;
         if needed > self.height {
-            self.resize(self.width, needed.next_power_of_two().max(64));
+            self.resize(self.width, needed.next_power_of_two().clamp(64, MAX_HEIGHT));
         }
         let (x, y) = (self.shelf_x, self.shelf_y);
         for row in 0..h {
@@ -127,7 +137,7 @@ impl Atlas {
     }
 
     fn resize(&mut self, width: u32, height: u32) {
-        let mut pixels = vec![0u8; (width * height) as usize];
+        let mut pixels = vec![0u8; width as usize * height as usize];
         for row in 0..self.height.min(height) {
             let from = (row * self.width) as usize;
             let to = (row * width) as usize;
