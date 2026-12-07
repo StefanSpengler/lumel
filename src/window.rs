@@ -76,6 +76,8 @@ pub fn run(
     // Where the mouse is, for a click on a menu.
     let mut mouse_at: Option<[i16; 2]> = None;
     let mut fps_now = 0u32;
+    // The UI's glyphs, each baked once for the whole run.
+    let mut glyphs = lumel::text::Glyphs::default();
     let mut settings = cpu.settings;
     let software = matches!(cli.backend(), Backend::Gpu { software: true });
     let options = GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
@@ -259,23 +261,19 @@ pub fn run(
         };
         let time = time_before + (player.time() - time_before) * blend;
         let scene = game.scene();
-        let quads = match session.ui.is_empty() {
-            true => Vec::new(),
-            false => session.quads((width, height), &Values { fps: fps_now, ..Values::of(&game) }),
-        };
+        let ui = session.frame((width, height), &Values { fps: fps_now, ..Values::of(&game) });
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;
                 let stats = r.render(scene, &shown, time);
-                let (w, h) = (r.width(), r.height());
-                lumel::ui::paint(&quads, r.pixels_mut(), w, h);
+                crate::headless::draw_ui(r, &ui, &mut glyphs);
                 gpu.show_pixels(r.pixels(), r.width(), r.height())?;
                 stats.triangles
             }
             None => {
                 gpu.settings = settings;
                 let triangles = gpu.render(scene, &shown, time)?.triangles;
-                gpu.draw_ui(&quads)?;
+                gpu.draw_ui(&ui, &mut glyphs)?;
                 triangles
             }
         };

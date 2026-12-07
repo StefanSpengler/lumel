@@ -120,8 +120,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
     let mut session = session(cli, &place, script.as_ref())?;
+    let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
     if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
-        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software, &session)?);
+        return Ok(run_gpu(cli, &place, &mut game, settings, camera, software, &session, caption.as_ref())?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
     let values = lumel::ui::Values::of(&game);
@@ -137,8 +138,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             play::run(game, cli, path, script, camera, renderer.settings, &mut session)?
         }
         Command::Shot { path } => {
-            let quads = session.quads((cli.width, cli.height), &values);
-            headless::shot(scene, &mut renderer, &camera, cli.time, path, &quads)?
+            let ui = session.frame((cli.width, cli.height), &values);
+            headless::shot(scene, &mut renderer, &camera, cli.time, path, &ui, caption.as_ref())?
         }
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
         Command::Inspect => {
@@ -301,6 +302,7 @@ fn same_file(a: &str, b: &str) -> bool {
 
 /// `shot --gpu` and `bench --gpu`.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn run_gpu(
     cli: &Cli,
     place: &Place,
@@ -309,13 +311,14 @@ fn run_gpu(
     camera: Camera,
     software: bool,
     session: &ui_run::Session,
+    caption: Option<&headless::Caption>,
 ) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
         Command::Shot { path } => {
-            let quads = session.quads((cli.width, cli.height), &lumel::ui::Values::of(game));
-            headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path, &quads)
+            let ui = session.frame((cli.width, cli.height), &lumel::ui::Values::of(game));
+            headless::shot_gpu(game.scene(), &mut gpu, &camera, cli.time, path, &ui, caption)
         }
         _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
     }
@@ -331,6 +334,7 @@ fn run_gpu(
     _: Camera,
     _: bool,
     _: &ui_run::Session,
+    _: Option<&headless::Caption>,
 ) -> Result<(), String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }

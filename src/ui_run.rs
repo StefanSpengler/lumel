@@ -11,7 +11,7 @@ use lumel::demo::World;
 use lumel::game::Game;
 use lumel::level::Level;
 use lumel::render::RenderSettings;
-use lumel::ui::{self, Laid, Quad, Request, Stepped, Ui, UiState, Values};
+use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -156,12 +156,12 @@ impl Session {
     }
 
     /// What the UI draws on a `size` picture now.
-    pub fn quads(&self, size: (usize, usize), values: &Values) -> Vec<Quad> {
+    pub fn frame(&self, size: (usize, usize), values: &Values) -> Frame {
         if self.ui.is_empty() {
-            return Vec::new();
+            return Frame::default();
         }
         let laid = ui::layout(&self.ui, &self.state, size, values);
-        ui::quads(&self.ui, &self.state, &laid)
+        ui::frame(&self.ui, &self.state, &laid)
     }
 
     /// Shows exactly the screens `names`, in order (bottom first), instead of

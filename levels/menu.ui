@@ -1,22 +1,22 @@
 # The start menu, its options and the pause menu of levels/menu.lvl.
+# No fixed sizes: every screen fits its text, so it grows with the text size.
 lumel ui 1
-# A placeholder until the engine's own text drawing joins: the file only has to be there.
-font body fonts/placeholder.ttf
+# The repo's own font (written by tests/font_file.rs).
+font body fonts/strokes.ttf
 
 # Shown at the start; the game waits behind it.
 screen menu
-  width 720
   input ui
   pause on
   shown
   back quit
-  padding 48 72
+  padding 40 96
   gap 20
   color 0.05 0.06 0.09 0.86
   font body
   size 40
   text menu/title
-    height 140
+    padding 8 48 24 48
     align center
     size 84
     label "Coin Run"
@@ -33,34 +33,33 @@ screen menu
     press quit
 
 screen options
-  width 720
   input ui
   pause on
   back hide options
   back show menu
-  padding 48 72
+  padding 40 96
   gap 20
   color 0.05 0.06 0.09 0.86
   font body
   size 40
   text options/title
-    height 120
+    padding 8 0
     align center
     size 64
     label "Options"
   text options/size
-    height 64
+    padding 0 0 16 0
     align center
     label "Text size: {text_size}"
   panel options/sizes
     layout row
     gap 20
     button options/sizes/smaller
-      width 278
+      grow 1
       label "Smaller"
       press text-size -25
     button options/sizes/bigger
-      width 278
+      grow 1
       label "Bigger"
       press text-size +25
   button options/back
@@ -70,16 +69,15 @@ screen options
 
 # Escape in the game (hud.ui) shows it.
 screen pause
-  width 640
   input ui
   pause on
-  padding 48 72
+  padding 40 96
   gap 20
   color 0.05 0.06 0.09 0.86
   font body
   size 40
   text pause/title
-    height 140
+    padding 8 48 24 48
     align center
     size 72
     label "Paused"

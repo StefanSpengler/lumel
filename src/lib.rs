@@ -5,6 +5,10 @@
 //!
 //! Module map:
 //! - [`math`]   vectors, matrices and boxes
+//! - [`font`]   TrueType fonts: reading `.ttf` files, glyph outlines, kerning,
+//!   exact glyph coverage
+//! - [`text`]   laying out text in a font (shaping step, wrapping, alignment),
+//!   glyph atlases, and drawing text over finished pictures
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
@@ -38,6 +42,7 @@ pub mod compare;
 pub mod control;
 pub mod demo;
 pub mod doctor;
+pub mod font;
 pub mod framing;
 pub mod game;
 #[cfg(windows)]
@@ -50,5 +55,6 @@ pub mod render;
 pub mod scene;
 #[cfg(windows)]
 pub mod sys;
+pub mod text;
 pub mod texture;
 pub mod ui;

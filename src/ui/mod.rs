@@ -64,7 +64,7 @@ pub mod text_adapter;
 mod write;
 
 pub use build::{across, level_fingerprint, Ui};
-pub use draw::{blend, paint, quads, Quad};
+pub use draw::{blend, draw_frame, frame, paint, Frame, Part, Quad, Text};
 pub use layout::{layout, Laid, Values};
 pub use parse::parse;
 pub use state::{advance, Request, Stepped, UiState};

@@ -1,6 +1,7 @@
 //! The headless commands. Each prints exactly one JSON line on stdout; the
 //! key order of every line is pinned by `tests/cli.rs`.
 
+use crate::cli::ShotText;
 use crate::json::{self, JsonLine};
 use crate::ui_run::Session;
 use crate::Place;
@@ -8,6 +9,7 @@ use lumel::camera::Camera;
 use lumel::compare;
 use lumel::control::{Input, Player};
 use lumel::doctor::{self, Warning};
+use lumel::font::Font;
 use lumel::game::{self, Game};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
@@ -16,21 +18,45 @@ use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
-use lumel::ui::{Quad, Values};
+use lumel::text::{self, Glyphs, Layout, TextDraw};
+use lumel::ui::{Frame, Values};
 use std::time::Instant;
 
-/// `ui` is drawn over the picture (none without UI files).
+/// `--text` laid out in its font, ready to draw over a shot.
+pub struct Caption {
+    layout: Layout,
+    at: (i32, i32),
+    color: u32,
+}
+
+impl Caption {
+    pub fn read(t: &ShotText) -> Result<Caption, String> {
+        let font = Font::load(&t.font)?;
+        Ok(Caption { layout: text::layout(&font, t.size, &t.text, t.width, t.align), at: t.at, color: t.color })
+    }
+
+    fn draw(&self) -> [TextDraw<'_>; 1] {
+        [TextDraw::new(&self.layout, self.at.0, self.at.1, self.color)]
+    }
+}
+
+/// `ui` is drawn over the picture (nothing without UI files), then `caption`.
 pub fn shot(
     scene: &Scene,
     renderer: &mut Renderer,
     camera: &Camera,
     time: f32,
     path: &str,
-    ui: &[Quad],
+    ui: &Frame,
+    caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
     let stats = renderer.render(scene, camera, time);
-    draw_ui(renderer, ui);
+    let mut glyphs = Glyphs::default();
+    draw_ui(renderer, ui, &mut glyphs);
+    if let Some(c) = caption {
+        renderer.draw_text(&mut glyphs, &c.draw());
+    }
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     png::save(path, renderer.width(), renderer.height(), renderer.pixels())?;
     let size = (renderer.width(), renderer.height());
@@ -70,11 +96,16 @@ pub fn shot_gpu(
     camera: &Camera,
     time: f32,
     path: &str,
-    ui: &[Quad],
+    ui: &Frame,
+    caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
     let mut stats = gpu.render(scene, camera, time)?;
-    gpu.draw_ui(ui)?;
+    let mut glyphs = Glyphs::default();
+    gpu.draw_ui(ui, &mut glyphs)?;
+    if let Some(c) = caption {
+        gpu.draw_text(&mut glyphs, &c.draw())?;
+    }
     stats.ms = gpu.finish()?.unwrap_or_default();
     let pixels = gpu.pixels()?;
     let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -116,12 +147,14 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
     let clock = Clock::start();
     let (mut triangles, mut total) = (0, PassTimes::default());
     let size = (renderer.width(), renderer.height());
+    // Kept across frames, as the window keeps it: each glyph is baked once.
+    let mut glyphs = Glyphs::default();
     for i in 0..frames {
         let time = stepper.step(game, place, i);
         let stats = renderer.render(game.scene(), &place.orbit_camera(time), time);
         // The UI is laid out and drawn every frame, as the window does.
         if !session.ui.is_empty() {
-            draw_ui(renderer, &session.quads(size, &Values::of(game)));
+            draw_ui(renderer, &session.frame(size, &Values::of(game)), &mut glyphs);
         }
         triangles = stats.triangles;
         total += stats.ms;
@@ -147,7 +180,8 @@ pub fn bench_gpu(
     let size = (gpu.width(), gpu.height());
     // One frame first so mesh uploads and shader warm-up aren't timed.
     gpu.render(game.scene(), &place.orbit_camera(0.0), 0.0)?;
-    gpu.draw_ui(&session.quads(size, &Values::of(game)))?;
+    let mut glyphs = Glyphs::default();
+    gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
     gpu.finish()?;
     gpu.take_average_times();
     let mut stepper = Stepper::new(place);
@@ -157,7 +191,7 @@ pub fn bench_gpu(
         let time = stepper.step(game, place, i);
         triangles = gpu.render(game.scene(), &place.orbit_camera(time), time)?.triangles;
         if !session.ui.is_empty() {
-            gpu.draw_ui(&session.quads(size, &Values::of(game)))?;
+            gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
         }
     }
     gpu.finish()?;
@@ -265,11 +299,11 @@ pub fn inspect(
     println!("{}", line.finish());
 }
 
-/// Blends the UI's quads over the renderer's finished picture.
-fn draw_ui(renderer: &mut Renderer, quads: &[Quad]) {
-    if !quads.is_empty() {
+/// Draws the UI over the renderer's finished picture.
+pub fn draw_ui(renderer: &mut Renderer, frame: &Frame, glyphs: &mut Glyphs) {
+    if !frame.is_empty() {
         let (w, h) = (renderer.width(), renderer.height());
-        lumel::ui::paint(quads, renderer.pixels_mut(), w, h);
+        lumel::ui::draw_frame(frame, renderer.pixels_mut(), w, h, glyphs);
     }
 }
 

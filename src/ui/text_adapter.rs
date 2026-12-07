@@ -1,105 +1,139 @@
-//! The one place UI text is measured and drawn. For now it uses the 3x5
-//! pixel font of `canvas::font`, scaled to whole pixels, and only checks that
-//! a declared font file can be read; swapping in real fonts changes this file
-//! alone. The rule: a font of `px` pixels draws each font pixel as a square
-//! `cell = max(1, round(px / 7))` wide; a character is 3 cells wide plus 1
-//! between characters, a line is 7 cells tall with the letters 1 cell down.
-//! A character the font lacks, or any text whose font file is missing or
-//! unreadable, draws as a box outline (never a crash).
+//! The one place UI text meets the engine's text: fonts are read with
+//! [`crate::font::Font`] and text is laid out with [`crate::text::layout`] at
+//! its final pixel size (the screen's scale times the text-size setting), so
+//! it is rasterized at that size, never stretched. A font file that is
+//! missing or not a font draws every character as the missing-character box
+//! (a built-in font with no glyphs stands in for it), never a crash.
 
-use super::draw::Quad;
-use crate::canvas::font;
+use crate::text::{self, Align, Layout};
 
-/// A font a UI file declares: its name, its file and the file's bytes
-/// (`None` if it can't be read: its text draws as boxes).
-#[derive(Clone, Debug, PartialEq)]
+/// A font a UI file declares: its name, its file, and the font read from it
+/// (`None` if it can't be: its text draws as boxes).
+#[derive(Clone, Debug)]
 pub struct Font {
     pub name: String,
     /// The file, as found from the UI file's folder.
     pub path: std::path::PathBuf,
-    pub bytes: Option<Vec<u8>>,
+    pub font: Option<crate::font::Font>,
+}
+
+impl PartialEq for Font {
+    fn eq(&self, other: &Font) -> bool {
+        self.name == other.name && self.path == other.path && self.font == other.font
+    }
 }
 
 impl Font {
     /// Reads the font file at `path`.
     pub fn load(name: &str, path: std::path::PathBuf) -> Font {
-        let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty());
-        Font { name: name.to_string(), path, bytes }
+        let font = std::fs::read(&path).ok().and_then(|bytes| crate::font::Font::parse(&bytes).ok());
+        Font { name: name.to_string(), path, font }
     }
 
     /// Why the file can't be used, or `None` if it can.
     pub fn problem(path: &std::path::Path) -> Option<String> {
         match std::fs::read(path) {
             Ok(bytes) if bytes.is_empty() => Some("is empty".into()),
-            Ok(_) => None,
+            Ok(bytes) => crate::font::Font::parse(&bytes).err().map(|e| format!("is not a usable font: {e}")),
             Err(e) => Some(format!("can't be read ({e})")),
         }
     }
 }
 
-/// Pixels per font pixel at `px`.
-pub fn cell(px: f32) -> i32 {
-    ((px / 7.0).round() as i32).max(1)
+/// `text` laid out in `font` (boxes without one) at `px` pixels, one line per `\n`.
+pub fn block(font: Option<&Font>, px: f32, text: &str) -> Layout {
+    let font = font.and_then(|f| f.font.as_ref()).unwrap_or_else(|| no_glyphs());
+    text::layout(font, px.max(1.0), text, None, Align::Left)
 }
 
-/// Width and height of `text` at `px` pixels, in pixels.
-pub fn measure(_font: Option<&Font>, px: f32, text: &str) -> (i32, i32) {
-    let c = cell(px);
-    let n = text.chars().count() as i32;
-    ((n * 4 - 1).max(0) * c, 7 * c)
+/// Width and height of `text` at `px` pixels, in whole pixels.
+pub fn measure(font: Option<&Font>, px: f32, text: &str) -> (i32, i32) {
+    let (w, h) = block(font, px, text).size();
+    (w as i32, h as i32)
 }
 
-/// Adds the quads of `text` at `px` pixels with its top-left corner at `at`.
-pub fn draw(font: Option<&Font>, px: f32, text: &str, at: (i32, i32), color: [u8; 4], out: &mut Vec<Quad>) {
-    let c = cell(px);
-    let usable = font.is_some_and(|f| f.bytes.is_some());
-    let top = at.1 + c;
-    for (i, ch) in text.chars().enumerate() {
-        let left = at.0 + i as i32 * 4 * c;
-        if usable && font::has(ch) {
-            for (row, bits) in font::glyph(ch).iter().enumerate() {
-                for col in 0..font::WIDTH as i32 {
-                    if bits & (1 << (font::WIDTH as i32 - 1 - col)) != 0 {
-                        let (x, y) = (left + col * c, top + row as i32 * c);
-                        out.push(Quad { x0: x, y0: y, x1: x + c, y1: y + c, rgba: color });
-                    }
-                }
-            }
-        } else if ch != ' ' {
-            // A missing character: the outline of its 3x5 box.
-            let (x0, y0, x1, y1) = (left, top, left + 3 * c, top + 5 * c);
-            out.push(Quad { x0, y0, x1, y1: y0 + c, rgba: color });
-            out.push(Quad { x0, y0: y1 - c, x1, y1, rgba: color });
-            out.push(Quad { x0, y0: y0 + c, x1: x0 + c, y1: y1 - c, rgba: color });
-            out.push(Quad { x0: x1 - c, y0: y0 + c, x1, y1: y1 - c, rgba: color });
+/// A font with one empty glyph and no characters: every character of a text
+/// in it is the missing-character box. Made here, once.
+fn no_glyphs() -> &'static crate::font::Font {
+    static FONT: std::sync::OnceLock<crate::font::Font> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| crate::font::Font::parse(&no_glyphs_file()).expect("the built-in empty font reads"))
+}
+
+/// The TrueType file of [`no_glyphs`]: 1000 units per em, ascender 800,
+/// descender -200, one glyph (no outline, 600 wide), a format 4 character
+/// map with only its closing segment.
+fn no_glyphs_file() -> Vec<u8> {
+    let be16 = |v: &[u16]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let be32 = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let head = [
+        be32(&[0x0001_0000, 0x0001_0000, 0, 0x5f0f_3cf5]),
+        be16(&[0, 1000]),
+        be32(&[0; 4]),
+        be16(&[0, 0, 0, 0, 0, 8, 2, 0, 0]),
+    ]
+    .concat();
+    let hhea =
+        [be32(&[0x0001_0000]), be16(&[800, (-200i16) as u16, 0, 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, 1])].concat();
+    let maxp = [be32(&[0x0000_5000]), be16(&[1])].concat();
+    let hmtx = be16(&[600, 0]);
+    let cmap4 = be16(&[4, 24, 0, 2, 0, 0, 0, 0xffff, 0, 0xffff, 1, 0]);
+    let cmap = [be16(&[0, 1, 3, 1]), be32(&[12]), cmap4].concat();
+    let loca = be16(&[0, 0]);
+    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"cmap", cmap),
+        (b"glyf", Vec::new()),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    tables.sort_by_key(|t| *t.0);
+    let n = tables.len() as u16;
+    let mut out = [be32(&[0x0001_0000]), be16(&[n, 64, 2, n * 16 - 64])].concat();
+    let mut at = 12 + 16 * tables.len();
+    let mut body = Vec::new();
+    for (tag, data) in &tables {
+        out.extend_from_slice(*tag);
+        out.extend(be32(&[0, at as u32, data.len() as u32]));
+        body.extend_from_slice(data);
+        while body.len() % 4 != 0 {
+            body.push(0);
         }
+        at = 12 + 16 * tables.len() + body.len();
     }
+    out.extend(body);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn font() -> Font {
-        Font { name: "f".into(), path: "f.ttf".into(), bytes: Some(vec![1]) }
+    fn strokes() -> Font {
+        Font::load("f", "levels/fonts/strokes.ttf".into())
     }
 
     #[test]
-    fn text_is_measured_in_whole_cells() {
-        assert_eq!((cell(32.0), cell(1.0), cell(52.5)), (5, 1, 8));
-        assert_eq!(measure(Some(&font()), 32.0, "Play"), ((4 * 4 - 1) * 5, 35));
-        assert_eq!(measure(None, 32.0, ""), (0, 35), "an empty line is still a line tall");
+    fn text_is_measured_by_the_font_at_its_pixel_size() {
+        let f = strokes();
+        assert!(f.font.is_some(), "the repo's font reads");
+        let (w, h) = measure(Some(&f), 32.0, "Play");
+        let (w2, h2) = measure(Some(&f), 64.0, "Play");
+        assert!(w > 0 && h > 0 && (w2 - 2 * w).abs() <= 2 && (h2 - 2 * h).abs() <= 1, "{w}x{h} {w2}x{h2}");
+        assert!(measure(Some(&f), 32.0, "").1 == h, "an empty line is still a line tall");
     }
 
     #[test]
-    fn letters_draw_their_pixels_and_missing_ones_a_box() {
-        let mut out = Vec::new();
-        draw(Some(&font()), 7.0, "I", (10, 20), [1, 2, 3, 255], &mut out);
-        assert_eq!(out.len(), 3 + 1 + 1 + 1 + 3, "the pixels of an I");
-        assert_eq!(out[0], Quad { x0: 10, y0: 21, x1: 11, y1: 22, rgba: [1, 2, 3, 255] }, "one cell down");
-        let mut boxes = Vec::new();
-        draw(None, 7.0, "I ?", (0, 0), [9, 9, 9, 255], &mut boxes);
-        assert_eq!(boxes.len(), 8, "no font: every character but the space is a box");
-        assert!(boxes.iter().all(|q| q.x0 >= 0 && q.x1 <= 11 && q.y0 >= 1 && q.y1 <= 6));
+    fn a_missing_font_draws_every_character_as_a_box() {
+        let gone = Font::load("g", "no/such.ttf".into());
+        assert!(gone.font.is_none() && Font::problem(&gone.path).is_some());
+        let b = block(Some(&gone), 20.0, "Hi?");
+        assert!(b.glyphs.len() == 3 && b.size().0 > 0, "three boxes");
+        let mut glyphs = text::Glyphs::default();
+        let mut px = vec![0u32; 80 * 40];
+        text::draw(&mut px, 80, 40, &mut glyphs, &[text::TextDraw::new(&b, 2, 2, 0xffffff)]);
+        assert!(px.iter().any(|&p| p != 0), "the boxes are drawn");
+        assert!(block(None, 20.0, "x").glyphs.len() == 1, "no font named at all: a box too");
     }
 }

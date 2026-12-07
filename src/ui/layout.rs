@@ -272,16 +272,22 @@ mod tests {
 
     #[test]
     fn a_row_with_text_sizes_to_its_text_and_aligns_across() {
-        let text =
-            "lumel ui 1\nfont f f.ttf\nscreen s\n  anchor top-left\n  width 1000\n  height 100\n  layout row\n  \
-            align center\n  font f\n  size 14\ntext s/a\n  label \"AB\"\nbutton s/b\n  label \"C\"\n  padding 5\n";
+        let text = "lumel ui 1\nfont f levels/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  width 1000\n  \
+            height 100\n  layout row\n  align center\n  font f\n  size 14\ntext s/a\n  label \"AB\"\nbutton s/b\n  \
+            label \"C\"\n  padding 5\n";
         let (ui, laid) = lay(text, (1920, 1080));
-        // 14 px: cells of 2; "AB" is 7 cells wide and 7 tall: 14 x 14.
-        assert_eq!(rect(&ui, &laid, "s/a"), [0, 43, 14, 57]);
-        assert_eq!(laid[ui.find("s/a").unwrap()].text_at, (0, 43));
-        // "C": 3 cells = 6 wide, 14 tall, plus 5 all round: 16 x 24, centred across.
-        assert_eq!(rect(&ui, &laid, "s/b"), [14, 38, 30, 62]);
-        assert_eq!(laid[ui.find("s/b").unwrap()].text_at, (19, 43));
+        // Each text is as big as the font says at 14 px; centred across the 100 high row.
+        let (aw, ah) = text_adapter::measure(Some(&ui.fonts[0]), 14.0, "AB");
+        let (cw, ch) = text_adapter::measure(Some(&ui.fonts[0]), 14.0, "C");
+        assert!(aw > cw && cw > 0 && ah == ch && ah > 0, "{aw}x{ah} {cw}x{ch}");
+        let middle = |h: i32| ((100 - h) as f32 / 2.0).round() as i32; // edges round to the nearest pixel
+        let top = middle(ah);
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, top, aw, top + ah]);
+        assert_eq!(laid[ui.find("s/a").unwrap()].text_at, (0, top));
+        // "C" plus 5 all round, right after "AB", centred across.
+        let top = middle(ch + 10);
+        assert_eq!(rect(&ui, &laid, "s/b"), [aw, top, aw + cw + 10, top + ch + 10]);
+        assert_eq!(laid[ui.find("s/b").unwrap()].text_at, (aw + 5, top + 5));
     }
 
     #[test]

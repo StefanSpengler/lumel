@@ -25,6 +25,8 @@ pub const FORMAT_R32_TYPELESS: u32 = 39;
 pub const FORMAT_D32_FLOAT: u32 = 40;
 pub const FORMAT_R32_FLOAT: u32 = 41;
 pub const FORMAT_R32_UINT: u32 = 42;
+pub const FORMAT_R32G32_SINT: u32 = 18;
+pub const FORMAT_R8_UINT: u32 = 62;
 
 pub const USAGE_DEFAULT: u32 = 0;
 pub const USAGE_IMMUTABLE: u32 = 1;
@@ -211,6 +213,18 @@ pub struct RenderTargetBlendDesc {
     pub dest_blend_alpha: u32,
     pub blend_op_alpha: u32,
     pub render_target_write_mask: u8,
+}
+
+/// A box of texels (D3D11_BOX): left/top/front inclusive, right/bottom/back exclusive.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TexelBox {
+    pub left: u32,
+    pub top: u32,
+    pub front: u32,
+    pub right: u32,
+    pub bottom: u32,
+    pub back: u32,
 }
 
 #[repr(C)]

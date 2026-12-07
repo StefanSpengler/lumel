@@ -15,6 +15,8 @@
 //! 5. `post`: full-image effects (anti-aliasing) write the output image
 //! 6. `overlay`: if asked, object boxes and index labels on top
 //!
+//! Text goes on afterwards, when the caller asks ([`Renderer::draw_text`]).
+//!
 //! Output pixels are `0x00RRGGBB`. The result is identical for any thread count.
 //! Only [`Renderer`], its settings and stats, and [`View`] are public; the
 //! steps are internal so the compiler flags anything left unused.
@@ -42,6 +44,7 @@ use crate::camera::Camera;
 use crate::canvas::Canvas;
 use crate::math::Mat4;
 use crate::scene::{Object, Pattern, Scene};
+use crate::text::{Glyphs, TextDraw};
 use geometry::{Cull, TriangleList};
 use lanes::Vec3x4;
 use shading::ShadeContext;
@@ -243,6 +246,12 @@ impl Renderer {
             pixels_shaded: pixels_per_band.iter().sum(),
             ms,
         }
+    }
+
+    /// Draws text over the last frame's finished picture (after post and the
+    /// boxes), each glyph baked once into `glyphs`. The rule is in [`crate::text::draw()`].
+    pub fn draw_text(&mut self, glyphs: &mut Glyphs, items: &[TextDraw]) {
+        crate::text::draw(&mut self.output, self.frame.width, self.frame.height, glyphs, items);
     }
 
     /// Reports what `camera` sees of each object at `time` (see [`Inspection`]),

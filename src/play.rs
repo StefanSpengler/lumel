@@ -21,7 +21,7 @@ use lumel::math::{Aabb, Vec3};
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
-use lumel::ui::{Quad, Request, Stepped, Values};
+use lumel::ui::{Request, Stepped, Values};
 use std::io::Write;
 
 /// Frames in a filmstrip, and how many sit side by side.
@@ -190,7 +190,7 @@ pub fn run(
                 }
             }
             if let Some(film) = &mut film {
-                film.shoot(frame, game.scene(), player, *settings, &ui.quads((cli.width / 4, cli.height / 4), &values));
+                film.shoot(frame, game.scene(), player, *settings, &ui.frame((cli.width / 4, cli.height / 4), &values));
             }
             let mut frame = Frame::of(game, player, &did.events, frames.last());
             frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
@@ -430,21 +430,21 @@ struct Film {
     renderer: Renderer,
     /// Each chosen frame's pixels, in order.
     shots: Vec<Vec<u32>>,
+    glyphs: lumel::text::Glyphs,
 }
 
 impl Film {
     fn new(frames: usize, size: (usize, usize), settings: RenderSettings) -> Film {
         let renderer = Renderer::with_settings(size.0 / 4, size.1 / 4, settings);
-        Film { picks: film_frames(frames), renderer, shots: Vec::new() }
+        Film { picks: film_frames(frames), renderer, shots: Vec::new(), glyphs: Default::default() }
     }
 
-    /// Draws `frame` if it is one of the picks, with the UI's `quads` (laid out at its size) over it.
-    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings, quads: &[Quad]) {
+    /// Draws `frame` if it is one of the picks, with the UI (laid out at its size) over it.
+    fn shoot(&mut self, frame: usize, scene: &Scene, player: &Player, settings: RenderSettings, ui: &lumel::ui::Frame) {
         if self.picks.contains(&frame) {
             self.renderer.settings = settings;
             self.renderer.render(scene, &player.camera, player.time());
-            let (w, h) = (self.renderer.width(), self.renderer.height());
-            lumel::ui::paint(quads, self.renderer.pixels_mut(), w, h);
+            crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
             self.shots.push(self.renderer.pixels().to_vec());
         }
     }

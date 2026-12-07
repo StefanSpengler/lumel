@@ -145,7 +145,7 @@ fn every_problem_names_its_line_kind_and_fix() {
 fn files_on_disk_and_across_files_are_checked() {
     let dir = std::env::temp_dir().join(format!("lumel-ui-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ok.ttf"), b"font bytes").unwrap();
+    std::fs::copy("levels/fonts/strokes.ttf", dir.join("ok.ttf")).unwrap();
     std::fs::write(dir.join("empty.ttf"), b"").unwrap();
     let text = "lumel ui 1\nfont a ok.ttf\nfont b empty.ttf\nfont c gone.ttf\nscreen s\nimage s/i\n  file no.png\n\
         button s/b\n  press level nowhere.lvl\n";
