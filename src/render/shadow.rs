@@ -10,7 +10,7 @@ use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::raster;
-use super::target::split_bands;
+use super::target::{split_bands, Bins};
 use crate::math::{floor, Mat4, Vec3, Vec4};
 use crate::scene::{Environment, Scene, SHADOW_DEPTH_RANGE};
 
@@ -39,6 +39,7 @@ pub struct ShadowMap {
     /// Per row, the columns `start..end` the last build may have drawn into.
     /// Everything outside them is still infinitely far.
     dirty: Vec<(usize, usize)>,
+    bins: Bins,
 }
 
 impl ShadowMap {
@@ -51,6 +52,7 @@ impl ShadowMap {
             bias: 0.0,
             geometry: TriangleList::default(),
             dirty: vec![(0, 0); size],
+            bins: Bins::default(),
         }
     }
 
@@ -62,16 +64,19 @@ impl ShadowMap {
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
         self.geometry.add_scene(scene, models, |object| object.casts_shadow);
 
-        let (triangles, size) = (&self.geometry.triangles, self.size);
+        let (triangles, size, rows) = (&self.geometry.triangles, self.size, rows_per_band(self.size, threads));
+        self.bins.sort(triangles, size, rows);
+        let bins = &self.bins;
         let bands = split_bands(size, size, None, &mut self.depth, threads);
-        let dirty = self.dirty.chunks_mut(rows_per_band(size, threads));
+        let dirty = self.dirty.chunks_mut(rows);
         parallel::run_each(bands.into_iter().zip(dirty).collect(), threads, |(mut band, dirty)| {
             // Only the columns the last build drew into need clearing; the rest is still empty.
             for (row, span) in band.depth.chunks_exact_mut(size).zip(dirty.iter_mut()) {
                 row[span.0..span.1].fill(f32::INFINITY);
                 *span = (size, 0);
             }
-            for t in triangles {
+            for &index in bins.of(&band) {
+                let t = &triangles[index as usize];
                 if raster::fill(&mut band, t, |_| 0) > 0 {
                     for span in &mut dirty[t.y0.max(band.y0) - band.y0..t.y1.min(band.y1) - band.y0] {
                         *span = (span.0.min(t.x0), span.1.max(t.x1));

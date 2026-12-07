@@ -43,7 +43,7 @@ use shading::ShadeContext;
 use shadow::ShadowMap;
 use std::ops::AddAssign;
 use std::time::Instant;
-use target::Framebuffer;
+use target::{Bins, Framebuffer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderSettings {
@@ -108,6 +108,7 @@ pub struct Renderer {
     output: Vec<u32>,
     shadow: ShadowMap,
     geometry: TriangleList,
+    bins: Bins,
 }
 
 impl Renderer {
@@ -122,6 +123,7 @@ impl Renderer {
             output: vec![0; width * height],
             shadow: ShadowMap::new(shadow::SHADOW_MAP_SIZE),
             geometry: TriangleList::default(),
+            bins: Bins::default(),
         }
     }
 
@@ -179,11 +181,14 @@ impl Renderer {
         let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow };
         let rays = camera.ray_basis(aspect);
         let triangles = &self.geometry.triangles;
+        self.bins.sort(triangles, height, parallel::rows_per_band(height, threads));
+        let bins = &self.bins;
         let view = self.settings.view;
         let pixels_per_band = parallel::run_each(self.frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
-            for t in triangles {
+            for &index in bins.of(&band) {
+                let t = &triangles[index as usize];
                 let material = &scene.objects[t.object].material;
                 shaded += match view {
                     View::Lit => raster::fill_quads(&mut band, t, |world, normal| {

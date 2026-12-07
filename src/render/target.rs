@@ -4,6 +4,7 @@
 //! locks are needed.
 
 use super::parallel::rows_per_band;
+use super::raster::ScreenTriangle;
 
 pub struct Framebuffer {
     pub width: usize,
@@ -68,6 +69,38 @@ pub fn split_bands<'a>(
         .collect()
 }
 
+/// For each band of rows, the triangles that reach into it, so a band only
+/// looks at those instead of the whole list. Kept between frames to reuse
+/// its memory.
+#[derive(Default)]
+pub struct Bins {
+    rows_per_band: usize,
+    lists: Vec<Vec<u32>>,
+}
+
+impl Bins {
+    /// Sorts `triangles` into bands of `rows_per_band` rows for an image `height` rows tall.
+    pub fn sort(&mut self, triangles: &[ScreenTriangle], height: usize, rows_per_band: usize) {
+        let bands = height.div_ceil(rows_per_band);
+        self.rows_per_band = rows_per_band;
+        self.lists.resize_with(bands, Vec::new);
+        for list in &mut self.lists {
+            list.clear();
+        }
+        for (index, t) in triangles.iter().enumerate() {
+            // Setup only makes triangles with rows y0..y1 inside the image.
+            for list in &mut self.lists[t.y0 / rows_per_band..=(t.y1 - 1) / rows_per_band] {
+                list.push(index as u32);
+            }
+        }
+    }
+
+    /// The triangles (indices into the sorted list, in list order) that may reach `band`'s rows.
+    pub fn of(&self, band: &Band) -> &[u32] {
+        &self.lists[band.y0 / self.rows_per_band]
+    }
+}
+
 /// Splits a row-major buffer `width` pixels wide into chunks of `rows` whole
 /// rows (the last may be shorter). Yields (first row, the chunk's pixels).
 pub fn row_chunks<T>(buf: &mut [T], width: usize, rows: usize) -> impl Iterator<Item = (usize, &mut [T])> {
@@ -92,6 +125,28 @@ mod tests {
                 assert_eq!(b.depth.len(), (b.y1 - b.y0) * 4);
                 assert_eq!(b.color.as_ref().unwrap().len(), b.depth.len());
                 assert_eq!(b.image_height, 10);
+            }
+        }
+    }
+
+    #[test]
+    fn bins_list_each_triangle_in_every_band_it_reaches_in_order() {
+        use crate::math::{Vec3, Vec4};
+        use crate::render::geometry::{setup_triangle, ClipVertex, Cull};
+        let cv = |x: f32, y: f32| ClipVertex { clip: Vec4::new(x, y, 0.0, 1.0), world: Vec3::ZERO, normal: Vec3::UP };
+        let mut list = Vec::new();
+        for (y0, y1) in [(-1.0, 1.0), (-0.9, -0.8), (0.5, 0.95), (-0.2, 0.3), (0.99, 1.0)] {
+            setup_triangle(&[cv(-1.0, y0), cv(1.0, y0), cv(0.0, y1)], (8, 50), Cull::Off, 0, &mut list);
+        }
+        let mut fb = Framebuffer::new(8, 50);
+        let mut bins = Bins::default();
+        for threads in [1, 3, 7] {
+            bins.sort(&list, 50, rows_per_band(50, threads));
+            for band in fb.bands(threads) {
+                let want: Vec<u32> = (0..list.len() as u32)
+                    .filter(|&i| list[i as usize].y0 < band.y1 && list[i as usize].y1 > band.y0)
+                    .collect();
+                assert_eq!(bins.of(&band), want, "band {}..{} with {threads} threads", band.y0, band.y1);
             }
         }
     }
