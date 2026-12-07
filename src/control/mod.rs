@@ -249,6 +249,12 @@ impl Player {
                 self.walker.motion.jump_held = input.is_held(Key::Space);
                 Stepped::default()
             }
+            // Paused, the body waits with the world (a long pause must not
+            // pile up fall speed); only the view turns.
+            Mode::Walk if self.paused => {
+                self.walker.motion.jump_held = input.is_held(Key::Space);
+                Stepped::default()
+            }
             Mode::Walk => {
                 let to = self.time();
                 self.walker.advance(&mut self.camera, input, &self.feel, ground, (from, to))

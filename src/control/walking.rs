@@ -303,6 +303,26 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_walking_body_does_not_move() {
+        use crate::control::{Player, Toggle};
+        let mut p = Player::new(Camera::new(eyes() + Vec3::new(0.0, 5.0, 0.0)), 1.0, false);
+        let mut settings = crate::render::RenderSettings::default();
+        p.set_mode(Mode::Walk);
+        // Falling, with nothing below.
+        for _ in 0..10 {
+            p.advance(&Input::default(), &mut settings);
+        }
+        p.advance(&Input::default().press(Toggle::Pause), &mut settings);
+        let (camera, walker) = (p.camera.position, p.walker);
+        for _ in 0..1800 {
+            p.advance(&Input::default().hold(Key::W), &mut settings);
+        }
+        assert_eq!((p.camera.position, p.walker.motion.velocity), (camera, walker.motion.velocity), "30 s paused");
+        p.advance(&Input::default().press(Toggle::Pause), &mut settings);
+        assert!(p.camera.position != camera, "unpaused, it falls on");
+    }
+
+    #[test]
     fn space_held_from_flying_is_no_jump_when_g_switches_to_walking() {
         use crate::control::{Player, Toggle};
         let floor = Boxes::floor();
