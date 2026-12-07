@@ -49,4 +49,18 @@ fn font_parse_and_atlas_bake_times() {
             bake.0, bake.1, bake.2, size.0, size.1
         );
     }
+    // Laying out and drawing a paragraph on the CPU, glyphs already baked.
+    let para = "The quick brown fox jumps over the lazy dog. ".repeat(10);
+    let layout = || lumel::text::layout(&font, 24.0, &para, Some(1200.0), lumel::text::Align::Left);
+    let lay = median_and_spread(runs(&mut || {
+        layout();
+    }));
+    let block = layout();
+    let mut glyphs = Glyphs::default();
+    let mut pixels = vec![0u32; 1280 * 720];
+    let item = [lumel::text::TextDraw::new(&block, 40, 40, 0xffffff)];
+    lumel::text::draw(&mut pixels, 1280, 720, &mut glyphs, &item);
+    let draw = median_and_spread(runs(&mut || lumel::text::draw(&mut pixels, 1280, 720, &mut glyphs, &item)));
+    println!("layout {} chars at 24 px: median {:.3} ms (min {:.3}, max {:.3})", para.len(), lay.0, lay.1, lay.2);
+    println!("draw them on the CPU (1280x720): median {:.3} ms (min {:.3}, max {:.3})", draw.0, draw.1, draw.2);
 }
