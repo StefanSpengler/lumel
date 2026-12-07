@@ -32,8 +32,9 @@ pub struct GpuTextures {
     pub sampler: Sampler,
     /// Per scene image: where it is on the card (`None`: unusable, drawn as missing).
     pub slots: Vec<Slot>,
-    /// The images uploaded, by address, to notice another list.
-    uploaded: Vec<usize>,
+    /// The images uploaded, to notice another list. Held, not just their
+    /// addresses: a new image could land at a dropped one's address.
+    uploaded: Vec<Arc<Texture>>,
 }
 
 impl GpuTextures {
@@ -63,13 +64,11 @@ impl GpuTextures {
     /// Uploads the scene's images if they aren't on the card yet. Fails if
     /// they need more than [`MAX_GROUPS`] arrays.
     pub fn sync(&mut self, device: &Device, scene: &Scene) -> Result<(), String> {
-        let address = |t: &Arc<Texture>| Arc::as_ptr(t) as usize;
         let same = scene.textures.len() == self.uploaded.len()
-            && scene.textures.iter().zip(&self.uploaded).all(|(t, &a)| address(t) == a);
+            && scene.textures.iter().zip(&self.uploaded).all(|(t, u)| Arc::ptr_eq(t, u));
         if same {
             return Ok(()); // the usual frame: nothing allocated
         }
-        let addresses: Vec<usize> = scene.textures.iter().map(address).collect();
         // Group usable images by (width, height, levels), in the scene's order.
         let mut groups: Vec<((u32, u32, u32), Vec<usize>)> = Vec::new();
         let mut slots = vec![None; scene.textures.len()];
@@ -106,7 +105,7 @@ impl GpuTextures {
         }
         self.sizes = sizes_buffer(device, &sizes)?;
         self.slots = slots;
-        self.uploaded = addresses;
+        self.uploaded = scene.textures.clone();
         Ok(())
     }
 

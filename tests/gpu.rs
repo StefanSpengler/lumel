@@ -190,6 +190,31 @@ fn another_list_of_images_on_the_same_renderer_draws_like_a_fresh_one() {
 }
 
 #[test]
+fn a_new_image_where_a_dropped_one_was_is_still_uploaded() {
+    // A live reload drops the old images before making the new ones, so a
+    // new image can land at a freed one's address (about 1 reload in 30).
+    let (mut scene, camera) = close_up();
+    let colors = [[255, 0, 0], [0, 0, 255]];
+    let pictures: Vec<Vec<u32>> = colors
+        .iter()
+        .map(|&rgb| {
+            scene.textures = vec![flat_image(4, 4, rgb)];
+            let mut fresh = open(settings(View::Lit, false), false);
+            fresh.render(&scene, &camera, TIME).unwrap();
+            fresh.pixels().unwrap()
+        })
+        .collect();
+    assert!(pictures[0] != pictures[1]);
+    let mut gpu = open(settings(View::Lit, false), false);
+    for round in 0..300 {
+        scene.textures.clear(); // the old list is gone first
+        scene.textures = vec![flat_image(4, 4, colors[round % 2])];
+        gpu.render(&scene, &camera, TIME).unwrap();
+        assert!(gpu.pixels().unwrap() == pictures[round % 2], "reload {round}: the card kept the old image");
+    }
+}
+
+#[test]
 fn too_many_image_sizes_for_the_card_is_a_clear_error() {
     let (mut scene, camera) = close_up();
     scene.textures = (1..=17).map(|w| flat_image(w, 4, [200, 200, 200])).collect();
