@@ -36,7 +36,6 @@ fn broken_files_give_clear_errors() {
         (file(&[(b"IHDR", &header(1, 1, 8, 0, 0)), (b"ABCD", &[]), (b"IEND", &[])]), "a ABCD chunk"),
         (palette(&[1, 2, 3], &[], &[0, 1]), "palette color 1, but the palette has 1"),
         (palette(&[1, 2, 3, 4], &[], &[0, 0]), "the PLTE chunk has 4 bytes"),
-        (palette(&[1, 2, 3], &[9, 9], &[0, 0]), "tRNS has 2 alphas"),
         (tiny(header(1, 1, 8, 3, 0)), "no PLTE"),
         (
             file(&[(b"IHDR", &header(1, 1, 8, 0, 0)), (b"tRNS", &[1]), (b"IDAT", &zlib(&[0, 0])), (b"IEND", &[])]),

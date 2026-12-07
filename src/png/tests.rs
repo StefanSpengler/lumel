@@ -327,6 +327,13 @@ fn transparency_chunks_make_pixels_clear() {
     let image = decode_rgba(&palette.png()).unwrap();
     assert_eq!(image.pixels, palette.expected());
     assert!(image.pixels.iter().any(|p| p[3] == 64) && image.pixels.iter().any(|p| p[3] == 255));
+
+    // More alphas than palette colors: the extra ones are ignored, as other readers do.
+    let mut long = Case::new(3, 3, 1, 3, false);
+    long.transparency = vec![0, 200, 7, 7, 7];
+    let image = decode_rgba(&long.png()).unwrap();
+    long.transparency.truncate(2);
+    assert_eq!(image.pixels, long.expected());
 }
 
 #[test]

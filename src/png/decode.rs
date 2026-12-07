@@ -237,10 +237,8 @@ impl Colors {
                 if p.is_empty() || p.len() % 3 != 0 || p.len() > 256 * 3 {
                     return Err(format!("the PLTE chunk has {} bytes, not 3 for each of 1 to 256 colors", p.len()));
                 }
+                // Alphas past the last palette color are ignored, as other readers do.
                 let t = t.unwrap_or(&[]);
-                if t.len() > p.len() / 3 {
-                    return Err(format!("tRNS has {} alphas, more than the {} palette colors", t.len(), p.len() / 3));
-                }
                 let alpha = |i: usize| t.get(i).copied().unwrap_or(255);
                 palette = p.chunks(3).enumerate().map(|(i, c)| [c[0], c[1], c[2], alpha(i)]).collect();
             }
