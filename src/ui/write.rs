@@ -14,6 +14,9 @@ impl UiFile {
         for font in &self.fonts {
             line(&mut out, "", &format!("font {} {}", font.value.name, font.value.path), &font.notes);
         }
+        for cue in &self.sounds {
+            line(&mut out, "", &format!("sound {}", cue.value.text()), &cue.notes);
+        }
         for e in &self.elements {
             if e.kind == Kind::Screen {
                 out.push('\n');
@@ -98,7 +101,11 @@ fn prop_text(p: &Prop) -> String {
         }
         .into(),
         Prop::Color(c) | Prop::FocusColor(c) | Prop::TextColor(c) => color(c),
-        Prop::Font(name) | Prop::Neighbour(_, name) | Prop::File(name) => name.clone(),
+        Prop::Font(name)
+        | Prop::Neighbour(_, name)
+        | Prop::File(name)
+        | Prop::PressSound(name)
+        | Prop::FocusSound(name) => name.clone(),
         Prop::Label(text) => format!("\"{text}\""),
     };
     format!("{} {rest}", p.keyword())

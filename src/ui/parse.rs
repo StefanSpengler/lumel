@@ -122,6 +122,11 @@ impl Parser {
                 self.file.fonts.push(Placed { line, notes, value });
                 Ok(())
             }
+            "sound" if self.file.elements.is_empty() => {
+                let value = crate::audio::read_cue(args)?;
+                self.file.sounds.push(Placed { line, notes, value });
+                Ok(())
+            }
             _ => {
                 let Some(element) = self.file.elements.last_mut() else {
                     let what = format!("'{keyword}' must be inside a screen or element");
@@ -200,7 +205,7 @@ impl Parser {
 
 /// Names, fonts, neighbours and screens named by actions, inside one file.
 fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
-    let mut found = Vec::new();
+    let mut found = sound_checks(file);
     for (i, font) in file.fonts.iter().enumerate() {
         if let Some(first) = file.fonts[..i].iter().find(|f| f.value.name == font.value.name) {
             let what = format!("two fonts are called '{}' (the other is on line {})", font.value.name, first.line);
@@ -269,6 +274,34 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
             let what = format!("'{}' has a label but no font: none is set on it or above it", e.path);
             let fix = "add 'font NAME' to it or to its screen (fonts are declared at the top)";
             found.push((e.line, bad("no_font", what, fix), true));
+        }
+    }
+    found
+}
+
+/// Cue names inside one file: unique, and every sound or `play` naming one of them.
+fn sound_checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
+    let mut found = Vec::new();
+    let has = |name: &str| file.sounds.iter().any(|c| c.value.name.eq_ignore_ascii_case(name));
+    for (i, cue) in file.sounds.iter().enumerate() {
+        if let Some(first) = file.sounds[..i].iter().find(|c| c.value.name.eq_ignore_ascii_case(&cue.value.name)) {
+            let what = format!("two cues are called '{}' (the other is on line {})", cue.value.name, first.line);
+            found.push((cue.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
+        }
+    }
+    for p in file.elements.iter().flat_map(|e| &e.props) {
+        let cue = match &p.value {
+            Prop::PressSound(c) | Prop::FocusSound(c) | Prop::Press(super::Action::Play(c)) => c,
+            Prop::Back(super::Action::Play(c)) => c,
+            _ => continue,
+        };
+        if !has(cue) {
+            let names: Vec<&str> = file.sounds.iter().map(|c| c.value.name.as_str()).collect();
+            let fix = match names.is_empty() {
+                true => "declare it at the top of this file: sound NAME FILE.wav".to_string(),
+                false => format!("use one of: {}, or declare it at the top of this file", names.join(", ")),
+            };
+            found.push((p.line, bad("unknown_cue", format!("there is no cue called '{cue}' in this file"), fix), true));
         }
     }
     found

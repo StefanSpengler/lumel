@@ -26,6 +26,8 @@ pub struct Ui {
     pub fonts: Vec<Font>,
     /// The files, as given.
     pub files: Vec<String>,
+    /// Every file's `sound` lines, with the file's place in `files`.
+    pub sounds: Vec<(usize, crate::audio::CueLine)>,
     /// Text laid out so far: a label lays out once per change, not per frame.
     pub blocks: super::text_adapter::Blocks,
 }
@@ -66,6 +68,10 @@ pub struct Node {
     pub label: Option<String>,
     pub press: Vec<Action>,
     pub neighbours: [Option<usize>; 4],
+    pub press_sound: Option<String>,
+    pub focus_sound: Option<String>,
+    /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
+    pub file: usize,
     /// The folder of its UI file (levels and images are found from it).
     pub dir: PathBuf,
 }
@@ -96,8 +102,9 @@ impl Ui {
     /// The UI of `files` (each without errors), as given with their paths.
     pub fn build(files: &[(String, UiFile)]) -> Ui {
         let mut ui = Ui { files: files.iter().map(|(p, _)| p.clone()).collect(), ..Ui::default() };
-        for (path, file) in files {
+        for (number, (path, file)) in files.iter().enumerate() {
             let dir = super::dir(path).to_path_buf();
+            ui.sounds.extend(file.sounds.iter().map(|c| (number, c.value.clone())));
             let first_font = ui.fonts.len();
             for f in &file.fonts {
                 ui.fonts.push(Font::load(&f.value.name, dir.join(&f.value.path)));
@@ -167,6 +174,9 @@ impl Ui {
                         .filter_map(|p| if let Prop::Press(a) = &p.value { Some(a.clone()) } else { None })
                         .collect(),
                     neighbours: [None; 4],
+                    press_sound: e.get(|p| if let Prop::PressSound(c) = p { Some(c.clone()) } else { None }),
+                    focus_sound: e.get(|p| if let Prop::FocusSound(c) = p { Some(c.clone()) } else { None }),
+                    file: number,
                     dir: dir.clone(),
                 };
                 let index = ui.nodes.len();
@@ -249,6 +259,19 @@ pub fn across(files: &[(String, UiFile)]) -> Vec<(usize, Problem)> {
 /// (warnings) and levels that actions load (errors), from `dir`.
 pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
     let mut out = Vec::new();
+    for cue in &file.sounds {
+        for path in &cue.value.files {
+            let (kind, what) = match std::fs::read(dir.join(path)) {
+                Err(_) => ("missing_sound", format!("the sound file {path} is not there")),
+                Ok(bytes) => match crate::audio::load(&bytes) {
+                    Ok(_) => continue,
+                    Err(why) => ("broken_sound", format!("the sound file {path} doesn't read: {why}")),
+                },
+            };
+            let fix = "put a .wav or .qoa file there (relative to this UI file) or fix the path".into();
+            out.push(Problem { line: cue.line, kind, what, fix, error: true });
+        }
+    }
     for f in &file.fonts {
         if let Some(why) = Font::problem(&dir.join(&f.value.path)) {
             out.push(Problem {
@@ -296,6 +319,7 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
     let paths: std::collections::BTreeSet<&str> = level.ui.iter().map(|u| u.value.as_str()).collect();
     let mut fonts = std::collections::BTreeSet::new();
     let mut levels = std::collections::BTreeSet::new();
+    let mut sounds = std::collections::BTreeSet::new();
     for path in paths {
         let full = dir.join(path);
         let bytes = std::fs::read(&full).ok();
@@ -306,6 +330,9 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
         let file = super::parse(&text).0;
         // Named by the UI file and the line as written, so the folder it runs from doesn't count.
         fonts.extend(file.fonts.iter().map(|f| (format!("{path} {}", f.value.path), ui_dir.join(&f.value.path))));
+        for f in file.sounds.iter().flat_map(|c| &c.value.files) {
+            sounds.insert((format!("{path} {f}"), ui_dir.join(f)));
+        }
         for p in file.elements.iter().flat_map(|e| &e.props) {
             if let Prop::Press(Action::Level(to)) | Prop::Back(Action::Level(to)) = &p.value {
                 levels.insert((format!("{path} {to}"), ui_dir.join(to)));
@@ -314,6 +341,10 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
     }
     for (name, file) in fonts {
         hash = fnv1a_more(hash, format!("\nfont {name}\n").as_bytes());
+        hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
+    }
+    for (name, file) in sounds {
+        hash = fnv1a_more(hash, format!("\nsound {name}\n").as_bytes());
         hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     // The level files a `level FILE` action switches to (their own files, not what they name).

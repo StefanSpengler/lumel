@@ -10,6 +10,8 @@
 //! # comments start with # (not inside a quoted label) and stay with the line below them
 //! lumel ui 1                          header with the format's version, always first
 //! font NAME FILE.ttf                  a font, relative to this file (before the first screen)
+//! sound NAME FILE.wav... [OPTIONS]    a sound cue, as in level files (before the first screen);
+//!                                     a file's sound names are its own
 //!
 //! screen NAME                         a screen: placed on the picture, shown or hidden as a whole
 //!   anchor POINT [X Y]                top-left top top-right left center right bottom-left bottom
@@ -37,6 +39,7 @@
 //!   label "TEXT {score}"              the text; values in braces are filled in while it runs
 //!   press ACTION                      a button's action (several lines run in order)
 //!   up NAME   down NAME   left NAME   right NAME   the button focus goes to (else the nearest)
+//!   press-sound CUE   focus-sound CUE  a button's sounds when pressed and when focus comes to it
 //!   file FILE.png                     an image's file, relative to this file
 //! ```
 //!
@@ -53,7 +56,9 @@
 //! Actions (a fixed list until scripts exist): `show SCREEN`, `hide SCREEN`,
 //! `toggle SCREEN`, `back` (hide the screen it came from), `pause`, `resume`
 //! (also hides the shown screens that pause), `restart`, `quit`, `level
-//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200).
+//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
+//! `play CUE` (a cue of this file), `volume master|music|effects|ui N|+N|-N`
+//! (percent, 0 to 100; each bus starts at 100).
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
 
@@ -62,6 +67,8 @@ mod draw;
 mod layout;
 mod parse;
 mod props;
+#[cfg(test)]
+mod sound_tests;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -88,6 +95,8 @@ pub struct UiFile {
     /// Comments on the header line.
     pub header: Notes,
     pub fonts: Vec<Placed<FontLine>>,
+    /// The `sound` lines: cues this file's buttons and actions play.
+    pub sounds: Vec<Placed<crate::audio::CueLine>>,
     /// Every element, screens included, in file order.
     pub elements: Vec<Element>,
     /// Comments after the last line.
@@ -275,6 +284,14 @@ pub enum Action {
         percent: i32,
         relative: bool,
     },
+    /// A cue of the same UI file.
+    Play(String),
+    /// A bus's volume in percent: set to it, or change by it.
+    Volume {
+        bus: crate::audio::Bus,
+        percent: i32,
+        relative: bool,
+    },
 }
 
 /// Text size limits, in percent.
@@ -317,11 +334,13 @@ pub enum Prop {
     Press(Action),
     Neighbour(Side, String),
     File(String),
+    PressSound(String),
+    FocusSound(String),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 28] = [
+    pub const KEYWORDS: [&'static str; 30] = [
         "anchor",
         "width",
         "height",
@@ -350,6 +369,8 @@ impl Prop {
         "down",
         "left",
         "right",
+        "press-sound",
+        "focus-sound",
     ];
 
     /// Where this line goes in a saved element (its place in [`Prop::KEYWORDS`]).
@@ -380,6 +401,8 @@ impl Prop {
             Prop::File(_) => 22,
             Prop::Press(_) => 23,
             Prop::Neighbour(side, _) => 24 + *side as usize,
+            Prop::PressSound(_) => 28,
+            Prop::FocusSound(_) => 29,
         }
     }
 
@@ -405,7 +428,9 @@ impl Prop {
             | Prop::Grow(_)
             | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
             Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
-            Prop::FocusColor(_) | Prop::Press(_) | Prop::Neighbour(..) => &[Button],
+            Prop::FocusColor(_) | Prop::Press(_) | Prop::Neighbour(..) | Prop::PressSound(_) | Prop::FocusSound(_) => {
+                &[Button]
+            }
             Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],
             Prop::Label(_) => &[Text, Button],
             Prop::File(_) => &[Image],

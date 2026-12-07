@@ -52,6 +52,17 @@ pub enum Request {
     Quit,
     /// Load this level file (found from the UI file's folder).
     Level(PathBuf),
+    /// Play the cue `cue` of UI file number `file` (in [`super::Ui::files`]).
+    Sound {
+        file: usize,
+        cue: String,
+    },
+    /// Set a bus's volume to `percent`, or change it by that (0 to 100).
+    Volume {
+        bus: crate::audio::Bus,
+        percent: i32,
+        relative: bool,
+    },
 }
 
 /// What one step did.
@@ -271,7 +282,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         if let Some(b) = ui.buttons(s).find(inside) {
             if state.focus[s] != Some(b) {
                 state.focus[s] = Some(b);
-                out.ui.push(format!("focus {}", ui.nodes[b].path));
+                focused(ui, b, out);
             }
             if input.is_ui_pressed(UiKey::Click) {
                 press(ui, state, b, out);
@@ -302,7 +313,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         };
         if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
             state.focus[s] = Some(to);
-            out.ui.push(format!("focus {}", ui.nodes[to].path));
+            focused(ui, to, out);
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {
@@ -332,8 +343,19 @@ fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> 
     ui.buttons(s).filter(|&b| b != from).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
 }
 
+/// Says focus came to button `b`, and plays its focus sound.
+fn focused(ui: &Ui, b: usize, out: &mut Stepped) {
+    out.ui.push(format!("focus {}", ui.nodes[b].path));
+    if let Some(cue) = &ui.nodes[b].focus_sound {
+        out.requests.push(Request::Sound { file: ui.nodes[b].file, cue: cue.clone() });
+    }
+}
+
 fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped) {
     out.ui.push(format!("pressed {}", ui.nodes[b].path));
+    if let Some(cue) = &ui.nodes[b].press_sound {
+        out.requests.push(Request::Sound { file: ui.nodes[b].file, cue: cue.clone() });
+    }
     for action in &ui.nodes[b].press {
         run(ui, state, action, ui.nodes[b].screen, out);
     }
@@ -379,6 +401,10 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
             let (lo, hi) = TEXT_SIZES;
             let wanted = if *relative { state.text_size as i32 + percent } else { *percent };
             state.text_size = wanted.clamp(lo, hi) as u16;
+        }
+        Action::Play(cue) => out.requests.push(Request::Sound { file: ui.screen_node(from).file, cue: cue.clone() }),
+        Action::Volume { bus, percent, relative } => {
+            out.requests.push(Request::Volume { bus: *bus, percent: *percent, relative: *relative })
         }
     }
 }

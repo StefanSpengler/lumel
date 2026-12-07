@@ -30,7 +30,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "pause" => "pause on or pause off",
         "back" | "press" => {
             "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
-                             level FILE.lvl or text-size N|+N|-N"
+                             level FILE.lvl, text-size N|+N|-N, play CUE or volume BUS N|+N|-N"
         }
         "layout" => "layout column or layout row",
         "width" | "height" | "min-width" | "min-height" | "gap" => "a number of pixels, like 24",
@@ -44,6 +44,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "label" => "label \"TEXT\" (values like {score} allowed)",
         "file" => "file FILE.png",
         "up" | "down" | "left" | "right" => "a button's name or path",
+        "press-sound" | "focus-sound" => "a sound line's name",
         _ => "the keyword alone",
     }
 }
@@ -158,6 +159,8 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "label" => Prop::Label(label(quoted.ok_or_else(|| wrong(keyword))?)?),
         "file" if !args.is_empty() => Prop::File(args.join(" ")),
         "file" => return Err(wrong(keyword)),
+        "press-sound" => Prop::PressSound(name(args, keyword)?),
+        "focus-sound" => Prop::FocusSound(name(args, keyword)?),
         "up" | "down" | "left" | "right" => {
             let side = Side::ALL.into_iter().find(|s| s.name() == keyword).expect("one of the four");
             Prop::Neighbour(side, name(args, keyword)?)
@@ -228,6 +231,28 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
             }
             Ok(Action::TextSize { percent, relative })
         }
+        "play" => match rest {
+            [cue] => Ok(Action::Play(cue.to_string())),
+            _ => Err(bad("syntax", "play needs one cue name", "write it as play CUE")),
+        },
+        "volume" => {
+            let usage = "write it as volume BUS 80, +10 or -10 (BUS: master, music, effects or ui)";
+            let [bus, n] = rest else { return Err(bad("syntax", "volume needs a bus and a percent", usage)) };
+            let bus = crate::audio::Bus::ALL
+                .into_iter()
+                .find(|b| b.name().eq_ignore_ascii_case(bus))
+                .ok_or_else(|| bad("syntax", format!("'{bus}' is not a bus"), usage))?;
+            let relative = n.starts_with('+') || n.starts_with('-');
+            let percent: i32 = n.parse().map_err(|_| bad("syntax", format!("'{n}' is not a whole number"), usage))?;
+            if !(if relative { percent.abs() <= 100 } else { (0..=100).contains(&percent) }) {
+                return Err(bad(
+                    "out_of_range",
+                    format!("volume {n} is out of range"),
+                    "set 0 to 100, or change by at most 100",
+                ));
+            }
+            Ok(Action::Volume { bus, percent, relative })
+        }
         other => Err(unknown(format!("unknown action '{other}'"))),
     }
 }
@@ -246,6 +271,9 @@ impl std::fmt::Display for Action {
             Action::Level(path) => write!(f, "level {path}"),
             Action::TextSize { percent, relative: true } => write!(f, "text-size {percent:+}"),
             Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
+            Action::Play(cue) => write!(f, "play {cue}"),
+            Action::Volume { bus, percent, relative: true } => write!(f, "volume {} {percent:+}", bus.name()),
+            Action::Volume { bus, percent, relative: false } => write!(f, "volume {} {percent}", bus.name()),
         }
     }
 }
