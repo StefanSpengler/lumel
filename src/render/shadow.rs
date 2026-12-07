@@ -145,24 +145,29 @@ impl ShadowMap {
         let v = ((one - py) * half * size).to_array();
         let depth = (pz * half + half).to_array();
 
-        // Per lane: is it on the map, and which texels does it read?
+        // Per lane: is it on the map, and its 4x4 texels, one row of four per F4.
         let (sizef, last) = (self.size as f32, self.size as isize - 1);
         let mut on_map = [false; 4];
         let (mut tx, mut ty) = ([0.0; 4], [0.0; 4]);
-        let (mut columns, mut rows) = ([[0usize; 4]; 4], [[0usize; 4]; 4]);
+        let mut texels = [[F4::splat(0.0); 4]; 4]; // [lane][row]
         for k in 0..4 {
             let beyond = depth[k] > 1.0; // a NaN depth is not beyond, as in `sample`
             on_map[k] = (0.0..sizef).contains(&u[k]) && (0.0..sizef).contains(&v[k]) && !beyond;
             if !on_map[k] {
-                continue; // reads texel 0 below; the result becomes 1.0
+                continue; // its texels stay 0; the result becomes 1.0
             }
             let (fx, fy) = (u[k] - 0.5, v[k] - 0.5);
             let (floor_x, floor_y) = (floor(fx), floor(fy));
             (tx[k], ty[k]) = (fx - floor_x, fy - floor_y);
             let (x0, y0) = (floor_x as isize - 1, floor_y as isize - 1);
-            for i in 0..4 {
-                columns[k][i] = (x0 + i as isize).clamp(0, last) as usize;
-                rows[k][i] = (y0 + i as isize).clamp(0, last) as usize * self.size;
+            for (j, row) in texels[k].iter_mut().enumerate() {
+                let start = (y0 + j as isize).clamp(0, last) as usize * self.size;
+                *row = if x0 >= 0 && x0 + 3 <= last {
+                    let x0 = x0 as usize;
+                    F4::load(self.depth[start + x0..start + x0 + 4].try_into().expect("four texels"))
+                } else {
+                    F4::new(std::array::from_fn(|i| self.depth[start + (x0 + i as isize).clamp(0, last) as usize]))
+                };
             }
         }
         let (tx, ty) = (F4::new(tx), F4::new(ty));
@@ -171,8 +176,9 @@ impl ShadowMap {
         // As in `sample`: failing taps add 0.0, which changes nothing.
         let (zero, mut lit) = (F4::splat(0.0), F4::splat(0.0));
         for (j, weight_y) in wy.iter().enumerate() {
-            for (i, weight_x) in wx.iter().enumerate() {
-                let texel = F4::new(std::array::from_fn(|k| self.depth[rows[k][j] + columns[k][i]]));
+            // Tap i of row j for every lane.
+            let taps = F4::transpose([texels[0][j], texels[1][j], texels[2][j], texels[3][j]]);
+            for (weight_x, texel) in wx.iter().zip(taps) {
                 lit = lit + test.le(texel).select(*weight_x * *weight_y, zero);
             }
         }

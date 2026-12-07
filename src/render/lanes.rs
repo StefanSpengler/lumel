@@ -36,10 +36,30 @@ mod imp {
             F4(unsafe { _mm_setr_ps(v[0], v[1], v[2], v[3]) })
         }
         #[inline(always)]
+        pub fn load(v: &[f32; 4]) -> F4 {
+            F4(unsafe { _mm_loadu_ps(v.as_ptr()) })
+        }
+        #[inline(always)]
         pub fn to_array(self) -> [f32; 4] {
             let mut out = [0.0; 4];
             unsafe { _mm_storeu_ps(out.as_mut_ptr(), self.0) };
             out
+        }
+        /// Rows to columns: lane i of result j is lane j of input i.
+        #[inline(always)]
+        pub fn transpose(r: [F4; 4]) -> [F4; 4] {
+            unsafe {
+                let t0 = _mm_unpacklo_ps(r[0].0, r[1].0);
+                let t1 = _mm_unpacklo_ps(r[2].0, r[3].0);
+                let t2 = _mm_unpackhi_ps(r[0].0, r[1].0);
+                let t3 = _mm_unpackhi_ps(r[2].0, r[3].0);
+                [
+                    F4(_mm_movelh_ps(t0, t1)),
+                    F4(_mm_movehl_ps(t1, t0)),
+                    F4(_mm_movelh_ps(t2, t3)),
+                    F4(_mm_movehl_ps(t3, t2)),
+                ]
+            }
         }
         #[inline(always)]
         pub fn sqrt(self) -> F4 {
@@ -125,6 +145,13 @@ mod imp {
         }
         pub fn to_array(self) -> [f32; 4] {
             self.0
+        }
+        pub fn load(v: &[f32; 4]) -> F4 {
+            F4(*v)
+        }
+        /// Rows to columns: lane i of result j is lane j of input i.
+        pub fn transpose(r: [F4; 4]) -> [F4; 4] {
+            std::array::from_fn(|j| F4(std::array::from_fn(|i| r[i].0[j])))
         }
         pub fn sqrt(self) -> F4 {
             F4(self.0.map(f32::sqrt))
@@ -368,6 +395,16 @@ mod tests {
                 assert!(same(v.length().to_array()[i], a.length()), "length");
             }
         }
+    }
+
+    #[test]
+    fn transpose_turns_rows_into_columns() {
+        let rows = [0, 1, 2, 3].map(|r| F4::load(&[0, 1, 2, 3].map(|c| (r * 10 + c) as f32)));
+        let cols = F4::transpose(rows).map(F4::to_array);
+        assert_eq!(
+            cols,
+            [[0.0, 10.0, 20.0, 30.0], [1.0, 11.0, 21.0, 31.0], [2.0, 12.0, 22.0, 32.0], [3.0, 13.0, 23.0, 33.0]]
+        );
     }
 
     #[test]
