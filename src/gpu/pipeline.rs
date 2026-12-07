@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 12] = [
+pub const SHADERS: [(&str, &[u8]); 14] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -27,6 +27,8 @@ pub const SHADERS: [(&str, &[u8]); 12] = [
     ("ps_fxaa", shader!("ps_fxaa")),
     ("ps_copy", shader!("ps_copy")),
     ("ps_overlay", shader!("ps_overlay")),
+    ("vs_ui", shader!("vs_ui")),
+    ("ps_ui", shader!("ps_ui")),
 ];
 
 /// Bytes per scene vertex: position then normal, 3 floats each.
@@ -65,6 +67,47 @@ pub struct Pipeline {
     pub depth_empty: DepthState,
     pub depth_off: DepthState,
     pub frame: Buffer,
+    /// UI rectangles (`gpu/ui.rs`): their shaders, layout and alpha blending.
+    pub ui: UiPipeline,
+}
+
+/// What the UI pass binds.
+pub struct UiPipeline {
+    pub vs: VertexShader,
+    pub ps: PixelShader,
+    pub layout: InputLayout,
+    /// `src * a + dst * (1 - a)` on the color; the picture's alpha is not used.
+    pub blend: BlendState,
+}
+
+/// Bytes per UI vertex: clip position (4 floats) then color with alpha (4 floats).
+pub const UI_STRIDE: u32 = 32;
+
+impl UiPipeline {
+    fn new(device: &Device, code: impl Fn(&str) -> &'static [u8]) -> Result<Self, String> {
+        let elements = [
+            element(b"POSITION\0", 0, FORMAT_R32G32B32A32_FLOAT, 0, 0),
+            element(b"COLOR\0", 0, FORMAT_R32G32B32A32_FLOAT, 0, 16),
+        ];
+        let target = RenderTargetBlendDesc {
+            blend_enable: 1,
+            src_blend: BLEND_SRC_ALPHA,
+            dest_blend: BLEND_INV_SRC_ALPHA,
+            blend_op: BLEND_OP_ADD,
+            src_blend_alpha: BLEND_ONE,
+            dest_blend_alpha: BLEND_ZERO,
+            blend_op_alpha: BLEND_OP_ADD,
+            render_target_write_mask: COLOR_WRITE_ALL,
+        };
+        let mut desc = BlendDesc::default();
+        desc.render_target[0] = target;
+        Ok(UiPipeline {
+            vs: device.vertex_shader(code("vs_ui"))?,
+            ps: device.pixel_shader(code("ps_ui"))?,
+            layout: device.input_layout(&elements, code("vs_ui"))?,
+            blend: device.blend_state(&desc)?,
+        })
+    }
 }
 
 impl Pipeline {
@@ -117,6 +160,7 @@ impl Pipeline {
             depth_empty: device.depth_state(&depth(true, DEPTH_WRITE_ZERO, COMPARISON_LESS_EQUAL))?,
             depth_off: device.depth_state(&depth(false, DEPTH_WRITE_ZERO, COMPARISON_ALWAYS))?,
             frame: constant_buffer(device, frame_bytes)?,
+            ui: UiPipeline::new(device, code)?,
         })
     }
 }

@@ -282,6 +282,13 @@ fn surfaces<'a>(scene: &'a Scene, time: f32) -> Vec<Option<surface::Surface<'a>>
     scene.objects.iter().map(|o| o.material.is_textured().then(|| surface(o))).collect()
 }
 
+impl Renderer {
+    /// The finished picture to draw on (the UI goes over it, `ui::paint`).
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        &mut self.output
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

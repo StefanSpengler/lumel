@@ -11,6 +11,7 @@
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
 //! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 5. overlay: the boxes and labels, if on
+//! 6. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
 //!
 //! The CPU renderer stays the exact reference: the same scene, camera and
 //! settings give a picture within a few levels of it (tests/gpu.rs). Every
@@ -25,6 +26,7 @@ mod pipeline;
 mod targets;
 mod textures;
 mod timer;
+mod ui;
 
 use crate::camera::Camera;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
@@ -65,6 +67,8 @@ pub struct GpuRenderer {
     cull: bool,
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
+    /// The UI's vertex buffer and its size in bytes ([`GpuRenderer::draw_ui`]).
+    ui: Option<(Buffer, usize)>,
     upload: Option<(Texture2d, ShaderView, u32, u32)>,
     adapter: String,
     software: bool,
@@ -119,6 +123,7 @@ impl GpuRenderer {
             textures: GpuTextures::new(&device)?,
             cull: true,
             overlay: None,
+            ui: None,
             upload: None,
             pipe,
             adapter,
@@ -438,6 +443,49 @@ impl GpuRenderer {
         ctx.vs_shader(&self.pipe.vs_overlay);
         ctx.ps_shader(Some(&self.pipe.ps_overlay));
         ctx.draw(overlay::count(vertices), 0);
+        Ok(())
+    }
+}
+
+impl GpuRenderer {
+    /// Draws UI rectangles over the frame in the output, in order (after
+    /// [`GpuRenderer::render`] or [`GpuRenderer::show_pixels`], before
+    /// `pixels` or `present`), blended as `ui::paint` does on the CPU.
+    pub fn draw_ui(&mut self, quads: &[crate::ui::Quad]) -> Result<(), String> {
+        let vertices = ui::vertices(quads, self.width(), self.height());
+        if vertices.is_empty() {
+            return Ok(());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), vertices.len() * 4) };
+        if !matches!(&self.ui, Some((_, capacity)) if *capacity >= bytes.len()) {
+            let capacity = bytes.len().next_power_of_two();
+            let desc = BufferDesc {
+                byte_width: capacity as u32,
+                usage: USAGE_DYNAMIC,
+                bind_flags: BIND_VERTEX_BUFFER,
+                cpu_access_flags: CPU_ACCESS_WRITE,
+                ..Default::default()
+            };
+            self.ui = Some((self.device.buffer(&desc, None)?, capacity));
+        }
+        let (buffer, _) = self.ui.as_ref().expect("made above");
+        let m = self.ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), m.data.cast::<u8>(), bytes.len()) };
+        self.ctx.unmap(&buffer.0);
+        let (ctx, ui) = (&self.ctx, &self.pipe.ui);
+        let output = self.output.as_ref().expect("an output exists outside resize");
+        ctx.render_targets(&[output.view()], None);
+        ctx.viewport(self.scene_targets.width, self.scene_targets.height);
+        ctx.depth_state(&self.pipe.depth_off);
+        ctx.rasterizer_state(&self.pipe.cull_none);
+        ctx.input_layout(Some(&ui.layout));
+        ctx.vertex_buffer(0, buffer, pipeline::UI_STRIDE);
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.vs_shader(&ui.vs);
+        ctx.ps_shader(Some(&ui.ps));
+        ctx.blend_state(Some(&ui.blend));
+        ctx.draw((vertices.len() / ui::FLOATS) as u32, 0);
+        ctx.blend_state(None);
         Ok(())
     }
 }

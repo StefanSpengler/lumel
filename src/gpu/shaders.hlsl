@@ -459,3 +459,21 @@ OverlayVertex vs_overlay(float4 pos : POSITION, float3 color : COLOR) {
 float4 ps_overlay(OverlayVertex i) : SV_Target {
     return float4(i.color, 1.0);
 }
+
+// ---- gpu/ui.rs: UI rectangles, already in clip space, blended by alpha (ui/draw.rs) ----
+
+struct UiVertex {
+    float4 pos : SV_Position;
+    float4 color : COLOR;
+};
+
+UiVertex vs_ui(float4 pos : POSITION, float4 color : COLOR) {
+    UiVertex o;
+    o.pos = pos;
+    o.color = color;
+    return o;
+}
+
+float4 ps_ui(UiVertex i) : SV_Target {
+    return i.color;
+}
