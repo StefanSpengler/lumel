@@ -160,8 +160,12 @@ impl Object {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Scene {
+    /// Names this exact list of meshes: new for every new scene and every
+    /// added mesh, kept by a clone. Renderers that keep meshes (the graphics
+    /// card) start over when it changes, as when the window reloads a level.
+    meshes_id: u64,
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.
     mesh_bounds: Vec<Option<Aabb>>,
@@ -171,9 +175,34 @@ pub struct Scene {
     pub env: Environment,
 }
 
+/// The next `Scene::meshes_id` (only ever counts up; never part of a picture).
+static NEXT_MESHES_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_meshes_id() -> u64 {
+    NEXT_MESHES_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Scene {
+            meshes_id: next_meshes_id(),
+            meshes: Vec::new(),
+            mesh_bounds: Vec::new(),
+            objects: Vec::new(),
+            env: Environment::default(),
+        }
+    }
+}
+
 impl Scene {
+    /// Names the scene's list of meshes: two scenes with the same id have the same meshes.
+    pub fn meshes_id(&self) -> u64 {
+        self.meshes_id
+    }
+
     /// Stores a mesh; use the returned handle in [`Object::new`].
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
+        self.meshes_id = next_meshes_id();
         self.mesh_bounds.push(mesh.bounds());
         self.meshes.push(mesh);
         MeshId(self.meshes.len() - 1)

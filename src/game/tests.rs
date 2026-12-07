@@ -214,6 +214,18 @@ fn the_world_waits_while_the_clock_is_paused() {
 }
 
 #[test]
+fn the_world_steps_every_step_at_a_late_start_time() {
+    // At 600,000 s one step (1/60 s) is below the clock's f32 precision.
+    let mut game = world("object maker\n  at 3 1 0\n  spawner 0.1 9 t\nobject t\n  shape box\n  template\n");
+    let (mut player, mut settings) =
+        (Player::new(Camera::new(Vec3::ZERO), 600_000.0, false), RenderSettings::default());
+    for _ in 0..30 {
+        advance(&mut player, &mut game, &Input::default(), &mut settings);
+    }
+    assert_eq!(game.steps(), 30);
+}
+
+#[test]
 fn starting_inside_something_is_not_a_touch() {
     let mut game = world(&format!("object coin\n{COIN}  at 0 1 0\n"));
     let mut player = player_at(0.0, 0.0);

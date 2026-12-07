@@ -110,6 +110,30 @@ fn sliding_objects_match_the_cpu_and_move_on_the_card() {
 }
 
 #[test]
+fn a_new_scene_on_the_same_renderer_draws_like_a_fresh_one() {
+    // The window keeps its renderer when a level reloads: fewer and different meshes.
+    let small = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject floor\n  shape grid 30 20\n\
+        object ball\n  shape ball\n  at 1 1 0\n";
+    let level = lumel::level::parse(small).0;
+    let b = level.build(std::path::Path::new(".")).unwrap();
+    let camera = level.start_camera();
+    let mut reused = open(settings(View::Lit, false), false);
+    gpu_picture(World::Demo, &mut reused);
+    reused.render(&b, &camera, TIME).unwrap();
+    let mut fresh = open(settings(View::Lit, false), false);
+    fresh.render(&b, &camera, TIME).unwrap();
+    assert!(reused.pixels().unwrap() == fresh.pixels().unwrap(), "the old scene's meshes stayed on the card");
+    // As many meshes as before, one of them different: a smaller floor.
+    let level = lumel::level::parse(&small.replace("grid 30 20", "grid 6 20")).0;
+    let c = level.build(std::path::Path::new(".")).unwrap();
+    reused.render(&c, &camera, TIME).unwrap();
+    let mut fresh = open(settings(View::Lit, false), false);
+    fresh.render(&c, &camera, TIME).unwrap();
+    let (old, new) = (reused.pixels().unwrap(), fresh.pixels().unwrap());
+    assert!(old == new, "the old floor stayed on the card");
+}
+
+#[test]
 fn culling_never_changes_the_picture() {
     // From inside the world, looking out over it, with its edges in view: most
     // objects are culled, and many sit right on the edge of a view.

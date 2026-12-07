@@ -175,7 +175,10 @@ impl GpuRenderer {
     /// output. The card doesn't count triangles on screen or pixels shaded,
     /// so those are 0 in the stats; `ms` is the newest finished frame's times.
     pub fn render(&mut self, scene: &Scene, camera: &Camera, time: f32) -> Result<FrameStats, String> {
-        self.meshes.sync(&self.device, scene)?;
+        if self.meshes.sync(&self.device, scene)? {
+            // Another scene (a reloaded level): what was kept of the old one is no use.
+            self.instances = Instances::default();
+        }
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
         let shadow = self.settings.shadows.then(|| {

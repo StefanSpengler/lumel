@@ -50,9 +50,9 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     if !game.begun {
         game.begin(player);
     }
-    let before = player.time();
     player.advance(input, settings);
-    if player.time() == before {
+    // The clock ran unless paused (its f32 time may not show a step at late times).
+    if player.paused {
         return Vec::new();
     }
     game.step(player)

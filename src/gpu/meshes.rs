@@ -1,5 +1,6 @@
 //! The scene's meshes on the graphics card: one vertex and one index buffer
-//! per mesh, uploaded once and reused every frame.
+//! per mesh, uploaded once and reused every frame until the scene's mesh
+//! list changes (`Scene::meshes_id`).
 
 use super::pipeline::SCENE_STRIDE;
 use crate::scene::Scene;
@@ -17,13 +18,21 @@ pub struct GpuMesh {
 #[derive(Default)]
 pub struct Meshes {
     pub meshes: Vec<Option<GpuMesh>>,
+    /// The `Scene::meshes_id` uploaded, 0 for none.
+    id: u64,
 }
 
 impl Meshes {
-    /// Uploads the scene's meshes that aren't on the card yet. Meshes are only
-    /// ever added to a scene, so the ones already uploaded stay right.
-    pub fn sync(&mut self, device: &Device, scene: &Scene) -> Result<(), String> {
-        for mesh in &scene.meshes()[self.meshes.len()..] {
+    /// Uploads the scene's meshes if they aren't on the card yet. A changed
+    /// mesh list (a mesh added, or another scene) is uploaded again from
+    /// scratch. True if they were uploaded.
+    pub fn sync(&mut self, device: &Device, scene: &Scene) -> Result<bool, String> {
+        if scene.meshes_id() == self.id {
+            return Ok(false);
+        }
+        self.meshes.clear();
+        self.id = 0; // until the upload below has worked
+        for mesh in scene.meshes() {
             if mesh.triangles.is_empty() {
                 self.meshes.push(None);
                 continue;
@@ -55,6 +64,7 @@ impl Meshes {
                 radius: mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max),
             }));
         }
-        Ok(())
+        self.id = scene.meshes_id();
+        Ok(true)
     }
 }
