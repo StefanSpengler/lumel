@@ -17,6 +17,8 @@ screen menu
   anchor center 0 -40
   width 640
   height 520
+  min-width 600
+  min-height 400
   scale width
   input ui
   pause on
@@ -40,6 +42,7 @@ screen menu
     layout column
     padding 1 2 3 4
     gap 12
+    share whole
     grow 1
     # the first button
     button menu/list/play
@@ -419,6 +422,16 @@ fn a_still_menu_lays_out_each_label_once_over_many_frames() {
     let later = Values { steps: 660, ..values };
     layout::layout(&ui, &state, state.size, &later);
     assert_eq!(ui.blocks.made(), made + 1, "a second later only the time's label changes");
+}
+
+#[test]
+fn a_resize_step_keeps_the_size_even_with_no_screens() {
+    let ui = Ui::default();
+    let mut state = UiState::start(&ui);
+    let mut input = Input::default();
+    input.resize = Some([2560, 1440]);
+    step(&ui, &mut state, &mut world(), input);
+    assert_eq!(state.size, (2560, 1440), "a UI that a reload brings lays out at the real size");
 }
 
 #[test]

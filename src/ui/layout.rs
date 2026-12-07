@@ -121,16 +121,35 @@ impl Pass<'_> {
             }
             Kind::Image => (IMAGE_SIZE, IMAGE_SIZE),
             Kind::Screen | Kind::Panel => {
-                let sizes: Vec<(f32, f32)> = node.children.iter().map(|&c| self.natural(c)).collect();
+                let column = node.layout == Direction::Column;
+                let sizes: Vec<(f32, f32)> = node
+                    .children
+                    .iter()
+                    .map(|&c| {
+                        let (w, h) = self.natural(c);
+                        if column {
+                            (h, w)
+                        } else {
+                            (w, h)
+                        }
+                    })
+                    .collect();
                 let gaps = node.gap * sizes.len().saturating_sub(1) as f32;
-                let (sum, max) = match node.layout {
-                    Direction::Column => {
-                        (sizes.iter().map(|s| s.1).sum::<f32>(), sizes.iter().map(|s| s.0).fold(0.0, f32::max))
+                let grows = node.children.iter().map(|&c| self.ui.nodes[c].grow);
+                let sum = match node.share_whole {
+                    // Room for every growing child to get its share at its own natural size.
+                    true => {
+                        let per_grow = sizes
+                            .iter()
+                            .zip(grows.clone())
+                            .filter(|(_, g)| *g > 0.0)
+                            .map(|(s, g)| s.0 / g)
+                            .fold(0.0, f32::max);
+                        sizes.iter().zip(grows).map(|(s, g)| if g > 0.0 { per_grow * g } else { s.0 }).sum::<f32>()
                     }
-                    Direction::Row => {
-                        (sizes.iter().map(|s| s.0).sum::<f32>(), sizes.iter().map(|s| s.1).fold(0.0, f32::max))
-                    }
+                    false => sizes.iter().map(|s| s.0).sum::<f32>(),
                 };
+                let max = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
                 match node.layout {
                     Direction::Column => (max, sum + gaps),
                     Direction::Row => (sum + gaps, max),
@@ -141,7 +160,7 @@ impl Pass<'_> {
             Kind::Image => content,
             _ => (content.0 + l + r, content.1 + t + b),
         };
-        (node.width.unwrap_or(padded.0), node.height.unwrap_or(padded.1))
+        (node.width.unwrap_or(padded.0).max(node.min[0]), node.height.unwrap_or(padded.1).max(node.min[1]))
     }
 
     /// Puts `i` at `rect` (1920x1080 pixels: x0, y0, x1, y1), then its children.
@@ -184,12 +203,22 @@ impl Pass<'_> {
             })
             .collect();
         let gaps = node.gap * (sizes.len() - 1) as f32;
-        let spare = (main_len - gaps - sizes.iter().map(|s| s.0).sum::<f32>()).max(0.0);
         let grow: f32 = node.children.iter().map(|&c| self.ui.nodes[c].grow).sum();
+        // What growing children split: the room left over, or with `share whole`
+        // everything but the gaps and the children that don't grow.
+        let counted = |(s, &c): (&(f32, f32), &usize)| match node.share_whole && self.ui.nodes[c].grow > 0.0 {
+            true => 0.0,
+            false => s.0,
+        };
+        let spare = (main_len - gaps - sizes.iter().zip(&node.children).map(counted).sum::<f32>()).max(0.0);
         let mut at = if column { inner[1] } else { inner[0] };
         for (&c, &(main, cross)) in node.children.iter().zip(&sizes) {
             let child = &self.ui.nodes[c];
-            let main = main + if grow > 0.0 { spare * child.grow / grow } else { 0.0 };
+            let share = if grow > 0.0 { spare * child.grow / grow } else { 0.0 };
+            let main = match node.share_whole && child.grow > 0.0 {
+                true => share,
+                false => main + share,
+            };
             let fixed_cross = if column { child.width } else { child.height };
             let (cross_at, cross) = match node.align.unwrap_or(Align::Stretch) {
                 Align::Stretch if fixed_cross.is_none() => (0.0, cross_len),
@@ -228,6 +257,37 @@ mod tests {
     const MENU: &str = "lumel ui 1\nscreen m\n  anchor top-left 100 50\n  width 400\n  height 300\n  padding 10\n  \
         gap 20\n  shown\npanel m/a\n  height 50\npanel m/b\n  height 30\n  grow 1\npanel m/c\n  width 100\n  \
         height 40\n  grow 3\n";
+
+    #[test]
+    fn share_whole_splits_the_whole_row_by_grow_and_fits_the_widest() {
+        // Two growing panels of natural widths 100 and 40, a fixed 30 one, gaps of 10.
+        let row = "lumel ui 1\nscreen s\n  anchor top-left\n  layout row\n  gap 10\n  share whole\n  shown\n\
+            panel s/a\n  width 100\n  height 20\n  grow 1\npanel s/b\n  width 40\n  height 20\n  grow 1\n\
+            panel s/c\n  width 30\n  height 20\n";
+        let (ui, laid) = lay(row, (1920, 1080));
+        // The row fits each growing panel at the widest one's share: 100 + 100 + 30 + 2 gaps = 250.
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 250, 20]);
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 100, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [110, 0, 210, 20], "equal to a, not 40 + a share of the spare");
+        assert_eq!(rect(&ui, &laid, "s/c"), [220, 0, 250, 20], "not growing: its own width");
+        // In a wider row they still come out equal: (400 - 30 - 20) / 2 = 175 each.
+        let (ui, laid) = lay(&row.replace("  share whole\n", "  share whole\n  width 400\n"), (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/a"), [0, 0, 175, 20]);
+        assert_eq!(rect(&ui, &laid, "s/b"), [185, 0, 360, 20]);
+        // `share spare` (the default) keeps natural sizes plus equal spare: 100 + 50, 40 + 50.
+        let (ui, laid) = lay(&row.replace("  share whole\n", "  width 290\n"), (1920, 1080));
+        assert_eq!((rect(&ui, &laid, "s/a"), rect(&ui, &laid, "s/b")), ([0, 0, 150, 20], [160, 0, 250, 20]));
+    }
+
+    #[test]
+    fn min_sizes_hold_until_the_content_is_bigger() {
+        let text = "lumel ui 1\nscreen s\n  anchor top-left\n  min-width 300\n  min-height 50\n  shown\n\
+            panel s/a\n  width 120\n  height 80\n";
+        let (ui, laid) = lay(text, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 300, 80], "300 wide at least; 80 tall from its child");
+        let (ui, laid) = lay(&text.replace("width 120", "width 420"), (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 420, 80], "wider content grows it, never clipped");
+    }
 
     #[test]
     fn a_column_stacks_its_children_and_shares_spare_room_by_grow() {

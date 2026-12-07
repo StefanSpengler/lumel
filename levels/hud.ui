@@ -8,7 +8,7 @@ screen hud
   back show pause
   padding 16 24
   gap 10
-  color 0 0 0 0.45
+  color 0.05 0.06 0.09 0.6
   font body
   size 36
   text hud/score

@@ -27,6 +27,10 @@
 //! image SCREEN/.../NAME               a picture (drawn as its color for now)
 //!   layout column|row   padding N|V H|T R B L   gap N   align start|center|end|stretch
 //!   width W   height H   grow N       fixed size, and the share of spare room it takes
+//!   min-width W   min-height H        at least this big (bigger content still grows it)
+//!   share spare|whole                 on a screen or panel: growing children split only the
+//!                                     spare room (default) or the whole length by grow, so
+//!                                     `grow 1` children come out equal
 //!   color R G B [A]   focus-color R G B [A]   text-color R G B [A]   (each 0 to 1)
 //!   font NAME   size PX               the font and its size at 1920x1080 (children inherit both)
 //!   label "TEXT {score}"              the text; values in braces are filled in while it runs
@@ -292,6 +296,12 @@ pub enum Prop {
     Layout(Direction),
     Width(f32),
     Height(f32),
+    /// At least this wide or tall; bigger content still grows it.
+    MinWidth(f32),
+    MinHeight(f32),
+    /// `share whole` (true): growing children split the whole row or column
+    /// by `grow`, not only the room left over.
+    ShareWhole(bool),
     /// Top, right, bottom, left.
     Padding([f32; 4]),
     Gap(f32),
@@ -310,10 +320,12 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 25] = [
+    pub const KEYWORDS: [&'static str; 28] = [
         "anchor",
         "width",
         "height",
+        "min-width",
+        "min-height",
         "scale",
         "input",
         "pause",
@@ -322,6 +334,7 @@ impl Prop {
         "layout",
         "padding",
         "gap",
+        "share",
         "align",
         "grow",
         "color",
@@ -344,25 +357,28 @@ impl Prop {
             Prop::Anchor { .. } => 0,
             Prop::Width(_) => 1,
             Prop::Height(_) => 2,
-            Prop::ScaleWidth(_) => 3,
-            Prop::Input(_) => 4,
-            Prop::Pause(_) => 5,
-            Prop::Shown => 6,
-            Prop::Back(_) => 7,
-            Prop::Layout(_) => 8,
-            Prop::Padding(_) => 9,
-            Prop::Gap(_) => 10,
-            Prop::Align(_) => 11,
-            Prop::Grow(_) => 12,
-            Prop::Color(_) => 13,
-            Prop::FocusColor(_) => 14,
-            Prop::TextColor(_) => 15,
-            Prop::Font(_) => 16,
-            Prop::Size(_) => 17,
-            Prop::Label(_) => 18,
-            Prop::File(_) => 19,
-            Prop::Press(_) => 20,
-            Prop::Neighbour(side, _) => 21 + *side as usize,
+            Prop::MinWidth(_) => 3,
+            Prop::MinHeight(_) => 4,
+            Prop::ScaleWidth(_) => 5,
+            Prop::Input(_) => 6,
+            Prop::Pause(_) => 7,
+            Prop::Shown => 8,
+            Prop::Back(_) => 9,
+            Prop::Layout(_) => 10,
+            Prop::Padding(_) => 11,
+            Prop::Gap(_) => 12,
+            Prop::ShareWhole(_) => 13,
+            Prop::Align(_) => 14,
+            Prop::Grow(_) => 15,
+            Prop::Color(_) => 16,
+            Prop::FocusColor(_) => 17,
+            Prop::TextColor(_) => 18,
+            Prop::Font(_) => 19,
+            Prop::Size(_) => 20,
+            Prop::Label(_) => 21,
+            Prop::File(_) => 22,
+            Prop::Press(_) => 23,
+            Prop::Neighbour(side, _) => 24 + *side as usize,
         }
     }
 
@@ -380,8 +396,13 @@ impl Prop {
             | Prop::Pause(_)
             | Prop::Shown
             | Prop::Back(_) => &[Screen],
-            Prop::Layout(_) | Prop::Gap(_) => &[Screen, Panel],
-            Prop::Width(_) | Prop::Height(_) | Prop::Grow(_) | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
+            Prop::Layout(_) | Prop::Gap(_) | Prop::ShareWhole(_) => &[Screen, Panel],
+            Prop::Width(_)
+            | Prop::Height(_)
+            | Prop::MinWidth(_)
+            | Prop::MinHeight(_)
+            | Prop::Grow(_)
+            | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
             Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
             Prop::FocusColor(_) | Prop::Press(_) | Prop::Neighbour(..) => &[Button],
             Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],

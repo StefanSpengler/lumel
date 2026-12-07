@@ -78,7 +78,15 @@ fn prop_text(p: &Prop) -> String {
         Prop::Back(a) | Prop::Press(a) => a.to_string(),
         Prop::Layout(Direction::Column) => "column".into(),
         Prop::Layout(Direction::Row) => "row".into(),
-        Prop::Width(v) | Prop::Height(v) | Prop::Gap(v) | Prop::Grow(v) | Prop::Size(v) => format!("{v}"),
+        Prop::Width(v)
+        | Prop::Height(v)
+        | Prop::MinWidth(v)
+        | Prop::MinHeight(v)
+        | Prop::Gap(v)
+        | Prop::Grow(v)
+        | Prop::Size(v) => format!("{v}"),
+        Prop::ShareWhole(true) => "whole".into(),
+        Prop::ShareWhole(false) => "spare".into(),
         Prop::Padding([t, r, b, l]) if t == r && r == b && b == l => format!("{t}"),
         Prop::Padding([t, r, b, l]) if t == b && r == l => format!("{t} {r}"),
         Prop::Padding([t, r, b, l]) => format!("{t} {r} {b} {l}"),

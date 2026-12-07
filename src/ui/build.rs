@@ -42,6 +42,10 @@ pub struct Node {
     pub anchor: (Anchor, f32, f32),
     pub width: Option<f32>,
     pub height: Option<f32>,
+    /// `min-width` and `min-height` (0 without).
+    pub min: [f32; 2],
+    /// `share whole`: growing children split the whole length.
+    pub share_whole: bool,
     pub scale_width: bool,
     pub input: InputMode,
     pub pause: bool,
@@ -124,6 +128,11 @@ impl Ui {
                         .unwrap_or((Anchor::Center, 0.0, 0.0)),
                     width: get(&|p| if let Prop::Width(v) = p { Some(*v) } else { None }),
                     height: get(&|p| if let Prop::Height(v) = p { Some(*v) } else { None }),
+                    min: [
+                        get(&|p| if let Prop::MinWidth(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
+                        get(&|p| if let Prop::MinHeight(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
+                    ],
+                    share_whole: e.get(|p| if let Prop::ShareWhole(w) = p { Some(*w) } else { None }).unwrap_or(false),
                     scale_width: e.get(|p| if let Prop::ScaleWidth(w) = p { Some(*w) } else { None }).unwrap_or(false),
                     input: e.get(|p| if let Prop::Input(i) = p { Some(*i) } else { None }).unwrap_or(InputMode::Game),
                     pause: e.get(|p| if let Prop::Pause(on) = p { Some(*on) } else { None }).unwrap_or(false),

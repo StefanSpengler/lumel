@@ -33,7 +33,8 @@ pub(super) fn usage(keyword: &str) -> &'static str {
                              level FILE.lvl or text-size N|+N|-N"
         }
         "layout" => "layout column or layout row",
-        "width" | "height" | "gap" => "a number of pixels, like 24",
+        "width" | "height" | "min-width" | "min-height" | "gap" => "a number of pixels, like 24",
+        "share" => "share spare or share whole",
         "padding" => "padding N, padding V H or padding T R B L",
         "align" => "align start, center, end or stretch",
         "grow" => "grow N (0 or more)",
@@ -128,6 +129,9 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "layout" => Prop::Layout(pick(one()?, &[("column", Direction::Column), ("row", Direction::Row)], keyword)?),
         "width" => Prop::Width(pixels(one()?, "a width")?),
         "height" => Prop::Height(pixels(one()?, "a height")?),
+        "min-width" => Prop::MinWidth(pixels(one()?, "a min-width")?),
+        "min-height" => Prop::MinHeight(pixels(one()?, "a min-height")?),
+        "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),
         "gap" => Prop::Gap(pixels(one()?, "a gap")?),
         "padding" => {
             let p = |s: &str| pixels(s, "padding");
