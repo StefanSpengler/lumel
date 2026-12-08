@@ -38,15 +38,21 @@
 //! across, up/down, probe), `tests.rs` (edges, corners, touching, sweeps
 //! against stepping, push-out, both broadphases against brute force),
 //! `walk_tests.rs` (one test per walking behaviour: steps, slopes, corners,
-//! platforms, squeezes, 1,200 steps twice the same). Query speed per
+//! platforms, squeezes, 1,200 steps twice the same), `ray.rs` (rays against
+//! boxes, balls and triangles, robust at edges and corners; Touch),
+//! `cast.rs` (moving balls and boxes against shapes and triangles, still
+//! overlaps, the nearest point of a triangle): what `game::queries` asks.
+//! Query speed per
 //! broadphase: `cargo test --release --test collision_speed -- --ignored --nocapture`.
 
 mod body;
 mod bvh;
 mod carry;
+pub mod cast;
 mod distance;
 mod grid;
 mod push;
+pub mod ray;
 mod slide;
 mod solids;
 mod sweep;

@@ -35,6 +35,36 @@ impl Bvh {
         }
         Bvh { boxes, nodes }
     }
+
+    /// Walks only into nodes whose box `reaches` accepts (a ray's slab test,
+    /// say) and gives `visit` each accepted box's index, in tree order. The
+    /// two may share state, so a ray can stop looking past its nearest hit.
+    pub fn visit(&self, reaches: &dyn Fn(&Aabb) -> bool, visit: &mut dyn FnMut(u32)) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let node = &self.nodes[stack[top] as usize];
+            if !reaches(&node.bounds) {
+                continue;
+            }
+            if node.count > 0 {
+                let (first, count) = (node.first as usize, node.count as usize);
+                for (id, b) in &self.boxes[first..first + count] {
+                    if reaches(b) {
+                        visit(*id);
+                    }
+                }
+            } else {
+                stack[top] = node.first;
+                stack[top + 1] = node.first + 1;
+                top += 2;
+            }
+        }
+    }
 }
 
 /// The box around all of `boxes`.
