@@ -511,10 +511,11 @@ impl Renderer {
         let area = pane.viewport.pixels(full_w, full_h);
         let [x, y, width, height] = area.unwrap_or([0, 0, 1, 1]);
         let camera = &pane.camera;
+        // Maps of its own, drawn now: the frames' maps (and those they keep for later steps) stay untouched.
+        let mut sun = SunShadows::default();
         let shadow = if self.sun_shadows(scene) {
-            self.sun.forget(); // the report reads this pane's zones as drawn now
-            self.sun.build(scene, &models, (camera, width as f32 / height as f32), time, threads);
-            Some(&self.sun)
+            sun.build(scene, &models, (camera, width as f32 / height as f32), time, threads);
+            Some(&sun)
         } else {
             None
         };

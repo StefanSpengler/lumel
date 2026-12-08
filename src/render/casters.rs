@@ -107,9 +107,14 @@ impl Zones {
     /// in the zone, and is at least the zone's smallest caster across
     /// (`shadow-min-caster`). Both renderers draw exactly these.
     pub fn casts(&self, i: usize, center: Vec3, radius: f32) -> bool {
-        2.0 * radius >= self.cascades[i].min_caster
+        self.big_enough(i, radius)
             && self.touches(i, center, radius)
             && self.slices[i].reaches(self.sun, center, radius)
+    }
+
+    /// Whether a caster of this `radius` is at least zone `i`'s smallest caster across.
+    pub fn big_enough(&self, i: usize, radius: f32) -> bool {
+        2.0 * radius >= self.cascades[i].min_caster
     }
 
     /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all;

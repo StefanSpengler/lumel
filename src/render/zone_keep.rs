@@ -27,6 +27,13 @@ impl Kept {
     /// Which of `zones` to draw this frame at world `step`. Each of the
     /// others goes back to the zone its kept map was drawn as.
     pub fn plan(&mut self, zones: &mut Zones, step: u64) -> [bool; MAX_CASCADES] {
+        // A zone whose map size changed gets a new map (on the card, maybe a new
+        // array for every zone): then no zone keeps anything, on both renderers.
+        let resized =
+            self.drawn.iter().zip(&zones.cascades[..zones.count]).any(|(d, c)| d.is_some_and(|d| d.1.size != c.size));
+        if resized {
+            self.forget();
+        }
         let mut draw = [false; MAX_CASCADES];
         for (i, slot) in self.drawn.iter_mut().enumerate() {
             if i >= zones.count {
@@ -70,7 +77,9 @@ fn same_shape(then: &Cascade, now: &Cascade) -> bool {
         [c.bias, c.normal_offset, c.widen, c.texel, c.blend_from, c.end, c.radius, c.min_caster, c.high - c.low]
     };
     let close = fields(then).iter().zip(fields(now)).all(|(a, b)| (a - b).abs() <= 1e-4 * a.abs().max(b.abs()));
+    // Across the sun (x, y) and along it (the depth range's place, `low`).
     let moved = (now.center[0] - then.center[0]).abs().max((now.center[1] - then.center[1]).abs());
+    let moved = moved.max((now.low - then.low).abs());
     close && (then.size, then.refresh) == (now.size, now.refresh) && moved <= BOX * now.texel * 1.001
 }
 
@@ -124,6 +133,14 @@ mod tests {
         assert_eq!(kept.plan(&mut plan(&softer, &far), 14), [true; 4], "another softness");
         kept.forget();
         assert_eq!(kept.plan(&mut plan(&softer, &far), 15), [true; 4], "forgotten");
+        // Straight away from the sun: the same place across it, another depth range.
+        let mut kept = Kept::default();
+        kept.plan(&mut plan(&env, &camera), 9);
+        let down = Camera::new(camera.position - env.sun_dir * 30.0);
+        assert_eq!(kept.plan(&mut plan(&env, &down), 10), [true; 4], "moved along the sun");
+        // One zone's map changes size: every zone draws again (the card makes a new array).
+        let smaller = Environment { shadow_zone_scale: [1.0, 1.0, 1.0, 0.5], ..env };
+        assert_eq!(kept.plan(&mut plan(&smaller, &down), 11), [true; 4], "a zone resized");
         let default = Environment::default();
         assert_eq!(kept.plan(&mut plan(&default, &far), 17), [true; 4], "refresh 1 draws every frame");
     }

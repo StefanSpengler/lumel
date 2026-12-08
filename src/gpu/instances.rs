@@ -294,7 +294,12 @@ impl Instances {
             if let Some(zones) = views.sun.filter(|_| cells > 0) {
                 // The CPU's sphere and test, so both draw the same casters into each zone.
                 let (center, reach) = casters::sphere(scene, i, time).unwrap_or((position, radius));
-                for z in (0..zones.count).filter(|&z| !views.cull || zones.casts(z, center, reach)) {
+                // Culling off still leaves out casters below a zone's smallest size: that changes pixels.
+                let keep = |z: usize| match views.cull {
+                    true => zones.casts(z, center, reach),
+                    false => zones.big_enough(z, reach),
+                };
+                for z in (0..zones.count).filter(|&z| keep(z)) {
                     match cells {
                         SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
                         _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),

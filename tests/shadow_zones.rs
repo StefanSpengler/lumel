@@ -68,6 +68,41 @@ fn a_run_of_steps_gives_the_same_pixels_every_time_and_each_setting_shows() {
     }
 }
 
+#[test]
+fn inspecting_between_frames_changes_no_later_frame() {
+    let draw = |inspect_at: Option<u64>| {
+        let mut scene = STRESS.build(None);
+        scene.env.shadow_zone_refresh = [4; 4];
+        let mut r = Renderer::with_settings(W, H, settings());
+        run(&mut scene, |scene, time| {
+            // A still camera, so only the steps decide which zones draw; the world moves.
+            let camera = STRESS.orbit_camera(2.0);
+            r.render(scene, &camera, time);
+            if inspect_at == Some(scene.env.step) {
+                r.inspect(scene, &camera, time);
+            }
+            r.pixels().to_vec()
+        })
+    };
+    assert!(draw(Some(5)) == draw(None), "an inspect at step 5 changed the frames after it");
+}
+
+#[cfg(windows)]
+#[test]
+fn culling_off_on_the_card_draws_the_zone_settings_the_same() {
+    use lumel::gpu::{GpuOptions, GpuRenderer};
+    let scene = tuned();
+    let camera = STRESS.orbit_camera(3.0);
+    let mut pictures = Vec::new();
+    for cull in [true, false] {
+        let mut gpu = GpuRenderer::headless(W, H, settings(), GpuOptions::default()).expect("a device");
+        gpu.set_culling(cull);
+        gpu.render(&scene, &camera, 3.0).expect("the frame draws");
+        pictures.push(gpu.pixels().expect("the pixels read back"));
+    }
+    assert!(pictures[0] == pictures[1], "culling off drew casters below a zone's smallest size");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_card_draws_the_zone_settings_as_the_cpu_does_step_after_step() {
