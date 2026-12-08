@@ -117,16 +117,17 @@ impl Zones {
         2.0 * radius >= self.cascades[i].min_caster
     }
 
-    /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all;
-    /// the rest would be clipped away.
+    /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all
+    /// (across it, and its whole depth range: `sun_grid`); the rest would be clipped away.
     pub fn touches(&self, i: usize, center: Vec3, radius: f32) -> bool {
         let c = &self.cascades[i];
         let q = self.sun_view.transform_point(center);
         let reach = c.radius + radius * 1.001 + 1e-3;
+        let pad = radius * 1.001 + 1e-3 + c.grid.depth * 1e-6;
         (q.x - c.center[0]).abs() <= reach
             && (q.y - c.center[1]).abs() <= reach
-            && q.z >= c.low - radius - 1e-3
-            && q.z <= c.high + radius + 1e-3
+            && q.z >= c.grid.bottom() - pad
+            && q.z <= c.grid.top + pad
     }
 }
 

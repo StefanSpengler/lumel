@@ -13,6 +13,8 @@
 //! - The sphere's centre is snapped to whole 3x3 blocks of texels of the
 //!   sun's fixed grid: moving the camera shifts a map by whole texels, never
 //!   by a fraction, and lighter shadows' 3x3 pattern stays on the world.
+//! - Casters are drawn on that grid with a depth range that stays put
+//!   (`sun_grid`), so a map moved by whole texels holds the same bits.
 //!
 //! Lookups (`sun_shadows`, `shadow_lit` in `shaders.hlsl`): a point's
 //! depth along the camera's view picks its zone ([`Zones::pick`]); in the
@@ -25,6 +27,7 @@
 //! texels); the normal offset and depth bias grow with the filter's width in metres.
 
 use super::casters::{self, Slice};
+use super::sun_grid::Grid;
 use crate::camera::{Camera, Projection};
 use crate::math::{Mat4, Vec3};
 use crate::scene::Environment;
@@ -71,6 +74,8 @@ pub struct Cascade {
     pub min_caster: f32,
     /// Its map is drawn again every this many world steps (`shadow-zone-refresh`; 1: every frame).
     pub refresh: u32,
+    /// Where its map lies on the sun's grid, and how casters are drawn into it (`sun_grid`).
+    pub grid: Grid,
 }
 
 /// Every zone of one camera's view.
@@ -110,6 +115,7 @@ const EMPTY: Cascade = Cascade {
     size: 0,
     min_caster: 0.0,
     refresh: 1,
+    grid: Grid { texel: 0.0, size: 0, origin: [0; 2], anchor: [0; 2], top: 0.0, depth: 1.0 },
 };
 
 impl Zones {
@@ -257,23 +263,23 @@ fn fit(env: &Environment, sun_view: Mat4, center: Vec3, sphere: f32, size: usize
     // Snapped to the sun's grid of whole 3x3 blocks, which never moves: by
     // whole texels so edges don't crawl, by whole blocks so a lighter
     // shadow's pattern (`translucent::covers`, by map texel) stays on the world.
-    let (q, block) = (sun_view.transform_point(center), BOX * texel);
-    let (x, y) = ((q.x / block).round() * block, (q.y / block).round() * block);
+    let q = sun_view.transform_point(center);
     // Casters up to the shadow distance towards the sun still reach it.
     let (low, high) = (q.z - radius, q.z + radius + env.shadow_distance);
-    let projection = Mat4::orthographic(x - radius, x + radius, y - radius, y + radius, -high, -low);
+    let grid = Grid::new(q, texel, size, (radius, env.shadow_distance));
     Cascade {
-        light_vp: projection * sun_view,
-        bias: DEPTH_BIAS * width / (high - low),
+        light_vp: grid.light_vp(&sun_view),
+        bias: DEPTH_BIAS * width / grid.depth,
         normal_offset: NORMAL_OFFSET * width,
         widen,
         texel,
         blend_from: 0.0,
         end: 0.0,
-        center: [x, y],
+        center: grid.center(),
         radius,
         low,
         high,
+        grid,
         ..EMPTY
     }
 }

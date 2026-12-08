@@ -96,6 +96,9 @@
 //! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
 //!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
 //!   `cascades_tests.rs`
+//! - `sun_grid.rs`: Grid: where a zone's map lies on the sun's fixed texel
+//!   grid, its fixed depth range, and the snapped drawing that gives the same
+//!   bits wherever the map lies
 //! - `sun_shadows.rs`: SunShadows: a map per zone, the lookup that picks,
 //!   blends and fades (four lanes)
 //! - `casters.rs`: which casters each zone draws (Zones::casts: its slice of
@@ -185,6 +188,7 @@ pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod sky;
 pub(crate) mod spot_shadows;
+pub(crate) mod sun_grid;
 pub(crate) mod sun_shadows;
 pub(crate) mod surface;
 pub(crate) mod target;

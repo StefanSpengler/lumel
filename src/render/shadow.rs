@@ -21,14 +21,15 @@ use crate::math::{floor, Mat4, Vec3, Vec4};
 const WIDE_TAPS: usize = (BOX + MAX_WIDEN) as usize + 1;
 
 pub struct ShadowMap {
-    size: usize,
-    depth: Vec<f32>,
+    pub(super) size: usize,
+    pub(super) depth: Vec<f32>,
     /// World to shadow-map clip space.
-    light_vp: Mat4,
-    geometry: TriangleList,
+    pub(super) light_vp: Mat4,
+    pub(super) geometry: TriangleList,
     /// Per row, the columns `start..end` the last build may have drawn into.
-    /// Everything outside them is still infinitely far.
-    dirty: Vec<(usize, usize)>,
+    /// Everything outside them is what a build starts from: infinitely far,
+    /// or for a sun zone that keeps its still casters, their layer (`still_layer`).
+    pub(super) dirty: Vec<(usize, usize)>,
 }
 
 impl ShadowMap {
@@ -56,9 +57,41 @@ impl ShadowMap {
         add: impl FnOnce(&mut TriangleList),
         cells: impl Fn(usize) -> u8 + Sync,
     ) {
+        self.draw_through(light_vp, (light_vp, None), threads, add, cells);
+    }
+
+    /// [`ShadowMap::draw`] on the sun's grid (`sun_grid`): casters go
+    /// through `drawing` and are moved `offset` texels onto the map;
+    /// lookups go through `light_vp`.
+    pub(super) fn draw_grid(
+        &mut self,
+        light_vp: Mat4,
+        (drawing, offset): (Mat4, [f32; 2]),
+        threads: usize,
+        add: impl FnOnce(&mut TriangleList),
+        cells: impl Fn(usize) -> u8 + Sync,
+    ) {
+        self.draw_through(light_vp, (drawing, Some(offset)), threads, add, cells);
+    }
+
+    /// Marks every texel as maybe drawn into, so the next build starts each from scratch.
+    pub(super) fn touch_all(&mut self) {
+        let size = self.size;
+        self.dirty.iter_mut().for_each(|span| *span = (0, size));
+    }
+
+    fn draw_through(
+        &mut self,
+        light_vp: Mat4,
+        (drawing, grid): (Mat4, Option<[f32; 2]>),
+        threads: usize,
+        add: impl FnOnce(&mut TriangleList),
+        cells: impl Fn(usize) -> u8 + Sync,
+    ) {
         self.light_vp = light_vp;
         self.geometry.threads = threads;
-        self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
+        self.geometry.grid = grid;
+        self.geometry.begin(drawing, self.size, self.size, Cull::Off);
         add(&mut self.geometry);
 
         let (size, rows) = (self.size, rows_per_band(self.size, threads));

@@ -42,6 +42,7 @@ struct Setup {
     cull: Cull,
     with_uvs: bool,
     depth_only: bool,
+    grid: Option<[f32; 2]>,
 }
 
 /// One run of the pass's triangles in draw order, made by one task.
@@ -73,6 +74,9 @@ pub struct TriangleList {
     /// ([`TriangleList::in_band_depth`]). Depth and coverage come out the
     /// same bits either way.
     pub depth_only: bool,
+    /// Depth only, on the sun's grid (`setup::setup_grid`): the matrix gives
+    /// texels from the grid's anchor, and this moves them onto the map.
+    pub grid: Option<[f32; 2]>,
     /// Threads [`TriangleList::add_where`] and [`TriangleList::sort`] use.
     pub threads: usize,
     view_proj: Mat4,
@@ -87,7 +91,8 @@ impl Default for TriangleList {
     fn default() -> Self {
         let (view_proj, size, cull) = (Mat4::IDENTITY, (0, 0), Cull::Back);
         let parts = Vec::new();
-        TriangleList { with_uvs: false, depth_only: false, threads: 1, view_proj, size, cull, parts, used: 0 }
+        let (with_uvs, depth_only, grid) = (false, false, None);
+        TriangleList { with_uvs, depth_only, grid, threads: 1, view_proj, size, cull, parts, used: 0 }
     }
 }
 
@@ -109,8 +114,8 @@ impl TriangleList {
 
     fn setup(&self) -> Setup {
         debug_assert!(self.used > 0 && self.size.0 > 0 && self.size.1 > 0, "call begin() before adding meshes");
-        let (with_uvs, depth_only) = (self.with_uvs, self.depth_only);
-        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs, depth_only }
+        let (with_uvs, depth_only, grid) = (self.with_uvs, self.depth_only || self.grid.is_some(), self.grid);
+        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs, depth_only, grid }
     }
 
     /// Adds object `index` of `scene` placed by `model`, with its UVs if it shows an image by them.
@@ -261,7 +266,10 @@ impl Part {
         if setup.depth_only {
             for t in &mesh.triangles {
                 let corners = t.map(|i| self.scratch[i as usize]);
-                setup_triangle(&corners, setup.size, setup.cull, object, &mut self.held);
+                match setup.grid {
+                    Some(offset) => setup::setup_grid(&corners, setup.size, offset, object, &mut self.held),
+                    None => setup_triangle(&corners, setup.size, setup.cull, object, &mut self.held),
+                }
                 self.depth.extend(self.held.iter().map(DepthTriangle::from));
                 self.held.clear();
             }

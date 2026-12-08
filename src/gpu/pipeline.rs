@@ -19,6 +19,8 @@ pub const SHADERS: [(&str, &[u8]); 28] = [
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
     ("vs_shadow", shader!("vs_shadow")),
+    ("vs_sun_shadow", shader!("vs_sun_shadow")),
+    ("ps_depth_copy", shader!("ps_depth_copy")),
     ("vs_full", shader!("vs_full")),
     ("vs_overlay", shader!("vs_overlay")),
     ("ps_lit", shader!("ps_lit")),
@@ -67,6 +69,9 @@ pub struct Pipeline {
     pub vs_textured: VertexShader,
     pub ps_textured: PixelShader,
     pub vs_shadow: VertexShader,
+    /// The sun's zones on its fixed grid, and depth copied between slices (`gpu::sun_shadows`).
+    pub vs_sun_shadow: VertexShader,
+    pub ps_depth_copy: PixelShader,
     pub vs_full: VertexShader,
     pub vs_overlay: VertexShader,
     pub ps_lit: PixelShader,
@@ -85,6 +90,8 @@ pub struct Pipeline {
     /// Draws only where nothing was drawn yet, writes nothing (the sky at the far plane).
     pub depth_empty: DepthState,
     pub depth_off: DepthState,
+    /// Every texel drawn is written (depth copies).
+    pub depth_always: DepthState,
     pub frame: Buffer,
     /// UI rectangles (`gpu/ui.rs`): their shaders, layout and alpha blending.
     pub ui: UiPipeline,
@@ -209,6 +216,8 @@ impl Pipeline {
             vs_textured: vs("vs_textured")?,
             ps_textured: ps("ps_textured")?,
             vs_shadow: vs("vs_shadow")?,
+            vs_sun_shadow: vs("vs_sun_shadow")?,
+            ps_depth_copy: ps("ps_depth_copy")?,
             vs_full: vs("vs_full")?,
             vs_overlay: vs("vs_overlay")?,
             ps_lit: ps("ps_lit")?,
@@ -225,6 +234,7 @@ impl Pipeline {
             depth_write: device.depth_state(&depth(true, DEPTH_WRITE_ALL, COMPARISON_LESS))?,
             depth_empty: device.depth_state(&depth(true, DEPTH_WRITE_ZERO, COMPARISON_LESS_EQUAL))?,
             depth_off: device.depth_state(&depth(false, DEPTH_WRITE_ZERO, COMPARISON_ALWAYS))?,
+            depth_always: device.depth_state(&depth(true, DEPTH_WRITE_ALL, COMPARISON_ALWAYS))?,
             frame: constant_buffer(device, frame_bytes)?,
             ui: UiPipeline::new(device, code)?,
             see: SeePipeline::new(device, code)?,

@@ -45,8 +45,8 @@
 //! instance cache.
 //!
 //! 1. shadow: per sun zone, every shadow-casting object that can reach it,
-//!    depth only, into its slice (`vs_shadow`, the zone's matrix in the
-//!    frame's `light_vp`), with the CPU's matrices (`render::cascades`).
+//!    depth only, into its slice (`vs_sun_shadow`, the zone's grid in the
+//!    frame's `light_vp` and b6: `render::sun_grid`), with the CPU's matrices (`render::cascades`).
 //!    Before them, in the first pane, the spot shadow tiles whose key
 //!    changed (`spot_shadows.rs`, the CPU's plan), with `vs_shadow` too.
 //! 2. scene: every object in view with `vs_scene` and `ps_lit` (the same
@@ -466,22 +466,8 @@ impl GpuRenderer {
 
         // 1. The sun's zones, each through its matrix into its slice (the
         // frame's constants go back after).
-        if let (Some(z), Some(sun)) = (&zones, &self.sun) {
-            sun.update(ctx, z)?;
-            ctx.rasterizer_state(&self.pipe.cull_none);
-            ctx.depth_state(&self.pipe.depth_write);
-            ctx.vs_shader(&self.pipe.vs_shadow);
-            ctx.ps_shader(None);
-            for (i, c) in z.cascades[..z.count].iter().enumerate().filter(|(i, _)| redraw[*i]) {
-                ctx.viewport(c.size as u32, c.size as u32);
-                let constants = FrameConstants { light_vp: constants::flat(&c.light_vp), ..frame };
-                ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
-                ctx.render_targets(&[], Some(sun.slice(i)));
-                ctx.clear_depth(sun.slice(i), 1.0);
-                self.instances.shadow[i].iter().for_each(|b| self.draw_batch(b));
-                self.draw_cells(&self.instances.shadow_cells[i])?;
-            }
-            ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
+        if let Some(z) = &zones {
+            self.draw_sun_zones(z, &redraw, &frame)?;
         }
         if first {
             self.timer.mark(&self.ctx, 1);

@@ -81,7 +81,8 @@ impl SunShadows {
         for (i, map) in self.maps.iter_mut().enumerate().filter(|(i, _)| redraw[*i]) {
             let reaches = |o: usize| spheres[o].1 >= 0.0 && keeps(zones, i, spheres[o].0, spheres[o].1);
             let add = |g: &mut super::geometry::TriangleList| g.add_where(scene, models, reaches);
-            map.draw(zones.cascades[i].light_vp, threads, add, |o| scene.objects[o].shadow_cells());
+            let (c, cells) = (&zones.cascades[i], |o: usize| scene.objects[o].shadow_cells());
+            map.draw_grid(c.light_vp, (c.grid.drawing(&zones.sun_view), c.grid.offset()), threads, add, cells);
         }
     }
 

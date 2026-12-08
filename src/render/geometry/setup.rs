@@ -1,9 +1,11 @@
 //! Triangle setup, one triangle at a time: drops it when it is off screen,
 //! cuts away the part behind the camera (near plane), drops back faces and
-//! projects the rest to pixel coordinates as [`ScreenTriangle`]s.
+//! projects the rest to pixel coordinates as [`ScreenTriangle`]s; the sun's
+//! zones go through [`setup_grid`] instead (snapped to its fixed grid).
 
 use crate::math::{Vec3, Vec4};
 use crate::render::raster::{edge, EdgeFn, ScreenTriangle, ScreenVertex};
+use crate::render::sun_grid::snap;
 
 /// Which triangles to skip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +124,35 @@ fn clip_near_with<T: Copy>(
     (out, n)
 }
 
+/// [`setup_triangle`] on the sun's grid (`render::sun_grid`), for shadow
+/// maps: the corners come as texels from the grid's anchor and depth 0 to
+/// 1; each is snapped to 1/256 of a texel and moved by `offset` (whole
+/// texels), so the triangle covers the same texels with the same depths
+/// wherever the map lies. Nothing is cut: the fill leaves texels outside depth 0 to 1.
+pub fn setup_grid(
+    tri: &[ClipVertex; 3],
+    size: (usize, usize),
+    offset: [f32; 2],
+    object: usize,
+    out: &mut Vec<ScreenTriangle>,
+) {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let v = tri.map(|c| {
+        let (x, y) = (snap(c.clip.x) - offset[0], snap(c.clip.y) - offset[1]);
+        ScreenVertex { x, y, z: c.clip.z, inv_w: 1.0, world: c.world, normal: c.normal }
+    });
+    let all = |test: &dyn Fn(&ScreenVertex) -> bool| v.iter().all(test);
+    if all(&|p| p.x < 0.0) || all(&|p| p.x > w) || all(&|p| p.y < 0.0) || all(&|p| p.y > h) {
+        return;
+    }
+    if all(&|p| p.z < 0.0) || all(&|p| p.z > 1.0) {
+        return;
+    }
+    if let Some((t, _)) = make(v, size, Cull::Off, object) {
+        out.push(t);
+    }
+}
+
 /// The screen triangle, and whether it faces the viewer (then its corners
 /// are stored in the order a, c, b).
 fn project(
@@ -131,7 +162,7 @@ fn project(
     object: usize,
 ) -> Option<(ScreenTriangle, bool)> {
     let (w, h) = (size.0 as f32, size.1 as f32);
-    let [a, b, c] = corners.map(|cv| {
+    let v = corners.map(|cv| {
         let inv_w = 1.0 / cv.clip.w;
         ScreenVertex {
             x: (cv.clip.x * inv_w + 1.0) * 0.5 * w,
@@ -142,6 +173,13 @@ fn project(
             normal: cv.normal,
         }
     });
+    make(v, size, cull, object)
+}
+
+/// The screen triangle with corners `v` (pixels), as [`project`] gives it.
+fn make(v: [ScreenVertex; 3], size: (usize, usize), cull: Cull, object: usize) -> Option<(ScreenTriangle, bool)> {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let [a, b, c] = v;
     // The screen's y axis points down, so counter-clockwise (front) faces have negative area.
     let area = edge(&a, &b, c.x, c.y);
     let front = area < 0.0;
