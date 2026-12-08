@@ -44,10 +44,15 @@ impl Game {
         let name = prop.name();
         let light = self.light_of(id.index);
         let particles = self.particles_of(id.index);
-        let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles };
+        let walker = self.walk_now(id.index);
+        let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles, walker };
+        let walking = [ObjectValue::Walk, ObjectValue::Grounded, ObjectValue::Ground, ObjectValue::Blocked];
         (row(prop).get)(t, &now).ok_or_else(|| match row(prop).set {
             _ if prop.is_particle() => {
                 format!("'{}' gives no particles (give it a particles on line), so it has no {name}", t.name)
+            }
+            _ if walking.contains(&prop) => {
+                format!("'{}' is not a walker (give it a walker line), so it has no {name}", t.name)
             }
             super::props::Setter::Body => {
                 format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
@@ -134,6 +139,7 @@ impl Game {
             ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction => {
                 self.set_body(id.index, prop, value)
             }
+            ObjectValue::Walk => self.set_walk(id.index, super::prop_table::vec3(value)),
             _ => {}
         }
         if let super::props::Setter::Light(set) = p.set {
@@ -180,6 +186,7 @@ impl Game {
         if let Some(reach) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.reach()) {
             self.solids.add(slot, reach);
         }
+        self.walker_moved(slot);
         self.query_changed(slot);
         self.refresh(slot);
     }

@@ -36,6 +36,8 @@
 //! script-budget INSTRUCTIONS           what all scripts may run in one step (default 200000)
 //! game NAME   save-version N   value NAME START [keep]   the game the scene is part of, its
 //!                                      saves and named values (`game_lines.rs`; before the first object)
+//! walkmap [radius R] [height H] [climb C] [slope DEGREES] [cell C]   walkmap avoid TAG...
+//! walkmap cost TAG N                   the scene's walk map for route questions (`walkmap.rs`)
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
@@ -95,6 +97,8 @@
 //!   particle-soft METRES               (each the object property of the same name: `game::particles`)
 //!   clip NAME [weight W] [speed S] [time T] [loop on|off]   (a clip of its glTF model, as it
 //!                                      plays from the start; repeatable: `clips.rs`, `game::anim`)
+//!   walker [height H] [radius R] [step S] [slope DEGREES] [gravity G]   it walks at the
+//!                                      velocity a script sets (`control::walk_body`, `game::walkers`)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -157,7 +161,7 @@
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
 //! the file), `lights.rs` (the checks across light lines and lights),
-//! `particles.rs` (the particle lines' help table and their checks), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
+//! `particles.rs` (the particle lines' help table and their checks), `game_lines.rs` (game, save-version and value lines), `walkmap.rs` (walkmap lines), `track.rs` (track blocks: camera or object keys, their
 //! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `scene_line_tests.rs` (the sun, ambient, sky and fog lines and scene tracks),
@@ -230,6 +234,7 @@ pub mod views;
 #[cfg(test)]
 mod views_tests;
 mod walk;
+pub mod walkmap;
 mod write;
 
 pub use build::Built;
@@ -289,6 +294,8 @@ pub struct SceneFile {
     pub script_budget: Option<Placed<u64>>,
     /// The `game`, `save-version` and `value` lines (`game_lines.rs`).
     pub game_lines: game_lines::GameLines,
+    /// The `walkmap` lines, in file order (`walkmap.rs`).
+    pub walkmap: Vec<Placed<walkmap::WalkmapLine>>,
     /// The `track` blocks: keyframes that move cameras.
     pub tracks: Vec<SceneFileTrack>,
     pub objects: Vec<SceneFileObject>,
@@ -426,6 +433,8 @@ pub enum Property {
     },
     /// `clip NAME ...`: how one clip of its glTF model plays from the start (`clips.rs`; repeatable).
     Clip(clips::ClipLine),
+    /// `walker ...`: it walks (`control::walk_body`): its body's size and how it falls.
+    Walker(crate::control::walk_body::WalkerPart),
 }
 
 /// The look lines the property table reads, in their save order (after `shadow`).
@@ -501,7 +510,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 69] = [
+    pub const KEYWORDS: [&'static str; 70] = [
         "shape",
         "at",
         "size",
@@ -572,6 +581,7 @@ impl Property {
         "particle-stretch",
         "particle-soft",
         "clip",
+        "walker",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -615,6 +625,7 @@ impl Property {
                 45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
             }
             Property::Clip(_) => 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Walker(_) => 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
         }
     }
 

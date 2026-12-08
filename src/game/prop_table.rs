@@ -183,6 +183,31 @@ pub fn row(prop: ObjectValue) -> Row {
             blend: None,
         },
         p if p.is_particle() => super::particle_props::row(p),
+        // A walker's own values (`None`, so an error, on anything else; `walkers.rs`).
+        ObjectValue::Walk => Row {
+            effect: Effect::None,
+            get: |_, now| now.walker.map(|w| numbers(w.wanted)),
+            set: Setter::Walker,
+            blend: None,
+        },
+        ObjectValue::Grounded => Row {
+            effect: Effect::None,
+            get: |_, now| now.walker.map(|w| Value::Switch(w.grounded)),
+            set: Setter::ReadOnly,
+            blend: None,
+        },
+        ObjectValue::Ground => Row {
+            effect: Effect::None,
+            get: |_, now| now.walker.map(|w| Value::Name(w.ground.unwrap_or("none").to_string())),
+            set: Setter::ReadOnly,
+            blend: None,
+        },
+        ObjectValue::Blocked => Row {
+            effect: Effect::None,
+            get: |_, now| now.walker.map(|w| Value::Switch(w.blocked)),
+            set: Setter::ReadOnly,
+            blend: None,
+        },
         light => super::light_props::row(light),
     }
 }

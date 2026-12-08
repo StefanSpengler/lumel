@@ -85,6 +85,7 @@ fn every_field_is_a_property_or_says_why_not() {
         script: _,  // not a property: its script file (script lines)
         felt: _,    // not a property: whether a script listens for touching it
         anim: _,    // clip values, per clip: set_clip and get_clip, clip lines (`anim.rs`)
+        walker: _,  // not a property: its walker line (walk, grounded, ground, blocked are its body's)
     } = t; // tags: the game keeps them by slot (`tags.rs`)
     let crate::scene::Object {
         name: _,           // name
@@ -183,6 +184,10 @@ fn every_field_is_a_property_or_says_why_not() {
         "velocity", // its body's
         "asleep",   // its body's
         "tags",     // the thing's tags
+        "walk",     // its walker body's (`walkers.rs`)
+        "grounded", // its walker body's
+        "ground",   // its walker body's
+        "blocked",  // its walker body's
     ];
     let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
@@ -215,18 +220,24 @@ fn shadow_opacity_follows_opacity_until_it_is_set() {
 fn the_table_is_consistent() {
     for p in ObjectValue::ALL {
         let r = row(p);
-        // Physics values aren't drawn: frames between steps have nothing to show of them.
-        let physics =
-            matches!(p, ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction);
+        // Physics and walker values aren't drawn: frames between steps have nothing to show of them.
+        let physics = matches!(
+            p,
+            ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction | ObjectValue::Walk
+        );
         // Light values live in the game's light parts, not on the drawn object:
         // they change once a step (`lights.rs`), so they have no frame blend.
         let light = matches!(r.set, Setter::Light(_) | Setter::Particles(_));
         let drawn = p.blends() && p.settable() && !physics && !light;
         assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
         let named = matches!(p.shape(), Shape::Name { many: false });
-        // What the engine keeps up to date: names, a body's sleep, a swarm's live count.
-        let engine_only = named || p == ObjectValue::Asleep || p == ObjectValue::ParticleCount;
-        assert_eq!(p.settable(), !engine_only, "{}: only names, asleep and counts are read-only", p.name());
+        // What the engine keeps up to date: names, a body's sleep, a swarm's live count, a walker's footing.
+        let stepped = matches!(
+            p,
+            ObjectValue::Asleep | ObjectValue::ParticleCount | ObjectValue::Grounded | ObjectValue::Blocked
+        );
+        let engine_only = named || stepped;
+        assert_eq!(p.settable(), !engine_only, "{}: only names and the engine's own are read-only", p.name());
         assert_eq!(matches!(r.set, Setter::ReadOnly), !p.settable(), "{}", p.name());
         if let Setter::Object(_) = r.set {
             assert!(p.blends() || p == ObjectValue::Shadow, "{}", p.name());
@@ -236,8 +247,9 @@ fn the_table_is_consistent() {
 
 #[test]
 fn every_settable_property_reads_back_what_was_set() {
-    let mut game = world("object a\n  shape box\n  at 1 2 3\nobject b\n  shape box\n  at 9 2 3\n  body\n");
-    let (a, b) = (game.find("a").unwrap(), game.find("b").unwrap());
+    let mut game =
+        world("object a\n  shape box\n  at 1 2 3\nobject b\n  shape box\n  at 9 2 3\n  body\nobject c\n  shape box\n  walker\n");
+    let (a, b, c) = (game.find("a").unwrap(), game.find("b").unwrap(), game.find("c").unwrap());
     let samples = [
         ("light", "spot"), // first: the light lines below need it
         ("shine", "off"),
@@ -291,10 +303,15 @@ fn every_settable_property_reads_back_what_was_set() {
         ("particle-seed", "7"),
         ("particle-stretch", "0.05"),
         ("particle-soft", "0.5"),
+        ("walk", "1 0 -2.5"),
     ];
     for (name, text) in samples {
         let p = prop(name);
-        let id = if matches!(name, "velocity" | "mass") { b } else { a };
+        let id = match name {
+            "velocity" | "mass" => b,
+            "walk" => c,
+            _ => a,
+        };
         let words: Vec<&str> = text.split(' ').collect();
         let value = p.read(&words).unwrap();
         game.set_property(id, p, value.clone(), 0.0, Ease::Linear).unwrap();

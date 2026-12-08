@@ -251,6 +251,7 @@ impl Parser {
             "game" | "save-version" | "value" => {
                 super::game_lines::read(&mut self.scene_file, &keyword, args, line, notes)?;
             }
+            "walkmap" => super::walkmap::read(&mut self.scene_file, args, line, notes)?,
             "camera" => {
                 before_objects(&self.scene_file, "camera")?;
                 let [name] = args else {

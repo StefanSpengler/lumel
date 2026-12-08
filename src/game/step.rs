@@ -19,7 +19,8 @@
 //! 6. the rules' drain (each event's `on` lines, the scripts' handlers,
 //!    then the listener);
 //! 7. removals and destroys (each sends `destroyed` first, then a drain),
-//!    then the copies (`spawned`, a drain, removals again), then physics
+//!    then the copies (`spawned`, a drain, removals again), then walkers
+//!    move (`walkers.rs`), then physics
 //!    bodies move (`physics.rs`, the walking player pushing) and send `hit`
 //!    when something wants it (a drain and removals again), then attached
 //!    objects follow their parents and a rider is carried, then a queued
@@ -250,6 +251,7 @@ impl Game {
             self.remove_doomed(Vec::new(), player);
         }
         self.step_anims(); // clips advance and pose before what rides a bone is placed
+        self.step_walkers(player, time);
         self.step_physics(player, time);
         if self.rules.wants_hits {
             self.emit_hits();

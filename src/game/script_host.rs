@@ -162,6 +162,9 @@ impl Host for World<'_> {
             let parent = t.link.as_ref().map(|l| l.parent).filter(|&p| self.game.get(p).is_some());
             return Ok(parent.map_or(Value::Nil, |p| Value::Obj(sid(p))));
         }
+        if p == ObjectValue::Ground {
+            return Ok(self.game.walker_ground(id)?.map_or(Value::Nil, |g| Value::Obj(sid(g))));
+        }
         Ok(to_script(p, &self.game.property(id, p)?))
     }
     fn set(&mut self, id: ScriptId, property: &str, value: &Value, seconds: f64, ease: &str) -> Result<(), String> {

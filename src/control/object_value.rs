@@ -54,7 +54,11 @@ pub enum ObjectValue {
     Aim,
     Cone,
     LightShadows,
-    // The particle properties: their rows are in `particle_value.rs`.
+    Walk,
+    Grounded,
+    Ground,
+    Blocked,
+    // The particle properties, last (`is_particle`): their rows are in `particle_value.rs`.
     Particles,
     ParticleRate,
     ParticleBurst,
@@ -118,7 +122,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 32] = [
+const INFO: [Info; 36] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -400,10 +404,47 @@ const INFO: [Info; 32] = [
         "whether a spot's light is blocked by objects in its way (at most 8 spots; cone at most 89; default off)",
         &["light-shadow", "spot-shadows", "casts-light-shadows"],
     ),
+    info(
+        "walk",
+        3,
+        &[(-1000.0, 1000.0)],
+        true,
+        "walk X Y Z",
+        "a walker's wanted velocity in metres a second along X and Z (Y is not used); it moves at exactly this \
+         each step, sliding along what it meets (default 0 0 0)",
+        &["wanted", "walk-velocity", "steer", "walking"],
+    ),
+    info(
+        "grounded",
+        0,
+        SWITCH,
+        false,
+        "grounded",
+        "on while a walker stands on something (read-only)",
+        &["on-ground", "onground", "standing", "landed"],
+    ),
+    info(
+        "ground",
+        0,
+        SWITCH,
+        false,
+        "ground",
+        "the object a walker stands on, or none (read-only)",
+        &["standing-on", "floor", "below"],
+    ),
+    info(
+        "blocked",
+        0,
+        SWITCH,
+        false,
+        "blocked",
+        "on when a walker moved less than half as far as its walk wanted in the last step (read-only)",
+        &["stuck", "stopped", "hit-wall"],
+    ),
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 56] = [
+    pub const ALL: [ObjectValue; 60] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -436,6 +477,10 @@ impl ObjectValue {
         ObjectValue::Aim,
         ObjectValue::Cone,
         ObjectValue::LightShadows,
+        ObjectValue::Walk,
+        ObjectValue::Grounded,
+        ObjectValue::Ground,
+        ObjectValue::Blocked,
         ObjectValue::Particles,
         ObjectValue::ParticleRate,
         ObjectValue::ParticleBurst,
@@ -486,7 +531,7 @@ impl ObjectValue {
         match (i.count, self) {
             (0, ObjectValue::Light) => Shape::Word(LIGHT_KINDS),
             (0, p) if particle_value::words(p).is_some() => Shape::Word(particle_value::words(p).unwrap_or(&[])),
-            (0, ObjectValue::Name | ObjectValue::Parent) => Shape::Name { many: false },
+            (0, ObjectValue::Name | ObjectValue::Parent | ObjectValue::Ground) => Shape::Name { many: false },
             (0, ObjectValue::Tags) => Shape::Name { many: true },
             (0, _) => Shape::Switch,
             (count, _) => {

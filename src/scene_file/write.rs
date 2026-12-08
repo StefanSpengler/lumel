@@ -74,6 +74,9 @@ impl SceneFile {
         for (text, notes) in self.game_lines.text() {
             write_line(&mut out, "", &text, notes);
         }
+        for (text, notes) in self.walkmap_text() {
+            write_line(&mut out, "", &text, notes);
+        }
         for camera in &self.cameras {
             out.push('\n');
             write_line(&mut out, "", &format!("camera {}", camera.name), &camera.notes);
@@ -241,6 +244,9 @@ sound {path}
             budget.notes = Notes::default();
         }
         bare.game_lines.bare();
+        for l in &mut bare.walkmap {
+            l.notes = Notes::default();
+        }
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();
             for p in &mut camera.properties {
@@ -381,6 +387,8 @@ pub fn property_text(p: &Property) -> String {
             prop.text(value)
         }
         Property::Clip(c) => super::clips::text(c),
+        Property::Walker(part) if part.text().is_empty() => return keyword.into(),
+        Property::Walker(part) => part.text(),
     };
     format!("{keyword} {rest}")
 }

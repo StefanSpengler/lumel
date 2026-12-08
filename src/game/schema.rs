@@ -80,7 +80,7 @@ pub fn script_name(p: ObjectValue) -> &'static str {
 /// The script type a property's values have.
 pub fn script_type(p: ObjectValue) -> Type {
     match (p, p.shape()) {
-        (ObjectValue::Parent, _) => Type::Object,
+        (ObjectValue::Parent | ObjectValue::Ground, _) => Type::Object,
         (_, Shape::Name { .. } | Shape::Word(_)) => Type::Text,
         (_, Shape::Switch) => Type::Bool,
         (_, Shape::Numbers { count: 1, .. }) => Type::Number,

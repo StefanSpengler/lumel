@@ -48,7 +48,9 @@
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
 //! walk, the only one, `scene_file` re-exports it; Walker: the walking body, feel
-//! and `collision::Body::walk`; the walk-state header line), `help.rs` (the
+//! and `collision::Body::walk`; the walk-state header line), `walk_body.rs`
+//! (walking for any object: WalkerPart, a `walker` line's sizes; WalkBody,
+//! one step at the velocity a script wants), `help.rs` (the
 //! script format for `lumel help play`).
 //!
 //! # How to change how the camera moves
@@ -73,6 +75,7 @@ mod scene_command;
 pub mod scene_value;
 pub mod script;
 pub mod walk;
+pub mod walk_body;
 pub mod walking;
 
 use crate::camera::Camera;

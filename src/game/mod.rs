@@ -94,7 +94,9 @@
 //! the first question; what each object answers as), `query_tests.rs`,
 //! `anim.rs` (`clip` lines: each rigged object's clips, advanced and posed
 //! into its own mesh copies in the step; bones; `anim_tests.rs`),
-//! `clip_values.rs` (clip values by name, for scripts).
+//! `clip_values.rs` (clip values by name, for scripts),
+//! `walkers.rs` (objects that walk: their bodies, their step, solid to each
+//! other and the player; `walker_tests.rs`).
 
 pub mod anim;
 #[cfg(test)]
@@ -159,6 +161,11 @@ mod tests;
 mod tracks;
 mod tweens;
 pub mod view;
+#[cfg(test)]
+mod walker_tests;
+mod walkers;
+
+pub use walkers::WalkNow;
 
 pub use attach::Link;
 pub use cameras::{Blocks, Cameras, Report};
@@ -238,6 +245,8 @@ pub struct Thing {
     felt: bool,
     /// Its clips and its own posed meshes, if it plays any (`anim.rs`).
     anim: Option<Box<anim::Animated>>,
+    /// Its walker line's kind + 1 (0: it does not walk; `walkers.rs`), which its copies get too.
+    walker: u16,
     // Its tags are the game's, by slot (`tags.rs`): 8 bytes more here made
     // 1000 tweens 5% slower (each slot no longer a whole number of cache lines).
 }
@@ -280,6 +289,7 @@ impl Thing {
             copies: 0,
             script: None,
             felt: false,
+            walker: 0,
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -328,7 +338,8 @@ impl Thing {
         else {
             return None;
         };
-        if self.is_body() {
+        // A walker goes anywhere too: its box now is kept apart (`walkers.rs`).
+        if self.is_body() || self.walker > 0 {
             return None;
         }
         Some(reach(object, local))
@@ -476,6 +487,8 @@ pub struct Game {
     scene_props: scene_props::SceneProps,
     /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
     anims: anim::Anims,
+    /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
+    walkers: Option<Box<walkers::Walkers>>,
 }
 
 impl Game {
@@ -506,9 +519,15 @@ impl Game {
         let tag_lines = built.iter().map(|b| b.parts.iter().flat_map(Property::tag_names).collect()).collect();
         let light_lines = built.iter().map(|b| lights::LightPart::from_lines(&b.parts)).collect();
         let particle_lines = built.iter().map(|b| particles::from_lines(&b.parts)).collect();
-        let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
+        let walker_lines: Vec<_> = built
+            .iter()
+            .map(|b| b.parts.iter().find_map(|p| if let Property::Walker(w) = p { Some(*w) } else { None }))
+            .collect();
+        let (walker_kinds, walker_of) = walkers::kinds(&walker_lines);
+        let things = built.into_iter().zip(walker_of).map(|(Built { name, at, object, parts, solid }, walker)| Thing {
             solid,
             solid_as: solid.unwrap_or(CollideAs::Box),
+            walker,
             ..Thing::new(name, at, object, &parts, &scene)
         });
         let things: Vec<Thing> = things.collect();
@@ -519,6 +538,7 @@ impl Game {
         game.load_tags(tag_lines)?;
         game.load_lights(light_lines);
         game.load_particles(particle_lines);
+        game.start_walkers(walker_kinds);
         game.mode = scene_file.mode();
         game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
@@ -596,6 +616,7 @@ impl Game {
             particle_slots: Vec::new(),
             scene_props: scene_props::SceneProps::default(),
             anims,
+            walkers: None,
         };
         game.start_physics();
         game.sync();
@@ -796,6 +817,7 @@ impl Game {
             self.solids.add(id.index, reach);
         }
         self.physics_spawned(id.index, reach);
+        self.walker_spawned(id.index);
         id
     }
 
@@ -823,6 +845,7 @@ impl Game {
             self.active.remove(at);
         }
         self.physics_removed(id.index);
+        self.walker_removed(id.index);
         self.dirty = true;
         true
     }

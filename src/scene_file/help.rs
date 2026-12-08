@@ -119,6 +119,16 @@ pub const FILE: Section = Section {
             "value coins 0 keep",
         ),
         line(
+            "walkmap",
+            "walkmap [radius R] [height H] [climb C] [slope DEGREES] [cell C] | walkmap avoid TAG... | walkmap cost \
+             TAG N",
+            "the scene's walk map, for route(), reachable() and closest_walkable(): built from its solids (not \
+             walkers or bodies) for a walker this size, in columns C wide (defaults 0.35 1.8 0.3 45 0.25); rebuilt \
+             where a solid tagged blocker moves, between steps; routes never step on avoid tags and pay N times \
+             plain ground (2 to 255) on cost tags; shot --view walkmap draws it",
+            "walkmap radius 0.4 cell 0.2",
+        ),
+        line(
             "camera",
             "camera NAME",
             "starts a camera block (one-word name); the live camera is the highest priority, ties the first",
@@ -452,6 +462,14 @@ pub const OBJECT: Section = Section {
             "its own script (self = this object; each copy of it runs its own): it hears this object's events \
              and the scene-wide ones",
             "script scripts/door.script",
+        ),
+        line(
+            "walker",
+            "walker [height H] [radius R] [step S] [slope DEGREES] [gravity G]",
+            "it walks: an upright capsule (centre at the object's) moved each step at the velocity its walk \
+             property wants, sliding along walls, up steps to S, on slopes to DEGREES, falling at G; solid to the \
+             player and other walkers (default height 1.8 radius 0.35 step 0.3 slope 45 gravity 20)",
+            "walker height 1.2 radius 0.3",
         ),
     ],
 };
