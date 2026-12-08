@@ -78,17 +78,20 @@ struct Piece {
 }
 
 impl Piece {
-    /// A vertex `f` of the way along `t` (its end bones take up to half near the ends).
+    /// A vertex `f` of the way along `t`. Its end bones take up to half near
+    /// the ends, so two tubes meeting at a joint give their touching rings the
+    /// same weights in the same order and the seam stays closed when it bends.
     fn vertex(&mut self, t: &Tube, p: [f32; 3], n: [f32; 3], f: f32) -> u16 {
         self.p.extend_from_slice(&p);
         self.n.extend_from_slice(&n);
         let mut ws: Vec<(usize, f32)> = vec![(t.bone, 1.0)];
         if let Some(b) = t.blend.0.filter(|_| f < 0.4) {
-            ws.push((b, (0.4 - f) / 0.4 * 0.5));
+            ws.push((b, (0.4 - f) / 0.4));
         }
         if let Some(b) = t.blend.1.filter(|_| f > 0.6) {
-            ws.push((b, (f - 0.6) / 0.4 * 0.5));
+            ws.push((b, 1.0 - (1.0 - f) / 0.4)); // exactly 1 at the end
         }
+        ws.sort_by_key(|w| w.0);
         let total: f32 = ws.iter().map(|w| w.1).sum();
         for k in 0..4 {
             let (j, w) = ws.get(k).map_or((0, 0.0), |&(j, w)| (j as u8, w / total));
@@ -117,8 +120,12 @@ impl Piece {
         let mut rings = Vec::new();
         for r in 0..RINGS {
             let f = r as f32 / (RINGS - 1) as f32;
-            let radius = t.radius.0 + (t.radius.1 - t.radius.0) * f;
-            let c: [f32; 3] = std::array::from_fn(|k| t.a[k] + axis[k] * f);
+            // The ends exactly, so touching rings of two tubes match bit for bit.
+            let (radius, c) = match r {
+                0 => (t.radius.0, t.a),
+                _ if r == RINGS - 1 => (t.radius.1, t.b),
+                _ => (t.radius.0 + (t.radius.1 - t.radius.0) * f, std::array::from_fn(|k| t.a[k] + axis[k] * f)),
+            };
             let first = self.p.len() / 3;
             for s in 0..SIDES {
                 let n = around(s);

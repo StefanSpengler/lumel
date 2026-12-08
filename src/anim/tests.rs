@@ -147,3 +147,41 @@ fn a_weight_ramp_ends_exactly_on_its_value_and_replays_bit_for_bit() {
     assert!(f32::from_bits(seen[8]) > 0.3 && f32::from_bits(seen[8]) < 0.7, "half way at the middle");
     assert_eq!(seen, run().1);
 }
+
+#[test]
+fn the_figure_stays_closed_where_its_tubes_meet_in_every_clip() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenes/models/figure.gltf");
+    let model = crate::gltf::read(&std::fs::read(path).unwrap(), None).unwrap();
+    let rig = model.rig.unwrap();
+    for clip in 0..rig.clips.len() {
+        let mut p = Player::new(&rig);
+        p.clips[clip].weight = 1.0;
+        for time in [0.2, 0.45, 0.8, 1.7] {
+            p.clips[clip].time = time;
+            let palette = p.pose(&rig);
+            for part in &model.parts {
+                let skin = part.skin.as_ref().unwrap();
+                let mut out = skin.bind.clone();
+                skin.place(&palette, &mut out);
+                // Vertices that start in the same place stay together, bit for bit.
+                for (a, va) in skin.bind.iter().enumerate() {
+                    for (b, vb) in skin.bind.iter().enumerate().skip(a + 1) {
+                        if va.pos == vb.pos {
+                            assert_eq!(
+                                out[a].pos,
+                                out[b].pos,
+                                "{} at {time}: {:?} {:?}{:?} {:?}{:?}",
+                                rig.clips[clip].name,
+                                va.pos,
+                                skin.joints[a],
+                                skin.weights[a],
+                                skin.joints[b],
+                                skin.weights[b]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

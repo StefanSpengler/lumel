@@ -149,17 +149,22 @@ fn trs(node: &Json, path: &str) -> Result<Trs, String> {
     Ok(Trs { t, r: q.map(|v| (v / length) as f32), s })
 }
 
+/// Decodes accessor `i` (`accessor::Reads`, which caps the total).
+pub type Read<'a> = dyn FnMut(usize, &[(&str, usize)], Allow) -> Result<Rc<Vec<f32>>, String> + 'a;
+
+/// Each vertex's four palette entries and their weights.
+pub type Weights = (Vec<[u16; 4]>, Vec<[f32; 4]>);
+
 /// One primitive's `JOINTS_0` and `WEIGHTS_0` as palette entries and weights
-/// summing to 1 (all four zero: the first joint, whole). `count` vertices;
-/// `read` decodes an accessor (`accessor::Reads`, which caps the total).
+/// summing to 1 (all four zero: the first joint, whole). `count` vertices.
 pub fn weights(
     accessors: usize,
-    read: &mut dyn FnMut(usize, &[(&str, usize)], Allow) -> Result<Rc<Vec<f32>>, String>,
+    read: &mut Read,
     attributes: &Json,
     path: &str,
     count: usize,
     (base, joints): (u16, u16),
-) -> Result<(Vec<[u16; 4]>, Vec<[f32; 4]>), String> {
+) -> Result<Weights, String> {
     let attr = |name: &str| {
         index(attributes, name, path, accessors, "accessor")?
             .ok_or(format!("{path}.{name}: is missing (a skinned mesh needs JOINTS_0 and WEIGHTS_0)"))

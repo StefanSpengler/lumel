@@ -6,7 +6,7 @@
 //! one animation, and never one written as a `matrix`. Rotations are made
 //! unit as they are read. `weights` (morph targets) and channels without a
 //! node are read past with a note. Every number goes through one
-//! [`Reads`](super::accessor::Reads), so all clips together stay under its cap.
+//! [`super::accessor::Reads`], so all clips together stay under its cap.
 
 use super::accessor::{Allow, Reads};
 use super::fields::{index, list, object, string, Notes};
@@ -108,7 +108,7 @@ pub fn clips(root: &Json, reads: &mut Reads, rig: &Rig, notes: &mut Notes) -> Re
                         continue;
                     }
                     let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-                    if !(len > 1e-6) {
+                    if len.is_nan() || len <= 1e-6 {
                         return Err(format!("accessors[{output}]: rotation {k} is all zeros, not a turn"));
                     }
                     q.iter_mut().for_each(|v| *v /= len);
