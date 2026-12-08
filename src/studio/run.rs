@@ -25,6 +25,8 @@
 //! type "TEXT"                 typed into the focused field
 //! edit KEY                    a field's edit key: enter select-all backspace left... (lumel help play)
 //! shot FILE.png               a picture of the studio now (on the card with --gpu)
+//! shot-game FILE.png          a picture of the separate play window now (Play in a separate window)
+//! game-hold KEY... N          keys held in the separate play window for N steps: w a s d q e shift
 //! expect selected "NAME"... | expect selected none
 //! expect mode edit|play|paused
 //! expect line "OBJECT" KEYWORD "WORDS"      the open file's line (WORDS "" : it has none)
@@ -39,6 +41,9 @@ use super::input::{self, Input, Key};
 use super::Studio;
 use crate::json::JsonLine;
 use std::path::{Path, PathBuf};
+
+/// The separate play window's size (as the window opens it).
+pub const GAME_WINDOW: (usize, usize) = (1280, 720);
 
 /// The scene a run file opens, if its first line says `studio FILE` (relative to the run file).
 pub fn scene_of(path: &str) -> Option<String> {
@@ -210,12 +215,21 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                 }
                 step(&mut s, Input { right_up: true, ..Input::default() });
             }
-            "hold" => {
+            "hold" | "game-hold" => {
                 let count = num(w.len() - 1)?;
                 let mut held = 0;
                 for k in &w[1..w.len() - 1] {
                     held |=
                         input::held_bit(k).ok_or_else(|| at(format!("'{k}' is not a fly key (w a s d q e shift)")))?;
+                }
+                if w[0] == "game-hold" {
+                    // Keys held in the separate play window: the game's, not the studio's.
+                    let keys = Input { held, ..Input::default() };
+                    for _ in 0..count {
+                        s.play_input = Some(super::look::game_input(&keys, false, false, 1.0));
+                        step(&mut s, Input::default());
+                    }
+                    continue;
                 }
                 // The right button flies the view: hold it over the view's middle.
                 let middle = middle(&s, "studio/main/centre/view").unwrap_or([960, 540]);
@@ -234,9 +248,9 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                     .ok_or_else(|| at("not an edit key".into()))?;
                 step(&mut s, Input { typed: c.to_string(), ..Input::default() });
             }
-            "shot" => {
+            "shot" | "shot-game" => {
                 let file = w.get(1).ok_or_else(|| at("shot FILE.png".into()))?;
-                shoot(&s, &mut painter, file)?;
+                shoot(&s, &mut painter, file, w[0] == "shot-game")?;
                 shots.push(file.clone());
             }
             "expect" => {
@@ -278,19 +292,29 @@ pub fn middle(s: &Studio, path: &str) -> Option<[i16; 2]> {
 }
 
 /// Saves a picture of the studio now.
-fn shoot(s: &Studio, painter: &mut Painter, file: &str) -> Result<(), String> {
+/// The studio's picture, or (`game`) the separate play window's at its opening size.
+fn shoot(s: &Studio, painter: &mut Painter, file: &str, game: bool) -> Result<(), String> {
+    if game && !s.separate() {
+        return Err("shot-game: the game is not playing in a separate window".into());
+    }
     let mut glyphs = lumel::text::Glyphs::default();
-    let (w, h) = s.size;
+    let (w, h) = if game { GAME_WINDOW } else { s.size };
     match painter {
         Painter::Cpu(settings) => {
             let mut r = lumel::render::Renderer::with_settings(w, h, *settings);
-            s.draw_cpu(&mut r, &mut glyphs);
+            match game {
+                true => _ = s.draw_game_cpu(&mut r),
+                false => _ = s.draw_cpu(&mut r, &mut glyphs),
+            }
             lumel::png::save(file, w, h, r.pixels())
         }
         #[cfg(windows)]
         Painter::Gpu(gpu) => {
             gpu.resize(w, h)?;
-            s.draw_gpu(gpu, &mut glyphs)?;
+            match game {
+                true => _ = s.draw_game_gpu(gpu)?,
+                false => _ = s.draw_gpu(gpu, &mut glyphs)?,
+            }
             gpu.finish()?;
             lumel::png::save(file, w, h, &gpu.pixels()?)
         }

@@ -1,4 +1,4 @@
-//! The scene view: flying its camera while editing (hold the right button
+//! The scene view: flying its camera while editing (and while the game plays in a separate window) (hold the right button
 //! over the view: the mouse turns, W A S D move, Q and E go down and up,
 //! Shift is faster; the wheel moves forward and back), framing the
 //! selection (F) and picking what a click in the view hits. The marks
@@ -22,11 +22,11 @@ const WHEEL: f32 = 0.75;
 /// The box around an object that has no shape.
 const BARE: f32 = 0.2;
 
-/// The camera the view shows now.
+/// The camera the view shows now: the game's while it plays in the view.
 pub fn view_camera(s: &Studio) -> Camera {
     match &s.playing {
-        Some(p) => s.game.view(&p.player),
-        None => s.camera,
+        Some(p) if !s.separate() => s.game.view(&p.player),
+        _ => s.camera,
     }
 }
 
@@ -53,7 +53,8 @@ pub fn fly(s: &mut Studio, input: &Input, typing: bool) {
     if input.right_up {
         s.flying = false;
     }
-    if s.playing.is_some() {
+    // While the game plays in the view the keys are its; in a separate window the view still flies.
+    if s.playing.is_some() && !s.separate() {
         return;
     }
     let step = 1.0 / lumel::control::STEPS_PER_SECOND as f32;

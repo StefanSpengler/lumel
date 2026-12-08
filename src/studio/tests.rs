@@ -168,3 +168,36 @@ fn a_part_row_puts_the_keys_in_its_field_and_the_plus_adds_one_undoable_object()
     keys(&mut s, vec![Key::Undo]);
     assert_eq!(s.doc.file.objects.len(), before, "one undo takes it back");
 }
+
+#[test]
+fn a_game_in_a_separate_window_takes_its_own_keys_and_stop_ends_it() {
+    let mut s = open("scenes/lights.scene");
+    s.prefs.play_in = super::prefs::PlayIn::Separate;
+    let (view, before) = (s.camera.position, s.doc.file.to_text());
+    keys(&mut s, vec![Key::Play]);
+    assert!(s.separate());
+    assert_eq!(super::look::view_camera(&s).position, view, "the studio's view keeps the edit camera");
+    assert_eq!(s.panes()[0].camera.position, view);
+    let player = |s: &Studio| s.game_panes()[0].camera.position;
+    let walk = Input { held: super::input::W, ..Input::default() };
+    let start = player(&s);
+    for _ in 0..30 {
+        s.play_input = Some(super::look::game_input(&walk, false, false, 1.0));
+        s.step(&Input::default());
+    }
+    let walked = player(&s);
+    assert!((walked - start).length() > 0.5, "W in the game's window walks: {start:?} to {walked:?}");
+    // The studio's own keys are the studio's: they don't walk the player (once it has come to rest).
+    for _ in 0..60 {
+        s.step(&Input::default());
+    }
+    let walked = player(&s);
+    for _ in 0..30 {
+        s.step(&walk);
+    }
+    let still = player(&s);
+    assert!((still.x - walked.x).abs() + (still.z - walked.z).abs() < 0.01, "{walked:?} to {still:?}");
+    keys(&mut s, vec![Key::Stop]);
+    assert!(!s.separate() && s.playing.is_none());
+    assert_eq!(s.doc.file.to_text(), before, "playing changed nothing in the file");
+}

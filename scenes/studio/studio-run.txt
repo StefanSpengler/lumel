@@ -72,6 +72,22 @@ expect hidden pane_scene
 expect hidden pane_properties
 key shift+f5
 expect visible pane_scene
+
+# Play in a separate window: the studio keeps its panels and its own view
+# camera; keys held in the game's window walk the player; Stop ends it.
+click studio/top/mid/modes/where
+click playmenu/separate
+expect value play_in "separate"
+key f5
+expect mode play
+expect value takeover "0"
+expect visible pane_scene
+expect visible pane_properties
+expect value cam "0 1.6 5"
+game-hold w 20
+expect value cam "0 1.6 5"
+key shift+f5
+expect mode edit
 click studio/top/mid/modes/where
 click playmenu/view
 expect value play_in "view"

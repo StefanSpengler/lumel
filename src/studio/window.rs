@@ -3,7 +3,10 @@
 //! same steps a run file makes); each frame draws the studio once. With no
 //! scene named it opens the last one with its view camera and panel sizes
 //! (`prefs.rs`), else `scenes/demo.scene`. Closing with unsaved edits asks
-//! once in the output panel: a second close discards them.
+//! once in the output panel: a second close discards them. Play "in a
+//! separate window" opens a game window beside the studio: it takes the
+//! game's keys and mouse while the studio stays usable; Stop (or closing
+//! it, or Escape there) closes it.
 
 use super::input::{self, Input, Key};
 use super::prefs::Prefs;
@@ -14,6 +17,61 @@ use lumel::control::STEP;
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::sys::win32::vk;
 use std::time::Instant;
+
+/// The separate play window: its renderer first, so it drops before the window.
+struct GameWindow {
+    gpu: GpuRenderer,
+    window: Window,
+    /// Fly keys held, the right button down, mouse counts since the last step.
+    held: u8,
+    right: bool,
+    look: [i32; 2],
+}
+
+impl GameWindow {
+    fn open(studio: &Studio, options: GpuOptions) -> Result<GameWindow, String> {
+        let (w, h) = super::run::GAME_WINDOW;
+        let window = Window::open(&format!("{} - Lumel game", studio.doc.path), w, h)?;
+        let (w, h) = window.size();
+        // SAFETY: `window` outlives `gpu`: the struct drops `gpu` first.
+        let gpu = unsafe { GpuRenderer::for_window(window.hwnd(), w.max(1), h.max(1), studio.settings, options)? };
+        Ok(GameWindow { gpu, window, held: 0, right: false, look: [0, 0] })
+    }
+
+    /// The window's events: the game's keys and mouse kept for the next step; whether to stop.
+    fn events(&mut self) -> Result<bool, String> {
+        let mut stop = false;
+        for event in self.window.poll(0) {
+            match event {
+                Event::Close | Event::Key { code: vk::ESCAPE, down: true, .. } => stop = true,
+                Event::Key { code: 0x74, down: true, shift: true, .. } => stop = true,
+                Event::Key { code, down, .. } => {
+                    if let Some(bit) = fly_bit(code) {
+                        self.held = if down { self.held | bit } else { self.held & !bit };
+                    }
+                }
+                Event::RawMouse { dx, dy } if self.right => self.look = [self.look[0] + dx, self.look[1] + dy],
+                Event::Button { right: true, down } => {
+                    self.right = down;
+                    self.window.lock_cursor(down);
+                }
+                Event::Resized { width, height, minimized: false } if width > 0 && height > 0 => {
+                    self.gpu.resize(width, height)?
+                }
+                Event::FocusLost => (self.held, self.right) = (0, false),
+                _ => {}
+            }
+        }
+        Ok(stop)
+    }
+
+    /// The game's input for one step (the mouse's turn goes to the first step of a frame).
+    fn input(&mut self, sensitivity: f32) -> lumel::control::Input {
+        let look = std::mem::take(&mut self.look);
+        let keys = Input { held: self.held, look, ..Input::default() };
+        super::look::game_input(&keys, false, self.right, sensitivity)
+    }
+}
 
 /// The scene opened when none is named and none was open last time.
 const FIRST_SCENE: &str = "scenes/demo.scene";
@@ -77,6 +135,7 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
     // SAFETY: `window` outlives `gpu`: `gpu` is declared later, so it drops first.
     let mut gpu =
         unsafe { GpuRenderer::for_window(window.hwnd(), width.max(1), height.max(1), studio.settings, options)? };
+    let mut game_window: Option<GameWindow> = None;
     let mut glyphs = lumel::text::Glyphs::default();
     let mut pending = Input::default();
     let (mut held, mut right, mut high_unit) = (0u8, false, None::<u16>);
@@ -144,6 +203,24 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
                 _ => {}
             }
         }
+        // The separate play window opens with Play and closes with Stop.
+        match (&mut game_window, studio.separate()) {
+            (None, true) => match GameWindow::open(&studio, options) {
+                Ok(g) => game_window = Some(g),
+                Err(e) => {
+                    studio.say("error", format!("the game's window: {e}"));
+                    studio.stop();
+                }
+            },
+            (Some(_), false) => game_window = None,
+            (Some(g), true) => {
+                if g.events()? {
+                    studio.stop();
+                    game_window = None;
+                }
+            }
+            (None, false) => {}
+        }
         let now = Instant::now();
         let spent = now - last;
         last = now;
@@ -151,6 +228,9 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
         lag = (lag + spent.as_secs_f32()).min(0.25);
         while lag >= STEP {
             pending.held = held;
+            if let Some(g) = game_window.as_mut().filter(|_| studio.separate()) {
+                studio.play_input = Some(g.input(studio.game.mouse().sensitivity));
+            }
             let input = std::mem::take(&mut pending);
             studio.step(&input);
             // Modifiers stay as they are until a key changes them.
@@ -162,6 +242,10 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
         if !window.minimized() {
             studio.draw_gpu(&mut gpu, &mut glyphs)?;
             gpu.present(true)?;
+        }
+        if let Some(g) = game_window.as_mut().filter(|g| !g.window.minimized() && studio.separate()) {
+            studio.draw_game_gpu(&mut g.gpu)?;
+            g.gpu.present(false)?;
         }
         let _ = (width, height);
     }

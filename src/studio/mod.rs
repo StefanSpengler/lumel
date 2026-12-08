@@ -145,6 +145,8 @@ pub struct Studio {
     close_warned: Option<u64>,
     /// The Files panel: the scene folder's files, the filters, previews.
     pub files: files_act::FilesPane,
+    /// What the separate play window gave the game since the last step (`separate()`).
+    pub play_input: Option<lumel::control::Input>,
     pub size: (usize, usize),
 }
 
@@ -196,6 +198,7 @@ impl Studio {
             flying: false,
             close_warned: None,
             files,
+            play_input: None,
             size,
         };
         let name = studio.doc.path.clone();
@@ -272,6 +275,11 @@ impl Studio {
         self.publish();
     }
 
+    /// The game plays in a window of its own, beside the studio.
+    pub fn separate(&self) -> bool {
+        self.playing.is_some() && self.prefs.play_in == prefs::PlayIn::Separate
+    }
+
     /// Whether a text field has the keys now.
     pub fn field_focused(&self) -> bool {
         self.state.focused(&self.ui).is_some_and(|f| self.ui.nodes[f].edit.is_some())
@@ -304,7 +312,11 @@ impl Studio {
         if play.paused {
             return;
         }
-        let game_input = look::game_input(input, typing, self.flying, self.game.mouse().sensitivity);
+        // In a separate window the game takes that window's keys and mouse; the studio keeps its own.
+        let game_input = match self.prefs.play_in == prefs::PlayIn::Separate {
+            true => self.play_input.take().unwrap_or_default(),
+            false => look::game_input(input, typing, self.flying, self.game.mouse().sensitivity),
+        };
         let mut settings = self.settings;
         lumel::game::advance(&mut play.player, &mut self.game, &game_input, &mut settings);
         play.steps += 1;
