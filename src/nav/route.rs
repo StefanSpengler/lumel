@@ -148,7 +148,7 @@ impl WalkMap {
     }
 
     /// The cells from `start` towards `goal` (both included), A* within
-    /// [`MAX_NODES`] cells, never onto a cell `avoid` names; if the goal is
+    /// [`MAX_NODES`] cells, never onto a floor of a slot `avoid` names; if the goal is
     /// not reached, the way to the cell nearest it. Also how many it looked at.
     pub(super) fn search(&mut self, start: u32, goal: u32, avoid: &dyn Fn(u32) -> bool) -> (Vec<u32>, bool, usize) {
         self.search_within(start, goal, avoid, MAX_NODES)
@@ -198,7 +198,7 @@ impl WalkMap {
             }
             self.neighbours(n, &mut around);
             for &(m, step) in &around {
-                if avoid(m) {
+                if avoid(self.cell(m).owner) {
                     continue;
                 }
                 let cost = note.cost + step * self.cell(m).cost as u32;
@@ -238,21 +238,24 @@ impl WalkMap {
     }
 
     /// The route from `from` to `to` for a walker that must not step on
-    /// cells `avoid` names (see the module doc); no points when `from` is
-    /// not on the map.
+    /// floors of the slots `avoid` names (see the module doc); no points
+    /// when `from` is not on the map.
     pub fn route(&mut self, from: Vec3, to: Vec3, avoid: &dyn Fn(u32) -> bool) -> Route {
-        let Some(start) = self.closest_where(from, &|n| !avoid(n)) else { return Route::default() };
+        let Some(start) = self.closest_where(from, &|n| !avoid(self.cell(n).owner)) else { return Route::default() };
         let region = self.region(start);
-        let goal = match self.closest_where(to, &|n| !avoid(n)) {
-            Some(g) if self.regions()[(g / 4096) as usize][(g % 4096) as usize] == region => Some(g),
-            _ => None,
+        let regions = self.regions.take().expect("worked out above");
+        let region_of = |n: u32| regions[(n / 4096) as usize][(n % 4096) as usize];
+        let near_goal = self.closest_where(to, &|n| !avoid(self.cell(n).owner));
+        let goal = near_goal.filter(|&g| region_of(g) == region);
+        // Unreachable: the nearest cell of the start's region instead; if none is
+        // within reach of the goal, the way a shorter search gets towards it.
+        let target = goal.or_else(|| self.closest_where(to, &|n| !avoid(self.cell(n).owner) && region_of(n) == region));
+        self.regions = Some(regions);
+        let (path, reached, looked) = match (target, near_goal) {
+            (Some(t), _) => self.search(start, t, avoid),
+            (None, Some(g)) => self.search_within(start, g, avoid, MAX_NODES / 16),
+            (None, None) => (vec![start], false, 1),
         };
-        // Unreachable: the nearest cell of the start's region instead (or, if none is near, the search's best).
-        let target = goal.or_else(|| {
-            let regions = self.regions().clone();
-            self.closest_where(to, &|n| !avoid(n) && regions[(n / 4096) as usize][(n % 4096) as usize] == region)
-        });
-        let (path, reached, looked) = self.search(start, target.unwrap_or(start), avoid);
         let reached = reached && goal.is_some();
         let points = self.straighten(&path, avoid);
         Route { points, reached, looked }

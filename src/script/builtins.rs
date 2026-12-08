@@ -57,24 +57,30 @@ impl Builtin {
     }
 }
 
-/// The built-in called `name`, by index (into [`BUILTINS`] then `world::WORLD`).
+/// The built-in called `name`, by index (into [`BUILTINS`], `world::WORLD`, `clips::CLIPS`, then `routes::ROUTES`).
 pub fn find(name: &str) -> Option<u16> {
     all().position(|b| b.name == name).map(|i| i as u16)
 }
 
 /// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and
-/// questions), then the clips' and bones' (`clips.rs`).
+/// questions), then the clips' and bones' (`clips.rs`), then the walk map's (`routes.rs`).
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
-    BUILTINS.iter().chain(super::world::WORLD.iter()).chain(super::clips::CLIPS.iter())
+    BUILTINS
+        .iter()
+        .chain(super::world::WORLD.iter())
+        .chain(super::clips::CLIPS.iter())
+        .chain(super::routes::ROUTES.iter())
 }
 
 /// The built-in [`find`] gave.
 pub fn get(id: u16) -> &'static Builtin {
     let (id, world) = (id as usize, BUILTINS.len() + super::world::WORLD.len());
+    let clips = world + super::clips::CLIPS.len();
     match id {
         _ if id < BUILTINS.len() => &BUILTINS[id],
         _ if id < world => &super::world::WORLD[id - BUILTINS.len()],
-        _ => &super::clips::CLIPS[id - world],
+        _ if id < clips => &super::clips::CLIPS[id - world],
+        _ => &super::routes::ROUTES[id - clips],
     }
 }
 

@@ -258,4 +258,8 @@ pub trait Host {
     fn ask(&mut self, _q: &super::world::Question, _f: &super::world::Filter) -> Result<super::world::Answer, String> {
         Err("this world can't be asked questions".into())
     }
+    /// Answers a question about the scene's walk map (`script::routes`).
+    fn walkmap(&mut self, _q: &super::routes::WalkQuestion) -> Result<super::routes::WalkAnswer, String> {
+        Err("this world has no walk map".into())
+    }
 }

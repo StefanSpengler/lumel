@@ -24,7 +24,8 @@
 //!    bodies move (`physics.rs`, the walking player pushing) and send `hit`
 //!    when something wants it (a drain and removals again), then attached
 //!    objects follow their parents and a rider is carried, then a queued
-//!    kill sends the player to the start; last, particles step where their
+//!    kill sends the player to the start, then the walk map is made again
+//!    where a blocker moved (`walkmap.rs`); last, particles step where their
 //!    objects now are (`particles.rs`);
 //! 8. (after) the cameras place the view (`cameras`), while paused too.
 //!
@@ -279,6 +280,7 @@ impl Game {
             // A walking body starts again too, standing still.
             player.walker = Walker::default();
         }
+        self.follow_blockers();
         self.sync();
         self.scene.follow_all_parts(); // models' parts go where the step put them
         self.sync_lights();

@@ -96,7 +96,9 @@
 //! into its own mesh copies in the step; bones; `anim_tests.rs`),
 //! `clip_values.rs` (clip values by name, for scripts),
 //! `walkers.rs` (objects that walk: their bodies, their step, solid to each
-//! other and the player; `walker_tests.rs`).
+//! other and the player; `walker_tests.rs`), `walkmap.rs` (the walk map of
+//! the world: built at load, following blockers, route questions, drawn for
+//! `--view walkmap`; `walkmap_tests.rs`).
 
 pub mod anim;
 #[cfg(test)]
@@ -164,6 +166,9 @@ pub mod view;
 #[cfg(test)]
 mod walker_tests;
 mod walkers;
+pub mod walkmap;
+#[cfg(test)]
+mod walkmap_tests;
 
 pub use walkers::WalkNow;
 
@@ -489,6 +494,8 @@ pub struct Game {
     anims: anim::Anims,
     /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
     walkers: Option<Box<walkers::Walkers>>,
+    /// The walk map (`walkmap.rs`; `None`: the scene has no walkmap lines).
+    walkmap: Option<Box<walkmap::Walkmap>>,
 }
 
 impl Game {
@@ -539,6 +546,7 @@ impl Game {
         game.load_lights(light_lines);
         game.load_particles(particle_lines);
         game.start_walkers(walker_kinds);
+        game.load_walkmap(scene_file.walkmap())?;
         game.mode = scene_file.mode();
         game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
@@ -617,6 +625,7 @@ impl Game {
             scene_props: scene_props::SceneProps::default(),
             anims,
             walkers: None,
+            walkmap: None,
         };
         game.start_physics();
         game.sync();

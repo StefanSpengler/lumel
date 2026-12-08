@@ -255,8 +255,15 @@ file's words, with _ for - ; sun_angle is a list [TURN, HEIGHT])
 
 /// The whole `lumel help script` text, with the habits and the events.
 pub fn text() -> String {
-    let sections =
-        [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::saving::HELP, &super::world_check::HELP, &super::clips::HELP];
+    let sections = [
+        &KEYWORDS,
+        &NAMES,
+        &BUILTIN_HELP,
+        &super::saving::HELP,
+        &super::world_check::HELP,
+        &super::clips::HELP,
+        &super::routes::HELP,
+    ];
     let mut out = crate::help::text("Scripts (.script)", NOTES, &sections);
     out.push_str(EVENT_NOTES);
     for (i, event) in SCHEMA.events().into_iter().enumerate() {
@@ -303,6 +310,8 @@ mod tests {
         same_words("world built-ins", &keys(&super::super::world_check::HELP), &world);
         let clips: Vec<String> = super::super::clips::CLIPS.iter().map(|b| b.name.to_string()).collect();
         same_words("clip built-ins", &keys(&super::super::clips::HELP), &clips);
+        let routes: Vec<String> = super::super::routes::ROUTES.iter().map(|b| b.name.to_string()).collect();
+        same_words("route built-ins", &keys(&super::super::routes::HELP), &routes);
         let names: Vec<String> = super::super::compiler::NAMES.iter().map(|n| n.to_string()).collect();
         same_words("names", &keys(&NAMES), &names);
     }
@@ -316,6 +325,7 @@ mod tests {
             &super::super::saving::HELP,
             &super::super::world_check::HELP,
             &super::super::clips::HELP,
+            &super::super::routes::HELP,
         ] {
             for l in section.lines {
                 assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);

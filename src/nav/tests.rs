@@ -166,9 +166,7 @@ fn avoided_floors_are_never_stepped_on_and_dear_ones_are_gone_round() {
     cheap.costs.push((1, Some(2)));
     let route = cheap.map().route(from, to, NONE);
     assert_eq!(route.points.len(), 2, "through mud costing 2: {:?}", route.points);
-    let mut map = strip().map();
-    let owners: Vec<u32> = map.cells().map(|(n, ..)| n).filter(|&n| map.cell(n).owner == 1).collect();
-    let route = map.route(from, to, &|n| owners.binary_search(&n).is_ok());
+    let route = strip().map().route(from, to, &|owner| owner == 1);
     assert!(route.points.iter().any(|p| p.z > 6.0), "a question's own avoid: {:?}", route.points);
 }
 

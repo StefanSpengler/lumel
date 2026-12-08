@@ -1,6 +1,6 @@
 //! Straightening a route of cells: a walker may go straight from one point
 //! to a later one when the line between them crosses only cells that
-//! connect one to the next (floors within `climb`), none named by `avoid`
+//! connect one to the next (floors within `climb`), none on a slot `avoid` names
 //! and none dearer than the dearest cell of the stretch it replaces. The
 //! line visits every column it passes through; where it passes exactly
 //! through a corner both columns beside the corner must connect, so a
@@ -23,7 +23,7 @@ impl WalkMap {
         // Onto the cell of `col` from the current one, if it connects and is allowed.
         let onto = |col: (u32, u32), node: u32| {
             let n = self.step_to(col, self.cell(node).y)?;
-            (!avoid(n) && self.cell(n).cost <= most).then_some(n)
+            (!avoid(self.cell(n).owner) && self.cell(n).cost <= most).then_some(n)
         };
         while ix < nx || iz < nz {
             // The line crosses the next x boundary at (2ix+1)/(2nx) of the way, the next z one at (2iz+1)/(2nz).

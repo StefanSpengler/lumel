@@ -56,7 +56,8 @@
 //! registers) → [`Script`] (`vm`: loading, handlers, reload; `exec`: the
 //! loop; `ops`: the slow paths; `builtins`; `math`: deterministic sin, cos,
 //! tan, atan2, exp, log, pow and the seeded random; `world`: the tag and
-//! question built-ins, `world_check`: what the check learns from them).
+//! question built-ins, `world_check`: what the check learns from them;
+//! `routes`: route, reachable and closest_walkable on the walk map).
 //! It is a register VM:
 //! each function has up to 250 registers on one shared stack, an op is 8
 //! bytes, and numbers never allocate. Calls are frames on a list, not Rust
@@ -85,6 +86,7 @@ pub mod fake;
 pub mod help;
 pub mod host;
 pub mod math;
+pub mod routes;
 pub mod value;
 pub mod vm;
 pub mod world;

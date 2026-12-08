@@ -19,6 +19,7 @@ use crate::control::bind::Button;
 use crate::control::command::{Command, SceneValue, Shape};
 use crate::math::Vec3;
 use crate::script::host::{Host, Input, ObjectId as ScriptId, Place, Schema};
+use crate::script::routes::{WalkAnswer, WalkQuestion};
 use crate::script::world::{Answer, Filter, Hit, Question};
 use crate::script::Value;
 
@@ -354,6 +355,18 @@ impl Host for World<'_> {
             inside: h.inside,
         });
         Ok(Answer { hits: hits.collect(), tested: answer.tested })
+    }
+    fn walkmap(&mut self, q: &WalkQuestion) -> Result<WalkAnswer, String> {
+        let v = |[x, y, z]: [f64; 3]| Vec3::new(x as f32, y as f32, z as f32);
+        let w = |p: Vec3| [wide(p.x), wide(p.y), wide(p.z)];
+        Ok(match q {
+            WalkQuestion::Route { from, to, avoid } => {
+                let r = self.game.route(v(*from), v(*to), avoid)?;
+                WalkAnswer::Route { points: r.points.into_iter().map(w).collect(), looked: r.looked }
+            }
+            WalkQuestion::Reachable { from, to } => WalkAnswer::Reachable(self.game.reachable(v(*from), v(*to))?),
+            WalkQuestion::Closest { point } => WalkAnswer::Closest(self.game.closest_walkable(v(*point))?.map(w)),
+        })
     }
 }
 
