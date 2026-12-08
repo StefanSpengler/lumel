@@ -79,6 +79,7 @@ const CASES: &[(&str, &str, usize, &str, &str)] = &[
     ("print(held(\"spcae\"))", "unknown_input", 1, "no key or button called spcae (did you mean space?)", "bind lines"),
     ("run(\"set camera\")", "command", 1, "run(\"set camera\")", ""),
     ("set_value(\"time\", 3)", "taken_value", 1, "{time} is already the UI's own value", "time_left"),
+    ("emit(\"start\")", "engine_event", 1, "start is the engine's own event", "my_start"),
     ("print(1 == \"1\")", "never_equal", 1, "always false", "same type"),
 ];
 

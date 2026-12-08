@@ -67,6 +67,8 @@ pub struct Compiler<'s> {
     pub line: u32,
     /// Event names the script emits (a handler for one is no typo).
     pub emitted: Vec<String>,
+    /// Names `set_value` sets, written as texts (what a UI's `{NAME}` shows).
+    pub values_set: Vec<String>,
     /// Keys `held` and `pressed` name as texts (lowercase).
     pub inputs: Vec<String>,
     too_big: bool,
@@ -203,9 +205,17 @@ impl<'s> Compiler<'s> {
     }
 }
 
-/// What compiling a script gives: the program (`None` when any problem is
-/// an error), the problems, and every event name it emits (plus `known`).
-pub type Compiled = (Option<Program>, Vec<Problem>, Vec<String>);
+/// What compiling a script gives.
+pub struct Compiled {
+    /// `None` when any problem is an error.
+    pub program: Option<Program>,
+    /// Sorted by line.
+    pub problems: Vec<Problem>,
+    /// Every event name it emits as a text (plus the `known` it was given).
+    pub emitted: Vec<String>,
+    /// Every name it gives `set_value` as a text.
+    pub values_set: Vec<String>,
+}
 
 /// Compiles a parsed script. `known` are events something else emits (the
 /// level's other scripts), so handlers for them aren't unknown.
@@ -220,6 +230,7 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
         f: FnState::default(),
         line: 1,
         emitted: known.to_vec(),
+        values_set: Vec::new(),
         inputs: Vec::new(),
         too_big: false,
     };
@@ -242,9 +253,9 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
     c.check_handlers();
     let mut problems = std::mem::take(&mut c.problems);
     problems.sort_by_key(|p| p.line);
-    let emitted = std::mem::take(&mut c.emitted);
+    let (emitted, values_set) = (std::mem::take(&mut c.emitted), std::mem::take(&mut c.values_set));
     if problems.iter().any(|p| p.error) {
-        return (None, problems, emitted);
+        return Compiled { program: None, problems, emitted, values_set };
     }
     let mut handlers: Vec<(String, u16)> = c
         .functions
@@ -264,5 +275,5 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
         globals: c.globals.into_iter().map(|g| g.name).collect(),
         handlers,
     };
-    (Some(program), problems, emitted)
+    Compiled { program: Some(program), problems, emitted, values_set }
 }

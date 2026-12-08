@@ -28,6 +28,26 @@ fn the_example_scripts_check_clean() {
 }
 
 #[test]
+fn a_ui_value_no_script_of_the_level_sets_is_an_error_in_the_level_check() {
+    let dir = std::env::temp_dir().join(format!("lumel_{}_ui_values", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hud.ui"),
+        "lumel ui 1\nscreen s\n  shown\ntext s/t\n  label \"{score} {lives} {scroe}\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("a.script"), "set_value(\"lives\", 3)\n").unwrap();
+    std::fs::write(dir.join("t.lvl"), "lumel level 1\nui hud.ui\nscript a.script\n").unwrap();
+    let out = lumel(&["check", dir.join("t.lvl").to_str().unwrap()]);
+    std::fs::remove_dir_all(&dir).ok();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains(r#""line":2,"kind":"unknown_value","error":true"#), "{stdout}");
+    assert!(stdout.contains("{scroe} is not a UI value") && !stdout.contains("{lives} is"), "{stdout}");
+    assert_eq!(stdout.matches("unknown_value").count(), 1, "{stdout}");
+}
+
+#[test]
 fn a_level_check_knows_the_events_its_scripts_send_each_other() {
     let out = lumel(&["check", "levels/playground.lvl"]);
     let stdout = String::from_utf8(out.stdout).unwrap();

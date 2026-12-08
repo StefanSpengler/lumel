@@ -167,12 +167,17 @@ impl Compiler<'_> {
                 }
             }
             "emit" => {
-                if let Some((event, _)) = text(0) {
+                if let Some((event, line)) = text(0) {
+                    if self.schema.event(&event).is_some() {
+                        let what = format!("{event} is the engine's own event; only the engine sends it");
+                        self.error(line, "engine_event", what, format!("give yours its own name, like \"my_{event}\""));
+                    }
                     self.emitted.push(event);
                 }
             }
             "set_value" => {
                 if let Some((name, line)) = text(0) {
+                    self.values_set.push(name.clone());
                     if self.schema.taken_values().contains(&name.as_str()) {
                         let what =
                             format!("{{{name}}} is already the UI's own value, so the UI would never show yours");

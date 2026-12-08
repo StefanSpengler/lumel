@@ -72,7 +72,9 @@ pub fn check(path: &str) -> Result<(), String> {
         }
         problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
         problems.extend(bound_ui_problems(&level, &files));
-        problems.extend(script_problems(&level, dir));
+        let (found, values) = script_problems(&level, dir);
+        problems.extend(found);
+        problems.extend(named_value_problems(&lines, &files, &values));
         problems.sort_by_key(|p| p.line);
         ("objects", level.objects.len(), problems)
     };
@@ -126,7 +128,8 @@ pub fn format(path: &str) -> Result<(), String> {
 /// Every problem in the level's scripts, each at the `script` line that
 /// names its file (the first one, for a file several objects share), as
 /// "FILE line N: what"; a file that can't be read is an error there.
-fn script_problems(level: &level::Level, dir: &std::path::Path) -> Vec<Problem> {
+/// Also gives back every name the scripts set with `set_value`.
+fn script_problems(level: &level::Level, dir: &std::path::Path) -> (Vec<Problem>, Vec<String>) {
     let level_line = level.script.iter().map(|s| (s.line, s.value.as_str()));
     let object_lines = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
         level::Property::Script(path) => Some((p.line, path.as_str())),
@@ -150,23 +153,61 @@ fn script_problems(level: &level::Level, dir: &std::path::Path) -> Vec<Problem> 
         texts.push((line, path, text));
     }
     // A handler for an event another of the level's scripts (or an `emit`
-    // rule) sends is known, not a typo.
-    let mut known: Vec<String> = level
-        .rules
-        .iter()
-        .filter_map(|r| match &r.value.command {
-            lumel::control::command::Command::Emit(name) => Some(name.clone()),
+    // command in the level) sends is known, not a typo.
+    use lumel::control::command::Command;
+    let object_commands = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        level::Property::On(rule) => Some(&rule.command),
+        level::Property::Do(command) => Some(command),
+        _ => None,
+    });
+    let commands = level.rules.iter().map(|r| &r.value.command).chain(object_commands);
+    let mut known: Vec<String> = commands
+        .filter_map(|c| match c {
+            Command::Emit(name) => Some(name.clone()),
             _ => None,
         })
         .collect();
+    let mut values = Vec::new();
     for (_, _, text) in &texts {
-        known.extend(script::compile_knowing("check", text, &script::host::SCHEMA, &[]).2);
+        let compiled = script::compile_knowing("check", text, &script::host::SCHEMA, &[]);
+        known.extend(compiled.emitted);
+        values.extend(compiled.values_set);
     }
     for (line, path, text) in texts {
-        let (_, problems, _) = script::compile_knowing("check", &text, &script::host::SCHEMA, &known);
-        for p in problems {
+        for p in script::compile_knowing("check", &text, &script::host::SCHEMA, &known).problems {
             let what = format!("{path} line {}: {}", p.line, p.what);
             found.push(Problem { line, kind: p.kind, what, fix: p.fix, error: p.error });
+        }
+    }
+    (found, values)
+}
+
+/// Every `{NAME}` in the level's UI labels that is neither the UI's own
+/// value nor a name one of the level's scripts sets (`set_value`): a typo,
+/// or a value nothing fills in. At the `ui` line of its file.
+fn named_value_problems(
+    lines: &[&level::Placed<String>],
+    files: &[(String, ui::UiFile)],
+    set: &[String],
+) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for (line, (_, file)) in lines.iter().zip(files) {
+        for element in &file.elements {
+            for prop in &element.props {
+                let ui::Prop::Label(text) = &prop.value else { continue };
+                for name in text.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(n, _)| n)) {
+                    if ui::VALUES.contains(&name) || set.iter().any(|s| s == name) {
+                        continue;
+                    }
+                    let what = format!("{{{name}}} is not a UI value and no script of this level sets it");
+                    let fix = format!(
+                        "use one of: {{{}}}, or set it in a script: set_value(\"{name}\", ...)",
+                        ui::VALUES.join("}, {")
+                    );
+                    let p = Problem { line: prop.line, kind: "unknown_value", what, fix, error: true };
+                    found.push(at_ui_line(line, p));
+                }
+            }
         }
     }
     found

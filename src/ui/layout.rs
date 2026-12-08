@@ -83,10 +83,22 @@ pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
         .replace("{coins_left}", &values.coins_left.to_string())
         .replace("{fps}", &values.fps.to_string())
         .replace("{text_size}", &format!("{text_size}%"));
-    for (name, text) in values.named.iter() {
-        if out.contains('{') {
-            out = out.replace(&format!("{{{name}}}"), text);
+    // Named values in one pass over the label, so a value whose text has
+    // braces in it is shown as it is, not filled in again.
+    if !values.named.is_empty() && out.contains('{') {
+        let (mut filled, mut rest) = (String::with_capacity(out.len()), out.as_str());
+        while let Some(open) = rest.find('{') {
+            filled.push_str(&rest[..open]);
+            let named = rest[open + 1..]
+                .split_once('}')
+                .and_then(|(name, after)| values.named.iter().find(|(n, _)| n == name).map(|(_, text)| (text, after)));
+            match named {
+                Some((text, after)) => (filled.push_str(text), rest = after),
+                None => (filled.push('{'), rest = &rest[open + 1..]),
+            };
         }
+        filled.push_str(rest);
+        out = filled;
     }
     out
 }
@@ -411,5 +423,9 @@ mod tests {
         let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144, named };
         assert_eq!(fill("{score} {time} {coins_left} {fps} {text_size}", &v, 150), "7 1:15 3 144 150%");
         assert_eq!(fill("{crates}/{doors}", &v, 100), "2/{doors}", "a value no script set yet stays as written");
+        // A value's text with braces in it is shown as it is, never filled in again.
+        let named = std::rc::Rc::new(vec![("a".to_string(), "{b}".to_string()), ("b".to_string(), "x".to_string())]);
+        let v = Values { named, ..v };
+        assert_eq!(fill("{a} {b} {", &v, 100), "{b} x {");
     }
 }

@@ -100,6 +100,7 @@ mod types;
 mod tests;
 
 pub use code::Program;
+pub use compiler::Compiled;
 pub use host::{Host, ObjectId, Schema};
 pub use value::Value;
 pub use vm::{RunError, Script};
@@ -134,11 +135,12 @@ impl std::fmt::Display for Problem {
 
 /// Every problem kind the check gives (errors and warnings), for the docs
 /// and the test that each one is produced.
-pub const KINDS: [&str; 33] = [
+pub const KINDS: [&str; 34] = [
     "never_equal",
     "unknown_input",
     "command",
     "taken_value",
+    "engine_event",
     "syntax",
     "habit",
     "too_deep",
@@ -173,20 +175,22 @@ pub const KINDS: [&str; 33] = [
 /// Compiles a script. The program is `None` when any problem is an error;
 /// warnings come back either way, sorted by line. `file` names it in runtime errors.
 pub fn compile(file: &str, source: &str, schema: &dyn Schema) -> (Option<Program>, Vec<Problem>) {
-    let (program, problems, _) = compile_knowing(file, source, schema, &[]);
-    (program, problems)
+    let compiled = compile_knowing(file, source, schema, &[]);
+    (compiled.program, compiled.problems)
 }
 
 /// [`compile`], where `known` are events something else emits (so their
-/// handlers aren't unknown); also gives back every event this script emits.
-pub fn compile_knowing(file: &str, source: &str, schema: &dyn Schema, known: &[String]) -> compiler::Compiled {
+/// handlers aren't unknown); also gives back every event this script emits
+/// and every name it sets with `set_value`.
+pub fn compile_knowing(file: &str, source: &str, schema: &dyn Schema, known: &[String]) -> Compiled {
+    let failed = |p| Compiled { program: None, problems: vec![p], emitted: Vec::new(), values_set: Vec::new() };
     let tokens = match lexer::lex(source) {
         Ok(t) => t,
-        Err(p) => return (None, vec![p], Vec::new()),
+        Err(p) => return failed(p),
     };
     let block = match parser::parse(tokens) {
         Ok(b) => b,
-        Err(p) => return (None, vec![p], Vec::new()),
+        Err(p) => return failed(p),
     };
     compiler::compile(file, &block, schema, known)
 }
