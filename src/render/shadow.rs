@@ -1,43 +1,31 @@
-//! Sun shadows with a shadow map: draw the scene's depth as seen from the sun
-//! (parallel rays, depth only), then for a lit pixel check whether something
-//! nearer to the sun covers it. Lookups read 4x4 texels weighted like a 3x3
-//! box, which gives soft edges.
+//! A shadow map: the depth of what casts shadows as seen from a light
+//! (depth only), then for a lit pixel a check whether something nearer to
+//! the light covers it. The sun's zones (`sun_shadows`, `cascades`) and the
+//! spots' tiles (`spot_shadows`) are each one.
 //!
-//! The sun's view is the shadow box that `Environment::shadow_view` and
-//! `Environment::in_shadow_box` define. Casters outside the box cast no shadow.
+//! Lookups read 4x4 texels weighted like a 3x3 box, which gives soft edges;
+//! a zone that needs a softer edge widens that box ([`ShadowMap::sample_wide`]).
 //! A caster with a lighter shadow (`shadow-opacity`) writes only some
-//! texels of a fixed 3x3 pattern (`translucent`), which the lookup's filter
-//! averages exactly.
+//! texels of a fixed 3x3 pattern (`translucent`), which a 3-texel box
+//! averages exactly, and so does any box widened from it.
 
+use super::cascades::{BOX, MAX_WIDEN};
 use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::raster;
 use super::target::{split_bands, Bins};
 use crate::math::{floor, Mat4, Vec3, Vec4};
-use crate::scene::{Environment, Scene, SHADOW_CELLS, SHADOW_DEPTH_RANGE};
+use crate::scene::SHADOW_CELLS;
 
-/// Side length of the shadow map in pixels.
-pub const SHADOW_MAP_SIZE: usize = 2048;
-/// Lookups start this far (world units) off the surface, so surfaces don't shadow themselves.
-const NORMAL_OFFSET: f32 = 0.05;
-/// Depth tolerance in world units, for the same reason.
-const DEPTH_BIAS: f32 = 0.03;
-
-/// World to shadow-map clip space for `env`'s shadow box, and `DEPTH_BIAS`
-/// in depth-buffer units. The GPU renderer uses the same two numbers.
-pub(crate) fn sun_projection(env: &Environment) -> (Mat4, f32) {
-    let (r, range) = (env.shadow_radius, env.shadow_radius * SHADOW_DEPTH_RANGE);
-    (Mat4::orthographic(-r, r, -r, r, 0.0, range) * env.shadow_view(), DEPTH_BIAS / range)
-}
+/// Texels a widened filter reads along each side, at most.
+const WIDE_TAPS: usize = (BOX + MAX_WIDEN) as usize + 1;
 
 pub struct ShadowMap {
     size: usize,
     depth: Vec<f32>,
     /// World to shadow-map clip space.
     light_vp: Mat4,
-    /// `DEPTH_BIAS` converted to depth-buffer units.
-    bias: f32,
     geometry: TriangleList,
     /// Per row, the columns `start..end` the last build may have drawn into.
     /// Everything outside them is still infinitely far.
@@ -52,24 +40,14 @@ impl ShadowMap {
             size,
             depth: vec![f32::INFINITY; size * size],
             light_vp: Mat4::IDENTITY,
-            bias: 0.0,
             geometry: TriangleList::default(),
             dirty: vec![(0, 0); size],
             bins: Bins::default(),
         }
     }
 
-    /// Renders the depth of every shadow-casting object as seen from the sun.
-    /// `models` holds each object's model matrix, in `scene.objects` order.
-    pub fn build(&mut self, scene: &Scene, models: &[Mat4], threads: usize) {
-        let (light_vp, bias) = sun_projection(&scene.env);
-        self.bias = bias;
-        let add = |geometry: &mut TriangleList| geometry.add_scene(scene, models, |o| o.shadow_cells() > 0);
-        self.draw(light_vp, threads, add, |i| scene.objects[i].shadow_cells());
-    }
-
     /// Renders the depth of what `add` puts into the geometry, as seen
-    /// through `light_vp` (spot shadows draw their tiles with this too). A
+    /// through `light_vp` (the sun's zones and the spot tiles). A
     /// triangle of object `i` writes only the texels its `cells(i)` of 9
     /// cover (`translucent::covers`; 9: all of them).
     pub(super) fn draw(
@@ -112,15 +90,45 @@ impl ShadowMap {
         });
     }
 
-    /// How much sun reaches `world` (0 = fully shadowed, 1 = fully lit).
-    /// `normal` is the surface's unit normal. Points outside the map are lit.
-    pub fn sample(&self, world: Vec3, normal: Vec3) -> f32 {
-        let p = self.light_vp.transform(Vec4::point(world + normal * NORMAL_OFFSET));
+    /// Where `world` moved `offset` metres along its unit `normal` lands:
+    /// map pixel (u, v) and depth, or `None` off the map (lit).
+    fn project(&self, world: Vec3, normal: Vec3, offset: f32) -> Option<(f32, f32, f32)> {
+        let p = self.light_vp.transform(Vec4::point(world + normal * offset));
         let size = self.size as f32;
         let (u, v, depth) = ((p.x + 1.0) * 0.5 * size, (1.0 - p.y) * 0.5 * size, p.z * 0.5 + 0.5);
-        if !(0.0..size).contains(&u) || !(0.0..size).contains(&v) || depth > 1.0 {
-            return 1.0;
+        // A NaN depth is not beyond the map (as in `sample4`).
+        let on = (0.0..size).contains(&u) && (0.0..size).contains(&v) && (depth <= 1.0 || depth.is_nan());
+        on.then_some((u, v, depth))
+    }
+
+    /// The widened lookup: a 3-texel box blurred by a `widen`-texel box
+    /// (above 0, at most `MAX_WIDEN`), each texel weighted by how much of
+    /// that kernel it covers, for `world` moved `offset` along `normal` and
+    /// `bias` off its depth. 0 shadowed to 1 lit; off the map lit.
+    pub fn sample_wide(&self, world: Vec3, normal: Vec3, (offset, bias): (f32, f32), widen: f32) -> f32 {
+        let Some((u, v, depth)) = self.project(world, normal, offset) else { return 1.0 };
+        let half = (BOX + widen) * 0.5;
+        let (x0, y0) = (floor(u - half), floor(v - half));
+        let (wx, nx) = wide_weights(u, x0, floor(u + half), widen);
+        let (wy, ny) = wide_weights(v, y0, floor(v + half), widen);
+        let (x0, y0, last) = (x0 as isize, y0 as isize, self.size as isize - 1);
+        let test = depth - bias;
+        let mut lit = 0.0;
+        for (j, weight_y) in wy[..ny].iter().enumerate() {
+            let y = (y0 + j as isize).clamp(0, last) as usize;
+            for (i, weight_x) in wx[..nx].iter().enumerate() {
+                let x = (x0 + i as isize).clamp(0, last) as usize;
+                lit += if test <= self.depth[y * self.size + x] { weight_x * weight_y } else { 0.0 };
+            }
         }
+        lit
+    }
+
+    /// How much light reaches `world` (0 = fully shadowed, 1 = fully lit):
+    /// the 3x3 box lookup, `world` moved `offset` along its unit `normal`
+    /// and `bias` (depth-buffer units) off its depth. Points outside the map are lit.
+    pub fn sample(&self, world: Vec3, normal: Vec3, (offset, bias): (f32, f32)) -> f32 {
+        let Some((u, v, depth)) = self.project(world, normal, offset) else { return 1.0 };
         // Test the 4x4 texels around the point, each weighted by how much of
         // a 3x3-texel box centred on the point it covers.
         let (fx, fy) = (u - 0.5, v - 0.5);
@@ -128,7 +136,7 @@ impl ShadowMap {
         let (tx, ty) = (fx - floor_x, fy - floor_y);
         let (wx, wy) = ([1.0 - tx, 1.0, 1.0, tx], [1.0 - ty, 1.0, 1.0, ty]);
         let (x0, y0, last) = (floor_x as isize - 1, floor_y as isize - 1, self.size as isize - 1);
-        let test = depth - self.bias;
+        let test = depth - bias;
         // Taps that fail add 0.0, which leaves the sum unchanged, so the
         // result is the same as adding only the passing ones, without branches.
         let mut lit = 0.0;
@@ -155,8 +163,8 @@ impl ShadowMap {
     }
 
     /// [`ShadowMap::sample`] for four points at once, bit for bit the same per lane.
-    pub fn sample4(&self, world: Vec3x4, normal: Vec3x4) -> F4 {
-        let p = world + normal * F4::splat(NORMAL_OFFSET);
+    pub fn sample4(&self, world: Vec3x4, normal: Vec3x4, (offset, bias): (f32, f32)) -> F4 {
+        let p = world + normal * F4::splat(offset);
         // Mat4::transform of a point: each row's x, y, z terms in order, then w = 1.
         let row = |r: &[f32; 4]| {
             F4::splat(r[0]) * p.x + F4::splat(r[1]) * p.y + F4::splat(r[2]) * p.z + F4::splat(r[3]) * F4::splat(1.0)
@@ -195,7 +203,7 @@ impl ShadowMap {
         }
         let (tx, ty) = (F4::new(tx), F4::new(ty));
         let (wx, wy) = ([one - tx, one, one, tx], [one - ty, one, one, ty]);
-        let test = F4::new(depth) - F4::splat(self.bias);
+        let test = F4::new(depth) - F4::splat(bias);
         // As in `sample`: failing taps add 0.0, which changes nothing.
         let (zero, mut lit) = (F4::splat(0.0), F4::splat(0.0));
         for (j, weight_y) in wy.iter().enumerate() {
@@ -248,109 +256,35 @@ impl ShadowMap {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::mesh::Mesh;
-    use crate::scene::{Material, Object};
-
-    /// A 2x2x2 box floating above a floor, with the sun almost straight up.
-    fn box_over_floor() -> (Scene, Vec<Mat4>) {
-        let mut scene = Scene::default();
-        scene.env.sun_dir = Vec3::new(0.0, 1.0, 0.1).normalize();
-        let cube = scene.add_mesh(Mesh::cube(2.0));
-        let floor = scene.add_mesh(Mesh::grid(10.0, 4));
-        scene.add(Object::new(cube, Material::matte(Vec3::ONE)).at(0.0, 2.0, 0.0).spinning(0.0, 1.0, 0.0));
-        scene.add(Object::new(floor, Material::matte(Vec3::ONE)).no_shadow());
-        let models = scene.objects.iter().map(|o| o.model_matrix(0.3)).collect();
-        (scene, models)
+/// One axis of the widened filter: the weights of the texels from `first`
+/// to `last` (whole map pixels) for a lookup at `at`, and how many there are.
+fn wide_weights(at: f32, first: f32, last: f32, widen: f32) -> ([f32; WIDE_TAPS], usize) {
+    let mut weights = [0.0; WIDE_TAPS];
+    let n = ((last - first) as usize + 1).min(WIDE_TAPS);
+    for (k, w) in weights[..n].iter_mut().enumerate() {
+        let edge = first + k as f32 - at;
+        *w = kernel_below(edge + 1.0, widen) - kernel_below(edge, widen);
     }
+    (weights, n)
+}
 
-    #[test]
-    fn ground_under_a_box_is_shadowed_and_open_ground_is_lit() {
-        let (scene, models) = box_over_floor();
-        let mut map = ShadowMap::new(256);
-        map.build(&scene, &models, 2);
-        assert!(map.sample(Vec3::ZERO, Vec3::UP) < 0.1, "under the box");
-        assert!(map.sample(Vec3::new(6.0, 0.0, 6.0), Vec3::UP) > 0.9, "open ground");
-        assert!(map.sample(Vec3::new(0.0, 3.0, 0.0), Vec3::UP) > 0.9, "top of the box itself");
-    }
-
-    /// The plain lookup: every tap clamped, `f32::floor`, branches.
-    fn reference_sample(map: &ShadowMap, world: Vec3, normal: Vec3) -> f32 {
-        let p = map.light_vp.transform(Vec4::point(world + normal * NORMAL_OFFSET));
-        let size = map.size as f32;
-        let (u, v, depth) = ((p.x + 1.0) * 0.5 * size, (1.0 - p.y) * 0.5 * size, p.z * 0.5 + 0.5);
-        if !(0.0..size).contains(&u) || !(0.0..size).contains(&v) || depth > 1.0 {
-            return 1.0;
-        }
-        let (fx, fy) = (u - 0.5, v - 0.5);
-        let (tx, ty) = (fx - fx.floor(), fy - fy.floor());
-        let (wx, wy) = ([1.0 - tx, 1.0, 1.0, tx], [1.0 - ty, 1.0, 1.0, ty]);
-        let (x0, y0, last) = (fx.floor() as isize - 1, fy.floor() as isize - 1, map.size as isize - 1);
-        let mut lit = 0.0;
-        for (j, weight_y) in wy.iter().enumerate() {
-            let y = (y0 + j as isize).clamp(0, last) as usize;
-            for (i, weight_x) in wx.iter().enumerate() {
-                let x = (x0 + i as isize).clamp(0, last) as usize;
-                if depth - map.bias <= map.depth[y * map.size + x] {
-                    lit += weight_x * weight_y;
-                }
-            }
-        }
-        lit / 9.0
-    }
-
-    #[test]
-    fn lookups_match_the_plain_version_bit_for_bit() {
-        let (scene, models) = box_over_floor();
-        let mut map = ShadowMap::new(64);
-        map.build(&scene, &models, 3);
-        // A grid over the whole shadow box and past its border, at several heights.
-        let r = scene.env.shadow_radius * 1.1;
-        let mut checked = 0;
-        for i in 0..=80 {
-            for j in 0..=80 {
-                for y in [0.0, 1.0, 2.9] {
-                    let p = Vec3::new(-r + 2.0 * r * i as f32 / 80.0, y, -r + 2.0 * r * j as f32 / 80.0);
-                    let n = Vec3::new(0.3, 0.9, 0.1).normalize();
-                    let want = reference_sample(&map, p, n);
-                    assert_eq!(map.sample(p, n).to_bits(), want.to_bits(), "at {p:?}");
-                    // The four-lane lookup, with this point in each lane in turn.
-                    let k = checked % 4;
-                    let mut points = [Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, Vec3::new(-30.0, 0.0, 0.0), p];
-                    points.swap(k, 3);
-                    let four = map.sample4(Vec3x4::new(points), Vec3x4::splat(n)).to_array();
-                    assert_eq!(four[k].to_bits(), want.to_bits(), "four lanes at {p:?}");
-                    checked += 1;
-                }
-            }
-        }
-        assert_eq!(checked, 81 * 81 * 3);
-    }
-
-    #[test]
-    fn rebuilding_leaves_nothing_of_the_last_build_behind() {
-        let (scene, models) = box_over_floor();
-        let mut fresh = ShadowMap::new(128);
-        fresh.build(&scene, &models, 3);
-        // Earlier builds with the box elsewhere and other thread counts.
-        let mut reused = ShadowMap::new(128);
-        for (shift, threads) in [(-4.0, 1), (3.0, 7), (0.5, 2)] {
-            let moved: Vec<Mat4> =
-                models.iter().map(|m| Mat4::translation(Vec3::new(shift, 0.0, shift)) * *m).collect();
-            reused.build(&scene, &moved, threads);
-        }
-        reused.build(&scene, &models, 5);
-        assert!(fresh.depth.iter().zip(&reused.depth).all(|(a, b)| a.to_bits() == b.to_bits()));
-    }
-
-    #[test]
-    fn same_map_for_any_thread_count() {
-        let (scene, models) = box_over_floor();
-        let (mut one, mut many) = (ShadowMap::new(128), ShadowMap::new(128));
-        one.build(&scene, &models, 1);
-        many.build(&scene, &models, 5);
-        assert_eq!(one.depth, many.depth);
+/// The share of the widened kernel (a 3-texel box blurred by a
+/// `widen`-texel box, `widen` above 0 and at most 3) left of `x` texels from its centre.
+fn kernel_below(x: f32, widen: f32) -> f32 {
+    let (outer, inner) = ((BOX + widen) * 0.5, (BOX - widen) * 0.5);
+    if x <= -outer {
+        0.0
+    } else if x < -inner {
+        (x + outer) * (x + outer) / (2.0 * BOX * widen)
+    } else if x <= inner {
+        (x + BOX * 0.5) / BOX
+    } else if x < outer {
+        1.0 - (outer - x) * (outer - x) / (2.0 * BOX * widen)
+    } else {
+        1.0
     }
 }
+
+#[cfg(test)]
+#[path = "shadow_tests.rs"]
+mod tests;

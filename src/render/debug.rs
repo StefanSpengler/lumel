@@ -25,7 +25,17 @@ pub enum View {
     Shadow,
     /// Every object in a flat color of its own (the same colors as the boxes overlay).
     Objects,
+    /// Which sun shadow zone each pixel reads (`cascades`): red, green, blue,
+    /// yellow from near to far, mixed in a blend band, gray past the shadow
+    /// distance; darker where the sun doesn't reach.
+    Cascades,
 }
+
+/// The cascades view's color of each zone, near to far.
+const ZONES: [Vec3; 4] =
+    [Vec3::new(1.0, 0.3, 0.3), Vec3::new(0.3, 1.0, 0.3), Vec3::new(0.3, 0.45, 1.0), Vec3::new(1.0, 0.9, 0.25)];
+/// The cascades view's gray past the shadow distance (and with sun shadows off).
+const NO_ZONE: Vec3 = Vec3::new(0.5, 0.5, 0.5);
 
 /// Distance (meters) at which the depth view is mid gray.
 const DEPTH_HALF_GRAY: f32 = 10.0;
@@ -33,7 +43,7 @@ const DEPTH_HALF_GRAY: f32 = 10.0;
 const FACING_AWAY: u32 = 0x1a2a55;
 
 impl View {
-    pub const ALL: [View; 5] = [View::Lit, View::Depth, View::Normals, View::Shadow, View::Objects];
+    pub const ALL: [View; 6] = [View::Lit, View::Depth, View::Normals, View::Shadow, View::Objects, View::Cascades];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -42,6 +52,7 @@ impl View {
             View::Normals => "normals",
             View::Shadow => "shadow",
             View::Objects => "objects",
+            View::Cascades => "cascades",
         }
     }
 
@@ -71,6 +82,14 @@ pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> 
             } else {
                 gray(ctx.shadow.map_or(1.0, |s| s.sample(frag.world, n)))
             }
+        }
+        View::Cascades => {
+            let n = frag.normal.normalize();
+            let facing = n.dot(ctx.env.sun_dir) > 0.0 && ctx.env.sun_color != Vec3::ZERO;
+            let lit = if facing { ctx.shadow.map_or(1.0, |s| s.sample(frag.world, n)) } else { 0.0 };
+            let zone = ctx.shadow.and_then(|s| s.zones().pick(s.zones().depth(frag.world)));
+            let c = zone.map_or(NO_ZONE, |(i, t)| ZONES[i].lerp(ZONES[(i + 1).min(3)], t));
+            rgb(c * (0.4 + 0.6 * lit))
         }
         View::Lit | View::Objects => object_color(object),
     }
@@ -167,6 +186,24 @@ mod tests {
         assert_eq!(color(View::Shadow, &ctx(&env), &away, 0), FACING_AWAY);
         let off = Environment { sun_color: Vec3::ZERO, ..env };
         assert_eq!(color(View::Shadow, &ctx(&off), &lit, 0), 0x000000, "the sun is off: no sun");
+    }
+
+    #[test]
+    fn the_cascades_view_colors_each_zone_and_grays_past_the_distance() {
+        use crate::render::sun_shadows::SunShadows;
+        let scene = crate::scene::Scene::default();
+        let mut sun = SunShadows::default();
+        let camera = crate::camera::Camera::new(Vec3::ZERO);
+        sun.build(&scene, &[], (&camera, 16.0 / 9.0), 1);
+        let env = Environment::default();
+        let zoned = ShadeContext { shadow: Some(&sun), eye: Vec3::ZERO, ..ctx(&env) };
+        let at = |z: f32| Fragment { world: Vec3::new(0.0, 0.0, -z), normal: env.sun_dir };
+        assert_eq!(color(View::Cascades, &zoned, &at(2.0), 0), rgb(ZONES[0]), "near: the first zone, lit");
+        assert_eq!(color(View::Cascades, &zoned, &at(100.0), 0), rgb(ZONES[3]));
+        assert_eq!(color(View::Cascades, &zoned, &at(200.0), 0), rgb(NO_ZONE), "past the distance");
+        let away = Fragment { normal: -env.sun_dir, ..at(2.0) };
+        assert_eq!(color(View::Cascades, &zoned, &away, 0), rgb(ZONES[0] * 0.4), "no sun: darker");
+        assert_eq!(color(View::Cascades, &ctx(&env), &at(2.0), 0), rgb(NO_ZONE), "sun shadows off");
     }
 
     #[test]

@@ -125,11 +125,10 @@ const STRESS_SPACING: f32 = 4.0;
 /// 4 m apart with a little jitter, on a checkered floor. About three in
 /// eight spin. Laid out from a hash of each object's number, so the same count
 /// always gives the same world. 10,000 objects cover 400 x 400 m: from the
-/// default camera most of them are behind it, beside it or lost in the fog,
-/// and only the middle 60 x 60 m lies in the sun's shadow box.
+/// default camera most of them are behind it, beside it or lost in the fog;
+/// sun shadows reach 150 m along its view (`shadow-distance`).
 pub fn build_stress(objects: usize) -> Scene {
     let mut s = Scene::default();
-    s.env.shadow_radius = 30.0;
     let cube = s.add_mesh(Mesh::cube(1.0));
     let ball = s.add_mesh(Mesh::uv_sphere(1.0, 10, 20));
     let ring = s.add_mesh(Mesh::torus(0.6, 0.22, 20, 10));
@@ -317,8 +316,6 @@ mod tests {
         assert_eq!(a.meshes().len(), 4, "a few meshes shared by every object");
         let spinning = a.objects.iter().filter(|o| o.spin != Vec3::ZERO).count();
         assert!((600..900).contains(&spinning), "about three in eight spin: {spinning}");
-        let in_shadow_box = (0..2_000).filter(|&i| a.env.in_shadow_box(a.object_bounds(i, 0.0).unwrap().center()));
-        assert!(in_shadow_box.count() < 1_000, "much of the world lies outside the sun's shadow box");
     }
 
     #[test]

@@ -74,10 +74,15 @@ impl TriangleList {
     /// Adds every object of `scene` that `include` accepts. `models` holds each
     /// object's model matrix, in `scene.objects` order.
     pub fn add_scene(&mut self, scene: &Scene, models: &[Mat4], include: impl Fn(&Object) -> bool) {
+        self.add_where(scene, models, |index| include(&scene.objects[index]));
+    }
+
+    /// [`TriangleList::add_scene`] for the objects whose index `include` accepts.
+    pub fn add_where(&mut self, scene: &Scene, models: &[Mat4], include: impl Fn(usize) -> bool) {
         assert_eq!(models.len(), scene.objects.len(), "need one model matrix per object");
         // The card's order: on equal depths the first drawn wins on both.
         for index in scene.draw_order() {
-            if include(&scene.objects[index]) {
+            if include(index) {
                 self.add_object(scene, &models[index], index);
             }
         }

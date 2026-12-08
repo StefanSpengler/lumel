@@ -4,13 +4,14 @@
 //! One frame, `Renderer::render(scene, camera, time)`, in order (each step is
 //! its own module):
 //! 1. the model matrix of every object at `time`
-//! 2. `shadow`: if shadows are on, the sun's view becomes a `TriangleList`,
-//!    filled depth-only into the shadow map, one band per task; then
-//!    `lights::place` puts the point lights and spotlights where they are
+//! 2. `lights::place` puts the point lights and spotlights where they are
 //!    (only in a scene that has some), `spot_shadows` draws the tiles of
 //!    shadowed spots whose view changed, and per camera `clusters` lists
 //!    which of them each part of its view shades (`shading` adds them up)
-//! 3. `geometry`: the camera's `TriangleList`. Clipping, culling and
+//! 3. per camera, if shadows are on, the sun's zones (`cascades` plans
+//!    them, `sun_shadows` draws them): each zone's view becomes a
+//!    `TriangleList`, filled depth-only into its `shadow` map, one band per
+//!    task. Then `geometry`: the camera's `TriangleList`. Clipping, culling and
 //!    projection happen once here, not per band
 //! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
 //!    (`parallel`, `target`): clear depth, `raster::fill_quads` every
@@ -84,13 +85,19 @@
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
-//! - `shadow.rs`: ShadowMap: build from the sun, soft lookup (four lanes);
-//!   clears only the columns the last build drew into
+//! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
+//!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
+//!   `cascades_tests.rs`
+//! - `sun_shadows.rs`: SunShadows: a map per zone, the lookup that picks,
+//!   blends and fades (four lanes)
+//! - `shadow.rs`: ShadowMap: depth from a light, soft lookup (four lanes),
+//!   the widened lookup; clears only the columns the last build drew into;
+//!   `shadow_tests.rs`
 //! - `spot_shadows.rs`: SpotShadows: a 512x512 tile per shadowed spot (up to
 //!   8), plan (which spot gets which tile, its view, casters and key), drawn
 //!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
-//! - `debug.rs`: View (lit, depth, normals, shadow, objects): debug pixel colors, object palette
+//! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades): debug pixel colors, object palette
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
 //! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
 //! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
@@ -138,11 +145,12 @@
 //! # When it looks wrong
 //!
 //! - Stripes on lit surfaces (shadow acne) or shadows floating off objects:
-//!   tune `NORMAL_OFFSET` and `DEPTH_BIAS` in `shadow.rs`.
-//! - Something casts no shadow: it is outside the shadow box (`doctor` says
-//!   `outside_shadow_area`; see `scene::environment`).
+//!   tune `NORMAL_OFFSET` and `DEPTH_BIAS` in `cascades.rs` (in filter widths).
+//! - Something casts no shadow: it is past `shadow-distance` along the
+//!   camera's view; `--view cascades` shows which zone each pixel reads.
 //! - A shape is invisible: see the `mesh` module.
 
+pub(crate) mod cascades;
 pub(crate) mod clusters;
 pub(crate) mod debug;
 pub mod film;
@@ -162,6 +170,7 @@ pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod sky;
 pub(crate) mod spot_shadows;
+pub(crate) mod sun_shadows;
 pub(crate) mod surface;
 pub(crate) mod target;
 pub(crate) mod tone;
@@ -180,9 +189,9 @@ use crate::text::{Glyphs, TextDraw};
 use geometry::{Cull, TriangleList};
 use lanes::Vec3x4;
 use shading::ShadeContext;
-use shadow::ShadowMap;
 use std::ops::AddAssign;
 use std::time::Instant;
+use sun_shadows::SunShadows;
 use target::{Bins, Framebuffer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,7 +255,8 @@ pub struct Renderer {
     pub settings: RenderSettings,
     frame: Framebuffer,
     output: Vec<u32>,
-    shadow: ShadowMap,
+    /// The sun's shadow zones of the camera being drawn (`sun_shadows`).
+    sun: SunShadows,
     geometry: TriangleList,
     bins: Bins,
     /// A pane smaller than the window draws here first (`panes`).
@@ -275,7 +285,7 @@ impl Renderer {
             settings,
             frame: Framebuffer::new(width, height),
             output: vec![0; width * height],
-            shadow: ShadowMap::new(shadow::SHADOW_MAP_SIZE),
+            sun: SunShadows::default(),
             geometry,
             bins: Bins::default(),
             panes: Vec::new(),
@@ -316,17 +326,13 @@ impl Renderer {
         self.render_panes(scene, &[Pane::full(*camera)], time)
     }
 
-    /// Model matrices, then the sun's shadow map (if on): the part of a frame
-    /// every camera in it shares.
+    /// Model matrices, then the spot shadow tiles: the part of a frame
+    /// every camera in it shares (the sun's zones follow each camera: `panes`).
     fn begin_frame(&mut self, scene: &Scene, time: f32) -> Vec<Mat4> {
         debug_assert!((scene.env.sun_dir.length() - 1.0).abs() < 1e-3, "Environment::sun_dir must be normalized");
         // 1. Model matrices.
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
-        // 2. Shadows.
-        if self.sun_shadows(scene) {
-            self.shadow.build(scene, &models, self.settings.threads.max(1));
-        }
-        // Point lights and spotlights (none in most scenes: nothing to do),
+        // 2. Point lights and spotlights (none in most scenes: nothing to do),
         // and the tiles of the spots that cast shadows.
         lights::place(scene, time, &mut self.lamps);
         if self.settings.shadows && !self.lamps.is_empty() {
@@ -335,7 +341,7 @@ impl Renderer {
         models
     }
 
-    /// Whether the sun's shadow map is drawn: shadows on, and the scene's sun casting them.
+    /// Whether the sun's shadow maps are drawn: shadows on, and the scene's sun casting them.
     pub(crate) fn sun_shadows(&self, scene: &Scene) -> bool {
         self.settings.shadows && scene.env.sun_shadows
     }
@@ -353,7 +359,7 @@ pub(crate) struct Target<'a> {
 pub(crate) struct Work<'a> {
     geometry: &'a mut TriangleList,
     bins: &'a mut Bins,
-    shadow: Option<&'a ShadowMap>,
+    shadow: Option<&'a SunShadows>,
     settings: RenderSettings,
     /// The frame's lights, and the grid that lists them per cluster of this view.
     lamps: &'a [lights::Lamp],
@@ -494,17 +500,17 @@ impl Renderer {
     pub fn inspect_pane(&mut self, scene: &Scene, pane: &Pane, time: f32) -> Inspection {
         let threads = self.settings.threads.max(1);
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
-        let shadow = if self.sun_shadows(scene) {
-            self.shadow.build(scene, &models, threads);
-            Some(&self.shadow)
-        } else {
-            None
-        };
         let (full_w, full_h) = (self.frame.width, self.frame.height);
         // A viewport with no whole pixel draws nothing, so it sees nothing (one empty pixel).
         let area = pane.viewport.pixels(full_w, full_h);
         let [x, y, width, height] = area.unwrap_or([0, 0, 1, 1]);
         let camera = &pane.camera;
+        let shadow = if self.sun_shadows(scene) {
+            self.sun.build(scene, &models, (camera, width as f32 / height as f32), threads);
+            Some(&self.sun)
+        } else {
+            None
+        };
         let view_proj = camera.projection(width as f32 / height as f32) * camera.view();
         self.geometry.begin(view_proj, width, height, Cull::Back);
         if area.is_some() {

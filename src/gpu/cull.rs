@@ -1,7 +1,7 @@
 //! Culling: telling which objects can't show up in a pass. Each object is
 //! wrapped in a sphere, and the sphere is tested against the six planes of
-//! the pass's view volume (the camera's for the scene, the sun's shadow box
-//! for shadows). Only objects wholly outside are skipped, and the card would
+//! the pass's view volume (the camera's for the scene; the sun's zones cull
+//! with `cascades::Zones::touches`). Only objects wholly outside are skipped, and the card would
 //! clip all of their triangles away anyway, so culling never changes the picture.
 
 use crate::math::{Mat4, Vec3};
@@ -70,15 +70,25 @@ mod tests {
     }
 
     #[test]
-    fn the_shadow_box_keeps_casters_inside_it() {
+    fn a_sun_zone_keeps_what_its_volume_keeps() {
+        // `Zones::touches` (what the shadow passes cull with) against the
+        // planes of each zone's own matrix: no sphere the volume holds is culled.
         let env = Environment::default();
-        let (light_vp, _) = crate::render::shadow::sun_projection(&env);
-        let f = Frustum::new(&light_vp);
-        let side = env.sun_dir.cross(Vec3::UP).normalize();
-        let r = env.shadow_radius;
-        assert!(f.touches(Vec3::ZERO, 0.1));
-        assert!(f.touches(side * (r + 0.9), 1.0) && !f.touches(side * (r + 1.1), 1.0));
-        assert!(f.touches(env.sun_dir * (2.0 * r + 0.9), 1.0) && !f.touches(env.sun_dir * (2.0 * r + 1.1), 1.0));
+        let camera = Camera::new(Vec3::new(5.0, 3.0, 2.0)).looking_at(Vec3::new(-20.0, 0.0, -30.0));
+        let zones = crate::render::cascades::Zones::plan(&env, &camera, 16.0 / 9.0);
+        let mut kept = 0;
+        for (i, c) in zones.cascades[..zones.count].iter().enumerate() {
+            let f = Frustum::new(&c.light_vp);
+            for k in 0..4000 {
+                let t = k as f32;
+                let p = Vec3::new((t * 0.37).sin() * 160.0, (t * 0.11).cos() * 60.0, (t * 0.23).sin() * 160.0);
+                if f.touches(p, 1.5) {
+                    assert!(zones.touches(i, p, 1.5), "zone {i} culls {p:?}, which its volume holds");
+                    kept += 1;
+                }
+            }
+        }
+        assert!(kept > 500, "{kept}");
     }
 
     #[test]

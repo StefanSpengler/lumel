@@ -6,16 +6,14 @@
 //! Files: `mod.rs` (Scene with its textures as `Vec<Arc<Texture>>`, Object
 //! with its name, MeshId, object_bounds, label, find), `material.rs`
 //! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
-//! Missing; Checker), `environment.rs` (sun, sky, fog, the shadow box:
-//! shadow_view, in_shadow_box), `light.rs` (Light: point lights and
+//! Missing; Checker), `environment.rs` (sun, sky, fog, how far the sun's
+//! shadows reach: `shadow_distance` and its zones), `light.rs` (Light: point lights and
 //! spotlights, placed in the world or on a drawn object; the caps),
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
 //! after it that follows it, `dressed` materials).
 //!
-//! Something that casts no shadow is outside the shadow box (`doctor` says
-//! `outside_shadow_area`): see `shadow_center`, `shadow_radius`,
-//! `SHADOW_LIGHT_DISTANCE` and `SHADOW_DEPTH_RANGE` in `environment.rs`. A
-//! bigger radius covers more but makes shadows blurrier.
+//! Sun shadows follow the camera: whatever lies within `shadow_distance`
+//! of it along its view casts and gets them (`render::cascades`).
 //!
 //! # How to add a material property
 //!
@@ -38,9 +36,7 @@ mod light;
 mod material;
 mod model;
 
-pub use environment::{
-    Environment, AMBIENT_FILL, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE, SUN_BRIGHTNESS, SUN_COLOR,
-};
+pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use material::{Checker, Material, Pattern, TextureUse};
 pub use model::dressed;
@@ -452,6 +448,11 @@ impl Scene {
     pub fn object_bounds(&self, index: usize, time: f32) -> Option<Aabb> {
         let object = &self.objects[index];
         self.mesh_bounds[object.mesh.index()].map(|b| b.transformed(&object.model_matrix(time)))
+    }
+
+    /// [`Scene::object_bounds`] with the object's model matrix already worked out.
+    pub fn placed_bounds(&self, index: usize, model: &Mat4) -> Option<Aabb> {
+        self.mesh_bounds[self.objects[index].mesh.index()].map(|b| b.transformed(model))
     }
 
     /// What to call object `index` in reports: its name, or "object N".

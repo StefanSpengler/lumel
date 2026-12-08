@@ -149,13 +149,16 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
 
 #[test]
 fn a_big_world_keeps_stderr_short_but_counts_every_warning() {
-    // 2,000 stress objects: most lie outside the sun's shadow box, each one a warning.
+    // 2,000 stress objects seen from 2 km: all beyond the camera's far limit, each one a warning.
     let path = TempFile::new("crowd.png");
-    let out = lumel(&["shot", path.path(), "--size", "32x18", "--scene", "stress", "--objects", "2000"]);
+    let far = ["--camera", "0,10,2000", "--look", "0,0,0"];
+    let out = lumel(
+        &[&["shot", path.path(), "--size", "32x18", "--scene", "stress", "--objects", "2000"][..], &far].concat(),
+    );
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.lines().count() <= 20, "{} lines on stderr", stderr.lines().count());
-    let summary = stderr.lines().find(|l| l.contains("more outside_shadow_area warnings")).expect("a summary line");
+    let summary = stderr.lines().find(|l| l.contains("more too_far warnings")).expect("a summary line");
     let more: usize = summary.split_whitespace().nth(3).unwrap().parse().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     let count: usize = stdout.split(r#""warnings":"#).nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
@@ -734,7 +737,7 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     assert!(stdout.contains(r#""lights":{"in_view":5,"left_out":0,"full_clusters":0}"#), "{stdout}");
     let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70},{"name":"hall light","light":1.05}]"#;
     assert!(stdout.contains(reach), "the floor in the doorway's light is reached by three lights: {stdout}");
-    let props = r#""scene_properties":{"sun":"off","sun-angle":"-131.11209 40.341747","sun-color":"1 0.9 0.76","sun-brightness":"1.6","sun-shadows":"on","ambient-color":"0.7 0.8 1","ambient-brightness":"0.25","sky-color":"0.06 0.16 0.5","horizon-color":"0.45 0.56 0.74","ground-color":"0.24 0.2 0.16","fog-density":"0"}"#;
+    let props = r#""scene_properties":{"sun":"off","sun-angle":"-131.11209 40.341747","sun-color":"1 0.9 0.76","sun-brightness":"1.6","sun-shadows":"on","shadow-distance":"150","shadow-cascades":"4","shadow-split":"0.5","shadow-fade":"0.1","shadow-softness":"0.05","shadow-resolution":"2048","ambient-color":"0.7 0.8 1","ambient-brightness":"0.25","sky-color":"0.06 0.16 0.5","horizon-color":"0.45 0.56 0.74","ground-color":"0.24 0.2 0.16","fog-density":"0"}"#;
     assert!(stdout.contains(props), "inspect lists the scene's properties, defaults too: {stdout}");
     // In front of the hall wall: the hall light is in range but the wall shadows it.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);
@@ -767,6 +770,24 @@ fn the_glass_run_fades_a_ball_by_a_track_and_inspect_sees_through_the_glass() {
         "{stdout}"
     );
     assert!(stdout.contains(r#""name":"green pane","#) && stdout.contains(r#""opacity":0.50"#), "{stdout}");
+}
+
+#[test]
+fn the_far_shadows_run_reads_its_shadow_lines_and_flies_the_avenue() {
+    let out = lumel(&["check", "scenes/far-shadows.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "far-shadows checks clean");
+    let out = lumel(&["play", "scenes/far-shadows-run.txt"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""frames":421"#) && stdout.contains(r#""expects":3,"expects_failed":0"#), "{stdout}");
+    let out = lumel(&["inspect", "--scene", "scenes/far-shadows.scene", "--size", "320x180"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let lines = r#""shadow-distance":"160","shadow-cascades":"4","shadow-split":"0.6","shadow-fade":"0.1","shadow-softness":"0.06","shadow-resolution":"2048""#;
+    assert!(stdout.contains(lines), "{stdout}");
+    // A value out of range is an error with its line.
+    let bad = TempFile::new("far.scene");
+    std::fs::write(&bad.0, "lumel scene 1\nshadow-cascades 6\n").unwrap();
+    let out = lumel(&["check", bad.path()]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("shadow-cascades 6 is out of range (use 1 to 4)"));
 }
 
 #[test]

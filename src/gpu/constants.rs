@@ -14,9 +14,10 @@ use crate::scene::{Environment, Object, Pattern};
 #[derive(Clone, Copy, Default)]
 pub struct FrameConstants {
     pub view_proj: [f32; 16],
+    /// What `vs_shadow` draws through: a sun zone's or a spot tile's matrix.
     pub light_vp: [f32; 16],
     pub eye: [f32; 3],
-    pub shadow_bias: f32,
+    pub eye_pad: f32,
     pub sun_dir: [f32; 3],
     pub sun_pad: f32,
     pub sun_color: [f32; 3],
@@ -26,7 +27,7 @@ pub struct FrameConstants {
     pub horizon: [f32; 3],
     pub view_mode: f32,
     pub ground_bounce: [f32; 3],
-    pub shadow_size: f32,
+    pub ground_pad: f32,
     pub ray_forward: [f32; 3],
     pub width: f32,
     pub ray_right: [f32; 3],
@@ -76,18 +77,12 @@ pub const IMAGE: f32 = -2.0;
 /// layer, or `None` when the image is missing or unusable.
 pub type Slot = Option<(u32, u32)>;
 
-/// Where the sun's shadow map is and how deep its bias is (from `render::shadow`).
-pub struct ShadowSetup {
-    pub light_vp: Mat4,
-    pub bias: f32,
-    pub size: usize,
-}
-
 pub struct FrameInputs<'a> {
     pub env: &'a Environment,
     pub camera: &'a Camera,
     pub view_proj: Mat4,
-    pub shadow: Option<&'a ShadowSetup>,
+    /// Whether the sun's zones are drawn (their numbers are in `sun_shadows.rs`'s buffer).
+    pub shadow: bool,
     pub view: View,
     /// The camera's picture: its size, and its top-left pixel in the window.
     pub size: (usize, usize),
@@ -103,19 +98,19 @@ impl FrameConstants {
         let env = f.env;
         FrameConstants {
             view_proj: flat(&f.view_proj),
-            light_vp: f.shadow.map_or([0.0; 16], |s| flat(&s.light_vp)),
+            light_vp: [0.0; 16],
             eye: v3(f.camera.position),
-            shadow_bias: f.shadow.map_or(0.0, |s| s.bias),
+            eye_pad: 0.0,
             sun_dir: v3(env.sun_dir),
             sun_pad: 0.0,
             sun_color: v3(env.sun_color),
             fog_density: env.fog_density,
             zenith: v3(env.zenith),
-            shadows_on: if f.shadow.is_some() { 1.0 } else { 0.0 },
+            shadows_on: if f.shadow { 1.0 } else { 0.0 },
             horizon: v3(env.horizon),
             view_mode: view_mode(f.view),
             ground_bounce: v3(env.ground_bounce),
-            shadow_size: f.shadow.map_or(1.0, |s| s.size as f32),
+            ground_pad: 0.0,
             ray_forward: v3(rays.forward),
             width: width as f32,
             ray_right: v3(rays.right),
@@ -198,6 +193,7 @@ fn view_mode(view: View) -> f32 {
         View::Normals => 2.0,
         View::Shadow => 3.0,
         View::Objects => 4.0,
+        View::Cascades => 5.0,
     }
 }
 

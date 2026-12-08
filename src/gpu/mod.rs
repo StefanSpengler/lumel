@@ -5,7 +5,7 @@
 //! can see, groups them by mesh and uploads their placement and material in
 //! one buffer (`instances.rs`). Then the GPU passes, one instanced draw per
 //! mesh and pass:
-//! 1. shadows: the depth of the casters in the sun's shadow box, into a 2048x2048 map
+//! 1. shadows: the depth of the casters in each of the sun's zones, a slice each (`sun_shadows.rs`)
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
 //!    RGBA16F light target (a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`)
@@ -19,7 +19,8 @@
 //! Text goes on afterwards when the caller asks ([`GpuRenderer::draw_text`], `text.rs`).
 //!
 //! Several cameras in one frame ([`GpuRenderer::render_panes`], as `render::panes`
-//! does on the CPU): the shadow pass once, then steps 2 to 6 again per camera
+//! does on the CPU): the spot tiles once, then the sun's zones (they follow
+//! the camera) and steps 2 to 6 again per camera
 //! with the D3D viewport set to its part of the window, the frame constants
 //! (`origin`, `width`, `height`) saying where that part is so the sky and
 //! FXAA count pixels from its corner and FXAA never reads past its edge; each
@@ -42,13 +43,13 @@
 //! reloaded scene file) or an added mesh uploads them again and resets the
 //! instance cache.
 //!
-//! 1. shadow: every shadow-casting object inside the sun's box, depth only,
-//!    into a 2048x2048 map (`vs_shadow`), with the same light matrix as the
-//!    CPU (`render::shadow::sun_projection`). Before it, the spot shadow
-//!    tiles whose key changed (`spot_shadows.rs`, the CPU's plan), with
-//!    `vs_shadow` too and each tile's matrix in the frame's `light_vp`.
+//! 1. shadow: per sun zone, every shadow-casting object that can reach it,
+//!    depth only, into its slice (`vs_shadow`, the zone's matrix in the
+//!    frame's `light_vp`), with the CPU's matrices (`render::cascades`).
+//!    Before them, in the first pane, the spot shadow tiles whose key
+//!    changed (`spot_shadows.rs`, the CPU's plan), with `vs_shadow` too.
 //! 2. scene: every object in view with `vs_scene` and `ps_lit` (the same
-//!    lighting as `shading::shade`, 16 shadow samples like `ShadowMap`) or `ps_debug`.
+//!    lighting as `shading::shade`, the zone lookup of `render::sun_shadows`) or `ps_debug`.
 //!    Point lights and spotlights: the CPU lists them per cluster of the
 //!    view (`lights.rs`), and `ps_lit` loops its pixel's cluster's list.
 //! 3. sky: one screen-sized triangle at the far plane (`ps_sky`), drawn only
@@ -88,9 +89,11 @@
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
 //! - `lights.rs`: ViewLights: the frame's point lights and spotlights, each
 //!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
+//! - `sun_shadows.rs`: GpuSunShadows: the sun's zones as one depth texture
+//!   array (t0) and their numbers (b5), made again when the resolution changes
 //! - `spot_shadows.rs`: GpuSpotShadows: the spot shadow tiles as one depth
 //!   texture array (t24) and their matrices (b2), slices drawn again by key
-//! - `targets.rs`: SceneTargets (light RGBA16F, colors, depth), ShadowTarget,
+//! - `targets.rs`: SceneTargets (light RGBA16F, colors, depth),
 //!   Output (window or offscreen), read back (pixels, light)
 //! - `tone.rs`: GpuTone: the Tone constants (b3), auto exposure's bins (u0)
 //!   and each view's ev (u1 / t25), the meter and tone map passes
@@ -134,6 +137,7 @@ mod meshes;
 mod overlay;
 mod pipeline;
 mod spot_shadows;
+mod sun_shadows;
 mod targets;
 mod text;
 mod textures;
@@ -143,19 +147,19 @@ mod ui;
 mod ui_shapes;
 
 use crate::camera::Camera;
-use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
+use crate::render::cascades::Zones;
 use crate::render::spot_shadows::TILE_SIZE;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::{self, STATUS_OCCLUDED};
-use constants::{bytes_of, FrameConstants, FrameInputs, ShadowSetup};
+use constants::{bytes_of, FrameConstants, FrameInputs};
 use cull::Frustum;
 use instances::{Batch, Instances, Views, INSTANCE_STRIDE};
 use meshes::Meshes;
 use pipeline::{Pipeline, INSTANCE_SLOT, OVERLAY_STRIDE, SCENE_STRIDE, UV_SLOT, UV_STRIDE};
 use std::ffi::c_void;
-use targets::{Output, SceneTargets, ShadowTarget};
+use targets::{Output, SceneTargets};
 use textures::GpuTextures;
 use timer::Timer;
 
@@ -174,7 +178,8 @@ pub struct GpuRenderer {
     ctx: Context,
     pipe: Pipeline,
     scene_targets: SceneTargets,
-    shadow: ShadowTarget,
+    /// The sun's zones, made the first time they are drawn (`sun_shadows.rs`).
+    sun: Option<sun_shadows::GpuSunShadows>,
     output: Option<Output>,
     meshes: Meshes,
     instances: Instances,
@@ -242,7 +247,7 @@ impl GpuRenderer {
         Ok(GpuRenderer {
             settings,
             scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
-            shadow: ShadowTarget::new(&device, SHADOW_MAP_SIZE as u32)?,
+            sun: None,
             output: Some(output(&device)?),
             timer: Timer::new(&device)?,
             meshes: Meshes::default(),
@@ -303,7 +308,7 @@ impl GpuRenderer {
     }
 
     /// Culling (on unless turned off) skips objects wholly outside the
-    /// camera's view or the sun's shadow box. Off draws every object: the
+    /// camera's view or a sun zone's map. Off draws every object: the
     /// same picture, slower; for tests and for measuring what culling saves.
     pub fn set_culling(&mut self, on: bool) {
         self.cull = on;
@@ -322,8 +327,8 @@ impl GpuRenderer {
     }
 
     /// Draws one frame through every pane in order, as
-    /// `Renderer::render_panes` does: one shadow pass for the frame, then
-    /// per pane the scene, sky, post and boxes inside its viewport (post
+    /// `Renderer::render_panes` does: the spot tiles once for the frame, then
+    /// per pane its sun zones, the scene, sky, post and boxes inside its viewport (post
     /// reads only that viewport's pixels), later panes over earlier ones,
     /// black where none draws. With several panes, `ms.pixels` and `ms.post`
     /// span from the shadow pass to the last pane's scene and post.
@@ -363,9 +368,10 @@ impl GpuRenderer {
 
     /// One pane (and its place in the frame's list, which keeps its auto
     /// exposure): culls and uploads its instances, then (the frame's `first`
-    /// pane only) the shadow pass, then scene, sky, tone map, post and boxes
+    /// pane only) the spot tiles, then its sun zones, scene, sky, tone map, post and boxes
     /// inside `area` (x, y, width, height in pixels). The pass timestamps are
-    /// taken once a frame: the shadow's in the first pane, the scene's and sky's in the `last`.
+    /// taken once a frame: the shadow's in the first pane (later panes' zones
+    /// count in the scene's), the scene's and sky's in the `last`.
     fn draw_pane(
         &mut self,
         scene: &Scene,
@@ -377,13 +383,15 @@ impl GpuRenderer {
         let camera = &pane.camera;
         let [x, y, w, h] = area.map(|v| v as u32);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
-        let shadow = (self.settings.shadows && scene.env.sun_shadows).then(|| {
-            let (light_vp, bias) = sun_projection(&scene.env);
-            ShadowSetup { light_vp, bias, size: self.shadow.size as usize }
-        });
-        // Later panes read the shadow map the first one drew.
-        let cast = shadow.as_ref().filter(|_| first);
-        let sun = cast.map(|s| Frustum::new(&s.light_vp));
+        // The sun's zones follow this pane's camera: the CPU's plan, as it is.
+        let zones = (self.settings.shadows && scene.env.sun_shadows)
+            .then(|| Zones::plan(&scene.env, camera, w as f32 / h as f32));
+        if let Some(z) = &zones {
+            if !matches!(&self.sun, Some(s) if s.size as usize == z.size) {
+                self.sun = None; // the old array goes before the new one is made
+                self.sun = Some(sun_shadows::GpuSunShadows::new(&self.device, z.size as u32)?);
+            }
+        }
         // The spot tiles are drawn once a frame, in the first pane.
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
         let view = self.settings.view;
@@ -393,7 +401,7 @@ impl GpuRenderer {
         }
         let views = Views {
             camera: &Frustum::new(&view_proj),
-            sun: sun.as_ref(),
+            sun: zones.as_ref(),
             cull: self.cull,
             hide: pane.hide,
             spots: &spots,
@@ -407,7 +415,7 @@ impl GpuRenderer {
             env: &scene.env,
             camera,
             view_proj,
-            shadow: shadow.as_ref(),
+            shadow: zones.is_some(),
             view,
             size: (w as usize, h as usize),
             origin: (x as usize, y as usize),
@@ -435,17 +443,24 @@ impl GpuRenderer {
             ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
         }
 
-        // 1. Shadows.
-        if cast.is_some() {
-            ctx.render_targets(&[], Some(&self.shadow.depth));
-            ctx.clear_depth(&self.shadow.depth, 1.0);
-            ctx.viewport(self.shadow.size, self.shadow.size);
+        // 1. The sun's zones, each through its matrix into its slice (the
+        // frame's constants go back after).
+        if let (Some(z), Some(sun)) = (&zones, &self.sun) {
+            sun.update(ctx, z)?;
+            ctx.viewport(sun.size, sun.size);
             ctx.rasterizer_state(&self.pipe.cull_none);
             ctx.depth_state(&self.pipe.depth_write);
             ctx.vs_shader(&self.pipe.vs_shadow);
             ctx.ps_shader(None);
-            self.instances.shadow.iter().for_each(|b| self.draw_batch(b));
-            self.draw_cells(&self.instances.shadow_cells)?;
+            for (i, c) in z.cascades[..z.count].iter().enumerate() {
+                let constants = FrameConstants { light_vp: constants::flat(&c.light_vp), ..frame };
+                ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
+                ctx.render_targets(&[], Some(sun.slice(i)));
+                ctx.clear_depth(sun.slice(i), 1.0);
+                self.instances.shadow[i].iter().for_each(|b| self.draw_batch(b));
+                self.draw_cells(&self.instances.shadow_cells[i])?;
+            }
+            ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
         }
         if first {
             self.timer.mark(&self.ctx, 1);
@@ -463,7 +478,11 @@ impl GpuRenderer {
         ctx.depth_state(&self.pipe.depth_write);
         ctx.vs_shader(&self.pipe.vs_scene);
         ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
-        ctx.ps_shader_views(0, &[shadow.as_ref().map(|_| &self.shadow.view)]);
+        let sun = self.sun.as_ref().filter(|_| zones.is_some());
+        ctx.ps_shader_views(0, &[sun.map(|s| &s.view)]);
+        if let Some(sun) = sun {
+            ctx.ps_constant_buffers(sun_shadows::CONSTANTS_SLOT, &[&sun.constants]);
+        }
         if let Some(spots) = self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()) {
             ctx.ps_shader_views(spot_shadows::SLOT, &[Some(&spots.view)]);
             ctx.ps_constant_buffers(spot_shadows::CONSTANTS_SLOT, &[&spots.constants]);

@@ -1,0 +1,96 @@
+# A long avenue of pillars from 2 m to 150 m ahead under a low sun: every
+# one casts its shadow, near ones sharp, far ones in coarser zones, the last
+# fading out at the shadow distance. The shadow lines set the four zones'
+# reach, split and softness; --view cascades colors each pixel by its zone.
+# Try: lumel play scenes/far-shadows-run.txt --film film.png
+lumel scene 1
+start 0 2 4 0 -4
+player fly
+sun-angle -115 22
+shadow-distance 160
+shadow-cascades 4
+shadow-split 0.6
+shadow-fade 0.1
+shadow-softness 0.06
+shadow-resolution 2048
+fog-density 0.004
+
+object crate near
+  shape box
+  at 1.5 0.5 -2
+  size 1
+  color 0.6 0.42 0.25
+
+object pillar 4
+  shape box
+  at -3 1.5 -4
+  size 0.6 3 0.6
+  color 0.75 0.7 0.62
+
+object pillar 8
+  shape box
+  at 3 2 -8
+  size 0.8 4 0.8
+  color 0.75 0.7 0.62
+
+object ball 12
+  shape ball
+  at -2 1 -12
+  size 1
+  color 0.85 0.85 0.9
+  shiny 1 60
+
+object pillar 20
+  shape box
+  at -4 3 -20
+  size 1 6 1
+  color 0.75 0.7 0.62
+
+object pillar 30
+  shape box
+  at 4 3 -30
+  size 1 6 1
+  color 0.75 0.7 0.62
+
+object pillar 45
+  shape box
+  at -5 4 -45
+  size 1.4 8 1.4
+  color 0.75 0.7 0.62
+
+object pillar 60
+  shape box
+  at 5 4 -60
+  size 1.4 8 1.4
+  color 0.75 0.7 0.62
+
+object pillar 80
+  shape box
+  at -6 5 -80
+  size 2 10 2
+  color 0.75 0.7 0.62
+
+object pillar 100
+  shape box
+  at 6 5 -100
+  size 2 10 2
+  color 0.75 0.7 0.62
+
+object pillar 125
+  shape box
+  at -7 6 -125
+  size 2.5 12 2.5
+  color 0.75 0.7 0.62
+
+object pillar 150
+  shape box
+  at 7 6 -150
+  size 2.5 12 2.5
+  color 0.75 0.7 0.62
+
+# Big objects that cover a lot draw last.
+object ground
+  shape box
+  at 0 -0.25 -80
+  size 60 0.5 220
+  checker 0.42 0.46 0.33 0.34 0.38 0.27 4

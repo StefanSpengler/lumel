@@ -1,5 +1,5 @@
 //! The textures a frame is drawn into: the scene's light, its display
-//! colors and depth, the sun's shadow map, and the output (a window's swap
+//! colors and depth, and the output (a window's swap
 //! chain or an offscreen texture), plus reading the output back as
 //! `0x00RRGGBB` pixels.
 
@@ -36,29 +36,6 @@ impl SceneTargets {
             color_view: device.shader_view(&color.0, None)?,
             depth: device.depth_view(&depth_texture.0, None)?,
             light,
-        })
-    }
-}
-
-/// The sun's depth: drawn as a depth buffer, read as a texture.
-pub struct ShadowTarget {
-    pub size: u32,
-    pub depth: DepthView,
-    pub view: ShaderView,
-}
-
-impl ShadowTarget {
-    pub fn new(device: &Device, size: u32) -> Result<Self, String> {
-        let tex = device
-            .texture2d(&texture(size, size, FORMAT_R32_TYPELESS, BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE), None)?;
-        let dsv =
-            DepthViewDesc { format: FORMAT_D32_FLOAT, view_dimension: DSV_DIMENSION_TEXTURE2D, ..Default::default() };
-        let srv =
-            ShaderViewDesc { format: FORMAT_R32_FLOAT, view_dimension: SRV_DIMENSION_TEXTURE2D, union: [0, 1, 0, 0] };
-        Ok(ShadowTarget {
-            size,
-            depth: device.depth_view(&tex.0, Some(&dsv))?,
-            view: device.shader_view(&tex.0, Some(&srv))?,
         })
     }
 }

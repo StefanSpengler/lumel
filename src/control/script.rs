@@ -576,7 +576,7 @@ mod tests {
             ("wait 1\ncamera 0 0 0 0 0", "line 2: 'camera' must come before"),
             ("press V\nview depth", "line 2: 'view' must come before"),
             ("camera 0 1 5 1e41 0", "line 1: an angle of 1e41 degrees is too large"),
-            ("view xray", "lit, depth, normals, shadow, objects"),
+            ("view xray", "lit, depth, normals, shadow, objects, cascades"),
             ("shadows maybe", "line 1: shadows needs on or off"),
             ("press V", "line 1: press needs a frame after it"),
             ("press V\npress V\nwait 1", "line 2: V is already pressed"),

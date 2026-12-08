@@ -334,23 +334,28 @@ mod tests {
 
     #[test]
     fn inside_a_lighter_shadow_the_lookup_sees_no_pattern() {
-        use crate::render::shadow::ShadowMap;
+        use crate::render::sun_shadows::SunShadows;
         // A wide caster high over a floor, its shadow a third, two thirds, then all of the sun.
-        for (amount, want) in [(1.0 / 3.0, 3.0 / 9.0), (2.0 / 3.0, 6.0 / 9.0), (0.5, 5.0 / 9.0), (1.0, 1.0)] {
+        let cases = [(1.0 / 3.0, 3.0 / 9.0), (2.0 / 3.0, 6.0 / 9.0), (0.5, 5.0 / 9.0), (1.0, 1.0)];
+        // The 3x3 box, and zones whose filter is widened for a softer edge.
+        for ((amount, want), softness) in cases.into_iter().flat_map(|c| [(c, 0.0), (c, 0.6)]) {
             let mut scene = Scene::default();
             scene.env.sun_dir = Vec3::new(0.0, 1.0, 0.05).normalize();
+            (scene.env.shadow_resolution, scene.env.shadow_softness) = (256, softness);
             let cube = scene.add_mesh(Mesh::cube(1.0));
             let mut roof = Object::new(cube, Material::matte(Vec3::ONE)).at(0.0, 4.0, 0.0).scaled(12.0, 0.2, 12.0);
             roof.shadow_opacity = amount;
             scene.add(roof);
             let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.0)).collect();
-            let mut map = ShadowMap::new(256);
-            map.build(&scene, &models, 3);
+            let mut sun = SunShadows::default();
+            let camera = Camera::new(Vec3::new(0.0, 2.0, 4.0)).looking_at(Vec3::new(0.0, 0.0, -1.0));
+            sun.build(&scene, &models, (&camera, 1.0), 3);
+            assert_eq!(sun.zones().cascades[0].widen > 0.0, softness > 0.0, "{:?}", sun.zones().cascades[0]);
             // Every spot under the middle of the roof, at many sub-texel offsets, is as dark.
             for i in 0..40 {
                 let p = Vec3::new(-2.0 + i as f32 * 0.1013, 0.0, 1.0 - i as f32 * 0.0471);
-                let lit = map.sample(p, Vec3::UP);
-                assert!((lit - (1.0 - want as f32)).abs() < 1e-5, "{amount}: {lit} at {p:?}");
+                let lit = sun.sample(p, Vec3::UP);
+                assert!((lit - (1.0 - want as f32)).abs() < 1e-5, "{amount} {softness}: {lit} at {p:?}");
             }
         }
     }

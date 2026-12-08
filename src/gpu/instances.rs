@@ -1,5 +1,6 @@
 //! What each pass draws this frame. Culling picks the objects that can show
-//! up in the scene pass and in the shadow pass; those are grouped by mesh
+//! up in the scene pass and in each sun zone's shadow pass
+//! (`cascades::Zones::touches`); those are grouped by mesh
 //! (one instanced draw per mesh and pass; in the scene pass a mesh shown
 //! both plain and with images is two, as those take other shaders) and their
 //! [`Instance`] data goes into one buffer, written with one map per frame.
@@ -21,6 +22,7 @@ use super::constants::{placement, Instance, Slot};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
+use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::translucent::Translucent;
 use crate::scene::{Layers, Object, Pattern, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
@@ -67,8 +69,8 @@ fn group(mesh: usize, textured: bool) -> usize {
 /// What [`Instances::prepare`] culls against.
 pub struct Views<'a> {
     pub camera: &'a Frustum,
-    /// The sun's shadow box, or `None` without shadows.
-    pub sun: Option<&'a Frustum>,
+    /// The sun's zones (each its own shadow pass), or `None` without sun shadows.
+    pub sun: Option<&'a Zones>,
     /// Off draws everything (the same picture, slower).
     pub cull: bool,
     /// Layers the camera doesn't show: their objects stay out of the scene
@@ -136,7 +138,8 @@ const NOT_PLACED: Placed = Placed {
 #[derive(Default)]
 pub struct Instances {
     scene_picked: Picked,
-    shadow_picked: Picked,
+    /// Per sun zone.
+    shadow_picked: [Picked; MAX_CASCADES],
     spot_picked: Picked,
     /// Meshes in the order the scene first uses them, and which are in it.
     order: Vec<usize>,
@@ -146,13 +149,14 @@ pub struct Instances {
     buffer: Option<(Buffer, usize)>,
     /// This frame's draws for each pass.
     pub scene: Vec<Batch>,
-    pub shadow: Vec<Batch>,
+    /// Per sun zone.
+    pub shadow: [Vec<Batch>; MAX_CASCADES],
     /// What the spot shadow tiles draw (each tile all of them).
     pub spot: Vec<Batch>,
     /// The see-through objects in view, in drawing order.
     pub see: Vec<SeeDraw>,
-    /// The casters with a lighter shadow, in the sun's map and in the spot tiles.
-    pub shadow_cells: Vec<CellsDraw>,
+    /// The casters with a lighter shadow, in each sun zone's map and in the spot tiles.
+    pub shadow_cells: [Vec<CellsDraw>; MAX_CASCADES],
     pub spot_cells: Vec<CellsDraw>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
@@ -178,17 +182,14 @@ impl Instances {
         views: Views,
     ) -> Result<(), String> {
         self.pick(scene, meshes, time, views);
-        let singles = self.see.len() + self.shadow_cells.len() + self.spot_cells.len();
+        let singles = self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len();
         let total = self.scene_picked.objects.len()
-            + self.shadow_picked.objects.len()
+            + self.shadow_picked.iter().map(|p| p.objects.len()).sum::<usize>()
             + self.spot_picked.objects.len()
             + singles;
         let mut next = 0;
-        for (picked, batches) in [
-            (&mut self.scene_picked, &mut self.scene),
-            (&mut self.shadow_picked, &mut self.shadow),
-            (&mut self.spot_picked, &mut self.spot),
-        ] {
+        let passes = [(&mut self.scene_picked, &mut self.scene), (&mut self.spot_picked, &mut self.spot)];
+        for (picked, batches) in passes.into_iter().chain(self.shadow_picked.iter_mut().zip(&mut self.shadow)) {
             batches.clear();
             for &mesh in &self.order {
                 for textured in [false, true] {
@@ -220,8 +221,9 @@ impl Instances {
         let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
         // SAFETY: the mapped buffer holds `capacity` instances and stays mapped until `unmap` below.
         let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<Instance>(), *capacity) };
-        let passes = [(&mut self.scene_picked, true), (&mut self.shadow_picked, false), (&mut self.spot_picked, false)];
-        for (picked, pass_tells_apart) in passes {
+        let passes = [(&mut self.scene_picked, true), (&mut self.spot_picked, false)];
+        let zones = self.shadow_picked.iter_mut().map(|p| (p, false));
+        for (picked, pass_tells_apart) in passes.into_iter().chain(zones) {
             for &i in &picked.objects {
                 let (i, object) = (i as usize, &scene.objects[i as usize]);
                 let mesh = object.mesh.index();
@@ -237,7 +239,8 @@ impl Instances {
         }
         // The single draws after every group: see-through objects, then the lighter shadows.
         let singles = self.see.iter_mut().map(|d| (d.object, &mut d.batch));
-        let cells = self.shadow_cells.iter_mut().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
+        let cells =
+            self.shadow_cells.iter_mut().flatten().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
         for (i, batch) in singles.chain(cells) {
             let (i, object) = (i as usize, &scene.objects[i as usize]);
             let image = match object.material.pattern {
@@ -257,7 +260,7 @@ impl Instances {
     fn pick(&mut self, scene: &Scene, meshes: &Meshes, time: f32, views: Views) {
         let (objects, mesh_count) = (scene.objects.len(), meshes.meshes.len());
         self.scene_picked.reset(objects, mesh_count);
-        self.shadow_picked.reset(objects, mesh_count);
+        self.shadow_picked.iter_mut().for_each(|p| p.reset(objects, mesh_count));
         self.spot_picked.reset(objects, mesh_count);
         self.seen.clear();
         self.seen.resize(mesh_count, false);
@@ -265,7 +268,7 @@ impl Instances {
         self.placed.resize(objects, NOT_PLACED);
         self.triangles = 0;
         self.see.clear();
-        self.shadow_cells.clear();
+        self.shadow_cells.iter_mut().for_each(Vec::clear);
         self.spot_cells.clear();
         let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false };
         for (i, object) in scene.objects.iter().enumerate() {
@@ -287,11 +290,11 @@ impl Instances {
             }
             let cells = object.shadow_cells();
             let (object_index, batch) = (i as u32, single(m));
-            if let Some(sun) = views.sun.filter(|_| cells > 0) {
-                if !views.cull || sun.touches(position, radius) {
+            if let Some(zones) = views.sun.filter(|_| cells > 0) {
+                for z in (0..zones.count).filter(|&z| !views.cull || zones.touches(z, position, radius)) {
                     match cells {
-                        SHADOW_CELLS => self.shadow_picked.add(i, group(m, false)),
-                        _ => self.shadow_cells.push(CellsDraw { object: object_index, batch, cells }),
+                        SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
+                        _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),
                     }
                 }
             }

@@ -1,5 +1,5 @@
-//! The scene's own properties ([`SceneValue`]: sun, ambient light, sky
-//! colors, fog) while the game runs: their values in file units, what each
+//! The scene's own properties ([`SceneValue`]: sun, its shadow zones,
+//! ambient light, sky colors, fog) while the game runs: their values in file units, what each
 //! changes in the drawn [`Environment`], and their blends. A scene file's
 //! lines set them before the first frame (`SceneFile::build_objects_with`
 //! uses [`apply_lines`], so every renderer path draws them); `set scene` and
@@ -78,6 +78,12 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::SunAngle => Value::numbers(&angles(env.sun_dir)),
         SceneValue::SunColor => color(SUN_COLOR),
         SceneValue::SunBrightness => n(SUN_BRIGHTNESS),
+        SceneValue::ShadowDistance => n(env.shadow_distance),
+        SceneValue::ShadowCascades => n(env.shadow_cascades as f32),
+        SceneValue::ShadowSplit => n(env.shadow_split),
+        SceneValue::ShadowFade => n(env.shadow_fade),
+        SceneValue::ShadowSoftness => n(env.shadow_softness),
+        SceneValue::ShadowResolution => n(env.shadow_resolution as f32),
         SceneValue::AmbientColor => color(Vec3::ONE),
         SceneValue::AmbientBrightness => n(1.0),
         SceneValue::SkyColor => color(env.zenith),
@@ -132,6 +138,12 @@ impl SceneProps {
                 env.ambient = tint * (brightness * AMBIENT_FILL);
                 env.sky_reflect = tint * brightness;
             }
+            ShadowDistance => env.shadow_distance = self.number(p),
+            ShadowCascades => env.shadow_cascades = self.number(p).round() as usize,
+            ShadowSplit => env.shadow_split = self.number(p),
+            ShadowFade => env.shadow_fade = self.number(p),
+            ShadowSoftness => env.shadow_softness = self.number(p),
+            ShadowResolution => env.shadow_resolution = self.number(p).round() as usize,
             SkyColor => env.zenith = self.vec(SkyColor),
             HorizonColor => env.horizon = self.vec(HorizonColor),
             GroundColor => env.ground_bounce = self.vec(GroundColor),

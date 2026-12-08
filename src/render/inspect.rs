@@ -16,7 +16,7 @@
 use super::geometry::TriangleList;
 use super::parallel;
 use super::raster::{self, Fragment, ScreenTriangle};
-use super::shadow::ShadowMap;
+use super::sun_shadows::SunShadows;
 use super::target::{split_bands, Band};
 use crate::camera::Camera;
 use crate::math::{Aabb, Vec3};
@@ -183,7 +183,7 @@ pub(crate) fn inspect(
     camera: &Camera,
     time: f32,
     list: &TriangleList,
-    shadow: Option<&ShadowMap>,
+    shadow: Option<&SunShadows>,
     (width, height): (usize, usize),
     threads: usize,
 ) -> Inspection {

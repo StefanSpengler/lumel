@@ -203,8 +203,9 @@ scripts can `expect sound CUE`. Example: `scenes/sound.scene`.
 
 ## Checking tools
 
-**Debug views.** `--view depth`, `normals`, `shadow` or `objects` (V in the
-window) shows one ingredient of the picture. `--boxes` (B) draws each
+**Debug views.** `--view depth`, `normals`, `shadow`, `objects` or
+`cascades` (V in the window) shows one ingredient of the picture;
+`cascades` colors each pixel by the sun shadow zone it reads. `--boxes` (B) draws each
 object's box with its index number.
 
 ![Four debug views of the demo world: distance as gray, surface directions as colors, sunlight in white and shadow in dark blue, and every object in its own flat color with a numbered box](views.png)
@@ -217,7 +218,7 @@ where it is on screen. `--pixel X,Y` says what one pixel shows.
 is in front of it. It works with `shot`, `inspect`, `play` and the window.
 
 **`doctor`** lists the ways a scene silently looks wrong, each with a fix:
-an object outside the shadowed area, triangles facing inward, a zero scale,
+objects past the camera's far limit, triangles facing inward, a zero scale,
 two objects in the same place, the camera inside an object.
 
 **`play`** runs an input script (`hold`, `turn`, `press`, `wait`, then
@@ -240,9 +241,11 @@ accept them with `UPDATE_PICTURES=1 cargo test --release --test pictures`.
 ## How a frame is drawn
 
 1. Every object gets its position and spin for the current moment.
-2. Shadows: the scene is drawn once more from the sun, keeping only distance.
-   A point is in shadow if something sits between it and the sun; sixteen
-   samples are blended so shadow edges are soft.
+2. Shadows: the view out to `shadow-distance` is cut into up to four zones,
+   near ones finer, and the scene is drawn from the sun once per zone,
+   keeping only distance. A point is in shadow if something sits between it
+   and the sun; samples are blended so edges are `shadow-softness` metres
+   soft, and each zone moves by whole texels so edges never crawl.
 3. Every triangle is moved into camera space, cut where it goes behind the
    camera, dropped if it faces away, and turned into pixel coordinates.
 4. The image is split into strips that all processor threads work on at
@@ -255,7 +258,7 @@ The picture is the same for any number of threads, down to the last pixel.
 
 The graphics card follows the same steps as shaders (`src/gpu/shaders.hlsl`).
 The processor only works out where each object is: it skips objects outside
-the view or the sun's shadow box, and draws all objects that share a shape
+the view or a sun shadow zone, and draws all objects that share a shape
 with one call. In the 10,000-object world the bench camera sees about 3,000
 of them, sent in at most 4 draw calls per pass. Each frame waits for the
 monitor before reading the keys and mouse, so input reaches the screen about

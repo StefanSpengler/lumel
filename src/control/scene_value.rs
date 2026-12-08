@@ -1,6 +1,7 @@
 //! The scene's own properties, beside the objects' [`ObjectValue`] and the
-//! cameras' [`CameraValue`] and in the same shape: the sun, the light from
-//! the surroundings (ambient), the sky's colors and the fog. This is the one
+//! cameras' [`CameraValue`] and in the same shape: the sun and how far and
+//! finely its shadows reach, the light from the surroundings (ambient), the
+//! sky's colors and the fog. This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
 //! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
@@ -28,6 +29,12 @@ pub enum SceneValue {
     SunColor,
     SunBrightness,
     SunShadows,
+    ShadowDistance,
+    ShadowCascades,
+    ShadowSplit,
+    ShadowFade,
+    ShadowSoftness,
+    ShadowResolution,
     AmbientColor,
     AmbientBrightness,
     SkyColor,
@@ -52,7 +59,7 @@ const fn info(name: &'static str, ranges: &'static [(f32, f32)], form: &'static 
     Info { name, ranges, form, meaning }
 }
 
-const INFO: [Info; 11] = [
+const INFO: [Info; 17] = [
     info(
         "sun",
         SWITCH,
@@ -70,6 +77,46 @@ const INFO: [Info; 11] = [
     info("sun-color", COLOR, "sun-color R G B", "the sun's light color, each 0 to 1 (default 1 0.9 0.76)"),
     info("sun-brightness", &[(0.0, 100.0)], "sun-brightness N", "how strong sunlight is, 0 to 100 (default 1.6)"),
     info("sun-shadows", SWITCH, "sun-shadows on|off", "whether the sun casts shadows (default on)"),
+    info(
+        "shadow-distance",
+        &[(1.0, 5000.0)],
+        "shadow-distance M",
+        "how far from the camera, in metres along its view, sun shadows reach; at most the camera's far \
+         (default 150)",
+    ),
+    info(
+        "shadow-cascades",
+        &[(1.0, 4.0)],
+        "shadow-cascades N",
+        "how many zones split that distance, each with its own shadow map, near ones finer; rounded to a whole \
+         number (default 4)",
+    ),
+    info(
+        "shadow-split",
+        &[(0.0, 1.0)],
+        "shadow-split N",
+        "where the zones meet: 0 evenly spaced, 1 logarithmic (finest near the camera), between blends the two \
+         (default 0.5)",
+    ),
+    info(
+        "shadow-fade",
+        &[(0.0, 1.0)],
+        "shadow-fade N",
+        "the share of the distance at its end over which shadows fade out (default 0.1; 0: they stop at once)",
+    ),
+    info(
+        "shadow-softness",
+        &[(0.0, 1.0)],
+        "shadow-softness M",
+        "width of a shadow's soft edge in metres, the same in every zone within each zone's 3 to 6 texels \
+         (default 0.05)",
+    ),
+    info(
+        "shadow-resolution",
+        &[(256.0, 4096.0)],
+        "shadow-resolution N",
+        "texels along each side of each zone's shadow map; rounded to a whole number (default 2048)",
+    ),
     info(
         "ambient-color",
         COLOR,
@@ -107,12 +154,18 @@ const INFO: [Info; 11] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 11] = [
+    pub const ALL: [SceneValue; 17] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
         SceneValue::SunBrightness,
         SceneValue::SunShadows,
+        SceneValue::ShadowDistance,
+        SceneValue::ShadowCascades,
+        SceneValue::ShadowSplit,
+        SceneValue::ShadowFade,
+        SceneValue::ShadowSoftness,
+        SceneValue::ShadowResolution,
         SceneValue::AmbientColor,
         SceneValue::AmbientBrightness,
         SceneValue::SkyColor,
@@ -251,7 +304,12 @@ mod tests {
             assert_eq!(SceneValue::from_name(&p.name().to_uppercase()), Some(p));
             assert!(p.form().starts_with(p.name()), "{}", p.form());
             assert!(!p.meaning().is_empty() && !p.script_name().contains('-'));
-            let words = if p.count() == 0 { vec!["off"] } else { vec!["0.5"; p.count()] };
+            // The middle of each number's range.
+            let words: Vec<String> = match p.count() {
+                0 => vec!["off".into()],
+                _ => p.info().ranges.iter().map(|(lo, hi)| format!("{}", (lo + hi) * 0.5)).collect(),
+            };
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
             let value = p.read(&words).unwrap();
             assert_eq!(p.text(&value), words.join(" "), "{}", p.name());
             assert_eq!(p.blends(), p.count() > 0);

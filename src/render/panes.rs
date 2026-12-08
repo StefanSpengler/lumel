@@ -2,8 +2,9 @@
 //! the window ([`Viewport`]), in the order given, so later ones cover
 //! earlier ones where they overlap; window pixels no pane covers are black.
 //!
-//! The model matrices and the sun's shadow map are made once per frame and
-//! shared (the light doesn't depend on who looks). Each pane then runs the
+//! The model matrices and the spot shadow tiles are made once per frame and
+//! shared (they don't depend on who looks). The sun's shadow zones follow
+//! a camera (`cascades`), so each pane draws its own first. Each pane then runs the
 //! camera steps (geometry, pixels, sky, anti-aliasing, boxes) at its own
 //! size, as if it were a picture of its own, and is copied into place: a
 //! pane fills its whole viewport the way a full-window picture of that size
@@ -13,7 +14,7 @@
 //!
 //! A pane leaves out the objects in its hidden layers (`Object::layers &
 //! Pane::hide`): no surface, so nothing of them shows through that camera;
-//! their shadows stay (one shadow map for the frame; an object can also
+//! their shadows stay (shadow maps draw every caster; an object can also
 //! have `casts_shadow` off).
 
 use super::target::Framebuffer;
@@ -67,7 +68,16 @@ impl Renderer {
         for (index, (pane, meter)) in panes.iter().zip(&mut self.meters).enumerate() {
             let Some(area) = pane.viewport.pixels(width, height) else { continue };
             let camera = Camera { film: super::meter::film_of(&pane.camera.film, index), ..pane.camera };
-            let shadow = sun.then_some(&self.shadow);
+            // The sun's zones follow this camera.
+            let shadow = if sun {
+                let clock = Instant::now();
+                let aspect = area[2] as f32 / area[3] as f32;
+                self.sun.build(scene, &models, (&camera, aspect), self.settings.threads.max(1));
+                ms.shadow += clock.elapsed().as_secs_f32() * 1000.0;
+                Some(&self.sun)
+            } else {
+                None
+            };
             let work = Work {
                 geometry: &mut self.geometry,
                 bins: &mut self.bins,

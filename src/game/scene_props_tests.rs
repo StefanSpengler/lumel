@@ -82,6 +82,23 @@ fn the_sun_angle_is_where_a_camera_with_that_yaw_and_pitch_looks() {
 }
 
 #[test]
+fn shadow_lines_set_the_zones_and_whole_number_ones_round() {
+    let mut game = world(
+        "shadow-distance 80\nshadow-cascades 2.6\nshadow-split 1\nshadow-fade 0\nshadow-softness 0.2\n\
+         shadow-resolution 1023.7\n",
+    );
+    let env = game.scene().env;
+    assert_eq!((env.shadow_distance, env.shadow_cascades, env.shadow_split), (80.0, 3, 1.0));
+    assert_eq!((env.shadow_fade, env.shadow_softness, env.shadow_resolution), (0.0, 0.2, 1024));
+    // A blend moves the distance step by step; add keeps the count in 1 to 4.
+    run(&mut game, "set scene shadow-distance 120 1");
+    steps(&mut game, 30);
+    assert_eq!(game.scene().env.shadow_distance, 100.0, "half way at 0.5 s");
+    run(&mut game, "add scene shadow-cascades 5");
+    assert_eq!(game.scene().env.shadow_cascades, 4);
+}
+
+#[test]
 fn set_scene_blends_at_exact_steps_and_a_newer_set_takes_over() {
     let mut game = world("sun-brightness 1\n");
     run(&mut game, "set scene sun-brightness 3 1");

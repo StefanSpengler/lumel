@@ -85,7 +85,7 @@ options:
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
   --no-aa             turn anti-aliasing off
-  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects
+  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects, cascades
   --boxes             draw every object's box with its index number on top
   --gpu               shot and bench: draw on the graphics card (the window always does)
   --cpu               window: draw on the processor instead of the graphics card
@@ -791,7 +791,7 @@ mod tests {
         let cli = parse_str("shot x.png --view shadow --boxes").unwrap();
         assert_eq!((cli.view, cli.boxes), (View::Shadow, true));
         let err = parse_str("--view xray").unwrap_err();
-        assert!(err.contains("lit, depth, normals, shadow, objects"), "{err}");
+        assert!(err.contains("lit, depth, normals, shadow, objects, cascades"), "{err}");
     }
 
     #[test]

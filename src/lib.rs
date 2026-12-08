@@ -172,6 +172,9 @@
 //!   in a tank of water drawn after them (`order`), balls with lighter or no
 //!   shadows, a ball a track fades; `glass-run.txt` expects the fade and
 //!   changes the rest by `set` and `add` (`tests/cli.rs` pins it).
+//! - `far-shadows.scene`: an avenue of pillars from 2 m to 150 m under a low
+//!   sun, its `shadow-...` lines setting the sun's zones; `far-shadows-run.txt`
+//!   flies up it turning (`tests/cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

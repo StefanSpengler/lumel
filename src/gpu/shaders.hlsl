@@ -10,13 +10,13 @@
 
 cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
-    row_major float4x4 light_vp;
-    float3 eye;            float shadow_bias;
+    row_major float4x4 light_vp;   // what vs_shadow draws through: a sun zone's or a spot tile's
+    float3 eye;            float eye_pad;
     float3 sun_dir;        float sun_pad;
     float3 sun_color;      float fog_density;
     float3 zenith;         float shadows_on;
     float3 horizon;        float view_mode;
-    float3 ground_bounce;  float shadow_size;
+    float3 ground_bounce;  float ground_pad;
     float3 ray_forward;    float width;
     float3 ray_right;      float height;
     float3 ray_up;         float parallel;   // 1: orthographic, every pixel looks along ray_forward
@@ -57,7 +57,7 @@ struct Material {
     bool uv;
 };
 
-Texture2D<float> shadow_map : register(t0);
+Texture2DArray<float> shadow_maps : register(t0);  // a slice per sun zone
 Texture2D<float4> scene_color : register(t1);
 
 // ---- images: one texture array per size (src/gpu/textures.rs), read like sample.rs ----
@@ -89,9 +89,13 @@ static const float IMAGE = -2.0;
 static const float SUN_DISC_COS = 0.99966;
 static const float SUN_EDGE_COS = 0.99956;
 static const float SUN_DISC_BRIGHTNESS = 30.0;
-static const float NORMAL_OFFSET = 0.05;
 static const float DEPTH_HALF_GRAY = 10.0;
 static const float3 FACING_AWAY = float3(26.0, 42.0, 85.0) / 255.0;
+// debug.rs's ZONES and NO_ZONE: the cascades view's colors.
+static const float3 ZONE_COLORS[4] = {
+    float3(1.0, 0.3, 0.3), float3(0.3, 1.0, 0.3), float3(0.3, 0.45, 1.0), float3(1.0, 0.9, 0.25)
+};
+static const float3 NO_ZONE = float3(0.5, 0.5, 0.5);
 
 static const float EDGE_THRESHOLD = 1.0 / 8.0;
 static const float EDGE_THRESHOLD_MIN = 1.0 / 32.0;
@@ -121,32 +125,115 @@ float3 sky_color(float3 dir) {
     return haze_color(dir) + sun_color * (disc * SUN_DISC_BRIGHTNESS);
 }
 
-// ---- shadow.rs: 4x4 texels weighted like a 3x3 box ----
+// ---- cascades.rs, sun_shadows.rs, shadow.rs: the sun's zones ----
 
-float shadow_lit(float3 world, float3 n) {
-    float4 p = mul(light_vp, float4(world + n * NORMAL_OFFSET, 1.0));
-    float u = (p.x + 1.0) * 0.5 * shadow_size;
-    float v = (1.0 - p.y) * 0.5 * shadow_size;
+cbuffer Sun : register(b5) {
+    row_major float4x4 zone_vp[4];
+    float4 zone[4];        // where it ends, where the next blends in, normal offset, depth bias
+    float4 zone_widen[4];  // x: texels its 3-texel box filter is widened by
+    float4 zone_fade;      // where the fade starts, the distance, how many zones, the map size
+};
+
+// cascades.rs's Zones::pick: the zone at view depth `depth` and how much of
+// the next blends in; false past the distance.
+bool zone_pick(float depth, out uint i, out float t) {
+    i = 0;
+    t = 0.0;
+    if (!(depth < zone_fade.y)) {
+        return false;
+    }
+    uint count = (uint)zone_fade.z;
+    [loop] while (i + 1 < count && depth >= zone[i].x) {
+        i++;
+    }
+    if (i + 1 < count && depth > zone[i].y) {
+        t = (depth - zone[i].y) / (zone[i].x - zone[i].y);
+    }
+    return true;
+}
+
+// shadow.rs's kernel_below: the share of a 3-texel box blurred by a
+// `widen`-texel box left of x texels from its centre.
+float kernel_below(float x, float widen) {
+    float outer = (3.0 + widen) * 0.5, inner = (3.0 - widen) * 0.5;
+    if (x <= -outer) return 0.0;
+    if (x < -inner) return (x + outer) * (x + outer) / (2.0 * 3.0 * widen);
+    if (x <= inner) return (x + 3.0 * 0.5) / 3.0;
+    if (x < outer) return 1.0 - (outer - x) * (outer - x) / (2.0 * 3.0 * widen);
+    return 1.0;
+}
+
+// Zone z's lookup (ShadowMap::sample, or sample_wide when its filter is widened).
+float zone_lit(uint z, float3 world, float3 n) {
+    float size = zone_fade.w;
+    float4 p = mul(zone_vp[z], float4(world + n * zone[z].z, 1.0));
+    float u = (p.x + 1.0) * 0.5 * size;
+    float v = (1.0 - p.y) * 0.5 * size;
     float depth = p.z * 0.5 + 0.5;
-    if (u < 0.0 || u >= shadow_size || v < 0.0 || v >= shadow_size || depth > 1.0) {
+    if (u < 0.0 || u >= size || v < 0.0 || v >= size || depth > 1.0) {
         return 1.0;
     }
-    float fx = u - 0.5, fy = v - 0.5;
-    float tx = fx - floor(fx), ty = fy - floor(fy);
-    float wx[4] = { 1.0 - tx, 1.0, 1.0, tx };
-    float wy[4] = { 1.0 - ty, 1.0, 1.0, ty };
-    int x0 = (int)floor(fx) - 1, y0 = (int)floor(fy) - 1, last = (int)shadow_size - 1;
+    float test = depth - zone[z].w;
+    float widen = zone_widen[z].x;
+    int last = (int)size - 1;
     float lit = 0.0;
-    [unroll] for (int j = 0; j < 4; j++) {
+    if (widen == 0.0) {
+        // 4x4 texels weighted like a 3x3 box.
+        float fx = u - 0.5, fy = v - 0.5;
+        float tx = fx - floor(fx), ty = fy - floor(fy);
+        float wx[4] = { 1.0 - tx, 1.0, 1.0, tx };
+        float wy[4] = { 1.0 - ty, 1.0, 1.0, ty };
+        int x0 = (int)floor(fx) - 1, y0 = (int)floor(fy) - 1;
+        [unroll] for (int j = 0; j < 4; j++) {
+            int y = clamp(y0 + j, 0, last);
+            [unroll] for (int i = 0; i < 4; i++) {
+                int x = clamp(x0 + i, 0, last);
+                if (test <= shadow_maps.Load(int4(x, y, z, 0))) {
+                    lit += wx[i] * wy[j];
+                }
+            }
+        }
+        return lit / 9.0;
+    }
+    float half_width = (3.0 + widen) * 0.5;
+    float first_x = floor(u - half_width), first_y = floor(v - half_width);
+    int nx = min((int)(floor(u + half_width) - first_x) + 1, 7);
+    int ny = min((int)(floor(v + half_width) - first_y) + 1, 7);
+    float wx[7], wy[7];
+    [unroll] for (int k = 0; k < 7; k++) {
+        float ex = first_x + (float)k - u, ey = first_y + (float)k - v;
+        wx[k] = kernel_below(ex + 1.0, widen) - kernel_below(ex, widen);
+        wy[k] = kernel_below(ey + 1.0, widen) - kernel_below(ey, widen);
+    }
+    int x0 = (int)first_x, y0 = (int)first_y;
+    [loop] for (int j = 0; j < ny; j++) {
         int y = clamp(y0 + j, 0, last);
-        [unroll] for (int i = 0; i < 4; i++) {
+        [loop] for (int i = 0; i < nx; i++) {
             int x = clamp(x0 + i, 0, last);
-            if (depth - shadow_bias <= shadow_map.Load(int3(x, y, 0))) {
+            if (test <= shadow_maps.Load(int4(x, y, z, 0))) {
                 lit += wx[i] * wy[j];
             }
         }
     }
-    return lit / 9.0;
+    return lit;
+}
+
+// sun_shadows.rs's SunShadows::sample: the zone, the band, the fade.
+float shadow_lit(float3 world, float3 n) {
+    float depth = dot(world - eye, ray_forward);
+    uint z;
+    float t;
+    if (!zone_pick(depth, z, t)) {
+        return 1.0;
+    }
+    float lit = zone_lit(z, world, n);
+    if (t > 0.0) {
+        lit = lit + (zone_lit(z + 1, world, n) - lit) * t;
+    }
+    if (depth > zone_fade.x) {
+        lit = 1.0 - (1.0 - lit) * ((zone_fade.y - depth) / (zone_fade.y - zone_fade.x));
+    }
+    return lit;
 }
 
 // ---- sample.rs: trilinear, wrapping, sRGB view; the level of detail from the steps ----
@@ -521,7 +608,7 @@ void ps_shadow_cells(float4 pos : SV_Position) {
     }
 }
 
-// debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.
+// debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects, 5 cascades.
 float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);
     float3 c = i.pick.xyz;
@@ -534,6 +621,17 @@ float4 ps_debug(SceneOut i) : SV_Target {
         float lit = shadows_on > 0.5 ? shadow_lit(i.world, n) : 1.0;
         lit = any(sun_color != 0.0) ? lit : 0.0; // the sun is off: no sun reaches it
         c = dot(n, sun_dir) <= 0.0 ? FACING_AWAY : float3(lit, lit, lit);
+    } else if (mode == 5) {
+        float3 n = normalize(i.normal);
+        bool facing = dot(n, sun_dir) > 0.0 && any(sun_color != 0.0);
+        float lit = facing ? (shadows_on > 0.5 ? shadow_lit(i.world, n) : 1.0) : 0.0;
+        uint z;
+        float t;
+        c = NO_ZONE;
+        if (shadows_on > 0.5 && zone_pick(dot(i.world - eye, ray_forward), z, t)) {
+            c = lerp(ZONE_COLORS[z], ZONE_COLORS[min(z + 1, 3)], t);
+        }
+        c = c * (0.4 + 0.6 * lit);
     }
     return float4(saturate(c), 1.0);
 }

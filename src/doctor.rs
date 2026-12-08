@@ -1,5 +1,5 @@
-//! The scene doctor: finds the known ways a scene silently draws wrong (an
-//! object outside the shadow area, inside-out triangles, broken numbers, a
+//! The scene doctor: finds the known ways a scene silently draws wrong
+//! (inside-out triangles, broken numbers, a
 //! mirroring scale, two objects in the same place, the camera inside
 //! something, things beyond the far limit, a sun below the horizon, a
 //! light that lights nothing or sits inside an object) and says
@@ -19,7 +19,7 @@ use crate::scene::Scene;
 /// One thing that will look wrong, and how to fix it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Warning {
-    /// Short stable code for scripts, like "outside_shadow_area".
+    /// Short stable code for scripts, like "too_far".
     pub kind: &'static str,
     /// Index into `scene.objects`, or `None` for the world itself.
     pub object: Option<usize>,
@@ -51,13 +51,13 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
         );
     }
     if !(env.fog_density.is_finite() && env.fog_density >= 0.0)
-        || !(env.shadow_radius.is_finite() && env.shadow_radius > 0.0)
+        || !(env.shadow_distance.is_finite() && env.shadow_distance > 0.0)
     {
         warn(
             "bad_number",
             None,
-            "env.fog_density or env.shadow_radius is negative or not a number".into(),
-            "set fog to 0 or more and the shadow radius above 0",
+            "env.fog_density or env.shadow_distance is negative or not a number".into(),
+            "set fog to 0 or more and the shadow distance above 0",
         );
     }
 
@@ -123,32 +123,6 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             continue;
         }
         let Some(bounds) = scene.object_bounds(i, time) else { continue };
-        if object.casts_shadow && object.shadow_cells() > 0 && sun_ok {
-            // Corners, face centres and the centre: enough to tell "all out" from "partly out"
-            // even for a long object whose corners all stick out.
-            let (c, h) = (bounds.center(), bounds.size() * 0.5);
-            let faces = [Vec3::new(h.x, 0.0, 0.0), Vec3::new(0.0, h.y, 0.0), Vec3::new(0.0, 0.0, h.z)];
-            let mut points: Vec<Vec3> = bounds.corners().to_vec();
-            points.push(c);
-            points.extend(faces.iter().flat_map(|&f| [c + f, c - f]));
-            let inside = points.iter().filter(|&&p| env.in_shadow_box(p)).count();
-            let fix = "move it closer to env.shadow_center, or raise env.shadow_radius (bigger means blurrier shadows)";
-            if inside == 0 {
-                warn(
-                    "outside_shadow_area",
-                    Some(i),
-                    format!("{name} is outside the shadow area, so it casts no shadow"),
-                    fix,
-                );
-            } else if inside < points.len() {
-                warn(
-                    "outside_shadow_area",
-                    Some(i),
-                    format!("{name} sticks out of the shadow area, so part of its shadow is cut off"),
-                    fix,
-                );
-            }
-        }
         if let Some(cam) = camera {
             if bounds.contains(cam.position) && bounds.size().y > 0.0 {
                 warn(
@@ -276,19 +250,11 @@ mod tests {
     }
 
     #[test]
-    fn finds_objects_outside_the_shadow_area() {
-        assert_eq!(kinds(&one_cube(|o| o.at(100.0, 0.0, 0.0)), None), [("outside_shadow_area", Some(0))]);
-        let long = one_cube(|o| o.scaled(80.0, 1.0, 1.0));
-        assert!(check(&long, None, 0.0)[0].problem.contains("sticks out"), "all corners are out, the middle is in");
-        assert_eq!(kinds(&one_cube(|o| o.at(100.0, 0.0, 0.0).no_shadow()), None), [], "casts no shadow anyway");
-        let clear = |opacity: f32| {
-            one_cube(|mut o| {
-                o.opacity = opacity;
-                o.at(100.0, 0.0, 0.0)
-            })
-        };
-        assert_eq!(kinds(&clear(0.0), None), [], "opacity 0 (so shadow-opacity 0) casts none either");
-        assert_eq!(kinds(&clear(0.5), None), [("outside_shadow_area", Some(0))], "a lighter shadow is a shadow");
+    fn shadows_follow_the_camera_so_far_objects_are_fine_but_a_broken_distance_is_not() {
+        assert_eq!(kinds(&one_cube(|o| o.at(100.0, 0.0, 0.0).scaled(80.0, 1.0, 1.0)), None), []);
+        let mut broken = one_cube(|o| o);
+        broken.env.shadow_distance = f32::NAN;
+        assert_eq!(kinds(&broken, None), [("bad_number", None)]);
     }
 
     #[test]

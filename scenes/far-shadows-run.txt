@@ -1,0 +1,14 @@
+# Flies up the avenue of far-shadows.scene while turning, so every zone of
+# the sun's shadow moves and turns with the camera; the shadows on the
+# ground stay put (each zone moves by whole texels: no shimmer).
+# Try: lumel play scenes/far-shadows-run.txt --film film.png
+scene far-shadows.scene
+mode fly
+wait 1
+expect scene shadow-distance 160
+expect scene shadow-cascades 4
+# Slowly ahead, looking a little to the right, then back to the left.
+hold W turn 12 -2 120
+hold W turn -24 0 180
+hold W turn 12 2 120
+expect near pillar 30 12
