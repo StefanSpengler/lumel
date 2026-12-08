@@ -105,9 +105,10 @@ impl Bins {
         }
     }
 
-    /// The triangles (indices into the sorted list, in list order) that may reach `band`'s rows.
-    pub fn of<P>(&self, band: &Band<P>) -> &[u32] {
-        &self.lists[band.y0 / self.rows_per_band]
+    /// The triangles (indices into the sorted list, in list order) that may
+    /// reach the rows of the band that starts at row `y0`.
+    pub fn of_row(&self, y0: usize) -> &[u32] {
+        &self.lists[y0 / self.rows_per_band]
     }
 }
 
@@ -156,7 +157,7 @@ mod tests {
                 let want: Vec<u32> = (0..list.len() as u32)
                     .filter(|&i| list[i as usize].y0 < band.y1 && list[i as usize].y1 > band.y0)
                     .collect();
-                assert_eq!(bins.of(&band), want, "band {}..{} with {threads} threads", band.y0, band.y1);
+                assert_eq!(bins.of_row(band.y0), want, "band {}..{} with {threads} threads", band.y0, band.y1);
             }
         }
     }

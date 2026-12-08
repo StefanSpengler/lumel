@@ -144,6 +144,31 @@ mod tests {
     }
 
     #[test]
+    fn maps_are_the_same_bits_for_any_thread_count() {
+        let (mut scene, _, camera) = row_of_boxes();
+        scene.env.shadow_resolution = 512;
+        let ball = scene.add_mesh(Mesh::uv_sphere(0.6, 16, 32));
+        for k in 0..120 {
+            let (x, y, z) = ((k % 12) as f32 * 1.5 - 9.0, 1.0 + (k % 3) as f32, -(k / 12) as f32 * 6.0 - 2.0);
+            let mut o = Object::new(ball, Material::matte(Vec3::ONE)).at(x, y, z).spinning(0.2, 1.0, 0.0);
+            o.shadow_opacity = if k % 5 == 0 { 0.5 } else { 1.0 };
+            scene.add(o);
+        }
+        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.4)).collect();
+        let bits = |threads| {
+            let mut sun = SunShadows::default();
+            sun.build(&scene, &models, (&camera, 16.0 / 9.0), threads);
+            sun.maps.iter().map(|m| m.depth_bits()).collect::<Vec<_>>()
+        };
+        let one = bits(1);
+        let drawn = one.iter().flatten().filter(|&&d| d != f32::INFINITY.to_bits()).count();
+        assert!(one.len() == 4 && drawn > 10_000, "{drawn} texels drawn");
+        for threads in [3, 7, 16] {
+            assert!(bits(threads) == one, "{threads} threads");
+        }
+    }
+
+    #[test]
     fn a_shadow_on_still_ground_stays_put_while_the_camera_moves_and_turns() {
         // Points along the edges of the near boxes' shadows: a map that moved
         // by part of a texel would change how much of each is lit (shimmer),

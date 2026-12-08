@@ -14,7 +14,7 @@ use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::raster;
-use super::target::{split_bands, Bins};
+use super::target::split_bands;
 use crate::math::{floor, Mat4, Vec3, Vec4};
 use crate::scene::SHADOW_CELLS;
 
@@ -30,7 +30,6 @@ pub struct ShadowMap {
     /// Per row, the columns `start..end` the last build may have drawn into.
     /// Everything outside them is still infinitely far.
     dirty: Vec<(usize, usize)>,
-    bins: Bins,
 }
 
 impl ShadowMap {
@@ -42,7 +41,6 @@ impl ShadowMap {
             light_vp: Mat4::IDENTITY,
             geometry: TriangleList::default(),
             dirty: vec![(0, 0); size],
-            bins: Bins::default(),
         }
     }
 
@@ -58,12 +56,13 @@ impl ShadowMap {
         cells: impl Fn(usize) -> u8 + Sync,
     ) {
         self.light_vp = light_vp;
+        self.geometry.threads = threads;
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
         add(&mut self.geometry);
 
-        let (triangles, size, rows) = (&self.geometry.triangles, self.size, rows_per_band(self.size, threads));
-        self.bins.sort(triangles, size, rows);
-        let bins = &self.bins;
+        let (size, rows) = (self.size, rows_per_band(self.size, threads));
+        self.geometry.sort(size, rows);
+        let geometry = &self.geometry;
         let bands = split_bands(size, size, None, &mut self.depth, threads);
         let dirty = self.dirty.chunks_mut(rows);
         parallel::run_each(bands.into_iter().zip(dirty).collect(), threads, |(mut band, dirty)| {
@@ -72,8 +71,7 @@ impl ShadowMap {
                 row[span.0..span.1].fill(f32::INFINITY);
                 *span = (size, 0);
             }
-            for &index in bins.of(&band) {
-                let t = &triangles[index as usize];
+            for (_, t, _) in geometry.in_band(band.y0) {
                 let drawn = match cells(t.object) {
                     SHADOW_CELLS => raster::fill(&mut band, t, |_| 0),
                     some => raster::fill_cells(&mut band, t, some),

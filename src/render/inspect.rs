@@ -204,11 +204,10 @@ pub(crate) fn inspect(
     // See-through objects hide nothing; an object with opacity 0 is not drawn.
     let see = |o: usize| scene.objects[o].translucent();
     let drawn = |o: usize| scene.objects[o].opacity > 0.0;
-    let glass: Vec<ScreenTriangle> =
-        list.triangles.iter().filter(|t| see(t.object) && drawn(t.object)).cloned().collect();
+    let glass: Vec<ScreenTriangle> = list.iter().filter(|t| see(t.object) && drawn(t.object)).cloned().collect();
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
-        for t in list.triangles.iter().filter(|t| !see(t.object)) {
+        for t in list.iter().filter(|t| !see(t.object)) {
             raster::fill(&mut band, t, |f| ((owner[t.object] as u32 + 1) << 8) | sun(f));
         }
     });
@@ -295,7 +294,7 @@ fn in_front(
 /// Pixels an object covers when its triangles (those whose object `mine`
 /// accepts) are drawn with nothing else. Only the rows they touch are allocated.
 fn coverage_alone(list: &TriangleList, mine: impl Fn(usize) -> bool, width: usize, image_height: usize) -> usize {
-    let mine: Vec<_> = list.triangles.iter().filter(|t| mine(t.object)).collect();
+    let mine: Vec<_> = list.iter().filter(|t| mine(t.object)).collect();
     let (Some(y0), Some(y1)) = (mine.iter().map(|t| t.y0).min(), mine.iter().map(|t| t.y1).max()) else { return 0 };
     let mut depth = vec![f32::INFINITY; (y1 - y0) * width];
     let mut band = Band { width, image_height, y0, y1, color: None, depth: &mut depth };

@@ -41,7 +41,7 @@
 use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
 use super::shading::{self, ShadeContext};
-use super::target::{Band, Bins};
+use super::target::Band;
 use super::{half, raster, surface};
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
@@ -94,7 +94,6 @@ pub fn order(scene: &Scene, camera: &Camera, time: f32, hide: Layers, out: &mut 
 /// and which band each reaches, kept between frames.
 pub(crate) struct TranslucentPass {
     list: TriangleList,
-    bins: Bins,
     /// Per triangle: it faces away (an inside, drawn first, its normal turned round).
     inside: Vec<bool>,
     order: Vec<Translucent>,
@@ -104,7 +103,7 @@ impl Default for TranslucentPass {
     fn default() -> Self {
         let mut list = TriangleList::default();
         list.with_uvs = true;
-        TranslucentPass { list, bins: Bins::default(), inside: Vec::new(), order: Vec::new() }
+        TranslucentPass { list, inside: Vec::new(), order: Vec::new() }
     }
 }
 
@@ -132,19 +131,19 @@ impl TranslucentPass {
             if scene.mesh_closed(scene.objects[t.index].mesh) {
                 self.list.set_cull(Cull::Front);
                 self.list.add_object(scene, &models[t.index], t.index);
-                self.inside.resize(self.list.triangles.len(), true);
+                self.inside.resize(self.list.len(), true);
             }
             self.list.set_cull(Cull::Back);
             self.list.add_object(scene, &models[t.index], t.index);
-            self.inside.resize(self.list.triangles.len(), false);
+            self.inside.resize(self.list.len(), false);
         }
-        self.bins.sort(&self.list.triangles, height, rows);
+        self.list.sort(height, rows);
         true
     }
 
     /// Triangles in the list after [`TranslucentPass::prepare`].
     pub fn triangles(&self) -> usize {
-        self.list.triangles.len()
+        self.list.len()
     }
 
     /// Blends `band`'s see-through triangles over its light, in order; how many pixels it shaded.
@@ -156,8 +155,8 @@ impl TranslucentPass {
         surfaces: &[Option<surface::Surface>],
     ) -> usize {
         let mut shaded = 0;
-        for &k in self.bins.of(band) {
-            let (t, inside) = (&self.list.triangles[k as usize], self.inside[k as usize]);
+        for (k, t, uvs) in self.list.in_band(band.y0) {
+            let inside = self.inside[k];
             let object = &scene.objects[t.object];
             let (material, a) = (&object.material, object.opacity);
             // Times -1 is exact: the inside's normal turned round; times 1 changes nothing.
@@ -174,7 +173,7 @@ impl TranslucentPass {
                     put,
                 ),
                 Some(s) => {
-                    let corner_uvs = if s.uv { self.list.uvs.get(k as usize) } else { None };
+                    let corner_uvs = if s.uv { uvs } else { None };
                     raster::blend_textured(
                         band,
                         t,

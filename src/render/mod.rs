@@ -56,7 +56,10 @@
 //! - `mod.rs`: Renderer and the frame pipeline, `Renderer::inspect`; public:
 //!   Renderer, RenderSettings, FrameStats, PassTimes, View, Inspection,
 //!   ObjectReport, PixelReport
-//! - `geometry.rs`: vertex stage + triangle setup (clip, cull, project) -> TriangleList
+//! - `geometry.rs`: vertex stage -> TriangleList, in runs of whole objects on
+//!   several threads, joined in draw order (same triangles for any thread
+//!   count), and each run's band lists; `geometry/setup.rs`: one triangle's
+//!   setup (clip, cull, project)
 //! - `raster.rs`: fill / fill_quads: the pixels of one triangle in one band, depth test;
 //!   blend_quads (no depth write, see-through), fill_cells (a lighter shadow's texels);
 //!   `raster/edges.rs`: EdgeFn (shared edges watertight: no holes, no double
@@ -192,7 +195,7 @@ use shading::ShadeContext;
 use std::ops::AddAssign;
 use std::time::Instant;
 use sun_shadows::SunShadows;
-use target::{Bins, Framebuffer};
+use target::Framebuffer;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderSettings {
@@ -258,7 +261,6 @@ pub struct Renderer {
     /// The sun's shadow zones of the camera being drawn (`sun_shadows`).
     sun: SunShadows,
     geometry: TriangleList,
-    bins: Bins,
     /// A pane smaller than the window draws here first (`panes`).
     panes: Vec<panes::PaneTarget>,
     /// This frame's point lights and spotlights, where they are (`lights`).
@@ -287,7 +289,6 @@ impl Renderer {
             output: vec![0; width * height],
             sun: SunShadows::default(),
             geometry,
-            bins: Bins::default(),
             panes: Vec::new(),
             lamps: Vec::new(),
             grid: clusters::LightGrid::default(),
@@ -358,7 +359,6 @@ pub(crate) struct Target<'a> {
 /// The reusable buffers of one camera's steps (geometry and band lists).
 pub(crate) struct Work<'a> {
     geometry: &'a mut TriangleList,
-    bins: &'a mut Bins,
     shadow: Option<&'a SunShadows>,
     settings: RenderSettings,
     /// The frame's lights, and the grid that lists them per cluster of this view.
@@ -382,7 +382,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, bins, shadow, settings, lamps, grid, spots, translucent } = work;
+    let Work { geometry, shadow, settings, lamps, grid, spots, translucent } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -396,11 +396,13 @@ fn draw_view(
         let (width, height) = (frame.width, frame.height);
         let aspect = width as f32 / height as f32;
         let view_proj = camera.projection(aspect) * camera.view();
+        geometry.threads = threads;
         geometry.begin(view_proj, width, height, Cull::Back);
         // Lit, see-through objects draw after the sky, blended (`translucent`); debug views draw them as any.
         let lit = settings.view == View::Lit;
         geometry.add_scene(scene, models, |o| o.layers & hide == 0 && !(lit && o.translucent()));
         let rows = parallel::rows_per_band(height, threads);
+        geometry.sort(height, rows);
         let see_through =
             lit && translucent.prepare(scene, models, (camera, hide), view_proj, (width, height), rows, time);
         ms.geometry += lap();
@@ -414,17 +416,13 @@ fn draw_view(
         };
         let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel(), lights };
         let rays = camera.ray_basis(aspect);
-        let triangles = &geometry.triangles;
-        bins.sort(triangles, height, rows);
-        let (bins, translucent) = (&*bins, &*translucent);
+        let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;
-        let uvs = &geometry.uvs;
         let surfaces = surfaces(scene, time);
         let pixels_per_band = parallel::run_each(frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
-            for &index in bins.of(&band) {
-                let t = &triangles[index as usize];
+            for (_, t, uvs) in geometry.in_band(band.y0) {
                 let material = &scene.objects[t.object].material;
                 shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
                     (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
@@ -432,7 +430,7 @@ fn draw_view(
                         half::pack4(shading::shade4(&ctx, material, world, normal, albedo))
                     }),
                     (View::Lit, Some(s)) => {
-                        let corner_uvs = if s.uv { uvs.get(index as usize) } else { None };
+                        let corner_uvs = if s.uv { uvs } else { None };
                         raster::fill_textured(&mut band, t, corner_uvs, |lanes| {
                             let albedo = Vec3x4::new(lanes.each_ref().map(|l| surface::textured(s, l)));
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
@@ -478,7 +476,7 @@ fn draw_view(
         }
         ms.post += lap();
         let see_triangles = if see_through { translucent.triangles() } else { 0 };
-        (triangles.len() + see_triangles, pixels_per_band.iter().sum())
+        (geometry.len() + see_triangles, pixels_per_band.iter().sum())
     }
 }
 
@@ -512,6 +510,7 @@ impl Renderer {
             None
         };
         let view_proj = camera.projection(width as f32 / height as f32) * camera.view();
+        self.geometry.threads = threads;
         self.geometry.begin(view_proj, width, height, Cull::Back);
         if area.is_some() {
             self.geometry.add_scene(scene, &models, |o| o.layers & pane.hide == 0);

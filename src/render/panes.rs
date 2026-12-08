@@ -80,7 +80,6 @@ impl Renderer {
             };
             let work = Work {
                 geometry: &mut self.geometry,
-                bins: &mut self.bins,
                 shadow,
                 settings: self.settings,
                 lamps: &self.lamps,
