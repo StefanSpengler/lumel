@@ -109,7 +109,7 @@ fn every_problem_names_its_line_kind_and_fix() {
     for (body, line, kind) in [
         ("screen s\n  wobble 3\n", 4, "unknown_property"),
         ("screen s\nbutton s/b\n  press jump\n", 5, "unknown_action"),
-        ("screen s\ntext s/t\n  font f\n  label \"{lives}\"\n", 6, "unknown_value"),
+        ("screen s\ntext s/t\n  font f\n  label \"{lives left}\"\n", 6, "unknown_value"),
         ("screen s\ntext s/t\n  font f\n  label \"{score\"\n", 6, "syntax"),
         ("screen s\npanel s/a\npanel s/a\n", 5, "duplicate_name"),
         ("screen s\npanel s/a\npanel s/b\npanel s/b/a\n", 6, "duplicate_name"),
@@ -410,7 +410,7 @@ fn a_still_menu_lays_out_each_label_once_over_many_frames() {
     let mut state = UiState::start(&ui);
     state.size = (1280, 720);
     let labels = ui.nodes.iter().filter(|n| n.label.is_some()).count();
-    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60 };
+    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60, ..Values::default() };
     let first = frame(&ui, &state, &layout::layout(&ui, &state, state.size, &values));
     let made = ui.blocks.made();
     assert!(made > 0 && made as usize <= labels + 1, "{made} layouts for {labels} labels (+1: {{fps}} sizes as 999)");
@@ -419,7 +419,7 @@ fn a_still_menu_lays_out_each_label_once_over_many_frames() {
         assert_eq!(again.parts.len(), first.parts.len());
     }
     assert_eq!(ui.blocks.made(), made, "200 more frames of the same menu lay nothing out again");
-    let later = Values { steps: 660, ..values };
+    let later = Values { steps: 660, ..values.clone() };
     layout::layout(&ui, &state, state.size, &later);
     assert_eq!(ui.blocks.made(), made + 1, "a second later only the time's label changes");
 }

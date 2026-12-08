@@ -6,19 +6,16 @@
 //!
 //! The names mirror the world's commands: `set object NAME PROP VALUE
 //! SECONDS EASE` is `set(obj, "prop", value, seconds, "ease")`, and spawn,
-//! destroy, attach and detach are the same words. [`DRAFT`] holds the
-//! property and event names the world lane is building (the level file's
-//! object words, and the events touched, collected, spawned, destroyed,
-//! timer, finished, start, plus step) until the game's own property table
-//! implements [`Schema`]; `lumel check FILE.script` checks against it.
-//! Any command line (`control::command`: `set camera ...`, `play-track`,
-//! and the object commands the world adds) goes through [`Host::run`], and
-//! the draft checks a literal one with the same parser. `held` and
-//! `pressed` take the key names `bind` lines use (`control::bind`).
+//! destroy, attach and detach are the same words. [`SCHEMA`] is the game's
+//! own list (`game::schema`: the property table, the world's events, the
+//! eases and keys); `lumel check FILE.script`, `lumel help script` and the
+//! running game all use it. Any command line (`control::command`: `set
+//! camera ...`, `play-track`, the object commands) goes through
+//! [`Host::run`], and the check reads a literal one with the same parser.
+//! `held` and `pressed` take the key names `bind` lines use (`control::bind`).
 
 use super::value::Value;
-use crate::control::bind::Button;
-use crate::control::command::Command;
+pub use crate::game::schema::{WorldSchema, SCHEMA};
 
 /// An object in the world, opaque to scripts (the game packs its slot and
 /// generation into it). Equal ids are the same object.
@@ -144,62 +141,11 @@ pub trait Host {
     fn emit(&mut self, event: &str, args: &[Value]) -> Result<(), String>;
     /// One line from `print`.
     fn log(&mut self, line: &str);
-}
-
-/// The world lane's names until the game's property table implements
-/// [`Schema`]: the level file's object words that a script can sensibly
-/// set, and the world's events.
-pub struct Draft;
-
-/// The draft schema, for `lumel check` and the help.
-pub const DRAFT: Draft = Draft;
-
-const DRAFT_PROPERTIES: [(&str, Type, bool); 10] = [
-    ("name", Type::Text, false),
-    ("at", Type::Vec, true),
-    ("size", Type::Vec, true),
-    ("turn", Type::Vec, true),
-    ("color", Type::Vec, true),
-    ("spin", Type::Vec, true),
-    ("reflect", Type::Number, true),
-    ("shadow", Type::Bool, true),
-    ("solid", Type::Bool, true),
-    ("visible", Type::Bool, true),
-];
-
-const OBJ: Type = Type::Object;
-const DRAFT_EVENTS: [(&str, &[(&str, Type)]); 8] = [
-    ("start", &[]),
-    ("step", &[]),
-    ("touched", &[("other", OBJ)]),
-    ("collected", &[("item", OBJ)]),
-    ("spawned", &[("object", OBJ)]),
-    ("destroyed", &[("object", OBJ)]),
-    ("timer", &[("name", Type::Text)]),
-    ("finished", &[("object", OBJ), ("property", Type::Text)]),
-];
-
-impl Schema for Draft {
-    fn property(&self, name: &str) -> Option<Property> {
-        DRAFT_PROPERTIES.iter().find(|p| p.0 == name).map(|p| Property { ty: p.1, writable: p.2 })
-    }
-    fn properties(&self) -> Vec<&str> {
-        DRAFT_PROPERTIES.iter().map(|p| p.0).collect()
-    }
-    fn event(&self, name: &str) -> Option<Vec<Param<'_>>> {
-        let (_, params) = DRAFT_EVENTS.iter().find(|e| e.0 == name)?;
-        Some(params.iter().map(|&(name, ty)| Param { name, ty }).collect())
-    }
-    fn events(&self) -> Vec<&str> {
-        DRAFT_EVENTS.iter().map(|e| e.0).collect()
-    }
-    fn eases(&self) -> Vec<&str> {
-        vec!["linear", "in", "out", "in-out"]
-    }
-    fn inputs(&self) -> Vec<&str> {
-        Button::all().map(Button::name).filter(|n| !n.is_empty()).collect()
-    }
-    fn command(&self, line: &str) -> Result<(), (String, String)> {
-        Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
-    }
+    /// Gives a physics body an impulse (newton seconds along X, Y and Z).
+    fn impulse(&mut self, id: ObjectId, impulse: [f64; 3]) -> Result<(), String>;
+    /// Sets the game's named value `name` (a number, text or bool), which UI
+    /// labels show as `{name}` and which outlives a script's reload.
+    fn set_value(&mut self, name: &str, value: &Value) -> Result<(), String>;
+    /// The game's named value `name`, nil if it was never set.
+    fn value(&mut self, name: &str) -> Value;
 }

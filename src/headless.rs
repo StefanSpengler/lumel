@@ -341,9 +341,12 @@ pub fn bodies_json(game: &Game) -> Option<String> {
 /// running tweens.
 pub fn rules_json(game: &Game, time: f32) -> String {
     use lumel::control::command::ObjectValue;
-    let objects = game.things().filter(|(_, t)| !t.template).map(|(id, _)| {
+    let physics =
+        [ObjectValue::Velocity, ObjectValue::Mass, ObjectValue::Bounce, ObjectValue::Friction, ObjectValue::Asleep];
+    let objects = game.things().filter(|(_, t)| !t.template).map(|(id, t)| {
         let mut line = JsonLine::start();
-        for p in ObjectValue::ALL {
+        // Physics values only for objects with physics lines (the rest feel the defaults).
+        for p in ObjectValue::ALL.into_iter().filter(|p| t.physics.is_some() || !physics.contains(p)) {
             if let Ok(v) = game.property_at(id, p, time) {
                 line = line.str(p.name(), &p.text(&v));
             }
@@ -370,11 +373,37 @@ pub fn rules_json(game: &Game, time: f32) -> String {
             .str("ease", t.ease.name())
             .finish()
     });
-    JsonLine::start()
+    let line = JsonLine::start()
         .raw("objects", &json::array(objects))
         .raw("timers", &json::array(timers))
-        .raw("tweens", &json::array(tweens))
-        .finish()
+        .raw("tweens", &json::array(tweens));
+    match scripts_json(game) {
+        Some(scripts) => line.raw("scripts", &scripts).finish(),
+        None => line.finish(),
+    }
+}
+
+/// A world's scripts as a JSON object (`None` without scripts): its files,
+/// the last 20 lines they printed, the last 20 errors and every named value.
+fn scripts_json(game: &Game) -> Option<String> {
+    let files = game.script_files();
+    if files.is_empty() {
+        return None;
+    }
+    let lines = game.script_lines();
+    let last = |list: &[String]| -> Vec<String> { list[list.len().saturating_sub(20)..].to_vec() };
+    let (log, errors) = (last(&lines.log), last(&lines.errors));
+    fn strs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+    let values = game.value_texts();
+    let values = values.iter().fold(JsonLine::start(), |line, (n, v)| line.str(n, v));
+    let line = JsonLine::start()
+        .strs("files", &files.iter().map(|f| f.0).collect::<Vec<_>>())
+        .strs("log", &strs(&log))
+        .strs("errors", &strs(&errors))
+        .raw("values", &values.finish());
+    Some(line.finish())
 }
 
 /// The live camera as a JSON object: name, mode, position, target, vertical

@@ -3,7 +3,7 @@
 //! (`runtime.rs`), and the fuzz test (`fuzz.rs`). All run against the fake world.
 
 use super::fake::FakeWorld;
-use super::host::DRAFT;
+use super::host::SCHEMA;
 use super::*;
 use std::rc::Rc;
 
@@ -16,7 +16,7 @@ pub(super) const BUDGET: u64 = 100_000;
 
 /// Compiles (panicking with the problems if any is an error).
 pub(super) fn program(source: &str) -> Rc<Program> {
-    let (program, problems) = compile("test.script", source, &DRAFT);
+    let (program, problems) = compile("test.script", source, &SCHEMA);
     Rc::new(program.unwrap_or_else(|| panic!("{problems:#?}")))
 }
 

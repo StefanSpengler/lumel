@@ -23,7 +23,7 @@ const SIZE: (usize, usize) = (2560, 1440);
 fn run(gpu: &mut GpuRenderer, ui: &Ui, state: &UiState, glyphs: &mut Glyphs) -> String {
     let scene = World::Demo.build(None);
     let camera = Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(Vec3::new(0.0, 1.0, 0.0));
-    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60 };
+    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60, ..Values::default() };
     let frame = ui::frame(ui, state, &ui::layout(ui, state, SIZE, &values));
     let (mut wall, mut card) = (Vec::new(), Vec::new());
     for _ in 0..9 {

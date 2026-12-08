@@ -263,6 +263,47 @@ impl World {
         }
     }
 
+    /// Sets the body in `slot` moving at `velocity` (m/s), awake with all it
+    /// sleeps with; nothing if `slot` has no body.
+    pub fn set_velocity(&mut self, slot: u32, velocity: Vec3) {
+        let Some(i) = self.find(slot) else { return };
+        self.bodies[i].velocity = velocity;
+        self.wake_body(i);
+    }
+
+    /// Gives the body in `slot` an `impulse` (newton seconds: its velocity
+    /// changes by impulse / mass), awake; nothing if `slot` has no body.
+    pub fn impulse(&mut self, slot: u32, impulse: Vec3) {
+        let Some(i) = self.find(slot) else { return };
+        let b = &mut self.bodies[i];
+        b.velocity += impulse * b.inv_mass;
+        self.wake_body(i);
+    }
+
+    /// Changes the body in `slot` to `part`'s mass, bounce and friction (its
+    /// shape and motion stay), awake; nothing if `slot` has no body.
+    pub fn set_part(&mut self, slot: u32, part: Part) {
+        let Some(i) = self.find(slot) else { return };
+        let b = &mut self.bodies[i];
+        let (mass, inertia) = mass_of(b.form, part.mass);
+        let inv = |v: f32| if v > 0.0 { 1.0 / v } else { 0.0 };
+        b.mass = mass;
+        b.inv_mass = inv(mass);
+        b.inv_inertia = Vec3::new(inv(inertia.x), inv(inertia.y), inv(inertia.z));
+        (b.friction, b.bounce) = (part.friction, part.bounce);
+        self.wake_body(i);
+    }
+
+    /// Wakes body `i` (and its sleeping group), its stillness counted again.
+    fn wake_body(&mut self, i: usize) {
+        let b = &mut self.bodies[i];
+        b.still_for = 0.0;
+        if !b.awake {
+            let group = b.group;
+            self.wake_group(group);
+        }
+    }
+
     fn wake_group(&mut self, group: u32) {
         for b in self.bodies.iter_mut().filter(|b| !b.awake && b.group == group) {
             (b.awake, b.still_for) = (true, 0.0);

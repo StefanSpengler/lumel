@@ -49,7 +49,14 @@ fn help_script_lists_the_language() {
     let out = lumel(&["help", "script"]);
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
-    for word in ["Scripts (.script)", "elseif", "random_int(FROM, TO)", "on_touched(other object)", "pairs"] {
+    for word in [
+        "Scripts (.script)",
+        "elseif",
+        "random_int(FROM, TO)",
+        "on_touched(object object, other object)",
+        "velocity",
+        "pairs",
+    ] {
         assert!(text.contains(word), "help script lacks {word}");
     }
 }

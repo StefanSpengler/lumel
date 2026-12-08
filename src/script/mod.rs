@@ -6,8 +6,9 @@
 //! has an instruction budget, runtime errors stop only that run, and
 //! nothing reads a clock or iterates a hash map, so the same input gives
 //! the same run. Scripts reach the world only through the [`host::Host`]
-//! and [`host::Schema`] traits. Imports only `help`, and `control` for the
-//! draft schema's key names and command parser.
+//! and [`host::Schema`] traits. Imports only `help`, and `game::schema`
+//! for the game's own names (`host::SCHEMA`); the running game implements
+//! [`host::Host`] in `game::script_host`.
 //!
 //! # The language in brief
 //!

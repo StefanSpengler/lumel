@@ -37,6 +37,11 @@ pub enum ObjectValue {
     Collectible,
     Kill,
     Parent,
+    Velocity,
+    Mass,
+    Bounce,
+    Friction,
+    Asleep,
 }
 
 /// What a property takes and means.
@@ -70,7 +75,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 15] = [
+const INFO: [Info; 20] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -193,10 +198,58 @@ const INFO: [Info; 15] = [
         "the object it is attached to, or none (read-only: attach and detach change it)",
         &["attached", "attached-to", "owner"],
     ),
+    info(
+        "velocity",
+        3,
+        &[(-1000.0, 1000.0)],
+        true,
+        "velocity X Y Z",
+        "a physics body's speed in metres a second along X, Y and Z (setting it wakes the body)",
+        &["speed", "vel", "motion"],
+    ),
+    Info {
+        above: true,
+        ..info(
+            "mass",
+            1,
+            &[(0.0, 1_000_000.0)],
+            true,
+            "mass KG",
+            "a physics body's weight in kilograms",
+            &["weight", "kg", "density"],
+        )
+    },
+    info(
+        "bounce",
+        1,
+        &[(0.0, 1.0)],
+        true,
+        "bounce AMOUNT",
+        "0 to 1: how much of an impact's speed comes back (bodies, and what they land on)",
+        &["restitution", "bouncy", "elasticity"],
+    ),
+    info(
+        "friction",
+        1,
+        &[(0.0, 2.0)],
+        true,
+        "friction AMOUNT",
+        "0 to 2: how hard it is to slide along (bodies, and what they slide on)",
+        &["grip", "drag"],
+    ),
+    info(
+        "asleep",
+        0,
+        SWITCH,
+        false,
+        "asleep",
+        "on while a physics body rests and the step skips it (read-only: anything that moves it wakes it)",
+        &["sleeping", "awake", "resting"],
+    ),
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 15] = [
+    pub const ALL: [ObjectValue; 20] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -212,6 +265,11 @@ impl ObjectValue {
         ObjectValue::Collectible,
         ObjectValue::Kill,
         ObjectValue::Parent,
+        ObjectValue::Velocity,
+        ObjectValue::Mass,
+        ObjectValue::Bounce,
+        ObjectValue::Friction,
+        ObjectValue::Asleep,
     ];
 
     fn info(self) -> &'static Info {

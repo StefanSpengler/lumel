@@ -13,6 +13,7 @@
 //! on event NAME COMMAND                when an `emit NAME` command (or the Rust API) sends NAME
 //! (inside an object, also:)
 //! on touched|left|collected|spawned|destroyed COMMAND
+//! on hit COMMAND                       it started touching another object (physics; other: that one)
 //! on finished [PROPERTY] COMMAND       a blend of its PROPERTY (any, without one) ended
 //! ```
 //!
@@ -41,6 +42,8 @@ pub enum When {
     Finished(Option<ObjectValue>),
     Timer(String),
     Event(String),
+    /// It started touching another object (physics): `other` is that one.
+    Hit,
 }
 
 /// `on WHEN COMMAND`.
@@ -84,6 +87,7 @@ pub fn rule(args: &[&str]) -> Result<Rule, Bad> {
         "collected" => (When::Collected, rest),
         "spawned" => (When::Spawned, rest),
         "destroyed" => (When::Destroyed, rest),
+        "hit" => (When::Hit, rest),
         "finished" => match rest {
             [p, rest @ ..] if !KEYWORDS.iter().any(|c| c.eq_ignore_ascii_case(p)) => {
                 let prop = ObjectValue::from_name(p).ok_or_else(|| {
@@ -97,7 +101,8 @@ pub fn rule(args: &[&str]) -> Result<Rule, Bad> {
         "event" => named("event").map(|(n, rest)| (When::Event(n), rest))?,
         other => {
             let what = format!("'{other}' is not an event");
-            let fix = "use start, touched, left, collected, spawned, destroyed, finished, timer NAME or event NAME";
+            let fix =
+                "use start, touched, left, collected, spawned, destroyed, hit, finished, timer NAME or event NAME";
             return Err(bad("syntax", what, fix));
         }
     };
@@ -137,6 +142,7 @@ impl std::fmt::Display for When {
             When::Finished(Some(p)) => write!(f, "finished {}", p.name()),
             When::Timer(n) => write!(f, "timer {n}"),
             When::Event(n) => write!(f, "event {n}"),
+            When::Hit => write!(f, "hit"),
         }
     }
 }
@@ -162,7 +168,7 @@ impl When {
 
     /// Whether the event can have an `other` (an object that caused it).
     fn has_other(&self) -> bool {
-        matches!(self, When::Spawned | When::Destroyed | When::Event(_))
+        matches!(self, When::Spawned | When::Destroyed | When::Event(_) | When::Hit)
     }
 
     /// Whether it can be about one object (so `self` means something at the level's own lines).
@@ -249,7 +255,8 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
         }
     }
     for t in &level.timers {
-        if !used.contains(&t.value.name.to_ascii_lowercase()) {
+        // A script's on_timer may use it.
+        if !level.has_scripts() && !used.contains(&t.value.name.to_ascii_lowercase()) {
             let what = format!("timer '{}' has no on timer line, so it does nothing", t.value.name);
             found.push((
                 t.line,

@@ -4,7 +4,7 @@
 //! which the test counts so it can't pass by never reaching the VM.
 
 use crate::script::fake::FakeWorld;
-use crate::script::host::DRAFT;
+use crate::script::host::SCHEMA;
 use crate::script::math::next_random;
 use crate::script::value::Value;
 use crate::script::{compile, Host, Script};
@@ -238,7 +238,7 @@ fn random_scripts_never_panic() {
             2 => script(&mut state),
             _ => bytes(&mut state),
         };
-        let (program, problems) = compile("fuzz.script", &src, &DRAFT);
+        let (program, problems) = compile("fuzz.script", &src, &SCHEMA);
         for p in &problems {
             assert!(!p.what.is_empty() && !p.fix.is_empty() && p.line >= 1, "{src:?}: {p:?}");
         }

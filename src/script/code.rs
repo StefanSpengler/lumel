@@ -99,6 +99,9 @@ pub struct Program {
     pub globals: Vec<String>,
     /// Handlers: (event name, function index), sorted by event name.
     pub handlers: Vec<(String, u16)>,
+    /// The keys and buttons `held` and `pressed` name as written texts,
+    /// lowercase, sorted (the game listens to them as a `bind` line would).
+    pub inputs: Vec<String>,
 }
 
 impl Program {

@@ -2,8 +2,9 @@
 //! (by the `.ui` and `.script` endings), one JSON line each. `check` lists
 //! every problem (line, kind, what, fix) and exits 1 if any is an error; a
 //! level's check also lists the problems of its UI files, at its `ui` line;
-//! a script is checked against the world's names (`script::host::DRAFT`
-//! until the game's property table joins). `format` rewrites a level or UI
+//! a script is checked against the game's names (`script::host::SCHEMA`),
+//! and a level's check lists its scripts' problems at their `script` lines
+//! ("FILE line N: ..."). `format` rewrites a level or UI
 //! file in the fixed order, refusing one with errors (it couldn't be
 //! written back faithfully).
 
@@ -49,7 +50,7 @@ fn is_script(path: &str) -> bool {
 pub fn check(path: &str) -> Result<(), String> {
     let (count_key, count, problems) = if is_script(path) {
         let text = std::fs::read_to_string(path).map_err(|e| format!("can't read script {path}: {e}"))?;
-        let problems = script::check(&text, &script::host::DRAFT)
+        let problems = script::check(&text, &script::host::SCHEMA)
             .into_iter()
             .map(|p| Problem { line: p.line, kind: p.kind, what: p.what, fix: p.fix, error: p.error })
             .collect();
@@ -71,6 +72,7 @@ pub fn check(path: &str) -> Result<(), String> {
         }
         problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
         problems.extend(bound_ui_problems(&level, &files));
+        problems.extend(script_problems(&level, dir));
         problems.sort_by_key(|p| p.line);
         ("objects", level.objects.len(), problems)
     };
@@ -119,6 +121,37 @@ pub fn format(path: &str) -> Result<(), String> {
         .int("warnings", problems.len());
     println!("{}", line.finish());
     Ok(())
+}
+
+/// Every problem in the level's scripts, each at the `script` line that
+/// names its file (the first one, for a file several objects share), as
+/// "FILE line N: what"; a file that can't be read is an error there.
+fn script_problems(level: &level::Level, dir: &std::path::Path) -> Vec<Problem> {
+    let level_line = level.script.iter().map(|s| (s.line, s.value.as_str()));
+    let object_lines = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        level::Property::Script(path) => Some((p.line, path.as_str())),
+        _ => None,
+    });
+    let mut seen: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
+    for (line, path) in level_line.chain(object_lines) {
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path);
+        let full = dir.join(path);
+        let Ok(text) = std::fs::read_to_string(&full) else {
+            let what = format!("can't read the script {path} (looked for {})", full.display());
+            let fix = "write the path relative to the level file, or make the file";
+            found.push(Problem { line, kind: "missing_script", what, fix: fix.into(), error: true });
+            continue;
+        };
+        for p in script::check(&text, &script::host::SCHEMA) {
+            let what = format!("{path} line {}: {}", p.line, p.what);
+            found.push(Problem { line, kind: p.kind, what, fix: p.fix, error: p.error });
+        }
+    }
+    found
 }
 
 /// A problem in a level's UI file, put at the level's `ui` line that names the file.

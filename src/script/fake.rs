@@ -1,11 +1,11 @@
 //! A small world for building and testing scripts without the game: named
-//! objects with the draft schema's properties, a step count, a seed, held
-//! and pressed keys (the draft's key names), and one log of everything that
+//! objects with the game schema's properties, a step count, a seed, held
+//! and pressed keys (the schema's key names), named values, and one log of everything that
 //! happened (`print` lines as written, world changes and commands starting
 //! with `> `), which golden tests compare. Used by the tests here and in
 //! `tests/`, and by the speed test.
 
-use super::host::{Host, Input, ObjectId, Place, Schema, DRAFT};
+use super::host::{Host, Input, ObjectId, Place, Schema, SCHEMA};
 use super::value::Value;
 
 pub struct Thing {
@@ -22,6 +22,7 @@ pub struct FakeWorld {
     pub held: Vec<String>,
     pub pressed: Vec<String>,
     pub log: Vec<String>,
+    pub values: Vec<(String, Value)>,
 }
 
 impl FakeWorld {
@@ -77,18 +78,18 @@ impl Host for FakeWorld {
         self.things.get(id.0 as usize).map_or("?".into(), |t| t.name.clone())
     }
     fn get(&mut self, id: ObjectId, property: &str) -> Result<Value, String> {
-        if DRAFT.property(property).is_none() {
+        if SCHEMA.property(property).is_none() {
             return Err(format!("objects have no property {property}"));
         }
         let t = self.thing(id)?;
         Ok(t.props.iter().find(|p| p.0 == property).map_or(Value::Nil, |p| p.1.clone()))
     }
     fn set(&mut self, id: ObjectId, property: &str, value: &Value, seconds: f64, ease: &str) -> Result<(), String> {
-        let Some(p) = DRAFT.property(property) else { return Err(format!("objects have no property {property}")) };
+        let Some(p) = SCHEMA.property(property) else { return Err(format!("objects have no property {property}")) };
         if value.ty() != p.ty {
             return Err(format!("{property} takes a {}, not a {}", p.ty.name(), value.ty().name()));
         }
-        if !DRAFT.eases().contains(&ease) {
+        if !SCHEMA.eases().contains(&ease) {
             return Err(format!("no ease called {ease}"));
         }
         let shown = self.show(value);
@@ -149,14 +150,14 @@ impl Host for FakeWorld {
         self.seed
     }
     fn input(&mut self, key: &str, how: Input) -> Result<bool, String> {
-        if !DRAFT.inputs().iter().any(|k| k.eq_ignore_ascii_case(key)) {
+        if !SCHEMA.inputs().iter().any(|k| k.eq_ignore_ascii_case(key)) {
             return Err(format!("no key or button called {key}"));
         }
         let list = if how == Input::Held { &self.held } else { &self.pressed };
         Ok(list.iter().any(|k| k.eq_ignore_ascii_case(key)))
     }
     fn run(&mut self, command: &str) -> Result<(), String> {
-        DRAFT.command(command).map_err(|(what, fix)| format!("{what} ({fix})"))?;
+        SCHEMA.command(command).map_err(|(what, fix)| format!("{what} ({fix})"))?;
         self.log.push(format!("> run {command}"));
         Ok(())
     }
@@ -167,5 +168,24 @@ impl Host for FakeWorld {
     }
     fn log(&mut self, line: &str) {
         self.log.push(line.to_string());
+    }
+    fn impulse(&mut self, id: ObjectId, impulse: [f64; 3]) -> Result<(), String> {
+        let shown = self.show(&Value::Vec(impulse));
+        let t = self.thing(id)?;
+        let line = format!("> impulse {} {shown}", t.name);
+        self.log.push(line);
+        Ok(())
+    }
+    fn set_value(&mut self, name: &str, value: &Value) -> Result<(), String> {
+        let line = format!("> value {name} = {}", self.show(value));
+        match self.values.iter_mut().find(|v| v.0 == name) {
+            Some(slot) => slot.1 = value.clone(),
+            None => self.values.push((name.to_string(), value.clone())),
+        }
+        self.log.push(line);
+        Ok(())
+    }
+    fn value(&mut self, name: &str) -> Value {
+        self.values.iter().find(|v| v.0 == name).map_or(Value::Nil, |v| v.1.clone())
     }
 }

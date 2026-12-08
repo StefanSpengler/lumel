@@ -199,6 +199,12 @@ pub const VALUES: Section = Section {
         line("coins_left", "{coins_left}", "collectibles still in the world", "label \"{coins_left}\""),
         line("fps", "{fps}", "the window's frame rate (0 in headless commands; sized as 3 digits)", "label \"{fps}\""),
         line("text_size", "{text_size}", "the text size setting, like 125%", "label \"{text_size}\""),
+        line(
+            "NAME",
+            "{NAME}",
+            "a value a script set with set_value(\"NAME\", ...) (shown as {NAME} until it is set)",
+            "label \"Crates: {crates}\"",
+        ),
     ],
 };
 
@@ -229,7 +235,9 @@ mod tests {
         same_words("element lines", &keys(&ELEMENT), &arms(include_str!("props.rs"), "property"));
         same_words("element keywords", &keys(&ELEMENT), &strings(&Prop::KEYWORDS));
         same_words("actions", &keys(&ACTIONS), &arms(include_str!("props.rs"), "action"));
-        same_words("values", &keys(&VALUES), &strings(&crate::ui::VALUES));
+        let mut values = strings(&crate::ui::VALUES);
+        values.push("NAME".into()); // a script's set_value
+        same_words("values", &keys(&VALUES), &values);
     }
 
     const HEAD: &str = "lumel ui 1\nfont main main.ttf\nsound tick tick.wav\nscreen menu\nfont main\n\

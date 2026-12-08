@@ -4,7 +4,7 @@
 //! `cargo test --release --test script_speed -- --ignored --nocapture`
 
 use lumel::script::fake::FakeWorld;
-use lumel::script::host::DRAFT;
+use lumel::script::host::SCHEMA;
 use lumel::script::{compile, Host, Script};
 use std::rc::Rc;
 use std::time::Instant;
@@ -16,7 +16,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// (ns per instruction, instructions) for the script's `on_start`.
 fn per_instruction(source: &str) -> (f64, u64) {
-    let (program, problems) = compile("speed", source, &DRAFT);
+    let (program, problems) = compile("speed", source, &SCHEMA);
     let program = Rc::new(program.unwrap_or_else(|| panic!("{problems:?}")));
     let mut world = FakeWorld::with(&["door"]);
     let mut script = Script::new(program, None);
@@ -50,7 +50,7 @@ fn script_speed() {
 
 /// The median time of one step that runs `on_step` of 200 scripts.
 fn handlers(name: &str, small: &str) {
-    let (program, _) = compile("small", small, &DRAFT);
+    let (program, _) = compile("small", small, &SCHEMA);
     let program = Rc::new(program.unwrap());
     let names: Vec<String> = (0..200).map(|i| format!("thing {i}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();

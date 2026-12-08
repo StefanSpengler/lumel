@@ -121,6 +121,46 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::ReadOnly,
             blend: None,
         },
+        // A physics body's own values (`None`, so an error, on anything else);
+        // `Game::put` changes the body itself.
+        ObjectValue::Velocity => Row {
+            effect: Effect::None,
+            get: |_, now| now.body.map(|b| numbers(b.velocity)),
+            set: Setter::Body,
+            blend: None,
+        },
+        ObjectValue::Mass => Row {
+            effect: Effect::None,
+            get: |_, now| now.body.map(|b| Value::numbers(&[b.mass])),
+            set: Setter::Body,
+            blend: None,
+        },
+        ObjectValue::Asleep => Row {
+            effect: Effect::None,
+            get: |_, now| now.body.map(|b| Value::Switch(!b.awake)),
+            set: Setter::ReadOnly,
+            blend: None,
+        },
+        // What bodies feel on it: any object with a shape has a surface.
+        ObjectValue::Bounce => Row {
+            effect: Effect::None,
+            get: |t, _| t.object.as_ref().map(|_| Value::numbers(&[t.physics.unwrap_or_default().bounce])),
+            set: Setter::Thing(|t, v| t.physics.get_or_insert_with(Default::default).bounce = first(v)),
+            blend: None,
+        },
+        ObjectValue::Friction => Row {
+            effect: Effect::None,
+            get: |t, _| t.object.as_ref().map(|_| Value::numbers(&[t.physics.unwrap_or_default().friction])),
+            set: Setter::Thing(|t, v| t.physics.get_or_insert_with(Default::default).friction = first(v)),
+            blend: None,
+        },
+    }
+}
+
+pub(super) fn first(v: &Value) -> f32 {
+    match v {
+        Value::Numbers([x, ..]) => *x,
+        _ => unreachable!("the table checks a value's kind before setting it"),
     }
 }
 

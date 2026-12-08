@@ -61,6 +61,10 @@ pub enum Event {
     Rule(String),
     /// A rule's command could not be done, or too many events: what and why.
     Error(String),
+    /// A script's `print` line.
+    Log(String),
+    /// A script stopped with an error: "FILE:LINE: what (in FUNCTION)".
+    ScriptError(String),
 }
 
 impl Event {
@@ -82,6 +86,8 @@ impl std::fmt::Display for Event {
             Event::Destroyed(name) => write!(f, "destroyed {name}"),
             Event::Rule(rule) => write!(f, "rule {rule}"),
             Event::Error(what) => write!(f, "rule error: {what}"),
+            Event::Log(line) => write!(f, "log {line}"),
+            Event::ScriptError(what) => write!(f, "script error: {what}"),
         }
     }
 }
@@ -139,6 +145,7 @@ impl Game {
         let time = player.time();
         // Rules (`rules.rs`): start, timers and tweens come first.
         let ride = self.rider(player);
+        self.refill_scripts();
         self.begin_rules(time);
         self.advance_tweens();
         let mut changed = Vec::new();
@@ -226,6 +233,11 @@ impl Game {
             self.remove_doomed(Vec::new(), player);
         }
         self.step_physics(player, time);
+        if self.rules.wants_hits {
+            self.emit_hits();
+            self.drain();
+            self.remove_doomed(Vec::new(), player);
+        }
         if ruled {
             if !self.rules.linked.is_empty() {
                 self.place_children();
@@ -233,6 +245,14 @@ impl Game {
             self.carry_rider(ride, player);
             self.end_rules();
             events.append(&mut self.rules.report);
+        }
+        if ruled {
+            // Rule errors join the scripts' for `inspect` and `expect no-errors`.
+            for e in &events {
+                if let Event::Error(what) = e {
+                    self.keep_error(what.clone());
+                }
+            }
         }
         if kill {
             player.camera = self.start;

@@ -1,0 +1,204 @@
+//! The running game as a script sees it: [`World`] implements
+//! [`script::Host`](crate::script::Host) on top of the game's API
+//! (`api.rs`), so a script's `set` does exactly what a `set object` line
+//! does, through the same property table. Values cross between the two
+//! worlds here: numbers of one value are a number, of three a vec, of two
+//! a list; switches are bools, names texts, `parent` an object (or nil).
+//! Game numbers are f32: a script reads them as the shortest decimal that
+//! reads back to the same f32 (0.3, not 0.30000001192092896).
+//!
+//! `self` and `other` in a `run("...")` command are the script's object
+//! and the other of the event being handled.
+
+use super::props::{ObjectValue, Value as GameValue};
+use super::rules::{Args, EventKind};
+use super::schema::{property_of, script_name, SCHEMA};
+use super::{Ease, Event, Game, ObjectId};
+use crate::control::bind::Button;
+use crate::control::command::{Command, Shape};
+use crate::math::Vec3;
+use crate::script::host::{Host, Input, ObjectId as ScriptId, Place, Schema};
+use crate::script::Value;
+
+/// A game object's ID as a script holds it.
+pub(super) fn sid(id: ObjectId) -> ScriptId {
+    ScriptId((id.generation as u64) << 32 | id.index as u64)
+}
+
+/// A script's object back to the game's ID.
+pub(super) fn gid(id: ScriptId) -> ObjectId {
+    ObjectId { index: id.0 as u32, generation: (id.0 >> 32) as u32 }
+}
+
+/// An f32 as the f64 its shortest decimal reads as.
+fn wide(x: f32) -> f64 {
+    format!("{x}").parse().unwrap_or(x as f64)
+}
+
+/// A property's value as a script holds it.
+pub(super) fn to_script(p: ObjectValue, v: &GameValue) -> Value {
+    match v {
+        GameValue::Switch(on) => Value::Bool(*on),
+        GameValue::Name(n) => Value::text(n),
+        GameValue::Numbers(n) => match p.count() {
+            1 => Value::Num(wide(n[0])),
+            3 => Value::Vec([wide(n[0]), wide(n[1]), wide(n[2])]),
+            count => Value::list(n[..count].iter().map(|&x| Value::Num(wide(x))).collect()),
+        },
+    }
+}
+
+/// A script's value for property `p`, or what is wrong with it.
+pub(super) fn from_script(p: ObjectValue, v: &Value) -> Result<GameValue, String> {
+    let ty = super::schema::script_type(p);
+    let wrong = || format!("{} takes a {}, not a {}", script_name(p), ty.name(), v.ty().name());
+    let narrow = |x: f64| x as f32;
+    match (p.shape(), v) {
+        (Shape::Switch, Value::Bool(on)) => Ok(GameValue::Switch(*on)),
+        (Shape::Name { .. }, Value::Str(s)) => Ok(GameValue::Name(s.to_string())),
+        (Shape::Numbers { count: 1, .. }, Value::Num(x)) => Ok(GameValue::numbers(&[narrow(*x)])),
+        (Shape::Numbers { count: 3, .. }, Value::Vec(v)) => Ok(GameValue::numbers(&v.map(narrow))),
+        (Shape::Numbers { count, .. }, Value::List(l)) => {
+            let items = l.0.borrow();
+            if items.len() != count {
+                return Err(format!("{} takes a list of {count} numbers, got {}", script_name(p), items.len()));
+            }
+            let mut n = Vec::with_capacity(count);
+            for item in items.iter() {
+                match item {
+                    Value::Num(x) => n.push(narrow(*x)),
+                    _ => return Err(format!("{} takes a list of {count} numbers", script_name(p))),
+                }
+            }
+            Ok(GameValue::numbers(&n))
+        }
+        _ => Err(wrong()),
+    }
+}
+
+fn unknown(name: &str) -> String {
+    let names = SCHEMA.properties().join(", ");
+    format!("objects have no property {name} (properties: {names})")
+}
+
+/// The game while one script runs: who it is (`me`) and the event's `other`.
+pub(super) struct World<'a> {
+    pub game: &'a mut Game,
+    pub me: Option<ObjectId>,
+    pub other: Option<ObjectId>,
+}
+
+impl Host for World<'_> {
+    fn find(&mut self, name: &str) -> Option<ScriptId> {
+        self.game.find(name).map(sid)
+    }
+    fn alive(&self, id: ScriptId) -> bool {
+        self.game.get(gid(id)).is_some()
+    }
+    fn name(&self, id: ScriptId) -> String {
+        self.game.get(gid(id)).map_or("(gone)".to_string(), |t| t.name.clone())
+    }
+    fn get(&mut self, id: ScriptId, property: &str) -> Result<Value, String> {
+        let p = property_of(property).ok_or_else(|| unknown(property))?;
+        let id = gid(id);
+        if p == ObjectValue::Parent {
+            let t = self.game.get(id).ok_or("that object is gone")?;
+            let parent = t.link.as_ref().map(|l| l.parent).filter(|&p| self.game.get(p).is_some());
+            return Ok(parent.map_or(Value::Nil, |p| Value::Obj(sid(p))));
+        }
+        Ok(to_script(p, &self.game.property(id, p)?))
+    }
+    fn set(&mut self, id: ScriptId, property: &str, value: &Value, seconds: f64, ease: &str) -> Result<(), String> {
+        let p = property_of(property).ok_or_else(|| unknown(property))?;
+        let e =
+            Ease::from_name(ease).ok_or_else(|| format!("no ease called {ease} (eases: linear, in, out, in-out)"))?;
+        let v = from_script(p, value)?;
+        self.game.set_property(gid(id), p, v, seconds as f32, e)
+    }
+    fn spawn(&mut self, template: &str, at: Place) -> Result<ScriptId, String> {
+        let source =
+            self.game.find(template).ok_or_else(|| format!("there is no object called '{template}' to copy"))?;
+        let point = match at {
+            Place::Point([x, y, z]) => Vec3::new(x as f32, y as f32, z as f32),
+            Place::Object(o) => {
+                let time = self.game.rules.time;
+                self.game.get(gid(o)).ok_or("the object to spawn at is gone")?.place_at(time)
+            }
+        };
+        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
+            return Err("spawn needs a point with finite numbers".into());
+        }
+        self.game.spawn_copy(source, Some(point), self.me).map(sid)
+    }
+    fn destroy(&mut self, id: ScriptId) -> Result<(), String> {
+        match self.game.destroy_by(gid(id), self.me) {
+            true => Ok(()),
+            false => Err("that object is gone already".into()),
+        }
+    }
+    fn attach(&mut self, child: ScriptId, parent: ScriptId) -> Result<(), String> {
+        self.game.attach(gid(child), gid(parent))
+    }
+    fn detach(&mut self, child: ScriptId) -> Result<(), String> {
+        self.game.detach(gid(child))
+    }
+    fn step(&self) -> u64 {
+        self.game.steps()
+    }
+    fn seed(&self) -> u64 {
+        // Fixed per object (by slot), so each copy has its own stream and a replay the same one.
+        let slot = self.me.map_or(u64::MAX, |id| id.index as u64);
+        0x5eed_1e5e_ed1e_5eed ^ slot.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+    fn input(&mut self, key: &str, how: Input) -> Result<bool, String> {
+        let b = Button::from_name(key).ok_or_else(|| format!("no key or button called {key}"))?;
+        Ok(self.game.key(b, how == Input::Pressed))
+    }
+    fn run(&mut self, command: &str) -> Result<(), String> {
+        let c = Command::parse_line(command).map_err(|(_, what, fix)| format!("{what} ({fix})"))?;
+        self.game.run_in(&c, self.me, self.other)
+    }
+    fn emit(&mut self, event: &str, args: &[Value]) -> Result<(), String> {
+        if event.is_empty() || event.contains(char::is_whitespace) {
+            return Err(format!("'{event}' is not an event name (one word)"));
+        }
+        self.game.emit_with(EventKind::Custom(event.to_string()), None, self.me, Args(args.to_vec()));
+        Ok(())
+    }
+    fn log(&mut self, line: &str) {
+        self.game.script_note(Event::Log(line.to_string()));
+    }
+    fn impulse(&mut self, id: ScriptId, impulse: [f64; 3]) -> Result<(), String> {
+        let [x, y, z] = impulse.map(|v| v as f32);
+        self.game.impulse(gid(id), Vec3::new(x, y, z))
+    }
+    fn set_value(&mut self, name: &str, value: &Value) -> Result<(), String> {
+        self.game.set_value(name, value.clone())
+    }
+    fn value(&mut self, name: &str) -> Value {
+        self.game.value(name).cloned().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_cross_both_ways_and_read_as_written() {
+        let at = GameValue::numbers(&[0.3, 1.0, -2.5]);
+        let v = to_script(ObjectValue::At, &at);
+        assert!(v.equals(&Value::Vec([0.3, 1.0, -2.5])), "{v:?}");
+        assert_eq!(from_script(ObjectValue::At, &v).unwrap(), at);
+        let shiny = to_script(ObjectValue::Shiny, &GameValue::numbers(&[2.0, 32.0]));
+        assert_eq!(from_script(ObjectValue::Shiny, &shiny).unwrap(), GameValue::numbers(&[2.0, 32.0]));
+        assert!(to_script(ObjectValue::Visible, &GameValue::Switch(true)).equals(&Value::Bool(true)));
+        assert_eq!(from_script(ObjectValue::Mass, &Value::Num(4.0)).unwrap(), GameValue::numbers(&[4.0]));
+        let wrong = from_script(ObjectValue::At, &Value::Num(1.0)).unwrap_err();
+        assert_eq!(wrong, "at takes a vec, not a number");
+        let short = from_script(ObjectValue::Shiny, &Value::list(vec![Value::Num(1.0)])).unwrap_err();
+        assert!(short.contains("list of 2 numbers"), "{short}");
+        let id = ObjectId { index: 7, generation: 3 };
+        assert_eq!(gid(sid(id)), id);
+    }
+}

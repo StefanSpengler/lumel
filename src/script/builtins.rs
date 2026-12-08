@@ -137,7 +137,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 46] = [
+pub const BUILTINS: [Builtin; 49] = [
     Builtin {
         name: "print",
         params: "*",
@@ -221,6 +221,24 @@ pub const BUILTINS: [Builtin; 46] = [
         run: |c, a| c.host.emit(text(a, 0, "emit")?, &a[1..]).map(|_| Value::Nil),
     },
     Builtin { name: "run", params: "s", ret: Nil, run: |c, a| c.host.run(text(a, 0, "run")?).map(|_| Value::Nil) },
+    Builtin {
+        name: "impulse",
+        params: "ov",
+        ret: Nil,
+        run: |c, a| c.host.impulse(obj(a, 0, "impulse")?, vec3(a, 1, "impulse")?).map(|_| Value::Nil),
+    },
+    Builtin {
+        name: "set_value",
+        params: "sa",
+        ret: Nil,
+        run: |c, a| match &a[1] {
+            Value::Num(_) | Value::Str(_) | Value::Bool(_) => {
+                c.host.set_value(text(a, 0, "set_value")?, &a[1]).map(|_| Value::Nil)
+            }
+            other => Err(wrong("set_value", 1, "a number, text or bool", other)),
+        },
+    },
+    Builtin { name: "value", params: "s", ret: Type::Any, run: |c, a| Ok(c.host.value(text(a, 0, "value")?)) },
     Builtin { name: "held", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Held, "held") },
     Builtin { name: "pressed", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Pressed, "pressed") },
     Builtin { name: "step", params: "", ret: N, run: |c, _| n(c.host.step() as f64) },

@@ -31,6 +31,9 @@
 //! expect object NAME PROPERTY VALUE [TOLERANCE]   the object's property (`object_value`)
 //!                       is VALUE now, numbers within TOLERANCE (0.001); NAME ends at
 //!                       the first property name
+//! expect log "TEXT"     a script printed a line containing TEXT, at any step so far
+//! expect no-errors      no script or rule error so far
+//! expect value NAME "TEXT"  a script's named value (set_value) shows as TEXT now
 //! ```
 
 /// One thing a script expects.
@@ -65,6 +68,12 @@ pub enum Expect {
         value: super::command::Value,
         tolerance: Option<f32>,
     },
+    /// A script printed a line containing this text, at some point so far.
+    Log(String),
+    /// No script or rule error so far.
+    NoErrors,
+    /// A script's named value (`set_value`) shows as this text now.
+    Value(String, String),
 }
 
 /// How far a number may be from an `expect object` value without a tolerance.
@@ -108,6 +117,9 @@ impl std::fmt::Display for Expect {
                     None => Ok(()),
                 }
             }
+            Expect::Log(text) => write!(f, "expect log \"{text}\""),
+            Expect::NoErrors => write!(f, "expect no-errors"),
+            Expect::Value(name, text) => write!(f, "expect value {name} \"{text}\""),
         }
     }
 }
@@ -117,8 +129,13 @@ impl Expect {
     pub fn parse(args: &[&str]) -> Result<Expect, String> {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
-                     camera-distance MIN MAX, target-visible, sound CUE [within N], silent \
-                     or object NAME PROPERTY VALUE [TOLERANCE]";
+                     camera-distance MIN MAX, target-visible, sound CUE [within N], silent, \
+                     object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors or value NAME \"TEXT\"";
+        let quoted = |what: &str, words: &[&str]| {
+            let text = words.join(" ");
+            let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
+            inside.map(str::to_string).ok_or_else(|| format!("expect {what} needs the text in quotes, got '{text}'"))
+        };
         let Some((what, rest)) = args.split_first() else { return Err(usage.into()) };
         Ok(match (what.to_ascii_lowercase().as_str(), rest) {
             ("score", [n]) => {
@@ -169,6 +186,9 @@ impl Expect {
             }
             ("target-visible", []) => Expect::TargetVisible,
             ("object", words) if !words.is_empty() => object(words)?,
+            ("log", text) if !text.is_empty() => Expect::Log(quoted("log", text)?),
+            ("no-errors", []) => Expect::NoErrors,
+            ("value", [name, text @ ..]) if !text.is_empty() => Expect::Value(name.to_string(), quoted("value", text)?),
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -238,6 +258,9 @@ mod tests {
             "expect object door visible off",
             "expect object door turn 0 90 0 0.5",
             "expect object lamp parent cart",
+            "expect log \"crate on plate\"",
+            "expect no-errors",
+            "expect value crates \"2\"",
             "expect object lamp #1 parent moving cart",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();

@@ -189,6 +189,19 @@ pub const EXPECT: Section = Section {
              TOLERANCE (default 0.001; angles in degrees)",
             "expect object door at 0 4.5 -6 0.01",
         ),
+        line(
+            "log",
+            "log \"TEXT\"",
+            "a script printed a line containing TEXT, at any step so far",
+            "expect log \"gate open\"",
+        ),
+        line("no-errors", "no-errors", "no script or rule error so far in the run", "expect no-errors"),
+        line(
+            "value",
+            "value NAME \"TEXT\"",
+            "a script's named value (set_value) shows as TEXT now (numbers as print writes them)",
+            "expect value crates \"2\"",
+        ),
     ],
 };
 

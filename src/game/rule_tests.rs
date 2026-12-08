@@ -81,7 +81,8 @@ fn every_field_is_a_property_or_says_why_not() {
         link: _,        // parent (read-only; attach and detach change it)
         copies: _,      // not a property: names spawn's copies
         commands: _,    // not a property: what touching runs (set/add lines; `on touched` does it too)
-        physics: _,     // not yet a property: body, mass, bounce, friction (the physics lane's, for the join)
+        physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the level loads
+        script: _,  // not a property: its script file (script lines)
     } = t;
     let crate::scene::Object {
         name: _,         // name
@@ -118,6 +119,11 @@ fn every_field_is_a_property_or_says_why_not() {
         "color",
         "shiny",
         "reflect",
+        "mass",     // physics (and its body's)
+        "bounce",   // physics
+        "friction", // physics
+        "velocity", // its body's
+        "asleep",   // its body's
     ];
     let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
@@ -130,9 +136,14 @@ fn every_field_is_a_property_or_says_why_not() {
 fn the_table_is_consistent() {
     for p in ObjectValue::ALL {
         let r = row(p);
-        assert_eq!(r.blend.is_some(), p.blends() && p.settable(), "{}: number properties blend", p.name());
+        // Physics values aren't drawn: frames between steps have nothing to show of them.
+        let physics =
+            matches!(p, ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction);
+        let drawn = p.blends() && p.settable() && !physics;
+        assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
         let named = matches!(p.shape(), Shape::Name { .. });
-        assert_eq!(p.settable(), !named, "{}: only names are read-only", p.name());
+        let engine_only = named || p == ObjectValue::Asleep;
+        assert_eq!(p.settable(), !engine_only, "{}: only names and asleep are read-only", p.name());
         assert_eq!(matches!(r.set, Setter::ReadOnly), !p.settable(), "{}", p.name());
         if let Setter::Object(_) = r.set {
             assert!(p.blends() || p == ObjectValue::Shadow, "{}", p.name());
@@ -142,8 +153,8 @@ fn the_table_is_consistent() {
 
 #[test]
 fn every_settable_property_reads_back_what_was_set() {
-    let mut game = world("object a\n  shape box\n  at 1 2 3\n");
-    let id = game.find("a").unwrap();
+    let mut game = world("object a\n  shape box\n  at 1 2 3\nobject b\n  shape box\n  at 9 2 3\n  body\n");
+    let (a, b) = (game.find("a").unwrap(), game.find("b").unwrap());
     let samples = [
         ("at", "4 5 6"),
         ("turn", "10 20 30"),
@@ -158,9 +169,14 @@ fn every_settable_property_reads_back_what_was_set() {
         ("spin", "0 1 0"),
         ("collectible", "on"),
         ("kill", "on"),
+        ("velocity", "1 2 3"),
+        ("mass", "7"),
+        ("bounce", "0.5"),
+        ("friction", "1.5"),
     ];
     for (name, text) in samples {
         let p = prop(name);
+        let id = if matches!(name, "velocity" | "mass") { b } else { a };
         let words: Vec<&str> = text.split(' ').collect();
         let value = p.read(&words).unwrap();
         game.set_property(id, p, value.clone(), 0.0, Ease::Linear).unwrap();
@@ -174,7 +190,8 @@ fn every_settable_property_reads_back_what_was_set() {
     }
     let settable = ObjectValue::ALL.iter().filter(|p| p.settable()).count();
     assert_eq!(samples.len(), settable, "every settable property is tried");
-    assert!(game.scene().objects.is_empty() || game.dirty, "visible off takes it out of the drawn scene");
+    let id = a;
+    assert!(game.dirty, "visible off takes it out of the drawn scene");
     let err = game.set_property(id, prop("color"), v3(2.0, 0.0, 0.0), 0.0, Ease::Linear);
     assert!(err.unwrap_err().contains("out of range"));
     assert!(game.set_property(id, prop("name"), Value::Name("b".into()), 0.0, Ease::Linear).is_err());

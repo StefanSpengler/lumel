@@ -1,0 +1,394 @@
+//! Scripts in the running world: a level's `script FILE.script` lines
+//! (above the objects: the level's script; in an object block: that
+//! object's), loaded with the world, run as handlers of its events.
+//!
+//! # How scripts run
+//!
+//! Each file is compiled once against [`super::schema::SCHEMA`]; each object
+//! with a `script` line gets its own instance (its own globals, `self` = it),
+//! and so does each copy spawned from it (a template's copies too), made
+//! when its `spawned` event is heard, just before its handler runs. Top
+//! levels run when the world is built: the level's script first, then the
+//! objects' in slot order.
+//!
+//! Scripts hear the event queue (`rules.rs`) at each drain, after the
+//! level file's `on` lines and before a Rust [`super::Listener`]: an event
+//! about an object runs that object's script, then the level's; a
+//! level-wide event (start, step, timer, custom) runs the level's script,
+//! then every object's in slot order. Handlers get the event's values
+//! (`schema::EVENTS`). `step` and `hit` are only sent while something
+//! handles them, so a level without them pays nothing.
+//!
+//! All scripts share one instruction budget per step (`script-budget`,
+//! default [`DEFAULT_BUDGET`]); a handler that runs out stops with a line
+//! error, and the rest of that step's handlers are skipped (said once).
+//! A runtime error stops only that handler. Errors and `print` lines come
+//! back from the step as `Event::ScriptError` and `Event::Log` (play traces
+//! show them) and are kept for `inspect` and `expect` (`Game::script_lines`).
+//!
+//! A reload ([`Game::reload_script`], the window's live reload) compiles
+//! the file again; if it has no errors every instance of it starts over
+//! (globals and `random` reset, the top level runs again); the world,
+//! object properties and `set_value` values stay.
+
+use super::rules::{EventKind, WorldEvent};
+use super::script_host::{sid, World};
+use super::{Event, Game, ObjectId};
+use crate::script::{Program, Script, Value};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+/// Instructions all scripts may use in one step unless the level says (`script-budget`).
+pub const DEFAULT_BUDGET: u64 = 200_000;
+/// Log lines and errors the game keeps (the oldest go first).
+pub const KEPT_LINES: usize = 1000;
+
+/// One script file of the level.
+struct File {
+    /// As the level wrote it.
+    path: String,
+    /// Where it is on disk.
+    full: PathBuf,
+    program: Rc<Program>,
+}
+
+/// One running copy of a file.
+struct Instance {
+    owner: Option<ObjectId>,
+    file: u16,
+    script: Script,
+}
+
+/// The level's scripts. See the module doc.
+pub(super) struct Scripts {
+    files: Vec<File>,
+    level: Option<Instance>,
+    /// One per object with a script, by slot.
+    objects: Vec<Instance>,
+    budget: u64,
+    /// What is left of this step's budget.
+    left: u64,
+    /// The budget ran out this step (said once).
+    out: bool,
+}
+
+/// What the game keeps of its scripts' output, for `inspect` and `expect`.
+#[derive(Clone, Debug, Default)]
+pub struct ScriptLines {
+    /// `print` lines, the last [`KEPT_LINES`].
+    pub log: Vec<String>,
+    /// Errors (script and rule), the last [`KEPT_LINES`].
+    pub errors: Vec<String>,
+}
+
+/// A level's script files as compiled programs: the level's own line first,
+/// then each object's in file order, once per file. `Err` names the first
+/// file that can't be read or has errors (`check` lists them all).
+pub fn compile_level(level: &crate::level::Level, dir: &Path) -> Result<Vec<(String, PathBuf, Program)>, String> {
+    let mut out: Vec<(String, PathBuf, Program)> = Vec::new();
+    for path in level.script_paths() {
+        if out.iter().any(|(p, ..)| p == path) {
+            continue;
+        }
+        let full = dir.join(path);
+        let source =
+            std::fs::read_to_string(&full).map_err(|e| format!("can't read script {}: {e}", full.display()))?;
+        let program = compile(path, &source)?;
+        out.push((path.to_string(), full, program));
+    }
+    Ok(out)
+}
+
+/// Compiles one script against the game's names; `Err` lists its errors.
+fn compile(path: &str, source: &str) -> Result<Program, String> {
+    let (program, problems) = crate::script::compile(path, source, &super::schema::SCHEMA);
+    program.ok_or_else(|| {
+        let errors: Vec<String> = problems.iter().filter(|p| p.error).map(|p| format!("{path}:{p}")).collect();
+        errors.join("\n")
+    })
+}
+
+impl Scripts {
+    fn program(&self, file: u16) -> Rc<Program> {
+        self.files[file as usize].program.clone()
+    }
+
+    /// Whether any file handles `event`.
+    fn handles(&self, event: &str) -> bool {
+        self.files.iter().any(|f| f.program.handler(event).is_some())
+    }
+
+    /// Runs `on_EVENT` of instance `at` (the level's, or object `at`) if it
+    /// has one, against what is left of the step's budget.
+    fn call(&mut self, game: &mut Game, at: Option<usize>, event: &str, args: &[Value], other: Option<ObjectId>) {
+        let instance = match at {
+            Some(i) => &mut self.objects[i],
+            None => self.level.as_mut().expect("called for the level's script"),
+        };
+        if !instance.script.handles(event) {
+            return;
+        }
+        if self.left == 0 {
+            if !std::mem::replace(&mut self.out, true) {
+                let what = format!("this step's script budget of {} instructions is used up: the rest of this step's handlers are skipped (raise it with script-budget N)", self.budget);
+                game.script_note(Event::ScriptError(what));
+            }
+            return;
+        }
+        let left = self.left;
+        let mut world = World { game, me: instance.owner, other };
+        let result = instance.script.handle(event, args, &mut world, left);
+        let used = instance.script.used().min(left);
+        self.left -= used;
+        if let Err(mut e) = result {
+            if used >= left {
+                e.message = format!(
+                    "ran out of this step's script budget ({} instructions for all scripts; a loop that never ends? raise it with script-budget N)",
+                    self.budget
+                );
+            }
+            game.script_note(Event::ScriptError(e.to_string()));
+        }
+    }
+
+    /// Starts an instance of `file` for `owner`: its top level runs now.
+    fn start(&mut self, game: &mut Game, owner: Option<ObjectId>, file: u16, budget: u64) -> Instance {
+        let mut script = Script::new(self.program(file), owner.map(sid));
+        let mut world = World { game, me: owner, other: None };
+        if let Err(e) = script.start(&mut world, budget) {
+            game.script_note(Event::ScriptError(e.to_string()));
+        }
+        Instance { owner, file, script }
+    }
+
+    /// The instance of object `id`, if it is alive and has one.
+    fn find(&self, id: ObjectId) -> Option<usize> {
+        let i = self.objects.binary_search_by_key(&id.index, |s| s.owner.expect("objects' instances").index).ok()?;
+        (self.objects[i].owner == Some(id)).then_some(i)
+    }
+
+    /// Gives a just-spawned object its own instance if it has a script.
+    fn adopt(&mut self, game: &mut Game, id: ObjectId) {
+        let Some(file) = game.get(id).and_then(|t| t.script) else { return };
+        if self.find(id).is_some() {
+            return;
+        }
+        let left = self.left;
+        let instance = self.start(game, Some(id), file, left);
+        self.left -= instance.script.used().min(left);
+        match self.objects.binary_search_by_key(&id.index, |s| s.owner.expect("objects' instances").index) {
+            Ok(i) => self.objects[i] = instance, // a removed object's slot, taken again
+            Err(i) => self.objects.insert(i, instance),
+        }
+    }
+
+    /// Runs every handler `event` wakes, in the order of the module doc.
+    fn heard(&mut self, game: &mut Game, event: &WorldEvent) {
+        let name = event.kind.name();
+        let args = arguments(event);
+        match event.about {
+            Some(id) => {
+                if event.kind == EventKind::Spawned {
+                    self.adopt(game, id);
+                }
+                if let Some(i) = self.find(id) {
+                    self.call(game, Some(i), name, &args, event.other);
+                }
+                if self.level.is_some() {
+                    self.call(game, None, name, &args, event.other);
+                }
+            }
+            None => {
+                if self.level.is_some() {
+                    self.call(game, None, name, &args, event.other);
+                }
+                let mut dead = false;
+                for i in 0..self.objects.len() {
+                    let owner = self.objects[i].owner.expect("objects' instances");
+                    if game.get(owner).is_none() {
+                        dead = true;
+                    } else {
+                        self.call(game, Some(i), name, &args, event.other);
+                    }
+                }
+                if dead {
+                    self.objects.retain(|s| s.owner.is_some_and(|o| game.get(o).is_some()));
+                }
+            }
+        }
+    }
+}
+
+/// The values an event hands its handler (`schema::EVENTS`).
+fn arguments(event: &WorldEvent) -> Vec<Value> {
+    let obj = |id: Option<ObjectId>| id.map_or(Value::Nil, |id| Value::Obj(sid(id)));
+    match &event.kind {
+        EventKind::Start | EventKind::Step => Vec::new(),
+        EventKind::Timer(name) => vec![Value::text(name)],
+        EventKind::Custom(_) => event.args.0.clone(),
+        EventKind::Finished(p) => vec![obj(event.about), Value::text(super::schema::script_name(*p))],
+        EventKind::Hit(impulse) => vec![obj(event.about), obj(event.other), Value::Num(*impulse as f64)],
+        EventKind::Touched | EventKind::Left | EventKind::Collected | EventKind::Spawned | EventKind::Destroyed => {
+            vec![obj(event.about), obj(event.other)]
+        }
+    }
+}
+
+impl Game {
+    /// Loads a level's scripts (`programs` from [`compile_level`]): every
+    /// object whose `script` line names one gets it, and every top level
+    /// runs, the level's first. Nothing without scripts.
+    pub(super) fn load_scripts(&mut self, level: &crate::level::Level, programs: Vec<(String, PathBuf, Program)>) {
+        if programs.is_empty() {
+            return;
+        }
+        let files: Vec<File> =
+            programs.into_iter().map(|(path, full, p)| File { path, full, program: Rc::new(p) }).collect();
+        let index = |path: &str| files.iter().position(|f| f.path == path).map(|i| i as u16);
+        let level_file = level.script.as_ref().and_then(|s| index(&s.value));
+        for object in &level.objects {
+            let Some(file) = object.script().and_then(index) else { continue };
+            if let Some(t) = self.find(&object.name).and_then(|id| self.get_mut(id)) {
+                t.script = Some(file);
+            }
+        }
+        let budget = level.script_budget.as_ref().map_or(DEFAULT_BUDGET, |b| b.value);
+        let mut s = Scripts { files, level: None, objects: Vec::new(), budget, left: budget, out: false };
+        self.rules.listening = true;
+        self.rules.wants_step = s.handles("step");
+        self.rules.wants_hits |= s.handles("hit");
+        self.keys_read =
+            s.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b);
+        if let Some(file) = level_file {
+            let instance = s.start(self, None, file, budget);
+            s.level = Some(instance);
+        }
+        let owners: Vec<(ObjectId, u16)> =
+            self.things().filter(|(_, t)| !t.template).filter_map(|(id, t)| Some((id, t.script?))).collect();
+        for (id, file) in owners {
+            let instance = s.start(self, Some(id), file, budget);
+            s.objects.push(instance);
+        }
+        self.scripts = Some(Box::new(s));
+    }
+
+    /// The step begins: the scripts' budget is full again.
+    pub(super) fn refill_scripts(&mut self) {
+        if let Some(s) = self.scripts.as_mut() {
+            (s.left, s.out) = (s.budget, false);
+        }
+    }
+
+    /// Runs the scripts' handlers for `event` (from the drain, `rules.rs`).
+    pub(super) fn run_scripts(&mut self, event: &WorldEvent) {
+        let Some(mut s) = self.scripts.take() else { return };
+        s.heard(self, event);
+        self.scripts = Some(s);
+    }
+
+    /// A script's log line or error: into the step's events and the kept lines.
+    pub(super) fn script_note(&mut self, event: Event) {
+        match &event {
+            Event::Log(line) => keep(&mut self.lines.log, line.clone()),
+            Event::ScriptError(what) => keep(&mut self.lines.errors, what.clone()),
+            _ => return,
+        }
+        self.rules.report.push(event);
+    }
+
+    /// A rule's error, kept with the scripts' (the step already reports it).
+    pub(super) fn keep_error(&mut self, what: String) {
+        keep(&mut self.lines.errors, what);
+    }
+
+    /// Sets the named value `name` (a number, text or bool) that UI labels
+    /// show as `{name}` (`set_value` in scripts).
+    pub fn set_value(&mut self, name: &str, value: Value) -> Result<(), String> {
+        let ok = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !ok {
+            return Err(format!("'{name}' is not a value name (letters, digits and _, at most 64)"));
+        }
+        if !matches!(value, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {
+            return Err(format!("a value is a number, text or bool, not a {}", value.ty().name()));
+        }
+        match self.values.binary_search_by(|v| v.0.as_str().cmp(name)) {
+            Ok(i) => self.values[i].1 = value,
+            Err(_) if self.values.len() >= 1000 => return Err("a game keeps at most 1000 named values".into()),
+            Err(i) => self.values.insert(i, (name.to_string(), value)),
+        }
+        Ok(())
+    }
+
+    /// The named value `name`, if a script set it.
+    pub fn value(&self, name: &str) -> Option<&Value> {
+        let i = self.values.binary_search_by(|v| v.0.as_str().cmp(name)).ok()?;
+        Some(&self.values[i].1)
+    }
+
+    /// Every named value as UI labels show it (numbers as `print` writes
+    /// them), sorted by name.
+    pub fn value_texts(&self) -> Vec<(String, String)> {
+        let show = |v: &Value| {
+            let mut out = String::new();
+            crate::script::value::show(v, &mut |_| String::new(), &[], &mut out);
+            out
+        };
+        self.values.iter().map(|(n, v)| (n.clone(), show(v))).collect()
+    }
+
+    /// What the scripts printed and every script or rule error so far.
+    pub fn script_lines(&self) -> &ScriptLines {
+        &self.lines
+    }
+
+    /// The level's script files: (as written, where on disk).
+    pub fn script_files(&self) -> Vec<(&str, &Path)> {
+        let files = self.scripts.as_ref().map_or(&[][..], |s| &s.files[..]);
+        files.iter().map(|f| (f.path.as_str(), f.full.as_path())).collect()
+    }
+
+    /// Compiles the script file at `full` (one of [`Game::script_files`])
+    /// from `source` again and, if it has no errors, starts every instance
+    /// of it over (their top levels run; errors come with the next step's
+    /// events). The world stays. `Err` lists its errors, and the old script runs on.
+    pub fn reload_script(&mut self, full: &Path, source: &str) -> Result<usize, String> {
+        let Some(mut s) = self.scripts.take() else { return Err("this level has no scripts".into()) };
+        let result = (|| -> Result<usize, String> {
+            let file = s.files.iter().position(|f| f.full == full).ok_or("not a script of this level")?;
+            let program = Rc::new(compile(&s.files[file].path, source)?);
+            s.files[file].program = program.clone();
+            let budget = s.budget;
+            let mut count = 0;
+            let instances = s.level.iter_mut().chain(s.objects.iter_mut());
+            for instance in instances.filter(|i| i.file as usize == file) {
+                if instance.owner.is_some_and(|o| self.get(o).is_none()) {
+                    continue;
+                }
+                let mut world = World { game: self, me: instance.owner, other: None };
+                if let Err(e) = instance.script.reload(program.clone(), &mut world, budget) {
+                    self.script_note(Event::ScriptError(e.to_string()));
+                }
+                count += 1;
+            }
+            Ok(count)
+        })();
+        self.rules.wants_step = s.handles("step");
+        self.rules.wants_hits = s.handles("hit") || self.rules.hit_lines;
+        self.keys_read =
+            s.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b);
+        self.scripts = Some(s);
+        result
+    }
+}
+
+/// Adds `line` to a kept list, dropping the oldest past [`KEPT_LINES`].
+fn keep(list: &mut Vec<String>, line: String) {
+    if list.len() >= KEPT_LINES {
+        list.remove(0);
+    }
+    list.push(line);
+}
+
+fn key_bit(name: &str) -> Option<u64> {
+    crate::control::bind::Button::from_name(name).map(|b| b.bit())
+}

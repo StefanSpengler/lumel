@@ -59,6 +59,8 @@ pub enum Setter {
     Thing(fn(&mut Thing, &Value)),
     /// `at`: the object and where its copies go.
     At,
+    /// A physics body's own state (velocity, mass): `Game::put` changes the body.
+    Body,
 }
 
 /// How the game reads and changes one property.
@@ -72,17 +74,19 @@ pub struct Row {
     pub blend: Option<fn(&mut Object, &Value, f32)>,
 }
 
-/// What reading a property needs besides the object: the step's time and its parent's name.
+/// What reading a property needs besides the object: the step's time, its
+/// parent's name and its physics body, if it is one.
 pub struct Now<'a> {
     pub time: f32,
     pub parent: Option<&'a str>,
+    pub body: Option<crate::physics::State>,
 }
 
 impl Row {
     /// Sets it on `t` at `time` (`value` already checked with [`ObjectValue::check`]).
     pub fn apply(&self, t: &mut Thing, value: &Value, time: f32) {
         match self.set {
-            Setter::ReadOnly => {}
+            Setter::ReadOnly | Setter::Body => {}
             Setter::Object(f) => {
                 if let Some(o) = t.object.as_mut() {
                     f(o, value, time);

@@ -1,6 +1,6 @@
 //! Writing level files in one fixed order: the header, the start, the player,
 //! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the timers, the
-//! level's `on` lines, the cameras (each in file order, its lines in
+//! level's `on` lines, its `script` and `script-budget`, the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -57,6 +57,12 @@ impl Level {
         for rule in &self.rules {
             write_line(&mut out, "", &format!("on {}", rule.value), &rule.notes);
         }
+        if let Some(script) = &self.script {
+            write_line(&mut out, "", &format!("script {}", script.value), &script.notes);
+        }
+        if let Some(budget) = &self.script_budget {
+            write_line(&mut out, "", &format!("script-budget {}", budget.value), &budget.notes);
+        }
         for camera in &self.cameras {
             out.push('\n');
             write_line(&mut out, "", &format!("camera {}", camera.name), &camera.notes);
@@ -98,8 +104,8 @@ impl Level {
     /// comments, spacing or the order of lines doesn't change it. Then the
     /// bytes of each model file the level uses, once each, by path (relative
     /// to `dir`), so a changed model changes it too, then the same for each
-    /// texture image, then each sound file. Without models, images and sounds
-    /// it is the hash of the text alone.
+    /// texture image, then each sound file, then each script. Without models,
+    /// images, sounds and scripts it is the hash of the text alone.
     pub fn fingerprint(&self, dir: &std::path::Path) -> u64 {
         let file = super::textures::read_image;
         self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, file(&dir.join(path)).ok().as_deref()))
@@ -141,6 +147,12 @@ sound {path}
                 )
                 .as_bytes(),
             );
+            hash = file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref());
+        }
+        // Scripts change what happens, so a recording knows them too (none: the hash is as before).
+        let scripts: std::collections::BTreeSet<&str> = self.script_paths().collect();
+        for path in scripts {
+            hash = fnv1a_more(hash, format!("\nscript {path}\n").as_bytes());
             hash = file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref());
         }
         hash
@@ -207,6 +219,12 @@ sound {path}
         }
         for rule in &mut bare.rules {
             rule.notes = Notes::default();
+        }
+        if let Some(script) = &mut bare.script {
+            script.notes = Notes::default();
+        }
+        if let Some(budget) = &mut bare.script_budget {
+            budget.notes = Notes::default();
         }
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();
@@ -342,6 +360,7 @@ fn property_text(p: &Property) -> String {
         Property::Body => return keyword.into(),
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
         Property::On(rule) => rule.to_string(),
+        Property::Script(path) => path.clone(),
     };
     format!("{keyword} {rest}")
 }

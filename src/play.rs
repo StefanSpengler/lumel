@@ -443,6 +443,25 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
         }
         // `listen::differs` answers these.
         Expect::Sound(..) | Expect::Silent => Some("it is about sound, which play checks elsewhere".into()),
+        Expect::Log(text) => {
+            let log = &game.script_lines().log;
+            (!log.iter().any(|l| l.contains(text.as_str()))).then(|| match log.last() {
+                Some(last) => format!("no script printed it ({} lines, the last: \"{last}\")", log.len()),
+                None => "no script printed anything".into(),
+            })
+        }
+        Expect::NoErrors => {
+            let errors = &game.script_lines().errors;
+            errors.first().map(|first| format!("{} errors, the first: {first}", errors.len()))
+        }
+        Expect::Value(name, text) => {
+            let now = game.value_texts().into_iter().find(|(n, _)| n == name).map(|(_, t)| t);
+            match now {
+                Some(now) if now == *text => None,
+                Some(now) => Some(format!("{name} is \"{now}\"")),
+                None => Some(format!("no script set a value called {name}")),
+            }
+        }
     }
 }
 

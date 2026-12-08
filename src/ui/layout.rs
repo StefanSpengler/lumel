@@ -19,13 +19,15 @@ use super::text_adapter;
 use super::{Align, Direction, Kind, AUTHORED};
 
 /// The game values a label can show (the list in the module notes).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Values {
     pub score: u32,
     /// Steps the game has taken (60 a second): `{time}`.
     pub steps: u64,
     pub coins_left: usize,
     pub fps: u32,
+    /// Values scripts set (`set_value`), as text, sorted by name: `{NAME}`.
+    pub named: std::rc::Rc<Vec<(String, String)>>,
 }
 
 /// Where one element landed on the picture.
@@ -75,12 +77,18 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
 /// The label with its values filled in.
 pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
     let seconds = values.steps / crate::control::STEPS_PER_SECOND as u64;
-    label
+    let mut out = label
         .replace("{score}", &values.score.to_string())
         .replace("{time}", &format!("{}:{:02}", seconds / 60, seconds % 60))
         .replace("{coins_left}", &values.coins_left.to_string())
         .replace("{fps}", &values.fps.to_string())
-        .replace("{text_size}", &format!("{text_size}%"))
+        .replace("{text_size}", &format!("{text_size}%"));
+    for (name, text) in values.named.iter() {
+        if out.contains('{') {
+            out = out.replace(&format!("{{{name}}}"), text);
+        }
+    }
+    out
 }
 
 struct Pass<'a> {
@@ -103,7 +111,7 @@ impl Pass<'_> {
     /// what is drawn, and a replay hits the same.
     fn text(&self, node: &Node, sizing: bool) -> Option<(String, f32, (i32, i32))> {
         let label = node.label.as_ref()?;
-        let room = Values { fps: FPS_ROOM, ..*self.values };
+        let room = Values { fps: FPS_ROOM, ..self.values.clone() };
         let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
         let px = node.size * self.f * self.text_scale;
         let font = node.font.map(|f| &self.ui.fonts[f]);
@@ -399,7 +407,9 @@ mod tests {
 
     #[test]
     fn values_fill_in() {
-        let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144 };
+        let named = std::rc::Rc::new(vec![("crates".to_string(), "2".to_string())]);
+        let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144, named };
         assert_eq!(fill("{score} {time} {coins_left} {fps} {text_size}", &v, 150), "7 1:15 3 144 150%");
+        assert_eq!(fill("{crates}/{doors}", &v, 100), "2/{doors}", "a value no script set yet stays as written");
     }
 }

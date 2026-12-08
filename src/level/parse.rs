@@ -194,6 +194,22 @@ impl Parser {
             "on" if self.level.objects.is_empty() => {
                 self.level.rules.push(Placed { line, notes, value: super::rules::rule(args)? });
             }
+            "script" if self.level.objects.is_empty() => {
+                if let Some(first) = &self.level.script {
+                    let what = format!("the level's script is set twice (first on line {})", first.line);
+                    let fix = "keep one script line above the objects (one script can emit events to others)";
+                    return Err(bad("duplicate_property", what, fix));
+                }
+                self.level.script = Some(Placed { line, notes, value: super::values::script_file(args)? });
+            }
+            "script-budget" => {
+                before_objects(&self.level, "script-budget")?;
+                if let Some(first) = &self.level.script_budget {
+                    let what = format!("script-budget is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, "keep one script-budget line"));
+                }
+                self.level.script_budget = Some(Placed { line, notes, value: super::values::script_budget(args)? });
+            }
             "camera" => {
                 before_objects(&self.level, "camera")?;
                 let [name] = args else {
@@ -297,7 +313,10 @@ impl Parser {
                 })
             };
             let spawners: Vec<&LevelObject> = level.objects.iter().filter(|o| spawned(o)).collect();
-            if object.has("template") && spawners.is_empty() && !super::rules::spawns(level, &object.name) {
+            // A script may spawn it by a name `check` can't follow.
+            let scripted = level.has_scripts();
+            if object.has("template") && spawners.is_empty() && !scripted && !super::rules::spawns(level, &object.name)
+            {
                 let what = format!("template '{}' is never used by a spawner", object.name);
                 found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
             }

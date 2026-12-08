@@ -30,6 +30,14 @@ impl Game {
     /// Fires the bindings `input` triggers (see the module doc); only the
     /// UI's with `ui_only` (a menu has the keys: a key may still close it).
     pub fn bind_step(&mut self, input: &Input, ui_only: bool) {
+        if self.keys_read != 0 {
+            // What scripts read with `held` and `pressed`: a menu that has the keys lets only releases through.
+            let down = if ui_only { 0 } else { input.bound_down & self.keys_read };
+            if down != 0 || input.bound_up != 0 {
+                self.keys_held = (self.keys_held | down) & !input.bound_up;
+                (self.keys_down, self.keys_step) = (down, self.steps + 1);
+            }
+        }
         if self.binds.list.is_empty() || *input == input.without_bound() {
             return;
         }
@@ -66,7 +74,18 @@ impl Game {
     /// Whether a `bind` line listens to `input` (the window then gives it
     /// to the bindings instead of its default job).
     pub fn binds(&self, input: BindInput) -> bool {
-        self.binds.list.iter().any(|b| b.input == input)
+        let read = matches!(input, BindInput::Button(b) if self.keys_read & b.bit() != 0);
+        read || self.binds.list.iter().any(|b| b.input == input)
+    }
+
+    /// Whether button `b` is held now, or (`pressed`) went down in this
+    /// step: what scripts' `held` and `pressed` ask. Only buttons a script
+    /// names as a text (`held("e")`) are watched, as a `bind` line's are.
+    pub fn key(&self, b: crate::control::bind::Button, pressed: bool) -> bool {
+        match pressed {
+            true => self.keys_step == self.steps && self.keys_down & b.bit() != 0,
+            false => self.keys_held & b.bit() != 0,
+        }
     }
 
     /// The level's `cursor` line (free when it has none).

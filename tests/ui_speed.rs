@@ -18,7 +18,7 @@ fn ui_frame_times() {
     let mut state = UiState::start(&ui);
     state.show(&ui, ui.screen("hud").unwrap());
     let size = (1280, 720);
-    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60 };
+    let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60, ..Values::default() };
     let mut pixels = vec![0x406080u32; size.0 * size.1];
     let mut glyphs = Glyphs::default();
     let (mut lay, mut build, mut draw, mut text) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

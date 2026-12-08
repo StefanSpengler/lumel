@@ -85,6 +85,19 @@ pub const FILE: Section = Section {
             "on timer clock spawn door",
         ),
         line(
+            "script",
+            "script FILE.script",
+            "the level's own script (relative to the level file; lumel help script): it hears every event",
+            "script scripts/game.script",
+        ),
+        line(
+            "script-budget",
+            "script-budget INSTRUCTIONS",
+            "what all scripts may run in one step, 1000 to 100000000 (default 200000); past it a handler stops \
+             with an error and the game goes on",
+            "script-budget 500000",
+        ),
+        line(
             "camera",
             "camera NAME",
             "starts a camera block (one-word name); the live camera is the highest priority, ties the first",
@@ -339,6 +352,13 @@ pub const OBJECT: Section = Section {
             "runs COMMAND when EVENT happens to this object (events and commands below); repeatable, in order",
             "on touched set object self color 1 0 0",
         ),
+        line(
+            "script",
+            "script FILE.script",
+            "its own script (self = this object; each copy of it runs its own): it hears this object's events \
+             and the level-wide ones",
+            "script scripts/door.script",
+        ),
     ],
 };
 
@@ -388,6 +408,12 @@ pub const EVENTS: Section = Section {
             "finished [PROPERTY]",
             "a tween of its PROPERTY (any, without one) ended",
             "on finished at set object self color 0 1 0",
+        ),
+        line(
+            "hit",
+            "hit",
+            "a physics body started touching it, or it started touching something (other: that one)",
+            "on hit set object self color 1 0 0",
         ),
         line("timer", "timer NAME", "the level's timer NAME fired", "on timer clock destroy door"),
         line("event", "event NAME", "an emit NAME command (or the game's code) sent NAME", "on event open start door"),

@@ -65,18 +65,53 @@ pub enum EventKind {
     Timer(String),
     /// Sent by an `emit` command or [`Game::emit_event`] (`other`: the sender).
     Custom(String),
+    /// Every step, before the timers; only while a script handles it.
+    Step,
+    /// It started touching `other` (physics); the step's impulse, newton seconds.
+    Hit(f32),
+}
+
+impl EventKind {
+    /// Its name, as `on` lines and script handlers write it (a custom event's own name).
+    pub fn name(&self) -> &str {
+        match self {
+            EventKind::Start => "start",
+            EventKind::Step => "step",
+            EventKind::Timer(_) => "timer",
+            EventKind::Touched => "touched",
+            EventKind::Left => "left",
+            EventKind::Collected => "collected",
+            EventKind::Spawned => "spawned",
+            EventKind::Destroyed => "destroyed",
+            EventKind::Finished(_) => "finished",
+            EventKind::Hit(_) => "hit",
+            EventKind::Custom(name) => name,
+        }
+    }
 }
 
 /// One event of a step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldEvent {
     pub kind: EventKind,
-    /// The object it is about (`None`: the level's: start, timer, custom).
+    /// The object it is about (`None`: the level's: start, step, timer, custom).
     pub about: Option<ObjectId>,
     /// The object that caused it, if any.
     pub other: Option<ObjectId>,
     /// 0 for what the step did, one more for each rule in between.
     pub depth: u8,
+    /// What a script's `emit` sent along (empty for everything else).
+    pub args: Args,
+}
+
+/// The values a script's `emit` sends with its event (equal when every value is).
+#[derive(Clone, Debug, Default)]
+pub struct Args(pub Vec<crate::script::Value>);
+
+impl PartialEq for Args {
+    fn eq(&self, other: &Args) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| a.equals(b))
+    }
 }
 
 /// Something that hears every event after the level's rules (a script host).
@@ -128,6 +163,12 @@ pub(super) struct Rules {
     too_deep: bool,
     /// What the rules did, for the step's returned events (rules run, errors, spawns, destroys).
     pub(super) report: Vec<Event>,
+    /// Something handles `step` (a script): the step sends one each step.
+    pub(super) wants_step: bool,
+    /// Something handles `hit` (an `on hit` line or a script): the step sends them.
+    pub(super) wants_hits: bool,
+    /// The level has `on hit` lines.
+    pub(super) hit_lines: bool,
 }
 
 impl Rules {
@@ -176,10 +217,15 @@ impl Game {
 
     /// Queues an event (nothing in a world that isn't listening).
     pub(super) fn emit(&mut self, kind: EventKind, about: Option<ObjectId>, other: Option<ObjectId>) {
+        self.emit_with(kind, about, other, Args::default());
+    }
+
+    /// [`Game::emit`] with values for the handlers (a script's `emit`).
+    pub(super) fn emit_with(&mut self, kind: EventKind, about: Option<ObjectId>, other: Option<ObjectId>, args: Args) {
         if !self.rules.listening || self.rules.overflowed {
             return;
         }
-        let event = WorldEvent { kind, about, other, depth: self.rules.depth };
+        let event = WorldEvent { kind, about, other, depth: self.rules.depth, args };
         if self.rules.queue.len() >= MAX_EVENTS {
             self.rules.overflowed = true;
             let error = format!("more than {MAX_EVENTS} events in one step: the rest are dropped");
@@ -205,6 +251,9 @@ impl Game {
         if self.steps == 1 {
             self.emit(EventKind::Start, None, None);
         }
+        if self.rules.wants_step {
+            self.emit(EventKind::Step, None, None);
+        }
         let mut due = Vec::new();
         for c in &mut self.rules.clocks {
             if c.next == Some(self.steps) {
@@ -226,6 +275,7 @@ impl Game {
             self.rules.said.push(text);
             self.rules.depth = event.depth + 1;
             self.wake(&event);
+            self.run_scripts(&event);
             if let Some(mut listener) = self.rules.listener.take() {
                 listener.heard(self, &event);
                 self.rules.listener = Some(listener);
@@ -249,6 +299,9 @@ impl Game {
 
     /// Runs the rules `event` wakes (see the module notes for whose).
     fn wake(&mut self, event: &WorldEvent) {
+        if event.kind == EventKind::Step {
+            return; // no line waits for it (scripts only)
+        }
         let matches = |r: &Rule| wakes(&r.when, &event.kind);
         let mut runs: Vec<(Option<ObjectId>, Rule)> = Vec::new();
         match event.about {
@@ -386,6 +439,8 @@ impl Game {
         let name = |id: Option<ObjectId>| id.and_then(|id| self.get(id)).map_or("?".to_string(), |t| t.name.clone());
         let what = match &e.kind {
             EventKind::Start => return "start".into(),
+            EventKind::Step => return "step".into(),
+            EventKind::Hit(_) => return format!("hit {} {}", name(e.about), name(e.other)),
             EventKind::Timer(n) => return format!("timer {n}"),
             EventKind::Custom(n) => return format!("event {n}"),
             EventKind::Touched => "touched",
@@ -407,7 +462,8 @@ fn wakes(when: &When, kind: &EventKind) -> bool {
         | (When::Left, EventKind::Left)
         | (When::Collected, EventKind::Collected)
         | (When::Spawned, EventKind::Spawned)
-        | (When::Destroyed, EventKind::Destroyed) => true,
+        | (When::Destroyed, EventKind::Destroyed)
+        | (When::Hit, EventKind::Hit(_)) => true,
         (When::Finished(p), EventKind::Finished(q)) => p.map_or(true, |p| p == *q),
         (When::Timer(a), EventKind::Timer(b)) | (When::Event(a), EventKind::Custom(b)) => a.eq_ignore_ascii_case(b),
         _ => false,

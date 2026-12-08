@@ -173,7 +173,8 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
     })
 }
 
-/// A label's text: every `{value}` must be one of [`VALUES`].
+/// A label's text: every `{value}` must be one of [`VALUES`] or a name a
+/// script may set (`set_value`: letters, digits and `_`).
 fn label(text: &str) -> Result<String, Bad> {
     let mut rest = text;
     while let Some(open) = rest.find('{') {
@@ -181,9 +182,11 @@ fn label(text: &str) -> Result<String, Bad> {
             return Err(bad("syntax", format!("'{{' in \"{text}\" is never closed"), "close it with '}'"));
         };
         let value = &rest[open + 1..open + close];
-        if !VALUES.contains(&value) {
+        let named = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !VALUES.contains(&value) && !named {
             let what = format!("unknown value '{{{value}}}' in \"{text}\"");
-            return Err(bad("unknown_value", what, format!("use one of: {{{}}}", VALUES.join("}, {"))));
+            let fix = format!("use one of: {{{}}}, or a name a script sets with set_value", VALUES.join("}, {"));
+            return Err(bad("unknown_value", what, fix));
         }
         rest = &rest[open + close + 1..];
     }

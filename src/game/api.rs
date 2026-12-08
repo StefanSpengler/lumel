@@ -40,9 +40,15 @@ impl Game {
     pub fn property_at(&self, id: ObjectId, prop: ObjectValue, time: f32) -> Result<Value, String> {
         let t = self.get(id).ok_or("that object is gone")?;
         let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
+        let body = self.body_state(id.index);
         let name = prop.name();
-        (row(prop).get)(t, &Now { time, parent })
-            .ok_or_else(|| format!("'{}' has no shape, so it has no {name}", t.name))
+        (row(prop).get)(t, &Now { time, parent, body }).ok_or_else(|| match row(prop).set {
+            super::props::Setter::Body => {
+                format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
+            }
+            _ if prop == ObjectValue::Asleep => format!("'{}' is not a physics body, so it is never asleep", t.name),
+            _ => format!("'{}' has no shape, so it has no {name}", t.name),
+        })
     }
 
     /// Whether the world has rules, timers or a listener (then `inspect` lists its properties).
@@ -110,6 +116,9 @@ impl Game {
             ObjectValue::At => self.teleport(id.index, Some(super::prop_table::vec3(value)), None),
             ObjectValue::Size => self.teleport(id.index, at, None),
             ObjectValue::Turn => self.teleport(id.index, None, Some(super::prop_table::radians(value))),
+            ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction => {
+                self.set_body(id.index, prop, value)
+            }
             _ => {}
         }
         match p.effect {

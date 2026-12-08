@@ -15,6 +15,7 @@
 
 use super::{Game, ObjectId, Thing};
 use crate::collision::{carry, Capsule, Carry, CollideAs, Shape};
+use crate::control::command::Value;
 use crate::control::{Mode, Player, STEP};
 use crate::level::Property;
 use crate::math::{Aabb, Vec3};
@@ -168,6 +169,40 @@ impl Game {
         self.update_body_boxes();
     }
 
+    /// A command set a physics property of the object in `slot` (its `Thing`
+    /// already holds bounce and friction): the body takes it, awake.
+    pub(super) fn set_body(&mut self, slot: u32, prop: crate::control::command::ObjectValue, value: &Value) {
+        use crate::control::command::ObjectValue as P;
+        let thing = self.slots[slot as usize].thing.as_mut().expect("a live object");
+        if prop == P::Mass {
+            thing.physics.get_or_insert_with(Default::default).mass = Some(super::prop_table::first(value));
+        }
+        let part = thing.physics.unwrap_or_default();
+        let Some(bodies) = self.physics.as_mut() else { return };
+        match prop {
+            P::Velocity => bodies.world.set_velocity(slot, super::prop_table::vec3(value)),
+            _ => bodies.world.set_part(slot, part),
+        }
+    }
+
+    /// The body in `slot` now, if it is one.
+    pub(super) fn body_state(&self, slot: u32) -> Option<State> {
+        self.physics.as_ref()?.world.state(slot)
+    }
+
+    /// Gives the body `id` an impulse (newton seconds), waking it.
+    pub fn impulse(&mut self, id: ObjectId, impulse: Vec3) -> Result<(), String> {
+        let t = self.get(id).ok_or("that object is gone")?;
+        if !self.is_body(id.index) {
+            return Err(format!("'{}' is not a physics body (give it a body line), so it can't be pushed", t.name));
+        }
+        if !(impulse.x.is_finite() && impulse.y.is_finite() && impulse.z.is_finite()) {
+            return Err("an impulse needs finite numbers".into());
+        }
+        self.physics.as_mut().expect("a body").world.impulse(id.index, impulse);
+        Ok(())
+    }
+
     /// The object in `slot` is gone (what it touched wakes up).
     pub(super) fn physics_removed(&mut self, slot: u32) {
         let Some(b) = self.physics.as_mut() else { return };
@@ -257,6 +292,15 @@ impl Game {
             .iter()
             .map(|h| Hit { a: id(h.a), b: id(h.b), point: h.point, normal: h.normal, impulse: h.impulse })
             .collect()
+    }
+
+    /// Sends `hit` for each of [`Game::hits`], to both objects (the lower ID
+    /// first), in the hits' order.
+    pub(super) fn emit_hits(&mut self) {
+        for h in self.hits() {
+            self.emit(super::EventKind::Hit(h.impulse), Some(h.a), Some(h.b));
+            self.emit(super::EventKind::Hit(h.impulse), Some(h.b), Some(h.a));
+        }
     }
 
     /// Every body now, by slot: its object's ID and name, where its object

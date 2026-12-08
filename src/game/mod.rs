@@ -87,6 +87,11 @@ pub mod props;
 #[cfg(test)]
 mod rule_tests;
 mod rules;
+pub mod schema;
+mod script_host;
+#[cfg(test)]
+mod script_tests;
+mod scripts;
 mod step;
 pub mod target;
 #[cfg(test)]
@@ -97,7 +102,8 @@ pub mod view;
 pub use attach::Link;
 pub use cameras::{Blocks, Cameras, Report};
 pub use physics::Hit;
-pub use rules::{EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
+pub use rules::{Args, EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
+pub use scripts::{compile_level as compile_scripts, ScriptLines, DEFAULT_BUDGET as DEFAULT_SCRIPT_BUDGET};
 pub use step::{advance, Event};
 pub use tweens::{Ease, Tween};
 
@@ -163,6 +169,8 @@ pub struct Thing {
     link: Option<Box<attach::Link>>,
     /// Copies `spawn` made of it (names them "NAME #N").
     copies: u32,
+    /// Its script file (`scripts.rs`), which its copies get too.
+    script: Option<u16>,
 }
 
 /// A spawner part: a copy of `template` every `every` steps while fewer than `max` of its copies are alive.
@@ -199,6 +207,7 @@ impl Thing {
             solid_as: CollideAs::Box,
             link: None,
             copies: 0,
+            script: None,
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -363,6 +372,19 @@ pub struct Game {
     wanted: crate::math::Vec3,
     /// Events, rules, timers, tweens and attachments (`rules.rs`).
     rules: rules::Rules,
+    /// The level's scripts (`scripts.rs`; `None`: it has none).
+    scripts: Option<Box<scripts::Scripts>>,
+    /// What scripts printed and every error, kept for `inspect` and `expect`.
+    lines: ScriptLines,
+    /// Named values scripts set (`set_value`), by name; UI labels show them.
+    values: Vec<(String, crate::script::Value)>,
+    /// Buttons scripts read by name ([`bind::Button`](crate::control::bind::Button) bits):
+    /// the window gives them to the game as it does bound ones.
+    keys_read: u64,
+    /// Bound buttons held now, and those that went down in the step `keys_step`.
+    keys_held: u64,
+    keys_down: u64,
+    keys_step: u64,
 }
 
 impl Game {
@@ -373,6 +395,7 @@ impl Game {
 
     /// [`Game::from_level`] with the level's images already read (`textures`, a load of `level`).
     pub fn from_level_with(level: &Level, dir: &Path, textures: &LevelTextures) -> Result<Game, String> {
+        let programs = scripts::compile_level(level, dir)?;
         let (scene, built) = level.build_objects_with(dir, textures)?;
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
@@ -389,9 +412,12 @@ impl Game {
         let timers: Vec<_> = level.timers.iter().map(|t| t.value.clone()).collect();
         let rules = level.rules.iter().map(|r| r.value.clone()).collect();
         game.rules = rules::Rules::new(&timers, rules, listening);
+        let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::level::When::Hit));
+        (game.rules.hit_lines, game.rules.wants_hits) = (hit_lines, hit_lines);
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
+        game.load_scripts(level, programs);
         Ok(game)
     }
 
@@ -437,6 +463,13 @@ impl Game {
             drawn: Vec::new(),
             wanted: crate::math::Vec3::ZERO,
             rules: rules::Rules::default(),
+            scripts: None,
+            lines: ScriptLines::default(),
+            values: Vec::new(),
+            keys_read: 0,
+            keys_held: 0,
+            keys_down: 0,
+            keys_step: 0,
         };
         game.start_physics();
         game.sync();

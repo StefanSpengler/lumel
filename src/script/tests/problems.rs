@@ -1,7 +1,7 @@
 //! Every problem the check gives, once: its kind, its line and words from
 //! its message and fix. A test proves every kind in `KINDS` is covered.
 
-use crate::script::host::DRAFT;
+use crate::script::host::SCHEMA;
 use crate::script::{check, KINDS};
 
 /// (script, kind, line, words in what, words in fix).
@@ -58,7 +58,13 @@ const CASES: &[(&str, &str, usize, &str, &str)] = &[
     ("print(self.at.w)", "vec_part", 1, "x, y and z, not w", "v.x"),
     ("local xs = [1]\nprint(xs[0])", "index_zero", 2, "start at 1", "list[1]"),
     ("set(self, \"at\", vec(0, 0, 0), 1, \"bounce\")", "unknown_ease", 1, "no ease called bounce", "eases: linear"),
-    ("function on_touched(a, b) end", "handler_args", 1, "on_touched gets 1 value (other), not 2", "on_touched(other)"),
+    (
+        "function on_touched(a, b, c) end",
+        "handler_args",
+        1,
+        "on_touched gets 2 values (object, other), not 3",
+        "on_touched(object, other)",
+    ),
     ("for i = 1, 3 do\ni = 5\nend", "loop_var", 2, "doesn't change the loop", "while"),
     ("for i = 1, 3, 0 do end", "step_zero", 1, "never ends", "above or below 0"),
     ("if true then\nfunction f() end\nend", "nested_function", 2, "inside another block", "top level"),
@@ -81,7 +87,7 @@ fn source(case: &str) -> String {
 #[test]
 fn every_problem_reads_with_its_line_and_fix() {
     for (src, kind, line, what, fix) in CASES {
-        let problems = check(&source(src), &DRAFT);
+        let problems = check(&source(src), &SCHEMA);
         let found = problems.iter().find(|p| p.kind == *kind);
         let p = found.unwrap_or_else(|| panic!("{src:?}: no {kind} in {problems:#?}"));
         assert_eq!(p.line, *line, "{src:?}: {p:?}");
@@ -104,30 +110,30 @@ fn long_chains_are_too_deep_not_a_crash() {
     let fields = format!("local m = {{}}\nlocal x = m{}", ".a".repeat(5000));
     let calls = format!("function f(x) return f end\nlocal x = f{}", "(1)".repeat(5000));
     for src in [sums, fields, calls] {
-        let problems = check(&src, &DRAFT);
+        let problems = check(&src, &SCHEMA);
         assert!(problems.iter().any(|p| p.kind == "too_deep"), "{problems:?}");
     }
     let fine = format!("print(1{})", "+1".repeat(50));
-    assert!(check(&fine, &DRAFT).is_empty(), "a chain of 50 is fine");
+    assert!(check(&fine, &SCHEMA).is_empty(), "a chain of 50 is fine");
 }
 
 #[test]
 fn a_function_with_too_many_values_is_too_big() {
     let locals: String = (0..251).map(|i| format!("local v{i} = {i}\nprint(v{i})\n")).collect();
-    let problems = check(&format!("function f()\n{locals}end"), &DRAFT);
+    let problems = check(&format!("function f()\n{locals}end"), &SCHEMA);
     assert!(problems.iter().any(|p| p.kind == "too_big" && p.what.contains("250")), "{problems:?}");
 }
 
 #[test]
 fn warnings_still_compile_and_custom_events_are_no_typo() {
     let src = "function on_door_opened(by) print(by) end\nfunction on_start() emit(\"door_opened\", 1) end";
-    assert!(check(src, &DRAFT).is_empty(), "{:?}", check(src, &DRAFT));
-    let (program, problems) = crate::script::compile("w", "function f()\nlocal unused = 1\nend", &DRAFT);
+    assert!(check(src, &SCHEMA).is_empty(), "{:?}", check(src, &SCHEMA));
+    let (program, problems) = crate::script::compile("w", "function f()\nlocal unused = 1\nend", &SCHEMA);
     assert!(program.is_some() && problems.len() == 1 && !problems[0].error);
 }
 
 #[test]
 fn functions_see_every_top_level_local_and_function() {
     let src = "function a() return b() + later end\nfunction b() return 1 end\nlocal later = 2\nprint(a())";
-    assert!(check(src, &DRAFT).is_empty(), "{:?}", check(src, &DRAFT));
+    assert!(check(src, &SCHEMA).is_empty(), "{:?}", check(src, &SCHEMA));
 }

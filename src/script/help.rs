@@ -3,7 +3,7 @@
 //! ways), plus the habits from other languages and the events a handler can take.
 
 use super::habits::HABITS;
-use super::host::{Schema, DRAFT};
+use super::host::{Schema, SCHEMA};
 use crate::help::{line, Section};
 
 pub const NOTES: &str = "\
@@ -14,9 +14,13 @@ false, numbers, \"text\", vec(x, y, z), lists [1, 2] (positions start at 1), map
 % takes the floor. Conditions take true, false, nil or an object (compare numbers: if n != 0 then).
 A top-level local is the script's own global; functions go at the top level only (no closures).
 A handler is function on_EVENT(...): the engine calls it when EVENT happens; self is the object the
-script is attached to (nil for a level's script). Each call has an instruction budget: a loop that
-never ends stops that call with an error at its line, and the game goes on. A reload runs the file
-again from the top: its locals start over, object properties stay.";
+script is attached to (nil for a level's script). A level runs scripts with `script FILE.script`
+lines (relative to the level): above the first object, the level's script; inside an object block,
+that object's (a template's copies each get their own). All scripts share one instruction budget per
+step (`script-budget N` in the level, default 200000): a loop that never ends stops that call with an
+error at its line, and the game goes on. print lines and errors show in play traces as `log ...` and
+`script error: ...`. A reload (saving the file while the window runs) runs the file again from the
+top: its locals start over, object properties and set_value values stay.";
 
 pub const KEYWORDS: Section = Section {
     title: "Keywords",
@@ -121,9 +125,22 @@ pub const BUILTIN_HELP: Section = Section {
             "run(\"set camera follow fov 40 0.2\")",
         ),
         line(
+            "impulse",
+            "impulse(OBJECT, VEC)",
+            "pushes a physics body: its velocity changes by VEC newton seconds / its mass (it wakes)",
+            "impulse(self, vec(0, 50, 0))",
+        ),
+        line(
+            "set_value",
+            "set_value(NAME, VALUE)",
+            "a named game value (number, text or bool): UI labels show it as {NAME}; it outlives a reload",
+            "set_value(\"coins\", 3)",
+        ),
+        line("value", "value(NAME) -> VALUE", "a named game value, or nil if never set", "print(value(\"coins\"))"),
+        line(
             "held",
             "held(KEY) -> BOOL",
-            "whether a key or mouse button (named as in bind lines) is down",
+            "whether a key or mouse button (named as in bind lines, written as a text here) is down",
             "print(held(\"space\"))",
         ),
         line("pressed", "pressed(KEY) -> BOOL", "whether it went down this step", "print(pressed(\"mouse-left\"))"),
@@ -203,16 +220,37 @@ pub const BUILTIN_HELP: Section = Section {
     ],
 };
 
+const EVENT_NOTES: &str = "
+Events: write function on_EVENT(VALUES) and the engine calls it. An object's script gets the events
+about its own object, and every level-wide one (start, step, timer, your own); the level's script gets
+them all. Object events hand the object first, then who caused it (nil: the player, or nothing).
+Your own events: emit(\"door_open\", 3) calls every on_door_open(n) (and on event door_open lines).
+Order: the level file's on lines first, then the object's script, then the level's script (level-wide
+events: the level's script, then every object's in object order). Unused values may be left off.
+";
+
+const PROPERTY_NOTES: &str = "
+Object properties (obj.NAME reads one, obj.NAME = V sets it now, set(obj, \"NAME\", V, SECONDS, EASE)
+blends it; the level file's words, with _ for - ; lists hold 2 numbers; eases: linear, in, out, in-out)
+";
+
 /// The whole `lumel help script` text, with the habits and the events.
 pub fn text() -> String {
     let mut out = crate::help::text("Scripts (.script)", NOTES, &[&KEYWORDS, &NAMES, &BUILTIN_HELP]);
-    out.push_str("\nEvents (function on_EVENT(VALUES): the engine calls it; emit sends your own)\n");
-    for event in DRAFT.events() {
+    out.push_str(EVENT_NOTES);
+    for (i, event) in SCHEMA.events().into_iter().enumerate() {
         let params: Vec<String> =
-            DRAFT.event(event).unwrap_or_default().iter().map(|p| format!("{} {}", p.name, p.ty.name())).collect();
-        out.push_str(&format!("  on_{event}({})\n", params.join(", ")));
+            SCHEMA.event(event).unwrap_or_default().iter().map(|p| format!("{} {}", p.name, p.ty.name())).collect();
+        let head = format!("on_{event}({})", params.join(", "));
+        out.push_str(&format!("  {head:52}  {}\n", crate::game::schema::EVENT_MEANINGS[i]));
     }
-    out.push_str(&format!("\nObject properties: {}\n", DRAFT.properties().join(", ")));
+    out.push_str(PROPERTY_NOTES);
+    for p in crate::control::command::ObjectValue::ALL {
+        let name = crate::game::schema::script_name(p);
+        let ty = crate::game::schema::script_type(p).name();
+        let ro = if p.settable() { "" } else { " (read-only)" };
+        out.push_str(&format!("  {name:12} {ty:7} {}{ro}\n", p.meaning()));
+    }
     out.push_str("\nHabits from other languages (check names the fix)\n");
     for (written, fix) in HABITS {
         out.push_str(&format!("  {written:14}  {fix}\n"));
@@ -248,11 +286,12 @@ mod tests {
                 } else {
                     format!("function example()\n{}\nend\n", l.example)
                 };
-                let errors: Vec<_> = super::super::check(&source, &DRAFT).into_iter().filter(|p| p.error).collect();
+                let errors: Vec<_> = super::super::check(&source, &SCHEMA).into_iter().filter(|p| p.error).collect();
                 assert!(errors.is_empty(), "{:?}: {errors:?}", l.example);
             }
         }
         let text = text();
-        assert!(text.contains("on_touched(other object)") && text.contains("pairs"), "{text}");
+        assert!(text.contains("on_touched(object object, other object)") && text.contains("pairs"), "{text}");
+        assert!(text.contains("see_through") && text.contains("velocity") && text.contains("on_hit("), "{text}");
     }
 }

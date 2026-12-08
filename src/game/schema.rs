@@ -1,0 +1,159 @@
+//! The names a script may use, from the game's own tables, so there is one
+//! list: object properties are [`ObjectValue`] (the table `set object`,
+//! `inspect` and `expect object` read), events are [`EVENTS`] (what the
+//! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
+//! are `bind` lines' [`Button`] names. `lumel check` and `lumel help script`
+//! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
+//! between the two worlds with [`script_type`].
+//!
+//! Property names are the level file's words; a script may write `_` for
+//! `-` (`obj.see_through`), since a field name can't hold a dash.
+
+use crate::control::bind::Button;
+use crate::control::command::{Command, Ease, ObjectValue, Shape};
+use crate::script::host::{Param, Property, Schema, Type};
+
+/// Every event the world sends a handler, and what it hands over, in help
+/// order. Object events hand the object they are about first, then the one
+/// that caused them (nil when the player did, or nothing did).
+pub const EVENTS: [(&str, &[(&str, Type)]); 10] = [
+    ("start", &[]),
+    ("step", &[]),
+    ("timer", &[("name", Type::Text)]),
+    ("touched", &[("object", OBJ), ("other", OBJ)]),
+    ("left", &[("object", OBJ), ("other", OBJ)]),
+    ("collected", &[("object", OBJ), ("other", OBJ)]),
+    ("spawned", &[("object", OBJ), ("other", OBJ)]),
+    ("destroyed", &[("object", OBJ), ("other", OBJ)]),
+    ("finished", &[("object", OBJ), ("property", Type::Text)]),
+    // Not `impulse`: that is a built-in, and a handler copied from the help must check.
+    ("hit", &[("object", OBJ), ("other", OBJ), ("strength", Type::Number)]),
+];
+
+const OBJ: Type = Type::Object;
+
+/// What each event means, for `lumel help script` (same order as [`EVENTS`]).
+pub const EVENT_MEANINGS: [&str; 10] = [
+    "the level began (its first step)",
+    "every step, 60 a second, before timers (only sent when a script handles it)",
+    "a level timer fired",
+    "the player came into the object's box",
+    "the player left the object's box",
+    "the player collected it (it goes at the end of the step)",
+    "it was just made (other: the spawner or script that made it)",
+    "it goes at the end of this step (other: who destroyed it)",
+    "a blend or track of one of its properties ended",
+    "two objects started touching (physics; sent to both; strength: the impact's impulse, newton seconds)",
+];
+
+/// The game's names, for the static check.
+pub struct WorldSchema;
+
+/// The one schema: what `lumel check FILE.script` and the running game use.
+pub const SCHEMA: WorldSchema = WorldSchema;
+
+/// The property a script name means (`see_through` is `see-through`).
+pub fn property_of(name: &str) -> Option<ObjectValue> {
+    let p = ObjectValue::from_name(name).or_else(|| ObjectValue::from_name(&name.replace('_', "-")))?;
+    // Exact case, as scripts compare names.
+    (p.name() == name || script_name(p) == name).then_some(p)
+}
+
+/// A property's name as a script writes it (no dashes).
+pub fn script_name(p: ObjectValue) -> &'static str {
+    match p {
+        ObjectValue::SeeThrough => "see_through",
+        p => p.name(),
+    }
+}
+
+/// The script type a property's values have.
+pub fn script_type(p: ObjectValue) -> Type {
+    match (p, p.shape()) {
+        (ObjectValue::Parent, _) => Type::Object,
+        (_, Shape::Name { .. }) => Type::Text,
+        (_, Shape::Switch) => Type::Bool,
+        (_, Shape::Numbers { count: 1, .. }) => Type::Number,
+        (_, Shape::Numbers { count: 3, .. }) => Type::Vec,
+        _ => Type::List,
+    }
+}
+
+impl Schema for WorldSchema {
+    fn property(&self, name: &str) -> Option<Property> {
+        property_of(name).map(|p| Property { ty: script_type(p), writable: p.settable() })
+    }
+    fn properties(&self) -> Vec<&str> {
+        ObjectValue::ALL.iter().map(|&p| script_name(p)).collect()
+    }
+    fn event(&self, name: &str) -> Option<Vec<Param<'_>>> {
+        let (_, params) = EVENTS.iter().find(|e| e.0 == name)?;
+        Some(params.iter().map(|&(name, ty)| Param { name, ty }).collect())
+    }
+    fn events(&self) -> Vec<&str> {
+        EVENTS.iter().map(|e| e.0).collect()
+    }
+    fn eases(&self) -> Vec<&str> {
+        Ease::ALL.iter().map(|e| e.name()).collect()
+    }
+    fn inputs(&self) -> Vec<&str> {
+        Button::all().map(Button::name).filter(|n| !n.is_empty()).collect()
+    }
+    fn command(&self, line: &str) -> Result<(), (String, String)> {
+        Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::EventKind;
+
+    #[test]
+    fn every_event_the_world_sends_is_in_the_list_and_back() {
+        let kinds = [
+            EventKind::Start,
+            EventKind::Step,
+            EventKind::Timer("t".into()),
+            EventKind::Touched,
+            EventKind::Left,
+            EventKind::Collected,
+            EventKind::Spawned,
+            EventKind::Destroyed,
+            EventKind::Finished(ObjectValue::At),
+            EventKind::Hit(1.0),
+        ];
+        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
+        assert_eq!(names, SCHEMA.events());
+        assert_eq!(EventKind::Custom("open".into()).name(), "open");
+        for (i, (name, params)) in EVENTS.iter().enumerate() {
+            assert_eq!(SCHEMA.event(name).unwrap().len(), params.len());
+            assert!(!EVENT_MEANINGS[i].is_empty());
+        }
+    }
+
+    #[test]
+    fn a_handler_written_as_the_help_names_its_values_checks() {
+        for (name, params) in EVENTS {
+            let names: Vec<&str> = params.iter().map(|p| p.0).collect();
+            let source = format!("function on_{name}({})\nend\n", names.join(", "));
+            let errors: Vec<_> = crate::script::check(&source, &SCHEMA).into_iter().filter(|p| p.error).collect();
+            assert!(errors.is_empty(), "{source}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn every_property_has_a_script_name_and_type() {
+        for p in ObjectValue::ALL {
+            let name = script_name(p);
+            assert!(!name.contains('-'), "{name}");
+            let got = SCHEMA.property(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!((got.ty, got.writable), (script_type(p), p.settable()));
+        }
+        assert_eq!(property_of("see-through"), Some(ObjectValue::SeeThrough));
+        assert_eq!(property_of("AT"), None, "exact case, as the check says");
+        assert_eq!(script_type(ObjectValue::Shiny), Type::List);
+        assert_eq!(script_type(ObjectValue::Velocity), Type::Vec);
+        assert_eq!(script_type(ObjectValue::Asleep), Type::Bool);
+    }
+}

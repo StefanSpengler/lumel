@@ -54,8 +54,31 @@ fn usage(keyword: &str) -> &'static str {
         "mass" => "mass KG (above 0, at most 1000000)",
         "bounce" => "bounce AMOUNT (0 to 1)",
         "friction" => "friction AMOUNT (0 to 2)",
+        "script" => "script FILE.script (relative to the level file)",
+        "script-budget" => "script-budget INSTRUCTIONS (1000 to 100000000)",
         _ => "the keyword alone",
     }
+}
+
+/// A `script` line's file: one path ending in .script.
+pub(super) fn script_file(args: &[&str]) -> Result<String, Bad> {
+    let path = args.join(" ");
+    if path.is_empty() || !path.to_ascii_lowercase().ends_with(".script") {
+        return Err(bad("syntax", "script needs a .script file", format!("write it as {}", usage("script"))));
+    }
+    Ok(path)
+}
+
+/// A `script-budget` line's number.
+pub(super) fn script_budget(args: &[&str]) -> Result<u64, Bad> {
+    let form =
+        || bad("syntax", "script-budget needs one whole number", format!("write it as {}", usage("script-budget")));
+    let [n] = args else { return Err(form()) };
+    let n: u64 = n.parse().map_err(|_| form())?;
+    if !(1000..=100_000_000).contains(&n) {
+        return Err(bad("out_of_range", format!("a script budget of {n} is out of range"), "use 1000 to 100000000"));
+    }
+    Ok(n)
 }
 
 fn wrong(keyword: &str) -> Bad {
@@ -253,6 +276,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             }
         }
         "on" => Property::On(super::rules::rule(args)?),
+        "script" => Property::Script(script_file(args)?),
         "spawner" => {
             let [s, max, name @ ..] = args else { return Err(wrong(keyword)) };
             if name.is_empty() {

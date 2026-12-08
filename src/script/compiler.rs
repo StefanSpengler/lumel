@@ -67,6 +67,8 @@ pub struct Compiler<'s> {
     pub line: u32,
     /// Event names the script emits (a handler for one is no typo).
     pub emitted: Vec<String>,
+    /// Keys `held` and `pressed` name as texts (lowercase).
+    pub inputs: Vec<String>,
     too_big: bool,
 }
 
@@ -213,6 +215,7 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Progra
         f: FnState::default(),
         line: 1,
         emitted: Vec::new(),
+        inputs: Vec::new(),
         too_big: false,
     };
     c.prepass(block);
@@ -244,7 +247,11 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Progra
         .filter_map(|(i, f)| f.name.strip_prefix("on_").map(|e| (e.to_string(), i as u16)))
         .collect();
     handlers.sort();
+    let mut inputs = std::mem::take(&mut c.inputs);
+    inputs.sort();
+    inputs.dedup();
     let program = Program {
+        inputs,
         file: file.to_string(),
         protos,
         consts: c.consts,

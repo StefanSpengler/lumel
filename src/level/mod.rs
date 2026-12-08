@@ -27,6 +27,8 @@
 //! timer NAME SECONDS [repeat]          fires once (or every SECONDS) from the start (before the first object)
 //! on start|timer NAME|event NAME COMMAND   a rule of the level (before the first object; the
 //!                                      events are in `rules.rs`, the commands in `control::command`)
+//! script FILE.script                   the level's own script (before the first object; `lumel help script`)
+//! script-budget INSTRUCTIONS           what all scripts may run in one step (default 200000)
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
@@ -67,7 +69,8 @@
 //!                                      the forms are in `control::command`)
 //!   body (falls, is pushed, bounces)   mass KG   bounce 0..1   friction 0..2 (bounce and friction
 //!   also on still solids: what bodies feel there)
-//!   on EVENT COMMAND   (touched, left, collected, spawned, destroyed, finished...: `rules.rs`; repeatable)
+//!   on EVENT COMMAND   (touched, left, collected, spawned, destroyed, hit, finished...: `rules.rs`; repeatable)
+//!   script FILE.script (its own script, self = it; each copy of it gets its own)
 //! ```
 //!
 //! Cameras: a level without `camera` lines is seen from the player's eyes,
@@ -239,6 +242,10 @@ pub struct Level {
     pub timers: Vec<Placed<Timer>>,
     pub rules: Vec<Placed<Rule>>,
     pub cameras: Vec<LevelCamera>,
+    /// The `script` line above the objects: the level's own script, relative to the level file.
+    pub script: Option<Placed<String>>,
+    /// The `script-budget` line: instructions all scripts may use in one step.
+    pub script_budget: Option<Placed<u64>>,
     /// The `track` blocks: keyframes that move cameras.
     pub tracks: Vec<LevelTrack>,
     pub objects: Vec<LevelObject>,
@@ -349,6 +356,8 @@ pub enum Property {
     Friction(f32),
     /// `on EVENT COMMAND`: what it does when something happens to it (`rules.rs`).
     On(Rule),
+    /// `script FILE.script`: its script, relative to the level file (`game::scripts`).
+    Script(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -409,7 +418,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 32] = [
+    pub const KEYWORDS: [&'static str; 33] = [
         "shape",
         "at",
         "size",
@@ -442,6 +451,7 @@ impl Property {
         "bounce",
         "friction",
         "on",
+        "script",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -477,6 +487,7 @@ impl Property {
             Property::Bounce(_) => 29,
             Property::Friction(_) => 30,
             Property::On(_) => 31,
+            Property::Script(_) => 32,
         }
     }
 
@@ -503,6 +514,19 @@ impl Property {
     }
 }
 
+impl Level {
+    /// Every `script` line's file as written: the level's first, then each object's in file order.
+    pub fn script_paths(&self) -> impl Iterator<Item = &str> {
+        let objects = self.objects.iter().filter_map(LevelObject::script);
+        self.script.iter().map(|s| s.value.as_str()).chain(objects)
+    }
+
+    /// Whether the level runs any script.
+    pub fn has_scripts(&self) -> bool {
+        self.script_paths().next().is_some()
+    }
+}
+
 impl LevelObject {
     /// The first property `pick` accepts.
     pub fn get<T>(&self, pick: impl Fn(&Property) -> Option<T>) -> Option<T> {
@@ -512,6 +536,14 @@ impl LevelObject {
     /// Whether a line with this keyword is in the object.
     pub fn has(&self, keyword: &str) -> bool {
         self.properties.iter().any(|p| p.value.keyword() == keyword)
+    }
+
+    /// Its `script` line's file, as written.
+    pub fn script(&self) -> Option<&str> {
+        self.properties.iter().find_map(|p| match &p.value {
+            Property::Script(s) => Some(s.as_str()),
+            _ => None,
+        })
     }
 
     /// What a walking player collides with this object as, or `None` if it is
