@@ -325,6 +325,7 @@ impl GpuRenderer {
         self.lights.place(scene, time, self.settings.shadows);
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
+        self.tone.keep(panes.len());
         for (i, (index, pane, area)) in panes.iter().enumerate().filter_map(|(k, p)| Some((k, p, area(p)?))).enumerate()
         {
             self.draw_pane(scene, (pane, index), area, time, (i == 0, i + 1 == drawn))?;
@@ -481,7 +482,8 @@ impl GpuRenderer {
 
         // 4. Tone map: the light (and auto exposure's meter) into display colors.
         if view == View::Lit {
-            self.tone_map(&camera.film, index, time, [x, y, w, h])?;
+            let film = crate::render::meter::film_of(&camera.film, index);
+            self.tone_map(&film, index, time, [x, y, w, h])?;
         }
 
         // 5. Anti-aliasing (or a copy) into the output.

@@ -64,8 +64,9 @@ impl Renderer {
         let (mut on_screen, mut pixels_shaded) = (0, 0);
         self.meters.resize(panes.len(), None);
         let sun = self.sun_shadows(scene);
-        for (pane, meter) in panes.iter().zip(&mut self.meters) {
+        for (index, (pane, meter)) in panes.iter().zip(&mut self.meters).enumerate() {
             let Some(area) = pane.viewport.pixels(width, height) else { continue };
+            let camera = Camera { film: super::meter::film_of(&pane.camera.film, index), ..pane.camera };
             let shadow = sun.then_some(&self.shadow);
             let work = Work {
                 geometry: &mut self.geometry,
@@ -76,7 +77,7 @@ impl Renderer {
                 grid: &mut self.grid,
                 spots: &self.spots,
             };
-            let what = (&pane.camera, pane.hide);
+            let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {
                 let target = Target { frame: &mut self.frame, output: &mut self.output, meter };
                 draw_view(work, target, scene, &models, what, time, &mut ms)

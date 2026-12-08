@@ -5,11 +5,11 @@
 
 #![cfg(windows)]
 
-use lumel::camera::Camera;
+use lumel::camera::{Camera, Viewport};
 use lumel::compare::compare;
 use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
-use lumel::render::{Auto, Curve, Film, RenderSettings, Renderer, View};
+use lumel::render::{Auto, Curve, Film, Pane, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
 
 const W: usize = 320;
@@ -111,6 +111,45 @@ fn auto_exposure_adapts_the_same_way_on_both() {
     let mut fresh = Renderer::with_settings(W, H, settings());
     fresh.render(&dark, &cam, 3.0);
     close(fresh.pixels(), &pictures[5], "three seconds in, it has caught up with a fresh shot");
+}
+
+/// Small panes in a grid of `columns` by `rows`, each with auto exposure on and
+/// turned a little further, after the whole demo through the plain camera.
+fn grid(columns: usize, rows: usize) -> Vec<Pane> {
+    let mut panes = vec![Pane::full(camera(Film::default()))];
+    for k in 0..columns * rows {
+        let (c, r) = ((k % columns) as f32, (k / columns) as f32);
+        let mut cam = camera(auto());
+        cam.yaw += k as f32 * 0.35;
+        let (w, h) = (1.0 / columns as f32, 1.0 / rows as f32);
+        panes.push(Pane { camera: cam, viewport: Viewport { x: c * w, y: r * h, width: w, height: h }, hide: 0 });
+    }
+    panes
+}
+
+#[test]
+fn panes_keep_their_own_auto_exposure_on_both() {
+    let (lit, dark) = (World::Demo.build(None), dark());
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    let mut gpu = open(false);
+    let (two, many) = (grid(2, 1), grid(6, 3));
+    // Frames between world steps; the list shrinks to the plain view, then
+    // grows back (the panes that come back snap); then more panes than
+    // have auto exposure of their own.
+    let frames: [(&Scene, &[Pane], f32); 7] = [
+        (&lit, &two, 0.0),
+        (&dark, &two, 0.31),
+        (&dark, &two[..1], 0.52),
+        (&lit, &two, 0.77),
+        (&lit, &many, 1.0),
+        (&dark, &many, 1.43),
+        (&dark, &many, 2.11),
+    ];
+    for (frame, (scene, panes, time)) in frames.into_iter().enumerate() {
+        cpu.render_panes(scene, panes, time);
+        gpu.render_panes(scene, panes, time).expect("the frame draws");
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("frame {frame}: {} panes at {time} s", panes.len()));
+    }
 }
 
 /// The light both renderers store before the tone map, channel by channel:

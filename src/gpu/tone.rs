@@ -17,8 +17,8 @@ use crate::sys::d3d11::*;
 /// `exposure_state`'s texture slot and the Tone constants' slot.
 pub const STATE_SLOT: u32 = 25;
 pub const CONSTANTS_SLOT: u32 = 3;
-/// Views with an ev of their own (later panes share the last).
-pub const MAX_METERS: usize = 16;
+/// Views with an ev of their own (later panes have no auto exposure, as on the CPU).
+pub const MAX_METERS: usize = meter::METERED_PANES;
 /// `meter_steps` that snaps to the target.
 const SNAP: u32 = u32::MAX;
 
@@ -68,8 +68,8 @@ pub struct GpuTone {
     bins: UnorderedView,
     state: UnorderedView,
     state_view: ShaderView,
-    /// The time of each view's last frame with auto exposure on.
-    last: [Option<f32>; MAX_METERS],
+    /// The world step of each view's last frame with auto exposure on.
+    last: [Option<i64>; MAX_METERS],
 }
 
 impl GpuTone {
@@ -119,10 +119,14 @@ impl GpuTone {
         (film, pane, time): (&Film, usize, f32),
         (width, height): (u32, u32),
     ) -> Result<&PixelShader, String> {
+        // Panes past MAX_METERS come with auto exposure off (`meter::film_of`)
+        // and leave every slot as it is.
         let slot = pane.min(MAX_METERS - 1);
-        let last = self.last[slot].map(|time| Meter { ev: 0.0, time });
+        let last = self.last[slot].map(|step| Meter { ev: 0.0, step });
         let steps = meter::steps_since(last, time).unwrap_or(SNAP);
-        self.last[slot] = film.auto.on.then_some(time);
+        if let Some(last) = self.last.get_mut(pane) {
+            *last = film.auto.on.then(|| meter::step_of(time));
+        }
         ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps)))?;
         if film.auto.on {
             ctx.clear_unordered(&self.bins, 0);
@@ -141,6 +145,14 @@ impl GpuTone {
         ctx.ps_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
         ctx.ps_shader_views(STATE_SLOT, &[Some(&self.state_view)]);
         Ok(&self.ps_tone)
+    }
+
+    /// Forgets the views from `panes` on (the frame's list got shorter), so a
+    /// pane that comes back snaps, as on the CPU.
+    pub fn keep(&mut self, panes: usize) {
+        for last in self.last.iter_mut().skip(panes) {
+            *last = None;
+        }
     }
 }
 

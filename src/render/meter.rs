@@ -6,10 +6,17 @@
 //! left out; the rest's average log2 luminance is metered, and the ev that
 //! brings it to `metertarget` (clamped to min..max) is the target. Each world
 //! step (1/60 s) since the view's last frame moves ev towards it by
-//! `1 - e^(-speed/60)` of the gap (the up or the down speed). The first frame
-//! (so every `shot`), auto exposure just turned on, time going backwards or
-//! more than 10 seconds since the last frame snap straight to the target.
+//! `1 - e^(-speed/60)` of the gap (the up or the down speed). Steps are whole
+//! world steps ([`step_of`]: the last one begun by the frame's time), so a
+//! window drawing at any rate between steps adapts at the same speed. The
+//! first frame (so every `shot`), auto exposure just turned on, time going
+//! backwards or more than 10 seconds since the last frame snap straight to
+//! the target.
 //!
+//! The state belongs to a pane's place in the frame's list (the live
+//! camera's view keeps its exposure through a camera switch); a list that
+//! gets shorter drops the places past its end, and only the first
+//! [`METERED_PANES`] panes have auto exposure at all, on both renderers.
 //! The meter reads the frame it exposes, so a run that draws fewer frames
 //! meters fewer times; the same frames give the same pixels. The card runs
 //! the same numbers in `cs_meter` and `cs_adapt`, with the step factors
@@ -31,6 +38,8 @@ pub const HIGH_CUT: u64 = 950;
 pub const STEPS_PER_SECOND: f32 = 60.0;
 /// More steps than this since the last frame (10 s) snap instead.
 pub const MAX_STEPS: u32 = 600;
+/// Panes with auto exposure of their own; later ones draw without it.
+pub const METERED_PANES: usize = 16;
 /// The weights of luminance (Rec. 709).
 pub const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
@@ -108,19 +117,32 @@ pub fn adapt(mut ev: f32, target: f32, steps: u32, up: f32, down: f32) -> f32 {
     ev
 }
 
-/// One view's auto exposure between frames: its ev and the time of its last frame.
+/// One view's auto exposure between frames: its ev and the world step of its last frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Meter {
     pub ev: f32,
-    pub time: f32,
+    pub step: i64,
 }
 
 /// The world steps from a view's last frame to one at `time`, or `None` to
 /// snap (no last frame, time went back, or more than [`MAX_STEPS`]).
 pub fn steps_since(last: Option<Meter>, time: f32) -> Option<u32> {
-    let last = last?;
-    let steps = ((time - last.time) * STEPS_PER_SECOND).round();
-    (steps >= 0.0 && steps <= MAX_STEPS as f32).then_some(steps as u32)
+    let steps = step_of(time) - last?.step;
+    (0..=MAX_STEPS as i64).contains(&steps).then_some(steps as u32)
+}
+
+/// The world step a frame at `time` seconds is in: the last one begun
+/// (a hair of slack, so `n / 60` in float32 is step `n`).
+pub fn step_of(time: f32) -> i64 {
+    (time as f64 * STEPS_PER_SECOND as f64 + 1e-3).floor() as i64
+}
+
+/// `film` as the frame's pane number `pane` draws with it: past the first
+/// [`METERED_PANES`], without auto exposure (both renderers).
+pub fn film_of(film: &Film, pane: usize) -> Film {
+    let mut film = *film;
+    film.auto.on &= pane < METERED_PANES;
+    film
 }
 
 /// The auto exposure of one view for a frame at `time` drawn into `hdr`
@@ -136,7 +158,7 @@ pub fn meter(film: &Film, last: Option<Meter>, time: f32, hdr: &[u64], width: us
         (Some(steps), Some(last)) => adapt(last.ev, target, steps, step_factor(a.up), step_factor(a.down)),
         _ => target,
     };
-    Some(Meter { ev: ev.clamp(a.min, a.max), time })
+    Some(Meter { ev: ev.clamp(a.min, a.max), step: step_of(time) })
 }
 
 #[cfg(test)]
@@ -148,6 +170,30 @@ mod tests {
 
     fn pixel(v: f32) -> u64 {
         half::pack4(Vec3x4::splat(Vec3::splat(v)))[0]
+    }
+
+    #[test]
+    fn a_second_is_sixty_steps_at_any_frame_rate() {
+        // The window draws at its own rate, between world steps.
+        for fps in [30, 50, 60, 100, 120, 144, 240] {
+            let film = Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+            let hdr = vec![pixel(0.72); 16];
+            let mut last = meter(&film, None, 0.0, &hdr, 4, 1);
+            let mut steps = 0;
+            for frame in 1..=fps {
+                let time = frame as f32 / fps as f32;
+                steps += steps_since(last, time).expect("a frame later");
+                last = meter(&film, last, time, &hdr, 4, 1);
+            }
+            assert_eq!(steps, 60, "{fps} frames a second");
+        }
+    }
+
+    #[test]
+    fn only_the_first_panes_have_auto_exposure() {
+        let film = Film { exposure: 1.0, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+        assert_eq!(film_of(&film, METERED_PANES - 1), film);
+        assert_eq!(film_of(&film, METERED_PANES), Film { auto: Auto { on: false, ..film.auto }, ..film });
     }
 
     #[test]
@@ -206,14 +252,14 @@ mod tests {
     #[test]
     fn the_first_frame_and_jumps_snap() {
         assert_eq!(steps_since(None, 3.0), None);
-        let last = Some(Meter { ev: 1.0, time: 2.0 });
+        let last = Some(Meter { ev: 1.0, step: 120 });
         assert_eq!(steps_since(last, 2.5), Some(30));
         assert_eq!(steps_since(last, 1.0), None, "time went back");
         assert_eq!(steps_since(last, 20.0), None, "too long ago");
         let film = Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
         let hdr = vec![pixel(0.72); 64];
         let first = meter(&film, None, 0.0, &hdr, 8, 2).unwrap();
-        let later = meter(&film, Some(Meter { ev: 3.0, time: 0.0 }), 1.0 / 60.0, &hdr, 8, 2).unwrap();
+        let later = meter(&film, Some(Meter { ev: 3.0, step: 0 }), 1.0 / 60.0, &hdr, 8, 2).unwrap();
         assert!((first.ev + 2.0).abs() < 0.2, "snapped to the target: {}", first.ev);
         assert!(later.ev < 3.0 && later.ev > first.ev, "one step down from 3: {}", later.ev);
         assert_eq!(meter(&Film::default(), None, 0.0, &hdr, 8, 2), None, "off: nothing kept");
