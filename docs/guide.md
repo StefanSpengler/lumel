@@ -6,6 +6,76 @@ what exists and which example shows it. The exact form of every line is in
 play`, which are generated from the parsers. Here `lumel` stands for
 `cargo run --release --`.
 
+## A first game
+
+A game is a folder of text files: scenes list the objects, scripts hold the
+rules, and `.ui` files draw menus and the HUD. The window reloads a file as
+soon as you save it. Here is a complete game with one coin to pick up:
+
+```
+# coins.scene
+lumel scene 1
+start 0 1.6 4 0 0            # where the player starts: X Y Z, turn, tilt
+player walk
+script coins.script
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 20 1 20
+
+object coin
+  shape ring
+  at 0 0.8 -2
+  color 0.95 0.58 0.1
+  spin 0 2 0
+  collectible
+```
+
+```
+-- coins.script
+local coins = 0
+
+function on_collected(coin)
+  coins = coins + 1
+  print("coins: " .. coins)
+end
+```
+
+An input script holds keys down for a number of steps and then checks the
+world:
+
+```
+# run.txt
+scene coins.scene
+hold W 90                    # hold W for 90 steps (1.5 seconds)
+expect score 1
+expect gone coin
+expect log "coins: 1"
+expect no-errors
+```
+
+`lumel play run.txt` runs it. If any `expect` is false, it exits with 1 and
+says which one. Most examples in `scenes` come with a `-run.txt` like it.
+`playground.scene` is a larger one: push a crate onto a plate to open a gate,
+then take the gems behind it while a HUD counts the points.
+
+Every command except the window prints one line of JSON and exits with 0 when
+it worked, 1 when something failed and 2 for a wrong argument.
+
+| Command | Answers |
+|---|---|
+| `shot` | a picture, from any camera, or aimed at one object with `--frame` |
+| `inspect` | how much of each object is on screen, hidden or in sunlight |
+| `doctor` | things that will silently draw wrong, each with a fix |
+| `check` | every problem in a scene, script or UI file, with its line |
+| `play` | runs an input script and checks its `expect` lines |
+| `diff` | how two pictures differ, with the changed pixels marked in red |
+| `bench` | how long each step of a frame takes |
+
+`cargo test --release` runs every test, including picture tests that compare
+eight fixed views against reference images in `tests/pictures`.
+
 ## The window
 
 ```

@@ -1,132 +1,71 @@
 # Lumel
 
-Lumel is a 3D game engine written from scratch in Rust, with no dependencies.
-Games are made from plain text files, and every tool can answer without a
-screen, so a script or an AI coding agent can check its own work.
+A 3D game engine written from scratch in Rust, down to the renderer, the
+window and the language its games are scripted in.
 
-![The demo world rendered by Lumel](docs/screenshot.png)
+![Three scenes rendered by Lumel: spot light through a doorway, the demo world, and the shapes scene](docs/hero.png)
 
-## How it is built
+### Nothing borrowed
 
-The window draws on the graphics card through hand-written Direct3D 11
-bindings (Direct3D is Windows' own graphics interface), and the window itself
-is plain Win32 code.
+No crates. Direct3D 11 is reached through bindings written by hand, the
+window is plain Win32, and the font reader, PNG codec, audio mixer, physics
+and script language all live in this repository.
 
-A second renderer draws the same frame on the processor alone. It is the
-exact reference: a test draws every view on both and fails if more than 0.5%
-of the pixels differ by more than 3 brightness levels out of 255.
+### Two renderers, one picture
 
-The world moves in fixed steps, 60 a second, with no randomness and no clock
-reads in the drawing code. The same input gives the same pixels every time,
-so a recorded run replays exactly.
+Every frame can be drawn twice: on the graphics card for speed, and on the
+processor as an exact reference. The tests draw each view both ways and fail
+when more than 0.5% of pixels drift by more than 3 levels.
 
-Measured with `bench` at 1280x720 on an RTX 3060 Ti and an Intel i5-12600KF
-(median of three runs): the demo world above takes 0.16 ms a frame on the
-graphics card, about 6,000 frames per second. A world of 10,000 objects and
-2 million triangles takes 0.62 ms, with under 1 ms of processor time per
-frame. The processor renderer draws the demo in 9.9 ms using 16 threads.
+### Same input, same pixels
 
-## Making a game
+The world moves in fixed steps, sixty a second, with no clock and no
+randomness in the drawing code. A recorded run plays back identically, frame
+for frame.
 
-A game is a folder of text files: scenes list the objects, scripts hold the
-rules, and `.ui` files draw menus and the HUD. The window reloads a file as
-soon as you save it. Here is a complete game with one coin to pick up:
+### A game is a folder of text
+
+Scenes describe the world, scripts carry the rules, and the running game
+picks up a file the moment it is saved. A warm lamp is six lines:
 
 ```
-# coins.scene
-lumel scene 1
-start 0 1.6 4 0 0            # where the player starts: X Y Z, turn, tilt
-player walk
-script coins.script
-
-object floor
-  shape box
-  at 0 -0.5 0
-  size 20 1 20
-
-object coin
-  shape ring
-  at 0 0.8 -2
-  color 0.95 0.58 0.1
-  spin 0 2 0
-  collectible
+object lamp
+  shape ball
+  at 0 2.4 -3
+  light point
+  light-color 1 0.8 0.6
+  range 8
 ```
 
-```
--- coins.script
-local coins = 0
+### Built to be checked
 
-function on_collected(coin)
-  coins = coins + 1
-  print("coins: " .. coins)
-end
-```
+Every tool answers without a window, in one line of JSON. It can render a
+picture from any angle, say what the camera sees, list every mistake in a
+file by line, or play the game from a script and fail on the first `expect`
+that doesn't hold. That is how changes here are proven, by people and by
+coding agents alike.
 
-The [`scenes`](scenes) folder has larger examples. `playground.scene` is a
-small puzzle: push a crate onto a plate to open a gate, then take the gems
-behind it while a HUD counts the points.
+### Numbers
 
-## Quick start
+On an RTX 3060 Ti at 1280×720, the demo world takes 0.16 ms a frame. Ten
+thousand objects and two million triangles take 0.62 ms, and a scene lit by
+256 point lights takes 0.64 ms. The processor reference draws the demo in
+9.9 ms on 16 threads.
 
-You need Windows 10 or newer and [Rust](https://rustup.rs) 1.80 or newer.
+### Run it
+
+Windows 10 or newer and [Rust](https://rustup.rs) 1.80 or newer.
 
 ```
 git clone https://github.com/StefanSpengler/lumel
 cd lumel
-cargo run --release                                     # open the window on the demo world
-cargo run --release -- --scene scenes/playground.scene  # play the example game
-cargo run --release -- shot out.png                     # render one picture, no window
-cargo run --release -- check scenes/playground.scene    # list every problem in a file
+cargo run --release
 ```
 
-In the window, W A S D move, dragging the mouse looks around, G switches
-between walking and flying, and Esc quits.
+The [guide](docs/guide.md) walks through a first game and every tool.
+`lumel help scene`, `help script`, `help ui` and `help play` list every line
+a file can hold.
 
-## Checking work without a screen
-
-Every command except the window prints one line of JSON and exits with 0 when
-it worked, 1 when something failed and 2 for a wrong argument.
-
-| Command | Answers |
-|---|---|
-| `shot` | a picture, from any camera, or aimed at one object with `--frame` |
-| `inspect` | how much of each object is on screen, hidden or in sunlight |
-| `doctor` | things that will silently draw wrong, each with a fix |
-| `check` | every problem in a scene, script or UI file, with its line |
-| `play` | runs an input script and checks its `expect` lines |
-| `diff` | how two pictures differ, with the changed pixels marked in red |
-| `bench` | how long each step of a frame takes |
-
-An input script holds keys down for a number of steps and then checks the
-world. For the coin game above:
-
-```
-# run.txt
-scene coins.scene
-hold W 90                    # hold W for 90 steps (1.5 seconds)
-expect score 1
-expect gone coin
-expect log "coins: 1"
-expect no-errors
-```
-
-`cargo run --release -- play run.txt` runs it. If any `expect` is false, it
-exits with 1 and says which one. Most examples in `scenes` come with a `-run.txt` like it.
-
-`cargo test --release` runs every test, including picture tests that compare
-eight fixed views against reference images in `tests/pictures`.
-
-## Reference
-
-- `cargo run --release -- help` lists every command, option and window key.
-- `help scene`, `help script`, `help ui` and `help play` list every line each
-  file can hold. They are generated from the parsers, so they are always
-  current.
-- [docs/guide.md](docs/guide.md) is a tour of what a game can use, the
-  checking tools in more depth, and how a frame is drawn.
-- Each part of the engine keeps its notes at the top of its source file.
-  [src/lib.rs](src/lib.rs) has the map.
-
-## License
+### License
 
 MIT, see [LICENSE](LICENSE).
