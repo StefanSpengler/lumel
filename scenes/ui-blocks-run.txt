@@ -49,19 +49,19 @@ wait 1
 expect hidden menu
 
 # Down on the pad, then moved with the button held: on drag hides the popup again.
-mouse 1308 623
+mouse 1308 640
 wait 1
 press click
 wait 1
 expect visible menu
-mouse 1368 635
+mouse 1368 652
 wait 1
 expect hidden menu
 press release
 wait 1
 
 # A right-click opens it; its own button closes it.
-mouse 1308 623
+mouse 1308 640
 wait 1
 press right-click
 wait 1

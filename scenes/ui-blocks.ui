@@ -24,7 +24,7 @@ screen sheet
   panel sheet/shapes
     width 336
     padding 16
-    gap 12
+    gap 16
     color 0.118 0.122 0.133
     text sheet/shapes/h1
       height 22
@@ -38,7 +38,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r1/p1/s1
-          height 48
+          height 36
           color 0.188 0.196 0.212
           radius 8
         text sheet/shapes/r1/p1/c1
@@ -51,7 +51,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r1/p2/s2
-          height 48
+          height 36
           color 0.188 0.196 0.212
           radius 0 20 0 20
         text sheet/shapes/r1/p2/c2
@@ -67,7 +67,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r2/p3/s3
-          height 48
+          height 36
           color 0.153 0.161 0.173
           border 1 0.271 0.282 0.302
           border-left 3 0.929 0.929 0.922
@@ -82,7 +82,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r2/p4/s4
-          height 48
+          height 36
           color 0.188 0.196 0.212
           radius 8
           shadow 0 2 8 0 0 0 0 0.35
@@ -99,7 +99,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r3/p5/s5
-          height 48
+          height 36
           color 0.188 0.196 0.212
           radius 8
           inner-shadow 0 2 4 0 0 0 0 0.35
@@ -113,7 +113,7 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r3/p6/s6
-          height 48
+          height 36
           radius 8
           gradient 90
           stop 0 0.188 0.196 0.212
@@ -131,13 +131,13 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r4/p7/s7
-          height 48
+          height 36
           padding 0 12
           color 0.188 0.196 0.212
           radius 8
           opacity 0.5
           text sheet/shapes/r4/p7/s7/faded
-            height 48
+            height 36
             label "Faded as one"
         text sheet/shapes/r4/p7/c7
           height 16
@@ -149,11 +149,11 @@ screen sheet
         width 144
         gap 4
         panel sheet/shapes/r4/p8/s8
-          height 48
+          height 36
           radius 16
           clip on
           image sheet/shapes/r4/p8/s8/bricks
-            height 48
+            height 36
             file bricks.png
             fit cover
         text sheet/shapes/r4/p8/c8
@@ -165,7 +165,7 @@ screen sheet
     panel sheet/shapes/p9
       gap 4
       image sheet/shapes/p9/s9
-        height 48
+        height 36
         file frame9.png
         slice 8
       text sheet/shapes/p9/c9
@@ -451,7 +451,7 @@ screen sheet
         label "show-width 1280: 1280 px and wider"
 
 screen menu
-  anchor center 352 166
+  anchor center 348 187
   scale fixed
   layer 10
   input ui
