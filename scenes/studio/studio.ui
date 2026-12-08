@@ -546,7 +546,8 @@ screen studio
             use mono
             width 1
             grow 1
-            padding 0 0 0 8
+            # Starts and ends with the fields' text above it (clear of the unit column).
+            padding 0 22 0 12
             ellipsis on
             hidden {p_kind.{index}} != fixed
             tip "{v1_{index}}"
