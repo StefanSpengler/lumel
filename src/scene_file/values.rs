@@ -31,7 +31,9 @@ fn usage(keyword: &str) -> &'static str {
         "start" => "start X Y Z YAW PITCH, or start X Y Z look X Y Z",
         "player" => "player walk or player fly",
         "solid" => "solid off or solid box",
-        "shape" => "shape box, shape ball, shape ring, shape grid REACH CELLS or shape model FILE.obj",
+        "shape" => {
+            "shape box, shape ball, shape ring, shape grid REACH CELLS or shape model FILE (.obj, .gltf or .glb)"
+        }
         "at" => "at X Y Z",
         "size" => "size S or size X Y Z",
         "turn" => "turn X Y Z (degrees)",
@@ -337,7 +339,11 @@ fn shape(args: &[&str]) -> Result<Shape, Bad> {
         ("box" | "ball" | "ring" | "grid" | "model", _) => return Err(wrong("shape")),
         (other, _) => {
             let what = format!("unknown shape '{other}'");
-            return Err(bad("unknown_shape", what, "use box, ball, ring, grid REACH CELLS or model FILE.obj"));
+            return Err(bad(
+                "unknown_shape",
+                what,
+                "use box, ball, ring, grid REACH CELLS or model FILE (.obj, .gltf or .glb)",
+            ));
         }
     })
 }

@@ -70,7 +70,7 @@ impl SceneFile {
                 Some((line, shape)) => Some(match made.iter().find(|(s, _)| *s == shape) {
                     Some(&(_, id)) => id,
                     None => {
-                        let id = scene.add_mesh(mesh(shape, dir).map_err(|e| format!("line {line}: {e}"))?);
+                        let id = add_shape(&mut scene, shape, dir).map_err(|e| format!("line {line}: {e}"))?;
                         made.push((shape, id));
                         id
                     }
@@ -148,14 +148,16 @@ impl SceneFile {
     }
 }
 
-fn mesh(shape: &Shape, dir: &Path) -> Result<Mesh, String> {
-    Ok(match shape {
+/// Adds the mesh of `shape` to `scene` (a model file is read relative to `dir`, `models.rs`).
+fn add_shape(scene: &mut Scene, shape: &Shape, dir: &Path) -> Result<MeshId, String> {
+    let mesh = match shape {
         Shape::Box => Mesh::cube(1.0),
         Shape::Ball { rings, segments } => Mesh::uv_sphere(1.0, *rings as usize, *segments as usize),
         Shape::Ring { thickness, rings, sides } => Mesh::torus(1.0, *thickness, *rings as usize, *sides as usize),
         Shape::Grid { reach, cells } => Mesh::grid(*reach, *cells as usize),
-        Shape::Model(path) => Mesh::load_obj(&dir.join(path).to_string_lossy())?.fit(1.0),
-    })
+        Shape::Model(path) => return super::models::add(scene, path, dir),
+    };
+    Ok(scene.add_mesh(mesh))
 }
 
 /// `object` showing the image `surface` names (`Scene::textures` holds
@@ -174,10 +176,13 @@ fn wearing(mut object: Object, o: &SceneFileObject, surface: Option<Surface>) ->
 
 fn object_of(o: &SceneFileObject, mesh: MeshId) -> Object {
     let color = o.get(|p| if let Property::Color(c) = p { Some(*c) } else { None });
+    // A glTF model's own colors show through white (its color tints them).
+    let shape = o.get(|p| if let Property::Shape(s) = p { Some(s.clone()) } else { None });
+    let default = if super::models::is_gltf_shape(shape.as_ref()) { Vec3::ONE } else { DEFAULT_COLOR };
     let mut material =
         match o.get(|p| if let Property::Checker { a, b, tile } = p { Some((*a, *b, *tile)) } else { None }) {
             Some((a, b, tile)) => Material::checker(a, b, tile),
-            None => Material::matte(color.unwrap_or(DEFAULT_COLOR)),
+            None => Material::matte(color.unwrap_or(default)),
         };
     if let Some((strength, power)) =
         o.get(|p| if let Property::Shiny { strength, power } = p { Some((*strength, *power)) } else { None })

@@ -63,7 +63,8 @@
 //!   key SECONDS PROPERTY VALUE... [linear|smooth]
 //!
 //! object NAME                         starts an object; names are unique in any case
-//!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS | model FILE.obj
+//!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS
+//!         | model FILE.obj | model FILE.gltf | model FILE.glb
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
@@ -100,9 +101,10 @@
 //! can't also have a `mover` (both would move it).
 //!
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
-//! REACH metres from its centre each way, and a model is fitted to 1 m on its
-//! longest side; `size` scales all of them. A model's path is relative to the
-//! scene file. An object without a shape is not drawn (a spawner, say).
+//! REACH metres from its centre each way, and an .obj model is fitted to 1 m
+//! on its longest side; a glTF model keeps its metres, origin and materials
+//! (`models.rs`); `size` scales all of them. A model's path is relative to
+//! the scene file. An object without a shape is not drawn (a spawner, say).
 //!
 //! `texture` puts a PNG (relative to the scene file) on the object; `color`
 //! multiplies it, and it can't go with `checker`. `tile` is how often it
@@ -132,7 +134,8 @@
 //! `textures.rs` (SceneFileTextures: each image once, sorted by path; per object
 //! a Surface: image index + tile, texture None = draw the missing checker;
 //! load_keeping for live reload; the missing_texture and
-//! too_many_texture_sizes warnings), `sounds.rs` (cue checks: duplicate,
+//! too_many_texture_sizes warnings), `models.rs` (model files: .obj and glTF
+//! into the scene, the model checks), `sounds.rs` (cue checks: duplicate,
 //! unknown_cue, unused_sound; sound files: missing_sound, broken_sound),
 //! `camera.rs` (camera blocks, blend and mouse lines: SceneFileCamera,
 //! CameraMode, CameraProp with every keyword and its save order; one line's
@@ -187,6 +190,7 @@ mod camera_tests;
 pub mod game_lines;
 pub mod help;
 mod lights;
+pub mod models;
 mod parse;
 #[cfg(test)]
 mod physics_tests;
@@ -692,7 +696,8 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
-    /// "broken_sound", "missing_timer", "too_many_shadowed_spots"; warnings: "unused_template",
+    /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model"; warnings: "unused_template",
+    /// "model_ignores", "model_image", "model_flat_normals", "model_heavy",
     /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
     /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
@@ -739,6 +744,7 @@ pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFil
             });
         }
         problems.extend(sounds::problems(&scene_file, dir));
+        problems.extend(models::problems(&scene_file, dir));
         problems.extend(walk::problems(&scene_file, dir, &images));
         problems.sort_by_key(|p| p.line);
     }

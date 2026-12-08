@@ -8,7 +8,9 @@
 //! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
 //! Missing; Checker), `environment.rs` (sun, sky, fog, the shadow box:
 //! shadow_view, in_shadow_box), `light.rs` (Light: point lights and
-//! spotlights, placed in the world or on a drawn object; the caps).
+//! spotlights, placed in the world or on a drawn object; the caps),
+//! `model.rs` (models with parts: a carrier mesh, a drawn object per part
+//! after it that follows it, `dressed` materials).
 //!
 //! Something that casts no shadow is outside the shadow box (`doctor` says
 //! `outside_shadow_area`): see `shadow_center`, `shadow_radius`,
@@ -34,12 +36,14 @@
 mod environment;
 mod light;
 mod material;
+mod model;
 
 pub use environment::{
     Environment, AMBIENT_FILL, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE, SUN_BRIGHTNESS, SUN_COLOR,
 };
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use material::{Checker, Material, Pattern, TextureUse};
+pub use model::dressed;
 
 use crate::math::{Aabb, Mat4, Vec3};
 use crate::mesh::Mesh;
@@ -263,6 +267,10 @@ pub struct Scene {
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.
     mesh_bounds: Vec<Option<Aabb>>,
+    /// What each mesh is: plain, a model's carrier, or one of its parts (`model.rs`).
+    roles: Vec<model::Role>,
+    /// Some mesh is a model's carrier ([`Scene::follow_all_parts`] has work).
+    has_models: bool,
     /// Drawn grouped by mesh in this order ([`Scene::draw_order`]). Put big
     /// objects that cover a lot (the floor) last, so pixels hidden behind
     /// nearer objects are not shaded first.
@@ -292,6 +300,8 @@ impl Default for Scene {
             meshes_id: next_meshes_id(),
             meshes: Vec::new(),
             mesh_bounds: Vec::new(),
+            roles: Vec::new(),
+            has_models: false,
             objects: Vec::new(),
             textures: Vec::new(),
             env: Environment::default(),
@@ -311,6 +321,7 @@ impl Scene {
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
         self.meshes_id = next_meshes_id();
         self.mesh_bounds.push(mesh.bounds());
+        self.roles.push(model::Role::Plain);
         self.meshes.push(mesh);
         MeshId(self.meshes.len() - 1)
     }
@@ -377,13 +388,16 @@ impl Scene {
         &self.meshes
     }
 
-    /// Adds an object and returns its index in `objects`. Panics if its mesh
-    /// handle points past this scene's meshes (a handle from a bigger scene).
-    /// A handle from another scene that happens to be in range is not caught.
+    /// Adds an object and returns its index in `objects`; a model's parts
+    /// follow it (`model.rs`). Panics if its mesh handle points past this
+    /// scene's meshes (a handle from a bigger scene). A handle from another
+    /// scene that happens to be in range is not caught.
     pub fn add(&mut self, object: Object) -> usize {
         assert!(object.mesh.0 < self.meshes.len(), "object uses an unknown mesh (a handle from another scene?)");
         self.objects.push(object);
-        self.objects.len() - 1
+        let index = self.objects.len() - 1;
+        self.push_parts(index);
+        index
     }
 
     pub fn triangle_count(&self) -> usize {

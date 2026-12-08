@@ -617,9 +617,12 @@ pub const SHAPES: Section = Section {
         ),
         line(
             "model",
-            "model FILE.obj",
-            "an .obj file relative to the scene, fitted to 1 m on its longest side",
-            "shape model ship.obj",
+            "model FILE.obj|.gltf|.glb",
+            "a model file relative to the scene. An .obj is fitted to 1 m on its longest side. A glTF (.glb, or \
+             .gltf with its .bin and images) keeps its size in metres, its origin and its materials: base color \
+             and PNG or JPEG image, metallic and roughness as the highlight, both sides; color tints it, texture, \
+             shiny and reflect replace its own; check lists what it draws without",
+            "shape model ship.glb",
         ),
     ],
 };

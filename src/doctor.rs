@@ -79,7 +79,10 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             );
             continue;
         }
-        if mesh.triangles.is_empty() {
+        // A model's parts are drawn as objects after it (`scene::model`): its
+        // own mesh draws nothing, and its parts share its place and box.
+        let (model, part) = (!scene.parts_of(object.mesh).is_empty(), scene.is_part(i));
+        if mesh.triangles.is_empty() && !model {
             warn(
                 "empty_mesh",
                 Some(i),
@@ -89,7 +92,9 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             continue;
         }
         let s = object.scale;
-        if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+        if part {
+            // Its model's scale, already checked there.
+        } else if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
             warn(
                 "flat",
                 Some(i),
@@ -113,6 +118,9 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                 format!("{inward} of {total} triangles of {name} face inward, so they are invisible from outside"),
                 "swap two corners of each triangle that Mesh::inward_triangles lists",
             );
+        }
+        if part {
+            continue;
         }
         let Some(bounds) = scene.object_bounds(i, time) else { continue };
         if object.casts_shadow && sun_ok {

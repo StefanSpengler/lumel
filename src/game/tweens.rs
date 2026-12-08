@@ -117,5 +117,6 @@ impl Game {
             }
         }
         self.place_children_drawn(time);
+        self.scene.follow_all_parts();
     }
 }

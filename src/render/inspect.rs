@@ -141,8 +141,11 @@ pub(crate) fn inspect(
     let mut depth = vec![f32::INFINITY; width * height];
 
     // Nearest object per pixel, with how much sun reaches that spot.
-    // A sun that is off (`sun off`: no sunlight) lights nothing.
+    // A sun that is off (`sun off`: no sunlight) lights nothing. A model's
+    // drawn parts count as the model object itself (`scene::model`).
     let (sun_dir, sun_on) = (scene.env.sun_dir, scene.env.sun_color != crate::math::Vec3::ZERO);
+    let owner: Vec<usize> = (0..scene.objects.len()).map(|i| scene.owner(i)).collect();
+    let owner = &owner;
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
         for t in &list.triangles {
@@ -150,7 +153,7 @@ pub(crate) fn inspect(
                 let n = f.normal.normalize();
                 let sun =
                     if sun_on && n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
-                ((t.object as u32 + 1) << 8) | (sun.clamp(0.0, 1.0) * 255.0).round() as u32
+                ((owner[t.object] as u32 + 1) << 8) | (sun.clamp(0.0, 1.0) * 255.0).round() as u32
             });
         }
     });
@@ -177,18 +180,19 @@ pub(crate) fn inspect(
     }
 
     // Each object drawn alone, to see how much of it the others hide.
-    let alone =
-        parallel::run_each((0..objects.len()).collect(), threads, |index| coverage_alone(list, index, width, height));
+    let alone = parallel::run_each((0..objects.len()).collect(), threads, |index| {
+        coverage_alone(list, |object| owner[object] == index, width, height)
+    });
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
     }
     Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None }
 }
 
-/// Pixels object `index` covers when its triangles are drawn with nothing else.
-/// Only the rows its triangles touch are allocated.
-fn coverage_alone(list: &TriangleList, index: usize, width: usize, image_height: usize) -> usize {
-    let mine: Vec<_> = list.triangles.iter().filter(|t| t.object == index).collect();
+/// Pixels an object covers when its triangles (those whose object `mine`
+/// accepts) are drawn with nothing else. Only the rows they touch are allocated.
+fn coverage_alone(list: &TriangleList, mine: impl Fn(usize) -> bool, width: usize, image_height: usize) -> usize {
+    let mine: Vec<_> = list.triangles.iter().filter(|t| mine(t.object)).collect();
     let (Some(y0), Some(y1)) = (mine.iter().map(|t| t.y0).min(), mine.iter().map(|t| t.y1).max()) else { return 0 };
     let mut depth = vec![f32::INFINITY; (y1 - y0) * width];
     let mut band = Band { width, image_height, y0, y1, color: None, depth: &mut depth };

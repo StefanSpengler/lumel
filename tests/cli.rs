@@ -772,6 +772,59 @@ fn the_sun_run_moves_the_sun_by_a_track_and_dims_it_by_set_scene_the_same_twice(
 }
 
 #[test]
+fn the_models_run_tints_drops_and_bumps_into_gltf_models_the_same_twice() {
+    let out = lumel(&["check", "scenes/models.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "models.scene checks clean");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("models{run}.jsonl"));
+        let out = lumel(&["play", "scenes/models-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":195"#)
+                && stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":7,"expects_failed":0"#),
+            "{stdout}"
+        );
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the models run twice gives the same trace");
+}
+
+#[test]
+fn a_broken_gltf_model_is_an_error_naming_where_and_ignored_parts_are_listed() {
+    let dir = TempDir::new("gltf_check");
+    let bad = r#"{"asset":{"version":"2.0"},"accessors":[{"componentType":5126,"count":-3,"type":"VEC3"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}]}"#;
+    dir.file("bad.gltf", bad);
+    let scene = dir.file("bad.scene", "lumel scene 1\nobject ship\n  shape model bad.gltf\n");
+    let out = lumel(&["check", &scene]);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(r#""kind":"broken_model""#) && stdout.contains("accessors[0].count: must be a whole number"),
+        "{stdout}"
+    );
+    // A triangle in a .gltf with its .bin, no normals, an animation and an extension Lumel lacks.
+    let corners: Vec<u8> =
+        [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+    std::fs::write(dir.0.join("tri.bin"), corners).unwrap();
+    dir.file(
+        "tri.gltf",
+        r#"{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_clearcoat"],"animations":[{"channels":[],"samplers":[]}],
+        "buffers":[{"uri":"tri.bin","byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}]}"#,
+    );
+    let scene = dir.file("tri.scene", "lumel scene 1\nobject tri\n  shape model tri.gltf\n");
+    let out = lumel(&["check", &scene]);
+    assert!(out.status.success(), "notes are warnings: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let ignores = "model tri.gltf has things Lumel draws without: extension KHR_materials_clearcoat; animations";
+    assert!(stdout.contains(ignores) && stdout.contains(r#""kind":"model_flat_normals""#), "{stdout}");
+}
+
+#[test]
 fn the_camera_run_switches_every_camera_the_same_twice() {
     let out = lumel(&["check", "scenes/camera.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.scene checks clean");

@@ -275,6 +275,7 @@ impl Game {
             player.walker = Walker::default();
         }
         self.sync();
+        self.scene.follow_all_parts(); // models' parts go where the step put them
         self.sync_lights();
         events
     }

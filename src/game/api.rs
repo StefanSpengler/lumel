@@ -168,6 +168,7 @@ impl Game {
         (drawn.position, drawn.rotation, drawn.scale, drawn.spin) = (o.position, o.rotation, o.scale, o.spin);
         (drawn.material, drawn.casts_shadow) = (o.material, o.casts_shadow);
         drawn.slide.clone_from(&o.slide);
+        self.scene.follow_parts(i as usize);
     }
 
     /// A slot moved, turned or changed size or solidness: its solid's reach and its drawn object.

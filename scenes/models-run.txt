@@ -1,0 +1,20 @@
+# Watches models.scene: the start rule tints the blue crate (all of its
+# parts follow the object's color), the falling crate lands on the floor as
+# one body, and walking into the blue crate and the gizmo stops at their boxes.
+# Try: lumel play scenes/models-run.txt --film film.png --trace trace.jsonl
+scene models.scene
+mode walk
+wait 1
+expect object blue crate color 0.55 0.75 1
+expect object gizmo at 0 0.9 0
+wait 119
+expect object falling crate at -1.1 0.25 1.6 0.05
+expect object red crate at 2.2 0.4 -0.6
+# A model collides as its box: the walking body slides along the crate's
+# side, then along the gizmo's.
+hold W 50
+# The eyes are 1.6 m up and the crate 0.6 m tall: 1 m above its top edge.
+expect near blue crate 1.1
+hold W 25
+expect near gizmo 0.6
+expect no-errors

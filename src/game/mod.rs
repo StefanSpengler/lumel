@@ -681,10 +681,12 @@ impl Game {
         &self.scene
     }
 
-    /// Swaps the images objects show (a changed image file was read again).
-    /// Only the picture changes: the world never depends on images.
+    /// Swaps the images objects show (a changed image file was read again):
+    /// the scene file's images, which come first; models' images after them
+    /// are kept. Only the picture changes: the world never depends on images.
     pub fn set_textures(&mut self, textures: Vec<std::sync::Arc<crate::texture::Texture>>) {
-        self.scene.textures = textures;
+        let files = textures.len().min(self.scene.textures.len());
+        self.scene.textures.splice(..files, textures);
     }
 
     pub fn score(&self) -> u32 {
@@ -808,8 +810,8 @@ impl Game {
                 // Reports and --frame know it by its own name (a copy's, not its template's).
                 let mut object = object.clone();
                 object.name = thing.name.as_str().into();
-                self.drawn[slot] = self.scene.objects.len() as u32;
-                self.scene.objects.push(object);
+                // A model's parts are drawn right after it (`scene::model`).
+                self.drawn[slot] = self.scene.add(object) as u32;
             }
         }
         if let Some(body) = self.body.as_ref().filter(|b| !b.hidden) {
@@ -834,6 +836,7 @@ impl Game {
             if let Some(object) = t.object.as_ref().filter(|o| o.slide.is_none()) {
                 let mut object = object.clone();
                 object.name = t.name.as_str().into();
+                // Boxes only: a model is its carrier's box, its parts left out.
                 scene.objects.push(object);
             }
         }
