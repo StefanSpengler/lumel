@@ -602,6 +602,23 @@ fn the_physics_run_pushes_one_crate_and_not_the_other_and_inspect_lists_bodies()
 }
 
 #[test]
+fn the_playground_run_opens_the_gate_takes_every_gem_and_inspect_shows_the_scripts() {
+    let out = lumel(&["check", "levels/playground.lvl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "playground.lvl checks clean");
+    let out = lumel(&["play", "levels/playground-run.txt"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""frames":376"#) && stdout.contains(r#""end":[-2.22,1.60,-16.01]"#), "{stdout}");
+    assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":21,"expects_failed":0"#), "{stdout}");
+    let out = lumel(&["inspect", "--level", "levels/playground.lvl"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let files = r#""files":["scripts/playground.script","scripts/plate.script","scripts/gem.script"]"#;
+    let values = r#""values":{"gems":"0","points":"0","seconds":"90"}"#;
+    assert!(stdout.contains(files) && stdout.contains(values), "{stdout}");
+    assert!(stdout.contains(r#""text":"Time left: 90""#), "the HUD shows the script's value: {stdout}");
+}
+
+#[test]
 fn the_obby_run_finishes_the_walking_course_with_no_problems() {
     let out = lumel(&["check", "levels/obby.lvl"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "obby.lvl checks clean");

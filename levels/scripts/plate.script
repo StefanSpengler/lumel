@@ -1,0 +1,15 @@
+-- A pressure plate (attach it to the plate): the first crate that lands on
+-- it opens the gate, once. It lights up while a crate is on it.
+
+local open = false
+
+function on_hit(object, other, strength)
+  if other.name != "crate" or open then
+    return
+  end
+  open = true
+  set(self, "color", vec(1, 0.85, 0.3), 0.3)
+  run("play-track gate_open")
+  print("gate open")
+  emit("gate_opened")
+end

@@ -1,0 +1,18 @@
+# The HUD of levels/playground.lvl: values its script sets with set_value.
+lumel ui 1
+font body fonts/strokes.ttf
+
+screen hud
+  anchor top-left 32 32
+  shown
+  padding 16 24
+  gap 10
+  color 0.05 0.06 0.09 0.6
+  font body
+  size 36
+  text hud/gems
+    label "Gems: {gems}"
+  text hud/points
+    label "Points: {points}"
+  text hud/time
+    label "Time left: {seconds}"

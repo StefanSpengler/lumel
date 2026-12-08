@@ -1,0 +1,20 @@
+-- A gem (attach it to the gem template; every copy runs its own): it
+-- bobs up and down, and when the player touches it, tells the level and
+-- goes.
+
+local home = nil
+
+function on_spawned(object, other)
+  home = self.at
+end
+
+function on_step()
+  if home != nil then
+    self.at = home + vec(0, sin(step() * 0.05) * 0.15, 0)
+  end
+end
+
+function on_touched(object, other)
+  emit("gem_taken", self)
+  destroy(self)
+end

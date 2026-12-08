@@ -134,6 +134,11 @@
 //! - `physics.lvl` (a ten-crate stack, balls down a ramp, a light and a heavy
 //!   crate) and `physics-run.txt` (pushes one, not the other; `tests/cli.rs`
 //!   pins it, `game::physics_tests` pins its 10 s state hash).
+//! - `playground.lvl` with `playground.ui` and `scripts/playground`, `plate`
+//!   and `gem.script`: a crate pushed onto a plate opens a gate (a hit, an
+//!   object track), gems the script spawns are taken and counted, a timer
+//!   counts down, the HUD shows the script's values; `playground-run.txt`
+//!   walks through it all (`tests/cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

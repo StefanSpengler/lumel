@@ -1,0 +1,39 @@
+# Walks through playground.lvl and checks what its scripts did. 376 frames.
+# Try: lumel play levels/playground-run.txt --film film.png --trace trace.jsonl
+level playground.lvl
+mode walk
+# The level's script spawned three gems at its first step and set the HUD's values.
+wait 1
+expect exists gem #3
+expect value gems "0"
+expect value seconds "90"
+expect text hud/gems "Gems: 0"
+expect object gate at 0 1.5 -6
+# Walking pushes the crate onto the plate: its hit opens the gate (plate.script).
+hold W 120
+expect log "gate open"
+expect value points "50"
+expect object gate at 0 1.5 -6 1.6
+# Round the crate, which stays on the plate, while the gate's track runs
+# its 1.5 seconds: up, and green.
+hold A 20
+hold W 70
+expect log "gate is up"
+expect object gate at 0 4.6 -6
+expect object gate color 0.12 0.5 0.18
+expect object plate color 1 0.85 0.3
+# Through the gate: each gem's own script sends gem_taken and goes.
+hold D 20
+hold W 90
+expect gone gem #1
+expect gone gem #2
+expect value gems "2"
+hold W A 35
+hold W 20
+expect gone gem #3
+expect value gems "3"
+expect value points "80"
+expect text hud/points "Points: 80"
+# The clock timer ticked six times; nothing went wrong in any script.
+expect value seconds "84"
+expect no-errors

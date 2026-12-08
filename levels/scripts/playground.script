@@ -1,0 +1,50 @@
+-- The playground's rules (levels/playground.lvl): it keeps the points,
+-- puts gems behind the gate, counts the time down and says when the gate
+-- opens. Everything it shows goes through set_value, which the HUD
+-- (playground.ui) shows as {gems}, {points} and {seconds}.
+
+local gems = 0
+local points = 0
+local seconds = 90
+local spots = [vec(0, 1, -9), vec(0, 1, -12), vec(-2, 1, -15)]
+
+set_value("gems", 0)
+set_value("points", 0)
+set_value("seconds", seconds)
+
+function on_start()
+  for i = 1, len(spots) do
+    spawn("gem", spots[i])
+  end
+end
+
+-- Sent by gem.script when the player takes one.
+function on_gem_taken(gem)
+  gems = gems + 1
+  points = points + 10
+  set_value("gems", gems)
+  set_value("points", points)
+  print("took " .. gem.name .. ", gems: " .. gems)
+end
+
+-- Sent by plate.script when a crate lands on the plate.
+function on_gate_opened()
+  points = points + 50
+  set_value("points", points)
+end
+
+function on_finished(object, property)
+  if object.name == "gate" and property == "at" then
+    print("gate is up")
+  end
+end
+
+function on_timer(name)
+  if seconds > 0 then
+    seconds = seconds - 1
+    set_value("seconds", seconds)
+    if seconds == 0 then
+      print("time is up with " .. points .. " points")
+    end
+  end
+end

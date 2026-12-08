@@ -18,10 +18,35 @@ fn the_example_scripts_check_clean() {
         let out = lumel(&["check", path]);
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(out.status.success(), "{path}: {stdout}");
-        assert!(stdout.contains(r#""ok":true"#) && stdout.contains(r#""problems":[]"#), "{path}: {stdout}");
+        // Alone, a script can't know the events its level's other scripts
+        // send; checked in its level (below) it has no problems at all.
+        let rest = stdout.split(r#""kind":"unknown_event""#).count() - 1;
+        assert!(stdout.contains(r#""ok":true"#) && stdout.matches(r#""kind""#).count() == rest, "{path}: {stdout}");
         count += 1;
     }
     assert!(count >= 3, "levels/scripts holds the examples");
+}
+
+#[test]
+fn a_level_check_knows_the_events_its_scripts_send_each_other() {
+    let out = lumel(&["check", "levels/playground.lvl"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && stdout.contains(r#""problems":[]"#), "{stdout}");
+    let dir = std::env::temp_dir().join(format!("lumel_{}_events", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.script"),
+        "function on_ping()\nend\nfunction on_pong()\nend\nfunction on_nobody()\nend\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("b.script"), "function on_start()\n  emit(\"ping\")\nend\n").unwrap();
+    let level = "lumel level 1\nscript a.script\non start emit pong\nobject b\n  shape box\n  script b.script\n";
+    std::fs::write(dir.join("t.lvl"), level).unwrap();
+    let out = lumel(&["check", dir.join("t.lvl").to_str().unwrap()]);
+    std::fs::remove_dir_all(&dir).ok();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("no event called nobody") && !stdout.contains("no event called p"), "{stdout}");
+    assert_eq!(stdout.matches(r#""kind":"unknown_event""#).count(), 1, "{stdout}");
 }
 
 #[test]
