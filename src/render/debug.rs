@@ -66,6 +66,8 @@ pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> 
             let n = frag.normal.normalize();
             if n.dot(ctx.env.sun_dir) <= 0.0 {
                 FACING_AWAY
+            } else if ctx.env.sun_color == Vec3::ZERO {
+                gray(0.0) // the sun is off: no sun reaches it
             } else {
                 gray(ctx.shadow.map_or(1.0, |s| s.sample(frag.world, n)))
             }
@@ -162,6 +164,8 @@ mod tests {
         let away = Fragment { world: Vec3::ZERO, normal: -env.sun_dir };
         assert_eq!(color(View::Shadow, &ctx(&env), &lit, 0), 0xffffff, "no shadow map = full sun");
         assert_eq!(color(View::Shadow, &ctx(&env), &away, 0), FACING_AWAY);
+        let off = Environment { sun_color: Vec3::ZERO, ..env };
+        assert_eq!(color(View::Shadow, &ctx(&off), &lit, 0), 0x000000, "the sun is off: no sun");
     }
 
     #[test]

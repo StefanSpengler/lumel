@@ -501,6 +501,7 @@ float4 ps_debug(SceneOut i) : SV_Target {
     } else if (mode == 3) {
         float3 n = normalize(i.normal);
         float lit = shadows_on > 0.5 ? shadow_lit(i.world, n) : 1.0;
+        lit = any(sun_color != 0.0) ? lit : 0.0; // the sun is off: no sun reaches it
         c = dot(n, sun_dir) <= 0.0 ? FACING_AWAY : float3(lit, lit, lit);
     }
     return float4(saturate(c), 1.0);

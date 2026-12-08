@@ -127,7 +127,7 @@ impl Inspection {
 
 /// Inspects `scene` at `time` through `camera`. `list` must already hold the
 /// camera's triangles; `shadow` is `None` when shadows are off (then only
-/// facing away from the sun counts as unlit).
+/// facing away from the sun counts as unlit). With the sun off nothing is sunlit.
 pub(crate) fn inspect(
     scene: &Scene,
     camera: &Camera,
@@ -141,13 +141,15 @@ pub(crate) fn inspect(
     let mut depth = vec![f32::INFINITY; width * height];
 
     // Nearest object per pixel, with how much sun reaches that spot.
-    let sun_dir = scene.env.sun_dir;
+    // A sun that is off (`sun off`: no sunlight) lights nothing.
+    let (sun_dir, sun_on) = (scene.env.sun_dir, scene.env.sun_color != crate::math::Vec3::ZERO);
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
         for t in &list.triangles {
             raster::fill(&mut band, t, |f| {
                 let n = f.normal.normalize();
-                let sun = if n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
+                let sun =
+                    if sun_on && n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
                 ((t.object as u32 + 1) << 8) | (sun.clamp(0.0, 1.0) * 255.0).round() as u32
             });
         }
@@ -234,6 +236,9 @@ mod tests {
         assert_eq!(far.visible_pixels, 0, "the near box covers the far one completely");
         assert!(far.unblocked_pixels > 20 && far.blocked() == 1.0, "{far:?}");
         assert_eq!((behind.visible_pixels, behind.unblocked_pixels, behind.screen_box), (0, 0, None));
+        let mut dark = two_boxes();
+        dark.env.sun_color = Vec3::ZERO;
+        assert_eq!(run(&dark).objects[0].sunlit(), 0.0, "with the sun off nothing is sunlit");
     }
 
     #[test]
