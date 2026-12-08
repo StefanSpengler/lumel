@@ -327,6 +327,15 @@ fn a_live_file_line_draws_the_picture_its_value_names() {
     let laid = layout(&ui, &state, (1920, 1080), &values(&[("thumb", &path)]));
     let frame = crate::ui::frame(&ui, &state, &laid);
     assert!(frame.atlas.width > 0 && frame.atlas.height > 0, "the picture went into the atlas");
+    // An icon named by a value, relative to the UI file's folder.
+    let svg = "<svg viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2 2h16\"/></svg>";
+    std::fs::write(dir.join("line.svg"), svg).unwrap();
+    let icon_ui = format!("{}\n", text.replace("file {thumb}", "file {icon}"));
+    let (file, _) = parse(&icon_ui);
+    let ui2 = Ui::build(&[(dir.join("t.ui").to_string_lossy().into_owned(), file)]);
+    let laid2 = layout(&ui2, &state, (1920, 1080), &values(&[("icon", "line.svg")]));
+    let drawn = crate::ui::frame(&ui2, &state, &laid2);
+    assert!(drawn.atlas.height > 0, "the icon was drawn into the atlas");
     let none = layout(&ui, &state, (1920, 1080), &values(&[("thumb", "")]));
     assert!(laid[ui.find("s/pic").unwrap()].node.as_ref().unwrap().live_file.is_some());
     assert_eq!(none[ui.find("s/pic").unwrap()].node.as_ref().unwrap().live_file.as_deref(), Some(""));
