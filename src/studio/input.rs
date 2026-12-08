@@ -25,10 +25,14 @@ pub enum Key {
     Find,
     /// Ctrl+A: select every object.
     SelectAll,
+    /// W, E, R: the move, rotate and scale handles.
+    MoveTool,
+    RotateTool,
+    ScaleTool,
 }
 
 impl Key {
-    pub const ALL: [Key; 10] = [
+    pub const ALL: [Key; 13] = [
         Key::Save,
         Key::Undo,
         Key::Redo,
@@ -39,6 +43,9 @@ impl Key {
         Key::Step,
         Key::Find,
         Key::SelectAll,
+        Key::MoveTool,
+        Key::RotateTool,
+        Key::ScaleTool,
     ];
 
     /// How run files write it.
@@ -54,6 +61,9 @@ impl Key {
             Key::Step => "f10",
             Key::Find => "ctrl+f",
             Key::SelectAll => "ctrl+a",
+            Key::MoveTool => "w",
+            Key::RotateTool => "e",
+            Key::ScaleTool => "r",
         }
     }
 
@@ -63,7 +73,7 @@ impl Key {
 
     /// Only when no text field has the keys (the letter would be typed instead).
     pub fn plain_letter(self) -> bool {
-        matches!(self, Key::Frame)
+        matches!(self, Key::Frame | Key::MoveTool | Key::RotateTool | Key::ScaleTool)
     }
 }
 

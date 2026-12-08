@@ -1,0 +1,59 @@
+# The move, rotate and scale handles: each drag changes the selected
+# object's line, and one undo takes the whole drag back.
+# lumel play scenes/studio/handles-run.txt
+studio ../lights.scene
+size 1920 1080
+wait 2
+# From the room's corner, looking at the table across x and z.
+view -3 3.2 -4 135 -16
+click studio/main/left/list/row@4
+expect selected "table"
+expect value tool "move"
+
+# Move along x (it runs right to left here), along y, then in the x-z plane.
+drag-handle x 60 0
+expect line "table" at "2.884 0.4 3"
+key ctrl+z
+expect line "table" at "4 0.4 3"
+drag-handle y 0 -40
+expect line "table" at "4 0.962 3"
+key ctrl+z
+drag-handle plane-y 30 20
+expect line "table" at "3.015 0.4 2.576"
+key ctrl+z
+expect line "table" at "4 0.4 3"
+
+# Snapping on: a move lands on the 0.25 m grid.
+click studio/main/centre/view/vmid/tools/snap
+expect value snap "on"
+drag-handle x 37 0
+expect line "table" at "3.25 0.4 3"
+click studio/main/centre/view/vmid/tools/snap
+expect value snap "off"
+key ctrl+z
+
+# Rotate (E) about y; Ctrl flips snapping on for the drag (15 degree steps).
+key e
+expect value tool "rotate"
+drag-handle ring-y 60 30 ctrl
+expect line "table" turn "0 45 0"
+key ctrl+z
+expect line "table" turn ""
+
+# Scale (R): one axis, then all three.
+key r
+drag-handle scale-x 48 0
+expect line "table" size "0.518 0.8 1"
+key ctrl+z
+drag-handle scale-all 30 -30
+expect line "table" size "1.313 1.05 1.313"
+key ctrl+z
+expect line "table" size "1 0.8 1"
+
+# The handles hide while playing and come back on Stop.
+key w
+expect value hd_x "9"
+key f5
+expect value hd_x "0"
+key shift+f5
+expect value hd_x "9"

@@ -279,6 +279,83 @@ screen studio
               image studio/main/centre/view/vmid/views/pick/more
                 use icon
                 file icons/chevron-down.svg
+          # The handles on the selection: which ones, along whose axes, and snapping.
+          panel studio/main/centre/view/vmid/tools
+            use pill
+            hidden {playing} = 1
+            panel studio/main/centre/view/vmid/tools/move
+              use segment
+              padding 0 6
+              selected {tool} = move
+              on click set value tool move
+              tip "Move (W)"
+              image studio/main/centre/view/vmid/tools/move/moveicon
+                use segment-icon
+                selected {tool} = move
+                file icons/move.svg
+            panel studio/main/centre/view/vmid/tools/rotate
+              use segment
+              padding 0 6
+              selected {tool} = rotate
+              on click set value tool rotate
+              tip "Rotate (E)"
+              image studio/main/centre/view/vmid/tools/rotate/rotateicon
+                use segment-icon
+                selected {tool} = rotate
+                file icons/rotate.svg
+            panel studio/main/centre/view/vmid/tools/scale
+              use segment
+              padding 0 6
+              selected {tool} = scale
+              on click set value tool scale
+              tip "Scale (R)"
+              image studio/main/centre/view/vmid/tools/scale/scaleicon
+                use segment-icon
+                selected {tool} = scale
+                file icons/scale.svg
+            panel studio/main/centre/view/vmid/tools/bar1
+              use divider
+            panel studio/main/centre/view/vmid/tools/world
+              use segment
+              padding 0 10
+              hidden {space} = local
+              on click set value space local
+              tip "Handles follow the world's axes; click for the object's own"
+              text studio/main/centre/view/vmid/tools/world/worldword
+                use segment-text
+                font body
+                label "World"
+            panel studio/main/centre/view/vmid/tools/local
+              use segment
+              padding 0 10
+              hidden {space} = world
+              on click set value space world
+              tip "Handles follow the object's own axes; click for the world's"
+              text studio/main/centre/view/vmid/tools/local/localword
+                use segment-text
+                font body
+                label "Local"
+            panel studio/main/centre/view/vmid/tools/bar2
+              use divider
+            panel studio/main/centre/view/vmid/tools/snap
+              use segment
+              padding 0 6
+              selected {snap} = on
+              on click set value snap 1
+              tip "Snap to steps (hold Ctrl while dragging to flip)"
+              image studio/main/centre/view/vmid/tools/snap/snapicon
+                use segment-icon
+                selected {snap} = on
+                file icons/snap.svg
+            panel studio/main/centre/view/vmid/tools/steps
+              use tool
+              width 24
+              padding 0 4
+              on click toggle snapmenu
+              tip "Snap steps"
+              image studio/main/centre/view/vmid/tools/steps/stepsicon
+                use icon
+                file icons/chevron-down.svg
           panel studio/main/centre/view/vmid/vmidgap
             grow 1
           panel studio/main/centre/view/vmid/cam
@@ -570,6 +647,108 @@ screen marks
       panel marks/boxes/under/edge
         use select-line
 
+# The move, rotate and scale handles on the selection, from the view's corner.
+screen handles
+  anchor top-left {vw_x} {vw_y}
+  scale dpi
+  layer 1
+  shown
+  width 0
+  height 0
+  panel handles/under
+    width 0
+    height 0
+    repeat hd_under 220
+    panel handles/under/u
+      use handle-under
+  panel handles/back
+    width 0
+    height 0
+    repeat hd_back 110
+    panel handles/back/b
+      use handle-back
+  panel handles/x
+    width 0
+    height 0
+    repeat hd_x 80
+    panel handles/x/xp
+      use handle-x
+  panel handles/xh
+    width 0
+    height 0
+    repeat hd_xh 80
+    panel handles/xh/xhp
+      use handle-xh
+  panel handles/y
+    width 0
+    height 0
+    repeat hd_y 80
+    panel handles/y/yp
+      use handle-y
+  panel handles/yh
+    width 0
+    height 0
+    repeat hd_yh 80
+    panel handles/yh/yhp
+      use handle-yh
+  panel handles/z
+    width 0
+    height 0
+    repeat hd_z 80
+    panel handles/z/zp
+      use handle-z
+  panel handles/zh
+    width 0
+    height 0
+    repeat hd_zh 80
+    panel handles/zh/zhp
+      use handle-zh
+  panel handles/all
+    width 0
+    height 0
+    repeat hd_all 2
+    panel handles/all/ap
+      use handle-all
+  panel handles/allh
+    width 0
+    height 0
+    repeat hd_allh 2
+    panel handles/allh/ahp
+      use handle-allh
+
+screen hl_x
+  anchor top-left {hl_x_x} {hl_x_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {hl_x_on} = 0
+  text hl_x/mark
+    use handle-letter-x
+    use axis
+    label "X"
+
+screen hl_y
+  anchor top-left {hl_y_x} {hl_y_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {hl_y_on} = 0
+  text hl_y/mark
+    use handle-letter-y
+    use axis
+    label "Y"
+
+screen hl_z
+  anchor top-left {hl_z_x} {hl_z_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {hl_z_on} = 0
+  text hl_z/mark
+    use handle-letter-z
+    use axis
+    label "Z"
+
 # Which way the world's axes point, in the view's bottom-left corner.
 screen axis
   anchor top-left {ax_cx} {ax_cy}
@@ -680,6 +859,76 @@ screen playmenu
     selected {play_in} = window
     press set value play_in window
     label "The whole window"
+
+# The handles' snap steps (kept in the person's settings).
+screen snapmenu
+  anchor top-left {menu_x} {menu_y}
+  scale dpi
+  layer 50
+  input ui
+  use menu
+  text snapmenu/movetitle
+    use group
+    padding 6 10 4 10
+    label "Move"
+  button snapmenu/m1
+    use menu-item
+    selected {snap_move} = 0.1
+    press set value snap_step move 0.1
+    label "0.1 m"
+  button snapmenu/m2
+    use menu-item
+    selected {snap_move} = 0.25
+    press set value snap_step move 0.25
+    label "0.25 m"
+  button snapmenu/m3
+    use menu-item
+    selected {snap_move} = 0.5
+    press set value snap_step move 0.5
+    label "0.5 m"
+  button snapmenu/m4
+    use menu-item
+    selected {snap_move} = 1
+    press set value snap_step move 1
+    label "1 m"
+  text snapmenu/turntitle
+    use group
+    padding 10 10 4 10
+    label "Rotate"
+  button snapmenu/t1
+    use menu-item
+    selected {snap_turn} = 5
+    press set value snap_step turn 5
+    label "5°"
+  button snapmenu/t2
+    use menu-item
+    selected {snap_turn} = 15
+    press set value snap_step turn 15
+    label "15°"
+  button snapmenu/t3
+    use menu-item
+    selected {snap_turn} = 45
+    press set value snap_step turn 45
+    label "45°"
+  text snapmenu/sizetitle
+    use group
+    padding 10 10 4 10
+    label "Scale"
+  button snapmenu/s1
+    use menu-item
+    selected {snap_size} = 0.1
+    press set value snap_step size 0.1
+    label "0.1"
+  button snapmenu/s2
+    use menu-item
+    selected {snap_size} = 0.25
+    press set value snap_step size 0.25
+    label "0.25"
+  button snapmenu/s3
+    use menu-item
+    selected {snap_size} = 0.5
+    press set value snap_step size 0.5
+    label "0.5"
 
 # Tooltips: any element's tip line, after the mouse rests on it.
 screen tooltip

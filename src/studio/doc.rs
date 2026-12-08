@@ -70,43 +70,73 @@ impl Doc {
 
     /// The words after `keyword` on `object`'s line, if it has that line.
     pub fn line(&self, object: &str, keyword: &str) -> Option<String> {
-        let o = self.file.objects.iter().find(|o| o.name == object)?;
-        let p = o.properties.iter().find(|p| p.value.keyword() == keyword)?;
-        let text = scene_file::property_text(&p.value);
-        Some(text[keyword.len()..].trim().to_string())
+        line_of(&self.file, object, keyword)
     }
 
     /// Sets `object`'s `keyword` line to `keyword rest` (empty `rest`: removes
     /// the line). `Err` says why the file refused it; nothing changes then.
     pub fn set(&mut self, object: &str, keyword: &str, rest: &str, merge: Option<&str>) -> Result<(), String> {
-        let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
-        if self.line(object, keyword).as_deref() == Some(rest.as_str()) {
-            return Ok(());
-        }
-        let mut next = self.file.clone();
-        let Some(o) = next.objects.iter_mut().find(|o| o.name == object) else {
-            return Err(format!("there is no object called '{object}'"));
-        };
-        let at = o.properties.iter().position(|p| p.value.keyword() == keyword);
-        if rest.is_empty() {
-            if let Some(i) = at {
-                o.properties.remove(i);
+        self.set_many(&[(object.to_string(), keyword, rest.to_string())], merge)
+    }
+
+    /// Sets several lines as one edit (a handle drag on many objects): all or none.
+    pub fn set_many(&mut self, lines: &[(String, &str, String)], merge: Option<&str>) -> Result<(), String> {
+        let mut next: Option<SceneFile> = None;
+        for (object, keyword, rest) in lines {
+            let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            let now = next.as_ref().unwrap_or(&self.file);
+            if line_of(now, object, keyword).as_deref() == Some(rest.as_str()) {
+                continue;
             }
-        } else {
-            let value = read_line(keyword, &rest)?;
-            let line = at.map_or(0, |i| o.properties[i].line);
-            let placed = Placed { line, notes: at.map(|i| o.properties[i].notes.clone()).unwrap_or_default(), value };
-            match at {
-                Some(i) => o.properties[i] = placed,
-                None => o.properties.push(placed),
+            let next = next.get_or_insert_with(|| self.file.clone());
+            let Some(o) = next.objects.iter_mut().find(|o| &o.name == object) else {
+                return Err(format!("there is no object called '{object}'"));
+            };
+            let at = o.properties.iter().position(|p| p.value.keyword() == *keyword);
+            if rest.is_empty() {
+                if let Some(i) = at {
+                    o.properties.remove(i);
+                }
+            } else {
+                let value = read_line(keyword, &rest)?;
+                let line = at.map_or(0, |i| o.properties[i].line);
+                let notes = at.map(|i| o.properties[i].notes.clone()).unwrap_or_default();
+                let placed = Placed { line, notes, value };
+                match at {
+                    Some(i) => o.properties[i] = placed,
+                    None => o.properties.push(placed),
+                }
             }
         }
+        let Some(next) = next else { return Ok(()) };
         // Read the whole file again: lines that depend on others (cones, shadowed spots) are checked too.
         let (checked, problems) = scene_file::parse(&next.to_text());
         if let Some(p) = problems.iter().find(|p| p.error) {
-            return Err(format!("{keyword} {rest}: {} ({})", p.what, p.fix));
+            let (_, keyword, rest) = &lines[0];
+            let what = if lines.len() == 1 { format!("{keyword} {rest}") } else { keyword.to_string() };
+            return Err(format!("{what}: {} ({})", p.what, p.fix));
         }
         self.keep(merge);
+        self.file = checked;
+        Ok(())
+    }
+
+    /// Adds `object NAME` with `lines` (each "keyword words") at the end, as one edit;
+    /// `Err` if the name is taken or a line doesn't read.
+    pub fn add_object(&mut self, name: &str, lines: &[String]) -> Result<(), String> {
+        if self.file.objects.iter().any(|o| o.name == name) {
+            return Err(format!("there is already an object called '{name}'"));
+        }
+        let mut text = self.file.to_text();
+        text += &format!("\nobject {name}\n");
+        for l in lines {
+            text += &format!("  {l}\n");
+        }
+        let (checked, problems) = scene_file::parse(&text);
+        if let Some(p) = problems.iter().find(|p| p.error) {
+            return Err(format!("{name}: {} ({})", p.what, p.fix));
+        }
+        self.keep(None);
         self.file = checked;
         Ok(())
     }
@@ -169,6 +199,14 @@ impl Doc {
     }
 }
 
+/// The words after `keyword` on `object`'s line in `file`, if it has that line.
+fn line_of(file: &SceneFile, object: &str, keyword: &str) -> Option<String> {
+    let o = file.objects.iter().find(|o| o.name == object)?;
+    let p = o.properties.iter().find(|p| p.value.keyword() == keyword)?;
+    let text = scene_file::property_text(&p.value);
+    Some(text[keyword.len()..].trim().to_string())
+}
+
 /// One object line read as a scene file reads it.
 fn read_line(keyword: &str, rest: &str) -> Result<scene_file::Property, String> {
     let text = format!("lumel scene 1\nobject x\n  {keyword} {rest}\n");
@@ -205,6 +243,32 @@ mod tests {
         assert_eq!(doc.line("table", "reflect").as_deref(), Some("0.2"));
         doc.set("table", "reflect", "", None).unwrap();
         assert_eq!(doc.line("table", "reflect"), None);
+    }
+
+    #[test]
+    fn many_lines_are_one_edit_all_or_none_and_objects_can_be_added() {
+        let mut doc = lights();
+        let lines =
+            [("table".to_string(), "at", "1 2 3".to_string()), ("plate".to_string(), "at", "4 5 6".to_string())];
+        doc.set_many(&lines, Some("handle")).unwrap();
+        doc.set_many(&[("table".to_string(), "at", "1 2 4".to_string())], Some("handle")).unwrap();
+        doc.end_merge();
+        assert_eq!(doc.line("plate", "at").as_deref(), Some("4 5 6"));
+        assert!(doc.undo(), "one step takes both back");
+        assert_eq!(
+            (doc.line("table", "at").as_deref(), doc.line("plate", "at").as_deref()),
+            (Some("4 0.4 3"), Some("0 0.05 0"))
+        );
+        let bad =
+            [("table".to_string(), "at", "9 9 9".to_string()), ("sweeper".to_string(), "cone", "16 95".to_string())];
+        assert!(doc.set_many(&bad, None).is_err());
+        assert_eq!(doc.line("table", "at").as_deref(), Some("4 0.4 3"), "none of it kept");
+        doc.add_object("crate", &["shape box".into(), "at 1 0.5 2".into()]).unwrap();
+        assert_eq!(doc.line("crate", "at").as_deref(), Some("1 0.5 2"));
+        assert!(doc.add_object("crate", &[]).is_err(), "the name is taken");
+        assert!(doc.add_object("crate 2", &["shape blob".into()]).is_err());
+        assert!(doc.undo());
+        assert!(!doc.file.objects.iter().any(|o| o.name == "crate"));
     }
 
     #[test]

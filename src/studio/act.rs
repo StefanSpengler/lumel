@@ -12,7 +12,11 @@
 //! | `toggle K`          | flip property row K (on/off) |
 //! | `view NAME`         | what the view draws: lit, shadow, objects, depth, normals |
 //! | `play_in view|window` | where Play runs the game |
-//! | `view_click 1`      | a click in the view: pick what is under the mouse |
+//! | `view_click 1`      | a click in the view: grab the handle under the mouse, else pick what is there |
+//! | `tool move|rotate|scale` | which handles show (W, E, R) |
+//! | `space world|local` | the handles follow the world's axes or the object's own |
+//! | `snap 1`            | snapping on or off |
+//! | `snap_step move|turn|size N` | a tool's snap step |
 //! | `clear_output 1`    | empty the output panel |
 
 use super::input::{Input, Key};
@@ -21,17 +25,6 @@ use super::{look, Playing, Studio};
 use lumel::control::command::Command;
 use lumel::control::Player;
 use lumel::ui::{Request, Stepped};
-
-/// Text typed into a property field, with the object and row it was typed
-/// for: a click elsewhere may change the selection before it is kept.
-#[derive(Clone, Debug)]
-pub struct Typed {
-    /// The field's value name (`v2_3`).
-    pub name: String,
-    pub text: String,
-    pub object: String,
-    pub row: super::rows::PropRow,
-}
 
 impl Studio {
     pub(super) fn key(&mut self, key: Key, typing: bool) {
@@ -53,6 +46,15 @@ impl Studio {
                 }
             }
             Key::SelectAll if !typing => self.selected = self.doc.file.objects.iter().map(|o| o.name.clone()).collect(),
+            // W and E also fly the view while the right button is held.
+            Key::MoveTool | Key::RotateTool | Key::ScaleTool if !typing && !self.flying && self.playing.is_none() => {
+                use super::handles::Tool;
+                self.tool = match key {
+                    Key::MoveTool => Tool::Move,
+                    Key::RotateTool => Tool::Rotate,
+                    _ => Tool::Scale,
+                };
+            }
             _ => {}
         }
     }
@@ -108,7 +110,7 @@ impl Studio {
         if self.playing.is_some() {
             return;
         }
-        self.rebuild();
+        self.rebuild_with(false);
         let mut player = Player::new(self.game.start_camera(), 0.0, false);
         player.set_mode(self.game.mode());
         self.game.start(&mut player);
@@ -208,7 +210,18 @@ impl Studio {
                 self.prefs.play_in = PlayIn::from_name(arg).unwrap_or(PlayIn::View);
                 self.hide("playmenu");
             }
-            ("view_click", _) => look::pick(self, input.ctrl),
+            ("view_click", _) => {
+                if !self.grab_handle() {
+                    look::pick(self, input.ctrl)
+                }
+            }
+            ("tool", _) => self.tool = super::handles::Tool::from_name(arg).unwrap_or(self.tool),
+            ("space", _) => self.local = arg == "local",
+            ("snap", _) => self.prefs.snap.on = !self.prefs.snap.on,
+            ("snap_step", _) => {
+                self.set_snap_step(arg);
+                self.hide("snapmenu");
+            }
             ("clear_output", _) => self.output.clear(),
             _ => {}
         }
@@ -242,55 +255,6 @@ impl Studio {
                 None => self.selected.push(name.to_string()),
             },
             _ => self.selected = vec![name.to_string()],
-        }
-    }
-
-    /// Sets the selected object's line `keyword` to `rest`; a refused edit goes to the output.
-    pub(super) fn edit(&mut self, keyword: &str, rest: &str, merge: Option<&str>) {
-        let [object] = &self.selected[..] else { return };
-        let object = object.clone();
-        self.edit_object(&object, keyword, rest, merge);
-    }
-
-    /// Sets `object`'s line `keyword` to `rest` (nothing while playing).
-    fn edit_object(&mut self, object: &str, keyword: &str, rest: &str, merge: Option<&str>) {
-        if self.playing.is_some() {
-            return;
-        }
-        match self.doc.set(object, keyword, rest, merge) {
-            Ok(()) => self.rebuild(),
-            Err(e) => self.say("error", format!("{object}: {e}")),
-        }
-    }
-
-    /// Property row `row`'s line with field `i` set to `text`.
-    pub(super) fn row_line(row: &super::rows::PropRow, i: usize, text: &str) -> Option<(String, String)> {
-        let mut words: Vec<String> = row.fields.iter().map(|f| f.1.clone()).collect();
-        *words.get_mut(i)? = text.trim().to_string();
-        Some((row.keyword.clone(), words.join(" ")))
-    }
-
-    /// Keeps a field's text with the object and row on screen now (`vI_K`: field I of row K).
-    fn keep_typed(&mut self, name: &str, text: &str) {
-        let k = name.split_once('_').and_then(|(_, k)| k.parse::<usize>().ok()).filter(|&k| k >= 1);
-        let (Some(k), [object]) = (k, &self.selected[..]) else { return };
-        let Some(row) = self.props.get(k - 1).cloned() else { return };
-        let typed = Typed { name: name.to_string(), text: text.to_string(), object: object.clone(), row };
-        self.typed.retain(|t| t.name != name);
-        self.typed.push(typed);
-    }
-
-    /// A field's typed text goes into the file (`submit` or the focus leaving it),
-    /// on the object it was typed for.
-    fn commit(&mut self, path: &str) {
-        let Some(f) = self.ui.find(path) else { return };
-        let Some(name) = self.ui.nodes[f].edit.clone() else { return };
-        let Some(i) = self.typed.iter().position(|t| t.name == name) else { return };
-        let typed = self.typed.remove(i);
-        let field = name.strip_prefix('v').and_then(|r| r.split_once('_')).and_then(|(f, _)| f.parse::<usize>().ok());
-        let Some(field) = field.filter(|&f| f >= 1) else { return };
-        if let Some((keyword, rest)) = Self::row_line(&typed.row, field - 1, &typed.text) {
-            self.edit_object(&typed.object, &keyword, &rest, None);
         }
     }
 }

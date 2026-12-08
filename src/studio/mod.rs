@@ -2,10 +2,12 @@
 //! (`scenes/studio/`), around a live view of the scene being edited. This
 //! module is only the editor's glue: which scene is open (`doc`), what the
 //! panels list (`rows`), handing that to the UI as named values
-//! (`publish`), doing what the UI asks (`act`, `drag`, `menus`), the view
-//! camera and picking (`look`), the marks drawn over the view (`marks`),
-//! the person's own settings (`prefs`), drawing a frame (`draw`), run files
-//! (`run`, `expect`) and the window (`window`). Every look and layout decision lives in the `.ui` files and
+//! (`publish`), doing what the UI asks (`act`, `drag`, `menus`, `typing`),
+//! the view camera and picking (`look`), the marks drawn over the view
+//! (`marks`), the move, rotate and scale handles (`handles`, `handle_drag`,
+//! `handle_marks`), the ground grid (`grid`), the person's own settings
+//! (`prefs`), drawing a frame (`draw`), run files (`run`, `expect`) and the
+//! window (`window`). Every look and layout decision lives in the `.ui` files and
 //! their one token file (`scenes/studio/tokens.ui`), made of the same UI
 //! building blocks games use: a theme is a one-file change.
 //!
@@ -28,6 +30,10 @@ pub mod doc;
 pub mod drag;
 pub mod draw;
 pub mod expect;
+pub mod grid;
+pub mod handle_drag;
+pub mod handle_marks;
+pub mod handles;
 pub mod headless;
 pub mod input;
 pub mod look;
@@ -37,6 +43,7 @@ pub mod prefs;
 pub mod publish;
 pub mod rows;
 pub mod run;
+pub mod typing;
 #[cfg(windows)]
 pub mod window;
 
@@ -108,11 +115,16 @@ pub struct Studio {
     pub tree: Vec<rows::TreeRow>,
     pub props: Vec<rows::PropRow>,
     /// Field texts typed since the field took the focus, by value name.
-    typed: Vec<act::Typed>,
+    typed: Vec<typing::Typed>,
     /// The field that had the focus last step.
     focused: Option<usize>,
     /// A drag under way: what is dragged and its value when it began.
     drag: Option<drag::Drag>,
+    /// The handles shown on the selection (W, E, R), and whether they follow the object's own axes.
+    pub tool: handles::Tool,
+    pub local: bool,
+    /// A handle being dragged.
+    handle_drag: Option<handle_drag::HandleDrag>,
     /// The right button went down over the view: the mouse turns the camera until it goes up.
     flying: bool,
     /// The file's version when closing warned about unsaved edits.
@@ -158,6 +170,9 @@ impl Studio {
             typed: Vec::new(),
             focused: None,
             drag: None,
+            tool: handles::Tool::Move,
+            local: false,
+            handle_drag: None,
             flying: false,
             close_warned: None,
             size,
@@ -170,6 +185,7 @@ impl Studio {
             studio.say("warning", format!("line {}: {} ({})", p.line, p.what, p.fix));
         }
         studio.wears = wears(&studio.doc.file);
+        grid::add(studio.game.scene_mut());
         studio.prefs.scene = Some(name);
         studio.publish();
         Ok(studio)
@@ -186,6 +202,11 @@ impl Studio {
     /// Builds the drawn world again from the file (after an edit, undo or Stop),
     /// with its images as the file now names and tiles them (any change: an edit, undo or redo).
     pub fn rebuild(&mut self) {
+        self.rebuild_with(self.playing.is_none());
+    }
+
+    /// [`Studio::rebuild`], with the ground grid or without it (a world about to play).
+    fn rebuild_with(&mut self, grid: bool) {
         let wears = wears(&self.doc.file);
         if wears != self.wears {
             self.textures = SceneFileTextures::load_keeping(&self.doc.file, &self.doc.dir, &self.textures);
@@ -194,6 +215,9 @@ impl Studio {
         match Game::from_scene_file_with(&self.doc.file, &self.doc.dir, &self.textures) {
             Ok(game) => self.game = game,
             Err(e) => self.say("error", e),
+        }
+        if grid {
+            grid::add(self.game.scene_mut());
         }
         self.selected.retain(|n| self.doc.file.objects.iter().any(|o| &o.name == n));
     }
@@ -219,6 +243,7 @@ impl Studio {
             self.click_away(&menus_before);
         }
         self.react(&stepped, input);
+        self.drag_handle(input);
         look::fly(self, input, typing);
         self.step_game(input, typing);
         self.publish();

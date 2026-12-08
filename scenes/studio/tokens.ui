@@ -277,6 +277,72 @@ style select-line
   height 0
   line {item} 2 0.937 0.937 0.937
 
+# The handles on the selection ({item}: a piece's ends and width): a dark
+# line under each, the far half of a ring, then each axis at rest and
+# brighter under the mouse or while dragged. The axes are the one place
+# the studio uses hue: X #D8655A, Y #6BAA5E, Z #5A86D8 (luminance near 0.25,
+# so with the dark line under them they read on bright floors and dark
+# walls alike), always next to their letter.
+style handle-under
+  width 0
+  height 0
+  line {item} 0 0 0 0.55
+
+style handle-back
+  width 0
+  height 0
+  line {item} 0.525 0.525 0.525 0.7
+
+style handle-x
+  width 0
+  height 0
+  line {item} 0.847 0.396 0.353 1
+
+style handle-xh
+  width 0
+  height 0
+  line {item} 0.941 0.569 0.541 1
+
+style handle-y
+  width 0
+  height 0
+  line {item} 0.42 0.667 0.369 1
+
+style handle-yh
+  width 0
+  height 0
+  line {item} 0.584 0.812 0.533 1
+
+style handle-z
+  width 0
+  height 0
+  line {item} 0.353 0.525 0.847 1
+
+style handle-zh
+  width 0
+  height 0
+  line {item} 0.541 0.682 0.941 1
+
+style handle-all
+  width 0
+  height 0
+  line {item} 0.784 0.784 0.784 1
+
+style handle-allh
+  width 0
+  height 0
+  line {item} 0.937 0.937 0.937 1
+
+# The handles' axis letters (with `use axis`), filled with their axis's colour.
+style handle-letter-x
+  color 0.847 0.396 0.353
+
+style handle-letter-y
+  color 0.42 0.667 0.369
+
+style handle-letter-z
+  color 0.353 0.525 0.847
+
 # The axis marks sit on a floating card like the view's other bars; their
 # lines toward the camera, and away from it.
 style axis-card

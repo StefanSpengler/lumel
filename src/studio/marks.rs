@@ -35,6 +35,8 @@ pub fn publish(s: &mut Studio) {
     s.set_pub("cam", format!("{} {} {}", tenth(p.x), tenth(p.y), tenth(p.z)));
     let Some(rect) = view_rect(s) else { return };
     let scale = s.state.dpi as f32 / 96.0;
+    let frame = super::handles::Frame { camera, rect, scale };
+    super::handle_marks::publish(s, Some(&frame));
     let [x0, y0, _, y1] = rect.map(|v| v as f32 / scale);
     s.set_pub("vw_x", format!("{}", x0.round()));
     s.set_pub("vw_y", format!("{}", y0.round()));

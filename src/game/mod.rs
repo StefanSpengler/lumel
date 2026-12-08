@@ -815,6 +815,13 @@ impl Game {
         &self.scene
     }
 
+    /// What to draw, to add things only a tool shows (the studio's ground grid)
+    /// after the last object. The world never reads them; the next step may
+    /// rebuild the list, so add them only to a world that stands still.
+    pub fn scene_mut(&mut self) -> &mut Scene {
+        &mut self.scene
+    }
+
     /// Swaps the images objects show (a changed image file was read again):
     /// the scene file's images, which come first; models' images after them
     /// are kept. Only the picture changes: the world never depends on images.

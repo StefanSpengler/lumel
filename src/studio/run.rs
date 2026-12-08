@@ -11,7 +11,10 @@
 //! wait N                      N steps with nothing done
 //! mouse X Y                   the mouse moves there
 //! click X Y|PATH [ctrl|shift] a click at a pixel or the middle of a UI element
-//! drag PATH DX DY             the left button drags from PATH's middle by DX DY pixels
+//! drag PATH DX DY [ctrl]      the left button drags from PATH's middle by DX DY pixels
+//! drag-handle PART DX DY [ctrl]  the same from a handle: x y z, plane-x.., ring-x.., scale-x.., scale-all
+//! drag-at X Y DX DY [ctrl]    the same from a pixel
+//! view X Y Z YAW PITCH        the view camera there (degrees)
 //! right-drag X Y DX DY        the right button down at X Y, the mouse moves DX DY counts
 //! hold KEY... N               fly keys held for N steps: w a s d q e shift
 //! key NAME                    a shortcut: ctrl+s ctrl+z ctrl+y escape f f5 shift+f5 f10 ctrl+f ctrl+a
@@ -146,16 +149,33 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                 step(&mut s, Input { click: true, ctrl, shift, ..Input::default() });
                 step(&mut s, Input { release: true, ..Input::default() });
             }
-            "drag" => {
-                let from = middle(&s, w.get(1).map_or("", |p| p)).ok_or_else(|| at("no such UI element".into()))?;
-                let (dx, dy) = (num(2)?, num(3)?);
-                step(&mut s, Input { pointer: Some(from), ..Input::default() });
-                step(&mut s, Input { click: true, ..Input::default() });
+            "drag" | "drag-handle" | "drag-at" => {
+                let (from, rest) = match w[0].as_str() {
+                    "drag" => {
+                        (middle(&s, w.get(1).map_or("", |p| p)).ok_or_else(|| at("no such UI element".into()))?, 2)
+                    }
+                    "drag-handle" => {
+                        let part = w.get(1).map_or("", |p| p);
+                        (s.handle_point(part).ok_or_else(|| at(format!("no handle '{part}' on screen")))?, 2)
+                    }
+                    _ => ([num(1)? as i16, num(2)? as i16], 3),
+                };
+                let (dx, dy) = (num(rest)?, num(rest + 1)?);
+                let ctrl = w.get(rest + 2).is_some_and(|m| m == "ctrl");
+                step(&mut s, Input { pointer: Some(from), ctrl, ..Input::default() });
+                step(&mut s, Input { click: true, ctrl, ..Input::default() });
                 for k in 1..=10 {
                     let p = [from[0] + (dx * k / 10) as i16, from[1] + (dy * k / 10) as i16];
-                    step(&mut s, Input { pointer: Some(p), ..Input::default() });
+                    step(&mut s, Input { pointer: Some(p), ctrl, ..Input::default() });
                 }
                 step(&mut s, Input { release: true, ..Input::default() });
+            }
+            "view" => {
+                let n: Vec<f32> = w[1..].iter().filter_map(|v| v.parse().ok()).collect();
+                let [x, y, z, yaw, pitch] = n[..] else { return Err(at("view X Y Z YAW PITCH".into())) };
+                s.camera.position = lumel::math::Vec3::new(x, y, z);
+                (s.camera.yaw, s.camera.pitch) = (yaw.to_radians(), pitch.to_radians());
+                step(&mut s, Input::default());
             }
             "right-drag" => {
                 let (x, y, dx, dy) = (num(1)? as i16, num(2)? as i16, num(3)?, num(4)?);

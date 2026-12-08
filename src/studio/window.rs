@@ -35,6 +35,9 @@ fn shortcut(code: u32, ctrl: bool, shift: bool) -> Option<Key> {
         F5 => Key::Play,
         F10 => Key::Step,
         _ if !ctrl && letter(b'F') => Key::Frame,
+        _ if !ctrl && letter(b'W') => Key::MoveTool,
+        _ if !ctrl && letter(b'E') => Key::RotateTool,
+        _ if !ctrl && letter(b'R') => Key::ScaleTool,
         _ => return None,
     })
 }

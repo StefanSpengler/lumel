@@ -1,6 +1,6 @@
-//! The studio without a window: the example run file (`scenes/studio/
+//! The studio without a window: the example run files (`scenes/studio/
 //! studio-run.txt`: picking, typing, dragging, undo, play and stop, menus,
-//! find, resizing, flying) passes; a run that saves writes the edit where
+//! find, resizing, flying; `handles-run.txt`: every handle drag and its undo) pass; a run that saves writes the edit where
 //! it was told and nowhere else; a failed expect exits 1; and `shot --edit`
 //! draws the studio on both renderers.
 
@@ -21,11 +21,13 @@ fn scene() -> String {
 }
 
 #[test]
-fn the_example_run_passes() {
-    let out = lumel(&["play", "scenes/studio/studio-run.txt"]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(stdout.contains(r#""failed":0"#), "{stdout}");
+fn the_example_runs_pass() {
+    for run in ["scenes/studio/studio-run.txt", "scenes/studio/handles-run.txt"] {
+        let out = lumel(&["play", run]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{run}: {stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains(r#""failed":0"#), "{run}: {stdout}");
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! (`LUMEL_STUDIO` names another file). Headless commands start from the
 //! defaults, so their pictures don't depend on whoever ran the window last.
 
+pub use super::handle_drag::Snap;
 use lumel::camera::Camera;
 use lumel::math::Vec3;
 use std::path::PathBuf;
@@ -12,6 +13,10 @@ use std::path::PathBuf;
 pub const OBJECTS: [f32; 3] = [280.0, 200.0, 440.0];
 pub const PROPS: [f32; 3] = [360.0, 300.0, 520.0];
 pub const OUTPUT: [f32; 3] = [168.0, 96.0, 480.0];
+/// Snap steps: default, least and most (metres, degrees, size units).
+pub const SNAP_MOVE: [f32; 3] = [0.25, 0.001, 100.0];
+pub const SNAP_TURN: [f32; 3] = [15.0, 0.1, 180.0];
+pub const SNAP_SIZE: [f32; 3] = [0.1, 0.001, 100.0];
 
 /// Where Play runs the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub struct Prefs {
     pub props_width: f32,
     pub output_height: f32,
     pub play_in: PlayIn,
+    /// Snapping for the handles: on or off, and each tool's step.
+    pub snap: Snap,
 }
 
 impl Default for Prefs {
@@ -55,6 +62,7 @@ impl Default for Prefs {
             props_width: PROPS[0],
             output_height: OUTPUT[0],
             play_in: PlayIn::View,
+            snap: Snap::default(),
         }
     }
 }
@@ -87,6 +95,10 @@ impl Prefs {
                 "props-width" => p.props_width = clamp(num(rest), PROPS),
                 "output-height" => p.output_height = clamp(num(rest), OUTPUT),
                 "play-in" => p.play_in = PlayIn::from_name(rest).unwrap_or(PlayIn::View),
+                "snap" => p.snap.on = rest == "on",
+                "snap-move" => p.snap.moves = clamp(num(rest), SNAP_MOVE),
+                "snap-turn" => p.snap.turns = clamp(num(rest), SNAP_TURN),
+                "snap-size" => p.snap.sizes = clamp(num(rest), SNAP_SIZE),
                 _ => {}
             }
         }
@@ -113,6 +125,10 @@ impl Prefs {
         out += &format!("props-width {}\n", self.props_width);
         out += &format!("output-height {}\n", self.output_height);
         out += &format!("play-in {}\n", self.play_in.name());
+        out += &format!("snap {}\n", if self.snap.on { "on" } else { "off" });
+        out += &format!("snap-move {}\n", self.snap.moves);
+        out += &format!("snap-turn {}\n", self.snap.turns);
+        out += &format!("snap-size {}\n", self.snap.sizes);
         out
     }
 
@@ -151,6 +167,7 @@ mod tests {
             props_width: 400.0,
             output_height: 200.0,
             play_in: PlayIn::Window,
+            snap: Snap { on: true, moves: 0.5, turns: 5.0, sizes: 0.25 },
         };
         let back = Prefs::read(&p.text());
         assert_eq!(back.text(), p.text());

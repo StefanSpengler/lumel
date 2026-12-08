@@ -179,11 +179,13 @@ fn wrong_value(keyword: &str) -> Bad {
 
 /// A live line read as written now (1, then `on`, for each value).
 pub(super) fn sample_of(keyword: &str, args: &[String]) -> Result<Prop, Bad> {
-    // A color's value is three words (`color {tint}`), a line's ends four (`line {ends} 2 1 1 1`).
+    // A color's value is three words (`color {tint}`), a line's ends four (`line {ends} 2 1 1 1`),
+    // or its ends and width five (`line {piece} 1 1 1`).
     sample(keyword, args, "1")
         .or_else(|e| sample(keyword, args, "on").map_err(|_| e))
         .or_else(|e| sample(keyword, args, "1 1 1").map_err(|_| e))
         .or_else(|e| sample(keyword, args, "1 1 1 1").map_err(|_| e))
+        .or_else(|e| sample(keyword, args, "1 1 1 1 1").map_err(|_| e))
 }
 
 /// The dynamic lines, read before any other: `None` when `keyword` is not one.
