@@ -1,0 +1,49 @@
+//! One studio frame: the scene drawn into the view panel's box (`view on`)
+//! by either renderer, then the studio's UI over the whole picture. The
+//! window, `shot --edit`, run files and `bench --edit` all draw through here.
+
+use super::{look, Studio};
+#[cfg(windows)]
+use lumel::gpu::GpuRenderer;
+use lumel::render::{FrameStats, Pane, Renderer};
+use lumel::text::Glyphs;
+
+impl Studio {
+    /// The cameras the view draws, fitted into its box: the view camera while editing, the game's while playing.
+    pub fn panes(&self) -> Vec<Pane> {
+        let panes = match &self.playing {
+            Some(p) => self.game.panes(&p.player, self.game.view(&p.player), 1.0),
+            None => vec![Pane::full(self.camera)],
+        };
+        lumel::ui::view::fit(&panes, look::view_rect(self), self.size)
+    }
+
+    /// The scene's time in the view: its start while editing.
+    pub fn time(&self) -> f32 {
+        self.playing.as_ref().map_or(0.0, |p| p.player.time())
+    }
+
+    /// What the UI draws now.
+    pub fn ui_frame(&self) -> lumel::ui::Frame {
+        let values = lumel::ui::Values::of(&self.store);
+        let laid = lumel::ui::layout(&self.ui, &self.state, self.size, &values);
+        lumel::ui::frame(&self.ui, &self.state, &laid)
+    }
+
+    /// Draws the frame on the processor (the renderer must be the studio's size).
+    pub fn draw_cpu(&self, renderer: &mut Renderer, glyphs: &mut Glyphs) -> FrameStats {
+        renderer.settings.view = self.settings.view;
+        let stats = renderer.render_panes(self.game.scene(), &self.panes(), self.time());
+        crate::headless::draw_ui(renderer, &self.ui_frame(), glyphs);
+        stats
+    }
+
+    /// Draws the frame on the graphics card.
+    #[cfg(windows)]
+    pub fn draw_gpu(&self, gpu: &mut GpuRenderer, glyphs: &mut Glyphs) -> Result<FrameStats, String> {
+        gpu.settings.view = self.settings.view;
+        let stats = gpu.render_panes(self.game.scene(), &self.panes(), self.time())?;
+        gpu.draw_ui(&self.ui_frame(), glyphs)?;
+        Ok(stats)
+    }
+}

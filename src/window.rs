@@ -708,7 +708,7 @@ fn editing(session: &Session) -> bool {
 /// edit keys (as `Edit` characters) and a paste's text; empty for any other
 /// key going down, so it neither reaches the game nor its bindings. `None`:
 /// not the field's (Escape, Up, Down, Tab, keys going up, the mouse...).
-fn field_typing(
+pub(crate) fn field_typing(
     event: &Event,
     clipboard: impl FnOnce() -> Option<String>,
     high_unit: &mut Option<u16>,

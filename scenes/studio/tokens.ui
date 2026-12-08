@@ -1,0 +1,322 @@
+# The studio's whole look in one file: type, colours, corners and row sizes.
+# Every studio screen imports it, so a new theme is a change to this file
+# only. Colours are sRGB from 0 to 1 (hex / 255).
+#
+# Greys (neutral, no tint): canvas #0B0B0B, panel #191919, raised #202020,
+# floating #1F1F1F, chip #242424, field #303030, line #353535, hairline
+# #151515, button #3B3B3B (hover #404040). Text #EFEFEF, muted #959595,
+# quiet #868686, captions in fields #A0A0A0. The main action is #EBEBEB
+# with #191919 text. Measured contrast (WCAG 2): text 15.29:1 on a panel,
+# muted 5.87:1 on a panel and 5.18:1 on a chip (never on a field: 4.41),
+# quiet 4.83:1 on a panel (only on panels), field captions 5.05:1 on a field.
+# Sizes: rows 32, fields and buttons 28, corners 8 on controls and 12 on
+# panels and floating bars, 8 between panels. Nothing animates.
+lumel ui 1
+font body ../fonts/SourceSans3-Regular.ttf
+font bold ../fonts/SourceSans3-Semibold.ttf
+font serif ../fonts/SourceSerif4-Regular.ttf
+font serifbold ../fonts/SourceSerif4-Semibold.ttf
+font mono ../fonts/JetBrainsMono-Regular.ttf
+
+# The window behind everything (and around the scene view).
+style canvas
+  color 0.043 0.043 0.043
+  font body
+  size 14
+  text-color 0.937 0.937 0.937
+
+# A panel: a flat rounded card on the canvas.
+style panel
+  color 0.098 0.098 0.098
+  radius 12
+  border 1 0.082 0.082 0.082
+  clip on
+
+# Every heading: panel titles. A heading font change happens here only.
+style heading
+  font serifbold
+  size 17
+  text-color 0.937 0.937 0.937
+
+# The selected object's name.
+style title
+  font serifbold
+  size 20
+  text-color 0.937 0.937 0.937
+
+# The scene's name in the top bar.
+style scene-name
+  font serif
+  size 17
+  text-color 0.937 0.937 0.937
+
+style body
+  font body
+  size 14
+  text-color 0.937 0.937 0.937
+
+style muted
+  font body
+  size 13
+  text-color 0.584 0.584 0.584
+
+# Only on panels and the canvas (4.48:1 on a raised row).
+style quiet
+  font body
+  size 12
+  text-color 0.525 0.525 0.525
+
+# A group's name over its rows.
+style group
+  font bold
+  size 12
+  text-color 0.584 0.584 0.584
+
+# A property's name.
+style label
+  font body
+  size 14
+  text-color 0.584 0.584 0.584
+
+# Numbers, paths, file words and readouts.
+style mono
+  font mono
+  size 12
+  text-color 0.937 0.937 0.937
+
+# A row of a list: hover and selection fills, the selection's edge bar.
+style row
+  height 32
+  padding 0 8
+  gap 8
+  layout row
+  align center
+  radius 8
+  hover color 0.125 0.125 0.125
+  selected color 0.188 0.188 0.188
+  selected border-left 2 0.937 0.937 0.937
+
+# A field: the box a value sits in.
+style field
+  height 28
+  padding 0 8
+  gap 6
+  layout row
+  align center
+  color 0.188 0.188 0.188
+  radius 8
+  hover border 1 0.251 0.251 0.251
+
+# The text you type into, inside a field.
+style entry
+  height 28
+  padding 0
+  grow 1
+  align start
+  color 0 0 0 0
+  focus-color 0 0 0 0
+  font mono
+  size 13
+  text-color 0.937 0.937 0.937
+  ellipsis on
+
+# A field's caption (X, Y, Z): drag it to change the number.
+style caption
+  font mono
+  size 12
+  text-color 0.627 0.627 0.627
+
+# A small tag for a count or a state.
+style chip
+  height 22
+  padding 0 8
+  color 0.141 0.141 0.141
+  radius 6
+  font body
+  size 12
+  text-color 0.584 0.584 0.584
+
+# A floating bar over the view or the canvas.
+style pill
+  height 34
+  padding 0 3
+  gap 2
+  layout row
+  align center
+  color 0.122 0.122 0.122
+  radius 12
+  border 1 0.208 0.208 0.208
+
+# A choice inside a pill (Edit, Play): the chosen one is the main action's colour.
+style segment
+  height 28
+  padding 0 12 0 9
+  gap 6
+  layout row
+  align center
+  radius 8
+  hover color 0.188 0.188 0.188
+  selected color 0.922 0.922 0.922
+
+style segment-text
+  font bold
+  size 14
+  text-color 0.937 0.937 0.937
+  selected text-color 0.098 0.098 0.098
+
+style segment-icon
+  width 16
+  height 16
+  tint 0.937 0.937 0.937
+  selected tint 0.098 0.098 0.098
+
+# A square icon button inside a pill or a panel header.
+style tool
+  width 28
+  height 28
+  layout row
+  align center
+  padding 0 6
+  radius 8
+  hover color 0.188 0.188 0.188
+  pressed color 0.231 0.231 0.231
+  disabled opacity 0.4
+
+# A thin upright line between groups in a pill.
+style divider
+  width 1
+  height 18
+  color 0.208 0.208 0.208
+
+# Icons: 16 px, muted; brighter on a chosen segment is the segment's job.
+style icon
+  width 16
+  height 16
+  tint 0.584 0.584 0.584
+
+style icon-on-main
+  width 16
+  height 16
+  tint 0.098 0.098 0.098
+
+# The scene view's corner masks: the canvas's colour.
+style corner
+  width 12
+  height 12
+  tint 0.043 0.043 0.043
+
+# Menus and tips float: the only things with a shadow.
+style menu
+  padding 4
+  gap 2
+  color 0.122 0.122 0.122
+  radius 12
+  border 1 0.208 0.208 0.208
+  shadow 0 2 8 0 0 0 0 0.35
+  font body
+  size 14
+  text-color 0.937 0.937 0.937
+
+style menu-item
+  height 32
+  min-width 160
+  padding 0 10
+  align start
+  radius 8
+  color 0 0 0 0
+  focus-color 0.188 0.188 0.188
+  hover color 0.188 0.188 0.188
+  selected color 0.188 0.188 0.188
+  selected border-left 2 0.937 0.937 0.937
+  font body
+  size 14
+  text-color 0.937 0.937 0.937
+
+style tooltip
+  padding 6 10
+  color 0.122 0.122 0.122
+  radius 8
+  border 1 0.208 0.208 0.208
+  shadow 0 2 8 0 0 0 0 0.35
+  font mono
+  size 12
+  text-color 0.937 0.937 0.937
+
+# The 8 px gaps between panels: drag them to resize.
+style edge
+  color 0 0 0 0
+  hover color 0.208 0.208 0.208 0.5
+
+# Lines drawn over the scene ({item}: a line's ends from a list): each on a
+# dark line a little wider, so it reads on light and dark scenes alike.
+style over-under
+  width 0
+  height 0
+  line {item} 4 0 0 0 0.5
+
+# The selected objects' boxes.
+style select-line
+  width 0
+  height 0
+  line {item} 2 0.937 0.937 0.937
+
+# The axis marks: toward the camera, and away from it.
+style axis-front
+  width 0
+  height 0
+  line {item} 2 0.937 0.937 0.937
+
+style axis-back
+  width 0
+  height 0
+  line {item} 1.5 0.584 0.584 0.584
+
+# Output icons: the only colours in the studio, and only on icons.
+style icon-error
+  width 16
+  height 16
+  tint 0.878 0.478 0.478
+
+style icon-warning
+  width 16
+  height 16
+  tint 0.851 0.639 0.357
+
+# An on/off switch: its track and its knob (selected: on).
+style switch
+  width 32
+  height 18
+  radius 9
+  padding 2
+  layout row
+  color 0.231 0.231 0.231
+  hover color 0.251 0.251 0.251
+  selected color 0.922 0.922 0.922
+
+style knob
+  width 14
+  height 14
+  radius 7
+  color 0.937 0.937 0.937
+  selected color 0.098 0.098 0.098
+
+# A colour row's colour, next to its numbers.
+style swatch
+  width 20
+  height 20
+  radius 6
+  border 1 0.208 0.208 0.208
+
+# The axis marks' letters (filled toward the camera, hollow away from it).
+style axis
+  width 18
+  height 18
+  radius 9
+  color 0.922 0.922 0.922
+  font bold
+  size 11
+  text-color 0.098 0.098 0.098
+  align center
+  selected color 0.098 0.098 0.098
+  selected border 1 0.584 0.584 0.584
+  selected text-color 0.584 0.584 0.584

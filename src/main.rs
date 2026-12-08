@@ -20,6 +20,7 @@ mod mouse_look;
 #[cfg(windows)]
 mod os_window;
 mod play;
+mod studio;
 mod ui_run;
 #[cfg(windows)]
 mod window;
@@ -107,6 +108,17 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Check { path } => return Ok(file_check::check(path)?),
         Command::Format { path } => return Ok(file_check::format(path)?),
         Command::Export(options) => return Ok(export::export(options)?),
+        Command::Edit { path } => return Ok(studio_window(path.as_deref(), cli)?),
+        Command::Shot { path } if cli.edit.is_some() => {
+            return Ok(studio::headless::shot(cli.edit.as_deref().unwrap_or_default(), path, cli)?)
+        }
+        Command::Bench if cli.edit.is_some() => {
+            return Ok(studio::headless::bench(cli.edit.as_deref().unwrap_or_default(), cli)?)
+        }
+        Command::Play { script } if studio::run::scene_of(script).is_some() => return studio_run(script, cli),
+        Command::Play { .. } if matches!(cli.backend, Some(cli::Backend::Gpu { .. })) => {
+            return Err(Failure::Usage("--gpu with play only works for studio run files".into()))
+        }
         _ => {}
     }
     // A script names the world or scene it was recorded in; play replays it there.
@@ -210,6 +222,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref())
         }
         Command::Help { .. }
+        | Command::Edit { .. }
         | Command::Diff { .. }
         | Command::Check { .. }
         | Command::Format { .. }
@@ -218,6 +231,35 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// `lumel edit`: the studio's window (Windows only).
+fn studio_window(path: Option<&str>, cli: &Cli) -> Result<(), String> {
+    #[cfg(windows)]
+    return studio::window::run(path, cli);
+    #[cfg(not(windows))]
+    {
+        let _ = (path, cli);
+        Err("the studio's window needs Windows for now; shot --edit and studio run files work here".into())
+    }
+}
+
+/// `lumel play RUN.txt` for a studio run file: exit 1 if an expect failed.
+fn studio_run(script: &str, cli: &Cli) -> Result<(), Failure> {
+    let settings = RenderSettings::default();
+    let passed = match cli.backend() {
+        #[cfg(windows)]
+        cli::Backend::Gpu { software } => {
+            let options = lumel::gpu::GpuOptions { software, debug: false };
+            let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
+            studio::run::run(script, studio::run::Painter::Gpu(&mut gpu))?
+        }
+        _ => studio::run::run(script, studio::run::Painter::Cpu(settings))?,
+    };
+    match passed {
+        true => Ok(()),
+        false => Err(Failure::Runtime(format!("{script}: an expect failed (listed above)"))),
+    }
 }
 
 /// The script file `play` or `listen` runs, if any.

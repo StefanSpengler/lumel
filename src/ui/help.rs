@@ -533,8 +533,8 @@ mod tests {
                 errors(&format!("{HEAD}{} {path}\n{example}\n", kind.name())).is_empty()
             })
         };
-        let styled = format!("lumel ui 1\nstyle heading\n  size 16\nscreen menu\n  panel menu/p\n    use heading\n");
-        assert!(errors(&styled).is_empty(), "{styled}");
+        let styled = "lumel ui 1\nstyle heading\n  size 16\nscreen menu\n  panel menu/p\n    use heading\n";
+        assert!(errors(styled).is_empty(), "{styled}");
         for l in ELEMENT.lines.iter().chain(VALUES.lines).filter(|l| l.key != "use") {
             // A gradient and its stops only read together.
             let example = match l.key {

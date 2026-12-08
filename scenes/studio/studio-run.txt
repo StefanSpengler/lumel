@@ -1,0 +1,99 @@
+# A studio run file: what a person does in the studio, written down and
+# checked, with no window. lumel play scenes/studio/studio-run.txt
+# Every line is in `lumel help play`. It never saves (Ctrl+S would write
+# the scene): tests/studio_cli.rs adds a save-as line and saves elsewhere.
+studio ../lights.scene
+size 1920 1080
+wait 2
+
+# Pick in Objects, add one with Ctrl, Escape clears; pick in the view.
+click studio/main/left/list/row@4
+expect selected "table"
+expect text studio/main/right/one/selname "table"
+click studio/main/left/list/row@7 ctrl
+expect selected "table" "plate"
+expect visible studio/main/right/many
+key escape
+expect selected none
+click 920 640
+expect selected "plate"
+
+# Type a number: Enter puts it in the scene; undo and redo it.
+click studio/main/right/plist/prow@2/fields/f2/v2
+edit select-all
+type "0.5"
+edit enter
+expect line "plate" at "0 0.5 0"
+expect unsaved
+key ctrl+z
+expect line "plate" at "0 0.05 0"
+key ctrl+y
+expect line "plate" at "0 0.5 0"
+
+# Drag a caption to change its number; one undo takes the whole drag back.
+drag studio/main/right/plist/prow@2/fields/f1/ax1 50 0
+expect line "plate" at "0.5 0.5 0"
+key ctrl+z
+expect line "plate" at "0 0.5 0"
+
+# A switch.
+click studio/main/right/plist/prow@8/toggle/switch
+expect line "plate" shadow "off"
+
+# Play, pause, step, stop: the scene comes back as it was.
+key f5
+expect mode play
+expect visible studio/top/mid/run
+wait 30
+key f5
+expect mode paused
+key f10
+key shift+f5
+expect mode edit
+expect line "plate" at "0 0.5 0"
+expect hidden studio/top/mid/run
+
+# What the view draws.
+click studio/main/centre/view/vmid/views/pick
+expect visible views/depth
+click views/depth
+expect value view_mode "Depth"
+expect hidden views/depth
+click studio/main/centre/view/vmid/views/pick
+click views/lit
+expect value view_mode "Lit"
+
+# Play in the whole window: the panels step aside until Stop.
+click studio/top/mid/modes/where
+click playmenu/window
+expect value play_in "window"
+key f5
+expect hidden studio/main/left
+expect hidden studio/main/right
+key shift+f5
+expect visible studio/main/left
+click studio/top/mid/modes/where
+click playmenu/view
+expect value play_in "view"
+
+# Find: the list shows what matches.
+key ctrl+f
+type "wall"
+expect value count "6 of 18"
+expect text studio/main/left/list/row@1/rowname "hall wall west"
+edit select-all
+edit backspace
+expect value count "18"
+
+# Panels resize by their edges.
+drag studio/main/left_edge 40 0
+expect value left_w "320"
+drag studio/main/centre/out_edge 0 -60
+expect value out_h "228"
+
+# Fly the view (right mouse and W), then F frames the selection.
+click studio/main/left/list/row@4
+hold w 30
+expect value cam "0 1.4 2.5"
+key f
+expect selected "table"

@@ -1,0 +1,180 @@
+//! Hands the studio's state to its UI as named values, the same values a
+//! game's script sets with `set_value`: the `.ui` files show them with
+//! `{NAME}` labels, `repeat` lists and live lines. The lists are made
+//! again only when what they show changed.
+//!
+//! The values (all text):
+//! - top bar: `scene_dir`, `scene_name`, `unsaved` (1 or 0), `mode` (edit or
+//!   play), `playing`, `paused`, `takeover` (1: the game has the whole
+//!   window), `play_in` (view or window), `frame_ms`, `play_time`
+//! - tree: list `rows` (names) with `rows_kind` (icon word), `rows_indent`
+//!   (pixels), `rows_sel` (1 or 0), `rows_fold` (open, closed, none);
+//!   `count` ("19", or "3 of 19" while the find field filters)
+//! - properties: list `p` (labels) with `p_kind` (head, fields, toggle,
+//!   fixed), `p_tip` (the file word), `p_unit`, `p_on`, `p_f2` and `p_f3` (the
+//!   row has a 2nd, 3rd field: 1 or 0), `p_ax1`..`p_ax3` (captions),
+//!   `p_rgb` (a colour row's colour, else empty) with `p_sw` (1: it has one), and per row K the fields'
+//!   texts `v1_K`, `v2_K`, `v3_K`; `sel_name`, `sel_kind`, `sel_kind_text`,
+//!   `sel_count`, `nothing` (1: none selected), `one`, `many` (1: several)
+//! - output: list `out` with `out_kind`, newest first; `out_count` ("2 errors"), `out_errors` (1 or 0)
+//! - view: `view_mode`; the marks over it (`marks.rs`)
+//! - menus: `menu_x`, `menu_y`, under the last button clicked
+//! - layout: `left_w`, `right_w`, `out_h`
+
+use super::rows::{self, RowKind};
+use super::Studio;
+use lumel::script::Value;
+
+/// What the lists were last made from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    lists: Option<(u64, Vec<String>, String, Vec<String>)>,
+    output: usize,
+    props: usize,
+}
+
+impl Studio {
+    pub(super) fn set_pub(&mut self, name: &str, text: impl Into<String>) {
+        let text = text.into();
+        let same = matches!(self.store.value(name), Some(Value::Str(s)) if **s == *text);
+        if !same {
+            // Names here are fixed words and the store holds far fewer than its limit.
+            self.store.set_value(name, Value::text(&text)).expect("a studio value");
+        }
+    }
+
+    pub(super) fn set_list(&mut self, name: &str, items: impl IntoIterator<Item = String>) {
+        let items: Vec<Value> = items.into_iter().map(|t| Value::text(&t)).collect();
+        self.store.set_value(name, Value::list(items)).expect("a studio list");
+    }
+
+    /// Hands every value to the UI (lists only when they changed).
+    pub fn publish(&mut self) {
+        let key = (self.doc.version(), self.selected.clone(), self.filter.clone(), self.folded.clone());
+        if self.published.lists.as_ref() != Some(&key) {
+            self.publish_tree();
+            self.publish_props();
+            self.published.lists = Some(key);
+        }
+        if self.published.output != self.output.len() {
+            // Newest first, so the last line is always in sight.
+            let lines: Vec<String> = self.output.iter().rev().map(|l| l.text.clone()).collect();
+            let kinds: Vec<String> = self.output.iter().rev().map(|l| l.kind.to_string()).collect();
+            self.set_list("out", lines);
+            self.set_list("out_kind", kinds);
+            self.published.output = self.output.len();
+        }
+        let errors = self.output.iter().filter(|l| l.kind == "error").count();
+        self.set_pub("out_count", if errors == 1 { "1 error".to_string() } else { format!("{errors} errors") });
+        self.set_pub("out_errors", if errors > 0 { "1" } else { "0" });
+        let path = std::path::Path::new(&self.doc.path);
+        let dir = path.parent().and_then(|d| d.file_name()).map_or(String::new(), |d| d.to_string_lossy().into_owned());
+        let name = path.file_name().map_or(self.doc.path.clone(), |n| n.to_string_lossy().into_owned());
+        self.set_pub("scene_dir", dir);
+        self.set_pub("scene_name", name);
+        self.set_pub("unsaved", if self.doc.dirty() { "1" } else { "0" });
+        let (playing, paused) = match &self.playing {
+            Some(p) => (true, p.paused),
+            None => (false, false),
+        };
+        let takeover = playing && self.prefs.play_in == super::prefs::PlayIn::Window;
+        self.set_pub("mode", if playing { "play" } else { "edit" });
+        self.set_pub("playing", if playing { "1" } else { "0" });
+        self.set_pub("paused", if paused { "1" } else { "0" });
+        self.set_pub("takeover", if takeover { "1" } else { "0" });
+        self.set_pub("play_in", self.prefs.play_in.name());
+        self.set_pub("frame_ms", format!("{:.1} ms", self.frame_ms));
+        let seconds = self.playing.as_ref().map_or(0.0, |p| p.steps as f32 / lumel::control::STEPS_PER_SECOND as f32);
+        self.set_pub("play_time", format!("{seconds:.2} s"));
+        self.set_pub("view_mode", view_name(self.settings.view));
+        self.set_pub("left_w", format!("{}", self.prefs.objects_width));
+        self.set_pub("right_w", format!("{}", self.prefs.props_width));
+        self.set_pub("out_h", format!("{}", self.prefs.output_height));
+        super::marks::publish(self);
+    }
+
+    fn publish_tree(&mut self) {
+        self.tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
+        let rows = self.tree.clone();
+        self.set_list("rows", rows.iter().map(|r| r.name.clone()));
+        self.set_list("rows_kind", rows.iter().map(|r| r.kind.to_string()));
+        self.set_list("rows_indent", rows.iter().map(|r| format!("{}", 8 + 24 * r.depth)));
+        let sel = |n: &str| if self.selected.iter().any(|s| s == n) { "1" } else { "0" };
+        let flags: Vec<String> = rows.iter().map(|r| sel(&r.name).to_string()).collect();
+        self.set_list("rows_sel", flags);
+        self.set_list("rows_fold", rows.iter().map(|r| r.fold.to_string()));
+        let total = self.doc.file.objects.len();
+        let count = match self.filter.trim().is_empty() {
+            true => format!("{total}"),
+            false => format!("{} of {total}", rows.len()),
+        };
+        self.set_pub("count", count);
+    }
+
+    fn publish_props(&mut self) {
+        let object = match &self.selected[..] {
+            [one] => self.doc.file.objects.iter().find(|o| &o.name == one).cloned(),
+            _ => None,
+        };
+        let object = object.as_ref();
+        self.props = object.map(rows::props).unwrap_or_default();
+        let kind = object.map_or("", rows::kind);
+        self.set_pub("sel_name", object.map_or(String::new(), |o| o.name.clone()));
+        self.set_pub("sel_kind", kind);
+        self.set_pub("sel_kind_text", if object.is_some() { rows::kind_text(kind) } else { "" });
+        self.set_pub("sel_count", format!("{}", self.selected.len()));
+        self.set_pub("nothing", if self.selected.is_empty() { "1" } else { "0" });
+        self.set_pub("many", if self.selected.len() > 1 { "1" } else { "0" });
+        self.set_pub("one", if object.is_some() { "1" } else { "0" });
+        let props = self.props.clone();
+        let word = |k: RowKind| match k {
+            RowKind::Head => "head",
+            RowKind::Fields => "fields",
+            RowKind::Toggle => "toggle",
+            RowKind::Fixed => "fixed",
+        };
+        self.set_list("p", props.iter().map(|r| r.label.clone()));
+        self.set_list("p_kind", props.iter().map(|r| word(r.kind).to_string()));
+        self.set_list("p_tip", props.iter().map(|r| r.keyword.clone()));
+        self.set_list("p_unit", props.iter().map(|r| r.unit.to_string()));
+        self.set_list("p_on", props.iter().map(|r| r.fields.first().map_or(String::new(), |f| f.1.clone())));
+        self.set_list("p_f2", props.iter().map(|r| if r.fields.len() > 1 { "1" } else { "0" }.to_string()));
+        self.set_list("p_f3", props.iter().map(|r| if r.fields.len() > 2 { "1" } else { "0" }.to_string()));
+        for i in 0..3 {
+            let captions = props.iter().map(|r| r.fields.get(i).map_or("", |f| f.0).to_string());
+            self.set_list(&format!("p_ax{}", i + 1), captions);
+        }
+        let rgb = |r: &rows::PropRow| {
+            let colour = matches!(r.keyword.as_str(), "color" | "light-color") && r.fields.len() == 3;
+            let ok = colour && r.fields.iter().all(|f| f.1.parse::<f32>().is_ok_and(|v| (0.0..=1.0).contains(&v)));
+            if ok {
+                r.fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(" ")
+            } else {
+                String::new()
+            }
+        };
+        self.set_list("p_sw", props.iter().map(|r| if rgb(r).is_empty() { "0" } else { "1" }.to_string()));
+        self.set_list("p_rgb", props.iter().map(rgb));
+        let most = props.len().max(self.published.props);
+        for k in 0..most {
+            for i in 0..3 {
+                let text = props.get(k).and_then(|r| r.fields.get(i)).map_or(String::new(), |f| f.1.clone());
+                self.set_pub(&format!("v{}_{}", i + 1, k + 1), text);
+            }
+        }
+        self.published.props = props.len();
+    }
+}
+
+/// What the view-mode menu calls a view.
+pub fn view_name(view: lumel::render::View) -> &'static str {
+    use lumel::render::View;
+    match view {
+        View::Lit => "Lit",
+        View::Shadow => "Shadow",
+        View::Objects => "Objects",
+        View::Depth => "Depth",
+        View::Normals => "Normals",
+        _ => "Lit",
+    }
+}

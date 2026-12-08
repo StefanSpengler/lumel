@@ -29,6 +29,8 @@ with an exact processor renderer as the reference
 
 usage:
   lumel [options]                 open the window and fly around
+  lumel edit [SCENE.scene]        open the studio (the editor) on a scene; none: the last one
+                                   (headless: shot or bench with --edit; play runs studio run files)
   lumel shot FILE.png [options]   render one picture, print one JSON line
   lumel bench [options]           render frames, print one JSON line
   lumel inspect [options]         what the camera sees of every object, as one JSON line
@@ -80,6 +82,9 @@ options:
                       scene's own `ui` lines always run
   --show SCREEN       shot, inspect and bench: show this UI screen instead of the ones shown
                       at the start (more than once for several, bottom first)
+  --edit SCENE.scene  shot and bench: draw the studio editing this scene (--frame OBJECT
+                      selects and frames it); a run file starting `studio SCENE.scene` drives it
+                      with play (--gpu draws its shots on the card)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
@@ -140,6 +145,10 @@ pub enum Command {
     Listen,
     /// Make one .exe that plays a game (`lumel help export`).
     Export(crate::export::Options),
+    /// The studio in a window, on this scene (none: the last one, else the demo scene).
+    Edit {
+        path: Option<String>,
+    },
     /// The usage text, or with a topic (one of [`HELP_TOPICS`]) that file format's lines.
     Help {
         topic: Option<String>,
@@ -228,6 +237,8 @@ pub struct Cli {
     pub text: Option<ShotText>,
     /// `--saves DIR`: the folder save files go in.
     pub saves: Option<String>,
+    /// `shot` and `bench`: draw the studio editing this scene file (`--edit`).
+    pub edit: Option<String>,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -288,6 +299,7 @@ impl Default for Cli {
             show: Vec::new(),
             text: None,
             saves: None,
+            edit: None,
         }
     }
 }
@@ -349,6 +361,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
             "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
             "help" if no_command_yet => cli.command = Command::Help { topic: None },
+            "edit" if no_command_yet => cli.command = Command::Edit { path: None },
+            "--edit" => cli.edit = Some(value("--edit")?),
+            scene if cli.command == (Command::Edit { path: None }) && !scene.starts_with('-') => {
+                cli.command = Command::Edit { path: Some(scene.to_string()) }
+            }
             "listen" if no_command_yet => {
                 cli.command = Command::Listen;
                 cli.scene_file = Some(value("listen")?);
@@ -556,9 +573,15 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         return Err("--objects only works with --scene stress or textured".into());
     }
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
-        && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench)
+        && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. })
     {
-        return Err("--gpu and --software only work with shot, bench and the window".into());
+        return Err("--gpu and --software only work with shot, bench, a studio run and the window".into());
+    }
+    if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
+        return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
+    }
+    if cli.edit.is_some() && (cli.scene_file.is_some() || cli.scene_given || !cli.ui.is_empty()) {
+        return Err("--edit names the scene; it can't go with --scene or --ui".into());
     }
     if cli.backend == Some(Backend::Cpu) && !window {
         return Err("--cpu only works with the window (everything else draws on the processor already)".into());
@@ -809,7 +832,7 @@ mod tests {
         for (args, wanted) in [
             ("--cpu --gpu", "can't go with"),
             ("--software --cpu", "can't go with"),
-            ("inspect --gpu", "only work with shot, bench and the window"),
+            ("inspect --gpu", "only work with shot, bench, a studio run and the window"),
             ("shot x.png --cpu", "--cpu only works with the window"),
             ("bench --no-vsync", "only work with the window"),
             ("shot x.png --seconds 3", "only work with the window"),

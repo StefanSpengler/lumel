@@ -1,0 +1,313 @@
+//! What the Objects tree and the properties panel list, worked out from the
+//! open scene file alone (no drawing here): the tree's rows with each
+//! object's kind and parent, and the selected object's lines as grouped,
+//! plainly named rows of fields.
+//!
+//! Parents: a scene file has no parent line; an object attached to another
+//! when the scene starts (`on start attach CHILD to PARENT`) rides on it,
+//! so the tree shows it under that parent. Kinds: a light's type wins over
+//! its shape (a ball that is a spot light is a spot light).
+//!
+//! Property rows use plain words ("Position"); the file word (`at`) is the
+//! row's tooltip. A row's fields are the words of its line, so typing in one
+//! changes that word and the scene file reads the line again (`doc.rs`).
+
+use lumel::control::command::Command;
+use lumel::scene_file::{property_text, SceneFile, SceneFileObject, When};
+
+/// One row of the Objects tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreeRow {
+    pub name: String,
+    /// The icon's word: box, ball, ring, grid, model, point, spot or empty.
+    pub kind: &'static str,
+    pub depth: usize,
+    /// It has children: "open" or "closed"; else "none".
+    pub fold: &'static str,
+}
+
+/// The kind word of an object (see [`TreeRow::kind`]).
+pub fn kind(o: &SceneFileObject) -> &'static str {
+    let word = |k: &str| {
+        o.properties.iter().find(|p| p.value.keyword() == k).map(|p| {
+            let text = property_text(&p.value);
+            text[k.len()..].split_whitespace().next().unwrap_or("").to_string()
+        })
+    };
+    match (word("light").as_deref(), word("shape").as_deref()) {
+        (Some("spot"), _) => "spot",
+        (Some("point"), _) => "point",
+        (_, Some("box")) => "box",
+        (_, Some("ball")) => "ball",
+        (_, Some("ring")) => "ring",
+        (_, Some("grid")) => "grid",
+        (_, Some("model")) => "model",
+        _ => "empty",
+    }
+}
+
+/// The kind as people say it.
+pub fn kind_text(kind: &str) -> &'static str {
+    match kind {
+        "spot" => "Spot light",
+        "point" => "Point light",
+        "box" => "Box",
+        "ball" => "Ball",
+        "ring" => "Ring",
+        "grid" => "Grid",
+        "model" => "Model",
+        _ => "Empty",
+    }
+}
+
+/// Each object's parent, from the scene's `on start attach` rules.
+pub fn parents(file: &SceneFile) -> Vec<(String, String)> {
+    file.rules
+        .iter()
+        .filter_map(|r| match (&r.value.when, &r.value.command) {
+            (When::Start, Command::Attach { child, parent }) => Some((child.clone(), parent.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tree's rows: objects in file order with children under their parent;
+/// a filter keeps the rows whose name holds it (any case) and shows them flat;
+/// a folded parent hides its children.
+pub fn tree(file: &SceneFile, filter: &str, folded: &[String]) -> Vec<TreeRow> {
+    let parents = parents(file);
+    let parent_of = |name: &str| -> Option<String> {
+        let (_, p) = parents.iter().find(|(c, _)| c == name)?;
+        file.objects.iter().any(|o| &o.name == p).then(|| p.clone())
+    };
+    let filter = filter.trim().to_lowercase();
+    if !filter.is_empty() {
+        return file
+            .objects
+            .iter()
+            .filter(|o| o.name.to_lowercase().contains(&filter))
+            .map(|o| TreeRow { name: o.name.clone(), kind: kind(o), depth: 0, fold: "none" })
+            .collect();
+    }
+    let mut out = Vec::new();
+    fn add(
+        file: &SceneFile,
+        o: &SceneFileObject,
+        depth: usize,
+        folded: &[String],
+        parent_of: &dyn Fn(&str) -> Option<String>,
+        out: &mut Vec<TreeRow>,
+    ) {
+        let children: Vec<&SceneFileObject> =
+            file.objects.iter().filter(|c| parent_of(&c.name).as_deref() == Some(o.name.as_str())).collect();
+        let closed = folded.contains(&o.name);
+        let fold = match (children.is_empty(), closed) {
+            (true, _) => "none",
+            (false, true) => "closed",
+            (false, false) => "open",
+        };
+        out.push(TreeRow { name: o.name.clone(), kind: kind(o), depth, fold });
+        if !closed && depth < 8 {
+            for c in children {
+                add(file, c, depth + 1, folded, parent_of, out);
+            }
+        }
+    }
+    for o in file.objects.iter().filter(|o| parent_of(&o.name).is_none()) {
+        add(file, o, 0, folded, &parent_of, &mut out);
+    }
+    out
+}
+
+/// What a property row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    /// A group's heading.
+    Head,
+    /// Up to three fields, typed into and dragged.
+    Fields,
+    /// On or off.
+    Toggle,
+    /// Shown, not changed here (lines an object may have several of).
+    Fixed,
+}
+
+/// One row of the properties panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropRow {
+    pub kind: RowKind,
+    pub label: String,
+    /// The file word (the tooltip; empty on headings).
+    pub keyword: String,
+    /// Each field's caption (X, Y, Z...) and text; one field holds the whole line's words.
+    pub fields: Vec<(&'static str, String)>,
+    /// After the number: m, cd, degrees.
+    pub unit: &'static str,
+    /// Metres (or units) one pixel of a drag on a caption moves the number.
+    pub step: f32,
+}
+
+/// The known lines: keyword, label, group, captions, unit, drag step, shown
+/// when the object lacks the line (with this text), or `None`: only when it has it.
+type Known = (&'static str, &'static str, usize, &'static [&'static str], &'static str, f32, Option<&'static str>);
+
+const GROUPS: [&str; 4] = ["Place", "Shape", "Light", "Physics"];
+const XYZ: &[&str] = &["X", "Y", "Z"];
+const RGB: &[&str] = &["R", "G", "B"];
+
+const KNOWN: [Known; 21] = [
+    ("at", "Position", 0, XYZ, "m", 0.01, Some("0 0 0")),
+    ("turn", "Rotation", 0, XYZ, "°", 0.5, Some("0 0 0")),
+    ("size", "Size", 0, XYZ, "m", 0.01, Some("1 1 1")),
+    ("shape", "Shape", 1, &[], "", 0.0, None),
+    ("color", "Colour", 1, RGB, "", 0.005, None),
+    ("checker", "Checker", 1, &[], "", 0.0, None),
+    ("texture", "Image", 1, &[], "", 0.0, None),
+    ("shiny", "Shine", 1, &["Amount", "Power"], "", 0.01, None),
+    ("reflect", "Reflection", 1, &[""], "", 0.005, None),
+    ("opacity", "Opacity", 1, &[""], "", 0.005, None),
+    ("shadow", "Casts shadow", 1, &[], "", 0.0, Some("on")),
+    ("light", "Type", 2, &[], "", 0.0, None),
+    ("shine", "Shining", 2, &[], "", 0.0, Some("on")),
+    ("light-color", "Colour", 2, RGB, "", 0.005, Some("1 1 1")),
+    ("brightness", "Brightness", 2, &[""], "cd", 0.1, None),
+    ("range", "Range", 2, &[""], "m", 0.02, None),
+    ("aim", "Aim", 2, XYZ, "", 0.01, None),
+    ("cone", "Cone", 2, &["In", "Out"], "°", 0.2, None),
+    ("light-shadows", "Shadows", 2, &[], "", 0.0, Some("off")),
+    ("solid", "Solid", 3, &[], "", 0.0, None),
+    ("mass", "Mass", 3, &[""], "kg", 0.1, None),
+];
+
+/// Lines read as on/off toggles.
+const TOGGLES: [&str; 3] = ["shadow", "shine", "light-shadows"];
+
+/// The selected object's rows: each group that has rows, under its heading,
+/// then its other lines (rules, tags, movers...) under "Behaviour", shown as written.
+pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
+    let kind = kind(o);
+    let has = |k: &str| o.properties.iter().any(|p| p.value.keyword() == k);
+    let text = |k: &str| {
+        o.properties.iter().find(|p| p.value.keyword() == k).map(|p| {
+            let t = property_text(&p.value);
+            t[k.len()..].trim().to_string()
+        })
+    };
+    let is_light = matches!(kind, "spot" | "point");
+    let mut out = Vec::new();
+    for (g, group) in GROUPS.iter().enumerate() {
+        let mut rows = Vec::new();
+        for &(keyword, label, in_group, captions, unit, step, default) in &KNOWN {
+            let wanted = match keyword {
+                _ if in_group != g => false,
+                _ if has(keyword) => true,
+                "aim" | "cone" => kind == "spot",
+                _ if g == 2 => is_light && default.is_some(),
+                "shadow" => has("shape"),
+                _ => default.is_some(),
+            };
+            if !wanted {
+                continue;
+            }
+            let value = text(keyword).or(default.map(str::to_string)).unwrap_or_default();
+            let row = if TOGGLES.contains(&keyword) {
+                PropRow {
+                    kind: RowKind::Toggle,
+                    label: label.into(),
+                    keyword: keyword.into(),
+                    fields: vec![("", value)],
+                    unit,
+                    step,
+                }
+            } else {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                let fields = if !captions.is_empty() && words.len() == captions.len() {
+                    captions.iter().zip(&words).map(|(c, w)| (*c, w.to_string())).collect()
+                } else {
+                    // One field holds the line (a size of one number, a shape with its options).
+                    vec![("", value.clone())]
+                };
+                PropRow { kind: RowKind::Fields, label: label.into(), keyword: keyword.into(), fields, unit, step }
+            };
+            rows.push(row);
+        }
+        if !rows.is_empty() {
+            out.push(head(group));
+            out.extend(rows);
+        }
+    }
+    let known = |k: &str| KNOWN.iter().any(|(w, ..)| *w == k);
+    let others: Vec<String> =
+        o.properties.iter().filter(|p| !known(p.value.keyword())).map(|p| property_text(&p.value)).collect();
+    if !others.is_empty() {
+        out.push(head("Behaviour"));
+        for line in others {
+            let (keyword, rest) = line.split_once(' ').unwrap_or((&line, ""));
+            out.push(PropRow {
+                kind: RowKind::Fixed,
+                label: sentence(keyword),
+                keyword: keyword.into(),
+                fields: vec![("", rest.to_string())],
+                unit: "",
+                step: 0.0,
+            });
+        }
+    }
+    out
+}
+
+fn head(name: &str) -> PropRow {
+    PropRow { kind: RowKind::Head, label: name.into(), keyword: String::new(), fields: Vec::new(), unit: "", step: 0.0 }
+}
+
+/// A file word as a label: `light-color` reads "Light color".
+fn sentence(word: &str) -> String {
+    let mut s = word.replace('-', " ");
+    if let Some(first) = s.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lights() -> SceneFile {
+        lumel::scene_file::read("scenes/lights.scene").unwrap().0
+    }
+
+    #[test]
+    fn the_tree_puts_attached_objects_under_their_parent() {
+        let file = lights();
+        let rows = tree(&file, "", &[]);
+        assert_eq!(rows.len(), file.objects.len());
+        assert_eq!((rows[0].name.as_str(), rows[0].fold, rows[0].kind), ("cart", "open", "box"));
+        assert_eq!((rows[1].name.as_str(), rows[1].depth, rows[1].kind), ("cart lamp", 1, "point"));
+        assert_eq!(rows.iter().find(|r| r.name == "sweeper").unwrap().kind, "spot", "a light wins over its ball");
+        let rows = tree(&file, "", &["cart".to_string()]);
+        assert_eq!((rows[0].fold, rows[1].name.as_str()), ("closed", "sweeper"));
+        let found: Vec<String> = tree(&file, "WALL", &[]).into_iter().map(|r| r.name).collect();
+        assert_eq!(found.len(), 6, "{found:?}");
+    }
+
+    #[test]
+    fn a_spot_light_lists_place_shape_light_and_behaviour() {
+        let file = lights();
+        let sweeper = file.objects.iter().find(|o| o.name == "sweeper").unwrap();
+        let rows = props(sweeper);
+        let heads: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Head).map(|r| r.label.as_str()).collect();
+        assert_eq!(heads, ["Place", "Shape", "Light"]);
+        let cone = rows.iter().find(|r| r.keyword == "cone").unwrap();
+        assert_eq!(cone.fields, vec![("In", "16".to_string()), ("Out", "24".to_string())]);
+        let size = rows.iter().find(|r| r.keyword == "size").unwrap();
+        assert_eq!(size.fields, vec![("", "0.15".to_string())], "one number: one field");
+        let shine = rows.iter().find(|r| r.keyword == "shine").unwrap();
+        assert_eq!((shine.kind, shine.fields[0].1.as_str()), (RowKind::Toggle, "on"), "the default shows");
+        let plate = file.objects.iter().find(|o| o.name == "plate").unwrap();
+        let rows = props(plate);
+        let fixed: Vec<&PropRow> = rows.iter().filter(|r| r.kind == RowKind::Fixed).collect();
+        assert_eq!(fixed.len(), 2, "two on lines");
+        assert_eq!(fixed[0].label, "On");
+    }
+}

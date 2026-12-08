@@ -1,0 +1,672 @@
+# The studio: Lumel's editor. Every colour, size and corner comes from
+# tokens.ui; this file is only what goes where. The studio hands its state
+# over as named values (src/studio/publish.rs lists them) and buttons ask
+# for things with `set value NAME ARG` (src/studio/act.rs lists them).
+# lumel shot out.png --edit scenes/lights.scene
+lumel ui 1
+import tokens.ui
+
+screen studio
+  anchor top-left 0 0
+  scale dpi
+  input ui
+  shown
+  width 100%
+  height 100%
+  padding 8
+  gap 8
+  use canvas
+
+  # Top bar: the scene, Edit and Play, the play controls, find.
+  panel studio/top
+    layout row
+    height 40
+    gap 8
+    align center
+    panel studio/top/file
+      layout row
+      width {left_w}
+      padding 0 16
+      gap 8
+      align center
+      hidden {takeover} = 1
+      image studio/top/file/fileicon
+        use icon
+        file icons/folder.svg
+      text studio/top/file/dir
+        use muted
+        label "{scene_dir} /"
+      text studio/top/file/scenename
+        use scene-name
+        ellipsis on
+        label "{scene_name}"
+        tip "The scene file; Ctrl+S saves it"
+      text studio/top/file/unsaved
+        use chip
+        hidden {unsaved} = 0
+        label "Unsaved"
+        tip "Changed since it was saved (Ctrl+S)"
+    panel studio/top/mid
+      layout row
+      grow 1
+      gap 8
+      align center
+      panel studio/top/mid/l
+        grow 1
+      panel studio/top/mid/modes
+        use pill
+        panel studio/top/mid/modes/edit
+          use segment
+          selected {mode} = edit
+          on click set value mode edit
+          tip "Edit the scene (Shift+F5 stops playing)"
+          image studio/top/mid/modes/edit/editicon
+            use segment-icon
+            selected {mode} = edit
+            file icons/edit.svg
+          text studio/top/mid/modes/edit/editword
+            use segment-text
+            selected {mode} = edit
+            label "Edit"
+        panel studio/top/mid/modes/play
+          use segment
+          selected {mode} = play
+          on click set value mode play
+          tip "Play the scene (F5)"
+          image studio/top/mid/modes/play/playicon
+            use segment-icon
+            selected {mode} = play
+            file icons/play.svg
+          text studio/top/mid/modes/play/playword
+            use segment-text
+            selected {mode} = play
+            label "Play"
+        panel studio/top/mid/modes/where
+          use tool
+          width 24
+          padding 0 4
+          on click toggle playmenu
+          tip "Where Play runs the game"
+          image studio/top/mid/modes/where/whereicon
+            use icon
+            file icons/chevron-down.svg
+      panel studio/top/mid/run
+        use pill
+        hidden {playing} = 0
+        panel studio/top/mid/run/pause
+          use tool
+          on click set value pause 1
+          tip "Pause or go on (F5)"
+          image studio/top/mid/run/pause/pauseicon
+            use icon
+            hidden {paused} = 1
+            file icons/pause.svg
+          image studio/top/mid/run/pause/go
+            use icon
+            hidden {paused} = 0
+            file icons/play.svg
+        panel studio/top/mid/run/step
+          use tool
+          disabled {paused} = 0
+          on click set value step 1
+          tip "One step while paused (F10)"
+          image studio/top/mid/run/step/stepicon
+            use icon
+            file icons/step.svg
+        panel studio/top/mid/run/stop
+          use tool
+          on click set value mode edit
+          tip "Stop: the scene goes back to how it was (Shift+F5)"
+          image studio/top/mid/run/stop/stopicon
+            use icon
+            file icons/stop.svg
+        panel studio/top/mid/run/bar
+          use divider
+        text studio/top/mid/run/time
+          use mono
+          width 76
+          padding 0 8
+          align end
+          label "{play_time}"
+          tip "Game time since Play"
+        text studio/top/mid/run/ms
+          use mono
+          width 76
+          padding 0 8
+          align end
+          label "{frame_ms}"
+          tip "Time to draw the last frame"
+      panel studio/top/mid/r
+        grow 1
+    panel studio/top/find
+      use field
+      width {right_w}
+      height 32
+      hidden {takeover} = 1
+      tip "Find objects by name (Ctrl+F)"
+      image studio/top/find/findicon
+        use icon
+        file icons/search.svg
+      button studio/top/find/field
+        use entry
+        font body
+        size 14
+        edit find
+        label "Find objects"
+
+  panel studio/main
+    layout row
+    grow 1
+
+    # Objects: the scene's objects as a tree (attached children under their parent).
+    panel studio/main/left
+      use panel
+      width {left_w}
+      hidden {takeover} = 1
+      panel studio/main/left/head
+        layout row
+        height 48
+        padding 0 12 0 16
+        gap 8
+        align center
+        text studio/main/left/head/title
+          use heading
+          grow 1
+          label "Objects"
+        text studio/main/left/head/count
+          use chip
+          label "{count}"
+      panel studio/main/left/list
+        grow 1
+        scroll on
+        scrollbar 0.937 0.937 0.937 0.2
+        padding 0 8 8 8
+        repeat rows 300
+        panel studio/main/left/list/row
+          use row
+          padding 0 8 0 {rows_indent.{index}}
+          selected {rows_sel.{index}} = 1
+          on click set value pick {index}
+          panel studio/main/left/list/row/fold
+            width 16
+            height 16
+            on click set value fold {index}
+            image studio/main/left/list/row/fold/open
+              use icon
+              hidden {rows_fold.{index}} != open
+              file icons/chevron-down.svg
+            image studio/main/left/list/row/fold/shut
+              use icon
+              hidden {rows_fold.{index}} != closed
+              file icons/chevron-right.svg
+          image studio/main/left/list/row/box
+            use icon
+            hidden {rows_kind.{index}} != box
+            file icons/box.svg
+          image studio/main/left/list/row/ball
+            use icon
+            hidden {rows_kind.{index}} != ball
+            file icons/ball.svg
+          image studio/main/left/list/row/point
+            use icon
+            hidden {rows_kind.{index}} != point
+            file icons/point.svg
+          image studio/main/left/list/row/spot
+            use icon
+            hidden {rows_kind.{index}} != spot
+            file icons/spot.svg
+          image studio/main/left/list/row/model
+            use icon
+            hidden {rows_kind.{index}} != model
+            file icons/model.svg
+          image studio/main/left/list/row/ring
+            use icon
+            hidden {rows_kind.{index}} != ring
+            file icons/ring.svg
+          image studio/main/left/list/row/grid
+            use icon
+            hidden {rows_kind.{index}} != grid
+            file icons/grid.svg
+          image studio/main/left/list/row/empty
+            use icon
+            hidden {rows_kind.{index}} != empty
+            file icons/empty.svg
+          text studio/main/left/list/row/rowname
+            use body
+            width 1
+            grow 1
+            ellipsis on
+            label "{item}"
+
+    panel studio/main/left_edge
+      use edge
+      width 8
+      hidden {takeover} = 1
+      on drag set value edge 1
+      on drop set value edge 1
+
+    panel studio/main/centre
+      grow 1
+      gap 0
+
+      # The scene, drawn live; the corners are masks in the canvas's colour.
+      panel studio/main/centre/view
+        view on
+        grow 1
+        on click set value view_click 1
+        panel studio/main/centre/view/vtop
+          layout row
+          height 12
+          image studio/main/centre/view/vtop/vtl
+            use corner
+            file icons/corner-tl.svg
+          panel studio/main/centre/view/vtop/vtgap
+            grow 1
+          image studio/main/centre/view/vtop/vtr
+            use corner
+            file icons/corner-tr.svg
+        panel studio/main/centre/view/vmid
+          layout row
+          grow 1
+          padding 0 12
+          gap 8
+          align start
+          panel studio/main/centre/view/vmid/views
+            use pill
+            panel studio/main/centre/view/vmid/views/pick
+              use segment
+              on click toggle views
+              tip "What the view draws"
+              image studio/main/centre/view/vmid/views/pick/pickicon
+                use segment-icon
+                file icons/eye.svg
+              text studio/main/centre/view/vmid/views/pick/pickword
+                use segment-text
+                font body
+                label "{view_mode}"
+              image studio/main/centre/view/vmid/views/pick/more
+                use icon
+                file icons/chevron-down.svg
+          panel studio/main/centre/view/vmid/vmidgap
+            grow 1
+          panel studio/main/centre/view/vmid/cam
+            use pill
+            padding 0 12
+            hidden {playing} = 1
+            tip "The view camera: hold the right mouse button and use WASD to fly, F frames the selection"
+            text studio/main/centre/view/vmid/cam/at
+              use mono
+              text-color 0.584 0.584 0.584
+              label "{cam}"
+        panel studio/main/centre/view/vbottom
+          layout row
+          height 12
+          image studio/main/centre/view/vbottom/vbl
+            use corner
+            file icons/corner-bl.svg
+          panel studio/main/centre/view/vbottom/vbgap
+            grow 1
+          image studio/main/centre/view/vbottom/vbr
+            use corner
+            file icons/corner-br.svg
+
+      panel studio/main/centre/out_edge
+        use edge
+        height 8
+        hidden {takeover} = 1
+        on drag set value edge 1
+        on drop set value edge 1
+
+      # Output: the scene's problems, script prints and errors, newest first.
+      panel studio/main/centre/output
+        use panel
+        height {out_h}
+        hidden {takeover} = 1
+        panel studio/main/centre/output/outhead
+          layout row
+          height 44
+          padding 0 8 0 16
+          gap 8
+          align center
+          text studio/main/centre/output/outhead/outtitle
+            use heading
+            label "Output"
+          text studio/main/centre/output/outhead/outcount
+            use chip
+            hidden {out_errors} = 0
+            label "{out_count}"
+          panel studio/main/centre/output/outhead/outgap
+            grow 1
+          panel studio/main/centre/output/outhead/clear
+            use tool
+            on click set value clear_output 1
+            tip "Clear the output"
+            image studio/main/centre/output/outhead/clear/clearicon
+              use icon
+              file icons/clear.svg
+        panel studio/main/centre/output/outlist
+          grow 1
+          scroll on
+          scrollbar 0.937 0.937 0.937 0.2
+          padding 0 8 8 8
+          repeat out 200
+          panel studio/main/centre/output/outlist/line
+            layout row
+            height 26
+            padding 0 8
+            gap 8
+            align center
+            image studio/main/centre/output/outlist/line/error
+              use icon-error
+              hidden {out_kind.{index}} != error
+              file icons/error.svg
+            image studio/main/centre/output/outlist/line/warning
+              use icon-warning
+              hidden {out_kind.{index}} != warning
+              file icons/warning.svg
+            image studio/main/centre/output/outlist/line/info
+              use icon
+              hidden {out_kind.{index}} != info
+              file icons/info.svg
+            text studio/main/centre/output/outlist/line/text
+              use mono
+              width 1
+              grow 1
+              ellipsis on
+              label "{item}"
+
+    panel studio/main/right_edge
+      use edge
+      width 8
+      hidden {takeover} = 1
+      on drag set value edge 1
+      on drop set value edge 1
+
+    # Properties of the selected object, grouped; numbers are typed or dragged.
+    panel studio/main/right
+      use panel
+      width {right_w}
+      hidden {takeover} = 1
+      panel studio/main/right/none
+        padding 14 16 12 16
+        gap 6
+        hidden {nothing} = 0
+        text studio/main/right/none/nonetitle
+          use heading
+          label "Properties"
+        text studio/main/right/none/nonehint
+          use muted
+          wrap on
+          label "Select an object in Objects or in the view."
+      panel studio/main/right/many
+        padding 14 16 12 16
+        gap 6
+        hidden {many} = 0
+        text studio/main/right/many/manytitle
+          use heading
+          label "{sel_count} objects"
+        text studio/main/right/many/manyhint
+          use muted
+          wrap on
+          label "Select one object to see its properties."
+      panel studio/main/right/one
+        layout row
+        height 52
+        padding 0 12 0 16
+        gap 8
+        align center
+        hidden {one} = 0
+        text studio/main/right/one/selname
+          use title
+          width 1
+          grow 1
+          ellipsis on
+          label "{sel_name}"
+        text studio/main/right/one/kind
+          use chip
+          label "{sel_kind_text}"
+      panel studio/main/right/plist
+        grow 1
+        scroll on
+        scrollbar 0.937 0.937 0.937 0.2
+        padding 0 8 12 8
+        hidden {one} = 0
+        repeat p 60
+        panel studio/main/right/plist/prow
+          layout row
+          min-height 36
+          padding 0 8
+          gap 8
+          align center
+          text studio/main/right/plist/prow/group
+            use group
+            grow 1
+            padding 14 0 4 0
+            hidden {p_kind.{index}} != head
+            label "{item}"
+          text studio/main/right/plist/prow/label
+            use label
+            width 96
+            ellipsis on
+            hidden {p_kind.{index}} = head
+            tip "{p_tip.{index}}"
+            label "{item}"
+          panel studio/main/right/plist/prow/fields
+            layout row
+            grow 1
+            gap 6
+            align center
+            share whole
+            hidden {p_kind.{index}} != fields
+            panel studio/main/right/plist/prow/fields/f1
+              use field
+              grow 1
+              text studio/main/right/plist/prow/fields/f1/ax1
+                use caption
+                on drag set value scrub 1
+                on drop set value scrub 1
+                tip "Drag to change"
+                label "{p_ax1.{index}}"
+              button studio/main/right/plist/prow/fields/f1/v1
+                use entry
+                edit v1_{index}
+            panel studio/main/right/plist/prow/fields/f2
+              use field
+              grow 1
+              hidden {p_f2.{index}} = 0
+              text studio/main/right/plist/prow/fields/f2/ax2
+                use caption
+                on drag set value scrub 1
+                on drop set value scrub 1
+                tip "Drag to change"
+                label "{p_ax2.{index}}"
+              button studio/main/right/plist/prow/fields/f2/v2
+                use entry
+                edit v2_{index}
+            panel studio/main/right/plist/prow/fields/f3
+              use field
+              grow 1
+              hidden {p_f3.{index}} = 0
+              text studio/main/right/plist/prow/fields/f3/ax3
+                use caption
+                on drag set value scrub 1
+                on drop set value scrub 1
+                tip "Drag to change"
+                label "{p_ax3.{index}}"
+              button studio/main/right/plist/prow/fields/f3/v3
+                use entry
+                edit v3_{index}
+            panel studio/main/right/plist/prow/fields/swatch
+              use swatch
+              color {p_rgb.{index}}
+              hidden {p_sw.{index}} = 0
+            text studio/main/right/plist/prow/fields/unit
+              use quiet
+              label "{p_unit.{index}}"
+          panel studio/main/right/plist/prow/toggle
+            layout row
+            grow 1
+            align center
+            hidden {p_kind.{index}} != toggle
+            panel studio/main/right/plist/prow/toggle/switch
+              use switch
+              selected {p_on.{index}} = on
+              on click set value toggle {index}
+              panel studio/main/right/plist/prow/toggle/switch/swa
+                grow 1
+                hidden {p_on.{index}} != on
+              panel studio/main/right/plist/prow/toggle/switch/knob
+                use knob
+                selected {p_on.{index}} = on
+              panel studio/main/right/plist/prow/toggle/switch/swb
+                grow 1
+                hidden {p_on.{index}} = on
+          text studio/main/right/plist/prow/fixed
+            use mono
+            width 1
+            grow 1
+            ellipsis on
+            hidden {p_kind.{index}} != fixed
+            label "{v1_{index}}"
+
+# The selected objects' boxes, drawn over the view (from its corner).
+screen marks
+  anchor top-left {vw_x} {vw_y}
+  scale dpi
+  layer 1
+  shown
+  width 0
+  height 0
+  panel marks/boxes
+    width 0
+    height 0
+    repeat sel_lines 400
+    panel marks/boxes/under
+      use over-under
+      panel marks/boxes/under/edge
+        use select-line
+
+# Which way the world's axes point, in the view's bottom-left corner.
+screen axis
+  anchor top-left {ax_cx} {ax_cy}
+  scale dpi
+  layer 1
+  shown
+  width 0
+  height 0
+  hidden {playing} = 1
+  panel axis/back
+    width 0
+    height 0
+    repeat ax_back 3
+    panel axis/back/bunder
+      use over-under
+      panel axis/back/bunder/bline
+        use axis-back
+  panel axis/front
+    width 0
+    height 0
+    repeat ax_front 3
+    panel axis/front/under
+      use over-under
+      panel axis/front/under/line
+        use axis-front
+
+screen axis_x
+  anchor top-left {ax_x_x} {ax_x_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {playing} = 1
+  text axis_x/mark
+    use axis
+    selected {ax_x_back} = 1
+    label "X"
+
+screen axis_y
+  anchor top-left {ax_y_x} {ax_y_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {playing} = 1
+  text axis_y/mark
+    use axis
+    selected {ax_y_back} = 1
+    label "Y"
+
+screen axis_z
+  anchor top-left {ax_z_x} {ax_z_y}
+  scale dpi
+  layer 2
+  shown
+  hidden {playing} = 1
+  text axis_z/mark
+    use axis
+    selected {ax_z_back} = 1
+    label "Z"
+
+# What the view draws.
+screen views
+  anchor top-left {menu_x} {menu_y}
+  scale dpi
+  layer 50
+  input ui
+  use menu
+  button views/lit
+    use menu-item
+    selected {view_mode} = Lit
+    press set value view lit
+    label "Lit"
+  button views/shadow
+    use menu-item
+    selected {view_mode} = Shadow
+    press set value view shadow
+    label "Shadow"
+  button views/objects
+    use menu-item
+    selected {view_mode} = Objects
+    press set value view objects
+    label "Objects"
+  button views/depth
+    use menu-item
+    selected {view_mode} = Depth
+    press set value view depth
+    label "Depth"
+  button views/normals
+    use menu-item
+    selected {view_mode} = Normals
+    press set value view normals
+    label "Normals"
+
+# Where Play runs the game (kept in the person's settings).
+screen playmenu
+  anchor top-left {menu_x} {menu_y}
+  scale dpi
+  layer 50
+  input ui
+  use menu
+  text playmenu/title
+    use group
+    padding 6 10 4 10
+    label "Play in"
+  button playmenu/view
+    use menu-item
+    selected {play_in} = view
+    press set value play_in view
+    label "The view"
+  button playmenu/window
+    use menu-item
+    selected {play_in} = window
+    press set value play_in window
+    label "The whole window"
+
+# Tooltips: any element's tip line, after the mouse rests on it.
+screen tooltip
+  anchor top-left {tip_x} {tip_y}
+  scale fixed
+  layer 90
+  shown
+  hidden {tip_on} = 0
+  use tooltip
+  text tooltip/text
+    label "{tip}"
