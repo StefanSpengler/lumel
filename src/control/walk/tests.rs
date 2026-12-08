@@ -215,3 +215,19 @@ fn the_same_inputs_give_the_same_motion_bit_for_bit() {
     assert!(first == run());
     assert!(first.iter().any(|t| t.1 != 0), "it jumped somewhere in there");
 }
+
+#[test]
+fn direction_uses_the_engines_own_sine_and_matches_the_library_closely() {
+    // The engine's sine gives the same bits on every PC; it stays within an
+    // ulp of the platform's, so walking feels exactly as before.
+    for i in -4000..4000 {
+        let yaw = i as f32 * 0.0017;
+        let (s, c) = sin_cos(yaw);
+        let (ls, lc) = yaw.sin_cos();
+        assert!((s - ls).abs() <= f32::EPSILON && (c - lc).abs() <= f32::EPSILON, "{yaw}");
+        let d = direction(yaw, 1.0, 0.0);
+        assert_eq!(d, Vec3::new(s, 0.0, -c).normalize(), "{yaw}");
+    }
+    assert_eq!(walkable(45.0), 45f32.to_radians().cos());
+    assert_eq!(walkable(0.0), 1.0);
+}

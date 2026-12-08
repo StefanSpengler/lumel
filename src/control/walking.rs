@@ -137,8 +137,7 @@ impl Walker {
             platform_velocity: self.platform_velocity,
         };
         let start = body.capsule.a;
-        let settings =
-            Settings { step_height: feel.step_up, walkable: feel.slope_limit.to_radians().cos(), probe: PROBE };
+        let settings = Settings { step_height: feel.step_up, walkable: walk::walkable(feel.slope_limit), probe: PROBE };
         let stepped = body.walk(step.travel, step.motion.velocity, ground, times, &settings);
         camera.position += body.capsule.a - start;
         // A platform spinning one way turns the view the other way round the yaw.

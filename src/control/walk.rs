@@ -134,8 +134,10 @@ pub struct WalkInput {
 /// The wanted ground direction for a camera turned `yaw` radians, with
 /// `forward` (W minus S) and `right` (D minus A) each -1, 0 or 1. Only the
 /// turn counts, never the look up or down, and diagonals are not faster.
+/// Sine and cosine are the engine's own (`script::math`), not the
+/// platform's, so a replay walks the same on every PC.
 pub fn direction(yaw: f32, forward: f32, right: f32) -> Vec3 {
-    let (sin, cos) = yaw.sin_cos();
+    let (sin, cos) = sin_cos(yaw);
     let wanted = Vec3::new(sin, 0.0, -cos) * forward + Vec3::new(cos, 0.0, sin) * right;
     if wanted.length() > 0.0 {
         wanted.normalize()
@@ -209,6 +211,18 @@ pub fn step(settings: &WalkSettings, input: &WalkInput, on_ground: bool, motion:
         Vec3::new((flat.x + new_flat.x) * 0.5 * DT, (rise + new_rise) * 0.5 * DT, (flat.z + new_flat.z) * 0.5 * DT);
     let velocity = Vec3::new(new_flat.x, new_rise, new_flat.z);
     Step { motion: Motion { velocity, coyote, buffer, jump_held: input.jump }, travel, jumped }
+}
+
+/// The sine and cosine of `angle` (radians) from the engine's own maths,
+/// the same bits on every machine.
+pub fn sin_cos(angle: f32) -> (f32, f32) {
+    let a = angle as f64;
+    (crate::script::math::sin(a) as f32, crate::script::math::cos(a) as f32)
+}
+
+/// The cosine of the steepest walkable slope, `degrees`, for collision's `walkable`.
+pub fn walkable(degrees: f32) -> f32 {
+    sin_cos(degrees.to_radians()).1
 }
 
 /// `from` moved towards `to` by at most `most`.
