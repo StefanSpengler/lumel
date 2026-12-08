@@ -16,7 +16,7 @@
 use super::build::{Node, Ui};
 use super::state::UiState;
 use super::text_adapter;
-use super::{Align, Direction, Kind, AUTHORED};
+use super::{Align, Direction, Kind, Scale, AUTHORED};
 
 /// The game values a label can show (the list in the module notes).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,19 +66,31 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
     let nodes: Vec<&Node> = over.iter().zip(&ui.nodes).map(|(o, n)| o.as_ref().unwrap_or(n)).collect();
     for (s, &root) in ui.screens.iter().enumerate() {
         let screen = &ui.nodes[root];
-        let f = if screen.scale_width { w / AUTHORED.0 } else { h / AUTHORED.1 };
-        let pass = Pass { ui, nodes: &nodes, f, text_scale: state.text_size as f32 / 100.0, values, state };
+        let follows = match screen.scale {
+            Scale::Height => h / AUTHORED.1,
+            Scale::Width => w / AUTHORED.0,
+            Scale::Fixed => 1.0,
+        };
+        let f = follows * state.ui_scale as f32 / 100.0;
+        let text_scale = state.text_size as f32 / 100.0;
+        let pass = Pass { ui, nodes: &nodes, f, picture_width: w, text_scale, values, state };
         let canvas = (w / f, h / f);
-        let (bw, bh) = pass.natural(root, None);
+        let (mut bw, mut bh) = pass.natural(root, None);
+        let [pw, ph] = nodes[root].percent;
+        bw = pw.map_or(bw, |p| (canvas.0 * p / 100.0).max(nodes[root].min[0]));
+        bh = ph.map_or(bh, |p| (canvas.1 * p / 100.0).max(nodes[root].min[1]));
         let (ax, ay) = screen.anchor.0.fraction();
         let x = canvas.0 * ax + screen.anchor.1 - bw * ax;
         let y = canvas.1 * ay + screen.anchor.2 - bh * ay;
         let visible = state.stack.contains(&s);
-        pass.place(root, [x, y, x + bw, y + bh], &mut out);
         for (i, laid) in out.iter_mut().enumerate() {
             if ui.nodes[i].screen == s {
                 laid.visible = visible;
             }
+        }
+        match pass.shown(root) {
+            true => pass.place(root, [x, y, x + bw, y + bh], &mut out),
+            false => pass.hide(root, &mut out),
         }
     }
     for (laid, node) in out.iter_mut().zip(over) {
@@ -122,6 +134,8 @@ struct Pass<'a> {
     nodes: &'a [&'a Node],
     /// Picture pixels per 1920x1080 pixel.
     f: f32,
+    /// The picture's width in pixels (for `show-width`).
+    picture_width: f32,
     text_scale: f32,
     values: &'a Values,
     state: &'a UiState,
@@ -188,8 +202,8 @@ impl Pass<'_> {
             Kind::Screen | Kind::Panel => {
                 let column = node.layout == Direction::Column;
                 let inside = room.filter(|_| column).map(|w| (w - l - r).max(0.0));
-                let sizes: Vec<(f32, f32)> = node
-                    .children
+                let kids = self.kids(i);
+                let sizes: Vec<(f32, f32)> = kids
                     .iter()
                     .map(|&c| {
                         let (w, h) = self.natural(c, inside);
@@ -201,7 +215,7 @@ impl Pass<'_> {
                     })
                     .collect();
                 let gaps = node.gap * sizes.len().saturating_sub(1) as f32;
-                let grows = node.children.iter().map(|&c| self.nodes[c].grow);
+                let grows = kids.iter().map(|&c| self.nodes[c].grow);
                 let sum = match node.share_whole {
                     // Room for every growing child to get its share at its own natural size.
                     true => {
@@ -226,7 +240,28 @@ impl Pass<'_> {
             Kind::Image => content,
             _ => (content.0 + l + r, content.1 + t + b),
         };
-        (node.width.unwrap_or(padded.0).max(node.min[0]), node.height.unwrap_or(padded.1).max(node.min[1]))
+        // A percent size comes from the parent when placed: here it is only its minimum.
+        let [pw, ph] = node.percent.map(|p| p.map(|_| 0.0));
+        let w = pw.or(node.width).unwrap_or(padded.0).max(node.min[0]);
+        (w, ph.or(node.height).unwrap_or(padded.1).max(node.min[1]))
+    }
+
+    /// Whether `i` shows at this picture width (`show-width`).
+    fn shown(&self, i: usize) -> bool {
+        self.nodes[i].show_width.map_or(true, |[lo, hi]| (lo..=hi).contains(&self.picture_width))
+    }
+
+    /// The children of `i` that show.
+    fn kids(&self, i: usize) -> Vec<usize> {
+        self.nodes[i].children.iter().copied().filter(|&c| self.shown(c)).collect()
+    }
+
+    /// `i` and everything in it, not shown.
+    fn hide(&self, i: usize, out: &mut [Laid]) {
+        out[i].visible = false;
+        for &c in &self.nodes[i].children {
+            self.hide(c, out);
+        }
     }
 
     /// Puts `i` at `rect` (1920x1080 pixels: x0, y0, x1, y1), then its children.
@@ -249,7 +284,11 @@ impl Pass<'_> {
             let y = inner[1] + (inner[3] - inner[1] - th).div_euclid(2);
             (out[i].text, out[i].text_px, out[i].text_at, out[i].text_look) = (Some(text), px, (x, y), look);
         }
-        if !node.kind.holds() || node.children.is_empty() {
+        for &c in node.children.iter().filter(|&&c| !self.shown(c)) {
+            self.hide(c, out);
+        }
+        let kids = self.kids(i);
+        if !node.kind.holds() || kids.is_empty() {
             return;
         }
         let inner = [rect[0] + l, rect[1] + t, rect[2] - r, rect[3] - b];
@@ -258,32 +297,33 @@ impl Pass<'_> {
             true => (inner[3] - inner[1], inner[2] - inner[0]),
             false => (inner[2] - inner[0], inner[3] - inner[1]),
         };
-        let sizes: Vec<(f32, f32)> = node
-            .children
+        let (main_axis, cross_axis) = if column { (1, 0) } else { (0, 1) };
+        let sizes: Vec<(f32, f32)> = kids
             .iter()
             .map(|&c| {
                 let (w, h) = self.natural(c, column.then_some(cross_len));
-                if column {
-                    (h, w)
-                } else {
-                    (w, h)
-                }
+                let (main, cross) = if column { (h, w) } else { (w, h) };
+                let child = &self.nodes[c];
+                let part = |axis: usize, len: f32, natural: f32| {
+                    child.percent[axis].map_or(natural, |p| (len * p / 100.0).max(child.min[axis]))
+                };
+                (part(main_axis, main_len, main), part(cross_axis, cross_len, cross))
             })
             .collect();
         let gaps = node.gap * (sizes.len() - 1) as f32;
-        let grow: f32 = node.children.iter().map(|&c| self.nodes[c].grow).sum();
+        let grow: f32 = kids.iter().map(|&c| self.nodes[c].grow).sum();
         // What growing children split: the room left over, or with `share whole`
         // everything but the gaps and the children that don't grow.
         let counted = |(s, &c): (&(f32, f32), &usize)| match node.share_whole && self.nodes[c].grow > 0.0 {
             true => 0.0,
             false => s.0,
         };
-        let spare = (main_len - gaps - sizes.iter().zip(&node.children).map(counted).sum::<f32>()).max(0.0);
-        let mains = self.split(node, &sizes, spare, grow);
+        let spare = (main_len - gaps - sizes.iter().zip(&kids).map(counted).sum::<f32>()).max(0.0);
+        let mains = self.split(node, &kids, &sizes, spare, grow);
         let mut at = if column { inner[1] } else { inner[0] };
-        for ((&c, &(_, cross)), &main) in node.children.iter().zip(&sizes).zip(&mains) {
+        for ((&c, &(_, cross)), &main) in kids.iter().zip(&sizes).zip(&mains) {
             let child = &self.nodes[c];
-            let fixed_cross = if column { child.width } else { child.height };
+            let fixed_cross = if column { child.width } else { child.height }.or(child.percent[cross_axis]);
             let (cross_at, cross) = match node.align.unwrap_or(Align::Stretch) {
                 Align::Stretch if fixed_cross.is_none() => (0.0, cross_len),
                 Align::Start | Align::Stretch => (0.0, cross),
@@ -304,8 +344,8 @@ impl Pass<'_> {
     /// alone, but never less than its natural size (which holds its min-width or
     /// min-height): such a child keeps its natural size and the others split
     /// what is left, again by grow, until every part fits.
-    fn split(&self, node: &Node, sizes: &[(f32, f32)], spare: f32, grow: f32) -> Vec<f32> {
-        let grows: Vec<f32> = node.children.iter().map(|&c| self.nodes[c].grow).collect();
+    fn split(&self, node: &Node, kids: &[usize], sizes: &[(f32, f32)], spare: f32, grow: f32) -> Vec<f32> {
+        let grows: Vec<f32> = kids.iter().map(|&c| self.nodes[c].grow).collect();
         if !node.share_whole {
             return sizes
                 .iter()
@@ -486,6 +526,29 @@ mod tests {
         let (ui, laid) = lay(&text.replace("  width 200\n", ""), (1920, 1080));
         let a = rect(&ui, &laid, "s/a");
         assert!(rect(&ui, &laid, "s")[2] > 200 && a[3] - a[1] == 30, "{a:?}");
+    }
+
+    #[test]
+    fn percent_sizes_fixed_scale_ui_scale_and_show_width() {
+        let text = "lumel ui 1\nscreen s\n  anchor top-left\n  width 50%\n  height 100%\n  layout row\n  shown\n\
+            panel s/side\n  width 25%\n  show-width 1280\npanel s/main\n  grow 1\n";
+        let (ui, laid) = lay(text, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 960, 1080], "half the picture");
+        assert_eq!(rect(&ui, &laid, "s/side"), [0, 0, 240, 1080], "a quarter of its parent, stretched across");
+        assert_eq!(rect(&ui, &laid, "s/main"), [240, 0, 960, 1080]);
+        // Narrower than 1280: the side panel is hidden and takes no room.
+        let (ui, laid) = lay(text, (1100, 650));
+        let side = &laid[ui.find("s/side").unwrap()];
+        assert!(!side.visible && laid[0].visible, "hidden, the screen still shown");
+        assert_eq!(rect(&ui, &laid, "s/main"), [0, 0, 550, 650]);
+        // Fixed: 1920x1080 pixels are picture pixels at any size; ui-scale multiplies every screen.
+        let fixed = "lumel ui 1\nscreen s\n  anchor top-left\n  width 200\n  height 100\n  scale fixed\n";
+        let (ui, laid) = lay(fixed, (1280, 720));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 200, 100]);
+        let mut state = UiState::start(&ui);
+        state.ui_scale = 150;
+        let laid = layout(&ui, &state, (1280, 720), &Values::default());
+        assert_eq!(laid[0].rect, [0, 0, 300, 150]);
     }
 
     #[test]

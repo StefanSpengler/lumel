@@ -271,8 +271,8 @@ impl Session {
                         state.focus[new] = Some(f);
                     }
                 }
-                (state.paused, state.text_size, state.size, state.taken) =
-                    (self.state.paused, self.state.text_size, self.state.size, self.state.taken);
+                (state.paused, state.text_size, state.size, state.taken, state.ui_scale) =
+                    (self.state.paused, self.state.text_size, self.state.size, self.state.taken, self.state.ui_scale);
                 (self.ui, self.state, self.error) = (ui, state, None);
                 self.stamps = stamps(&self.wanted, &self.ui);
                 true

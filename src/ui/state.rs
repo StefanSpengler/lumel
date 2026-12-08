@@ -37,6 +37,8 @@ pub struct UiState {
     pub paused: bool,
     /// Text size in percent (100 to 200).
     pub text_size: u16,
+    /// The UI scale setting in percent (50 to 300): every screen's sizes times it.
+    pub ui_scale: u16,
     /// The picture size focus and the mouse lay the screens out at.
     pub size: (usize, usize),
     /// Held keys the UI took (one bit per [`Key`]): the game doesn't get them
@@ -101,6 +103,7 @@ impl UiState {
             focus: vec![None; ui.screens.len()],
             paused: false,
             text_size: TEXT_SIZES.0 as u16,
+            ui_scale: 100,
             size: (1920, 1080),
             taken: 0,
             pointer: None,
@@ -187,6 +190,9 @@ impl UiState {
         if self.steps != 0 {
             words.push(format!("steps={}", self.steps));
         }
+        if self.ui_scale != 100 {
+            words.push(format!("ui-scale={}", self.ui_scale));
+        }
         for &s in &self.stack {
             let name = &ui.screen_node(s).path;
             words.push(match self.focus[s] {
@@ -225,6 +231,15 @@ impl UiState {
             }
             if let Some(n) = word.strip_prefix("steps=") {
                 state.steps = n.parse().map_err(|_| format!("ui-state: bad steps '{n}'"))?;
+                continue;
+            }
+            if let Some(n) = word.strip_prefix("ui-scale=") {
+                let (lo, hi) = super::UI_SCALES;
+                state.ui_scale = n
+                    .parse()
+                    .ok()
+                    .filter(|v| (lo..=hi).contains(&(*v as i32)))
+                    .ok_or(format!("ui-state: bad ui-scale '{n}'"))?;
                 continue;
             }
             let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
@@ -479,6 +494,11 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
             let (lo, hi) = TEXT_SIZES;
             let wanted = if *relative { state.text_size as i32 + percent } else { *percent };
             state.text_size = wanted.clamp(lo, hi) as u16;
+        }
+        Action::UiScale { percent, relative } => {
+            let (lo, hi) = super::UI_SCALES;
+            let wanted = if *relative { state.ui_scale as i32 + percent } else { *percent };
+            state.ui_scale = wanted.clamp(lo, hi) as u16;
         }
         Action::Play(cue) => out.requests.push(Request::Sound { file: ui.screen_node(from).file, cue: cue.clone() }),
         Action::Volume { bus, percent, relative } => {

@@ -4,7 +4,7 @@
 //! in scene files. Numbers are read straight as `f32`, so written text reads
 //! back exactly.
 
-use super::{Action, Align, Anchor, Direction, InputMode, Prop, Side, TEXT_SIZES, VALUES};
+use super::{Action, Align, Anchor, Direction, InputMode, Prop, Scale, Side, TEXT_SIZES, VALUES};
 
 /// Largest size, gap, padding or offset accepted, in pixels at 1920x1080.
 const MAX_PIXELS: f32 = 100_000.0;
@@ -25,7 +25,8 @@ pub(super) fn usage(keyword: &str) -> &'static str {
             "anchor POINT or anchor POINT X Y (POINT: top-left, top, top-right, left, center, right, \
                      bottom-left, bottom, bottom-right)"
         }
-        "scale" => "scale height or scale width",
+        "scale" => "scale height, scale width or scale fixed",
+        "show-width" => "show-width MIN [MAX] (picture pixels)",
         "input" => "input ui, input game or input both",
         "pause" => "pause on or pause off",
         "back" | "press" => {
@@ -121,7 +122,11 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
                 _ => return Err(wrong(keyword)),
             }
         }
-        "scale" => Prop::ScaleWidth(pick(one()?, &[("width", true), ("height", false)], keyword)?),
+        "scale" => Prop::Scale(pick(
+            one()?,
+            &[("height", Scale::Height), ("width", Scale::Width), ("fixed", Scale::Fixed)],
+            keyword,
+        )?),
         "input" => Prop::Input(pick(
             one()?,
             &[("ui", InputMode::Ui), ("game", InputMode::Game), ("both", InputMode::Both)],
@@ -132,8 +137,21 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "back" => Prop::Back(action(args)?),
         "press" => Prop::Press(action(args)?),
         "layout" => Prop::Layout(pick(one()?, &[("column", Direction::Column), ("row", Direction::Row)], keyword)?),
+        "width" | "height" if one()?.ends_with('%') => {
+            let v = number(one()?.trim_end_matches('%'))?;
+            let v = limit(v, (0.0..=100.0).contains(&v), &format!("a {keyword}"), "from 0% to 100%")?;
+            Prop::Percent(usize::from(keyword == "height"), v)
+        }
         "width" => Prop::Width(pixels(one()?, "a width")?),
         "height" => Prop::Height(pixels(one()?, "a height")?),
+        "show-width" => {
+            let p = |s: &str| pixels(s, "a show-width");
+            match args {
+                [lo] => Prop::ShowWidth([p(lo)?, MAX_PIXELS]),
+                [lo, hi] => Prop::ShowWidth([p(lo)?, p(hi)?]),
+                _ => return Err(wrong(keyword)),
+            }
+        }
         "min-width" => Prop::MinWidth(pixels(one()?, "a min-width")?),
         "min-height" => Prop::MinHeight(pixels(one()?, "a min-height")?),
         "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),
@@ -273,6 +291,17 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
             }
             Ok(Action::TextSize { percent, relative })
         }
+        "ui-scale" => {
+            let usage = "write it as ui-scale 125, +25 or -25 (percent, 50 to 300)";
+            let [n] = rest else { return Err(bad("syntax", "ui-scale needs a percent", usage)) };
+            let relative = n.starts_with('+') || n.starts_with('-');
+            let percent: i32 = n.parse().map_err(|_| bad("syntax", format!("'{n}' is not a whole number"), usage))?;
+            let (lo, hi) = super::UI_SCALES;
+            if !(if relative { percent.abs() <= hi - lo } else { (lo..=hi).contains(&percent) }) {
+                return Err(bad("out_of_range", format!("ui-scale {n} is out of range"), usage));
+            }
+            Ok(Action::UiScale { percent, relative })
+        }
         "play" => match rest {
             [cue] => Ok(Action::Play(cue.to_string())),
             _ => Err(bad("syntax", "play needs one cue name", "write it as play CUE")),
@@ -339,6 +368,8 @@ impl std::fmt::Display for Action {
             Action::Scene(path) => write!(f, "scene {path}"),
             Action::TextSize { percent, relative: true } => write!(f, "text-size {percent:+}"),
             Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
+            Action::UiScale { percent, relative: true } => write!(f, "ui-scale {percent:+}"),
+            Action::UiScale { percent, relative: false } => write!(f, "ui-scale {percent}"),
             Action::Play(cue) => write!(f, "play {cue}"),
             Action::Volume { bus, percent, relative: true } => write!(f, "volume {} {percent:+}", bus.name()),
             Action::Volume { bus, percent, relative: false } => write!(f, "volume {} {percent}", bus.name()),

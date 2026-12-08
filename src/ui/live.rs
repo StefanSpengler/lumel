@@ -562,7 +562,7 @@ pub(super) fn mouse(
 fn top_under(ui: &Ui, state: &UiState, laid: &[super::Laid], at: [i16; 2]) -> Option<usize> {
     let inside = |i: usize| {
         let [x0, y0, x1, y1] = laid[i].rect;
-        (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+        laid[i].visible && (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
     };
     for &s in state.stack.iter().rev() {
         let root = ui.screens[s];

@@ -4,7 +4,7 @@
 //! with their lines. Numbers are Rust's shortest text that reads back to the
 //! same `f32`, so writing what was read from a written file gives the same bytes.
 
-use super::{Align, Direction, InputMode, Kind, Notes, Prop, UiFile, VERSION};
+use super::{Align, Direction, InputMode, Kind, Notes, Prop, Scale, UiFile, VERSION};
 
 impl UiFile {
     /// The file as text, in the fixed order (what `lumel format` saves).
@@ -70,8 +70,12 @@ pub(super) fn prop_text(p: &Prop) -> String {
     let rest = match p {
         Prop::Anchor { point, x, y } if x.to_bits() == 0 && y.to_bits() == 0 => point.name().to_string(),
         Prop::Anchor { point, x, y } => format!("{} {x} {y}", point.name()),
-        Prop::ScaleWidth(true) => "width".into(),
-        Prop::ScaleWidth(false) => "height".into(),
+        Prop::Scale(Scale::Width) => "width".into(),
+        Prop::Scale(Scale::Height) => "height".into(),
+        Prop::Scale(Scale::Fixed) => "fixed".into(),
+        Prop::Percent(_, v) => format!("{v}%"),
+        Prop::ShowWidth([lo, hi]) if *hi >= 100_000.0 => format!("{lo}"),
+        Prop::ShowWidth([lo, hi]) => format!("{lo} {hi}"),
         Prop::Input(InputMode::Ui) => "ui".into(),
         Prop::Input(InputMode::Game) => "game".into(),
         Prop::Input(InputMode::Both) => "both".into(),

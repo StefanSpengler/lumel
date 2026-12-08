@@ -51,7 +51,11 @@ pub struct Node {
     pub min: [f32; 2],
     /// `share whole`: growing children split the whole length.
     pub share_whole: bool,
-    pub scale_width: bool,
+    pub scale: super::Scale,
+    /// `width N%` and `height N%`: of the parent's inside.
+    pub percent: [Option<f32>; 2],
+    /// Shown only while the picture is this many pixels wide (MIN, MAX).
+    pub show_width: Option<[f32; 2]>,
     pub input: InputMode,
     pub pause: bool,
     pub shown: bool,
@@ -165,7 +169,13 @@ impl Ui {
                         get(&|p| if let Prop::MinHeight(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
                     ],
                     share_whole: e.get(|p| if let Prop::ShareWhole(w) = p { Some(*w) } else { None }).unwrap_or(false),
-                    scale_width: e.get(|p| if let Prop::ScaleWidth(w) = p { Some(*w) } else { None }).unwrap_or(false),
+                    scale: e
+                        .get(|p| if let Prop::Scale(s) = p { Some(*s) } else { None })
+                        .unwrap_or(super::Scale::Height),
+                    percent: [0, 1].map(|axis| {
+                        e.get(|p| if let Prop::Percent(a, v) = p { (*a == axis).then_some(*v) } else { None })
+                    }),
+                    show_width: e.get(|p| if let Prop::ShowWidth(r) = p { Some(*r) } else { None }),
                     input: e.get(|p| if let Prop::Input(i) = p { Some(*i) } else { None }).unwrap_or(InputMode::Game),
                     pause: e.get(|p| if let Prop::Pause(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     shown: e.get(|p| matches!(p, Prop::Shown).then_some(())).is_some(),

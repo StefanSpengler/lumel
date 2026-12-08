@@ -52,14 +52,27 @@ pub const ELEMENT: Section = Section {
              and Y down (default center)",
             "anchor top-left 24 24",
         ),
-        line("width", "width W", "any element: fixed width, 0 to 100000 (default: what it needs)", "width 600"),
-        line("height", "height H", "any element: fixed height, 0 to 100000", "height 80"),
+        line(
+            "width",
+            "width W | width N%",
+            "any element: fixed width, 0 to 100000 (default: what it needs); N% of its parent's inside (a \
+             screen's: the picture's)",
+            "width 600",
+        ),
+        line("height", "height H | height N%", "any element: fixed height, 0 to 100000, or N% as width", "height 80"),
+        line(
+            "show-width",
+            "show-width MIN [MAX]",
+            "any element: shown only while the picture is MIN to MAX pixels wide (hidden, it takes no room)",
+            "show-width 1280",
+        ),
         line("min-width", "min-width W", "any element: at least this wide (content still grows it)", "min-width 400"),
         line("min-height", "min-height H", "any element: at least this tall", "min-height 60"),
         line(
             "scale",
-            "scale height|width",
-            "screen: which side of 1920x1080 it follows (default height)",
+            "scale height|width|fixed",
+            "screen: which side of 1920x1080 it follows (default height), or fixed: its pixels are the picture's; \
+             every one times the ui-scale setting",
             "scale width",
         ),
         line(
@@ -302,6 +315,12 @@ pub const ACTIONS: Section = Section {
             "text-size N|+N|-N",
             "text size in percent: set 100 to 200, or change by up to 100",
             "text-size +25",
+        ),
+        line(
+            "ui-scale",
+            "ui-scale N|+N|-N",
+            "the UI scale setting in percent: set 50 to 300, or change by up to 250 (every screen's sizes)",
+            "ui-scale +25",
         ),
         line("camera", "camera NAME", "the scene's camera NAME goes live", "camera follow"),
         line(

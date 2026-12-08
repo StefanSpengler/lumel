@@ -78,6 +78,9 @@ impl<'a> Emit<'a> {
     fn walk(&mut self, i: usize, clip: Option<[i32; 4]>, out: &mut Frame) {
         self.done[i] = true;
         let (node, at) = (self.node(i), &self.laid[i]);
+        if !at.visible {
+            return; // hidden by show-width (its children are too)
+        }
         let look = &node.look;
         let fade = look.opacity < 1.0;
         if !fade && !look.clip {

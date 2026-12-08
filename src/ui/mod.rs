@@ -362,6 +362,11 @@ pub enum Action {
         percent: i32,
         relative: bool,
     },
+    /// The UI scale setting in percent: set to it, or change by it.
+    UiScale {
+        percent: i32,
+        relative: bool,
+    },
     /// A cue of the same UI file.
     Play(String),
     /// A bus's volume in percent: set to it, or change by it.
@@ -382,6 +387,18 @@ pub enum Action {
 
 /// Text size limits, in percent.
 pub const TEXT_SIZES: (i32, i32) = (100, 200);
+/// UI scale setting limits, in percent.
+pub const UI_SCALES: (i32, i32) = (50, 300);
+
+/// What a screen's sizes follow: the picture's height over 1080, its width
+/// over 1920, or nothing (1920x1080 pixels are picture pixels); every one
+/// times the UI scale setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    Height,
+    Width,
+    Fixed,
+}
 
 /// One property line of an element.
 #[derive(Clone, Debug, PartialEq)]
@@ -391,8 +408,7 @@ pub enum Prop {
         x: f32,
         y: f32,
     },
-    /// `scale width` (true) or `scale height`.
-    ScaleWidth(bool),
+    Scale(Scale),
     Input(InputMode),
     Pause(bool),
     Shown,
@@ -400,6 +416,10 @@ pub enum Prop {
     Layout(Direction),
     Width(f32),
     Height(f32),
+    /// `width N%` (0) or `height N%` (1): of the parent's inside (a screen's: the picture's).
+    Percent(usize, f32),
+    /// Shown only while the picture is MIN to MAX pixels wide.
+    ShowWidth([f32; 2]),
     /// At least this wide or tall; bigger content still grows it.
     MinWidth(f32),
     MinHeight(f32),
@@ -458,12 +478,13 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 58] = [
+    pub const KEYWORDS: [&'static str; 59] = [
         "anchor",
         "width",
         "height",
         "min-width",
         "min-height",
+        "show-width",
         "scale",
         "input",
         "pause",
@@ -532,7 +553,10 @@ impl Prop {
             Prop::Height(_) => "height",
             Prop::MinWidth(_) => "min-width",
             Prop::MinHeight(_) => "min-height",
-            Prop::ScaleWidth(_) => "scale",
+            Prop::Scale(_) => "scale",
+            Prop::Percent(0, _) => "width",
+            Prop::Percent(..) => "height",
+            Prop::ShowWidth(_) => "show-width",
             Prop::Input(_) => "input",
             Prop::Pause(_) => "pause",
             Prop::Shown => "shown",
@@ -600,15 +624,14 @@ impl Prop {
     pub fn kinds(&self) -> &'static [Kind] {
         use Kind::*;
         match self {
-            Prop::Anchor { .. }
-            | Prop::ScaleWidth(_)
-            | Prop::Input(_)
-            | Prop::Pause(_)
-            | Prop::Shown
-            | Prop::Back(_) => &[Screen],
+            Prop::Anchor { .. } | Prop::Scale(_) | Prop::Input(_) | Prop::Pause(_) | Prop::Shown | Prop::Back(_) => {
+                &[Screen]
+            }
             Prop::Layout(_) | Prop::Gap(_) | Prop::ShareWhole(_) => &[Screen, Panel],
             Prop::Width(_)
             | Prop::Height(_)
+            | Prop::Percent(..)
+            | Prop::ShowWidth(_)
             | Prop::MinWidth(_)
             | Prop::MinHeight(_)
             | Prop::Grow(_)
