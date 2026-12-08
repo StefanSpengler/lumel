@@ -64,7 +64,7 @@ impl GameSound {
     }
 
     /// The step's sounds from what it did: touches, UI sounds and volumes.
-    /// Call it right after the step, before a restart or new level replaces `game`.
+    /// Call it right after the step, before a restart or new scene replaces `game`.
     pub fn react(&mut self, stepped: &Stepped, game: &Game) {
         if !self.active() {
             return;

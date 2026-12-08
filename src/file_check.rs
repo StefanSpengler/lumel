@@ -1,22 +1,22 @@
-//! The `check` and `format` commands on level files, UI files and scripts
+//! The `check` and `format` commands on scene files, UI files and scripts
 //! (by the `.ui` and `.script` endings), one JSON line each. `check` lists
 //! every problem (line, kind, what, fix) and exits 1 if any is an error; a
-//! level's check also lists the problems of its UI files, at its `ui` line;
+//! scene's check also lists the problems of its UI files, at its `ui` line;
 //! a script is checked against the game's names (`script::host::SCHEMA`),
-//! and a level's check lists its scripts' problems at their `script` lines
-//! ("FILE line N: ..."). `format` rewrites a level or UI
+//! and a scene's check lists its scripts' problems at their `script` lines
+//! ("FILE line N: ..."). `format` rewrites a scene or UI
 //! file in the fixed order, refusing one with errors (it couldn't be
 //! written back faithfully).
 
 use crate::json::{self, JsonLine};
-use lumel::level::{self, Problem};
+use lumel::scene_file::{self, Problem};
 use lumel::{script, ui};
 
-/// The UI actions a level's `bind` lines run, read as the UI reads them,
-/// with the screens they name looked for in the level's UI files.
-fn bound_ui_problems(level: &level::Level, files: &[(String, ui::UiFile)]) -> Vec<Problem> {
+/// The UI actions a scene's `bind` lines run, read as the UI reads them,
+/// with the screens they name looked for in the scene's UI files.
+fn bound_ui_problems(scene_file: &scene_file::SceneFile, files: &[(String, ui::UiFile)]) -> Vec<Problem> {
     let mut found = Vec::new();
-    for b in &level.binds {
+    for b in &scene_file.binds {
         let lumel::control::bind::BindAction::Ui(words) = &b.value.action else { continue };
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let (kind, what, fix) = match ui::read_action(&words) {
@@ -28,8 +28,8 @@ fn bound_ui_problems(level: &level::Level, files: &[(String, ui::UiFile)]) -> Ve
                         .flat_map(|(_, f)| &f.elements)
                         .any(|e| e.kind == ui::Kind::Screen && e.path == s) =>
             {
-                let what = format!("no UI file of this level has a screen called '{s}'");
-                ("unknown_screen", what, "write the name of a screen line in the level's UI files".into())
+                let what = format!("no UI file of this scene has a screen called '{s}'");
+                ("unknown_screen", what, "write the name of a screen line in the scene's UI files".into())
             }
             Ok(_) => continue,
         };
@@ -59,38 +59,38 @@ pub fn check(path: &str) -> Result<(), String> {
         let (file, problems) = ui::read(path)?;
         ("elements", file.elements.len(), problems)
     } else {
-        // A play script (or anything else) would read as a level full of errors.
-        let is_level = path.to_ascii_lowercase().ends_with(".scene")
+        // A play script (or anything else) would read as a scene file full of errors.
+        let is_scene = path.to_ascii_lowercase().ends_with(".scene")
             || std::fs::read_to_string(path).map_or(true, |t| {
                 t.lines()
                     .map(str::trim)
                     .find(|l| !l.is_empty() && !l.starts_with('#'))
                     .is_some_and(|l| l.starts_with("lumel"))
             });
-        if !is_level {
+        if !is_scene {
             return Err(format!(
-                "{path} is not a level, UI file or script: check takes .scene, .ui and .script files \
+                "{path} is not a scene, UI file or script: check takes .scene, .ui and .script files \
                  (a play script is checked by running it: lumel play {path})"
             ));
         }
-        let (level, mut problems) = level::read(path)?;
+        let (scene_file, mut problems) = scene_file::read(path)?;
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
         // Each UI file's own problems (a screen another file has is no problem
-        // here), then those across the files; at the level's `ui` line.
+        // here), then those across the files; at the scene's `ui` line.
         let (mut files, mut lines) = (Vec::new(), Vec::new());
-        for line in &level.ui {
+        for line in &scene_file.ui {
             let Ok((file, inside)) = ui::read(&dir.join(&line.value).to_string_lossy()) else { continue };
             problems.extend(inside.into_iter().filter(|p| p.kind != "unknown_screen").map(|p| at_ui_line(line, p)));
             files.push((line.value.clone(), file));
             lines.push(line);
         }
         problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
-        problems.extend(bound_ui_problems(&level, &files));
-        let (found, values) = script_problems(&level, dir);
+        problems.extend(bound_ui_problems(&scene_file, &files));
+        let (found, values) = script_problems(&scene_file, dir);
         problems.extend(found);
         problems.extend(named_value_problems(&lines, &files, &values));
         problems.sort_by_key(|p| p.line);
-        ("objects", level.objects.len(), problems)
+        ("objects", scene_file.objects.len(), problems)
     };
     let errors = problems.iter().filter(|p| p.error).count();
     let line = JsonLine::start()
@@ -102,7 +102,7 @@ pub fn check(path: &str) -> Result<(), String> {
         .int("warnings", problems.len() - errors)
         .raw("problems", &json::array(problems.iter().map(problem_json)));
     println!("{}", line.finish());
-    match level::errors(path, &problems) {
+    match scene_file::errors(path, &problems) {
         Some(text) => Err(text),
         None => Ok(()),
     }
@@ -111,18 +111,18 @@ pub fn check(path: &str) -> Result<(), String> {
 /// Rewrites the file at `path` in the fixed order (only if that changes it).
 pub fn format(path: &str) -> Result<(), String> {
     if is_script(path) {
-        return Err(format!("format rewrites level and UI files, not scripts ({path})"));
+        return Err(format!("format rewrites scene and UI files, not scripts ({path})"));
     }
-    let what = if is_ui(path) { "UI file" } else { "level" };
+    let what = if is_ui(path) { "UI file" } else { "scene" };
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {what} {path}: {e}"))?;
     let (formatted, count_key, count, problems) = if is_ui(path) {
         let (file, problems) = ui::parse(&text);
         (file.to_text(), "elements", file.elements.len(), problems)
     } else {
-        let (level, problems) = level::parse(&text);
-        (level.to_text(), "objects", level.objects.len(), problems)
+        let (scene_file, problems) = scene_file::parse(&text);
+        (scene_file.to_text(), "objects", scene_file.objects.len(), problems)
     };
-    if let Some(errors) = level::errors(path, &problems) {
+    if let Some(errors) = scene_file::errors(path, &problems) {
         return Err(format!("{errors}\nformat only rewrites a {what} without errors"));
     }
     let changed = formatted != text;
@@ -139,20 +139,20 @@ pub fn format(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Every problem in the level's scripts, each at the `script` line that
+/// Every problem in the scene's scripts, each at the `script` line that
 /// names its file (the first one, for a file several objects share), as
 /// "FILE line N: what"; a file that can't be read is an error there.
 /// Also gives back every name the scripts set with `set_value`.
-fn script_problems(level: &level::Level, dir: &std::path::Path) -> (Vec<Problem>, Vec<String>) {
-    let level_line = level.script.iter().map(|s| (s.line, s.value.as_str()));
-    let object_lines = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
-        level::Property::Script(path) => Some((p.line, path.as_str())),
+fn script_problems(scene_file: &scene_file::SceneFile, dir: &std::path::Path) -> (Vec<Problem>, Vec<String>) {
+    let scene_line = scene_file.script.iter().map(|s| (s.line, s.value.as_str()));
+    let object_lines = scene_file.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        scene_file::Property::Script(path) => Some((p.line, path.as_str())),
         _ => None,
     });
     let mut seen: Vec<&str> = Vec::new();
     let mut found = Vec::new();
     let mut texts = Vec::new();
-    for (line, path) in level_line.chain(object_lines) {
+    for (line, path) in scene_line.chain(object_lines) {
         if seen.contains(&path) {
             continue;
         }
@@ -160,21 +160,21 @@ fn script_problems(level: &level::Level, dir: &std::path::Path) -> (Vec<Problem>
         let full = dir.join(path);
         let Ok(text) = std::fs::read_to_string(&full) else {
             let what = format!("can't read the script {path} (looked for {})", full.display());
-            let fix = "write the path relative to the level file, or make the file";
+            let fix = "write the path relative to the scene file, or make the file";
             found.push(Problem { line, kind: "missing_script", what, fix: fix.into(), error: true });
             continue;
         };
         texts.push((line, path, text));
     }
-    // A handler for an event another of the level's scripts (or an `emit`
-    // command in the level) sends is known, not a typo.
+    // A handler for an event another of the scene's scripts (or an `emit`
+    // command in the scene) sends is known, not a typo.
     use lumel::control::command::Command;
-    let object_commands = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
-        level::Property::On(rule) => Some(&rule.command),
-        level::Property::Do(command) => Some(command),
+    let object_commands = scene_file.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        scene_file::Property::On(rule) => Some(&rule.command),
+        scene_file::Property::Do(command) => Some(command),
         _ => None,
     });
-    let commands = level.rules.iter().map(|r| &r.value.command).chain(object_commands);
+    let commands = scene_file.rules.iter().map(|r| &r.value.command).chain(object_commands);
     let mut known: Vec<String> = commands
         .filter_map(|c| match c {
             Command::Emit(name) => Some(name.clone()),
@@ -196,11 +196,11 @@ fn script_problems(level: &level::Level, dir: &std::path::Path) -> (Vec<Problem>
     (found, values)
 }
 
-/// Every `{NAME}` in the level's UI labels that is neither the UI's own
-/// value nor a name one of the level's scripts sets (`set_value`): a typo,
+/// Every `{NAME}` in the scene's UI labels that is neither the UI's own
+/// value nor a name one of the scene's scripts sets (`set_value`): a typo,
 /// or a value nothing fills in. At the `ui` line of its file.
 fn named_value_problems(
-    lines: &[&level::Placed<String>],
+    lines: &[&scene_file::Placed<String>],
     files: &[(String, ui::UiFile)],
     set: &[String],
 ) -> Vec<Problem> {
@@ -213,7 +213,7 @@ fn named_value_problems(
                     if ui::VALUES.contains(&name) || set.iter().any(|s| s == name) {
                         continue;
                     }
-                    let what = format!("{{{name}}} is not a UI value and no script of this level sets it");
+                    let what = format!("{{{name}}} is not a UI value and no script of this scene sets it");
                     let fix = format!(
                         "use one of: {{{}}}, or set it in a script: set_value(\"{name}\", ...)",
                         ui::VALUES.join("}, {")
@@ -227,8 +227,8 @@ fn named_value_problems(
     found
 }
 
-/// A problem in a level's UI file, put at the level's `ui` line that names the file.
-fn at_ui_line(line: &level::Placed<String>, p: Problem) -> Problem {
+/// A problem in a scene's UI file, put at the scene's `ui` line that names the file.
+fn at_ui_line(line: &scene_file::Placed<String>, p: Problem) -> Problem {
     Problem { line: line.line, what: format!("{} line {}: {}", line.value, p.line, p.what), ..p }
 }
 

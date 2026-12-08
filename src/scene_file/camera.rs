@@ -1,5 +1,5 @@
-//! Cameras in level files: `camera NAME` blocks, `blend` lines and the
-//! `mouse` line (the format is in the module doc of `level`). This file owns
+//! Cameras in scene files: `camera NAME` blocks, `blend` lines and the
+//! `mouse` line (the format is in the module doc of `scene_file`). This file owns
 //! one camera line's values (read, each checked against its range, and
 //! written back), which lines each mode uses, and [`super::Rig`]: a camera with
 //! every default filled in, which the running game moves (`game::cameras`).
@@ -13,7 +13,7 @@ use crate::math::Vec3;
 
 /// One `camera NAME` block.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LevelCamera {
+pub struct SceneFileCamera {
     pub name: String,
     pub line: usize,
     pub notes: Notes,
@@ -372,15 +372,15 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
 
 /// The checks across cameras and objects: names, modes, what each camera
 /// and trigger names, lines a mode doesn't use. (line, problem, error).
-pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
-    let camera = |name: &str| level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+    let camera = |name: &str| scene_file.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name));
     let missing = |name: &str| {
         let what = format!("there is no camera called '{name}' in this file");
         bad("missing_camera", what, "write the name of a camera line in this file, or add that camera")
     };
-    for (i, c) in level.cameras.iter().enumerate() {
-        if let Some(first) = level.cameras[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&c.name)) {
+    for (i, c) in scene_file.cameras.iter().enumerate() {
+        if let Some(first) = scene_file.cameras[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&c.name)) {
             let what = format!("two cameras are called '{}' (the other is on line {})", c.name, first.line);
             found.push((c.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
         }
@@ -409,7 +409,7 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             found.push((p.line, bad("unused_camera_line", what, fix), false));
         }
         for p in &c.properties {
-            if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {
+            if let Some(name) = p.value.names().filter(|name| scene_file.find(name).is_none()) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                 found.push((p.line, bad("missing_object", what, "write the name of an object in this file"), true));
             }
@@ -420,12 +420,12 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
             }
         }
     }
-    for b in &level.blends {
+    for b in &scene_file.blends {
         for name in [&b.value.from, &b.value.to].into_iter().flatten().filter(|n| !camera(n)) {
             found.push((b.line, missing(name), true));
         }
     }
-    for p in level.objects.iter().flat_map(|o| &o.properties) {
+    for p in scene_file.objects.iter().flat_map(|o| &o.properties) {
         if let super::Property::Trigger { action: super::Action::Camera, target } = &p.value {
             if !camera(target) {
                 found.push((p.line, missing(target), true));
@@ -433,21 +433,24 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
         }
         if let super::Property::Do(command) = &p.value {
             let selves = Selves { this: true, other: false };
-            found.extend(command_problems(level, command, selves).into_iter().map(|(b, error)| (p.line, b, error)));
+            found
+                .extend(command_problems(scene_file, command, selves).into_iter().map(|(b, error)| (p.line, b, error)));
         }
     }
     use crate::control::bind::BindAction;
-    for b in &level.binds {
+    for b in &scene_file.binds {
         match &b.value.action {
             BindAction::Command(command) => {
                 let selves = Selves { this: false, other: false };
-                found.extend(command_problems(level, command, selves).into_iter().map(|(p, error)| (b.line, p, error)));
+                found.extend(
+                    command_problems(scene_file, command, selves).into_iter().map(|(p, error)| (b.line, p, error)),
+                );
             }
             BindAction::Camera(name) if !camera(name) => found.push((b.line, missing(name), true)),
             BindAction::Camera(_) => {}
             // The UI files read the action itself (`check` lists its problems here); without one it does nothing.
-            BindAction::Ui(words) if level.ui.is_empty() => {
-                let what = format!("'{}' is a UI action, but this level has no ui line", words.join(" "));
+            BindAction::Ui(words) if scene_file.ui.is_empty() => {
+                let what = format!("'{}' is a UI action, but this scene has no ui line", words.join(" "));
                 let fix = "add 'ui FILE.ui' above, or bind a command (set, add, play-track) or camera NAME";
                 found.push((b.line, bad("unused_bind", what, fix), false));
             }
@@ -457,12 +460,12 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
     found
 }
 
-/// What a command names that the level doesn't have: its camera, its
+/// What a command names that the scene doesn't have: its camera, its
 /// track, the objects it names (errors; `self` and `other` only where
 /// `selves` says they mean something), a layer it hides (a warning, as on
 /// a camera's hide line). (problem, error).
 pub(super) fn command_problems(
-    level: &super::Level,
+    scene_file: &super::SceneFile,
     command: &crate::control::command::Command,
     selves: Selves,
 ) -> Vec<(Bad, bool)> {
@@ -472,12 +475,12 @@ pub(super) fn command_problems(
         Command::UseCamera(name) => Some(name.as_str()),
         _ => None,
     });
-    if let Some(name) = camera.filter(|n| !level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(n))) {
+    if let Some(name) = camera.filter(|n| !scene_file.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(n))) {
         let what = format!("there is no camera called '{name}' in this file");
         let fix = "write the name of a camera line in this file, or add that camera";
         found.push((bad("missing_camera", what, fix), true));
     }
-    if let Some(name) = command.track().filter(|n| !level.tracks.iter().any(|t| t.name.eq_ignore_ascii_case(n))) {
+    if let Some(name) = command.track().filter(|n| !scene_file.tracks.iter().any(|t| t.name.eq_ignore_ascii_case(n))) {
         let what = format!("there is no track called '{name}' in this file");
         let fix = "write the name of a track block in this file, or add that track";
         found.push((bad("missing_track", what, fix), true));
@@ -487,13 +490,13 @@ pub(super) fn command_problems(
     for name in command.objects() {
         if !plain && Selves::is_one(name) {
             found.extend(selves.problem(name, command).map(|b| (b, true)));
-        } else if level.find(name).is_none() {
+        } else if scene_file.find(name).is_none() {
             let what = format!("{command} names '{name}', but no object in this file has that name");
             found.push((bad("missing_object", what, "write the name of an object in this file"), true));
         }
     }
     if let Command::Set { prop: CameraValue::Hide, value: Value::Name(names), .. } = command {
-        let layers = level.layer_names();
+        let layers = scene_file.layer_names();
         for n in names.split_whitespace().filter(|n| super::views::layer_bits(&layers, &[n.to_string()]) == 0) {
             let what = format!("{command} hides layer '{n}', but no object has that layer");
             found.push((bad("unknown_layer", what, "give an object 'layer NAME', or fix the name"), false));
@@ -503,7 +506,7 @@ pub(super) fn command_problems(
 }
 
 /// A `blend` line: how long going from one camera to another takes. No
-/// names (`blend SECONDS`) is the level's default; `*` stands for any camera.
+/// names (`blend SECONDS`) is the scene's default; `*` stands for any camera.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blend {
     pub from: Option<String>,

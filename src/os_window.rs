@@ -121,7 +121,7 @@ unsafe fn raw_mouse(handle: isize) -> Option<Event> {
 
 pub struct Window {
     hwnd: Hwnd,
-    /// The cursor is hidden and kept inside the window (a level's `cursor locked`).
+    /// The cursor is hidden and kept inside the window (a scene's `cursor locked`).
     locked: std::cell::Cell<bool>,
 }
 

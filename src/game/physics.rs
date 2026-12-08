@@ -11,16 +11,16 @@
 //! Bodies are solid to the walking player as their shape now (outside the
 //! still solids' tree, `Solids::set_bodies`). A body carries what stands on
 //! it by its last step's move (`Ground::carry`); the player pushes bodies
-//! with the velocity it wanted, capped by the level's `push`.
+//! with the velocity it wanted, capped by the scene's `push`.
 
 use super::{Game, ObjectId, Thing};
 use crate::collision::{carry, Capsule, Carry, CollideAs, Shape};
 use crate::control::command::Value;
 use crate::control::{Mode, Player, STEP};
-use crate::level::Property;
 use crate::math::{Aabb, Vec3};
 use crate::physics::{Desc, Form, Part, Pusher, Quat, State, Statics, World, DEFAULT_BOUNCE, DEFAULT_FRICTION};
 use crate::scene::{Object, Slide};
+use crate::scene_file::Property;
 
 /// The world's bodies and what the game keeps about them.
 pub(super) struct Bodies {

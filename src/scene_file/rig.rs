@@ -1,10 +1,10 @@
-//! A level's cameras with every default filled in ([`Rig`], [`CameraSetup`]):
+//! A scene's cameras with every default filled in ([`Rig`], [`CameraSetup`]):
 //! what the running game needs to move them, with no file details left.
 //! The defaults live here, one line each with its reason.
 
-use super::camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
+use super::camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
 use super::views::{view, CameraView, KEYWORDS as VIEW_KEYWORDS};
-use super::Level;
+use super::SceneFile;
 use crate::camera::{Camera, Projection, Viewport};
 use crate::math::Vec3;
 use crate::scene::Layers;
@@ -106,7 +106,7 @@ impl Rig {
     }
 }
 
-/// Every camera of a level, the blend rules and the mouse.
+/// Every camera of a scene, the blend rules and the mouse.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraSetup {
     pub rigs: Vec<Rig>,
@@ -116,11 +116,11 @@ pub struct CameraSetup {
     /// Its layer names (bit `i` is name `i`).
     pub layers: Vec<String>,
     /// Some camera has a lens, screen or hide line, or some object a layer:
-    /// `inspect` then also reports those (levels without them print what they did).
+    /// `inspect` then also reports those (scenes without them print what they did).
     pub views: bool,
     /// The tracks, in file order.
     pub tracks: Vec<super::TrackRig>,
-    /// The level uses the camera building blocks (offset, rotate, turn-with,
+    /// The scene uses the camera building blocks (offset, rotate, turn-with,
     /// tracks, commands, bindings): `inspect` then shows their values.
     pub blocks: bool,
 }
@@ -158,8 +158,8 @@ impl CameraSetup {
     }
 }
 
-impl Level {
-    /// The level's cameras, or `None` if it has no camera lines (then the
+impl SceneFile {
+    /// The scene's cameras, or `None` if it has no camera lines (then the
     /// player's own first-person camera is the view, as always).
     pub fn camera_setup(&self) -> Option<CameraSetup> {
         if self.cameras.is_empty() {
@@ -172,7 +172,7 @@ impl Level {
         let views = !names.is_empty()
             || self.cameras.iter().flat_map(|c| &c.properties).any(|p| VIEW_KEYWORDS.contains(&p.value.keyword()));
         let tracks = self.tracks.iter().map(|t| t.rig()).collect();
-        let new_lines = |c: &LevelCamera| {
+        let new_lines = |c: &SceneFileCamera| {
             c.properties
                 .iter()
                 .any(|p| matches!(p.value, CameraProp::Offset(_) | CameraProp::Rotate(_) | CameraProp::TurnWith(_)))
@@ -190,7 +190,7 @@ impl Level {
     }
 }
 
-fn rig(c: &LevelCamera, v: CameraView) -> Rig {
+fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
     let get = |k: &str| c.properties.iter().map(|p| &p.value).find(|p| p.keyword() == k);
     let num = |k: &str, default: f32| match get(k) {
         Some(

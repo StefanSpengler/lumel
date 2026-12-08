@@ -5,7 +5,7 @@
 //! object` and `add object` commands and their blends, the game's API and
 //! its table of how each is read and changed (`game::props`), `inspect`,
 //! `expect object` in play scripts, `check` ("did you mean") and `lumel help
-//! level` all read it. Names are the level file's own words (`at`, `turn`,
+//! scene` all read it. Names are the scene file's own words (`at`, `turn`,
 //! `size`...), and values are written as there (angles in degrees, colors 0
 //! to 1, switches on/off).
 //!
@@ -150,7 +150,7 @@ const INFO: [Info; 20] = [
         SWITCH,
         true,
         "solid on|off",
-        "whether a walking player collides with it (on: as its level shape, or its turned box)",
+        "whether a walking player collides with it (on: as its scene-file shape, or its turned box)",
         &["collide", "collides", "collision"],
     ),
     info(
@@ -318,7 +318,7 @@ impl ObjectValue {
         self.info().form
     }
 
-    /// What it means, for `lumel help level`.
+    /// What it means, for `lumel help scene`.
     pub fn meaning(self) -> &'static str {
         self.info().meaning
     }

@@ -3,7 +3,7 @@
 # (cube, red sphere, gold ring), a chrome ball in front, ten pillars on a circle of
 # radius 11, and the floor, which stays last (big objects that cover a lot draw last).
 # Open floor still in view: x from -6 to 6 with z from 3 to 6.
-lumel level 1
+lumel scene 1
 start 0 3.2 9.5 look 0 1 0
 
 object orange cube

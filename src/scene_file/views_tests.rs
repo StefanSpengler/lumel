@@ -5,7 +5,7 @@ use super::*;
 use crate::camera::{Projection, Viewport};
 
 const VIEWS: &str = "\
-lumel level 1
+lumel scene 1
 start 0 1.6 8 0 0
 
 camera main
@@ -40,11 +40,11 @@ object tree
 
 #[test]
 fn view_lines_read_and_save_back_byte_for_byte() {
-    let (level, problems) = parse(VIEWS);
+    let (scene_file, problems) = parse(VIEWS);
     assert_eq!(problems, []);
-    let text = level.to_text();
+    let text = scene_file.to_text();
     assert_eq!(parse(&text).0.to_text(), text);
-    assert_eq!(parse(&text).0.camera_setup(), level.camera_setup());
+    assert_eq!(parse(&text).0.camera_setup(), scene_file.camera_setup());
     assert!(text.contains("  viewport 0.7 0.04 0.26 0.4\n  show on\n  order 1\n  hide roof Plants\n"), "{text}");
     assert!(text.contains("  layer roof walls\n"), "{text}");
     // Saved in the fixed order: projection before near, wherever it was written.
@@ -54,9 +54,9 @@ fn view_lines_read_and_save_back_byte_for_byte() {
 
 #[test]
 fn rigs_get_their_lens_screen_and_hidden_layer_bits() {
-    let level = parse(VIEWS).0;
-    assert_eq!(level.layer_names(), ["walls", "roof", "plants"], "first spelling, file order");
-    let setup = level.camera_setup().unwrap();
+    let scene_file = parse(VIEWS).0;
+    assert_eq!(scene_file.layer_names(), ["walls", "roof", "plants"], "first spelling, file order");
+    let setup = scene_file.camera_setup().unwrap();
     assert!(setup.views);
     let (main, map) = (&setup.rigs[0], &setup.rigs[1]);
     assert_eq!((main.projection, main.near, main.far), (Projection::Perspective, 0.05, 2000.0));
@@ -67,12 +67,12 @@ fn rigs_get_their_lens_screen_and_hidden_layer_bits() {
     assert_eq!(map.hide_bits, 0b110, "roof and plants (any case)");
     let lens = map.lens(crate::camera::Camera::new(crate::math::Vec3::ZERO));
     assert_eq!((lens.projection, lens.ortho_size, lens.near, lens.far), (Projection::Orthographic, 24.5, 0.1, 500.0));
-    let scene = level.build(std::path::Path::new(".")).unwrap();
+    let scene = scene_file.build(std::path::Path::new(".")).unwrap();
     let bits: Vec<u16> = scene.objects.iter().map(|o| o.layers).collect();
     assert_eq!(bits, [0b001, 0b011, 0b100]);
     assert_eq!(scene.layers, ["walls", "roof", "plants"]);
     // Without any of these lines: the old defaults, and nothing new to report.
-    let plain = parse("lumel level 1\ncamera a\n  mode orbit\n").0.camera_setup().unwrap();
+    let plain = parse("lumel scene 1\ncamera a\n  mode orbit\n").0.camera_setup().unwrap();
     let a = &plain.rigs[0];
     assert!(!plain.views);
     assert_eq!((a.projection, a.near, a.far, a.viewport), (Projection::Perspective, 0.1, 500.0, Viewport::FULL));
@@ -82,7 +82,7 @@ fn rigs_get_their_lens_screen_and_hidden_layer_bits() {
 
 #[test]
 fn every_view_problem_names_its_line_kind_and_fix() {
-    let head = "lumel level 1\ncamera a\n  mode orbit\n";
+    let head = "lumel scene 1\ncamera a\n  mode orbit\n";
     for (text, line, kind, error) in [
         ("  projection fisheye\n", 4, "syntax", true),
         ("  ortho-size 0\n  projection orthographic\n", 4, "out_of_range", true),

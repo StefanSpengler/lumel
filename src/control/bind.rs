@@ -1,5 +1,5 @@
 //! Input bindings: which key, mouse button, mouse axis or the scroll wheel
-//! runs what, from a level file's `bind` lines, and whether the cursor is
+//! runs what, from a scene file's `bind` lines, and whether the cursor is
 //! locked to the window (`cursor`). This file owns the names ([`Button`],
 //! [`BindInput`]), one `bind` line's words ([`Binding`]) and how one step's
 //! input fires them ([`fired`]); the game carries the actions out
@@ -18,15 +18,15 @@
 //! mouse-4, mouse-5 (Escape stays the menus' and the window's). ACTION is a
 //! command (`set ...`, `add ...`, `play-track`, `stop-track`; see
 //! `command`), `camera NAME` (that camera goes live) or any UI action
-//! (`show pause`, `toggle map`...; the level's UI files run it). An axis
+//! (`show pause`, `toggle map`...; the scene's UI files run it). An axis
 //! takes only `add`. A bound key does only what its bind lines say: its
-//! default job (W walks, F flips shadows...) is off. A level without bind
+//! default job (W walks, F flips shadows...) is off. A scene without bind
 //! lines keeps every default control. Recordings store the bound presses,
 //! notches and counts, so replays fire the same bindings.
 
 use super::command::{Command, Wrong};
 
-/// A key or mouse button a level can bind. Its index is its bit in [`super::Input`]'s masks.
+/// A key or mouse button a scene can bind. Its index is its bit in [`super::Input`]'s masks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Button(u8);
 
@@ -164,7 +164,7 @@ pub const UI_ACTIONS: [&str; 15] = [
     "resume",
     "restart",
     "quit",
-    "level",
+    "scene",
     "text-size",
     "play",
     "volume",

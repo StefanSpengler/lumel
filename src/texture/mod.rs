@@ -40,9 +40,9 @@
 //!   Textured views differ from the CPU on about 0.12-0.14% of pixels
 //!   (untextured: about 0.02%), within the usual tolerance (`tests/gpu.rs`).
 //!
-//! # How to put an image on an object (level files only, no code)
+//! # How to put an image on an object (scene files only, no code)
 //!
-//! `texture FILE.png` (relative to the level file) and optionally `tile N` or
+//! `texture FILE.png` (relative to the scene file) and optionally `tile N` or
 //! `tile U V` in the object; `color` multiplies it, `checker` can't go with
 //! it. `check` warns `missing_texture` (at the first line naming the file)
 //! when the image is missing or not a usable PNG (each side at most 4096),

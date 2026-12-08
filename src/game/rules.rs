@@ -1,6 +1,6 @@
 //! Events and the rules that react to them: one queue per step, drained at
 //! fixed points of the step, running each event's `on` lines (from the
-//! level file), then the scripts' handlers (`scripts.rs`), then the game's
+//! scene file), then the scripts' handlers (`scripts.rs`), then the game's
 //! [`Listener`].
 //!
 //! # How events are ordered
@@ -17,10 +17,10 @@
 //! 3. touches, in slot order: `touched` (then `collected`) or `left`, with
 //!    the old touch parts (collect, trigger, kill) as before;
 //! 4. **drain**: each event runs, in order, the rules it wakes: an object
-//!    event its object's `on` lines (self = it), a level event (`start`,
-//!    `timer`, `event`) the level's own lines and then every object's in
+//!    event its object's `on` lines (self = it), a scene event (`start`,
+//!    `timer`, `event`) the scene's own lines and then every object's in
 //!    slot order (self = that object); then the scripts (object event: its
-//!    own script, then the level's; level event: the level's, then each
+//!    own script, then the scene's; scene event: the scene's, then each
 //!    object's in slot order); then the listener;
 //! 5. end of step: everything removed this step (collected, trigger
 //!    `remove`, `destroy` commands, and what is attached to them) sends
@@ -40,11 +40,11 @@
 //! to the back of the queue one level deeper; a cascade deeper than
 //! [`MAX_DEPTH`] stops with an error event, as does a step past
 //! [`MAX_EVENTS`] events. Nothing is recorded in a world without rules or a
-//! listener, so plain levels pay nothing.
+//! listener, so plain scenes pay nothing.
 
 use super::{Event, Game, ObjectId};
 use crate::control::command::{Command, ObjectValue, Place};
-use crate::level::{Rule, Timer, When};
+use crate::scene_file::{Rule, Timer, When};
 
 /// How deep events may cause events in one step.
 pub const MAX_DEPTH: u8 = 10;
@@ -56,7 +56,7 @@ pub(super) const NOT_DRAWN: u32 = u32::MAX;
 /// What happened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EventKind {
-    /// The level began (its first step).
+    /// The scene began (its first step).
     Start,
     /// The player entered its box.
     Touched,
@@ -101,7 +101,7 @@ impl EventKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldEvent {
     pub kind: EventKind,
-    /// The object it is about (`None`: the level's: start, step, timer, custom).
+    /// The object it is about (`None`: the scene's: start, step, timer, custom).
     pub about: Option<ObjectId>,
     /// The object that caused it, if any.
     pub other: Option<ObjectId>,
@@ -121,14 +121,14 @@ impl PartialEq for Args {
     }
 }
 
-/// Something that hears every event after the level's rules (a script host).
+/// Something that hears every event after the scene's rules (a script host).
 pub trait Listener {
     /// Called once per event, in order; it may change the world through the
     /// `Game` API (events it causes go one level deeper).
     fn heard(&mut self, game: &mut Game, event: &WorldEvent);
 }
 
-/// A level timer while the game runs.
+/// A scene timer while the game runs.
 #[derive(Clone, Debug)]
 pub(super) struct Clock {
     pub(super) name: String,
@@ -142,8 +142,8 @@ pub(super) struct Clock {
 #[derive(Default)]
 pub(super) struct Rules {
     pub(super) clocks: Vec<Clock>,
-    /// The level's own `on` lines.
-    level: Vec<Rule>,
+    /// The scene's own `on` lines.
+    scene: Vec<Rule>,
     pub(super) tweens: Vec<super::tweens::Tween>,
     /// This step's events; those before `head` have run.
     queue: Vec<WorldEvent>,
@@ -174,9 +174,9 @@ pub(super) struct Rules {
     pub(super) wants_step: bool,
     /// Something handles `hit` (an `on hit` line or a script): the step sends them.
     pub(super) wants_hits: bool,
-    /// The level has `on hit` lines.
+    /// The scene has `on hit` lines.
     pub(super) hit_lines: bool,
-    /// The level's object tracks (`tracks.rs`).
+    /// The scene's object tracks (`tracks.rs`).
     pub(super) tracks: Vec<super::tracks::ObjectTrack>,
 }
 
@@ -190,12 +190,12 @@ impl Rules {
         self.depth = depth;
     }
 
-    pub(super) fn new(timers: &[Timer], level: Vec<Rule>, listening: bool) -> Rules {
+    pub(super) fn new(timers: &[Timer], scene: Vec<Rule>, listening: bool) -> Rules {
         let clocks = timers
             .iter()
             .map(|t| Clock { name: t.name.clone(), every: t.steps(), repeat: t.repeat, next: Some(t.steps()) })
             .collect();
-        Rules { clocks, level, listening, ..Rules::default() }
+        Rules { clocks, scene, listening, ..Rules::default() }
     }
 }
 
@@ -206,7 +206,7 @@ impl Game {
         self.rules.listening = true;
     }
 
-    /// Hears every event from now on, after the level's rules (see [`Listener`]).
+    /// Hears every event from now on, after the scene's rules (see [`Listener`]).
     pub fn set_listener(&mut self, listener: Box<dyn Listener>) {
         self.rules.listener = Some(listener);
         self.rules.listening = true;
@@ -319,14 +319,14 @@ impl Game {
                 runs.extend(t.rules.iter().filter(|r| matches(r)).map(|r| (Some(id), r.clone())));
             }
             None => {
-                runs.extend(self.rules.level.iter().filter(|r| matches(r)).map(|r| (None, r.clone())));
+                runs.extend(self.rules.scene.iter().filter(|r| matches(r)).map(|r| (None, r.clone())));
                 for (id, t) in self.things().filter(|(_, t)| !t.template) {
                     runs.extend(t.rules.iter().filter(|r| matches(r)).map(|r| (Some(id), r.clone())));
                 }
             }
         }
         for (this, rule) in runs {
-            let owner = this.and_then(|id| self.get(id)).map_or("level".to_string(), |t| t.name.clone());
+            let owner = this.and_then(|id| self.get(id)).map_or("scene".to_string(), |t| t.name.clone());
             self.rules.report.push(Event::Rule(format!("{owner} on {}: {}", rule.when, rule.command)));
             if let Err(e) = self.run_in(&rule.command, this, event.other) {
                 self.rules.report.push(Event::Error(format!("{owner} on {}: {} ({e})", rule.when, rule.command)));
@@ -426,14 +426,14 @@ impl Game {
     /// object a rule, touch command or binding names.
     pub fn moved_by_rules(&self) -> Vec<String> {
         let mut names = Vec::new();
-        let level = self.rules.level.iter().map(|r| (None, &r.command));
+        let scene_rules = self.rules.scene.iter().map(|r| (None, &r.command));
         let rules = self.things().flat_map(|(_, t)| t.rules.iter().map(move |r| (Some(t), &r.command)));
         let touch = self.things().flat_map(|(_, t)| t.commands.iter().map(move |c| (Some(t), c)));
         let binds = self.binds.list.iter().filter_map(|b| match &b.action {
             crate::control::bind::BindAction::Command(c) => Some((None, c)),
             _ => None,
         });
-        for (owner, command) in level.chain(rules).chain(touch).chain(binds) {
+        for (owner, command) in scene_rules.chain(rules).chain(touch).chain(binds) {
             // A camera's target or look-at object only gets looked at.
             if matches!(command, Command::Set { .. } | Command::Add { .. }) {
                 continue;

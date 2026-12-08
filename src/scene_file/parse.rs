@@ -1,16 +1,16 @@
-//! Reading level files line by line. Every problem in the file is collected,
+//! Reading scene files line by line. Every problem in the file is collected,
 //! not only the first, each with its line, what is wrong and how to fix it,
 //! so `check` can list them all at once. The values on each line are read in
 //! `values`; this file owns the file's structure (header, start, objects,
 //! comments) and the checks across objects (names, references).
 
-use super::camera::{blend, camera_prop, mouse, CameraProp, LevelCamera};
+use super::camera::{blend, camera_prop, mouse, CameraProp, SceneFileCamera};
 use super::values::{bad, gravity, mode, property, push, start, Bad};
-use super::{Level, LevelObject, Notes, Placed, Problem, Property, VERSION};
+use super::{Notes, Placed, Problem, Property, SceneFile, SceneFileObject, VERSION};
 
-/// Reads a level file. The level holds every line that could be read; it is
+/// Reads a scene file. The scene file holds every line that could be read; it is
 /// only usable if none of the problems is an error.
-pub fn parse(text: &str) -> (Level, Vec<Problem>) {
+pub fn parse(text: &str) -> (SceneFile, Vec<Problem>) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text); // a byte-order mark some editors add
     let mut parser = Parser::default();
     for (i, raw) in text.lines().enumerate() {
@@ -21,7 +21,7 @@ pub fn parse(text: &str) -> (Level, Vec<Problem>) {
 
 #[derive(Default)]
 struct Parser {
-    level: Level,
+    scene_file: SceneFile,
     problems: Vec<Problem>,
     /// Comment lines waiting for the next line with something on it.
     pending: Vec<String>,
@@ -35,8 +35,8 @@ struct Parser {
 }
 
 /// Lines that only go above the first object.
-fn before_objects(level: &Level, keyword: &str) -> Result<(), Bad> {
-    if level.objects.is_empty() {
+fn before_objects(scene_file: &SceneFile, keyword: &str) -> Result<(), Bad> {
+    if scene_file.objects.is_empty() {
         return Ok(());
     }
     Err(bad("syntax", format!("{keyword} must come before the first object"), "move it under the header"))
@@ -58,15 +58,15 @@ impl Parser {
         let notes = Notes { above: std::mem::take(&mut self.pending), after: comment };
         if !self.header_seen {
             self.header_seen = true;
-            if words.len() >= 2 && words[0].eq_ignore_ascii_case("lumel") && words[1].eq_ignore_ascii_case("level") {
-                self.level.header = notes;
+            if words.len() >= 2 && words[0].eq_ignore_ascii_case("lumel") && words[1].eq_ignore_ascii_case("scene") {
+                self.scene_file.header = notes;
                 if let Err(b) = version(&words[2..]) {
                     self.report(number, b, true);
                 }
                 return;
             }
             let b =
-                bad("syntax", "a level file starts with the line 'lumel level 1'", "add 'lumel level 1' at the top");
+                bad("syntax", "a scene file starts with the line 'lumel scene 1'", "add 'lumel scene 1' at the top");
             self.report(number, b, true);
         }
         if let Err(b) = self.content(number, &words, notes) {
@@ -79,7 +79,7 @@ impl Parser {
         let args = &words[1..];
         // A track's own lines; anything else ends the track (so camera blocks go above tracks).
         if self.in_track && super::track::KEYWORDS.contains(&keyword.as_str()) {
-            let track = self.level.tracks.last_mut().expect("in_track is set by a track line");
+            let track = self.scene_file.tracks.last_mut().expect("in_track is set by a track line");
             let object = track.lines.iter().any(|l| matches!(l.value, super::track::TrackLine::Moves(_)));
             let value = super::track::track_line(&keyword, args, object)?;
             let once = !matches!(value, super::track::TrackLine::Key(_));
@@ -100,96 +100,96 @@ impl Parser {
         }
         (self.in_track, self.in_bad_track) = (false, false);
         match keyword.as_str() {
-            "lumel" => return Err(bad("syntax", "the 'lumel level' header can only be the first line", "remove it")),
+            "lumel" => return Err(bad("syntax", "the 'lumel scene' header can only be the first line", "remove it")),
             "start" => {
-                if !self.level.objects.is_empty() {
+                if !self.scene_file.objects.is_empty() {
                     return Err(bad("syntax", "start must come before the first object", "move it under the header"));
                 }
-                if let Some(first) = &self.level.start {
+                if let Some(first) = &self.scene_file.start {
                     let what = format!("start is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one start line"));
                 }
-                self.level.start = Some(Placed { line, notes, value: start(args)? });
+                self.scene_file.start = Some(Placed { line, notes, value: start(args)? });
             }
             "player" => {
-                if !self.level.objects.is_empty() {
+                if !self.scene_file.objects.is_empty() {
                     return Err(bad("syntax", "player must come before the first object", "move it under the header"));
                 }
-                if let Some(first) = &self.level.player {
+                if let Some(first) = &self.scene_file.player {
                     let what = format!("player is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one player line"));
                 }
-                self.level.player = Some(Placed { line, notes, value: mode(args)? });
+                self.scene_file.player = Some(Placed { line, notes, value: mode(args)? });
             }
             "gravity" => {
-                before_objects(&self.level, "gravity")?;
-                if let Some(first) = &self.level.gravity {
+                before_objects(&self.scene_file, "gravity")?;
+                if let Some(first) = &self.scene_file.gravity {
                     let what = format!("gravity is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one gravity line"));
                 }
-                self.level.gravity = Some(Placed { line, notes, value: gravity(args)? });
+                self.scene_file.gravity = Some(Placed { line, notes, value: gravity(args)? });
             }
             "push" => {
-                before_objects(&self.level, "push")?;
-                if let Some(first) = &self.level.push {
+                before_objects(&self.scene_file, "push")?;
+                if let Some(first) = &self.scene_file.push {
                     let what = format!("push is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one push line"));
                 }
-                self.level.push = Some(Placed { line, notes, value: push(args)? });
+                self.scene_file.push = Some(Placed { line, notes, value: push(args)? });
             }
             "ui" => {
-                if !self.level.objects.is_empty() {
+                if !self.scene_file.objects.is_empty() {
                     return Err(bad("syntax", "ui must come before the first object", "move it under the header"));
                 }
                 if args.is_empty() {
                     return Err(bad("syntax", "ui needs a UI file", "write it like 'ui hud.ui'"));
                 }
-                self.level.ui.push(Placed { line, notes, value: args.join(" ") });
+                self.scene_file.ui.push(Placed { line, notes, value: args.join(" ") });
             }
-            "sound" if self.level.objects.is_empty() => {
+            "sound" if self.scene_file.objects.is_empty() => {
                 let value = crate::audio::read_cue(args)?;
-                self.level.sounds.push(Placed { line, notes, value });
+                self.scene_file.sounds.push(Placed { line, notes, value });
             }
             "music" => {
-                if !self.level.objects.is_empty() {
+                if !self.scene_file.objects.is_empty() {
                     return Err(bad("syntax", "music must come before the first object", "move it under the header"));
                 }
-                if let Some(first) = &self.level.music {
+                if let Some(first) = &self.scene_file.music {
                     let what = format!("music is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one music line"));
                 }
                 let [cue] = args else {
                     return Err(bad("syntax", "music needs one cue name", "write it as music CUE"));
                 };
-                self.level.music = Some(Placed { line, notes, value: cue.to_string() });
+                self.scene_file.music = Some(Placed { line, notes, value: cue.to_string() });
             }
             "mouse" => {
-                before_objects(&self.level, "mouse")?;
-                if let Some(first) = &self.level.mouse {
+                before_objects(&self.scene_file, "mouse")?;
+                if let Some(first) = &self.scene_file.mouse {
                     let what = format!("mouse is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one mouse line"));
                 }
-                self.level.mouse = Some(Placed { line, notes, value: mouse(args)? });
+                self.scene_file.mouse = Some(Placed { line, notes, value: mouse(args)? });
             }
             "blend" => {
-                before_objects(&self.level, "blend")?;
-                self.level.blends.push(Placed { line, notes, value: blend(args)? });
+                before_objects(&self.scene_file, "blend")?;
+                self.scene_file.blends.push(Placed { line, notes, value: blend(args)? });
             }
             "bind" => {
-                before_objects(&self.level, "bind")?;
+                before_objects(&self.scene_file, "bind")?;
                 let value = crate::control::bind::Binding::parse(args)?;
-                self.level.binds.push(Placed { line, notes, value });
+                self.scene_file.binds.push(Placed { line, notes, value });
             }
             "cursor" => {
-                before_objects(&self.level, "cursor")?;
-                if let Some(first) = &self.level.cursor {
+                before_objects(&self.scene_file, "cursor")?;
+                if let Some(first) = &self.scene_file.cursor {
                     let what = format!("cursor is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one cursor line"));
                 }
-                self.level.cursor = Some(Placed { line, notes, value: crate::control::bind::cursor(args)? });
+                self.scene_file.cursor = Some(Placed { line, notes, value: crate::control::bind::cursor(args)? });
             }
             "track" => {
-                before_objects(&self.level, "track")?;
+                before_objects(&self.scene_file, "track")?;
                 let [name] = args else {
                     let fix = match args.len() {
                         0 => "write it like 'track sweep'".to_string(),
@@ -198,39 +198,45 @@ impl Parser {
                     (self.in_bad_track, self.in_camera) = (true, false);
                     return Err(bad("syntax", "track needs a one-word name", fix));
                 };
-                let track = super::LevelTrack { name: name.to_string(), line, notes, lines: Vec::new() };
-                self.level.tracks.push(track);
+                let track = super::SceneFileTrack { name: name.to_string(), line, notes, lines: Vec::new() };
+                self.scene_file.tracks.push(track);
                 (self.in_track, self.in_camera) = (true, false);
             }
             "timer" => {
-                before_objects(&self.level, "timer")?;
-                self.level.timers.push(Placed { line, notes, value: super::rules::timer(args)? });
+                before_objects(&self.scene_file, "timer")?;
+                self.scene_file.timers.push(Placed { line, notes, value: super::rules::timer(args)? });
             }
-            "on" if self.level.objects.is_empty() => {
-                self.level.rules.push(Placed { line, notes, value: super::rules::rule(args)? });
+            "on" if self.scene_file.objects.is_empty() => {
+                self.scene_file.rules.push(Placed { line, notes, value: super::rules::rule(args)? });
             }
-            "script" if self.level.objects.is_empty() => {
-                if let Some(first) = &self.level.script {
-                    let what = format!("the level's script is set twice (first on line {})", first.line);
+            "script" if self.scene_file.objects.is_empty() => {
+                if let Some(first) = &self.scene_file.script {
+                    let what = format!("the scene's script is set twice (first on line {})", first.line);
                     let fix = "keep one script line above the objects (one script can emit events to others)";
                     return Err(bad("duplicate_property", what, fix));
                 }
-                self.level.script = Some(Placed { line, notes, value: super::values::script_file(args)? });
+                self.scene_file.script = Some(Placed { line, notes, value: super::values::script_file(args)? });
             }
             "script-budget" => {
-                before_objects(&self.level, "script-budget")?;
-                if let Some(first) = &self.level.script_budget {
+                before_objects(&self.scene_file, "script-budget")?;
+                if let Some(first) = &self.scene_file.script_budget {
                     let what = format!("script-budget is set twice (first on line {})", first.line);
                     return Err(bad("duplicate_property", what, "keep one script-budget line"));
                 }
-                self.level.script_budget = Some(Placed { line, notes, value: super::values::script_budget(args)? });
+                self.scene_file.script_budget =
+                    Some(Placed { line, notes, value: super::values::script_budget(args)? });
             }
             "camera" => {
-                before_objects(&self.level, "camera")?;
+                before_objects(&self.scene_file, "camera")?;
                 let [name] = args else {
                     return Err(bad("syntax", "camera needs a one-word name", "write it like 'camera follow'"));
                 };
-                self.level.cameras.push(LevelCamera { name: name.to_string(), line, notes, properties: Vec::new() });
+                self.scene_file.cameras.push(SceneFileCamera {
+                    name: name.to_string(),
+                    line,
+                    notes,
+                    properties: Vec::new(),
+                });
                 (self.in_camera, self.in_track) = (true, false);
             }
             "object" => {
@@ -242,11 +248,11 @@ impl Parser {
                     let what = format!("the name '{name}' is only a number, which commands read as an object's index");
                     return Err(bad("syntax", what, format!("add a word, like 'coin {name}'")));
                 }
-                self.level.objects.push(LevelObject { name, line, notes, properties: Vec::new() });
+                self.scene_file.objects.push(SceneFileObject { name, line, notes, properties: Vec::new() });
                 (self.in_camera, self.in_track) = (false, false);
             }
             _ if self.in_camera => {
-                let camera = self.level.cameras.last_mut().expect("in_camera is set by a camera line");
+                let camera = self.scene_file.cameras.last_mut().expect("in_camera is set by a camera line");
                 let value = camera_prop(&keyword, args)?;
                 let look = |k: &str| k == "look" || k == "look-at";
                 let place = |k: &str| k == "offset" || k == "height" || k == "shoulder";
@@ -270,7 +276,7 @@ impl Parser {
                 camera.properties.push(Placed { line, notes, value });
             }
             _ => {
-                let Some(object) = self.level.objects.last_mut() else {
+                let Some(object) = self.scene_file.objects.last_mut() else {
                     if super::track::KEYWORDS[1..].contains(&keyword.as_str()) {
                         let what = format!("'{keyword}' must be inside a track");
                         return Err(bad("syntax", what, "put it under a 'track NAME' line (above the objects)"));
@@ -305,36 +311,39 @@ impl Parser {
     }
 
     /// The checks across objects, then every problem in line order.
-    fn finish(mut self) -> (Level, Vec<Problem>) {
+    fn finish(mut self) -> (SceneFile, Vec<Problem>) {
         if !self.header_seen {
-            let b = bad("syntax", "the file is empty; a level file starts with 'lumel level 1'", "add that line");
+            let b = bad("syntax", "the file is empty; a scene file starts with 'lumel scene 1'", "add that line");
             self.report(1, b, true);
         }
-        self.level.tail = std::mem::take(&mut self.pending);
-        let level = &self.level;
-        let mut found = super::sounds::cue_checks(level);
-        for (i, object) in level.objects.iter().enumerate() {
-            if let Some(first) = level.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
+        self.scene_file.tail = std::mem::take(&mut self.pending);
+        let scene_file = &self.scene_file;
+        let mut found = super::sounds::cue_checks(scene_file);
+        for (i, object) in scene_file.objects.iter().enumerate() {
+            if let Some(first) = scene_file.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
                 let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);
                 found.push((object.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
             }
             for p in &object.properties {
-                if let Some(name) = p.value.names().filter(|name| level.find(name).is_none()) {
+                if let Some(name) = p.value.names().filter(|name| scene_file.find(name).is_none()) {
                     let what =
                         format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                     let fix = "write the name of an object in this file, last on the line";
                     found.push((p.line, bad("missing_object", what, fix), true));
                 }
             }
-            let spawned = |o: &LevelObject| {
+            let spawned = |o: &SceneFileObject| {
                 o.properties.iter().any(|p| {
                     matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
                 })
             };
-            let spawners: Vec<&LevelObject> = level.objects.iter().filter(|o| spawned(o)).collect();
+            let spawners: Vec<&SceneFileObject> = scene_file.objects.iter().filter(|o| spawned(o)).collect();
             // A script may spawn it by a name `check` can't follow.
-            let scripted = level.has_scripts();
-            if object.has("template") && spawners.is_empty() && !scripted && !super::rules::spawns(level, &object.name)
+            let scripted = scene_file.has_scripts();
+            if object.has("template")
+                && spawners.is_empty()
+                && !scripted
+                && !super::rules::spawns(scene_file, &object.name)
             {
                 let what = format!("template '{}' is never used by a spawner", object.name);
                 found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
@@ -363,16 +372,16 @@ impl Parser {
                 found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
             }
         }
-        found.extend(super::camera::problems(level));
-        found.extend(super::views::problems(level));
-        found.extend(super::track::problems(level));
-        found.extend(super::bodies::problems(level));
-        found.extend(super::rules::problems(level));
+        found.extend(super::camera::problems(scene_file));
+        found.extend(super::views::problems(scene_file));
+        found.extend(super::track::problems(scene_file));
+        found.extend(super::bodies::problems(scene_file));
+        found.extend(super::rules::problems(scene_file));
         for (line, b, error) in found {
             self.report(line, b, error);
         }
         self.problems.sort_by_key(|p| p.line);
-        (self.level, self.problems)
+        (self.scene_file, self.problems)
     }
 }
 
@@ -382,11 +391,11 @@ fn version(args: &[&str]) -> Result<(), Bad> {
             Ok(VERSION) => Ok(()),
             Ok(v) if v > VERSION => Err(bad(
                 "version",
-                format!("this is a version {v} level, but this lumel reads version {VERSION}"),
+                format!("this is a version {v} scene, but this lumel reads version {VERSION}"),
                 "update lumel",
             )),
-            _ => Err(bad("version", format!("'{n}' is not a level version"), format!("write 'lumel level {VERSION}'"))),
+            _ => Err(bad("version", format!("'{n}' is not a scene version"), format!("write 'lumel scene {VERSION}'"))),
         },
-        _ => Err(bad("version", "the header needs one version number", format!("write 'lumel level {VERSION}'"))),
+        _ => Err(bad("version", "the header needs one version number", format!("write 'lumel scene {VERSION}'"))),
     }
 }

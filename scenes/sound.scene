@@ -3,7 +3,7 @@
 # you pick them up, and a start menu that ticks and clicks (sound.ui). The
 # sounds are made by tests/sound_files.rs. A run through it: sound-run.txt.
 # Hear it: lumel listen scenes/sound.scene --script scenes/sound-run.txt --out run.wav
-lumel level 1
+lumel scene 1
 start 0 1.6 8 0 -8
 player walk
 ui sound.ui

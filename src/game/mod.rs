@@ -1,4 +1,4 @@
-//! The running world: the objects of a level (or a built-in world) in slots
+//! The running world: the objects of a scene (or a built-in world) in slots
 //! with index+generation IDs, the parts that make them act, and the score.
 //! The world changes in one place only, its step (`step.rs`), which runs
 //! once per fixed step right after `Player::advance` while the clock runs
@@ -59,7 +59,7 @@
 //! `{NAME}`); `schema.rs` is the one list of events and properties that
 //! `check`, `help script` and the running game share. A `step` event comes
 //! only when a script handles it, and `hit` (physics touches) only when an
-//! `on hit` line or handler wants it, so levels without them pay nothing.
+//! `on hit` line or handler wants it, so scenes without them pay nothing.
 //! Object tracks (`moves NAME`) play in `tracks.rs`.
 //!
 //! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
@@ -74,7 +74,7 @@
 //! blends, follow, wall pull-in with hold and ease-out, see-through, look
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
-//! a half-life; pure), `body.rs` (the player's body in levels with cameras:
+//! a half-life; pure), `body.rs` (the player's body in scenes with cameras:
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
@@ -117,16 +117,16 @@ pub use attach::Link;
 pub use cameras::{Blocks, Cameras, Report};
 pub use physics::Hit;
 pub use rules::{Args, EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
-pub use scripts::{compile_level as compile_scripts, ScriptLines, DEFAULT_BUDGET as DEFAULT_SCRIPT_BUDGET};
+pub use scripts::{compile_scene_scripts as compile_scripts, ScriptLines, DEFAULT_BUDGET as DEFAULT_SCRIPT_BUDGET};
 pub use step::{advance, Event};
 pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
 use crate::collision::{boxes_meet, reach, separation, Capsule, CollideAs, Ground, Shape, Solids};
 use crate::control::{Mode, Player};
-use crate::level::{Action, Built, Level, LevelTextures, Property};
 use crate::math::{Aabb, Vec3};
 use crate::scene::{Object, Scene};
+use crate::scene_file::{Action, Built, Property, SceneFile, SceneFileTextures};
 use std::path::Path;
 
 /// Radius of the player's touch sphere around the camera, in metres.
@@ -174,7 +174,7 @@ pub struct Thing {
     /// The touch sphere was inside its box at the last step.
     touching: bool,
     /// Its `on` lines, in file order (`rules.rs`).
-    pub rules: Vec<crate::level::Rule>,
+    pub rules: Vec<crate::scene_file::Rule>,
     /// Not drawn (`visible off`); still solid and touched.
     pub hidden: bool,
     /// What `solid on` makes it collide as.
@@ -185,7 +185,7 @@ pub struct Thing {
     copies: u32,
     /// Its script file (`scripts.rs`), which its copies get too.
     script: Option<u16>,
-    /// A script (its own or the level's) has `on_touched` or `on_left`, so
+    /// A script (its own or the scene's) has `on_touched` or `on_left`, so
     /// touching it does something.
     felt: bool,
 }
@@ -371,17 +371,17 @@ pub struct Game {
     dirty: bool,
     /// Every solid object, found fast (for a walking body).
     solids: Solids,
-    /// How the player moves unless a script says otherwise (the level's `player` line).
+    /// How the player moves unless a script says otherwise (the scene's `player` line).
     mode: Mode,
     /// What the walking body touched in the last step, by slot.
     touched: Vec<u32>,
-    /// A level's cameras (`None`: the view is the player's own camera, as always).
+    /// A scene's cameras (`None`: the view is the player's own camera, as always).
     cameras: Option<Box<Cameras>>,
-    /// The player's body, drawn in a level with cameras.
+    /// The player's body, drawn in a scene with cameras.
     body: Option<body::Body>,
-    /// How the mouse turns the view (the level's `mouse` line).
-    mouse: crate::level::Mouse,
-    /// The level's `bind` and `cursor` lines.
+    /// How the mouse turns the view (the scene's `mouse` line).
+    mouse: crate::scene_file::Mouse,
+    /// The scene's `bind` and `cursor` lines.
     binds: binds::Binds,
     /// The physics bodies (`None`: the world has none and the step skips them).
     physics: Option<Box<physics::Bodies>>,
@@ -391,7 +391,7 @@ pub struct Game {
     wanted: crate::math::Vec3,
     /// Events, rules, timers, tweens and attachments (`rules.rs`).
     rules: rules::Rules,
-    /// The level's scripts (`scripts.rs`; `None`: it has none).
+    /// The scene's scripts (`scripts.rs`; `None`: it has none).
     scripts: Option<Box<scripts::Scripts>>,
     /// What scripts printed and every error, kept for `inspect` and `expect`.
     lines: ScriptLines,
@@ -411,37 +411,41 @@ pub struct Game {
 }
 
 impl Game {
-    /// The world of a level; model paths are relative to `dir`.
-    pub fn from_level(level: &Level, dir: &Path) -> Result<Game, String> {
-        Game::from_level_with(level, dir, &LevelTextures::load(level, dir))
+    /// The world of a scene; model paths are relative to `dir`.
+    pub fn from_scene_file(scene_file: &SceneFile, dir: &Path) -> Result<Game, String> {
+        Game::from_scene_file_with(scene_file, dir, &SceneFileTextures::load(scene_file, dir))
     }
 
-    /// [`Game::from_level`] with the level's images already read (`textures`, a load of `level`).
-    pub fn from_level_with(level: &Level, dir: &Path, textures: &LevelTextures) -> Result<Game, String> {
-        let programs = scripts::compile_level(level, dir)?;
-        let (scene, built) = level.build_objects_with(dir, textures)?;
+    /// [`Game::from_scene_file`] with the scene's images already read (`textures`, a load of `scene_file`).
+    pub fn from_scene_file_with(
+        scene_file: &SceneFile,
+        dir: &Path,
+        textures: &SceneFileTextures,
+    ) -> Result<Game, String> {
+        let programs = scripts::compile_scene_scripts(scene_file, dir)?;
+        let (scene, built) = scene_file.build_objects_with(dir, textures)?;
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
             solid_as: solid.unwrap_or(CollideAs::Box),
             ..Thing::new(name, at, object, &parts, &scene)
         });
         let things: Vec<Thing> = things.collect();
-        let listening = !level.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
-        let mut game = Game::new(scene, things, level.start_camera());
-        game.mode = level.mode();
-        game.mouse = level.mouse();
-        game.set_binds(level);
-        game.set_physics(level.gravity(), level.push());
-        let timers: Vec<_> = level.timers.iter().map(|t| t.value.clone()).collect();
-        let rules = level.rules.iter().map(|r| r.value.clone()).collect();
+        let listening = !scene_file.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
+        let mut game = Game::new(scene, things, scene_file.start_camera());
+        game.mode = scene_file.mode();
+        game.mouse = scene_file.mouse();
+        game.set_binds(scene_file);
+        game.set_physics(scene_file.gravity(), scene_file.push());
+        let timers: Vec<_> = scene_file.timers.iter().map(|t| t.value.clone()).collect();
+        let rules = scene_file.rules.iter().map(|r| r.value.clone()).collect();
         game.rules = rules::Rules::new(&timers, rules, listening);
-        let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::level::When::Hit));
+        let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::scene_file::When::Hit));
         (game.rules.hit_lines, game.rules.wants_hits) = (hit_lines, hit_lines);
-        game.rules.tracks = tracks::object_tracks(&level.tracks);
-        if let Some(setup) = level.camera_setup() {
+        game.rules.tracks = tracks::object_tracks(&scene_file.tracks);
+        if let Some(setup) = scene_file.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
-        game.load_scripts(level, programs);
+        game.load_scripts(scene_file, programs);
         Ok(game)
     }
 
@@ -481,7 +485,7 @@ impl Game {
             touched: Vec::new(),
             cameras: None,
             body: None,
-            mouse: crate::level::Mouse::default(),
+            mouse: crate::scene_file::Mouse::default(),
             binds: binds::Binds::default(),
             physics: None,
             drawn: Vec::new(),
@@ -501,13 +505,13 @@ impl Game {
         game
     }
 
-    /// Gives the world a level's `bind` and `cursor` lines (any world, a built one too).
-    pub fn set_binds(&mut self, level: &Level) {
-        let cursor = level.cursor.as_ref().map_or(Default::default(), |c| c.value);
-        self.binds = binds::Binds::new(level.binds.iter().map(|b| b.value.clone()).collect(), cursor);
+    /// Gives the world a scene's `bind` and `cursor` lines (any world, a built one too).
+    pub fn set_binds(&mut self, scene_file: &SceneFile) {
+        let cursor = scene_file.cursor.as_ref().map_or(Default::default(), |c| c.value);
+        self.binds = binds::Binds::new(scene_file.binds.iter().map(|b| b.value.clone()).collect(), cursor);
     }
 
-    /// Gives the world cameras (a level's, or any made in code): from now on
+    /// Gives the world cameras (a scene's, or any made in code): from now on
     /// they make the view and the player's body is drawn.
     pub fn set_cameras(&mut self, cameras: Cameras) {
         self.cameras = Some(Box::new(cameras));
@@ -521,11 +525,11 @@ impl Game {
         self.cameras.as_deref()
     }
 
-    /// Makes the camera called `name` live at the next step (blending as the level says).
+    /// Makes the camera called `name` live at the next step (blending as the scene says).
     pub fn use_camera(&mut self, name: &str) -> Result<(), String> {
         match self.cameras.as_mut().map(|c| c.ask(name)) {
             Some(true) => Ok(()),
-            Some(false) => Err(format!("there is no camera called '{name}' in this level")),
+            Some(false) => Err(format!("there is no camera called '{name}' in this scene")),
             None => Err(format!("this world has no cameras, so it can't use camera '{name}'")),
         }
     }
@@ -538,7 +542,7 @@ impl Game {
     }
 
     /// How the mouse turns the view.
-    pub fn mouse(&self) -> crate::level::Mouse {
+    pub fn mouse(&self) -> crate::scene_file::Mouse {
         self.mouse
     }
 

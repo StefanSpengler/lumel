@@ -120,7 +120,7 @@ impl Output {
     }
 
     /// Mixes from `bank` from game frame `from` on: a bigger one with every
-    /// sound and cue of the last at the same places (a new level, a changed
+    /// sound and cue of the last at the same places (a new scene, a changed
     /// file). Call it before sending events that use what is new; the device
     /// takes it after reading those events and swaps at `from`
     /// ([`Pump::set_bank_at`]).

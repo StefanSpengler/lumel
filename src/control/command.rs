@@ -1,5 +1,5 @@
 //! Commands: one line that changes something in the running game, written
-//! the same everywhere it can go. A level object runs it when touched (a
+//! the same everywhere it can go. A scene's object runs it when touched (a
 //! part), a UI button runs it (an action), a play script runs it before a
 //! frame, and an input binding runs it on a key, the wheel or the mouse
 //! (`bind`). The game carries them out (`game::Game::run`).
@@ -9,7 +9,7 @@
 //!                                              names and on/off switch at once
 //! add THING NAME PROPERTY AMOUNT...            add to a number property (a binding scales it
 //!                                              by wheel notches or mouse counts)
-//! play-track NAME                              start a level's track from its beginning
+//! play-track NAME                              start a scene's track from its beginning
 //! stop-track NAME                              stop it where it is (its values stay)
 //! set object NAME PROPERTY VALUE... [SECONDS [EASE]]   EASE: linear (default), in, out, in-out
 //! add object NAME PROPERTY AMOUNT...
@@ -26,7 +26,7 @@
 //! [`ObjectValue`] (`object_value.rs`); an object's NAME (any number of
 //! words) ends at the first word that is one of them. In an object's own
 //! lines (`on ...`, or a command touching it runs) NAME may be `self`, and
-//! in a rule whose event has a cause, `other` (`level::rules`). Camera
+//! in a rule whose event has a cause, `other` (`scene_file::rules`). Camera
 //! properties ([`CameraValue`]): fov (degrees), distance, offset RIGHT UP
 //! BACK, rotate YAW PITCH ROLL (degrees), at X Y Z, look X Y Z, smooth,
 //! collide, ease-out, hold, fade-near, target NAME|player, look-at NAME,
@@ -35,7 +35,7 @@
 //! hide LAYER... Each takes the ranges of its camera line. Numbers stay as
 //! written (degrees as degrees), so a line saves back to the same text.
 
-/// A problem with a command line: (kind, what, fix), like a level file's.
+/// A problem with a command line: (kind, what, fix), like a scene file's.
 pub type Wrong = (&'static str, String, String);
 
 fn wrong(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> Wrong {

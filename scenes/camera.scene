@@ -4,7 +4,7 @@
 # onto a plaza seen from above, and back to the shoulder at the plaza's end.
 # The hedge behind the start is see-through: the camera stands in it.
 # A run with expect lines: camera-run.txt.
-lumel level 1
+lumel scene 1
 start 0 1.601 10 0 -15
 player walk
 blend 0.5

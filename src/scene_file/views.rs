@@ -1,12 +1,12 @@
-//! How and where a level's cameras draw: the lens lines (`projection`,
+//! How and where a scene's cameras draw: the lens lines (`projection`,
 //! `ortho-size`, `near`, `far`), the screen lines (`viewport`, `show`,
 //! `order`) and layers (objects' `layer`, cameras' `hide`). This file owns
-//! the level's layer names and their bits, the checks across these lines,
+//! the scene's layer names and their bits, the checks across these lines,
 //! and their defaults in a [`super::Rig`] ([`CameraView`]).
 
-use super::camera::{CameraProp, LevelCamera};
+use super::camera::{CameraProp, SceneFileCamera};
 use super::values::{bad, Bad};
-use super::{Level, Property};
+use super::{Property, SceneFile};
 use crate::camera::{Projection, Viewport};
 use crate::scene::{Layers, MAX_LAYERS};
 
@@ -41,7 +41,7 @@ pub struct CameraView {
     pub hide_bits: Layers,
 }
 
-impl Level {
+impl SceneFile {
     /// Every layer name its objects use, each once (any case; the first
     /// spelling), in file order: name `i` is bit `i`. At most [`MAX_LAYERS`].
     pub fn layer_names(&self) -> Vec<String> {
@@ -59,14 +59,14 @@ impl Level {
     }
 }
 
-/// The bits of `wanted` among `names` (from [`Level::layer_names`]); unknown names add nothing.
+/// The bits of `wanted` among `names` (from [`SceneFile::layer_names`]); unknown names add nothing.
 pub fn layer_bits(names: &[String], wanted: &[String]) -> Layers {
     let bit = |w: &String| names.iter().position(|n| n.eq_ignore_ascii_case(w)).map_or(0, |i| 1 << i);
     wanted.iter().fold(0, |bits, w| bits | bit(w))
 }
 
-/// Camera `c`'s drawing settings; `names` are the level's layer names.
-pub fn view(c: &LevelCamera, names: &[String]) -> CameraView {
+/// Camera `c`'s drawing settings; `names` are the scene's layer names.
+pub fn view(c: &SceneFileCamera, names: &[String]) -> CameraView {
     let mut v = CameraView {
         projection: PROJECTION,
         ortho_size: ORTHO_SIZE,
@@ -98,23 +98,23 @@ pub fn view(c: &LevelCamera, names: &[String]) -> CameraView {
 /// The checks across these lines: too many layer names, a camera hiding a
 /// layer no object has, near not below far, ortho-size on a perspective
 /// camera. (line, problem, error).
-pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
-    for p in level.objects.iter().flat_map(|o| &o.properties) {
+    for p in scene_file.objects.iter().flat_map(|o| &o.properties) {
         let Property::Layer(list) = &p.value else { continue };
         for n in list {
             if !seen.iter().any(|k| k.eq_ignore_ascii_case(n)) {
                 seen.push(n);
                 if seen.len() == MAX_LAYERS + 1 {
-                    let what = format!("'{n}' is a {}th layer name, but a level can have {MAX_LAYERS}", seen.len());
+                    let what = format!("'{n}' is a {}th layer name, but a scene can have {MAX_LAYERS}", seen.len());
                     found.push((p.line, bad("too_many_layers", what, "reuse a layer name"), true));
                 }
             }
         }
     }
-    let names = level.layer_names();
-    for c in &level.cameras {
+    let names = scene_file.layer_names();
+    for c in &scene_file.cameras {
         let line = |k: &str| c.properties.iter().find(|p| p.value.keyword() == k);
         let v = view(c, &names);
         if let Some(hide) = line("hide") {

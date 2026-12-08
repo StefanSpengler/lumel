@@ -35,24 +35,24 @@ usage:
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
   lumel play SCRIPT [options]     run an input script (its format: lumel help play),
                                    check the camera path for jumps and clipping, one JSON line
-  lumel listen LEVEL.scene --out FILE.wav [--script SCRIPT]
+  lumel listen SCENE.scene --out FILE.wav [--script SCRIPT]
                                   run the script (or 5 s standing still) and write its sound
                                    to a WAV file; one JSON line with its loudness and hash
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
-  lumel check LEVEL.scene           every problem in a level file (line, what, fix), one JSON
+  lumel check SCENE.scene         every problem in a scene file (line, what, fix), one JSON
                                    line; exit code 1 if any is an error (also FILE.ui, FILE.script)
-  lumel format LEVEL.scene          rewrite a level file in the fixed order, one JSON line
+  lumel format SCENE.scene        rewrite a scene file in the fixed order, one JSON line
                                    (also FILE.ui)
   lumel help                      show this text
-  lumel help level|ui|play        every line a level file, UI file or play script can have:
+  lumel help scene|ui|play        every line a scene file, UI file or play script can have:
                                    its words, ranges and meaning
   lumel help script               the game-rules language: keywords, built-ins, events
 
 options:
   --size WxH          image size (default 1280x720)
   --camera X,Y,Z      camera position, not for bench (default: the demo's camera)
-  --camera NAME       shot and inspect: look through the level's camera NAME (default: its
-                      live camera, if the level has camera lines)
+  --camera NAME       shot and inspect: look through the scene's camera NAME (default: its
+                      live camera, if the scene has camera lines)
   --look X,Y,Z        point to look at, not for bench (default: the demo's centre)
   --frame OBJECT      point the camera at an object (index or name) from a side where
                       it is not hidden; --camera then only hints the side. Not for bench
@@ -66,14 +66,13 @@ options:
   --mute              window: no sound from the speakers (also LUMEL_MUTE=1); the game's
                       sound still runs the same
   --tolerance N       diff only: channel differences up to N (0-255) count as equal (default 3)
-  --scene NAME        the world: demo (default), stress (thousands of objects, for speed) or
-                      textured (the stress world with images); play uses the world a script
-                      names (its `world` line)
+  --scene FILE.scene  the world: a scene file (see scenes/demo.scene), or a built-in world:
+  --scene NAME        demo (default), stress (thousands of objects, for speed) or textured
+                      (the stress world with images); play uses the scene or world a script
+                      names (its `scene` or `world` line)
   --objects N         objects in the stress or textured world (default 10000)
-  --level FILE.scene    the world from a level file instead of --scene (see scenes/demo.scene);
-                      play uses the level a script names (its `level` line)
   --ui FILE.ui        also run this UI file (menus, HUD; more than once for several); a
-                      level's own `ui` lines always run
+                      scene's own `ui` lines always run
   --show SCREEN       shot, inspect and bench: show this UI screen instead of the ones shown
                       at the start (more than once for several, bottom first)
   --frames N          frames, bench only (default 120; bench always flies the world's orbit)
@@ -129,7 +128,7 @@ pub enum Command {
     Format {
         path: String,
     },
-    /// Render a run's sound offline (the level goes in `Cli::level`).
+    /// Render a run's sound offline (the scene goes in `Cli::scene_file`).
     Listen,
     /// The usage text, or with a topic (one of [`HELP_TOPICS`]) that file format's lines.
     Help {
@@ -138,13 +137,13 @@ pub enum Command {
 }
 
 /// The file formats `lumel help TOPIC` describes.
-pub const HELP_TOPICS: [&str; 4] = ["level", "ui", "play", "script"];
+pub const HELP_TOPICS: [&str; 4] = ["scene", "ui", "play", "script"];
 
 /// What `lumel help` prints: the usage, or every line of one file format,
 /// from the tables next to each parser.
 pub fn help_text(topic: Option<&str>) -> String {
     match topic {
-        Some("level") => lumel::level::help::text(),
+        Some("scene") => lumel::scene_file::help::text(),
         Some("ui") => lumel::ui::help::text(),
         Some("play") => lumel::control::help::text(),
         Some("script") => lumel::script::help::text(),
@@ -167,16 +166,16 @@ pub enum Backend {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cli {
     pub command: Command,
-    /// The world to show (`--scene`, `--objects`).
+    /// The built-in world to show (`--scene NAME`, `--objects`).
     pub world: World,
-    /// A level file to show instead of a built-in world (`--level`).
-    pub level: Option<String>,
-    /// `--scene` was given (even `--scene demo`).
+    /// A scene file to show instead of a built-in world (`--scene FILE.scene`).
+    pub scene_file: Option<String>,
+    /// `--scene` named a built-in world (even `--scene demo`).
     pub scene_given: bool,
     pub width: usize,
     pub height: usize,
     pub camera: Option<Vec3>,
-    /// `--camera NAME`: a level's camera to look through.
+    /// `--camera NAME`: a scene's camera to look through.
     pub camera_name: Option<String>,
     pub look: Option<Vec3>,
     pub time: f32,
@@ -210,7 +209,7 @@ pub struct Cli {
     pub vsync: bool,
     /// Window: close after this many seconds and print a report.
     pub seconds: Option<f32>,
-    /// UI files to run besides the level's (`--ui`).
+    /// UI files to run besides the scene's (`--ui`).
     pub ui: Vec<String>,
     /// UI screens to show on top (`--show`).
     pub show: Vec<String>,
@@ -246,7 +245,7 @@ impl Default for Cli {
         Self {
             command: Command::Window,
             world: World::Demo,
-            level: None,
+            scene_file: None,
             scene_given: false,
             width: 1280,
             height: 720,
@@ -323,13 +322,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "help" if no_command_yet => cli.command = Command::Help { topic: None },
             "listen" if no_command_yet => {
                 cli.command = Command::Listen;
-                cli.level = Some(value("listen")?);
+                cli.scene_file = Some(value("listen")?);
             }
             "--script" => cli.script = Some(value("--script")?),
             "--mute" => cli.mute = true,
             "--help" | "-h" => return Ok(Cli { command: Command::Help { topic: None }, ..Cli::default() }),
             "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
-            // A position has commas; anything else names one of the level's cameras.
+            // A position has commas; anything else names one of the scene's cameras.
             "--camera" => match value("--camera")? {
                 v if v.contains(',') => cli.camera = Some(parse_vec3(&v)?),
                 name => cli.camera_name = Some(name),
@@ -345,18 +344,24 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.threads = Some(n);
             }
             "--obj" => cli.obj = Some(value("--obj")?),
-            "--level" => cli.level = Some(value("--level")?),
             "--ui" => cli.ui.push(value("--ui")?),
             "--show" => cli.show.push(value("--show")?),
-            "--scene" => {
-                cli.scene_given = true;
-                (stress, textured) = match value("--scene")?.as_str() {
-                    "demo" => (false, false),
-                    "stress" => (true, false),
-                    "textured" => (true, true),
-                    other => return Err(format!("--scene needs demo, stress or textured, got '{other}'")),
+            // A path ending in .scene is a scene file; anything else names a built-in world.
+            "--scene" => match value("--scene")? {
+                file if file.to_ascii_lowercase().ends_with(".scene") => cli.scene_file = Some(file),
+                name => {
+                    cli.scene_given = true;
+                    (stress, textured) = match name.as_str() {
+                        "demo" => (false, false),
+                        "stress" => (true, false),
+                        "textured" => (true, true),
+                        other => return Err(format!(
+                            "--scene needs a FILE.scene or a built-in world (demo, stress, textured), got '{other}' \
+                                 (a scene file's name must end in .scene)"
+                        )),
+                    }
                 }
-            }
+            },
             "--objects" => {
                 let n = parse_count(&value("--objects")?, "--objects")?;
                 if n > MAX_OBJECTS {
@@ -459,19 +464,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     let window = cli.command == Command::Window;
     let with_world = "only works with shot, bench, inspect, doctor, play and the window";
-    let level_file_command = matches!(cli.command, Command::Check { .. } | Command::Format { .. });
-    if cli.scene_given && level_file_command {
+    let file_command = matches!(cli.command, Command::Check { .. } | Command::Format { .. });
+    if cli.scene_given && file_command {
         return Err(format!("--scene {with_world}"));
     }
-    if cli.level.is_some() {
-        if level_file_command || matches!(cli.command, Command::Diff { .. }) {
-            return Err(format!("--level {with_world}"));
+    if cli.scene_file.is_some() {
+        if file_command || matches!(cli.command, Command::Diff { .. }) {
+            return Err(format!("--scene {with_world}"));
         }
         if cli.scene_given {
-            return Err("--level and --scene both choose the world; use one of them".into());
+            return Err("--scene names the world once: a scene file or a built-in, not both".into());
         }
         if cli.obj.is_some() {
-            return Err("--obj only works with the demo world; put 'shape model FILE.obj' in the level instead".into());
+            return Err("--obj only works with the demo world; put 'shape model FILE.obj' in the scene instead".into());
         }
     }
     if stress {
@@ -497,7 +502,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if !window && (!cli.vsync || cli.seconds.is_some()) {
         return Err("--no-vsync and --seconds only work with the window".into());
     }
-    if !cli.ui.is_empty() && (level_file_command || matches!(cli.command, Command::Diff { .. })) {
+    if !cli.ui.is_empty() && (file_command || matches!(cli.command, Command::Diff { .. })) {
         return Err(format!("--ui {with_world}"));
     }
     if !cli.show.is_empty() && !matches!(cli.command, Command::Shot { .. } | Command::Inspect | Command::Bench) {
@@ -508,10 +513,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     if let Some(name) = &cli.camera_name {
         if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) {
-            return Err(format!("--camera {name} (a level's camera) only works with shot and inspect"));
+            return Err(format!("--camera {name} (a scene's camera) only works with shot and inspect"));
         }
-        if cli.level.is_none() || cli.frame.is_some() || cli.look.is_some() {
-            return Err(format!("--camera {name} needs --level, and no --frame or --look"));
+        if cli.scene_file.is_none() || cli.frame.is_some() || cli.look.is_some() {
+            return Err(format!("--camera {name} needs --scene FILE.scene, and no --frame or --look"));
         }
     }
     if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
@@ -598,14 +603,15 @@ mod tests {
     }
 
     #[test]
-    fn camera_takes_a_position_or_a_levels_camera_name() {
-        let cli = parse_str("shot out.png --level a.scene --camera room").unwrap();
+    fn camera_takes_a_position_or_a_scenes_camera_name() {
+        let cli = parse_str("shot out.png --scene a.scene --camera room").unwrap();
         assert_eq!((cli.camera, cli.camera_name.as_deref()), (None, Some("room")));
-        assert!(parse_str("inspect --level a.scene --camera room").is_ok());
+        assert!(parse_str("inspect --scene a.scene --camera room").is_ok());
         for (bad, wanted) in [
             ("play run.txt --camera room", "only works with shot and inspect"),
-            ("shot out.png --camera room", "needs --level"),
-            ("shot out.png --level a.scene --camera room --look 0,0,0", "no --frame or --look"),
+            ("shot out.png --camera room", "needs --scene FILE.scene"),
+            ("shot out.png --scene stress --camera room", "needs --scene FILE.scene"),
+            ("shot out.png --scene a.scene --camera room --look 0,0,0", "no --frame or --look"),
         ] {
             assert!(parse_str(bad).unwrap_err().contains(wanted), "{bad}");
         }
@@ -653,8 +659,8 @@ mod tests {
             let text = help_text(Some(topic));
             assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
         }
-        assert!(parse_str("help sky").unwrap_err().contains("help needs level, ui, play, script, got 'sky'"));
-        assert!(parse_str("help level ui").unwrap_err().contains("unknown argument 'ui'"));
+        assert!(parse_str("help sky").unwrap_err().contains("help needs scene, ui, play, script, got 'sky'"));
+        assert!(parse_str("help scene ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
     }
 
@@ -718,8 +724,10 @@ mod tests {
         assert_eq!(cli.world, World::Stress { objects: 500 }, "in any order");
         let cli = parse_str("bench --scene textured --objects 70").unwrap();
         assert_eq!(cli.world, World::Textured { objects: 70 });
+        assert_eq!(parse_str("--scene stress --scene demo").unwrap().world, World::Demo, "the last built-in wins");
         for (args, wanted) in [
-            ("--scene city", "demo, stress or textured"),
+            ("--scene city", "--scene needs a FILE.scene or a built-in world (demo, stress, textured), got 'city'"),
+            ("--scene city.txt", "must end in .scene"),
             ("bench --objects 5", "only works with --scene stress"),
             ("--scene stress --objects 0", "above 0"),
             ("--scene stress --objects 2000000", "limited to"),
@@ -732,24 +740,32 @@ mod tests {
     }
 
     #[test]
-    fn level_files_and_their_commands() {
-        let cli = parse_str("shot x.png --level scenes/coins.scene").unwrap();
-        assert_eq!((cli.level.as_deref(), cli.world), (Some("scenes/coins.scene"), World::Demo));
+    fn scene_files_and_their_commands() {
+        let cli = parse_str("shot x.png --scene scenes/coins.scene").unwrap();
+        assert_eq!(
+            (cli.scene_file.as_deref(), cli.world, cli.scene_given),
+            (Some("scenes/coins.scene"), World::Demo, false)
+        );
+        let cli = parse_str("shot x.png --scene My.SCENE").unwrap();
+        assert_eq!(cli.scene_file.as_deref(), Some("My.SCENE"), "the ending in any case");
+        let cli = parse_str("listen a.scene --out a.wav").unwrap();
+        assert_eq!((cli.command, cli.scene_file.as_deref()), (Command::Listen, Some("a.scene")));
         assert_eq!(parse_str("check a.scene").unwrap().command, Command::Check { path: "a.scene".into() });
         assert_eq!(parse_str("format a.scene").unwrap().command, Command::Format { path: "a.scene".into() });
         for (args, wanted) in [
-            ("--level a.scene --scene demo", "use one of them"),
-            ("bench --scene stress --level a.scene", "use one of them"),
-            ("shot x.png --level a.scene --obj m.obj", "put 'shape model FILE.obj' in the level"),
-            ("check a.scene --level b.scene", "--level only works with shot"),
-            ("diff a.png b.png --level b.scene", "--level only works with shot"),
+            ("--scene a.scene --scene demo", "a scene file or a built-in, not both"),
+            ("bench --scene stress --scene a.scene", "a scene file or a built-in, not both"),
+            ("shot x.png --scene a.scene --obj m.obj", "put 'shape model FILE.obj' in the scene"),
+            ("check a.scene --scene b.scene", "--scene only works with shot"),
+            ("diff a.png b.png --scene b.scene", "--scene only works with shot"),
             ("format a.scene --scene demo", "--scene only works with shot"),
+            ("shot x.png --scene a.scene --objects 5", "only works with --scene stress"),
             ("check", "check needs a value"),
         ] {
             let err = parse_str(args).unwrap_err();
             assert!(err.contains(wanted), "{args}: {err}");
         }
-        assert!(parse_str("diff a.png b.png --scene demo").is_ok(), "as before levels came");
+        assert!(parse_str("diff a.png b.png --scene demo").is_ok(), "as before scene files came");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The player's body as cameras show it: in a level with `camera` lines the
+//! The player's body as cameras show it: in a scene with `camera` lines the
 //! player is drawn, an upright stretched ball the size of the walking
 //! capsule, standing where the eyes are. It is the last object of the drawn
 //! scene, named "player", never solid and never touched. It is hidden while
@@ -35,7 +35,7 @@ impl Body {
 
 impl Game {
     /// Stands the player's body with its eyes at `eyes` (the window does this
-    /// for every frame, between steps). Nothing happens in a level without cameras.
+    /// for every frame, between steps). Nothing happens in a scene without cameras.
     pub fn place_body(&mut self, eyes: Vec3) {
         let Some(body) = &mut self.body else { return };
         body.object.position = Body::center(eyes);

@@ -43,7 +43,7 @@ fn every_fly_script_plays_byte_for_byte_as_before() {
 
 /// Every flying script in `scenes/` (no `mode walk` line) must be in [`SCRIPTS`].
 #[test]
-fn every_play_script_in_levels_is_pinned() {
+fn every_play_script_in_scenes_is_pinned() {
     for entry in std::fs::read_dir("scenes").unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap_or_default();

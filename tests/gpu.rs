@@ -174,7 +174,7 @@ fn flat_image(w: u32, h: u32, rgb: [u8; 3]) -> Arc<Texture> {
 
 #[test]
 fn another_list_of_images_on_the_same_renderer_draws_like_a_fresh_one() {
-    // The window keeps its renderer when a level reloads with changed images.
+    // The window keeps its renderer when a scene reloads with changed images.
     let (mut scene, camera) = close_up();
     let mut reused = open(settings(View::Lit, false), false);
     reused.render(&scene, &camera, TIME).unwrap();
@@ -219,11 +219,11 @@ fn two_objects_in_the_same_place_show_the_same_one_on_both() {
     // Equal depths: the first drawn wins, so both renderers must draw in one order.
     for (first, second) in [("texture bricks.png", "color 0 1 0"), ("color 0 1 0", "texture bricks.png")] {
         let text = format!(
-            "lumel level 1\nobject a\n  shape box\n  at 0 1 0\n  {first}\nobject b\n  shape box\n  at 0 1 0\n  {second}\n"
+            "lumel scene 1\nobject a\n  shape box\n  at 0 1 0\n  {first}\nobject b\n  shape box\n  at 0 1 0\n  {second}\n"
         );
-        let (level, problems) = lumel::level::parse(&text);
+        let (scene_file, problems) = lumel::scene_file::parse(&text);
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-        let scene = level.build(std::path::Path::new("scenes")).unwrap();
+        let scene = scene_file.build(std::path::Path::new("scenes")).unwrap();
         let camera = Camera::new(Vec3::new(1.5, 2.5, 4.0)).looking_at(Vec3::new(0.0, 1.0, 0.0));
         let s = settings(View::Lit, false);
         let mut gpu = open(s, false);
@@ -272,8 +272,8 @@ fn textured_views_match_the_cpu_on_warp() {
 fn physics_bodies_match_the_cpu_between_steps_and_move_on_the_card() {
     use lumel::control::{Input, Player};
     use lumel::game::{advance, Game};
-    let (level, _) = lumel::level::read("scenes/physics.scene").unwrap();
-    let mut game = Game::from_level(&level, std::path::Path::new("scenes")).unwrap();
+    let (scene_file, _) = lumel::scene_file::read("scenes/physics.scene").unwrap();
+    let mut game = Game::from_scene_file(&scene_file, std::path::Path::new("scenes")).unwrap();
     let camera = Camera::new(Vec3::new(-1.0, 3.0, 4.0)).looking_at(Vec3::new(-1.0, 1.5, -3.5));
     let mut player = Player::new(camera, 0.0, false);
     let mut gpu = open(settings(View::Lit, false), false);
@@ -302,11 +302,11 @@ fn a_body_turning_in_place_turns_on_the_card() {
     use lumel::control::{Input, Player};
     use lumel::game::{advance, Game};
     // No gravity: the crate stays where it is and only turns (its place on the card must still update).
-    let text = "lumel level 1\nstart 0 1 4 look 0 1 0\ngravity 0 0 0\nobject crate\n  shape box\n  at 0 1 0\n  \
+    let text = "lumel scene 1\nstart 0 1 4 look 0 1 0\ngravity 0 0 0\nobject crate\n  shape box\n  at 0 1 0\n  \
                 spin 0 2 0.5\n  body\n";
-    let level = lumel::level::parse(text).0;
-    let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-    let camera = level.start_camera();
+    let scene_file = lumel::scene_file::parse(text).0;
+    let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+    let camera = scene_file.start_camera();
     let mut player = Player::new(camera, 0.0, false);
     let mut gpu = open(settings(View::Lit, false), false);
     let mut pictures = Vec::new();
@@ -329,12 +329,12 @@ fn a_body_turning_in_place_turns_on_the_card() {
 #[test]
 fn sliding_objects_match_the_cpu_and_move_on_the_card() {
     // Movers going back and forth, spinning too, seen while they move (culling picks their slid places).
-    let text = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject lift\n  shape box\n  at -2 0.5 0\n  mover -2 3 0 1.5\n  \
+    let text = "lumel scene 1\nstart 0 2 7 look 0 1 0\nobject lift\n  shape box\n  at -2 0.5 0\n  mover -2 3 0 1.5\n  \
         spin 0 1 0\nobject runner\n  shape ball\n  at -4 1 -2\n  size 0.6\n  mover 4 1 -2 2\n  color 0.9 0.2 0.1\n\
         object floor\n  shape grid 20 8\n  checker 0.8 0.8 0.8 0.2 0.2 0.2 1\n";
-    let level = lumel::level::parse(text).0;
-    let scene = level.build(std::path::Path::new(".")).unwrap();
-    let camera = level.start_camera();
+    let scene_file = lumel::scene_file::parse(text).0;
+    let scene = scene_file.build(std::path::Path::new(".")).unwrap();
+    let camera = scene_file.start_camera();
     let mut pictures = Vec::new();
     for time in [0.4, 1.3] {
         let mut cpu = Renderer::with_settings(W, H, settings(View::Lit, false));
@@ -355,11 +355,11 @@ fn a_rolled_camera_matches_the_cpu_and_tilts_the_picture() {
     // Roll goes into the view only (camera::Camera::view and ray_basis): sky, shadows and culling follow it.
     let world = World::Demo;
     let scene = world.build(None);
-    let level = world.default_camera();
+    let start = world.default_camera();
     let s = settings(View::Lit, false);
     let mut pictures = Vec::new();
     for roll in [0.0, 0.35, -1.2] {
-        let camera = Camera { roll, ..level };
+        let camera = Camera { roll, ..start };
         let mut cpu = Renderer::with_settings(W, H, s);
         cpu.render(&scene, &camera, TIME);
         let mut gpu = open(s, false);
@@ -376,12 +376,12 @@ fn a_rolled_camera_matches_the_cpu_and_tilts_the_picture() {
 
 #[test]
 fn a_new_scene_on_the_same_renderer_draws_like_a_fresh_one() {
-    // The window keeps its renderer when a level reloads: fewer and different meshes.
-    let small = "lumel level 1\nstart 0 2 7 look 0 1 0\nobject floor\n  shape grid 30 20\n\
+    // The window keeps its renderer when a scene reloads: fewer and different meshes.
+    let small = "lumel scene 1\nstart 0 2 7 look 0 1 0\nobject floor\n  shape grid 30 20\n\
         object ball\n  shape ball\n  at 1 1 0\n";
-    let level = lumel::level::parse(small).0;
-    let b = level.build(std::path::Path::new(".")).unwrap();
-    let camera = level.start_camera();
+    let scene_file = lumel::scene_file::parse(small).0;
+    let b = scene_file.build(std::path::Path::new(".")).unwrap();
+    let camera = scene_file.start_camera();
     let mut reused = open(settings(View::Lit, false), false);
     gpu_picture(World::Demo, &mut reused);
     reused.render(&b, &camera, TIME).unwrap();
@@ -389,8 +389,8 @@ fn a_new_scene_on_the_same_renderer_draws_like_a_fresh_one() {
     fresh.render(&b, &camera, TIME).unwrap();
     assert!(reused.pixels().unwrap() == fresh.pixels().unwrap(), "the old scene's meshes stayed on the card");
     // As many meshes as before, one of them different: a smaller floor.
-    let level = lumel::level::parse(&small.replace("grid 30 20", "grid 6 20")).0;
-    let c = level.build(std::path::Path::new(".")).unwrap();
+    let scene_file = lumel::scene_file::parse(&small.replace("grid 30 20", "grid 6 20")).0;
+    let c = scene_file.build(std::path::Path::new(".")).unwrap();
     reused.render(&c, &camera, TIME).unwrap();
     let mut fresh = open(settings(View::Lit, false), false);
     fresh.render(&c, &camera, TIME).unwrap();

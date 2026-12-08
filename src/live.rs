@@ -1,33 +1,33 @@
-//! Live reload of a level file for the window. The window asks about twice a
-//! second ([`LevelWatch::check`]); only the file's change time is looked at
+//! Live reload of a scene file for the window. The window asks about twice a
+//! second ([`SceneFileWatch::check`]); only the file's change time is looked at
 //! unless it changed. A file that reads without errors replaces the world as
 //! a fresh load: the camera and the clock stay, the score starts again, so
 //! the result is exactly a fresh world started at that camera and clock. A
 //! broken file keeps the old world and its first error until it is fixed.
 //! The clock is never read here: the window decides when to look.
 //!
-//! Each look also reads again the level's images that changed
-//! ([`LevelTextures::refresh`]: a half-written image keeps the old texture
+//! Each look also reads again the scene's images that changed
+//! ([`SceneFileTextures::refresh`]: a half-written image keeps the old texture
 //! and is tried again next look), and a reload keeps the textures whose
 //! files didn't change. The world itself never depends on them.
 //!
-//! The watch also keeps the text of the level running now: a recording
-//! starts from a fresh load of it ([`LevelWatch::fresh`]), and one that a
-//! reload ends gets a copy of it to replay in ([`keep_level_copy`]).
+//! The watch also keeps the text of the scene running now: a recording
+//! starts from a fresh load of it ([`SceneFileWatch::fresh`]), and one that a
+//! reload ends gets a copy of it to replay in ([`keep_scene_copy`]).
 //!
 //! In the window: a reload keeps the camera and clock
 //! (`Player::restart_clock`) and resets the score, exactly a fresh world
 //! started there (tested); a broken file puts its first error in the title
 //! until fixed. A reload ends a recording: it is saved pointing at a copy of
-//! the old level text, NAME-rec-N.scene next to the level, so it still replays;
-//! the title says where. R in a level starts a recording from a fresh load of
-//! the running level's text (which also refreshes the fingerprint with the
+//! the old scene text, NAME-rec-N.scene next to the scene file, so it still replays;
+//! the title says where. R in a scene starts a recording from a fresh load of
+//! the running scene's text (which also refreshes the fingerprint with the
 //! models as they are now) at the current camera and clock, as `play`
 //! starts. The copies are git-ignored (`*-rec-N.scene`). Images read again go
 //! into the game with `Game::set_textures`, and the card re-uploads them.
-//! Each image file is read once per start or reload: `level::read_with_images`,
-//! `Game::from_level_with` and `Level::fingerprint_with` share it
-//! (`level::image_reads` counts reads; a test here checks it). (binary only)
+//! Each image file is read once per start or reload: `scene_file::read_with_images`,
+//! `Game::from_scene_file_with` and `SceneFile::fingerprint_with` share it
+//! (`scene_file::image_reads` counts reads; a test here checks it). (binary only)
 //!
 //! Script files are watched too: a saved `.script` that reads without errors
 //! starts its scripts over in the running world (`Game::reload_script`:
@@ -38,46 +38,46 @@
 
 use lumel::control::Player;
 use lumel::game::Game;
-use lumel::level::{Level, LevelTextures};
+use lumel::scene_file::{SceneFile, SceneFileTextures};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// A level file the window runs, and what it last saw of it.
-pub struct LevelWatch {
+/// A scene file the window runs, and what it last saw of it.
+pub struct SceneFileWatch {
     path: String,
     modified: Option<SystemTime>,
-    /// The text of the level running now (what the world was loaded from).
+    /// The text of the scene running now (what the world was loaded from).
     text: String,
     /// Its fingerprint (recordings store it).
     pub fingerprint: u64,
     /// The file's first error while it is broken (the window title shows it).
     pub error: Option<String>,
-    /// The images of the level running now, kept current by [`LevelWatch::check`].
-    pub textures: LevelTextures,
+    /// The images of the scene running now, kept current by [`SceneFileWatch::check`].
+    pub textures: SceneFileTextures,
     /// The running world's script files and when each last changed (filled at the first look).
     scripts: Vec<(PathBuf, Option<SystemTime>)>,
-    /// [`LevelWatch::error`] is a script's (a fixed script clears it).
+    /// [`SceneFileWatch::error`] is a script's (a fixed script clears it).
     script_broken: bool,
 }
 
-impl LevelWatch {
-    /// Watches `path`, whose level is running now with the images `textures`
+impl SceneFileWatch {
+    /// Watches `path`, whose scene is running now with the images `textures`
     /// (read once with the world; `None` reads them here).
-    pub fn new(path: &str, textures: Option<LevelTextures>) -> Result<LevelWatch, String> {
+    pub fn new(path: &str, textures: Option<SceneFileTextures>) -> Result<SceneFileWatch, String> {
         let modified = modified(path);
-        let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
-        let level = lumel::level::parse(&text).0;
-        let textures = textures.unwrap_or_else(|| LevelTextures::load(&level, dir(path)));
-        let fingerprint = lumel::ui::level_fingerprint(&level, dir(path), &textures);
+        let text = std::fs::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
+        let scene_file = lumel::scene_file::parse(&text).0;
+        let textures = textures.unwrap_or_else(|| SceneFileTextures::load(&scene_file, dir(path)));
+        let fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(path), &textures);
         let (scripts, script_broken) = (Vec::new(), false);
         let path = path.to_string();
-        Ok(LevelWatch { path, modified, text, fingerprint, error: None, textures, scripts, script_broken })
+        Ok(SceneFileWatch { path, modified, text, fingerprint, error: None, textures, scripts, script_broken })
     }
 
     /// Reloads each of `game`'s scripts whose file changed since the last
     /// look (the first look only notes the times): a file without errors
     /// starts its scripts over in the running world; a broken one keeps the
-    /// old script and puts its first error in [`LevelWatch::error`] until fixed.
+    /// old script and puts its first error in [`SceneFileWatch::error`] until fixed.
     fn check_scripts(&mut self, game: &mut Game) {
         let files: Vec<PathBuf> = game.script_files().into_iter().map(|(_, full)| full.to_path_buf()).collect();
         if self.scripts.len() != files.len() || self.scripts.iter().zip(&files).any(|(s, f)| s.0 != *f) {
@@ -99,9 +99,9 @@ impl LevelWatch {
                     if std::mem::take(&mut self.script_broken) {
                         self.error = None;
                     }
-                    if let Ok(level) = level_of(&self.path, &self.text) {
+                    if let Ok(scene_file) = scene_file_of(&self.path, &self.text) {
                         // Recordings from now on know the new script.
-                        self.fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &self.textures);
+                        self.fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(&self.path), &self.textures);
                     }
                 }
                 Err(e) => {
@@ -112,25 +112,25 @@ impl LevelWatch {
         }
     }
 
-    /// The level file, as given.
+    /// The scene file, as given.
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// A fresh world of the level running now (not of the file, which may
+    /// A fresh world of the scene running now (not of the file, which may
     /// have changed since), and its fingerprint with the models as they are now.
     /// Its images are the watch's: none is read again.
     pub fn fresh(&mut self) -> Result<Game, String> {
-        let level = level_of(&self.path, &self.text)?;
-        let game = game_of(&self.path, &level, &self.textures)?;
-        self.fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &self.textures);
+        let scene_file = scene_file_of(&self.path, &self.text)?;
+        let game = game_of(&self.path, &scene_file, &self.textures)?;
+        self.fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(&self.path), &self.textures);
         Ok(game)
     }
 
-    /// Reads again the level's images that changed, then, if the file changed
+    /// Reads again the scene's images that changed, then, if the file changed
     /// since the last look and reads without errors, `game` becomes a fresh
     /// load of it and the player's clock restarts from its time (so it equals
-    /// a new player there). Returns the text of the level it replaced if it reloaded.
+    /// a new player there). Returns the text of the scene it replaced if it reloaded.
     pub fn check(&mut self, game: &mut Game, player: &mut Player) -> Option<String> {
         if self.textures.refresh(dir(&self.path)) {
             // The renderers notice the new list and upload it again.
@@ -143,22 +143,22 @@ impl LevelWatch {
         }
         self.modified = now;
         let loaded = std::fs::read_to_string(&self.path)
-            .map_err(|e| format!("can't read level {}: {e}", self.path))
-            .and_then(|text| level_of(&self.path, &text).map(|level| (text, level)))
-            .and_then(|(text, level)| {
+            .map_err(|e| format!("can't read scene {}: {e}", self.path))
+            .and_then(|text| scene_file_of(&self.path, &text).map(|scene_file| (text, scene_file)))
+            .and_then(|(text, scene_file)| {
                 // Each image is read once; one half-written right now keeps its old texture.
-                let textures = LevelTextures::load_keeping(&level, dir(&self.path), &self.textures);
-                game_of(&self.path, &level, &textures).map(|fresh| (text, level, textures, fresh))
+                let textures = SceneFileTextures::load_keeping(&scene_file, dir(&self.path), &self.textures);
+                game_of(&self.path, &scene_file, &textures).map(|fresh| (text, scene_file, textures, fresh))
             });
         match loaded {
-            Ok((text, level, textures, fresh)) => {
+            Ok((text, scene_file, textures, fresh)) => {
                 *game = fresh;
                 player.restart_clock();
                 // Its slots are the old world's: what it stood on is something else now.
                 player.walker.forget_world();
-                // An old camera's look limits; the new level's cameras set their own.
+                // An old camera's look limits; the new scene's cameras set their own.
                 player.pitch_limits = [-lumel::control::MAX_PITCH, lumel::control::MAX_PITCH];
-                let fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &textures);
+                let fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(&self.path), &textures);
                 (self.fingerprint, self.error, self.script_broken) = (fingerprint, None, false);
                 self.textures = textures;
                 // The fresh world read its scripts as they are now: the next look notes their times.
@@ -187,26 +187,26 @@ fn dir(path: &str) -> &Path {
     Path::new(path).parent().unwrap_or(Path::new(""))
 }
 
-/// The level `text` (from the file at `path`), or its first error.
-fn level_of(path: &str, text: &str) -> Result<Level, String> {
-    let (level, problems) = lumel::level::parse(text);
+/// The scene file `text` (from the file at `path`), or its first error.
+fn scene_file_of(path: &str, text: &str) -> Result<SceneFile, String> {
+    let (scene_file, problems) = lumel::scene_file::parse(text);
     match problems.iter().find(|p| p.error) {
         Some(first) => Err(format!("{path} {first}")),
-        None => Ok(level),
+        None => Ok(scene_file),
     }
 }
 
-/// The world of `level` (from the file at `path`) wearing `textures`.
-fn game_of(path: &str, level: &Level, textures: &LevelTextures) -> Result<Game, String> {
-    Game::from_level_with(level, dir(path), textures).map_err(|e| format!("{path} {e}"))
+/// The world of `scene_file` (from the file at `path`) wearing `textures`.
+fn game_of(path: &str, scene_file: &SceneFile, textures: &SceneFileTextures) -> Result<Game, String> {
+    Game::from_scene_file_with(scene_file, dir(path), textures).map_err(|e| format!("{path} {e}"))
 }
 
-/// Saves `text` (a level that was replaced) next to the level file at
+/// Saves `text` (a scene that was replaced) next to the scene file at
 /// `path`, as NAME-rec-N.scene with the first free N, so a recording made in it
 /// can still be replayed there (models load from the same folder). Returns
 /// the copy's path, written the way `path` is.
-pub fn keep_level_copy(path: &str, text: &str) -> Result<String, String> {
-    let stem = Path::new(path).file_stem().map_or("level".into(), |s| s.to_string_lossy());
+pub fn keep_scene_copy(path: &str, text: &str) -> Result<String, String> {
+    let stem = Path::new(path).file_stem().map_or("scene".into(), |s| s.to_string_lossy());
     for n in 1.. {
         let copy = dir(path).join(format!("{stem}-rec-{n}.scene"));
         if !copy.exists() {
@@ -225,20 +225,20 @@ mod tests {
     use lumel::render::RenderSettings;
     use std::time::Duration;
 
-    const BEFORE: &str = "lumel level 1\nstart 0 1 8 0 0\nobject coin\n  shape box\n  at 0 1 4\n  size 0.5\n  \
+    const BEFORE: &str = "lumel scene 1\nstart 0 1 8 0 0\nobject coin\n  shape box\n  at 0 1 4\n  size 0.5\n  \
         collectible\nobject lift\n  shape box\n  at 3 1 0\n  mover 3 4 0 2\n";
-    const AFTER: &str = "lumel level 1\nstart 0 1 8 0 0\nobject coin\n  shape box\n  at 0 1 2\n  size 0.5\n  \
+    const AFTER: &str = "lumel scene 1\nstart 0 1 8 0 0\nobject coin\n  shape box\n  at 0 1 2\n  size 0.5\n  \
         collectible\nobject coin 2\n  shape box\n  at 0 1 -1\n  size 0.5\n  collectible\nobject maker\n  \
         at 0 1 -3\n  spawner 0.5 2 copy\nobject copy\n  shape box\n  size 0.5\n  collectible\n  template\n";
 
-    /// A level file in its own folder under the system's temp folder.
+    /// A scene file in its own folder under the system's temp folder.
     struct File(std::path::PathBuf);
 
     impl File {
         fn new(name: &str, text: &str) -> File {
             let dir = std::env::temp_dir().join(format!("lumel-live-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
-            let file = File(dir.join("level.scene"));
+            let file = File(dir.join("world.scene"));
             std::fs::write(&file.0, text).unwrap();
             file
         }
@@ -261,12 +261,12 @@ mod tests {
         }
     }
 
-    /// Starts as the window does: the level's images are read once, for the checks, the world and the watch.
-    fn start(file: &File) -> (Game, Player, LevelWatch) {
-        let (level, _, textures) = lumel::level::read_with_images(file.path()).unwrap();
-        let game = Game::from_level_with(&level, dir(file.path()), &textures).unwrap();
-        let watch = LevelWatch::new(file.path(), Some(textures)).unwrap();
-        (game, Player::new(level.start_camera(), 1.0, false), watch)
+    /// Starts as the window does: the scene's images are read once, for the checks, the world and the watch.
+    fn start(file: &File) -> (Game, Player, SceneFileWatch) {
+        let (scene_file, _, textures) = lumel::scene_file::read_with_images(file.path()).unwrap();
+        let game = Game::from_scene_file_with(&scene_file, dir(file.path()), &textures).unwrap();
+        let watch = SceneFileWatch::new(file.path(), Some(textures)).unwrap();
+        (game, Player::new(scene_file.start_camera(), 1.0, false), watch)
     }
 
     fn run(game: &mut Game, player: &mut Player, steps: usize) {
@@ -286,11 +286,11 @@ mod tests {
         assert_eq!(watch.check(&mut game, &mut player).as_deref(), Some(BEFORE), "it reloaded");
         assert!(watch.error.is_none());
         assert_eq!(game.score(), 0, "the score starts again");
-        let fresh_level = lumel::level::parse(AFTER).0;
-        let mut fresh = Game::from_level(&fresh_level, Path::new("")).unwrap();
+        let fresh_file = lumel::scene_file::parse(AFTER).0;
+        let mut fresh = Game::from_scene_file(&fresh_file, Path::new("")).unwrap();
         let mut fresh_player = Player::new(player.camera, player.time(), player.paused);
         assert_eq!(player, fresh_player, "camera and clock kept");
-        assert_eq!(watch.fingerprint, fresh_level.fingerprint(Path::new("")));
+        assert_eq!(watch.fingerprint, fresh_file.fingerprint(Path::new("")));
         for step in 0..200 {
             run(&mut game, &mut player, 1);
             run(&mut fresh, &mut fresh_player, 1);
@@ -304,7 +304,7 @@ mod tests {
         // Standing on a spinning platform; the reload moves it up and away.
         let spinner = |at: &str| {
             format!(
-                "lumel level 1\nstart 0 1.651 0 0 0\nplayer walk\nobject spinner\n  shape box\n  at {at}\n  \
+                "lumel scene 1\nstart 0 1.651 0 0 0\nplayer walk\nobject spinner\n  shape box\n  at {at}\n  \
                  size 3 0.5 3\n  spin 0 90 0\nobject floor\n  shape box\n  at 0 -1.5 0\n  size 40 1 40\n"
             )
         };
@@ -326,20 +326,20 @@ mod tests {
 
     #[test]
     fn a_reload_moves_viewports_and_changes_lenses_and_hidden_layers() {
-        let level = |viewport: &str, projection: &str, hide: &str| {
+        let scene = |viewport: &str, projection: &str, hide: &str| {
             format!(
-                "lumel level 1\nstart 0 1.6 8 0 0\ncamera main\n  mode orbit\n  priority 1\ncamera map\n  \
+                "lumel scene 1\nstart 0 1.6 8 0 0\ncamera main\n  mode orbit\n  priority 1\ncamera map\n  \
                  mode top-down\n  projection {projection}\n  viewport {viewport}\n  show on\n  hide {hide}\n\
                  object roof\n  shape box\n  layer roof\nobject tree\n  shape ball\n  at 3 0 0\n  layer plants\n"
             )
         };
-        let file = File::new("views", &level("0.75 0 0.25 0.25", "orthographic", "roof"));
+        let file = File::new("views", &scene("0.75 0 0.25 0.25", "orthographic", "roof"));
         let (mut game, mut player, mut watch) = start(&file);
         run(&mut game, &mut player, 2);
         let map = |game: &Game, player: &Player| game.panes(player, game.view(player), 1.0)[1];
         let before = map(&game, &player);
         assert_eq!((before.viewport.x, before.camera.projection, before.hide), (0.75, Projection::Orthographic, 1));
-        file.write(&level("0 0 0.5 0.5", "perspective", "plants"), 1);
+        file.write(&scene("0 0 0.5 0.5", "perspective", "plants"), 1);
         assert!(watch.check(&mut game, &mut player).is_some() && watch.error.is_none());
         run(&mut game, &mut player, 1);
         let after = map(&game, &player);
@@ -371,7 +371,7 @@ mod tests {
         let state = game.summary();
         assert!(watch.check(&mut game, &mut player).is_none(), "nothing new");
         // New text with the old change time: if it were read, it would be an error.
-        file.write("not a level", 0);
+        file.write("not a scene", 0);
         assert!(watch.check(&mut game, &mut player).is_none() && watch.error.is_none(), "not read");
         assert_eq!(game.summary(), state);
     }
@@ -383,10 +383,11 @@ mod tests {
         let image = |c: u8| lumel::png::encode_rgba(2, 2, &[[c, c, c, 255]; 4]);
         std::fs::write(folder.join("a.png"), image(10)).unwrap();
         std::fs::write(folder.join("b.png"), image(20)).unwrap();
-        let level = "lumel level 1\nobject a\n  shape box\n  texture a.png\nobject b\n  shape box\n  texture b.png\n";
-        file.write(level, 0);
+        let scene = "lumel scene 1\nobject a\n  shape box\n  texture a.png\nobject b\n  shape box\n  texture b.png\n";
+        file.write(scene, 0);
         let (mut game, mut player, mut watch) = start(&file);
-        let texel = |w: &LevelWatch, i: usize| w.textures.images[i].texture.as_ref().map(|t| t.mips[0].texels[0][0]);
+        let texel =
+            |w: &SceneFileWatch, i: usize| w.textures.images[i].texture.as_ref().map(|t| t.mips[0].texels[0][0]);
         assert_eq!((texel(&watch, 0), texel(&watch, 1)), (Some(10), Some(20)));
         let state = game.summary();
 
@@ -395,14 +396,14 @@ mod tests {
         std::fs::write(&b, image(30)).unwrap();
         std::fs::File::options().write(true).open(&b).unwrap().set_modified(at).unwrap();
         let version = watch.textures.version;
-        assert!(watch.check(&mut game, &mut player).is_none(), "the level itself didn't change");
+        assert!(watch.check(&mut game, &mut player).is_none(), "the scene itself didn't change");
         assert_eq!((texel(&watch, 0), texel(&watch, 1), watch.textures.version), (Some(10), Some(30), version + 1));
         assert_eq!(game.summary(), state, "the world never depends on the images");
         let drawn = |g: &Game, i: usize| g.scene().textures[i].mips.first().map(|m| m.texels[0][0]);
         assert_eq!((drawn(&game, 0), drawn(&game, 1)), (Some(10), Some(30)), "the scene draws the new image");
 
-        // The level moves on to a new image; the unchanged one is kept, the missing one has none.
-        file.write(&level.replace("b.png", "c.png"), 1);
+        // The scene moves on to a new image; the unchanged one is kept, the missing one has none.
+        file.write(&scene.replace("b.png", "c.png"), 1);
         assert!(watch.check(&mut game, &mut player).is_some());
         let paths: Vec<_> = watch.textures.images.iter().map(|i| i.path.as_str()).collect();
         assert_eq!((paths, texel(&watch, 0), texel(&watch, 1)), (vec!["a.png", "c.png"], Some(10), None));
@@ -416,18 +417,18 @@ mod tests {
         for (name, c) in [("a.png", 10), ("b.png", 20)] {
             std::fs::write(folder.join(name), lumel::png::encode_rgba(2, 2, &[[c, c, c, 255]; 4])).unwrap();
         }
-        // A walk level: its checks build the world too.
-        let level = "lumel level 1\nplayer walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n  \
+        // A walk scene: its checks build the world too.
+        let scene = "lumel scene 1\nplayer walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n  \
             texture a.png\nobject b\n  shape box\n  at 3 1 0\n  texture b.png\nobject c\n  shape ball\n  texture a.png\n";
-        file.write(level, 0);
-        let reads = lumel::level::image_reads;
+        file.write(scene, 0);
+        let reads = lumel::scene_file::image_reads;
         let before = reads();
         let (mut game, mut player, mut watch) = start(&file);
         assert_eq!(reads() - before, 2, "checks, world, watch and fingerprint share one read of each image");
-        let read_now = lumel::level::read(file.path()).unwrap().0;
+        let read_now = lumel::scene_file::read(file.path()).unwrap().0;
         assert_eq!(watch.fingerprint, read_now.fingerprint(dir(file.path())), "the same fingerprint as reading");
 
-        file.write(&level.replace("at 3 1 0", "at 4 1 0"), 1);
+        file.write(&scene.replace("at 3 1 0", "at 4 1 0"), 1);
         let before = reads();
         assert!(watch.check(&mut game, &mut player).is_some(), "it reloaded");
         assert_eq!(reads() - before, 2, "a reload reads each image once");
@@ -438,25 +439,25 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_of_the_replaced_level_plays_the_recording_made_in_it() {
+    fn a_copy_of_the_replaced_scene_plays_the_recording_made_in_it() {
         let file = File::new("copy", BEFORE);
         let (mut game, mut player, mut watch) = start(&file);
         let recorded = watch.fingerprint;
         file.write(AFTER, 1);
         let old = watch.check(&mut game, &mut player).unwrap();
-        assert_ne!(watch.fingerprint, recorded, "the file is another level now");
-        let copy = keep_level_copy(file.path(), &old).unwrap();
-        assert!(copy.ends_with("level-rec-1.scene"), "{copy}");
-        let again = keep_level_copy(file.path(), &old).unwrap();
-        assert!(again.ends_with("level-rec-2.scene"), "never over another copy: {again}");
-        let level = lumel::level::read(&copy).unwrap().0;
-        assert_eq!(level.fingerprint(dir(&copy)), recorded, "the copy is the level it was recorded in");
+        assert_ne!(watch.fingerprint, recorded, "the file is another scene now");
+        let copy = keep_scene_copy(file.path(), &old).unwrap();
+        assert!(copy.ends_with("world-rec-1.scene"), "{copy}");
+        let again = keep_scene_copy(file.path(), &old).unwrap();
+        assert!(again.ends_with("world-rec-2.scene"), "never over another copy: {again}");
+        let scene_file = lumel::scene_file::read(&copy).unwrap().0;
+        assert_eq!(scene_file.fingerprint(dir(&copy)), recorded, "the copy is the scene it was recorded in");
     }
 
     #[test]
     fn a_saved_script_reloads_in_the_running_world_and_a_broken_one_keeps_the_old() {
-        let level = "lumel level 1\nstart 0 1 8 0 0\nscript game.script\nobject box\n  shape box\n  at 0 1 0\n";
-        let file = File::new("script", level);
+        let scene = "lumel scene 1\nstart 0 1 8 0 0\nscript game.script\nobject box\n  shape box\n  at 0 1 0\n";
+        let file = File::new("script", scene);
         let script = file.0.with_file_name("game.script");
         let save = |text: &str, seconds: u64| {
             std::fs::write(&script, text).unwrap();
@@ -470,7 +471,7 @@ mod tests {
         run(&mut game, &mut player, 10);
         let fingerprint = watch.fingerprint;
         save("local n = 0\nfunction on_step( n = n + 1 end\n", 1);
-        assert!(watch.check(&mut game, &mut player).is_none(), "a script reload is not a level reload");
+        assert!(watch.check(&mut game, &mut player).is_none(), "a script reload is not a scene reload");
         assert!(watch.error.as_deref().is_some_and(|e| e.contains("game.script:line 2")), "{:?}", watch.error);
         run(&mut game, &mut player, 1);
         assert_eq!(n(&game), "11", "the old script runs on");

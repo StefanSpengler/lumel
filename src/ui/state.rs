@@ -47,11 +47,11 @@ pub struct UiState {
 /// What the game around the UI must do: the UI can't do these itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
-    /// Start the level again (the UI already resumed).
+    /// Start the scene again (the UI already resumed).
     Restart,
     Quit,
-    /// Load this level file (found from the UI file's folder).
-    Level(PathBuf),
+    /// Load this scene file (found from the UI file's folder).
+    Scene(PathBuf),
     /// Play the cue `cue` of UI file number `file` (in [`super::Ui::files`]).
     Sound {
         file: usize,
@@ -63,7 +63,7 @@ pub enum Request {
         percent: i32,
         relative: bool,
     },
-    /// Make the level's camera with this name live.
+    /// Make the scene's camera with this name live.
     Camera(String),
     /// Degrees the view turns per mouse count, from now on.
     Sensitivity(f32),
@@ -281,7 +281,7 @@ pub fn advance(
         }
     }
     keys(ui, state, input, &Values::of(game), &mut out);
-    // The level's bindings fire paused too (a key may resume); the UI's actions among them run
+    // The scene's bindings fire paused too (a key may resume); the UI's actions among them run
     // here. A menu that takes the keys lets only those through (the key that opened it may close it).
     game.bind_step(input, menu_has_keys);
     for words in game.take_ui_actions() {
@@ -424,7 +424,7 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
             }
         }
         Action::Quit => out.requests.push(Request::Quit),
-        Action::Level(path) => out.requests.push(Request::Level(ui.screen_node(from).dir.join(path))),
+        Action::Scene(path) => out.requests.push(Request::Scene(ui.screen_node(from).dir.join(path))),
         Action::TextSize { percent, relative } => {
             let (lo, hi) = TEXT_SIZES;
             let wanted = if *relative { state.text_size as i32 + percent } else { *percent };

@@ -5,7 +5,7 @@
 use super::*;
 
 const PHYSICS: &str = "\
-lumel level 1
+lumel scene 1
 player walk
 gravity 0 -3.5 0.25  # a light, slanted pull
 push 400
@@ -27,21 +27,21 @@ object crate
 
 #[test]
 fn physics_lines_read_and_write_back_the_same_bytes() {
-    let (level, problems) = parse(PHYSICS);
+    let (scene_file, problems) = parse(PHYSICS);
     assert_eq!(problems, []);
-    assert_eq!((level.gravity(), level.push()), (Vec3::new(0.0, -3.5, 0.25), 400.0));
-    let crate_ = level.find("crate").unwrap();
+    assert_eq!((scene_file.gravity(), scene_file.push()), (Vec3::new(0.0, -3.5, 0.25), 400.0));
+    let crate_ = scene_file.find("crate").unwrap();
     let values: Vec<&Property> = crate_.properties.iter().map(|p| &p.value).collect();
     assert!(values.contains(&&Property::Body) && values.contains(&&Property::Mass(12.5)));
     assert!(values.contains(&&Property::Bounce(0.25)) && values.contains(&&Property::Friction(0.4)));
-    assert_eq!(level.to_text(), PHYSICS);
-    let (default, _) = parse("lumel level 1\n");
+    assert_eq!(scene_file.to_text(), PHYSICS);
+    let (default, _) = parse("lumel scene 1\n");
     assert_eq!((default.gravity(), default.push()), (crate::physics::DEFAULT_GRAVITY, crate::physics::DEFAULT_PUSH));
 }
 
 #[test]
 fn every_physics_value_is_checked_with_its_line_and_a_fix() {
-    let head = "lumel level 1\n";
+    let head = "lumel scene 1\n";
     let object = |line: &str| format!("{head}object a\n  shape box\n  {line}\n");
     for (text, line, kind, wanted) in [
         (format!("{head}gravity 0 -9.81\n"), 2, "syntax", "this gravity line doesn't read"),
@@ -68,7 +68,7 @@ fn every_physics_value_is_checked_with_its_line_and_a_fix() {
 
 #[test]
 fn physics_lines_that_do_nothing_are_warned_about() {
-    let text = "lumel level 1\nobject ghost\n  body\nobject rock\n  shape box\n  mass 3\nobject ring\n  shape ring\n  friction 0.2\n";
+    let text = "lumel scene 1\nobject ghost\n  body\nobject rock\n  shape box\n  mass 3\nobject ring\n  shape ring\n  friction 0.2\n";
     let (_, problems) = parse(text);
     let found: Vec<(usize, &str, bool)> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(found, [(3, "does_nothing", false), (6, "does_nothing", false), (9, "does_nothing", false)]);
@@ -76,8 +76,8 @@ fn physics_lines_that_do_nothing_are_warned_about() {
 }
 
 #[test]
-fn levels_without_physics_lines_keep_their_fingerprint() {
-    // The text written for a level without gravity or push has no new lines.
-    let (level, _) = parse("lumel level 1\nplayer walk\nobject a\n  shape box\n");
-    assert_eq!(level.to_text(), "lumel level 1\nplayer walk\n\nobject a\n  shape box\n");
+fn scenes_without_physics_lines_keep_their_fingerprint() {
+    // The text written for a scene without gravity or push has no new lines.
+    let (scene_file, _) = parse("lumel scene 1\nplayer walk\nobject a\n  shape box\n");
+    assert_eq!(scene_file.to_text(), "lumel scene 1\nplayer walk\n\nobject a\n  shape box\n");
 }

@@ -8,8 +8,8 @@ use crate::game::{Event as GameEvent, Game};
 use crate::math::Vec3;
 use crate::ui::{Request, Stepped};
 
-const LEVEL: &str = "\
-lumel level 1
+const SCENE: &str = "\
+lumel scene 1
 sound coin coin.wav
 sound hum hum.wav 3d loop
 sound song song.wav bus music loop
@@ -27,16 +27,16 @@ object engine
   emitter hum
 ";
 
-/// A folder with the three sounds and the level, and the level read.
-fn setup(name: &str) -> (PathBuf, Level) {
+/// A folder with the three sounds and the scene, and the scene read.
+fn setup(name: &str) -> (PathBuf, SceneFile) {
     let dir = std::env::temp_dir().join(format!("lumel-game-sound-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, value) in [("coin.wav", 0.5), ("hum.wav", 0.25), ("song.wav", 0.125)] {
         std::fs::write(dir.join(file), encode_wav(&vec![value; 2000])).unwrap();
     }
-    let level = crate::level::parse(LEVEL).0;
-    (dir, level)
+    let scene_file = crate::scene_file::parse(SCENE).0;
+    (dir, scene_file)
 }
 
 fn plays(events: &[Timed]) -> Vec<(u32, Option<Vec3>, f32)> {
@@ -67,11 +67,11 @@ fn without_cues_nothing_happens() {
 
 #[test]
 fn touches_emitters_and_music_play_at_their_steps() {
-    let (dir, level) = setup("parts");
-    let mut game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("parts");
+    let mut game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
     sound.follow(false);
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     // Step 0: the music, the listener, the engine's hum at the engine.
     let first = step(&mut sound, &Stepped::default(), &game);
     assert_eq!(plays(&first), [(1, None, 1.0), (2, Some(Vec3::new(3.0, 0.0, 0.0)), 1.0)]);
@@ -92,17 +92,17 @@ fn touches_emitters_and_music_play_at_their_steps() {
 
 #[test]
 fn music_carries_on_for_the_same_cue_and_crossfades_to_another() {
-    let (dir, level) = setup("music");
-    let game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("music");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     step(&mut sound, &Stepped::default(), &game);
     // A restart: the same music goes on; the emitter starts again.
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let again = step(&mut sound, &Stepped::default(), &game);
     assert_eq!(plays(&again).iter().map(|p| p.0).collect::<Vec<_>>(), [3]);
-    // Another level with other music: the old fades out over a second, the new in.
-    let other = crate::level::parse(&LEVEL.replace("music song", "music hum")).0;
+    // Another scene with other music: the old fades out over a second, the new in.
+    let other = crate::scene_file::parse(&SCENE.replace("music song", "music hum")).0;
     sound.load(Some((&other, &dir)), &Ui::default());
     let mut all = Vec::new();
     for _ in 0..CROSSFADE_STEPS + 1 {
@@ -147,19 +147,19 @@ fn ui_sounds_and_bus_volumes() {
 
 #[test]
 fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
-    let (dir, level) = setup("reload");
-    let game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("reload");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
     sound.follow(true);
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let mut events = Vec::new();
     events.extend(step(&mut sound, &Stepped::default(), &game));
     assert_eq!(sound.reload(), Ok(false), "nothing changed");
-    let before = (sound.cue(Scope::Level, "coin").unwrap(), sound.bank_version);
+    let before = (sound.cue(Scope::Scene, "coin").unwrap(), sound.bank_version);
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.75; 2000])).unwrap();
     assert_eq!(sound.reload(), Ok(true));
-    let after = sound.cue(Scope::Level, "coin").unwrap();
+    let after = sound.cue(Scope::Scene, "coin").unwrap();
     assert!(after == before.0 && sound.bank_version > before.1, "the same cue, its sound read again");
     assert_eq!(sound.bank_from(), 800, "the device swaps it at the next step, as this mix does");
     let got = Stepped { events: vec![GameEvent::Collected("coin".into())], ..Stepped::default() };
@@ -175,17 +175,17 @@ fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
 }
 
 #[test]
-fn checking_a_level_and_loading_its_sounds_decode_each_file_once() {
+fn checking_a_scene_and_loading_its_sounds_decode_each_file_once() {
     let (dir, _) = setup("once");
     // A file no other test has: its first decode is this test's.
     std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.3125; 2222])).unwrap();
-    std::fs::write(dir.join("a.scene"), LEVEL).unwrap();
-    let (level, problems) = crate::level::read(dir.join("a.scene").to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("a.scene"), SCENE).unwrap();
+    let (scene_file, problems) = crate::scene_file::read(dir.join("a.scene").to_str().unwrap()).unwrap();
     assert!(!problems.iter().any(|p| p.error), "{problems:?}");
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let again = crate::audio::load_shared(&std::fs::read(dir.join("coin.wav")).unwrap()).unwrap();
-    let coin = sound.bank().cues[sound.cue(Scope::Level, "coin").unwrap().0 as usize].sounds[0];
+    let coin = sound.bank().cues[sound.cue(Scope::Scene, "coin").unwrap().0 as usize].sounds[0];
     assert!(std::sync::Arc::ptr_eq(&sound.bank().sounds[coin.0 as usize].samples, &again.samples));
     // Other bytes are another sound.
     let other = crate::audio::load_shared(&encode_wav(&vec![0.3125; 2224])).unwrap();
@@ -195,13 +195,13 @@ fn checking_a_level_and_loading_its_sounds_decode_each_file_once() {
 
 #[test]
 fn growing_a_bank_the_device_holds_copies_no_samples() {
-    let (dir, level) = setup("grow");
+    let (dir, scene_file) = setup("grow");
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let device = sound.bank().clone(); // the device thread's copy
-                                       // Another level with one more file: the bank grows.
+                                       // Another scene with one more file: the bank grows.
     std::fs::write(dir.join("boom.wav"), encode_wav(&vec![0.6; 2000])).unwrap();
-    let other = crate::level::parse(&LEVEL.replace(
+    let other = crate::scene_file::parse(&SCENE.replace(
         "music song
 ",
         "music song
@@ -220,9 +220,9 @@ sound boom boom.wav
 
 #[test]
 fn saving_a_sound_file_again_and_again_keeps_one_copy() {
-    let (dir, level) = setup("saves");
+    let (dir, scene_file) = setup("saves");
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let sounds = sound.bank().sounds.len();
     for i in 0..20 {
         // Each save a new length, so its change time and its bytes differ.
@@ -233,7 +233,7 @@ fn saving_a_sound_file_again_and_again_keeps_one_copy() {
         assert_eq!(sound.reload(), Ok(true), "save {i}");
     }
     assert_eq!(sound.bank().sounds.len(), sounds, "the bank holds each file once");
-    let coin = sound.bank().cues[sound.cue(Scope::Level, "coin").unwrap().0 as usize].sounds[0];
+    let coin = sound.bank().cues[sound.cue(Scope::Scene, "coin").unwrap().0 as usize].sounds[0];
     assert_eq!(sound.bank().sounds[coin.0 as usize].frames(), 1000 + 19, "the last save");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -252,11 +252,11 @@ fn playing(sound: &GameSound, voice: VoiceId) -> bool {
 
 #[test]
 fn a_broken_save_keeps_the_old_sound_playing() {
-    let (dir, level) = setup("broken");
-    let game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("broken");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
     sound.follow(false);
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     step(&mut sound, &Stepped::default(), &game);
     // Half written: the music's file won't read.
     save(&dir, "song.wav", b"RIFF....WAVEjunk", 1);
@@ -266,25 +266,25 @@ fn a_broken_save_keeps_the_old_sound_playing() {
         step(&mut sound, &Stepped::default(), &game);
     }
     assert!(playing(&sound, VoiceId(1)), "the music goes on with the old sound");
-    let song = sound.bank().cues[sound.cue(Scope::Level, "song").unwrap().0 as usize].sounds[0];
+    let song = sound.bank().cues[sound.cue(Scope::Scene, "song").unwrap().0 as usize].sounds[0];
     assert_eq!(sound.bank().sounds[song.0 as usize].frames(), 1000);
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn music_and_emitters_whose_file_was_broken_play_once_it_is_fixed() {
-    let (dir, level) = setup("fixed");
+    let (dir, scene_file) = setup("fixed");
     save(&dir, "song.wav", b"RIFF....WAVEjunk", 1);
     save(&dir, "hum.wav", b"RIFF....WAVEjunk", 1);
-    let game = Game::from_level(&level, &dir).unwrap();
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
     sound.follow(false);
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     step(&mut sound, &Stepped::default(), &game);
     step(&mut sound, &Stepped::default(), &game);
     assert!(!playing(&sound, VoiceId(1)) && !playing(&sound, VoiceId(2)), "nothing to play");
-    // The level restarts: still the same music, still nothing.
-    sound.load(Some((&level, &dir)), &Ui::default());
+    // The scene restarts: still the same music, still nothing.
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     step(&mut sound, &Stepped::default(), &game);
     save(&dir, "song.wav", &encode_wav(&vec![0.125; 2000]), 2);
     save(&dir, "hum.wav", &encode_wav(&vec![0.25; 2000]), 2);
@@ -300,7 +300,7 @@ fn music_and_emitters_whose_file_was_broken_play_once_it_is_fixed() {
 #[test]
 fn a_name_ending_in_a_number_is_its_own_object_and_copies_find_their_template() {
     let (dir, _) = setup("names");
-    let text = "lumel level 1
+    let text = "lumel scene 1
 sound coin coin.wav
 sound hum hum.wav 3d loop
 
@@ -313,10 +313,10 @@ object coin #1
   collectible
   sound coin
 ";
-    let level = crate::level::parse(text).0;
-    let game = Game::from_level(&level, &dir).unwrap();
+    let scene_file = crate::scene_file::parse(text).0;
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let first = step(&mut sound, &Stepped::default(), &game);
     assert_eq!(plays(&first).len(), 1, "engine #1 hums: {first:?}");
     let got = Stepped { events: vec![GameEvent::Collected("coin #1".into())], ..Stepped::default() };
@@ -326,13 +326,13 @@ object coin #1
 
 #[test]
 fn one_touch_plays_an_objects_sound_once_however_many_parts_it_has() {
-    let (dir, level) = setup("once-a-step");
-    let game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("once-a-step");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default());
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     step(&mut sound, &Stepped::default(), &game);
     let triggered =
-        |by: &str| GameEvent::Triggered { by: by.into(), action: crate::level::Action::Start, target: "x".into() };
+        |by: &str| GameEvent::Triggered { by: by.into(), action: crate::scene_file::Action::Start, target: "x".into() };
     let events = vec![
         GameEvent::Collected("coin #2".into()),
         triggered("coin #2"),
@@ -346,12 +346,12 @@ fn one_touch_plays_an_objects_sound_once_however_many_parts_it_has() {
 
 #[test]
 fn switching_music_mid_crossfade_fades_from_where_it_is() {
-    let (dir, level) = setup("refade");
-    let game = Game::from_level(&level, &dir).unwrap();
+    let (dir, scene_file) = setup("refade");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
-    sound.load(Some((&level, &dir)), &Ui::default()); // song, voice 1
+    sound.load(Some((&scene_file, &dir)), &Ui::default()); // song, voice 1
     step(&mut sound, &Stepped::default(), &game);
-    let other = crate::level::parse(&LEVEL.replace("music song", "music hum")).0;
+    let other = crate::scene_file::parse(&SCENE.replace("music song", "music hum")).0;
     sound.load(Some((&other, &dir)), &Ui::default()); // hum fades in
     let mut last = Vec::new();
     for _ in 0..CROSSFADE_STEPS / 2 {
@@ -366,8 +366,8 @@ fn switching_music_mid_crossfade_fades_from_where_it_is() {
     // Voice 1 is the song fading out; the other one is the hum fading in.
     let (voice, half) = *hum(&last).iter().find(|(v, _)| *v != 1).expect("the new music fading in");
     assert!(half > 0.4 && half < 0.6, "{half}");
-    // Back to the first level's music half way: the hum fades out from half, not from full.
-    sound.load(Some((&level, &dir)), &Ui::default());
+    // Back to the first scene's music half way: the hum fades out from half, not from full.
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
     let next = step(&mut sound, &Stepped::default(), &game);
     let out = hum(&next).into_iter().find(|(v, _)| *v == voice).expect("the hum fades").1;
     assert!(out < half && out > half - 0.05, "{out} after {half}");

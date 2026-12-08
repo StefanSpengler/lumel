@@ -1,4 +1,4 @@
-//! Reading UI files line by line, like level files: every problem is
+//! Reading UI files line by line, like scene files: every problem is
 //! collected (not only the first), each with its line, what is wrong and the
 //! fix, so `check` can list them all. The values on each line are read in
 //! `props`; this file owns the structure (header, fonts, elements and their
@@ -262,7 +262,7 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
                 Prop::Press(a) | Prop::Back(a) => {
                     if let Some(screen) = named_screen(a).filter(|s| !has_screen(file, s)) {
                         let what = format!("'{a}' names the screen '{screen}', which is not in this file");
-                        let fix = "it must be in another UI file of the level, or fix the name";
+                        let fix = "it must be in another UI file of the scene, or fix the name";
                         found.push((p.line, bad("unknown_screen", what, fix), false));
                     }
                 }

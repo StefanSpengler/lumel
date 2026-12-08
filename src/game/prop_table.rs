@@ -27,7 +27,7 @@ fn on(v: &Value) -> bool {
     v == &Value::Switch(true)
 }
 
-/// Degrees, as written, to radians the way level files read them (through `f64`).
+/// Degrees, as written, to radians the way scene files read them (through `f64`).
 pub(super) fn radians(v: &Value) -> Vec3 {
     let d = vec3(v);
     let r = |d: f32| (d as f64).to_radians() as f32;

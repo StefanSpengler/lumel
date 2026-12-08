@@ -1,6 +1,6 @@
-# A small level with one of each built-in shape on a checkered floor.
-# Try: lumel shot shapes.png --level scenes/shapes.scene
-lumel level 1
+# A small scene with one of each built-in shape on a checkered floor.
+# Try: lumel shot shapes.png --scene scenes/shapes.scene
+lumel scene 1
 start 0 3 8 0 -14
 
 object blue box

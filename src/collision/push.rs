@@ -1,5 +1,5 @@
 //! Getting a capsule out of what it overlaps (a platform rose into it, a
-//! level reloaded around it): the shortest move out of the deepest overlap,
+//! scene reloaded around it): the shortest move out of the deepest overlap,
 //! then again, at most [`TRIES`] pushes. If it still overlaps something
 //! after that, it is squeezed: there is no way out.
 

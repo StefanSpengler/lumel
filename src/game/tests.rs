@@ -4,11 +4,11 @@ use super::*;
 use crate::control::{Input, Key, Player, Toggle};
 use crate::render::RenderSettings;
 
-/// A world from level lines (after the header); problems are not checked, so
+/// A world from scene lines (after the header); problems are not checked, so
 /// a trigger may name an object that doesn't exist.
 fn world(lines: &str) -> Game {
-    let (level, _) = crate::level::parse(&format!("lumel level 1\nstart 0 1 10 0 0\n{lines}"));
-    Game::from_level(&level, Path::new(".")).unwrap()
+    let (scene_file, _) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 10 0 0\n{lines}"));
+    Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
 }
 
 /// A player standing still at (x, 1, z) from time 0.

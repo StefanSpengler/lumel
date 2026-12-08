@@ -1,4 +1,4 @@
-//! Tests for level files: round trips, exact numbers, every problem kind, building.
+//! Tests for scene files: round trips, exact numbers, every problem kind, building.
 
 use super::write::{degrees, number};
 use super::*;
@@ -9,7 +9,7 @@ use std::path::Path;
 /// The example from the design, with every part keyword.
 const EXAMPLE: &str = "\
 # comments start with #
-lumel level 1
+lumel scene 1
 start 0 3.2 9.5 0 -13          # camera X Y Z, yaw and pitch in degrees
 
 object floor
@@ -62,26 +62,26 @@ fn problems_of(text: &str) -> Vec<Problem> {
 
 #[test]
 fn the_example_reads_without_problems_and_keeps_every_part() {
-    let (level, problems) = parse(EXAMPLE);
+    let (scene_file, problems) = parse(EXAMPLE);
     assert_eq!(problems, []);
-    assert_eq!(level.objects.len(), 7);
-    let button = level.find("BUTTON").unwrap();
+    assert_eq!(scene_file.objects.len(), 7);
+    let button = scene_file.find("BUTTON").unwrap();
     let triggers: Vec<_> = button.properties.iter().filter_map(|p| p.value.names()).collect();
     assert_eq!(triggers, ["door", "Coin 1"], "names keep their spaces and case");
-    let door = level.find("door").unwrap();
+    let door = scene_file.find("door").unwrap();
     assert_eq!(door.get(|p| if let Property::Mover { waiting, .. } = p { Some(*waiting) } else { None }), Some(true));
-    assert!(level.find("coin 1").unwrap().has("collectible") && level.find("lava").unwrap().has("kill"));
-    assert!(level.find("coin template").unwrap().has("template"));
-    let spawner = level.find("coin spawner").unwrap();
+    assert!(scene_file.find("coin 1").unwrap().has("collectible") && scene_file.find("lava").unwrap().has("kill"));
+    assert!(scene_file.find("coin template").unwrap().has("template"));
+    let spawner = scene_file.find("coin spawner").unwrap();
     let wanted = Property::Spawner { seconds: 3.0, max: 5, template: "coin template".into() };
     assert_eq!(spawner.properties[1].value, wanted);
 }
 
 #[test]
 fn saving_sorts_lines_keeps_comments_and_reads_back_to_the_same_bytes() {
-    let (level, _) = parse(EXAMPLE);
-    let saved = level.to_text();
-    assert!(saved.starts_with("# comments start with #\nlumel level 1\nstart 0 3.2 9.5 0 -13  # camera X Y Z"));
+    let (scene_file, _) = parse(EXAMPLE);
+    let saved = scene_file.to_text();
+    assert!(saved.starts_with("# comments start with #\nlumel scene 1\nstart 0 3.2 9.5 0 -13  # camera X Y Z"));
     assert!(saved.contains("object coin 1\n  shape ring\n  at 2 1 0\n  size 0.5\n"), "{saved}");
     assert!(saved.contains("  spin 0 2 0\n  collectible\n"), "parts after the look, in the fixed order: {saved}");
     assert!(saved.contains("  shape ring 0.2 16 8\n"), "{saved}");
@@ -96,10 +96,10 @@ fn saving_sorts_lines_keeps_comments_and_reads_back_to_the_same_bytes() {
 
 #[test]
 fn a_name_may_hold_a_hash_and_a_number_like_a_spawned_copy() {
-    let text = "lumel level 1\n\nobject coin #2  # the second\n  shape box\n  trigger remove coin #2\n";
-    let (level, problems) = parse(text);
-    assert_eq!((problems, level.objects[0].name.as_str()), (vec![], "coin #2"));
-    assert_eq!(level.to_text(), text);
+    let text = "lumel scene 1\n\nobject coin #2  # the second\n  shape box\n  trigger remove coin #2\n";
+    let (scene_file, problems) = parse(text);
+    assert_eq!((problems, scene_file.objects[0].name.as_str()), (vec![], "coin #2"));
+    assert_eq!(scene_file.to_text(), text);
 }
 
 #[test]
@@ -109,31 +109,31 @@ fn the_fingerprint_is_fnv1a_of_the_saved_text_without_comments() {
     assert_eq!(super::write::fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     assert_eq!(super::write::fnv1a(b"foobar"), 0x8594_4171_f739_67e8);
     let print = |text: &str| parse(text).0.fingerprint(Path::new("."));
-    let text = "lumel level 1\n\nobject box\n  shape box\n  at 0 1 0\n";
+    let text = "lumel scene 1\n\nobject box\n  shape box\n  at 0 1 0\n";
     assert_eq!(parse(text).0.to_text(), text, "already in the fixed order");
     assert_eq!(super::write::fnv1a(text.as_bytes()), print(text));
     assert_eq!(print(text), PINNED, "pinned: recordings made before must keep matching");
-    let messy = "# a box\nlumel level 1\r\n\nobject box   # mine\n\tat 0 1.0 0\n  shape  box\n# end\n";
+    let messy = "# a box\nlumel scene 1\r\n\nobject box   # mine\n\tat 0 1.0 0\n  shape  box\n# end\n";
     assert_eq!(print(messy), PINNED, "comments, spacing and line order don't count");
-    let moved = "lumel level 1\nobject box\n  shape box\n  at 0 1.5 0\n";
+    let moved = "lumel scene 1\nobject box\n  shape box\n  at 0 1.5 0\n";
     assert_ne!(print(moved), PINNED);
 }
 
 #[test]
-fn the_fingerprint_counts_the_models_a_level_uses() {
+fn the_fingerprint_counts_the_models_a_scene_uses() {
     let dir = std::env::temp_dir().join(format!("lumel-print-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     std::fs::write(dir.join("tri.obj"), obj).unwrap();
-    let level = parse("lumel level 1\nobject tri\n  shape model tri.obj\n").0;
-    let before = level.fingerprint(&dir);
-    assert_eq!(before, level.fingerprint(&dir), "the same files, the same fingerprint");
+    let scene_file = parse("lumel scene 1\nobject tri\n  shape model tri.obj\n").0;
+    let before = scene_file.fingerprint(&dir);
+    assert_eq!(before, scene_file.fingerprint(&dir), "the same files, the same fingerprint");
     std::fs::write(dir.join("tri.obj"), obj.replace("v 0 1 0", "v 0 2 0")).unwrap();
-    let after = level.fingerprint(&dir);
+    let after = scene_file.fingerprint(&dir);
     std::fs::remove_file(dir.join("tri.obj")).unwrap();
-    let missing = level.fingerprint(&dir);
+    let missing = scene_file.fingerprint(&dir);
     let _ = std::fs::remove_dir(&dir);
-    assert_ne!(before, after, "a changed model changes the level");
+    assert_ne!(before, after, "a changed model changes the scene");
     assert!(missing != before && missing != after, "so does a missing one");
 }
 
@@ -144,23 +144,23 @@ fn a_model_used_by_many_objects_is_hashed_once() {
     let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     std::fs::write(dir.join("tri.obj"), obj).unwrap();
     let objects: String = (0..3).map(|i| format!("object tri {i}\n  shape model tri.obj\n")).collect();
-    let level = parse(&format!("lumel level 1\n{objects}")).0;
-    let print = level.fingerprint(&dir);
+    let scene_file = parse(&format!("lumel scene 1\n{objects}")).0;
+    let print = scene_file.fingerprint(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     // The text, then the model's path and bytes once.
-    let text = super::write::fnv1a(level.to_text().as_bytes());
+    let text = super::write::fnv1a(scene_file.to_text().as_bytes());
     let once = super::write::fnv1a_more(super::write::fnv1a_more(text, b"\nmodel tri.obj\n"), obj.as_bytes());
     assert_eq!(print, once);
 }
 
-/// The fingerprint of the box level in the test above (its fnv1a is checked there too).
-const PINNED: u64 = 0x3fad_0bd5_488b_373b;
+/// The fingerprint of the box scene in the test above (its fnv1a is checked there too).
+const PINNED: u64 = 0xca5b_dc33_737a_b775;
 
 #[test]
 fn comments_stay_with_their_line_and_at_the_end() {
-    let text = "lumel level 1\n# about the box\n\nobject box\n  # why so big\n  size 3\n  shape box\n# the end\n";
+    let text = "lumel scene 1\n# about the box\n\nobject box\n  # why so big\n  size 3\n  shape box\n# the end\n";
     let saved = parse(text).0.to_text();
-    let wanted = "lumel level 1\n\n# about the box\nobject box\n  shape box\n  # why so big\n  size 3\n\n# the end\n";
+    let wanted = "lumel scene 1\n\n# about the box\nobject box\n  shape box\n  # why so big\n  size 3\n\n# the end\n";
     assert_eq!(saved, wanted);
     assert_eq!(parse(&saved).0.to_text(), saved);
 }
@@ -186,8 +186,8 @@ fn numbers_are_written_short_and_read_back_to_the_same_bits() {
 fn turns_written_in_degrees_read_back_to_the_same_radians() {
     let angles = awkward().into_iter().filter(|v| v.abs() < 1000.0); // a turn is at most a million degrees
     for v in angles.chain((0..360).map(|i| -(i as f32 / 360.0 * std::f32::consts::TAU))) {
-        let level = format!("lumel level 1\nobject a\n  turn {} 0 0\n  shape box\n", degrees(v));
-        let (read, problems) = parse(&level);
+        let scene_text = format!("lumel scene 1\nobject a\n  turn {} 0 0\n  shape box\n", degrees(v));
+        let (read, problems) = parse(&scene_text);
         assert_eq!(problems, [], "{v}");
         let turn = read.objects[0].get(|p| if let Property::Turn(t) = p { Some(t.x) } else { None }).unwrap();
         assert_eq!(turn.to_bits(), v.to_bits(), "{v} -> {}", degrees(v));
@@ -197,13 +197,13 @@ fn turns_written_in_degrees_read_back_to_the_same_radians() {
 
 #[test]
 fn every_problem_names_its_line_kind_and_fix() {
-    let head = "lumel level 1\n";
+    let head = "lumel scene 1\n";
     for (text, line, kind, wanted) in [
-        ("object a\n  shape box\n", 1, "syntax", "starts with the line 'lumel level 1'"),
+        ("object a\n  shape box\n", 1, "syntax", "starts with the line 'lumel scene 1'"),
         ("", 1, "syntax", "the file is empty"),
-        ("lumel level 2\n", 1, "version", "version 2 level"),
-        ("lumel level x\n", 1, "version", "'x' is not a level version"),
-        ("lumel level\n", 1, "version", "one version number"),
+        ("lumel scene 2\n", 1, "version", "version 2 scene"),
+        ("lumel scene x\n", 1, "version", "'x' is not a scene version"),
+        ("lumel scene\n", 1, "version", "one version number"),
         (&*format!("{head}object a\n  shape box\n  at 1 2\n"), 4, "syntax", "this at line doesn't read"),
         (&*format!("{head}object a\n  shape box\n  at 1 two 3\n"), 4, "syntax", "'two' is not a number"),
         (&*format!("{head}object a\n  shape box\n  at 1 1e40 3\n"), 4, "out_of_range", "'1e40' is too big for this"),
@@ -259,14 +259,14 @@ fn every_problem_names_its_line_kind_and_fix() {
 
 #[test]
 fn every_problem_in_a_file_is_listed_at_once_in_line_order() {
-    let problems = problems_of("lumel level 1\nobject a\n  shape cone\n  glow\nobject A\n  at 1\n");
+    let problems = problems_of("lumel scene 1\nobject a\n  shape cone\n  glow\nobject A\n  at 1\n");
     let found: Vec<_> = problems.iter().filter(|p| p.error).map(|p| (p.line, p.kind)).collect();
     assert_eq!(found, [(3, "unknown_shape"), (4, "unknown_property"), (5, "duplicate_name"), (6, "syntax")]);
 }
 
 #[test]
-fn warnings_do_not_stop_a_level_from_loading() {
-    let text = "lumel level 1\nobject marker\n  at 1 2 3\nobject spare\n  shape box\n  template\n";
+fn warnings_do_not_stop_a_scene_from_loading() {
+    let text = "lumel scene 1\nobject marker\n  at 1 2 3\nobject spare\n  shape box\n  template\n";
     let problems = problems_of(text);
     let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(kinds, [(2, "does_nothing", false), (4, "unused_template", false)]);
@@ -274,7 +274,7 @@ fn warnings_do_not_stop_a_level_from_loading() {
 
 #[test]
 fn two_spawners_of_one_template_get_a_warning() {
-    let text = "lumel level 1\nobject coin\n  shape box\n  template\nobject left\n  spawner 1 2 coin\n\
+    let text = "lumel scene 1\nobject coin\n  shape box\n  template\nobject left\n  spawner 1 2 coin\n\
                 object right\n  spawner 1 2 coin\nobject other\n  spawner 1 2 coin\n";
     let problems = problems_of(text);
     let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
@@ -283,19 +283,19 @@ fn two_spawners_of_one_template_get_a_warning() {
 }
 
 #[test]
-fn a_level_builds_its_scene_and_cameras() {
-    let dir = std::env::temp_dir().join(format!("lumel_level_build_{}", std::process::id()));
+fn a_scene_file_builds_its_scene_and_cameras() {
+    let dir = std::env::temp_dir().join(format!("lumel_scene_build_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("models")).unwrap();
     std::fs::write(dir.join("models").join("tri.obj"), "v 0 0 0\nv 4 0 0\nv 0 2 0\nf 1 2 3\n").unwrap();
-    let text = "lumel level 1\nstart 0 2 5 90 -10\n\
+    let text = "lumel scene 1\nstart 0 2 5 90 -10\n\
         object a\n  shape box\n  turn 0 90 0\n  checker 1 1 1 0 0 0 0.5\n  shiny 2 30\n\
         object marker\n  spin 0 1 0\n\
         object b\n  shape box\n  at 3 0 0\n  size 1 2 3\n  shadow off\n\
         object c\n  shape ball 4 8\n\
         object m\n  shape model models/tri.obj\n";
-    let (level, problems) = parse(text);
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    let scene = level.build(&dir).unwrap();
+    let scene = scene_file.build(&dir).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     let names: Vec<_> = scene.objects.iter().map(|o| &*o.name).collect();
     assert_eq!(names, ["a", "b", "c", "m"], "an object without a shape isn't drawn");
@@ -309,21 +309,21 @@ fn a_level_builds_its_scene_and_cameras() {
     );
     let model = scene.object_bounds(3, 0.0).unwrap().size();
     assert!((model.x - 1.0).abs() < 1e-6 && (model.y - 0.5).abs() < 1e-6, "fitted to 1 m: {model:?}");
-    let camera = level.start_camera();
+    let camera = scene_file.start_camera();
     assert!((camera.yaw - 90f32.to_radians()).abs() < 1e-6 && (camera.pitch + 10f32.to_radians()).abs() < 1e-6);
-    assert!(((level.look_at() - camera.position).length() - 10.0).abs() < 1e-4);
-    let orbit = level.orbit_camera(0.0);
+    assert!(((scene_file.look_at() - camera.position).length() - 10.0).abs() < 1e-4);
+    let orbit = scene_file.orbit_camera(0.0);
     assert_eq!(orbit.position.y, 2.0, "the orbit flies at the start's height");
 
-    let missing = parse("lumel level 1\nobject m\n  shape model nope.obj\n").0.build(Path::new(".")).unwrap_err();
+    let missing = parse("lumel scene 1\nobject m\n  shape model nope.obj\n").0.build(Path::new(".")).unwrap_err();
     assert!(missing.starts_with("line 3: ") && missing.contains("can't read"), "{missing}");
     assert!(Mesh::cube(1.0).bounds().is_some());
 }
 
 #[test]
 fn reading_names_the_file_and_every_error() {
-    let path = std::env::temp_dir().join(format!("lumel_level_read_{}.scene", std::process::id()));
-    std::fs::write(&path, "lumel level 1\nobject a\n  shape cone\n  glow 1\nobject b\n").unwrap();
+    let path = std::env::temp_dir().join(format!("lumel_scene_read_{}.scene", std::process::id()));
+    std::fs::write(&path, "lumel scene 1\nobject a\n  shape cone\n  glow 1\nobject b\n").unwrap();
     let name = path.to_str().unwrap();
     let (_, problems) = read(name).unwrap();
     std::fs::remove_file(&path).ok();
@@ -334,45 +334,45 @@ fn reading_names_the_file_and_every_error() {
     let warnings: Vec<Problem> = problems.iter().filter(|p| !p.error).cloned().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(errors(name, &warnings), None);
-    assert!(read("does-not-exist.scene").unwrap_err().contains("can't read level"));
+    assert!(read("does-not-exist.scene").unwrap_err().contains("can't read scene"));
 }
 
 #[test]
-fn every_level_in_the_repo_formats_to_the_same_bytes() {
+fn every_scene_in_the_repo_formats_to_the_same_bytes() {
     let mut count = 0;
     for entry in std::fs::read_dir("scenes").unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "scene") {
             // As stored in git: a Windows checkout may turn line ends into CRLF.
             let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-            let (level, problems) = parse(&text);
+            let (scene_file, problems) = parse(&text);
             assert!(problems.iter().all(|p| !p.error), "{}: {problems:?}", path.display());
-            assert_eq!(level.to_text(), text, "{}", path.display());
+            assert_eq!(scene_file.to_text(), text, "{}", path.display());
             count += 1;
         }
     }
-    assert!(count >= 3, "only {count} levels found");
+    assert!(count >= 3, "only {count} scenes found");
 }
 
 #[test]
 fn solid_and_player_lines_read_and_write_back() {
-    let text = "lumel level 1\nplayer walk  # walking\nstart 0 2 0 0 0\n\
+    let text = "lumel scene 1\nplayer walk  # walking\nstart 0 2 0 0 0\n\
                 object ring\n  spin 0 1 0\n  solid box\n  shape ring\n  shadow off\n";
-    let (level, problems) = parse(text);
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    assert_eq!(level.player.as_ref().map(|p| p.value), Some(Mode::Walk));
-    let saved = level.to_text();
+    assert_eq!(scene_file.player.as_ref().map(|p| p.value), Some(Mode::Walk));
+    let saved = scene_file.to_text();
     assert_eq!(
         saved,
-        "lumel level 1\nstart 0 2 0 0 0\nplayer walk  # walking\n\n\
+        "lumel scene 1\nstart 0 2 0 0 0\nplayer walk  # walking\n\n\
          object ring\n  shape ring\n  shadow off\n  solid box\n  spin 0 1 0\n"
     );
     assert_eq!(parse(&saved).0.to_text(), saved);
-    assert_eq!(parse("lumel level 1\nPLAYER Fly\n").0.player.map(|p| p.value), Some(Mode::Fly));
-    // A level without a player line is written as before.
+    assert_eq!(parse("lumel scene 1\nPLAYER Fly\n").0.player.map(|p| p.value), Some(Mode::Fly));
+    // A scene without a player line is written as before.
     assert!(!parse(EXAMPLE).0.to_text().contains("player"));
     // `solid` is not a part: an object with only `solid off` does nothing.
-    let kinds: Vec<_> = problems_of("lumel level 1\nobject x\n  solid off\n").iter().map(|p| p.kind).collect();
+    let kinds: Vec<_> = problems_of("lumel scene 1\nobject x\n  solid off\n").iter().map(|p| p.kind).collect();
     assert_eq!(kinds, ["does_nothing"]);
 }
 
@@ -396,16 +396,16 @@ fn what_each_object_collides_as() {
         ("at 1 2 3\n  solid box", None, false),
     ];
     for (lines, wanted, noted) in cases {
-        let level = parse(&format!("lumel level 1\nobject x\n  {lines}\n")).0;
-        let o = &level.objects[0];
+        let scene_file = parse(&format!("lumel scene 1\nobject x\n  {lines}\n")).0;
+        let o = &scene_file.objects[0];
         assert_eq!((o.collides_as(), o.collides_as_its_box()), (wanted, noted), "{lines}");
     }
     // A trigger is solid (standing on a button presses it).
-    let level = parse("lumel level 1\nobject d\n  shape box\nobject b\n  shape box\n  trigger start d\n").0;
-    assert_eq!(level.objects[1].collides_as(), Some(Box));
+    let scene_file = parse("lumel scene 1\nobject d\n  shape box\nobject b\n  shape box\n  trigger start d\n").0;
+    assert_eq!(scene_file.objects[1].collides_as(), Some(Box));
 }
 
-/// The problems `read` finds in `text`, saved as a level file.
+/// The problems `read` finds in `text`, saved as a scene file.
 fn read_problems(text: &str, tag: &str) -> Vec<(usize, &'static str)> {
     let path = std::env::temp_dir().join(format!("lumel_walk_{tag}_{}.scene", std::process::id()));
     std::fs::write(&path, text).unwrap();
@@ -415,28 +415,28 @@ fn read_problems(text: &str, tag: &str) -> Vec<(usize, &'static str)> {
 }
 
 #[test]
-fn walk_levels_check_the_start_and_round_shapes() {
+fn walk_scenes_check_the_start_and_round_shapes() {
     let floor = "object floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n";
     // Standing on the floor (eyes 1.6 m up): nothing to say.
-    assert_eq!(read_problems(&format!("lumel level 1\nstart 0 1.6 0 0 0\nplayer walk\n{floor}"), "ok"), []);
-    // The same in a fly level: no walking checks at all.
+    assert_eq!(read_problems(&format!("lumel scene 1\nstart 0 1.6 0 0 0\nplayer walk\n{floor}"), "ok"), []);
+    // The same in a fly scene: no walking checks at all.
     let ball = "object egg\n  shape ball\n  at 5 3 0\n  size 1 2 1\n";
-    let fly = format!("lumel level 1\nstart 0 0.5 0 0 0\n{floor}{ball}");
+    let fly = format!("lumel scene 1\nstart 0 0.5 0 0 0\n{floor}{ball}");
     assert_eq!(read_problems(&fly, "fly"), []);
     // Sunk into the floor, and a stretched ball: two notes.
-    let walk = format!("lumel level 1\nstart 0 0.5 0 0 0\nplayer walk\n{floor}{ball}");
+    let walk = format!("lumel scene 1\nstart 0 0.5 0 0 0\nplayer walk\n{floor}{ball}");
     let found = read_problems(&walk, "inside");
     assert_eq!(found, [(2, "start_inside_solid"), (8, "collides_as_box")]);
     // Off the floor's edge: nothing below.
-    let walk = format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}");
+    let walk = format!("lumel scene 1\nstart 30 5 0 0 0\nplayer walk\n{floor}");
     assert_eq!(read_problems(&walk, "void"), [(2, "nothing_under_start")]);
     // A floor far below still counts; a ring below doesn't.
     let deep = "object deep\n  shape grid 5 1\n  at 30 -40 0\n";
-    assert_eq!(read_problems(&format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{deep}"), "deep"), []);
+    assert_eq!(read_problems(&format!("lumel scene 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{deep}"), "deep"), []);
     let ring = "object hoop\n  shape ring\n  at 30 0 0\n  turn 90 0 0\n  size 3\n";
-    let found = read_problems(&format!("lumel level 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{ring}"), "ring");
+    let found = read_problems(&format!("lumel scene 1\nstart 30 5 0 0 0\nplayer walk\n{floor}{ring}"), "ring");
     assert_eq!(found, [(2, "nothing_under_start")]);
     // No start line: the notes go on the player line.
-    let found = read_problems(&format!("lumel level 1\nplayer walk\n{floor}"), "nostart");
+    let found = read_problems(&format!("lumel scene 1\nplayer walk\n{floor}"), "nostart");
     assert!(found.iter().all(|(line, _)| *line == 2), "{found:?}");
 }

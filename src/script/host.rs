@@ -100,7 +100,7 @@ pub trait Schema {
     fn events(&self) -> Vec<&str>;
     /// The ease names `set` takes (the first is the default).
     fn eases(&self) -> Vec<&str>;
-    /// The key and button names `held` and `pressed` take (a level's `bind` lines use the same).
+    /// The key and button names `held` and `pressed` take (a scene's `bind` lines use the same).
     fn inputs(&self) -> Vec<&str>;
     /// Whether a command line (`run("set camera follow fov 40 0.2")`) reads
     /// without an error; `Err((what, fix))` when it doesn't.
@@ -139,7 +139,7 @@ pub trait Host {
     /// Whether a key or mouse button (named as in `bind` lines: `space`,
     /// `e`, `mouse-left`...) is held or was just pressed this step.
     fn input(&mut self, key: &str, how: Input) -> Result<bool, String>;
-    /// Runs one command line, the same lines a level part, a UI button or a
+    /// Runs one command line, the same lines a scene part, a UI button or a
     /// `bind` line runs (`set camera follow fov 40 0.2`, `play-track intro`).
     fn run(&mut self, command: &str) -> Result<(), String>;
     /// Sends a custom event to every handler of it (`on_NAME`), in the world's order.

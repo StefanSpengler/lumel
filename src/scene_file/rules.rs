@@ -1,5 +1,5 @@
-//! Rules in level files: `on EVENT COMMAND` lines (inside an object block,
-//! about that object; above the first object, about the level) and `timer`
+//! Rules in scene files: `on EVENT COMMAND` lines (inside an object block,
+//! about that object; above the first object, about the scene) and `timer`
 //! lines. This file owns their text: reading (every problem with its line
 //! and fix), writing back the same bytes, and the checks across the file
 //! (names, timers, `self` and `other`). The commands are the shared ones of
@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! timer NAME SECONDS [repeat]          fires SECONDS after the start (and every SECONDS with repeat)
-//! on start COMMAND                     when the level begins (its first step)
+//! on start COMMAND                     when the scene begins (its first step)
 //! on timer NAME COMMAND                when the timer NAME fires
 //! on event NAME COMMAND                when an `emit NAME` command (or the Rust API) sends NAME
 //! (inside an object, also:)
@@ -23,7 +23,7 @@
 //! the sender of an event).
 
 use super::values::{bad, Bad};
-use super::{Level, Property};
+use super::{Property, SceneFile};
 use crate::control::command::{Command, ObjectValue, KEYWORDS};
 
 /// Longest timer, in seconds.
@@ -171,16 +171,16 @@ impl When {
         matches!(self, When::Spawned | When::Destroyed | When::Event(_) | When::Hit)
     }
 
-    /// Whether it can be about one object (so `self` means something at the level's own lines).
+    /// Whether it can be about one object (so `self` means something at the scene's own lines).
     fn about_an_object(&self) -> bool {
         !matches!(self, When::Start | When::Timer(_) | When::Event(_))
     }
 }
 
-/// Every rule of the level: (the object whose block it is in, its line, the rule), file order.
-fn all(level: &Level) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
-    let file = level.rules.iter().map(|r| (None, r.line, &r.value));
-    file.chain(level.objects.iter().flat_map(|o| {
+/// Every rule of the scene: (the object whose block it is in, its line, the rule), file order.
+fn all(scene_file: &SceneFile) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
+    let file = scene_file.rules.iter().map(|r| (None, r.line, &r.value));
+    file.chain(scene_file.objects.iter().flat_map(|o| {
         o.properties.iter().filter_map(move |p| match &p.value {
             Property::On(rule) => Some((Some(o.name.as_str()), p.line, rule)),
             _ => None,
@@ -189,13 +189,13 @@ fn all(level: &Level) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
 }
 
 /// Every command in the file (each rule's, touch's and binding's) with its line.
-fn commands(level: &Level) -> impl Iterator<Item = (usize, &Command)> {
-    let rules = all(level).map(|(_, line, r)| (line, &r.command));
-    let touches = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+fn commands(scene_file: &SceneFile) -> impl Iterator<Item = (usize, &Command)> {
+    let rules = all(scene_file).map(|(_, line, r)| (line, &r.command));
+    let touches = scene_file.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
         Property::Do(c) => Some((p.line, c)),
         _ => None,
     });
-    let binds = level.binds.iter().filter_map(|b| match &b.value.action {
+    let binds = scene_file.binds.iter().filter_map(|b| match &b.value.action {
         crate::control::bind::BindAction::Command(c) => Some((b.line, c)),
         _ => None,
     });
@@ -203,26 +203,27 @@ fn commands(level: &Level) -> impl Iterator<Item = (usize, &Command)> {
 }
 
 /// Whether a `spawn` command (a rule's, a touch's or a binding's) copies the object called `name`.
-pub(super) fn spawns(level: &Level, name: &str) -> bool {
-    commands(level).any(|(_, c)| matches!(c, Command::Spawn { template, .. } if template.eq_ignore_ascii_case(name)))
+pub(super) fn spawns(scene_file: &SceneFile, name: &str) -> bool {
+    commands(scene_file)
+        .any(|(_, c)| matches!(c, Command::Spawn { template, .. } if template.eq_ignore_ascii_case(name)))
 }
 
 /// The checks across the file: timers, `self` and `other` where the event
 /// has none, what each rule's command names (`camera::command_problems`),
 /// and templates both a spawner and a spawn copy.
-pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
-    for (i, t) in level.timers.iter().enumerate() {
-        if let Some(first) = level.timers[..i].iter().find(|o| o.value.name.eq_ignore_ascii_case(&t.value.name)) {
+    for (i, t) in scene_file.timers.iter().enumerate() {
+        if let Some(first) = scene_file.timers[..i].iter().find(|o| o.value.name.eq_ignore_ascii_case(&t.value.name)) {
             let what = format!("two timers are called '{}' (the other is on line {})", t.value.name, first.line);
             found.push((t.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
         }
     }
     let mut used = Vec::new();
-    for (owner, line, rule) in all(level) {
+    for (owner, line, rule) in all(scene_file) {
         if let When::Timer(name) = &rule.when {
             used.push(name.to_ascii_lowercase());
-            if !level.timers.iter().any(|t| t.value.name.eq_ignore_ascii_case(name)) {
+            if !scene_file.timers.iter().any(|t| t.value.name.eq_ignore_ascii_case(name)) {
                 let what = format!("on timer names '{name}', but no timer line has that name");
                 found.push((
                     line,
@@ -232,16 +233,16 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
             }
         }
         let selves = Selves { this: owner.is_some(), other: rule.when.has_other() };
-        let named = super::camera::command_problems(level, &rule.command, selves);
+        let named = super::camera::command_problems(scene_file, &rule.command, selves);
         found.extend(named.into_iter().map(|(b, error)| (line, b, error)));
         if owner.is_none() && rule.when.about_an_object() {
             let what = format!("on {} is about one object, but this line is above the objects", rule.when);
             found.push((line, bad("syntax", what, "move it into the object's block"), true));
         }
     }
-    for (line, command) in commands(level) {
+    for (line, command) in commands(scene_file) {
         if let Command::Spawn { template: name, .. } = command {
-            let spawner = level.objects.iter().find(|o| {
+            let spawner = scene_file.objects.iter().find(|o| {
                 o.properties.iter().any(
                     |p| matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(name)),
                 )
@@ -254,9 +255,9 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
             }
         }
     }
-    for t in &level.timers {
+    for t in &scene_file.timers {
         // A script's on_timer may use it.
-        if !level.has_scripts() && !used.contains(&t.value.name.to_ascii_lowercase()) {
+        if !scene_file.has_scripts() && !used.contains(&t.value.name.to_ascii_lowercase()) {
             let what = format!("timer '{}' has no on timer line, so it does nothing", t.value.name);
             found.push((
                 t.line,

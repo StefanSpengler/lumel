@@ -4,7 +4,7 @@
 # at the start rides the moving platform, and every second a lantern pops up
 # where the dropper is.
 # A run that checks it all: rules-run.txt.
-lumel level 1
+lumel scene 1
 start 0 0.8 8 0 -8
 timer drop 1 repeat
 on start spawn lamp at platform

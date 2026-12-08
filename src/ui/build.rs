@@ -1,14 +1,14 @@
 //! Turning UI files into a running [`Ui`]: one list of nodes across every
 //! file (each with its looks resolved: inherited font, size and text color,
 //! defaults filled in), the fonts they declare, and the checks that need the
-//! disk or several files at once (font and image files, levels that actions
+//! disk or several files at once (font and image files, scenes that actions
 //! load, screens named across files). Also the fingerprint recordings store
-//! for a level with UI files.
+//! for a scene with UI files.
 
 use super::parse::{has_screen, named_screen};
 use super::text_adapter::Font;
 use super::{Action, Align, Anchor, Direction, InputMode, Kind, Problem, Prop, Side, UiFile};
-use crate::level::Level;
+use crate::scene_file::SceneFile;
 use std::path::{Path, PathBuf};
 
 /// Text size when nothing sets one, in pixels at 1920x1080.
@@ -72,7 +72,7 @@ pub struct Node {
     pub focus_sound: Option<String>,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
-    /// The folder of its UI file (levels and images are found from it).
+    /// The folder of its UI file (scenes and images are found from it).
     pub dir: PathBuf,
 }
 
@@ -256,7 +256,7 @@ pub fn across(files: &[(String, UiFile)]) -> Vec<(usize, Problem)> {
 }
 
 /// The checks that read the disk: font files (errors), image files
-/// (warnings) and levels that actions load (errors), from `dir`.
+/// (warnings) and scenes that actions load (errors), from `dir`.
 pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
     let mut out = Vec::new();
     for cue in &file.sounds {
@@ -293,12 +293,12 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
                     fix: "put the .png there (relative to this UI file) or fix the path".into(),
                     error: false,
                 }),
-                Prop::Press(Action::Level(path)) | Prop::Back(Action::Level(path)) if !dir.join(path).is_file() => out
+                Prop::Press(Action::Scene(path)) | Prop::Back(Action::Scene(path)) if !dir.join(path).is_file() => out
                     .push(Problem {
                         line: p.line,
-                        kind: "missing_level",
-                        what: format!("the level {path} is not there"),
-                        fix: "put the level file there (relative to this UI file) or fix the path".into(),
+                        kind: "missing_scene",
+                        what: format!("the scene {path} is not there"),
+                        fix: "put the scene file there (relative to this UI file) or fix the path".into(),
                         error: true,
                     }),
                 _ => {}
@@ -308,17 +308,17 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
     out
 }
 
-/// The fingerprint a recording stores for `level` (read from `dir` with
-/// `textures`): [`Level::fingerprint_with`], then, only for a level with UI
+/// The fingerprint a recording stores for `scene_file` (read from `dir` with
+/// `textures`): [`SceneFile::fingerprint_with`], then, only for a scene with UI
 /// files, each UI file's bytes and each of its fonts' bytes, once per path in
 /// path order (`"\nui PATH\n"` or `"\nfont PATH\n"`, then the bytes or
-/// "missing"), then each level file a `level FILE` action loads (`"\nlevel
-/// UIPATH FILE\n"` and its bytes). A level without UI files keeps its fingerprint.
-pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::LevelTextures) -> u64 {
-    let mut hash = level.fingerprint_with(dir, textures);
-    let paths: std::collections::BTreeSet<&str> = level.ui.iter().map(|u| u.value.as_str()).collect();
+/// "missing"), then each scene file a `scene FILE` action loads (`"\nscene
+/// UIPATH FILE\n"` and its bytes). A scene without UI files keeps its fingerprint.
+pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::scene_file::SceneFileTextures) -> u64 {
+    let mut hash = scene_file.fingerprint_with(dir, textures);
+    let paths: std::collections::BTreeSet<&str> = scene_file.ui.iter().map(|u| u.value.as_str()).collect();
     let mut fonts = std::collections::BTreeSet::new();
-    let mut levels = std::collections::BTreeSet::new();
+    let mut scenes = std::collections::BTreeSet::new();
     let mut sounds = std::collections::BTreeSet::new();
     for path in paths {
         let full = dir.join(path);
@@ -334,8 +334,8 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
             sounds.insert((format!("{path} {f}"), ui_dir.join(f)));
         }
         for p in file.elements.iter().flat_map(|e| &e.props) {
-            if let Prop::Press(Action::Level(to)) | Prop::Back(Action::Level(to)) = &p.value {
-                levels.insert((format!("{path} {to}"), ui_dir.join(to)));
+            if let Prop::Press(Action::Scene(to)) | Prop::Back(Action::Scene(to)) = &p.value {
+                scenes.insert((format!("{path} {to}"), ui_dir.join(to)));
             }
         }
     }
@@ -347,15 +347,15 @@ pub fn level_fingerprint(level: &Level, dir: &Path, textures: &crate::level::Lev
         hash = fnv1a_more(hash, format!("\nsound {name}\n").as_bytes());
         hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
-    // The level files a `level FILE` action switches to (their own files, not what they name).
-    for (name, file) in levels {
-        hash = fnv1a_more(hash, format!("\nlevel {name}\n").as_bytes());
+    // The scene files a `scene FILE` action switches to (their own files, not what they name).
+    for (name, file) in scenes {
+        hash = fnv1a_more(hash, format!("\nscene {name}\n").as_bytes());
         hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     hash
 }
 
-/// 64-bit FNV-1a going on from `hash` (the same as level fingerprints).
+/// 64-bit FNV-1a going on from `hash` (the same as scene fingerprints).
 fn fnv1a_more(hash: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(hash, |hash, &b| (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }

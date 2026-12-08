@@ -27,7 +27,7 @@ pub fn finish(cli: &Cli, steps: usize, sound: &GameSound, out: &str) -> Result<(
     lumel::audio::write_wav(std::path::Path::new(out), samples)?;
     let line = JsonLine::start()
         .str("command", "listen")
-        .opt_str("level", cli.level.as_deref())
+        .opt_str("scene", cli.scene_file.as_deref())
         .opt_str("script", cli.script.as_deref())
         .str("out", out)
         .int("steps", steps)

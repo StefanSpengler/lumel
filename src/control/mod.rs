@@ -19,13 +19,13 @@
 //! A recording also saves the render settings it starts with and the world
 //! (`world demo`, `world stress N` or `world textured N`; no line means demo; `Script::world`,
 //! `WorldTag` in `script.rs`, `World::tag`/`from_tag` in `demo.rs`), or the
-//! level (`level FILE`, the path as given to `--level`, read relative to the
-//! script's folder; `Script::level`). `play` builds the script's world or
-//! level; `play --scene`/`--level` only apply to a script without such a
+//! scene (`scene FILE`, the path as given to `--scene`, read relative to the
+//! script's folder; `Script::scene`). `play` builds the script's world or
+//! scene; `play --scene` only applies to a script without such a
 //! line, and a mismatch exits 2 (`place_of_script` in `main.rs`).
-//! Recordings end the level line with the level's fingerprint
-//! (`level FILE 3fad0bd5488b373b`, `Level::fingerprint` in `level/write.rs`:
-//! 64-bit FNV-1a of the level saved in the fixed order without comments,
+//! Recordings end the scene line with the scene's fingerprint
+//! (`scene FILE ca5bdc33737ab775`, `SceneFile::fingerprint` in `scene_file/write.rs`:
+//! 64-bit FNV-1a of the scene saved in the fixed order without comments,
 //! pinned by a test, then the bytes of each model file it uses, once per
 //! path in path order, then the same for each texture image, then each sound
 //! file); `play` exits 2 when the file's fingerprint differs, naming the
@@ -40,12 +40,12 @@
 //! clock; the fixed step), `script.rs` (reading input scripts,
 //! StartSettings, split_comment), `record.rs` (writing them), `expect.rs`
 //! (expect lines), `command.rs` (the commands bindings, UI actions, play
-//! scripts and level rules run; CameraValue), `object_value.rs` (ObjectValue:
+//! scripts and scene rules run; CameraValue), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
-//! walk, the only one, `level` re-exports it; Walker: the walking body, feel
+//! walk, the only one, `scene_file` re-exports it; Walker: the walking body, feel
 //! and `collision::Body::walk`; the walk-state header line), `help.rs` (the
 //! script format for `lumel help play`).
 //!
@@ -213,12 +213,12 @@ pub struct Input {
     /// The picture's new size, from this step on, when the window was resized (menus only).
     pub resize: Option<[u16; 2]>,
     /// Bound buttons ([`bind::Button`] bits) pressed and let go this step
-    /// (only buttons a level binds; their default jobs are off).
+    /// (only buttons a scene binds; their default jobs are off).
     pub bound_down: u64,
     pub bound_up: u64,
-    /// Scroll wheel notches this step (up positive), when the level binds the wheel.
+    /// Scroll wheel notches this step (up positive), when the scene binds the wheel.
     pub wheel: i16,
-    /// Mouse counts this step [right, down], for the axes a level binds (they don't turn the view).
+    /// Mouse counts this step [right, down], for the axes a scene binds (they don't turn the view).
     pub mouse: [i32; 2],
 }
 
@@ -306,7 +306,7 @@ pub struct Player {
     /// How walking feels.
     pub feel: WalkSettings,
     /// Lowest and highest pitch turning reaches, radians (the live camera's
-    /// look limits; set when a level's camera goes live).
+    /// look limits; set when a scene's camera goes live).
     pub pitch_limits: [f32; 2],
     clock_start: f32,
     clock_steps: u32,
@@ -321,7 +321,7 @@ impl Player {
     }
 
     /// The player a script starts with: its camera line or `camera`, its time
-    /// or `time`, its pause, its mode or `mode` (the level's), and walking body.
+    /// or `time`, its pause, its mode or `mode` (the scene's), and walking body.
     pub fn of_script(script: &script::Script, camera: Camera, time: f32, mode: Mode) -> Self {
         let mut player = Player::new(script.camera.unwrap_or(camera), script.time.unwrap_or(time), script.paused);
         player.set_mode(script.mode.unwrap_or(mode));

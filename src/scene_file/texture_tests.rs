@@ -1,4 +1,4 @@
-//! Tests for `texture` and `tile` in levels: reading and writing them, their
+//! Tests for `texture` and `tile` in scenes: reading and writing them, their
 //! problems, the images' warnings, importing, the fingerprint and live reload.
 
 use super::write::{fnv1a, fnv1a_more};
@@ -44,15 +44,15 @@ fn image(color: [u8; 4]) -> Vec<u8> {
 #[test]
 fn texture_and_tile_read_and_save_in_their_place() {
     let text =
-        "lumel level 1\n\nobject wall\n  tile 2 0.5  # twice across\n  shiny 1 20\n  texture bricks/red wall.png\n  \
+        "lumel scene 1\n\nobject wall\n  tile 2 0.5  # twice across\n  shiny 1 20\n  texture bricks/red wall.png\n  \
                 shape box\n  color 1 0.5 0.5\n\nobject floor\n  texture grass.png\n  tile 4\n  shape grid 10 4\n";
-    let (level, problems) = parse(text);
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    let wall = level.find("wall").unwrap();
+    let wall = scene_file.find("wall").unwrap();
     assert!(wall.properties.iter().any(|p| p.value == Property::Texture("bricks/red wall.png".into())));
     assert!(wall.properties.iter().any(|p| p.value == Property::Tile { u: 2.0, v: 0.5 }));
-    let saved = level.to_text();
-    let wanted = "lumel level 1\n\nobject wall\n  shape box\n  color 1 0.5 0.5\n  texture bricks/red wall.png\n  \
+    let saved = scene_file.to_text();
+    let wanted = "lumel scene 1\n\nobject wall\n  shape box\n  color 1 0.5 0.5\n  texture bricks/red wall.png\n  \
                   tile 2 0.5  # twice across\n  shiny 1 20\n\nobject floor\n  shape grid 10 4\n  texture grass.png\n  tile 4\n";
     assert_eq!(saved, wanted, "after color and checker, before shiny");
     assert_eq!(parse(&saved).0.to_text(), saved, "load then save gives the same bytes");
@@ -61,7 +61,7 @@ fn texture_and_tile_read_and_save_in_their_place() {
 
 #[test]
 fn bad_texture_and_tile_lines_name_their_line_kind_and_fix() {
-    let head = "lumel level 1\nobject a\n  shape box\n";
+    let head = "lumel scene 1\nobject a\n  shape box\n";
     for (more, line, kind, wanted, error) in [
         ("  texture\n", 4, "syntax", "this texture line doesn't read", true),
         ("  tile\n", 4, "syntax", "this tile line doesn't read", true),
@@ -86,35 +86,35 @@ fn bad_texture_and_tile_lines_name_their_line_kind_and_fix() {
 }
 
 #[test]
-fn check_warns_once_per_image_that_cant_be_used_and_the_level_still_loads() {
+fn check_warns_once_per_image_that_cant_be_used_and_the_scene_still_loads() {
     let folder = Folder::new("check");
     folder.write("good.png", &image([9, 9, 9, 255]));
     folder.write("broken.png", b"this is not a picture");
     folder.write(
-        "level.scene",
-        b"lumel level 1\nobject a\n  shape box\n  texture good.png\nobject b\n  shape box\n  texture gone.png\n\
+        "world.scene",
+        b"lumel scene 1\nobject a\n  shape box\n  texture good.png\nobject b\n  shape box\n  texture gone.png\n\
           object c\n  shape box\n  texture broken.png\nobject d\n  shape box\n  texture gone.png\n",
     );
-    let (_, problems) = read(folder.0.join("level.scene").to_str().unwrap()).unwrap();
+    let (_, problems) = read(folder.0.join("world.scene").to_str().unwrap()).unwrap();
     let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(found, [(7, "missing_texture", false), (10, "missing_texture", false)], "{problems:?}");
     assert!(problems[0].what.contains("texture 'gone.png' can't be used (can't read it"), "{}", problems[0].what);
     assert!(problems[1].what.contains("'broken.png'") && problems[1].what.contains("not a PNG"), "{}", problems[1]);
     assert!(
-        problems[0].what.contains("magenta and black checker") && problems[0].fix.contains("relative to the level")
+        problems[0].what.contains("magenta and black checker") && problems[0].fix.contains("relative to the scene")
     );
 }
 
 #[test]
 fn check_warns_about_an_image_size_past_the_cards_arrays() {
     let folder = Folder::new("sizes");
-    let mut text = String::from("lumel level 1\n");
+    let mut text = String::from("lumel scene 1\n");
     for w in 1..=17u32 {
         folder.write(&format!("w{w:02}.png"), &encode_rgba(w, 2, &vec![[9, 9, 9, 255]; (w * 2) as usize]));
         text += &format!("object o{w}\n  shape box\n  texture w{w:02}.png\n");
     }
-    folder.write("level.scene", text.as_bytes());
-    let (_, problems) = read(folder.0.join("level.scene").to_str().unwrap()).unwrap();
+    folder.write("world.scene", text.as_bytes());
+    let (_, problems) = read(folder.0.join("world.scene").to_str().unwrap()).unwrap();
     let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(found, [(52, "too_many_texture_sizes", false)], "the 17th size, on its texture line: {problems:?}");
     assert!(problems[0].what.contains("'w17.png'") && problems[0].what.contains("16"), "{}", problems[0]);
@@ -125,13 +125,13 @@ fn every_image_is_imported_once_and_each_object_knows_its_own() {
     let folder = Folder::new("load");
     folder.write("b.png", &image([255, 0, 0, 255]));
     folder.write("a.png", &image([0, 0, 255, 255]));
-    let level = parse(
-        "lumel level 1\nobject one\n  shape box\n  texture b.png\n  tile 3\nobject plain\n  shape box\n\
+    let scene_file = parse(
+        "lumel scene 1\nobject one\n  shape box\n  texture b.png\n  tile 3\nobject plain\n  shape box\n\
          object two\n  shape ball\n  texture a.png\n  tile 1 2\nobject three\n  shape box\n  texture b.png\n\
          object four\n  shape box\n  texture nope.png\n",
     )
     .0;
-    let textures = LevelTextures::load(&level, &folder.0);
+    let textures = SceneFileTextures::load(&scene_file, &folder.0);
     let paths: Vec<_> = textures.images.iter().map(|i| i.path.as_str()).collect();
     assert_eq!(paths, ["a.png", "b.png", "nope.png"], "each once, sorted by path");
     let surface = |image, tile| Some(Surface { image, tile });
@@ -146,24 +146,24 @@ fn every_image_is_imported_once_and_each_object_knows_its_own() {
 }
 
 #[test]
-fn the_fingerprint_counts_each_image_once_and_levels_without_images_keep_theirs() {
+fn the_fingerprint_counts_each_image_once_and_scenes_without_images_keep_theirs() {
     let folder = Folder::new("print");
     let bytes = image([1, 2, 3, 255]);
     folder.write("wood.png", &bytes);
-    let level =
-        parse("lumel level 1\nobject a\n  shape box\n  texture wood.png\nobject b\n  shape box\n  texture wood.png\n")
+    let scene_file =
+        parse("lumel scene 1\nobject a\n  shape box\n  texture wood.png\nobject b\n  shape box\n  texture wood.png\n")
             .0;
-    let text = fnv1a(level.to_text().as_bytes());
+    let text = fnv1a(scene_file.to_text().as_bytes());
     let once = fnv1a_more(fnv1a_more(text, b"\ntexture wood.png\n"), &bytes);
-    let before = level.fingerprint(&folder.0);
+    let before = scene_file.fingerprint(&folder.0);
     assert_eq!(before, once);
     folder.write("wood.png", &image([1, 2, 4, 255]));
-    let changed = level.fingerprint(&folder.0);
+    let changed = scene_file.fingerprint(&folder.0);
     std::fs::remove_file(folder.0.join("wood.png")).unwrap();
-    let missing = level.fingerprint(&folder.0);
+    let missing = scene_file.fingerprint(&folder.0);
     assert!(changed != before && missing != before && missing != changed);
-    let plain = parse("lumel level 1\n\nobject box\n  shape box\n  at 0 1 0\n").0;
-    assert_eq!(plain.fingerprint(&folder.0), 0x3fad_0bd5_488b_373b, "the pinned fingerprint of a level without images");
+    let plain = parse("lumel scene 1\n\nobject box\n  shape box\n  at 0 1 0\n").0;
+    assert_eq!(plain.fingerprint(&folder.0), 0xca5b_dc33_737a_b775, "the pinned fingerprint of a scene without images");
 }
 
 #[test]
@@ -171,9 +171,9 @@ fn a_changed_image_is_read_again_and_a_half_written_one_keeps_the_old_texture() 
     let folder = Folder::new("refresh");
     let (red, green) = (image([255, 0, 0, 255]), image([0, 255, 0, 255]));
     folder.write("t.png", &red);
-    let level = parse("lumel level 1\nobject a\n  shape box\n  texture t.png\n").0;
-    let mut textures = LevelTextures::load(&level, &folder.0);
-    let texel = |t: &LevelTextures| t.images[0].texture.as_ref().map(|t| t.mips[0].texels[0]);
+    let scene_file = parse("lumel scene 1\nobject a\n  shape box\n  texture t.png\n").0;
+    let mut textures = SceneFileTextures::load(&scene_file, &folder.0);
+    let texel = |t: &SceneFileTextures| t.images[0].texture.as_ref().map(|t| t.mips[0].texels[0]);
     assert_eq!((texel(&textures), textures.refresh(&folder.0)), (Some([255, 0, 0, 255]), false), "unchanged");
     let version = textures.version;
 
@@ -207,17 +207,17 @@ fn a_changed_image_is_read_again_and_a_half_written_one_keeps_the_old_texture() 
 }
 
 #[test]
-fn a_reloaded_level_keeps_textures_whose_files_cant_be_read_right_now() {
+fn a_reloaded_scene_keeps_textures_whose_files_cant_be_read_right_now() {
     let folder = Folder::new("keep");
     folder.write("t.png", &image([7, 8, 9, 255]));
-    let level = parse("lumel level 1\nobject a\n  shape box\n  texture t.png\n").0;
-    let old = LevelTextures::load(&level, &folder.0);
+    let scene_file = parse("lumel scene 1\nobject a\n  shape box\n  texture t.png\n").0;
+    let old = SceneFileTextures::load(&scene_file, &folder.0);
     std::fs::remove_file(folder.0.join("t.png")).unwrap();
-    let moved = parse("lumel level 1\nobject a\n  shape box\n  at 1 0 0\n  texture t.png\n  tile 2\n").0;
-    let new = LevelTextures::load_keeping(&moved, &folder.0, &old);
+    let moved = parse("lumel scene 1\nobject a\n  shape box\n  at 1 0 0\n  texture t.png\n  tile 2\n").0;
+    let new = SceneFileTextures::load_keeping(&moved, &folder.0, &old);
     assert_eq!(new.images[0].texture, old.images[0].texture, "kept while the file is away");
     assert!(new.images[0].error.is_some());
     assert_eq!(new.objects, [Some(Surface { image: 0, tile: [2.0, 2.0] })]);
     assert!(new.version > old.version);
-    assert_eq!(LevelTextures::load(&moved, Path::new(&folder.0)).images[0].texture, None, "a fresh load has none");
+    assert_eq!(SceneFileTextures::load(&moved, Path::new(&folder.0)).images[0].texture, None, "a fresh load has none");
 }

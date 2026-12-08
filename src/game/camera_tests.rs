@@ -1,15 +1,15 @@
-//! Tests for the cameras of a running level: placing, pulling in, switching,
+//! Tests for the cameras of a running scene: placing, pulling in, switching,
 //! blending, the body, and the same views for the same inputs.
 
 use super::*;
 use crate::control::{Input, Key, Player};
-use crate::level::CameraMode;
 use crate::render::RenderSettings;
+use crate::scene_file::CameraMode;
 
 /// A floor, a wall 3 m behind the start (the start faces -z), a glass wall
 /// (see-through) to the left, a mat that switches to the room camera.
-const LEVEL: &str = "\
-lumel level 1
+const SCENE: &str = "\
+lumel scene 1
 start 0 1.601 0 0 0
 player walk
 blend 0.5
@@ -58,9 +58,9 @@ object mat
 ";
 
 fn start(text: &str) -> (Game, Player) {
-    let level = crate::level::parse(text).0;
-    let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-    let mut player = Player::new(level.start_camera(), 0.0, false);
+    let scene_file = crate::scene_file::parse(text).0;
+    let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
     player.set_mode(game.mode());
     (game, player)
 }
@@ -80,12 +80,12 @@ fn up(milli: i32) -> Input {
 }
 
 fn report(game: &Game, player: &Player) -> Report {
-    game.camera_report(player).expect("the level has cameras")
+    game.camera_report(player).expect("the scene has cameras")
 }
 
 #[test]
 fn without_camera_lines_the_view_is_the_players_own_camera() {
-    let text = "lumel level 1\nstart 0 1.6 5 0 0\nobject box\n  shape box\n";
+    let text = "lumel scene 1\nstart 0 1.6 5 0 0\nobject box\n  shape box\n";
     let (mut game, mut player) = start(text);
     run(&mut game, &mut player, Input::default().hold(Key::W), 30);
     assert!(game.cameras().is_none() && game.camera_report(&player).is_none());
@@ -96,7 +96,7 @@ fn without_camera_lines_the_view_is_the_players_own_camera() {
 
 #[test]
 fn the_highest_priority_orbit_sits_behind_the_player_pulled_in_by_the_wall() {
-    let (mut game, mut player) = start(LEVEL);
+    let (mut game, mut player) = start(SCENE);
     run(&mut game, &mut player, Input::default(), 1);
     let r = report(&game, &player);
     assert_eq!((r.name.as_str(), r.mode), ("follow", CameraMode::Orbit));
@@ -109,7 +109,7 @@ fn the_highest_priority_orbit_sits_behind_the_player_pulled_in_by_the_wall() {
 
 #[test]
 fn a_pull_in_snaps_in_holds_then_eases_out_over_its_time() {
-    let (mut game, mut player) = start(LEVEL);
+    let (mut game, mut player) = start(SCENE);
     run(&mut game, &mut player, Input::default(), 1);
     let pulled = report(&game, &player).distance;
     // Walk away from the wall (5 m/s): the camera may go out again, but holds first.
@@ -129,11 +129,11 @@ fn a_pull_in_snaps_in_holds_then_eases_out_over_its_time() {
 #[test]
 fn see_through_objects_never_pull_the_camera_in() {
     // Turned to look along +x: the glass at x = -3 is behind the player.
-    let (mut game, mut player) = start(&LEVEL.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0"));
+    let (mut game, mut player) = start(&SCENE.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0"));
     run(&mut game, &mut player, Input::default(), 1);
     let r = report(&game, &player);
     assert!((r.distance - 4.0).abs() < 1e-4, "{r:?}");
-    let solid = LEVEL.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0").replace("  see-through\n", "");
+    let solid = SCENE.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0").replace("  see-through\n", "");
     let (mut game, mut player) = start(&solid);
     run(&mut game, &mut player, Input::default(), 1);
     assert!(report(&game, &player).distance < 3.0, "the same wall, solid, pulls in");
@@ -141,7 +141,7 @@ fn see_through_objects_never_pull_the_camera_in() {
 
 #[test]
 fn a_trigger_switches_cameras_with_a_blend_and_the_orbit_limits_pitch() {
-    let (mut game, mut player) = start(LEVEL);
+    let (mut game, mut player) = start(SCENE);
     run(&mut game, &mut player, up(50_000), 1);
     assert!((player.camera.pitch.to_degrees() - 30.0).abs() < 1e-3, "orbit limit 30 degrees");
     // Walk onto the mat at z = -6.
@@ -162,7 +162,7 @@ fn a_trigger_switches_cameras_with_a_blend_and_the_orbit_limits_pitch() {
 
 #[test]
 fn a_zero_blend_cuts_and_top_down_holds_its_pitch() {
-    let (mut game, mut player) = start(LEVEL);
+    let (mut game, mut player) = start(SCENE);
     run(&mut game, &mut player, Input::default(), 1);
     game.use_camera("cut").unwrap();
     run(&mut game, &mut player, up(20_000), 1);
@@ -180,7 +180,7 @@ fn a_zero_blend_cuts_and_top_down_holds_its_pitch() {
 #[test]
 fn first_person_hides_the_body() {
     let (mut game, mut player) = start(
-        &LEVEL
+        &SCENE
             .replace("priority 5", "priority 0")
             .replace("camera eyes\n  mode first-person\n", "camera eyes\n  mode first-person\n  priority 9\n"),
     );
@@ -194,7 +194,7 @@ fn first_person_hides_the_body() {
 #[test]
 fn the_same_inputs_give_the_same_views_bit_for_bit() {
     let views = || {
-        let (mut game, mut player) = start(LEVEL);
+        let (mut game, mut player) = start(SCENE);
         let mut settings = RenderSettings::default();
         let mut out = Vec::new();
         for i in 0..600 {
@@ -211,7 +211,7 @@ fn the_same_inputs_give_the_same_views_bit_for_bit() {
 
 #[test]
 fn a_kill_cuts_back_with_the_player() {
-    let text = LEVEL.replace("  trigger camera room\n", "  kill\n");
+    let text = SCENE.replace("  trigger camera room\n", "  kill\n");
     let (mut game, mut player) = start(&text);
     let mut settings = RenderSettings::default();
     for _ in 0..120 {
@@ -228,7 +228,7 @@ fn a_kill_cuts_back_with_the_player() {
 
 #[test]
 fn a_kill_that_also_switches_cameras_cuts() {
-    let text = LEVEL.replace("  trigger camera room\n", "  kill\n  trigger camera room\n");
+    let text = SCENE.replace("  trigger camera room\n", "  kill\n  trigger camera room\n");
     let text = text.replace("pitch 0 -30 30", "pitch -10 -30 30");
     let (mut game, mut player) = start(&text);
     let mut settings = RenderSettings::default();
@@ -251,7 +251,7 @@ fn a_kill_that_also_switches_cameras_cuts() {
 
 #[test]
 fn going_back_to_the_start_starts_the_live_cameras_pitch_again() {
-    let text = LEVEL.replace("  trigger camera room\n", "  kill\n").replace("pitch 0 -30 30", "pitch -10 -30 30");
+    let text = SCENE.replace("  trigger camera room\n", "  kill\n").replace("pitch 0 -30 30", "pitch -10 -30 30");
     let (mut game, mut player) = start(&text);
     let mut settings = RenderSettings::default();
     for _ in 0..120 {
@@ -268,9 +268,9 @@ fn going_back_to_the_start_starts_the_live_cameras_pitch_again() {
 
 #[test]
 fn the_view_before_the_first_step_is_the_first_live_camera() {
-    let (game, player) = start(LEVEL);
+    let (game, player) = start(SCENE);
     let view = game.view(&player);
-    let (mut game, mut player) = start(LEVEL);
+    let (mut game, mut player) = start(SCENE);
     game.start(&mut player);
     assert_eq!(view, game.cameras().unwrap().now.camera());
     assert!(view.position.z > player.camera.position.z, "behind the player");

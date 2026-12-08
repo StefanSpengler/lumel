@@ -23,12 +23,12 @@
 //! 2. Add it to the tests at the bottom of `shapes.rs`:
 //!    `built_in_shapes_face_outward`, `triangle_counts`,
 //!    `every_index_points_at_a_vertex`.
-//! 3. To use it in level files: a `Shape` variant (`level/mod.rs`), its
-//!    words in `shape` (`level/values.rs`) and `shape_text`
-//!    (`level/write.rs`), its mesh in `mesh` (`level/build.rs`), a line in
-//!    the format doc at the top of `level/mod.rs` and in `level/help.rs`.
+//! 3. To use it in scene files: a `Shape` variant (`scene_file/mod.rs`), its
+//!    words in `shape` (`scene_file/values.rs`) and `shape_text`
+//!    (`scene_file/write.rs`), its mesh in `mesh` (`scene_file/build.rs`), a line in
+//!    the format doc at the top of `scene_file/mod.rs` and in `scene_file/help.rs`.
 //! 4. To show it, add an object to `scenes/demo.scene` above the floor (its top
-//!    comment says where the open floor is), or to a level of your own.
+//!    comment says where the open floor is), or to a scene of your own.
 //! 5. Verify, then `shot out.png --frame name` and look. Adding an object to
 //!    the demo changes the reference pictures: look at the new ones, then
 //!    accept them.

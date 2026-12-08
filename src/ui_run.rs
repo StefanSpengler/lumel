@@ -1,6 +1,6 @@
 //! The UI around the commands and the window: which UI files run (the
-//! level's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
-//! UI with the game and does what it asks (restart, another level, quit, a
+//! scene's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
+//! UI with the game and does what it asks (restart, another scene, quit, a
 //! camera, the mouse's sensitivity and invert-y),
 //! what `inspect` prints of it, and the UI `expect` lines of `play`. The
 //! session also runs the game's sound ([`GameSound`]) with its steps.
@@ -11,19 +11,19 @@ use lumel::control::expect::Expect;
 use lumel::control::{Input, Player, Walker, MAX_PITCH};
 use lumel::demo::World;
 use lumel::game::Game;
-use lumel::level::{Level, Mouse};
 use lumel::render::RenderSettings;
+use lumel::scene_file::{Mouse, SceneFile};
 use lumel::sound::GameSound;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The UI files of a level (its `ui` lines, found from the level's folder), then `extra`.
-pub fn paths(level: Option<(&str, &Level)>, extra: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = match level {
-        Some((path, level)) => {
+/// The UI files of a scene (its `ui` lines, found from the scene file's folder), then `extra`.
+pub fn paths(scene_file: Option<(&str, &SceneFile)>, extra: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = match scene_file {
+        Some((path, scene_file)) => {
             let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-            level.ui.iter().map(|u| dir.join(&u.value).to_string_lossy().into_owned()).collect()
+            scene_file.ui.iter().map(|u| dir.join(&u.value).to_string_lossy().into_owned()).collect()
         }
         None => Vec::new(),
     };
@@ -35,10 +35,10 @@ pub fn paths(level: Option<(&str, &Level)>, extra: &[String]) -> Vec<String> {
 pub struct Session {
     pub ui: Ui,
     pub state: UiState,
-    /// UI files from the command line or a script: they stay when a `level` action loads another level.
+    /// UI files from the command line or a script: they stay when a `scene` action loads another scene.
     extra: Vec<String>,
-    /// The level file running (for restart and the next level's UI), or the built-in world.
-    level: Option<String>,
+    /// The scene file running (for restart and the next scene's UI), or the built-in world.
+    scene: Option<String>,
     world: World,
     /// A `quit` action ran.
     pub quit: bool,
@@ -49,10 +49,10 @@ pub struct Session {
     stamps: Vec<Option<SystemTime>>,
     /// The first error of a UI file that is broken now (the window's title shows it).
     pub error: Option<String>,
-    /// The level's and the UI's sounds, stepped with the game.
+    /// The scene's and the UI's sounds, stepped with the game.
     pub sound: GameSound,
     /// The mouse as `sensitivity` and `invert-y` actions set it (kept over
-    /// restarts and levels); `None`: the level's `mouse` line.
+    /// restarts and scenes); `None`: the scene's `mouse` line.
     mouse: Option<Mouse>,
 }
 
@@ -61,7 +61,7 @@ impl Session {
     pub fn new(
         paths: &[String],
         extra: &[String],
-        level: Option<&str>,
+        scene: Option<&str>,
         world: World,
         size: (usize, usize),
     ) -> Result<Session, String> {
@@ -70,32 +70,32 @@ impl Session {
         state.size = size;
         let wanted = paths.to_vec();
         let stamps = stamps(&wanted, &ui);
-        let level = level.map(str::to_string);
+        let scene = scene.map(str::to_string);
         let extra = extra.to_vec();
         let sound = GameSound::new();
         let mut session =
-            Session { ui, state, extra, level, world, quit: false, wanted, stamps, error: None, mouse: None, sound };
+            Session { ui, state, extra, scene, world, quit: false, wanted, stamps, error: None, mouse: None, sound };
         session.load_sound();
         Ok(session)
     }
 
-    /// The sounds of the level running now and of the UI (a new game: see [`GameSound::load`]).
+    /// The sounds of the scene running now and of the UI (a new game: see [`GameSound::load`]).
     pub fn load_sound(&mut self) {
-        let level = self.level.as_ref().and_then(|path| {
+        let scene_file = self.scene.as_ref().and_then(|path| {
             let text = std::fs::read_to_string(path).ok()?;
-            Some((lumel::level::parse(&text).0, Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf()))
+            Some((lumel::scene_file::parse(&text).0, Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf()))
         });
-        self.sound.load(level.as_ref().map(|(l, dir)| (l, dir.as_path())), &self.ui);
+        self.sound.load(scene_file.as_ref().map(|(s, dir)| (s, dir.as_path())), &self.ui);
     }
 
-    /// How the mouse turns the view: as the UI's actions set it, else as the level says.
+    /// How the mouse turns the view: as the UI's actions set it, else as the scene says.
     pub fn mouse(&self, game: &Game) -> Mouse {
         self.mouse.unwrap_or(game.mouse())
     }
 
-    /// The level file running now (a `level FILE` action changes it), if not a built-in world.
-    pub fn level(&self) -> Option<&str> {
-        self.level.as_deref()
+    /// The scene file running now (a `scene FILE` action changes it), if not a built-in world.
+    pub fn scene(&self) -> Option<&str> {
+        self.scene.as_deref()
     }
 
     /// No UI at all: steps are exactly the game's.
@@ -104,9 +104,9 @@ impl Session {
         Session::new(&[], &[], None, World::Demo, (1920, 1080)).expect("no files to read")
     }
 
-    /// The UI files of the level at `path` now, plus the extra ones (after a level reload).
-    pub fn paths_for(&self, path: &str, level: &Level) -> Vec<String> {
-        paths(Some((path, level)), &self.extra)
+    /// The UI files of the scene at `path` now, plus the extra ones (after a scene reload).
+    pub fn paths_for(&self, path: &str, scene_file: &SceneFile) -> Vec<String> {
+        paths(Some((path, scene_file)), &self.extra)
     }
 
     /// The extra UI files, as given (a recording names them).
@@ -132,7 +132,7 @@ impl Session {
                 }
                 Request::Sound { .. } | Request::Volume { .. } => continue,
                 Request::Restart => self.fresh().map(|fresh| *game = fresh),
-                Request::Level(path) => self.load_level(&path.to_string_lossy()).map(|fresh| *game = fresh),
+                Request::Scene(path) => self.load_scene(&path.to_string_lossy()).map(|fresh| *game = fresh),
                 // Asked for now, live from the next step (as a trigger's would be).
                 Request::Camera(name) => game.use_camera(name),
                 Request::Command(command) => game.run(command),
@@ -146,7 +146,7 @@ impl Session {
                 }
             };
             match done {
-                Ok(()) if matches!(request, Request::Restart | Request::Level(_)) => {
+                Ok(()) if matches!(request, Request::Restart | Request::Scene(_)) => {
                     to_start(player, game);
                     self.load_sound();
                 }
@@ -154,32 +154,32 @@ impl Session {
                 Err(e) => eprintln!("error: {e}"),
             }
         }
-        // Heard from the camera that is seen: a level's live camera, or the player's eyes.
+        // Heard from the camera that is seen: a scene's live camera, or the player's eyes.
         self.sound.end_step(game, &game.view(player));
         stepped
     }
 
     /// A fresh game of what runs now.
     fn fresh(&self) -> Result<Game, String> {
-        match &self.level {
+        match &self.scene {
             Some(path) => {
-                let (level, problems, textures) = lumel::level::read_with_images(path)?;
-                if let Some(errors) = lumel::level::errors(path, &problems) {
+                let (scene_file, problems, textures) = lumel::scene_file::read_with_images(path)?;
+                if let Some(errors) = lumel::scene_file::errors(path, &problems) {
                     return Err(errors);
                 }
                 let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                Game::from_level_with(&level, dir, &textures).map_err(|e| format!("{path} {e}"))
+                Game::from_scene_file_with(&scene_file, dir, &textures).map_err(|e| format!("{path} {e}"))
             }
             None => Ok(Game::from_scene(self.world.build(None), self.world.default_camera())),
         }
     }
 
-    /// Switches to the level at `path` and its UI (plus the extra files); on an error nothing changes.
-    fn load_level(&mut self, path: &str) -> Result<Game, String> {
-        let before = self.level.replace(path.to_string());
+    /// Switches to the scene at `path` and its UI (plus the extra files); on an error nothing changes.
+    fn load_scene(&mut self, path: &str) -> Result<Game, String> {
+        let before = self.scene.replace(path.to_string());
         let loaded = self.fresh().and_then(|game| {
-            let (level, _) = lumel::level::read(path)?;
-            let wanted = paths(Some((path, &level)), &self.extra);
+            let (scene_file, _) = lumel::scene_file::read(path)?;
+            let wanted = paths(Some((path, &scene_file)), &self.extra);
             let ui = Ui::read(&wanted)?;
             Ok((game, ui, wanted))
         });
@@ -194,7 +194,7 @@ impl Session {
                 Ok(game)
             }
             Err(e) => {
-                self.level = before;
+                self.scene = before;
                 Err(e)
             }
         }
@@ -230,7 +230,7 @@ impl Session {
     }
 
     /// Live reload, for the window (which decides when to look): reads the
-    /// UI files again (all of them, or `paths` when the level's list
+    /// UI files again (all of them, or `paths` when the scene's list
     /// changed) if one of them or one of their fonts changed since the last
     /// look. The new UI keeps the shown screens, focus, pause and text size
     /// where their names still exist; a broken file keeps the old UI and puts
@@ -361,7 +361,7 @@ mod tests {
         std::fs::write(&a, "lumel ui 1\nscreen a\n").unwrap();
         let file = |p: &PathBuf| p.to_str().unwrap().to_string();
         let mut session = Session::new(&[file(&a)], &[], None, World::Demo, (1280, 720)).unwrap();
-        // The level now names b.ui too, which is broken.
+        // The scene now names b.ui too, which is broken.
         std::fs::write(&b, "lumel ui 1\nscreen b\n  wobble 3\n").unwrap();
         assert!(!session.reload(Some(vec![file(&a), file(&b)])));
         assert!(session.error.is_some(), "the title says why");
@@ -374,14 +374,14 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_levels_look_limits_go_with_it() {
-        let orbit = "lumel level 1\ncamera o\n  mode orbit\n  pitch -20 -30 -10\n";
-        let game = |text| Game::from_level(&lumel::level::parse(text).0, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(game("lumel level 1\n").start_camera(), 0.0, false);
+    fn a_camera_scenes_look_limits_go_with_it() {
+        let orbit = "lumel scene 1\ncamera o\n  mode orbit\n  pitch -20 -30 -10\n";
+        let game = |text| Game::from_scene_file(&lumel::scene_file::parse(text).0, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(game("lumel scene 1\n").start_camera(), 0.0, false);
         game(orbit).start(&mut player);
         assert_ne!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "the orbit narrowed them");
-        to_start(&mut player, &game("lumel level 1\n"));
-        assert_eq!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "a level without cameras looks as before");
+        to_start(&mut player, &game("lumel scene 1\n"));
+        assert_eq!(player.pitch_limits, [-MAX_PITCH, MAX_PITCH], "a scene without cameras looks as before");
     }
 
     #[test]

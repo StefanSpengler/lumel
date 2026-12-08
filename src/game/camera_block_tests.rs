@@ -7,10 +7,10 @@ use crate::control::{Input, Player};
 use crate::render::RenderSettings;
 
 fn start(text: &str) -> (Game, Player) {
-    let (level, problems) = crate::level::parse(text);
+    let (scene_file, problems) = crate::scene_file::parse(text);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-    let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-    let mut player = Player::new(level.start_camera(), 0.0, false);
+    let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
     player.set_mode(game.mode());
     (game, player)
 }
@@ -22,15 +22,15 @@ fn run(game: &mut Game, player: &mut Player, steps: usize) {
     }
 }
 
-fn level(camera: &str) -> String {
+fn scene_text(camera: &str) -> String {
     format!(
-        "lumel level 1\nstart 0 1.6 0 0 0\n\ncamera c\n{camera}\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n\n\
+        "lumel scene 1\nstart 0 1.6 0 0 0\n\ncamera c\n{camera}\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n\n\
          object cart\n  shape box\n  at 0 0.5 -5\n  turn 0 -90 0\n  mover 4 0.5 -5 2\n"
     )
 }
 
 fn view(camera: &str, steps: usize) -> crate::camera::Camera {
-    let (mut game, mut player) = start(&level(camera));
+    let (mut game, mut player) = start(&scene_text(camera));
     run(&mut game, &mut player, steps);
     game.view(&player)
 }
@@ -77,7 +77,7 @@ fn an_old_fixed_camera_with_a_target_and_an_at_line_still_stands_at_it() {
     let old = "  mode fixed\n  target player\n  at 0 5 5\n  look 0 0 0\n";
     let at = view(old, 3).position;
     assert!((at - Vec3::new(0.0, 5.0, 5.0)).length() < 1e-5, "{at:?}");
-    let problems = crate::level::parse(&level(old)).1;
+    let problems = crate::scene_file::parse(&scene_text(old)).1;
     assert!(
         problems.iter().any(|p| p.kind == "unused_camera_line" && !p.error && p.what.contains("target")),
         "{problems:?}"
@@ -93,7 +93,7 @@ fn fov(game: &Game) -> f32 {
 
 #[test]
 fn set_blends_over_its_seconds_in_world_steps_and_add_adds() {
-    let (mut game, mut player) = start(&level("  mode orbit\n  fov 60\n"));
+    let (mut game, mut player) = start(&scene_text("  mode orbit\n  fov 60\n"));
     run(&mut game, &mut player, 1);
     game.run(&Command::parse_line("set camera c fov 40 0.5").unwrap()).unwrap();
     run(&mut game, &mut player, 15);
@@ -109,7 +109,7 @@ fn set_blends_over_its_seconds_in_world_steps_and_add_adds() {
 
 #[test]
 fn a_track_plays_from_the_step_count_loops_and_stops() {
-    let text = level("  mode orbit\n  fov 60\n")
+    let text = scene_text("  mode orbit\n  fov 60\n")
         .replace("\nobject floor", "\ntrack zoom\n  camera c\n  key 0 fov 60\n  key 1 fov 30\n\nobject floor");
     let (mut game, mut player) = start(&text);
     run(&mut game, &mut player, 10);
@@ -131,7 +131,7 @@ fn a_track_plays_from_the_step_count_loops_and_stops() {
 
 #[test]
 fn a_touched_part_runs_its_commands_and_says_so() {
-    let text = level("  mode orbit\n  fov 60\n")
+    let text = scene_text("  mode orbit\n  fov 60\n")
         + "\nobject pad\n  shape box\n  at 0 1.6 -1\n  size 0.5\n  solid off\n  set camera c fov 30\n";
     let (mut game, mut player) = start(&text);
     let mut settings = RenderSettings::default();
@@ -147,7 +147,7 @@ fn a_touched_part_runs_its_commands_and_says_so() {
 #[test]
 fn the_same_commands_give_the_same_views() {
     let views = || {
-        let text = level("  mode orbit\n  fov 60\n  collide 0\n");
+        let text = scene_text("  mode orbit\n  fov 60\n  collide 0\n");
         let (mut game, mut player) = start(&text);
         let mut seen = Vec::new();
         for step in 0..60 {
@@ -173,7 +173,7 @@ fn with(f: impl FnOnce(&mut Input)) -> Input {
 #[test]
 fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
     use crate::control::bind::Button;
-    let text = level("  mode orbit\n  distance 4\n  offset 0.5 1.6 0\n  collide 0\n").replace(
+    let text = scene_text("  mode orbit\n  distance 4\n  offset 0.5 1.6 0\n  collide 0\n").replace(
         "\ncamera c\n",
         "\nbind wheel add camera c distance -0.5\nbind q set camera c offset -0.5 1.6 0 0.25\n\
          bind mouse-right set camera c fov 40 0.2\nbind mouse-right release set camera c fov 60 0.2\n\
@@ -216,7 +216,7 @@ fn bindings_zoom_by_wheel_flip_by_key_hold_to_aim_and_switch_cameras() {
 #[test]
 fn set_changes_how_a_camera_draws_too_lens_viewport_show_order_and_layers() {
     use crate::camera::{Projection, Viewport};
-    let text = level("  mode orbit\n  priority 5\n\ncamera map\n  mode top-down\n")
+    let text = scene_text("  mode orbit\n  priority 5\n\ncamera map\n  mode top-down\n")
         .replace("\nobject cart", "\nobject roof\n  shape box\n  at 0 3 0\n  layer roof\n\nobject cart");
     let (mut game, mut player) = start(&text);
     run(&mut game, &mut player, 1);
@@ -260,7 +260,7 @@ fn set_changes_how_a_camera_draws_too_lens_viewport_show_order_and_layers() {
 
 #[test]
 fn near_never_reaches_far_whatever_set_add_or_a_track_asks() {
-    let (mut game, mut player) = start(&level("  mode orbit\n"));
+    let (mut game, mut player) = start(&scene_text("  mode orbit\n"));
     for line in ["set camera c far 0.05", "add camera c near 1000", "set camera c near 600"] {
         game.run(&Command::parse_line(line).unwrap()).unwrap();
         run(&mut game, &mut player, 1);
@@ -275,8 +275,8 @@ fn near_never_reaches_far_whatever_set_add_or_a_track_asks() {
 }
 
 #[test]
-fn a_level_without_bind_lines_keeps_every_default_control() {
-    let (mut game, mut player) = start(&level("  mode orbit\n"));
+fn a_scene_without_bind_lines_keeps_every_default_control() {
+    let (mut game, mut player) = start(&scene_text("  mode orbit\n"));
     let mut settings = RenderSettings::default();
     let input = with(|i| (i.bound_down, i.wheel, i.mouse) = (u64::MAX, 5, [40, 40]));
     advance(&mut player, &mut game, &input.hold(crate::control::Key::W), &mut settings);

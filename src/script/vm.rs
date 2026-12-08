@@ -55,7 +55,7 @@ pub struct Script {
 }
 
 impl Script {
-    /// A script attached to `me` (an object) or to the level (`None`). Call
+    /// A script attached to `me` (an object) or to the scene (`None`). Call
     /// [`Script::start`] to run its top level.
     pub fn new(program: Rc<Program>, me: Option<ObjectId>) -> Script {
         let mut script = Script {

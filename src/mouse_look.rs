@@ -10,7 +10,7 @@
 
 use lumel::game::view::Pose;
 use lumel::game::Cameras;
-use lumel::level::{CameraMode, Mouse};
+use lumel::scene_file::{CameraMode, Mouse};
 
 /// Turns waiting for the next step, with the fractions of a thousandth not yet given.
 #[derive(Default)]

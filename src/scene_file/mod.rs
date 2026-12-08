@@ -1,4 +1,4 @@
-//! Level files: a world as plain text that people and agents write, diff and
+//! Scene files: a world as plain text that people and agents write, diff and
 //! check. This module owns the format: reading it (`parse`, every problem with
 //! its line and a fix), writing it back in one fixed order (`write`), and
 //! turning it into a [`Scene`](crate::scene::Scene) and its cameras (`build`). What the parts do
@@ -6,17 +6,17 @@
 //!
 //! ```text
 //! # comments start with # and stay with the line below them (or the line they end)
-//! lumel level 1                        header with the format's version, always first
+//! lumel scene 1                        header with the format's version, always first
 //! start X Y Z YAW PITCH                where the camera starts, angles in degrees, or
 //! start X Y Z look X Y Z               ...looking at a point (optional, before the first object)
 //! player walk | player fly             how the player moves by default (optional, before the first object)
 //! gravity X Y Z                        what pulls physics bodies, m/s^2 (default 0 -9.81 0)
 //! push NEWTONS                         how hard the walking player pushes bodies (default 800)
-//! ui FILE.ui                           a UI file (menus, HUD) relative to the level; any number,
+//! ui FILE.ui                           a UI file (menus, HUD) relative to the scene; any number,
 //!                                      before the first object (`crate::ui` owns the format)
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
 //!                                      `crate::audio`'s cues notes: volume, pitch, bus, 3d, loop...)
-//! music CUE                            the cue the level plays as music (before the first object)
+//! music CUE                            the cue the scene plays as music (before the first object)
 //! mouse DEGREES [invert-y]             degrees the view turns per mouse count (default about 0.29)
 //! blend SECONDS                        how long a switch between cameras takes (default 0.5; 0 cuts)
 //! blend FROM TO SECONDS                for one pair of cameras (`*` = any); the most specific wins
@@ -25,9 +25,9 @@
 //!                                      no bind lines: the default controls, as always)
 //! cursor locked|free                   locked: hidden and every mouse move turns the view
 //! timer NAME SECONDS [repeat]          fires once (or every SECONDS) from the start (before the first object)
-//! on start|timer NAME|event NAME COMMAND   a rule of the level (before the first object; the
+//! on start|timer NAME|event NAME COMMAND   a rule of the scene (before the first object; the
 //!                                      events are in `rules.rs`, the commands in `control::command`)
-//! script FILE.script                   the level's own script (before the first object; `lumel help script`)
+//! script FILE.script                   the scene's own script (before the first object; `lumel help script`)
 //! script-budget INSTRUCTIONS           what all scripts may run in one step (default 200000)
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
@@ -61,7 +61,7 @@
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
 //!   solid off|box   see-through (cameras look through it and never pull in for it)
-//!   layer NAME...   (any names, at most 16 in a level; a camera's `hide` leaves them out)
+//!   layer NAME...   (any names, at most 16 in a scene; a camera's `hide` leaves them out)
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   trigger camera CAMERA   spawner SECONDS MAX NAME   template
 //!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
@@ -74,7 +74,7 @@
 //!   script FILE.script (its own script, self = it; each copy of it gets its own)
 //! ```
 //!
-//! Cameras: a level without `camera` lines is seen from the player's eyes,
+//! Cameras: a scene without `camera` lines is seen from the player's eyes,
 //! as always. With them, the player's body is drawn (hidden while the live
 //! camera is within `fade-near` of it) and switches blend in orbit space
 //! (`game::cameras` runs them; `rig` holds every default). How and where
@@ -91,48 +91,48 @@
 //! A box is 1 m on each side, a ball and a ring have radius 1, a grid reaches
 //! REACH metres from its centre each way, and a model is fitted to 1 m on its
 //! longest side; `size` scales all of them. A model's path is relative to the
-//! level file. An object without a shape is not drawn (a spawner, say).
+//! scene file. An object without a shape is not drawn (a spawner, say).
 //!
-//! `texture` puts a PNG (relative to the level file) on the object; `color`
+//! `texture` puts a PNG (relative to the scene file) on the object; `color`
 //! multiplies it, and it can't go with `checker`. `tile` is how often it
 //! repeats (per metre, or per UV unit on a model; 1 when not given). An image
 //! that is missing or can't be read is a warning, not an error: the object
 //! draws a magenta and black checker instead (`textures` owns this).
 //!
-//! What a walking player collides with ([`LevelObject::collides_as`]): boxes,
+//! What a walking player collides with ([`SceneFileObject::collides_as`]): boxes,
 //! balls, grids and models are solid; rings, collectibles and templates are
 //! not. `solid off` makes an object not solid, `solid box` makes it collide
 //! as its turned box (a ring to stand on). A ball with one size is a ball;
 //! a stretched ball and a model collide as their box.
 //! Numbers are written in their shortest form that reads back to the same
-//! bits, so load then save gives the same bytes. `lumel help level` prints
+//! bits, so load then save gives the same bytes. `lumel help scene` prints
 //! every line with its ranges (from `help.rs`).
 //!
-//! Files: `mod.rs` (Level, LevelObject, Property: every keyword and its save
+//! Files: `mod.rs` (SceneFile, SceneFileObject, Property: every keyword and its save
 //! order, Shape, Mode: player walk|fly, Solid, collides_as: the solid rules,
 //! Problem, read, errors), `parse.rs` (lines, comments, header, objects,
 //! checks across objects: names), `bodies.rs` (physics lines that do
 //! nothing), `values.rs` (the values on one line, with
 //! ranges), `write.rs` (to_text, number, the fingerprint), `build.rs`
-//! (Level -> Scene: shared meshes, models; start/look/orbit cameras;
+//! (SceneFile -> Scene: shared meshes, models; start/look/orbit cameras;
 //! build_objects: every object with its parts, for `game`; loads the
-//! level's images into `Scene::textures` in `LevelTextures::scene_textures`
+//! scene's images into `Scene::textures` in `SceneFileTextures::scene_textures`
 //! order and puts each texture line on its object, white unless colored),
-//! `textures.rs` (LevelTextures: each image once, sorted by path; per object
+//! `textures.rs` (SceneFileTextures: each image once, sorted by path; per object
 //! a Surface: image index + tile, texture None = draw the missing checker;
 //! load_keeping for live reload; the missing_texture and
 //! too_many_texture_sizes warnings), `sounds.rs` (cue checks: duplicate,
 //! unknown_cue, unused_sound; sound files: missing_sound, broken_sound),
-//! `camera.rs` (camera blocks, blend and mouse lines: LevelCamera,
+//! `camera.rs` (camera blocks, blend and mouse lines: SceneFileCamera,
 //! CameraMode, CameraProp with every keyword and its save order; one line's
 //! values; which lines a mode uses; the checks across cameras: names,
 //! triggers, blends), `rig.rs` (Rig: a camera with every default decided,
 //! one line each with its reason; CameraSetup: blend_seconds, the most
-//! specific rule; `Level::camera_setup`), `walk.rs` (walk-level checks: start
+//! specific rule; `SceneFile::camera_setup`), `walk.rs` (walk-scene checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
 //! the file), `track.rs` (track blocks: camera or object keys, their
-//! checks; `track_tests.rs`), `help.rs` (`lumel help level`), and tests: `physics_tests.rs`
+//! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
@@ -140,7 +140,7 @@
 //! lines, problems, fingerprint), `camera_tests.rs` (round trip,
 //! fingerprint, defaults, every camera problem).
 //!
-//! # How to add a level property or part
+//! # How to add a scene property or part
 //!
 //! 1. A `Property` variant with a doc comment, its keyword in
 //!    `Property::KEYWORDS` at the place it should be saved, and the same
@@ -162,8 +162,8 @@
 //! 5. Tests in `tests.rs`: add it to `EXAMPLE` (the round trip then covers
 //!    it) and its bad forms to `every_problem_names_its_line_kind_and_fix`.
 //!
-//! A level with `player walk` also gets warnings from `walk.rs` (only such
-//! levels, so fly levels print exactly what they did): `start_inside_solid`,
+//! A scene with `player walk` also gets warnings from `walk.rs` (only such
+//! scenes, so fly scenes print exactly what they did): `start_inside_solid`,
 //! `nothing_under_start`, and `collides_as_box` for each model or stretched
 //! ball without a `solid` line.
 
@@ -199,24 +199,24 @@ mod walk;
 mod write;
 
 pub use build::Built;
-pub use camera::{Blend, CameraMode, CameraProp, LevelCamera, Mouse};
+pub use camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
 pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
-pub use textures::{image_reads, LevelImage, LevelTextures, Surface};
-pub use track::{LevelTrack, TrackLine, TrackRig};
+pub use textures::{image_reads, SceneFileImage, SceneFileTextures, Surface};
+pub use track::{SceneFileTrack, TrackLine, TrackRig};
 pub use views::CameraView;
 
 use crate::collision::CollideAs;
 pub use crate::control::Mode;
 use crate::math::Vec3;
 
-/// The format version this engine reads and writes (`lumel level 1`).
+/// The format version this engine reads and writes (`lumel scene 1`).
 pub const VERSION: u32 = 1;
 
-/// A parsed level file: the starting state of a world.
+/// A parsed scene file: the starting state of a world.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Level {
+pub struct SceneFile {
     /// Comments on the header line.
     pub header: Notes,
     pub start: Option<Placed<Start>>,
@@ -226,9 +226,9 @@ pub struct Level {
     pub gravity: Option<Placed<Vec3>>,
     /// The `push` line: how hard the walking player pushes bodies, newtons.
     pub push: Option<Placed<f32>>,
-    /// The `ui` lines: UI files as written, relative to the level file.
+    /// The `ui` lines: UI files as written, relative to the scene file.
     pub ui: Vec<Placed<String>>,
-    /// The `sound` lines: cues, their files relative to the level file.
+    /// The `sound` lines: cues, their files relative to the scene file.
     pub sounds: Vec<Placed<crate::audio::CueLine>>,
     /// The `music` line: the cue it plays as music.
     pub music: Option<Placed<String>>,
@@ -240,17 +240,17 @@ pub struct Level {
     pub binds: Vec<Placed<crate::control::bind::Binding>>,
     /// The `cursor` line.
     pub cursor: Option<Placed<crate::control::bind::Cursor>>,
-    /// The `timer` lines and the level's own `on` lines (`rules.rs`), in file order.
+    /// The `timer` lines and the scene's own `on` lines (`rules.rs`), in file order.
     pub timers: Vec<Placed<Timer>>,
     pub rules: Vec<Placed<Rule>>,
-    pub cameras: Vec<LevelCamera>,
-    /// The `script` line above the objects: the level's own script, relative to the level file.
+    pub cameras: Vec<SceneFileCamera>,
+    /// The `script` line above the objects: the scene's own script, relative to the scene file.
     pub script: Option<Placed<String>>,
     /// The `script-budget` line: instructions all scripts may use in one step.
     pub script_budget: Option<Placed<u64>>,
     /// The `track` blocks: keyframes that move cameras.
-    pub tracks: Vec<LevelTrack>,
-    pub objects: Vec<LevelObject>,
+    pub tracks: Vec<SceneFileTrack>,
+    pub objects: Vec<SceneFileObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
 }
@@ -279,7 +279,7 @@ pub enum Start {
 
 /// One `object NAME` block.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LevelObject {
+pub struct SceneFileObject {
     pub name: String,
     pub line: usize,
     pub notes: Notes,
@@ -302,7 +302,7 @@ pub enum Property {
         b: Vec3,
         tile: f32,
     },
-    /// A PNG's path as written, relative to the level file.
+    /// A PNG's path as written, relative to the scene file.
     Texture(String),
     /// How often the texture repeats across and down (`tile N` sets both).
     Tile {
@@ -358,7 +358,7 @@ pub enum Property {
     Friction(f32),
     /// `on EVENT COMMAND`: what it does when something happens to it (`rules.rs`).
     On(Rule),
-    /// `script FILE.script`: its script, relative to the level file (`game::scripts`).
+    /// `script FILE.script`: its script, relative to the scene file (`game::scripts`).
     Script(String),
 }
 
@@ -378,7 +378,7 @@ pub enum Shape {
         reach: f32,
         cells: u32,
     },
-    /// Path as written, relative to the level file.
+    /// Path as written, relative to the scene file.
     Model(String),
 }
 
@@ -516,20 +516,20 @@ impl Property {
     }
 }
 
-impl Level {
-    /// Every `script` line's file as written: the level's first, then each object's in file order.
+impl SceneFile {
+    /// Every `script` line's file as written: the scene's first, then each object's in file order.
     pub fn script_paths(&self) -> impl Iterator<Item = &str> {
-        let objects = self.objects.iter().filter_map(LevelObject::script);
+        let objects = self.objects.iter().filter_map(SceneFileObject::script);
         self.script.iter().map(|s| s.value.as_str()).chain(objects)
     }
 
-    /// Whether the level runs any script.
+    /// Whether the scene runs any script.
     pub fn has_scripts(&self) -> bool {
         self.script_paths().next().is_some()
     }
 }
 
-impl LevelObject {
+impl SceneFileObject {
     /// The first property `pick` accepts.
     pub fn get<T>(&self, pick: impl Fn(&Property) -> Option<T>) -> Option<T> {
         self.properties.iter().find_map(|p| pick(&p.value))
@@ -557,7 +557,7 @@ impl LevelObject {
         self.copies_collide_as()
     }
 
-    /// What its copies collide as, for a template; for anything else, [`LevelObject::collides_as`].
+    /// What its copies collide as, for a template; for anything else, [`SceneFileObject::collides_as`].
     pub fn copies_collide_as(&self) -> Option<CollideAs> {
         let shape = self.get(|p| if let Property::Shape(s) = p { Some(s.clone()) } else { None })?;
         match self.get(|p| if let Property::Solid(s) = p { Some(*s) } else { None }) {
@@ -595,7 +595,7 @@ impl LevelObject {
     }
 }
 
-impl Level {
+impl SceneFile {
     /// How the player moves unless a script says otherwise (its `player` line, else flying).
     pub fn mode(&self) -> Mode {
         self.player.as_ref().map_or(Mode::Fly, |p| p.value)
@@ -617,12 +617,12 @@ impl Level {
     }
 
     /// The object called `name`, in any case.
-    pub fn find(&self, name: &str) -> Option<&LevelObject> {
+    pub fn find(&self, name: &str) -> Option<&SceneFileObject> {
         self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))
     }
 }
 
-/// One thing wrong with a level file, and how to fix it.
+/// One thing wrong with a scene file, and how to fix it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     pub line: usize,
@@ -632,11 +632,11 @@ pub struct Problem {
     /// "broken_sound", "missing_timer"; warnings: "unused_template", "shared_template", "does_nothing",
     /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
-    /// and in walk levels "start_inside_solid", "nothing_under_start", "collides_as_box".
+    /// and in walk scenes "start_inside_solid", "nothing_under_start", "collides_as_box".
     pub kind: &'static str,
     pub what: String,
     pub fix: String,
-    /// Errors stop the level from loading; warnings don't.
+    /// Errors stop the scene from loading; warnings don't.
     pub error: bool,
 }
 
@@ -646,41 +646,41 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// Reads and parses a level file: the level and every problem in it, with
-/// the image checks and the walking checks for a level that loads. `Err`
+/// Reads and parses a scene file: the scene and every problem in it, with
+/// the image checks and the walking checks for a scene that loads. `Err`
 /// only if the file can't be read.
-pub fn read(path: &str) -> Result<(Level, Vec<Problem>), String> {
-    read_with_images(path).map(|(level, problems, _)| (level, problems))
+pub fn read(path: &str) -> Result<(SceneFile, Vec<Problem>), String> {
+    read_with_images(path).map(|(scene_file, problems, _)| (scene_file, problems))
 }
 
-/// [`read`], and the level's images (none for a level with errors), each
-/// file read once: build the world from them with [`Level::build_objects_with`].
-pub fn read_with_images(path: &str) -> Result<(Level, Vec<Problem>, LevelTextures), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read level {path}: {e}"))?;
-    let (level, mut problems) = parse(&text);
-    let mut images = LevelTextures::default();
+/// [`read`], and the scene's images (none for a scene with errors), each
+/// file read once: build the world from them with [`SceneFile::build_objects_with`].
+pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFileTextures), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
+    let (scene_file, mut problems) = parse(&text);
+    let mut images = SceneFileTextures::default();
     if !problems.iter().any(|p| p.error) {
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
-        images = LevelTextures::load(&level, dir);
-        problems.extend(textures::problems(&level, &images));
-        for ui in level.ui.iter().filter(|u| !dir.join(&u.value).is_file()) {
+        images = SceneFileTextures::load(&scene_file, dir);
+        problems.extend(textures::problems(&scene_file, &images));
+        for ui in scene_file.ui.iter().filter(|u| !dir.join(&u.value).is_file()) {
             problems.push(Problem {
                 line: ui.line,
                 kind: "missing_ui",
                 what: format!("the UI file {} is not there", ui.value),
-                fix: "put the .ui file there (relative to this level) or fix the path".into(),
+                fix: "put the .ui file there (relative to this scene) or fix the path".into(),
                 error: true,
             });
         }
-        problems.extend(sounds::problems(&level, dir));
-        problems.extend(walk::problems(&level, dir, &images));
+        problems.extend(sounds::problems(&scene_file, dir));
+        problems.extend(walk::problems(&scene_file, dir, &images));
         problems.sort_by_key(|p| p.line);
     }
-    Ok((level, problems, images))
+    Ok((scene_file, problems, images))
 }
 
 /// The errors among `problems` as one message, one line each starting with
-/// `path`, or `None` if there are none (the level can be used).
+/// `path`, or `None` if there are none (the scene can be used).
 pub fn errors(path: &str, problems: &[Problem]) -> Option<String> {
     let errors: Vec<String> = problems.iter().filter(|p| p.error).map(|p| format!("{path} {p}")).collect();
     (!errors.is_empty()).then(|| format!("{}\n(`lumel check {path}` lists them as JSON)", errors.join("\n")))

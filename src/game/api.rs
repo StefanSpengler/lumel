@@ -56,7 +56,7 @@ impl Game {
         self.rules.listening || !self.rules.clocks.is_empty()
     }
 
-    /// The level's timers: name and the step each fires next (`None`: a one-shot that has fired).
+    /// The scene's timers: name and the step each fires next (`None`: a one-shot that has fired).
     pub fn timers(&self) -> Vec<(&str, Option<u64>)> {
         self.rules.clocks.iter().map(|c| (c.name.as_str(), c.next)).collect()
     }

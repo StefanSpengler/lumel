@@ -138,7 +138,7 @@ fn every_problem_names_its_line_kind_and_fix() {
     }
     let (_, problems) = parse("lumel ui 1\nscreen s\nbutton s/b\n  press show elsewhere\n");
     assert_eq!((problems[0].kind, problems[0].error), ("unknown_screen", false), "it may be in another file");
-    let (_, problems) = parse("lumel level 1\n");
+    let (_, problems) = parse("lumel scene 1\n");
     assert_eq!(problems[0].kind, "syntax");
     let (_, problems) = parse("lumel ui 2\n");
     assert_eq!(problems[0].kind, "version");
@@ -151,14 +151,14 @@ fn files_on_disk_and_across_files_are_checked() {
     std::fs::copy("scenes/fonts/strokes.ttf", dir.join("ok.ttf")).unwrap();
     std::fs::write(dir.join("empty.ttf"), b"").unwrap();
     let text = "lumel ui 1\nfont a ok.ttf\nfont b empty.ttf\nfont c gone.ttf\nscreen s\nimage s/i\n  file no.png\n\
-        button s/b\n  press level nowhere.scene\n";
+        button s/b\n  press scene nowhere.scene\n";
     let path = dir.join("a.ui");
     std::fs::write(&path, text).unwrap();
     let (_, problems) = read(path.to_str().unwrap()).unwrap();
     let kinds: Vec<(usize, &str, bool)> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(
         kinds,
-        [(3, "missing_font", true), (4, "missing_font", true), (7, "missing_image", false), (9, "missing_level", true)]
+        [(3, "missing_font", true), (4, "missing_font", true), (7, "missing_image", false), (9, "missing_scene", true)]
     );
     assert!(problems[1].what.contains("gone.ttf"), "{}", problems[1].what);
 
@@ -199,10 +199,12 @@ fn grid() -> (Ui, UiState) {
 }
 
 fn world() -> (Game, Player) {
-    let level =
-        crate::level::parse("lumel level 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 4\n  collectible\n").0;
-    let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-    (game, Player::new(level.start_camera(), 0.0, false))
+    let scene_file = crate::scene_file::parse(
+        "lumel scene 1\nstart 0 1 6 0 0\nobject coin\n  shape box\n  at 0 1 4\n  collectible\n",
+    )
+    .0;
+    let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+    (game, Player::new(scene_file.start_camera(), 0.0, false))
 }
 
 fn step(ui: &Ui, state: &mut UiState, world: &mut (Game, Player), input: Input) -> Stepped {
@@ -390,18 +392,18 @@ fn the_frame_rate_never_moves_what_the_mouse_hits() {
 }
 
 #[test]
-fn a_level_a_button_loads_is_in_the_fingerprint() {
+fn a_scene_a_button_loads_is_in_the_fingerprint() {
     let dir = std::env::temp_dir().join(format!("lumel-ui-next-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("m.ui"), "lumel ui 1\nscreen s\nbutton s/b\n  press level two.scene\n").unwrap();
-    std::fs::write(dir.join("two.scene"), "lumel level 1\n").unwrap();
-    let level = crate::level::parse("lumel level 1\nui m.ui\n").0;
-    let print = || level_fingerprint(&level, &dir, &Default::default());
+    std::fs::write(dir.join("m.ui"), "lumel ui 1\nscreen s\nbutton s/b\n  press scene two.scene\n").unwrap();
+    std::fs::write(dir.join("two.scene"), "lumel scene 1\n").unwrap();
+    let scene_file = crate::scene_file::parse("lumel scene 1\nui m.ui\n").0;
+    let print = || scene_fingerprint(&scene_file, &dir, &Default::default());
     let before = print();
-    std::fs::write(dir.join("two.scene"), "lumel level 1\nstart 0 2 0 0 0\n").unwrap();
+    std::fs::write(dir.join("two.scene"), "lumel scene 1\nstart 0 2 0 0 0\n").unwrap();
     let after = print();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_ne!(before, after, "a replay would switch to a changed level unwarned");
+    assert_ne!(before, after, "a replay would switch to a changed scene unwarned");
 }
 
 #[test]
@@ -451,13 +453,15 @@ fn no_ui_is_exactly_the_game_step() {
 #[test]
 fn a_bound_key_opens_a_menu_and_closes_it_while_the_menu_has_the_keys() {
     let (ui, mut state) = grid();
-    let level = crate::level::parse(
-        "lumel level 1\nstart 0 1 6 0 0\nbind tab toggle pause\nbind e set camera c fov 30\n\
+    let scene_file = crate::scene_file::parse(
+        "lumel scene 1\nstart 0 1 6 0 0\nbind tab toggle pause\nbind e set camera c fov 30\n\
          camera c\n  mode first-person\nobject coin\n  shape box\n  at 0 1 4\n",
     )
     .0;
-    let mut w =
-        (Game::from_level(&level, std::path::Path::new(".")).unwrap(), Player::new(level.start_camera(), 0.0, false));
+    let mut w = (
+        Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap(),
+        Player::new(scene_file.start_camera(), 0.0, false),
+    );
     let tab = crate::control::bind::Button::from_name("tab").unwrap().bit();
     let e = crate::control::bind::Button::from_name("e").unwrap().bit();
     let pressing = |bits: u64| {
@@ -477,7 +481,7 @@ fn a_bound_key_opens_a_menu_and_closes_it_while_the_menu_has_the_keys() {
 }
 
 #[test]
-fn every_ui_action_a_level_may_bind_is_one_the_ui_knows() {
+fn every_ui_action_a_scene_may_bind_is_one_the_ui_knows() {
     for word in crate::control::bind::UI_ACTIONS {
         let kind = read_action(&[word]).err().map(|(kind, _, _)| kind);
         assert_ne!(kind, Some("unknown_action"), "{word}");

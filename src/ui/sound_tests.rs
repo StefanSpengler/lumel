@@ -69,9 +69,9 @@ fn sound_files_must_be_there_and_read() {
 fn pressing_and_focusing_ask_for_their_sounds() {
     let ui = Ui::build(&[("a.ui".into(), parse("lumel ui 1\nscreen hud\n").0), ("m.ui".into(), parse(MENU).0)]);
     let mut state = UiState::start(&ui);
-    let level = crate::level::parse("lumel level 1\nobject a\n  shape box\n").0;
-    let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-    let mut player = Player::new(level.start_camera(), 0.0, false);
+    let scene_file = crate::scene_file::parse("lumel scene 1\nobject a\n  shape box\n").0;
+    let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
     let mut step = |key| {
         let input = Input::default().press_ui(key);
         advance(&ui, &mut state, &mut player, &mut game, &input, &mut RenderSettings::default()).requests

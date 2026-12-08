@@ -14,10 +14,10 @@ false, numbers, \"text\", vec(x, y, z), lists [1, 2] (positions start at 1), map
 % takes the floor. Conditions take true, false, nil or an object (compare numbers: if n != 0 then).
 A top-level local is the script's own global; functions go at the top level only (no closures).
 A handler is function on_EVENT(...): the engine calls it when EVENT happens; self is the object the
-script is attached to (nil for a level's script). A level runs scripts with `script FILE.script`
-lines (relative to the level): above the first object, the level's script; inside an object block,
+script is attached to (nil for a scene's script). A scene runs scripts with `script FILE.script`
+lines (relative to the scene): above the first object, the scene's script; inside an object block,
 that object's (a template's copies each get their own). All scripts share one instruction budget per
-step (`script-budget N` in the level, default 200000): a loop that never ends stops that call with an
+step (`script-budget N` in the scene, default 200000): a loop that never ends stops that call with an
 error at its line, and the game goes on. print lines and errors show in play traces as `log ...` and
 `script error: ...`. A reload (saving the file while the window runs) runs the file again from the
 top: its locals start over, object properties and set_value values stay.";
@@ -75,7 +75,7 @@ pub const KEYWORDS: Section = Section {
 pub const NAMES: Section = Section {
     title: "Names",
     lines: &[
-        line("self", "self", "the object the script is attached to (nil for a level's script)", "print(self)"),
+        line("self", "self", "the object the script is attached to (nil for a scene's script)", "print(self)"),
         line("pi", "pi", "3.14159...", "print(pi / 2)"),
     ],
 };
@@ -121,7 +121,7 @@ pub const BUILTIN_HELP: Section = Section {
         line(
             "run",
             "run(COMMAND)",
-            "runs a command line, as a level part, UI button or bind line does (set camera ..., play-track ...)",
+            "runs a command line, as a scene part, UI button or bind line does (set camera ..., play-track ...)",
             "run(\"set camera follow fov 40 0.2\")",
         ),
         line(
@@ -222,16 +222,16 @@ pub const BUILTIN_HELP: Section = Section {
 
 const EVENT_NOTES: &str = "
 Events: write function on_EVENT(VALUES) and the engine calls it. An object's script gets the events
-about its own object, and every level-wide one (start, step, timer, your own); the level's script gets
+about its own object, and every scene-wide one (start, step, timer, your own); the scene's script gets
 them all. Object events hand the object first, then who caused it (nil: the player, or nothing).
 Your own events: emit(\"door_open\", 3) calls every on_door_open(n) (and on event door_open lines).
-Order: the level file's on lines first, then the object's script, then the level's script (level-wide
-events: the level's script, then every object's in object order). Unused values may be left off.
+Order: the scene file's on lines first, then the object's script, then the scene's script (scene-wide
+events: the scene's script, then every object's in object order). Unused values may be left off.
 ";
 
 const PROPERTY_NOTES: &str = "
 Object properties (obj.NAME reads one, obj.NAME = V sets it now, set(obj, \"NAME\", V, SECONDS, EASE)
-blends it; the level file's words, with _ for - ; lists hold 2 numbers; eases: linear, in, out, in-out)
+blends it; the scene file's words, with _ for - ; lists hold 2 numbers; eases: linear, in, out, in-out)
 ";
 
 /// The whole `lumel help script` text, with the habits and the events.

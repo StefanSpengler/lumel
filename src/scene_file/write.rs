@@ -1,6 +1,6 @@
-//! Writing level files in one fixed order: the header, the start, the player,
+//! Writing scene files in one fixed order: the header, the start, the player,
 //! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the timers, the
-//! level's `on` lines, its `script` and `script-budget`, the cameras (each in file order, its lines in
+//! scene's `on` lines, its `script` and `script-budget`, the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -9,15 +9,16 @@
 //! writing what was read from a written file gives the same bytes.
 
 use super::{
-    Level, LevelTextures, Notes, Property, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS, VERSION,
+    Notes, Property, SceneFile, SceneFileTextures, Shape, Solid, Start, BALL_DETAIL, RING_DETAIL, RING_THICKNESS,
+    VERSION,
 };
 use crate::math::Vec3;
 
-impl Level {
-    /// The level as text, in the fixed order (what `lumel format` saves).
+impl SceneFile {
+    /// The scene as text, in the fixed order (what `lumel format` saves).
     pub fn to_text(&self) -> String {
         let mut out = String::new();
-        write_line(&mut out, "", &format!("lumel level {VERSION}"), &self.header);
+        write_line(&mut out, "", &format!("lumel scene {VERSION}"), &self.header);
         if let Some(start) = &self.start {
             write_line(&mut out, "", &start_text(start.value), &start.notes);
         }
@@ -99,10 +100,10 @@ impl Level {
         out
     }
 
-    /// What recordings store to know their level: the 64-bit FNV-1a hash of
-    /// the level saved in the fixed order without its comments, so editing
+    /// What recordings store to know their scene: the 64-bit FNV-1a hash of
+    /// the scene saved in the fixed order without its comments, so editing
     /// comments, spacing or the order of lines doesn't change it. Then the
-    /// bytes of each model file the level uses, once each, by path (relative
+    /// bytes of each model file the scene uses, once each, by path (relative
     /// to `dir`), so a changed model changes it too, then the same for each
     /// texture image, then each sound file, then each script. Without models,
     /// images, sounds and scripts it is the hash of the text alone.
@@ -111,9 +112,9 @@ impl Level {
         self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, file(&dir.join(path)).ok().as_deref()))
     }
 
-    /// [`Level::fingerprint`] with the images' bytes as `textures` (a load
-    /// of this level) last read them, so no image file is read again.
-    pub fn fingerprint_with(&self, dir: &std::path::Path, textures: &LevelTextures) -> u64 {
+    /// [`SceneFile::fingerprint`] with the images' bytes as `textures` (a load
+    /// of this scene) last read them, so no image file is read again.
+    pub fn fingerprint_with(&self, dir: &std::path::Path, textures: &SceneFileTextures) -> u64 {
         self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, textures.bytes(path)))
     }
 

@@ -1,5 +1,5 @@
 //! One world step, the only place the world changes. In this order:
-//! 0. (before) the level's input bindings fire (`binds`);
+//! 0. (before) the scene's input bindings fire (`binds`);
 //! 1. (before) the player moves (`Player::advance_on`, a walking body
 //!    against the solid objects); a walking body that fell below the world
 //!    starts again;
@@ -28,7 +28,7 @@
 //!
 //! An object removed this step still had its touch counted. Triggering a
 //! missing or removed object does nothing. A removed template makes its
-//! spawners stop. Touching again needs leaving the box first. A level
+//! spawners stop. Touching again needs leaving the box first. A scene
 //! without rules does exactly what it did before rules existed: no events
 //! are made, and steps 2, 6 and the rule parts of 7 do nothing.
 
@@ -36,8 +36,8 @@ use super::rules::EventKind;
 use super::{Game, ObjectId, Thing};
 use crate::collision::{Capsule, FALL_LIMIT};
 use crate::control::{Input, Mode, Player, Walker};
-use crate::level::Action;
 use crate::render::RenderSettings;
+use crate::scene_file::Action;
 
 /// Something that happened in a step.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +60,7 @@ pub enum Event {
     },
     /// A destroy or remove command (or its parent's) removed it.
     Destroyed(String),
-    /// A rule ran: "OBJECT on EVENT: COMMAND" ("level" for the level's own lines).
+    /// A rule ran: "OBJECT on EVENT: COMMAND" ("scene" for the scene's own lines).
     Rule(String),
     /// A rule's command could not be done, or too many events: what and why.
     Error(String),
@@ -97,7 +97,7 @@ impl std::fmt::Display for Event {
 
 /// One fixed step for the window and `play`: the player moves, then, if the
 /// clock ran (not paused), the world takes its step, then the cameras (if
-/// the level has any; paused too, so the view still turns). Returns what happened.
+/// the scene has any; paused too, so the view still turns). Returns what happened.
 pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &mut RenderSettings) -> Vec<Event> {
     if !game.begun {
         game.begin(player);

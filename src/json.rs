@@ -4,7 +4,7 @@
 //! # What the commands print
 //!
 //! Every command except the window and `help` prints exactly one JSON line
-//! on stdout (`format` prints none when it refuses a level with errors).
+//! on stdout (`format` prints none when it refuses a scene with errors).
 //! Warnings for a person go to stderr: `shot` and `inspect` print at most 3
 //! of each kind, then "... and N more KIND warnings" (the JSON `warnings`
 //! count and `doctor` still have them all). Exit codes: 0 ok, 1 runtime
@@ -44,18 +44,21 @@
 //!   "step N: expect ..., but ...", and the exit code is 1); each `--trace`
 //!   line ends with `"score"` and `"events"` (that step's, as text:
 //!   "collected X", "X triggered start Y", "killed by X", "spawned X"). A run
-//!   that walked adds more (the `control::walking` notes). Levels with rules
-//!   add "rule OBJECT on EVENT: COMMAND" for each rule that ran, "destroyed
-//!   X" for what a destroy took, and "rule error: ..." when one could not run.
-//! - With rules (only then: a level with `on` or `timer` lines): `inspect`
+//!   that walked adds more (the `control::walking` notes). Scenes with rules
+//!   add "rule OBJECT on EVENT: COMMAND" for each rule that ran (OBJECT is
+//!   `scene` for the scene's own rules), "destroyed X" for what a destroy
+//!   took, and "rule error: ..." when one could not run.
+//! - With rules (only then: a scene with `on` or `timer` lines): `inspect`
 //!   adds `"rules"` (after `"live_camera"`): `{objects: [every property of
-//!   each live object, as level text], timers: [{name, next_step}], tweens:
+//!   each live object, as scene text], timers: [{name, next_step}], tweens:
 //!   [{object, property, from, to, start_step, end_step, ease}]}`.
-//! - In a level, `bench` says `"scene":"level"`, and `doctor` lists the
-//!   level's own problems first (kind as in `check`, object null, the problem
-//!   starting with "line N: "); a level with errors stops every command with
+//! - In a scene file, `bench` says `"scene":"scene"`, and `doctor` lists the
+//!   file's own problems first (kind as in `check`, object null, the problem
+//!   starting with "line N: "); a scene with errors stops every command with
 //!   exit 1, after `doctor` has printed them.
-//! - With cameras (a level with `camera` lines, only then): `inspect` adds
+//! - `listen` prints `"scene"` (the scene file it ran, or null), `"script"`,
+//!   `"out"` and `"steps"`, then its loudness, `"started"` and `"voices"`.
+//! - With cameras (a scene with `camera` lines, only then): `inspect` adds
 //!   `"live_camera"` (before `"ui"`): `{name, mode, position, target, fov
 //!   (vertical degrees), wanted_distance, distance, blend (0 to 1; 1 = no
 //!   switch going on), target_visible, body_hidden}`, and looks through that
@@ -63,13 +66,13 @@
 //!   to every frame; the scene's last object is the player's body, `"player"`.
 //! - With a UI (only then): `inspect` adds `"ui"` as its last key, a list of
 //!   every element `{path, kind, rect [x,y,w,h] in picture pixels, text
-//!   (values filled in), visible, focused}`. `check` on a level lists each UI
+//!   (values filled in), visible, focused}`. `check` on a scene lists each UI
 //!   file's problems at its `ui` line ("FILE line N: ..."); on a .ui file the
 //!   JSON says `"elements"` instead of `"objects"`. In `play`, UI moves show
 //!   in the trace's `"events"` as "ui focus PATH", "ui pressed PATH", "ui show
 //!   NAME" and "ui hide NAME", and `"pressed"` includes menu keys (up, down,
 //!   left, right, enter, escape, click).
-//! - With sounds (only then: a level or UI file with a `sound` line):
+//! - With sounds (only then: a scene or UI file with a `sound` line):
 //!   `inspect` adds `"sound"` last, the voices playing after the first step
 //!   `{cue, bus, gains [left, right], fading, position (null: flat)}`;
 //!   `play`'s trace adds "sound CUE" to `"events"` in the step a cue starts.

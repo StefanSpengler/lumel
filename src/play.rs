@@ -17,11 +17,11 @@ use lumel::control::motion::{self, Flag, Sample};
 use lumel::control::script::Script;
 use lumel::control::{Input, Key, Mode, Player, Toggle, STEPS_PER_SECOND};
 use lumel::game::{Event, Game};
-use lumel::level::Action;
 use lumel::math::{Aabb, Vec3};
 use lumel::png;
 use lumel::render::{RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::scene_file::Action;
 use lumel::ui::{Request, Stepped, Values};
 use std::io::Write;
 
@@ -40,7 +40,7 @@ pub fn read(path: &str) -> Result<Script, String> {
 }
 
 /// The player a script starts with in `game`: its camera line or `camera`,
-/// its time or `time`, its mode or the level's (see [`Player::of_script`]).
+/// its time or `time`, its mode or the scene's (see [`Player::of_script`]).
 pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> Player {
     Player::of_script(script, camera, time, game.mode())
 }
@@ -96,7 +96,7 @@ struct Frame {
     removed: Vec<String>,
     /// While walking: what the body did.
     walk: Option<Walked>,
-    /// In a level with cameras: the live one's name and where it is.
+    /// In a scene with cameras: the live one's name and where it is.
     view: Option<(String, Vec3)>,
 }
 
@@ -177,7 +177,7 @@ impl Frame {
 }
 
 /// Runs `script` (read from `script_path`) from `camera` with `settings` in
-/// `game`, the world or level the script names, as `lumel play` does. With
+/// `game`, the world or scene the script names, as `lumel play` does. With
 /// `listen` (a WAV path), it is `lumel listen`: the same run, its sound
 /// written there and listen's line printed instead of play's.
 #[allow(clippy::too_many_arguments)]
@@ -223,8 +223,8 @@ pub fn run(
             let mut frame = Frame::of(game, player, &did.events, frames.last());
             frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
             frame.events.extend(sounds);
-            // A restart or another level sends the player to the start on purpose, like a kill.
-            if did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Level(_))) {
+            // A restart or another scene sends the player to the start on purpose, like a kill.
+            if did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Scene(_))) {
                 frame.killed = true;
                 frame.walk = (player.mode == Mode::Walk).then(|| Walked::of(game, player, None));
             }
@@ -404,7 +404,7 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
             }
         }
         Expect::CameraValue(name, prop, wanted) => {
-            let Some(cameras) = game.cameras() else { return Some("the level has no cameras".into()) };
+            let Some(cameras) = game.cameras() else { return Some("the scene has no cameras".into()) };
             match cameras.value(name, *prop) {
                 None => Some(format!("there is no camera called '{name}'")),
                 Some(v) if lumel::game::camera_set::close(&v, wanted, 0.01) => None,
@@ -412,7 +412,7 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
             }
         }
         Expect::Camera(_) | Expect::CameraDistance(..) | Expect::TargetVisible => {
-            let Some(live) = game.camera_report(player) else { return Some("the level has no cameras".into()) };
+            let Some(live) = game.camera_report(player) else { return Some("the scene has no cameras".into()) };
             match expect {
                 Expect::Camera(name) => {
                     (!live.name.eq_ignore_ascii_case(name)).then(|| format!("the live camera is '{}'", live.name))
@@ -507,7 +507,7 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
             }
             None => line,
         };
-        // Levels with cameras add the live camera; others stay as they were.
+        // Scenes with cameras add the live camera; others stay as they were.
         let line = match &f.view {
             Some((name, at)) => line.str("live_camera", name).nums("view", &xyz(*at)),
             None => line,
@@ -609,16 +609,16 @@ mod tests {
     /// Walking towards -z, then sent back to the start (0, 0.6, 8) facing
     /// another way at frame `kill`, past a wall at z = 2 between the two.
     fn killed_run(yaw_after: f32) -> (Scene, Vec<Sample>, Vec<bool>) {
-        let text = "lumel level 1\nstart 0 0.6 8 0 0\nobject wall\n  shape box\n  at 0 1 2\n  size 6 3 0.4\n";
-        let level = lumel::level::parse(text).0;
-        let scene = level.build(std::path::Path::new(".")).unwrap();
+        let text = "lumel scene 1\nstart 0 0.6 8 0 0\nobject wall\n  shape box\n  at 0 1 2\n  size 6 3 0.4\n";
+        let scene_file = lumel::scene_file::parse(text).0;
+        let scene = scene_file.build(std::path::Path::new(".")).unwrap();
         let mut samples = Vec::new();
         let mut camera = Camera::new(lumel::math::Vec3::new(0.0, 0.6, -2.0));
         for i in 0..10 {
             camera.position.z -= 0.05;
             samples.push(Sample { camera, time: i as f32 / 60.0 });
         }
-        let mut start = level.start_camera();
+        let mut start = scene_file.start_camera();
         start.yaw += yaw_after;
         samples.push(Sample { camera: start, time: 10.0 / 60.0 });
         samples.push(Sample { camera: start, time: 11.0 / 60.0 });
@@ -629,11 +629,11 @@ mod tests {
 
     #[test]
     fn expect_gone_fails_for_a_name_that_never_was() {
-        let text = "lumel level 1\nobject coin\n  shape box\n  collectible\nobject spare\n  shape box\n  \
+        let text = "lumel scene 1\nobject coin\n  shape box\n  collectible\nobject spare\n  shape box\n  \
             template\nobject maker\n  spawner 1 2 spare\n";
-        let level = lumel::level::parse(text).0;
-        let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(text).0;
+        let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let player = Player::new(scene_file.start_camera(), 0.0, false);
         let gone = |name: &str| Expect::Gone(name.into());
         let typo = differs(&gone("coni"), &game, &player).expect("a typo must not pass");
         assert!(typo.contains("there never was an object called 'coni'"), "{typo}");
@@ -652,12 +652,12 @@ mod tests {
     /// touching the gate's button at (0, 1, `button_z`) on the way.
     fn through_gate(button_z: f32) -> Vec<Flag> {
         let text = format!(
-            "lumel level 1\nstart 0 1 6 0 0\nobject gate\n  shape box\n  at 0 1 2\n  size 6 3 0.2\n\
+            "lumel scene 1\nstart 0 1 6 0 0\nobject gate\n  shape box\n  at 0 1 2\n  size 6 3 0.2\n\
              object button\n  shape box\n  at 0 1 {button_z}\n  size 0.2\n  trigger remove gate\n"
         );
-        let level = lumel::level::parse(&text).0;
-        let mut game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(&text).0;
+        let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(scene_file.start_camera(), 0.0, false);
         let still = game.still_scene();
         let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
@@ -681,11 +681,11 @@ mod tests {
 
     #[test]
     fn a_walking_body_inside_a_solid_is_flagged_as_through() {
-        let text = "lumel level 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 2\n  \
+        let text = "lumel scene 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 2\n  \
                     size 6 3 0.4\n";
-        let level = lumel::level::parse(text).0;
-        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(text).0;
+        let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(scene_file.start_camera(), 0.0, false);
         player.set_mode(game.mode());
         let still = game.still_scene();
         let mut frames = Vec::new();
@@ -702,11 +702,11 @@ mod tests {
 
     #[test]
     fn a_walking_body_that_drops_through_a_thin_floor_between_two_frames_is_flagged() {
-        let text = "lumel level 1\nstart 0 1.601 0 0 0\nplayer walk\nobject floor\n  shape box\n  at 0 -0.05 0\n  \
+        let text = "lumel scene 1\nstart 0 1.601 0 0 0\nplayer walk\nobject floor\n  shape box\n  at 0 -0.05 0\n  \
                     size 20 0.1 20\n";
-        let level = lumel::level::parse(text).0;
-        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(text).0;
+        let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(scene_file.start_camera(), 0.0, false);
         player.set_mode(game.mode());
         let still = game.still_scene();
         let mut frames = Vec::new();
@@ -725,11 +725,11 @@ mod tests {
 
     #[test]
     fn near_measures_to_a_turned_wall_itself_not_the_box_around_it() {
-        let text = "lumel level 1\nstart 12 4.1 -5.9 0 0\nobject wall\n  shape box\n  at 12.6 3.5 -4.5\n  \
+        let text = "lumel scene 1\nstart 12 4.1 -5.9 0 0\nobject wall\n  shape box\n  at 12.6 3.5 -4.5\n  \
                     size 5 2 0.4\n  turn 0 -36.87 0\n";
-        let level = lumel::level::parse(text).0;
-        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(text).0;
+        let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let player = Player::new(scene_file.start_camera(), 0.0, false);
         // Inside the box around the wall, but 0.56 m from the wall itself.
         let near = |r: f32| differs(&Expect::Near("wall".into(), r), &game, &player);
         let far = near(0.5).expect("0.56 m away is not within 0.5 m");
@@ -740,11 +740,11 @@ mod tests {
     #[test]
     fn walking_beside_a_turned_wall_is_not_inside_it() {
         // A wall turned 45 degrees: the box around it covers the floor beside it.
-        let text = "lumel level 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 0\n  \
+        let text = "lumel scene 1\nstart 0 1.6 6 0 0\nplayer walk\nobject wall\n  shape box\n  at 0 1 0\n  \
                     size 6 3 0.4\n  turn 0 45 0\nobject coin\n  shape box\n  at 9 1 0\n  collectible\n";
-        let level = lumel::level::parse(text).0;
-        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = lumel::scene_file::parse(text).0;
+        let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(scene_file.start_camera(), 0.0, false);
         let still = game.still_scene();
         let solid = solid_in(&game, &still);
         // 0.71 m out from the wall's middle (the body 0.15 m clear of its face),

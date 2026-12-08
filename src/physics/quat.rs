@@ -17,7 +17,7 @@ pub struct Quat {
 impl Quat {
     pub const IDENTITY: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
 
-    /// The turn a level's `turn` line gives (radians about Z, then X, then
+    /// The turn a scene's `turn` line gives (radians about Z, then X, then
     /// Y, as `Object::model_matrix` applies them). Uses sines: for loading,
     /// never inside a step.
     pub fn from_euler(r: Vec3) -> Quat {

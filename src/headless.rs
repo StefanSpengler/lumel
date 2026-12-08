@@ -14,11 +14,11 @@ use lumel::font::Font;
 use lumel::game::{self, Cameras, Game, Report};
 #[cfg(windows)]
 use lumel::gpu::GpuRenderer;
-use lumel::level::{Problem, Rig};
 use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::scene_file::{Problem, Rig};
 use lumel::text::{self, Glyphs, Layout, TextDraw};
 use lumel::ui::{Frame, Values};
 use std::time::Instant;
@@ -41,7 +41,7 @@ impl Caption {
     }
 }
 
-/// Draws `panes` (one full-window pane, or a level's cameras), the JSON
+/// Draws `panes` (one full-window pane, or a scene's cameras), the JSON
 /// telling where `camera` (the live one) is; `ui` is drawn over the picture
 /// (nothing without UI files), then `caption`.
 pub fn shot(
@@ -281,7 +281,7 @@ pub fn report_debug_messages(gpu: &GpuRenderer) {
 }
 
 /// Prints what the camera sees of every object, and of one pixel if asked;
-/// then `live_camera` ([`camera_json`]) if the level has cameras, and `ui`,
+/// then `live_camera` ([`camera_json`]) if the scene has cameras, and `ui`,
 /// the UI tree as a JSON array, if the game has UI files.
 pub fn inspect(
     scene: &Scene,
@@ -337,7 +337,7 @@ pub fn bodies_json(game: &Game) -> Option<String> {
 }
 
 /// A world with rules as a JSON object: every live object's properties (as
-/// level text) at `time`, the timers with the step each fires next, and the
+/// scene text) at `time`, the timers with the step each fires next, and the
 /// running tweens.
 pub fn rules_json(game: &Game, time: f32) -> String {
     use lumel::control::command::ObjectValue;
@@ -409,7 +409,7 @@ fn scripts_json(game: &Game) -> Option<String> {
 /// The live camera as a JSON object: name, mode, position, target, vertical
 /// fov in degrees, wanted and actual distance from the target, blend
 /// progress (1: no switch going on), whether the target is in sight, and
-/// whether the player's body is hidden (too close). In a level using the
+/// whether the player's body is hidden (too close). In a scene using the
 /// camera building blocks, also their values; with lens, screen or layer
 /// lines, also how it draws ([`view_keys`]).
 pub fn camera_json(r: &Report, cameras: Option<&Cameras>) -> String {
@@ -505,16 +505,16 @@ pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Res
     Ok(())
 }
 
-/// Prints every doctor warning for the scene and camera, after the level
-/// file's own problems (`level`, empty for a built-in world), which name their line.
-pub fn doctor(scene: &Scene, camera: &Camera, time: f32, level: &[Problem]) {
-    let from_level = level.iter().map(|p| Warning {
+/// Prints every doctor warning for the scene and camera, after the scene
+/// file's own problems (`file`, empty for a built-in world), which name their line.
+pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem]) {
+    let from_file = file.iter().map(|p| Warning {
         kind: p.kind,
         object: None,
         problem: format!("line {}: {}", p.line, p.what),
         fix: p.fix.clone(),
     });
-    let warnings: Vec<Warning> = from_level.chain(doctor::check(scene, Some(camera), time)).collect();
+    let warnings: Vec<Warning> = from_file.chain(doctor::check(scene, Some(camera), time)).collect();
     let line = JsonLine::start()
         .str("command", "doctor")
         .num("time", time as f64)
@@ -578,7 +578,7 @@ fn warning_json(scene: &Scene, w: &Warning) -> String {
     line.str("problem", &w.problem).str("fix", &w.fix).finish()
 }
 
-/// One object's report; in a level with layer names, also the layers it is in.
+/// One object's report; in a scene with layer names, also the layers it is in.
 fn object_json(o: &ObjectReport, scene: &Scene) -> String {
     let line = JsonLine::start()
         .int("index", o.index)

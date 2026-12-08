@@ -1,6 +1,6 @@
 //! A camera: a position plus yaw (turn left/right), pitch (look up/down)
 //! and roll (tilt around the view direction). The player's camera never
-//! rolls, so its horizon stays level; a level's camera may (`rotate` in a
+//! rolls, so its horizon stays level; a scene's camera may (`rotate` in a
 //! camera block). Roll 0 takes exactly the unrolled maths, so it costs
 //! nothing and changes no pixel. Also `RayBasis`: a screen position -> its
 //! view direction.

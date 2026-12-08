@@ -36,7 +36,7 @@
 //! is then one `DrawIndexedInstanced` per pass (StartInstanceLocation picks
 //! its slice). No heap allocation per frame (a test counts them). Meshes stay
 //! on the card while `Scene::meshes_id` stays the same; another scene (a
-//! reloaded level) or an added mesh uploads them again and resets the
+//! reloaded scene file) or an added mesh uploads them again and resets the
 //! instance cache.
 //!
 //! 1. shadow: every shadow-casting object inside the sun's box, depth only,
@@ -283,7 +283,7 @@ impl GpuRenderer {
     /// span from the shadow pass to the last pane's scene and post.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         if self.meshes.sync(&self.device, scene)? {
-            // Another scene (a reloaded level): what was kept of the old one is no use.
+            // Another scene (a reloaded scene file): what was kept of the old one is no use.
             self.instances = Instances::default();
         }
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);

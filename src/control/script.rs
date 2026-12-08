@@ -6,9 +6,9 @@
 //! # a comment
 //! world demo | world stress N | world textured N
 //!                               the built-in world it was made in (optional, at the top; demo if left out)
-//! level FILE.scene [FINGERPRINT]  or the level file it was made in, relative to the script (optional, at the top);
-//!                               recordings add the level's fingerprint (16 hex digits) and `play`
-//!                               refuses a level that has changed since
+//! scene FILE.scene [FINGERPRINT]  or the scene file it was made in, relative to the script (optional, at the top);
+//!                               recordings add the scene's fingerprint (16 hex digits) and `play`
+//!                               refuses a scene that has changed since
 //! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
 //! time SECONDS                  animation time at the start      (optional, at the top)
 //! paused                        start with the animation stopped (optional, at the top)
@@ -27,11 +27,11 @@
 //!                               or a menu key: up down left right enter (or space) escape click
 //! mouse X Y                     the mouse moves to pixel X Y on the next frame (menus: hover)
 //! click PATH                    on the next frame, click the middle of the UI element PATH
-//! use-camera NAME               the level's camera NAME goes live at the next frame (blending as the level says)
+//! use-camera NAME               the scene's camera NAME goes live at the next frame (blending as the scene says)
 //! key-down KEY   key-up KEY     on the next frame, a bound key or mouse button goes down or up
 //! wheel N                       on the next frame, the scroll wheel turns N notches (up positive)
 //! mouse-move DX DY              on the next frame, the mouse moves by these counts (bound axes)
-//!                               (these four only reach a level's `bind` lines: see `bind`)
+//!                               (these four only reach a scene's `bind` lines: see `bind`)
 //! set camera NAME PROPERTY VALUE... [SECONDS]   also add ..., play-track NAME, stop-track NAME:
 //!                               a command runs before the next frame (the forms are in `command`)
 //! ui FILE.ui                    also run this UI file, relative to the script (optional, at the top)
@@ -59,11 +59,11 @@ const MAX_DEGREES: f64 = 1_000_000.0;
 pub struct Script {
     /// The world the script was made in; `None` means the demo world.
     pub world: Option<WorldTag>,
-    /// The level file the script was made in, as written (relative to the
-    /// script's folder unless absolute). A script names a world or a level.
-    pub level: Option<String>,
-    /// The level's fingerprint when the script was recorded (`Level::fingerprint`);
-    /// `None` in hand-written scripts, which then play any version of the level.
+    /// The scene file the script was made in, as written (relative to the
+    /// script's folder unless absolute). A script names a world or a scene.
+    pub scene: Option<String>,
+    /// The scene's fingerprint when the script was recorded (`SceneFile::fingerprint`);
+    /// `None` in hand-written scripts, which then play any version of the scene.
     pub fingerprint: Option<u64>,
     pub camera: Option<Camera>,
     pub time: Option<f32>,
@@ -76,7 +76,7 @@ pub struct Script {
     pub steps: Vec<Input>,
     /// What must be true after a number of steps, in script order.
     pub expects: Vec<Expectation>,
-    /// UI files to run besides the level's, as written (relative to the script's folder).
+    /// UI files to run besides the scene's, as written (relative to the script's folder).
     pub ui: Vec<String>,
     /// The UI's state at the start, as words (`None`: the files' own start).
     pub ui_state: Option<String>,
@@ -144,7 +144,7 @@ impl Script {
             let at_the_top = script.steps.is_empty() && last_press_line.is_none();
             let start_only = [
                 "world",
-                "level",
+                "scene",
                 "camera",
                 "time",
                 "paused",
@@ -182,9 +182,9 @@ impl Script {
                     })
                 }
                 // The path is the rest of the line: it may have spaces (single ones; runs become one).
-                "level" if args.is_empty() => return Err(at("level needs the level file's path".into())),
-                // A recorder's line ends with the level's fingerprint: 16 hex digits.
-                "level" => {
+                "scene" if args.is_empty() => return Err(at("scene needs the scene file's path".into())),
+                // A recorder's line ends with the scene's fingerprint: 16 hex digits.
+                "scene" => {
                     let fingerprint = match args {
                         [.., last]
                             if args.len() > 1 && last.len() == 16 && last.bytes().all(|b| b.is_ascii_hexdigit()) =>
@@ -194,7 +194,7 @@ impl Script {
                         _ => None,
                     };
                     let path = if fingerprint.is_some() { &args[..args.len() - 1] } else { args };
-                    (script.level, script.fingerprint) = (Some(path.join(" ")), fingerprint);
+                    (script.scene, script.fingerprint) = (Some(path.join(" ")), fingerprint);
                 }
                 "camera" => {
                     let [x, y, z, yaw, pitch] = args else { return Err(at("camera needs X Y Z YAW PITCH".into())) };
@@ -343,7 +343,7 @@ impl Script {
                 other => {
                     return Err(at(format!(
                     "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
-                         world, level, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
+                         world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
                          ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move)"
                 )))
                 }
@@ -352,8 +352,8 @@ impl Script {
         if let Some(line) = last_press_line {
             return Err(format!("line {line}: press needs a frame after it (add 'wait 1')"));
         }
-        if script.world.is_some() && script.level.is_some() {
-            return Err("a script names a world or a level, not both: remove the world or the level line".into());
+        if script.world.is_some() && script.scene.is_some() {
+            return Err("a script names a world or a scene, not both: remove the world or the scene line".into());
         }
         if script.walker.is_some() && script.mode != Some(Mode::Walk) {
             return Err("walk-state needs 'mode walk' at the top".into());
@@ -364,7 +364,7 @@ impl Script {
 
 /// A line split into its words and its comment (the text after the `#`, if
 /// any). A `#` right before a digit is part of a name, not a comment:
-/// spawned copies are called "coin #3". Level files read comments the same way.
+/// spawned copies are called "coin #3". Scene files read comments the same way.
 pub fn split_comment(line: &str) -> (&str, Option<&str>) {
     let bytes = line.as_bytes();
     let at = (0..bytes.len()).find(|&i| bytes[i] == b'#' && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit));
@@ -539,9 +539,9 @@ mod tests {
             ("walk-state 0 0 0 ground 0 0 free - 0 0 0 -\nwait 1", "walk-state needs 'mode walk'"),
             ("mode walk\nwalk-state 0 0\nwait 1", "line 2: walk-state needs VX"),
             ("wait 300000", "longer than one hour"),
-            ("level\nwait 1", "line 1: level needs the level file's path"),
-            ("wait 1\nlevel a.scene", "line 2: 'level' must come before"),
-            ("world demo\nlevel a.scene\nwait 1", "a world or a level, not both"),
+            ("scene\nwait 1", "line 1: scene needs the scene file's path"),
+            ("wait 1\nscene a.scene", "line 2: 'scene' must come before"),
+            ("world demo\nscene a.scene\nwait 1", "a world or a scene, not both"),
         ] {
             let err = Script::parse(text).unwrap_err();
             assert!(err.contains(wanted), "{text:?}: {err}");

@@ -1,6 +1,6 @@
 //! Physics bodies in the running world: drawn between steps, pushed and
 //! stood on by the walking player, never pushing it into walls, spawned and
-//! woken like any object, and an exact replay of the example level.
+//! woken like any object, and an exact replay of the example scene.
 
 use super::*;
 use crate::control::{Input, Key, Player};
@@ -8,14 +8,14 @@ use crate::render::RenderSettings;
 
 const FLOOR: &str = "object floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n";
 
-/// A world from level lines (after the header and `start`).
+/// A world from scene lines (after the header and `start`).
 fn world(start: &str, lines: &str) -> Game {
-    let (level, problems) = crate::level::parse(&format!("lumel level 1\n{start}\n{lines}"));
+    let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\n{start}\n{lines}"));
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-    Game::from_level(&level, Path::new(".")).unwrap()
+    Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
 }
 
-/// A player at the level's start, walking if `walk`.
+/// A player at the scene's start, walking if `walk`.
 fn player(game: &Game, walk: bool) -> Player {
     let mut p = Player::new(game.start_camera(), 0.0, false);
     if walk {
@@ -57,7 +57,7 @@ fn a_body_falls_lands_and_frames_between_steps_show_an_in_between_pose() {
     steps(&mut game, &mut p, &Input::default(), 100);
     let landed = at(&game, "crate");
     assert!((landed.y - 0.5).abs() < 0.02, "rests on the floor: {landed:?}");
-    // Still turned 30 degrees about Y, drawn exactly as the level turned it.
+    // Still turned 30 degrees about Y, drawn exactly as the scene turned it.
     let x_axis = drawn(&game, "crate").turn_matrix(p.time()).transform_point(Vec3::new(1.0, 0.0, 0.0));
     let want = crate::math::Mat4::rotation_y(30f32.to_radians()).transform_point(Vec3::new(1.0, 0.0, 0.0));
     assert!((x_axis - want).length() < 1e-3, "{x_axis:?} vs {want:?}");
@@ -253,10 +253,10 @@ fn a_sized_body_collides_at_its_new_size_and_a_body_cannot_be_attached() {
 }
 
 #[test]
-fn the_example_level_replays_to_the_same_bits() {
+fn the_example_scene_replays_to_the_same_bits() {
     let run = || {
-        let (level, _) = crate::level::read("scenes/physics.scene").unwrap();
-        let mut game = Game::from_level(&level, Path::new("scenes")).unwrap();
+        let (scene_file, _) = crate::scene_file::read("scenes/physics.scene").unwrap();
+        let mut game = Game::from_scene_file(&scene_file, Path::new("scenes")).unwrap();
         let mut p = player(&game, false);
         steps(&mut game, &mut p, &Input::default(), 600);
         game.physics_hash()

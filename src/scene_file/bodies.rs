@@ -2,14 +2,14 @@
 //! do nothing). One line's values are read in `values`.
 
 use super::values::{bad, Bad};
-use super::Level;
+use super::SceneFile;
 
 /// Physics lines that do nothing: a body without a shape, a mass on
 /// something that is not a body, bounce or friction on something no body
 /// can touch. Each (line, problem, is an error).
-pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
-    for object in &level.objects {
+    for object in &scene_file.objects {
         let name = &object.name;
         let line_of = |k: &str| object.properties.iter().find(|p| p.value.keyword() == k).map(|p| p.line);
         let body = object.has("body");

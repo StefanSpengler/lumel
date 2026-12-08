@@ -92,8 +92,8 @@ mod tests {
     use crate::game::{advance, Game};
     use crate::render::RenderSettings;
 
-    const LEVEL: &str = "\
-lumel level 1
+    const SCENE: &str = "\
+lumel scene 1
 start 0 1.6 5 0 0
 player walk
 camera follow
@@ -128,9 +128,9 @@ object roof
 ";
 
     fn start() -> (Game, Player) {
-        let level = crate::level::parse(LEVEL).0;
-        let game = Game::from_level(&level, std::path::Path::new(".")).unwrap();
-        let mut player = Player::new(level.start_camera(), 0.0, false);
+        let scene_file = crate::scene_file::parse(SCENE).0;
+        let game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        let mut player = Player::new(scene_file.start_camera(), 0.0, false);
         player.set_mode(game.mode());
         (game, player)
     }

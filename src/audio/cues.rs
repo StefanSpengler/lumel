@@ -1,4 +1,4 @@
-//! The `sound` line that level files and UI files share: a named cue and how
+//! The `sound` line that scene files and UI files share: a named cue and how
 //! it plays, read and written here so both formats say it the same way.
 //!
 //! ```text
@@ -17,7 +17,7 @@
 
 use super::{Bus, Cue, Distance, SoundId};
 
-/// What is wrong with a line: its problem kind, what, and the fix (as in level files).
+/// What is wrong with a line: its problem kind, what, and the fix (as in scene files).
 pub type CueBad = (&'static str, String, String);
 
 /// One `sound` line.

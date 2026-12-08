@@ -1,6 +1,6 @@
-//! Tracks in level files: `track NAME` blocks of keyframes that move the
+//! Tracks in scene files: `track NAME` blocks of keyframes that move the
 //! number properties of a camera or of an object over time (the format is
-//! in the module doc of `level`). This file owns one track line's values,
+//! in the module doc of `scene_file`). This file owns one track line's values,
 //! the checks on a track (what it moves, keys in time order) and
 //! [`TrackRig`], a track ready to play: `game::camera_set` plays camera
 //! tracks, `game::tracks` object tracks, both from the world's step count.
@@ -9,7 +9,7 @@
 //! track sweep
 //!   camera intro                 the camera it moves (or `moves NAME`: an object; one, required)
 //!   loop                         start again at the end (else it plays once and stops)
-//!   playing                      plays from the start of the level (else play-track starts it)
+//!   playing                      plays from the start of the scene (else play-track starts it)
 //!   key 0 at 0 6 12              at 0 seconds, at is 0 6 12
 //!   key 3 at 8 4 0 smooth        reaching the next key: linear (default) or smooth (eased)
 //!   key 0 fov 70
@@ -35,7 +35,7 @@ pub const MAX_KEY_SECONDS: f32 = 3600.0;
 
 /// One `track NAME` block.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LevelTrack {
+pub struct SceneFileTrack {
     pub name: String,
     pub line: usize,
     pub notes: Notes,
@@ -185,10 +185,10 @@ pub(super) fn track_line(keyword: &str, args: &[&str], object: bool) -> Result<T
 
 /// The checks on tracks: names, a camera each, keys, every key of a
 /// property later than the one before. (line, problem, error).
-pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
-    for (i, t) in level.tracks.iter().enumerate() {
-        if let Some(first) = level.tracks[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&t.name)) {
+    for (i, t) in scene_file.tracks.iter().enumerate() {
+        if let Some(first) = scene_file.tracks[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&t.name)) {
             let what = format!("two tracks are called '{}' (the other is on line {})", t.name, first.line);
             found.push((t.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
         }
@@ -200,13 +200,13 @@ pub(super) fn problems(level: &super::Level) -> Vec<(usize, Bad, bool)> {
                 found.push((t.line, bad("syntax", what, fix), true));
             }
             Some((line, TrackLine::Camera(name)))
-                if !level.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name)) =>
+                if !scene_file.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name)) =>
             {
                 let what = format!("there is no camera called '{name}' in this file");
                 found.push((line, bad("missing_camera", what, "write the name of a camera line in this file"), true));
             }
             Some((line, TrackLine::Moves(name))) => {
-                if level.find(name).is_none() {
+                if scene_file.find(name).is_none() {
                     let what = format!("there is no object called '{name}' in this file");
                     found.push((line, bad("missing_object", what, "write the name of an object in this file"), true));
                 }
@@ -268,7 +268,7 @@ pub struct TrackRig {
     pub length: f32,
 }
 
-impl LevelTrack {
+impl SceneFileTrack {
     pub fn rig(&self) -> TrackRig {
         let mut curves: Vec<Curve> = Vec::new();
         let mut camera = String::new();

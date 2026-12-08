@@ -15,11 +15,11 @@ use std::time::Instant;
 
 /// Median microseconds per step over 9 runs of 600 steps, each from a fresh world.
 fn per_step(text: &str, dir: &Path) -> f64 {
-    let (level, problems) = lumel::level::parse(text);
+    let (scene_file, problems) = lumel::scene_file::parse(text);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
     let mut times = Vec::new();
     for _ in 0..9 {
-        let mut game = Game::from_level(&level, dir).unwrap();
+        let mut game = Game::from_scene_file(&scene_file, dir).unwrap();
         let mut player = Player::new(Camera::new(Vec3::new(0.0, 1.6, 9.0)), 0.0, false);
         let (input, mut settings) = (Input::default(), RenderSettings::default());
         advance(&mut player, &mut game, &input, &mut settings);
@@ -34,9 +34,9 @@ fn per_step(text: &str, dir: &Path) -> f64 {
     times[4]
 }
 
-/// A level of `n` boxes in a grid, each with `extra` lines.
+/// A scene of `n` boxes in a grid, each with `extra` lines.
 fn boxes(n: usize, extra: &str) -> String {
-    let mut text = String::from("lumel level 1\nstart 0 1.6 9 0 0\n");
+    let mut text = String::from("lumel scene 1\nstart 0 1.6 9 0 0\n");
     for i in 0..n {
         let (x, z) = ((i % 20) as f32 * 2.0, (i / 20) as f32 * 2.0);
         text += &format!("\nobject box {}\n  shape box\n  at {x} 0.5 -{z}\n{extra}", i + 1);

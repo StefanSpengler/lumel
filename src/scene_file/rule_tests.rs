@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// A level with every rule line, saved in the fixed order.
+/// A scene with every rule line, saved in the fixed order.
 const RULES: &str = "\
-lumel level 1
+lumel scene 1
 timer drop 1.5 repeat
 timer once 2
 on start attach lamp to cart
@@ -44,12 +44,12 @@ object lamp
 
 #[test]
 fn every_rule_line_reads_and_writes_back_the_same_bytes() {
-    let (level, problems) = parse(RULES);
+    let (scene_file, problems) = parse(RULES);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-    assert_eq!(level.to_text(), RULES);
-    assert_eq!((level.timers.len(), level.rules.len()), (2, 4));
-    assert_eq!(level.timers[0].value.steps(), 90);
-    let cart = level.find("cart").unwrap();
+    assert_eq!(scene_file.to_text(), RULES);
+    assert_eq!((scene_file.timers.len(), scene_file.rules.len()), (2, 4));
+    assert_eq!(scene_file.timers[0].value.steps(), 90);
+    let cart = scene_file.find("cart").unwrap();
     let Property::On(rule) = &cart.properties[1].value else { panic!("an on line") };
     assert_eq!(rule.when, When::Touched);
     use crate::control::command::{Command, Ease, ObjectValue, Value};
@@ -63,13 +63,13 @@ fn every_rule_line_reads_and_writes_back_the_same_bytes() {
 
 #[test]
 fn rule_words_ignore_case_and_names_end_at_the_property() {
-    let text = "lumel level 1\nobject Big Door\n  shape box\n  ON TOUCHED SET OBJECT big door AT 1 2 3 0.5 IN-OUT\n";
-    let (level, problems) = parse(text);
+    let text = "lumel scene 1\nobject Big Door\n  shape box\n  ON TOUCHED SET OBJECT big door AT 1 2 3 0.5 IN-OUT\n";
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    let rule = level.objects[0].get(|p| if let Property::On(r) = p { Some(r.clone()) } else { None }).unwrap();
+    let rule = scene_file.objects[0].get(|p| if let Property::On(r) = p { Some(r.clone()) } else { None }).unwrap();
     assert_eq!(rule.to_string(), "touched set object big door at 1 2 3 0.5 in-out");
     // A name ends at the first property word: "my at home" reads as "my", then at with "home".
-    let text = "lumel level 1\nobject my at home\n  shape box\n  on touched set object my at home 1 2 3\n";
+    let text = "lumel scene 1\nobject my at home\n  shape box\n  on touched set object my at home 1 2 3\n";
     let problems = parse(text).1;
     assert!(problems.iter().any(|p| p.line == 4 && p.error && p.fix.contains("at X Y Z")), "{problems:?}");
 }
@@ -100,7 +100,7 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         ("on touched emit two words", "syntax", "emit EVENT"),
     ];
     for (line, kind, fix) in cases {
-        let text = format!("lumel level 1\nobject door\n  shape box\nobject thing\n  shape box\n  {line}\n");
+        let text = format!("lumel scene 1\nobject door\n  shape box\nobject thing\n  shape box\n  {line}\n");
         let problems = parse(&text).1;
         if kind.is_empty() {
             assert!(problems.is_empty(), "{line}: {problems:?}");
@@ -122,7 +122,7 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         ("bind wheel add object door at 0 0.1 0", "", false),
     ];
     for (lines, kind, error) in file {
-        let text = format!("lumel level 1\n{lines}\nobject door\n  shape box\n");
+        let text = format!("lumel scene 1\n{lines}\nobject door\n  shape box\n");
         let problems = parse(&text).1;
         if kind.is_empty() {
             assert!(problems.is_empty(), "{lines}: {problems:?}");
@@ -130,18 +130,18 @@ fn every_rule_problem_names_its_line_kind_and_fix() {
         }
         assert!(problems.iter().any(|p| p.kind == *kind && p.error == *error), "{lines}: {problems:?}");
     }
-    let late = parse("lumel level 1\nobject door\n  shape box\ntimer t 1\n").1;
+    let late = parse("lumel scene 1\nobject door\n  shape box\ntimer t 1\n").1;
     assert!(late.iter().any(|p| p.what.contains("before the first object")), "{late:?}");
 }
 
 #[test]
 fn a_template_a_spawn_copies_is_used_and_one_shared_with_a_spawner_is_warned() {
-    let text = "lumel level 1\nobject crate\n  shape box\n  template\nobject maker\n  on touched spawn crate\n";
+    let text = "lumel scene 1\nobject crate\n  shape box\n  template\nobject maker\n  on touched spawn crate\n";
     assert!(parse(text).1.iter().all(|p| p.kind != "unused_template"), "{:?}", parse(text).1);
     let shared = format!("{text}object spawner\n  spawner 1 2 crate\n");
     assert!(parse(&shared).1.iter().any(|p| p.kind == "shared_template" && !p.error), "{:?}", parse(&shared).1);
     // A binding's spawn shares it too.
-    let text = "lumel level 1\nbind e spawn crate\nobject crate\n  shape box\n  template\nobject spawner\n  spawner 1 2 crate\n";
+    let text = "lumel scene 1\nbind e spawn crate\nobject crate\n  shape box\n  template\nobject spawner\n  spawner 1 2 crate\n";
     let problems = parse(text).1;
     assert_eq!(problems.iter().filter(|p| p.kind == "shared_template").count(), 1, "{problems:?}");
 }

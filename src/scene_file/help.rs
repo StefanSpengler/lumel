@@ -1,11 +1,11 @@
-//! `lumel help level`: every line a level file can have, from the same
+//! `lumel help scene`: every line a scene file can have, from the same
 //! words the parser reads (tests below prove the two match).
 
 use crate::help::{line, Section};
 
 /// The notes above the tables.
 pub const NOTES: &str = "\
-A level is plain text: one line each, `#` starts a comment (a `#` right before a digit is part of
+A scene is plain text: one line each, `#` starts a comment (a `#` right before a digit is part of
 a name: `coin #3`). Keywords and words like on/off ignore case; names are unique in any case.
 File lines go above the first object; then `camera NAME` blocks (their lines follow), then
 `object NAME` blocks (their lines follow, each keyword once except trigger and on). `lumel check FILE`
@@ -16,7 +16,7 @@ Distances are metres, angles degrees, positions within 100000 of the centre.";
 pub const FILE: Section = Section {
     title: "File lines",
     lines: &[
-        line("lumel", "lumel level 1", "the header with the format's version, always the first line", "lumel level 1"),
+        line("lumel", "lumel scene 1", "the header with the format's version, always the first line", "lumel scene 1"),
         line(
             "start",
             "start X Y Z YAW PITCH | start X Y Z look X Y Z",
@@ -36,14 +36,14 @@ pub const FILE: Section = Section {
             "how hard the walking player pushes bodies, 0 to 1000000 (default 800; 0: never)",
             "push 400",
         ),
-        line("ui", "ui FILE.ui", "a UI file (menus, HUD) relative to the level; any number", "ui hud.ui"),
+        line("ui", "ui FILE.ui", "a UI file (menus, HUD) relative to the scene; any number", "ui hud.ui"),
         line(
             "sound",
             "sound NAME FILE.wav|FILE.qoa... [OPTIONS]",
-            "a sound cue, files relative to the level (several: one picked per play); options below",
+            "a sound cue, files relative to the scene (several: one picked per play); options below",
             "sound chime chime.wav pitch 0.9 1.1",
         ),
-        line("music", "music CUE", "the cue the level plays as music, once", "music coin"),
+        line("music", "music CUE", "the cue the scene plays as music, once", "music coin"),
         line(
             "mouse",
             "mouse DEGREES [invert-y]",
@@ -81,13 +81,13 @@ pub const FILE: Section = Section {
         line(
             "on",
             "on start|timer NAME|event NAME COMMAND",
-            "a rule of the level: runs COMMAND when the level begins, the timer fires or the event is sent",
+            "a rule of the scene: runs COMMAND when the scene begins, the timer fires or the event is sent",
             "on timer clock spawn door",
         ),
         line(
             "script",
             "script FILE.script",
-            "the level's own script (relative to the level file; lumel help script): it hears every event",
+            "the scene's own script (relative to the scene file; lumel help script): it hears every event",
             "script scripts/game.script",
         ),
         line(
@@ -244,7 +244,7 @@ pub const OBJECT: Section = Section {
         line(
             "texture",
             "texture FILE.png",
-            "an image relative to the level (each side at most 4096); missing: a magenta checker and a warning",
+            "an image relative to the scene (each side at most 4096); missing: a magenta checker and a warning",
             "texture bricks.png",
         ),
         line(
@@ -272,7 +272,7 @@ pub const OBJECT: Section = Section {
         line(
             "layer",
             "layer NAME...",
-            "the layers it is in (any names, at most 16 in a level); a camera's hide line leaves them out",
+            "the layers it is in (any names, at most 16 in a scene); a camera's hide line leaves them out",
             "layer roof",
         ),
         line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
@@ -356,7 +356,7 @@ pub const OBJECT: Section = Section {
             "script",
             "script FILE.script",
             "its own script (self = this object; each copy of it runs its own): it hears this object's events \
-             and the level-wide ones",
+             and the scene-wide ones",
             "script scripts/door.script",
         ),
     ],
@@ -375,7 +375,7 @@ pub const TRACK: Section = Section {
             "moves lift",
         ),
         line("loop", "loop", "start again at the end (else it plays once and stops)", "loop"),
-        line("playing", "playing", "plays from the level's start (else play-track starts it)", "playing"),
+        line("playing", "playing", "plays from the scene's start (else play-track starts it)", "playing"),
         line(
             "key",
             "key SECONDS PROPERTY VALUE... [smooth]",
@@ -389,7 +389,7 @@ pub const TRACK: Section = Section {
 pub const EVENTS: Section = Section {
     title: "Events (after on; self is the object the event is about, other the one that caused it)",
     lines: &[
-        line("start", "start", "the level began (its first step)", "on start start door"),
+        line("start", "start", "the scene began (its first step)", "on start start door"),
         line(
             "touched",
             "touched",
@@ -427,7 +427,7 @@ pub const EVENTS: Section = Section {
             "a physics body started touching it, or it started touching something (other: that one)",
             "on hit set object self color 1 0 0",
         ),
-        line("timer", "timer NAME", "the level's timer NAME fired", "on timer clock destroy door"),
+        line("timer", "timer NAME", "the scene's timer NAME fired", "on timer clock destroy door"),
         line("event", "event NAME", "an emit NAME command (or the game's code) sent NAME", "on event open start door"),
     ],
 };
@@ -474,7 +474,7 @@ pub const COMMANDS: Section = Section {
         line("detach", "detach NAME", "NAME stays where it is and moves on its own again", "detach door"),
         line("start", "start NAME", "starts NAME's mover", "start door"),
         line("stop", "stop NAME", "stops NAME's mover where it is", "stop door"),
-        line("use-camera", "use-camera CAMERA", "makes the level's camera CAMERA the live one", "use-camera follow"),
+        line("use-camera", "use-camera CAMERA", "makes the scene's camera CAMERA the live one", "use-camera follow"),
         line(
             "emit",
             "emit NAME",
@@ -519,17 +519,17 @@ pub const SHAPES: Section = Section {
         line(
             "model",
             "model FILE.obj",
-            "an .obj file relative to the level, fitted to 1 m on its longest side",
+            "an .obj file relative to the scene, fitted to 1 m on its longest side",
             "shape model ship.obj",
         ),
     ],
 };
 
-/// The whole `lumel help level` text.
+/// The whole `lumel help scene` text.
 pub fn text() -> String {
     let props = properties();
     let sections = [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &props, &SHAPES, &crate::audio::CUE_HELP];
-    crate::help::text("Level files (.scene)", NOTES, &sections)
+    crate::help::text("Scene files (.scene)", NOTES, &sections)
 }
 
 #[cfg(test)]
@@ -550,13 +550,13 @@ mod tests {
         for p in crate::control::command::CameraValue::ALL {
             assert!(set.meaning.split([' ', '(', ',', ';']).any(|w| w == p.name()), "set lists {}", p.name());
         }
-        let saved: Vec<String> = crate::level::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        let saved: Vec<String> = crate::scene_file::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("track keywords", &keys(&TRACK), &saved);
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
-        let saved: Vec<String> = crate::level::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("object keywords", &keys(&OBJECT), &saved);
-        let saved: Vec<String> = crate::level::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&CAMERA), &saved);
         same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
         let commands: Vec<String> = crate::control::command::KEYWORDS.iter().map(|k| k.to_string()).collect();
@@ -565,9 +565,9 @@ mod tests {
         same_words("properties", &keys(&properties()), &table);
     }
 
-    /// A level with every name the examples use, the example on its last line.
+    /// A scene with every name the examples use, the example on its last line.
     fn with(section: &Section, example: &str) -> String {
-        let head = "lumel level 1\nsound coin coin.wav\ntimer clock 1\ncamera follow\nmode orbit\n";
+        let head = "lumel scene 1\nsound coin coin.wav\ntimer clock 1\ncamera follow\nmode orbit\n";
         let (tracks, objects) = ("track sweep\ncamera follow\nkey 0 fov 60\n", "object door\nshape box\n");
         let tail = format!("{tracks}{objects}");
         let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
@@ -600,11 +600,11 @@ mod tests {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);
                 let text = with(section, l.example);
-                let (_, problems) = crate::level::parse(&text);
+                let (_, problems) = crate::scene_file::parse(&text);
                 let errors: Vec<_> = problems.iter().filter(|p| p.error).collect();
                 assert!(errors.is_empty(), "{:?} in\n{text}\n{errors:?}", l.example);
             }
         }
-        assert!(text().contains("Sound options"), "the shared sound options are in the level's help");
+        assert!(text().contains("Sound options"), "the shared sound options are in the scene's help");
     }
 }

@@ -72,7 +72,7 @@ pub struct Object {
     pub slide: Option<Box<Slide>>,
     pub material: Material,
     pub casts_shadow: bool,
-    /// The layers it is in, a bit each (a level's `layer` names): a camera
+    /// The layers it is in, a bit each (a scene file's `layer` names): a camera
     /// that hides one of them doesn't draw it (`render::Pane::hide`). 0: none.
     pub layers: Layers,
 }
@@ -253,7 +253,7 @@ impl Object {
 pub struct Scene {
     /// Names this exact list of meshes: new for every new scene and every
     /// added mesh, kept by a clone. Renderers that keep meshes (the graphics
-    /// card) start over when it changes, as when the window reloads a level.
+    /// card) start over when it changes, as when the window reloads a scene file.
     meshes_id: u64,
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.

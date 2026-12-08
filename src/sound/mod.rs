@@ -1,13 +1,13 @@
-//! A game's sound: the cues its level and UI files declare, turned into
+//! A game's sound: the cues its scene and UI files declare, turned into
 //! timed mixer events inside the fixed step.
 //!
 //! [`GameSound`] loads every sound file once (by path) into one [`Bank`]
 //! that only grows (a reloaded file takes its old place), so voices keep
-//! playing across a restart or a new level, and the live device can swap
+//! playing across a restart or a new scene, and the live device can swap
 //! to the new bank at any time. Each step it says what to play: the listener (the camera), touch
 //! sounds (`sound CUE` on a collectible, kill or trigger), emitters (a
-//! looping voice that follows its object while it lives), the level's music
-//! (kept when the next level plays the same cue, else crossfaded over
+//! looping voice that follows its object while it lives), the scene's music
+//! (kept when the next scene plays the same cue, else crossfaded over
 //! [`CROSSFADE_STEPS`]), UI press and focus sounds, `play CUE` and `volume
 //! BUS N` actions. Every event of step `s` is at frame `s * 800`, in the
 //! order the step made them, so a run's sound is a pure function of its
@@ -17,30 +17,30 @@
 //!
 //! # How a game's sound runs
 //!
-//! All of it comes from files (no engine code). Level files and UI files
+//! All of it comes from files (no engine code). Scene files and UI files
 //! declare cues with `sound NAME FILE... [options]` (`audio`'s cues; every
-//! option: `lumel help level`), before the first object or screen. Levels:
+//! option: `lumel help scene`), before the first object or screen. Scenes:
 //! `music CUE`, and on objects `sound CUE` (played when a collectible, kill
 //! or trigger is touched, at the object) and `emitter CUE` (a voice that
 //! follows the object while it lives). UI files: `press-sound CUE`,
 //! `focus-sound CUE` on buttons, actions `play CUE` and `volume BUS N|+N|-N`
 //! (percent, 0-100); a UI file's cue names are its own. `check` names
 //! unknown cues, missing and broken files; the fingerprint hashes each sound
-//! file (levels without sounds keep theirs).
+//! file (scenes without sounds keep theirs).
 //!
 //! [`GameSound`] (on the binary's `Session`) turns a step into events, all at
 //! `step * 800`: `react` after the step (touches, UI sounds, volumes; before
-//! a restart or new level replaces the game), `load` for a new game
+//! a restart or new scene replaces the game), `load` for a new game
 //! (emitters start again, the music goes on if it is the same cue, else
 //! crossfades over 60 steps), `end_step` (listener = the camera seen,
-//! `Game::view`: a level's live camera or the player's eyes; emitters,
+//! `Game::view`: a scene's live camera or the player's eyes; emitters,
 //! fades). The window sends `last_events()` to `Output` (opened with the
 //! first cue only, at the game's frame) and reloads changed sound files into
 //! their own place in the bank (`reload`: a file that won't read keeps its
 //! old sound and is named in the error; music and emitters whose file held
 //! nothing start again once it reads); `play`, `listen` and `inspect` mix the
 //! same steps here (`follow`). `listen` runs through `play::run` (ui-state,
-//! ui and level lines included), so it hears exactly what play does and
+//! ui and scene lines included), so it hears exactly what play does and
 //! fails the same way on a failed `expect`. A touch plays an object's cue
 //! once per step however many parts it has; `sound`/`emitter` lookups take
 //! the exact object name first and fall back to a spawned copy's template
@@ -48,7 +48,7 @@
 //! cues nothing runs: bench and traces are unchanged.
 //!
 //! Files: `mod.rs` (GameSound: one growing Bank, each file loaded once by
-//! path, cues by Scope: level or UI file N, load for a new game, reload of
+//! path, cues by Scope: scene or UI file N, load for a new game, reload of
 //! changed files, follow = mix here for play/listen/inspect), `step.rs`
 //! (react: touch sounds from game events, UI sound and volume requests;
 //! end_step: listener = camera, emitters, music crossfade, mix), `tests.rs`
@@ -56,13 +56,13 @@
 //!
 //! # How to add sound to a game (no engine code)
 //!
-//! Put WAV or QOA files next to the level, declare cues with
+//! Put WAV or QOA files next to the scene file, declare cues with
 //! `sound NAME FILE...` lines under the header, then `music CUE`, `sound CUE`
 //! on collectibles, kills and triggers, `emitter CUE` on objects; UI files
 //! declare their own cues for `press-sound`, `focus-sound`, `play CUE` and
 //! `volume BUS N`. `check` it, write a run with `expect sound CUE` lines
 //! (`expect sound CUE within N`, `expect silent`), and hear it with
-//! `lumel listen LEVEL --script RUN --out run.wav` (no `--script`: 5 s
+//! `lumel listen SCENE --script RUN --out run.wav` (no `--script`: 5 s
 //! standing still; it prints frames, `peak_dbfs`, `rms_dbfs`, `hash`,
 //! `started`, `voices`). `scenes/sound.scene` and `sound-run.txt` show all of
 //! it. The window plays without sound with `--mute` (or `LUMEL_MUTE=1`): a
@@ -73,7 +73,7 @@ mod step;
 mod tests;
 
 use crate::audio::{Bank, CueId, CueLine, Mixer, MixerSettings, Sound, SoundId, Timed, VoiceId, BLOCK};
-use crate::level::{Level, Property};
+use crate::scene_file::{Property, SceneFile};
 use crate::ui::Ui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -82,10 +82,10 @@ use std::time::SystemTime;
 /// Steps a music change takes: the old fades out while the new fades in (1 s).
 pub const CROSSFADE_STEPS: u32 = 60;
 
-/// Where a cue name is declared: the level, or UI file number N.
+/// Where a cue name is declared: the scene, or UI file number N.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    Level,
+    Scene,
     Ui(usize),
 }
 
@@ -135,7 +135,7 @@ pub struct GameSound {
     defs: Vec<Def>,
     /// Lowercase object name: its touch cue and its emitter cue.
     objects: Vec<(String, Option<CueId>, Option<CueId>)>,
-    /// Every object name in the level, lowercase (a copy's " #N" is only
+    /// Every object name in the scene, lowercase (a copy's " #N" is only
     /// its template's when no object has that name).
     names: Vec<String>,
     emitters: Vec<step::Emitter>,
@@ -159,7 +159,7 @@ pub struct GameSound {
 }
 
 impl GameSound {
-    /// No sound yet; [`GameSound::load`] brings a level's and a UI's cues.
+    /// No sound yet; [`GameSound::load`] brings a scene's and a UI's cues.
     pub fn new() -> GameSound {
         GameSound { volumes: [100; 4], next_voice: 1, ..GameSound::default() }
     }
@@ -211,13 +211,13 @@ impl GameSound {
         self.defs.iter().rev().find(|d| d.id == id).map(|d| d.line.name.as_str())
     }
 
-    /// The cues of `level` (read from `dir`; none for a built-in world) and
+    /// The cues of `scene_file` (read from `dir`; none for a built-in world) and
     /// of `ui`, for a new game: emitters start again, and the music carries
     /// on if it is the same cue, else crossfades to the new one.
-    pub fn load(&mut self, level: Option<(&Level, &Path)>, ui: &Ui) {
+    pub fn load(&mut self, scene_file: Option<(&SceneFile, &Path)>, ui: &Ui) {
         let mut lines: Vec<(Scope, CueLine, PathBuf)> = Vec::new();
-        if let Some((level, dir)) = level {
-            lines.extend(level.sounds.iter().map(|c| (Scope::Level, c.value.clone(), dir.to_path_buf())));
+        if let Some((scene_file, dir)) = scene_file {
+            lines.extend(scene_file.sounds.iter().map(|c| (Scope::Scene, c.value.clone(), dir.to_path_buf())));
         }
         for (file, line) in &ui.sounds {
             lines.push((Scope::Ui(*file), line.clone(), crate::ui::dir(&ui.files[*file]).to_path_buf()));
@@ -231,11 +231,12 @@ impl GameSound {
             self.defs.push(Def { scope, line, id });
         }
         self.objects.clear();
-        self.names = level.map_or(Vec::new(), |(l, _)| l.objects.iter().map(|o| o.name.to_ascii_lowercase()).collect());
-        if let Some((level, _)) = level {
-            for o in &level.objects {
+        self.names =
+            scene_file.map_or(Vec::new(), |(l, _)| l.objects.iter().map(|o| o.name.to_ascii_lowercase()).collect());
+        if let Some((scene_file, _)) = scene_file {
+            for o in &scene_file.objects {
                 let cue = |pick: fn(&Property) -> Option<&String>| {
-                    o.properties.iter().find_map(|p| pick(&p.value)).and_then(|c| self.cue(Scope::Level, c))
+                    o.properties.iter().find_map(|p| pick(&p.value)).and_then(|c| self.cue(Scope::Scene, c))
                 };
                 let touch = cue(|p| if let Property::Sound(c) = p { Some(c) } else { None });
                 let emitter = cue(|p| if let Property::Emitter(c) = p { Some(c) } else { None });
@@ -244,7 +245,7 @@ impl GameSound {
                 }
             }
         }
-        let music = level.and_then(|(l, _)| l.music.as_ref()).and_then(|m| self.cue(Scope::Level, &m.value));
+        let music = scene_file.and_then(|(l, _)| l.music.as_ref()).and_then(|m| self.cue(Scope::Scene, &m.value));
         self.restart(music);
     }
 

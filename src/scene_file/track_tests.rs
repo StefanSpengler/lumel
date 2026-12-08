@@ -1,10 +1,10 @@
-//! Tests for command parts and track blocks in level files: round trips,
+//! Tests for command parts and track blocks in scene files: round trips,
 //! the fingerprint, every problem with its line, kind and fix.
 
 use super::*;
 
-const LEVEL: &str = "\
-lumel level 1
+const SCENE: &str = "\
+lumel scene 1
 
 camera intro
   mode fixed
@@ -35,13 +35,13 @@ object pad
 
 #[test]
 fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
-    let (level, problems) = parse(LEVEL);
+    let (scene_file, problems) = parse(SCENE);
     assert_eq!(problems, []);
-    assert_eq!(level.to_text(), LEVEL);
-    let pad = level.find("pad").unwrap();
+    assert_eq!(scene_file.to_text(), SCENE);
+    let pad = scene_file.find("pad").unwrap();
     let keywords: Vec<&str> = pad.properties.iter().map(|p| p.value.keyword()).collect();
     assert_eq!(keywords, ["shape", "solid", "set", "play-track", "add", "stop-track"], "file order kept");
-    let track = &level.camera_setup().unwrap().tracks[0];
+    let track = &scene_file.camera_setup().unwrap().tracks[0];
     assert_eq!((track.looping, track.playing, track.length, track.curves.len()), (true, true, 3.0, 2));
     // Halfway, smooth: smoothstep(0.5) = 0.5; a third of the way: 7/27.
     assert_eq!(track.curves[0].at(1.5), [4.0, 5.0, 6.0, 0.0]);
@@ -53,28 +53,28 @@ fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
 
 #[test]
 fn an_object_track_reads_its_keys_as_the_objects_and_saves_back() {
-    let text = "lumel level 1\n\ntrack bob\n  moves lift\n  loop\n  key 0 at 0 1 0\n  key 2 at 0 3 0 smooth\n  \
+    let text = "lumel scene 1\n\ntrack bob\n  moves lift\n  loop\n  key 0 at 0 1 0\n  key 2 at 0 3 0 smooth\n  \
                 key 0 color 1 0 0\n  key 2 color 0 0 1\n\nobject lift\n  shape box\n";
-    let (level, problems) = parse(text);
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    assert_eq!(level.to_text(), text);
-    let rig = level.tracks[0].rig();
+    assert_eq!(scene_file.to_text(), text);
+    let rig = scene_file.tracks[0].rig();
     assert_eq!((rig.object.as_deref(), rig.camera.as_str(), rig.curves.len()), (Some("lift"), "", 2));
     assert_eq!(rig.curves[1].prop, track::TrackProp::Object(crate::control::command::ObjectValue::Color));
-    assert!(level.camera_setup().is_none(), "an object track needs no camera");
+    assert!(scene_file.camera_setup().is_none(), "an object track needs no camera");
 }
 
 #[test]
 fn the_fingerprint_sees_tracks_but_not_their_comments() {
     let dir = std::path::Path::new(".");
-    let base = parse(LEVEL).0.fingerprint(dir);
-    assert_eq!(parse(&LEVEL.replace("# a fly-through\n", "")).0.fingerprint(dir), base);
-    assert_ne!(parse(&LEVEL.replace("key 3 fov 45", "key 3 fov 46")).0.fingerprint(dir), base);
+    let base = parse(SCENE).0.fingerprint(dir);
+    assert_eq!(parse(&SCENE.replace("# a fly-through\n", "")).0.fingerprint(dir), base);
+    assert_ne!(parse(&SCENE.replace("key 3 fov 45", "key 3 fov 46")).0.fingerprint(dir), base);
 }
 
 #[test]
 fn every_track_and_command_problem_names_its_line_kind_and_fix() {
-    let head = "lumel level 1\ncamera c\n  mode orbit\n";
+    let head = "lumel scene 1\ncamera c\n  mode orbit\n";
     for (text, line, kind) in [
         ("track t\n  key 0 fov 50\n", 4, "syntax"),
         ("track t\n  camera nowhere\n  key 0 fov 50\n", 5, "missing_camera"),

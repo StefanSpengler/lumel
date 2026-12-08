@@ -16,10 +16,10 @@ impl Script {
             Some(WorldTag::Textured { objects }) => out += &format!("world textured {objects}\n"),
             None => {}
         }
-        if let Some(level) = &self.level {
+        if let Some(scene) = &self.scene {
             match self.fingerprint {
-                Some(f) => out += &format!("level {level} {f:016x}\n"),
-                None => out += &format!("level {level}\n"),
+                Some(f) => out += &format!("scene {scene} {f:016x}\n"),
+                None => out += &format!("scene {scene}\n"),
             }
         }
         if let Some(c) = self.camera {
@@ -204,28 +204,28 @@ mod tests {
         assert_eq!(Script::parse(&written).unwrap(), script);
         let err = Script::parse("press V\nexpect score 1\nwait 1").unwrap_err();
         assert!(err.contains("line 2: expect can't come between press"), "{err}");
-        assert!(Script::parse("expect level 3").unwrap_err().contains("line 1: expect needs"));
+        assert!(Script::parse("expect scene 3").unwrap_err().contains("line 1: expect needs"));
     }
 
     #[test]
-    fn the_level_line_reads_back_with_its_spaces() {
-        let level = Some("my scenes/coins.scene".to_string());
-        let script = Script { level: level.clone(), steps: vec![Input::default()], ..Script::default() };
+    fn the_scene_line_reads_back_with_its_spaces() {
+        let scene = Some("my scenes/coins.scene".to_string());
+        let script = Script { scene: scene.clone(), steps: vec![Input::default()], ..Script::default() };
         let text = script.to_text();
-        assert!(text.contains("\nlevel my scenes/coins.scene\n"), "{text}");
+        assert!(text.contains("\nscene my scenes/coins.scene\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
     }
 
     #[test]
-    fn a_recorded_level_line_keeps_its_fingerprint() {
-        let level = Some("my scenes/coins.scene".to_string());
+    fn a_recorded_scene_line_keeps_its_fingerprint() {
+        let scene = Some("my scenes/coins.scene".to_string());
         let fingerprint = Some(0x03fa_d0bd_5488_b37b);
-        let script = Script { level, fingerprint, steps: vec![Input::default()], ..Script::default() };
+        let script = Script { scene, fingerprint, steps: vec![Input::default()], ..Script::default() };
         let text = script.to_text();
-        assert!(text.contains("\nlevel my scenes/coins.scene 03fad0bd5488b37b\n"), "{text}");
+        assert!(text.contains("\nscene my scenes/coins.scene 03fad0bd5488b37b\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
-        let by_hand = Script::parse("level coins.scene\nwait 1").unwrap();
-        assert_eq!((by_hand.level.as_deref(), by_hand.fingerprint), (Some("coins.scene"), None));
+        let by_hand = Script::parse("scene coins.scene\nwait 1").unwrap();
+        assert_eq!((by_hand.scene.as_deref(), by_hand.fingerprint), (Some("coins.scene"), None));
     }
 
     #[test]

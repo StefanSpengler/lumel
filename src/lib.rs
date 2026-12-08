@@ -22,12 +22,12 @@
 //! - [`framing`] pointing the camera at one object from a clear side
 //! - [`control`] moving the camera from input in fixed steps, input scripts,
 //!   and the motion check
-//! - [`level`]  level files: reading, checking and writing them, and building
+//! - [`scene_file`] scene files: reading, checking and writing them, and building
 //!   their scene and cameras
 //! - [`game`]   the running world: objects in slots, their parts, the step, the score
 //! - [`ui`]     menus and HUDs from `.ui` files: reading, checking, writing, layout,
 //!   screens and focus inside the step, and what they draw
-//! - [`sound`]  a game's sound: cues from level and UI files turned into timed
+//! - [`sound`]  a game's sound: cues from scene and UI files turned into timed
 //!   mixer events in the step (touches, emitters, music, UI sounds)
 //! - [`png`]    saving and reading pictures
 //! - [`audio`]  sound: reading WAV and QOA, the mixer (a pure function of
@@ -51,12 +51,12 @@
 //!
 //! A module may only import modules that come before it in this chain:
 //! `math`, `mesh`, `texture`, `scene`, `collision`, `camera`, `font`, `text`,
-//! `canvas`, `render`, `doctor`, `framing`, `control`, `level`, `game`, `ui`,
+//! `canvas`, `render`, `doctor`, `framing`, `control`, `scene_file`, `game`, `ui`,
 //! `sound`, `demo`, `gpu`, then the binary files. `png`, `compare`, `font`,
 //! `sys` and `help` import nothing from the crate, except that `texture` also
 //! imports `png`; `text` imports only `font`. `audio` imports only `math`
 //! and `help` (and `sys` for its device), so any module may import it
-//! (`level` and `ui` do, for the `sound` line). `script` comes after `control`
+//! (`scene_file` and `ui` do, for the `sound` line). `script` comes after `control`
 //! and imports only `help` and `control` (key names, the command parser); the
 //! world reaches it through its `Host` trait, so `game` may import it. Any module may import `help`.
 //! Tests may import anything.
@@ -68,7 +68,7 @@
 //! there is no randomness and no clock read inside the pixel maths. The
 //! camera only changes in `Player::advance`, one fixed step at a time; the
 //! world (coins, triggers, spawners) only in the step that follows it
-//! (`game::advance`); a level's cameras (`game::cameras`) then place the view
+//! (`game::advance`); a scene's cameras (`game::cameras`) then place the view
 //! from that step's state only (and may set the player's pitch when a camera
 //! goes live). Both renderers draw the same picture: a change to how
 //! anything looks goes into `render` and `gpu/shaders.hlsl` together, and
@@ -99,14 +99,14 @@
 //!   sizes, empty images, an unknown mesh handle) panic with an `assert!`
 //!   message. The binary prints `error: ...` and exits 1, or 2 for bad
 //!   arguments.
-//! - In scripts and level files a `#` followed by a digit is part of a name,
+//! - In scripts and scene files a `#` followed by a digit is part of a name,
 //!   not a comment (`control::script::split_comment`): spawned copies are
 //!   called "coin #3".
 //!
 //! # Example files
 //!
 //! `scenes/` holds the files the app, tests and pictures use (their formats:
-//! `lumel help level|ui|play`):
+//! `lumel help scene|ui|play`):
 //! - `demo.scene`: the built-in demo world (built in with `include_str!`);
 //!   `shapes.scene`: one of each shape; `coins.scene`: every part, with
 //!   `coins-run.txt`, a play script that collects every coin; `rules.scene`:
@@ -117,7 +117,7 @@
 //!   it at 0 problems).
 //! - `textured.scene`: images on every shape, one missing on purpose, with
 //!   `bricks/planks/tiles/rings.png` (written and pinned by
-//!   `tests/textured_level.rs` from `demo::images`; `UPDATE_PICTURES=1`
+//!   `tests/textured_scene.rs` from `demo::images`; `UPDATE_PICTURES=1`
 //!   rewrites them).
 //! - `fonts/strokes.ttf`: a round-stroke font made in code (`tests/font_file.rs`).
 //! - `menu.scene` with `menu.ui` (start menu, options, pause) and `hud.ui`, both
@@ -157,13 +157,13 @@ pub mod game;
 #[cfg(windows)]
 pub mod gpu;
 pub mod help;
-pub mod level;
 pub mod math;
 pub mod mesh;
 pub mod physics;
 pub mod png;
 pub mod render;
 pub mod scene;
+pub mod scene_file;
 pub mod script;
 pub mod sound;
 #[cfg(windows)]

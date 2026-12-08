@@ -1,6 +1,6 @@
--- A level's rules for a coin hunt: count what the player collects, put a
+-- A scene's rules for a coin hunt: count what the player collects, put a
 -- new coin at a random spot every five seconds, and show the exit once
--- ten are collected. Attach it to the level.
+-- ten are collected. Attach it to the scene.
 
 local goal = 10
 local collected = 0

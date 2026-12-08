@@ -11,7 +11,7 @@
 //! - `shared`: each sound file decoded once per run, shared by its bytes
 //! - `resample`: every sound is brought to 48 kHz once, at load
 //! - `maths`: sine without the platform's maths library, so results match on any PC
-//! - `cues`: the `sound NAME FILE...` line level and UI files share
+//! - `cues`: the `sound NAME FILE...` line scene and UI files share
 //! - `event`: what the game says to the mixer ([`Event`], [`Timed`]), cues and the [`Bank`]
 //! - `spatial`: distance falloff and stereo pan from the listener
 //! - `mixer`: voices, buses, stealing; one block at a time
@@ -76,7 +76,7 @@
 //!   the events that use it. The device takes it after reading those events.
 //!   `Sound.samples` is an `Arc<[f32]>`, so a bigger bank copies no samples.
 //! - `load_shared(bytes)` decodes a file once per process (keyed by a hash of
-//!   its bytes, up to 64M samples kept): `check`, the level and the UI share it.
+//!   its bytes, up to 64M samples kept): `check`, the scene and the UI share it.
 //! - A device opened mid-game starts at the game's frame
 //!   (`OutputSettings.start`, `Pump::starting_at`), not at frame 0.
 //! - It reopens the stream on a new default output or a lost device, and

@@ -1,10 +1,10 @@
-//! Tests for camera lines in level files: round trips, defaults, every problem.
+//! Tests for camera lines in scene files: round trips, defaults, every problem.
 
 use super::*;
 use crate::math::Vec3;
 
 const CAMERAS: &str = "\
-lumel level 1
+lumel scene 1
 start 0 1.6 8 0 0
 player walk
 mouse 0.25 invert-y
@@ -60,18 +60,18 @@ object mat
 
 #[test]
 fn camera_lines_read_and_save_back_byte_for_byte() {
-    let (level, problems) = parse(CAMERAS);
+    let (scene_file, problems) = parse(CAMERAS);
     assert_eq!(problems, []);
-    assert_eq!(level.cameras.len(), 4);
-    assert_eq!(level.blends.len(), 3);
-    assert_eq!(level.mouse.as_ref().unwrap().value, Mouse { sensitivity: 0.25, invert_y: true });
-    let text = level.to_text();
+    assert_eq!(scene_file.cameras.len(), 4);
+    assert_eq!(scene_file.blends.len(), 3);
+    assert_eq!(scene_file.mouse.as_ref().unwrap().value, Mouse { sensitivity: 0.25, invert_y: true });
+    let text = scene_file.to_text();
     let again = parse(&text).0;
-    assert_eq!(again.camera_setup(), level.camera_setup(), "load, save, load gives the same cameras");
+    assert_eq!(again.camera_setup(), scene_file.camera_setup(), "load, save, load gives the same cameras");
     assert_eq!(again.to_text(), text, "and the same bytes");
     assert!(text.contains("  look-at statue\n") && text.contains("  pitch -15 -70 70\n"), "{text}");
     assert!(text.contains("blend * room 0  # cut into the room"), "{text}");
-    assert!(level.find("glass").unwrap().has("see-through"));
+    assert!(scene_file.find("glass").unwrap().has("see-through"));
 }
 
 #[test]
@@ -105,12 +105,12 @@ fn rigs_fill_every_default_and_blends_pick_the_most_specific_rule() {
     assert_eq!(setup.blend_seconds("follow", "top"), 1.5, "both names beat one");
     assert_eq!(setup.blend_seconds("room", "follow"), 0.5, "the default");
     assert_eq!(setup.find("ROOM"), Some(1));
-    assert!(parse("lumel level 1\n").0.camera_setup().is_none(), "no camera lines: no cameras");
+    assert!(parse("lumel scene 1\n").0.camera_setup().is_none(), "no camera lines: no cameras");
 }
 
 #[test]
 fn every_camera_problem_names_its_line_kind_and_fix() {
-    let head = "lumel level 1\n";
+    let head = "lumel scene 1\n";
     for (text, line, kind, error) in [
         ("camera\n", 2, "syntax", true),
         ("camera a b\n", 2, "syntax", true),
@@ -148,20 +148,20 @@ fn every_camera_problem_names_its_line_kind_and_fix() {
 
 #[test]
 fn offset_rotate_and_turn_with_read_save_back_and_fill_the_rig() {
-    let text = "lumel level 1\n\ncamera ride\n  mode fixed\n  target cart\n  turn-with on\n  offset 0.5 1.25 -2\n  \
+    let text = "lumel scene 1\n\ncamera ride\n  mode fixed\n  target cart\n  turn-with on\n  offset 0.5 1.25 -2\n  \
                 rotate 10 -5 12.5\n\ncamera eyes\n  mode first-person\n  rotate 0 0 -15\n\nobject cart\n  shape box\n";
-    let (level, problems) = parse(text);
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    assert_eq!(level.to_text(), text, "saved in the fixed order, byte for byte");
-    let setup = level.camera_setup().unwrap();
+    assert_eq!(scene_file.to_text(), text, "saved in the fixed order, byte for byte");
+    let setup = scene_file.camera_setup().unwrap();
     let ride = &setup.rigs[0];
     assert_eq!((ride.shoulder, ride.height, ride.back, ride.turn_with, ride.rides), (0.5, 1.25, -2.0, true, true));
     assert_eq!(ride.look, Look::Ahead, "no look line: it looks where the cart faces");
     assert!((ride.rotate.z - 12.5f32.to_radians()).abs() < 1e-7);
-    let old = parse("lumel level 1\ncamera f\n  mode orbit\n  shoulder 0.5\n").0.camera_setup().unwrap();
-    let new = parse("lumel level 1\ncamera f\n  mode orbit\n  offset 0.5 1.6 0\n").0.camera_setup().unwrap();
+    let old = parse("lumel scene 1\ncamera f\n  mode orbit\n  shoulder 0.5\n").0.camera_setup().unwrap();
+    let new = parse("lumel scene 1\ncamera f\n  mode orbit\n  offset 0.5 1.6 0\n").0.camera_setup().unwrap();
     assert_eq!(old.rigs[0], new.rigs[0], "shoulder and height read as an offset");
-    let head = "lumel level 1\ncamera a\n";
+    let head = "lumel scene 1\ncamera a\n";
     for (text, line, kind) in [
         ("  mode orbit\n  height 2\n  offset 0 1 0\n", 5, "duplicate_property"),
         ("  mode orbit\n  offset 0 1\n", 4, "syntax"),
@@ -180,10 +180,10 @@ fn offset_rotate_and_turn_with_read_save_back_and_fill_the_rig() {
 
 #[test]
 fn a_camera_named_by_a_trigger_is_not_an_object() {
-    let text = "lumel level 1\ncamera room\n  mode orbit\nobject mat\n  shape box\n  trigger camera ROOM\n";
-    let (level, problems) = parse(text);
+    let text = "lumel scene 1\ncamera room\n  mode orbit\nobject mat\n  shape box\n  trigger camera ROOM\n";
+    let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
-    let trigger = &level.objects[0].properties[1].value;
+    let trigger = &scene_file.objects[0].properties[1].value;
     assert_eq!(trigger.names(), None, "check must not look for an object called room");
     assert_eq!(trigger.keyword(), "trigger");
 }

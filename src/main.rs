@@ -1,14 +1,14 @@
-//! The lumel app: a window to fly around the demo world or a level file,
-//! plus headless commands (`headless.rs`, `play.rs`, `level_file.rs`) that
+//! The lumel app: a window to fly around the demo world or a scene file,
+//! plus headless commands (`headless.rs`, `play.rs`, `file_check.rs`) that
 //! print exactly one JSON line on stdout, so scripts and other tools can read
 //! the result. This file picks the command and what it runs in (a built-in
-//! world or a level: [`Place`]) and the start camera. Exit codes: 0 = ok,
+//! world or a scene file: [`Place`]) and the start camera. Exit codes: 0 = ok,
 //! 1 = runtime error (e.g. unreadable file), 2 = bad arguments.
 
 mod cli;
+mod file_check;
 mod headless;
 mod json;
-mod level_file;
 mod listen;
 #[cfg(windows)]
 mod live;
@@ -28,7 +28,7 @@ mod window {
         _: lumel::render::Renderer,
         _: lumel::camera::Camera,
         _: &crate::cli::Cli,
-        _: Option<lumel::level::LevelTextures>,
+        _: Option<lumel::scene_file::SceneFileTextures>,
         _: crate::ui_run::Session,
     ) -> Result<(), String> {
         Err("the window needs Windows for now; every headless command works here".into())
@@ -42,11 +42,11 @@ use lumel::control::Player;
 use lumel::demo::World;
 use lumel::framing;
 use lumel::game::{Game, Report};
-use lumel::level::{Level, LevelTextures, Problem};
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{Pane, RenderSettings, Renderer};
 use lumel::scene::Scene;
+use lumel::scene_file::{Problem, SceneFile, SceneFileTextures};
 use std::path::Path;
 
 /// Why a run stopped: bad arguments (exit 2) or a problem while running (exit 1).
@@ -93,11 +93,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let tolerance = cli.tolerance.unwrap_or(cli::DEFAULT_TOLERANCE);
             return Ok(headless::diff(a, b, cli.out.as_deref(), tolerance)?);
         }
-        Command::Check { path } => return Ok(level_file::check(path)?),
-        Command::Format { path } => return Ok(level_file::format(path)?),
+        Command::Check { path } => return Ok(file_check::check(path)?),
+        Command::Format { path } => return Ok(file_check::format(path)?),
         _ => {}
     }
-    // A script names the world or level it was recorded in; play replays it there.
+    // A script names the world or scene it was recorded in; play replays it there.
     // `listen` runs exactly as play does: the same script handling, the same steps.
     let script = match (&cli.command, script_path(cli)) {
         (_, Some(path)) => Some(play::read(path)?),
@@ -112,8 +112,8 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         _ => cli,
     };
-    let place = match &cli.level {
-        Some(path) => Place::read_level(path, cli)?,
+    let place = match &cli.scene_file {
+        Some(path) => Place::read_scene_file(path, cli)?,
         None => Place::World(cli.world),
     };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
@@ -126,7 +126,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
-    let (live, panes) = match level_view(cli, &mut game, camera)? {
+    let (live, panes) = match scene_camera_view(cli, &mut game, camera)? {
         Some(v) => (Some((v.report, v.live)), v.panes),
         None => (None, vec![Pane::full(camera)]),
     };
@@ -159,7 +159,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
         Command::Inspect => {
             let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
-            // What plays once the first step starts it (music, emitters), for a level with sounds.
+            // What plays once the first step starts it (music, emitters), for a scene with sounds.
             let sound = session.sound.active().then(|| {
                 session.sound.follow(false);
                 session.sound.end_step(&game, &camera);
@@ -192,7 +192,7 @@ fn script_path(cli: &Cli) -> Option<&str> {
     }
 }
 
-/// The UI the command runs: the level's UI files, then a play script's
+/// The UI the command runs: the scene's UI files, then a play script's
 /// (relative to the script), then `--ui`; `--show` screens on top.
 fn session(cli: &Cli, place: &Place, script: Option<&Script>) -> Result<ui_run::Session, Failure> {
     let mut extra = Vec::new();
@@ -201,75 +201,76 @@ fn session(cli: &Cli, place: &Place, script: Option<&Script>) -> Result<ui_run::
         extra.extend(script.ui.iter().map(|u| dir.join(u).to_string_lossy().into_owned()));
     }
     extra.extend(cli.ui.iter().cloned());
-    let level = match place {
-        Place::Level { path, level, .. } => Some((path.as_str(), &**level)),
+    let scene_file = match place {
+        Place::SceneFile { path, scene_file, .. } => Some((path.as_str(), &**scene_file)),
         Place::World(_) => None,
     };
-    let paths = ui_run::paths(level, &extra);
-    let mut session = ui_run::Session::new(&paths, &extra, level.map(|l| l.0), cli.world, (cli.width, cli.height))?;
+    let paths = ui_run::paths(scene_file, &extra);
+    let size = (cli.width, cli.height);
+    let mut session = ui_run::Session::new(&paths, &extra, scene_file.map(|s| s.0), cli.world, size)?;
     session.show(&cli.show).map_err(Failure::Usage)?;
     Ok(session)
 }
 
-/// What a command runs in: a built-in world, or a level file (with its
+/// What a command runs in: a built-in world, or a scene file (with its
 /// warnings and its images, each file read once).
 pub enum Place {
     World(World),
-    Level { path: String, level: Box<Level>, problems: Vec<Problem>, textures: LevelTextures },
+    SceneFile { path: String, scene_file: Box<SceneFile>, problems: Vec<Problem>, textures: SceneFileTextures },
 }
 
 impl Place {
-    /// Reads the level at `path`. A level with errors can't be used: the
+    /// Reads the scene file at `path`. A scene with errors can't be used: the
     /// errors are the run's error, and `doctor` first prints them as its warnings.
-    fn read_level(path: &str, cli: &Cli) -> Result<Place, Failure> {
-        let (level, problems, textures) = lumel::level::read_with_images(path)?;
-        if let Some(errors) = lumel::level::errors(path, &problems) {
+    fn read_scene_file(path: &str, cli: &Cli) -> Result<Place, Failure> {
+        let (scene_file, problems, textures) = lumel::scene_file::read_with_images(path)?;
+        if let Some(errors) = lumel::scene_file::errors(path, &problems) {
             if cli.command == Command::Doctor {
-                headless::doctor(&Scene::default(), &level.start_camera(), cli.time, &problems);
+                headless::doctor(&Scene::default(), &scene_file.start_camera(), cli.time, &problems);
             }
             return Err(Failure::Runtime(errors));
         }
-        Ok(Place::Level { path: path.to_string(), level: Box::new(level), problems, textures })
+        Ok(Place::SceneFile { path: path.to_string(), scene_file: Box::new(scene_file), problems, textures })
     }
 
     /// The running world at its start. `extra` (a loaded model) only goes into the demo world.
     fn game(&self, extra: Option<Mesh>) -> Result<Game, String> {
         match self {
             Place::World(world) => Ok(Game::from_scene(world.build(extra), world.default_camera())),
-            Place::Level { path, level, textures, .. } => {
+            Place::SceneFile { path, scene_file, textures, .. } => {
                 let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                Game::from_level_with(level, dir, textures).map_err(|e| format!("{path} {e}"))
+                Game::from_scene_file_with(scene_file, dir, textures).map_err(|e| format!("{path} {e}"))
             }
         }
     }
 
-    /// The level's images, for the window's live reload to keep current.
-    fn into_textures(self) -> Option<LevelTextures> {
+    /// The scene's images, for the window's live reload to keep current.
+    fn into_textures(self) -> Option<SceneFileTextures> {
         match self {
             Place::World(_) => None,
-            Place::Level { textures, .. } => Some(textures),
+            Place::SceneFile { textures, .. } => Some(textures),
         }
     }
 
-    /// What `bench` calls it: demo, stress or level.
+    /// What `bench` calls it: demo, stress, textured or scene.
     pub fn name(&self) -> &'static str {
         match self {
             Place::World(world) => world.name(),
-            Place::Level { .. } => "level",
+            Place::SceneFile { .. } => "scene",
         }
     }
 
     fn default_camera(&self) -> Camera {
         match self {
             Place::World(world) => world.default_camera(),
-            Place::Level { level, .. } => level.start_camera(),
+            Place::SceneFile { scene_file, .. } => scene_file.start_camera(),
         }
     }
 
     fn look_at(&self) -> Vec3 {
         match self {
             Place::World(world) => world.look_at(),
-            Place::Level { level, .. } => level.look_at(),
+            Place::SceneFile { scene_file, .. } => scene_file.look_at(),
         }
     }
 
@@ -277,57 +278,59 @@ impl Place {
     pub fn orbit_camera(&self, time: f32) -> Camera {
         match self {
             Place::World(world) => world.orbit_camera(time),
-            Place::Level { level, .. } => level.orbit_camera(time),
+            Place::SceneFile { scene_file, .. } => scene_file.orbit_camera(time),
         }
     }
 
-    /// The level's warnings (none for a built-in world).
+    /// The scene file's warnings (none for a built-in world).
     fn problems(&self) -> &[Problem] {
         match self {
             Place::World(_) => &[],
-            Place::Level { problems, .. } => problems,
+            Place::SceneFile { problems, .. } => problems,
         }
     }
 }
 
 /// `cli` for playing `script` (read from `script_path`): in the world or
-/// level the script names, which `--scene` and `--level` must not contradict.
+/// scene the script names, which `--scene` must not contradict.
 fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli, Failure> {
     let mismatch = |given: String, made_in: String| {
         Failure::Usage(format!("{given} doesn't match the script, which was made in {made_in}"))
     };
     if script.world.is_some() {
         let world = World::from_tag(script.world);
-        if let Some(level) = &cli.level {
-            return Err(mismatch(format!("--level {level}"), format!("the {} world", world.name())));
+        if let Some(file) = &cli.scene_file {
+            return Err(mismatch(format!("--scene {file}"), format!("the {} world", world.name())));
         }
         if cli.world != World::Demo && cli.world != world {
             return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the {} world", world.name())));
         }
         return Ok(Cli { world, ..cli.clone() });
     }
-    let Some(level) = &script.level else { return Ok(cli.clone()) };
+    let Some(scene) = &script.scene else { return Ok(cli.clone()) };
     // Relative to the script's folder, as the window writes it next to its recording.
-    let path = Path::new(script_path).parent().unwrap_or(Path::new("")).join(level).to_string_lossy().into_owned();
+    let path = Path::new(script_path).parent().unwrap_or(Path::new("")).join(scene).to_string_lossy().into_owned();
     if cli.scene_given {
-        return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the level {path}")));
+        return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the scene {path}")));
     }
-    if let Some(given) = cli.level.as_ref().filter(|given| !same_file(given, &path)) {
-        return Err(mismatch(format!("--level {given}"), format!("the level {path}")));
+    if let Some(given) = cli.scene_file.as_ref().filter(|given| !same_file(given, &path)) {
+        return Err(mismatch(format!("--scene {given}"), format!("the scene {path}")));
     }
-    // A recording only replays the same in the level it was made in. (An
-    // unreadable level is reported when it is read, below.)
-    if let (Some(recorded), Ok((level, _, textures))) = (script.fingerprint, lumel::level::read_with_images(&path)) {
-        let now = lumel::ui::level_fingerprint(&level, Path::new(&path).parent().unwrap_or(Path::new("")), &textures);
+    // A recording only replays the same in the scene it was made in. (An
+    // unreadable scene file is reported when it is read, below.)
+    let read = lumel::scene_file::read_with_images(&path);
+    if let (Some(recorded), Ok((scene_file, _, textures))) = (script.fingerprint, read) {
+        let dir = Path::new(&path).parent().unwrap_or(Path::new(""));
+        let now = lumel::ui::scene_fingerprint(&scene_file, dir, &textures);
         if now != recorded {
             return Err(Failure::Usage(format!(
                 "{path} has changed since the script was recorded: its fingerprint is {now:016x}, \
                  the script's is {recorded:016x} (record it again, or remove the fingerprint from \
-                 the script's level line to play it anyway)"
+                 the script's scene line to play it anyway)"
             )));
         }
     }
-    Ok(Cli { level: Some(path), ..cli.clone() })
+    Ok(Cli { scene_file: Some(path), ..cli.clone() })
 }
 
 /// Whether two paths name the same file (by their full paths if both exist).
@@ -377,15 +380,15 @@ fn run_gpu(
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 
-/// Shot and inspect in a level with cameras look through its live camera
+/// Shot and inspect in a scene with cameras look through its live camera
 /// (or `--camera NAME`) with the world started from the start (the
 /// player's body standing there), unless `--camera X,Y,Z`, `--look` or
 /// `--frame` choose the view. The view and the live camera's report.
-fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<LevelView>, Failure> {
+fn scene_camera_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<SceneCameraView>, Failure> {
     let chosen = cli.camera.is_some() || cli.look.is_some() || cli.frame.is_some();
     if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) || chosen || game.cameras().is_none() {
         return match &cli.camera_name {
-            Some(name) => Err(Failure::Usage(format!("--camera {name}: this level has no camera lines"))),
+            Some(name) => Err(Failure::Usage(format!("--camera {name}: this scene has no camera lines"))),
             None => Ok(None),
         };
     }
@@ -395,15 +398,15 @@ fn level_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<LevelV
     let mut player = Player::new(start, cli.time, false);
     player.set_mode(game.mode());
     game.start(&mut player);
-    let report = game.camera_report(&player).expect("the level has cameras");
+    let report = game.camera_report(&player).expect("the scene has cameras");
     let view = game.view(&player);
-    let rig = game.cameras().expect("the level has cameras").live();
+    let rig = game.cameras().expect("the scene has cameras").live();
     let live = Pane { camera: view, viewport: rig.viewport, hide: rig.hide_bits };
-    Ok(Some(LevelView { report, panes: game.panes(&player, view, 1.0), live }))
+    Ok(Some(SceneCameraView { report, panes: game.panes(&player, view, 1.0), live }))
 }
 
-/// What shot and inspect see through a level's cameras ([`level_view`]).
-struct LevelView {
+/// What shot and inspect see through a scene's cameras ([`scene_camera_view`]).
+struct SceneCameraView {
     report: Report,
     /// Every camera the frame draws, in order.
     panes: Vec<Pane>,

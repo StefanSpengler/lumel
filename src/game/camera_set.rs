@@ -7,7 +7,7 @@
 //! Names and on/off switches change at once. Values go in and out in the
 //! units the files use (degrees for fov and rotate).
 //!
-//! Tracks (`level::track`) play here too: `play-track` starts one from its
+//! Tracks (`scene_file::track`) play here too: `play-track` starts one from its
 //! beginning at the world step it runs (a `playing` line: step 0), and
 //! each camera step puts every curve's value at `(step - start) / 60`
 //! seconds into its camera, after the blends (a playing track wins). A
@@ -19,8 +19,8 @@ use super::view::ease;
 use crate::camera::{Projection as Lens, Viewport as Area};
 use crate::control::command::{CameraValue, Command, Numbers, Shape, Value};
 use crate::control::STEPS_PER_SECOND;
-use crate::level::{CameraMode, CameraSetup, Rig};
 use crate::math::Vec3;
+use crate::scene_file::{CameraMode, CameraSetup, Rig};
 
 /// What is changing over time: properties being set with a blend, and tracks playing.
 #[derive(Clone, Debug, Default)]
@@ -55,14 +55,14 @@ impl Cameras {
             let t = self
                 .setup
                 .find_track(name)
-                .ok_or_else(|| format!("there is no track called '{name}' in this level"))?;
+                .ok_or_else(|| format!("there is no track called '{name}' in this scene"))?;
             self.moves.playing[t] = matches!(command, Command::PlayTrack(_)).then_some(now);
             return Ok(());
         }
         let Some(name) = command.camera() else {
             return Err(format!("'{command}' is not about a camera"));
         };
-        let rig = self.setup.find(name).ok_or_else(|| format!("there is no camera called '{name}' in this level"))?;
+        let rig = self.setup.find(name).ok_or_else(|| format!("there is no camera called '{name}' in this scene"))?;
         let (prop, to, seconds) = match command {
             Command::Set { prop, value, seconds, .. } => (*prop, value.clone(), *seconds),
             Command::Add { prop, amount, .. } => {
@@ -114,7 +114,7 @@ impl Cameras {
             for c in 0..track.curves.len() {
                 let curve = &self.setup.tracks[t].curves[c];
                 // An object's track (`moves`) has no camera, so it never gets here.
-                let crate::level::track::TrackProp::Camera(prop) = curve.prop else { continue };
+                let crate::scene_file::track::TrackProp::Camera(prop) = curve.prop else { continue };
                 let v = curve.at(seconds);
                 self.put(rig, prop, &Value::Numbers(v));
             }
@@ -137,7 +137,7 @@ impl Cameras {
         let (rig, st) = (&mut self.setup.rigs[i], &mut self.states[i]);
         let v = numbers(value);
         let point = Vec3::new(v[0], v[1], v[2]);
-        // Through f64, as level files read degrees, so a value reads back as written.
+        // Through f64, as scene files read degrees, so a value reads back as written.
         let degrees = |d: f32| (d as f64).to_radians() as f32;
         use CameraValue::*;
         match (prop, value) {
@@ -146,7 +146,7 @@ impl Cameras {
             (Offset, _) => (rig.shoulder, rig.height, rig.back) = (v[0], v[1], v[2]),
             (Rotate, _) => rig.rotate = Vec3::new(degrees(v[0]), degrees(v[1]), degrees(v[2])),
             (At, _) => rig.at = point,
-            (Look, _) => rig.look = crate::level::Look::Point(point),
+            (Look, _) => rig.look = crate::scene_file::Look::Point(point),
             (Smooth, _) => rig.smooth = v[0],
             (Collide, _) => rig.collide = v[0],
             (EaseOut, _) => rig.ease_out = v[0],
@@ -158,7 +158,7 @@ impl Cameras {
                 (st.object, st.fresh) = (None, true);
             }
             (LookAt, Value::Name(name)) => {
-                rig.look = crate::level::Look::Object(name.clone());
+                rig.look = crate::scene_file::Look::Object(name.clone());
                 (st.object, st.looked) = (if rig.rides { st.object } else { None }, None);
             }
             (TurnWith, Value::Switch(on)) => rig.turn_with = *on,
@@ -182,7 +182,7 @@ impl Cameras {
             (Order, _) => rig.order = v[0].round() as i32,
             (Hide, Value::Name(names)) => {
                 rig.hide = names.split_whitespace().map(String::from).collect();
-                rig.hide_bits = crate::level::views::layer_bits(layers, &rig.hide);
+                rig.hide_bits = crate::scene_file::views::layer_bits(layers, &rig.hide);
             }
             _ => {}
         }
@@ -202,7 +202,7 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
         Rotate => v(Vec3::new(degrees(rig.rotate.x), degrees(rig.rotate.y), degrees(rig.rotate.z))),
         At => v(rig.at),
         Look => match &rig.look {
-            crate::level::Look::Point(p) => v(*p),
+            crate::scene_file::Look::Point(p) => v(*p),
             _ => v(Vec3::ZERO),
         },
         Smooth => n(rig.smooth),
@@ -212,7 +212,7 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
         FadeNear => n(rig.fade_near),
         Target => Value::Name(rig.target.clone().unwrap_or_else(|| "player".into())),
         LookAt => Value::Name(match &rig.look {
-            crate::level::Look::Object(name) => name.clone(),
+            crate::scene_file::Look::Object(name) => name.clone(),
             _ => String::new(),
         }),
         TurnWith => Value::Switch(rig.turn_with),

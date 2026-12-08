@@ -1,4 +1,4 @@
-//! The cameras of a level with `camera` lines: which one is live, where it
+//! The cameras of a scene with `camera` lines: which one is live, where it
 //! is after each step, and the switches between them. Runs once per step
 //! after the world's step ([`super::advance`]), from step state only (the
 //! player, the world, the step before), so a replay of the same inputs
@@ -7,7 +7,7 @@
 //!
 //! Each step: a switch asked for (a trigger, a UI action, a script's
 //! `use-camera`) makes that camera live, blending from where the view is
-//! now over the level's blend time (0 cuts) and applying its pitch and
+//! now over the scene's blend time (0 cuts) and applying its pitch and
 //! look limits to the player. Then the live camera places itself
 //! ([`super::view::Pose`]): its pivot follows the target (critically damped
 //! by `smooth`), and a sphere of radius `collide` is swept from the pivot
@@ -19,9 +19,9 @@
 //!
 //! # How cameras work
 //!
-//! A level without `camera` lines is seen from the player's eyes, exactly as
+//! A scene without `camera` lines is seen from the player's eyes, exactly as
 //! before (no cameras, no body; `tests/fly.rs` and the walk pins hold). With
-//! them (`scenes/camera.scene`; the lines: `lumel help level`), the player
+//! them (`scenes/camera.scene`; the lines: `lumel help scene`), the player
 //! still moves as always and `Player::camera` stays the eyes (walking,
 //! touches, the motion check and traces use it); the view is the live
 //! camera's (`Game::view`), placed here after every step (also while paused)
@@ -55,23 +55,23 @@
 //!   steps; the mouse's own turn shows whole at once (`mouse_look.rs`). A
 //!   kill or a fall cuts.
 //! - **Mouse**: raw counts (WM_INPUT; pixels until they arrive) times the
-//!   level's `mouse` line (degrees per count, invert-y), or the UI's
+//!   scene's `mouse` line (degrees per count, invert-y), or the UI's
 //!   `sensitivity N` / `invert-y on|off` actions (kept by the `Session`).
 //!   Recordings store the resulting turns, so replays need no mouse settings.
 //!
-//! What agents read: `shot`/`inspect --level L --camera NAME`, `inspect`'s
+//! What agents read: `shot`/`inspect --scene L --camera NAME`, `inspect`'s
 //! `live_camera`, the trace's `live_camera`/`view`, the camera `expect`
 //! lines (`lumel help play`), and `tests/camera_speed.rs` (ignored: the
 //! camera's cost a step).
 //!
-//! # How to add cameras to a level (level files only, no code)
+//! # How to add cameras to a scene (scene files only, no code)
 //!
 //! 1. Above the first object: `camera NAME` blocks with `mode` and what that
 //!    mode uses (`check` warns `unused_camera_line` for the rest), `blend`
 //!    lines, a `mouse` line if the default sensitivity doesn't suit.
 //! 2. Switches: a part `trigger camera NAME` on a mat (`solid off`), a UI
 //!    button `press camera NAME`, or `use-camera NAME` in a script.
-//! 3. `check` until 0 errors; `shot out.png --level L --camera NAME` (and
+//! 3. `check` until 0 errors; `shot out.png --scene L --camera NAME` (and
 //!    `--gpu`) for each camera and look; a play script with `expect camera`,
 //!    `expect camera-distance`, `expect target-visible` proves the switches.
 
@@ -80,8 +80,8 @@ use super::view::{ease, Follow, Pose};
 use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground, EYE_HEIGHT};
 use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
-use crate::level::{CameraMode, CameraSetup, Look, Rig};
 use crate::math::Vec3;
+use crate::scene_file::{CameraMode, CameraSetup, Look, Rig};
 
 /// The cameras and the view they give. See the module doc.
 #[derive(Clone, Debug)]
@@ -147,7 +147,7 @@ pub struct Report {
     pub target_visible: bool,
     /// The player's body is hidden (the camera is within `fade-near` of it).
     pub body_hidden: bool,
-    /// In a level using the camera building blocks: their values now.
+    /// In a scene using the camera building blocks: their values now.
     pub blocks: Option<Blocks>,
 }
 

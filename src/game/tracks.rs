@@ -1,4 +1,4 @@
-//! Object tracks: `track` blocks with a `moves NAME` line (`level::track`),
+//! Object tracks: `track` blocks with a `moves NAME` line (`scene_file::track`),
 //! keyframes on an object's number properties, played from the world's step
 //! count the way camera tracks are (`camera_set.rs`). Each step, right after
 //! the tweens, every playing track puts each curve's value at
@@ -15,8 +15,8 @@ use super::props::{row, Value};
 use super::rules::EventKind;
 use super::Game;
 use crate::control::STEPS_PER_SECOND;
-use crate::level::track::TrackProp;
-use crate::level::TrackRig;
+use crate::scene_file::track::TrackProp;
+use crate::scene_file::TrackRig;
 
 /// One object track and the world step it started at, while it plays.
 #[derive(Clone, Debug)]
@@ -39,14 +39,14 @@ impl ObjectTrack {
     }
 }
 
-/// The object tracks of `tracks` (a level's, in file order).
-pub(super) fn object_tracks(tracks: &[crate::level::LevelTrack]) -> Vec<ObjectTrack> {
+/// The object tracks of `tracks` (a scene's, in file order).
+pub(super) fn object_tracks(tracks: &[crate::scene_file::SceneFileTrack]) -> Vec<ObjectTrack> {
     let rigs = tracks.iter().map(|t| t.rig()).filter(|r| r.object.is_some());
     rigs.map(|rig| ObjectTrack { start: rig.playing.then_some(0), rig }).collect()
 }
 
 impl Game {
-    /// Starts (`play`) or stops the object track `name`; false if the level has no object track so called.
+    /// Starts (`play`) or stops the object track `name`; false if the scene has no object track so called.
     pub(super) fn run_object_track(&mut self, name: &str, play: bool) -> bool {
         let steps = self.steps;
         match self.rules.tracks.iter_mut().find(|t| t.rig.name.eq_ignore_ascii_case(name)) {
@@ -130,9 +130,9 @@ mod tests {
     use crate::render::RenderSettings;
 
     fn world(lines: &str) -> Game {
-        let (level, problems) = crate::level::parse(&format!("lumel level 1\nstart 0 1 50 0 0\n{lines}"));
+        let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 50 0 0\n{lines}"));
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-        Game::from_level(&level, Path::new(".")).unwrap()
+        Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
     }
 
     fn y(game: &Game) -> f32 {

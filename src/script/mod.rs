@@ -42,7 +42,7 @@
 //!   so `x or 5` works.
 //! - Not equal is `!=`; text joins with `..`; `%` takes the floor. Reading
 //!   a missing map key gives nil, setting a key to nil removes it.
-//! - `self` is the object the script is attached to (nil for a level's
+//! - `self` is the object the script is attached to (nil for a scene's
 //!   script); `pi` is a constant. Built-ins are listed by `lumel help script`.
 //! - Live reload: [`Script::reload`] runs the new file's top level again.
 //!   Its globals start again; state that must survive a reload belongs in
@@ -105,7 +105,7 @@ pub use host::{Host, ObjectId, Schema};
 pub use value::Value;
 pub use vm::{RunError, Script};
 
-/// A problem in a script, like a level file's: its line, a short stable
+/// A problem in a script, like a scene file's: its line, a short stable
 /// kind, what is wrong and how to fix it. Errors stop the script from
 /// loading; warnings don't.
 #[derive(Clone, Debug, PartialEq)]

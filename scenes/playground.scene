@@ -1,10 +1,10 @@
 # A small game made only from the engine's building blocks: push the crate
 # onto the plate and the gate rises (a hit event, a script, an object
-# track); walk through and take the gems the level's script put there (a
+# track); walk through and take the gems the scene's script put there (a
 # template with its own script, a custom event); a timer counts the time
 # down; the HUD shows the script's values. Walk with W A S D.
 # A pinned run through all of it: playground-run.txt.
-lumel level 1
+lumel scene 1
 start 0 1.6 9 0 -8
 player walk
 ui playground.ui
@@ -61,7 +61,7 @@ object wall right
   size 5 3 0.5
   color 0.3 0.32 0.38
 
-# Copied by the level's script; each copy runs its own gem.script.
+# Copied by the scene's script; each copy runs its own gem.script.
 object gem
   shape ball 16 32
   size 0.3

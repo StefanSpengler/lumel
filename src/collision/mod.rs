@@ -139,7 +139,7 @@ pub enum Shape {
     Rect(Obb),
 }
 
-/// Which [`Shape`] an object collides as (the level's solid rules pick it).
+/// Which [`Shape`] an object collides as (the scene file's solid rules pick it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollideAs {
     Box,

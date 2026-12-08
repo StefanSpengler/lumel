@@ -1,7 +1,7 @@
 # Physics bodies: a stack of crates, balls rolling down a ramp, and two
 # crates in the player's path: a light one it pushes, a heavy one it can't.
 # Walk with W A S D (scenes/physics-run.txt pushes the light crate).
-lumel level 1
+lumel scene 1
 start 0 1.6 9 0 -8
 player walk
 

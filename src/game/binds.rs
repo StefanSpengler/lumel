@@ -1,4 +1,4 @@
-//! A level's input bindings in the running game (`control::bind` reads
+//! A scene's input bindings in the running game (`control::bind` reads
 //! them): each step, before the player moves, every `bind` line whose input
 //! fired runs its action in file order. A command runs here (`Game::run`;
 //! an `add` scaled by the wheel's notches or the mouse's counts), `camera
@@ -11,7 +11,7 @@ use crate::control::bind::{fired, BindAction, BindInput, Binding, Cursor};
 use crate::control::command::Command;
 use crate::control::Input;
 
-/// What the game keeps of a level's bindings.
+/// What the game keeps of a scene's bindings.
 #[derive(Clone, Debug, Default)]
 pub struct Binds {
     pub list: Vec<Binding>,
@@ -88,7 +88,7 @@ impl Game {
         }
     }
 
-    /// The level's `cursor` line (free when it has none).
+    /// The scene's `cursor` line (free when it has none).
     pub fn cursor(&self) -> Cursor {
         self.binds.cursor
     }

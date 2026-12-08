@@ -1,4 +1,4 @@
-//! Reading the values on one line of a level file: numbers, colors, angles,
+//! Reading the values on one line of a scene file: numbers, colors, angles,
 //! the start, shapes and every property, each checked against its range. A
 //! bad value comes back as a [`Bad`]: its problem kind, what is wrong and the
 //! fix. Numbers are read straight as `f32` (angles as `f64` before turning
@@ -54,7 +54,7 @@ fn usage(keyword: &str) -> &'static str {
         "mass" => "mass KG (above 0, at most 1000000)",
         "bounce" => "bounce AMOUNT (0 to 1)",
         "friction" => "friction AMOUNT (0 to 2)",
-        "script" => "script FILE.script (relative to the level file)",
+        "script" => "script FILE.script (relative to the scene file)",
         "script-budget" => "script-budget INSTRUCTIONS (1000 to 100000000)",
         _ => "the keyword alone",
     }

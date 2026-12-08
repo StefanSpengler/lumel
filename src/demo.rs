@@ -1,17 +1,17 @@
 //! The built-in worlds and their cameras, used by the app and the tests: the
-//! small demo world (the level file `scenes/demo.scene`, built into the
+//! small demo world (the scene file `scenes/demo.scene`, built into the
 //! program), the stress world (thousands of objects, made in code, to see
 //! how the renderers cope with a game-sized scene), and the textured world
 //! (the stress world with images, `textures.rs`, its four images made in
 //! code). `World` is what `--scene` picks; each world has its cameras
 //! (default, orbit) and `LOOK_AT`; the demo is `scenes/demo.scene`, built in
-//! with `include_str!` (`DEMO_LEVEL`).
+//! with `include_str!` (`DEMO_SCENE`).
 //!
 //! # How to change the demo world
 //!
 //! Edit `scenes/demo.scene` (then `format` it), and the cameras here
-//! (`default_camera` must stay the level's start, `LOOK_AT`; `bench`'s orbit).
-//! `the_demo_level_builds_exactly_the_world_the_code_built` pins the old
+//! (`default_camera` must stay the scene's start, `LOOK_AT`; `bench`'s orbit).
+//! `the_demo_scene_builds_exactly_the_world_the_code_built` pins the old
 //! scene: change its `reference_demo` the same way. `tests/render.rs` expects
 //! the red sphere in the middle of the default view and sky along the top
 //! row; `tests/cli.rs` expects 25 objects with the floor last; the reference
@@ -19,10 +19,10 @@
 
 use crate::camera::Camera;
 use crate::control::script::WorldTag;
-use crate::level::{self, Level};
 use crate::math::Vec3;
 use crate::mesh::Mesh;
 use crate::scene::{Material, Object, Scene};
+use crate::scene_file::{self, SceneFile};
 use std::f32::consts::TAU;
 use std::path::Path;
 
@@ -193,21 +193,21 @@ fn unit(n: u32, salt: u32) -> f32 {
     (hash(n, salt) >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// The demo world as a level file, built into the program so it runs alone.
-pub const DEMO_LEVEL: &str = include_str!("../scenes/demo.scene");
+/// The demo world as a scene file, built into the program so it runs alone.
+pub const DEMO_SCENE: &str = include_str!("../scenes/demo.scene");
 
-/// The demo level, read from [`DEMO_LEVEL`]. A test keeps it free of problems.
-pub fn demo_level() -> Level {
-    let (level, problems) = level::parse(DEMO_LEVEL);
+/// The demo scene file, read from [`DEMO_SCENE`]. A test keeps it free of problems.
+pub fn demo_scene_file() -> SceneFile {
+    let (scene_file, problems) = scene_file::parse(DEMO_SCENE);
     assert!(problems.is_empty(), "scenes/demo.scene has problems: {problems:?}");
-    level
+    scene_file
 }
 
 /// Builds the demo world from `scenes/demo.scene` (its comments describe the
 /// layout). `extra` is an optional loaded model, shown up front at
 /// (-1.4, 1.3, 2.4) just before the floor, which stays last.
 pub fn build_scene(extra: Option<Mesh>) -> Scene {
-    let mut s = demo_level().build(Path::new(".")).expect("the demo level loads no files");
+    let mut s = demo_scene_file().build(Path::new(".")).expect("the demo scene loads no files");
     if let Some(mesh) = extra {
         let floor = s.objects.pop().expect("the demo world ends with its floor");
         let id = s.add_mesh(mesh.fit(2.2));
@@ -218,7 +218,7 @@ pub fn build_scene(extra: Option<Mesh>) -> Scene {
     s
 }
 
-/// Where the app and `shot` look from unless told otherwise (the demo level's start).
+/// Where the app and `shot` look from unless told otherwise (the demo scene's start).
 pub fn default_camera() -> Camera {
     Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(LOOK_AT)
 }
@@ -234,7 +234,7 @@ pub fn orbit_camera(time: f32) -> Camera {
 mod tests {
     use super::*;
 
-    /// The demo world as the code built it before it became a level file.
+    /// The demo world as the code built it before it became a scene file.
     fn reference_demo(extra: Option<Mesh>) -> Scene {
         let rainbow = |t: f32| {
             let channel = |offset: f32| {
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_level_builds_exactly_the_world_the_code_built() {
+    fn the_demo_scene_builds_exactly_the_world_the_code_built() {
         let model = Mesh::uv_sphere(0.3, 4, 8);
         for extra in [None, Some(model)] {
             let (old, new) = (reference_demo(extra.clone()), build_scene(extra));
@@ -301,11 +301,11 @@ mod tests {
                 assert!(same, "{a:?}\n{b:?}");
             }
         }
-        let level = demo_level();
-        assert_eq!(level.start_camera(), default_camera());
-        assert_eq!(level.look_at(), LOOK_AT);
-        let file = DEMO_LEVEL.replace("\r\n", "\n"); // however git checked it out
-        assert_eq!(level.to_text(), file, "the built-in file is saved in the fixed order");
+        let scene_file = demo_scene_file();
+        assert_eq!(scene_file.start_camera(), default_camera());
+        assert_eq!(scene_file.look_at(), LOOK_AT);
+        let file = DEMO_SCENE.replace("\r\n", "\n"); // however git checked it out
+        assert_eq!(scene_file.to_text(), file, "the built-in file is saved in the fixed order");
     }
 
     #[test]

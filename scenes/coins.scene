@@ -1,7 +1,7 @@
 # Collect the coins: three along the path, a button that opens the door, one
 # behind it, and a spawner that makes a new coin every second (at most 3 at once).
 # The lava sends you back to the start. A run that collects them: coins-run.txt.
-lumel level 1
+lumel scene 1
 start 0 0.6 8 0 -8
 
 object coin 1

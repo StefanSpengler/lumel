@@ -1,4 +1,4 @@
-//! How long a world step takes with and without rules: a plain level (no
+//! How long a world step takes with and without rules: a plain scene (no
 //! rules: must cost what it did before rules existed), the rules example,
 //! and 1000 tweens running at once. Ignored by default (timing depends on
 //! the machine); run with
@@ -12,14 +12,14 @@ use std::time::Instant;
 
 /// Microseconds per step over `steps` steps of a fresh world, median and spread of 9 runs.
 fn per_step(text: &str, dir: &str, steps: usize) -> Option<(f64, f64, f64)> {
-    let (level, problems) = lumel::level::parse(text);
+    let (scene_file, problems) = lumel::scene_file::parse(text);
     if problems.iter().any(|p| p.error) {
         return None;
     }
     let mut runs: Vec<f64> = (0..9)
         .map(|_| {
-            let mut game = Game::from_level(&level, std::path::Path::new(dir)).unwrap();
-            let mut player = Player::new(level.start_camera(), 0.0, false);
+            let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(dir)).unwrap();
+            let mut player = Player::new(scene_file.start_camera(), 0.0, false);
             let mut settings = RenderSettings::default();
             let input = Input::default();
             advance(&mut player, &mut game, &input, &mut settings); // the start, not timed
@@ -36,7 +36,7 @@ fn per_step(text: &str, dir: &str, steps: usize) -> Option<(f64, f64, f64)> {
 
 /// `n` objects in a grid; `extra` goes in each one's block.
 fn grid(n: usize, extra: &str) -> String {
-    let mut text = String::from("lumel level 1\nstart 0 50 0 0 0\n");
+    let mut text = String::from("lumel scene 1\nstart 0 50 0 0 0\n");
     for i in 0..n {
         let (x, z) = ((i % 40) as f32 * 2.0, (i / 40) as f32 * 2.0);
         text += &format!("object box {i}\n  shape box\n  at {x} 0 {z}\n  spin 0 1 0\n{extra}");

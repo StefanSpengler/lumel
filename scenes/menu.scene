@@ -1,7 +1,7 @@
 # A start menu, a HUD and a pause menu, all made in UI files (menu.ui,
 # hud.ui): Play, Options with a text size, Quit; Escape pauses. Walk ahead to
 # collect the three coins. A run through all of it: menu-run.txt.
-lumel level 1
+lumel scene 1
 start 0 1.6 8 0 -8
 player walk
 ui menu.ui

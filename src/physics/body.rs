@@ -1,4 +1,4 @@
-//! One physics body: its shape, mass, turn and motion, and what a level
+//! One physics body: its shape, mass, turn and motion, and what a scene
 //! object's physics lines ([`Part`]) say about it.
 
 use super::quat::{Mat3, Quat};
@@ -6,7 +6,7 @@ use super::{DEFAULT_BOUNCE, DEFAULT_DENSITY, DEFAULT_FRICTION};
 use crate::collision::{Obb, Shape};
 use crate::math::{Aabb, Vec3};
 
-/// The physics lines of one level object (`body`, `mass`, `bounce`,
+/// The physics lines of one scene object (`body`, `mass`, `bounce`,
 /// `friction`). An object without `body` but with `bounce` or `friction`
 /// is a still collider with that surface.
 #[derive(Clone, Copy, Debug, PartialEq)]

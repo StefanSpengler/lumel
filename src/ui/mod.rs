@@ -10,7 +10,7 @@
 //! # comments start with # (not inside a quoted label) and stay with the line below them
 //! lumel ui 1                          header with the format's version, always first
 //! font NAME FILE.ttf                  a font, relative to this file (before the first screen)
-//! sound NAME FILE.wav... [OPTIONS]    a sound cue, as in level files (before the first screen);
+//! sound NAME FILE.wav... [OPTIONS]    a sound cue, as in scene files (before the first screen);
 //!                                     a file's sound names are its own
 //!
 //! screen NAME                         a screen: placed on the picture, shown or hidden as a whole
@@ -55,9 +55,9 @@
 //!
 //! Actions (a fixed list until scripts exist): `show SCREEN`, `hide SCREEN`,
 //! `toggle SCREEN`, `back` (hide the screen it came from), `pause`, `resume`
-//! (also hides the shown screens that pause), `restart`, `quit`, `level
+//! (also hides the shown screens that pause), `restart`, `quit`, `scene
 //! FILE.scene` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
-//! `camera NAME` (the level's camera goes live), `sensitivity DEGREES` (per
+//! `camera NAME` (the scene's camera goes live), `sensitivity DEGREES` (per
 //! mouse count), `invert-y on|off` (the mouse's up and down), `play CUE` (a
 //! cue of this file), `volume master|music|effects|ui N|+N|-N` (percent,
 //! 0 to 100; each bus starts at 100), and the game's commands (`set camera
@@ -73,9 +73,9 @@
 //! checks: names, fonts, neighbours in the same screen), `props.rs` (one
 //! line's values), `write.rs` (to_text, a byte-for-byte round trip),
 //! `build.rs` (Ui: nodes with every property resolved, screens, fonts,
-//! files; `across`: screen names over all of a level's UI files;
-//! `level_fingerprint`: level + UI files + font bytes + levels a
-//! `level FILE` action loads, a level with no `ui` line unchanged),
+//! files; `across`: screen names over all of a scene's UI files;
+//! `scene_fingerprint`: scene + UI files + font bytes + scenes a
+//! `scene FILE` action loads, a scene with no `ui` line unchanged),
 //! `layout.rs` (layout: authored at 1920x1080, one scale; `{fps}` sized as 3
 //! digits so the frame rate never moves a hit area; Laid, Values),
 //! `state.rs` (UiState: screen stack, focus, paused, text size, size, taken
@@ -96,18 +96,18 @@
 //!
 //! # How to add a menu or HUD to a game (no engine code)
 //!
-//! 1. Write `my.ui` next to the level: `lumel ui 1`, then `font NAME FILE.ttf`
+//! 1. Write `my.ui` next to the scene: `lumel ui 1`, then `font NAME FILE.ttf`
 //!    lines (the game's own fonts; there is no built-in one), then `screen`
 //!    blocks with `text`, `button`, `panel` and `image` children
 //!    (`lumel help ui`; `scenes/menu.ui` and `scenes/hud.ui` show most of
 //!    it). Use `min-width`/`min-height` rather than fixed sizes where text
 //!    sits, so screens grow with the text-size setting; `share whole` on a
 //!    row makes its `grow 1` buttons equal.
-//! 2. Add `ui my.ui` to the level above the first object (or run it with
+//! 2. Add `ui my.ui` to the scene above the first object (or run it with
 //!    `--ui my.ui`, more than once for several).
 //! 3. `check my.scene` (and `check my.ui`) until 0 errors; `shot out.png
-//!    --level my.scene --show SCREEN` (and `--gpu`) for each screen and look;
-//!    `inspect --level my.scene --show SCREEN` for exact rectangles.
+//!    --scene my.scene --show SCREEN` (and `--gpu`) for each screen and look;
+//!    `inspect --scene my.scene --show SCREEN` for exact rectangles.
 //! 4. A play script with `press down`, `press enter`, `click PATH`,
 //!    `ui-size W H` (the window was resized; recordings write it),
 //!    `expect focus PATH`, `expect visible NAME`, `expect text PATH "TEXT"`
@@ -137,13 +137,13 @@ mod tests;
 pub mod text_adapter;
 mod write;
 
-pub use build::{across, level_fingerprint, Ui};
+pub use build::{across, scene_fingerprint, Ui};
 pub use draw::{blend, draw_frame, frame, paint, Frame, Part, Quad, Text};
 pub use layout::{layout, Laid, Values};
 pub use parse::parse;
 pub use state::{advance, Request, Stepped, UiState};
 
-pub use crate::level::{Notes, Placed, Problem};
+pub use crate::scene_file::{Notes, Placed, Problem};
 
 /// The format version this engine reads and writes (`lumel ui 1`).
 pub const VERSION: u32 = 1;
@@ -339,8 +339,8 @@ pub enum Action {
     Resume,
     Restart,
     Quit,
-    /// A level file, relative to the UI file.
-    Level(String),
+    /// A scene file, relative to the UI file.
+    Scene(String),
     /// Percent: set to it, or change by it.
     TextSize {
         percent: i32,
@@ -354,7 +354,7 @@ pub enum Action {
         percent: i32,
         relative: bool,
     },
-    /// Makes the level's camera with this name live.
+    /// Makes the scene's camera with this name live.
     Camera(String),
     /// Degrees the view turns per mouse count.
     Sensitivity(f32),
@@ -512,7 +512,7 @@ impl Prop {
 pub const VALUES: [&str; 5] = ["score", "time", "coins_left", "fps", "text_size"];
 
 /// Reads and parses a UI file and checks the files it names (fonts, images,
-/// levels). `Err` only if the file itself can't be read.
+/// scenes). `Err` only if the file itself can't be read.
 pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read UI file {path}: {e}"))?;
     let (file, mut problems) = parse(&text);
@@ -523,7 +523,7 @@ pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
     Ok((file, problems))
 }
 
-/// One action's words (`show pause`, a level's `bind` line's): the action,
+/// One action's words (`show pause`, a scene's `bind` line's): the action,
 /// or (kind, what, fix).
 pub fn read_action(words: &[&str]) -> Result<Action, (&'static str, String, String)> {
     props::action(words)

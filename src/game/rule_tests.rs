@@ -8,11 +8,11 @@ use crate::control::command::Shape;
 use crate::control::{Input, Mode, Player};
 use crate::render::RenderSettings;
 
-/// A world from level lines (after the header and a start far from everything).
+/// A world from scene lines (after the header and a start far from everything).
 fn world(lines: &str) -> Game {
-    let (level, problems) = crate::level::parse(&format!("lumel level 1\nstart 0 1 50 0 0\n{lines}"));
+    let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 50 0 0\n{lines}"));
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-    Game::from_level(&level, Path::new(".")).unwrap()
+    Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
 }
 
 /// A flying player at (x, 1, z) from time 0.
@@ -81,13 +81,13 @@ fn every_field_is_a_property_or_says_why_not() {
         link: _,        // parent (read-only; attach and detach change it)
         copies: _,      // not a property: names spawn's copies
         commands: _,    // not a property: what touching runs (set/add lines; `on touched` does it too)
-        physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the level loads
+        physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the scene loads
         script: _,  // not a property: its script file (script lines)
         felt: _,    // not a property: whether a script listens for touching it
     } = t;
     let crate::scene::Object {
         name: _,         // name
-        mesh: _,         // not a property: the shape is chosen when the level loads
+        mesh: _,         // not a property: the shape is chosen when the scene loads
         position: _,     // at
         rotation: _,     // turn
         scale: _,        // size
@@ -95,11 +95,11 @@ fn every_field_is_a_property_or_says_why_not() {
         slide: _,        // not a property: the mover (start and stop commands drive it)
         material,        // below
         casts_shadow: _, // shadow
-        layers: _,       // not a property: layer names become one mask for the whole level when it loads
+        layers: _,       // not a property: layer names become one mask for the whole scene when it loads
     } = object.unwrap();
     let crate::scene::Material {
         color: _,        // color
-        pattern: _,      // not a property: checker and texture are chosen when the level loads
+        pattern: _,      // not a property: checker and texture are chosen when the scene loads
         specular: _,     // shiny
         shininess: _,    // shiny
         reflectivity: _, // reflect
@@ -449,9 +449,9 @@ fn frames_between_steps_show_attached_objects_on_their_moving_parent() {
 fn a_walking_player_rides_what_a_tween_moves() {
     let text = "player walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n\
                 object lift\n  shape box\n  at 0 0.25 0\n  size 4 0.5 4\n  on event up set object self at 0 3.25 0 1\n";
-    let (level, _) = crate::level::parse(&format!("lumel level 1\nstart 0 2.1 0 0 0\n{text}"));
-    let mut game = Game::from_level(&level, Path::new(".")).unwrap();
-    let mut p = Player::new(level.start_camera(), 0.0, false);
+    let (scene_file, _) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 2.1 0 0 0\n{text}"));
+    let mut game = Game::from_scene_file(&scene_file, Path::new(".")).unwrap();
+    let mut p = Player::new(scene_file.start_camera(), 0.0, false);
     p.set_mode(Mode::Walk);
     let mut settings = RenderSettings::default();
     for _ in 0..30 {
@@ -518,7 +518,7 @@ impl Listener for Painter {
 #[test]
 fn a_listener_hears_every_event_after_the_rules_and_can_change_the_world() {
     let mut game = world("object a\n  shape box\n  color 0 0 1\n");
-    assert!(!game.rules.listening, "a level without rules records nothing");
+    assert!(!game.rules.listening, "a scene without rules records nothing");
     let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     game.set_listener(Box::new(Painter(heard.clone())));
     let a = game.find("a").unwrap();
@@ -534,10 +534,10 @@ fn a_listener_hears_every_event_after_the_rules_and_can_change_the_world() {
 #[test]
 fn the_same_inputs_give_the_same_world_with_rules_at_every_step() {
     let text = std::fs::read_to_string("scenes/rules.scene").unwrap();
-    let level = crate::level::parse(&text).0;
+    let scene_file = crate::scene_file::parse(&text).0;
     let run = || {
-        let mut game = Game::from_level(&level, Path::new("scenes")).unwrap();
-        let mut p = Player::new(level.start_camera(), 1.0, false);
+        let mut game = Game::from_scene_file(&scene_file, Path::new("scenes")).unwrap();
+        let mut p = Player::new(scene_file.start_camera(), 1.0, false);
         let mut settings = RenderSettings::default();
         let mut states = Vec::new();
         for i in 0..240 {
@@ -554,7 +554,7 @@ fn the_same_inputs_give_the_same_world_with_rules_at_every_step() {
 }
 
 #[test]
-fn a_level_without_rules_records_nothing_and_steps_as_before() {
+fn a_scene_without_rules_records_nothing_and_steps_as_before() {
     let mut game = world("object coin\n  shape box\n  at 0 1 0\n  size 0.5\n  collectible\n");
     let mut p = player_at(0.0, 50.0);
     wait(&mut game, &mut p, 1);

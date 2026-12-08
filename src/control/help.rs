@@ -25,16 +25,16 @@ pub const START: Section = Section {
             "world stress 500",
         ),
         line(
-            "level",
-            "level FILE.scene [FINGERPRINT]",
-            "or the level it runs in, relative to the script; recordings add the level's fingerprint (16 hex \
-             digits) and play refuses a level changed since",
-            "level coins.scene",
+            "scene",
+            "scene FILE.scene [FINGERPRINT]",
+            "or the scene it runs in, relative to the script; recordings add the scene's fingerprint (16 hex \
+             digits) and play refuses a scene changed since",
+            "scene coins.scene",
         ),
         line("camera", "camera X Y Z YAW PITCH", "where the camera starts", "camera 0 1.6 8 0 -10"),
         line("time", "time SECONDS", "the animation time at the start", "time 2.5"),
         line("paused", "paused", "start with the world paused", "paused"),
-        line("mode", "mode walk|fly", "start walking or flying (default: the level's player line)", "mode walk"),
+        line("mode", "mode walk|fly", "start walking or flying (default: the scene's player line)", "mode walk"),
         line(
             "walk-state",
             "walk-state VX VY VZ ground|air COYOTE BUFFER held|free ON|- PX PY PZ SX SY SZ|-",
@@ -82,13 +82,13 @@ pub const FRAMES: Section = Section {
         line(
             "use-camera",
             "use-camera NAME",
-            "the level's camera NAME goes live at the next frame (blending as the level says)",
+            "the scene's camera NAME goes live at the next frame (blending as the scene says)",
             "use-camera follow",
         ),
         line(
             "key-down",
             "key-down KEY",
-            "on the next frame a bound key or mouse button goes down (the level's bind lines; names as bind takes)",
+            "on the next frame a bound key or mouse button goes down (the scene's bind lines; names as bind takes)",
             "key-down mouse-right",
         ),
         line("key-up", "key-up KEY", "on the next frame a bound key or mouse button comes up", "key-up mouse-right"),
@@ -102,7 +102,7 @@ pub const FRAMES: Section = Section {
         line(
             "set",
             "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
-            "runs before the next frame, as the command does in a level (`lumel help level` lists every command)",
+            "runs before the next frame, as the command does in a scene (`lumel help scene` lists every command)",
             "set camera follow fov 40 0.5",
         ),
         line(
@@ -111,8 +111,8 @@ pub const FRAMES: Section = Section {
             "runs before the next frame, adding",
             "add camera follow fov 5",
         ),
-        line("play-track", "play-track NAME", "the level's track NAME plays from its start", "play-track intro"),
-        line("stop-track", "stop-track NAME", "the level's track NAME stops where it is", "stop-track intro"),
+        line("play-track", "play-track NAME", "the scene's track NAME plays from its start", "play-track intro"),
+        line("stop-track", "stop-track NAME", "the scene's track NAME stops where it is", "stop-track intro"),
         line(
             "spawn",
             "spawn TEMPLATE [at X Y Z | at NAME]",
@@ -127,7 +127,7 @@ pub const FRAMES: Section = Section {
         line(
             "emit",
             "emit EVENT",
-            "sends EVENT to the level's on event EVENT lines and scripts' on_EVENT",
+            "sends EVENT to the scene's on event EVENT lines and scripts' on_EVENT",
             "emit open",
         ),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
@@ -146,7 +146,7 @@ pub const EXPECT: Section = Section {
             "expect gone coin #2",
         ),
         line("exists", "exists NAME", "an object called NAME is alive", "expect exists door"),
-        line("at-start", "at-start", "the camera is at the level's start (after a kill, say)", "expect at-start"),
+        line("at-start", "at-start", "the camera is at the scene's start (after a kill, say)", "expect at-start"),
         line("on-ground", "on-ground", "the walking body stands on something", "expect on-ground"),
         line("in-air", "in-air", "the walking body stands on nothing (or the player flies)", "expect in-air"),
         line(
@@ -175,7 +175,7 @@ pub const EXPECT: Section = Section {
         line(
             "camera",
             "camera NAME | camera NAME PROPERTY VALUE...",
-            "the level's camera NAME is the live one, or its PROPERTY (as set takes it) is VALUE now",
+            "the scene's camera NAME is the live one, or its PROPERTY (as set takes it) is VALUE now",
             "expect camera follow fov 45",
         ),
         line(
@@ -193,7 +193,7 @@ pub const EXPECT: Section = Section {
         line(
             "object",
             "object NAME PROPERTY VALUE [TOLERANCE]",
-            "the object's property (lumel help level lists them) is VALUE as a level writes it; numbers within \
+            "the object's property (lumel help scene lists them) is VALUE as a scene file writes it; numbers within \
              TOLERANCE (default 0.001; angles in degrees)",
             "expect object door at 0 4.5 -6 0.01",
         ),

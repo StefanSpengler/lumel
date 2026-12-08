@@ -1,5 +1,5 @@
 -- A gem (attach it to the gem template; every copy runs its own): it
--- bobs up and down, and when the player touches it, tells the level and
+-- bobs up and down, and when the player touches it, tells the scene and
 -- goes.
 
 local home = nil

@@ -6,7 +6,7 @@
 //! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
 //! between the two worlds with [`script_type`].
 //!
-//! Property names are the level file's words; a script may write `_` for
+//! Property names are the scene file's words; a script may write `_` for
 //! `-` (`obj.see_through`), since a field name can't hold a dash.
 
 use crate::control::bind::Button;
@@ -34,9 +34,9 @@ const OBJ: Type = Type::Object;
 
 /// What each event means, for `lumel help script` (same order as [`EVENTS`]).
 pub const EVENT_MEANINGS: [&str; 10] = [
-    "the level began (its first step)",
+    "the scene began (its first step)",
     "every step, 60 a second, before timers (only sent when a script handles it)",
-    "a level timer fired",
+    "a scene timer fired",
     "the player came into the object's box",
     "the player left the object's box",
     "the player collected it (it goes at the end of the step)",

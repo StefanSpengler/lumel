@@ -1,11 +1,11 @@
-//! The images a level's objects wear: which object wears which image and how
-//! often it repeats, each image imported once ([`LevelTextures`]), the
+//! The images a scene's objects wear: which object wears which image and how
+//! often it repeats, each image imported once ([`SceneFileTextures`]), the
 //! `check` warnings for images that can't be used, and keeping them current
 //! while the window runs. Nothing here ever fails: an image that is missing
 //! or can't be read has no texture, and the renderers draw a magenta and
 //! black checker in its place until it can be read.
 //!
-//! Live reload ([`LevelTextures::refresh`]): a file is read again when its
+//! Live reload ([`SceneFileTextures::refresh`]): a file is read again when its
 //! change time or length moves. A read that fails (a half-written file)
 //! keeps the old texture and is tried once more on the next look even if the
 //! file looks the same; after that only a change makes it try again, so a
@@ -13,11 +13,11 @@
 //! file's bytes: a reload whose bytes didn't change keeps the texture it had.
 //!
 //! Each file is read once per load: the `check` warnings, the world and the
-//! fingerprint all use the same [`LevelTextures`] ([`image_reads`] counts).
+//! fingerprint all use the same [`SceneFileTextures`] ([`image_reads`] counts).
 
 use super::values::bad;
 use super::write::fnv1a;
-use super::{Level, Problem, Property};
+use super::{Problem, Property, SceneFile};
 use crate::render::sample::{arrays, MAX_ARRAYS};
 use crate::texture::import::import;
 use crate::texture::Texture;
@@ -42,21 +42,21 @@ pub(super) fn read_image(file: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(file)
 }
 
-/// Every image a level uses, imported, and what each object wears.
+/// Every image a scene uses, imported, and what each object wears.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct LevelTextures {
+pub struct SceneFileTextures {
     /// Each image once, sorted by path (as the fingerprint hashes them).
-    pub images: Vec<LevelImage>,
-    /// One per object of the level, in file order: what it wears, if anything.
+    pub images: Vec<SceneFileImage>,
+    /// One per object of the scene, in file order: what it wears, if anything.
     pub objects: Vec<Option<Surface>>,
     /// Goes up each time an image's texture changes, so a renderer knows to upload again.
     pub version: u64,
 }
 
-/// One image file of a level.
+/// One image file of a scene_file.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LevelImage {
-    /// As written in the level, relative to the level file.
+pub struct SceneFileImage {
+    /// As written in the scene, relative to the scene file.
     pub path: String,
     /// `None` while the file is missing or isn't a usable PNG: draw the
     /// magenta and black checker instead.
@@ -76,30 +76,30 @@ pub struct LevelImage {
 /// What one object wears.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
-    /// Its image, an index into [`LevelTextures::images`].
+    /// Its image, an index into [`SceneFileTextures::images`].
     pub image: usize,
     /// Repeats across and down (`tile`, 1 by default).
     pub tile: [f32; 2],
 }
 
-impl LevelTextures {
-    /// Imports every image of `level` (paths relative to `dir`, the level file's folder).
-    pub fn load(level: &Level, dir: &Path) -> LevelTextures {
-        LevelTextures::load_keeping(level, dir, &LevelTextures::default())
+impl SceneFileTextures {
+    /// Imports every image of `scene_file` (paths relative to `dir`, the scene file's folder).
+    pub fn load(scene_file: &SceneFile, dir: &Path) -> SceneFileTextures {
+        SceneFileTextures::load_keeping(scene_file, dir, &SceneFileTextures::default())
     }
 
-    /// Like [`LevelTextures::load`] for a reloaded level, keeping the textures
+    /// Like [`SceneFileTextures::load`] for a reloaded scene, keeping the textures
     /// of `old` whose files didn't change, and the old texture of a file that
     /// can't be read right now.
-    pub fn load_keeping(level: &Level, dir: &Path, old: &LevelTextures) -> LevelTextures {
-        let mut paths: Vec<&str> = level.objects.iter().filter_map(|o| texture_of(o)).collect();
+    pub fn load_keeping(scene_file: &SceneFile, dir: &Path, old: &SceneFileTextures) -> SceneFileTextures {
+        let mut paths: Vec<&str> = scene_file.objects.iter().filter_map(|o| texture_of(o)).collect();
         paths.sort_unstable();
         paths.dedup();
-        let mut images: Vec<LevelImage> = paths
+        let mut images: Vec<SceneFileImage> = paths
             .iter()
             .map(|&path| match old.images.iter().find(|i| i.path == path) {
-                Some(kept) => LevelImage { retry: true, ..kept.clone() },
-                None => LevelImage {
+                Some(kept) => SceneFileImage { retry: true, ..kept.clone() },
+                None => SceneFileImage {
                     path: path.into(),
                     texture: None,
                     error: None,
@@ -113,7 +113,7 @@ impl LevelTextures {
         for image in &mut images {
             image.look(dir);
         }
-        let objects = level
+        let objects = scene_file
             .objects
             .iter()
             .map(|o| {
@@ -122,15 +122,15 @@ impl LevelTextures {
                 Some(Surface { image, tile: tile.unwrap_or([1.0, 1.0]) })
             })
             .collect();
-        LevelTextures { images, objects, version: old.version + 1 }
+        SceneFileTextures { images, objects, version: old.version + 1 }
     }
 
-    /// The images for `Scene::textures`, in [`LevelTextures::images`] order
+    /// The images for `Scene::textures`, in [`SceneFileTextures::images`] order
     /// (what [`Surface::image`] indexes); one that can't be read is an empty
     /// texture, which both renderers draw as the magenta and black checker.
     pub fn scene_textures(&self) -> Vec<Arc<Texture>> {
         let empty = Arc::new(Texture { mips: Vec::new() });
-        let texture = |i: &LevelImage| i.texture.clone().map_or_else(|| empty.clone(), Arc::new);
+        let texture = |i: &SceneFileImage| i.texture.clone().map_or_else(|| empty.clone(), Arc::new);
         self.images.iter().map(texture).collect()
     }
 
@@ -153,7 +153,7 @@ impl LevelTextures {
     }
 }
 
-impl LevelImage {
+impl SceneFileImage {
     /// Reads the file if it changed or a retry is due; whether the texture changed.
     fn look(&mut self, dir: &Path) -> bool {
         let file = dir.join(&self.path);
@@ -194,18 +194,18 @@ impl LevelImage {
 }
 
 /// The image path an object names, if any.
-fn texture_of(o: &super::LevelObject) -> Option<&str> {
+fn texture_of(o: &super::SceneFileObject) -> Option<&str> {
     o.properties.iter().find_map(|p| if let Property::Texture(path) = &p.value { Some(path.as_str()) } else { None })
 }
 
-/// A warning for each image of `textures` (a fresh load of `level`) that
+/// A warning for each image of `textures` (a fresh load of `scene_file`) that
 /// can't be used or is a size past the card's arrays, at the first line naming it.
-pub(super) fn problems(level: &Level, textures: &LevelTextures) -> Vec<Problem> {
+pub(super) fn problems(scene_file: &SceneFile, textures: &SceneFileTextures) -> Vec<Problem> {
     let empty = Texture { mips: Vec::new() };
     let (places, _) = arrays(textures.images.iter().map(|i| i.texture.as_ref().unwrap_or(&empty)));
     let mut found: Vec<Problem> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
-    for object in &level.objects {
+    for object in &scene_file.objects {
         let Some(line) = object.properties.iter().find(|p| p.value.keyword() == "texture") else { continue };
         let Property::Texture(path) = &line.value else { continue };
         if seen.contains(&path.as_str()) {
@@ -214,18 +214,18 @@ pub(super) fn problems(level: &Level, textures: &LevelTextures) -> Vec<Problem> 
         seen.push(path);
         let Some(i) = textures.images.iter().position(|i| i.path == *path) else { continue };
         let (kind, what, fix) = match &textures.images[i] {
-            LevelImage { error: Some(e), .. } => bad(
+            SceneFileImage { error: Some(e), .. } => bad(
                 "missing_texture",
                 format!("texture '{path}' can't be used ({e}), so it shows a magenta and black checker"),
-                "put a PNG at that path (relative to the level file), or fix the path",
+                "put a PNG at that path (relative to the scene file), or fix the path",
             ),
-            LevelImage { texture: Some(_), .. } if places[i].is_none() => bad(
+            SceneFileImage { texture: Some(_), .. } if places[i].is_none() => bad(
                 "too_many_texture_sizes",
                 format!(
                     "texture '{path}' is one image size more than the {MAX_ARRAYS} the graphics card holds, so \
                      it shows a magenta and black checker"
                 ),
-                "give it the width and height of another image of the level",
+                "give it the width and height of another image of the scene",
             ),
             _ => continue,
         };

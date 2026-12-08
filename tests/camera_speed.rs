@@ -14,29 +14,29 @@ const STEPS: usize = 1200;
 
 const STRESS: World = World::Stress { objects: STRESS_OBJECTS };
 
-const ORBIT: &str = "lumel level 1\ncamera follow\n  mode orbit\n  shoulder 0.5\n  smooth 0.05\n  collide 0.2\n";
+const ORBIT: &str = "lumel scene 1\ncamera follow\n  mode orbit\n  shoulder 0.5\n  smooth 0.05\n  collide 0.2\n";
 
 /// The orbit plus the building blocks at work every step: a looping track on
 /// fov, offset and roll, and a wheel binding turned every step.
-const BLOCKS: &str = "lumel level 1\nbind wheel add camera follow distance -0.01\n\
+const BLOCKS: &str = "lumel scene 1\nbind wheel add camera follow distance -0.01\n\
     camera follow\n  mode orbit\n  offset 0.5 1.6 0\n  smooth 0.05\n  collide 0.2\n\
     track sway\n  camera follow\n  loop\n  playing\n  key 0 fov 60\n  key 1 fov 70 smooth\n  key 2 fov 60\n\
     key 0 offset 0.5 1.6 0\n  key 2 offset -0.5 1.6 0\n  key 0 rotate 0 0 0\n  key 1 rotate 0 0 5\n  key 2 rotate 0 0 0\n";
 
-fn world(level: Option<&str>) -> Game {
+fn world(scene: Option<&str>) -> Game {
     let mut game = Game::from_scene(build_stress(STRESS_OBJECTS), STRESS.default_camera());
-    if let Some(text) = level {
-        let (level, problems) = lumel::level::parse(text);
+    if let Some(text) = scene {
+        let (scene_file, problems) = lumel::scene_file::parse(text);
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-        game.set_binds(&level);
-        game.set_cameras(Cameras::new(level.camera_setup().unwrap()));
+        game.set_binds(&scene_file);
+        game.set_cameras(Cameras::new(scene_file.camera_setup().unwrap()));
     }
     game
 }
 
 /// Microseconds a step of a 20 s walk through the world, turning as it goes.
-fn run(level: Option<&str>) -> f64 {
-    let mut game = world(level);
+fn run(scene: Option<&str>) -> f64 {
+    let mut game = world(scene);
     let mut player = Player::new(STRESS.default_camera(), 0.0, false);
     player.set_mode(Mode::Walk);
     let mut settings = RenderSettings::default();
@@ -47,7 +47,7 @@ fn run(level: Option<&str>) -> f64 {
         input.wheel = (i % 2) as i16 * 2 - 1;
         advance(&mut player, &mut game, &input, &mut settings);
     }
-    if level.is_some() {
+    if scene.is_some() {
         assert!(game.camera_report(&player).is_some_and(|r| r.wanted > 0.0));
     }
     started.elapsed().as_secs_f64() * 1e6 / STEPS as f64

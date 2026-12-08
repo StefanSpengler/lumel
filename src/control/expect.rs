@@ -7,7 +7,7 @@
 //! expect gone NAME      an object called NAME was in the world and is no longer
 //!                       alive (collected or removed); a name no object ever had fails
 //! expect exists NAME    an object called NAME is alive
-//! expect at-start       the camera is at the level's start (after a kill, say)
+//! expect at-start       the camera is at the scene's start (after a kill, say)
 //! expect on-ground      the walking body stands on something
 //! expect in-air         the walking body stands on nothing (or the player flies)
 //! expect near NAME R    the eyes are within R metres of NAME itself (what the
@@ -18,7 +18,7 @@
 //! expect hidden PATH    the UI screen or element PATH is not shown
 //! expect text PATH "TEXT"   the UI element PATH shows TEXT (values filled in;
 //!                       runs of spaces in TEXT read as one)
-//! expect camera NAME    the level's camera NAME is the live one
+//! expect camera NAME    the scene's camera NAME is the live one
 //! expect camera NAME PROPERTY VALUE...   camera NAME's property has this value now
 //!                       (numbers within 0.01, degrees for fov and rotate; see `command`)
 //! expect camera-distance MIN MAX   the live camera is MIN to MAX metres from

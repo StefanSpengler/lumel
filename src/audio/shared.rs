@@ -1,4 +1,4 @@
-//! Each sound file decoded once per run: `check` (level and UI files), a
+//! Each sound file decoded once per run: `check` (scene and UI files), a
 //! recording's fingerprint check and the game's sound all ask for the same
 //! files at start-up, and decoding and resampling is the slow part. Decoded
 //! sounds are kept by the hash of their file's bytes, so a changed file is

@@ -5,8 +5,8 @@ use crate::help::{line, Section};
 
 /// The notes above the tables.
 pub const NOTES: &str = "\
-A UI file is plain text like a level: one line each, `#` starts a comment (not inside a quoted
-label). Fonts and sounds go above the first screen. Each element line starts a block; its path
+A UI file is plain text like a scene file: one line each, `#` starts a comment (not inside a
+quoted label). Fonts and sounds go above the first screen. Each element line starts a block; its path
 `screen/parent/name` is written out, its parent (a screen or panel) comes before it, and names
 are unique within a screen. Sizes are pixels of a 1920x1080 picture; each screen scales them by
 one factor to the real picture. `lumel check FILE.ui` lists every problem with its line and fix.";
@@ -25,7 +25,7 @@ pub const FILE: Section = Section {
         line(
             "sound",
             "sound NAME FILE.wav|FILE.qoa... [OPTIONS]",
-            "a sound cue as in level files, before the first screen; a file's cue names are its own",
+            "a sound cue as in scene files, before the first screen; a file's cue names are its own",
             "sound click click.wav bus ui",
         ),
         line("screen", "screen NAME", "a screen: placed on the picture, shown or hidden as a whole", "screen options"),
@@ -140,21 +140,21 @@ pub const ACTIONS: Section = Section {
         line("back", "back", "hides the screen it came from", "back"),
         line("pause", "pause", "pauses the game step", "pause"),
         line("resume", "resume", "runs the game step again and hides the shown screens that pause", "resume"),
-        line("restart", "restart", "starts the level again", "restart"),
+        line("restart", "restart", "starts the scene again", "restart"),
         line("quit", "quit", "closes the game", "quit"),
-        line("level", "level FILE.scene", "loads another level, relative to this file", "level next.scene"),
+        line("scene", "scene FILE.scene", "loads another scene, relative to this file", "scene next.scene"),
         line(
             "text-size",
             "text-size N|+N|-N",
             "text size in percent: set 100 to 200, or change by up to 100",
             "text-size +25",
         ),
-        line("camera", "camera NAME", "the level's camera NAME goes live", "camera follow"),
+        line("camera", "camera NAME", "the scene's camera NAME goes live", "camera follow"),
         line(
             "set",
             "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
-            "sets a camera's or an object's property in the level, now or over SECONDS (every command: \
-             lumel help level)",
+            "sets a camera's or an object's property in the scene, now or over SECONDS (every command: \
+             lumel help scene)",
             "set camera follow fov 40 0.5",
         ),
         line(
@@ -163,16 +163,16 @@ pub const ACTIONS: Section = Section {
             "adds to a camera's or an object's number property",
             "add camera follow fov 5",
         ),
-        line("play-track", "play-track NAME", "the level's track NAME plays from its start", "play-track intro"),
-        line("stop-track", "stop-track NAME", "the level's track NAME stops where it is", "stop-track intro"),
-        line("spawn", "spawn TEMPLATE [at X Y Z | at NAME]", "a copy of the level's object TEMPLATE", "spawn crate"),
-        line("destroy", "destroy NAME", "the level's object NAME goes", "destroy door"),
+        line("play-track", "play-track NAME", "the scene's track NAME plays from its start", "play-track intro"),
+        line("stop-track", "stop-track NAME", "the scene's track NAME stops where it is", "stop-track intro"),
+        line("spawn", "spawn TEMPLATE [at X Y Z | at NAME]", "a copy of the scene's object TEMPLATE", "spawn crate"),
+        line("destroy", "destroy NAME", "the scene's object NAME goes", "destroy door"),
         line("attach", "attach NAME to PARENT", "NAME follows PARENT from now on", "attach lamp to cart"),
         line("detach", "detach NAME", "NAME moves on its own again", "detach lamp"),
         line("start", "start NAME", "NAME's mover slides on", "start lift"),
         line("stop", "stop NAME", "NAME's mover stops", "stop lift"),
-        line("use-camera", "use-camera CAMERA", "the level's camera CAMERA goes live", "use-camera follow"),
-        line("emit", "emit EVENT", "sends EVENT to the level's on event EVENT lines", "emit open"),
+        line("use-camera", "use-camera CAMERA", "the scene's camera CAMERA goes live", "use-camera follow"),
+        line("emit", "emit EVENT", "sends EVENT to the scene's on event EVENT lines", "emit open"),
         line(
             "sensitivity",
             "sensitivity DEGREES",

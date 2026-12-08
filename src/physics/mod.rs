@@ -31,14 +31,14 @@
 //! pinned hashes in `tests.rs` and `game::physics_tests` check it.
 //!
 //! Files: `mod.rs` (World, Statics, Pusher, Hit, State, the constants),
-//! `body.rs` (Body, Part: a level object's lines, Desc, Form, mass_of),
+//! `body.rs` (Body, Part: a scene object's lines, Desc, Form, mass_of),
 //! `quat.rs` (Quat, Mat3), `collide.rs` (Manifold, Point, balls),
 //! `boxes.rs` (separating axes, clipping, cutting to four), `broad.rs` (sort
 //! and sweep), `solver.rs` (the soft step), `step.rs` (one step), `sleep.rs`
 //! (groups, sleep and waking), `tests.rs` (falling against the closed form,
 //! a 10-box stack for 10 s, bounce, friction on a ramp, sleep and waking,
 //! the capped push, hits, a pinned hash). The game's side (bodies from
-//! level objects, poses into objects, the player) is `game/physics.rs`.
+//! scene objects, poses into objects, the player) is `game/physics.rs`.
 //!
 //! # How to tune
 //!
@@ -46,8 +46,8 @@
 //!   (`solver.rs`); overlap is pushed out at most `PUSH_SPEED`.
 //! - Steadier tall stacks: more `SUBSTEPS` (each costs one solve and relax).
 //! - Bodies fall asleep sooner or later: `SLEEP_SPEED`, `SLEEP_TIME`.
-//! - Games set gravity, push, mass, bounce and friction in their level
-//!   files (`lumel help level`), never here.
+//! - Games set gravity, push, mass, bounce and friction in their scene
+//!   files (`lumel help scene`), never here.
 //!
 //! # How to add a body shape
 //!
@@ -84,9 +84,9 @@ use crate::math::{Aabb, Vec3};
 use body::Body;
 use collide::Manifold as Contacted;
 
-/// Real gravity, metres a second squared (a level's `gravity` line changes it).
+/// Real gravity, metres a second squared (a scene's `gravity` line changes it).
 pub const DEFAULT_GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
-/// How hard the walking player pushes, newtons (a level's `push` line).
+/// How hard the walking player pushes, newtons (a scene's `push` line).
 pub const DEFAULT_PUSH: f32 = 800.0;
 /// Kilograms a cubic metre when no `mass` line says: a hollow wooden crate.
 pub const DEFAULT_DENSITY: f32 = 100.0;

@@ -1,6 +1,6 @@
 //! One of the two broadphases: a flat grid over the ground (x and z)
 //! holding the boxes of solid objects that never move, built once per
-//! level. A query visits only the cells its box covers. Objects that cover
+//! scene. A query visits only the cells its box covers. Objects that cover
 //! very many cells (a floor) are kept in one list that every query checks,
 //! so they don't fill every cell.
 

@@ -1,10 +1,10 @@
-//! Turning a level into what the renderers draw: a [`Scene`] with every
+//! Turning a scene file into what the renderers draw: a [`Scene`] with every
 //! object that has a shape (in file order, objects with the same shape
 //! sharing one mesh), each object's parts for the game to run, and the
-//! level's cameras.
+//! scene's cameras.
 
 use super::views::layer_bits;
-use super::{Level, LevelObject, LevelTextures, Property, Shape, Start, Surface};
+use super::{Property, SceneFile, SceneFileObject, SceneFileTextures, Shape, Start, Surface};
 use crate::camera::Camera;
 use crate::collision::CollideAs;
 use crate::math::Vec3;
@@ -14,12 +14,12 @@ use std::path::Path;
 
 /// Base color of an object without a color or checker line.
 pub const DEFAULT_COLOR: Vec3 = Vec3::splat(0.8);
-/// Where a level without a start line starts (the demo's camera).
+/// Where a scene without a start line starts (the demo's camera).
 const DEFAULT_START: Start = Start::Look { position: Vec3::new(0.0, 3.2, 9.5), target: Vec3::new(0.0, 1.0, 0.0) };
 /// How far ahead of a start given as angles its look point is, in metres.
 const LOOK_DISTANCE: f32 = 10.0;
 
-/// One object of a level, built: what it draws as and the parts that act
+/// One object of a scene, built: what it draws as and the parts that act
 /// while the game runs (spin and mover are already in `object`).
 #[derive(Clone, Debug)]
 pub struct Built {
@@ -41,18 +41,18 @@ impl Built {
     }
 }
 
-impl Level {
+impl SceneFile {
     /// Every object, in file order, and a scene holding the meshes they use
     /// (objects with the same shape share one) but no objects yet. `dir` is
-    /// the folder model paths are relative to (the level file's folder).
+    /// the folder model paths are relative to (the scene file's folder).
     /// Errors name the line of the shape.
     pub fn build_objects(&self, dir: &Path) -> Result<(Scene, Vec<Built>), String> {
-        self.build_objects_with(dir, &LevelTextures::load(self, dir))
+        self.build_objects_with(dir, &SceneFileTextures::load(self, dir))
     }
 
-    /// [`Level::build_objects`] with the level's images already read
-    /// (`textures`, a load of this level), so no image file is read again.
-    pub fn build_objects_with(&self, dir: &Path, textures: &LevelTextures) -> Result<(Scene, Vec<Built>), String> {
+    /// [`SceneFile::build_objects`] with the scene's images already read
+    /// (`textures`, a load of this scene), so no image file is read again.
+    pub fn build_objects_with(&self, dir: &Path, textures: &SceneFileTextures) -> Result<(Scene, Vec<Built>), String> {
         let mut scene = Scene::default();
         scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
@@ -96,7 +96,7 @@ impl Level {
     }
 
     /// The world at the start as a scene: every object with a shape that is
-    /// not a template, in file order. See [`Level::build_objects`].
+    /// not a template, in file order. See [`SceneFile::build_objects`].
     pub fn build(&self, dir: &Path) -> Result<Scene, String> {
         let (mut scene, built) = self.build_objects(dir)?;
         for b in built.into_iter().filter(|b| !b.is_template()) {
@@ -153,10 +153,10 @@ fn mesh(shape: &Shape, dir: &Path) -> Result<Mesh, String> {
 }
 
 /// `object` showing the image `surface` names (`Scene::textures` holds
-/// [`LevelTextures::images`] in the same order), white unless a color line
+/// [`SceneFileTextures::images`] in the same order), white unless a color line
 /// tints it. An image that can't be read is an empty texture there, so both
 /// renderers draw the magenta and black checker for it.
-fn wearing(mut object: Object, o: &LevelObject, surface: Option<Surface>) -> Object {
+fn wearing(mut object: Object, o: &SceneFileObject, surface: Option<Surface>) -> Object {
     if let Some(s) = surface {
         if o.get(|p| if let Property::Color(c) = p { Some(*c) } else { None }).is_none() {
             object.material.color = Vec3::ONE;
@@ -166,7 +166,7 @@ fn wearing(mut object: Object, o: &LevelObject, surface: Option<Surface>) -> Obj
     object
 }
 
-fn object_of(o: &LevelObject, mesh: MeshId) -> Object {
+fn object_of(o: &SceneFileObject, mesh: MeshId) -> Object {
     let color = o.get(|p| if let Property::Color(c) = p { Some(*c) } else { None });
     let mut material =
         match o.get(|p| if let Property::Checker { a, b, tile } = p { Some((*a, *b, *tile)) } else { None }) {

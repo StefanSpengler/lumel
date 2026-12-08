@@ -1,5 +1,5 @@
 //! One of the two broadphases: a tree of boxes over solid objects that
-//! never move, built once per level. Each node's box holds two smaller
+//! never move, built once per scene. Each node's box holds two smaller
 //! nodes, split at the middle object along the node's longest side; the
 //! leaves hold a few objects each. A query walks down only the nodes whose
 //! box meets it. The build sorts with a fixed tie rule (by position in the

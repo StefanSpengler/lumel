@@ -2,7 +2,7 @@
 # the tunnel roof, the room's fixed camera from the mat at its door, the
 # plaza from above, back over the shoulder at the plaza's end, and a script
 # switch. tests/cli.rs pins it: 0 problems, every expect holds.
-level camera.scene
+scene camera.scene
 mode walk
 expect camera follow
 expect camera-distance 4 4.1

@@ -1,7 +1,7 @@
 //! Reading the values on one line of a UI file: numbers, colors, labels,
 //! actions and every property, each checked against its range. A bad value
 //! comes back as a [`Bad`]: its problem kind, what is wrong and the fix, as
-//! in level files. Numbers are read straight as `f32`, so written text reads
+//! in scene files. Numbers are read straight as `f32`, so written text reads
 //! back exactly.
 
 use super::{Action, Align, Anchor, Direction, InputMode, Prop, Side, TEXT_SIZES, VALUES};
@@ -30,7 +30,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "pause" => "pause on or pause off",
         "back" | "press" => {
             "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
-                             level FILE.scene, text-size N|+N|-N, camera NAME, sensitivity DEGREES, \
+                             scene FILE.scene, text-size N|+N|-N, camera NAME, sensitivity DEGREES, \
                              invert-y on|off, play CUE or volume BUS N|+N|-N"
         }
         "layout" => "layout column or layout row",
@@ -226,8 +226,8 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         "resume" => alone(Action::Resume),
         "restart" => alone(Action::Restart),
         "quit" => alone(Action::Quit),
-        "level" if !rest.is_empty() => Ok(Action::Level(rest.join(" "))),
-        "level" => Err(bad("syntax", "level needs a level file", "write it as level FILE.scene")),
+        "scene" if !rest.is_empty() => Ok(Action::Scene(rest.join(" "))),
+        "scene" => Err(bad("syntax", "scene needs a scene file", "write it as scene FILE.scene")),
         "text-size" => {
             let [n] = rest else {
                 return Err(bad("syntax", "text-size needs a percent", "write it as text-size 150, +25 or -25"));
@@ -306,7 +306,7 @@ impl std::fmt::Display for Action {
             Action::Resume => write!(f, "resume"),
             Action::Restart => write!(f, "restart"),
             Action::Quit => write!(f, "quit"),
-            Action::Level(path) => write!(f, "level {path}"),
+            Action::Scene(path) => write!(f, "scene {path}"),
             Action::TextSize { percent, relative: true } => write!(f, "text-size {percent:+}"),
             Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
             Action::Play(cue) => write!(f, "play {cue}"),

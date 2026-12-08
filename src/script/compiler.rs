@@ -218,7 +218,7 @@ pub struct Compiled {
 }
 
 /// Compiles a parsed script. `known` are events something else emits (the
-/// level's other scripts), so handlers for them aren't unknown.
+/// scene's other scripts), so handlers for them aren't unknown.
 pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String]) -> Compiled {
     let mut c = Compiler {
         schema,
