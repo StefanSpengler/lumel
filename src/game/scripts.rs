@@ -252,6 +252,7 @@ impl Game {
                 t.script = Some(file);
             }
         }
+        self.mark_felt(&files, level_file);
         let budget = level.script_budget.as_ref().map_or(DEFAULT_BUDGET, |b| b.value);
         let mut s = Scripts { files, level: None, objects: Vec::new(), budget, left: budget, out: false };
         self.rules.listening = true;
@@ -270,6 +271,24 @@ impl Game {
             s.objects.push(instance);
         }
         self.scripts = Some(Box::new(s));
+    }
+
+    /// Touching an object a script listens for (`on_touched`, `on_left`:
+    /// its own script's, or the level's for every object) does something,
+    /// so the step must watch it; templates too, so their copies are watched.
+    fn mark_felt(&mut self, files: &[File], level_file: Option<u16>) {
+        let feels = |file: Option<u16>| {
+            file.is_some_and(|f| ["touched", "left"].iter().any(|e| files[f as usize].program.handler(e).is_some()))
+        };
+        let everywhere = feels(level_file);
+        for slot in self.slots.iter_mut() {
+            if let Some(t) = slot.thing.as_mut() {
+                t.felt = everywhere || feels(t.script);
+            }
+        }
+        self.active = (0..self.slots.len() as u32)
+            .filter(|&i| self.slots[i as usize].thing.as_ref().is_some_and(|t| t.active()))
+            .collect();
     }
 
     /// The step begins: the scripts' budget is full again.
@@ -374,6 +393,7 @@ impl Game {
         })();
         self.rules.wants_step = s.handles("step");
         self.rules.wants_hits = s.handles("hit") || self.rules.hit_lines;
+        self.mark_felt(&s.files, s.level.as_ref().map(|i| i.file));
         self.keys_read =
             s.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b);
         self.scripts = Some(s);

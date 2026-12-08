@@ -172,6 +172,9 @@ pub struct Thing {
     copies: u32,
     /// Its script file (`scripts.rs`), which its copies get too.
     script: Option<u16>,
+    /// A script (its own or the level's) has `on_touched` or `on_left`, so
+    /// touching it does something.
+    felt: bool,
 }
 
 /// A spawner part: a copy of `template` every `every` steps while fewer than `max` of its copies are alive.
@@ -209,6 +212,7 @@ impl Thing {
             link: None,
             copies: 0,
             script: None,
+            felt: false,
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -240,6 +244,7 @@ impl Thing {
             || self.kill
             || !self.triggers.is_empty()
             || !self.commands.is_empty()
+            || self.felt
             || self.rules.iter().any(|r| r.when.touches());
         !self.template && self.local_box.is_some() && acts
     }

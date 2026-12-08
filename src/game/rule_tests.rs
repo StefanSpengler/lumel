@@ -83,6 +83,7 @@ fn every_field_is_a_property_or_says_why_not() {
         commands: _,    // not a property: what touching runs (set/add lines; `on touched` does it too)
         physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the level loads
         script: _,  // not a property: its script file (script lines)
+        felt: _,    // not a property: whether a script listens for touching it
     } = t;
     let crate::scene::Object {
         name: _,         // name

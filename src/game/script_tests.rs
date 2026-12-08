@@ -106,6 +106,33 @@ fn copies_get_their_own_instance_and_objects_events_carry_object_and_other() {
 }
 
 #[test]
+fn an_on_touched_handler_alone_makes_objects_and_copies_touchable() {
+    // Nothing but a script listens: the pad's own, the gem template's (its
+    // copy), and the level's for the bare post.
+    let level = "script level.script\n\
+                 object pad\n  shape box\n  at 0 1 40\n  size 2\n  solid off\n  script pad.script\n\
+                 object post\n  shape box\n  at 0 1 40.5\n  solid off\n\
+                 object gem\n  shape ball\n  size 0.5\n  template\n  script gem.script\n";
+    let level_script = "function on_start() spawn(\"gem\", vec(0, 1, 40)) end\n\
+        function on_touched(object, other) print(\"level saw \" .. object.name) end\n";
+    let pad = "function on_touched(object, other) print(\"pad touched\") end\n";
+    let gem = "function on_touched(object, other) print(\"took \" .. self.name) destroy(self) end\n";
+    let mut game = world("felt", level, &[("level.script", level_script), ("pad.script", pad), ("gem.script", gem)]);
+    let mut p = player();
+    let mut events = run(&mut game, &mut p, &Input::default(), 1);
+    assert!(logs(&events).is_empty(), "nothing touched from afar: {events:?}");
+    p.camera.position = Vec3::new(0.0, 1.0, 40.0);
+    events.extend(run(&mut game, &mut p, &Input::default(), 2));
+    let mut seen = logs(&events);
+    seen.sort();
+    assert_eq!(
+        seen,
+        ["level saw gem #1", "level saw pad", "level saw post", "pad touched", "took gem #1"],
+        "{events:?}"
+    );
+}
+
+#[test]
 fn running_over_the_budget_stops_that_handler_with_its_line_and_the_game_goes_on() {
     let level = "script-budget 5000\nscript level.script\nobject a\n  shape box\n  script a.script\n";
     let level_script = "function on_step()\n  if step() == 2 then\n    while true do end\n  end\nend\n";
