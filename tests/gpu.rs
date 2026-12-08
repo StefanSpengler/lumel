@@ -269,10 +269,13 @@ const SPOT_PANE: &str = "lumel scene 1\nobject lamp\n  at 0 4 0\n  light spot\n 
 /// tolerance, and the light before the tone map (float16) close. The CPU
 /// rounds each blend toward zero as D3D11 says and WARP does; measured on an
 /// RTX 3060 Ti the card's blender rounds to nearest, so behind several layers
-/// the CPU's light sits a step or two below it (in "glass close" 16% of
-/// channels one step, 2.2% two). Three or more steps apart: 0.19% of
-/// channels there, 0.03% with every object opaque; at most 0.5% passes.
+/// the CPU's light sits below it, at most a step a blend (in "glass close"
+/// 17% of channels one step, 3.6% two, 0.5% three, 0.05% four or five).
+/// Past that only object edges differ, as on WARP: 0.04% of channels there,
+/// on both; at most 0.1% passes.
 fn check_see_through(software: bool) {
+    /// The most see-through layers a pixel of these views blends.
+    const LAYERS: usize = 8;
     let (glass, _) = lumel::scene_file::read("scenes/glass.scene").unwrap();
     let (spot, problems) = lumel::scene_file::parse(SPOT_PANE);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
@@ -300,17 +303,23 @@ fn check_see_through(software: bool) {
         assert!(share <= most && d.mean <= mean, "{what}");
         // The light, channel by channel, in float16 steps (all of it is 0 or above).
         let (a, b) = (cpu.light().to_vec(), gpu.light().unwrap());
-        // Steps the CPU is below (-) or above (+) the card, -3 or less to 3 or more.
-        let mut steps = [0usize; 7];
+        // Steps the CPU is below (-) or above (+) the card, -12 or less to 4 or more.
+        let mut steps = [0usize; 17];
         for (x, y) in a.iter().zip(&b) {
             for c in 0..3 {
                 let (p, q) = ((x >> (16 * c)) as u16 as i32, (y >> (16 * c)) as u16 as i32);
-                steps[((p - q).clamp(-3, 3) + 3) as usize] += 1;
+                steps[((p - q).clamp(-12, 4) + 12) as usize] += 1;
             }
         }
-        let far = (steps[0] + steps[6]) as f64 / (W * H * 3) as f64;
-        eprintln!("{name}: light channels by float16 steps (cpu - card, -3..3) {steps:?}");
-        assert!(far <= 0.005, "{name}: {:.3}% of light channels 3 or more float16 steps apart", far * 100.0);
+        // Rounding alone keeps the CPU at most one step a blend below the card
+        // (LAYERS blends at most here) and never far above it.
+        let far = (steps[..12 - LAYERS].iter().sum::<usize>() + steps[16]) as f64 / (W * H * 3) as f64;
+        eprintln!("{name}: light channels by float16 steps (cpu - card, -12..4) {steps:?}");
+        assert!(
+            far <= 0.001,
+            "{name}: {:.3}% of light channels more than {LAYERS} float16 steps below the card or 4 above",
+            far * 100.0
+        );
     }
 }
 
