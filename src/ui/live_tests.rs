@@ -277,6 +277,34 @@ fn a_button_on_a_pinned_screen_takes_clicks_where_it_is_drawn() {
 }
 
 #[test]
+fn screens_side_by_side_each_take_the_mouse_and_a_click_gives_the_keys() {
+    // Two panels as screens of their own, left and right, both taking keys.
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen a\n  anchor top-left\n  input ui\n  shown\n  \
+        font f\n  scale fixed\n  width 400\n  height 100\nbutton a/name\n  width 200\n  height 30\n  edit who\n\
+        screen b\n  anchor top-left 500 0\n  input ui\n  shown\n  font f\n  scale fixed\n  width 400\n  height 100\n\
+        button b/go\n  width 100\n  height 30\n  label \"Go\"\n  press show tip\n\
+        screen tip\n  anchor top-left 0 500\n  layer 5\npanel tip/p\n  width 10\n  height 10\n";
+    let ui = ui(text);
+    let (name, go) = (ui.find("a/name").unwrap(), ui.find("b/go").unwrap());
+    let mut w = world();
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    assert_eq!(state.focused(&ui), Some(go), "the screen shown last has the keys");
+    // A click on the lower screen's field gives that screen the keys: typing goes there.
+    step(&ui, &mut state, &mut w, at(50, 15).press_ui(UiKey::Click).press_ui(UiKey::Release));
+    assert_eq!(state.focused(&ui), Some(name));
+    assert!(state.to_words(&ui).contains("keys=a"), "{}", state.to_words(&ui));
+    assert_eq!(UiState::from_words(&ui, &state.to_words(&ui)).unwrap().input_screen(&ui), ui.screen("a"));
+    state.typed = "Zoë".into();
+    let s = step(&ui, &mut state, &mut w, Input::default());
+    assert!(s.requests.contains(&Request::Text { name: "who".into(), text: "Zoë".into() }), "{:?}", s.requests);
+    // The other screen's button still takes a click, and its screen the keys.
+    step(&ui, &mut state, &mut w, at(550, 15).press_ui(UiKey::Click));
+    assert!(state.stack.contains(&ui.screen("tip").unwrap()), "the button pressed");
+    assert_eq!(state.input_screen(&ui), ui.screen("b"));
+}
+
+#[test]
 fn a_text_field_takes_a_click_typing_and_enter_and_sets_its_value() {
     use crate::ui::field::Edit;
     let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \

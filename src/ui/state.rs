@@ -64,6 +64,9 @@ pub struct UiState {
     /// Characters and edit keys typed for the next step (the window and play
     /// scripts fill it; the step takes it).
     pub typed: String,
+    /// The screen keys go to when several that take keys are shown side by side: the one last
+    /// shown or clicked (else the top one).
+    pub keys: Option<usize>,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -134,6 +137,7 @@ impl UiState {
             scroll: Vec::new(),
             fields: Vec::new(),
             typed: String::new(),
+            keys: None,
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -151,19 +155,43 @@ impl UiState {
         let layer = ui.screen_node(s).layer;
         let at = self.stack.iter().position(|&o| ui.screen_node(o).layer > layer).unwrap_or(self.stack.len());
         self.stack.insert(at, s);
-        if self.focus[s].is_none() && ui.screen_node(s).input != InputMode::Game {
-            self.focus[s] = ui.buttons(s).next();
+        if ui.screen_node(s).input != InputMode::Game {
+            self.give_keys(ui, s);
+            if self.focus[s].is_none() {
+                self.focus[s] = ui.buttons(s).next();
+            }
         }
     }
 
     fn hide(&mut self, s: usize) {
         self.stack.retain(|&o| o != s);
         self.focus[s] = None;
+        if self.keys == Some(s) {
+            self.keys = None;
+        }
     }
 
-    /// The top shown screen that takes keys (`input ui` or `both`).
+    /// The shown screen that takes keys (`input ui` or `both`): the one last shown or clicked,
+    /// else the top one.
     pub fn input_screen(&self, ui: &Ui) -> Option<usize> {
-        self.stack.iter().rev().copied().find(|&s| ui.screen_node(s).input != InputMode::Game)
+        let takes = |s: usize| ui.screen_node(s).input != InputMode::Game;
+        let chosen = self.keys.filter(|&s| self.stack.contains(&s) && takes(s));
+        chosen.or_else(|| self.stack.iter().rev().copied().find(|&s| takes(s)))
+    }
+
+    /// Focuses button `b` and gives its screen the keys (a shortcut that jumps to a field).
+    pub fn focus_on(&mut self, ui: &Ui, b: usize) {
+        let s = ui.nodes[b].screen;
+        self.focus[s] = Some(b);
+        self.give_keys(ui, s);
+    }
+
+    /// Screen `s` takes the keys (kept as none when it is the top one, which takes them anyway).
+    pub fn give_keys(&mut self, ui: &Ui, s: usize) {
+        self.keys = None;
+        if self.input_screen(ui) != Some(s) {
+            self.keys = Some(s);
+        }
     }
 
     /// Whether a screen takes the mouse's turns from the game (`input ui`).
@@ -219,6 +247,9 @@ impl UiState {
         if self.dpi != 96 {
             words.push(format!("dpi={}", self.dpi));
         }
+        if let Some(s) = self.keys {
+            words.push(format!("keys={}", ui.screen_node(s).path));
+        }
         for &s in &self.stack {
             let name = &ui.screen_node(s).path;
             words.push(match self.focus[s] {
@@ -272,6 +303,10 @@ impl UiState {
                 let (lo, hi) = super::DPIS;
                 state.dpi =
                     n.parse().ok().filter(|v| (lo..=hi).contains(v)).ok_or(format!("ui-state: bad dpi '{n}'"))?;
+                continue;
+            }
+            if let Some(name) = word.strip_prefix("keys=") {
+                state.keys = Some(ui.screen(name).ok_or(format!("ui-state: no screen '{name}' to take the keys"))?);
                 continue;
             }
             let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
@@ -431,12 +466,20 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         // A still mouse rests on what it is over (a `tip` shows after a while).
         state.resting = state.resting.saturating_add(1);
     }
-    if let (Some(at), Some(s)) = (input.pointer, state.input_screen(ui)) {
+    if let Some(at) = input.pointer {
         let rects = laid(state);
         let hit = |i: usize| {
             let [x0, y0, x1, y1] = rects[i].rect;
             rects[i].visible && (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
         };
+        // The mouse works the top screen that takes keys under it (screens side by side), or
+        // the one with the keys; a click there gives it the keys.
+        let takes = |s: usize| ui.screen_node(s).input != InputMode::Game;
+        let under = state.stack.iter().rev().copied().find(|&s| takes(s) && hit(ui.screens[s]));
+        let s = under.or_else(|| state.input_screen(ui));
+        if let (Some(s), true) = (s, input.is_ui_pressed(UiKey::Click)) {
+            state.give_keys(ui, s);
+        }
         // Inside the button and inside everything that cuts it (scrolled out of view: not hit).
         let inside = |b: &usize| {
             let mut up = ui.nodes[*b].parent;
@@ -448,7 +491,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             }
             hit(*b)
         };
-        if let Some(b) = ui.buttons(s).find(inside) {
+        if let Some((s, b)) = s.and_then(|s| Some((s, ui.buttons(s).find(inside)?))) {
             // The mouse over a text field, or over anything while one is focused, takes no focus; a click does.
             let field = |n: Option<usize>| n.is_some_and(|n| ui.nodes[n].edit.is_some());
             let hovers = !field(Some(b)) && !field(state.focus[s]);

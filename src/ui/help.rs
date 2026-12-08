@@ -92,7 +92,7 @@ pub const ELEMENT: Section = Section {
         line(
             "input",
             "input ui|game|both",
-            "screen: who gets the keys while it is on top (default game; both: the menu takes arrows, Enter, Escape)",
+            "screen: who gets the keys while it is on top (default game; both: the menu takes arrows, Enter, Escape); screens side by side: the mouse works the one under it, a click gives it the keys",
             "input ui",
         ),
         line("pause", "pause on|off", "screen: the game step stops while it is shown (default off)", "pause on"),
