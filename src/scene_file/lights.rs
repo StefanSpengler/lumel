@@ -46,8 +46,10 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
             }
             continue;
         };
-        lights += 1;
-        if lights == MAX_VIEW_LIGHTS + 1 {
+        // A light that starts switched off isn't drawn, so it counts towards neither cap.
+        let shines = !matches!(line_of(object, ObjectValue::Shine), Some((_, Value::Switch(false))));
+        lights += shines as usize;
+        if shines && lights == MAX_VIEW_LIGHTS + 1 {
             let what =
                 format!("'{name}' is light {lights}: a view draws at most {MAX_VIEW_LIGHTS}, the first in the file");
             let fix = "fine if they are spread out; otherwise remove lights or put the ones that matter first";
@@ -78,8 +80,8 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
             let fix = format!("narrow its cone to at most {MAX_SHADOW_CONE}, or turn light-shadows off");
             found.push((line, bad("out_of_range", what, fix), true));
         }
-        shadowed += 1;
-        if shadowed == MAX_SHADOWED_SPOTS + 1 {
+        shadowed += shines as usize;
+        if shines && shadowed == MAX_SHADOWED_SPOTS + 1 {
             let what =
                 format!("'{name}' is shadowed spot {shadowed}, but at most {MAX_SHADOWED_SPOTS} spots cast shadows");
             found.push((
@@ -133,6 +135,9 @@ mod tests {
         assert_eq!(one("  light torch\n"), [("does_nothing", false), ("syntax", true)], "the line is dropped");
         let spots: String = (0..9).map(|i| format!("object s{i}\n  light spot\n  light-shadows on\n")).collect();
         assert_eq!(kinds(&format!("lumel scene 1\n{spots}")), [("too_many_shadowed_spots", true)]);
+        // A spot that starts switched off doesn't take a shadow tile, so nine are fine then.
+        let one_off = spots.replacen("light-shadows on\n", "light-shadows on\n  shine off\n", 1);
+        assert_eq!(kinds(&format!("lumel scene 1\n{one_off}")), []);
         let many: String = (0..257).map(|i| format!("object l{i}\n  light point\n")).collect();
         assert_eq!(kinds(&format!("lumel scene 1\n{many}")), [("too_many_lights", false)]);
     }
