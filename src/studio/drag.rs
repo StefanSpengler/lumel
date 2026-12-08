@@ -20,10 +20,12 @@ impl Studio {
         let (dx, dy) = (dx / scale, dy / scale);
         let edge = |name: &str| path.ends_with(&format!("/{name}"));
         if self.drag.is_none() {
+            // From the width shown (a small window may show the panels narrower than set).
+            let (left, right) = self.side_widths();
             self.drag = if edge("left_edge") {
-                Some(Drag::Edge("left", self.prefs.objects_width))
+                Some(Drag::Edge("left", left))
             } else if edge("right_edge") {
-                Some(Drag::Edge("right", self.prefs.props_width))
+                Some(Drag::Edge("right", right))
             } else if edge("out_edge") {
                 Some(Drag::Edge("output", self.prefs.output_height))
             } else {

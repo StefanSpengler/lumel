@@ -100,7 +100,7 @@ style row
 style field
   height 28
   padding 0 8
-  gap 6
+  gap 4
   layout row
   align center
   color 0.188 0.188 0.188
@@ -109,6 +109,7 @@ style field
 
 # The text you type into, inside a field.
 style entry
+  width 1
   height 28
   padding 0
   grow 1
@@ -260,11 +261,17 @@ style select-line
   height 0
   line {item} 2 0.937 0.937 0.937
 
-# The axis marks: toward the camera, and away from it.
+# The axis marks sit on a floating card like the view's other bars; their
+# lines toward the camera, and away from it.
+style axis-card
+  color 0.122 0.122 0.122
+  radius 12
+  border 1 0.208 0.208 0.208
+
 style axis-front
   width 0
   height 0
-  line {item} 2 0.937 0.937 0.937
+  line {item} 1.5 0.937 0.937 0.937
 
 style axis-back
   width 0

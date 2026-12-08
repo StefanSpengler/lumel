@@ -134,6 +134,7 @@ screen studio
           width 76
           padding 0 8
           align end
+          hidden {frame_on} = 0
           label "{frame_ms}"
           tip "Time to draw the last frame"
       panel studio/top/mid/r
@@ -425,12 +426,19 @@ screen studio
         text studio/main/right/one/kind
           use chip
           label "{sel_kind_text}"
+      text studio/main/right/frozen
+        use muted
+        padding 0 16 8 16
+        hidden {playing} = 0
+        label "Playing: properties show the scene file. Stop to edit."
       panel studio/main/right/plist
         grow 1
         scroll on
         scrollbar 0.937 0.937 0.937 0.2
         padding 0 8 12 8
         hidden {one} = 0
+        disabled {playing} = 1
+        disabled opacity 0.5
         repeat p 60
         panel studio/main/right/plist/prow
           layout row
@@ -446,7 +454,7 @@ screen studio
             label "{item}"
           text studio/main/right/plist/prow/label
             use label
-            width 96
+            width 88
             ellipsis on
             hidden {p_kind.{index}} = head
             tip "{p_tip.{index}}"
@@ -460,6 +468,7 @@ screen studio
             hidden {p_kind.{index}} != fields
             panel studio/main/right/plist/prow/fields/f1
               use field
+              width 1
               grow 1
               text studio/main/right/plist/prow/fields/f1/ax1
                 use caption
@@ -472,6 +481,7 @@ screen studio
                 edit v1_{index}
             panel studio/main/right/plist/prow/fields/f2
               use field
+              width 1
               grow 1
               hidden {p_f2.{index}} = 0
               text studio/main/right/plist/prow/fields/f2/ax2
@@ -485,6 +495,7 @@ screen studio
                 edit v2_{index}
             panel studio/main/right/plist/prow/fields/f3
               use field
+              width 1
               grow 1
               hidden {p_f3.{index}} = 0
               text studio/main/right/plist/prow/fields/f3/ax3
@@ -552,25 +563,22 @@ screen axis
   scale dpi
   layer 1
   shown
-  width 0
-  height 0
+  width 72
+  height 72
   hidden {playing} = 1
+  use axis-card
   panel axis/back
     width 0
     height 0
     repeat ax_back 3
-    panel axis/back/bunder
-      use over-under
-      panel axis/back/bunder/bline
-        use axis-back
+    panel axis/back/bline
+      use axis-back
   panel axis/front
     width 0
     height 0
     repeat ax_front 3
-    panel axis/front/under
-      use over-under
-      panel axis/front/under/line
-        use axis-front
+    panel axis/front/fline
+      use axis-front
 
 screen axis_x
   anchor top-left {ax_x_x} {ax_x_y}

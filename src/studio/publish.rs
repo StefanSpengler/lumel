@@ -25,6 +25,9 @@ use super::rows::{self, RowKind};
 use super::Studio;
 use lumel::script::Value;
 
+/// The least width (UI pixels) the view keeps before the side panels give way.
+const VIEW_LEAST: f32 = 460.0;
+
 /// What the lists were last made from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
@@ -83,14 +86,32 @@ impl Studio {
         self.set_pub("paused", if paused { "1" } else { "0" });
         self.set_pub("takeover", if takeover { "1" } else { "0" });
         self.set_pub("play_in", self.prefs.play_in.name());
-        self.set_pub("frame_ms", format!("{:.1} ms", self.frame_ms));
+        // Shown only once something measured a frame (a run file's steps draw nothing).
+        let ms = if self.frame_ms > 0.0 { format!("{:.1} ms", self.frame_ms) } else { String::new() };
+        self.set_pub("frame_ms", ms);
+        self.set_pub("frame_on", if self.frame_ms > 0.0 { "1" } else { "0" });
         let seconds = self.playing.as_ref().map_or(0.0, |p| p.steps as f32 / lumel::control::STEPS_PER_SECOND as f32);
         self.set_pub("play_time", format!("{seconds:.2} s"));
         self.set_pub("view_mode", view_name(self.settings.view));
-        self.set_pub("left_w", format!("{}", self.prefs.objects_width));
-        self.set_pub("right_w", format!("{}", self.prefs.props_width));
+        let (left, right) = self.side_widths();
+        self.set_pub("left_w", format!("{left}"));
+        self.set_pub("right_w", format!("{right}"));
         self.set_pub("out_h", format!("{}", self.prefs.output_height));
         super::marks::publish(self);
+    }
+
+    /// The side panels' widths now: as set, or narrower (down to their least) so the view keeps
+    /// [`VIEW_LEAST`] UI pixels in a small window.
+    pub fn side_widths(&self) -> (f32, f32) {
+        let (left, right) = (self.prefs.objects_width, self.prefs.props_width);
+        let scale = self.state.dpi as f32 / 96.0;
+        let room = self.size.0 as f32 / scale - 32.0 - VIEW_LEAST;
+        if left + right <= room {
+            return (left, right);
+        }
+        let (lo_l, lo_r) = (super::prefs::OBJECTS[1], super::prefs::PROPS[1]);
+        let f = ((room - lo_l - lo_r) / (left + right - lo_l - lo_r)).clamp(0.0, 1.0);
+        ((lo_l + (left - lo_l) * f).round(), (lo_r + (right - lo_r) * f).round())
     }
 
     fn publish_tree(&mut self) {
