@@ -46,6 +46,11 @@
 //!   shadow | inner-shadow X Y BLUR SPREAD R G B [A]     a soft shadow outside / inside
 //!   gradient ANGLE, then stop AT R G B [A] lines        a fill of 2 to 8 colors
 //!   opacity N   clip on|off           fade it and its children as one; cut children to its shape
+//!   line-height letter-spacing wrap max-lines ellipsis   text lines (`look.rs`)
+//!   hover|pressed|focused|selected|disabled LINE   a line that holds while the state does
+//!   selected on|off   disabled on|off   transition SECONDS [EASE]   on EVENT ACTION
+//!   width N%   height N%   show-width MIN [MAX]   scale fixed   layer N (screens)
+//!   any number or on/off line may say {NAME}: a script's value, read each frame (`live.rs`)
 //! ```
 //!
 //! Every element has a one-word name; its path is `screen/parent/child`,
@@ -94,7 +99,10 @@
 //! text, then children; opacity and clip groups), `look.rs` (the look and
 //! text-style lines: Look, reading and writing them), `shape.rs` (rounded
 //! boxes, rings, blurred shadows, gradients, images and restores in
-//! whole-number maths the card repeats; why each method), `text_adapter.rs` (the one place UI text meets
+//! whole-number maths the card repeats; why each method), `images.rs` (the
+//! atlas of PNGs and icons, fit and 9-slice maps), `svg.rs` and `svg_draw.rs`
+//! (the SVG subset, drawn at the element's size), `live.rs` (states, live
+//! values, transitions, mouse events, layers), `text_adapter.rs` (the one place UI text meets
 //! `text`: fonts read with `font::Font`, `text::layout` at the final px; a
 //! missing or broken font file draws boxes, a built-in no-glyph font stands
 //! in), `help.rs` (`lumel help ui`), `tests.rs` (round trip, every problem
