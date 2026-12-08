@@ -96,13 +96,19 @@ impl Game {
     pub(super) fn put(&mut self, id: ObjectId, prop: ObjectValue, value: &Value) -> Result<(), String> {
         let time = self.rules.time;
         self.property_now(id, prop)?; // alive, and has it
+        let at = match prop {
+            ObjectValue::Size => self.property_now(id, ObjectValue::At).ok().map(|v| super::prop_table::vec3(&v)),
+            _ => None,
+        };
         let p = row(prop);
         let thing = self.get_mut(id).expect("checked above");
         p.apply(thing, value, time);
         let linked = thing.link.is_some();
-        // A physics body moves itself each step: put the body there, not just its object.
+        // A physics body moves itself each step: put the body there (or make
+        // it that size where it is), not just its object.
         match prop {
             ObjectValue::At => self.teleport(id.index, Some(super::prop_table::vec3(value)), None),
+            ObjectValue::Size => self.teleport(id.index, at, None),
             ObjectValue::Turn => self.teleport(id.index, None, Some(super::prop_table::radians(value))),
             _ => {}
         }

@@ -144,9 +144,15 @@ impl Game {
         self.update_body_boxes();
     }
 
-    /// A command put the body in `slot` at `at` or turned it to `turn`
-    /// (radians): the body jumps there, standing still and awake (what it
-    /// touched wakes too). Nothing if `slot` is not a body.
+    /// Whether the object in `slot` is a physics body.
+    pub(super) fn is_body(&self, slot: u32) -> bool {
+        self.physics.as_ref().is_some_and(|b| b.world.is_body(slot))
+    }
+
+    /// A command put the body in `slot` at `at`, turned it to `turn`
+    /// (radians) or sized it: the body jumps there with its object's size,
+    /// standing still and awake (what it touched wakes too). Nothing if
+    /// `slot` is not a body.
     pub(super) fn teleport(&mut self, slot: u32, at: Option<Vec3>, turn: Option<Vec3>) {
         let Some(bodies) = self.physics.as_mut() else { return };
         let Some(st) = bodies.world.state(slot) else { return };

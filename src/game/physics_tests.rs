@@ -235,6 +235,24 @@ fn setting_a_bodys_at_or_turn_moves_the_body_itself_and_wakes_it() {
 }
 
 #[test]
+fn a_sized_body_collides_at_its_new_size_and_a_body_cannot_be_attached() {
+    use super::props::{ObjectValue, Value};
+    let lines =
+        format!("{FLOOR}object crate\n  shape box\n  at 0 0.5 0\n  body\nobject cart\n  shape box\n  at 4 0.5 0\n");
+    let mut game = world("start 0 1 10 0 0", &lines);
+    let mut p = player(&game, false);
+    steps(&mut game, &mut p, &Input::default(), 10);
+    let id = game.find("crate").unwrap();
+    game.set_property(id, ObjectValue::Size, Value::numbers(&[3.0, 3.0, 3.0]), 0.0, Ease::Linear).unwrap();
+    steps(&mut game, &mut p, &Input::default(), 120);
+    let rests = at(&game, "crate");
+    assert!((rests.y - 1.5).abs() < 0.02, "a 3 m crate rests on the floor, not in it: {rests:?}");
+    let cart = game.find("cart").unwrap();
+    let no = game.attach(id, cart).unwrap_err();
+    assert!(no.contains("physics body"), "{no}");
+}
+
+#[test]
 fn the_example_level_replays_to_the_same_bits() {
     let run = || {
         let (level, _) = crate::level::read("levels/physics.lvl").unwrap();

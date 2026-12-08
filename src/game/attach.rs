@@ -128,6 +128,12 @@ impl Game {
         if c.template || p.template {
             return Err(format!("'{}' or '{}' is a template, which is not in the world", c.name, p.name));
         }
+        if self.is_body(child.index) {
+            return Err(format!(
+                "'{}' is a physics body, which moves by itself, so it can't hang from anything",
+                c.name
+            ));
+        }
         let mut up = Some(parent);
         while let Some(id) = up {
             if id == child {
