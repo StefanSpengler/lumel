@@ -1,0 +1,22 @@
+# Walks onto the plate in lights.scene (the ceiling lamp comes on), back off
+# it (off again), and checks every light made from the building blocks.
+# Try: lumel play scenes/lights-run.txt --film film.png --trace trace.jsonl
+scene lights.scene
+mode walk
+wait 1
+# The start rule hung the cart's lamp on the cart; the lamp shines when the plate is touched.
+expect object cart lamp parent cart
+expect object ceiling lamp shine off
+expect object sweeper light spot
+hold W 60
+expect object ceiling lamp shine on
+hold S 40
+expect object ceiling lamp shine off
+# The flicker track loops brightness keys; the sweep track turns the spot.
+wait 60
+expect object candle brightness 3 1
+expect object sweeper aim 0 -1 0 0.8
+# The script turns the beacon's color once a second.
+expect value turns "2"
+expect object beacon light-color 0.2 0.4 1
+expect no-errors

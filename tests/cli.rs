@@ -712,6 +712,31 @@ fn the_queries_run_finds_every_visible_target_and_counts_coins_the_same_twice() 
 }
 
 #[test]
+fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
+    let out = lumel(&["check", "scenes/lights.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "lights.scene checks clean");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("lights{run}.jsonl"));
+        let out = lumel(&["play", "scenes/lights-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":161"#) && stdout.contains(r#""expects":10,"expects_failed":0"#),
+            "{stdout}"
+        );
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the lights run twice gives the same trace");
+    // inspect counts the view's lights and names those reaching a pixel.
+    let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "60,140", "--size", "320x180"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""lights":{"in_view":4,"left_out":0,"full_clusters":0}"#), "{stdout}");
+    let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70}]"#;
+    assert!(stdout.contains(reach), "the floor pixel is reached by two lights: {stdout}");
+}
+
+#[test]
 fn the_camera_run_switches_every_camera_the_same_twice() {
     let out = lumel(&["check", "scenes/camera.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.scene checks clean");
@@ -914,7 +939,8 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
     let rules = &stdout[stdout.find(r#""rules":"#).expect("a rules key")..];
     assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
     assert!(
-        rules.contains(r#""parent":"none","tags":"none"}"#) && !rules.contains(r#""name":"lantern""#),
+        // An object without a light lists `light none` and none of the other light properties.
+        rules.contains(r#""parent":"none","tags":"none","light":"none"}"#) && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
     );
     assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");

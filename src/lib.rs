@@ -150,6 +150,10 @@
 //!   `queries.script`: tags and questions only (a spinning turret's ray finds
 //!   and retags targets, a wall hides one; a sliding sweeper counts the
 //!   tagged coins near it and names the nearest); `queries-run.txt` (pinned).
+//! - `lights.scene` with `scripts/lights.script`: a closed room lit by light
+//!   lines only (a lamp attached to a sliding cart, a spot whose aim a track
+//!   sweeps, a lamp a plate switches, a candle flickering by a track of
+//!   brightness keys, a beacon the script recolors); `lights-run.txt` (pinned).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

@@ -438,6 +438,30 @@ tagged found 3`. A game can use up to 256 tag names. `lumel check` warns
 about a tag a script asks for that nothing ever sets, and suggests the
 closest one.
 
+## Lights
+
+Any object can give light, with a shape or without: a point light shines all
+round, a spot along its aim. The light moves, turns and is copied with its
+object, so attaching it to something makes it a headlight or a lantern:
+
+```
+object lamp
+  at 2 1 0
+  light point
+  light-color 1 0.8 0.6
+  brightness 8                        # the light 1 m away
+  range 6                             # fades smoothly to nothing here
+```
+
+Every light line is an object property (`light`, `shine`, `light-color`,
+`brightness`, `range`, `aim`, `cone`, `light-shadows`), so `set object lamp
+shine off`, tweens, tracks and scripts (`lamp.brightness = 3`) all change it.
+A flicker is a looping track of `brightness` keys; a sweeping searchlight a
+track of `aim` keys (see `scenes/lights.scene`). Up to 256 lights light one
+view (64 in any one part of it; the first in the file win), and drawing cost
+stays flat as lights are added. Without `light-shadows on`, light passes
+through walls. `inspect --pixel X,Y` names the lights reaching a pixel.
+
 ## Asking the world questions
 
 Scripts ask what is where. Every question looks at the world as it is right

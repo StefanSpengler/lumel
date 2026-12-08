@@ -1,0 +1,14 @@
+-- The beacon of lights.scene: its light turns red, green and blue in
+-- turn, a second each, and the scene counts the turns in the value turns.
+
+local colors = [vec(1, 0.15, 0.1), vec(0.2, 1, 0.3), vec(0.2, 0.4, 1)]
+local turns = 0
+
+function on_step()
+  if step() % 60 == 0 then
+    turns = turns + 1
+    local beacon = find("beacon")
+    beacon.light_color = colors[turns % 3 + 1]
+    set_value("turns", turns)
+  end
+end

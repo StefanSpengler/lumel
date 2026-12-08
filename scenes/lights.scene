@@ -1,0 +1,137 @@
+# A closed room lit only by its own lights, each made from the light
+# building blocks in this file: a lamp riding a sliding cart (attach), a spot
+# on the ceiling whose aim a track sweeps, a lamp a floor plate switches on,
+# a candle whose flicker is a track of brightness keys, and a beacon whose
+# color lights.script changes. The run: lights-run.txt.
+lumel scene 1
+start 0 1.6 5 0 -5
+player walk
+on start attach cart lamp to cart
+script scripts/lights.script
+
+track sweep
+  moves sweeper
+  loop
+  playing
+  key 0 aim -0.7 -1 0 smooth
+  key 3 aim 0.7 -1 0 smooth
+  key 6 aim -0.7 -1 0 smooth
+
+track flicker
+  moves candle
+  loop
+  playing
+  key 0 brightness 3
+  key 0.12 brightness 2.1
+  key 0.25 brightness 3.4
+  key 0.4 brightness 2.5
+  key 0.55 brightness 3
+
+object cart
+  shape box
+  at -3 0.35 -2
+  size 1 0.5 0.6
+  color 0.35 0.3 0.28
+  mover 3 0.35 -2 4
+
+object cart lamp
+  at -3 1.1 -2
+  light point
+  light-color 1 0.6 0.3
+  brightness 5
+  range 4
+
+object sweeper
+  shape ball
+  at 0 3.75 -3
+  size 0.15
+  color 0.9 0.9 0.85
+  light spot
+  brightness 22
+  range 9
+  aim -0.7 -1 0
+  cone 16 24
+
+object table
+  shape box
+  at 4 0.4 3
+  size 1 0.8 1
+  color 0.45 0.32 0.22
+
+object candle
+  shape ball
+  at 4 0.95 3
+  size 0.06 0.15 0.06
+  color 1 0.85 0.6
+  solid box
+  light point
+  light-color 1 0.55 0.2
+  brightness 3
+  range 3
+
+object ceiling lamp
+  shape ball
+  at 0 3.8 1.5
+  size 0.2
+  color 0.95 0.95 0.9
+  light point
+  shine off
+  brightness 14
+  range 7
+
+object plate
+  shape box
+  at 0 0.05 0
+  size 1.2 0.1 1.2
+  color 0.2 0.25 0.3
+  solid off
+  on touched set object ceiling lamp shine on
+  on left set object ceiling lamp shine off
+
+object beacon
+  shape box
+  at -5.7 2.5 2
+  size 0.2 0.3 0.3
+  color 0.8 0.8 0.8
+  light spot
+  brightness 20
+  range 6
+  aim 1 -0.4 0
+  cone 30 50
+
+object ceiling
+  shape box
+  at 0 4.15 0
+  size 12.6 0.3 12.6
+  color 0.5 0.5 0.52
+
+object wall north
+  shape box
+  at 0 2 -6.15
+  size 12.6 4 0.3
+  color 0.6 0.58 0.55
+
+object wall south
+  shape box
+  at 0 2 6.15
+  size 12.6 4 0.3
+  color 0.6 0.58 0.55
+
+object wall west
+  shape box
+  at -6.15 2 0
+  size 0.3 4 12
+  color 0.55 0.57 0.6
+
+object wall east
+  shape box
+  at 6.15 2 0
+  size 0.3 4 12
+  color 0.55 0.57 0.6
+
+# Big objects that cover a lot draw last.
+object floor
+  shape box
+  at 0 -0.25 0
+  size 12 0.5 12
+  checker 0.7 0.68 0.64 0.35 0.36 0.38 1
