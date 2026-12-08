@@ -1,7 +1,8 @@
 // Lumel's graphics card shaders. The lighting, surface patterns and images,
-// sky, shadow lookup, debug colors and anti-aliasing are the CPU renderer's,
-// written again in HLSL: src/render/shading.rs, surface.rs, sample.rs, sky.rs,
-// color.rs, shadow.rs, lights.rs, clusters.rs, spot_shadows.rs, debug.rs and post.rs.
+// sky, shadow lookup, debug colors, tone map, auto exposure and anti-aliasing
+// are the CPU renderer's, written again in HLSL: src/render/shading.rs,
+// surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
+// spot_shadows.rs, debug.rs, tone.rs, meter.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
 // The Frame constant buffer and the Instance input match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
@@ -118,14 +119,6 @@ float3 haze_color(float3 dir) {
 float3 sky_color(float3 dir) {
     float disc = saturate((dot(dir, sun_dir) - SUN_EDGE_COS) / (SUN_DISC_COS - SUN_EDGE_COS));
     return haze_color(dir) + sun_color * (disc * SUN_DISC_BRIGHTNESS);
-}
-
-// ---- color.rs: ACES filmic curve, then sRGB ----
-
-float3 encode(float3 c) {
-    float3 x = max(c, 0.0);
-    float3 a = min(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 1.0);
-    return a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
 }
 
 // ---- shadow.rs: 4x4 texels weighted like a 3x3 box ----
@@ -475,7 +468,7 @@ Material material_of(SceneOut i) {
 
 float4 ps_lit(SceneOut i) : SV_Target {
     Material m = material_of(i);
-    return float4(encode(shade(i.world, i.normal, m, albedo_at(i.world, m))), 1.0);
+    return float4(shade(i.world, i.normal, m, albedo_at(i.world, m)), 1.0);
 }
 
 float4 ps_textured(TexturedOut t) : SV_Target {
@@ -487,7 +480,7 @@ float4 ps_textured(TexturedOut t) : SV_Target {
     m.group = (int)t.image.w;
     m.uv = t.uv > 0.5;
     float3 albedo = surface_albedo(t.s.world, t.local, t.local_normal, dx, dy, m);
-    return float4(encode(shade(t.s.world, t.s.normal, m, albedo)), 1.0);
+    return float4(shade(t.s.world, t.s.normal, m, albedo), 1.0);
 }
 
 // debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.
@@ -516,7 +509,7 @@ float4 vs_full(uint id : SV_VertexID) : SV_Position {
 float4 ps_sky(float4 pos : SV_Position) : SV_Target {
     float ndc_x = 2.0 * (pos.x - origin.x) / width - 1.0;
     float ndc_y = 1.0 - 2.0 * (pos.y - origin.y) / height;
-    return float4(encode(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y))), 1.0);
+    return float4(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y)), 1.0);
 }
 
 // ---- post.rs: FXAA on the 8-bit picture, channels 0..255 ----
@@ -566,6 +559,138 @@ float4 ps_fxaa(float4 pos : SV_Position) : SV_Target {
 
 float4 ps_copy(float4 pos : SV_Position) : SV_Target {
     return float4(scene_color.Load(int3(int2(pos.xy), 0)).rgb, 1.0);
+}
+
+// ---- tone.rs and meter.rs: the scene's light (RGBA16F, in scene_color) to
+// 8-bit sRGB, and auto exposure. The Tone constants match ToneConstants in
+// src/gpu/tone.rs byte for byte. `precise` keeps each multiply and add apart
+// (no fused multiply-add), as the CPU does them.
+
+cbuffer Tone : register(b3) {
+    float4 tone_row0;      // the film's matrix (white balance times 2^exposure), row by row
+    float4 tone_row1;
+    float4 tone_row2;
+    uint tone_curve;       // 0 aces, 1 neutral, 2 none
+    uint auto_on;          // 1: times 2^ev, ev from exposure_state[meter_slot]
+    uint meter_slot;       // this view's place in exposure_state
+    uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
+    float ev_min;          float ev_max;     float step_up;     float step_down;
+    float log_target;      float3 tone_pad;
+};
+
+Buffer<float> exposure_state : register(t25);
+RWBuffer<uint> meter_bins : register(u0);
+RWBuffer<float> meter_state : register(u1);
+
+static const int METER_BINS = 64;
+static const int LOG_MIN = -10;
+static const int PER_STOP = 4;
+static const uint LOW_CUT = 500;
+static const uint HIGH_CUT = 950;
+
+float3 aces(float3 c) {
+    float3 x = max(c, 0.0);
+    return min(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 1.0);
+}
+
+float3 neutral(float3 c) {
+    const float start = 0.8 - 0.04;
+    const float desaturation = 0.15;
+    c = max(c, 0.0);
+    float low = min(c.r, min(c.g, c.b));
+    float offset = low <= 0.08 ? low - 6.25 * low * low : 0.04;
+    c -= offset;
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak < start) {
+        return c;
+    }
+    const float d = 1.0 - start;
+    float new_peak = 1.0 - d * d / (peak + d - start);
+    c *= new_peak / peak;
+    float g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    return lerp(c, new_peak.xxx, g);
+}
+
+float4 ps_tone(float4 pos : SV_Position) : SV_Target {
+    float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
+    precise float3 m = float3(
+        c.r * tone_row0.x + c.g * tone_row0.y + c.b * tone_row0.z,
+        c.r * tone_row1.x + c.g * tone_row1.y + c.b * tone_row1.z,
+        c.r * tone_row2.x + c.g * tone_row2.y + c.b * tone_row2.z);
+    if (auto_on != 0) {
+        m *= exp2(exposure_state[meter_slot]);
+    }
+    float3 a = tone_curve == 0 ? aces(m) : tone_curve == 1 ? neutral(m) : saturate(m);
+    a = saturate(a); // NaN to 0, as the CPU's table does
+    return float4(a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055, 1.0);
+}
+
+// meter.rs's bin: the exponent and top two mantissa bits of the luminance.
+uint meter_bin(float lum) {
+    if (!(lum > 0.0)) {
+        return 0;
+    }
+    int b = (int)(asuint(lum) >> 21) - (127 + LOG_MIN) * PER_STOP;
+    return (uint)clamp(b, 0, METER_BINS - 1);
+}
+
+groupshared uint group_bins[METER_BINS];
+
+// Counts the view's pixels per bin (whole numbers: the same in any order).
+[numthreads(16, 16, 1)]
+void cs_meter(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+    if (index < (uint)METER_BINS) {
+        group_bins[index] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x < (uint)width && id.y < (uint)height) {
+        float3 c = scene_color.Load(int3(int2(id.xy) + int2(origin), 0)).rgb;
+        precise float lum = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+        InterlockedAdd(group_bins[meter_bin(lum)], 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < (uint)METER_BINS && group_bins[index] != 0) {
+        InterlockedAdd(meter_bins[index], group_bins[index]);
+    }
+}
+
+// floor(total * permille / 1000) without going past 32 bits.
+uint share(uint total, uint permille) {
+    return total / 1000 * permille + total % 1000 * permille / 1000;
+}
+
+// meter.rs's target_ev and adapt, on one thread: the view's ev for this frame.
+[numthreads(1, 1, 1)]
+void cs_adapt() {
+    uint total = 0;
+    for (int i = 0; i < METER_BINS; i++) {
+        total += meter_bins[i];
+    }
+    uint lo = share(total, LOW_CUT), hi = share(total, HIGH_CUT);
+    uint start = 0, sum = 0, used = 0;
+    for (int j = 0; j < METER_BINS; j++) {
+        uint end = start + meter_bins[j];
+        uint n = min(end, hi) > max(start, lo) ? min(end, hi) - max(start, lo) : 0;
+        sum += n * (2 * (uint)j + 1);
+        used += n;
+        start = end;
+    }
+    precise float target = 0.0;
+    if (used > 0) {
+        precise float eighths = (float)(sum / used) + (float)(sum % used) / (float)used;
+        precise float metered = (float)LOG_MIN + eighths / (float)(2 * PER_STOP);
+        target = log_target - metered;
+    }
+    target = clamp(target, ev_min, ev_max);
+    precise float ev = target;
+    if (meter_steps != 0xffffffff) {
+        ev = meter_state[meter_slot];
+        for (uint s = 0; s < meter_steps; s++) {
+            float k = target > ev ? step_up : step_down;
+            ev += (target - ev) * k;
+        }
+    }
+    meter_state[meter_slot] = clamp(ev, ev_min, ev_max);
 }
 
 // ---- overlay.rs: box lines and labels, already in clip space ----

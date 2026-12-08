@@ -25,7 +25,7 @@ fn raw<T>(x: Option<&T>, com: impl Fn(&T) -> &Com) -> *mut c_void {
 const MAX_BOUND: usize = 16;
 
 /// The raw pointers of `items` and how many there are.
-fn pointers<T>(items: &[T], raw: impl Fn(&T) -> *mut c_void) -> ([*mut c_void; MAX_BOUND], u32) {
+pub(super) fn pointers<T>(items: &[T], raw: impl Fn(&T) -> *mut c_void) -> ([*mut c_void; MAX_BOUND], u32) {
     assert!(items.len() <= MAX_BOUND, "at most {MAX_BOUND} bindings in one call, got {}", items.len());
     let mut list = [null_mut(); MAX_BOUND];
     for (slot, item) in list.iter_mut().zip(items) {

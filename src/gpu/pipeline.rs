@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 18] = [
+pub const SHADERS: [(&str, &[u8]); 21] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -33,6 +33,9 @@ pub const SHADERS: [(&str, &[u8]); 18] = [
     ("ps_text", shader!("ps_text")),
     ("vs_ui", shader!("vs_ui")),
     ("ps_ui", shader!("ps_ui")),
+    ("ps_tone", shader!("ps_tone")),
+    ("cs_meter", shader!("cs_meter")),
+    ("cs_adapt", shader!("cs_adapt")),
 ];
 
 /// The bytecode of one entry point in [`SHADERS`].
@@ -217,7 +220,7 @@ fn depth(enable: bool, write: u32, func: u32) -> DepthStencilDesc {
 }
 
 /// A constant buffer the CPU rewrites every frame.
-fn constant_buffer(device: &Device, bytes: usize) -> Result<Buffer, String> {
+pub fn constant_buffer(device: &Device, bytes: usize) -> Result<Buffer, String> {
     let desc = BufferDesc {
         byte_width: bytes as u32,
         usage: USAGE_DYNAMIC,
@@ -238,7 +241,11 @@ mod tests {
         // build.rs and sys::compiler must use the same compiler and flags.
         let source = include_str!("shaders.hlsl");
         for (entry, code) in SHADERS {
-            let target = if entry.starts_with("vs_") { "vs_5_0" } else { "ps_5_0" };
+            let target = match &entry[..3] {
+                "vs_" => "vs_5_0",
+                "cs_" => "cs_5_0",
+                _ => "ps_5_0",
+            };
             let fresh = compile(source, "shaders.hlsl", entry, target).unwrap();
             assert!(fresh == code, "{entry}: the built bytecode differs from compiling shaders.hlsl now");
         }

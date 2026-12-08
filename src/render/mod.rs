@@ -290,6 +290,12 @@ impl Renderer {
         &self.output
     }
 
+    /// The light of the last frame's last full-window view before the tone
+    /// map, four halves a pixel (`half`), row by row from the top.
+    pub fn light(&self) -> &[u64] {
+        &self.frame.hdr
+    }
+
     /// Depth of the last frame: 0 = near plane, 1 = far plane, infinity = sky.
     pub fn depth(&self) -> &[f32] {
         &self.frame.depth

@@ -1,0 +1,162 @@
+//! The tone map pass and auto exposure on the card, as `render::tone` and
+//! `render::meter` do them on the CPU. The scene pass leaves light in the
+//! RGBA16F target; per view, with auto exposure on, `cs_meter` counts its
+//! pixels into 64 whole-number bins (u0) and `cs_adapt`, on one thread,
+//! turns the bins into the view's ev for this frame and keeps it in
+//! `exposure_state` (u1, read as t25); then `ps_tone` writes the 8-bit picture
+//! FXAA reads. The ev stays on the card; the CPU only says how many world
+//! steps passed since the view's last frame (or to snap), with the same
+//! rules (`meter::steps_since`), and the step factors. No allocation per frame.
+
+use super::constants::bytes_of;
+use super::pipeline::{bytecode, constant_buffer};
+use crate::render::film::{Film, IDENTITY};
+use crate::render::meter::{self, Meter, BINS};
+use crate::sys::d3d11::*;
+
+/// `exposure_state`'s texture slot and the Tone constants' slot.
+pub const STATE_SLOT: u32 = 25;
+pub const CONSTANTS_SLOT: u32 = 3;
+/// Views with an ev of their own (later panes share the last).
+pub const MAX_METERS: usize = 16;
+/// `meter_steps` that snaps to the target.
+const SNAP: u32 = u32::MAX;
+
+/// The Tone constant buffer (b3), byte for byte.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ToneConstants {
+    rows: [[f32; 4]; 3],
+    curve: u32,
+    auto_on: u32,
+    slot: u32,
+    steps: u32,
+    ev_min: f32,
+    ev_max: f32,
+    step_up: f32,
+    step_down: f32,
+    log_target: f32,
+    pad: [f32; 3],
+}
+
+impl ToneConstants {
+    /// `film`'s numbers for view `slot`, `steps` world steps after its last frame (`SNAP`: snap).
+    fn new(film: &Film, slot: usize, steps: u32) -> ToneConstants {
+        let m = film.matrix().unwrap_or(IDENTITY);
+        let a = &film.auto;
+        ToneConstants {
+            rows: m.map(|r| [r[0], r[1], r[2], 0.0]),
+            curve: film.curve as u32,
+            auto_on: a.on as u32,
+            slot: slot as u32,
+            steps,
+            ev_min: a.min,
+            ev_max: a.max,
+            step_up: meter::step_factor(a.up),
+            step_down: meter::step_factor(a.down),
+            log_target: a.target.log2(),
+            pad: [0.0; 3],
+        }
+    }
+}
+
+pub struct GpuTone {
+    ps_tone: PixelShader,
+    cs_meter: ComputeShader,
+    cs_adapt: ComputeShader,
+    constants: Buffer,
+    bins: UnorderedView,
+    state: UnorderedView,
+    state_view: ShaderView,
+    /// The time of each view's last frame with auto exposure on.
+    last: [Option<f32>; MAX_METERS],
+}
+
+impl GpuTone {
+    pub fn new(device: &Device) -> Result<GpuTone, String> {
+        let buffer = |count: usize, bind: u32| {
+            let desc = BufferDesc {
+                byte_width: (count * 4) as u32,
+                usage: USAGE_DEFAULT,
+                bind_flags: bind,
+                ..Default::default()
+            };
+            device.buffer(&desc, None)
+        };
+        let typed = |format, count: usize| UnorderedViewDesc {
+            format,
+            view_dimension: UAV_DIMENSION_BUFFER,
+            union: [0, count as u32, 0],
+        };
+        let bins = buffer(BINS, BIND_UNORDERED_ACCESS)?;
+        let state = buffer(MAX_METERS, BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE)?;
+        let state_desc = ShaderViewDesc {
+            format: FORMAT_R32_FLOAT,
+            view_dimension: SRV_DIMENSION_BUFFER,
+            union: [0, MAX_METERS as u32, 0, 0],
+        };
+        Ok(GpuTone {
+            ps_tone: device.pixel_shader(bytecode("ps_tone"))?,
+            cs_meter: device.compute_shader(bytecode("cs_meter"))?,
+            cs_adapt: device.compute_shader(bytecode("cs_adapt"))?,
+            constants: constant_buffer(device, std::mem::size_of::<ToneConstants>())?,
+            bins: device.unordered_view(&bins.0, &typed(FORMAT_R32_UINT, BINS))?,
+            state: device.unordered_view(&state.0, &typed(FORMAT_R32_FLOAT, MAX_METERS))?,
+            state_view: device.shader_view(&state.0, Some(&state_desc))?,
+            last: [None; MAX_METERS],
+        })
+    }
+
+    /// Fills the Tone constants for view `pane` at `time` and, with auto
+    /// exposure on, meters `light` inside the view (its size and corner are
+    /// in the frame constants, `frame`) and adapts its ev. Then binds what
+    /// `ps_tone` reads; the caller draws the screen-sized triangle with it.
+    pub fn prepare(
+        &mut self,
+        ctx: &Context,
+        frame: &Buffer,
+        light: &ShaderView,
+        (film, pane, time): (&Film, usize, f32),
+        (width, height): (u32, u32),
+    ) -> Result<&PixelShader, String> {
+        let slot = pane.min(MAX_METERS - 1);
+        let last = self.last[slot].map(|time| Meter { ev: 0.0, time });
+        let steps = meter::steps_since(last, time).unwrap_or(SNAP);
+        self.last[slot] = film.auto.on.then_some(time);
+        ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps)))?;
+        if film.auto.on {
+            ctx.clear_unordered(&self.bins, 0);
+            ctx.cs_constant_buffers(0, &[frame]);
+            ctx.cs_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
+            ctx.cs_shader_views(1, &[Some(light)]);
+            ctx.cs_unordered_views(0, &[Some(&self.bins), Some(&self.state)]);
+            ctx.cs_shader(Some(&self.cs_meter));
+            ctx.dispatch(width.div_ceil(16), height.div_ceil(16), 1);
+            ctx.cs_shader(Some(&self.cs_adapt));
+            ctx.dispatch(1, 1, 1);
+            ctx.cs_unordered_views(0, &[None, None]);
+            ctx.cs_shader_views(1, &[None]);
+            ctx.cs_shader(None);
+        }
+        ctx.ps_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
+        ctx.ps_shader_views(STATE_SLOT, &[Some(&self.state_view)]);
+        Ok(&self.ps_tone)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::film::Auto;
+
+    #[test]
+    fn the_constants_match_the_hlsl_layout() {
+        // 3 float4 rows, 4 uints, 4 floats, then log_target and 3 floats of padding.
+        assert_eq!(std::mem::size_of::<ToneConstants>(), 96);
+        let film = Film { exposure: 1.0, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+        let c = ToneConstants::new(&film, 3, SNAP);
+        assert_eq!(c.rows[0], [2.0, 0.0, 0.0, 0.0]);
+        assert_eq!((c.auto_on, c.slot, c.steps), (1, 3, SNAP));
+        assert_eq!(ToneConstants::new(&Film::default(), 0, 0).rows[2], [0.0, 0.0, 1.0, 0.0], "no matrix: the identity");
+    }
+}

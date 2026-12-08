@@ -6,17 +6,19 @@
 //! one buffer (`instances.rs`). Then the GPU passes, one instanced draw per
 //! mesh and pass:
 //! 1. shadows: the depth of the casters in the sun's shadow box, into a 2048x2048 map
-//! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` (or a debug view),
+//! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
+//!    RGBA16F light target (a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
-//! 4. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
-//! 5. overlay: the boxes and labels, if on
-//! 6. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
+//! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`)
+//! 5. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
+//! 6. overlay: the boxes and labels, if on
+//! 7. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
 //!
 //! Text goes on afterwards when the caller asks ([`GpuRenderer::draw_text`], `text.rs`).
 //!
 //! Several cameras in one frame ([`GpuRenderer::render_panes`], as `render::panes`
-//! does on the CPU): the shadow pass once, then steps 2 to 5 again per camera
+//! does on the CPU): the shadow pass once, then steps 2 to 6 again per camera
 //! with the D3D viewport set to its part of the window, the frame constants
 //! (`origin`, `width`, `height`) saying where that part is so the sky and
 //! FXAA count pixels from its corner and FXAA never reads past its edge; each
@@ -50,9 +52,12 @@
 //!    view (`lights.rs`), and `ps_lit` loops its pixel's cluster's list.
 //! 3. sky: one screen-sized triangle at the far plane (`ps_sky`), drawn only
 //!    where depth is still empty; skipped in debug views (they stay black).
-//! 4. post: `ps_fxaa` (a port of `post::fxaa`) or `ps_copy` into the output:
+//! 4. tone map (lit view): with auto exposure on, `cs_meter` and `cs_adapt`
+//!    (the view's ev stays on the card), then `ps_tone` reads the light and
+//!    writes the 8-bit colors (`tone.rs`, the CPU's `render::tone`).
+//! 5. post: `ps_fxaa` (a port of `post::fxaa`) or `ps_copy` into the output:
 //!    a window's swap chain or an offscreen texture that `pixels()` reads back.
-//! 5. overlay: the boxes as quads from `render::overlay::boxes`.
+//! 6. overlay: the boxes as quads from `render::overlay::boxes`.
 //!
 //! Images: `textures.rs` uploads the scene's images once (again when
 //! `Scene::textures` holds other `Arc`s), one array per (width, height, mip
@@ -66,7 +71,8 @@
 //! # Files
 //!
 //! - `mod.rs`: GpuRenderer (headless or for a window), the frame's passes, present, pixels
-//! - `shaders.hlsl`: every shader: scene, shadow, sky, FXAA, debug views, overlay, text, UI
+//! - `shaders.hlsl`: every shader: scene, shadow, sky, tone map and meter,
+//!   FXAA, debug views, overlay, text, UI
 //! - `constants.rs`: FrameConstants, Instance (per-object data), placement:
 //!   byte-exact mirrors of the HLSL
 //! - `pipeline.rs`: shader bytecode embedded from build.rs (SHADERS), input
@@ -77,8 +83,10 @@
 //!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
 //! - `spot_shadows.rs`: GpuSpotShadows: the spot shadow tiles as one depth
 //!   texture array (t24) and their matrices (b2), slices drawn again by key
-//! - `targets.rs`: SceneTargets (color + depth), ShadowTarget, Output (window
-//!   or offscreen), read back
+//! - `targets.rs`: SceneTargets (light RGBA16F, colors, depth), ShadowTarget,
+//!   Output (window or offscreen), read back (pixels, light)
+//! - `tone.rs`: GpuTone: the Tone constants (b3), auto exposure's bins (u0)
+//!   and each view's ev (u1 / t25), the meter and tone map passes
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
 //!   radius per MeshId, uploaded once
 //! - `textures.rs`: GpuTextures: one sRGB Texture2DArray per image size
@@ -120,6 +128,7 @@ mod targets;
 mod text;
 mod textures;
 mod timer;
+mod tone;
 mod ui;
 
 use crate::camera::Camera;
@@ -173,6 +182,8 @@ pub struct GpuRenderer {
     lights: lights::ViewLights,
     /// The spot shadow tiles, made the first time a spot casts shadows (`spot_shadows.rs`).
     spots: Option<spot_shadows::GpuSpotShadows>,
+    /// The tone map pass and each view's auto exposure (`tone.rs`).
+    tone: tone::GpuTone,
 }
 
 impl GpuRenderer {
@@ -229,6 +240,7 @@ impl GpuRenderer {
             text: None,
             lights: lights::ViewLights::default(),
             spots: None,
+            tone: tone::GpuTone::new(&device)?,
             pipe,
             adapter,
             software,
@@ -313,8 +325,9 @@ impl GpuRenderer {
         self.lights.place(scene, time, self.settings.shadows);
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
-        for (i, (pane, area)) in panes.iter().filter_map(|p| Some((p, area(p)?))).enumerate() {
-            self.draw_pane(scene, pane, area, time, (i == 0, i + 1 == drawn))?;
+        for (i, (index, pane, area)) in panes.iter().enumerate().filter_map(|(k, p)| Some((k, p, area(p)?))).enumerate()
+        {
+            self.draw_pane(scene, (pane, index), area, time, (i == 0, i + 1 == drawn))?;
         }
         if drawn == 0 {
             self.timer.begin(&self.ctx)?;
@@ -330,14 +343,15 @@ impl GpuRenderer {
         Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
     }
 
-    /// One pane: culls and uploads its instances, then (the frame's `first`
-    /// pane only) the shadow pass, then scene, sky, post and boxes inside
-    /// `area` (x, y, width, height in pixels). The pass timestamps are taken
-    /// once a frame: the shadow's in the first pane, the scene's and sky's in the `last`.
+    /// One pane (and its place in the frame's list, which keeps its auto
+    /// exposure): culls and uploads its instances, then (the frame's `first`
+    /// pane only) the shadow pass, then scene, sky, tone map, post and boxes
+    /// inside `area` (x, y, width, height in pixels). The pass timestamps are
+    /// taken once a frame: the shadow's in the first pane, the scene's and sky's in the `last`.
     fn draw_pane(
         &mut self,
         scene: &Scene,
-        pane: &Pane,
+        (pane, index): (&Pane, usize),
         area: [usize; 4],
         time: f32,
         (first, last): (bool, bool),
@@ -412,10 +426,12 @@ impl GpuRenderer {
             self.timer.mark(&self.ctx, 1);
         }
 
-        // 2. The scene.
+        // 2. The scene: light for the tone map, or a debug view's colors as they are.
         let ctx = &self.ctx;
-        ctx.render_targets(&[&self.scene_targets.color_target], Some(&self.scene_targets.depth));
-        ctx.clear_target(&self.scene_targets.color_target, [0.0, 0.0, 0.0, 1.0]);
+        let targets = &self.scene_targets;
+        let drawn = if view == View::Lit { &targets.light_target } else { &targets.color_target };
+        ctx.render_targets(&[drawn], Some(&targets.depth));
+        ctx.clear_target(drawn, [0.0, 0.0, 0.0, 1.0]);
         ctx.clear_depth(&self.scene_targets.depth, 1.0);
         ctx.viewport_at(x, y, w, h);
         ctx.rasterizer_state(&self.pipe.cull_back);
@@ -463,11 +479,16 @@ impl GpuRenderer {
             self.timer.mark(&self.ctx, 3);
         }
 
-        // 4. Anti-aliasing (or a copy) into the output.
+        // 4. Tone map: the light (and auto exposure's meter) into display colors.
+        if view == View::Lit {
+            self.tone_map(&camera.film, index, time, [x, y, w, h])?;
+        }
+
+        // 5. Anti-aliasing (or a copy) into the output.
         let fxaa = self.settings.antialias && view == View::Lit;
         self.post(if fxaa { Post::Fxaa } else { Post::Copy }, [x, y, w, h]);
 
-        // 5. Boxes (the viewport is still the pane's).
+        // 6. Boxes (the viewport is still the pane's).
         if self.settings.boxes {
             let overlay = crate::render::overlay::boxes(scene, &view_proj, time, w as usize, h as usize);
             self.draw_overlay(&overlay::vertices(&overlay, w as usize, h as usize))?;
@@ -567,6 +588,13 @@ impl GpuRenderer {
         )
     }
 
+    /// The last lit frame's light before the tone map, four halves a pixel
+    /// (as [`crate::render::Renderer::light`]). Waits for the card.
+    pub fn light(&mut self) -> Result<Vec<u64>, String> {
+        let t = &self.scene_targets;
+        targets::read_light(&self.device, &self.ctx, &t.light, t.width, t.height)
+    }
+
     /// Changes the picture size (the window was resized).
     pub fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
         let (w, h) = (width.max(1) as u32, height.max(1) as u32);
@@ -628,6 +656,28 @@ impl GpuRenderer {
         }
         self.ctx.index_buffer(&mesh.indices, FORMAT_R32_UINT);
         self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start);
+    }
+
+    /// The tone map pass over `area` (x, y, width, height): the light target
+    /// into the display colors with `film` (pane `index`'s auto exposure at `time`).
+    fn tone_map(&mut self, film: &crate::render::Film, index: usize, time: f32, area: [u32; 4]) -> Result<(), String> {
+        let [x, y, w, h] = area;
+        let (ctx, targets) = (&self.ctx, &self.scene_targets);
+        // The light is read from here on: it must not stay bound as a target.
+        ctx.render_targets(&[&targets.color_target], None);
+        let shader = self.tone.prepare(ctx, &self.pipe.frame, &targets.light_view, (film, index, time), (w, h))?;
+        ctx.viewport_at(x, y, w, h);
+        ctx.ps_shader_views(1, &[Some(&targets.light_view)]);
+        ctx.depth_state(&self.pipe.depth_off);
+        ctx.rasterizer_state(&self.pipe.cull_none);
+        ctx.input_layout(None);
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        ctx.vs_shader(&self.pipe.vs_full);
+        ctx.ps_shader(Some(shader));
+        ctx.draw(3, 0);
+        ctx.ps_shader_views(1, &[None]);
+        ctx.ps_shader_views(tone::STATE_SLOT, &[None]);
+        Ok(())
     }
 
     /// A pass over `area` (x, y, width, height) from a texture into the

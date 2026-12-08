@@ -1,15 +1,21 @@
-//! The textures a frame is drawn into: the scene's color and depth, the
-//! sun's shadow map, and the output (a window's swap chain or an offscreen
-//! texture), plus reading the output back as `0x00RRGGBB` pixels.
+//! The textures a frame is drawn into: the scene's light, its display
+//! colors and depth, the sun's shadow map, and the output (a window's swap
+//! chain or an offscreen texture), plus reading the output back as
+//! `0x00RRGGBB` pixels.
 
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::SwapChain;
 use std::ffi::c_void;
 
-/// The scene's color (8-bit, already tone-mapped, read by the post pass) and depth.
+/// The scene's light (RGBA16F: the lit pass draws here, the tone map reads
+/// it), its display colors (8-bit: the tone map or a debug view writes them,
+/// the post pass reads them) and depth.
 pub struct SceneTargets {
     pub width: u32,
     pub height: u32,
+    pub light: Texture2d,
+    pub light_target: RenderView,
+    pub light_view: ShaderView,
     pub color_target: RenderView,
     pub color_view: ShaderView,
     pub depth: DepthView,
@@ -17,17 +23,19 @@ pub struct SceneTargets {
 
 impl SceneTargets {
     pub fn new(device: &Device, width: u32, height: u32) -> Result<Self, String> {
-        let color = device.texture2d(
-            &texture(width, height, FORMAT_R8G8B8A8_UNORM, BIND_RENDER_TARGET | BIND_SHADER_RESOURCE),
-            None,
-        )?;
+        let both = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
+        let light = device.texture2d(&texture(width, height, FORMAT_R16G16B16A16_FLOAT, both), None)?;
+        let color = device.texture2d(&texture(width, height, FORMAT_R8G8B8A8_UNORM, both), None)?;
         let depth_texture = device.texture2d(&texture(width, height, FORMAT_D32_FLOAT, BIND_DEPTH_STENCIL), None)?;
         Ok(SceneTargets {
             width,
             height,
+            light_target: device.render_view(&light.0)?,
+            light_view: device.shader_view(&light.0, None)?,
             color_target: device.render_view(&color.0)?,
             color_view: device.shader_view(&color.0, None)?,
             depth: device.depth_view(&depth_texture.0, None)?,
+            light,
         })
     }
 }
@@ -127,6 +135,36 @@ pub fn read_pixels(
             std::slice::from_raw_parts(mapped.data.cast::<u8>().add(y * mapped.row_pitch as usize), width as usize * 4)
         };
         out.extend(row.chunks_exact(4).map(|p| ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | p[2] as u32));
+    }
+    ctx.unmap(&staging.0);
+    Ok(out)
+}
+
+/// Copies `source` (an RGBA16F texture of `width` x `height`) to the CPU as
+/// four halves a pixel (red in the low bits, as `render::half` packs them),
+/// row by row from the top. Waits for the GPU.
+pub fn read_light(
+    device: &Device,
+    ctx: &Context,
+    source: &Texture2d,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u64>, String> {
+    let desc = Texture2dDesc {
+        usage: USAGE_STAGING,
+        bind_flags: 0,
+        cpu_access_flags: CPU_ACCESS_READ,
+        ..texture(width, height, FORMAT_R16G16B16A16_FLOAT, 0)
+    };
+    let staging = device.texture2d(&desc, None)?;
+    ctx.copy_resource(&staging.0, &source.0);
+    let mapped = ctx.map(&staging.0, MAP_READ)?;
+    let mut out = Vec::with_capacity((width * height) as usize);
+    for y in 0..height as usize {
+        let row = unsafe {
+            std::slice::from_raw_parts(mapped.data.cast::<u8>().add(y * mapped.row_pitch as usize), width as usize * 8)
+        };
+        out.extend(row.chunks_exact(8).map(|p| u64::from_le_bytes(p.try_into().expect("8 bytes")) & 0xffff_ffff_ffff));
     }
     ctx.unmap(&staging.0);
     Ok(out)

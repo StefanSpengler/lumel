@@ -1,8 +1,10 @@
 //! Direct3D 11: constants and structs (values from the Windows 10 SDK's
 //! `d3d11.h`, `d3dcommon.h` and `dxgiformat.h`), device creation, and typed
 //! handles for what a device makes. The device's calls are in `device.rs`,
-//! the drawing calls in `context.rs`.
+//! the drawing calls in `context.rs`, compute shaders and the views they
+//! write in `compute.rs`.
 
+mod compute;
 mod context;
 mod device;
 
@@ -17,6 +19,8 @@ pub const FORMAT_UNKNOWN: u32 = 0;
 pub const FORMAT_R32G32B32A32_FLOAT: u32 = 2;
 pub const FORMAT_R32G32B32_FLOAT: u32 = 6;
 pub const FORMAT_R32G32_FLOAT: u32 = 16;
+/// Four float16 channels: the scene's light, before the tone map.
+pub const FORMAT_R16G16B16A16_FLOAT: u32 = 10;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 28;
 /// The same bytes, read as sRGB: shaders get linear light, converted before filtering.
 pub const FORMAT_R8G8B8A8_UNORM_SRGB: u32 = 29;
@@ -40,6 +44,7 @@ pub const BIND_CONSTANT_BUFFER: u32 = 0x4;
 pub const BIND_SHADER_RESOURCE: u32 = 0x8;
 pub const BIND_RENDER_TARGET: u32 = 0x20;
 pub const BIND_DEPTH_STENCIL: u32 = 0x40;
+pub const BIND_UNORDERED_ACCESS: u32 = 0x80;
 
 pub const CPU_ACCESS_WRITE: u32 = 0x10000;
 pub const CPU_ACCESS_READ: u32 = 0x20000;
@@ -76,6 +81,8 @@ pub const SRV_DIMENSION_BUFFER: u32 = 1;
 pub const SRV_DIMENSION_TEXTURE2D: u32 = 4;
 /// The union then holds (most detailed mip, mip levels, first layer, layers).
 pub const SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;
+/// A typed buffer written by a compute shader: the union holds (first element, element count, flags).
+pub const UAV_DIMENSION_BUFFER: u32 = 1;
 pub const DSV_DIMENSION_TEXTURE2D: u32 = 3;
 /// The union then holds (mip slice, first layer, layers).
 pub const DSV_DIMENSION_TEXTURE2DARRAY: u32 = 4;
@@ -146,6 +153,16 @@ pub struct ShaderViewDesc {
     pub format: u32,
     pub view_dimension: u32,
     pub union: [u32; 4],
+}
+
+/// `D3D11_UNORDERED_ACCESS_VIEW_DESC`; for a buffer the union holds
+/// (first element, element count, flags).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UnorderedViewDesc {
+    pub format: u32,
+    pub view_dimension: u32,
+    pub union: [u32; 3],
 }
 
 /// `D3D11_DEPTH_STENCIL_VIEW_DESC`; for a 2D texture the union holds the mip slice.
@@ -313,5 +330,7 @@ handles!(
     DepthState,
     RasterizerState,
     Sampler,
-    Query
+    Query,
+    ComputeShader,
+    UnorderedView
 );

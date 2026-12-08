@@ -1,0 +1,163 @@
+//! A camera's film on the graphics card against the CPU reference: exposure,
+//! each tone curve, white balance and auto exposure (snapping on the first
+//! frame, then adapting frame by frame) give the same picture within the
+//! few levels tests/gpu.rs allows, on the card and on WARP.
+
+#![cfg(windows)]
+
+use lumel::camera::Camera;
+use lumel::compare::compare;
+use lumel::demo::World;
+use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::render::{Auto, Curve, Film, RenderSettings, Renderer, View};
+use lumel::scene::Scene;
+
+const W: usize = 320;
+const H: usize = 180;
+
+fn settings() -> RenderSettings {
+    RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false }
+}
+
+fn open(software: bool) -> GpuRenderer {
+    let gpu = GpuRenderer::headless(W, H, settings(), GpuOptions { software, debug: false }).expect("a device opens");
+    if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
+        assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
+    }
+    gpu
+}
+
+fn camera(film: Film) -> Camera {
+    Camera { film, ..World::Demo.default_camera() }
+}
+
+fn auto() -> Film {
+    Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() }
+}
+
+/// The films to compare, each with a name.
+fn films() -> Vec<(&'static str, Film)> {
+    vec![
+        ("one stop up", Film { exposure: 1.0, ..Film::default() }),
+        ("two stops down", Film { exposure: -2.0, ..Film::default() }),
+        ("neutral", Film { curve: Curve::Neutral, ..Film::default() }),
+        ("none", Film { curve: Curve::None, ..Film::default() }),
+        ("tungsten", Film { white_balance: 3200.0, tint: 20.0, ..Film::default() }),
+        ("auto", auto()),
+        ("auto, half a stop over", Film { exposure: 0.5, ..auto() }),
+    ]
+}
+
+/// Share of pixels off by more than 3 levels, and the mean difference (as tests/gpu.rs).
+fn close(a: &[u32], b: &[u32], what: &str) {
+    let d = compare(a, b, W, 3);
+    let share = d.different as f64 / (W * H) as f64;
+    assert!(share <= 0.005 && d.mean <= 0.5, "{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+}
+
+fn check(software: bool) {
+    let scene = World::Demo.build(None);
+    let mut plain = Renderer::with_settings(W, H, settings());
+    plain.render(&scene, &camera(Film::default()), 1.0);
+    for (name, film) in films() {
+        let mut cpu = Renderer::with_settings(W, H, settings());
+        cpu.render(&scene, &camera(film), 1.0);
+        let mut gpu = open(software);
+        gpu.render(&scene, &camera(film), 1.0).expect("the frame draws");
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("{} {name}", gpu.adapter()));
+        let changed = compare(plain.pixels(), cpu.pixels(), W, 3).different;
+        assert!(changed > W * H / 10, "{name} changes the picture ({changed} pixels)");
+    }
+}
+
+#[test]
+fn every_film_matches_the_cpu_on_the_graphics_card() {
+    check(false);
+}
+
+#[test]
+fn every_film_matches_the_cpu_on_warp() {
+    check(true);
+}
+
+/// The demo with its sun and sky light turned down 16 times: walking into the dark.
+fn dark() -> Scene {
+    let mut scene = World::Demo.build(None);
+    scene.env.sun_color = scene.env.sun_color * (1.0 / 16.0);
+    scene.env.ambient = scene.env.ambient * (1.0 / 16.0);
+    scene
+}
+
+#[test]
+fn auto_exposure_adapts_the_same_way_on_both() {
+    let (lit, dark) = (World::Demo.build(None), dark());
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    let mut gpu = open(false);
+    let cam = camera(auto());
+    // Frame 0 snaps in the light; then it goes dark and brightens step by step.
+    let mut pictures = Vec::new();
+    for (frame, time) in [0.0f32, 1.0 / 60.0, 0.25, 0.5, 1.0, 3.0].into_iter().enumerate() {
+        let scene = if frame == 0 { &lit } else { &dark };
+        cpu.render(scene, &cam, time);
+        gpu.render(scene, &cam, time).expect("the frame draws");
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("frame {frame} at {time} s"));
+        pictures.push(cpu.pixels().to_vec());
+    }
+    let brightness = |p: &[u32]| p.iter().map(|&c| ((c >> 8) & 0xff) as u64).sum::<u64>();
+    let b: Vec<u64> = pictures.iter().map(|p| brightness(p)).collect();
+    assert!(b[1] < b[0] * 3 / 4, "going dark darkens the picture at first: {b:?}");
+    assert!(b.windows(2).skip(1).all(|w| w[1] > w[0]), "then it brightens every frame: {b:?}");
+    // A fresh renderer snaps: the same as the last frame only once adapted.
+    let mut fresh = Renderer::with_settings(W, H, settings());
+    fresh.render(&dark, &cam, 3.0);
+    close(fresh.pixels(), &pictures[5], "three seconds in, it has caught up with a fresh shot");
+}
+
+/// The light both renderers store before the tone map, channel by channel:
+/// how many halves are the same, one step above or below on the card, or further.
+fn half_steps(cpu: &[u64], card: &[u64]) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for (a, b) in cpu.iter().zip(card) {
+        for shift in [0, 16, 32] {
+            let (x, y) = (((a >> shift) & 0xffff) as i32, ((b >> shift) & 0xffff) as i32);
+            counts[match y - x {
+                0 => 0,
+                1 => 1,
+                -1 => 2,
+                _ => 3,
+            }] += 1;
+        }
+    }
+    counts
+}
+
+#[test]
+fn the_light_is_rounded_toward_zero_on_both() {
+    let scene = World::Demo.build(None);
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    cpu.render(&scene, &camera(Film::default()), 1.0);
+    for software in [false, true] {
+        let mut gpu = open(software);
+        gpu.render(&scene, &camera(Film::default()), 1.0).expect("the frame draws");
+        let [same, up, down, far] = half_steps(cpu.light(), &gpu.light().unwrap());
+        let total = (W * H * 3) as f64;
+        eprintln!("{}: same {same}, card one up {up}, one down {down}, further {far}", gpu.adapter());
+        // Shading differs in the last bits of a float32 now and then, both ways.
+        // Measured: 98% the same, under 1% a step either way. Rounding to
+        // nearest on one side only would put about half of them a step up there.
+        assert!(same as f64 >= 0.95 * total, "{}: only {same} of {total} halves match", gpu.adapter());
+        assert!((up.max(down) as f64) < 0.05 * total, "{}: {up} up, {down} down on the card", gpu.adapter());
+    }
+}
+
+#[test]
+fn the_debug_layer_reports_nothing_with_auto_exposure() {
+    let options = GpuOptions { software: false, debug: true };
+    let mut gpu = GpuRenderer::headless(W, H, settings(), options).expect("a device opens");
+    let scene = World::Demo.build(None);
+    for time in [0.0, 0.5, 1.0] {
+        gpu.render(&scene, &camera(auto()), time).expect("the frame draws");
+    }
+    gpu.pixels().unwrap();
+    assert_eq!(gpu.debug_messages(), Vec::<String>::new());
+}
