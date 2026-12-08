@@ -1,0 +1,39 @@
+# The behaviour column of ui-blocks.ui: a click and a right-click open the
+# popup (layer 10), a drag closes it, Escape and its own button close it.
+scene ui-blocks.scene
+
+# The mouse lines below are pixels of a 1920x1080 window.
+ui-size 1920 1080
+wait 1
+expect visible sheet
+expect hidden menu
+
+# A click on the pad runs its on click line.
+click sheet/acts/pad
+wait 1
+expect visible menu
+press escape
+wait 1
+expect hidden menu
+
+# Down on the pad, then moved with the button held: on drag hides the popup again.
+mouse 1400 600
+wait 1
+press click
+wait 1
+expect visible menu
+mouse 1460 612
+wait 1
+expect hidden menu
+press release
+wait 1
+
+# A right-click opens it; its own button closes it.
+mouse 1400 600
+wait 1
+press right-click
+wait 1
+expect visible menu
+click menu/close
+wait 1
+expect hidden menu

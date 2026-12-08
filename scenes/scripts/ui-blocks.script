@@ -1,0 +1,13 @@
+-- The values ui-blocks.ui shows: the bar fills 480 px over 4 seconds, then
+-- starts again, and the selected tab moves from Lit to Shadow after a second.
+
+function on_step()
+  set_value("fill", step() % 241 * 2)
+  if step() < 60 then
+    set_value("tab_lit", 1)
+    set_value("tab_shadow", 0)
+  else
+    set_value("tab_lit", 0)
+    set_value("tab_shadow", 1)
+  end
+end

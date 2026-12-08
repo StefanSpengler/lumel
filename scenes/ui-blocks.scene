@@ -1,0 +1,13 @@
+# Every UI building block on one screen (ui-blocks.ui): shapes, images,
+# icons, text, states, live values, mouse events and a popup layer.
+# scripts/ui-blocks.script fills the bar and picks a tab. A run: ui-blocks-run.txt.
+lumel scene 1
+start 0 1.6 8 0 -8
+ui ui-blocks.ui
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 16 1 16
+  color 0.3 0.45 0.32
+  script scripts/ui-blocks.script
