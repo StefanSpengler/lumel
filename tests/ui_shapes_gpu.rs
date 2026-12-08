@@ -115,6 +115,30 @@ fn gradients_match() {
 }
 
 #[test]
+fn images_match_stretched_fitted_sliced_and_tinted() {
+    // A 16x12 picture with every alpha somewhere and hard color steps.
+    let pixels: Vec<[u8; 4]> = (0..16 * 12)
+        .map(|i| {
+            let (x, y) = (i % 16, i / 16);
+            [(x * 16) as u8, (y * 21) as u8, if (x + y) % 2 == 0 { 255 } else { 0 }, ((x * 17 + y * 5) % 256) as u8]
+        })
+        .collect();
+    let dir = std::env::temp_dir().join(format!("lumel-ui-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.png");
+    std::fs::write(&file, lumel::png::encode_rgba(16, 12, &pixels)).unwrap();
+    let f = file.to_string_lossy().replace('\\', "/");
+    let body = format!(
+        "image s/a\n  file {f}\n  width 300\n  radius 40\n  tint 1 0.8 0.6 0.9\nimage s/b\n  file {f}\n  width 410\n  \
+         fit contain\n  color 0.2 0.2 0.2\nimage s/c\n  file {f}\n  width 300\n  slice 3 4\n  fit stretch\n\
+         image s/d\n  file {f}\n  width 200\n  fit cover\n  radius 100\n"
+    );
+    let frame = frame(&body);
+    let _ = std::fs::remove_dir_all(&dir);
+    check("images", &frame);
+}
+
+#[test]
 fn opacity_and_rounded_clips_match_with_text_inside() {
     check(
         "groups",

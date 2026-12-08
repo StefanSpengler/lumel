@@ -62,6 +62,24 @@ fn bad_look_lines_say_what_and_how_to_fix_it() {
     assert!(problems.iter().any(|p| p.kind == "gradient_stops"), "{problems:?}");
 }
 
+#[test]
+fn a_code_point_in_a_label_is_that_glyph_and_a_bad_one_is_an_error() {
+    use crate::ui::props::characters;
+    assert_eq!(characters("{U+2713} Saved {U+1F600}{score}"), "\u{2713} Saved \u{1F600}{score}");
+    assert_eq!(characters("{U+zz} {U+"), "{U+zz} {U+", "not a code point: as written");
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  font f\n  shown\ntext s/t\n  label \"{U+41}{U+D800}\"\n";
+    let (_, problems) = parse(text);
+    assert!(problems.iter().any(|p| p.kind == "bad_character" && p.line == 7), "{problems:?}");
+    // The glyph is laid out like any letter: "{U+41}" draws exactly as "A".
+    let ui = |label: &str| {
+        let (file, _) = parse(&text.replace("{U+41}{U+D800}", label));
+        let ui = Ui::build(&[("t.ui".into(), file)]);
+        let laid = crate::ui::layout(&ui, &UiState::start(&ui), (640, 360), &Values::default());
+        laid[1].text.clone()
+    };
+    assert_eq!(ui("{U+41}"), ui("A"));
+}
+
 fn frame_of(text: &str) -> crate::ui::Frame {
     let (file, problems) = parse(text);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");

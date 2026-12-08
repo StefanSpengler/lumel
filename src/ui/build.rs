@@ -31,8 +31,8 @@ pub struct Ui {
     pub sounds: Vec<(usize, crate::audio::CueLine)>,
     /// Text laid out so far: a label lays out once per change, not per frame.
     pub blocks: super::text_adapter::Blocks,
-    /// Every image of the files, packed in one texture (`images.rs`).
-    pub atlas: std::sync::Arc<super::shape::Atlas>,
+    /// Every image of the files and every icon drawn, packed in one texture (`images.rs`).
+    pub images: super::images::Images,
 }
 
 /// One element, its looks resolved.
@@ -75,6 +75,8 @@ pub struct Node {
     pub focus_sound: Option<String>,
     /// Corners, borders, shadows, gradient, opacity, clip and image lines.
     pub look: Look,
+    /// An image's picture in [`Ui::images`] (x, y, width, height), if its file reads.
+    pub picture: Option<[u32; 4]>,
     /// Text lines: room per line and after each letter (inherited), wrapping, most lines, `...`.
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
@@ -178,7 +180,7 @@ impl Ui {
                     size: get(&|p| if let Prop::Size(v) = p { Some(*v) } else { None })
                         .or(up.map(|n| n.size))
                         .unwrap_or(DEFAULT_SIZE),
-                    label: e.get(|p| if let Prop::Label(l) = p { Some(l.clone()) } else { None }),
+                    label: e.get(|p| if let Prop::Label(l) = p { Some(super::props::characters(l)) } else { None }),
                     press: e
                         .props
                         .iter()
@@ -187,6 +189,10 @@ impl Ui {
                     neighbours: [None; 4],
                     press_sound: e.get(|p| if let Prop::PressSound(c) = p { Some(c.clone()) } else { None }),
                     focus_sound: e.get(|p| if let Prop::FocusSound(c) = p { Some(c.clone()) } else { None }),
+                    picture: e.get(|p| if let Prop::File(f) = p { Some(f.clone()) } else { None }).and_then(|f| {
+                        let full = dir.join(&f);
+                        ui.images.place(&full.to_string_lossy(), || super::images::read_png(&full))
+                    }),
                     look: e.props.iter().fold(Look::default(), |mut look, p| {
                         look.apply(&p.value);
                         look
@@ -316,6 +322,16 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
                     fix: "put the .png there (relative to this UI file) or fix the path".into(),
                     error: false,
                 }),
+                Prop::File(path) if super::images::read_png(&dir.join(path)).is_none() => out.push(Problem {
+                    line: p.line,
+                    kind: "broken_image",
+                    what: format!(
+                        "the image {path} is not a PNG this reader takes (up to 2048 wide), so '{}' draws as its color",
+                        e.path
+                    ),
+                    fix: "save it as a .png at most 2048 pixels on a side".into(),
+                    error: false,
+                }),
                 Prop::Press(Action::Scene(path)) | Prop::Back(Action::Scene(path)) if !dir.join(path).is_file() => out
                     .push(Problem {
                         line: p.line,
@@ -359,6 +375,10 @@ pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::s
         for p in file.elements.iter().flat_map(|e| &e.props) {
             if let Prop::Press(Action::Scene(to)) | Prop::Back(Action::Scene(to)) = &p.value {
                 scenes.insert((format!("{path} {to}"), ui_dir.join(to)));
+            }
+            // Pictures draw and size what they are in: a UI with none hashes as before.
+            if let Prop::File(f) = &p.value {
+                sounds.insert((format!("{path} image {f}"), ui_dir.join(f)));
             }
         }
     }

@@ -136,6 +136,7 @@ mod build;
 mod draw;
 mod emit;
 pub mod help;
+pub mod images;
 mod layout;
 pub mod look;
 mod parse;

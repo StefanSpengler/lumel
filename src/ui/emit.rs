@@ -13,6 +13,7 @@
 //! is the file's, as it always was.
 
 use super::draw::{rgba8, Frame, Part, Quad, Text, BUTTON, FOCUSED, FOCUSED_TEXT, IMAGE, TEXT};
+use super::images;
 use super::layout::Laid;
 use super::shape::{Paint, RoundBox, Shape, ShapeKind, SUB};
 use super::state::UiState;
@@ -41,7 +42,7 @@ struct Emit<'a> {
 
 /// What every shown screen draws, from a layout of `ui` (see [`Frame`]).
 pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
-    let mut out = Frame { atlas: ui.atlas.clone(), ..Frame::default() };
+    let mut out = Frame::default();
     let mut emit = Emit { ui, laid, focused: state.focused(ui), done: vec![false; ui.nodes.len()] };
     for &screen in &state.stack {
         for i in 0..ui.nodes.len() {
@@ -50,6 +51,8 @@ pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
             }
         }
     }
+    // Taken last: drawing may have placed new icons.
+    out.atlas = ui.images.atlas();
     out
 }
 
@@ -120,6 +123,7 @@ impl Emit<'_> {
         let fill = match (node.kind, is_focused) {
             (Kind::Button, true) => Some(node.focus_color.unwrap_or(FOCUSED)),
             (Kind::Button, false) => Some(node.color.unwrap_or(BUTTON)),
+            (Kind::Image, _) if node.picture.is_some() => node.color,
             (Kind::Image, _) => Some(node.color.unwrap_or(IMAGE)),
             _ => node.color,
         };
@@ -134,6 +138,15 @@ impl Emit<'_> {
             false => {
                 let solid = !(is_focused && node.focus_color.is_some());
                 self.shapes(i, fill, solid, clip, out)
+            }
+        }
+        if let Some(at_atlas) = node.picture {
+            let look = &node.look;
+            let size = (at_atlas[2], at_atlas[3]);
+            if let Some((area, columns, rows)) = images::maps(at.rect, size, look.fit, look.slice, at.scale, clip) {
+                let element = RoundBox::from_px(at.rect.map(|v| v as f32), look.radius.map(|r| r * at.scale));
+                let paint = Paint::Image { at: at_atlas, columns, rows, tint: rgba8(look.tint) };
+                out.shape(Shape::new(ShapeKind::Fill, area, element, paint));
             }
         }
         if let Some(text) = at.text.as_deref().filter(|t| !t.trim().is_empty()) {

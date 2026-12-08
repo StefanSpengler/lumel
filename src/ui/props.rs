@@ -180,7 +180,12 @@ fn label(text: &str) -> Result<String, Bad> {
         };
         let value = &rest[open + 1..open + close];
         let named = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if !VALUES.contains(&value) && !named {
+        if let Some(hex) = value.strip_prefix("U+") {
+            if code_point(hex).is_none() {
+                let what = format!("'{{{value}}}' in \"{text}\" is not a character");
+                return Err(bad("bad_character", what, "write a code point in hex, like {U+E037} or {U+2713}"));
+            }
+        } else if !VALUES.contains(&value) && !named {
             let what = format!("unknown value '{{{value}}}' in \"{text}\"");
             let fix = format!("use one of: {{{}}}, or a name a script sets with set_value", VALUES.join("}, {"));
             return Err(bad("unknown_value", what, fix));
@@ -191,6 +196,27 @@ fn label(text: &str) -> Result<String, Bad> {
         return Err(bad("syntax", format!("'}}' in \"{text}\" has no '{{' before it"), "remove it"));
     }
     Ok(text.to_string())
+}
+
+/// The character with code point `hex` (1 to 6 hex digits), if there is one.
+pub(super) fn code_point(hex: &str) -> Option<char> {
+    let ok = (1..=6).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then(|| u32::from_str_radix(hex, 16).ok()).flatten().and_then(char::from_u32)
+}
+
+/// A label with every `{U+HEX}` turned into its character (any glyph of any font: icons).
+pub(super) fn characters(label: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(label.len()), label);
+    while let Some(open) = rest.find("{U+") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 3..];
+        match after.split_once('}').and_then(|(hex, tail)| code_point(hex).map(|c| (c, tail))) {
+            Some((c, tail)) => (out.push(c), rest = tail),
+            None => (out.push_str("{U+"), rest = after),
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A command action (`control::command`).

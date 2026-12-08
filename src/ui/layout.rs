@@ -141,7 +141,10 @@ impl Pass<'_> {
             Kind::Text | Kind::Button => {
                 self.text(node, true).map_or((0.0, 0.0), |(_, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
             }
-            Kind::Image => (IMAGE_SIZE, IMAGE_SIZE),
+            Kind::Image => match node.picture {
+                Some([_, _, w, h]) => (w as f32, h as f32),
+                None => (IMAGE_SIZE, IMAGE_SIZE),
+            },
             Kind::Screen | Kind::Panel => {
                 let column = node.layout == Direction::Column;
                 let sizes: Vec<(f32, f32)> = node

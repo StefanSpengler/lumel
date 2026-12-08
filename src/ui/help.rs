@@ -32,7 +32,12 @@ pub const FILE: Section = Section {
         line("panel", "panel SCREEN/.../NAME", "a box that lays out its children", "panel menu/box"),
         line("text", "text SCREEN/.../NAME", "a line of text", "text menu/heading"),
         line("button", "button SCREEN/.../NAME", "a text that can be focused and pressed", "button menu/list/go"),
-        line("image", "image SCREEN/.../NAME", "a picture (drawn as its color for now)", "image menu/picture"),
+        line(
+            "image",
+            "image SCREEN/.../NAME",
+            "a PNG picture (its file line; drawn as its color if the file doesn't read)",
+            "image menu/picture",
+        ),
     ],
 };
 
@@ -295,6 +300,13 @@ pub const VALUES: Section = Section {
         line("fps", "{fps}", "the window's frame rate (0 in headless commands; sized as 3 digits)", "label \"{fps}\""),
         line("text_size", "{text_size}", "the text size setting, like 125%", "label \"{text_size}\""),
         line(
+            "U+HEX",
+            "{U+HEX}",
+            "the character with that code point in the label's font: any glyph, like an icon font's (sized and \
+             colored like the text)",
+            "label \"{U+2713} Saved\"",
+        ),
+        line(
             "NAME",
             "{NAME}",
             "a value a script set with set_value(\"NAME\", ...) (shown as {NAME} until it is set)",
@@ -334,6 +346,7 @@ mod tests {
         same_words("actions", &keys(&ACTIONS), &arms(include_str!("props.rs"), "action"));
         let mut values = strings(&crate::ui::VALUES);
         values.push("NAME".into()); // a script's set_value
+        values.push("U+HEX".into()); // a character by code point
         same_words("values", &keys(&VALUES), &values);
     }
 
