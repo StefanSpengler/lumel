@@ -17,7 +17,6 @@
 //! keeps its map (`render::zone_keep`).
 
 use super::constants::{bytes_of, flat, FrameConstants};
-use super::sun_layer::GpuLayer;
 use crate::render::cascades::{Cascade, Zones, MAX_CASCADES};
 use crate::sys::d3d11::*;
 
@@ -58,24 +57,20 @@ impl SunConstants {
 struct GridConstants {
     /// Whole texels from the anchor to the map's corner, texels along its side, unused.
     grid: [f32; 4],
-    /// For `ps_depth_copy`: added to a texel's place, the source slice, unused.
-    copy: [i32; 4],
 }
 
 pub struct GpuSunShadows {
     pub size: u32,
-    pub(super) texture: Texture2d,
     slices: Vec<DepthView>,
     pub view: ShaderView,
     pub constants: Buffer,
     grid: Buffer,
-    /// Per zone, its layer of still casters if it keeps one (`sun_layer`).
-    pub(super) layers: [Option<GpuLayer>; MAX_CASCADES],
 }
 
-/// A depth texture array of `count` slices, `size` texels square.
-pub(super) fn depth_desc(size: u32, count: u32) -> Texture2dDesc {
-    Texture2dDesc {
+/// A depth texture array of `count` slices, `size` texels square: a view
+/// to draw into per slice, and one to read them all.
+fn depth_array(device: &Device, size: u32, count: u32) -> Result<(Vec<DepthView>, ShaderView), String> {
+    let desc = Texture2dDesc {
         width: size,
         height: size,
         mip_levels: 1,
@@ -86,13 +81,8 @@ pub(super) fn depth_desc(size: u32, count: u32) -> Texture2dDesc {
         bind_flags: BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE,
         cpu_access_flags: 0,
         misc_flags: 0,
-    }
-}
-
-/// A depth texture array ([`depth_desc`]): the texture, a view to draw into
-/// per slice, and one to read them all.
-pub(super) fn depth_array(device: &Device, size: u32, count: u32) -> Result<DepthArray, String> {
-    let tex = device.texture2d(&depth_desc(size, count), None)?;
+    };
+    let tex = device.texture2d(&desc, None)?;
     let slices = (0..count)
         .map(|layer| {
             let dsv = DepthViewDesc {
@@ -109,20 +99,12 @@ pub(super) fn depth_array(device: &Device, size: u32, count: u32) -> Result<Dept
         view_dimension: SRV_DIMENSION_TEXTURE2DARRAY,
         union: [0, 1, 0, count],
     };
-    let view = device.shader_view(&tex.0, Some(&srv))?;
-    Ok(DepthArray { texture: tex, slices, view })
-}
-
-/// What [`depth_array`] makes.
-pub(super) struct DepthArray {
-    pub texture: Texture2d,
-    pub slices: Vec<DepthView>,
-    pub view: ShaderView,
+    Ok((slices, device.shader_view(&tex.0, Some(&srv))?))
 }
 
 impl GpuSunShadows {
     pub fn new(device: &Device, size: u32) -> Result<Self, String> {
-        let DepthArray { texture, slices, view } = depth_array(device, size, MAX_CASCADES as u32)?;
+        let (slices, view) = depth_array(device, size, MAX_CASCADES as u32)?;
         let buffer = |bytes: usize| {
             let desc = BufferDesc {
                 byte_width: bytes as u32,
@@ -135,12 +117,10 @@ impl GpuSunShadows {
         };
         Ok(GpuSunShadows {
             size,
-            texture,
             slices,
             view,
             constants: buffer(std::mem::size_of::<SunConstants>())?,
             grid: buffer(std::mem::size_of::<GridConstants>())?,
-            layers: Default::default(),
         })
     }
 
@@ -149,17 +129,10 @@ impl GpuSunShadows {
         ctx.write_buffer(&self.constants, bytes_of(&SunConstants::new(zones)))
     }
 
-    /// Uploads zone `c`'s grid numbers, and for a depth copy the shift and source slice.
-    pub(super) fn write_grid(&self, ctx: &Context, c: &Cascade, shift: [i32; 2], slice: usize) -> Result<(), String> {
+    /// Uploads zone `c`'s grid numbers.
+    fn write_grid(&self, ctx: &Context, c: &Cascade) -> Result<(), String> {
         let o = c.grid.offset();
-        let grid =
-            GridConstants { grid: [o[0], o[1], c.size as f32, 0.0], copy: [shift[0], shift[1], slice as i32, 0] };
-        ctx.write_buffer(&self.grid, bytes_of(&grid))
-    }
-
-    /// The grid's numbers (b6).
-    pub(super) fn grid(&self) -> &Buffer {
-        &self.grid
+        ctx.write_buffer(&self.grid, bytes_of(&GridConstants { grid: [o[0], o[1], c.size as f32, 0.0] }))
     }
 
     /// Zone `i`'s depth view.
@@ -170,14 +143,12 @@ impl GpuSunShadows {
 
 impl super::GpuRenderer {
     /// Step 1 of a pane: the sun's zones that `redraw` names, each into its
-    /// slice: the casters `instances` picked for it, through its grid, or for
-    /// zones `layered` its layer and the moving ones (`sun_layer`). The
-    /// frame's constants `frame` go back after.
+    /// slice: the casters `instances` picked for it, through its grid (the
+    /// frame's constants `frame` go back after).
     pub(super) fn draw_sun_zones(
         &self,
         z: &Zones,
         redraw: &[bool; MAX_CASCADES],
-        layered: &[bool; MAX_CASCADES],
         frame: &FrameConstants,
     ) -> Result<(), String> {
         let (ctx, Some(sun)) = (&self.ctx, &self.sun) else { return Ok(()) };
@@ -191,11 +162,7 @@ impl super::GpuRenderer {
             ctx.viewport(c.size as u32, c.size as u32);
             let constants = FrameConstants { light_vp: flat(&c.grid.drawing(&z.sun_view)), ..*frame };
             ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
-            sun.write_grid(ctx, c, [0, 0], 0)?;
-            if layered[i] {
-                self.draw_layer_zone(sun, z, i)?;
-                continue;
-            }
+            sun.write_grid(ctx, c)?;
             ctx.render_targets(&[], Some(sun.slice(i)));
             ctx.clear_depth(sun.slice(i), 1.0);
             self.instances.shadow[i].iter().for_each(|b| self.draw_batch(b));
@@ -213,6 +180,6 @@ mod tests {
     fn the_constants_match_the_hlsl_buffers() {
         // Four matrices, eight float4 rows of zone numbers, one of fade numbers.
         assert_eq!(std::mem::size_of::<SunConstants>(), 4 * 64 + 9 * 16);
-        assert_eq!(std::mem::size_of::<GridConstants>(), 2 * 16);
+        assert_eq!(std::mem::size_of::<GridConstants>(), 16);
     }
 }

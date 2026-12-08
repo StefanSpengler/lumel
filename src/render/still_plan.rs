@@ -1,7 +1,8 @@
 //! The shadow cache's plan: per sun zone, a layer holding the depth of the
 //! casters that hold still (`still`), kept between frames, so a frame draws
-//! only the moving casters over it. Both renderers follow the same plan
-//! (the CPU in `still_layer`, the card in `gpu::sun_shadows`).
+//! only the moving casters over it (`still_layer`). The CPU renderer only:
+//! the graphics card draws every caster each frame (well under a
+//! millisecond there; layers on the card measured slower), the same values.
 //!
 //! A layer covers the zone's map, stored by place on the sun's grid
 //! (texel X at column X mod the map's side, rows alike), so when the map
@@ -24,7 +25,8 @@
 //! Memory: a layer is the map's size again (4 bytes a texel: 16 MiB at 2048).
 //! `shadow-cache` (megabytes) caps it: zones keep a layer nearest first
 //! while their layers fit; the others draw every caster every frame, as
-//! without the cache. Either way the pixels are the same.
+//! without the cache. Either way the pixels are the same. With several
+//! cameras (panes) no zone keeps a layer: each camera's zones lie apart.
 
 use super::cascades::{Cascade, Zones, MAX_CASCADES};
 use super::still::Still;

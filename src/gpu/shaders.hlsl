@@ -539,11 +539,9 @@ float4 vs_shadow(SceneIn i, Instance o) : SV_Position {
 
 // render/sun_grid.rs: a sun zone's casters on the sun's fixed grid. light_vp
 // gives texels from the grid's anchor and depth 0 to 1; each corner snaps to
-// 1/256 of a texel and moves by whole texels onto the map, so a layer kept
-// from earlier frames (render/still_plan.rs) holds what drawing it now would.
+// 1/256 of a texel and moves by whole texels onto the map, as the CPU's.
 cbuffer SunGrid : register(b6) {
     float4 grid;       // x, y: whole texels from the anchor to the map's corner; z: texels along its side
-    int4 grid_copy;    // ps_depth_copy: x, y: added to a texel's place (wrapping at the side); z: the source slice
 };
 
 float4 vs_sun_shadow(SceneIn i, Instance o) : SV_Position {
@@ -551,13 +549,6 @@ float4 vs_sun_shadow(SceneIn i, Instance o) : SV_Position {
     float2 s = round(g.xy * 256.0) / 256.0 - grid.xy;
     float k = 2.0 / grid.z;
     return float4(s.x * k - 1.0, 1.0 - s.y * k, g.z, 1.0);
-}
-
-// Copies depth: texel (x, y) takes texel ((x, y) + grid_copy.xy) mod the side of slice grid_copy.z of t0.
-float ps_depth_copy(float4 pos : SV_Position) : SV_Depth {
-    int side = (int)grid.z;
-    int2 p = ((int2)pos.xy + grid_copy.xy) % side;
-    return shadow_maps.Load(int4(p, grid_copy.z, 0));
 }
 
 Material material_of(SceneOut i) {

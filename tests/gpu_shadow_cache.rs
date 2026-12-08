@@ -1,8 +1,9 @@
-//! The shadow cache on the graphics card (`gpu::sun_layer`): frame after
-//! frame, with the camera moving the zones' maps, casters moving, stopping,
-//! added and removed, the sun turning, settings changing and another scene
-//! loaded, a renderer drawing still casters from its layers gives the
-//! pixels of one with the cache off, and matches the CPU's.
+//! The CPU's shadow cache (`render::still_plan`) against the graphics card,
+//! which draws every caster each frame (its shadow pass takes well under a
+//! millisecond, and layers measured slower there): frame after frame, with
+//! the camera moving the zones' maps, casters moving, stopping, added and
+//! removed, the sun turning, settings changing and another scene loaded,
+//! the two pictures match.
 
 #![cfg(windows)]
 
@@ -16,16 +17,11 @@ use lumel::scene::{Material, Object, Scene};
 
 const W: usize = 320;
 const H: usize = 180;
-const STEPS: usize = 60;
 /// Where the movers start in the city's objects.
 const MOVERS: usize = 1;
 
 fn settings(view: View) -> RenderSettings {
     RenderSettings { shadows: true, antialias: true, threads: 4, view, boxes: false }
-}
-
-fn open(view: View, software: bool) -> GpuRenderer {
-    GpuRenderer::headless(W, H, settings(view), GpuOptions { software, debug: false }).expect("a device opens")
 }
 
 /// Boxes of many sizes over a floor (small maps, so the camera crosses many
@@ -86,91 +82,17 @@ fn story(step: usize, scene: &mut Scene) -> Camera {
     camera
 }
 
-/// Runs the story on `cached` (the cache on) and `off`, handing each step's pictures to `check`.
-fn run(mut check: impl FnMut(usize, &Scene, &Camera, f32)) {
+#[test]
+fn the_cpus_cached_frames_match_the_card() {
+    let options = GpuOptions { software: false, debug: false };
+    let mut gpu = GpuRenderer::headless(W, H, settings(View::Shadow), options).expect("a device opens");
+    let mut cpu = Renderer::with_settings(W, H, settings(View::Shadow));
     let mut scene = city(7);
-    for step in 0..STEPS {
-        let camera = story(step, &mut scene);
-        check(step, &scene, &camera, step as f32 / 60.0);
-    }
-}
-
-fn same_as_cache_off(software: bool) {
-    for view in [View::Shadow, View::Lit] {
-        let (mut cached, mut off) = (open(view, software), open(view, software));
-        run(|step, scene, camera, time| {
-            cached.render(scene, camera, time).unwrap();
-            let mut plain = scene.clone();
-            plain.env.shadow_cache = 0.0;
-            off.render(&plain, camera, time).unwrap();
-            let (a, b) = (cached.pixels().unwrap(), off.pixels().unwrap());
-            let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count();
-            // WARP's depth is not quite the same bits wherever a triangle
-            // lies on the map (D3D11 does not promise it): now and then a few
-            // pixels of a step. The card here: none.
-            let most = if software { 16 } else { 0 };
-            assert!(differ <= most, "{} {view:?} step {step}: the cache changed {differ} pixels", cached.adapter());
-        });
-    }
-}
-
-#[test]
-fn cached_frames_are_the_pixels_of_the_cache_off_on_the_graphics_card() {
-    same_as_cache_off(false);
-}
-
-#[test]
-fn cached_frames_are_the_pixels_of_the_cache_off_on_warp() {
-    same_as_cache_off(true);
-}
-
-/// The zones' maps themselves, every step: with culling off (culling leaves
-/// out moving casters no lookup needs, a different set from the still ones
-/// a layer keeps) the cache's maps are those of drawing every caster.
-fn same_maps_as_cache_off(software: bool) {
-    let (mut cached, mut off) = (open(View::Lit, software), open(View::Lit, software));
-    cached.set_culling(false);
-    off.set_culling(false);
-    let mut texels = 0;
-    run(|step, scene, camera, time| {
-        cached.render(scene, camera, time).unwrap();
-        let mut plain = scene.clone();
-        plain.env.shadow_cache = 0.0;
-        off.render(&plain, camera, time).unwrap();
-        let (a, b) = (cached.sun_map_bits().unwrap(), off.sun_map_bits().unwrap());
-        for (zone, (a, b)) in a.iter().zip(&b).enumerate() {
-            // Depths are positive floats, so their bits count steps (ulps) apart.
-            let apart = |most: i64| a.iter().zip(b).filter(|(x, y)| (**x as i64 - **y as i64).abs() > most).count();
-            // The card's depth for a triangle moved by whole texels is not
-            // quite the same bits (D3D11 does not promise it), so neither is
-            // a fresh map from frame to frame: measured within 1 step on an
-            // RTX 3060 Ti; on WARP within 1000, but for at most a texel a
-            // zone now and then (its clipping). Stale texels are far more.
-            let far = if software { (apart(1000), 4) } else { (apart(1), 0) };
-            assert!(far.0 <= far.1, "{} step {step} zone {zone}: {} texels apart", cached.adapter(), far.0);
-            texels += a.iter().filter(|&&d| d != 1.0f32.to_bits()).count();
-        }
-    });
-    assert!(texels > 0, "casters were drawn");
-}
-
-#[test]
-fn cached_maps_are_those_of_the_cache_off_on_the_graphics_card() {
-    same_maps_as_cache_off(false);
-}
-
-#[test]
-fn cached_maps_are_those_of_the_cache_off_on_warp() {
-    same_maps_as_cache_off(true);
-}
-
-#[test]
-fn cached_frames_match_the_cpu() {
-    let (mut gpu, mut cpu) = (open(View::Shadow, false), Renderer::with_settings(W, H, settings(View::Shadow)));
-    run(|step, scene, camera, time| {
-        gpu.render(scene, camera, time).unwrap();
-        cpu.render(scene, camera, time);
+    for step in 0..60 {
+        let (camera, time) = (story(step, &mut scene), step as f32 / 60.0);
+        gpu.render(&scene, &camera, time).unwrap();
+        cpu.render(&scene, &camera, time);
         let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
         assert!(d.different as f64 / (W * H) as f64 <= 0.005 && d.mean <= 0.5, "step {step}: {d:?}");
-    });
+    }
 }

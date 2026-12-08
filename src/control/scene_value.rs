@@ -149,9 +149,10 @@ const INFO: [Info; 21] = [
         "shadow-cache",
         &[(0.0, 4096.0)],
         "shadow-cache MB",
-        "memory, in megabytes, that keeps the shadow depth of objects that hold still, so each frame draws only \
-         what moves: a zone takes its map's size again (16 at 2048), nearest zone first while they fit; the rest \
-         draw everything every frame; the same shadows either way (default 64; 0: off)",
+        "memory, in megabytes, the CPU renderer keeps the shadow depth of objects that hold still in, so each \
+         frame draws only what moves: a zone takes its map's size again (16 at 2048), nearest zone first while \
+         they fit; the rest draw everything every frame; the same shadows either way; the graphics card always \
+         draws everything, faster there (default 64; 0: off)",
     ),
     info(
         "ambient-color",

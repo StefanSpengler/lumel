@@ -92,8 +92,6 @@
 //!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
 //! - `sun_shadows.rs`: GpuSunShadows: the sun's zones as one depth texture
 //!   array (t0) and their numbers (b5), made again when the resolution changes
-//! - `sun_layer.rs`: the shadow cache on the card: each zone's layer of
-//!   still casters' depth (`render::still_plan`), copied in by place
 //! - `spot_shadows.rs`: GpuSpotShadows: the spot shadow tiles as one depth
 //!   texture array (t24) and their matrices (b2), slices drawn again by key
 //! - `targets.rs`: SceneTargets (light RGBA16F, colors, depth),
@@ -143,7 +141,6 @@ mod overlay;
 mod particles;
 mod pipeline;
 mod spot_shadows;
-mod sun_layer;
 mod sun_shadows;
 mod targets;
 mod text;
@@ -189,9 +186,6 @@ pub struct GpuRenderer {
     sun: Option<sun_shadows::GpuSunShadows>,
     /// What each zone's slice was drawn as, for zones that keep it (`render::zone_keep`).
     kept: crate::render::zone_keep::Kept,
-    /// The shadow cache's plan and each object's model matrix for it (`sun_layer.rs`).
-    still: crate::render::still_plan::Cache,
-    models: Vec<crate::math::Mat4>,
     output: Option<Output>,
     meshes: Meshes,
     instances: Instances,
@@ -265,8 +259,6 @@ impl GpuRenderer {
             scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
             sun: None,
             kept: Default::default(),
-            still: Default::default(),
-            models: Vec::new(),
             output: Some(output(&device)?),
             timer: Timer::new(&device)?,
             meshes: Meshes::default(),
@@ -420,11 +412,6 @@ impl GpuRenderer {
             }
             redraw = self.kept.plan(z, scene.env.step);
         }
-        // Zones that draw from a layer of still casters (`sun_layer.rs`).
-        let layered = match &zones {
-            Some(z) => self.plan_still(scene, z, &redraw, time)?,
-            None => [false; crate::render::cascades::MAX_CASCADES],
-        };
         // The spot tiles are drawn once a frame, in the first pane.
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
         let view = self.settings.view;
@@ -441,7 +428,6 @@ impl GpuRenderer {
             spots: &spots,
             see: &self.see_order,
             lit: view == View::Lit,
-            still: zones.as_ref().map(|_| (&self.still, layered)),
         };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
@@ -481,7 +467,7 @@ impl GpuRenderer {
         // 1. The sun's zones, each through its matrix into its slice (the
         // frame's constants go back after).
         if let Some(z) = &zones {
-            self.draw_sun_zones(z, &redraw, &layered, &frame)?;
+            self.draw_sun_zones(z, &redraw, &frame)?;
         }
         if first {
             self.timer.mark(&self.ctx, 1);
