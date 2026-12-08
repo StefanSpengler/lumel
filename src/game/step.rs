@@ -218,15 +218,22 @@ impl Game {
             let alive = s.alive.iter().copied().filter(|&c| self.get(c).is_some()).chain([id]).collect();
             self.spawner_mut(spawner).alive = alive;
         }
-        self.drain();
-        self.remove_doomed(Vec::new(), player);
-        self.step_physics(player, time);
-        if !self.rules.linked.is_empty() {
-            self.place_children();
+        // Without rules, nothing more to do unless a command destroyed, attached or started a blend.
+        let r = &self.rules;
+        let ruled = r.listening || !r.doomed.is_empty() || !r.linked.is_empty() || !r.tweens.is_empty();
+        if ruled {
+            self.drain();
+            self.remove_doomed(Vec::new(), player);
         }
-        self.carry_rider(ride, player);
-        self.end_rules();
-        events.append(&mut self.rules.report);
+        self.step_physics(player, time);
+        if ruled {
+            if !self.rules.linked.is_empty() {
+                self.place_children();
+            }
+            self.carry_rider(ride, player);
+            self.end_rules();
+            events.append(&mut self.rules.report);
+        }
         if kill {
             player.camera = self.start;
             // A walking body starts again too, standing still.

@@ -72,12 +72,13 @@ impl Solids {
         bodies
     }
 
-    /// Adds a solid made after the start (a spawned copy), replacing what
-    /// was added for its slot before.
+    /// Adds a solid made after the start (a spawned copy, or one a command
+    /// moved), replacing what was added for its slot before. The added ones
+    /// are kept by slot, so finding one is quick when many move each step.
     pub fn add(&mut self, slot: u32, reach: Aabb) {
-        match self.extra.iter_mut().find(|(s, _)| *s == slot) {
-            Some(entry) => entry.1 = reach,
-            None => self.extra.push((slot, reach)),
+        match self.extra.binary_search_by_key(&slot, |(s, _)| *s) {
+            Ok(i) => self.extra[i].1 = reach,
+            Err(i) => self.extra.insert(i, (slot, reach)),
         }
     }
 
