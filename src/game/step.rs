@@ -68,6 +68,10 @@ pub enum Event {
     Log(String),
     /// A script stopped with an error: "FILE:LINE: what (in FUNCTION)".
     ScriptError(String),
+    /// Another scene replaced this one: "FROM -> TO" (`switch.rs`).
+    Scene(String),
+    /// A save was written or loaded: "saved SLOT", "loaded SLOT (version N): NAME=VALUE..." (`saving.rs`).
+    Save(String),
 }
 
 impl Event {
@@ -91,6 +95,8 @@ impl std::fmt::Display for Event {
             Event::Error(what) => write!(f, "rule error: {what}"),
             Event::Log(line) => write!(f, "log {line}"),
             Event::ScriptError(what) => write!(f, "script error: {what}"),
+            Event::Scene(what) => write!(f, "scene {what}"),
+            Event::Save(what) => write!(f, "{what}"),
         }
     }
 }
@@ -277,7 +283,8 @@ impl Game {
             .active_ids()
             .filter(|&id| {
                 let t = self.get(id).expect("the active list holds live things");
-                !t.template && t.spawner.as_ref().is_some_and(|s| self.steps % s.every == 0)
+                // Counted from the scene's own start (a switch keeps the step count going).
+                !t.template && t.spawner.as_ref().is_some_and(|s| (self.steps - self.born()) % s.every == 0)
             })
             .collect();
         let mut copies = Vec::new();

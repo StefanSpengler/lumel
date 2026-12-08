@@ -76,6 +76,12 @@ pub enum EventKind {
     Step,
     /// It started touching `other` (physics); the step's impulse, newton seconds.
     Hit(f32),
+    /// This scene is about to be replaced by the one named (`switch.rs`).
+    Leaving(String),
+    /// This scene was loaded by a switch from the one named (after `start`).
+    SceneLoaded(String),
+    /// A save of this version was loaded (after `scene_loaded`).
+    SaveLoaded(u32),
 }
 
 impl EventKind {
@@ -92,6 +98,9 @@ impl EventKind {
             EventKind::Destroyed => "destroyed",
             EventKind::Finished(_) => "finished",
             EventKind::Hit(_) => "hit",
+            EventKind::Leaving(_) => "leaving",
+            EventKind::SceneLoaded(_) => "scene_loaded",
+            EventKind::SaveLoaded(_) => "save_loaded",
             EventKind::Custom(name) => name,
         }
     }
@@ -257,8 +266,9 @@ impl Game {
         if !self.rules.listening {
             return;
         }
-        if self.steps == 1 {
+        if self.steps == self.born() + 1 {
             self.emit(EventKind::Start, None, None);
+            self.arrival_events();
         }
         if self.rules.wants_step {
             self.emit(EventKind::Step, None, None);
@@ -417,6 +427,8 @@ impl Game {
                 self.emit(EventKind::Custom(name.clone()), None, this);
                 Ok(())
             }
+            Command::LoadScene(name) => self.ask_scene(name),
+            Command::RestartScene => self.ask_restart(),
         }
     }
 
@@ -457,6 +469,9 @@ impl Game {
             EventKind::Hit(_) => return format!("hit {} {}", name(e.about), name(e.other)),
             EventKind::Timer(n) => return format!("timer {n}"),
             EventKind::Custom(n) => return format!("event {n}"),
+            EventKind::Leaving(to) => return format!("leaving to {to}"),
+            EventKind::SceneLoaded(from) => return format!("scene_loaded from {from}"),
+            EventKind::SaveLoaded(v) => return format!("save_loaded version {v}"),
             EventKind::Touched => "touched",
             EventKind::Left => "left",
             EventKind::Collected => "collected",

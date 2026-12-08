@@ -7,6 +7,7 @@
 
 use super::host::{Host, Input, Place, Type};
 use super::math;
+use super::saving;
 use super::value::{show, Value, MAX_ITEMS, MAX_TEXT};
 use std::rc::Rc;
 
@@ -137,7 +138,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 49] = [
+pub const BUILTINS: [Builtin; 57] = [
     Builtin {
         name: "print",
         params: "*",
@@ -239,6 +240,14 @@ pub const BUILTINS: [Builtin; 49] = [
         },
     },
     Builtin { name: "value", params: "s", ret: Type::Any, run: |c, a| Ok(c.host.value(text(a, 0, "value")?)) },
+    Builtin { name: "load_scene", params: "s", ret: Nil, run: saving::load_scene },
+    Builtin { name: "restart_scene", params: "", ret: Nil, run: saving::restart_scene },
+    Builtin { name: "scene", params: "", ret: T, run: saving::scene },
+    Builtin { name: "save", params: "sl?", ret: Nil, run: saving::save },
+    Builtin { name: "load", params: "s", ret: Bool, run: saving::load },
+    Builtin { name: "has_save", params: "s", ret: Bool, run: saving::has_save },
+    Builtin { name: "delete_save", params: "s", ret: Bool, run: saving::delete_save },
+    Builtin { name: "saves", params: "", ret: L, run: saving::saves },
     Builtin { name: "held", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Held, "held") },
     Builtin { name: "pressed", params: "s", ret: Bool, run: |c, a| input(c, a, Input::Pressed, "pressed") },
     Builtin { name: "step", params: "", ret: N, run: |c, _| n(c.host.step() as f64) },

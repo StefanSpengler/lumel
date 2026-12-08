@@ -34,6 +34,8 @@
 //! expect log "TEXT"     a script printed a line containing TEXT, at any step so far
 //! expect no-errors      no script or rule error so far
 //! expect value NAME "TEXT"  a script's named value (set_value) shows as TEXT now
+//! expect scene NAME     the running scene is NAME (as `scene()` names it: from the
+//!                       game's folder, no .scene)
 //! ```
 
 /// One thing a script expects.
@@ -74,6 +76,8 @@ pub enum Expect {
     NoErrors,
     /// A script's named value (`set_value`) shows as this text now.
     Value(String, String),
+    /// The running scene has this name.
+    Scene(String),
 }
 
 /// How far a number may be from an `expect object` value without a tolerance.
@@ -120,6 +124,7 @@ impl std::fmt::Display for Expect {
             Expect::Log(text) => write!(f, "expect log \"{text}\""),
             Expect::NoErrors => write!(f, "expect no-errors"),
             Expect::Value(name, text) => write!(f, "expect value {name} \"{text}\""),
+            Expect::Scene(name) => write!(f, "expect scene {name}"),
         }
     }
 }
@@ -130,7 +135,8 @@ impl Expect {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
                      camera-distance MIN MAX, target-visible, sound CUE [within N], silent, \
-                     object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors or value NAME \"TEXT\"";
+                     object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors, value NAME \"TEXT\" or \
+                     scene NAME";
         let quoted = |what: &str, words: &[&str]| {
             let text = words.join(" ");
             let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
@@ -189,6 +195,7 @@ impl Expect {
             ("log", text) if !text.is_empty() => Expect::Log(quoted("log", text)?),
             ("no-errors", []) => Expect::NoErrors,
             ("value", [name, text @ ..]) if !text.is_empty() => Expect::Value(name.to_string(), quoted("value", text)?),
+            ("scene", name) if !name.is_empty() => Expect::Scene(name.join(" ")),
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -262,6 +269,7 @@ mod tests {
             "expect no-errors",
             "expect value crates \"2\"",
             "expect object lamp #1 parent moving cart",
+            "expect scene rooms/cellar",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);

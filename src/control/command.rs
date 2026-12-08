@@ -19,6 +19,8 @@
 //! start NAME   stop NAME                       its mover slides on or stops
 //! use-camera CAMERA                            that camera goes live
 //! emit EVENT                                   sends EVENT to every `on event EVENT` line
+//! load-scene NAME   restart-scene              another scene (or this one again) replaces this
+//!                                              one at the end of the step (`game::switch`)
 //! ```
 //!
 //! THING is `camera` or `object`; the form is "set PROPERTY of THING" so
@@ -90,6 +92,10 @@ pub enum Command {
     Stop(String),
     UseCamera(String),
     Emit(String),
+    /// The scene NAME (relative to the running scene's folder) replaces this one at the end of the step.
+    LoadScene(String),
+    /// This scene starts again from its file at the end of the step.
+    RestartScene,
 }
 
 /// Where `spawn` puts a copy.
@@ -187,7 +193,7 @@ pub enum Shape {
 }
 
 /// The keywords that start a command.
-pub const KEYWORDS: [&str; 12] = [
+pub const KEYWORDS: [&str; 14] = [
     "set",
     "add",
     "play-track",
@@ -200,6 +206,8 @@ pub const KEYWORDS: [&str; 12] = [
     "stop",
     "use-camera",
     "emit",
+    "load-scene",
+    "restart-scene",
 ];
 
 /// Longest blend a `set` takes, in seconds.
@@ -367,6 +375,8 @@ impl Command {
             Command::Stop(_) => "stop",
             Command::UseCamera(_) => "use-camera",
             Command::Emit(_) => "emit",
+            Command::LoadScene(_) => "load-scene",
+            Command::RestartScene => "restart-scene",
         }
     }
 
@@ -414,6 +424,15 @@ impl Command {
             "set" | "add" => {}
             "spawn" | "destroy" | "attach" | "detach" | "start" | "stop" | "use-camera" | "emit" => {
                 return super::object_command::parse(&keyword, args);
+            }
+            "load-scene" if args.is_empty() => {
+                let fix = "write it as load-scene NAME (the scene file, relative to this one's folder)";
+                return Err(wrong("syntax", "load-scene needs a scene", fix));
+            }
+            "load-scene" => return Ok(Command::LoadScene(args.join(" "))),
+            "restart-scene" if args.is_empty() => return Ok(Command::RestartScene),
+            "restart-scene" => {
+                return Err(wrong("syntax", "restart-scene takes nothing after it", "write it as restart-scene"))
             }
             other => {
                 let what = format!("'{other}' is not a command");
@@ -484,6 +503,8 @@ impl std::fmt::Display for Command {
             }
             Command::PlayTrack(t) => write!(f, "play-track {t}"),
             Command::StopTrack(t) => write!(f, "stop-track {t}"),
+            Command::LoadScene(name) => write!(f, "load-scene {name}"),
+            Command::RestartScene => write!(f, "restart-scene"),
             other => super::object_command::write(other, f),
         }
     }
@@ -515,6 +536,9 @@ mod tests {
             "add camera map ortho-size -5",
             "play-track sweep",
             "stop-track sweep",
+            "load-scene rooms/cellar",
+            "load-scene my room.scene",
+            "restart-scene",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);
@@ -556,6 +580,8 @@ mod tests {
             ("add camera c show on", "syntax"),
             ("play-track", "syntax"),
             ("jump camera c fov 3", "syntax"),
+            ("load-scene", "syntax"),
+            ("restart-scene now", "syntax"),
         ] {
             let (k, what, fix) = Command::parse_line(line).unwrap_err();
             assert_eq!(k, kind, "{line}: {what}");

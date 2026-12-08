@@ -507,7 +507,7 @@ pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Res
 
 /// Prints every doctor warning for the scene and camera, after the scene
 /// file's own problems (`file`, empty for a built-in world), which name their line.
-pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem]) {
+pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves: Option<&str>) {
     let from_file = file.iter().map(|p| Warning {
         kind: p.kind,
         object: None,
@@ -522,6 +522,11 @@ pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem]) {
         .int("objects", scene.objects.len())
         .int("problems", warnings.len())
         .raw("warnings", &json::array(warnings.iter().map(|w| warning_json(scene, w))));
+    // Only scenes say: a built-in world prints what it always did.
+    let line = match saves {
+        Some(dir) => line.str("saves", dir),
+        None => line,
+    };
     println!("{}", line.finish());
 }
 

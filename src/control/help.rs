@@ -130,6 +130,18 @@ pub const FRAMES: Section = Section {
             "sends EVENT to the scene's on event EVENT lines and scripts' on_EVENT",
             "emit open",
         ),
+        line(
+            "load-scene",
+            "load-scene NAME",
+            "the scene NAME (relative to the running one's folder) replaces it after the next frame's step",
+            "load-scene rooms/cellar",
+        ),
+        line(
+            "restart-scene",
+            "restart-scene",
+            "the running scene starts again after the next frame's step",
+            "restart-scene",
+        ),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
     ],
 };
@@ -209,6 +221,12 @@ pub const EXPECT: Section = Section {
             "value NAME \"TEXT\"",
             "a script's named value (set_value) shows as TEXT now (numbers as print writes them)",
             "expect value crates \"2\"",
+        ),
+        line(
+            "scene",
+            "scene NAME",
+            "the running scene is NAME (from the game's folder, without .scene; load-scene and load switch it)",
+            "expect scene rooms/cellar",
         ),
     ],
 };

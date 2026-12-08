@@ -312,6 +312,9 @@ impl Script {
                 "attach" | "detach" | "start" | "stop" | "emit" => {
                     script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
                 }
+                "load-scene" | "restart-scene" => {
+                    script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
+                }
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
                 "ui-state" => script.ui_state = Some(args.join(" ")),
@@ -348,7 +351,8 @@ impl Script {
                     return Err(at(format!(
                     "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
                          world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
-                         ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move)"
+                         ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move, \
+                         load-scene, restart-scene)"
                 )))
                 }
             }

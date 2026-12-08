@@ -60,6 +60,8 @@ options:
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --trace FILE        play only: write where the camera is at every frame, one JSON line each
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
+  --saves DIR         where save files go (window default: LUMEL_SAVES, else Saved Games\\Lumel\\GAME;
+                      play, listen and the rest: a throwaway folder, removed at the end)
   --out FILE.png      diff only: save a picture with the different pixels in red (listen:
                       the WAV file it writes)
   --script FILE       listen only: the input script to run
@@ -215,6 +217,8 @@ pub struct Cli {
     pub show: Vec<String>,
     /// `shot`: text to draw over the picture.
     pub text: Option<ShotText>,
+    /// `--saves DIR`: the folder save files go in.
+    pub saves: Option<String>,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -274,6 +278,20 @@ impl Default for Cli {
             ui: Vec::new(),
             show: Vec::new(),
             text: None,
+            saves: None,
+        }
+    }
+}
+
+impl Cli {
+    /// Where this run's saves go: `--saves`, else the player's own folder
+    /// for the window, else a throwaway one (headless runs never touch the player's).
+    pub fn saves_place(&self) -> lumel::save::folder::Where {
+        use lumel::save::folder::Where;
+        match (&self.saves, &self.command) {
+            (Some(dir), _) => Where::Dir(dir.into()),
+            (None, Command::Window) => Where::Player,
+            (None, _) => Where::Throwaway,
         }
     }
 }
@@ -390,6 +408,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--frame" => cli.frame = Some(value("--frame")?),
             "--trace" => cli.trace = Some(value("--trace")?),
             "--film" => cli.film = Some(value("--film")?),
+            "--saves" => cli.saves = Some(value("--saves")?),
             "--out" => cli.out = Some(value("--out")?),
             "--tolerance" => {
                 let n = value("--tolerance")?;

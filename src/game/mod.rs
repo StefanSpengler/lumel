@@ -79,7 +79,9 @@
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
 //! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
-//! (object tracks).
+//! (object tracks), `switch.rs` (another scene replacing this one, what
+//! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
+//! from scripts).
 
 mod api;
 mod attach;
@@ -91,6 +93,7 @@ pub mod camera_set;
 #[cfg(test)]
 mod camera_tests;
 pub mod cameras;
+mod carry;
 pub mod panes;
 mod physics;
 #[cfg(test)]
@@ -100,12 +103,16 @@ pub mod props;
 #[cfg(test)]
 mod rule_tests;
 mod rules;
+mod saving;
 pub mod schema;
 mod script_host;
 #[cfg(test)]
 mod script_tests;
 mod scripts;
 mod step;
+pub mod switch;
+#[cfg(test)]
+mod switch_tests;
 pub mod target;
 #[cfg(test)]
 mod tests;
@@ -408,6 +415,8 @@ pub struct Game {
     /// when its `spawned` event is heard, or, if that event was dropped (too
     /// many or too deep), when the next step begins.
     unadopted: Vec<ObjectId>,
+    /// The run this scene is part of: its file, saves, switches (`switch.rs`).
+    run: switch::Run,
 }
 
 impl Game {
@@ -421,6 +430,17 @@ impl Game {
         scene_file: &SceneFile,
         dir: &Path,
         textures: &SceneFileTextures,
+    ) -> Result<Game, String> {
+        Game::from_scene_file_carrying(scene_file, dir, textures, switch::Carry::default())
+    }
+
+    /// [`Game::from_scene_file_with`] as part of a run: `carry` is what it
+    /// takes over (the first scene's file and saves, or a switch's; `switch.rs`).
+    pub fn from_scene_file_carrying(
+        scene_file: &SceneFile,
+        dir: &Path,
+        textures: &SceneFileTextures,
+        carry: switch::Carry,
     ) -> Result<Game, String> {
         let programs = scripts::compile_scene_scripts(scene_file, dir)?;
         let (scene, built) = scene_file.build_objects_with(dir, textures)?;
@@ -445,6 +465,7 @@ impl Game {
         if let Some(setup) = scene_file.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
+        game.arrive(scene_file, carry);
         game.load_scripts(scene_file, programs);
         Ok(game)
     }
@@ -499,6 +520,7 @@ impl Game {
             keys_down: 0,
             keys_step: 0,
             unadopted: Vec::new(),
+            run: switch::Run::default(),
         };
         game.start_physics();
         game.sync();

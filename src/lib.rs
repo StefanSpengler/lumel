@@ -41,6 +41,8 @@
 //! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
 //!   next to its parser
 //! - [`script`] game rules in `.script` files: the language, its check and its VM
+//! - [`save`]   save files: a game's named values in readable text, written
+//!   safely, read with a fallback, and which folder they go in
 //!
 //! Each module's own doc (its `mod.rs`, or the file) says what it owns, lists
 //! its files, and holds its notes and recipes ("# How to ..."). The binary
@@ -58,7 +60,8 @@
 //! and `help` (and `sys` for its device), so any module may import it
 //! (`scene_file` and `ui` do, for the `sound` line). `script` comes after `control`
 //! and imports only `help` and `control` (key names, the command parser); the
-//! world reaches it through its `Host` trait, so `game` may import it. Any module may import `help`.
+//! world reaches it through its `Host` trait, so `game` may import it. `save` imports only `sys`, so
+//! `scene_file` and `game` may import it. Any module may import `help`.
 //! Tests may import anything.
 //!
 //! # Same input, same pixels
@@ -139,6 +142,10 @@
 //!   object track), gems the script spawns are taken and counted, a timer
 //!   counts down, the HUD shows the script's values; `playground-run.txt`
 //!   walks through it all (`tests/cli.rs` pins it).
+//! - `hub.scene` and `room.scene` with `rooms.ui` and `scripts/hub`, `room.script`:
+//!   a door loads the other scene, a `keep` value counts coins across both,
+//!   taking the coin saves; `hub-run.txt` switches, restarts, starts over and
+//!   loads the save (`tests/saving_cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).
@@ -162,6 +169,7 @@ pub mod mesh;
 pub mod physics;
 pub mod png;
 pub mod render;
+pub mod save;
 pub mod scene;
 pub mod scene_file;
 pub mod script;

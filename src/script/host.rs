@@ -153,4 +153,36 @@ pub trait Host {
     fn set_value(&mut self, name: &str, value: &Value) -> Result<(), String>;
     /// The game's named value `name`, nil if it was never set.
     fn value(&mut self, name: &str) -> Value;
+    /// Asks for the scene `name` (relative to this scene's folder) to replace this one at the end of the step.
+    fn load_scene(&mut self, _name: &str) -> Result<(), String> {
+        Err("this world can't switch scenes".into())
+    }
+    /// Asks for this scene to start again from its file at the end of the step.
+    fn restart_scene(&mut self) -> Result<(), String> {
+        Err("this world can't restart its scene".into())
+    }
+    /// The running scene's name (relative to the game's folder, no `.scene`).
+    fn scene(&self) -> String {
+        String::new()
+    }
+    /// Writes the named values (all, or `names`) into the save `slot`.
+    fn save(&mut self, _slot: &str, _names: Option<&[String]>) -> Result<(), String> {
+        Err("this world can't save".into())
+    }
+    /// Reads the save `slot`; true if it loads at the end of the step.
+    fn load(&mut self, _slot: &str) -> Result<bool, String> {
+        Err("this world can't load saves".into())
+    }
+    /// Whether the save `slot` exists.
+    fn has_save(&mut self, _slot: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Deletes the save `slot`; false if there was none.
+    fn delete_save(&mut self, _slot: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Every save slot, sorted.
+    fn saves(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }

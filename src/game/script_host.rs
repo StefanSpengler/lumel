@@ -179,9 +179,13 @@ impl Host for World<'_> {
         self.game.steps()
     }
     fn seed(&self) -> u64 {
-        // Fixed per object (by slot), so each copy has its own stream and a replay the same one.
+        // Fixed per object (by slot), so each copy has its own stream and a replay the same one;
+        // each scene switch so far changes it (none: as it always was), so a scene loaded again rolls anew.
         let slot = self.me.map_or(u64::MAX, |id| id.index as u64);
-        0x5eed_1e5e_ed1e_5eed ^ slot.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        let loads = self.game.run.loads as u64;
+        0x5eed_1e5e_ed1e_5eed
+            ^ slot.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ loads.wrapping_mul(0xd1b5_4a32_d192_ed03)
     }
     fn input(&mut self, key: &str, how: Input) -> Result<bool, String> {
         let b = Button::from_name(key).ok_or_else(|| format!("no key or button called {key}"))?;
@@ -213,6 +217,30 @@ impl Host for World<'_> {
     }
     fn value(&mut self, name: &str) -> Value {
         self.game.value(name).cloned().unwrap_or_default()
+    }
+    fn load_scene(&mut self, name: &str) -> Result<(), String> {
+        self.game.ask_scene(name)
+    }
+    fn restart_scene(&mut self) -> Result<(), String> {
+        self.game.ask_restart()
+    }
+    fn scene(&self) -> String {
+        self.game.scene_name()
+    }
+    fn save(&mut self, slot: &str, names: Option<&[String]>) -> Result<(), String> {
+        self.game.save(slot, names)
+    }
+    fn load(&mut self, slot: &str) -> Result<bool, String> {
+        self.game.load(slot)
+    }
+    fn has_save(&mut self, slot: &str) -> Result<bool, String> {
+        self.game.has_save(slot)
+    }
+    fn delete_save(&mut self, slot: &str) -> Result<bool, String> {
+        self.game.delete_save(slot)
+    }
+    fn saves(&mut self) -> Vec<String> {
+        self.game.save_slots()
     }
 }
 

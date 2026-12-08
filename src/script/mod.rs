@@ -62,6 +62,7 @@
 //! parser stops at 60 nested blocks, brackets or chained operators, fields
 //! and calls (each is a level the compiler recurses into) for the same reason, and
 //! nested lists drop without recursion (`value`). `fake` is a test world.
+//! `saving` holds the scene and save built-ins and their help lines.
 //!
 //! # How to add a built-in
 //!
@@ -93,6 +94,7 @@ mod habits;
 mod lexer;
 mod ops;
 mod parser;
+mod saving;
 mod stmt;
 mod types;
 

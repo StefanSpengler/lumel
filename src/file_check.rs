@@ -87,8 +87,10 @@ pub fn check(path: &str) -> Result<(), String> {
         }
         problems.extend(ui::across(&files).into_iter().map(|(i, p)| at_ui_line(lines[i], p)));
         problems.extend(bound_ui_problems(&scene_file, &files));
-        let (found, values) = script_problems(&scene_file, dir);
+        let (found, mut values) = script_problems(&scene_file, dir);
         problems.extend(found);
+        problems.extend(scene_target_problems(&scene_file, dir));
+        values.extend(scene_file.game_lines.values.iter().map(|v| v.value.name.clone()));
         problems.extend(named_value_problems(&lines, &files, &values));
         problems.sort_by_key(|p| p.line);
         ("objects", scene_file.objects.len(), problems)
@@ -176,7 +178,11 @@ fn script_problems(scene_file: &scene_file::SceneFile, dir: &std::path::Path) ->
         scene_file::Property::Do(command) => Some(command),
         _ => None,
     });
-    let commands = scene_file.rules.iter().map(|r| &r.value.command).chain(object_commands);
+    let bound = scene_file.binds.iter().filter_map(|b| match &b.value.action {
+        lumel::control::bind::BindAction::Command(c) => Some(c),
+        _ => None,
+    });
+    let commands = scene_file.rules.iter().map(|r| &r.value.command).chain(object_commands).chain(bound);
     let mut known: Vec<String> = commands
         .filter_map(|c| match c {
             Command::Emit(name) => Some(name.clone()),
@@ -196,6 +202,31 @@ fn script_problems(scene_file: &scene_file::SceneFile, dir: &std::path::Path) ->
         }
     }
     (found, values)
+}
+
+/// Every `load-scene NAME` in the scene's `on` lines, object commands and
+/// `bind` lines whose scene file isn't there (relative to this scene's folder).
+fn scene_target_problems(scene_file: &scene_file::SceneFile, dir: &std::path::Path) -> Vec<Problem> {
+    use lumel::control::{bind::BindAction, command::Command};
+    let rules = scene_file.rules.iter().map(|r| (r.line, &r.value.command));
+    let objects = scene_file.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+        scene_file::Property::On(rule) => Some((p.line, &rule.command)),
+        scene_file::Property::Do(command) => Some((p.line, command)),
+        _ => None,
+    });
+    let binds = scene_file.binds.iter().filter_map(|b| match &b.value.action {
+        BindAction::Command(c) => Some((b.line, c)),
+        _ => None,
+    });
+    let mut found = Vec::new();
+    for (line, command) in rules.chain(objects).chain(binds) {
+        let Command::LoadScene(name) = command else { continue };
+        if let Err(what) = lumel::game::switch::scene_path(dir, name) {
+            let fix = "write the scene's file name relative to this scene's folder (.scene may be left off)";
+            found.push(Problem { line, kind: "missing_scene", what, fix: fix.into(), error: true });
+        }
+    }
+    found
 }
 
 /// Every `{NAME}` in the scene's UI labels that is neither the UI's own

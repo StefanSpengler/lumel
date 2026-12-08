@@ -204,7 +204,8 @@ mod tests {
         assert_eq!(Script::parse(&written).unwrap(), script);
         let err = Script::parse("press V\nexpect score 1\nwait 1").unwrap_err();
         assert!(err.contains("line 2: expect can't come between press"), "{err}");
-        assert!(Script::parse("expect scene 3").unwrap_err().contains("line 1: expect needs"));
+        // (`expect scene NAME` is a check now: an unknown word stays an error.)
+        assert!(Script::parse("expect weather 3").unwrap_err().contains("line 1: expect needs"));
     }
 
     #[test]

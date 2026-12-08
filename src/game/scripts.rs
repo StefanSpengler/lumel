@@ -232,7 +232,8 @@ fn arguments(event: &WorldEvent) -> Vec<Value> {
     let obj = |id: Option<ObjectId>| id.map_or(Value::Nil, |id| Value::Obj(sid(id)));
     match &event.kind {
         EventKind::Start | EventKind::Step => Vec::new(),
-        EventKind::Timer(name) => vec![Value::text(name)],
+        EventKind::Timer(name) | EventKind::Leaving(name) | EventKind::SceneLoaded(name) => vec![Value::text(name)],
+        EventKind::SaveLoaded(version) => vec![Value::Num(*version as f64)],
         EventKind::Custom(_) => event.args.0.clone(),
         EventKind::Finished(p) => vec![obj(event.about), Value::text(super::schema::script_name(*p))],
         EventKind::Hit(impulse) => vec![obj(event.about), obj(event.other), Value::Num(*impulse as f64)],

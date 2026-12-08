@@ -1,7 +1,9 @@
 //! The UI around the commands and the window: which UI files run (the
 //! scene's `ui` lines, a script's, `--ui`), the [`Session`] that steps the
 //! UI with the game and does what it asks (restart, another scene, quit, a
-//! camera, the mouse's sensitivity and invert-y),
+//! camera, the mouse's sensitivity and invert-y), then carries out a scene
+//! switch the step asked for (`game::switch`: the new scene's UI and sounds
+//! start, the player goes to its start; the step's report says so),
 //! what `inspect` prints of it, and the UI `expect` lines of `play`. The
 //! session also runs the game's sound ([`GameSound`]) with its steps.
 //! (binary only)
@@ -10,7 +12,7 @@ use crate::json::{self, JsonLine};
 use lumel::control::expect::Expect;
 use lumel::control::{Input, Player, Walker, MAX_PITCH};
 use lumel::demo::World;
-use lumel::game::Game;
+use lumel::game::{switch, Game};
 use lumel::render::RenderSettings;
 use lumel::scene_file::{Mouse, SceneFile};
 use lumel::sound::GameSound;
@@ -122,7 +124,7 @@ impl Session {
         input: &Input,
         settings: &mut RenderSettings,
     ) -> Stepped {
-        let stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
+        let mut stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
         self.sound.react(&stepped, game);
         for request in &stepped.requests {
             let done = match request {
@@ -131,8 +133,16 @@ impl Session {
                     continue;
                 }
                 Request::Sound { .. } | Request::Volume { .. } => continue,
+                // A scene's restart and scene actions switch as load-scene does (keep values carry over).
+                Request::Restart if self.scene.is_some() => {
+                    game.request(switch::Request::Restart);
+                    continue;
+                }
+                Request::Scene(path) => {
+                    game.request(switch::Request::Path(path.clone()));
+                    continue;
+                }
                 Request::Restart => self.fresh().map(|fresh| *game = fresh),
-                Request::Scene(path) => self.load_scene(&path.to_string_lossy()).map(|fresh| *game = fresh),
                 // Asked for now, live from the next step (as a trigger's would be).
                 Request::Camera(name) => game.use_camera(name),
                 Request::Command(command) => game.run(command),
@@ -146,7 +156,7 @@ impl Session {
                 }
             };
             match done {
-                Ok(()) if matches!(request, Request::Restart | Request::Scene(_)) => {
+                Ok(()) if matches!(request, Request::Restart) => {
                     to_start(player, game);
                     self.load_sound();
                 }
@@ -154,50 +164,52 @@ impl Session {
                 Err(e) => eprintln!("error: {e}"),
             }
         }
+        match game.switch() {
+            Some(Ok(switched)) => {
+                let path = switched.path.to_string_lossy().into_owned();
+                stepped.events.extend(switched.events);
+                if let Err(e) = self.switch_ui(&path) {
+                    eprintln!("error: {e}");
+                }
+                to_start(player, game);
+                self.load_sound();
+                // The window and play treat it as the restart it is: the player is at a new start.
+                stepped.requests.push(Request::Scene(switched.path));
+            }
+            Some(Err(e)) => {
+                eprintln!("error: {e}");
+                stepped.events.push(lumel::game::Event::Error(e));
+            }
+            None => {}
+        }
         // Heard from the camera that is seen: a scene's live camera, or the player's eyes.
         self.sound.end_step(game, &game.view(player));
         stepped
     }
 
-    /// A fresh game of what runs now.
+    /// A fresh game of the built-in world that runs now.
     fn fresh(&self) -> Result<Game, String> {
-        match &self.scene {
-            Some(path) => {
-                let (scene_file, problems, textures) = lumel::scene_file::read_with_images(path)?;
-                if let Some(errors) = lumel::scene_file::errors(path, &problems) {
-                    return Err(errors);
-                }
-                let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                Game::from_scene_file_with(&scene_file, dir, &textures).map_err(|e| format!("{path} {e}"))
-            }
-            None => Ok(Game::from_scene(self.world.build(None), self.world.default_camera())),
-        }
+        Ok(Game::from_scene(self.world.build(None), self.world.default_camera()))
     }
 
-    /// Switches to the scene at `path` and its UI (plus the extra files); on an error nothing changes.
-    fn load_scene(&mut self, path: &str) -> Result<Game, String> {
-        let before = self.scene.replace(path.to_string());
-        let loaded = self.fresh().and_then(|game| {
-            let (scene_file, _) = lumel::scene_file::read(path)?;
-            let wanted = paths(Some((path, &scene_file)), &self.extra);
-            let ui = Ui::read(&wanted)?;
-            Ok((game, ui, wanted))
-        });
-        match loaded {
-            Ok((game, ui, wanted)) => {
-                let (size, taken) = (self.state.size, self.state.taken);
-                self.ui = ui;
-                self.state = UiState::start(&self.ui);
-                (self.state.size, self.state.taken) = (size, taken);
-                self.stamps = stamps(&wanted, &self.ui);
-                self.wanted = wanted;
-                Ok(game)
-            }
-            Err(e) => {
-                self.scene = before;
-                Err(e)
-            }
-        }
+    /// The game switched to the scene at `path` (`game::switch`): its UI
+    /// (plus the extra files) starts. A broken UI file leaves none, and says why.
+    fn switch_ui(&mut self, path: &str) -> Result<(), String> {
+        self.scene = Some(path.to_string());
+        let (scene_file, _) = lumel::scene_file::read(path)?;
+        let wanted = paths(Some((path, &scene_file)), &self.extra);
+        let (ui, done) = match if wanted.is_empty() { Ok(Ui::default()) } else { Ui::read(&wanted) } {
+            Ok(ui) => (ui, Ok(())),
+            Err(e) => (Ui::default(), Err(e)),
+        };
+        let (size, taken) = (self.state.size, self.state.taken);
+        self.error = done.as_ref().err().and_then(|e| e.lines().next().map(str::to_string));
+        self.ui = ui;
+        self.state = UiState::start(&self.ui);
+        (self.state.size, self.state.taken) = (size, taken);
+        self.stamps = stamps(&wanted, &self.ui);
+        self.wanted = wanted;
+        done
     }
 
     /// What the UI draws on a `size` picture now.

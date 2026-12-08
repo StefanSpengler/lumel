@@ -236,7 +236,8 @@ blends it; the scene file's words, with _ for - ; lists hold 2 numbers; eases: l
 
 /// The whole `lumel help script` text, with the habits and the events.
 pub fn text() -> String {
-    let mut out = crate::help::text("Scripts (.script)", NOTES, &[&KEYWORDS, &NAMES, &BUILTIN_HELP]);
+    let sections = [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::saving::HELP];
+    let mut out = crate::help::text("Scripts (.script)", NOTES, &sections);
     out.push_str(EVENT_NOTES);
     for (i, event) in SCHEMA.events().into_iter().enumerate() {
         let params: Vec<String> =
@@ -271,14 +272,15 @@ mod tests {
     fn the_help_lists_every_keyword_and_builtin_the_compiler_knows() {
         same_words("keywords", &keys(&KEYWORDS), &arms(include_str!("lexer.rs"), "keyword"));
         let builtins: Vec<String> = super::super::builtins::BUILTINS.iter().map(|b| b.name.to_string()).collect();
-        same_words("built-ins", &keys(&BUILTIN_HELP), &builtins);
+        let helped: Vec<&str> = keys(&BUILTIN_HELP).into_iter().chain(keys(&super::super::saving::HELP)).collect();
+        same_words("built-ins", &helped, &builtins);
         let names: Vec<String> = super::super::compiler::NAMES.iter().map(|n| n.to_string()).collect();
         same_words("names", &keys(&NAMES), &names);
     }
 
     #[test]
     fn every_example_checks_without_an_error() {
-        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP] {
+        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::super::saving::HELP] {
             for l in section.lines {
                 assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);
                 let source = if l.key == "function" {

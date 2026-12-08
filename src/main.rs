@@ -117,7 +117,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         None => Place::World(cli.world),
     };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
-    let mut game = place.game(extra)?;
+    let mut game = place.game(extra, cli)?;
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,
@@ -175,7 +175,18 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let more = (live, views, rules, tree);
             headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies))
         }
-        Command::Doctor => headless::doctor(scene, &camera, cli.time, place.problems()),
+        Command::Doctor => {
+            // Where the window keeps this game's saves (looked up, nothing made).
+            let saves = match &place {
+                Place::SceneFile { path, scene_file, .. } => match &cli.saves {
+                    Some(dir) => Some(dir.clone()),
+                    None => lumel::save::folder::player_dir(&game_name(path, scene_file))
+                        .map(|d| d.to_string_lossy().into_owned()),
+                },
+                Place::World(_) => None,
+            };
+            headless::doctor(scene, &camera, cli.time, place.problems(), saves.as_deref())
+        }
         Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
             unreachable!("handled above")
         }
@@ -226,20 +237,22 @@ impl Place {
         let (scene_file, problems, textures) = lumel::scene_file::read_with_images(path)?;
         if let Some(errors) = lumel::scene_file::errors(path, &problems) {
             if cli.command == Command::Doctor {
-                headless::doctor(&Scene::default(), &scene_file.start_camera(), cli.time, &problems);
+                headless::doctor(&Scene::default(), &scene_file.start_camera(), cli.time, &problems, None);
             }
             return Err(Failure::Runtime(errors));
         }
         Ok(Place::SceneFile { path: path.to_string(), scene_file: Box::new(scene_file), problems, textures })
     }
 
-    /// The running world at its start. `extra` (a loaded model) only goes into the demo world.
-    fn game(&self, extra: Option<Mesh>) -> Result<Game, String> {
+    /// The running world at its start. `extra` (a loaded model) only goes
+    /// into the demo world. A scene's game starts its run: its saves go where `cli` says.
+    fn game(&self, extra: Option<Mesh>, cli: &Cli) -> Result<Game, String> {
         match self {
             Place::World(world) => Ok(Game::from_scene(world.build(extra), world.default_camera())),
             Place::SceneFile { path, scene_file, textures, .. } => {
                 let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                Game::from_scene_file_with(scene_file, dir, textures).map_err(|e| format!("{path} {e}"))
+                let carry = run_start(path, scene_file, cli)?;
+                Game::from_scene_file_carrying(scene_file, dir, textures, carry).map_err(|e| format!("{path} {e}"))
             }
         }
     }
@@ -289,6 +302,18 @@ impl Place {
             Place::SceneFile { problems, .. } => problems,
         }
     }
+}
+
+/// The game name of the scene at `path` (its `game` line, else its folder's name).
+pub fn game_name(path: &str, scene_file: &SceneFile) -> String {
+    lumel::save::folder::game_name(scene_file.game_lines.game.as_ref().map(|g| g.value.as_str()), Path::new(path))
+}
+
+/// The start of a run in the scene at `path`: its file and where its saves go (`Cli::saves_place`).
+pub fn run_start(path: &str, scene_file: &SceneFile, cli: &Cli) -> Result<lumel::game::switch::Carry, String> {
+    let game = game_name(path, scene_file);
+    let saves = lumel::save::folder::saves(&game, &cli.saves_place())?;
+    Ok(lumel::game::switch::Carry::start(Path::new(path), game, saves))
 }
 
 /// `cli` for playing `script` (read from `script_path`): in the world or

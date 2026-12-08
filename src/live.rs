@@ -17,7 +17,8 @@
 //!
 //! In the window: a reload keeps the camera and clock
 //! (`Player::restart_clock`) and resets the score, exactly a fresh world
-//! started there (tested); a broken file puts its first error in the title
+//! started there (tested), still part of the same run: its saves folder,
+//! its `keep` values and its scene name stay (`Game::carry_for_reload`); a broken file puts its first error in the title
 //! until fixed. A reload ends a recording: it is saved pointing at a copy of
 //! the old scene text, NAME-rec-N.scene next to the scene file, so it still replays;
 //! the title says where. R in a scene starts a recording from a fresh load of
@@ -37,6 +38,7 @@
 //! replay the same (the old script is not kept).
 
 use lumel::control::Player;
+use lumel::game::switch::Carry;
 use lumel::game::Game;
 use lumel::scene_file::{SceneFile, SceneFileTextures};
 use std::path::{Path, PathBuf};
@@ -120,9 +122,9 @@ impl SceneFileWatch {
     /// A fresh world of the scene running now (not of the file, which may
     /// have changed since), and its fingerprint with the models as they are now.
     /// Its images are the watch's: none is read again.
-    pub fn fresh(&mut self) -> Result<Game, String> {
+    pub fn fresh(&mut self, carry: Carry) -> Result<Game, String> {
         let scene_file = scene_file_of(&self.path, &self.text)?;
-        let game = game_of(&self.path, &scene_file, &self.textures)?;
+        let game = game_of(&self.path, &scene_file, &self.textures, carry)?;
         self.fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(&self.path), &self.textures);
         Ok(game)
     }
@@ -148,7 +150,8 @@ impl SceneFileWatch {
             .and_then(|(text, scene_file)| {
                 // Each image is read once; one half-written right now keeps its old texture.
                 let textures = SceneFileTextures::load_keeping(&scene_file, dir(&self.path), &self.textures);
-                game_of(&self.path, &scene_file, &textures).map(|fresh| (text, scene_file, textures, fresh))
+                let fresh = game_of(&self.path, &scene_file, &textures, game.carry_for_reload());
+                fresh.map(|fresh| (text, scene_file, textures, fresh))
             });
         match loaded {
             Ok((text, scene_file, textures, fresh)) => {
@@ -196,9 +199,10 @@ fn scene_file_of(path: &str, text: &str) -> Result<SceneFile, String> {
     }
 }
 
-/// The world of `scene_file` (from the file at `path`) wearing `textures`.
-fn game_of(path: &str, scene_file: &SceneFile, textures: &SceneFileTextures) -> Result<Game, String> {
-    Game::from_scene_file_with(scene_file, dir(path), textures).map_err(|e| format!("{path} {e}"))
+/// The world of `scene_file` (from the file at `path`) wearing `textures`,
+/// part of the run `carry` says (its saves, keep values).
+fn game_of(path: &str, scene_file: &SceneFile, textures: &SceneFileTextures, carry: Carry) -> Result<Game, String> {
+    Game::from_scene_file_carrying(scene_file, dir(path), textures, carry).map_err(|e| format!("{path} {e}"))
 }
 
 /// Saves `text` (a scene that was replaced) next to the scene file at
@@ -358,7 +362,11 @@ mod tests {
         assert_eq!((game.summary(), player, watch.fingerprint), (state, at, fingerprint), "nothing changed");
         let error = watch.error.clone().unwrap();
         assert!(error.contains("line 4: unknown shape 'cone'"), "the first error: {error}");
-        assert_eq!(watch.fresh().unwrap().summary(), start(&File::new("broken-b", BEFORE)).0.summary(), "still");
+        assert_eq!(
+            watch.fresh(Carry::default()).unwrap().summary(),
+            start(&File::new("broken-b", BEFORE)).0.summary(),
+            "still"
+        );
         file.write(AFTER, 2);
         assert!(watch.check(&mut game, &mut player).is_some() && watch.error.is_none(), "fixed: it loads");
     }
@@ -434,7 +442,7 @@ mod tests {
         assert_eq!(reads() - before, 2, "a reload reads each image once");
         assert_eq!(game.scene().textures[1].mips[0].texels[0][0], 20, "and the world wears them");
         let before = reads();
-        watch.fresh().unwrap();
+        watch.fresh(Carry::default()).unwrap();
         assert_eq!(reads() - before, 0, "a recording's fresh world reads none");
     }
 

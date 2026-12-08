@@ -195,8 +195,9 @@ pub fn run(
     session.sound.follow(listen.is_some());
     let mut settings = settings;
     script.settings.apply(&mut settings);
+    // The motion check's still world, from each frame a scene (re)started at.
     let still = game.still_scene();
-    let solid = solid_in(&game, &still);
+    let mut segments = vec![(0, solid_in(&game, &still), still)];
     let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
     let mut failures = Vec::new();
     let mut frames = Vec::with_capacity(script.steps.len() + 1);
@@ -227,6 +228,9 @@ pub fn run(
             if did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Scene(_))) {
                 frame.killed = true;
                 frame.walk = (player.mode == Mode::Walk).then(|| Walked::of(game, player, None));
+                // A new world from here: the motion check looks at its still things.
+                let still = game.still_scene();
+                segments.push((frames.len(), solid_in(game, &still), still));
             }
             frames.push(frame);
         };
@@ -255,12 +259,20 @@ pub fn run(
     }
 
     let samples: Vec<Sample> = frames.iter().map(|f| f.sample).collect();
-    let flags = motion_of(&still, &solid, &frames);
+    // Each scene's frames against its own still world (a switch's frame is a cut, like a kill).
+    let mut flags = Vec::new();
+    for (i, (start, solid, still)) in segments.iter().enumerate() {
+        let end = segments.get(i + 1).map_or(frames.len(), |s| s.0);
+        for mut f in motion_of(still, solid, &frames[*start..end]) {
+            (f.frame, f.last) = (f.frame + start, f.last + start);
+            flags.push((i, f));
+        }
+    }
     if let Some(path) = &cli.trace {
         write_trace(path, &frames, &script.steps)?;
     }
     if let (Some(path), Some(film)) = (&cli.film, film) {
-        film.save(&flags, path)?;
+        film.save(&flags.iter().map(|(_, f)| f.clone()).collect::<Vec<_>>(), path)?;
     }
 
     let travelled: f32 = samples.windows(2).map(|w| (w[1].camera.position - w[0].camera.position).length()).sum();
@@ -277,7 +289,7 @@ pub fn run(
         .opt_str("trace", cli.trace.as_deref())
         .opt_str("film", cli.film.as_deref())
         .int("problems", flags.len())
-        .raw("flags", &json::array(flags.iter().map(|f| flag_json(&still, f))))
+        .raw("flags", &json::array(flags.iter().map(|(i, f)| flag_json(&segments[*i].2, f))))
         .int("score", game.score() as usize)
         .int("expects", script.expects.len())
         .int("expects_failed", failures.len());
@@ -453,6 +465,10 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
         Expect::NoErrors => {
             let errors = &game.script_lines().errors;
             errors.first().map(|first| format!("{} errors, the first: {first}", errors.len()))
+        }
+        Expect::Scene(name) => {
+            let now = game.scene_name();
+            (now != *name).then(|| format!("the scene is '{now}'"))
         }
         Expect::Value(name, text) => {
             let now = game.value_texts().into_iter().find(|(n, _)| n == name).map(|(_, t)| t);

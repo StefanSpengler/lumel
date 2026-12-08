@@ -55,7 +55,9 @@
 //! - In a scene file, `bench` says `"scene":"scene"`, and `doctor` lists the
 //!   file's own problems first (kind as in `check`, object null, the problem
 //!   starting with "line N: "); a scene with errors stops every command with
-//!   exit 1, after `doctor` has printed them.
+//!   exit 1, after `doctor` has printed them. In a scene, `doctor` ends with
+//!   `"saves"`: the folder the window keeps this game's saves in (`--saves`
+//!   if given; nothing is made there).
 //! - `listen` prints `"scene"` (the scene file it ran, or null), `"script"`,
 //!   `"out"` and `"steps"`, then its loudness, `"started"` and `"voices"`.
 //! - With cameras (a scene with `camera` lines, only then): `inspect` adds
