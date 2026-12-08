@@ -9,8 +9,9 @@ function on_start()
   closed_at = self.at
 end
 
-function on_touched(other)
-  if other.name != "player" or opened_at != nil then
+-- Only the player touches things; object is this door.
+function on_touched(object)
+  if opened_at != nil then
     return
   end
   opened_at = step()

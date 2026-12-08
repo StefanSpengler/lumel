@@ -337,7 +337,29 @@ impl Compiler<'_> {
                     let what = format!("on_{event} gets {got} ({}), not {count}", names.join(", "));
                     self.error(line, "handler_args", what, format!("write function on_{event}({})", names.join(", ")));
                 }
-                Some(_) => {}
+                Some(params) => {
+                    // `on_touched(other)`: the first value is the object, so `other` would hold it.
+                    let names: Vec<&str> = params.iter().map(|p| p.name).collect();
+                    let mine = self.functions[i].params.clone();
+                    let moved = mine
+                        .iter()
+                        .enumerate()
+                        .find(|(j, p)| names.iter().position(|n| n == p).is_some_and(|k| k != *j));
+                    if let Some((j, p)) = moved {
+                        let what = format!(
+                            "on_{event}'s value {} is {}, not {p} (it gets {})",
+                            j + 1,
+                            names[j],
+                            names.join(", ")
+                        );
+                        self.error(
+                            line,
+                            "handler_args",
+                            what,
+                            format!("write function on_{event}({})", names.join(", ")),
+                        );
+                    }
+                }
                 None if self.emitted.contains(&event) => {}
                 None => {
                     let hint = did_you_mean(&event, events.iter().map(String::as_str));

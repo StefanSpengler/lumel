@@ -186,7 +186,7 @@ fn a_big_builtin_costs_budget_by_its_size() {
 
 #[test]
 fn the_script_keeps_working_after_an_error() {
-    let src = "local count = 0\nfunction on_touched(other)\ncount = count + 1\nprint(count, other.name)\nend";
+    let src = "local count = 0\nfunction on_touched(who)\ncount = count + 1\nprint(count, who.name)\nend";
     let mut w = world();
     let me = w.find("door");
     let coin = w.find("coin").unwrap();

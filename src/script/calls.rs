@@ -140,6 +140,18 @@ impl Compiler<'_> {
                     if let (true, Some(&got)) = (name == "set", types.get(2)) {
                         self.property_value(true, &p, want, got, line);
                     }
+                    // Only numbers blend: a switch, name or object changes at once.
+                    let seconds = args.get(3).map(|a| &a.kind);
+                    let blends = matches!(want, Type::Number | Type::Vec | Type::List | Type::Any);
+                    if let (true, false, Some(ExprKind::Num(s))) = (name == "set", blends, seconds) {
+                        if *s != 0.0 {
+                            let what = format!(
+                                "{p} is a {}, so it changes at once and can't blend over {s} seconds",
+                                want.name()
+                            );
+                            self.error(line, "type", what, format!("drop the seconds: set(obj, \"{p}\", value)"));
+                        }
+                    }
                 }
                 if let Some((ease, line)) = text(4) {
                     let eases: Vec<String> = self.schema.eases().iter().map(|s| s.to_string()).collect();

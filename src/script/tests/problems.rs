@@ -58,6 +58,8 @@ const CASES: &[(&str, &str, usize, &str, &str)] = &[
     ("print(self.at.w)", "vec_part", 1, "x, y and z, not w", "v.x"),
     ("local xs = [1]\nprint(xs[0])", "index_zero", 2, "start at 1", "list[1]"),
     ("set(self, \"at\", vec(0, 0, 0), 1, \"bounce\")", "unknown_ease", 1, "no ease called bounce", "eases: linear"),
+    ("set(self, \"visible\", false, 0.5)", "type", 1, "changes at once", "drop the seconds"),
+    ("function on_touched(other) end", "handler_args", 1, "value 1 is object, not other", "on_touched(object, other)"),
     (
         "function on_touched(a, b, c) end",
         "handler_args",

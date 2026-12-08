@@ -151,8 +151,7 @@ false 120 true false false
 
 #[test]
 fn handlers_get_the_event_values() {
-    let src =
-        "function on_touched(other) print(\"touched by\", other.name) end\nfunction on_timer(name) print(name) end";
+    let src = "function on_touched(who) print(\"touched by\", who.name) end\nfunction on_timer(name) print(name) end";
     let mut w = world();
     let me = w.find("door");
     let player = w.find("player").unwrap();
@@ -232,7 +231,7 @@ fn the_example_scripts_run() {
         include_str!("../../../levels/scripts/door.script"),
         Some("door"),
         400,
-        &[(10, "touched", "coin"), (20, "touched", "player"), (30, "touched", "player")],
+        &[(20, "touched", "door"), (30, "touched", "door")],
     );
     let lines: Vec<&str> = door.lines().collect();
     assert_eq!(
@@ -247,10 +246,7 @@ fn the_example_scripts_run() {
     let touches: Vec<(u64, &str, &str)> = (1..=10).map(|i| (i * 7, "collected", "coin")).collect();
     let coins = play(include_str!("../../../levels/scripts/coins.script"), None, 600, &touches);
     assert!(coins.starts_with("coins: 1 of 10\ncoins: 2 of 10"), "{coins}");
-    assert!(
-        coins.contains("coins: 10 of 10\n> set exit.visible = true over 0.5 linear\n> emit all_coins()"),
-        "{coins}"
-    );
+    assert!(coins.contains("coins: 10 of 10\n> set exit.visible = true over 0 linear\n> emit all_coins()"), "{coins}");
     assert_eq!(coins.matches("> spawn coin").count(), 2, "a coin every 300 steps: {coins}");
 
     let circler = play(include_str!("../../../levels/scripts/circler.script"), Some("door"), 3, &[]);

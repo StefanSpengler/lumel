@@ -12,7 +12,7 @@ function on_collected(item)
   if collected == goal then
     local exit = find("exit")
     if exit != nil then
-      set(exit, "visible", true, 0.5)
+      exit.visible = true
     end
     emit("all_coins")
   end
