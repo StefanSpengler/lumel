@@ -347,18 +347,26 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--ui" => cli.ui.push(value("--ui")?),
             "--show" => cli.show.push(value("--show")?),
             // A path ending in .scene is a scene file; anything else names a built-in world.
+            "--level" => return Err("levels are now scenes: use --scene FILE.scene".into()),
             "--scene" => match value("--scene")? {
                 file if file.to_ascii_lowercase().ends_with(".scene") => cli.scene_file = Some(file),
+                old if old.to_ascii_lowercase().ends_with(".lvl") => {
+                    return Err(format!(
+                        "levels are now scenes: rename {old} to end in .scene and use --scene FILE.scene"
+                    ))
+                }
                 name => {
                     cli.scene_given = true;
                     (stress, textured) = match name.as_str() {
                         "demo" => (false, false),
                         "stress" => (true, false),
                         "textured" => (true, true),
-                        other => return Err(format!(
+                        other => {
+                            return Err(format!(
                             "--scene needs a FILE.scene or a built-in world (demo, stress, textured), got '{other}' \
                                  (a scene file's name must end in .scene)"
-                        )),
+                        ))
+                        }
                     }
                 }
             },
@@ -438,6 +446,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 }
             }
             topic if cli.command == (Command::Help { topic: None }) && !topic.starts_with('-') => {
+                if topic == "level" {
+                    return Err("levels are now scenes: use lumel help scene".into());
+                }
                 if !HELP_TOPICS.contains(&topic) {
                     return Err(format!("help needs {}, got '{topic}'", HELP_TOPICS.join(", ")));
                 }
@@ -662,6 +673,20 @@ mod tests {
         assert!(parse_str("help sky").unwrap_err().contains("help needs scene, ui, play, script, got 'sky'"));
         assert!(parse_str("help scene ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
+    }
+
+    #[test]
+    fn the_old_level_names_each_say_what_to_use_now() {
+        for (args, wanted) in [
+            ("shot x.png --level a.scene", "levels are now scenes: use --scene FILE.scene"),
+            ("--level", "levels are now scenes: use --scene FILE.scene"),
+            ("shot x.png --scene a.lvl", "levels are now scenes: rename a.lvl to end in .scene"),
+            ("shot x.png --scene A.LVL", "rename A.LVL"),
+            ("help level", "levels are now scenes: use lumel help scene"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted) && !err.contains('\n'), "{args}: {err}");
+        }
     }
 
     #[test]

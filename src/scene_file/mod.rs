@@ -656,6 +656,7 @@ pub fn read(path: &str) -> Result<(SceneFile, Vec<Problem>), String> {
 /// [`read`], and the scene's images (none for a scene with errors), each
 /// file read once: build the world from them with [`SceneFile::build_objects_with`].
 pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFileTextures), String> {
+    refuse_old_ending(path)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
     let (scene_file, mut problems) = parse(&text);
     let mut images = SceneFileTextures::default();
@@ -677,6 +678,15 @@ pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFil
         problems.sort_by_key(|p| p.line);
     }
     Ok((scene_file, problems, images))
+}
+
+/// A path ending in `.lvl`, the old name of scene files, gets one plain
+/// error saying what to use instead (every command reads scenes through here).
+pub fn refuse_old_ending(path: &str) -> Result<(), String> {
+    match path.to_ascii_lowercase().ends_with(".lvl") {
+        true => Err(format!("levels are now scenes: rename {path} to end in .scene (first line 'lumel scene 1')")),
+        false => Ok(()),
+    }
 }
 
 /// The errors among `problems` as one message, one line each starting with

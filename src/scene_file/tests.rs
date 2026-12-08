@@ -338,6 +338,19 @@ fn reading_names_the_file_and_every_error() {
 }
 
 #[test]
+fn the_old_level_ending_and_header_say_what_to_use_now() {
+    let path = std::env::temp_dir().join(format!("lumel_old_ending_{}.lvl", std::process::id()));
+    std::fs::write(&path, "lumel scene 1\n").unwrap();
+    let err = read(path.to_str().unwrap()).unwrap_err();
+    std::fs::remove_file(&path).ok();
+    assert!(err.starts_with("levels are now scenes: rename ") && err.contains(".lvl to end in .scene"), "{err}");
+    let problems = problems_of("lumel level 1\nobject a\n  shape box\n");
+    let header: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error, p.what.as_str())).collect();
+    assert_eq!(header, [(1, "syntax", true, "levels are now scenes: the first line is 'lumel scene 1'")]);
+    assert!(problems[0].fix.contains("change 'lumel level 1' to 'lumel scene 1'"));
+}
+
+#[test]
 fn every_scene_in_the_repo_formats_to_the_same_bytes() {
     let mut count = 0;
     for entry in std::fs::read_dir("scenes").unwrap() {

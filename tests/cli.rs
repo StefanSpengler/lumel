@@ -496,6 +496,27 @@ fn every_world_command_takes_a_scene() {
 }
 
 #[test]
+fn every_old_level_name_says_what_to_use_now() {
+    let dir = TempDir::new("old-names");
+    let old = dir.file("old.lvl", "lumel level 1\nobject a\n  shape box\n");
+    let header = dir.file("old.scene", "lumel level 1\nobject a\n  shape box\n");
+    let run = dir.file("run.txt", "level old.scene\nwait 1\n");
+    for (args, code, wanted) in [
+        (&["shot", "x.png", "--level", "scenes/demo.scene"][..], 2, "levels are now scenes: use --scene FILE.scene"),
+        (&["help", "level"], 2, "levels are now scenes: use lumel help scene"),
+        (&["check", &old], 1, "levels are now scenes: rename"),
+        (&["format", &old], 1, "levels are now scenes: rename"),
+        (&["check", &header], 1, "levels are now scenes: the first line is 'lumel scene 1'"),
+        (&["play", &run], 1, "line 1: levels are now scenes: write the line as scene FILE.scene"),
+    ] {
+        let out = lumel(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {stderr}");
+        assert!(stderr.contains(wanted), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn doctor_lists_a_scenes_problems_and_a_broken_scene_stops_every_command() {
     let dir = TempDir::new("doctor");
     let warned = dir.file("warned.scene", "lumel scene 1\nobject box\n  shape box\nobject marker\n  at 1 1 1\n");

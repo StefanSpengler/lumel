@@ -65,6 +65,11 @@ impl Parser {
                 }
                 return;
             }
+            if words.len() >= 2 && words[0].eq_ignore_ascii_case("lumel") && words[1].eq_ignore_ascii_case("level") {
+                let what = "levels are now scenes: the first line is 'lumel scene 1'";
+                self.report(number, bad("syntax", what, "change 'lumel level 1' to 'lumel scene 1'"), true);
+                return;
+            }
             let b =
                 bad("syntax", "a scene file starts with the line 'lumel scene 1'", "add 'lumel scene 1' at the top");
             self.report(number, b, true);

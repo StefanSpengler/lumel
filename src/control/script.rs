@@ -181,6 +181,10 @@ impl Script {
                         _ => return Err(at("world needs 'demo', 'stress N' or 'textured N'".into())),
                     })
                 }
+                // The old name, refused (so not a line the help lists).
+                old if old == "level" => {
+                    return Err(at("levels are now scenes: write the line as scene FILE.scene".into()))
+                }
                 // The path is the rest of the line: it may have spaces (single ones; runs become one).
                 "scene" if args.is_empty() => return Err(at("scene needs the scene file's path".into())),
                 // A recorder's line ends with the scene's fingerprint: 16 hex digits.
@@ -542,6 +546,8 @@ mod tests {
             ("scene\nwait 1", "line 1: scene needs the scene file's path"),
             ("wait 1\nscene a.scene", "line 2: 'scene' must come before"),
             ("world demo\nscene a.scene\nwait 1", "a world or a scene, not both"),
+            ("level a.scene\nwait 1", "line 1: levels are now scenes: write the line as scene FILE.scene"),
+            ("wait 1\nLEVEL a.lvl", "line 2: levels are now scenes"),
         ] {
             let err = Script::parse(text).unwrap_err();
             assert!(err.contains(wanted), "{text:?}: {err}");

@@ -487,6 +487,9 @@ fn every_ui_action_a_scene_may_bind_is_one_the_ui_knows() {
         assert_ne!(kind, Some("unknown_action"), "{word}");
     }
     assert_eq!(read_action(&["jump"]).unwrap_err().0, "unknown_action");
+    let (kind, what, fix) = read_action(&["level", "next.scene"]).unwrap_err();
+    assert_eq!((kind, what.as_str()), ("syntax", "levels are now scenes: this action is scene FILE"));
+    assert_eq!(fix, "write it as scene FILE.scene");
     let set = read_action(&["set", "camera", "follow", "fov", "40", "0.5"]).unwrap();
     assert_eq!(set.to_string(), "set camera follow fov 40 0.5", "a UI button runs game commands too");
     for words in

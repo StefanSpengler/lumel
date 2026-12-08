@@ -48,6 +48,7 @@ fn is_script(path: &str) -> bool {
 
 /// Prints every problem in the file at `path`; `Err` (exit 1) if any is an error.
 pub fn check(path: &str) -> Result<(), String> {
+    scene_file::refuse_old_ending(path)?;
     let (count_key, count, problems) = if is_script(path) {
         let text = std::fs::read_to_string(path).map_err(|e| format!("can't read script {path}: {e}"))?;
         let problems = script::check(&text, &script::host::SCHEMA)
@@ -110,6 +111,7 @@ pub fn check(path: &str) -> Result<(), String> {
 
 /// Rewrites the file at `path` in the fixed order (only if that changes it).
 pub fn format(path: &str) -> Result<(), String> {
+    scene_file::refuse_old_ending(path)?;
     if is_script(path) {
         return Err(format!("format rewrites scene and UI files, not scripts ({path})"));
     }

@@ -228,6 +228,10 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         "quit" => alone(Action::Quit),
         "scene" if !rest.is_empty() => Ok(Action::Scene(rest.join(" "))),
         "scene" => Err(bad("syntax", "scene needs a scene file", "write it as scene FILE.scene")),
+        // The old name, refused (so not an action the help lists).
+        old if old == "level" => {
+            Err(bad("syntax", "levels are now scenes: this action is scene FILE", "write it as scene FILE.scene"))
+        }
         "text-size" => {
             let [n] = rest else {
                 return Err(bad("syntax", "text-size needs a percent", "write it as text-size 150, +25 or -25"));
