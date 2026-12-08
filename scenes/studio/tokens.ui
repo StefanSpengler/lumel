@@ -50,6 +50,18 @@ style scene-name
   size 17
   text-color 0.937 0.937 0.937
 
+# The folder before the scene's name: the same type, muted, so they share a baseline.
+style crumb
+  font serif
+  size 17
+  text-color 0.584 0.584 0.584
+
+# A live number over the view (the camera's place).
+style readout
+  font mono
+  size 12
+  text-color 0.584 0.584 0.584
+
 style body
   font body
   size 14
@@ -91,7 +103,8 @@ style row
   gap 8
   layout row
   align center
-  radius 8
+  # Square on the left, so the selection's edge bar is straight.
+  radius 0 8 8 0
   hover color 0.125 0.125 0.125
   selected color 0.188 0.188 0.188
   selected border-left 2 0.937 0.937 0.937
@@ -223,7 +236,7 @@ style menu-item
   min-width 160
   padding 0 10
   align start
-  radius 8
+  radius 0 8 8 0
   color 0 0 0 0
   focus-color 0.188 0.188 0.188
   hover color 0.188 0.188 0.188
@@ -316,12 +329,12 @@ style swatch
 
 # The axis marks' letters (filled toward the camera, hollow away from it).
 style axis
-  width 18
-  height 18
-  radius 9
+  width 16
+  height 16
+  radius 8
   color 0.922 0.922 0.922
   font bold
-  size 11
+  size 10
   text-color 0.098 0.098 0.098
   align center
   selected color 0.098 0.098 0.098

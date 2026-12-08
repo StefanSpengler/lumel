@@ -43,7 +43,7 @@ expect line "plate" shadow "off"
 # Play, pause, step, stop: the scene comes back as it was.
 key f5
 expect mode play
-expect visible studio/top/mid/run
+expect visible studio/top/mid/r/run
 wait 30
 key f5
 expect mode paused
@@ -51,7 +51,7 @@ key f10
 key shift+f5
 expect mode edit
 expect line "plate" at "0 0.5 0"
-expect hidden studio/top/mid/run
+expect hidden studio/top/mid/r/run
 
 # What the view draws.
 click studio/main/centre/view/vmid/views/pick

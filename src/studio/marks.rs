@@ -17,13 +17,14 @@ use lumel::camera::Camera;
 use lumel::math::{Aabb, Vec3, Vec4};
 
 /// UI pixels from the axis marks' centre to the end of an axis drawn flat to the view, and to its letter.
+/// A letter (16 across) stays 6 inside the box: at most 36 - 6 - 8 from its centre.
 const AXIS: f32 = 22.0;
-const LETTER: f32 = 28.0;
-/// The letters' size: closer than this, they are pushed apart.
+const LETTER: f32 = 22.0;
+/// The letters' size and a gap: closer than this, they are pushed apart.
 const APART: f32 = 20.0;
-/// The axis marks' box (UI pixels) and its distance from the view's corner.
+/// The axis marks' box (UI pixels) and its distance from the view's corner (as the view's bars).
 const BOX: f32 = 72.0;
-const INSET: f32 = 16.0;
+const INSET: f32 = 12.0;
 
 pub fn publish(s: &mut Studio) {
     let camera = view_camera(s);
@@ -55,8 +56,8 @@ pub fn publish(s: &mut Studio) {
         } else {
             front.push(line)
         }
-        s.set_pub(&format!("ax_{name}_x"), format!("{}", (centre[0] + letter[0] - 9.0).round()));
-        s.set_pub(&format!("ax_{name}_y"), format!("{}", (centre[1] + letter[1] - 9.0).round()));
+        s.set_pub(&format!("ax_{name}_x"), format!("{}", (centre[0] + letter[0] - 8.0).round()));
+        s.set_pub(&format!("ax_{name}_y"), format!("{}", (centre[1] + letter[1] - 8.0).round()));
         s.set_pub(&format!("ax_{name}_back"), if away { "1" } else { "0" });
     }
     s.set_list("ax_front", front);
@@ -76,8 +77,17 @@ pub fn axis_marks(camera: &Camera) -> [([f32; 2], [f32; 2], bool); 3] {
             false => [x * AXIS, y * AXIS],
         }
     });
-    // Push letters apart until none overlap (a few rounds settle three).
-    for _ in 0..8 {
+    // Push letters apart until none overlap, keeping each inside the box (a few rounds settle three).
+    let inside = |p: [f32; 2]| {
+        let long = (p[0] * p[0] + p[1] * p[1]).sqrt();
+        if long > LETTER {
+            [p[0] / long * LETTER, p[1] / long * LETTER]
+        } else {
+            p
+        }
+    };
+    for _ in 0..24 {
+        letters = letters.map(inside);
         for i in 0..3 {
             for j in i + 1..3 {
                 let (dx, dy) = (letters[i][0] - letters[j][0], letters[i][1] - letters[j][1]);
@@ -92,6 +102,7 @@ pub fn axis_marks(camera: &Camera) -> [([f32; 2], [f32; 2], bool); 3] {
             }
         }
     }
+    let letters = letters.map(inside);
     [0, 1, 2].map(|k| ([flat[k][0] * AXIS, flat[k][1] * AXIS], letters[k], axes[k].dot(f) > 0.05))
 }
 
@@ -167,6 +178,12 @@ mod tests {
                 let mut c = Camera::new(Vec3::ZERO);
                 (c.yaw, c.pitch) = ((yaw as f32).to_radians(), pitch.to_radians());
                 let m = axis_marks(&c);
+                for (_, l, _) in m {
+                    assert!(
+                        (l[0] * l[0] + l[1] * l[1]).sqrt() <= LETTER + 0.01,
+                        "yaw {yaw} pitch {pitch}: off the card"
+                    );
+                }
                 for i in 0..3 {
                     for j in i + 1..3 {
                         let (a, b) = (m[i].1, m[j].1);

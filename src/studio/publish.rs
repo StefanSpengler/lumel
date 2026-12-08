@@ -34,6 +34,8 @@ pub struct Seen {
     lists: Option<(u64, Vec<String>, String, Vec<String>)>,
     output: usize,
     props: usize,
+    /// Each list as last handed over, so an unchanged one isn't handed over again.
+    named: Vec<(String, Vec<String>)>,
 }
 
 impl Studio {
@@ -47,12 +49,24 @@ impl Studio {
     }
 
     pub(super) fn set_list(&mut self, name: &str, items: impl IntoIterator<Item = String>) {
-        let items: Vec<Value> = items.into_iter().map(|t| Value::text(&t)).collect();
+        let texts: Vec<String> = items.into_iter().collect();
+        match self.published.named.iter_mut().find(|(n, _)| n == name) {
+            Some((_, last)) if *last == texts => return,
+            Some((_, last)) => *last = texts.clone(),
+            None => self.published.named.push((name.to_string(), texts.clone())),
+        }
+        let items: Vec<Value> = texts.iter().map(|t| Value::text(t)).collect();
         self.store.set_value(name, Value::list(items)).expect("a studio list");
     }
 
-    /// Hands every value to the UI (lists only when they changed).
+    /// Hands every value to the UI (lists only when they changed), and the marks over the view.
     pub fn publish(&mut self) {
+        self.publish_values();
+        super::marks::publish(self);
+    }
+
+    /// Every value but the marks over the view (those need a layout).
+    pub fn publish_values(&mut self) {
         let key = (self.doc.version(), self.selected.clone(), self.filter.clone(), self.folded.clone());
         if self.published.lists.as_ref() != Some(&key) {
             self.publish_tree();
@@ -97,7 +111,6 @@ impl Studio {
         self.set_pub("left_w", format!("{left}"));
         self.set_pub("right_w", format!("{right}"));
         self.set_pub("out_h", format!("{}", self.prefs.output_height));
-        super::marks::publish(self);
     }
 
     /// The side panels' widths now: as set, or narrower (down to their least) so the view keeps

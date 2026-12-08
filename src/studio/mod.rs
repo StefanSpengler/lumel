@@ -201,7 +201,7 @@ impl Studio {
                 self.key(key, typing);
             }
         }
-        self.publish();
+        self.publish_values();
         if input.click {
             self.menu_at(input);
         }

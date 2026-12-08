@@ -27,15 +27,18 @@ screen studio
       layout row
       width {left_w}
       padding 0 16
-      gap 8
+      gap 6
       align center
       hidden {takeover} = 1
       image studio/top/file/fileicon
         use icon
         file icons/folder.svg
       text studio/top/file/dir
-        use muted
-        label "{scene_dir} /"
+        use crumb
+        label "{scene_dir}"
+      text studio/top/file/slash
+        use crumb
+        label "/"
       text studio/top/file/scenename
         use scene-name
         ellipsis on
@@ -49,7 +52,7 @@ screen studio
     panel studio/top/mid
       layout row
       grow 1
-      gap 8
+      share whole
       align center
       panel studio/top/mid/l
         grow 1
@@ -90,59 +93,67 @@ screen studio
           image studio/top/mid/modes/where/whereicon
             use icon
             file icons/chevron-down.svg
-      panel studio/top/mid/run
+      # Equal room each side keeps Edit and Play centred; the play controls sit right of them.
+      panel studio/top/mid/r
+        layout row
+        grow 1
+        padding 0 0 0 8
+        align center
+      panel studio/top/mid/r/run
         use pill
         hidden {playing} = 0
-        panel studio/top/mid/run/pause
+        panel studio/top/mid/r/run/pause
           use tool
           on click set value pause 1
           tip "Pause or go on (F5)"
-          image studio/top/mid/run/pause/pauseicon
+          image studio/top/mid/r/run/pause/pauseicon
             use icon
             hidden {paused} = 1
             file icons/pause.svg
-          image studio/top/mid/run/pause/go
+          image studio/top/mid/r/run/pause/go
             use icon
             hidden {paused} = 0
             file icons/play.svg
-        panel studio/top/mid/run/step
+        panel studio/top/mid/r/run/step
           use tool
           disabled {paused} = 0
           on click set value step 1
           tip "One step while paused (F10)"
-          image studio/top/mid/run/step/stepicon
+          image studio/top/mid/r/run/step/stepicon
             use icon
             file icons/step.svg
-        panel studio/top/mid/run/stop
+        panel studio/top/mid/r/run/stop
           use tool
           on click set value mode edit
           tip "Stop: the scene goes back to how it was (Shift+F5)"
-          image studio/top/mid/run/stop/stopicon
+          image studio/top/mid/r/run/stop/stopicon
             use icon
             file icons/stop.svg
-        panel studio/top/mid/run/bar
+        # The readouts step aside in small windows, so Edit and Play keep their place.
+        panel studio/top/mid/r/run/bar
           use divider
-        text studio/top/mid/run/time
+          show-width 1400
+        text studio/top/mid/r/run/time
           use mono
+          show-width 1400
           width 76
           padding 0 8
           align end
           label "{play_time}"
           tip "Game time since Play"
-        text studio/top/mid/run/ms
+        text studio/top/mid/r/run/ms
           use mono
+          show-width 1400
           width 76
           padding 0 8
           align end
           hidden {frame_on} = 0
           label "{frame_ms}"
           tip "Time to draw the last frame"
-      panel studio/top/mid/r
-        grow 1
     panel studio/top/find
       use field
       width {right_w}
-      height 32
+      height 34
       hidden {takeover} = 1
       tip "Find objects by name (Ctrl+F)"
       image studio/top/find/findicon
@@ -181,8 +192,8 @@ screen studio
         grow 1
         scroll on
         scrollbar 0.937 0.937 0.937 0.2
-        padding 0 8 8 8
-        repeat rows 300
+        padding 0 10 8 10
+        repeat rows 200
         panel studio/main/left/list/row
           use row
           padding 0 8 0 {rows_indent.{index}}
@@ -276,6 +287,7 @@ screen studio
             use pill
             panel studio/main/centre/view/vmid/views/pick
               use segment
+              padding 0 8 0 9
               on click toggle views
               tip "What the view draws"
               image studio/main/centre/view/vmid/views/pick/pickicon
@@ -296,8 +308,7 @@ screen studio
             hidden {playing} = 1
             tip "The view camera: hold the right mouse button and use WASD to fly, F frames the selection"
             text studio/main/centre/view/vmid/cam/at
-              use mono
-              text-color 0.584 0.584 0.584
+              use readout
               label "{cam}"
         panel studio/main/centre/view/vbottom
           layout row
@@ -325,7 +336,7 @@ screen studio
         hidden {takeover} = 1
         panel studio/main/centre/output/outhead
           layout row
-          height 44
+          height 48
           padding 0 8 0 16
           gap 8
           align center
@@ -349,8 +360,8 @@ screen studio
           grow 1
           scroll on
           scrollbar 0.937 0.937 0.937 0.2
-          padding 0 8 8 8
-          repeat out 200
+          padding 0 10 8 10
+          repeat out 120
           panel studio/main/centre/output/outlist/line
             layout row
             height 26
@@ -412,7 +423,7 @@ screen studio
           label "Select one object to see its properties."
       panel studio/main/right/one
         layout row
-        height 52
+        height 48
         padding 0 12 0 16
         gap 8
         align center
@@ -435,15 +446,15 @@ screen studio
         grow 1
         scroll on
         scrollbar 0.937 0.937 0.937 0.2
-        padding 0 8 12 8
+        padding 0 12 12 8
         hidden {one} = 0
         disabled {playing} = 1
-        disabled opacity 0.5
+        disabled opacity 0.7
         repeat p 60
         panel studio/main/right/plist/prow
           layout row
           min-height 36
-          padding 0 8
+          padding 0 0 0 8
           gap 8
           align center
           text studio/main/right/plist/prow/group
@@ -513,6 +524,8 @@ screen studio
               hidden {p_sw.{index}} = 0
             text studio/main/right/plist/prow/fields/unit
               use quiet
+              width 20
+              hidden {p_sw.{index}} = 1
               label "{p_unit.{index}}"
           panel studio/main/right/plist/prow/toggle
             layout row
@@ -536,6 +549,7 @@ screen studio
             use mono
             width 1
             grow 1
+            padding 0 0 0 8
             ellipsis on
             hidden {p_kind.{index}} != fixed
             label "{v1_{index}}"
@@ -551,7 +565,7 @@ screen marks
   panel marks/boxes
     width 0
     height 0
-    repeat sel_lines 400
+    repeat sel_lines 240
     panel marks/boxes/under
       use over-under
       panel marks/boxes/under/edge
