@@ -451,7 +451,7 @@ screen sheet
         label "show-width 1280: 1280 px and wider"
 
 screen menu
-  anchor center 348 187
+  anchor center 348 163
   scale fixed
   layer 10
   input ui
