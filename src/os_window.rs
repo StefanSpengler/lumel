@@ -155,7 +155,8 @@ impl Window {
                 cls_extra: 0,
                 wnd_extra: 0,
                 instance,
-                icon: null_mut(),
+                // A game made by `lumel export` has its icon; lumel.exe has none (null: Windows' default).
+                icon: LoadIconW(instance, GAME_ICON as *const u16),
                 cursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
                 background: null_mut(),
                 menu_name: null(),

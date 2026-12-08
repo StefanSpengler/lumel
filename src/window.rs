@@ -4,6 +4,9 @@
 //! frame rate. R records the steps to a script that `play` replays exactly.
 //! A scene file given with `--scene FILE.scene` reloads when it changes (`live`).
 //! Every key is also listed in `cli::USAGE` and docs/guide.md; keep the three in step.
+//! In a game made by `lumel export` (a pack is mounted) the window is the
+//! game's: its name as the title, and none of the dev tools (the toggle
+//! keys, R, F2, live reload, the stats title); the scene's binds work as always.
 //!
 //! The game loop: handle the window's messages, run as many fixed 60 Hz
 //! steps as real time asks for, draw one frame (on the graphics card, or on
@@ -77,6 +80,29 @@ const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'G'), Toggle::Mode),
 ];
 
+/// What a key not bound by the scene does as a dev tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DevKey {
+    Toggle(Toggle),
+    /// R: start or stop a recording.
+    Record,
+    /// F2: save a picture.
+    Screenshot,
+}
+
+/// The dev tool on key `code`; none at all in a game made by `lumel export` (`dev` false).
+fn dev_key(code: u32, dev: bool) -> Option<DevKey> {
+    if !dev {
+        return None;
+    }
+    match TOGGLES.iter().find(|(k, _)| *k == code) {
+        Some(&(_, toggle)) => Some(DevKey::Toggle(toggle)),
+        None if code == vk::letter(b'R') => Some(DevKey::Record),
+        None if code == vk::F2 => Some(DevKey::Screenshot),
+        None => None,
+    }
+}
+
 /// A bound mouse button went down or up: the step hears it, and `held` keeps
 /// what is down so losing the keyboard can let it go.
 fn bound_button(pending: &mut Input, held: &mut u64, b: Button, down: bool) {
@@ -113,7 +139,11 @@ pub fn run(
     textures: Option<SceneFileTextures>,
     mut session: Session,
 ) -> Result<(), String> {
-    let window = Window::open("lumel", cli.width, cli.height)?;
+    // A game made by `lumel export` has its name in the title and no dev
+    // tools: no debug keys, recording, screenshots, live reload or stats.
+    let shipped = lumel::assets::mounted().map(|pack| pack.meta.name.as_str());
+    let dev = shipped.is_none();
+    let window = Window::open(shipped.unwrap_or("lumel"), cli.width, cli.height)?;
     let (mut width, mut height) = window.size();
     session.state.size = (width.max(1), height.max(1));
     session.state.dpi = clamp_dpi(window.dpi());
@@ -161,7 +191,8 @@ pub fn run(
     // A wait not yet followed by a present (minimized in between): don't wait again.
     let mut waited = false;
     // Live reload: the scene file is looked at about twice a second.
-    let mut watch = cli.scene_file.as_deref().map(|path| SceneFileWatch::new(path, textures)).transpose()?;
+    let mut watch =
+        cli.scene_file.as_deref().filter(|_| dev).map(|path| SceneFileWatch::new(path, textures)).transpose()?;
     let mut last_look = Instant::now();
     // Said in the title until the next recording starts.
     let mut notice = String::new();
@@ -216,11 +247,13 @@ pub fn run(
                     if let Some(b) = bound {
                         pending.bound_down |= b.bit();
                         bound_held |= b.bit();
-                    } else if let Some(&(_, toggle)) = TOGGLES.iter().find(|(k, _)| *k == code) {
+                    }
+                    let tool = dev_key(code, dev).filter(|_| bound.is_none());
+                    if let Some(DevKey::Toggle(toggle)) = tool {
                         pending = pending.press(toggle);
                     }
                     // R records and F2 saves a picture, unless the scene binds them.
-                    if bound.is_none() && code == vk::letter(b'R') {
+                    if tool == Some(DevKey::Record) {
                         let place = (cli.world, watch.as_mut());
                         recording = toggle_recording(recording.take(), &mut game, &mut player, &settings, place);
                         if let Some(script) = &mut recording {
@@ -229,7 +262,7 @@ pub fn run(
                         (camera_before, time_before, stepped_turn) = (player.camera, player.time(), [0.0; 2]);
                         notice.clear();
                     }
-                    screenshot |= bound.is_none() && code == vk::F2;
+                    screenshot |= tool == Some(DevKey::Screenshot);
                     if bound.is_none() {
                         held.insert(code);
                     }
@@ -362,7 +395,7 @@ pub fn run(
                 Ok(false) => {}
                 Err(e) => eprintln!("error: {e}"),
             }
-        } else if watch.is_none() && last_look.elapsed().as_secs_f32() >= 0.5 {
+        } else if dev && watch.is_none() && last_look.elapsed().as_secs_f32() >= 0.5 {
             last_look = Instant::now();
             if session.reload(None) {
                 println!("reloaded the UI");
@@ -475,6 +508,9 @@ pub fn run(
         report.frame();
         if let Some(fps) = title.tick() {
             fps_now = fps.round() as u32;
+            if !dev {
+                continue;
+            }
             let what = if cpu.is_some() { "CPU".to_string() } else { format!("GPU {}", gpu.adapter()) };
             let gpu_ms = gpu
                 .times()
@@ -925,6 +961,14 @@ fn save_recording(script: &Script) {
 mod tests {
     use super::*;
     use lumel::control::script::WorldTag;
+
+    #[test]
+    fn an_exported_game_has_no_dev_keys() {
+        let shipped: Vec<u32> = (0..=255).filter(|&code| dev_key(code, false).is_some()).collect();
+        assert!(shipped.is_empty(), "keys still doing dev tools in a game: {shipped:?}");
+        let dev = (0..=255).filter(|&code| dev_key(code, true).is_some()).count();
+        assert_eq!(dev, TOGGLES.len() + 2, "F T V B P G, R and F2 in lumel.exe");
+    }
 
     #[test]
     fn a_bound_button_goes_up_once_and_only_after_it_went_down() {
