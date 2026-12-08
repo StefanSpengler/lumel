@@ -373,3 +373,31 @@ fn a_disabled_button_is_not_pressed() {
     w.0.set_value("off", crate::script::value::Value::Num(1.0)).unwrap();
     assert!(!pressed(&step(&ui, &mut state, &mut w, enter)), "disabled {{off}} = 1");
 }
+
+#[test]
+fn rows_read_other_lists_and_hide_by_comparison() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  shown\n  font f\n\
+        panel s/list\n  repeat names 3\n  panel s/list/row\n    layout row\n    text s/list/row/name\n      \
+        label \"{item} {kinds.{index}}\"\n    panel s/list/row/box\n      width 4\n      height 4\n      \
+        hidden {kinds.{index}} != box\n    button s/list/row/size\n      edit size_{index}\n      \
+        selected {pick} != {index}\n";
+    let ui = ui(text);
+    let named = [
+        ("names", "2"),
+        ("names.1", "crate"),
+        ("names.2", "lamp"),
+        ("kinds", "2"),
+        ("kinds.1", "box"),
+        ("kinds.2", "light"),
+        ("pick", "2"),
+    ];
+    let state = UiState::start(&ui);
+    let laid = layout(&ui, &state, (1920, 1080), &values(&named));
+    let text = |p: &str| laid[ui.find(p).unwrap()].text.clone();
+    assert_eq!(text("s/list/row@2/name").as_deref(), Some("lamp light"));
+    assert!(laid[ui.find("s/list/row@1/box").unwrap()].visible);
+    assert!(!laid[ui.find("s/list/row@2/box").unwrap()].visible, "hidden: light != box");
+    assert_eq!(ui.nodes[ui.find("s/list/row@2/size").unwrap()].edit.as_deref(), Some("size_2"));
+    let selected = |p: &str| laid[ui.find(p).unwrap()].node.as_ref().is_some_and(|n| n.selected);
+    assert!(selected("s/list/row@1/size") && !selected("s/list/row@2/size"));
+}

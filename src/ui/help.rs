@@ -251,9 +251,10 @@ pub const ELEMENT: Section = Section {
         ),
         line(
             "selected",
-            "selected on|off | selected A = B | selected LINE",
+            "selected on|off | selected A = B | selected A != B | selected LINE",
             "any element: whether it is selected (a live {NAME} may set it; A = B: while the two read the same, \
-             as in selected {picked} = {index}); or a look, size or text line that holds while it is",
+             as in selected {picked} = {index}; != while they differ; disabled and hidden read the same forms); \
+             or a look, size or text line that holds while it is",
             "selected color 0.2 0.4 0.9",
         ),
         line(
@@ -310,8 +311,9 @@ pub const ELEMENT: Section = Section {
             "repeat",
             "repeat LIST [N]",
             "panel: its children are drawn once per item of the script's list value LIST (set_value), N at most \
-             (1 to 500, default 50); in their lines {item} is the item and {index} its number from 1; row K's \
-             paths end in @K (list/row@2)",
+             (1 to 500, default 50); in their lines {item} is the item and {index} its number from 1, also \
+             inside a name ({kinds.{index}}: item K of another list, edit size_{index}); row K's paths end in @K \
+             (list/row@2)",
             "repeat crates 20",
         ),
         line(

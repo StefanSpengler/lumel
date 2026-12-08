@@ -157,7 +157,10 @@ fn fill(args: &[&str], with: &dyn Fn(&str) -> Option<String>) -> Option<Vec<Stri
 }
 
 /// A line read with `word` for each value: how `check` reads a live line.
+/// A repeat's template line may say `{index}` inside a value's name (`{kinds.{index}}`:
+/// item K of another list); it is read as row 1.
 fn sample(keyword: &str, args: &[String], word: &str) -> Result<Prop, Bad> {
+    let args: Vec<String> = args.iter().map(|a| a.replace("{index}", "1")).collect();
     let filled = fill(&args.iter().map(String::as_str).collect::<Vec<_>>(), &|_| Some(word.into()));
     let filled = filled.ok_or_else(|| wrong_value(keyword))?;
     super::props::property(keyword, &filled.iter().map(String::as_str).collect::<Vec<_>>(), None)
@@ -181,8 +184,9 @@ pub(super) fn prop(keyword: &str, args: &[&str], quoted: Option<&str>) -> Option
     let state = State::ALL.into_iter().find(|s| s.name() == keyword);
     let on_off = |w: &str| w.eq_ignore_ascii_case("on") || w.eq_ignore_ascii_case("off");
     Some(match (state, keyword, args) {
-        // `selected {picked} = 3`: on while the two read the same (as numbers if both are).
-        (Some(State::Selected | State::Disabled), _, [a, "=", b]) => {
+        // `selected {picked} = 3`: on while the two read the same (as numbers if both are);
+        // `!=` while they differ. `hidden` reads the same way.
+        (_, "selected" | "disabled" | "hidden", [a, op @ ("=" | "!="), b]) => {
             if a.contains('{') || b.contains('{') {
                 live(keyword, args)
             } else {
@@ -190,7 +194,12 @@ pub(super) fn prop(keyword: &str, args: &[&str], quoted: Option<&str>) -> Option
                     (Ok(x), Ok(y)) => x == y,
                     _ => a == b,
                 };
-                Ok(if keyword == "selected" { Prop::Selected(same) } else { Prop::Disabled(same) })
+                let on = same == (*op == "=");
+                Ok(match keyword {
+                    "selected" => Prop::Selected(on),
+                    "disabled" => Prop::Disabled(on),
+                    _ => Prop::Hidden(on),
+                })
             }
         }
         (Some(State::Selected | State::Disabled), _, [w]) if on_off(w) || w.starts_with('{') => {

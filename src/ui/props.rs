@@ -189,7 +189,9 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         }
         "edit" => {
             let name = one()?;
-            let ok = name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            // In a repeat's row `{index}` is the row's number: `edit size_{index}`.
+            let plain = name.replace("{index}", "1");
+            let ok = plain.len() <= 64 && plain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
             if !ok {
                 return Err(wrong(keyword));
             }
@@ -241,7 +243,9 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
 /// script may set (`set_value`: letters, digits and `_`), or a list's item
 /// (`NAME.K`).
 fn label(text: &str) -> Result<String, Bad> {
-    let mut rest = text;
+    // A repeat row's `{index}` may sit inside a name (`{kinds.{index}}`): read as row 1.
+    let plain = text.replace(".{index}}", ".1}");
+    let mut rest = plain.as_str();
     while let Some(open) = rest.find('{') {
         let Some(close) = rest[open..].find('}') else {
             return Err(bad("syntax", format!("'{{' in \"{text}\" is never closed"), "close it with '}'"));
