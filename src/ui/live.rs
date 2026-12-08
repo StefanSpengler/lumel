@@ -22,8 +22,8 @@
 //!   every number of the element (sizes, colors, corners, borders, shadows,
 //!   opacity, text spacing) when a state starts or ends, counted in the UI's
 //!   own fixed steps (60 a second, running while the game is paused), so the
-//!   same input gives the same pixels. A state that ends before its blend has
-//!   finished blends back from where it got to.
+//!   same input gives the same pixels. A state change mid-blend starts the
+//!   next blend from the look as it showed then (frozen), so nothing jumps.
 //! - **Mouse events**: `on click|right-click|enter|leave|drag|drop ACTION`
 //!   runs an action (several lines run in order) on any element; the step
 //!   reports `click PATH`, `drag PATH DX DY` (pixels from where the button
@@ -244,8 +244,9 @@ fn resolve(keyword: &str, args: &[String], values: &Values) -> Option<Prop> {
 /// Puts one line onto `node`, over what it had.
 pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
     match p {
-        Prop::Width(v) => node.width = Some(*v),
-        Prop::Height(v) => node.height = Some(*v),
+        Prop::Width(v) => (node.width, node.percent[0]) = (Some(*v), None),
+        Prop::Height(v) => (node.height, node.percent[1]) = (Some(*v), None),
+        Prop::Percent(axis, v) => node.percent[*axis] = Some(*v),
         Prop::MinWidth(v) => node.min[0] = *v,
         Prop::MinHeight(v) => node.min[1] = *v,
         Prop::Padding(v) => node.padding = *v,
@@ -345,53 +346,64 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
     (0..ui.nodes.len())
         .map(|i| {
             let node = &ui.nodes[i];
-            if !moves(node) {
-                return None;
-            }
-            let now = bits(ui, state, i, &live_only(ui, i, values));
-            let blend = node.transition.and_then(|(seconds, ease)| {
-                let b = state.blends.iter().find(|b| b.node == i)?;
-                let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0);
-                let u = (state.steps.saturating_sub(b.start) as f32 / total).min(1.0);
-                (u < 1.0).then(|| (b.from, b.to, ease.apply(u)))
-            });
-            Some(match blend {
-                Some((from, to, t)) => {
-                    let (a, b) = (with_states(ui, i, from, values), with_states(ui, i, to, values));
-                    mix(&a, &b, t)
-                }
-                None => with_states(ui, i, now, values),
-            })
+            moves(node).then(|| shown(ui, state, i, values))
         })
         .collect()
 }
 
-/// A transition under way: node, the states it blends from and to, and the
-/// UI step it started on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Node `i` as it shows now: blending from its blend's frozen look to the
+/// states it blends to, or in its states.
+fn shown(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Node {
+    let blend = ui.nodes[i].transition.and_then(|(seconds, ease)| {
+        let b = state.blends.iter().find(|b| b.node == i)?;
+        let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0);
+        let u = (state.steps.saturating_sub(b.start) as f32 / total).min(1.0);
+        Some((b, ease.apply(u)))
+    });
+    match blend {
+        Some((b, t)) if t < 1.0 => mix(&b.from.0, &with_states(ui, i, b.to, values), t),
+        Some((b, _)) => with_states(ui, i, b.to, values),
+        None => with_states(ui, i, bits(ui, state, i, &live_only(ui, i, values)), values),
+    }
+}
+
+/// A transition under way: node, the look it starts from (frozen as it
+/// showed when its states changed, so a change mid-blend never jumps), the
+/// states it blends to, and the UI step it started on.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blend {
     pub node: usize,
-    pub from: u8,
+    pub from: Frozen,
     pub to: u8,
     pub start: u64,
 }
 
-/// Starts, turns back or ends the transitions after a step changed the states.
+/// A look kept for a blend (compared by its values).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frozen(pub Box<Node>);
+
+impl Eq for Frozen {}
+
+/// Starts a transition for every node whose states changed this step.
 pub fn step_blends(ui: &Ui, state: &mut UiState, values: &Values) {
     let bits = all_bits(ui, state, values);
     for (i, node) in ui.nodes.iter().enumerate() {
-        let Some((seconds, _)) = node.transition.filter(|_| moves(node)) else { continue };
-        let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0) as u64;
-        let now = state.steps;
-        match state.blends.iter_mut().find(|b| b.node == i) {
-            Some(b) if b.to == bits[i] => {}
-            Some(b) => {
-                let done = now.saturating_sub(b.start).min(total);
-                // Back where it came from: go back from where it got to.
-                let start = if b.from == bits[i] { now.saturating_sub(total - done) } else { now };
-                *b = Blend { node: i, from: b.to, to: bits[i], start };
-            }
-            None => state.blends.push(Blend { node: i, from: bits[i], to: bits[i], start: now.saturating_sub(total) }),
+        if node.transition.is_none() || !moves(node) {
+            continue;
+        }
+        let at = state.blends.iter().position(|b| b.node == i);
+        if at.is_some_and(|k| state.blends[k].to == bits[i]) {
+            continue;
+        }
+        // Where it shows now (none yet: already in its states, nothing to blend).
+        let from = Frozen(Box::new(match at {
+            Some(_) => shown(ui, state, i, values),
+            None => with_states(ui, i, bits[i], values),
+        }));
+        let blend = Blend { node: i, from, to: bits[i], start: state.steps };
+        match at {
+            Some(k) => state.blends[k] = blend,
+            None => state.blends.push(blend),
         }
     }
 }

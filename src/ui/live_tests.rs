@@ -111,9 +111,32 @@ fn a_transition_blends_in_ui_steps_and_turns_back_from_where_it_got_to() {
     step_blends(&ui, &mut state, &v);
     assert!((red(&state) - 0.2).abs() < 1e-6, "back from half way, no jump: {}", red(&state));
     state.steps += 30;
-    assert!((red(&state) - 0.1).abs() < 1e-6, "and home in the other half");
+    assert!((red(&state) - 0.15).abs() < 1e-6, "a new blend from 0.2: half way home: {}", red(&state));
     state.steps += 100;
     assert_eq!(red(&state), 0.1);
+    // An uneven ease and a third state mid-blend: never a jump at the change.
+    let ui = super::super::Ui::build(&[("e.ui".into(), parse(&CARD.replace("transition 1", "transition 1 in")).0)]);
+    let mut state = UiState::start(&ui);
+    let red = |state: &UiState| nodes(&ui, state, &v)[card].as_ref().unwrap().color.unwrap()[0];
+    step_blends(&ui, &mut state, &v);
+    for (under, down) in [(Some(card), None), (None, None), (Some(card), Some((card, [0, 0], false)))] {
+        state.steps += 30;
+        let before = red(&state);
+        (state.under, state.down) = (under, down);
+        step_blends(&ui, &mut state, &v);
+        assert!((red(&state) - before).abs() < 1e-6, "{before} then {}", red(&state));
+    }
+}
+
+#[test]
+fn a_state_can_set_a_percent_size() {
+    let ui = ui("lumel ui 1\nscreen s\n  anchor top-left\n  width 400\n  height 100\n  layout row\n  shown\n\
+        panel s/p\n  width 100\n  hover width 50%\n");
+    let p = ui.find("s/p").unwrap();
+    let mut state = UiState::start(&ui);
+    state.under = Some(p);
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[]));
+    assert_eq!(laid[p].rect[2] - laid[p].rect[0], 200, "half of 400 while hovered");
 }
 
 #[test]
