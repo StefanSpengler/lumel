@@ -193,10 +193,12 @@ fn notes_say_what_was_read_past() {
     w.samplers.push(r#"{"wrapS":33071}"#.into());
     w.textures[0] = r#"{"source":0,"sampler":0}"#.into();
     w.extra.push(r#""animations":[{"channels":[],"samplers":[]}],"extensionsUsed":["KHR_materials_clearcoat"]"#.into());
-    let notes = read(&w.glb(), None).unwrap().notes;
-    for wanted in ["normal maps", "emissive light", "see-through", "extension KHR_materials_clearcoat", "animations"] {
-        assert!(notes.iter().any(|n| n.contains(wanted)), "{wanted} in {notes:?}");
+    let model = read(&w.glb(), None).unwrap();
+    for wanted in ["normal maps", "emissive light", "see-through", "extension KHR_materials_clearcoat"] {
+        assert!(model.notes.iter().any(|n| n.contains(wanted)), "{wanted} in {:?}", model.notes);
     }
+    // Animations are read, not read past: the model gets a rig with its (empty) clip.
+    assert_eq!(model.rig.map(|r| r.clips.len()), Some(1));
     let mut w = textured_cube();
     w.materials[0] = r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}"#.into();
     w.samplers.push(r#"{"wrapS":33071}"#.into());

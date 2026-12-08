@@ -13,6 +13,8 @@ use super::fields::{index, list, object, uint, Notes};
 use super::json::Json;
 use super::looks::Look;
 use super::nodes::Placed;
+use super::rig::Skin;
+use super::skin::Binding;
 use super::Data;
 use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, Vertex};
@@ -25,16 +27,25 @@ pub const MAX_TRIANGLES: usize = 4_000_000;
 pub struct Part {
     pub mesh: Mesh,
     pub look: usize,
+    /// In a model that moves (`skin.rs`): the mesh's vertices in bind space
+    /// with their palette entries and weights; `mesh` is then its rest pose.
+    pub skin: Option<Skin>,
 }
 
+/// A moving model's bindings, by node (`skin::rig`), and each node's rest global.
+pub type Rigging<'a> = (&'a [Option<Binding>], &'a [Mat4]);
+
 /// Every primitive of every placed mesh, grouped into parts. `looks` has one
-/// more entry than `materials`: the default material, for primitives without one.
+/// more entry than `materials`: the default material, for primitives without
+/// one. With `rigging`, vertices stay in their bind space and each part gets
+/// its [`Skin`] (joints and weights; the caller poses `mesh`).
 pub fn parts(
     root: &Json,
     data: &Data,
     placed: &[Placed],
     looks: &[Look],
     notes: &mut Notes,
+    rigging: Option<Rigging>,
 ) -> Result<(Vec<Part>, usize), String> {
     let meshes = list(root, "meshes")?;
     let quantized = root
@@ -53,7 +64,14 @@ pub fn parts(
     let (mut triangles, mut flat) = (0usize, 0usize);
     let mut reads = Reads::new(root, data);
     let mut floats = |a: usize, widths: &[(&str, usize)], allow: Allow| reads.get(a, widths, allow);
+    let mut sources = Vec::new();
     for p in placed {
+        let binding = rigging.and_then(|(b, _)| b[p.node]);
+        let (transform, flip) = match (binding, rigging) {
+            (Some(Binding::Rigid(_)), Some((_, rest))) => (Mat4::IDENTITY, mirrors(&rest[p.node])),
+            (Some(_), _) => (Mat4::IDENTITY, false),
+            _ => (p.transform, mirrors(&p.transform)),
+        };
         let mpath = format!("meshes[{}]", p.mesh);
         let prims = meshes[p.mesh].get("primitives").and_then(Json::items);
         let prims = prims.filter(|l| !l.is_empty()).ok_or(format!("{mpath}.primitives: must be a non-empty array"))?;
@@ -109,7 +127,8 @@ pub fn parts(
             let at = match parts.iter().position(|(l, u, _)| (*l, *u) == (look_index, has_uv)) {
                 Some(at) => at,
                 None => {
-                    parts.push((look_index, has_uv, Part { mesh: Mesh::default(), look: look_index }));
+                    let skin = binding.map(|_| Skin::default());
+                    parts.push((look_index, has_uv, Part { mesh: Mesh::default(), look: look_index, skin }));
                     parts.len() - 1
                 }
             };
@@ -118,13 +137,37 @@ pub fn parts(
                 normals: normals.as_ref().map(|n| n.as_slice()),
                 uvs: texcoords.as_ref().map(|t| t.as_slice()),
             };
-            add(&mut parts[at].2.mesh, &source, &tris, &p.transform)
+            let (joints, weights) = match binding {
+                None => (Vec::new(), Vec::new()),
+                Some(Binding::Rigid(e)) => (vec![[e; 4]; count], vec![[1.0, 0.0, 0.0, 0.0]; count]),
+                Some(Binding::Skinned { base, count: n }) => {
+                    if super::skin::extra_sets(attributes) {
+                        notes.add("more than four joints per vertex: the first four are used".into());
+                    }
+                    super::skin::weights(accessors, &mut floats, attributes, &apath, count, (base, n))?
+                }
+            };
+            sources.clear();
+            add(&mut parts[at].2.mesh, &source, &tris, &transform, flip, &mut sources)
                 .map_err(|e| format!("nodes[{}]: {e} once its transform (and its parents') places {mpath}", p.node))?;
+            if let Some(skin) = parts[at].2.skin.as_mut() {
+                skin.joints.extend(sources.iter().map(|&i| joints[i as usize]));
+                skin.weights.extend(sources.iter().map(|&i| weights[i as usize]));
+            }
         }
     }
     let mut out: Vec<Part> = parts.into_iter().map(|(_, _, part)| part).collect();
     for part in out.iter_mut().filter(|p| looks[p.look].double_sided) {
         back_faces(&mut part.mesh);
+        if let Some(skin) = part.skin.as_mut() {
+            skin.joints.extend_from_within(..);
+            skin.weights.extend_from_within(..);
+        }
+    }
+    for part in out.iter_mut() {
+        if let Some(skin) = part.skin.as_mut() {
+            skin.bind.clone_from(&part.mesh.vertices);
+        }
     }
     Ok((out, flat))
 }
@@ -197,14 +240,18 @@ struct Source<'a> {
 /// Adds the triangles `tris` of `source` to `mesh`, placed by `m`. Each
 /// node's numbers are finite, but their product or a placed vertex (or its
 /// normal) can still overflow: that is an error, not an infinite vertex.
-fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) -> Result<(), String> {
+/// `flip` reverses the winding (a mirroring transform); each new vertex's
+/// source index goes into `sources`.
+fn add(
+    mesh: &mut Mesh,
+    s: &Source,
+    tris: &[[u32; 3]],
+    m: &Mat4,
+    flip: bool,
+    sources: &mut Vec<u32>,
+) -> Result<(), String> {
     let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
     let normal_matrix = m.normal_matrix();
-    let determinant = {
-        let a = &m.m;
-        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
-    };
     let at = |i: u32| {
         let i = i as usize;
         m.transform_point(Vec3::new(s.positions[i * 3], s.positions[i * 3 + 1], s.positions[i * 3 + 2]))
@@ -216,7 +263,7 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) -> Result<(), S
     };
     for t in tris {
         // A mirroring transform turns counter-clockwise faces clockwise: swap two corners back.
-        let t = if determinant < 0.0 { [t[0], t[2], t[1]] } else { *t };
+        let t = if flip { [t[0], t[2], t[1]] } else { *t };
         let corners = t.map(at);
         let face = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize();
         if !corners.iter().all(|&c| finite(c)) || !finite(face) {
@@ -242,6 +289,7 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) -> Result<(), S
                     };
                     let v = mesh.vertices.len() as u32;
                     mesh.vertices.push(Vertex { pos: corners[k], normal });
+                    sources.push(i);
                     if let Some(uv) = uv(i) {
                         mesh.uvs.push(uv);
                     }
@@ -255,6 +303,15 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) -> Result<(), S
         mesh.triangles.push(out);
     }
     Ok(())
+}
+
+/// Whether `m` mirrors (its 3x3 part has a negative determinant).
+fn mirrors(m: &Mat4) -> bool {
+    let a = &m.m;
+    let determinant = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    determinant < 0.0
 }
 
 /// Adds a back copy of every triangle (reversed, normals flipped) for a double-sided material.

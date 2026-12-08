@@ -50,9 +50,6 @@ pub fn placed(root: &Json, notes: &mut Notes) -> Result<Vec<Placed>, String> {
         if let Some(mesh) = super::fields::index(node, "mesh", &path, meshes, "mesh")? {
             out.push(Placed { mesh, node: n, transform });
         }
-        if node.get("skin").is_some() {
-            notes.add("skins: skinned meshes are drawn in their rest pose".into());
-        }
         if node.get("camera").is_some() {
             notes.add("cameras".into());
         }

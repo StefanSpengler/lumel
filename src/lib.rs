@@ -47,6 +47,8 @@
 //! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
 //!   next to its parser
 //! - [`script`] game rules in `.script` files: the language, its check and its VM
+//! - [`anim`]   playing glTF clips on objects: per-clip time, speed, loop and
+//!   weight, blending, the pose of a step (skinning in `gltf/rig.rs`)
 //! - [`save`]   save files: a game's named values in readable text, written
 //!   safely, read with a fallback, and which folder they go in
 //!
@@ -66,7 +68,9 @@
 //! and `help` (and `sys` for its device), so any module may import it
 //! (`scene_file` and `ui` do, for the `sound` line). `script` comes after `control`
 //! and imports only `help` and `control` (key names, the command parser); the
-//! world reaches it through its `Host` trait, so `game` may import it. `save` imports only `sys`, so
+//! world reaches it through its `Host` trait, so `game` may import it. `anim`
+//! comes after `script` (it uses `script::math`'s sines) and imports `math`,
+//! `gltf` and `control` (eases); `game` imports it. `save` imports only `sys`, so
 //! `scene_file` and `game` may import it. Any module may import `help`, and
 //! `assets` (it imports nothing): loaders read game files only through it.
 //! Tests may import anything.
@@ -180,6 +184,7 @@
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).
 
+pub mod anim;
 pub mod assets;
 pub mod audio;
 pub mod camera;

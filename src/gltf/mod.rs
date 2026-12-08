@@ -12,18 +12,24 @@
 //! type, normalized, strides, sparse), `nodes.rs` (the scene's node trees and
 //! transforms), `looks.rs` (materials, textures, images; how metallic and
 //! roughness map to Lumel's highlight), `primitives.rs` (triangles, normals,
-//! winding, parts), and tests: `tests.rs` with `writer.rs` (models made in
-//! code), `fuzz.rs` (mutated bytes), `hostile.rs` (overflowing transforms,
-//! huge key counts, accessors used many times, buffer totals).
+//! winding, parts), `rig.rs` (a moving model's nodes, palette, clips and
+//! per-part skins, and the skinning sum), `skin.rs` (reading nodes, skins and
+//! JOINTS_0/WEIGHTS_0), `clips.rs` (reading animations), and tests:
+//! `tests.rs` with `writer.rs` (models made in code), `fuzz.rs` (mutated
+//! bytes), `hostile.rs` (overflowing transforms, huge key counts, accessors
+//! used many times, buffer totals), `rig_tests.rs` (skins and clips).
 //!
 //! Supported: triangles, strips and fans; indexed or not; POSITION, NORMAL
 //! (flat normals made when missing) and the base color's TEXCOORD_n; base
 //! color factor and PNG or JPEG texture; metallic and roughness factors;
-//! double-sided materials; KHR_mesh_quantization. Read past with a note
-//! ([`Model::notes`], which `check` lists): normal, occlusion, emissive and
-//! metal/roughness textures, alpha modes, samplers, vertex colors, skins,
-//! animations, morph targets, cameras, and every other extension. A file
-//! that requires an extension Lumel lacks is refused (§3.12 asks for that).
+//! double-sided materials; KHR_mesh_quantization; skins (four joints per
+//! vertex) and animations of translation, rotation and scale with STEP,
+//! LINEAR and CUBICSPLINE keys ([`Model::rig`]; `crate::anim` plays them).
+//! Read past with a note ([`Model::notes`], which `check` lists): normal,
+//! occlusion, emissive and metal/roughness textures, alpha modes, samplers,
+//! vertex colors, a second set of joints, morph targets and their
+//! animation, cameras, and every other extension. A file that requires an
+//! extension Lumel lacks is refused (§3.12 asks for that).
 //!
 //! # How a broken or hostile file fails
 //!
@@ -34,10 +40,13 @@
 //! stay finite, node graphs must be trees, and JSON nesting is limited. `fuzz.rs` holds this up against thousands of mutated files.
 
 mod accessor;
+mod clips;
 mod data;
 #[cfg(test)]
 mod examples;
 mod fields;
+#[cfg(test)]
+mod figure;
 #[cfg(test)]
 mod fuzz;
 mod glb;
@@ -47,6 +56,10 @@ mod json;
 mod looks;
 mod nodes;
 mod primitives;
+mod rig;
+#[cfg(test)]
+mod rig_tests;
+mod skin;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
@@ -54,7 +67,9 @@ pub mod writer;
 
 pub use looks::{decode as decode_image, Look, ModelImage};
 pub use primitives::{Part, MAX_TRIANGLES};
+pub use rig::{Channel, Clip, Interp, Node, Path as ChannelPath, Rig, Skin, Trs};
 
+use crate::math::Mat4;
 use data::Data;
 use fields::{list, object, string, Notes};
 use json::Json;
@@ -78,6 +93,9 @@ pub struct Model {
     pub notes: Vec<String>,
     /// How many primitives had no normals (flat ones were made).
     pub flat_normals: usize,
+    /// Its node tree, palette and clips, when the file has skins or
+    /// animations (`rig.rs`); every part then has a [`Skin`].
+    pub rig: Option<Rig>,
 }
 
 impl Model {
@@ -128,11 +146,30 @@ pub fn read(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
     let (mut looks, images) = looks::looks(&root, &data, dir, &mut notes)?;
     looks.push(looks::DEFAULT_LOOK);
     let placed = nodes::placed(&root, &mut notes)?;
-    let (parts, flat_normals) = primitives::parts(&root, &data, &placed, &looks, &mut notes)?;
+    let (mut rig, bindings) = match skin::rigged(&root)? {
+        true => skin::rig(&root, &data).map(|(r, b)| (Some(r), b))?,
+        false => (None, Vec::new()),
+    };
+    let rest = rig.as_ref().map(Rig::rest_globals).unwrap_or_default();
+    let rigging = rig.as_ref().map(|_| (&bindings[..], &rest[..]));
+    let (mut parts, flat_normals) = primitives::parts(&root, &data, &placed, &looks, &mut notes, rigging)?;
     if parts.iter().all(|p| p.mesh.triangles.is_empty()) {
         return Err("nothing to draw: the scene has no mesh with triangles".into());
     }
-    Ok(Model { parts, looks, images, notes: notes.0, flat_normals })
+    if let Some(rig) = rig.as_mut() {
+        rig.clips = clips::clips(&root, &mut accessor::Reads::new(&root, &data), rig, &mut notes)?;
+        // The rest pose is drawn by the same sum as every other pose.
+        let palette: Vec<Mat4> = rig.palette.iter().map(|&(n, offset)| rest[n as usize] * offset).collect();
+        for part in parts.iter_mut() {
+            let Some(skin) = part.skin.as_ref() else { continue };
+            skin.place(&palette, &mut part.mesh.vertices);
+            let finite = |v: &crate::mesh::Vertex| v.pos.x.is_finite() && v.pos.y.is_finite() && v.pos.z.is_finite();
+            if !part.mesh.vertices.iter().all(finite) {
+                return Err("a vertex is not a finite number once the rest pose places it".into());
+            }
+        }
+    }
+    Ok(Model { parts, looks, images, notes: notes.0, flat_normals, rig })
 }
 
 /// The asset's version (§3.2: `asset.version` 2.x) and its extensions.
@@ -160,14 +197,8 @@ fn header(root: &Json, notes: &mut Notes) -> Result<(), String> {
     for name in names("extensionsUsed")?.into_iter().filter(|n| !SUPPORTED.contains(&n.as_str())) {
         notes.add(format!("extension {name}"));
     }
-    for (key, note) in [
-        ("animations", "animations"),
-        ("skins", "skins: skinned meshes are drawn in their rest pose"),
-        ("cameras", "cameras"),
-    ] {
-        if !list(root, key)?.is_empty() {
-            notes.add(note.into());
-        }
+    if !list(root, "cameras")?.is_empty() {
+        notes.add("cameras".into());
     }
     Ok(())
 }
