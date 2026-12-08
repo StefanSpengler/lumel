@@ -205,17 +205,30 @@ impl<'a> Emit<'a> {
                 out.shape(Shape::new(ShapeKind::Fill, area, element, paint));
             }
         }
+        let default = match is_focused && node.focus_color.is_none() {
+            true => FOCUSED_TEXT,
+            false => TEXT,
+        };
+        let ink = node.text_color.unwrap_or(default);
+        // A text field's text, selection and caret stay inside it.
+        let clip = match node.edit.is_some() {
+            true => clip.map_or(Some(at.rect), |c| intersect(c, at.rect)),
+            false => clip,
+        };
+        let mark = |r: Option<[i32; 4]>, alpha: f32, out: &mut Frame| {
+            if let Some([x0, y0, x1, y1]) = r.and_then(|r| cut(r, clip)) {
+                out.panel(Quad { x0, y0, x1, y1, rgba: rgba8([ink[0], ink[1], ink[2], ink[3] * alpha]) });
+            }
+        };
+        mark(at.selection, 0.3, out);
         if let Some(text) = at.text.as_deref().filter(|t| !t.trim().is_empty()) {
-            let default = match is_focused && node.focus_color.is_none() {
-                true => FOCUSED_TEXT,
-                false => TEXT,
-            };
-            let [r, g, b, a] = rgba8(node.text_color.unwrap_or(default));
+            let [r, g, b, a] = rgba8(ink);
             let font = node.font.map(|f| &ui.fonts[f]);
             let (layout, ink) = text_adapter::styled(&ui.blocks, font, at.text_px, text, &at.text_look);
             let color = (r as u32) << 16 | (g as u32) << 8 | b as u32;
             out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a, ink, clip });
         }
+        mark(at.caret, 1.0, out);
     }
 
     /// An element with look lines, as shapes.

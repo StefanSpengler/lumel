@@ -204,6 +204,56 @@ fn a_repeat_draws_one_row_per_list_item_and_a_click_selects_one() {
 }
 
 #[test]
+fn a_text_field_takes_a_click_typing_and_enter_and_sets_its_value() {
+    use crate::ui::field::Edit;
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \
+        font f\n  scale fixed\n  layout row\nbutton s/go\n  width 100\n  height 30\n  label \"Go\"\n\
+        button s/name\n  width 200\n  height 30\n  padding 0 8\n  edit who\n  on change show tip\n  \
+        on submit hide tip\nscreen tip\n  anchor top-left\npanel tip/p\n  width 10\n  height 10\n";
+    let ui = ui(text);
+    let (go, name) = (ui.find("s/go").unwrap(), ui.find("s/name").unwrap());
+    let mut w = world();
+    w.0.set_value("who", crate::script::Value::text("Bo")).unwrap();
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    assert_eq!(state.focused(&ui), Some(go));
+    // The mouse over the field takes no focus; a click does, with the caret at the end of "Bo".
+    step(&ui, &mut state, &mut w, at(150, 15));
+    assert_eq!(state.focused(&ui), Some(go), "hovering a field doesn't focus it");
+    step(&ui, &mut state, &mut w, at(290, 15).press_ui(UiKey::Click));
+    assert_eq!(state.focused(&ui), Some(name));
+    assert_eq!(state.fields[0].1.caret, 2);
+    // Dragged left with the button down: it selects from the caret.
+    step(&ui, &mut state, &mut w, at(100, 15));
+    assert_eq!(state.fields[0].1.selection(), (0, 2), "a drag selects");
+    step(&ui, &mut state, &mut w, at(290, 15).press_ui(UiKey::Release));
+    step(&ui, &mut state, &mut w, at(290, 15).press_ui(UiKey::Click).press_ui(UiKey::Release));
+    assert_eq!(state.fields[0].1.selection(), (2, 2), "a click puts the caret back");
+    // Typing (any characters) changes the value and runs on change; Enter runs on submit.
+    state.typed = format!("{}Zoë", Edit::Left.code(true, true));
+    let s = step(&ui, &mut state, &mut w, Input::default());
+    assert!(s.ui.contains(&"change s/name".to_string()), "{:?}", s.ui);
+    assert!(s.requests.contains(&Request::Text { name: "who".into(), text: "Zoë".into() }), "{:?}", s.requests);
+    assert!(state.stack.contains(&ui.screen("tip").unwrap()), "on change ran");
+    w.0.set_value("who", crate::script::Value::text("Zoë")).unwrap();
+    let laid = layout(&ui, &state, state.size, &Values::of(&w.0));
+    assert_eq!(laid[name].text.as_deref(), Some("Zoë"));
+    let caret = laid[name].caret.expect("a caret while editing");
+    assert!(caret[0] > laid[name].rect[0] + 8 && caret[2] - caret[0] == 1 && caret[3] > caret[1], "{caret:?}");
+    assert!(laid[go].caret.is_none() && laid[name].selection.is_none());
+    // While the field is focused, the mouse over another button doesn't take the focus.
+    step(&ui, &mut state, &mut w, at(50, 15));
+    assert_eq!(state.focused(&ui), Some(name));
+    state.typed = Edit::Submit.code(false, false).to_string();
+    let s = step(&ui, &mut state, &mut w, Input::default());
+    assert!(s.ui.contains(&"submit s/name".to_string()) && !state.stack.contains(&ui.screen("tip").unwrap()));
+    // Typed braces are text, never values.
+    state.typed = "{score}".into();
+    step(&ui, &mut state, &mut w, Input::default());
+    assert_eq!(layout(&ui, &state, state.size, &Values::of(&w.0))[name].text.as_deref(), Some("Zoë{score}"));
+}
+
+#[test]
 fn a_pinned_screen_sits_on_its_object_and_hides_behind_the_camera() {
     let ui = ui("lumel ui 1\nscreen tag\n  anchor bottom\n  width 100\n  height 20\n  pin crate 0 1 0\n  shown\n");
     let scene = |yaw: &str| {

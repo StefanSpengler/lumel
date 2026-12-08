@@ -116,7 +116,8 @@ pub(super) fn prop_text(p: &Prop) -> String {
         | Prop::Neighbour(_, name)
         | Prop::File(name)
         | Prop::PressSound(name)
-        | Prop::FocusSound(name) => name.clone(),
+        | Prop::FocusSound(name)
+        | Prop::Edit(name) => name.clone(),
         Prop::Label(text) => format!("\"{text}\""),
         other => super::look::text(other)
             .or_else(|| super::live::text(other))

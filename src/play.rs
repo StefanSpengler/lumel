@@ -47,23 +47,28 @@ pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> 
 
 /// Script lines that act before a step: (the step, the element or camera named).
 type AtSteps<'a> = &'a [(usize, String)];
+/// A script's steps and its lines that act before them: clicks, cameras, commands, typing.
+type Lines<'a> = (&'a [Input], AtSteps<'a>, AtSteps<'a>, &'a [(usize, Command)], AtSteps<'a>);
 
 /// Runs `steps` one by one through the UI and [`game::advance`]
 /// ([`Session::step`]), as the window does, calling `each` with the frame
 /// number (1 for the first step) and what happened in it. `clicks` are a
 /// script's `click PATH` lines: that step's mouse goes to the element's
 /// middle. `cameras` are its `use-camera NAME` lines: that camera is asked
-/// for right before the step; `commands` (`set`, `play-track`...) run there too.
-/// Stops early when the UI quits.
+/// for right before the step; `commands` (`set`, `play-track`...) run there too;
+/// `typed` (`type`, `edit`) is that step's typing. Stops early when the UI quits.
 pub fn replay(
     game: &mut Game,
     player: &mut Player,
     settings: &mut RenderSettings,
     session: &mut Session,
-    (steps, clicks, cameras, commands): (&[Input], AtSteps, AtSteps, &[(usize, Command)]),
+    (steps, clicks, cameras, commands, typed): Lines,
     mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
 ) -> Result<(), String> {
     for (i, input) in steps.iter().enumerate() {
+        if let Some((_, text)) = typed.iter().find(|(step, _)| *step == i) {
+            session.state.typed = text.clone();
+        }
         for (_, name) in cameras.iter().filter(|(step, _)| *step == i) {
             game.use_camera(name).map_err(|e| format!("use-camera before frame {}: {e}", i + 1))?;
         }
@@ -243,7 +248,7 @@ pub fn run(
     // As the first step would (frame 0's expects read properties at the start's time).
     game.start(&mut player);
     look(0, &game, &player, &settings, session, &Stepped::default());
-    let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..], &script.commands[..]);
+    let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..], &script.commands[..], &script.typed[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
     let failed = || {
         Err(format!(
@@ -688,7 +693,7 @@ mod tests {
         let mut frames = vec![Frame::of(&game, &player, &[], None)];
         let steps = vec![Input::default().hold(Key::W); 80];
         let mut settings = RenderSettings::default();
-        let no_lines = (&steps[..], &[][..], &[][..], &[][..]);
+        let no_lines = (&steps[..], &[][..], &[][..], &[][..], &[][..]);
         replay(&mut game, &mut player, &mut settings, &mut Session::none(), no_lines, |_, g, p, _, _, did| {
             let frame = Frame::of(g, p, &did.events, frames.last());
             frames.push(frame)

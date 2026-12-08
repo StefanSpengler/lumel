@@ -28,6 +28,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "scale" => "scale height, scale width, scale fixed or scale dpi",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
+        "edit" => "edit NAME (a value name: letters, digits and _)",
         "repeat" => "repeat LIST or repeat LIST N (a list value's name; N rows at most, 1 to 500, default 50)",
         "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
         "scrollbar" => "scrollbar R G B [A] (each 0 to 1)",
@@ -182,6 +183,14 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
                 [name, n] => Prop::Repeat(value_name(name)?, most(n)?),
                 _ => return Err(wrong(keyword)),
             }
+        }
+        "edit" => {
+            let name = one()?;
+            let ok = name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !ok {
+                return Err(wrong(keyword));
+            }
+            Prop::Edit(name.to_string())
         }
         "scroll" => Prop::Scroll(on_off()?),
         "scrollbar" => Prop::Scrollbar(color(args, keyword)?),

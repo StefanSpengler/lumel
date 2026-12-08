@@ -110,6 +110,8 @@ pub struct Node {
     /// element: the list and its number from 1 (`repeat.rs`).
     pub repeat: Option<(String, u16)>,
     pub row: Option<(String, usize)>,
+    /// A text field's value name (`edit`).
+    pub edit: Option<String>,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -274,6 +276,7 @@ impl Ui {
                     pin: e.get(|p| if let Prop::Pin(n, o) = p { Some((n.clone(), *o)) } else { None }),
                     repeat: e.get(|p| if let Prop::Repeat(n, k) = p { Some((n.clone(), *k)) } else { None }),
                     row: super::repeat::row_of(up.and_then(|n| n.repeat.as_ref()), &e.path),
+                    edit: e.get(|p| if let Prop::Edit(n) = p { Some(n.clone()) } else { None }),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,

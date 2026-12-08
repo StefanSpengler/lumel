@@ -9,8 +9,9 @@ use std::ptr::{null, null_mut};
 /// Something that happened to the window since the last [`Window::poll`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// A key went down or up. `repeat` = held down and repeating.
-    Key { code: u32, down: bool, repeat: bool },
+    /// A key went down or up. `repeat` = held down and repeating; `shift`
+    /// and `ctrl`: held as it went down (for a text field's edit keys).
+    Key { code: u32, down: bool, repeat: bool, shift: bool, ctrl: bool },
     /// The mouse moved; client-area pixels.
     Mouse { x: i32, y: i32 },
     /// The mouse itself moved by these counts (raw input: no pointer speed
@@ -26,6 +27,8 @@ pub enum Event {
     Resized { width: usize, height: usize, minimized: bool },
     /// The window moved to a screen with another display scale: its dots per inch (96 is 100%).
     Dpi { dpi: u16 },
+    /// A character was typed: one UTF-16 unit (a character past U+FFFF comes as two).
+    Char { unit: u16 },
     /// The X button or Alt+F4. The window stays open until the app drops it.
     Close,
     /// Another window took the keyboard: held keys no longer report going up.
@@ -57,10 +60,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             minimized: wparam == SIZE_MINIMIZED,
         }),
         WM_DPICHANGED => Some(Event::Dpi { dpi: (wparam & 0xffff) as u16 }),
-        WM_KEYDOWN | WM_SYSKEYDOWN => {
-            Some(Event::Key { code: wparam as u32, down: true, repeat: lparam & (1 << 30) != 0 })
+        WM_CHAR => Some(Event::Char { unit: wparam as u16 }),
+        WM_KEYDOWN | WM_SYSKEYDOWN => Some(Event::Key {
+            code: wparam as u32,
+            down: true,
+            repeat: lparam & (1 << 30) != 0,
+            // As of this message: Windows keeps the keys' state message by message.
+            shift: GetKeyState(vk::SHIFT as i32) < 0,
+            ctrl: GetKeyState(vk::CONTROL as i32) < 0,
+        }),
+        WM_KEYUP | WM_SYSKEYUP => {
+            Some(Event::Key { code: wparam as u32, down: false, repeat: false, shift: false, ctrl: false })
         }
-        WM_KEYUP | WM_SYSKEYUP => Some(Event::Key { code: wparam as u32, down: false, repeat: false }),
         WM_MOUSEMOVE => Some(Event::Mouse { x: low, y: high }),
         WM_INPUT => raw_mouse(lparam),
         // Any button down keeps the mouse's messages coming outside the window,
@@ -217,6 +228,18 @@ impl Window {
         let mut r = Rect::default();
         unsafe { GetClientRect(self.hwnd, &mut r) };
         ((r.right - r.left).max(0) as usize, (r.bottom - r.top).max(0) as usize)
+    }
+
+    /// The clipboard's text, if it holds text.
+    pub fn clipboard(&self) -> Option<String> {
+        // SAFETY: `hwnd` is this window, open until it drops.
+        unsafe { clipboard_text(self.hwnd) }
+    }
+
+    /// Puts `text` on the clipboard.
+    pub fn set_clipboard(&self, text: &str) -> bool {
+        // SAFETY: as above.
+        unsafe { set_clipboard_text(self.hwnd, text) }
     }
 
     /// The dots per inch of the screen the window is on (96 is 100%).

@@ -56,6 +56,8 @@ pub struct Session {
     /// The mouse as `sensitivity` and `invert-y` actions set it (kept over
     /// restarts and scenes); `None`: the scene's `mouse` line.
     mouse: Option<Mouse>,
+    /// Text a field copied or cut, for the window to put on the clipboard.
+    pub copied: Option<String>,
 }
 
 impl Session {
@@ -75,8 +77,20 @@ impl Session {
         let scene = scene.map(str::to_string);
         let extra = extra.to_vec();
         let sound = GameSound::new();
-        let mut session =
-            Session { ui, state, extra, scene, world, quit: false, wanted, stamps, error: None, mouse: None, sound };
+        let mut session = Session {
+            ui,
+            state,
+            extra,
+            scene,
+            world,
+            quit: false,
+            wanted,
+            stamps,
+            error: None,
+            mouse: None,
+            sound,
+            copied: None,
+        };
         session.load_sound();
         Ok(session)
     }
@@ -133,6 +147,11 @@ impl Session {
                     continue;
                 }
                 Request::Sound { .. } | Request::Volume { .. } => continue,
+                Request::Copy(text) => {
+                    self.copied = Some(text.clone());
+                    continue;
+                }
+                Request::Text { name, text } => game.set_value(name, lumel::script::Value::text(text)),
                 // A scene's restart and scene actions switch as load-scene does (keep values carry over).
                 Request::Restart if self.scene.is_some() => {
                     game.request(switch::Request::Restart);

@@ -81,6 +81,20 @@ pub const FRAMES: Section = Section {
             "ui-size 1920 1080",
         ),
         line(
+            "type",
+            "type \"TEXT\"",
+            "TEXT is typed on the next frame, into the focused text field (any characters; recordings write it, \
+             pastes too)",
+            "type \"Ada\"",
+        ),
+        line(
+            "edit",
+            "edit [ctrl+][shift+]KEY",
+            "an edit key on the next frame in the focused text field: left, right, home, end, backspace, delete, \
+             enter, select-all, copy, cut, undo, redo (shift extends the selection, ctrl goes by words)",
+            "edit ctrl+shift+left",
+        ),
+        line(
             "ui-dpi",
             "ui-dpi N",
             "the screen's dots per inch are N from the next frame (96 is 100%; scale dpi screens follow; recordings write it)",

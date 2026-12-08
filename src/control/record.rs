@@ -65,8 +65,12 @@ impl Script {
             let plain = first.without_presses();
             // A run of the same input ends where an expect line goes.
             let next_expect = self.expects.iter().map(|e| e.step).filter(|&s| s > i).min().unwrap_or(usize::MAX);
+            let next_typed = self.typed.iter().map(|t| t.0).filter(|&s| s > i).min().unwrap_or(usize::MAX);
             let same = self.steps[i + 1..].iter().take_while(|&&s| s == plain).count();
-            let n = (1 + same).min(next_expect - i);
+            let n = (1 + same).min(next_expect - i).min(next_typed - i);
+            for (_, text) in self.typed.iter().filter(|t| t.0 == i) {
+                typed_lines(text, &mut out);
+            }
             for toggle in first.pressed_toggles() {
                 out += &format!("press {}\n", toggle.key_name());
             }
@@ -110,6 +114,25 @@ impl Script {
         }
         expects_at(&mut out, self.steps.len());
         out
+    }
+}
+
+/// A step's typed text as `type "TEXT"` lines for its runs of characters and `edit KEY` lines for its edit keys.
+fn typed_lines(text: &str, out: &mut String) {
+    let mut run = String::new();
+    for c in text.chars() {
+        match crate::ui::field::Edit::words(c) {
+            Some(words) => {
+                if !run.is_empty() {
+                    *out += &format!("type \"{}\"\n", std::mem::take(&mut run));
+                }
+                *out += &format!("edit {words}\n");
+            }
+            None => run.push(c),
+        }
+    }
+    if !run.is_empty() {
+        *out += &format!("type \"{run}\"\n");
     }
 }
 
@@ -317,6 +340,20 @@ mod tests {
         assert!(text.ends_with("wait 1\nui-size 800 450\nhold W 2\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
         assert!(Script::parse("ui-size 0 5\nwait 1").unwrap_err().contains("line 1: ui-size needs pixels"));
+    }
+
+    #[test]
+    fn typed_text_and_edit_keys_are_written_on_their_step_and_read_back() {
+        use crate::ui::field::Edit;
+        let typed = format!("Zoë \"#1\"{}{}", Edit::Left.code(true, true), Edit::Undo.code(false, false));
+        let steps = vec![Input::default(); 4];
+        let script = Script { steps, typed: vec![(1, typed), (2, "x".into())], ..Script::default() };
+        let text = script.to_text();
+        let want = "wait 1\ntype \"Zoë \"#1\"\"\nedit ctrl+shift+left\nedit undo\nwait 1\ntype \"x\"\nwait 2\n";
+        assert!(text.ends_with(want), "{text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+        assert!(Script::parse("edit ctrl+up\nwait 1").unwrap_err().contains("line 1: edit needs"));
+        assert!(Script::parse("type hello\nwait 1").unwrap_err().contains("in quotes"));
     }
 
     #[test]

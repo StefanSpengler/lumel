@@ -143,6 +143,7 @@
 mod build;
 mod draw;
 mod emit;
+pub mod field;
 pub mod help;
 pub mod images;
 mod layout;
@@ -497,14 +498,17 @@ pub enum Prop {
     /// A panel's children are drawn once per item of the list value NAME,
     /// at most N times (`repeat.rs`).
     Repeat(String, u16),
+    /// A button is a text field editing the named value NAME (`field.rs`).
+    Edit(String),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 63] = [
+    pub const KEYWORDS: [&'static str; 64] = [
         "anchor",
         "pin",
         "repeat",
+        "edit",
         "width",
         "height",
         "min-width",
@@ -633,6 +637,7 @@ impl Prop {
             Prop::Scrollbar(_) => "scrollbar",
             Prop::Pin(..) => "pin",
             Prop::Repeat(..) => "repeat",
+            Prop::Edit(_) => "edit",
         }
     }
 
@@ -690,6 +695,7 @@ impl Prop {
             Prop::Layer(_) | Prop::Pin(..) => &[Screen],
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
             Prop::Repeat(..) => &[Panel],
+            Prop::Edit(_) => &[Button],
         }
     }
 }

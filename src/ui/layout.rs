@@ -79,6 +79,9 @@ pub struct Laid {
     pub visible: bool,
     /// Picture pixels per 1920x1080 pixel (its screen's factor).
     pub scale: f32,
+    /// A text field being edited: its caret and selection (pixels, x0 y0 x1 y1).
+    pub caret: Option<[i32; 4]>,
+    pub selection: Option<[i32; 4]>,
 }
 
 /// The `{fps}` sizes are measured with: room for three digits.
@@ -134,6 +137,27 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         laid.node = node.map(std::sync::Arc::new);
     }
     out
+}
+
+/// Pixels from a field text's left edge to each caret position in `at`
+/// (characters into `text`), laid out as `look` at `px`. Measured with a bar
+/// after the text, so trailing spaces count.
+pub(super) fn columns(
+    ui: &Ui,
+    font: Option<&text_adapter::Font>,
+    px: f32,
+    look: &text_adapter::Look,
+    text: &[char],
+    at: &[usize],
+) -> Vec<i32> {
+    let width = |s: &str| text_adapter::styled(&ui.blocks, font, px, s, look).0.size().0 as i32;
+    let bar = width("|");
+    at.iter()
+        .map(|&k| match k.min(text.len()) {
+            0 => 0,
+            k => width(&(text[..k].iter().collect::<String>() + "|")) - bar,
+        })
+        .collect()
 }
 
 /// The label with its values filled in.
@@ -196,21 +220,26 @@ impl Pass<'_> {
     ) -> Option<(String, f32, text_adapter::Look, (i32, i32))> {
         let label = node.label.as_ref()?;
         let room = Values { fps: FPS_ROOM, ..self.values.clone() };
-        let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
+        // A field's text is what was typed: braces in it are not values.
+        let field = node.edit.is_some();
+        let text = match field {
+            true => label.clone(),
+            false => fill(label, if sizing { &room } else { self.values }, self.state.text_size),
+        };
         let k = self.f * self.text_scale;
         let px = node.size * k;
-        let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };
+        let default = if node.kind == Kind::Button && !field { Align::Center } else { Align::Start };
         let align = match node.align.unwrap_or(default) {
             Align::Center => crate::text::Align::Center,
             Align::End => crate::text::Align::Right,
             Align::Start | Align::Stretch => crate::text::Align::Left,
         };
         let style = crate::text::Style {
-            wrap: node.wrap,
+            wrap: node.wrap && !field,
             line_height: node.line_height.map(|v| v * k),
             letter_spacing: node.letter_spacing * k,
-            max_lines: node.max_lines,
-            ellipsis: node.ellipsis,
+            max_lines: if field { None } else { node.max_lines },
+            ellipsis: node.ellipsis && !field,
         };
         let width = width.filter(|_| node.wrap || node.ellipsis).map(|w| w.max(1) as f32);
         let look = text_adapter::Look { width, align, style };
@@ -315,15 +344,27 @@ impl Pass<'_> {
         out[i].scale = self.f;
         let inner = [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];
         if let Some((text, px, look, (tw, th))) = self.text(node, false, Some(inner[2] - inner[0])) {
-            let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };
+            let default = if node.kind == Kind::Button && node.edit.is_none() { Align::Center } else { Align::Start };
             // A block with a width has its lines aligned inside it already.
-            let x = match node.align.unwrap_or(default) {
+            let mut x = match node.align.unwrap_or(default) {
                 _ if look.width.is_some() => inner[0],
                 Align::Start | Align::Stretch => inner[0],
                 Align::Center => inner[0] + (inner[2] - inner[0] - tw).div_euclid(2),
                 Align::End => inner[2] - tw,
             };
             let y = inner[1] + (inner[3] - inner[1] - th).div_euclid(2);
+            if let Some((_, field)) = self.state.fields.iter().find(|(n, _)| *n == i) {
+                // The caret and selection; text wider than the field slides left to keep the caret in.
+                let font = node.font.map(|f| &self.ui.fonts[f]);
+                let (a, b) = field.selection();
+                let cols = columns(self.ui, font, px, &look, &field.text, &[field.caret, a, b]);
+                let caret_w = self.f.round().max(1.0) as i32;
+                x -= (cols[0] + caret_w - (inner[2] - inner[0])).max(0);
+                let line = text_adapter::styled(&self.ui.blocks, font, px, " ", &look).0.height as i32;
+                let top = inner[1] + (inner[3] - inner[1] - line).div_euclid(2);
+                out[i].caret = Some([x + cols[0], top, x + cols[0] + caret_w, top + line]);
+                out[i].selection = (a != b).then_some([x + cols[1], top, x + cols[2], top + line]);
+            }
             (out[i].text, out[i].text_px, out[i].text_at, out[i].text_look) = (Some(text), px, (x, y), look);
         }
         for &c in node.children.iter().filter(|&&c| !self.shown(c)) {

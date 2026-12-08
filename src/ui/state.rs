@@ -57,6 +57,11 @@ pub struct UiState {
     pub blends: Vec<super::live::Blend>,
     /// How far each scrolled element is scrolled, in whole 1920x1080 pixels (node, pixels).
     pub scroll: Vec<(usize, i32)>,
+    /// The text field being edited, with its edit copy (`field.rs`).
+    pub fields: Vec<(usize, super::field::Field)>,
+    /// Characters and edit keys typed for the next step (the window and play
+    /// scripts fill it; the step takes it).
+    pub typed: String,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -86,6 +91,13 @@ pub enum Request {
     InvertY(bool),
     /// Run this command in the game (`set`, `add`, `play-track`, `stop-track`).
     Command(crate::control::command::Command),
+    /// A text field changed: the named value `name` is `text` now (as text).
+    Text {
+        name: String,
+        text: String,
+    },
+    /// Put this text on the system clipboard (a field's copy or cut; the window does).
+    Copy(String),
 }
 
 /// What one step did.
@@ -117,6 +129,8 @@ impl UiState {
             steps: 0,
             blends: Vec::new(),
             scroll: Vec::new(),
+            fields: Vec::new(),
+            typed: String::new(),
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -295,6 +309,7 @@ pub fn advance(
     settings: &mut RenderSettings,
 ) -> Stepped {
     let mut out = Stepped::default();
+    let typed = std::mem::take(&mut state.typed);
     // Kept even with no screens, for UI files a reload brings.
     if let Some([w, h]) = input.resize {
         state.size = (w as usize, h as usize);
@@ -339,6 +354,13 @@ pub fn advance(
     }
     let values = Values::of(game);
     keys(ui, state, input, &values, &mut out);
+    for event in super::field::step(ui, state, input, &typed, &values, &mut out) {
+        let Some(f) = state.focused(ui) else { break };
+        let actions: Vec<Action> = super::live::actions(ui, f, event).cloned().collect();
+        for action in &actions {
+            run(ui, state, action, ui.nodes[f].screen, &mut out);
+        }
+    }
     // The scene's bindings fire paused too (a key may resume); the UI's actions among them run
     // here. A menu that takes the keys lets only those through (the key that opened it may close it).
     game.bind_step(input, menu_has_keys);
@@ -399,7 +421,10 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             hit(*b)
         };
         if let Some(b) = ui.buttons(s).find(inside) {
-            if state.focus[s] != Some(b) {
+            // The mouse over a text field, or over anything while one is focused, takes no focus; a click does.
+            let field = |n: Option<usize>| n.is_some_and(|n| ui.nodes[n].edit.is_some());
+            let hovers = !field(Some(b)) && !field(state.focus[s]);
+            if state.focus[s] != Some(b) && (hovers || input.is_ui_pressed(UiKey::Click)) {
                 state.focus[s] = Some(b);
                 focused(ui, b, out);
             }

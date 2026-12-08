@@ -61,7 +61,7 @@ impl State {
     }
 }
 
-/// A mouse event an `on` line reacts to.
+/// An event an `on` line reacts to: the mouse's, and a text field's change and submit (`field.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Click,
@@ -70,13 +70,24 @@ pub enum Event {
     Leave,
     Drag,
     Drop,
+    Change,
+    Submit,
 }
 
 impl Event {
-    pub const ALL: [Event; 6] = [Event::Click, Event::RightClick, Event::Enter, Event::Leave, Event::Drag, Event::Drop];
+    pub const ALL: [Event; 8] = [
+        Event::Click,
+        Event::RightClick,
+        Event::Enter,
+        Event::Leave,
+        Event::Drag,
+        Event::Drop,
+        Event::Change,
+        Event::Submit,
+    ];
 
     pub fn name(self) -> &'static str {
-        ["click", "right-click", "enter", "leave", "drag", "drop"][self as usize]
+        ["click", "right-click", "enter", "leave", "drag", "drop", "change", "submit"][self as usize]
     }
 }
 
@@ -358,7 +369,14 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
     (0..ui.nodes.len())
         .map(|i| {
             let node = &ui.nodes[i];
-            moves(node).then(|| shown(ui, state, i, values))
+            let mut now = moves(node).then(|| shown(ui, state, i, values));
+            if node.edit.is_some() {
+                // A field shows its value, or what is being typed into it.
+                let mut field = now.unwrap_or_else(|| node.clone());
+                field.label = Some(super::field::shown_text(ui, state, i, values));
+                now = Some(field);
+            }
+            now
         })
         .collect()
 }

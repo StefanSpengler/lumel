@@ -137,6 +137,8 @@ pub fn run(
     let (mut camera_before, mut time_before) = (player.camera, player.time());
     // Presses and mouse turns waiting for the next step.
     let mut pending = Input::default();
+    // Typing for a text field waiting for the next step, and the first half of a character past U+FFFF.
+    let (mut typed, mut high_unit) = (String::new(), None::<u16>);
     let mut recording: Option<Script> = None;
     let mut held: HashSet<u32> = HashSet::new();
     let (mut buttons, mut last_mouse): (u8, Option<(i32, i32)>) = (0, None);
@@ -192,6 +194,13 @@ pub fn run(
         }
         window.lock_cursor(locked && !window.minimized());
         for event in window.poll(wait_ms) {
+            // A text field being edited takes the typing and its edit keys (Escape, Up and Down still move on).
+            if editing(&session) {
+                if let Some(text) = field_typing(&event, || window.clipboard(), &mut high_unit) {
+                    typed.push_str(&text);
+                    continue;
+                }
+            }
             if let Some(key) = ui_key(&session, &event) {
                 pending = pending.press_ui(key);
             }
@@ -200,7 +209,7 @@ pub fn run(
                 // Escape goes to the UI when a shown screen takes it; else it quits, as without UI.
                 _ if quits(&session, &event) => break 'frames,
                 Event::Key { code: vk::ESCAPE, .. } => {}
-                Event::Key { code, down: true, repeat: false } => {
+                Event::Key { code, down: true, repeat: false, .. } => {
                     focused = true;
                     // A key the scene binds does only what its bind lines say.
                     let bound = bound_key(&game, code);
@@ -318,6 +327,8 @@ pub fn run(
                     false => pending.dpi = Some(clamp_dpi(dpi)),
                 },
                 Event::FocusGained => focused = true,
+                // Typing only counts in a text field (above).
+                Event::Char { .. } => {}
             }
         }
         if window.minimized() {
@@ -376,11 +387,15 @@ pub fn run(
             let menu = session.state.takes_turns(&session.ui);
             stepped_turn = if menu { [0.0; 2] } else { input.turn.map(milli_degrees_to_radians) };
             (camera_before, time_before) = (player.camera, player.time());
+            session.state.typed = std::mem::take(&mut typed);
             if step(&mut player, &mut game, &mut settings, input, &mut recording, &mut session) {
                 // Sent back to the start: show it there, not sliding across the world.
                 (camera_before, stepped_turn) = (player.camera, [0.0; 2]);
             }
             feed_sound(&mut audio, &session.sound, cli.mute);
+            if let Some(text) = session.copied.take() {
+                window.set_clipboard(&text);
+            }
             lag -= STEP;
             if session.quit {
                 break 'frames;
@@ -508,8 +523,12 @@ fn step(
     recording: &mut Option<Script>,
     session: &mut Session,
 ) -> bool {
+    let typed = session.state.typed.clone();
     let stepped = session.step(player, game, &input, settings);
     if let Some(script) = recording {
+        if !typed.is_empty() {
+            script.typed.push((script.steps.len(), typed));
+        }
         script.steps.push(input);
         // `play` reads at most this many frames, so stop here.
         if script.steps.len() == MAX_FRAMES {
@@ -626,7 +645,7 @@ fn record_ui(script: &mut Script, session: &Session) {
 /// Escape quits when no shown screen takes it, as without UI; its
 /// auto-repeat never does (a held Escape that just hid the last menu).
 fn quits(session: &Session, event: &Event) -> bool {
-    matches!(event, Event::Key { code: vk::ESCAPE, down: true, repeat: false })
+    matches!(event, Event::Key { code: vk::ESCAPE, down: true, repeat: false, .. })
         && session.state.back_screen(&session.ui).is_none()
 }
 
@@ -639,6 +658,69 @@ fn resized(session: &mut Session, pending: &mut Input, (w, h): (usize, usize)) {
     match session.ui.is_empty() {
         true => session.state.size = (size[0] as usize, size[1] as usize),
         false => pending.resize = Some(size),
+    }
+}
+
+/// Whether a text field has the keyboard: the focused button edits a value.
+fn editing(session: &Session) -> bool {
+    session.state.focused(&session.ui).is_some_and(|f| session.ui.nodes[f].edit.is_some())
+}
+
+/// What a window event types into the text field being edited: characters,
+/// edit keys (as `Edit` characters) and a paste's text; empty for any other
+/// key going down, so it neither reaches the game nor its bindings. `None`:
+/// not the field's (Escape, Up, Down, Tab, keys going up, the mouse...).
+fn field_typing(
+    event: &Event,
+    clipboard: impl FnOnce() -> Option<String>,
+    high_unit: &mut Option<u16>,
+) -> Option<String> {
+    use lumel::ui::field::Edit;
+    match *event {
+        Event::Char { unit } => {
+            let text = match (high_unit.take(), unit) {
+                (_, 0xD800..=0xDBFF) => {
+                    *high_unit = Some(unit);
+                    return Some(String::new());
+                }
+                (Some(high), 0xDC00..=0xDFFF) => String::from_utf16_lossy(&[high, unit]),
+                (_, unit) => {
+                    char::from_u32(unit as u32).filter(|c| !c.is_control()).map(String::from).unwrap_or_default()
+                }
+            };
+            Some(text)
+        }
+        Event::Key { code, down: true, shift, ctrl, .. } => {
+            let letter = |c: u8| ctrl && code == vk::letter(c);
+            let edit = match code {
+                _ if letter(b'V') || (shift && code == vk::INSERT) => {
+                    // A paste is typed text: one line, its control characters as spaces.
+                    let text = clipboard().unwrap_or_default();
+                    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    return Some(text.trim_end().to_string());
+                }
+                vk::LEFT => Edit::Left.code(shift, ctrl),
+                vk::RIGHT => Edit::Right.code(shift, ctrl),
+                vk::HOME => Edit::Home.code(shift, ctrl),
+                vk::END => Edit::End.code(shift, ctrl),
+                vk::BACK => Edit::Backspace.code(false, ctrl),
+                vk::DELETE if shift => Edit::Cut.code(false, false),
+                vk::DELETE => Edit::Delete.code(false, ctrl),
+                vk::INSERT if ctrl => Edit::Copy.code(false, false),
+                vk::RETURN => Edit::Submit.code(false, false),
+                _ if letter(b'A') => Edit::SelectAll.code(false, false),
+                _ if letter(b'C') => Edit::Copy.code(false, false),
+                _ if letter(b'X') => Edit::Cut.code(false, false),
+                _ if letter(b'Z') && shift => Edit::Redo.code(false, false),
+                _ if letter(b'Z') => Edit::Undo.code(false, false),
+                _ if letter(b'Y') => Edit::Redo.code(false, false),
+                vk::ESCAPE | vk::UP | vk::DOWN | vk::TAB => return None,
+                // Any other key types through WM_CHAR, or does nothing here.
+                _ => return Some(String::new()),
+            };
+            Some(edit.to_string())
+        }
+        _ => None,
     }
 }
 
@@ -658,7 +740,7 @@ fn clamp_dpi(dpi: u16) -> u16 {
 /// step decides what the game still gets.
 fn ui_key(session: &Session, event: &Event) -> Option<UiKey> {
     // Auto-repeat presses nothing: a held Escape or Enter is one press.
-    let Event::Key { code, down: true, repeat: false } = *event else { return None };
+    let Event::Key { code, down: true, repeat: false, .. } = *event else { return None };
     let (ui, state) = (&session.ui, &session.state);
     if code == vk::ESCAPE {
         return state.back_screen(ui).map(|_| UiKey::Back);
@@ -1014,6 +1096,25 @@ mod tests {
     }
 
     #[test]
+    fn a_text_field_gets_characters_edit_keys_and_pastes_and_swallows_other_keys() {
+        use lumel::ui::field::Edit;
+        let key = |code, shift, ctrl| Event::Key { code, down: true, repeat: false, shift, ctrl };
+        let mut high = None;
+        let mut typing = |e: Event| field_typing(&e, || Some("two\r\nlines\n".into()), &mut high);
+        assert_eq!(typing(Event::Char { unit: 'é' as u16 }), Some("é".into()));
+        // A character past U+FFFF arrives as two units.
+        assert_eq!(typing(Event::Char { unit: 0xD83D }), Some(String::new()));
+        assert_eq!(typing(Event::Char { unit: 0xDE00 }), Some("😀".into()));
+        assert_eq!(typing(Event::Char { unit: 0x08 }), Some(String::new()), "Backspace's character is its key's job");
+        assert_eq!(typing(key(vk::LEFT, true, true)), Some(Edit::Left.code(true, true).to_string()));
+        assert_eq!(typing(key(vk::letter(b'Z'), true, true)), Some(Edit::Redo.code(false, false).to_string()));
+        assert_eq!(typing(key(vk::letter(b'V'), false, true)), Some("two  lines".into()), "one line");
+        assert_eq!(typing(key(vk::letter(b'G'), false, false)), Some(String::new()), "G doesn't reach the game");
+        assert_eq!(typing(key(vk::ESCAPE, false, false)), None);
+        assert_eq!(typing(key(vk::DOWN, false, false)), None, "Down moves to the next button");
+    }
+
+    #[test]
     fn a_resize_without_ui_still_reaches_the_ui_state_and_one_with_ui_is_a_step_event() {
         let mut session = Session::none();
         let mut pending = Input::default();
@@ -1026,7 +1127,7 @@ mod tests {
 
     #[test]
     fn a_held_escape_never_quits_by_repeating() {
-        let escape = |repeat| Event::Key { code: vk::ESCAPE, down: true, repeat };
+        let escape = |repeat| Event::Key { code: vk::ESCAPE, down: true, repeat, shift: false, ctrl: false };
         let none = Session::none();
         assert!(quits(&none, &escape(false)), "without UI Escape quits, as before");
         assert!(!quits(&none, &escape(true)), "the repeat of an Escape that hid the last menu does not");
@@ -1036,7 +1137,7 @@ mod tests {
     #[test]
     fn auto_repeat_presses_nothing_in_a_menu() {
         let session = menu_session(None);
-        let key = |code, repeat| Event::Key { code, down: true, repeat };
+        let key = |code, repeat| Event::Key { code, down: true, repeat, shift: false, ctrl: false };
         assert_eq!(ui_key(&session, &key(vk::RETURN, false)), Some(UiKey::Accept));
         assert_eq!(ui_key(&session, &key(vk::ESCAPE, false)), Some(UiKey::Back));
         for code in [vk::RETURN, vk::ESCAPE, vk::DOWN, vk::SPACE] {
@@ -1104,7 +1205,7 @@ mod tests {
             &mut player2,
             &mut settings,
             &mut again,
-            (&script.steps, &[], &[], &[]),
+            (&script.steps, &[], &[], &[], &script.typed),
             |_, _, _, _, _, _| {},
         )
         .unwrap();
@@ -1120,7 +1221,7 @@ mod tests {
         mut each: impl FnMut(usize, &Game, &Player),
     ) {
         let mut session = Session::none();
-        crate::play::replay(game, player, settings, &mut session, (steps, &[], &[], &[]), |f, g, p, _, _, _| {
+        crate::play::replay(game, player, settings, &mut session, (steps, &[], &[], &[], &[]), |f, g, p, _, _, _| {
             each(f, g, p)
         })
         .unwrap();

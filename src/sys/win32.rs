@@ -104,6 +104,13 @@ extern "system" {
     pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     /// The dots per inch of the screen the window is on (96 is 100%); Windows 10 1607 and later.
     pub fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+    /// A key's state as of the message being handled: negative while it is down.
+    pub fn GetKeyState(key: i32) -> i16;
+    pub fn OpenClipboard(owner: Hwnd) -> i32;
+    pub fn CloseClipboard() -> i32;
+    pub fn EmptyClipboard() -> i32;
+    pub fn GetClipboardData(format: u32) -> *mut c_void;
+    pub fn SetClipboardData(format: u32, memory: *mut c_void) -> *mut c_void;
     pub fn RegisterRawInputDevices(devices: *const RawInputDevice, count: u32, size: u32) -> i32;
     pub fn GetRawInputData(input: *mut c_void, command: u32, data: *mut c_void, size: *mut u32, header: u32) -> u32;
     /// Shows (1) or hides (0) the cursor: a counter, shown while it is 0 or more; returns the new count.
@@ -176,6 +183,74 @@ extern "system" {
     pub fn QueryPerformanceCounter(count: *mut i64) -> i32;
     pub fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
     pub fn CloseHandle(handle: *mut c_void) -> i32;
+    pub fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+    pub fn GlobalLock(memory: *mut c_void) -> *mut c_void;
+    pub fn GlobalUnlock(memory: *mut c_void) -> i32;
+    pub fn GlobalFree(memory: *mut c_void) -> *mut c_void;
+}
+
+/// The clipboard's text format (UTF-16 with a closing NUL), and movable global memory for it.
+pub const CF_UNICODETEXT: u32 = 13;
+pub const GMEM_MOVEABLE: u32 = 0x0002;
+
+/// The clipboard's text, if it holds text (and no other window has it open).
+///
+/// # Safety
+/// `owner` is a live window of this process, or null.
+pub unsafe fn clipboard_text(owner: Hwnd) -> Option<String> {
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return None;
+        }
+        let memory = GetClipboardData(CF_UNICODETEXT);
+        let mut text = None;
+        if !memory.is_null() {
+            let at = GlobalLock(memory) as *const u16;
+            if !at.is_null() {
+                let mut n = 0;
+                while *at.add(n) != 0 {
+                    n += 1;
+                }
+                text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(at, n)));
+                GlobalUnlock(memory);
+            }
+        }
+        CloseClipboard();
+        text
+    }
+}
+
+/// Puts `text` on the clipboard; false if Windows refused.
+///
+/// # Safety
+/// `owner` is a live window of this process, or null.
+pub unsafe fn set_clipboard_text(owner: Hwnd, text: &str) -> bool {
+    let units = wide(text);
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+        if memory.is_null() {
+            return false;
+        }
+        let at = GlobalLock(memory) as *mut u16;
+        if at.is_null() {
+            GlobalFree(memory);
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), at, units.len());
+        GlobalUnlock(memory);
+        if OpenClipboard(owner) == 0 {
+            GlobalFree(memory);
+            return false;
+        }
+        EmptyClipboard();
+        // On success the clipboard owns the memory; on failure it is still ours to free.
+        let ok = !SetClipboardData(CF_UNICODETEXT, memory).is_null();
+        if !ok {
+            GlobalFree(memory);
+        }
+        CloseClipboard();
+        ok
+    }
 }
 
 pub const CS_HREDRAW: u32 = 0x2;
@@ -200,6 +275,8 @@ pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
+/// A typed character (from `TranslateMessage`): one UTF-16 unit in `wparam`.
+pub const WM_CHAR: u32 = 0x0102;
 pub const WM_SYSKEYDOWN: u32 = 0x0104;
 pub const WM_SYSKEYUP: u32 = 0x0105;
 pub const WM_INPUT: u32 = 0x00FF;
@@ -219,14 +296,21 @@ pub const SIZE_MINIMIZED: usize = 1;
 
 /// Virtual-key codes for the keys the app uses.
 pub mod vk {
+    pub const BACK: u32 = 0x08;
+    pub const TAB: u32 = 0x09;
     pub const RETURN: u32 = 0x0D;
     pub const SHIFT: u32 = 0x10;
+    pub const CONTROL: u32 = 0x11;
     pub const ESCAPE: u32 = 0x1B;
     pub const SPACE: u32 = 0x20;
+    pub const END: u32 = 0x23;
+    pub const HOME: u32 = 0x24;
     pub const LEFT: u32 = 0x25;
     pub const UP: u32 = 0x26;
     pub const RIGHT: u32 = 0x27;
     pub const DOWN: u32 = 0x28;
+    pub const INSERT: u32 = 0x2D;
+    pub const DELETE: u32 = 0x2E;
     pub const F2: u32 = 0x71;
     /// Letter keys are their capital ASCII code.
     pub const fn letter(c: u8) -> u32 {

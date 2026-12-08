@@ -272,9 +272,10 @@ pub const ELEMENT: Section = Section {
         line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
         line(
             "on",
-            "on click|right-click|enter|leave|drag|drop ACTION",
+            "on click|right-click|enter|leave|drag|drop|change|submit ACTION",
             "any element: an action for a mouse event, several run in order; the step reports it as \
-             'click PATH', 'drag PATH DX DY' (pixels from where the button went down)",
+             'click PATH', 'drag PATH DX DY' (pixels from where the button went down); change and submit: a text \
+             field's (edit)",
             "on right-click show menu",
         ),
         line(
@@ -283,6 +284,14 @@ pub const ELEMENT: Section = Section {
             "screen: its anchor point sits where the scene object OBJECT (moved X Y Z metres) is on the picture; \
              hidden while it is behind the camera or gone",
             "pin crate 0 1.2 0",
+        ),
+        line(
+            "edit",
+            "edit NAME",
+            "button: a one-line text field for the value NAME; focused (a click or the arrows), typing, \
+             shift+arrows, ctrl+arrows (words), home, end, ctrl+a/c/x/v/z/y work in it; each change sets NAME as \
+             text and runs on change, Enter runs on submit",
+            "edit player_name",
         ),
         line(
             "repeat",

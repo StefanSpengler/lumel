@@ -17,6 +17,9 @@
 //!                               the walking body's exact state (recordings made while walking)
 //! ui-size W H                   the window was resized on the next frame (recordings write it)
 //! ui-dpi N                      the screen's dots per inch from the next frame (recordings write it)
+//! type "TEXT"                   TEXT is typed on the next frame (into the focused text field)
+//! edit [ctrl+][shift+]KEY       an edit key on the next frame: left right home end backspace delete
+//!                               enter select-all copy cut undo redo
 //! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
 //! shadows on|off                also antialias on|off and boxes on|off (optional, at the top)
 //! wait N                        nothing held for N frames
@@ -87,6 +90,9 @@ pub struct Script {
     pub cameras: Vec<(usize, String)>,
     /// Command lines (`set`, `add`, `play-track`, `stop-track`): the step before which each runs.
     pub commands: Vec<(usize, super::command::Command)>,
+    /// `type` and `edit` lines: the step whose input types them, and the
+    /// characters (edit keys as `ui::field::Edit` characters).
+    pub typed: Vec<(usize, String)>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -273,11 +279,34 @@ impl Script {
                     pending.resize = Some([n(w)?, n(h)?]);
                     last_press_line = Some(number);
                 }
+                "type" | "edit" => {
+                    let add = if command == "type" {
+                        // Everything between the first and last quote, `#` and quotes too.
+                        let (open, close) = (raw.find('"'), raw.rfind('"'));
+                        match (open, close) {
+                            (Some(a), Some(b)) if a < b => raw[a + 1..b].to_string(),
+                            _ => return Err(at("type needs the text in quotes, like type \"hello\"".into())),
+                        }
+                    } else {
+                        let keys = one("an edit key, like edit ctrl+shift+left")?;
+                        let c = crate::ui::field::Edit::read(keys).ok_or_else(|| {
+                            let names: Vec<&str> = crate::ui::field::Edit::ALL.iter().map(|e| e.name()).collect();
+                            at(format!("edit needs [ctrl+][shift+] and one of: {}, got '{keys}'", names.join(", ")))
+                        })?;
+                        c.to_string()
+                    };
+                    match script.typed.last_mut() {
+                        Some((step, text)) if *step == script.steps.len() => text.push_str(&add),
+                        _ => script.typed.push((script.steps.len(), add)),
+                    }
+                    last_press_line = Some(number);
+                }
                 "ui-dpi" => {
                     let n = one("dots per inch, like ui-dpi 144")?;
                     let (lo, hi) = crate::ui::DPIS;
                     let dpi = n.parse::<u16>().ok().filter(|d| (lo..=hi).contains(d));
-                    pending.dpi = Some(dpi.ok_or_else(|| at(format!("ui-dpi needs {lo} to {hi} dots per inch, got '{n}'")))?);
+                    pending.dpi =
+                        Some(dpi.ok_or_else(|| at(format!("ui-dpi needs {lo} to {hi} dots per inch, got '{n}'")))?);
                     last_press_line = Some(number);
                 }
                 "click" => {
@@ -358,7 +387,8 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, ui-dpi, use-camera, expect, \
+                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, type, edit, ui-size, ui-dpi, \
+                         use-camera, expect, \
                          world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
                          ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move, \
                          load-scene, restart-scene)"
