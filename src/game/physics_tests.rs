@@ -207,6 +207,34 @@ fn hits_name_objects_by_id_lower_first() {
 }
 
 #[test]
+fn setting_a_bodys_at_or_turn_moves_the_body_itself_and_wakes_it() {
+    use super::props::{ObjectValue, Value};
+    let mut game = world("start 0 1 10 0 0", &format!("{FLOOR}object crate\n  shape box\n  at 0 0.5 0\n  body\n"));
+    let mut p = player(&game, false);
+    steps(&mut game, &mut p, &Input::default(), 150);
+    assert!(!game.bodies()[0].3.awake, "asleep on the floor");
+    let id = game.find("crate").unwrap();
+    let set = |game: &mut Game, prop, v: &[f32]| {
+        game.set_property(id, prop, Value::numbers(v), 0.0, Ease::Linear).unwrap();
+    };
+    set(&mut game, ObjectValue::At, &[5.0, 3.0, 0.0]);
+    let (_, _, now, state) = game.bodies()[0];
+    assert!((now - Vec3::new(5.0, 3.0, 0.0)).length() < 1e-5, "the body jumped: {now:?}");
+    assert!(state.awake && state.velocity == Vec3::ZERO, "{state:?}");
+    steps(&mut game, &mut p, &Input::default(), 120);
+    let landed = at(&game, "crate");
+    assert!((landed - Vec3::new(5.0, 0.5, 0.0)).length() < 0.02, "fell from there: {landed:?}");
+    assert_eq!(drawn(&game, "crate").position_at(p.time()), landed, "drawn where the body is");
+    set(&mut game, ObjectValue::Turn, &[0.0, 90.0, 0.0]);
+    let x_axis = drawn(&game, "crate").turn_matrix(p.time()).transform_point(Vec3::new(1.0, 0.0, 0.0));
+    assert!((x_axis - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-5, "turned a quarter: {x_axis:?}");
+    let turn = game.property(id, ObjectValue::Turn).unwrap();
+    let Value::Numbers([x, y, z, _]) = turn else { panic!("{turn:?}") };
+    assert!(x.abs() < 1e-3 && (y - 90.0).abs() < 1e-3 && z.abs() < 1e-3, "reads back: {turn:?}");
+    assert!((at(&game, "crate") - landed).length() < 1e-5, "turning keeps it where it is");
+}
+
+#[test]
 fn the_example_level_replays_to_the_same_bits() {
     let run = || {
         let (level, _) = crate::level::read("levels/physics.lvl").unwrap();

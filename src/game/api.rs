@@ -100,6 +100,12 @@ impl Game {
         let thing = self.get_mut(id).expect("checked above");
         p.apply(thing, value, time);
         let linked = thing.link.is_some();
+        // A physics body moves itself each step: put the body there, not just its object.
+        match prop {
+            ObjectValue::At => self.teleport(id.index, Some(super::prop_table::vec3(value)), None),
+            ObjectValue::Turn => self.teleport(id.index, None, Some(super::prop_table::radians(value))),
+            _ => {}
+        }
         match p.effect {
             Effect::Looks => self.refresh(id.index),
             Effect::Place | Effect::Solid => {

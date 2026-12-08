@@ -29,6 +29,13 @@ impl Quat {
         (qy * qx * qz).normalized()
     }
 
+    /// Back to the radians [`Quat::from_euler`] takes (X within ±90°, Y and
+    /// Z within ±180°). For reading `turn`, never inside a step.
+    pub fn to_euler(self) -> Vec3 {
+        let [a, b, c] = self.axes();
+        Vec3::new((-c.y).clamp(-1.0, 1.0).asin(), c.x.atan2(c.z), a.y.atan2(b.y))
+    }
+
     /// The opposite turn (for a unit quaternion).
     pub fn conjugate(self) -> Quat {
         Quat { x: -self.x, y: -self.y, z: -self.z, w: self.w }
@@ -142,6 +149,13 @@ mod tests {
         assert!(close(q.rotate(v), want), "{:?} vs {want:?}", q.rotate(v));
         let [x, y, z] = q.axes();
         assert!(close(x * v.x + y * v.y + z * v.z, want));
+    }
+
+    #[test]
+    fn a_turn_reads_back_as_the_angles_it_was_made_from() {
+        for r in [Vec3::new(0.3, -1.1, 2.0), Vec3::new(-1.2, 3.0, -0.4), Vec3::ZERO] {
+            assert!(close(Quat::from_euler(r).to_euler(), r), "{r:?}: {:?}", Quat::from_euler(r).to_euler());
+        }
     }
 
     #[test]

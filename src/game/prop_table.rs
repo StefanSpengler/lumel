@@ -28,7 +28,7 @@ fn on(v: &Value) -> bool {
 }
 
 /// Degrees, as written, to radians the way level files read them (through `f64`).
-fn radians(v: &Value) -> Vec3 {
+pub(super) fn radians(v: &Value) -> Vec3 {
     let d = vec3(v);
     let r = |d: f32| (d as f64).to_radians() as f32;
     Vec3::new(r(d.x), r(d.y), r(d.z))
@@ -56,7 +56,7 @@ pub fn row(prop: ObjectValue) -> Row {
         },
         ObjectValue::Turn => drawn(
             Effect::Place,
-            |t, now| t.object.as_ref().map(|o| degrees(o.rotation + o.spin * now.time)),
+            |t, now| t.object.as_ref().map(|o| degrees(turn_at(o, now.time))),
             |o, v, time| o.rotation = radians(v) - o.spin * time,
         ),
         ObjectValue::Size => {
@@ -121,6 +121,14 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::ReadOnly,
             blend: None,
         },
+    }
+}
+
+/// Its turn at `time` in radians: a physics body's from its slide's turn.
+fn turn_at(o: &Object, time: f32) -> Vec3 {
+    match o.slide.as_ref().and_then(|s| s.turn_quat(time)) {
+        Some([x, y, z, w]) => crate::physics::Quat { x, y, z, w }.to_euler(),
+        None => o.rotation + o.spin * time,
     }
 }
 

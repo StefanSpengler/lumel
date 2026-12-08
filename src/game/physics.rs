@@ -144,6 +144,24 @@ impl Game {
         self.update_body_boxes();
     }
 
+    /// A command put the body in `slot` at `at` or turned it to `turn`
+    /// (radians): the body jumps there, standing still and awake (what it
+    /// touched wakes too). Nothing if `slot` is not a body.
+    pub(super) fn teleport(&mut self, slot: u32, at: Option<Vec3>, turn: Option<Vec3>) {
+        let Some(bodies) = self.physics.as_mut() else { return };
+        let Some(st) = bodies.world.state(slot) else { return };
+        let thing = self.slots[slot as usize].thing.as_mut().expect("bodies are live objects");
+        let offset = thing.body_offset();
+        let Some(mut d) = thing.body_desc() else { return };
+        d.turn = turn.map_or(st.turn, Quat::from_euler);
+        d.center = at.unwrap_or(st.center - st.turn.rotate(offset)) + d.turn.rotate(offset);
+        (d.velocity, d.spin) = (Vec3::ZERO, Vec3::ZERO);
+        bodies.world.add(slot, &d);
+        let object = thing.object.as_mut().expect("a body has an object");
+        place(object, offset, (d.center, d.turn), (d.center, d.turn), 0.0, 1.0);
+        self.update_body_boxes();
+    }
+
     /// The object in `slot` is gone (what it touched wakes up).
     pub(super) fn physics_removed(&mut self, slot: u32) {
         let Some(b) = self.physics.as_mut() else { return };
