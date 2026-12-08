@@ -346,7 +346,8 @@ fn shape_text(shape: &Shape) -> String {
     }
 }
 
-fn property_text(p: &Property) -> String {
+/// One object line as a saved file writes it (`at 4 0.4 3`): editors show and change lines through it.
+pub fn property_text(p: &Property) -> String {
     let keyword = p.keyword();
     let rest = match p {
         Property::Shape(shape) => shape_text(shape),

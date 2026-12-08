@@ -131,7 +131,7 @@ pub(super) fn prop_text(p: &Prop) -> String {
         | Prop::PressSound(name)
         | Prop::FocusSound(name)
         | Prop::Edit(name) => name.clone(),
-        Prop::Label(text) => format!("\"{text}\""),
+        Prop::Label(text) | Prop::Tip(text) => format!("\"{text}\""),
         other => super::look::text(other)
             .or_else(|| super::live::text(other))
             .expect("every other line is a look or dynamic line"),

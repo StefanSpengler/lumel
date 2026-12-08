@@ -94,11 +94,21 @@ const IMAGE_SIZE: f32 = 64.0;
 pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -> Vec<Laid> {
     let mut out = vec![Laid::default(); ui.nodes.len()];
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    // `{tip}` and its place, when the files have `tip` lines (`tips.rs`).
+    let tipped;
+    let values = match ui.nodes.iter().any(|n| n.tip.is_some()) {
+        true => {
+            tipped = super::tips::values(ui, state, values);
+            &tipped
+        }
+        false => values,
+    };
     // Each node as it is now (states, live values, transitions): `None` for the unchanged.
     let over = super::live::nodes(ui, state, values);
     let nodes: Vec<&Node> = over.iter().zip(&ui.nodes).map(|(o, n)| o.as_ref().unwrap_or(n)).collect();
     for (s, &root) in ui.screens.iter().enumerate() {
-        let screen = &ui.nodes[root];
+        // As it is now: a live `anchor` line moves the screen.
+        let screen = nodes[root];
         let follows = match screen.scale {
             Scale::Height => h / AUTHORED.1,
             Scale::Width => w / AUTHORED.0,

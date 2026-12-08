@@ -92,8 +92,9 @@ impl Event {
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 33] = [
+const STATEFUL: [&str; 34] = [
     "hidden",
+    "anchor",
     "width",
     "height",
     "min-width",
@@ -300,6 +301,7 @@ pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
         Prop::Selected(on) => node.selected = *on,
         Prop::Disabled(on) => node.disabled = *on,
         Prop::Hidden(on) => node.hidden = *on,
+        Prop::Anchor { point, x, y } => node.anchor = (*point, *x, *y),
         Prop::Live(k, args) => {
             if let Some(p) = resolve(k, args, values) {
                 apply(node, &p, values);
@@ -543,6 +545,11 @@ pub(super) fn mouse(
         state.pointer = Some(at);
     }
     let under = state.pointer.and_then(|at| top_under(ui, state, laid, at));
+    let pressed = input.is_ui_pressed(UiKey::Click) || input.is_ui_pressed(UiKey::RightClick);
+    state.resting = match under {
+        Some(_) if under == state.under && !pressed => state.resting.saturating_add(1),
+        _ => 0,
+    };
     if input.wheel != 0 {
         if let Some(u) = under {
             scroll_by(ui, state, laid, u, -(input.wheel as f32) * WHEEL_PIXELS, None);

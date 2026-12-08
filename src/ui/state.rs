@@ -50,6 +50,8 @@ pub struct UiState {
     /// left button went down on (where, and whether it has moved since).
     pub pointer: Option<[i16; 2]>,
     pub under: Option<usize>,
+    /// Steps the mouse has rested over `under` without a click (a `tip` shows after `tips::DELAY`).
+    pub resting: u32,
     pub down: Option<(usize, [i16; 2], bool)>,
     /// The UI's own steps (they go on while the game is paused): transitions count them.
     pub steps: u64,
@@ -125,6 +127,7 @@ impl UiState {
             taken: 0,
             pointer: None,
             under: None,
+            resting: 0,
             down: None,
             steps: 0,
             blends: Vec::new(),
@@ -414,6 +417,9 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
                 run(ui, state, action, ui.nodes[n].screen, out);
             }
         }
+    } else if state.under.is_some() {
+        // A still mouse rests on what it is over (a `tip` shows after a while).
+        state.resting = state.resting.saturating_add(1);
     }
     if let (Some(at), Some(s)) = (input.pointer, state.input_screen(ui)) {
         let rects = laid(state);

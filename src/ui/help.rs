@@ -62,7 +62,7 @@ pub const ELEMENT: Section = Section {
             "anchor",
             "anchor POINT [X Y]",
             "screen: top-left top top-right left center right bottom-left bottom bottom-right, moved X right \
-             and Y down (default center)",
+             and Y down (default center); X and Y may be values ({tip_x}) that move it while it runs",
             "anchor top-left 24 24",
         ),
         line(
@@ -145,6 +145,14 @@ pub const ELEMENT: Section = Section {
             "label \"TEXT\"",
             "text, button: the text; values in braces (below) are filled in while it runs",
             "label \"Score: {score}\"",
+        ),
+        line(
+            "tip",
+            "tip \"TEXT\"",
+            "any element: while the mouse rests on it half a second, {tip} is TEXT, {tip_on} is 1 and {tip_x} \
+             {tip_y} are 16 picture pixels past the mouse; a screen with `anchor top-left {tip_x} {tip_y}` and \
+             `hidden {tip_on} = 0` draws it",
+            "tip \"Brightness (brightness)\"",
         ),
         line(
             "gradient",

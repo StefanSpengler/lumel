@@ -60,6 +60,7 @@
 //!   use STYLE                         a style's lines (several: the first named wins a clash)
 //!   hidden on|off                     not shown and takes no room (`hidden {flag}` switches it)
 //!   view on                           a panel the game's picture draws into (`view.rs`)
+//!   tip "TEXT"                        what `{tip}` says while the mouse rests on it (`tips.rs`)
 //!   any number or on/off line may say {NAME}: a script's value, read each frame (`live.rs`)
 //! ```
 //!
@@ -176,6 +177,7 @@ pub mod svg;
 #[cfg(test)]
 mod tests;
 pub mod text_adapter;
+pub mod tips;
 pub mod view;
 mod write;
 
@@ -527,11 +529,13 @@ pub enum Prop {
     Hidden(bool),
     /// The game's picture (every camera of the frame) draws into this element's box (`view.rs`).
     View(bool),
+    /// The text `{tip}` holds while the mouse rests on it (`tips.rs`).
+    Tip(String),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 67] = [
+    pub const KEYWORDS: [&'static str; 68] = [
         "use",
         "anchor",
         "pin",
@@ -581,6 +585,7 @@ impl Prop {
         "max-lines",
         "ellipsis",
         "label",
+        "tip",
         "file",
         "fit",
         "tint",
@@ -671,6 +676,7 @@ impl Prop {
             Prop::Use(_) => "use",
             Prop::Hidden(_) => "hidden",
             Prop::View(_) => "view",
+            Prop::Tip(_) => "tip",
         }
     }
 
@@ -729,7 +735,7 @@ impl Prop {
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
             Prop::Repeat(..) => &[Panel],
             Prop::Edit(_) => &[Button],
-            Prop::Use(_) | Prop::Hidden(_) => &Kind::ALL,
+            Prop::Use(_) | Prop::Hidden(_) | Prop::Tip(_) => &Kind::ALL,
             Prop::View(_) => &[Panel],
         }
     }

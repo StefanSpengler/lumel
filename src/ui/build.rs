@@ -116,6 +116,8 @@ pub struct Node {
     pub hidden: bool,
     /// `view on`: the game's picture draws into its box (`view.rs`).
     pub view: bool,
+    /// `tip "TEXT"`: what `{tip}` says while the mouse rests on it (`tips.rs`).
+    pub tip: Option<String>,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -284,6 +286,7 @@ impl Ui {
                     edit: e.get(|p| if let Prop::Edit(n) = p { Some(n.clone()) } else { None }),
                     hidden: e.get(|p| if let Prop::Hidden(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     view: e.get(|p| if let Prop::View(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    tip: e.get(|p| if let Prop::Tip(t) = p { Some(super::props::characters(t)) } else { None }),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,

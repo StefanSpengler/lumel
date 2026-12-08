@@ -101,7 +101,7 @@ impl Parser {
         let args = &words[1..];
         let state_label = super::live::State::ALL.iter().any(|s| s.name() == keyword)
             && args.first().is_some_and(|a| a.eq_ignore_ascii_case("label"));
-        if keyword != "label" && !state_label && quoted.is_some() {
+        if keyword != "label" && keyword != "tip" && !state_label && quoted.is_some() {
             return Err(bad(
                 "syntax",
                 format!("only a label line takes quoted text, not {keyword}"),
