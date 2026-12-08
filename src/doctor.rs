@@ -123,7 +123,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             continue;
         }
         let Some(bounds) = scene.object_bounds(i, time) else { continue };
-        if object.casts_shadow && sun_ok {
+        if object.casts_shadow && object.shadow_cells() > 0 && sun_ok {
             // Corners, face centres and the centre: enough to tell "all out" from "partly out"
             // even for a long object whose corners all stick out.
             let (c, h) = (bounds.center(), bounds.size() * 0.5);
@@ -281,6 +281,14 @@ mod tests {
         let long = one_cube(|o| o.scaled(80.0, 1.0, 1.0));
         assert!(check(&long, None, 0.0)[0].problem.contains("sticks out"), "all corners are out, the middle is in");
         assert_eq!(kinds(&one_cube(|o| o.at(100.0, 0.0, 0.0).no_shadow()), None), [], "casts no shadow anyway");
+        let clear = |opacity: f32| {
+            one_cube(|mut o| {
+                o.opacity = opacity;
+                o.at(100.0, 0.0, 0.0)
+            })
+        };
+        assert_eq!(kinds(&clear(0.0), None), [], "opacity 0 (so shadow-opacity 0) casts none either");
+        assert_eq!(kinds(&clear(0.5), None), [("outside_shadow_area", Some(0))], "a lighter shadow is a shadow");
     }
 
     #[test]
