@@ -34,6 +34,8 @@ pub struct SunShadows {
     /// The still casters and each zone's layer plan, and the CPU's layers.
     cache: Cache,
     layers: Vec<Option<Layer>>,
+    /// The next build is one of several cameras' ([`SunShadows::forget`]): no layers.
+    several: bool,
 }
 
 impl Default for SunShadows {
@@ -42,7 +44,15 @@ impl Default for SunShadows {
         // Nothing is drawn yet: every point is past the distance, so lit.
         let zones = Zones { distance: f32::NEG_INFINITY, ..none };
         let (cache, layers) = (Cache::default(), Vec::new());
-        SunShadows { maps: Vec::new(), zones, spheres: Vec::new(), kept: Kept::default(), cache, layers }
+        SunShadows {
+            maps: Vec::new(),
+            zones,
+            spheres: Vec::new(),
+            kept: Kept::default(),
+            cache,
+            layers,
+            several: false,
+        }
     }
 }
 
@@ -89,7 +99,9 @@ impl SunShadows {
         self.cache.update(scene, models);
         self.spheres.clear();
         self.spheres.extend((0..scene.objects.len()).map(|i| sphere(scene, i, time).unwrap_or((Vec3::ZERO, -1.0))));
-        let on = still_plan::cached(&self.zones, scene.env.shadow_cache);
+        // Several cameras' zones lie apart: a layer would be drawn whole for each.
+        let budget = if std::mem::take(&mut self.several) { 0.0 } else { scene.env.shadow_cache };
+        let on = still_plan::cached(&self.zones, budget);
         let (zones, spheres, cells) = (&self.zones, &self.spheres, |o: usize| scene.objects[o].shadow_cells());
         for (i, map) in self.maps.iter_mut().enumerate().filter(|(i, _)| redraw[*i]) {
             let reaches = |o: usize| spheres[o].1 >= 0.0 && keeps(zones, i, spheres[o].0, spheres[o].1);
@@ -141,9 +153,11 @@ impl SunShadows {
     }
 
     /// Forgets the maps kept for later steps: the next build draws every
-    /// zone (another camera's zones are about to be drawn).
+    /// zone (another camera's zones are about to be drawn), and without
+    /// layers of still casters.
     pub fn forget(&mut self) {
         self.kept.forget();
+        self.several = true;
     }
 
     /// Every texel of every zone's map, as bits.

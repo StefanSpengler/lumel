@@ -41,6 +41,25 @@ fn every_box_out_to_the_distance_casts_a_shadow_and_none_past_it() {
 }
 
 #[test]
+fn several_cameras_keep_no_layers_one_camera_does() {
+    // Each camera's zones lie elsewhere: a shared layer would be drawn whole every pane.
+    let (scene, models, camera) = row_of_boxes();
+    let other = Camera::new(Vec3::new(90.0, 3.0, 4.0));
+    let mut sun = SunShadows::default();
+    for _ in 0..12 {
+        for c in [&camera, &other] {
+            sun.forget();
+            sun.build(&scene, &models, (c, 16.0 / 9.0), 0.0, 2);
+        }
+    }
+    assert!(sun.layers.iter().all(Option::is_none), "several cameras: no layers");
+    for _ in 0..12 {
+        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 2);
+    }
+    assert!(sun.layers.iter().any(Option::is_some), "one camera: layers");
+}
+
+#[test]
 fn maps_are_the_same_bits_for_any_thread_count() {
     let (mut scene, _, camera) = row_of_boxes();
     scene.env.shadow_resolution = 512;

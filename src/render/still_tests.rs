@@ -169,7 +169,8 @@ fn the_cache_draws_the_same_bits_as_a_fresh_map_at_every_step_and_any_thread_cou
 }
 
 #[test]
-fn two_cameras_taking_turns_and_the_cache_growing_and_shrinking_draw_fresh_maps() {
+fn the_cache_growing_and_shrinking_draws_fresh_maps() {
+    // Several cameras keep no layers (`sun_shadows_tests`); one turning about does.
     let scene = town(5);
     let mut suns = [(SunShadows::default(), 4)];
     let at = |step: u64, scene: &mut Scene| {
@@ -179,10 +180,9 @@ fn two_cameras_taking_turns_and_the_cache_growing_and_shrinking_draw_fresh_maps(
             scene.objects[MOVERS + 3].position.y += 0.5;
         }
         let s = step as f32;
-        let a = Camera::new(Vec3::new(s * 0.2, 3.0, -s * 0.5));
-        let mut b = Camera::new(Vec3::new(-30.0 + s * 0.1, 8.0, -60.0));
-        b.rotate(1.2 + s * 0.02, -0.4);
-        vec![a, b]
+        let mut a = Camera::new(Vec3::new(s * 0.2, 3.0, -s * 0.5));
+        a.rotate(s * 0.05, -0.3);
+        vec![a]
     };
     run(scene, &mut suns, 40, at, &mut |step, scene, models, camera, before, suns| {
         same_as_fresh(step, scene, models, camera, before, &suns[0].0);
