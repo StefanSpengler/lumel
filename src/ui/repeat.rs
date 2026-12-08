@@ -106,5 +106,5 @@ pub fn window_firsts(ui: &super::Ui, laid: &[super::Laid]) -> Vec<(String, usize
 
 /// How many items the list value `name` has now (0 until a script sets it).
 pub(super) fn count(values: &super::Values, name: &str) -> usize {
-    values.named.iter().find(|(n, _)| n == name).and_then(|(_, t)| t.parse().ok()).unwrap_or(0)
+    values.text(name).and_then(|t| t.parse().ok()).unwrap_or(0)
 }

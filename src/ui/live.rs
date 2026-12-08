@@ -274,7 +274,7 @@ fn live(keyword: &str, args: &[&str]) -> Result<Prop, Bad> {
 
 /// A live line with the named values now, or `None` until they read.
 fn resolve(keyword: &str, args: &[String], values: &Values) -> Option<Prop> {
-    let value = |name: &str| values.named.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone());
+    let value = |name: &str| values.text(name).map(str::to_string);
     let words = fill(&args.iter().map(String::as_str).collect::<Vec<_>>(), &value)?;
     let read = |words: &[String]| {
         super::props::property(keyword, &words.iter().map(String::as_str).collect::<Vec<_>>(), None).ok()
@@ -404,37 +404,48 @@ pub const PLACEHOLDER: f32 = 0.6;
 /// Every node as it is now, `None` for one that is exactly as written (most:
 /// a UI without these lines costs nothing more).
 pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
-    // A repeat's rows past the end of its list don't show: their lines aren't worked out.
+    // A repeat's rows past the end of its list don't show, nor does anything inside a hidden
+    // element or a screen not shown: their lines aren't worked out (layout never reaches them).
     let mut unused = vec![false; ui.nodes.len()];
+    let mut hidden = vec![false; ui.nodes.len()];
     (0..ui.nodes.len())
         .map(|i| {
             let node = &ui.nodes[i];
             let past = node.row.as_ref().is_some_and(|(list, k)| super::repeat::count(values, list) < *k);
-            unused[i] = past || node.parent.is_some_and(|p| unused[p]);
+            let off = node.parent.is_none() && !state.stack.contains(&node.screen);
+            unused[i] = past || off || node.parent.is_some_and(|p| unused[p] || hidden[p]);
             if unused[i] {
                 return None;
             }
-            let mut now = moves(node).then(|| shown(ui, state, i, values));
-            if node.edit.is_some() {
-                // A field shows its value, or what is being typed into it.
-                let mut field = now.unwrap_or_else(|| node.clone());
-                let text = super::field::shown_text(ui, state, i, values);
-                let editing = state.fields.iter().any(|(n, _)| *n == i);
-                if text.is_empty() && !editing && field.label.is_some() {
-                    // An empty field shows its label as a hint, fainter.
-                    match (field.hint_color, &mut field.text_color) {
-                        (Some(h), c) => *c = Some(h),
-                        (None, Some(c)) => c[3] *= PLACEHOLDER,
-                        (None, None) => {}
-                    }
-                } else {
-                    field.label = Some(text);
-                }
-                now = Some(field);
-            }
+            let now = node_now(ui, state, i, values);
+            hidden[i] = now.as_ref().unwrap_or(node).hidden;
             now
         })
         .collect()
+}
+
+/// Node `i` with its states, live values and field text, if any of them change it.
+fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Node> {
+    let node = &ui.nodes[i];
+    let mut now = moves(node).then(|| shown(ui, state, i, values));
+    if node.edit.is_some() {
+        // A field shows its value, or what is being typed into it.
+        let mut field = now.unwrap_or_else(|| node.clone());
+        let text = super::field::shown_text(ui, state, i, values);
+        let editing = state.fields.iter().any(|(n, _)| *n == i);
+        if text.is_empty() && !editing && field.label.is_some() {
+            // An empty field shows its label as a hint, fainter.
+            match (field.hint_color, &mut field.text_color) {
+                (Some(h), c) => *c = Some(h),
+                (None, Some(c)) => c[3] *= PLACEHOLDER,
+                (None, None) => {}
+            }
+        } else {
+            field.label = Some(text);
+        }
+        now = Some(field);
+    }
+    now
 }
 
 /// Node `i` as it shows now: blending from its blend's frozen look to the

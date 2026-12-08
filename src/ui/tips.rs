@@ -40,14 +40,15 @@ pub fn values(ui: &Ui, state: &UiState, values: &Values) -> Values {
     }
     let on = text.is_some() && state.resting >= DELAY && state.down.is_none();
     let [x, y] = state.pointer.map_or([0, 0], |p| [p[0] as i32 + OFFSET, p[1] as i32 + OFFSET]);
-    let mut named: Vec<(String, String)> =
-        values.named.iter().filter(|(n, _)| !n.starts_with("tip")).cloned().collect();
     let text = text.map(|t| super::layout::fill(&t, values, state.text_size)).unwrap_or_default();
-    named.push(("tip".into(), if on { text } else { String::new() }));
-    named.push(("tip_on".into(), if on { "1" } else { "0" }.into()));
-    named.push(("tip_x".into(), x.to_string()));
-    named.push(("tip_y".into(), y.to_string()));
-    Values { named: std::rc::Rc::new(named), ..values.clone() }
+    // Read before the game's values (a script's own `tip` is not the tip's).
+    let over = vec![
+        ("tip".into(), if on { text } else { String::new() }),
+        ("tip_on".into(), if on { "1" } else { "0" }.into()),
+        ("tip_x".into(), x.to_string()),
+        ("tip_y".into(), y.to_string()),
+    ];
+    Values { over: std::rc::Rc::new(over), ..values.clone() }
 }
 
 #[cfg(test)]

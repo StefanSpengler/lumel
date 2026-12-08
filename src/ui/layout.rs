@@ -31,6 +31,43 @@ pub struct Values {
     /// Where each `pin`ned screen's object is on the picture (node, x and y
     /// from 0 to 1), `None` behind the camera or gone ([`pins`]).
     pub pins: std::rc::Rc<Vec<(usize, Option<[f32; 2]>)>>,
+    /// Where each name sits in `named`, made at the first lookup (`Values::text`).
+    pub index: NamedIndex,
+    /// Values read before `named` (the tip's own, `tips.rs`), so adding a few copies none.
+    pub over: std::rc::Rc<Vec<(String, String)>>,
+}
+
+/// Each named value's place in [`Values::named`], so a lookup costs one hash, not a pass over
+/// thousands of list items. Values made with other `named` get a fresh one (`Default`); a stale
+/// one is still safe: a place that doesn't hold the name falls back to looking through them all.
+#[derive(Clone, Debug, Default)]
+pub struct NamedIndex(std::rc::Rc<std::cell::OnceCell<std::collections::HashMap<String, usize>>>);
+
+impl PartialEq for NamedIndex {
+    /// Only a cache: it never makes two values differ.
+    fn eq(&self, _: &NamedIndex) -> bool {
+        true
+    }
+}
+
+impl Values {
+    /// The text of the named value `name` (`{name}`, `{list.3}`), if it is set.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        if let Some((_, t)) = self.over.iter().find(|(n, _)| n == name) {
+            return Some(t);
+        }
+        let index = self.index.0.get_or_init(|| {
+            let mut at = std::collections::HashMap::with_capacity(self.named.len());
+            for (i, (n, _)) in self.named.iter().enumerate() {
+                at.entry(n.clone()).or_insert(i);
+            }
+            at
+        });
+        match index.get(name).and_then(|&i| self.named.get(i)) {
+            Some((n, t)) if n == name => Some(t),
+            _ => self.named.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str()),
+        }
+    }
 }
 
 /// Where the objects of `ui`'s `pin` lines are on a picture of `aspect`
@@ -186,13 +223,12 @@ pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
         .replace("{text_size}", &format!("{text_size}%"));
     // Named values in one pass over the label, so a value whose text has
     // braces in it is shown as it is, not filled in again.
-    if !values.named.is_empty() && out.contains('{') {
+    if !(values.named.is_empty() && values.over.is_empty()) && out.contains('{') {
         let (mut filled, mut rest) = (String::with_capacity(out.len()), out.as_str());
         while let Some(open) = rest.find('{') {
             filled.push_str(&rest[..open]);
-            let named = rest[open + 1..]
-                .split_once('}')
-                .and_then(|(name, after)| values.named.iter().find(|(n, _)| n == name).map(|(_, text)| (text, after)));
+            let named =
+                rest[open + 1..].split_once('}').and_then(|(name, after)| values.text(name).map(|text| (text, after)));
             match named {
                 Some((text, after)) => (filled.push_str(text), rest = after),
                 None => (filled.push('{'), rest = &rest[open + 1..]),
@@ -755,5 +791,18 @@ mod tests {
         let named = std::rc::Rc::new(vec![("a".to_string(), "{b}".to_string()), ("b".to_string(), "x".to_string())]);
         let v = Values { named, ..v };
         assert_eq!(fill("{a} {b} {", &v, 100), "{b} x {");
+    }
+
+    #[test]
+    fn a_value_is_found_by_name_even_through_an_index_made_for_other_values() {
+        let pair = |n: &str, t: &str| (n.to_string(), t.to_string());
+        let v = Values { named: std::rc::Rc::new(vec![pair("a", "1"), pair("b", "2")]), ..Values::default() };
+        assert_eq!((v.text("a"), v.text("b"), v.text("c")), (Some("1"), Some("2"), None));
+        // Other values keeping the first index (made at the first lookup): still right.
+        let w = Values { named: std::rc::Rc::new(vec![pair("b", "3"), pair("c", "4")]), ..v.clone() };
+        assert_eq!((w.text("a"), w.text("b"), w.text("c")), (None, Some("3"), Some("4")));
+        // Values over them win.
+        let o = Values { over: std::rc::Rc::new(vec![pair("b", "tip")]), ..w };
+        assert_eq!((o.text("b"), o.text("c")), (Some("tip"), Some("4")));
     }
 }

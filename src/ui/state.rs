@@ -346,7 +346,16 @@ impl Values {
     pub fn of(game: &Game) -> Values {
         let coins_left = game.things().filter(|(_, t)| t.collectible && !t.template).count();
         let named = std::rc::Rc::new(game.value_texts());
-        Values { score: game.score(), steps: game.steps(), coins_left, fps: 0, named, pins: Default::default() }
+        Values {
+            score: game.score(),
+            steps: game.steps(),
+            coins_left,
+            fps: 0,
+            named,
+            pins: Default::default(),
+            index: Default::default(),
+            over: Default::default(),
+        }
     }
 }
 
@@ -432,7 +441,9 @@ pub fn advance(
     let double = |n: &super::build::Node| n.on.iter().any(|(e, _)| *e == super::live::Event::DoubleClick);
     if ui.nodes.iter().any(|n| n.transition.is_some() || double(n)) {
         state.steps += 1;
-        super::live::step_blends(ui, state, &values);
+        if ui.nodes.iter().any(|n| n.transition.is_some()) {
+            super::live::step_blends(ui, state, &values);
+        }
     }
     // Each window's first row in sight, for the game to fill the rows from (`repeat.rs`).
     if ui.nodes.iter().any(|n| n.window.is_some()) {

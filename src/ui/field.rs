@@ -280,7 +280,7 @@ impl Field {
 
 /// The value `name`'s text now ("" until it is set).
 pub fn value_text(values: &Values, name: &str) -> String {
-    values.named.iter().find(|(n, _)| n == name).map_or(String::new(), |(_, t)| t.clone())
+    values.text(name).map_or(String::new(), str::to_string)
 }
 
 /// The text field `i` shows: its edit copy while it is being edited, else the value's.
