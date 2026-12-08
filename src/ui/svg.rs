@@ -84,10 +84,12 @@ fn color(v: &str, line: usize) -> Result<Option<[u8; 3]>, Bad> {
                 _ => Err((line, format!("the color '{h}' doesn't read"))),
             }
         }
-        h if h.starts_with('#') && h.len() == 7 => match (hex(&h[1..3]), hex(&h[3..5]), hex(&h[5..7])) {
-            (Some(r), Some(g), Some(b)) => Ok(Some([r, g, b])),
-            _ => Err((line, format!("the color '{h}' doesn't read"))),
-        },
+        h if h.starts_with('#') && h.len() == 7 && h.is_ascii() => {
+            match (hex(&h[1..3]), hex(&h[3..5]), hex(&h[5..7])) {
+                (Some(r), Some(g), Some(b)) => Ok(Some([r, g, b])),
+                _ => Err((line, format!("the color '{h}' doesn't read"))),
+            }
+        }
         other => Err((line, format!("the color '{other}' is not in the subset (none, #RGB, #RRGGBB, currentColor)"))),
     }
 }
@@ -190,7 +192,9 @@ pub fn read(text: &str) -> Result<Icon, Bad> {
                             .filter_map(|s| s.parse().ok())
                             .collect();
                         match n[..] {
-                            [x, y, w, h] if w > 0.0 && h > 0.0 => view = Some([x, y, w, h]),
+                            [x, y, w, h] if w > 0.0 && h > 0.0 && [x, y, w, h].iter().all(|v| v.is_finite()) => {
+                                view = Some([x, y, w, h])
+                            }
                             _ => {
                                 return Err((
                                     *line,
@@ -265,8 +269,11 @@ fn path(d: &str, line: usize) -> Result<Vec<Segment>, Bad> {
                     break;
                 }
             }
-            let n: f64 =
-                d[start..i].parse().map_err(|_| bad(format!("has '{}', not a number", &d[start..i.max(start + 1)])))?;
+            let n: f64 = d[start..i]
+                .parse()
+                .ok()
+                .filter(|n: &f64| n.is_finite())
+                .ok_or_else(|| bad(format!("has '{}', not a number", &d[start..i.max(start + 1)])))?;
             tokens.push(Ok(n));
         }
     }

@@ -71,6 +71,10 @@ fn anything_outside_the_subset_is_refused_with_its_line() {
         ("<svg><path d=\"M0 0L1 1\"/></svg>", 1, "viewBox"),
         ("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\" fill=\"red\"/></svg>", 1, "'red'"),
         ("<svg viewBox=\"0 0 1 1\">\n\n<g><path d=\"M0 0\"/></g></svg>", 3, "<g>"),
+        // Never a panic or a picture of NaN: a non-ASCII color, infinite sizes and numbers.
+        ("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\" fill=\"#a\u{e9}\u{20ac}\"/></svg>", 1, "color"),
+        ("<svg viewBox=\"0 0 1e999 1\"><path d=\"M0 0L1 1\"/></svg>", 1, "viewBox"),
+        ("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0L1e999 1\"/></svg>", 1, "not a number"),
     ] {
         let (at, what) = read(svg).expect_err(svg);
         assert_eq!(at, line, "{svg}: {what}");
