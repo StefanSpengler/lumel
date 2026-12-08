@@ -126,6 +126,12 @@ fn views(software: bool) {
     // The riding spot's tile is drawn again as object 0 spins; the others are kept.
     check_frames("shadowed spots", &shadowed_spots(true), &camera, software, &[TIME, TIME, TIME + 0.7]);
     check("shadowed spots orbit", &shadowed_spots(true), &World::Demo.orbit_camera(2.0), software);
+    // An orthographic camera: clusters by plain depth, every pixel looking the same way.
+    let mut flat = camera;
+    (flat.projection, flat.ortho_size) = (lumel::camera::Projection::Orthographic, 14.0);
+    check("no lights orthographic", &dusk(), &flat, software);
+    check("few lights orthographic", &few_lights(), &flat, software);
+    check("shadowed spots orthographic", &shadowed_spots(true), &flat, software);
 }
 
 #[test]
