@@ -261,3 +261,62 @@ fn text_off_the_picture_is_cut_not_a_crash() {
     }
     assert!(px.iter().any(|&p| p != 0));
 }
+
+/// Every space between two words on a line keeps at least half its width:
+/// snapping each glyph to a whole pixel may move the word after it by up to
+/// half a space, never more. Swept over the real fonts, sizes from 6 to 40 px
+/// in quarter pixels (what UI scales give, 13 px at 1100x650 is 7.8) and wrap
+/// widths, checked on the layout and on the quads both renderers draw.
+#[test]
+fn a_space_between_words_never_loses_more_than_half_its_width() {
+    let text = "Faded as one. Text wraps at the width of its column. A line height of 20 keeps the rows even, \
+                and past three lines the rest is cut with an ellipsis, so the panel never grows: if fi of 7 f 1.";
+    let fonts = ["SourceSans3-Regular.ttf", "SourceSans3-Semibold.ttf", "JetBrainsMono-Regular.ttf"];
+    let mut glyphs = Glyphs::default();
+    let mut worst: Option<(f64, String)> = None;
+    for name in fonts {
+        let font = Font::load(&format!("{}/scenes/fonts/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let shaped = shape::shape(&font, text);
+        for step in 0..=136 {
+            let px = 6.0 + step as f32 * 0.25;
+            let to_px = |units: f64| units * px as f64 / font.units_per_em() as f64;
+            for width in std::iter::once(None).chain((60..=420).step_by(36).map(|w| Some(w as f32))) {
+                let l = layout(&font, px, text, width, Align::Left);
+                assert_eq!(l.glyphs.len(), shaped.len(), "{name} {px} {width:?}: no glyph (or space) is dropped");
+                for line in &l.lines {
+                    let mut last: Option<usize> = None; // the last letter on this line so far
+                    for i in line.glyphs.clone() {
+                        if shaped[i].ch == ' ' {
+                            continue;
+                        }
+                        if let Some(a) = last.filter(|&a| a + 1 < i) {
+                            let units: f64 = shaped[a..i].iter().map(|g| (g.advance + g.kern) as f64).sum();
+                            let spaces: f64 = shaped[a + 1..i].iter().map(|g| (g.advance + g.kern) as f64).sum();
+                            let lost = to_px(units) - (l.glyphs[i].x - l.glyphs[a].x) as f64;
+                            let share = lost / to_px(spaces);
+                            if worst.as_ref().map_or(true, |w| share > w.0) {
+                                let words: String = shaped[a..=i].iter().map(|g| g.ch).collect();
+                                worst = Some((share, format!("{name} at {px} px, width {width:?}: {words:?}")));
+                            }
+                        }
+                        last = Some(i);
+                    }
+                }
+                // The card and the CPU draw these quads: each inked glyph sits at its pen plus its own left.
+                let atlas = glyphs.atlas(&font, px);
+                let inked: Vec<i32> = l
+                    .glyphs
+                    .iter()
+                    .filter_map(|g| {
+                        Some(glyphs.atlases[atlas].entry(g.glyph)).filter(|e| e.width > 0).map(|e| g.x + e.left)
+                    })
+                    .collect();
+                let drawn: Vec<i32> =
+                    quads(&mut glyphs, &[TextDraw::new(&l, 0, 0, 0xffffff)]).iter().map(|q| q.x).collect();
+                assert_eq!(drawn, inked, "{name} {px} {width:?}");
+            }
+        }
+    }
+    let (share, at) = worst.unwrap();
+    assert!(share <= 0.5, "a space lost {:.0}% of its width: {at}", share * 100.0);
+}

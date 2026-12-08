@@ -6,7 +6,9 @@
 //! given (a word longer than the width breaks between letters), alignment,
 //! and line spacing from the font (`hhea`: ascender - descender + line gap).
 //! Every glyph starts on a whole pixel and every baseline is a whole pixel,
-//! so a glyph always looks the same and the atlas never scales. A character
+//! so a glyph always looks the same and the atlas never scales; a word moves
+//! right by a pixel when rounding would take more than half of the space
+//! before it (`place`). A character
 //! the font lacks draws the font's glyph 0 if it has an outline, else a box.
 //!
 //! `atlas.rs` bakes each glyph once per (font, pixel size) into an atlas
@@ -219,25 +221,56 @@ pub fn layout_styled(font: &Font, px: f32, text: &str, width: Option<f32>, align
     let mut glyphs = Vec::new();
     let mut out_lines = Vec::with_capacity(lines.len());
     for (n, (line, width)) in lines.iter().enumerate() {
+        let (xs, moved) = place(line, space, to_px);
+        let width = *width + moved;
         let x = match align {
             Align::Left => 0,
-            Align::Center => (box_width as i32 - *width as i32).div_euclid(2),
-            Align::Right => box_width as i32 - *width as i32,
+            Align::Center => (box_width as i32 - width as i32).div_euclid(2),
+            Align::Right => box_width as i32 - width as i32,
         };
         let baseline = baseline(n);
         let start = glyphs.len();
-        let mut pen = 0.0;
-        for g in line {
-            glyphs.push(Placed { glyph: g.glyph, x: x + snap(to_px(pen)), y: baseline });
-            pen += (g.advance + g.kern) as f64 + space;
+        for (g, gx) in line.iter().zip(xs) {
+            glyphs.push(Placed { glyph: g.glyph, x: x + gx, y: baseline });
         }
-        out_lines.push(Line { x, baseline, width: *width, glyphs: start..glyphs.len() });
+        out_lines.push(Line { x, baseline, width, glyphs: start..glyphs.len() });
     }
     let height = match style.line_height {
         None => snap(to_px(lines.len() as f64 * line_height)),
         Some(h) => snap(lines.len() as f64 * h as f64),
     };
     Layout { font: font.clone(), px, glyphs, lines: out_lines, box_width, height: height.max(0) as u32 }
+}
+
+/// Each glyph's pen on a whole pixel from the line's start, and how many
+/// pixels the last word was moved right. A glyph goes to its exact pen,
+/// rounded; but rounding the letters on both sides of a space can take a
+/// whole pixel from it, which at UI sizes is most of a 2 to 3 px space and
+/// runs the words together ("asone"). So a word whose first letter would sit
+/// more than half the spaces' width short of exact (counted from the
+/// letter before the spaces, where it was drawn) moves right, as a whole,
+/// just enough; the next word starts again from its exact pen.
+fn place(line: &[Shaped], space: f64, to_px: impl Fn(f64) -> f64) -> (Vec<i32>, u32) {
+    let mut xs = Vec::with_capacity(line.len());
+    let (mut pen, mut moved) = (0.0, 0);
+    let mut before: Option<(i32, f64)> = None; // the last letter: where it is drawn, its exact pen
+    let mut gap: Option<f64> = None; // the spaces since it, in font units
+    for g in line {
+        let mut x = (to_px(pen) + 0.5).floor() as i32;
+        if g.ch == ' ' {
+            *gap.get_or_insert(0.0) += (g.advance + g.kern) as f64 + space;
+        } else {
+            if let (Some((at, from)), Some(spaces)) = (before, gap.take()) {
+                let least = at + (to_px(pen - from) - to_px(spaces) / 2.0).ceil() as i32;
+                moved = (least - x).max(0);
+            }
+            x += moved;
+            before = Some((x, pen));
+        }
+        xs.push(x);
+        pen += (g.advance + g.kern) as f64 + space;
+    }
+    (xs, moved as u32)
 }
 
 /// Ends `line` in "…" (or "..."), dropping glyphs from its end (and the
