@@ -45,8 +45,9 @@ const WM_SYSCOMMAND: u32 = 0x0112;
 const SC_KEYMENU: usize = 0xF100;
 
 thread_local! {
-    /// Messages arrive in `wnd_proc`, called by Windows inside `DispatchMessageW`.
-    static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    /// Messages arrive in `wnd_proc`, called by Windows inside `DispatchMessageW`, each with the
+    /// window it is for (the studio has its window and, while a game plays apart, the game's).
+    static EVENTS: RefCell<Vec<(Hwnd, Event)>> = const { RefCell::new(Vec::new()) };
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
@@ -93,7 +94,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
         _ => None,
     };
     if let Some(e) = event {
-        EVENTS.with(|q| q.borrow_mut().push(e));
+        EVENTS.with(|q| q.borrow_mut().push((hwnd, e)));
     }
     match msg {
         // The app decides when to close, so it can save a recording first.
@@ -186,13 +187,13 @@ impl Window {
             if hwnd.is_null() {
                 return Err("can't open a window".to_string());
             }
-            // The mouse's own counts while the window is in front (if Windows
-            // refuses, looking falls back to the pointer's pixels).
+            // The mouse's own counts, sent to whichever of the app's windows has the keyboard
+            // (if Windows refuses, looking falls back to the pointer's pixels).
             let mouse = RawInputDevice {
                 usage_page: HID_USAGE_PAGE_GENERIC,
                 usage: HID_USAGE_GENERIC_MOUSE,
                 flags: 0,
-                target: hwnd,
+                target: null_mut(),
             };
             RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RawInputDevice>() as u32);
             Ok(Window { hwnd, locked: std::cell::Cell::new(false), framed: std::cell::Cell::new(None) })
@@ -317,7 +318,13 @@ impl Window {
                 DispatchMessageW(&msg);
             }
         }
-        EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
+        // This window's events; another window's wait for its own poll.
+        EVENTS.with(|q| {
+            let mut q = q.borrow_mut();
+            let (mine, others): (Vec<_>, Vec<_>) = q.drain(..).partition(|(h, _)| *h == self.hwnd);
+            *q = others;
+            mine.into_iter().map(|(_, e)| e).collect()
+        })
     }
 }
 
