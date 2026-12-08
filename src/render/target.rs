@@ -1,7 +1,7 @@
-//! Pixel storage. A [`Framebuffer`] holds the color and depth of every pixel.
-//! Parallel passes split buffers into runs of whole rows, one per task
-//! ([`Band`] for color + depth, [`row_chunks`] for a single buffer), so no
-//! locks are needed.
+//! Pixel storage. A [`Framebuffer`] holds the light, the display color and
+//! the depth of every pixel. Parallel passes split buffers into runs of whole
+//! rows, one per task ([`Band`] for pixels + depth, [`row_chunks`] for a
+//! single buffer), so no locks are needed.
 
 use super::parallel::rows_per_band;
 use super::raster::ScreenTriangle;
@@ -9,7 +9,10 @@ use super::raster::ScreenTriangle;
 pub struct Framebuffer {
     pub width: usize,
     pub height: usize,
-    /// Pixels as `0x00RRGGBB` (already tone-mapped sRGB), row by row from the top.
+    /// The scene's light per pixel as four halves (`half`), like the card's
+    /// RGBA16F target; a debug view keeps its `0x00RRGGBB` color in the low bits.
+    pub hdr: Vec<u64>,
+    /// Pixels as `0x00RRGGBB` (tone-mapped sRGB, `tone`), row by row from the top.
     pub color: Vec<u32>,
     /// Depth per pixel: 0 = near plane, 1 = far plane, infinity = nothing drawn.
     pub depth: Vec<f32>,
@@ -18,38 +21,45 @@ pub struct Framebuffer {
 impl Framebuffer {
     pub fn new(width: usize, height: usize) -> Self {
         assert!(width > 0 && height > 0, "framebuffer must be at least 1x1, got {width}x{height}");
-        Self { width, height, color: vec![0; width * height], depth: vec![f32::INFINITY; width * height] }
+        let n = width * height;
+        Self { width, height, hdr: vec![0; n], color: vec![0; n], depth: vec![f32::INFINITY; n] }
     }
 
-    /// Splits the buffer into bands for `threads` threads.
-    pub fn bands(&mut self, threads: usize) -> Vec<Band<'_>> {
+    /// Splits the light buffer and depth into bands for `threads` threads.
+    pub fn bands(&mut self, threads: usize) -> Vec<Band<'_, u64>> {
+        split_bands(self.width, self.height, Some(&mut self.hdr), &mut self.depth, threads)
+    }
+
+    /// Splits the display colors and depth into bands (tests draw plain colors).
+    #[cfg(test)]
+    pub fn color_bands(&mut self, threads: usize) -> Vec<Band<'_>> {
         split_bands(self.width, self.height, Some(&mut self.color), &mut self.depth, threads)
     }
 }
 
 /// Rows `y0..y1` of an image. Slices hold only this band's rows:
-/// pixel (x, y) is at `(y - y0) * width + x`.
-pub struct Band<'a> {
+/// pixel (x, y) is at `(y - y0) * width + x`. `P` is what a pixel holds.
+pub struct Band<'a, P = u32> {
     pub width: usize,
     /// Height of the whole image, not of this band.
     pub image_height: usize,
     pub y0: usize,
     pub y1: usize,
     /// `None` for depth-only passes (the shadow map).
-    pub color: Option<&'a mut [u32]>,
+    pub color: Option<&'a mut [P]>,
     pub depth: &'a mut [f32],
 }
 
 /// Splits the row-major buffers of a `width` x `height` image into bands of
 /// whole rows for `threads` threads, top to bottom. `color`, if given, must
 /// be as long as `depth`.
-pub fn split_bands<'a>(
+pub fn split_bands<'a, P>(
     width: usize,
     height: usize,
-    color: Option<&'a mut [u32]>,
+    color: Option<&'a mut [P]>,
     depth: &'a mut [f32],
     threads: usize,
-) -> Vec<Band<'a>> {
+) -> Vec<Band<'a, P>> {
     assert!(width > 0 && height > 0, "image must be at least 1x1, got {width}x{height}");
     assert_eq!(depth.len(), width * height, "depth buffer has the wrong size");
     if let Some(c) = &color {
@@ -96,7 +106,7 @@ impl Bins {
     }
 
     /// The triangles (indices into the sorted list, in list order) that may reach `band`'s rows.
-    pub fn of(&self, band: &Band) -> &[u32] {
+    pub fn of<P>(&self, band: &Band<P>) -> &[u32] {
         &self.lists[band.y0 / self.rows_per_band]
     }
 }
@@ -154,7 +164,7 @@ mod tests {
     #[test]
     fn depth_only_bands_have_no_color() {
         let mut depth = vec![0.0; 6];
-        assert!(split_bands(2, 3, None, &mut depth, 2).iter().all(|b| b.color.is_none()));
+        assert!(split_bands::<u32>(2, 3, None, &mut depth, 2).iter().all(|b| b.color.is_none()));
     }
 
     #[test]

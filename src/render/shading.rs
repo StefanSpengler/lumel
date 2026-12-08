@@ -192,7 +192,6 @@ mod tests {
 
     #[test]
     fn four_pixels_at_once_match_one_at_a_time() {
-        use crate::render::color;
         let scene = crate::demo::build_scene(None);
         let models: Vec<_> = scene.objects.iter().map(|o| o.model_matrix(1.0)).collect();
         let mut map = ShadowMap::new(512);
@@ -244,7 +243,6 @@ mod tests {
                         let l = four.lane(i);
                         assert!(same(l.x, c.x) && same(l.y, c.y) && same(l.z, c.z), "{}: {l:?} vs {c:?}", object.name);
                     }
-                    assert_eq!(color::encode4(four), one.map(color::encode), "{}", object.name);
                     compared += 4;
                 }
             }

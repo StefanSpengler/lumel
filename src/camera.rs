@@ -13,9 +13,11 @@
 //! the distance from that plane ([`Camera::eye_of`]); its sky is the one its
 //! `fov_y` would show (a sky has no place, only directions, and parallel rays
 //! would paint it one flat color). [`Viewport`] is the part of the window a
-//! camera draws into.
+//! camera draws into. Its film (exposure, tone curve, white balance, auto
+//! exposure) is `render::film`.
 
 use crate::math::{Mat4, Vec3};
+use crate::render::Film;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
@@ -34,6 +36,8 @@ pub struct Camera {
     pub projection: Projection,
     /// Orthographic only: the world height the picture shows, in metres.
     pub ortho_size: f32,
+    /// How its picture turns light into colors: exposure, curve, white balance.
+    pub film: Film,
 }
 
 /// How a camera maps the world onto the picture.
@@ -98,6 +102,7 @@ impl Camera {
             far: 500.0,
             projection: Projection::Perspective,
             ortho_size: 10.0,
+            film: Film::default(),
         }
     }
 

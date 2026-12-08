@@ -106,8 +106,9 @@ fn build_palette() -> Vec<u32> {
     chosen.iter().map(|c| ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32).collect()
 }
 
-/// Paints black every pixel of the band that no triangle covered.
-pub fn fill_background(band: &mut Band) {
+/// Paints black every pixel of the band that no triangle covered (a debug
+/// view's colors sit in the low bits of the light buffer).
+pub fn fill_background(band: &mut Band<u64>) {
     if let Some(color) = band.color.as_deref_mut() {
         for (c, d) in color.iter_mut().zip(band.depth.iter()) {
             if d.is_infinite() {

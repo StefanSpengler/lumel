@@ -1,0 +1,205 @@
+//! The tone map pass. The pixel pass leaves light in the scene buffer as
+//! halves (`half`); this pass turns each pixel into a display color: the
+//! film's matrix (white balance and exposure, `film`), times 2^ev of auto
+//! exposure if on (`meter`), then the curve, then sRGB, 8 bits. FXAA
+//! (`post`) reads what it writes. The card does the same in `ps_tone`.
+
+use super::film::{Curve, Film, Matrix};
+use super::half;
+use super::lanes::{Vec3x4, F4};
+use super::parallel::{self, rows_per_band};
+use super::target::row_chunks;
+use std::sync::OnceLock;
+
+const LUT_SIZE: usize = 4096;
+
+/// What the tone pass does to one view: the matrix (if any), auto
+/// exposure's scale 2^ev (1 when off) and the curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub matrix: Option<Matrix>,
+    pub scale: f32,
+    pub curve: Curve,
+}
+
+impl Look {
+    /// `film`'s look, with auto exposure's `ev` if it is on.
+    pub fn new(film: &Film, ev: Option<f32>) -> Look {
+        Look { matrix: film.matrix(), scale: ev.map_or(1.0, f32::exp2), curve: film.curve }
+    }
+}
+
+/// Turns the halves in `hdr` into display pixels in `out` (both `width` x `height`).
+pub fn tone_map(hdr: &[u64], out: &mut [u32], width: usize, height: usize, threads: usize, look: &Look) {
+    assert!(hdr.len() == width * height && out.len() == hdr.len(), "tone map buffers have the wrong size");
+    let chunks: Vec<_> = row_chunks(out, width, rows_per_band(height, threads)).collect();
+    parallel::run_each(chunks, threads, |(y0, out)| {
+        let src = &hdr[y0 * width..y0 * width + out.len()];
+        let mut quads = out.chunks_exact_mut(4);
+        let mut from = src.chunks_exact(4);
+        for (o, s) in (&mut quads).zip(&mut from) {
+            o.copy_from_slice(&encode4(gather(s), look));
+        }
+        let (o, s) = (quads.into_remainder(), from.remainder());
+        if !s.is_empty() {
+            let mut four = [s[0]; 4];
+            four[..s.len()].copy_from_slice(s);
+            let pixels = encode4(gather(&four), look);
+            o.copy_from_slice(&pixels[..s.len()]);
+        }
+    });
+}
+
+fn gather(p: &[u64]) -> Vec3x4 {
+    let c: [[f32; 3]; 4] = std::array::from_fn(|i| half::unpack(p[i]));
+    Vec3x4 { x: F4::new(c.map(|c| c[0])), y: F4::new(c.map(|c| c[1])), z: F4::new(c.map(|c| c[2])) }
+}
+
+/// Linear light to four `0x00RRGGBB` pixels.
+pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
+    let c = match &look.matrix {
+        Some(m) => {
+            let row = |r: &[f32; 3]| c.x * F4::splat(r[0]) + c.y * F4::splat(r[1]) + c.z * F4::splat(r[2]);
+            Vec3x4 { x: row(&m[0]), y: row(&m[1]), z: row(&m[2]) }
+        }
+        None => c,
+    };
+    let c = if look.scale == 1.0 { c } else { c * F4::splat(look.scale) };
+    let c = match look.curve {
+        Curve::Aces => Vec3x4 { x: aces4(c.x), y: aces4(c.y), z: aces4(c.z) },
+        Curve::Neutral => neutral4(c),
+        Curve::None => {
+            let clamp = |v: F4| v.max(F4::splat(0.0)).min(F4::splat(1.0));
+            Vec3x4 { x: clamp(c.x), y: clamp(c.y), z: clamp(c.z) }
+        }
+    };
+    let lut = srgb_lut();
+    let channel = |v: F4| (v * F4::splat((LUT_SIZE - 1) as f32)).to_index().map(|i| lut[i] as u32);
+    let (r, g, b) = (channel(c.x), channel(c.y), channel(c.z));
+    std::array::from_fn(|i| (r[i] << 16) | (g[i] << 8) | b[i])
+}
+
+/// The ACES curve for four values at once: 0..1, NaN and below 0 are 0.
+fn aces4(x: F4) -> F4 {
+    let x = x.max(F4::splat(0.0));
+    let top = x * (F4::splat(2.51) * x + F4::splat(0.03));
+    let bottom = x * (F4::splat(2.43) * x + F4::splat(0.59)) + F4::splat(0.14);
+    (top / bottom).min(F4::splat(1.0))
+}
+
+/// Khronos PBR Neutral, four colors at once (below 0 and NaN count as 0).
+fn neutral4(c: Vec3x4) -> Vec3x4 {
+    const START: f32 = 0.8 - 0.04;
+    const DESATURATION: f32 = 0.15;
+    let zero = F4::splat(0.0);
+    let c = Vec3x4 { x: c.x.max(zero), y: c.y.max(zero), z: c.z.max(zero) };
+    let low = c.x.min(c.y).min(c.z);
+    let offset = low.le(F4::splat(0.08)).select(low - F4::splat(6.25) * low * low, F4::splat(0.04));
+    let c = c - Vec3x4 { x: offset, y: offset, z: offset };
+    let peak = c.x.max(c.y).max(c.z);
+    let d = F4::splat(1.0 - START);
+    let new_peak = F4::splat(1.0) - d * d / (peak + d - F4::splat(START));
+    let squeezed = c * (new_peak / peak);
+    let g = F4::splat(1.0) - F4::splat(1.0) / (F4::splat(DESATURATION) * (peak - new_peak) + F4::splat(1.0));
+    let toned = squeezed.lerp(Vec3x4 { x: new_peak, y: new_peak, z: new_peak }, g);
+    Vec3x4::select(peak.ge(F4::splat(START)), toned, c)
+}
+
+/// Table from linear 0..1 to 8-bit sRGB.
+fn srgb_lut() -> &'static [u8; LUT_SIZE] {
+    static LUT: OnceLock<[u8; LUT_SIZE]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = i as f32 / (LUT_SIZE - 1) as f32;
+            let s = if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            (s * 255.0 + 0.5) as u8
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+
+    fn plain() -> Look {
+        Look::new(&Film::default(), None)
+    }
+
+    /// The one-pixel definition from before the float buffer (`color::encode`).
+    fn encode(c: Vec3) -> u32 {
+        let lut = srgb_lut();
+        let aces = |x: f32| {
+            let x = x.max(0.0);
+            (x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)).min(1.0)
+        };
+        let channel = |v: f32| lut[(aces(v) * (LUT_SIZE - 1) as f32) as usize] as u32;
+        (channel(c.x) << 16) | (channel(c.y) << 8) | channel(c.z)
+    }
+
+    fn one(c: Vec3, look: &Look) -> u32 {
+        encode4(Vec3x4::splat(c), look)[0]
+    }
+
+    #[test]
+    fn the_default_is_the_old_aces_curve() {
+        let mut values = vec![0.0, -0.0, -1.0, 1e-9, 0.5, 1.0, 3.0, 1e6, f32::INFINITY, f32::NAN];
+        values.extend((0..4000).map(|i| i as f32 * 0.0013));
+        for v in values {
+            let c = Vec3::new(v, v * 0.7, v * 1.3);
+            assert_eq!(one(c, &plain()), encode(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn black_stays_black_and_more_light_is_never_darker() {
+        for curve in Curve::ALL {
+            let look = Look { curve, ..plain() };
+            assert_eq!(one(Vec3::ZERO, &look), 0, "{curve:?}");
+            assert_eq!(one(Vec3::splat(f32::NAN), &look), 0, "{curve:?}");
+            let mut last = 0;
+            for i in 0..3000 {
+                let v = one(Vec3::splat(i as f32 * 0.005), &look) & 0xff;
+                assert!(v >= last, "{curve:?} at {i}");
+                last = v;
+            }
+            assert!(last >= 250, "{curve:?}: bright light is near white");
+        }
+    }
+
+    #[test]
+    fn neutral_keeps_base_colors_and_none_clips() {
+        let neutral = Look { curve: Curve::Neutral, ..plain() };
+        let none = Look { curve: Curve::None, ..plain() };
+        // Khronos: a base color 0.08..0.8 under white light comes out as itself minus 0.04.
+        for v in [0.1f32, 0.3, 0.5, 0.7] {
+            assert_eq!(one(Vec3::splat(v), &neutral), one(Vec3::splat(v - 0.04), &none), "{v}");
+        }
+        assert_eq!(one(Vec3::splat(4.0), &none), 0xffffff, "above 1 is white");
+        let red = one(Vec3::new(8.0, 0.0, 0.0), &neutral);
+        assert!(red & 0xff > 0, "a very bright red desaturates towards white: {red:06x}");
+    }
+
+    #[test]
+    fn one_stop_up_is_twice_the_light() {
+        let up = Look::new(&Film { exposure: 1.0, ..Film::default() }, None);
+        let c = Vec3::new(0.2, 0.1, 0.05);
+        assert_eq!(one(c, &up), one(c * 2.0, &plain()));
+        assert_eq!(one(c, &Look::new(&Film::default(), Some(1.0))), one(c * 2.0, &plain()), "auto's ev too");
+    }
+
+    #[test]
+    fn tone_map_matches_one_quad_at_a_time_at_any_thread_count() {
+        let (w, h) = (13, 7); // rows that don't split into fours
+        let hdr: Vec<u64> = (0..w * h)
+            .map(|i| half::pack4(Vec3x4::splat(Vec3::new(i as f32 * 0.03, 0.2, 1.0 / (1.0 + i as f32))))[0])
+            .collect();
+        let look = Look::new(&Film { exposure: 0.5, white_balance: 4000.0, ..Film::default() }, Some(-0.25));
+        let want: Vec<u32> = hdr.iter().map(|&p| encode4(gather(&[p; 4]), &look)[0]).collect();
+        for threads in [1, 3, 8] {
+            let mut out = vec![0; w * h];
+            tone_map(&hdr, &mut out, w, h, threads, &look);
+            assert_eq!(out, want, "{threads} threads");
+        }
+    }
+}

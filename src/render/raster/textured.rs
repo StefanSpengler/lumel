@@ -29,11 +29,11 @@ pub struct TexLane {
 /// Fills `t` like `fill_quads`, handing `shade4` four [`TexLane`]s at a time.
 /// `uvs` are the UVs at `t`'s corners, in the order of `t.v`. The last group
 /// may be short: its spare lanes repeat the first and their colors are dropped.
-pub fn fill_textured(
-    band: &mut Band,
+pub fn fill_textured<P>(
+    band: &mut Band<P>,
     t: &ScreenTriangle,
     uvs: Option<&[[f32; 2]; 3]>,
-    mut shade4: impl FnMut(&[TexLane; 4]) -> [u32; 4],
+    mut shade4: impl FnMut(&[TexLane; 4]) -> [P; 4],
 ) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let (y0, width) = (band.y0, band.width);
@@ -120,10 +120,10 @@ mod tests {
         let (mut plain, mut textured) = (Framebuffer::new(w, h), Framebuffer::new(w, h));
         let shade = |p: Vec3, n: Vec3| p.x.to_bits() ^ p.y.to_bits().rotate_left(5) ^ n.z.to_bits().rotate_left(9);
         let (mut a, mut b) = (0, 0);
-        for mut band in plain.bands(3) {
+        for mut band in plain.color_bands(3) {
             a += fill_quads(&mut band, &list[0], |p, n| std::array::from_fn(|i| shade(p.lane(i), n.lane(i))));
         }
-        for mut band in textured.bands(2) {
+        for mut band in textured.color_bands(2) {
             b += fill_textured(&mut band, &list[0], None, |l| l.map(|l| shade(l.world, l.normal)));
         }
         assert!(a > 100);
@@ -152,10 +152,10 @@ mod tests {
         let uvs = order.map(|i| uvs[i]);
         let mut fb = Framebuffer::new(w, h);
         let mut lanes = Vec::new();
-        for mut band in fb.bands(1) {
+        for mut band in fb.color_bands(1) {
             fill_textured(&mut band, t, Some(&uvs), |l| {
                 lanes.extend_from_slice(l);
-                [0; 4]
+                [0u32; 4]
             });
         }
         assert!(lanes.len() > 150);

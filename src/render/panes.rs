@@ -62,9 +62,11 @@ impl Renderer {
             self.output.fill(0);
         }
         let (mut on_screen, mut pixels_shaded) = (0, 0);
-        for pane in panes {
+        self.meters.resize(panes.len(), None);
+        let sun = self.sun_shadows(scene);
+        for (pane, meter) in panes.iter().zip(&mut self.meters) {
             let Some(area) = pane.viewport.pixels(width, height) else { continue };
-            let shadow = self.sun_shadows(scene).then_some(&self.shadow);
+            let shadow = sun.then_some(&self.shadow);
             let work = Work {
                 geometry: &mut self.geometry,
                 bins: &mut self.bins,
@@ -76,7 +78,7 @@ impl Renderer {
             };
             let what = (&pane.camera, pane.hide);
             let (seen, shaded) = if area == full {
-                let target = Target { frame: &mut self.frame, output: &mut self.output };
+                let target = Target { frame: &mut self.frame, output: &mut self.output, meter };
                 draw_view(work, target, scene, &models, what, time, &mut ms)
             } else {
                 let [x, y, w, h] = area;
@@ -92,7 +94,7 @@ impl Renderer {
                     }
                 };
                 let p = &mut self.panes[index];
-                let target = Target { frame: &mut p.frame, output: &mut p.output };
+                let target = Target { frame: &mut p.frame, output: &mut p.output, meter };
                 let counts = draw_view(work, target, scene, &models, what, time, &mut ms);
                 for (row, line) in p.output.chunks_exact(w).enumerate() {
                     let at = (y + row) * width + x;

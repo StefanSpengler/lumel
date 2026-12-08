@@ -14,24 +14,29 @@
 //!    projection happen once here, not per band
 //! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
 //!    (`parallel`, `target`): clear depth, `raster::fill_quads` every
-//!    triangle of that band with `surface::albedo4`, `shading::shade4` then
-//!    `color::encode4`, four pixels at a time (`lanes`). An object showing an
+//!    triangle of that band with `surface::albedo4` and `shading::shade4`,
+//!    four pixels at a time (`lanes`), the light stored as halves
+//!    (`half::pack4`, rounded toward zero like the card's RGBA16F target)
+//!    in `Framebuffer::hdr`. An object showing an
 //!    image takes `raster::fill_textured` and `surface::textured` instead
 //!    (images read by `sample`; see the `texture` module). A debug [`View`]
 //!    swaps shading for `debug::color`. Then `sky::fill_background` paints
 //!    the pixels nothing covered, four at a time (black in a debug view).
-//!    **From here on the image is 8-bit sRGB**, so effects that need real
-//!    light values (bloom, exposure) belong in `shading`/`color`, not in `post`.
-//! 5. `post`: `fxaa` reads the framebuffer and writes the output image, or a
+//! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
+//!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), the
+//!    white balance and exposure matrix (`film`), the curve. A debug view's
+//!    colors are copied as they are. **From here on the image is 8-bit
+//!    sRGB**: effects that need real light values (bloom) go before this step.
+//! 6. `post`: `fxaa` reads the display colors and writes the output image, or a
 //!    plain copy when anti-aliasing is off or a debug view is on
-//! 6. `overlay`: if boxes are on, every object's box and index on top
-//! 7. UI (only with a UI, outside `render`): `ui::frame` turns the laid-out
+//! 7. `overlay`: if boxes are on, every object's box and index on top
+//! 8. UI (only with a UI, outside `render`): `ui::frame` turns the laid-out
 //!    screens into a `Frame` (runs of rectangles and of text, in element
 //!    order) and `ui::draw_frame` draws it on the picture (`pixels_mut`, text
 //!    through `text::draw`); the card draws the same frame with
 //!    `GpuRenderer::draw_ui`, same pixels.
 //!
-//! Steps 1 and 2 are the frame's; 3 to 6 are one camera's. Several cameras
+//! Steps 1 and 2 are the frame's; 3 to 7 are one camera's. Several cameras
 //! in one frame (viewports, hidden layers) are `panes` ([`Renderer::render_panes`]).
 //!
 //! Text goes on afterwards, when the caller asks ([`Renderer::draw_text`]).
@@ -67,7 +72,11 @@
 //! - `clusters.rs`: LightGrid: the lights each cluster of a view shades
 //!   (16x9 tiles, 24 depth slices), the caps and what is left out past them;
 //!   `clusters_tests.rs`
-//! - `color.rs`: encode4 / encode: HDR -> tone map -> 8-bit sRGB pixel
+//! - `half.rs`: float16 as the card stores it (round toward zero), pack4, unpack
+//! - `film.rs`: Film (exposure, Curve, white balance, tint, Auto), its matrix
+//!   (Kelvin to the locus, Bradford); public
+//! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
+//! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
 //! - `shadow.rs`: ShadowMap: build from the sun, soft lookup (four lanes);
 //!   clears only the columns the last build drew into
@@ -129,12 +138,14 @@
 //! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod clusters;
-pub(crate) mod color;
 pub(crate) mod debug;
+pub mod film;
 pub(crate) mod geometry;
+pub mod half;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
 pub(crate) mod lights;
+pub mod meter;
 pub(crate) mod overlay;
 pub(crate) mod panes;
 pub(crate) mod parallel;
@@ -147,8 +158,10 @@ pub(crate) mod sky;
 pub(crate) mod spot_shadows;
 pub(crate) mod surface;
 pub(crate) mod target;
+pub(crate) mod tone;
 
 pub use debug::View;
+pub use film::{Auto, Curve, Film};
 pub use inspect::{Inspection, ObjectReport, PixelReport, ViewLights};
 pub use panes::Pane;
 
@@ -237,6 +250,8 @@ pub struct Renderer {
     grid: clusters::LightGrid,
     /// The tiles of the spots that cast shadows (`spot_shadows`), kept between frames.
     spots: spot_shadows::SpotShadows,
+    /// Auto exposure per pane (in the order given), kept between frames (`meter`).
+    meters: Vec<Option<meter::Meter>>,
 }
 
 impl Renderer {
@@ -258,6 +273,7 @@ impl Renderer {
             lamps: Vec::new(),
             grid: clusters::LightGrid::default(),
             spots: spot_shadows::SpotShadows::default(),
+            meters: Vec::new(),
         }
     }
 
@@ -309,10 +325,12 @@ impl Renderer {
     }
 }
 
-/// Where one camera's picture goes: a framebuffer and an output image of the same size.
+/// Where one camera's picture goes: a framebuffer and an output image of the
+/// same size, and its auto exposure from the last frame (kept for the next).
 pub(crate) struct Target<'a> {
     frame: &'a mut Framebuffer,
     output: &'a mut [u32],
+    meter: &'a mut Option<meter::Meter>,
 }
 
 /// The reusable buffers of one camera's steps (geometry and band lists).
@@ -328,7 +346,7 @@ pub(crate) struct Work<'a> {
     spots: &'a spot_shadows::SpotShadows,
 }
 
-/// Steps 3 to 6 for one camera into `target`, the objects in its hidden
+/// Steps 3 to 7 for one camera into `target`, the objects in its hidden
 /// layers left out; adds the time of each step to `ms`. (triangles on
 /// screen, pixels shaded).
 fn draw_view(
@@ -341,7 +359,7 @@ fn draw_view(
     ms: &mut PassTimes,
 ) -> (usize, usize) {
     let Work { geometry, bins, shadow, settings, lamps, grid, spots } = work;
-    let Target { frame, output } = target;
+    let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
     let mut lap = || {
@@ -382,7 +400,7 @@ fn draw_view(
                 shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
                     (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
                         let albedo = surface::albedo4(material, world);
-                        color::encode4(shading::shade4(&ctx, material, world, normal, albedo))
+                        half::pack4(shading::shade4(&ctx, material, world, normal, albedo))
                     }),
                     (View::Lit, Some(s)) => {
                         let corner_uvs = if s.uv { uvs.get(index as usize) } else { None };
@@ -390,10 +408,10 @@ fn draw_view(
                             let albedo = Vec3x4::new(lanes.each_ref().map(|l| surface::textured(s, l)));
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            color::encode4(shading::shade4(&ctx, material, world, normal, albedo))
+                            half::pack4(shading::shade4(&ctx, material, world, normal, albedo))
                         })
                     }
-                    _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object)),
+                    _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object) as u64),
                 };
             }
             match view {
@@ -404,14 +422,25 @@ fn draw_view(
         });
         ms.pixels += lap();
 
-        // 5. Full-image effects.
+        // 5. Tone map: light to display colors (a debug view's colors as they are).
+        if view == View::Lit {
+            *meter = meter::meter(&camera.film, *meter, time, &frame.hdr, width, threads);
+            let look = tone::Look::new(&camera.film, meter.map(|m| m.ev));
+            tone::tone_map(&frame.hdr, &mut frame.color, width, height, threads, &look);
+        } else {
+            for (c, &h) in frame.color.iter_mut().zip(&frame.hdr) {
+                *c = h as u32;
+            }
+        }
+
+        // 6. Full-image effects.
         if settings.antialias && view == View::Lit {
             post::fxaa(&frame.color, output, width, height, threads);
         } else {
             output.copy_from_slice(&frame.color);
         }
 
-        // 6. Overlay.
+        // 7. Overlay.
         if settings.boxes {
             overlay::draw_boxes(&mut Canvas::new(output, width, height), scene, &view_proj, time);
         }

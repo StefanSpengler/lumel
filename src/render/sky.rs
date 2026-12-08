@@ -7,7 +7,7 @@
 //! math for one direction, written plainly; tests hold the four-direction
 //! forms to them bit for bit, so change both together.
 
-use super::color;
+use super::half;
 use super::lanes::{Vec3x4, F4};
 use super::target::Band;
 use crate::camera::RayBasis;
@@ -78,19 +78,19 @@ pub fn haze_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
 }
 
 /// Background pass, run after the triangles: paints the sky into every pixel
-/// of the band that no surface covered (depth still infinite). Four sky
-/// pixels at a time; the colors are the same as one at a time.
-pub fn fill_background(band: &mut Band, env: &Environment, rays: &RayBasis) {
+/// of the band that no surface covered (depth still infinite), as light in
+/// halves. Four sky pixels at a time; the colors are the same as one at a time.
+pub fn fill_background(band: &mut Band<u64>, env: &Environment, rays: &RayBasis) {
     let (width, height) = (band.width, band.image_height as f32);
     let Some(color) = band.color.as_deref_mut() else { return };
     // Sky pixels waiting for their color: index into the band, ndc x, ndc y.
     let mut queue = [(0usize, 0.0f32, 0.0f32); 4];
     let mut queued = 0;
-    let paint = |queue: &[(usize, f32, f32); 4], count: usize, color: &mut [u32]| {
+    let paint = |queue: &[(usize, f32, f32); 4], count: usize, color: &mut [u64]| {
         let (nx, ny) = (F4::new(queue.map(|q| q.1)), F4::new(queue.map(|q| q.2)));
         // RayBasis::dir: (forward + right * ndc_x + up * ndc_y).normalize()
         let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
-        let pixels = color::encode4(sky_color4(env, dir.normalize()));
+        let pixels = half::pack4(sky_color4(env, dir.normalize()));
         for (q, p) in queue.iter().zip(pixels).take(count) {
             color[q.0] = p;
         }

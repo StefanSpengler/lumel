@@ -60,7 +60,7 @@ pub struct Fragment {
 /// Fills the part of `t` inside `band`. Pixels that pass the depth test get
 /// their depth written and, if the band has color, `shade`'s result.
 /// Returns the number of pixels written (0 right away if `t` misses the band).
-pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment) -> u32) -> usize {
+pub fn fill<P>(band: &mut Band<P>, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment) -> P) -> usize {
     let rows = (band.y0, band.y1, band.width);
     match band.color.as_deref_mut() {
         Some(color) => walk(band.depth, rows, t, true, |i, f| color[i] = shade(f)),
@@ -72,7 +72,11 @@ pub fn fill(band: &mut Band, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment
 /// [`fill`] visits them), as world positions and normals. `shade4` returns
 /// the four colors. The last group of a triangle may be short: its spare
 /// lanes repeat a real pixel and their colors are thrown away.
-pub fn fill_quads(band: &mut Band, t: &ScreenTriangle, mut shade4: impl FnMut(Vec3x4, Vec3x4) -> [u32; 4]) -> usize {
+pub fn fill_quads<P>(
+    band: &mut Band<P>,
+    t: &ScreenTriangle,
+    mut shade4: impl FnMut(Vec3x4, Vec3x4) -> [P; 4],
+) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let Some(color) = band.color.as_deref_mut() else {
         return walk(band.depth, rows, t, false, |_, _| {});
@@ -230,7 +234,7 @@ mod tests {
         let mut list = Vec::new();
         setup_triangle(&front_triangle(0.0), (20, 20), Cull::Back, 0, &mut list);
         fill(&mut whole(&mut single), &list[0], |_| 5);
-        let bands = banded.bands(6);
+        let bands = banded.color_bands(6);
         assert!(bands.len() > 1);
         for mut band in bands {
             fill(&mut band, &list[0], |_| 5);
@@ -311,7 +315,7 @@ mod tests {
             for t in &list {
                 let a = reference_fill(&mut whole(&mut plain), t, shade);
                 let mut b = 0;
-                for mut band in fast.bands(1 + i % 5) {
+                for mut band in fast.color_bands(1 + i % 5) {
                     b += fill(&mut band, t, shade);
                 }
                 assert_eq!(a, b, "pixels written by triangle {i}");
@@ -340,7 +344,7 @@ mod tests {
         let (mut a, mut b) = (0, 0);
         for t in &list {
             a += fill(&mut whole(&mut one), t, |f| shade(f.world, f.normal));
-            for mut band in four.bands(3) {
+            for mut band in four.color_bands(3) {
                 b += fill_quads(&mut band, t, |world, normal| {
                     std::array::from_fn(|i| shade(world.lane(i), normal.lane(i)))
                 });
