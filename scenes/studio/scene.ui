@@ -90,33 +90,41 @@ screen pane_scene
         use row-icon
         selected {rows_sel.{index}} = 1
         file {rows_icon.{index}}
+      # The name and the quiet words at the end share a narrow row, the name the larger part.
       text pane_scene/list/row/name
         use body
         width 1
-        grow 1
+        grow 3
         ellipsis on
         hidden {rows_mono.{index}} = 1
         label "{item}"
       panel pane_scene/list/row/file
         layout row
         width 1
-        grow 1
+        grow 3
         gap 8
         align center
         hidden {rows_mono.{index}} = 0
         text pane_scene/list/row/file/word
           use mono
+          width 1
+          grow 1
           ellipsis on
           label "{item}"
         text pane_scene/list/row/file/value
           use mono
           width 1
-          grow 1
+          grow 2
+          hidden {rows_valued.{index}} = 0
           ellipsis on
           text-color 0.937 0.937 0.937
           label "{rows_value.{index}}"
       text pane_scene/list/row/meta
         use row-meta
+        width 1
+        grow 2
+        align end
+        ellipsis on
         selected {rows_sel.{index}} = 1
         hidden {rows_ends.{index}} != meta
         label "{rows_meta.{index}}"

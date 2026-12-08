@@ -30,9 +30,11 @@ screen pane_files
         on drop set value tab_drop 1
         tip "Drag to move the panel; drop on another panel to join its tabs"
         label "{item}"
+    # Narrower in a small window (the same search either way).
     panel pane_files/head/search
       use field
       width 240
+      show-width 1500
       padding 0 12
       gap 8
       tip "Search file names"
@@ -46,7 +48,25 @@ screen pane_files
         size 14
         edit files_search
         label "Search files"
+    panel pane_files/head/search2
+      use field
+      width 160
+      show-width 0 1499
+      padding 0 12
+      gap 8
+      tip "Search file names"
+      image pane_files/head/search2/lens2
+        use icon
+        tint 0.612 0.612 0.612
+        file icons/search.svg
+      button pane_files/head/search2/field2
+        use entry
+        font body
+        size 14
+        edit files_search
+        label "Search files"
     panel pane_files/head/chips
+      show-width 1280
       layout row
       gap 8
       repeat files_chips 8

@@ -11,7 +11,7 @@
 //!   from the `rows_first` the UI's window sets) with `rows_icon` and
 //!   `rows_mark` (icon files), `rows_indent` (pixels), `rows_sel` (1 or 0),
 //!   `rows_fold` (open, closed, none), `rows_mono` (1: a file word),
-//!   `rows_value` (a part's value), `rows_meta` (quiet words at the end),
+//!   `rows_value` (a part's value) with `rows_valued` (1: it has one), `rows_meta` (quiet words at the end),
 //!   `rows_swatch` (a colour), `rows_ends` (which of mark, swatch, meta or
 //!   none ends the row); `tree_total` (every row); `count` ("19", or "3 of
 //!   19" while finding)
@@ -33,7 +33,7 @@ use super::Studio;
 use lumel::script::Value;
 
 /// The least width (UI pixels) the view keeps before the side panels give way.
-const VIEW_LEAST: f32 = 460.0;
+const VIEW_LEAST: f32 = 680.0;
 
 /// The tree rows handed over at once (the `.ui`'s pool: rows in sight in the
 /// tallest window) and the most property rows (the `.ui` repeats this many).
@@ -210,6 +210,7 @@ impl Studio {
         self.set_list("rows_fold", rows.iter().map(|r| r.fold.to_string()));
         self.set_list("rows_mono", rows.iter().map(|r| if r.mono { "1" } else { "0" }.to_string()));
         self.set_list("rows_value", rows.iter().map(|r| r.value.clone()));
+        self.set_list("rows_valued", rows.iter().map(|r| if r.value.is_empty() { "0" } else { "1" }.to_string()));
         self.set_list("rows_meta", rows.iter().map(|r| r.meta.clone()));
         self.set_list("rows_swatch", rows.iter().map(|r| r.swatch.clone()));
         self.set_list("rows_mark", rows.iter().map(|r| format!("icons/mark-{}.svg", r.mark)));
