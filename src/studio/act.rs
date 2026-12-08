@@ -91,14 +91,13 @@ impl Studio {
         let mut player = Player::new(self.game.start_camera(), 0.0, false);
         player.set_mode(self.game.mode());
         self.game.start(&mut player);
+        // No output line: the mode switch shows it.
         self.playing = Some(Playing { player, paused: false, steps: 0, seen: (0, 0) });
-        self.say("info", "Playing".into());
     }
 
     pub fn stop(&mut self) {
         if self.playing.take().is_some() {
             self.rebuild();
-            self.say("info", "Stopped; the scene is as it was before Play".into());
         }
     }
 

@@ -129,27 +129,6 @@ screen studio
           image studio/top/mid/r/run/stop/stopicon
             use icon
             file icons/stop.svg
-        # The readouts step aside in small windows, so Edit and Play keep their place.
-        panel studio/top/mid/r/run/bar
-          use divider
-          show-width 1400
-        text studio/top/mid/r/run/time
-          use mono
-          show-width 1400
-          width 76
-          padding 0 8
-          align end
-          label "{play_time}"
-          tip "Game time since Play"
-        text studio/top/mid/r/run/ms
-          use mono
-          show-width 1400
-          width 76
-          padding 0 8
-          align end
-          hidden {frame_on} = 0
-          label "{frame_ms}"
-          tip "Time to draw the last frame"
     panel studio/top/find
       use field
       width {right_w}
@@ -310,6 +289,24 @@ screen studio
             text studio/main/centre/view/vmid/cam/at
               use readout
               label "{cam}"
+          # While playing, the game's clock and the frame time sit where the camera chip was.
+          panel studio/main/centre/view/vmid/clock
+            use pill
+            padding 0 12
+            gap 12
+            hidden {playing} = 0
+            text studio/main/centre/view/vmid/clock/time
+              use readout
+              tip "Game time since Play"
+              label "{play_time}"
+            panel studio/main/centre/view/vmid/clock/bar
+              use divider
+              hidden {frame_on} = 0
+            text studio/main/centre/view/vmid/clock/ms
+              use readout
+              hidden {frame_on} = 0
+              tip "Time to draw the last frame"
+              label "{frame_ms}"
         panel studio/main/centre/view/vbottom
           layout row
           height 12
@@ -434,14 +431,14 @@ screen studio
           grow 1
           ellipsis on
           label "{sel_name}"
+        image studio/main/right/one/lock
+          use icon
+          hidden {playing} = 0
+          tip "Read-only while playing (Shift+F5 stops)"
+          file icons/lock.svg
         text studio/main/right/one/kind
           use chip
           label "{sel_kind_text}"
-      text studio/main/right/frozen
-        use muted
-        padding 0 16 8 16
-        hidden {playing} = 0
-        label "Playing: properties show the scene file. Stop to edit."
       panel studio/main/right/plist
         grow 1
         scroll on
@@ -449,7 +446,7 @@ screen studio
         padding 0 12 12 8
         hidden {one} = 0
         disabled {playing} = 1
-        disabled opacity 0.7
+        disabled opacity 0.55
         repeat p 60
         panel studio/main/right/plist/prow
           layout row
@@ -552,6 +549,7 @@ screen studio
             padding 0 0 0 8
             ellipsis on
             hidden {p_kind.{index}} != fixed
+            tip "{v1_{index}}"
             label "{v1_{index}}"
 
 # The selected objects' boxes, drawn over the view (from its corner).

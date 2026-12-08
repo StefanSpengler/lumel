@@ -183,7 +183,8 @@ const KNOWN: [Known; 21] = [
 const TOGGLES: [&str; 3] = ["shadow", "shine", "light-shadows"];
 
 /// The selected object's rows: each group that has rows, under its heading,
-/// then its other lines (rules, tags, movers...) under "Behaviour", shown as written.
+/// then its other lines (rules, tags, movers...) under "Behaviour", shown as
+/// written (a rule labelled by its event).
 pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
     let kind = kind(o);
     let has = |k: &str| o.properties.iter().any(|p| p.value.keyword() == k);
@@ -243,9 +244,14 @@ pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
         out.push(head("Behaviour"));
         for line in others {
             let (keyword, rest) = line.split_once(' ').unwrap_or((&line, ""));
+            // A rule reads by its event: "On touched" then what it does.
+            let (label, rest) = match (keyword, rest.split_once(' ')) {
+                ("on", Some((event, action))) => (sentence(&format!("on {event}")), action),
+                _ => (sentence(keyword), rest),
+            };
             out.push(PropRow {
                 kind: RowKind::Fixed,
-                label: sentence(keyword),
+                label,
                 keyword: keyword.into(),
                 fields: vec![("", rest.to_string())],
                 unit: "",
@@ -308,6 +314,7 @@ mod tests {
         let rows = props(plate);
         let fixed: Vec<&PropRow> = rows.iter().filter(|r| r.kind == RowKind::Fixed).collect();
         assert_eq!(fixed.len(), 2, "two on lines");
-        assert_eq!(fixed[0].label, "On");
+        assert_eq!(fixed[0].label, "On touched");
+        assert_eq!(fixed[0].fields[0].1, "set object ceiling lamp shine on");
     }
 }
