@@ -12,10 +12,8 @@ timer wave 1
 timer rest 3
 
 camera view
-  mode fixed
-  at 0.4 1.5 4.2
-  look 0 0.95 0
-  fov 42
+  mode first-person
+  fov 50
 
 object walker
   shape model models/figure.gltf
