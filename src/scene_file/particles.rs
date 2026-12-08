@@ -81,14 +81,6 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
             }
             continue;
         }
-        for prop in [ObjectValue::ParticleLife, ObjectValue::ParticleSpeed] {
-            if let Some((line, Value::Numbers([lo, hi, ..]))) = line_of(object, prop) {
-                if lo > hi {
-                    let what = format!("'{name}' has {} {lo} {hi}: the first is the smallest", prop.name());
-                    found.push((line, bad("out_of_range", what, format!("write {} {hi} {lo}", prop.name())), true));
-                }
-            }
-        }
         let max = match line_of(object, ObjectValue::ParticleMax) {
             Some((_, Value::Numbers([n, ..]))) => *n,
             _ => crate::particles::Emitter::default().max as f32,
@@ -135,7 +127,8 @@ mod tests {
         let one = |lines: &str| kinds(&format!("lumel scene 1\nobject a\n  at 0 1 0\n{lines}"));
         assert_eq!(one("  particle-rate 4\n"), [("unused_particle_line", false)], "no particles line");
         assert_eq!(one("  particles none\n  particle-rate 4\n"), [("unused_particle_line", false)]);
-        assert_eq!(one("  particles on\n  particle-life 3 1\n"), [("out_of_range", true)], "high before low");
+        // Either order, as `set` takes it: the smallest is read first.
+        assert_eq!(one("  particles on\n  particle-life 3 1\n"), [], "high before low is fine");
         assert_eq!(one("  particles on\n  particle-life -1 1\n"), [("out_of_range", true)], "no negative life");
         assert_eq!(one("  particles on\n  particle-max 0\n"), [("out_of_range", true)], "a max above 0");
         assert_eq!(one("  particles on\n  particle-rate nan\n"), [("syntax", true)], "numbers only");

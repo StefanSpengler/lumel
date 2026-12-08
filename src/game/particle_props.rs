@@ -31,6 +31,12 @@ fn many<const N: usize>(v: &Value) -> [f32; N] {
     }
 }
 
+/// Two numbers smallest first, written in either order (`particle-life 3 1` is 1 to 3).
+fn low_high(v: &Value) -> [f32; 2] {
+    let [a, b] = many(v);
+    [a.min(b), a.max(b)]
+}
+
 /// A particle row: read through the object's particle part, set on its emitter.
 fn row_of(get: Getter, set: fn(&mut Option<Swarm>, &Value)) -> Row {
     Row { effect: Effect::None, get, set: Setter::Particles(set), blend: None }
@@ -88,8 +94,8 @@ pub fn row(prop: ObjectValue) -> Row {
         ),
         P::ParticleRate => field!(|e| Value::numbers(&[e.rate]), |e, v| e.rate = first(v)),
         P::ParticleBurst => field!(|e| Value::numbers(&[e.burst as f32]), |e, v| e.burst = whole(v)),
-        P::ParticleLife => field!(|e| Value::numbers(&e.life), |e, v| e.life = many(v)),
-        P::ParticleSpeed => field!(|e| Value::numbers(&e.speed), |e, v| e.speed = many(v)),
+        P::ParticleLife => field!(|e| Value::numbers(&e.life), |e, v| e.life = low_high(v)),
+        P::ParticleSpeed => field!(|e| Value::numbers(&e.speed), |e, v| e.speed = low_high(v)),
         P::ParticleDirection => field!(|e| numbers(e.direction), |e, v| e.direction = vec3(v)),
         P::ParticleSpread => field!(|e| Value::numbers(&[e.spread]), |e, v| e.spread = first(v)),
         P::ParticleGravity => field!(|e| numbers(e.gravity), |e, v| e.gravity = vec3(v)),
@@ -106,8 +112,14 @@ pub fn row(prop: ObjectValue) -> Row {
         P::ParticleArea => field!(|e| numbers(e.area), |e, v| e.area = vec3(v)),
         P::ParticleAreaShape => field!(|e| Value::Name(e.area_shape.name().into()), |e, v| e.area_shape =
             Area::from_name(word(v)).unwrap_or(Area::Box)),
-        P::ParticleSpace => field!(|e| Value::Name(e.space.name().into()), |e, v| e.space =
-            Space::from_name(word(v)).unwrap_or(Space::World)),
+        P::ParticleSpace => row_of(
+            |_, now| now.particles.map(|s| Value::Name(s.emitter.space.name().into())),
+            |p, v| {
+                if let Some(s) = p {
+                    s.set_space(Space::from_name(word(v)).unwrap_or(Space::World));
+                }
+            },
+        ),
         // Above 0: a value below 1 still allows one.
         P::ParticleMax => field!(|e| Value::numbers(&[e.max as f32]), |e, v| e.max = whole(v).max(1)),
         P::ParticleSeed => field!(|e| Value::numbers(&[e.seed as f32]), |e, v| e.seed = whole(v)),

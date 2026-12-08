@@ -113,6 +113,37 @@ fn local_particles_ride_a_mover_and_world_ones_stay() {
 }
 
 #[test]
+fn changing_space_keeps_live_particles_where_they_are() {
+    let lines = "object fountain\n  at 10 0 0\n  turn 0 90 0\n  particles on\n  particle-rate 30\n  \
+                 particle-life 5 5\n  particle-speed 1 1\n";
+    let mut game = world_in("space", lines, &[]);
+    steps(&mut game, 60);
+    let fountain = game.find("fountain").unwrap();
+    let all = |game: &Game| -> Vec<(Vec3, Vec3)> {
+        let s = &game.scene().particles[0];
+        s.particles.iter().map(|p| crate::particles::place(s, &s.frame, p, 0.0)).collect()
+    };
+    let before = all(&game);
+    for space in ["local", "world"] {
+        game.set_property(fountain, ObjectValue::ParticleSpace, Value::Name(space.into()), 0.0, Ease::Linear).unwrap();
+        for ((a, va), (b, vb)) in before.iter().zip(all(&game)) {
+            assert!(
+                (*a - b).length() < 1e-4 && (*va - vb).length() < 1e-4,
+                "{space}: {a:?} {va:?} moved to {b:?} {vb:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn particle_life_and_speed_read_back_smallest_first() {
+    let mut game = world_in("order", "object fire\n  particles on\n", &[]);
+    let fire = game.find("fire").unwrap();
+    game.set_property(fire, ObjectValue::ParticleLife, Value::numbers(&[3.0, 1.0]), 0.0, Ease::Linear).unwrap();
+    assert_eq!(game.property(fire, ObjectValue::ParticleLife).unwrap(), Value::numbers(&[1.0, 3.0]));
+}
+
+#[test]
 fn the_same_world_makes_the_same_particles() {
     let lines = format!("{SMOKE}  particle-area 2 1 2\n  particle-area-shape ball\n");
     let run = || {

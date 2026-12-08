@@ -115,6 +115,33 @@ pub fn place(swarm: &Swarm, frame: &Mat4, p: &Particle, ahead: f32) -> (Vec3, Ve
     }
 }
 
+impl Swarm {
+    /// Switches between world and local space, moving the live particles'
+    /// stored places and velocities into the new space through the object's
+    /// last frame, so none of them jumps. The frame is a turn and a move
+    /// (and a size, if any), so its axes are at right angles.
+    pub fn set_space(&mut self, space: Space) {
+        if space == self.emitter.space {
+            return;
+        }
+        let f = self.frame;
+        let origin = f.transform_point(Vec3::ZERO);
+        let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)]
+            .map(|a| f.transform(Vec4::direction(a)).xyz());
+        let into_local = |v: Vec3| {
+            let [x, y, z] = axes.map(|a| v.dot(a) / a.dot(a).max(1e-12));
+            Vec3::new(x, y, z)
+        };
+        for p in &mut self.particles {
+            (p.at, p.velocity) = match space {
+                Space::Local => (into_local(p.at - origin), into_local(p.velocity)),
+                Space::World => (f.transform_point(p.at), f.transform(Vec4::direction(p.velocity)).xyz()),
+            };
+        }
+        self.emitter.space = space;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

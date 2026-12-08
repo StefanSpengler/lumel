@@ -274,7 +274,7 @@ pub(super) const INFO: [Info; 24] = [
             true,
             "particle-max COUNT",
             "at most this many alive, above 0 to 1000000: new ones past it are not made (default 1000)",
-            &["particle-limit", "max-particles", "particle-count"],
+            &["particle-limit", "max-particles"],
         )
     },
     info(
@@ -342,5 +342,12 @@ mod tests {
         );
         assert_eq!(ObjectValue::ParticleSpace.read(&["orbit"]).unwrap_err().0, "syntax");
         assert_eq!(ObjectValue::closest("lifetime"), Some(ObjectValue::ParticleLife));
+        assert_eq!(ObjectValue::closest("particle-coun"), Some(ObjectValue::ParticleCount));
+        for p in ObjectValue::ALL {
+            for also in p.info().also {
+                let named = ObjectValue::from_name(also);
+                assert!(named.map_or(true, |q| q == p), "{also} is also {named:?}'s name");
+            }
+        }
     }
 }
