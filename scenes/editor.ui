@@ -1,0 +1,448 @@
+# The first real piece of the Lumel editor (direction A): the top bar and the
+# Objects panel for scenes/lights.scene, drawn by Lumel itself. Sizes, colours
+# and fonts follow .claude/skills/lumel-ui (dark theme, 1920x1080). Parts that
+# need missing building blocks use the fallbacks in its components.md:
+# square corners, borders as padded panels, words instead of icons, fixed rows.
+# Buttons get a dark see-through fill unless told otherwise, so each sets color 0 0 0 0.
+# The rows show lights.scene after an agent added "table spot" (18 objects plus 1),
+# which is brainstorms/editor-ui/lights-after.scene, so render with that scene:
+# lumel shot out.png --scene brainstorms/editor-ui/lights-after.scene --ui scenes/editor.ui --size 1920x1080
+lumel ui 1
+font sans fonts/SourceSans3-Regular.ttf
+font semi fonts/SourceSans3-Semibold.ttf
+font mono fonts/JetBrainsMono-Regular.ttf
+
+# Top bar: 40 tall, its last pixel row is the line under it (token line).
+screen top
+  anchor top-left 0 0
+  shown
+  width 1920
+  height 40
+  padding 0 0 1 0
+  align stretch
+  color 0.204 0.212 0.227
+  font sans
+  size 13
+  text-color 0.929 0.929 0.922
+  panel top/bar
+    layout row
+    align center
+    grow 1
+    padding 0 16
+    color 0.118 0.122 0.133
+  panel top/bar/file
+    layout row
+    align center
+    gap 8
+    width 420
+  text top/bar/file/name
+    font semi
+    label "lights.scene"
+  text top/bar/file/folder
+    text-color 0.561 0.573 0.596
+    label "scenes"
+  panel top/bar/middle
+    layout row
+    align center
+    gap 4
+    grow 1
+  panel top/bar/middle/left
+    grow 1
+  # Only buttons with a real action. Step has no action yet (lumel-ui section 14).
+  button top/bar/middle/play
+    height 28
+    padding 0 8
+    text-color 0.725 0.733 0.749
+    color 0 0 0 0
+    focus-color 0.173 0.180 0.192
+    press resume
+    label "Play"
+  button top/bar/middle/pause
+    height 28
+    padding 0 8
+    text-color 0.725 0.733 0.749
+    color 0 0 0 0
+    focus-color 0.173 0.180 0.192
+    press pause
+    label "Pause"
+  button top/bar/middle/restart
+    height 28
+    padding 0 8
+    text-color 0.725 0.733 0.749
+    color 0 0 0 0
+    focus-color 0.173 0.180 0.192
+    press restart
+    label "Restart"
+  text top/bar/middle/state
+    width 68
+    padding 0 0 0 8
+    text-color 0.725 0.733 0.749
+    label "Time {time}"
+  panel top/bar/middle/right
+    grow 1
+  # The search field waits for text entry: an empty slot of its width keeps
+  # the middle centred. A field you cannot type in would be a fake control.
+  panel top/bar/find
+    width 420
+
+# Objects panel: 256 wide, its last pixel column is the line beside it.
+# Names are unique in a screen, so row n has name nN and kind kN.
+screen objects
+  anchor top-left 0 40
+  shown
+  width 256
+  height 1040
+  padding 0 1 0 0
+  layout row
+  align stretch
+  color 0.204 0.212 0.227
+  font sans
+  size 13
+  text-color 0.725 0.733 0.749
+  panel objects/body
+    grow 1
+    align stretch
+    color 0.118 0.122 0.133
+  panel objects/body/head
+    layout row
+    align center
+    gap 8
+    height 39
+    padding 0 16
+  text objects/body/head/title
+    font semi
+    text-color 0.929 0.929 0.922
+    label "Objects"
+  text objects/body/head/count
+    text-color 0.561 0.573 0.596
+    label "19"
+  # No filter field until text entry exists (see the top bar).
+  panel objects/body/r1
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r1/n1
+    grow 1
+    label "cart"
+  text objects/body/r1/k1
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r2
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r2/n2
+    grow 1
+    label "cart lamp"
+  text objects/body/r2/k2
+    size 12
+    text-color 0.561 0.573 0.596
+    label "point light"
+  panel objects/body/r3
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r3/n3
+    grow 1
+    label "sweeper"
+  text objects/body/r3/k3
+    size 12
+    text-color 0.561 0.573 0.596
+    label "spot light"
+  panel objects/body/r4
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r4/n4
+    grow 1
+    label "table"
+  text objects/body/r4/k4
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r5
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r5/n5
+    grow 1
+    label "candle"
+  text objects/body/r5/k5
+    size 12
+    text-color 0.561 0.573 0.596
+    label "point light"
+  panel objects/body/r6
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r6/n6
+    grow 1
+    label "ceiling lamp"
+  text objects/body/r6/k6
+    size 12
+    text-color 0.561 0.573 0.596
+    label "point light"
+  panel objects/body/r7
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r7/n7
+    grow 1
+    label "plate"
+  text objects/body/r7/k7
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r8
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r8/n8
+    grow 1
+    label "beacon"
+  text objects/body/r8/k8
+    size 12
+    text-color 0.561 0.573 0.596
+    label "spot light"
+  panel objects/body/r9
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r9/n9
+    grow 1
+    label "hall light"
+  text objects/body/r9/k9
+    size 12
+    text-color 0.561 0.573 0.596
+    label "spot light"
+  panel objects/body/r10
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r10/n10
+    grow 1
+    label "hall wall west"
+  text objects/body/r10/k10
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r11
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r11/n11
+    grow 1
+    label "hall wall east"
+  text objects/body/r11/k11
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r12
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r12/n12
+    grow 1
+    label "hall lintel"
+  text objects/body/r12/k12
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r13
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r13/n13
+    grow 1
+    label "ceiling"
+  text objects/body/r13/k13
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r14
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r14/n14
+    grow 1
+    label "wall north"
+  text objects/body/r14/k14
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r15
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r15/n15
+    grow 1
+    label "wall south"
+  text objects/body/r15/k15
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r16
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r16/n16
+    grow 1
+    label "wall west"
+  text objects/body/r16/k16
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r17
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r17/n17
+    grow 1
+    label "wall east"
+  text objects/body/r17/k17
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  panel objects/body/r18
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/r18/n18
+    grow 1
+    label "floor"
+  text objects/body/r18/k18
+    size 12
+    text-color 0.561 0.573 0.596
+    label "box"
+  # Selected row (bg-3), changed by an agent: an acc-ink square plus the word new.
+  panel objects/body/r19
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+    color 0.188 0.196 0.212
+  text objects/body/r19/n19
+    grow 1
+    text-color 0.929 0.929 0.922
+    label "table spot"
+  panel objects/body/r19/dot
+    width 8
+    height 8
+    color 0.914 0.663 0.310
+  text objects/body/r19/k19
+    size 12
+    label "new"
+  # Section line: 8 above it, then a 40 tall header (39 plus the line).
+  panel objects/body/gap1
+    height 8
+  panel objects/body/line1
+    height 1
+    color 0.204 0.212 0.227
+  panel objects/body/tracks
+    layout row
+    align center
+    gap 8
+    height 39
+    padding 0 16
+  text objects/body/tracks/tracks-title
+    font semi
+    text-color 0.929 0.929 0.922
+    label "Tracks"
+  text objects/body/tracks/tracks-count
+    text-color 0.561 0.573 0.596
+    label "2"
+  panel objects/body/t1
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/t1/tn1
+    grow 1
+    label "sweep"
+  text objects/body/t1/tk1
+    size 12
+    text-color 0.561 0.573 0.596
+    label "moves sweeper"
+  panel objects/body/t2
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/t2/tn2
+    grow 1
+    label "flicker"
+  text objects/body/t2/tk2
+    size 12
+    text-color 0.561 0.573 0.596
+    label "moves candle"
+  panel objects/body/gap2
+    height 8
+  panel objects/body/line2
+    height 1
+    color 0.204 0.212 0.227
+  panel objects/body/script
+    layout row
+    align center
+    gap 8
+    height 39
+    padding 0 16
+  text objects/body/script/script-title
+    font semi
+    text-color 0.929 0.929 0.922
+    label "Script"
+  text objects/body/script/script-count
+    text-color 0.561 0.573 0.596
+    label "1"
+  panel objects/body/s1
+    layout row
+    align center
+    gap 8
+    height 28
+    padding 0 16
+  text objects/body/s1/sn1
+    grow 1
+    label "lights.script"
+  text objects/body/s1/sk1
+    size 12
+    text-color 0.561 0.573 0.596
+    label "value turns"
