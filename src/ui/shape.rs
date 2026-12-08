@@ -22,7 +22,7 @@
 //!   stops, along a direction from an angle like CSS's: a stop with zero
 //!   alpha fades without a dark fringe.
 //! - **Images: one atlas, a per-column and per-row texel map** made on the CPU
-//!   ([`Shape::image`]: fit, fill and 9-slice are only maps), then bilinear on
+//!   (`images::maps`: fit, fill and 9-slice are only maps), then bilinear on
 //!   premultiplied texels in whole numbers on both renderers.
 //! - **Groups: mix back the picture saved before the children**:
 //!   `out = mix(saved, drawn, opacity x clip coverage)`. That is exactly an

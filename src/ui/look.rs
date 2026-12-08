@@ -1,7 +1,7 @@
 //! The look and text-style lines of a UI file (corners, borders, shadows,
 //! gradients, opacity, clipping, images, line height, wrapping): their
 //! values ([`Look`], resolved per element in `build.rs`), how each line
-//! reads ([`look`], the arms `lumel help ui` is checked against) and how it
+//! reads (`look`, the arms `lumel help ui` is checked against) and how it
 //! is written back. An element with none of these lines has the default
 //! [`Look`] and draws exactly as before they existed.
 
