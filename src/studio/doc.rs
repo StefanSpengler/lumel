@@ -8,7 +8,8 @@
 //! object's line with that keyword (or added), and the whole file is read
 //! again: an edit that makes any error is refused with that error's words.
 //! Each edit keeps the file as it was for undo; edits with the same `merge`
-//! key in a row (one drag on a number) make one undo step.
+//! key in a row (one drag on a number) make one undo step. A save never
+//! overwrites a file someone else changed since it was opened.
 
 use lumel::scene_file::{self, Placed, Problem, SceneFile};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,8 @@ pub struct Doc {
     saved: u64,
     /// Where Ctrl+S writes (the scene file itself unless a run says otherwise).
     pub save_to: String,
+    /// A file and its text as last read or written here: a save there checks nobody else changed it.
+    known: (String, Option<String>),
 }
 
 impl Doc {
@@ -50,6 +53,7 @@ impl Doc {
             version: 0,
             saved: 0,
             save_to: path.to_string(),
+            known: (path.to_string(), std::fs::read_to_string(path).ok()),
         };
         Ok((doc, problems))
     }
@@ -141,9 +145,25 @@ impl Doc {
     }
 
     /// Writes the file in the fixed order to [`Doc::save_to`]; the bytes written.
+    /// Refused if the file there changed since it was read or last saved (another
+    /// program or agent edited it): the edits stay here. The text goes to a file
+    /// beside it first and then takes its place, so a failed write never leaves
+    /// half a scene.
     pub fn save(&mut self) -> Result<usize, String> {
         let text = self.file.to_text();
-        std::fs::write(&self.save_to, &text).map_err(|e| format!("can't save {}: {e}", self.save_to))?;
+        let to = self.save_to.clone();
+        if to == self.known.0 && std::fs::read_to_string(&to).ok() != self.known.1 {
+            return Err(format!(
+                "{to} changed on disk since it was opened, so it was not saved; your edits are still here"
+            ));
+        }
+        let beside = format!("{to}.saving");
+        let written = std::fs::write(&beside, &text).and_then(|_| std::fs::rename(&beside, &to));
+        if let Err(e) = written {
+            std::fs::remove_file(&beside).ok();
+            return Err(format!("can't save {to}: {e}"));
+        }
+        self.known = (to, Some(text.clone()));
         self.saved = self.version;
         Ok(text.len())
     }

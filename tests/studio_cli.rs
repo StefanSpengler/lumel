@@ -47,6 +47,22 @@ fn a_save_writes_the_edit_where_it_was_told() {
 }
 
 #[test]
+fn typed_text_goes_to_the_object_it_was_typed_for() {
+    // Typed into the table's Position Y, then a click on the plate's row without Enter.
+    let run = temp("typed-run.txt");
+    let text = format!(
+        "studio {}\nwait 2\nclick studio/main/left/list/row@4\nexpect selected \"table\"\n\
+         click studio/main/right/plist/prow@2/fields/f2/v2\nedit select-all\ntype \"2.5\"\n\
+         click studio/main/left/list/row@7\nwait 2\nexpect selected \"plate\"\n\
+         expect line \"table\" at \"4 2.5 3\"\nexpect line \"plate\" at \"0 0.05 0\"\n",
+        scene()
+    );
+    std::fs::write(&run, text).unwrap();
+    let out = lumel(&["play", &run]);
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
 fn a_failed_expect_exits_1_and_names_its_line() {
     let run = temp("fail-run.txt");
     std::fs::write(&run, format!("studio {}\nexpect selected \"table\"\n", scene())).unwrap();

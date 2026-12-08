@@ -28,6 +28,12 @@ use lumel::script::Value;
 /// The least width (UI pixels) the view keeps before the side panels give way.
 const VIEW_LEAST: f32 = 460.0;
 
+/// The most tree rows and property rows handed over (the `.ui` repeats this many).
+pub const TREE_ROWS: usize = 200;
+pub const PROP_ROWS: usize = 60;
+/// The most items a list value holds (the game's value store refuses more).
+const STORE_LIST: usize = 500;
+
 /// What the lists were last made from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
@@ -36,6 +42,8 @@ pub struct Seen {
     props: usize,
     /// Each list as last handed over, so an unchanged one isn't handed over again.
     named: Vec<(String, Vec<String>)>,
+    /// The store refused a value once (said in the output).
+    refused: bool,
 }
 
 impl Studio {
@@ -43,20 +51,33 @@ impl Studio {
         let text = text.into();
         let same = matches!(self.store.value(name), Some(Value::Str(s)) if **s == *text);
         if !same {
-            // Names here are fixed words and the store holds far fewer than its limit.
-            self.store.set_value(name, Value::text(&text)).expect("a studio value");
+            let done = self.store.set_value(name, Value::text(&text));
+            self.refused(done);
         }
     }
 
+    /// Hands over a list (at most what a list value holds; the `.ui` shows fewer).
     pub(super) fn set_list(&mut self, name: &str, items: impl IntoIterator<Item = String>) {
-        let texts: Vec<String> = items.into_iter().collect();
+        let texts: Vec<String> = items.into_iter().take(STORE_LIST).collect();
         match self.published.named.iter_mut().find(|(n, _)| n == name) {
             Some((_, last)) if *last == texts => return,
             Some((_, last)) => *last = texts.clone(),
             None => self.published.named.push((name.to_string(), texts.clone())),
         }
         let items: Vec<Value> = texts.iter().map(|t| Value::text(t)).collect();
-        self.store.set_value(name, Value::list(items)).expect("a studio list");
+        let done = self.store.set_value(name, Value::list(items));
+        self.refused(done);
+    }
+
+    /// A value the store refused: said once in the output, never a crash (the
+    /// lists and rows above are bounded, so this is a bug if it shows).
+    fn refused(&mut self, done: Result<(), String>) {
+        if let Err(e) = done {
+            if !self.published.refused {
+                self.published.refused = true;
+                self.say("error", format!("the studio's panels can't show everything: {e}"));
+            }
+        }
     }
 
     /// Hands every value to the UI (lists only when they changed), and the marks over the view.
@@ -128,7 +149,11 @@ impl Studio {
     }
 
     fn publish_tree(&mut self) {
-        self.tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
+        let mut tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
+        let listed = tree.len();
+        // A huge scene lists its first rows; the count says so and Find reaches the rest.
+        tree.truncate(TREE_ROWS);
+        self.tree = tree;
         let rows = self.tree.clone();
         self.set_list("rows", rows.iter().map(|r| r.name.clone()));
         self.set_list("rows_kind", rows.iter().map(|r| r.kind.to_string()));
@@ -138,7 +163,7 @@ impl Studio {
         self.set_list("rows_sel", flags);
         self.set_list("rows_fold", rows.iter().map(|r| r.fold.to_string()));
         let total = self.doc.file.objects.len();
-        let count = match self.filter.trim().is_empty() {
+        let count = match self.filter.trim().is_empty() && listed == rows.len() {
             true => format!("{total}"),
             false => format!("{} of {total}", rows.len()),
         };
@@ -152,6 +177,12 @@ impl Studio {
         };
         let object = object.as_ref();
         self.props = object.map(rows::props).unwrap_or_default();
+        if self.props.len() > PROP_ROWS {
+            // The panel's last row says how many lines it leaves out.
+            let left = self.props.len() - (PROP_ROWS - 1);
+            self.props.truncate(PROP_ROWS - 1);
+            self.props.push(rows::more(left));
+        }
         let kind = object.map_or("", rows::kind);
         self.set_pub("sel_name", object.map_or(String::new(), |o| o.name.clone()));
         self.set_pub("sel_kind", kind);

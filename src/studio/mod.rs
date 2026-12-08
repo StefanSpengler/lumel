@@ -80,6 +80,8 @@ pub struct Studio {
     /// The world drawn in the view: the file's start while editing, the running game while playing.
     pub game: Game,
     textures: SceneFileTextures,
+    /// What each object wears (its `texture` and `tile` lines) when `textures` was loaded.
+    wears: Vec<String>,
     /// The view camera while editing.
     pub camera: Camera,
     pub playing: Option<Playing>,
@@ -106,13 +108,15 @@ pub struct Studio {
     pub tree: Vec<rows::TreeRow>,
     pub props: Vec<rows::PropRow>,
     /// Field texts typed since the field took the focus, by value name.
-    typed: Vec<(String, String)>,
+    typed: Vec<act::Typed>,
     /// The field that had the focus last step.
     focused: Option<usize>,
     /// A drag under way: what is dragged and its value when it began.
     drag: Option<drag::Drag>,
     /// The right button went down over the view: the mouse turns the camera until it goes up.
     flying: bool,
+    /// The file's version when closing warned about unsaved edits.
+    close_warned: Option<u64>,
     pub size: (usize, usize),
 }
 
@@ -134,6 +138,7 @@ impl Studio {
             doc,
             game,
             textures,
+            wears: Vec::new(),
             camera,
             playing: None,
             selected: Vec::new(),
@@ -154,6 +159,7 @@ impl Studio {
             focused: None,
             drag: None,
             flying: false,
+            close_warned: None,
             size,
         };
         let name = studio.doc.path.clone();
@@ -163,6 +169,7 @@ impl Studio {
         for p in problems.iter().filter(|p| !p.error) {
             studio.say("warning", format!("line {}: {} ({})", p.line, p.what, p.fix));
         }
+        studio.wears = wears(&studio.doc.file);
         studio.prefs.scene = Some(name);
         studio.publish();
         Ok(studio)
@@ -176,18 +183,19 @@ impl Studio {
         }
     }
 
-    /// Builds the drawn world again from the file (after an edit, undo or Stop).
+    /// Builds the drawn world again from the file (after an edit, undo or Stop),
+    /// with its images as the file now names and tiles them (any change: an edit, undo or redo).
     pub fn rebuild(&mut self) {
+        let wears = wears(&self.doc.file);
+        if wears != self.wears {
+            self.textures = SceneFileTextures::load_keeping(&self.doc.file, &self.doc.dir, &self.textures);
+            self.wears = wears;
+        }
         match Game::from_scene_file_with(&self.doc.file, &self.doc.dir, &self.textures) {
             Ok(game) => self.game = game,
             Err(e) => self.say("error", e),
         }
         self.selected.retain(|n| self.doc.file.objects.iter().any(|o| &o.name == n));
-    }
-
-    /// The scene's images again (an edit named another picture).
-    pub fn reload_images(&mut self) {
-        self.textures = SceneFileTextures::load(&self.doc.file, &self.doc.dir);
     }
 
     /// One fixed step (1/60 s): the studio's keys, the view camera, the UI, then the game if it plays.
@@ -275,3 +283,15 @@ impl Studio {
         }
     }
 }
+
+/// Each object's `texture` and `tile` lines: the images need loading again when these change.
+fn wears(file: &lumel::scene_file::SceneFile) -> Vec<String> {
+    let line = |o: &lumel::scene_file::SceneFileObject| {
+        let lines = o.properties.iter().filter(|p| matches!(p.value.keyword(), "texture" | "tile"));
+        lines.map(|p| lumel::scene_file::property_text(&p.value)).collect::<Vec<_>>().join(";")
+    };
+    file.objects.iter().map(line).collect()
+}
+
+#[cfg(test)]
+mod tests;

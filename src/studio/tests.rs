@@ -1,0 +1,139 @@
+//! The studio's own state, checked without a window: big scenes stay within
+//! what the UI's value store holds, closing warns again after new edits,
+//! saving never overwrites a file changed on disk and keeps every line and
+//! note, and images follow undo and tile edits.
+
+use super::input::{Input, Key};
+use super::prefs::Prefs;
+use super::{Studio, UI_FILE};
+use lumel::scene_file;
+use std::path::PathBuf;
+
+/// A fresh folder for one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lumel_studio_unit_{}_{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn open(path: &str) -> Studio {
+    Studio::open(path, UI_FILE, (1280, 720), Prefs::default()).expect("the scene opens")
+}
+
+fn keys(s: &mut Studio, keys: Vec<Key>) {
+    s.step(&Input { keys, ..Input::default() });
+}
+
+#[test]
+fn a_scene_bigger_than_the_lists_opens_and_selects_all() {
+    let dir = folder("big");
+    let mut text = String::from("lumel scene 1\n");
+    for i in 0..600 {
+        text += &format!("object box {i}\n  shape box\n  at {} 0.5 {}\n\n", i % 30, i / 30);
+    }
+    // One object with far more lines than the properties panel shows.
+    text += "object busy\n  shape box\n";
+    for _ in 0..320 {
+        text += "  on touched set object self color 0.9 0.8 0.2\n";
+    }
+    let path = dir.join("big.scene");
+    std::fs::write(&path, text).unwrap();
+    let mut s = open(path.to_str().unwrap());
+    keys(&mut s, vec![Key::SelectAll]);
+    keys(&mut s, vec![]);
+    assert_eq!(s.selected.len(), 601);
+    assert!(s.tree.len() <= super::publish::TREE_ROWS, "{} rows", s.tree.len());
+    assert!(matches!(s.store.value("count"), Some(lumel::script::Value::Str(c)) if **c == *"200 of 601"));
+    assert!(s.output.iter().all(|l| l.kind != "error"), "{:?}", s.output);
+    s.selected = vec!["busy".into()];
+    keys(&mut s, vec![]);
+    assert!(s.props.len() <= super::publish::PROP_ROWS, "{} property rows", s.props.len());
+    assert!(s.props.last().is_some_and(|r| r.label == "More"), "says lines are left out");
+    assert!(s.output.iter().all(|l| l.kind != "error"), "{:?}", s.output);
+}
+
+#[test]
+fn closing_warns_again_after_a_save_and_a_new_edit() {
+    let mut s = open("scenes/lights.scene");
+    let dir = folder("close");
+    s.doc.save_to = dir.join("lights.scene").to_string_lossy().into_owned();
+    assert!(s.may_close(), "nothing to lose");
+    s.doc.set("table", "at", "4 1 3", None).unwrap();
+    assert!(!s.may_close(), "the first close warns");
+    assert!(s.may_close(), "the second leaves");
+    s.save();
+    s.doc.set("table", "at", "4 2 3", None).unwrap();
+    assert!(!s.may_close(), "a new edit warns again");
+}
+
+/// A small scene with a table at 4 0.4 3.
+const TABLE: &str = "lumel scene 1\n\nobject table\n  shape box\n  at 4 0.4 3\n";
+
+#[test]
+fn a_save_never_overwrites_a_file_changed_on_disk() {
+    let dir = folder("disk");
+    let path = dir.join("table.scene");
+    std::fs::write(&path, TABLE).unwrap();
+    let mut s = open(path.to_str().unwrap());
+    s.doc.set("table", "at", "4 1 3", None).unwrap();
+    let theirs = std::fs::read_to_string(&path).unwrap().replace("4 0.4 3", "4 0.9 3");
+    std::fs::write(&path, &theirs).unwrap();
+    s.save();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs, "the other edit is kept");
+    assert!(s.doc.dirty(), "ours stay in memory");
+    assert!(s.output.last().is_some_and(|l| l.kind == "error" && l.text.contains("changed on disk")), "{:?}", s.output);
+    // Nothing left beside it; a save with no outside change goes through.
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let path2 = dir.join("second.scene");
+    std::fs::write(&path2, TABLE).unwrap();
+    let mut s = open(path2.to_str().unwrap());
+    s.doc.set("table", "at", "4 1 3", None).unwrap();
+    s.save();
+    assert!(!s.doc.dirty());
+    assert!(std::fs::read_to_string(&path2).unwrap().contains("at 4 1 3"));
+}
+
+#[test]
+fn a_save_keeps_every_line_and_note_of_a_hand_written_file() {
+    let text = "# A hand-written scene.\nlumel scene 1\nstart  0 2 6   0 -10\n\n\
+                # The floor.\nobject floor\n  shape box   # flat\n  size 20 0.2 20\n  at 0 -0.1 0\n  solid box\n\n\
+                object door\n  shape box\n  tag door\n  at 0 1 -3\n  # opens when touched\n  \
+                on touched set object door at 0 4 -3 1 in-out\n  mover 0 1 0 2\n\n# The end.\n";
+    let dir = folder("notes");
+    let path = dir.join("hand.scene");
+    std::fs::write(&path, text).unwrap();
+    let (_, problems) = scene_file::parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let mut s = open(path.to_str().unwrap());
+    s.doc.set("floor", "at", "0 -0.1 0", None).unwrap();
+    s.doc.set("door", "at", "0 1 -3.5", None).unwrap();
+    s.save();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let formatted = scene_file::parse(text).0.to_text().replace("at 0 1 -3\n", "at 0 1 -3.5\n");
+    assert_eq!(saved, formatted, "what lumel format gives, with the one edit");
+    for line in text.lines().map(str::trim).filter(|l| l.starts_with('#') || l.contains("on touched") || *l == "solid")
+    {
+        assert!(saved.contains(line), "lost '{line}':\n{saved}");
+    }
+}
+
+#[test]
+fn images_follow_undo_and_tile_edits() {
+    let mut s = open("scenes/textured.scene");
+    let image = |s: &Studio, k: usize| {
+        let surface = s.textures.objects[k].unwrap();
+        (s.textures.images[surface.image].path.clone(), surface.tile)
+    };
+    let brick = s.doc.file.objects.iter().position(|o| o.name == "brick box").unwrap();
+    assert_eq!(image(&s, brick), ("bricks.png".to_string(), [1.0, 1.0]));
+    s.selected = vec!["brick box".into()];
+    s.edit("texture", "planks.png", None);
+    assert_eq!(image(&s, brick).0, "planks.png");
+    keys(&mut s, vec![Key::Undo]);
+    assert_eq!(image(&s, brick).0, "bricks.png", "undo brings the old image back");
+    s.edit("tile", "3", None);
+    assert_eq!(image(&s, brick).1, [3.0, 3.0], "a tile edit shows");
+    keys(&mut s, vec![Key::Undo]);
+    assert_eq!(image(&s, brick).1, [1.0, 1.0]);
+}

@@ -25,6 +25,8 @@ const APART: f32 = 20.0;
 /// The axis marks' box (UI pixels) and its distance from the view's corner (as the view's bars).
 const BOX: f32 = 72.0;
 const INSET: f32 = 12.0;
+/// The selection lines the `.ui` repeats.
+const SEL_LINES: usize = 240;
 
 pub fn publish(s: &mut Studio) {
     let camera = view_camera(s);
@@ -40,7 +42,8 @@ pub fn publish(s: &mut Studio) {
         Some(_) => Vec::new(),
         None => s.selected.iter().filter_map(|n| bounds(s, n)).collect(),
     };
-    let lines = boxes.iter().flat_map(|b| box_lines(&camera, rect, scale, b)).collect::<Vec<_>>();
+    // At most the lines the `.ui` draws (a big selection outlines its first boxes).
+    let lines = boxes.iter().flat_map(|b| box_lines(&camera, rect, scale, b)).take(SEL_LINES).collect::<Vec<_>>();
     let text = |l: [f32; 4]| l.map(|v| format!("{}", (v * 10.0).round() / 10.0)).join(" ");
     s.set_list("sel_lines", lines.into_iter().map(text));
     let centre = [x0 + INSET + BOX / 2.0, y1 - INSET - BOX / 2.0];

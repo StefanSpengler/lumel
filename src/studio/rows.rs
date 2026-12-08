@@ -262,6 +262,19 @@ pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
     out
 }
 
+/// The row in place of `left` lines the panel leaves out.
+pub fn more(left: usize) -> PropRow {
+    let text = format!("{left} more lines in the file");
+    PropRow {
+        kind: RowKind::Fixed,
+        label: "More".into(),
+        keyword: String::new(),
+        fields: vec![("", text)],
+        unit: "",
+        step: 0.0,
+    }
+}
+
 fn head(name: &str) -> PropRow {
     PropRow { kind: RowKind::Head, label: name.into(), keyword: String::new(), fields: Vec::new(), unit: "", step: 0.0 }
 }

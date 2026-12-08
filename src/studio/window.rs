@@ -78,7 +78,6 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
     let mut pending = Input::default();
     let (mut held, mut right, mut high_unit) = (0u8, false, None::<u16>);
     let (mut lag, mut last) = (0.0f32, Instant::now());
-    let mut asked_close = false;
     loop {
         for event in window.poll(0) {
             let typing = studio.field_focused();
@@ -88,11 +87,7 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
                 }
             }
             match event {
-                Event::Close if studio.doc.dirty() && !asked_close => {
-                    asked_close = true;
-                    studio
-                        .say("warning", "Unsaved edits: Ctrl+S saves them; close again to leave without saving".into());
-                }
+                Event::Close if !studio.may_close() => {}
                 Event::Close => {
                     studio.prefs.camera = Some((studio.camera.position, studio.camera.yaw, studio.camera.pitch));
                     if let Err(e) = studio.prefs.save() {

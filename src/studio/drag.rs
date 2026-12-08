@@ -49,7 +49,7 @@ impl Studio {
                 let Some(row) = self.props.get(k) else { return };
                 let value = round(start + dx * row.step, row.step);
                 let merge = format!("{} {}", row.keyword, k);
-                if let Some((keyword, rest)) = self.row_line(k, i, &format_number(value)) {
+                if let Some((keyword, rest)) = Self::row_line(row, i, &format_number(value)) {
                     self.edit(&keyword, &rest, Some(&merge));
                 }
             }
