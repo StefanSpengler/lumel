@@ -1,0 +1,40 @@
+# A two-scene game made from the engine's building blocks: walk through the
+# hub's door into the room (an on touched line runs load-scene), take the
+# coin there (its script counts it in a keep value and saves), and the
+# count carries over to every scene. In the hub, L loads the save and N
+# starts the coins over (bind lines send events the hub's script handles).
+# Walk with W A S D.
+# A pinned run through all of it: hub-run.txt.
+lumel scene 1
+start 0 1.6 6 0 0
+player walk
+ui rooms.ui
+bind l emit load_game
+bind n emit new_game
+script scripts/hub.script
+game Lumel Rooms
+save-version 1
+value coins 0 keep
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 12 1 14
+  checker 0.42 0.45 0.52 0.34 0.37 0.44 1
+  shadow off
+
+object back wall
+  shape box
+  at 0 2 -5.2
+  size 12 4 0.4
+  color 0.55 0.5 0.45
+
+# Not solid: walking into it is a touch, and the room replaces the hub.
+object door
+  shape box
+  at 0 1.25 -4.6
+  size 1.6 2.5 0.4
+  color 0.45 0.24 0.1
+  shiny 0.5 30
+  solid off
+  on touched load-scene room

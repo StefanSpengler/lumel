@@ -1,0 +1,16 @@
+-- The room of room.scene: a taken coin counts in the keep value coins,
+-- and the game saves (slot1) right away.
+
+function on_collected(coin)
+  set_value("coins", value("coins") + 1)
+  save("slot1")
+  print("coin taken: " .. value("coins") .. ", saved")
+end
+
+function on_leaving(to)
+  print("leaving the room for " .. to)
+end
+
+function on_save_loaded(version)
+  print("loaded a version " .. version .. " save")
+end

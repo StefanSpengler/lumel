@@ -1,0 +1,13 @@
+# The HUD of hub.scene and room.scene: the coins, a keep value both scenes share.
+lumel ui 1
+font body fonts/strokes.ttf
+
+screen hud
+  anchor top-left 32 32
+  shown
+  padding 16 24
+  color 0.05 0.06 0.09 0.6
+  font body
+  size 36
+  text hud/coins
+    label "Coins: {coins}"

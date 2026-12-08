@@ -1,0 +1,51 @@
+# Walks hub.scene into room.scene, takes the coin (counted and saved),
+# restarts the room, goes back to the hub, starts the coins over (N) and
+# loads the save (L), which brings back the room and the coin's count.
+# Try: lumel play scenes/hub-run.txt --film film.png --trace trace.jsonl
+scene hub.scene
+mode walk
+wait 1
+expect scene hub
+expect value coins "0"
+expect text hud/coins "Coins: 0"
+# Into the door: its on touched line loads the room at the end of that step.
+hold W 123
+expect scene room
+expect exists coin
+expect value coins "0"
+# Onto the coin: room.script counts it and saves.
+hold W 45
+wait 20
+expect gone coin
+expect value coins "1"
+expect text hud/coins "Coins: 1"
+expect log "coin taken: 1, saved"
+# The room again from its file: the coin is back, the keep value stays.
+restart-scene
+wait 1
+expect scene room
+expect exists coin
+expect value coins "1"
+expect at-start
+# Back to the hub (the play script's own load-scene line); the count comes
+# along, and the hub's first step says so.
+load-scene hub
+wait 1
+expect log "leaving the room for hub"
+expect scene hub
+wait 1
+expect log "back in hub from room with 1 coins"
+# N starts the coins over; L loads slot1: the room, with the coin counted.
+key-down n
+wait 1
+key-up n
+wait 1
+expect value coins "0"
+key-down l
+wait 1
+expect scene room
+expect value coins "1"
+key-up l
+wait 1
+expect log "loaded a version 1 save"
+expect no-errors

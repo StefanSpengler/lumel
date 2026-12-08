@@ -1,0 +1,51 @@
+# The room behind hub.scene's door: a coin to take (room.script counts it
+# in the keep value coins and saves to slot1), and a green door back to the hub.
+lumel scene 1
+start 0 1.6 4 0 0
+player walk
+ui rooms.ui
+script scripts/room.script
+value coins 0 keep
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 8 1 12
+  checker 0.5 0.42 0.36 0.42 0.35 0.3 1
+  shadow off
+
+object far wall
+  shape box
+  at 0 1.5 -6.2
+  size 8.8 3 0.4
+  color 0.55 0.45 0.38
+
+object left wall
+  shape box
+  at -4.2 1.5 0
+  size 0.4 3 12
+  color 0.5 0.42 0.36
+
+object right wall
+  shape box
+  at 4.2 1.5 0
+  size 0.4 3 12
+  color 0.5 0.42 0.36
+
+object coin
+  shape ring
+  at 0 1 0
+  size 0.5
+  turn 90 0 0
+  color 1 0.8 0.2
+  shiny 1 60
+  spin 0 2 0
+  collectible
+
+object back door
+  shape box
+  at 0 1.25 5.8
+  size 1.6 2.5 0.4
+  color 0.2 0.6 0.3
+  solid off
+  on touched load-scene hub

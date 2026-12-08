@@ -1,0 +1,21 @@
+-- The hub of hub.scene: says where the player came from, loads the save
+-- on the event load_game (L sends it: a bind line) and starts the coins
+-- over on new_game (N).
+
+function on_scene_loaded(from)
+  print("back in " .. scene() .. " from " .. from .. " with " .. value("coins") .. " coins")
+end
+
+function on_load_game()
+  if not load("slot1") then
+    print("no save yet")
+  end
+end
+
+function on_new_game()
+  set_value("coins", 0)
+end
+
+function on_save_loaded(version)
+  print("loaded a version " .. version .. " save")
+end
