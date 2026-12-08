@@ -1,0 +1,32 @@
+# Watches particles.scene: the fire and smoke flow, the anvil bursts on its
+# timer, then set lines put the fire out, turn the wind round, recolour the
+# orb's motes over two seconds and burst the anvil by hand.
+# Try: lumel play scenes/particles-run.txt --film film.png
+scene particles.scene
+mode walk
+wait 60
+expect object campfire particles on
+expect object campfire particle-rate 140
+expect object anvil particles off
+# One burst at 1.5 s: 60 sparks, the last of them gone by 2.4 s.
+wait 40
+expect object anvil particle-count 60
+wait 60
+expect object anvil particle-count 0
+# The fire goes out: its last flames fade within 0.9 s.
+set object campfire particles off
+wait 60
+expect object campfire particles off
+expect object campfire particle-count 0
+# The wind turns round; the motes turn red over two seconds.
+set object smoke particle-gravity -0.4 0.1 0
+set object orb particle-color 1 0.3 0.2 2
+wait 120
+expect object smoke particle-gravity -0.4 0.1 0
+expect object orb particle-color 1 0.3 0.2
+# A burst by hand, as a rule or a script fires one.
+set object anvil particle-burst 200
+set object anvil particles burst
+wait 1
+expect object anvil particle-count 200
+expect no-errors

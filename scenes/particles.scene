@@ -1,0 +1,143 @@
+# Particles, all from particle lines (none is built in): a campfire's
+# flames (they add light) and its smoke (lit, covering, drifting in the
+# wind), rain over the yard (stretched along its fall), sparks an anvil
+# bursts every 1.5 s (a timer and an on line), and a spinning orb whose
+# motes turn with it (local space). A glass pane stands in front of the
+# fire, so the flames show sorted through it.
+# Try: lumel play scenes/particles-run.txt --film film.png
+lumel scene 1
+start 13 1.6 13 0 0
+sun-angle 200 12
+sun-color 1 0.62 0.4
+sun-brightness 0.7
+ambient-brightness 0.5
+sky-color 0.08 0.1 0.22
+horizon-color 0.42 0.32 0.3
+fog-density 0.015
+timer strike 1.5 repeat
+on timer strike set object anvil particles burst
+
+camera view
+  mode fixed
+  at 0 3.2 10
+  look 0 1.6 0
+  fov 50
+
+object campfire
+  shape box
+  at -2 0.1 0
+  size 1 0.2 1
+  color 0.25 0.16 0.1
+  particles on
+  particle-rate 140
+  particle-life 0.5 0.9
+  particle-speed 0.6 1.4
+  particle-spread 12
+  particle-gravity 0 1.5 0
+  particle-size 0.7 0.6 0.4 0.05
+  particle-color 1 0.62 0.2
+  particle-color-end 0.9 0.12 0.02
+  particle-brightness 2.5
+  particle-opacity 0.6 0.8 0.5 0
+  particle-blend 1
+  particle-area 0.7 0 0.7
+  particle-area-shape ball
+  particle-max 200
+
+object smoke
+  at -2 1.4 0
+  particles on
+  particle-rate 14
+  particle-life 3 4
+  particle-speed 0.5 0.9
+  particle-spread 10
+  particle-gravity 0.35 0.1 0
+  particle-drag 0.3
+  particle-size 0.6 1.2 1.8 2.4
+  particle-color 0.35 0.34 0.33
+  particle-color-end 0.7 0.7 0.7
+  particle-lit 1
+  particle-opacity 0 0.6 0.45 0
+  particle-area 0.4 0 0.4
+  particle-max 100
+  particle-soft 0.8
+
+object rain
+  at 0 9 -2
+  particles on
+  particle-rate 900
+  particle-life 0.8 0.8
+  particle-speed 11 13
+  particle-direction 0.1 -1 0
+  particle-size 0.025 0.025 0.025 0.025
+  particle-color 0.7 0.8 0.95
+  particle-lit 1
+  particle-opacity 0.5 0.5 0.5 0.5
+  particle-area 18 0 14
+  particle-max 1000
+  particle-stretch 0.03
+  particle-soft 0.05
+
+object anvil
+  shape box
+  at 2.2 0.4 0.5
+  size 0.8 0.8 0.5
+  color 0.2 0.2 0.22
+  shiny 2 40
+  particles off
+  particle-burst 60
+  particle-life 0.4 0.9
+  particle-speed 2.5 5
+  particle-spread 55
+  particle-gravity 0 -9.81 0
+  particle-size 0.05 0.04 0.03 0.02
+  particle-color 1 0.85 0.5
+  particle-color-end 1 0.35 0.05
+  particle-brightness 8
+  particle-opacity 1 1 1 0
+  particle-blend 1
+  particle-area 0.3 0 0.2
+  particle-max 300
+  particle-stretch 0.04
+
+object orb
+  shape ball
+  at 4.6 1.6 -2
+  size 0.3
+  color 0.4 0.6 1
+  spin 0 2.5 0
+  particles on
+  particle-rate 40
+  particle-life 1.5 2
+  particle-speed 0.1 0.3
+  particle-spread 180
+  particle-size 0.08 0.12 0.1 0
+  particle-color 0.4 0.7 1
+  particle-color-end 0.8 0.4 1
+  particle-brightness 4
+  particle-blend 1
+  particle-area 1.6 0.6 1.6
+  particle-area-shape ball
+  particle-space local
+  particle-seed 3
+
+object pane
+  shape box
+  at -2 1.2 2.4
+  size 2.2 2.4 0.06
+  color 0.6 0.85 1
+  shiny 1.5 90
+  opacity 0.3
+  shadow-opacity 0.2
+
+object back wall
+  shape box
+  at 0 1.5 -5
+  size 14 3 0.5
+  color 0.5 0.48 0.45
+
+object ground
+  shape box
+  at 0 -0.25 0
+  size 30 0.5 30
+  checker 0.42 0.4 0.34 0.36 0.34 0.29 2
