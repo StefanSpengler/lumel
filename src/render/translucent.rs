@@ -18,7 +18,7 @@
 //!
 //! The blend is the card's: the shaded light in float32, `src * a + dst *
 //! (1 - a)` per channel with `dst` the float16 already stored, rounded toward
-//! zero into float16 ([`half::blend`](super::half::blend)). The card's
+//! zero into float16 ([`half::blend`]). The card's
 //! blender may fuse or reorder the two products, so the two renderers can be
 //! one float16 step apart there (`tests/gpu.rs` measures it).
 //!
@@ -82,7 +82,8 @@ pub fn order(scene: &Scene, camera: &Camera, time: f32, hide: Layers, out: &mut 
             Some(forward) => to.dot(forward),
             None => to.length(),
         };
-        out.push(Translucent { index, order: o.order, distance });
+        // Plus 0 makes -0 the same key as 0 (`total_cmp` puts it first).
+        out.push(Translucent { index, order: o.order + 0.0, distance: distance + 0.0 });
     }
     out.sort_unstable_by(|a, b| {
         a.order.total_cmp(&b.order).then(b.distance.total_cmp(&a.distance)).then(a.index.cmp(&b.index))
@@ -236,6 +237,51 @@ mod tests {
         let mut out = Vec::new();
         order(&scene, &camera, 0.0, 1, &mut out);
         assert_eq!(out.iter().map(|t| t.index).collect::<Vec<_>>(), [near, far], "a hidden layer is left out");
+    }
+
+    #[test]
+    fn order_minus_zero_is_order_zero() {
+        let mut scene = Scene::default();
+        let near = glass(&mut scene, -2.0, 0.5);
+        let far = glass(&mut scene, -8.0, 0.5);
+        scene.objects[far].order = -0.0;
+        assert_eq!(indices(&scene, &Camera::new(Vec3::ZERO)), [far, near], "the distance decides");
+        scene.objects[far].order = 0.0;
+        scene.objects[near].order = -0.0;
+        assert_eq!(indices(&scene, &Camera::new(Vec3::ZERO)), [far, near]);
+    }
+
+    #[test]
+    fn a_debug_view_after_a_lit_one_counts_the_see_through_triangles_once() {
+        use crate::render::{RenderSettings, Renderer, View};
+        let mut scene = Scene::default();
+        glass(&mut scene, -4.0, 0.5);
+        let camera = Camera::new(Vec3::ZERO);
+        let lit = RenderSettings { view: View::Lit, ..RenderSettings::default() };
+        let normals = RenderSettings { view: View::Normals, ..lit };
+        let mut fresh = Renderer::with_settings(64, 48, normals);
+        let want = fresh.render(&scene, &camera, 0.0).on_screen;
+        let mut r = Renderer::with_settings(64, 48, lit);
+        assert!(r.render(&scene, &camera, 0.0).on_screen > want, "lit: the cube's inside too");
+        r.settings = normals;
+        assert_eq!(r.render(&scene, &camera, 0.0).on_screen, want);
+    }
+
+    #[test]
+    fn the_same_pixels_on_one_thread_and_on_seven() {
+        use crate::render::{RenderSettings, Renderer};
+        let mut scene = Scene::default();
+        for (i, z) in [-3.0, -4.0, -5.0].into_iter().enumerate() {
+            let at = glass(&mut scene, z, 0.3 + 0.2 * i as f32);
+            scene.objects[at].position.x = 0.3 * i as f32;
+        }
+        let camera = Camera::new(Vec3::new(0.5, 0.5, 0.0));
+        let picture = |threads| {
+            let mut r = Renderer::with_settings(96, 64, RenderSettings { threads, ..RenderSettings::default() });
+            r.render(&scene, &camera, 0.0);
+            (r.pixels().to_vec(), r.light().to_vec())
+        };
+        assert!(picture(1) == picture(7));
     }
 
     #[test]

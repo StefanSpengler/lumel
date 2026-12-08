@@ -471,7 +471,8 @@ fn draw_view(
             overlay::draw_boxes(&mut Canvas::new(output, width, height), scene, &view_proj, time);
         }
         ms.post += lap();
-        (triangles.len() + translucent.triangles(), pixels_per_band.iter().sum())
+        let see_triangles = if see_through { translucent.triangles() } else { 0 };
+        (triangles.len() + see_triangles, pixels_per_band.iter().sum())
     }
 }
 

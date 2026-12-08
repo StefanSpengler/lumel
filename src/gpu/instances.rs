@@ -50,7 +50,7 @@ pub struct SeeDraw {
 }
 
 /// One shadow caster with a lighter shadow: its one instance and the
-/// pattern cells it covers (1 to 15).
+/// pattern cells it covers (1 to 8).
 #[derive(Clone, Copy, Debug)]
 pub struct CellsDraw {
     pub object: u32,
