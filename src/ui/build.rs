@@ -87,6 +87,8 @@ pub struct Node {
     pub vector: Option<(String, std::sync::Arc<super::svg::Icon>)>,
     /// A live `file {thumb}` line's PNG now (from where lumel runs, or absolute), read when drawn.
     pub live_file: Option<String>,
+    /// The folder of the file with a live `file` line: its relative paths start there.
+    pub file_dir: Option<std::path::PathBuf>,
     /// Text lines: room per line and after each letter (inherited), wrapping, most lines, `...`.
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
@@ -253,6 +255,7 @@ impl Ui {
                             Some((full.to_string_lossy().into_owned(), std::sync::Arc::new(icon)))
                         }),
                     live_file: None,
+                    file_dir: e.get(|p| matches!(p, Prop::Live("file", _)).then(|| dir.to_path_buf())),
                     look: e.props.iter().fold(Look::default(), |mut look, p| {
                         look.apply(&p.value);
                         look

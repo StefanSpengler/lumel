@@ -253,7 +253,8 @@ pub const ELEMENT: Section = Section {
             "file FILE.png|FILE.svg",
             "image: its file, relative to this file; an .svg icon is drawn sharp at its size (only <svg viewBox> \
              and <path> with M L H V C S Q T A Z, fill, stroke, stroke-width, -linecap, -linejoin; currentColor is \
-             white, so tint colors it)",
+             white, so tint colors it); a value (`file icons/{kind}.svg`, `file {thumb}`) picks the file while it \
+             runs, read once per file",
             "file logo.png",
         ),
         line(

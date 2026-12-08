@@ -211,19 +211,30 @@ impl<'a> Emit<'a> {
             }
         }
         // An SVG icon is drawn at the element's size in pixels, then read texel for pixel.
-        let (picture, fit, slice) = match &node.vector {
-            Some((key, icon)) => {
-                let (w, h) =
-                    ((at.rect[2] - at.rect[0]).clamp(0, 2048) as u32, (at.rect[3] - at.rect[1]).clamp(0, 2048) as u32);
+        let (w, h) = ((at.rect[2] - at.rect[0]).clamp(0, 2048) as u32, (at.rect[3] - at.rect[1]).clamp(0, 2048) as u32);
+        let live_svg = node.live_file.as_deref().filter(|f| super::build::is_svg(f));
+        let (picture, fit, slice) = match (&node.vector, live_svg) {
+            (Some((key, icon)), _) => {
                 let placed = ui.images.place(&format!("{key}@{w}x{h}"), || {
                     (w > 0 && h > 0).then(|| (w, h, super::svg::draw(icon, w, h)))
                 });
                 (placed, super::look::Fit::Stretch, [0.0; 4])
             }
-            None => {
+            (None, Some(file)) => {
+                // A live icon: read and drawn once per file and size.
+                let full = node.file_dir.as_ref().map_or(file.into(), |d| d.join(file));
+                let placed = ui.images.place(&format!("{}@{w}x{h}", full.to_string_lossy()), || {
+                    let text = crate::assets::read_to_string(&full).ok()?;
+                    let icon = super::svg::read(&text).ok()?;
+                    (w > 0 && h > 0).then(|| (w, h, super::svg::draw(&icon, w, h)))
+                });
+                (placed, super::look::Fit::Stretch, [0.0; 4])
+            }
+            (None, None) => {
                 let live = || {
                     let file = node.live_file.as_deref().filter(|f| !f.is_empty())?;
-                    ui.images.place(file, || images::read_png(std::path::Path::new(file)))
+                    let full = node.file_dir.as_ref().map_or(file.into(), |d| d.join(file));
+                    ui.images.place(&full.to_string_lossy(), || images::read_png(&full))
                 };
                 (node.picture.or_else(live), node.look.fit, node.look.slice)
             }
