@@ -10,7 +10,9 @@
 //! shadows reach: `shadow_distance` and its zones), `light.rs` (Light: point lights and
 //! spotlights, placed in the world or on a drawn object; the caps),
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
-//! after it that follows it, `dressed` materials).
+//! after it that follows it, `dressed` materials), `rigged.rs` (models that
+//! move: their rig, an object's own copy of the meshes, posed vertices and
+//! the revisions renderers that keep meshes watch).
 //!
 //! Sun shadows follow the camera: whatever lies within `shadow_distance`
 //! of it along its view casts and gets them (`render::cascades`).
@@ -35,11 +37,13 @@ mod environment;
 mod light;
 mod material;
 mod model;
+mod rigged;
 
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use material::{Checker, Material, Pattern, TextureUse};
 pub use model::dressed;
+pub use rigged::Rigged;
 
 use crate::math::{Aabb, Mat4, Vec3};
 use crate::mesh::Mesh;
@@ -337,8 +341,8 @@ impl Object {
 
 #[derive(Clone, Debug)]
 pub struct Scene {
-    /// Names this exact list of meshes: new for every new scene and every
-    /// added mesh, kept by a clone. Renderers that keep meshes (the graphics
+    /// Names this exact list of meshes: new for every new scene, every
+    /// added mesh and every posed one (`rigged.rs`), kept by a clone. Renderers that keep meshes (the graphics
     /// card) start over when it changes, as when the window reloads a scene file.
     meshes_id: u64,
     meshes: Vec<Mesh>,
@@ -352,6 +356,11 @@ pub struct Scene {
     roles: Vec<model::Role>,
     /// Some mesh is a model's carrier ([`Scene::follow_all_parts`] has work).
     has_models: bool,
+    /// Each mesh's (shape, vertices) revision: unique numbers, the second new
+    /// whenever [`Scene::pose_mesh`] moves its vertices (`rigged.rs`).
+    revisions: Vec<[u64; 2]>,
+    /// Models that move: each carrier with its rig and its parts' skins (`rigged.rs`).
+    rigs: Vec<(MeshId, rigged::Rigged)>,
     /// Drawn grouped by mesh in this order ([`Scene::draw_order`]). Put big
     /// objects that cover a lot (the floor) last, so pixels hidden behind
     /// nearer objects are not shaded first.
@@ -389,6 +398,8 @@ impl Default for Scene {
             closed: Vec::new(),
             roles: Vec::new(),
             has_models: false,
+            revisions: Vec::new(),
+            rigs: Vec::new(),
             objects: Vec::new(),
             textures: Vec::new(),
             env: Environment::default(),
@@ -413,6 +424,7 @@ impl Scene {
     /// Stores a mesh; use the returned handle in [`Object::new`].
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
         self.meshes_id = next_meshes_id();
+        self.revisions.push([self.meshes_id; 2]);
         self.mesh_bounds.push(mesh.bounds());
         self.mesh_radius.push(mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max));
         self.roles.push(model::Role::Plain);

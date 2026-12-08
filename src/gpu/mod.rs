@@ -346,7 +346,7 @@ impl GpuRenderer {
     /// black where none draws. With several panes, `ms.pixels` and `ms.post`
     /// span from the shadow pass to the last pane's scene and post.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
-        if self.meshes.sync(&self.device, scene)? {
+        if self.meshes.sync(&self.device, &self.ctx, scene)? {
             // Another scene (a reloaded scene file): what was kept of the old one is no use.
             self.instances = Instances::default();
         }

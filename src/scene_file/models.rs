@@ -38,6 +38,14 @@ pub(super) fn add(scene: &mut Scene, path: &str, dir: &Path) -> Result<MeshId, S
     let missing = Arc::new(Texture { mips: Vec::new() });
     let images = model.images.iter().map(|i| i.texture.clone().map_or_else(|_| missing.clone(), Arc::new));
     scene.textures.extend(images);
+    if let Some(rig) = model.rig {
+        // A model that moves keeps its rig and skins (`scene::rigged`).
+        let parts = model.parts.into_iter().map(|p| {
+            let skin = p.skin.unwrap_or_default();
+            (p.mesh, material(&model.looks[p.look], first), skin)
+        });
+        return Ok(scene.add_rigged_model(parts.collect(), Arc::new(rig)));
+    }
     let parts = model.parts.into_iter().map(|p| (p.mesh, material(&model.looks[p.look], first))).collect();
     Ok(scene.add_model(parts))
 }
