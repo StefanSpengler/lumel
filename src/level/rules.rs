@@ -182,21 +182,23 @@ fn all(level: &Level) -> impl Iterator<Item = (Option<&str>, usize, &Rule)> {
     }))
 }
 
-/// Whether a `spawn` command (a rule's, a touch's or a binding's) copies the object called `name`.
-pub(super) fn spawns(level: &Level, name: &str) -> bool {
-    let rules = all(level).map(|(_, _, r)| &r.command);
+/// Every command in the file (each rule's, touch's and binding's) with its line.
+fn commands(level: &Level) -> impl Iterator<Item = (usize, &Command)> {
+    let rules = all(level).map(|(_, line, r)| (line, &r.command));
     let touches = level.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
-        Property::Do(c) => Some(c),
+        Property::Do(c) => Some((p.line, c)),
         _ => None,
     });
     let binds = level.binds.iter().filter_map(|b| match &b.value.action {
-        crate::control::bind::BindAction::Command(c) => Some(c),
+        crate::control::bind::BindAction::Command(c) => Some((b.line, c)),
         _ => None,
     });
-    rules
-        .chain(touches)
-        .chain(binds)
-        .any(|c| matches!(c, Command::Spawn { template, .. } if template.eq_ignore_ascii_case(name)))
+    rules.chain(touches).chain(binds)
+}
+
+/// Whether a `spawn` command (a rule's, a touch's or a binding's) copies the object called `name`.
+pub(super) fn spawns(level: &Level, name: &str) -> bool {
+    commands(level).any(|(_, c)| matches!(c, Command::Spawn { template, .. } if template.eq_ignore_ascii_case(name)))
 }
 
 /// The checks across the file: timers, `self` and `other` where the event
@@ -230,7 +232,9 @@ pub(super) fn problems(level: &Level) -> Vec<(usize, Bad, bool)> {
             let what = format!("on {} is about one object, but this line is above the objects", rule.when);
             found.push((line, bad("syntax", what, "move it into the object's block"), true));
         }
-        if let Command::Spawn { template: name, .. } = &rule.command {
+    }
+    for (line, command) in commands(level) {
+        if let Command::Spawn { template: name, .. } = command {
             let spawner = level.objects.iter().find(|o| {
                 o.properties.iter().any(
                     |p| matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(name)),

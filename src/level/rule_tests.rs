@@ -140,6 +140,10 @@ fn a_template_a_spawn_copies_is_used_and_one_shared_with_a_spawner_is_warned() {
     assert!(parse(text).1.iter().all(|p| p.kind != "unused_template"), "{:?}", parse(text).1);
     let shared = format!("{text}object spawner\n  spawner 1 2 crate\n");
     assert!(parse(&shared).1.iter().any(|p| p.kind == "shared_template" && !p.error), "{:?}", parse(&shared).1);
+    // A binding's spawn shares it too.
+    let text = "lumel level 1\nbind e spawn crate\nobject crate\n  shape box\n  template\nobject spawner\n  spawner 1 2 crate\n";
+    let problems = parse(text).1;
+    assert_eq!(problems.iter().filter(|p| p.kind == "shared_template").count(), 1, "{problems:?}");
 }
 
 #[test]
