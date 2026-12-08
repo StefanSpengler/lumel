@@ -132,16 +132,22 @@ impl Body {
     }
 }
 
+/// Half the thinnest a body counts as for its mass (m): 1 cm thick.
+const MIN_HALF: f32 = 0.005;
+
 /// Mass (kg) and inertia about its own axes of a solid `form`, `mass` if
-/// given, else from its volume at [`DEFAULT_DENSITY`].
+/// given, else from its volume at [`DEFAULT_DENSITY`]. Weighed as at least
+/// 1 cm thick each way, so a flat or tiny body still has a mass.
 pub fn mass_of(form: Form, mass: Option<f32>) -> (f32, Vec3) {
     match form {
         Form::Box(h) => {
+            let h = Vec3::new(h.x.max(MIN_HALF), h.y.max(MIN_HALF), h.z.max(MIN_HALF));
             let m = mass.unwrap_or(DEFAULT_DENSITY * 8.0 * h.x * h.y * h.z);
             let (x, y, z) = (4.0 * h.x * h.x, 4.0 * h.y * h.y, 4.0 * h.z * h.z);
             (m, Vec3::new(y + z, x + z, x + y) * (m / 12.0))
         }
         Form::Ball(r) => {
+            let r = r.max(MIN_HALF);
             let m = mass.unwrap_or(DEFAULT_DENSITY * 4.0 / 3.0 * std::f32::consts::PI * r * r * r);
             (m, Vec3::splat(0.4 * m * r * r))
         }
@@ -159,5 +165,13 @@ mod tests {
         assert!((i.x - m / 6.0).abs() < 1e-3, "a cube's inertia is m s^2 / 6: {i:?}");
         let (m, i) = mass_of(Form::Ball(1.0), Some(10.0));
         assert_eq!((m, i), (10.0, Vec3::splat(4.0)));
+    }
+
+    #[test]
+    fn a_flat_or_tiny_body_still_weighs_something() {
+        for form in [Form::Box(Vec3::new(1.0, 0.0, 1.0)), Form::Box(Vec3::ZERO), Form::Ball(0.0)] {
+            let (m, i) = mass_of(form, None);
+            assert!(m > 0.0 && i.x > 0.0 && i.y > 0.0 && i.z > 0.0, "{form:?}: {m} {i:?}");
+        }
     }
 }
