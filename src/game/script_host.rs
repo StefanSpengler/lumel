@@ -30,9 +30,42 @@ pub(super) fn gid(id: ScriptId) -> ObjectId {
     ObjectId { index: id.0 as u32, generation: (id.0 >> 32) as u32 }
 }
 
-/// An f32 as the f64 its shortest decimal reads as.
+/// Exact powers of ten (each literal reads as exactly that number).
+const TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
+    1e21, 1e22,
+];
+
+/// An f32 as the f64 its shortest decimal reads as (what `format!("{x}")`
+/// then `parse` gives, without the text: that took 100 ns a number, most
+/// of a script's `self.at`). For K significant digits from 1 up, the
+/// K-digit decimals on either side of `x` are tried, nearer first; the
+/// first that reads back as `x` is it. `n / 10^m` and `n * 10^m` are exact
+/// operands with one rounding, so they equal parsing the decimal. Whatever
+/// this can't settle goes through the text.
 fn wide(x: f32) -> f64 {
-    format!("{x}").parse().unwrap_or(x as f64)
+    let d = x as f64;
+    if !d.is_finite() || d == 0.0 || (d == d.trunc() && d.abs() < 16_777_216.0) {
+        return d; // also every whole number an f32 holds exactly
+    }
+    let e = d.abs().log10().floor() as i32;
+    for k in 1..=10 {
+        let m = k - 1 - e;
+        let Some(&p) = TENS.get(m.unsigned_abs() as usize) else { break };
+        let scaled = if m >= 0 { d * p } else { d / p };
+        let n = scaled.round();
+        let other = if n > scaled { n - 1.0 } else { n + 1.0 };
+        for n in [n, other] {
+            if n.abs() >= 9_007_199_254_740_992.0 {
+                continue; // not an exact integer any more
+            }
+            let c = if m >= 0 { n / p } else { n * p };
+            if c as f32 == x {
+                return c;
+            }
+        }
+    }
+    format!("{x}").parse().unwrap_or(d)
 }
 
 /// A property's value as a script holds it.
@@ -183,6 +216,25 @@ impl Host for World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_gives_what_the_shortest_text_reads_as() {
+        // Every 4093rd f32 bit pattern (a million), both signs, all
+        // exponents (every 251st, 17 million, also matched when written).
+        let mut checked = 0;
+        for bits in (0..=u32::MAX).step_by(4093) {
+            let x = f32::from_bits(bits);
+            let text: f64 = format!("{x}").parse().unwrap_or(x as f64);
+            let fast = wide(x);
+            assert!(fast.to_bits() == text.to_bits() || (fast.is_nan() && text.is_nan()), "{x:e}: {fast} vs {text}");
+            checked += 1;
+        }
+        assert!(checked > 1_000_000);
+        for x in [0.1f32, 0.3, -2.5, 1.0 / 3.0, 16_777_216.0, 123_456_789.0, f32::MIN_POSITIVE, f32::MAX, -0.0] {
+            let text: f64 = format!("{x}").parse().unwrap();
+            assert_eq!(wide(x).to_bits(), text.to_bits(), "{x}");
+        }
+    }
 
     #[test]
     fn values_cross_both_ways_and_read_as_written() {
