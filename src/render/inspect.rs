@@ -5,10 +5,17 @@
 //! setup and fill as the picture, so the counts match what `render` draws
 //! (before anti-aliasing). In a scene with point lights and spotlights it
 //! also says how many the view shades and which reach a pixel.
+//!
+//! See-through objects (opacity below 1, `translucent`) hide nothing: what
+//! is behind one counts as seen. Their own `visible_pixels` are the pixels
+//! where they are in front of the nearest opaque thing (or the sky), counted
+//! for each alone, as each shows there; a pixel's report names the opaque
+//! thing it shows and, in `through`, the see-through objects in front of it,
+//! nearest first. An object with opacity 0 is not drawn, so it is never seen.
 
 use super::geometry::TriangleList;
 use super::parallel;
-use super::raster;
+use super::raster::{self, Fragment, ScreenTriangle};
 use super::shadow::ShadowMap;
 use super::target::{split_bands, Band};
 use crate::camera::Camera;
@@ -26,7 +33,8 @@ pub struct ObjectReport {
     pub name: String,
     /// World box at the inspected time (`None` for an empty mesh).
     pub bounds: Option<Aabb>,
-    /// Pixels where this object is the nearest thing.
+    /// Pixels where this object is the nearest opaque thing or, for a
+    /// see-through one, where it is in front of the nearest opaque thing.
     pub visible_pixels: usize,
     /// Pixels it would cover if nothing stood in front of it.
     pub unblocked_pixels: usize,
@@ -69,6 +77,8 @@ pub struct PixelReport {
     /// The point lights and spotlights that reach the point: name and light
     /// there (see `LightGrid::reaching`), in scene order.
     pub lights: Vec<(String, f32)>,
+    /// The see-through objects in front of the point, nearest first.
+    pub through: Vec<usize>,
 }
 
 /// The point lights and spotlights of the inspected view (a scene with some).
@@ -99,11 +109,51 @@ pub struct Inspection {
     pub origin: (usize, usize),
     /// Its lights, if the scene has any.
     pub lights: Option<ViewLights>,
+    /// The see-through objects' triangles (front faces), and each object's owner.
+    glass: Vec<ScreenTriangle>,
+    owner: Vec<usize>,
 }
 
 impl Inspection {
+    /// Whether the view has see-through objects (a pixel report then lists `through`).
+    pub fn has_see_through(&self) -> bool {
+        !self.glass.is_empty()
+    }
+
+    /// The see-through objects in front of window pixel (x, y)'s opaque
+    /// surface (or the sky), nearest first (empty outside the picture).
+    pub fn through(&self, x: usize, y: usize) -> Vec<usize> {
+        let (Some(x), Some(y)) = (x.checked_sub(self.origin.0), y.checked_sub(self.origin.1)) else {
+            return Vec::new();
+        };
+        if x >= self.width || y >= self.height || self.glass.is_empty() {
+            return Vec::new();
+        }
+        let behind = &self.depth[y * self.width..(y + 1) * self.width];
+        let mut row = behind.to_vec();
+        let mut hits: Vec<(f32, usize)> = Vec::new();
+        for t in self.glass.iter().filter(|t| (t.x0..t.x1).contains(&x) && (t.y0..t.y1).contains(&y)) {
+            row[x] = behind[x];
+            let mut band =
+                Band { width: self.width, image_height: self.height, y0: y, y1: y + 1, color: None, depth: &mut row };
+            raster::fill(&mut band, t, |_| 0);
+            if row[x] < behind[x] {
+                hits.push((row[x], self.owner[t.object]));
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut seen: Vec<usize> = Vec::new();
+        for (_, o) in hits {
+            if !seen.contains(&o) {
+                seen.push(o);
+            }
+        }
+        seen
+    }
+
     /// What window pixel (x, y) shows, or `None` for sky or a pixel outside the camera's picture.
     pub fn at(&self, x: usize, y: usize) -> Option<PixelReport> {
+        let through = self.through(x, y);
         let (x, y) = (x.checked_sub(self.origin.0)?, y.checked_sub(self.origin.1)?);
         if x >= self.width || y >= self.height {
             return None;
@@ -121,7 +171,7 @@ impl Inspection {
         let lights = self.lights.as_ref().map_or(Vec::new(), |l| {
             l.grid.reaching(point, &l.spots).into_iter().map(|(i, k)| (l.names[i as usize].clone(), k)).collect()
         });
-        Some(PixelReport { object, distance, point, sunlit: self.ids[i] & 0xff >= SUNLIT, lights })
+        Some(PixelReport { object, distance, point, sunlit: self.ids[i] & 0xff >= SUNLIT, lights, through })
     }
 }
 
@@ -144,17 +194,22 @@ pub(crate) fn inspect(
     // A sun that is off (`sun off`: no sunlight) lights nothing. A model's
     // drawn parts count as the model object itself (`scene::model`).
     let (sun_dir, sun_on) = (scene.env.sun_dir, scene.env.sun_color != crate::math::Vec3::ZERO);
+    let sun = |f: &Fragment| {
+        let n = f.normal.normalize();
+        let sun = if sun_on && n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
+        (sun.clamp(0.0, 1.0) * 255.0).round() as u32
+    };
     let owner: Vec<usize> = (0..scene.objects.len()).map(|i| scene.owner(i)).collect();
     let owner = &owner;
+    // See-through objects hide nothing; an object with opacity 0 is not drawn.
+    let see = |o: usize| scene.objects[o].translucent();
+    let drawn = |o: usize| scene.objects[o].opacity > 0.0;
+    let glass: Vec<ScreenTriangle> =
+        list.triangles.iter().filter(|t| see(t.object) && drawn(t.object)).cloned().collect();
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
-        for t in &list.triangles {
-            raster::fill(&mut band, t, |f| {
-                let n = f.normal.normalize();
-                let sun =
-                    if sun_on && n.dot(sun_dir) > 0.0 { shadow.map_or(1.0, |s| s.sample(f.world, n)) } else { 0.0 };
-                ((owner[t.object] as u32 + 1) << 8) | (sun.clamp(0.0, 1.0) * 255.0).round() as u32
-            });
+        for t in list.triangles.iter().filter(|t| !see(t.object)) {
+            raster::fill(&mut band, t, |f| ((owner[t.object] as u32 + 1) << 8) | sun(f));
         }
     });
 
@@ -179,14 +234,62 @@ pub(crate) fn inspect(
         *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     }
 
+    // A see-through object shows where it is in front of the opaque picture.
+    let mut glassy: Vec<usize> = glass.iter().map(|t| owner[t.object]).collect();
+    glassy.sort_unstable();
+    glassy.dedup();
+    let fronts = parallel::run_each(glassy.clone(), threads, |index| {
+        let mine: Vec<_> = glass.iter().filter(|t| owner[t.object] == index).collect();
+        in_front(&mine, &depth, (width, height), &sun)
+    });
+    for (index, (visible, sunlit, screen_box)) in glassy.into_iter().zip(fronts) {
+        let report = &mut objects[index];
+        report.visible_pixels += visible;
+        report.sunlit_pixels += sunlit;
+        if let Some([x0, y0, x1, y1]) = screen_box {
+            let b = report.screen_box.get_or_insert([x0, y0, x1, y1]);
+            *b = [b[0].min(x0), b[1].min(y0), b[2].max(x1), b[3].max(y1)];
+        }
+    }
+
     // Each object drawn alone, to see how much of it the others hide.
     let alone = parallel::run_each((0..objects.len()).collect(), threads, |index| {
-        coverage_alone(list, |object| owner[object] == index, width, height)
+        coverage_alone(list, |object| owner[object] == index && drawn(object), width, height)
     });
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
     }
-    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None }
+    let owner = owner.clone();
+    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None, glass, owner }
+}
+
+/// Where triangles `tris` (one see-through object) are in front of the
+/// opaque `depth`: pixel count, sunlit count and screen box.
+fn in_front(
+    tris: &[&ScreenTriangle],
+    depth: &[f32],
+    (width, image_height): (usize, usize),
+    sun: &impl Fn(&Fragment) -> u32,
+) -> (usize, usize, Option<[usize; 4]>) {
+    let (Some(y0), Some(y1)) = (tris.iter().map(|t| t.y0).min(), tris.iter().map(|t| t.y1).max()) else {
+        return (0, 0, None);
+    };
+    let behind = &depth[y0 * width..y1 * width];
+    let mut near = behind.to_vec();
+    let mut sunny = vec![0u32; near.len()];
+    let mut band = Band { width, image_height, y0, y1, color: Some(&mut sunny), depth: &mut near };
+    for t in tris {
+        raster::fill(&mut band, t, sun);
+    }
+    let (mut visible, mut sunlit, mut screen_box) = (0, 0, None::<[usize; 4]>);
+    for (i, _) in near.iter().zip(behind).enumerate().filter(|(_, (n, b))| n < b) {
+        let (x, y) = (i % width, y0 + i / width);
+        visible += 1;
+        sunlit += usize::from(sunny[i] >= SUNLIT);
+        let b = screen_box.get_or_insert([x, y, x, y]);
+        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    (visible, sunlit, screen_box)
 }
 
 /// Pixels an object covers when its triangles (those whose object `mine`
@@ -256,6 +359,29 @@ mod tests {
         assert!((hit.distance - hit.point.length()).abs() < 1e-3, "camera sits at the origin");
         assert!(r.at(79, 0).is_none(), "top-right corner is empty");
         assert!(r.at(500, 0).is_none(), "outside the image");
+    }
+
+    #[test]
+    fn see_through_objects_hide_nothing_and_are_listed_in_front() {
+        let mut s = two_boxes();
+        s.objects[0].opacity = 0.5;
+        let cube = s.objects[0].mesh;
+        s.add(Object::new(cube, Material::matte(Vec3::ONE)).named("ghost").at(-0.5, 0.0, -1.5));
+        s.objects[3].opacity = 0.0;
+        let r = run(&s);
+        let (near, far, ghost) = (&r.objects[0], &r.objects[1], &r.objects[3]);
+        assert!(far.visible_pixels > 20 && far.blocked() == 0.0, "the far box shows through the near one: {far:?}");
+        assert_eq!(near.visible_pixels, near.unblocked_pixels, "nothing opaque stands in front: {near:?}");
+        assert_eq!((ghost.visible_pixels, ghost.unblocked_pixels), (0, 0), "opacity 0 is not drawn");
+        let [x0, y0, x1, y1] = far.screen_box.unwrap();
+        let (x, y) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let hit = r.at(x, y).unwrap();
+        assert_eq!((hit.object, hit.through), (1, vec![0]), "the far box, seen through the near one");
+        let [x0, y0, ..] = near.screen_box.unwrap();
+        let sky = (x0..r.width).find(|&x| r.at(x, y0).is_none() && !r.through(x, y0).is_empty());
+        assert!(sky.is_some(), "the near box also shows in front of the sky");
+        assert!(r.has_see_through() && !run(&two_boxes()).has_see_through());
+        assert!(run(&two_boxes()).at(x, y).unwrap().through.is_empty());
     }
 
     #[test]

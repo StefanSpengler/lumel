@@ -616,6 +616,11 @@ fn object_json(o: &ObjectReport, scene: &Scene) -> String {
         Some(b) => line.nums("center", &xyz(b.center())).nums("size", &xyz(b.size())),
         None => line.null("center").null("size"),
     };
+    // A see-through object says how much it covers (opaque ones leave it out).
+    let line = match scene.objects.get(o.index).map(|object| object.opacity) {
+        Some(opacity) if opacity < 1.0 => line.num("opacity", opacity as f64),
+        _ => line,
+    };
     if scene.layers.is_empty() {
         return line.finish();
     }
@@ -627,7 +632,7 @@ fn object_json(o: &ObjectReport, scene: &Scene) -> String {
 
 fn pixel_json(report: &Inspection, scene: &Scene, x: usize, y: usize) -> String {
     let line = JsonLine::start().int("x", x).int("y", y);
-    match report.at(x, y) {
+    let line = match report.at(x, y) {
         Some(p) => {
             let line = line
                 .int("object", p.object)
@@ -647,8 +652,16 @@ fn pixel_json(report: &Inspection, scene: &Scene, x: usize, y: usize) -> String 
             }
         }
         None => line.null("object"),
+    };
+    if !report.has_see_through() {
+        return line.finish();
     }
-    .finish()
+    // The see-through objects in front of what the pixel shows, nearest first.
+    let each = report
+        .through(x, y)
+        .into_iter()
+        .map(|i| JsonLine::start().int("object", i).str("name", &scene.label(i)).finish());
+    line.raw("through", &json::array(each)).finish()
 }
 
 /// The inspected view's lights: `{in_view, left_out, full_clusters}`.
