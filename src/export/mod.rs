@@ -157,7 +157,10 @@ pub fn export(o: &Options) -> Result<(), String> {
             return Err(e);
         }
     };
-    std::fs::rename(&part, out).map_err(|e| format!("can't write {}: {e}", out.display()))?;
+    if let Err(e) = std::fs::rename(&part, out) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("can't write {} (is it running, or a folder?): {e}", out.display()));
+    }
     let paths: Vec<&str> = found.files.iter().map(|(p, _)| p.as_str()).collect();
     let line = JsonLine::start()
         .str("command", "export")
