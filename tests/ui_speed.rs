@@ -33,12 +33,12 @@ fn ui_frame_times() {
             b += t.elapsed().as_secs_f64();
             for part in &frame.parts {
                 let t = Instant::now();
-                let one = ui::Frame { parts: vec![part.clone()] };
+                let one = ui::Frame { parts: vec![part.clone()], atlas: frame.atlas.clone() };
                 ui::draw_frame(&one, &mut pixels, size.0, size.1, &mut glyphs);
                 let spent = t.elapsed().as_secs_f64();
                 match part {
-                    ui::Part::Panels(_) => c += spent,
                     ui::Part::Text(_) => d += spent,
+                    _ => c += spent,
                 }
             }
         }

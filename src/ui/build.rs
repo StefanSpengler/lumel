@@ -5,6 +5,7 @@
 //! load, screens named across files). Also the fingerprint recordings store
 //! for a scene with UI files.
 
+use super::look::Look;
 use super::parse::{has_screen, named_screen};
 use super::text_adapter::Font;
 use super::{Action, Align, Anchor, Direction, InputMode, Kind, Problem, Prop, Side, UiFile};
@@ -30,6 +31,8 @@ pub struct Ui {
     pub sounds: Vec<(usize, crate::audio::CueLine)>,
     /// Text laid out so far: a label lays out once per change, not per frame.
     pub blocks: super::text_adapter::Blocks,
+    /// Every image of the files, packed in one texture (`images.rs`).
+    pub atlas: std::sync::Arc<super::shape::Atlas>,
 }
 
 /// One element, its looks resolved.
@@ -70,6 +73,14 @@ pub struct Node {
     pub neighbours: [Option<usize>; 4],
     pub press_sound: Option<String>,
     pub focus_sound: Option<String>,
+    /// Corners, borders, shadows, gradient, opacity, clip and image lines.
+    pub look: Look,
+    /// Text lines: room per line and after each letter (inherited), wrapping, most lines, `...`.
+    pub line_height: Option<f32>,
+    pub letter_spacing: f32,
+    pub wrap: bool,
+    pub max_lines: Option<u32>,
+    pub ellipsis: bool,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -176,6 +187,18 @@ impl Ui {
                     neighbours: [None; 4],
                     press_sound: e.get(|p| if let Prop::PressSound(c) = p { Some(c.clone()) } else { None }),
                     focus_sound: e.get(|p| if let Prop::FocusSound(c) = p { Some(c.clone()) } else { None }),
+                    look: e.props.iter().fold(Look::default(), |mut look, p| {
+                        look.apply(&p.value);
+                        look
+                    }),
+                    line_height: get(&|p| if let Prop::LineHeight(v) = p { Some(*v) } else { None })
+                        .or(up.and_then(|n| n.line_height)),
+                    letter_spacing: get(&|p| if let Prop::LetterSpacing(v) = p { Some(*v) } else { None })
+                        .or(up.map(|n| n.letter_spacing))
+                        .unwrap_or(0.0),
+                    wrap: e.get(|p| if let Prop::Wrap(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    max_lines: get(&|p| if let Prop::MaxLines(v) = p { Some(*v) } else { None }).map(|v| v as u32),
+                    ellipsis: e.get(|p| if let Prop::Ellipsis(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     file: number,
                     dir: dir.clone(),
                 };

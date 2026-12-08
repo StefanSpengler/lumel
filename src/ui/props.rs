@@ -46,7 +46,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "file" => "file FILE.png",
         "up" | "down" | "left" | "right" => "a button's name or path",
         "press-sound" | "focus-sound" => "a sound line's name",
-        _ => "the keyword alone",
+        other => super::look::usage(other).unwrap_or("the keyword alone"),
     }
 }
 
@@ -166,10 +166,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
             let side = Side::ALL.into_iter().find(|s| s.name() == keyword).expect("one of the four");
             Prop::Neighbour(side, name(args, keyword)?)
         }
-        other => {
-            let what = format!("unknown property '{other}'");
-            return Err(bad("unknown_property", what, format!("use one of: {}", Prop::KEYWORDS.join(", "))));
-        }
+        other => super::look::look(other, args)?,
     })
 }
 

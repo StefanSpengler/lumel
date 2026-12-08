@@ -7,11 +7,10 @@
 //! card's blender computes the same in floats (`gpu/ui.rs`), and since that
 //! quotient is never exactly halfway between two levels, both round alike.
 
-use super::layout::Laid;
-use super::state::UiState;
+use super::shape::{paint_shapes, Atlas, Shape};
 use super::text_adapter;
-use super::{Kind, Ui};
 use crate::text::{Glyphs, Layout, TextDraw};
+use std::sync::Arc;
 
 /// One filled rectangle in pixels: columns `x0..x1`, rows `y0..y1`, and its
 /// color as 8-bit sRGB with alpha (255 = opaque).
@@ -78,17 +77,28 @@ pub struct Text {
     pub alpha: u8,
     /// Every pixel its glyphs can cover, from (x, y) ([`text_adapter::ink`]).
     pub ink: text_adapter::Ink,
+    /// Pixels outside this rectangle stay as they are (a `clip on` parent).
+    pub clip: Option<[i32; 4]>,
 }
 
 impl Text {
     pub fn draw(&self) -> TextDraw<'_> {
-        TextDraw { layout: &self.layout, x: self.x, y: self.y, color: self.color, alpha: self.alpha }
+        TextDraw { layout: &self.layout, x: self.x, y: self.y, color: self.color, alpha: self.alpha, clip: self.clip }
+    }
+
+    /// The pixels its glyphs can cover, inside its clip.
+    fn bounds(&self) -> Option<[i32; 4]> {
+        let [x0, y0, x1, y1] = self.ink?;
+        let r = [self.x + x0, self.y + y0, self.x + x1, self.y + y1];
+        match self.clip {
+            Some(c) => super::emit::intersect(r, c),
+            None => Some(r),
+        }
     }
 
     /// Whether `q` overlaps any pixel its glyphs can cover.
     fn touches(&self, q: &Quad) -> bool {
-        let Some([x0, y0, x1, y1]) = self.ink else { return false };
-        let (x0, y0, x1, y1) = (self.x + x0, self.y + y0, self.x + x1, self.y + y1);
+        let Some([x0, y0, x1, y1]) = self.bounds() else { return false };
         q.x0 < x1 && x0 < q.x1 && q.y0 < y1 && y0 < q.y1
     }
 }
@@ -98,6 +108,12 @@ impl Text {
 pub enum Part {
     Panels(Vec<Quad>),
     Text(Vec<Text>),
+    /// Rounded boxes, rings, shadows, gradients and images (`shape.rs`).
+    Shapes(Vec<Shape>),
+    /// Keeps the picture under this rectangle for the [`Part::Restore`] that ends the group.
+    Save([i32; 4]),
+    /// Mixes the last saved picture back in ([`super::shape::ShapeKind::Restore`]).
+    Restore(Shape),
 }
 
 /// Everything the UI draws over one picture, in order: every element's
@@ -109,6 +125,8 @@ pub enum Part {
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub parts: Vec<Part>,
+    /// The UI's images, which image shapes read.
+    pub atlas: Arc<Atlas>,
 }
 
 impl Frame {
@@ -116,11 +134,49 @@ impl Frame {
         self.parts.is_empty()
     }
 
+    /// The smallest rectangle holding every pixel the frame can change.
+    pub fn bounds(&self) -> Option<[i32; 4]> {
+        let join = |a: Option<[i32; 4]>, b: [i32; 4]| {
+            Some(a.map_or(b, |a| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]))
+        };
+        let mut out = None;
+        for part in &self.parts {
+            match part {
+                Part::Panels(qs) => qs.iter().for_each(|q| out = join(out, [q.x0, q.y0, q.x1, q.y1])),
+                Part::Text(ts) => ts.iter().filter_map(Text::bounds).for_each(|b| out = join(out, b)),
+                Part::Shapes(ss) => ss.iter().for_each(|s| out = join(out, s.area)),
+                Part::Save(r) => out = join(out, *r),
+                Part::Restore(s) => out = join(out, s.area),
+            }
+        }
+        out
+    }
+
+    /// Adds `other`'s parts after these, joining runs of the same kind where they meet.
+    pub(super) fn append(&mut self, other: Frame) {
+        for part in other.parts {
+            match (self.parts.last_mut(), part) {
+                (Some(Part::Panels(a)), Part::Panels(b)) => a.extend(b),
+                (Some(Part::Shapes(a)), Part::Shapes(b)) => a.extend(b),
+                (Some(Part::Text(a)), Part::Text(b)) => a.extend(b),
+                (_, part) => self.parts.push(part),
+            }
+        }
+    }
+
+    /// Adds a shape, to the shapes just before it if the last part is shapes.
+    pub(super) fn shape(&mut self, s: Shape) {
+        match self.parts.last_mut() {
+            Some(Part::Shapes(ss)) => ss.push(s),
+            _ => self.parts.push(Part::Shapes(vec![s])),
+        }
+    }
+
     /// Adds a panel. One that touches none of the text since the last panels
     /// joins those panels instead: drawing it before that text gives the
     /// same pixels, and the card then needs one text pass per screen, not one
     /// per element.
-    fn panel(&mut self, q: Quad) {
+    pub(super) fn panel(&mut self, q: Quad) {
         if let [.., Part::Panels(qs), Part::Text(ts)] = self.parts.as_mut_slice() {
             if !ts.iter().any(|t| t.touches(&q)) {
                 qs.push(q);
@@ -133,7 +189,7 @@ impl Frame {
         }
     }
 
-    fn text(&mut self, t: Text) {
+    pub(super) fn text(&mut self, t: Text) {
         match self.parts.last_mut() {
             Some(Part::Text(ts)) => ts.push(t),
             _ => self.parts.push(Part::Text(vec![t])),
@@ -144,14 +200,24 @@ impl Frame {
     pub fn panels(&self) -> impl Iterator<Item = &Quad> {
         self.parts.iter().flat_map(|p| match p {
             Part::Panels(qs) => qs.as_slice(),
-            Part::Text(_) => &[],
+            _ => &[],
         })
     }
 }
 
+/// `r` inside a `width` x `height` picture (maybe empty).
+pub fn on_picture(r: [i32; 4], width: usize, height: usize) -> [i32; 4] {
+    let (w, h) = (width as i32, height as i32);
+    let [x0, y0] = [r[0].clamp(0, w), r[1].clamp(0, h)];
+    [x0, y0, r[2].clamp(x0, w), r[3].clamp(y0, h)]
+}
+
 /// Draws `frame` onto `pixels` (`0x00RRGGBB`, `width` x `height`): panels by
-/// [`paint`], text by [`crate::text::draw()`], glyphs baked once into `glyphs`.
+/// [`paint`], text by [`crate::text::draw()`], glyphs baked once into
+/// `glyphs`, shapes by [`paint_shapes`], groups by saving and restoring.
 pub fn draw_frame(frame: &Frame, pixels: &mut [u32], width: usize, height: usize, glyphs: &mut Glyphs) {
+    let mut saved: Vec<([i32; 4], Vec<u32>)> = Vec::new();
+    let on = |s: &Shape| Shape { area: on_picture(s.area, width, height), ..s.clone() };
     for part in &frame.parts {
         match part {
             Part::Panels(qs) => paint(qs, pixels, width, height),
@@ -159,42 +225,24 @@ pub fn draw_frame(frame: &Frame, pixels: &mut [u32], width: usize, height: usize
                 let items: Vec<TextDraw> = ts.iter().map(Text::draw).collect();
                 crate::text::draw(pixels, width, height, glyphs, &items);
             }
-        }
-    }
-}
-
-/// What every shown screen draws, from a layout of `ui` (see [`Frame`]).
-pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
-    let mut out = Frame::default();
-    let focused = state.focused(ui);
-    for &screen in &state.stack {
-        for (i, node) in ui.nodes.iter().enumerate().filter(|(_, n)| n.screen == screen) {
-            let at = &laid[i];
-            let [x0, y0, x1, y1] = at.rect;
-            let is_focused = focused == Some(i);
-            let fill = match (node.kind, is_focused) {
-                (Kind::Button, true) => Some(node.focus_color.unwrap_or(FOCUSED)),
-                (Kind::Button, false) => Some(node.color.unwrap_or(BUTTON)),
-                (Kind::Image, _) => Some(node.color.unwrap_or(IMAGE)),
-                _ => node.color,
-            };
-            if let Some(c) = fill.map(rgba8).filter(|c| c[3] > 0) {
-                out.panel(Quad { x0, y0, x1, y1, rgba: c });
+            Part::Shapes(ss) => {
+                let ss: Vec<Shape> = ss.iter().map(on).collect();
+                paint_shapes(&ss, &frame.atlas, pixels, width, None);
             }
-            if let Some(text) = at.text.as_deref().filter(|t| !t.trim().is_empty()) {
-                let default = match is_focused && node.focus_color.is_none() {
-                    true => FOCUSED_TEXT,
-                    false => TEXT,
-                };
-                let [r, g, b, a] = rgba8(node.text_color.unwrap_or(default));
-                let font = node.font.map(|f| &ui.fonts[f]);
-                let (layout, ink) = text_adapter::inked(&ui.blocks, font, at.text_px, text);
-                let color = (r as u32) << 16 | (g as u32) << 8 | b as u32;
-                out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a, ink });
+            Part::Save(r) => {
+                let r = on_picture(*r, width, height);
+                let rows = (r[1]..r[3]).flat_map(|y| {
+                    let start = y as usize * width;
+                    pixels[start + r[0] as usize..start + r[2] as usize].iter().copied()
+                });
+                saved.push((r, rows.collect()));
+            }
+            Part::Restore(s) => {
+                let (r, under) = saved.pop().expect("every restore follows its save");
+                paint_shapes(&[on(s)], &frame.atlas, pixels, width, Some((r, &under)));
             }
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -233,7 +281,7 @@ mod tests {
         let blocks = text_adapter::Blocks::default();
         let text = |x, y| {
             let (layout, ink) = text_adapter::inked(&blocks, Some(&font), 20.0, "Hi");
-            Text { layout, x, y, color: 0xffffff, alpha: 255, ink }
+            Text { layout, x, y, color: 0xffffff, alpha: 255, ink, clip: None }
         };
         let quad = |x0, y0, x1, y1| Quad { x0, y0, x1, y1, rgba: [200, 30, 30, 160] };
         let mut frame = Frame::default();
@@ -248,6 +296,7 @@ mod tests {
             .map(|p| match p {
                 Part::Panels(q) => ('p', q.len()),
                 Part::Text(t) => ('t', t.len()),
+                _ => ('?', 0),
             })
             .collect();
         assert_eq!(kinds, [('p', 2), ('t', 2), ('p', 1)]);
@@ -262,6 +311,7 @@ mod tests {
                 Part::Text(vec![text(130, 65)]),
                 Part::Panels(vec![quad(125, 60, 160, 90)]),
             ],
+            ..Frame::default()
         };
         let mut separate = vec![0x203040; 200 * 100];
         draw_frame(&one_by_one, &mut separate, 200, 100, &mut Glyphs::default());
@@ -276,7 +326,7 @@ mod tests {
         for (font, words) in [(&font, "Hi, Ågj 100%"), (&gone, "boxes")] {
             let (layout, ink) = text_adapter::inked(&blocks, Some(font), 40.0, words);
             let [x0, y0, x1, y1] = ink.expect("draws something");
-            let t = Text { layout, x: 300, y: 200, color: 0, alpha: 255, ink };
+            let t = Text { layout, x: 300, y: 200, color: 0, alpha: 255, ink, clip: None };
             // Every glyph quad drawn lies inside the ink, and the ink is no bigger than they are.
             let quads = crate::text::quads(&mut Glyphs::default(), &[t.draw()]);
             let hull = quads.iter().fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |a, q| {

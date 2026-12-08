@@ -769,3 +769,214 @@ UiVertex vs_ui(float4 pos : POSITION, float4 color : COLOR) {
 float4 ps_ui(UiVertex i) : SV_Target {
     return i.color;
 }
+
+// ---- ui/shape.rs: rounded boxes, rings, shadows, gradients, images, group restores ----
+// The same whole-number maths as src/ui/shape.rs, line for line, so the card
+// gives the CPU's pixels to the bit; blended like the rectangles above.
+// Each shape is 11 uint4 rows (gpu/ui_shapes.rs): a box, b box, kind/sigma/
+// sides/paint, border widths, color/direction/count, stops or image place,
+// map bases/opacity/clip.
+
+Buffer<uint4> shape_rows : register(t28);
+Buffer<uint> shape_tables : register(t29); // the normal integral (2049), then the curve (1025)
+Buffer<int> shape_maps : register(t30);    // image texel per column and per row (1/256 texel)
+Texture2D<uint4> shape_atlas : register(t31);
+Texture2D<float4> shape_saved : register(t32);
+
+struct ShapeVertex {
+    float4 pos : SV_Position;
+    nointerpolation uint index : INDEX;
+};
+
+ShapeVertex vs_ui_shape(float2 pos : POSITION, uint index : INDEX) {
+    ShapeVertex o;
+    o.pos = float4(pos, 0.0, 1.0);
+    o.index = index;
+    return o;
+}
+
+int shape_isqrt(uint n) {
+    uint r = (uint)sqrt((float)n);
+    [loop] while (r > 0 && r * r > n) { r--; }
+    [loop] while ((r + 1) * (r + 1) <= n) { r++; }
+    return (int)r;
+}
+
+int shape_distance(int4 b, int4 radii, int px, int py) {
+    int qx = abs(2 * px - (b.x + b.z)) - (b.z - b.x);
+    int qy = abs(2 * py - (b.y + b.w)) - (b.w - b.y);
+    bool right = 2 * px >= b.x + b.z;
+    bool down = 2 * py >= b.y + b.w;
+    int r = 2 * (down ? (right ? radii.z : radii.w) : (right ? radii.y : radii.x));
+    int ax = qx + r;
+    int ay = qy + r;
+    uint ox = (uint)clamp(ax, 0, r + 64);
+    uint oy = (uint)clamp(ay, 0, r + 64);
+    return shape_isqrt(ox * ox + oy * oy) + min(max(ax, ay), 0) - r;
+}
+
+int shape_cover(int4 b, int4 radii, int2 p) {
+    return clamp(16 - shape_distance(b, radii, p.x * 16 + 8, p.y * 16 + 8), 0, 32) * 128;
+}
+
+int shape_phi(int v, int s) {
+    v = clamp(v, -4 * s, 4 * s);
+    return (int)shape_tables[clamp(1024 + v * 256 / s, 0, 2048)];
+}
+
+int shape_curve(int r, int hw, int hh, int row) {
+    int d = max(min(hh - r - abs(row), 0), -r);
+    return hw - r + shape_isqrt((uint)(r * r - d * d));
+}
+
+int shape_blurred(int4 b, int4 radii, int sigma, int2 p) {
+    int s = 2 * max(sigma, 1);
+    int px = 2 * (p.x * 16 + 8) - (b.x + b.z);
+    int py = 2 * (p.y * 16 + 8) - (b.y + b.w);
+    int hw = b.z - b.x;
+    int hh = b.w - b.y;
+    int start = clamp(-3 * s, py - hh, py + hh);
+    int end = clamp(3 * s, py - hh, py + hh);
+    int span = end - start;
+    int sum = 0;
+    [loop] for (int i = 0; i < 4; i++) {
+        int at = start + (2 * i + 1) * span / 8;
+        int w = (int)shape_tables[2049 + min(abs(at) * 256 / s, 1024)] * span / (4 * s);
+        int row = py - at;
+        int left = row < 0 ? 2 * radii.x : 2 * radii.w;
+        int right = row < 0 ? 2 * radii.y : 2 * radii.z;
+        int across = shape_phi(px + shape_curve(left, hw, hh, row), s) - shape_phi(px - shape_curve(right, hw, hh, row), s);
+        sum += (across >> 4) * w;
+    }
+    return clamp(sum >> 16, 0, 4096);
+}
+
+uint shape_side(int4 b, int4 widths, int px, int py) {
+    int d[4] = { clamp(py - b.y, 0, 65535), clamp(b.z - px, 0, 65535), clamp(b.w - py, 0, 65535), clamp(px - b.x, 0, 65535) };
+    int w[4] = { widths.x, widths.y, widths.z, widths.w };
+    uint best = 4;
+    [unroll] for (uint i = 0; i < 4; i++) {
+        if (w[i] > 0) {
+            if (best == 4) {
+                best = i;
+            } else if (d[i] * w[best] < d[best] * w[i]) {
+                best = i;
+            }
+        }
+    }
+    return best;
+}
+
+int4 shape_color(uint c) {
+    return int4(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u, c >> 24);
+}
+
+int4 shape_gradient(int4 b, uint base, int2 p) {
+    uint4 head = shape_rows[base + 6];
+    int2 dir = asint(head.yz);
+    int n = (int)head.w;
+    int dx = (2 * (p.x * 16 + 8) - (b.x + b.z)) >> 4;
+    int dy = (2 * (p.y * 16 + 8) - (b.y + b.w)) >> 4;
+    int w = (b.z - b.x) >> 3;
+    int h = (b.w - b.y) >> 3;
+    int len = abs(w * dir.x) + abs(h * dir.y);
+    int q = clamp(dx * dir.x + dy * dir.y + len / 2, 0, max(len, 0));
+    [loop] while (len >= (1 << 23)) { len >>= 1; q >>= 1; }
+    int t = 0;
+    if (len > 0) {
+        t = (((q << 8) / len) << 8) + ((((q << 8) % len) << 8) / len);
+    }
+    int pos[8];
+    int4 col[8];
+    [unroll] for (int k = 0; k < 8; k++) {
+        uint4 r = shape_rows[base + 7 + k / 2];
+        pos[k] = asint((k % 2 == 0) ? r.x : r.z);
+        col[k] = shape_color((k % 2 == 0) ? r.y : r.w);
+    }
+    int lo = 0;
+    int hi = 0;
+    int f = 0;
+    if (t >= pos[n - 1]) {
+        lo = n - 1;
+        hi = n - 1;
+    } else if (t > pos[0]) {
+        int i = n - 2;
+        [loop] for (int j = n - 2; j >= 0; j--) {
+            if (t < pos[j + 1]) { i = j; }
+        }
+        lo = i;
+        hi = i + 1;
+        int width = pos[i + 1] - pos[i];
+        f = width > 0 ? (t - pos[i]) * 256 / max(width, 1) : 256;
+    }
+    int4 a = col[lo];
+    int4 c = col[hi];
+    int4 pa = int4(a.rgb * a.a, a.a);
+    int4 pc = int4(c.rgb * c.a, c.a);
+    int4 m = pa * 256 + (pc - pa) * f;
+    int3 rgb = m.a > 0 ? min((m.rgb + m.a / 2) / max(m.a, 1), 255) : int3(0, 0, 0);
+    return int4(rgb, (m.a + 128) >> 8);
+}
+
+int4 shape_texel(uint4 at, int x, int y) {
+    return (int4)shape_atlas.Load(int3((int)at.x + x, (int)at.y + y, 0));
+}
+
+int4 shape_image(uint base, int2 p) {
+    uint4 at = shape_rows[base + 7];
+    uint4 maps = shape_rows[base + 8];
+    int4 tint = shape_color(shape_rows[base + 6].x);
+    int u = shape_maps[asint(maps.x) + p.x] - 128;
+    int v = shape_maps[asint(maps.y) + p.y] - 128;
+    int w = (int)at.z;
+    int h = (int)at.w;
+    int fx = u & 255;
+    int fy = v & 255;
+    int i0 = clamp(u >> 8, 0, w - 1);
+    int j0 = clamp(v >> 8, 0, h - 1);
+    int i1 = clamp((u >> 8) + 1, 0, w - 1);
+    int j1 = clamp((v >> 8) + 1, 0, h - 1);
+    int4 top = shape_texel(at, i0, j0) * (256 - fx) + shape_texel(at, i1, j0) * fx;
+    int4 bottom = shape_texel(at, i0, j1) * (256 - fx) + shape_texel(at, i1, j1) * fx;
+    int4 o = (top * (256 - fy) + bottom * fy + 32768) >> 16;
+    int a = (o.a * tint.a + 127) / 255;
+    int3 rgb = o.a > 0 ? min((o.rgb * 255 + o.a / 2) / max(o.a, 1), 255) * tint.rgb / 255 : int3(0, 0, 0);
+    return int4(rgb, a);
+}
+
+float4 ps_ui_shape(ShapeVertex i) : SV_Target {
+    int2 p = int2(i.pos.xy);
+    uint base = i.index * 11;
+    int4 a = asint(shape_rows[base]);
+    int4 ar = asint(shape_rows[base + 1]);
+    int4 b = asint(shape_rows[base + 2]);
+    int4 br = asint(shape_rows[base + 3]);
+    uint4 info = shape_rows[base + 4]; // kind, sigma, sides, paint
+    int cov = 0;
+    if (info.x == 0) {
+        cov = shape_cover(a, ar, p);
+    } else if (info.x == 1) {
+        cov = max(shape_cover(a, ar, p) - shape_cover(b, br, p), 0);
+        if (info.z != 15 && ((info.z >> shape_side(a, asint(shape_rows[base + 5]), p.x * 16 + 8, p.y * 16 + 8)) & 1) == 0) {
+            cov = 0;
+        }
+    } else if (info.x == 2) {
+        cov = (shape_blurred(a, ar, (int)info.y, p) * (4096 - shape_cover(b, br, p)) + 2048) >> 12;
+    } else if (info.x == 3) {
+        cov = (shape_cover(b, br, p) * (4096 - shape_blurred(a, ar, (int)info.y, p)) + 2048) >> 12;
+    } else {
+        uint4 g = shape_rows[base + 8];
+        int c = g.w != 0 ? shape_cover(a, ar, p) : 4096;
+        int m = ((int)g.z * c + 2048) >> 12;
+        return float4(shape_saved.Load(int3(p, 0)).rgb, (float)(255 - m) / 255.0);
+    }
+    int4 c;
+    if (info.w == 0) {
+        c = shape_color(shape_rows[base + 6].x);
+    } else if (info.w == 1) {
+        c = shape_gradient(a, base, p);
+    } else {
+        c = shape_image(base, p);
+    }
+    return float4(float3(c.rgb) / 255.0, (float)((c.a * cov + 2048) >> 12) / 255.0);
+}

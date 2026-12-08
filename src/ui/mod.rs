@@ -41,6 +41,11 @@
 //!   up NAME   down NAME   left NAME   right NAME   the button focus goes to (else the nearest)
 //!   press-sound CUE   focus-sound CUE  a button's sounds when pressed and when focus comes to it
 //!   file FILE.png                     an image's file, relative to this file
+//!   radius R | TL TR BR BL            rounded corners (pixels), smooth edges
+//!   border[-top|-right|-bottom|-left] WIDTH R G B [A]   a border inside the edge
+//!   shadow | inner-shadow X Y BLUR SPREAD R G B [A]     a soft shadow outside / inside
+//!   gradient ANGLE, then stop AT R G B [A] lines        a fill of 2 to 8 colors
+//!   opacity N   clip on|off           fade it and its children as one; cut children to its shape
 //! ```
 //!
 //! Every element has a one-word name; its path is `screen/parent/child`,
@@ -84,8 +89,12 @@
 //! or turns; a held key the UI took stays away until let go; a step's
 //! `resize` sets the size; focus by direction, actions, Request), `draw.rs`
 //! (Quad, blend: the 8-bit rectangle rule, paint, Frame: Parts, runs of
-//! panels and of text in element order: fill, text, children; frame,
-//! draw_frame on the CPU), `text_adapter.rs` (the one place UI text meets
+//! panels, text and shapes, saves and restores; draw_frame on the CPU),
+//! `emit.rs` (frame: each element's shadow, fill, inner shadow, border,
+//! text, then children; opacity and clip groups), `look.rs` (the look and
+//! text-style lines: Look, reading and writing them), `shape.rs` (rounded
+//! boxes, rings, blurred shadows, gradients, images and restores in
+//! whole-number maths the card repeats; why each method), `text_adapter.rs` (the one place UI text meets
 //! `text`: fonts read with `font::Font`, `text::layout` at the final px; a
 //! missing or broken font file draws boxes, a built-in no-glyph font stands
 //! in), `help.rs` (`lumel help ui`), `tests.rs` (round trip, every problem
@@ -125,10 +134,13 @@
 
 mod build;
 mod draw;
+mod emit;
 pub mod help;
 mod layout;
+pub mod look;
 mod parse;
 mod props;
+pub mod shape;
 #[cfg(test)]
 mod sound_tests;
 mod state;
@@ -138,7 +150,8 @@ pub mod text_adapter;
 mod write;
 
 pub use build::{across, scene_fingerprint, Ui};
-pub use draw::{blend, draw_frame, frame, paint, Frame, Part, Quad, Text};
+pub use draw::{blend, draw_frame, on_picture, paint, Frame, Part, Quad, Text};
+pub use emit::frame;
 pub use layout::{layout, Laid, Values};
 pub use parse::parse;
 pub use state::{advance, Request, Stepped, UiState};
@@ -406,11 +419,31 @@ pub enum Prop {
     File(String),
     PressSound(String),
     FocusSound(String),
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left.
+    Radius([f32; 4]),
+    /// A border's width and color: on every side (`None`) or one (0 top .. 3 left).
+    Border(Option<usize>, f32, [f32; 4]),
+    Shadow(look::Shadow),
+    InnerShadow(look::Shadow),
+    /// A gradient's angle in degrees (its colors are `stop` lines).
+    Gradient(f32),
+    /// A gradient stop: place 0..1 and color (several lines).
+    Stop(f32, [f32; 4]),
+    Opacity(f32),
+    Clip(bool),
+    Fit(look::Fit),
+    Tint([f32; 4]),
+    Slice([f32; 4]),
+    LineHeight(f32),
+    LetterSpacing(f32),
+    Wrap(bool),
+    MaxLines(f32),
+    Ellipsis(bool),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 30] = [
+    pub const KEYWORDS: [&'static str; 50] = [
         "anchor",
         "width",
         "height",
@@ -428,12 +461,32 @@ impl Prop {
         "align",
         "grow",
         "color",
+        "gradient",
+        "stop",
+        "radius",
+        "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "shadow",
+        "inner-shadow",
+        "opacity",
+        "clip",
         "focus-color",
         "text-color",
         "font",
         "size",
+        "line-height",
+        "letter-spacing",
+        "wrap",
+        "max-lines",
+        "ellipsis",
         "label",
         "file",
+        "fit",
+        "tint",
+        "slice",
         "press",
         "up",
         "down",
@@ -445,39 +498,62 @@ impl Prop {
 
     /// Where this line goes in a saved element (its place in [`Prop::KEYWORDS`]).
     pub fn rank(&self) -> usize {
-        match self {
-            Prop::Anchor { .. } => 0,
-            Prop::Width(_) => 1,
-            Prop::Height(_) => 2,
-            Prop::MinWidth(_) => 3,
-            Prop::MinHeight(_) => 4,
-            Prop::ScaleWidth(_) => 5,
-            Prop::Input(_) => 6,
-            Prop::Pause(_) => 7,
-            Prop::Shown => 8,
-            Prop::Back(_) => 9,
-            Prop::Layout(_) => 10,
-            Prop::Padding(_) => 11,
-            Prop::Gap(_) => 12,
-            Prop::ShareWhole(_) => 13,
-            Prop::Align(_) => 14,
-            Prop::Grow(_) => 15,
-            Prop::Color(_) => 16,
-            Prop::FocusColor(_) => 17,
-            Prop::TextColor(_) => 18,
-            Prop::Font(_) => 19,
-            Prop::Size(_) => 20,
-            Prop::Label(_) => 21,
-            Prop::File(_) => 22,
-            Prop::Press(_) => 23,
-            Prop::Neighbour(side, _) => 24 + *side as usize,
-            Prop::PressSound(_) => 28,
-            Prop::FocusSound(_) => 29,
-        }
+        let word = self.keyword();
+        Prop::KEYWORDS.iter().position(|k| *k == word).expect("every keyword is listed")
     }
 
     pub fn keyword(&self) -> &'static str {
-        Prop::KEYWORDS[self.rank()]
+        match self {
+            Prop::Anchor { .. } => "anchor",
+            Prop::Width(_) => "width",
+            Prop::Height(_) => "height",
+            Prop::MinWidth(_) => "min-width",
+            Prop::MinHeight(_) => "min-height",
+            Prop::ScaleWidth(_) => "scale",
+            Prop::Input(_) => "input",
+            Prop::Pause(_) => "pause",
+            Prop::Shown => "shown",
+            Prop::Back(_) => "back",
+            Prop::Layout(_) => "layout",
+            Prop::Padding(_) => "padding",
+            Prop::Gap(_) => "gap",
+            Prop::ShareWhole(_) => "share",
+            Prop::Align(_) => "align",
+            Prop::Grow(_) => "grow",
+            Prop::Color(_) => "color",
+            Prop::FocusColor(_) => "focus-color",
+            Prop::TextColor(_) => "text-color",
+            Prop::Font(_) => "font",
+            Prop::Size(_) => "size",
+            Prop::Label(_) => "label",
+            Prop::File(_) => "file",
+            Prop::Press(_) => "press",
+            Prop::Neighbour(side, _) => side.name(),
+            Prop::PressSound(_) => "press-sound",
+            Prop::FocusSound(_) => "focus-sound",
+            Prop::Radius(_) => "radius",
+            Prop::Border(None, ..) => "border",
+            Prop::Border(Some(side), ..) => look::SIDES[*side],
+            Prop::Shadow(_) => "shadow",
+            Prop::InnerShadow(_) => "inner-shadow",
+            Prop::Gradient(_) => "gradient",
+            Prop::Stop(..) => "stop",
+            Prop::Opacity(_) => "opacity",
+            Prop::Clip(_) => "clip",
+            Prop::Fit(_) => "fit",
+            Prop::Tint(_) => "tint",
+            Prop::Slice(_) => "slice",
+            Prop::LineHeight(_) => "line-height",
+            Prop::LetterSpacing(_) => "letter-spacing",
+            Prop::Wrap(_) => "wrap",
+            Prop::MaxLines(_) => "max-lines",
+            Prop::Ellipsis(_) => "ellipsis",
+        }
+    }
+
+    /// Lines an element may have several of.
+    pub fn repeats(&self) -> bool {
+        matches!(self, Prop::Press(_) | Prop::Back(_) | Prop::Stop(..))
     }
 
     /// The kinds of element this line may go on.
@@ -503,7 +579,17 @@ impl Prop {
             }
             Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],
             Prop::Label(_) => &[Text, Button],
-            Prop::File(_) => &[Image],
+            Prop::File(_) | Prop::Fit(_) | Prop::Tint(_) | Prop::Slice(_) => &[Image],
+            Prop::Radius(_)
+            | Prop::Border(..)
+            | Prop::Shadow(_)
+            | Prop::InnerShadow(_)
+            | Prop::Gradient(_)
+            | Prop::Stop(..)
+            | Prop::Opacity(_)
+            | Prop::Clip(_) => &[Screen, Panel, Text, Button, Image],
+            Prop::LineHeight(_) | Prop::LetterSpacing(_) => &[Screen, Panel, Text, Button],
+            Prop::Wrap(_) | Prop::MaxLines(_) | Prop::Ellipsis(_) => &[Text, Button],
         }
     }
 }

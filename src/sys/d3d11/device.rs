@@ -108,7 +108,8 @@ impl Device {
             let row = desc.width as usize * texel;
             let needed = (desc.height as usize).saturating_sub(1) * pitch as usize + row;
             let known =
-                [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT, FORMAT_R8_UINT].contains(&desc.format);
+                [FORMAT_R8G8B8A8_UNORM, FORMAT_B8G8R8A8_UNORM, FORMAT_R32_FLOAT, FORMAT_R8_UINT, FORMAT_R8G8B8A8_UINT]
+                    .contains(&desc.format);
             if !known || desc.mip_levels != 1 || desc.array_size != 1 || (pitch as usize) < row || d.len() < needed {
                 return Err(format!("CreateTexture2D: the data doesn't fit a {}x{} texture", desc.width, desc.height));
             }

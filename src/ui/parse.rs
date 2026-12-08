@@ -139,7 +139,7 @@ impl Parser {
                     return Err(bad("wrong_kind", what, format!("it goes on a {}", kinds.join(" or "))));
                 }
                 let twice = element.props.iter().find(|p| p.value.rank() == value.rank());
-                if let (Some(first), false) = (twice, matches!(value, Prop::Press(_) | Prop::Back(_))) {
+                if let (Some(first), false) = (twice, value.repeats()) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", element.path, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }
@@ -268,6 +268,34 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
                 }
                 _ => {}
             }
+        }
+        let stops: Vec<usize> = e.props.iter().filter(|p| matches!(p.value, Prop::Stop(..))).map(|p| p.line).collect();
+        let gradient = e.props.iter().find(|p| matches!(p.value, Prop::Gradient(_)));
+        match (gradient, stops.len()) {
+            (None, 0) => {}
+            (None, _) => found.push((
+                stops[0],
+                bad(
+                    "lonely_stop",
+                    format!("'{}' has stop lines but no gradient line", e.path),
+                    "add gradient ANGLE above them",
+                ),
+                true,
+            )),
+            (Some(g), n) if !(2..=super::shape::STOPS).contains(&n) => found.push((
+                g.line,
+                bad(
+                    "gradient_stops",
+                    format!(
+                        "the gradient of '{}' has {n} stop lines, but it needs 2 to {}",
+                        e.path,
+                        super::shape::STOPS
+                    ),
+                    "write stop AT R G B [A] lines after it, 2 to 8 of them",
+                ),
+                true,
+            )),
+            _ => {}
         }
         let labelled = e.get(|p| if let Prop::Label(l) = p { Some(l.clone()) } else { None }).is_some();
         if e.kind.says() && labelled && font_of(file, e).is_none() {

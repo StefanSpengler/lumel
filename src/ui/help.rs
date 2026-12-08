@@ -114,7 +114,102 @@ pub const ELEMENT: Section = Section {
             "text, button: the text; values in braces (below) are filled in while it runs",
             "label \"Score: {score}\"",
         ),
+        line(
+            "gradient",
+            "gradient ANGLE",
+            "any element: fills it with a gradient instead of color, from its stop lines (0 goes up, 90 right)",
+            "gradient 180",
+        ),
+        line(
+            "stop",
+            "stop AT R G B [A]",
+            "any element: a gradient color at AT (0 to 1 along it); two or more, several lines",
+            "stop 0 0.2 0.3 0.9",
+        ),
+        line(
+            "radius",
+            "radius R | radius TL TR BR BL",
+            "any element: rounded corners in pixels, 0 to 1024, smooth edges (clamped to half its side)",
+            "radius 8",
+        ),
+        line(
+            "border",
+            "border WIDTH R G B [A]",
+            "any element: a border inside its edge on every side, width 0 to 1024",
+            "border 1 1 1 1 0.2",
+        ),
+        line("border-top", "border-top WIDTH R G B [A]", "any element: the top border alone", "border-top 2 1 0.7 0.3"),
+        line(
+            "border-right",
+            "border-right WIDTH R G B [A]",
+            "any element: the right border alone",
+            "border-right 1 0 0 0",
+        ),
+        line(
+            "border-bottom",
+            "border-bottom WIDTH R G B [A]",
+            "any element: the bottom border alone",
+            "border-bottom 1 0 0 0",
+        ),
+        line(
+            "border-left",
+            "border-left WIDTH R G B [A]",
+            "any element: the left border alone",
+            "border-left 4 1 0.7 0.3",
+        ),
+        line(
+            "shadow",
+            "shadow X Y BLUR SPREAD R G B [A]",
+            "any element: a soft shadow outside it, moved X right and Y down, blur 0 to 400",
+            "shadow 0 2 8 0 0 0 0 0.35",
+        ),
+        line(
+            "inner-shadow",
+            "inner-shadow X Y BLUR SPREAD R G B [A]",
+            "any element: a soft shadow inside its edge",
+            "inner-shadow 0 1 4 0 0 0 0 0.5",
+        ),
+        line("opacity", "opacity N", "any element: 0 to 1, it and its children fade as one (default 1)", "opacity 0.5"),
+        line(
+            "clip",
+            "clip on|off",
+            "any element: its children are cut to its shape, rounded corners too (default off)",
+            "clip on",
+        ),
+        line(
+            "line-height",
+            "line-height PX",
+            "screen, panel, text, button: room per line of text at 1920x1080 (children inherit it)",
+            "line-height 18",
+        ),
+        line(
+            "letter-spacing",
+            "letter-spacing PX",
+            "screen, panel, text, button: room added after each letter, -100 to 100 (children inherit it)",
+            "letter-spacing 1",
+        ),
+        line("wrap", "wrap on|off", "text, button: lines break to fit its width (default off)", "wrap on"),
+        line("max-lines", "max-lines N", "text, button: at most N lines, 1 to 1000; the rest is cut", "max-lines 2"),
+        line(
+            "ellipsis",
+            "ellipsis on|off",
+            "text, button: text that is cut ends with ... (default off)",
+            "ellipsis on",
+        ),
         line("file", "file FILE.png", "image: its file, relative to this file", "file logo.png"),
+        line(
+            "fit",
+            "fit stretch|contain|cover|center",
+            "image: how it fills the element (default stretch)",
+            "fit cover",
+        ),
+        line("tint", "tint R G B [A]", "image: its pixels times this color (default 1 1 1)", "tint 1 0.8 0.6"),
+        line(
+            "slice",
+            "slice N | slice V H | slice T R B L",
+            "image: edges in image pixels that keep their size when it stretches (9-slice)",
+            "slice 12",
+        ),
         line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
         line("up", "up NAME|PATH", "button: the button focus goes to on up (default: the nearest)", "up play"),
         line("down", "down NAME|PATH", "button: the button focus goes to on down", "down play"),
@@ -232,7 +327,9 @@ mod tests {
         let mut file = arms(include_str!("parse.rs"), "content");
         file.extend(Kind::ALL.map(|k| k.name().to_string()));
         same_words("file lines", &keys(&FILE), &file);
-        same_words("element lines", &keys(&ELEMENT), &arms(include_str!("props.rs"), "property"));
+        let mut element = arms(include_str!("props.rs"), "property");
+        element.extend(arms(include_str!("look.rs"), "look"));
+        same_words("element lines", &keys(&ELEMENT), &element);
         same_words("element keywords", &keys(&ELEMENT), &strings(&Prop::KEYWORDS));
         same_words("actions", &keys(&ACTIONS), &arms(include_str!("props.rs"), "action"));
         let mut values = strings(&crate::ui::VALUES);
@@ -265,7 +362,13 @@ mod tests {
             })
         };
         for l in ELEMENT.lines.iter().chain(VALUES.lines) {
-            assert!(on_some_kind(l.example), "{} reads on no kind of element", l.example);
+            // A gradient and its stops only read together.
+            let example = match l.key {
+                "gradient" => format!("{}\nstop 0 0 0 0\nstop 1 1 1 1", l.example),
+                "stop" => format!("gradient 90\nstop 1 1 1 1\n{}", l.example),
+                _ => l.example.to_string(),
+            };
+            assert!(on_some_kind(&example), "{} reads on no kind of element", l.example);
         }
         for l in ACTIONS.lines {
             assert!(on_some_kind(&format!("press {}", l.example)), "press {} doesn't read", l.example);

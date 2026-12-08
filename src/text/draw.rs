@@ -25,12 +25,15 @@ pub struct TextDraw<'a> {
     pub y: i32,
     pub color: u32,
     pub alpha: u8,
+    /// Only pixels inside this rectangle (x0, y0, x1, y1) are drawn: glyph
+    /// quads are cut to it before either renderer sees them.
+    pub clip: Option<[i32; 4]>,
 }
 
 impl<'a> TextDraw<'a> {
     /// Solid text of `color` with its block's top-left at (`x`, `y`).
     pub fn new(layout: &'a Layout, x: i32, y: i32, color: u32) -> Self {
-        TextDraw { layout, x, y, color, alpha: 255 }
+        TextDraw { layout, x, y, color, alpha: 255, clip: None }
     }
 }
 
@@ -62,7 +65,7 @@ pub fn quads(glyphs: &mut Glyphs, items: &[TextDraw]) -> Vec<Quad> {
             if e.width == 0 {
                 continue;
             }
-            out.push(Quad {
+            let q = Quad {
                 item,
                 atlas,
                 x: d.x.saturating_add(g.x + e.left),
@@ -71,10 +74,31 @@ pub fn quads(glyphs: &mut Glyphs, items: &[TextDraw]) -> Vec<Quad> {
                 height: e.height,
                 atlas_x: e.x,
                 atlas_y: e.y,
-            });
+            };
+            match d.clip {
+                None => out.push(q),
+                Some(c) => out.extend(cut(q, c)),
+            }
         }
     }
     out
+}
+
+/// The part of `q` inside rectangle `c` (x0, y0, x1, y1), reading the same atlas texels.
+fn cut(q: Quad, c: [i32; 4]) -> Option<Quad> {
+    let x0 = (q.x as i64).max(c[0] as i64);
+    let y0 = (q.y as i64).max(c[1] as i64);
+    let x1 = (q.x as i64 + q.width as i64).min(c[2] as i64);
+    let y1 = (q.y as i64 + q.height as i64).min(c[3] as i64);
+    (x0 < x1 && y0 < y1).then(|| Quad {
+        x: x0 as i32,
+        y: y0 as i32,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+        atlas_x: q.atlas_x + (x0 - q.x as i64) as u32,
+        atlas_y: q.atlas_y + (y0 - q.y as i64) as u32,
+        ..q
+    })
 }
 
 /// The part of `quad` on a `width` x `height` picture: (x0, y0, x1, y1), or None.

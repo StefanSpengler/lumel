@@ -107,6 +107,7 @@ fn prop_text(p: &Prop) -> String {
         | Prop::PressSound(name)
         | Prop::FocusSound(name) => name.clone(),
         Prop::Label(text) => format!("\"{text}\""),
+        other => super::look::text(other).expect("every other line is a look line"),
     };
     format!("{} {rest}", p.keyword())
 }

@@ -42,6 +42,8 @@ pub struct Laid {
     pub text_at: (i32, i32),
     /// Its screen is shown.
     pub visible: bool,
+    /// Picture pixels per 1920x1080 pixel (its screen's factor).
+    pub scale: f32,
 }
 
 /// The `{fps}` sizes are measured with: room for three digits.
@@ -189,6 +191,7 @@ impl Pass<'_> {
         let [t, r, b, l] = node.padding;
         let pixels = [self.px(rect[0]), self.px(rect[1]), self.px(rect[2]), self.px(rect[3])];
         out[i].rect = pixels;
+        out[i].scale = self.f;
         if let Some((text, px, (tw, th))) = self.text(node, false) {
             let inner =
                 [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];

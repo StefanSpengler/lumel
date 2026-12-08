@@ -99,6 +99,9 @@
 //! - `timer.rs`: GPU timestamps per pass -> PassTimes
 //! - `ui.rs`: draw_ui: a ui::Frame's parts in order, panels as alpha-blended
 //!   rectangles (vs_ui/ps_ui) and text through draw_text: the same pixels as the CPU
+//! - `ui_shapes.rs`: GpuShapes: the UI's rounded boxes, rings, shadows,
+//!   gradients and images (vs_ui_shape/ps_ui_shape, t28-t32), and group saves
+//!   and restores: `ui::shape`'s whole-number maths, to the bit
 //!
 //! # When it goes wrong
 //!
@@ -130,6 +133,7 @@ mod textures;
 mod timer;
 mod tone;
 mod ui;
+mod ui_shapes;
 
 use crate::camera::Camera;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
@@ -176,6 +180,8 @@ pub struct GpuRenderer {
     upload: Option<(Texture2d, ShaderView, u32, u32)>,
     /// Made the first time text is drawn.
     text: Option<text::GpuText>,
+    /// Made the first time the UI draws a shape or a group (`ui_shapes.rs`).
+    shapes: Option<ui_shapes::GpuShapes>,
     adapter: String,
     software: bool,
     /// Point lights and spotlights: where they are and each view's lists (`lights.rs`).
@@ -238,6 +244,7 @@ impl GpuRenderer {
             ui: None,
             upload: None,
             text: None,
+            shapes: None,
             lights: lights::ViewLights::default(),
             spots: None,
             tone: tone::GpuTone::new(&device)?,
@@ -748,6 +755,7 @@ impl GpuRenderer {
                     let items: Vec<crate::text::TextDraw> = texts.iter().map(crate::ui::Text::draw).collect();
                     self.draw_text(glyphs, &items)?;
                 }
+                other => self.draw_ui_part(other, &frame.atlas)?,
             }
         }
         Ok(())
