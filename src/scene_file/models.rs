@@ -11,12 +11,14 @@
 //! `broken_model` with the reason and where in the file (JSON path or byte),
 //! and warnings `model_ignores` (what Lumel draws without), `model_image` (an
 //! image that shows the magenta checker), `model_flat_normals` (made flat
-//! normals) and `model_heavy` (past [`HEAVY`] triangles).
+//! normals), `model_heavy` (past [`HEAVY`] triangles) and
+//! `too_many_texture_sizes` (a model image past the card's image sizes).
 
-use super::{Problem, Property, SceneFile, Shape};
+use super::{Problem, Property, SceneFile, SceneFileTextures, Shape};
 use crate::gltf;
 use crate::math::Vec3;
 use crate::mesh::Mesh;
+use crate::render::sample::{arrays, usable, MAX_ARRAYS};
 use crate::scene::{Material, MeshId, Scene};
 use crate::texture::Texture;
 use std::path::Path;
@@ -57,10 +59,13 @@ pub(super) fn is_gltf_shape(shape: Option<&Shape>) -> bool {
     matches!(shape, Some(Shape::Model(path)) if gltf::is_gltf(path))
 }
 
-/// The problems of every model the scene uses, each at the first line naming it.
-pub(super) fn problems(scene_file: &SceneFile, dir: &Path) -> Vec<Problem> {
+/// The problems of every model the scene uses, each at the first line naming
+/// it. `textures` are the scene file's own images, which the card holds first.
+pub(super) fn problems(scene_file: &SceneFile, dir: &Path, textures: &SceneFileTextures) -> Vec<Problem> {
     let mut seen: Vec<&str> = Vec::new();
     let mut found = Vec::new();
+    // Each model image that decoded: the line, the model and image names, the image.
+    let mut images: Vec<(usize, &str, String, Texture)> = Vec::new();
     for p in scene_file.objects.iter().flat_map(|o| &o.properties) {
         let Property::Shape(Shape::Model(path)) = &p.value else { continue };
         if seen.contains(&path.as_str()) {
@@ -106,6 +111,52 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &Path) -> Vec<Problem> {
             let what = format!("model {path} has {triangles} triangles; every copy costs that much to draw");
             say("model_heavy", what, "use a lighter version (decimate it in the modelling tool)", false);
         }
+        let decoded = model.images.into_iter().filter_map(|i| Some((p.line, path.as_str(), i.name, i.texture.ok()?)));
+        images.extend(decoded);
+    }
+    // In the order `add` puts them in `Scene::textures`: after the scene file's.
+    let empty = Texture { mips: Vec::new() };
+    let own = textures.images.iter().map(|i| i.texture.as_ref().unwrap_or(&empty));
+    let (places, _) = arrays(own.chain(images.iter().map(|i| &i.3)));
+    let first = textures.images.len();
+    for (k, (line, path, name, image)) in images.iter().enumerate() {
+        if places[first + k].is_some() || !usable(image) {
+            continue;
+        }
+        found.push(Problem {
+            line: *line,
+            kind: "too_many_texture_sizes",
+            what: format!(
+                "model {path} image {name} is one image size more than the {MAX_ARRAYS} the graphics card holds, \
+                 so it shows a magenta and black checker"
+            ),
+            fix: "give it the width and height of another image of the scene".into(),
+            error: false,
+        });
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::read;
+
+    #[test]
+    fn a_model_image_past_the_cards_image_sizes_is_a_warning() {
+        let dir = std::env::temp_dir().join(format!("lumel-model-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 16 scene images of 16 sizes fill the card's arrays; the model's 4x4 image is a 17th size.
+        let mut scene = String::from("lumel scene 1\nobject ship\n  shape model ship.glb\n");
+        for i in 0..16u32 {
+            let png = crate::png::encode_rgba(i + 1, 1, &vec![[255; 4]; i as usize + 1]);
+            std::fs::write(dir.join(format!("t{i}.png")), png).unwrap();
+            scene.push_str(&format!("object box {i}\n  shape box\n  texture t{i}.png\n"));
+        }
+        std::fs::write(dir.join("ship.glb"), crate::gltf::tests::textured_cube().glb()).unwrap();
+        std::fs::write(dir.join("sizes.scene"), scene).unwrap();
+        let (_, problems) = read(dir.join("sizes.scene").to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let found = problems.iter().find(|p| p.kind == "too_many_texture_sizes");
+        assert!(found.is_some_and(|p| p.line == 3 && p.what.contains("model ship.glb")), "{problems:?}");
+    }
 }

@@ -8,7 +8,7 @@
 //! kept, so they alone make the model's box. [`MAX_TRIANGLES`] caps the whole
 //! model before anything is allocated for it.
 
-use super::accessor::{floats, indices, Allow};
+use super::accessor::{indices, Allow, Reads};
 use super::fields::{index, list, object, uint, Notes};
 use super::json::Json;
 use super::looks::Look;
@@ -51,6 +51,8 @@ pub fn parts(
     }
     let mut parts: Vec<(usize, bool, Part)> = Vec::new();
     let (mut triangles, mut flat) = (0usize, 0usize);
+    let mut reads = Reads::new(root, data);
+    let mut floats = |a: usize, widths: &[(&str, usize)], allow: Allow| reads.get(a, widths, allow);
     for p in placed {
         let mpath = format!("meshes[{}]", p.mesh);
         let prims = meshes[p.mesh].get("primitives").and_then(Json::items);
@@ -62,7 +64,7 @@ pub fn parts(
             let accessors = list(root, "accessors")?.len();
             let attr = |name: &str| index(attributes, name, &apath, accessors, "accessor");
             let position = attr("POSITION")?.ok_or(format!("{apath}.POSITION: is missing"))?;
-            let (positions, _) = floats(root, data, position, &[("VEC3", 3)], exact)?;
+            let positions = floats(position, &[("VEC3", 3)], exact)?;
             let count = positions.len() / 3;
             let material = index(prim, "material", &path, looks.len() - 1, "material")?;
             let look_index = material.unwrap_or(looks.len() - 1);
@@ -72,7 +74,7 @@ pub fn parts(
                 false => Err(format!("{apath}.{what}: has {n} elements but POSITION has {count}")),
             };
             let normals = match attr("NORMAL")? {
-                Some(a) => Some(floats(root, data, a, &[("VEC3", 3)], exact)?.0),
+                Some(a) => Some(floats(a, &[("VEC3", 3)], exact)?),
                 None => None,
             };
             if let Some(n) = &normals {
@@ -80,7 +82,7 @@ pub fn parts(
             }
             let uv_name = set.map(|s| format!("TEXCOORD_{s}"));
             let texcoords = match uv_name.as_deref().map(attr).transpose()?.flatten() {
-                Some(a) => Some(floats(root, data, a, &[("VEC2", 2)], uvs)?.0),
+                Some(a) => Some(floats(a, &[("VEC2", 2)], uvs)?),
                 None => None,
             };
             if let (Some(t), Some(name)) = (&texcoords, &uv_name) {
@@ -111,8 +113,13 @@ pub fn parts(
                     parts.len() - 1
                 }
             };
-            let source = Source { positions: &positions, normals: normals.as_deref(), uvs: texcoords.as_deref() };
-            add(&mut parts[at].2.mesh, &source, &tris, &p.transform);
+            let source = Source {
+                positions: &positions,
+                normals: normals.as_ref().map(|n| n.as_slice()),
+                uvs: texcoords.as_ref().map(|t| t.as_slice()),
+            };
+            add(&mut parts[at].2.mesh, &source, &tris, &p.transform)
+                .map_err(|e| format!("nodes[{}]: {e} once its transform (and its parents') places {mpath}", p.node))?;
         }
     }
     let mut out: Vec<Part> = parts.into_iter().map(|(_, _, part)| part).collect();
@@ -187,8 +194,11 @@ struct Source<'a> {
     uvs: Option<&'a [f32]>,
 }
 
-/// Adds the triangles `tris` of `source` to `mesh`, placed by `m`.
-fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) {
+/// Adds the triangles `tris` of `source` to `mesh`, placed by `m`. Each
+/// node's numbers are finite, but their product or a placed vertex (or its
+/// normal) can still overflow: that is an error, not an infinite vertex.
+fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) -> Result<(), String> {
+    let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
     let normal_matrix = m.normal_matrix();
     let determinant = {
         let a = &m.m;
@@ -209,6 +219,9 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) {
         let t = if determinant < 0.0 { [t[0], t[2], t[1]] } else { *t };
         let corners = t.map(at);
         let face = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize();
+        if !corners.iter().all(|&c| finite(c)) || !finite(face) {
+            return Err("a vertex is not a finite number (too far or too big)".into());
+        }
         let mut out = [0u32; 3];
         for (k, &i) in t.iter().enumerate() {
             let shared = s.normals.map(|_| kept[i as usize]).filter(|&v| v != u32::MAX);
@@ -219,7 +232,7 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) {
                         Some(n) => {
                             let n = Vec3::new(n[i as usize * 3], n[i as usize * 3 + 1], n[i as usize * 3 + 2]);
                             let turned = normal_matrix.mul_vec(n).normalize();
-                            if turned == Vec3::ZERO {
+                            if turned == Vec3::ZERO || !finite(turned) {
                                 face
                             } else {
                                 turned
@@ -241,6 +254,7 @@ fn add(mesh: &mut Mesh, s: &Source, tris: &[[u32; 3]], m: &Mat4) {
         }
         mesh.triangles.push(out);
     }
+    Ok(())
 }
 
 /// Adds a back copy of every triangle (reversed, normals flipped) for a double-sided material.

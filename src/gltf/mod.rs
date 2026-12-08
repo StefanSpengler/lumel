@@ -13,7 +13,8 @@
 //! transforms), `looks.rs` (materials, textures, images; how metallic and
 //! roughness map to Lumel's highlight), `primitives.rs` (triangles, normals,
 //! winding, parts), and tests: `tests.rs` with `writer.rs` (models made in
-//! code), `fuzz.rs` (mutated bytes).
+//! code), `fuzz.rs` (mutated bytes), `hostile.rs` (overflowing transforms,
+//! huge key counts, accessors used many times, buffer totals).
 //!
 //! Supported: triangles, strips and fans; indexed or not; POSITION, NORMAL
 //! (flat normals made when missing) and the base color's TEXCOORD_n; base
@@ -29,8 +30,8 @@
 //! Every problem is an `Err` naming its JSON path (`accessors[2].count: ...`)
 //! or byte offset (`JSON byte 41: ...`, `GLB byte 24: ...`), never a panic:
 //! ranges are checked in whole numbers before reading, buffers, accessors and
-//! triangles are capped, node graphs must be trees, and JSON nesting is
-//! limited. `fuzz.rs` holds this up against thousands of mutated files.
+//! triangles are capped, each accessor is decoded once, placed vertices must
+//! stay finite, node graphs must be trees, and JSON nesting is limited. `fuzz.rs` holds this up against thousands of mutated files.
 
 mod accessor;
 mod data;
@@ -40,12 +41,14 @@ mod fields;
 #[cfg(test)]
 mod fuzz;
 mod glb;
+#[cfg(test)]
+mod hostile;
 mod json;
 mod looks;
 mod nodes;
 mod primitives;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 pub mod writer;
 

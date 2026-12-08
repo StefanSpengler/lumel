@@ -744,7 +744,7 @@ pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFil
             });
         }
         problems.extend(sounds::problems(&scene_file, dir));
-        problems.extend(models::problems(&scene_file, dir));
+        problems.extend(models::problems(&scene_file, dir, &images));
         problems.extend(walk::problems(&scene_file, dir, &images));
         problems.sort_by_key(|p| p.line);
     }

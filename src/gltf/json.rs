@@ -113,6 +113,8 @@ impl Reader<'_> {
     fn object(&mut self, depth: usize) -> Result<Json, String> {
         self.at += 1;
         let mut fields: Vec<(String, Json)> = Vec::new();
+        // A set, so an object with very many keys is checked in linear time.
+        let mut keys = std::collections::HashSet::new();
         self.space();
         if self.peek() == Some(b'}') {
             self.at += 1;
@@ -125,7 +127,7 @@ impl Reader<'_> {
                 return Err(self.error("expected a key in quotes"));
             }
             let key = self.string()?;
-            if fields.iter().any(|(k, _)| *k == key) {
+            if !keys.insert(key.clone()) {
                 return Err(format!("JSON byte {start}: the key \"{key}\" is there twice in one object"));
             }
             self.expect(b':')?;

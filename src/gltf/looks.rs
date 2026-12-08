@@ -168,7 +168,7 @@ fn image(img: &Json, i: usize, data: &Data, dir: Option<&Path>) -> Result<ModelI
         None => path.clone(),
     };
     let bytes = match (uri, index(img, "bufferView", &path, data.views.len(), "bufferView")?) {
-        (Some(uri), None) => uri_bytes(uri, dir, &path),
+        (Some(uri), None) => uri_bytes(uri, dir, &path, super::data::MAX_BUFFER),
         (None, Some(view)) => Ok(data.bytes(view).to_vec()),
         _ => return Err(format!("{path}: needs exactly one of uri and bufferView")),
     };

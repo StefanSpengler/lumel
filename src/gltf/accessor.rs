@@ -8,6 +8,8 @@
 use super::data::Data;
 use super::fields::{at, list, needed_index, needed_uint, object, string, uint};
 use super::json::Json;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// The most elements one accessor may have.
 pub const MAX_ELEMENTS: u64 = 1 << 24;
@@ -107,6 +109,45 @@ fn header(a: &Json, path: &str, widths: &[(&str, usize)]) -> Result<Header, Stri
         return Err(format!("{}: can't be true for {code}", at(path, "normalized")));
     }
     Ok(Header { kind, normalized, count: count as usize, width })
+}
+
+/// The most numbers (floats) all of a model's vertex accessors may decode to
+/// together: 256 MiB, room for about 8 million vertices with normals and UVs.
+const MAX_NUMBERS: usize = 1 << 26;
+
+/// Vertex accessors read through [`floats`], each decoded once however many
+/// primitives and nodes use it, and all of them together under [`MAX_NUMBERS`].
+pub struct Reads<'a> {
+    root: &'a Json,
+    data: &'a Data<'a>,
+    done: HashMap<(usize, usize), Rc<Vec<f32>>>,
+    numbers: usize,
+}
+
+impl<'a> Reads<'a> {
+    pub fn new(root: &'a Json, data: &'a Data<'a>) -> Reads<'a> {
+        Reads { root, data, done: HashMap::new(), numbers: 0 }
+    }
+
+    /// [`floats`] of accessor `a`, from the earlier read if there was one.
+    pub fn get(&mut self, a: usize, widths: &[(&str, usize)], allow: Allow) -> Result<Rc<Vec<f32>>, String> {
+        let key = (a, widths[0].1);
+        if let Some(done) = self.done.get(&key) {
+            return Ok(done.clone());
+        }
+        // Counted from `count` before decoding, so nothing past the cap is allocated.
+        let count = list(self.root, "accessors")?[a].get("count").and_then(|c| match c {
+            Json::Num(n) if *n >= 0.0 => Some(*n as usize),
+            _ => None,
+        });
+        self.numbers = self.numbers.saturating_add(count.unwrap_or(0).saturating_mul(widths[0].1));
+        if self.numbers > MAX_NUMBERS {
+            return Err(format!("accessors[{a}]: reading it takes the model past {MAX_NUMBERS} vertex numbers"));
+        }
+        let values = Rc::new(floats(self.root, self.data, a, widths, allow)?.0);
+        self.done.insert(key, values.clone());
+        Ok(values)
+    }
 }
 
 /// Reads accessor `index` as floats, `width` per element, for an attribute

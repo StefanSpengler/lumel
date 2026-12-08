@@ -3,7 +3,8 @@
 //! first buffer, without a `uri`), a `data:` URI (base64), or a file next to
 //! the model (a relative URI, percent-decoded, §3.2). Files are read only up
 //! to the declared `byteLength`, which is capped, so a hostile file can't make
-//! the loader read or hold more than [`MAX_BUFFER`] per buffer.
+//! the loader read or hold more than [`MAX_BUFFER`] per buffer or
+//! [`MAX_BUFFER_TOTAL`] for all of them.
 
 use super::fields::{list, needed_index, needed_uint, string, uint};
 use super::json::Json;
@@ -13,6 +14,8 @@ use std::path::Path;
 
 /// The largest buffer or external image read, in bytes.
 pub const MAX_BUFFER: u64 = 512 << 20;
+/// The most bytes all of a model's buffers may hold together.
+pub const MAX_BUFFER_TOTAL: u64 = 1 << 30;
 
 /// A view: a byte range of one buffer, and its stride for vertex data.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,16 +44,27 @@ impl Data<'_> {
 /// Reads the `buffers` and `bufferViews` of `root`. `bin` is the .glb's BIN
 /// chunk, `dir` the folder external files are relative to (`None`: refuse them).
 pub fn load<'a>(root: &Json, bin: Option<&'a [u8]>, dir: Option<&Path>) -> Result<Data<'a>, String> {
-    let mut buffers = Vec::new();
+    // Every length is checked, and their sum, before any buffer is read.
+    let mut total = 0u64;
     for (i, b) in list(root, "buffers")?.iter().enumerate() {
         let path = format!("buffers[{i}]");
         let length = needed_uint(b, "byteLength", &path)?;
         if length == 0 || length > MAX_BUFFER {
             return Err(format!("{path}.byteLength: {length} must be from 1 to {MAX_BUFFER}"));
         }
-        let length = length as usize;
+        total += length;
+        if total > MAX_BUFFER_TOTAL {
+            return Err(format!(
+                "{path}: all buffers together are more than the {MAX_BUFFER_TOTAL} bytes a model may have"
+            ));
+        }
+    }
+    let mut buffers = Vec::new();
+    for (i, b) in list(root, "buffers")?.iter().enumerate() {
+        let path = format!("buffers[{i}]");
+        let length = needed_uint(b, "byteLength", &path)? as usize;
         let bytes: Cow<[u8]> = match (string(b, "uri", &path)?, bin) {
-            (Some(uri), _) => Cow::Owned(uri_bytes(uri, dir, &path)?),
+            (Some(uri), _) => Cow::Owned(uri_bytes(uri, dir, &path, length as u64)?),
             // §4.4.3.2: only the first buffer may be the BIN chunk, which may be up to 3 bytes longer (padding).
             (None, Some(bin)) if i == 0 => Cow::Borrowed(bin),
             (None, _) => {
@@ -91,8 +105,9 @@ pub fn load<'a>(root: &Json, bin: Option<&'a [u8]>, dir: Option<&Path>) -> Resul
     Ok(Data { buffers, views })
 }
 
-/// The bytes a URI names: a `data:` URI's base64, or a file relative to `dir`.
-pub fn uri_bytes(uri: &str, dir: Option<&Path>, path: &str) -> Result<Vec<u8>, String> {
+/// The bytes a URI names: a `data:` URI's base64, or the first `limit`
+/// bytes of a file relative to `dir`.
+pub fn uri_bytes(uri: &str, dir: Option<&Path>, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     if let Some(rest) = uri.strip_prefix("data:") {
         let (_, data) = rest.split_once(";base64,").ok_or(format!("{path}.uri: a data URI must be base64"))?;
         return base64(data).map_err(|e| format!("{path}.uri: {e}"));
@@ -107,7 +122,7 @@ pub fn uri_bytes(uri: &str, dir: Option<&Path>, path: &str) -> Result<Vec<u8>, S
     let file = dir.join(&name);
     let cant = |e: std::io::Error| format!("{path}.uri: can't read {}: {e}", file.display());
     let mut out = Vec::new();
-    std::fs::File::open(&file).map_err(cant)?.take(MAX_BUFFER).read_to_end(&mut out).map_err(cant)?;
+    std::fs::File::open(&file).map_err(cant)?.take(limit.min(MAX_BUFFER)).read_to_end(&mut out).map_err(cant)?;
     Ok(out)
 }
 
