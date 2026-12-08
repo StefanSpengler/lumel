@@ -16,6 +16,7 @@
 //! walk-state VX VY VZ ground|air COYOTE BUFFER held|free ON|- PX PY PZ SX SY SZ|-
 //!                               the walking body's exact state (recordings made while walking)
 //! ui-size W H                   the window was resized on the next frame (recordings write it)
+//! ui-dpi N                      the screen's dots per inch from the next frame (recordings write it)
 //! view NAME                     start in this view: lit depth normals shadow objects (optional, at the top)
 //! shadows on|off                also antialias on|off and boxes on|off (optional, at the top)
 //! wait N                        nothing held for N frames
@@ -272,6 +273,13 @@ impl Script {
                     pending.resize = Some([n(w)?, n(h)?]);
                     last_press_line = Some(number);
                 }
+                "ui-dpi" => {
+                    let n = one("dots per inch, like ui-dpi 144")?;
+                    let (lo, hi) = crate::ui::DPIS;
+                    let dpi = n.parse::<u16>().ok().filter(|d| (lo..=hi).contains(d));
+                    pending.dpi = Some(dpi.ok_or_else(|| at(format!("ui-dpi needs {lo} to {hi} dots per inch, got '{n}'")))?);
+                    last_press_line = Some(number);
+                }
                 "click" => {
                     let path = one("one element path, like menu/play")?;
                     script.clicks.push((script.steps.len(), path.to_string()));
@@ -337,6 +345,7 @@ impl Script {
                             ui: once.ui,
                             pointer: once.pointer,
                             resize: once.resize,
+                            dpi: once.dpi,
                             bound_down: once.bound_down,
                             bound_up: once.bound_up,
                             wheel: once.wheel,
@@ -349,7 +358,7 @@ impl Script {
                 }
                 other => {
                     return Err(at(format!(
-                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, use-camera, expect, \
+                    "unknown command '{other}' (wait, hold, turn, press, mouse, click, ui-size, ui-dpi, use-camera, expect, \
                          world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
                          ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move, \
                          load-scene, restart-scene)"

@@ -70,9 +70,10 @@ pub const ELEMENT: Section = Section {
         line("min-height", "min-height H", "any element: at least this tall", "min-height 60"),
         line(
             "scale",
-            "scale height|width|fixed",
-            "screen: which side of 1920x1080 it follows (default height), or fixed: its pixels are the picture's; \
-             every one times the ui-scale setting",
+            "scale height|width|fixed|dpi",
+            "screen: which side of 1920x1080 it follows (default height); fixed: its pixels are the picture's; \
+             dpi: the system's display scale (the screen's dots per inch over 96); every one times the ui-scale \
+             setting",
             "scale width",
         ),
         line(

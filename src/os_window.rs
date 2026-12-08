@@ -24,6 +24,8 @@ pub enum Event {
     Wheel { delta: i32 },
     /// The client area's new size; zero when minimized.
     Resized { width: usize, height: usize, minimized: bool },
+    /// The window moved to a screen with another display scale: its dots per inch (96 is 100%).
+    Dpi { dpi: u16 },
     /// The X button or Alt+F4. The window stays open until the app drops it.
     Close,
     /// Another window took the keyboard: held keys no longer report going up.
@@ -54,6 +56,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             height: high.max(0) as usize,
             minimized: wparam == SIZE_MINIMIZED,
         }),
+        WM_DPICHANGED => Some(Event::Dpi { dpi: (wparam & 0xffff) as u16 }),
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             Some(Event::Key { code: wparam as u32, down: true, repeat: lparam & (1 << 30) != 0 })
         }
@@ -214,6 +217,11 @@ impl Window {
         let mut r = Rect::default();
         unsafe { GetClientRect(self.hwnd, &mut r) };
         ((r.right - r.left).max(0) as usize, (r.bottom - r.top).max(0) as usize)
+    }
+
+    /// The dots per inch of the screen the window is on (96 is 100%).
+    pub fn dpi(&self) -> u16 {
+        unsafe { GetDpiForWindow(self.hwnd) as u16 }
     }
 
     pub fn minimized(&self) -> bool {

@@ -100,6 +100,7 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
             Scale::Height => h / AUTHORED.1,
             Scale::Width => w / AUTHORED.0,
             Scale::Fixed => 1.0,
+            Scale::Dpi => state.dpi as f32 / 96.0,
         };
         let f = follows * state.ui_scale as f32 / 100.0;
         let text_scale = state.text_size as f32 / 100.0;
@@ -595,6 +596,15 @@ mod tests {
         state.ui_scale = 150;
         let laid = layout(&ui, &state, (1280, 720), &Values::default());
         assert_eq!(laid[0].rect, [0, 0, 300, 150]);
+        // Dpi: the screen's dots per inch over 96, at any picture size; ui-scale on top.
+        let dpi = "lumel ui 1\nscreen s\n  anchor top-left\n  width 200\n  height 100\n  scale dpi\n";
+        let (ui, laid) = lay(dpi, (1280, 720));
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 200, 100], "96 dpi: picture pixels");
+        let mut state = UiState::start(&ui);
+        state.dpi = 144;
+        assert_eq!(layout(&ui, &state, (1280, 720), &Values::default())[0].rect, [0, 0, 300, 150]);
+        state.ui_scale = 50;
+        assert_eq!(layout(&ui, &state, (3840, 2160), &Values::default())[0].rect, [0, 0, 150, 75]);
     }
 
     #[test]

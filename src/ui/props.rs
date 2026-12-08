@@ -25,7 +25,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
             "anchor POINT or anchor POINT X Y (POINT: top-left, top, top-right, left, center, right, \
                      bottom-left, bottom, bottom-right)"
         }
-        "scale" => "scale height, scale width or scale fixed",
+        "scale" => "scale height, scale width, scale fixed or scale dpi",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
         "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
@@ -127,7 +127,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         }
         "scale" => Prop::Scale(pick(
             one()?,
-            &[("height", Scale::Height), ("width", Scale::Width), ("fixed", Scale::Fixed)],
+            &[("height", Scale::Height), ("width", Scale::Width), ("fixed", Scale::Fixed), ("dpi", Scale::Dpi)],
             keyword,
         )?),
         "input" => Prop::Input(pick(

@@ -81,6 +81,12 @@ pub const FRAMES: Section = Section {
             "ui-size 1920 1080",
         ),
         line(
+            "ui-dpi",
+            "ui-dpi N",
+            "the screen's dots per inch are N from the next frame (96 is 100%; scale dpi screens follow; recordings write it)",
+            "ui-dpi 144",
+        ),
+        line(
             "use-camera",
             "use-camera NAME",
             "the scene's camera NAME goes live at the next frame (blending as the scene says)",

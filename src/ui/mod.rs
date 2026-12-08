@@ -17,7 +17,7 @@
 //!   anchor POINT [X Y]                top-left top top-right left center right bottom-left bottom
 //!                                     bottom-right, moved X right and Y down (default: center)
 //!   width W   height H                its size (default: what its children need, like a panel)
-//!   scale height|width                which side of 1920x1080 it follows (default height)
+//!   scale height|width|fixed|dpi      which side of 1920x1080 it follows (default height), none, or the display scale
 //!   input ui|game|both                who gets the keys while it is on top (default game)
 //!   pause on|off                      the game step stops while it is shown
 //!   shown                             shown when the game starts
@@ -397,15 +397,19 @@ pub enum Action {
 pub const TEXT_SIZES: (i32, i32) = (100, 200);
 /// UI scale setting limits, in percent.
 pub const UI_SCALES: (i32, i32) = (50, 300);
+/// Screen dots-per-inch limits (96 is Windows' 100%).
+pub const DPIS: (u16, u16) = (48, 480);
 
 /// What a screen's sizes follow: the picture's height over 1080, its width
-/// over 1920, or nothing (1920x1080 pixels are picture pixels); every one
-/// times the UI scale setting.
+/// over 1920, nothing (1920x1080 pixels are picture pixels), or the screen's
+/// dots per inch over 96 (the system's display scale); every one times the
+/// UI scale setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scale {
     Height,
     Width,
     Fixed,
+    Dpi,
 }
 
 /// One property line of an element.

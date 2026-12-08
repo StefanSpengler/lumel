@@ -39,6 +39,8 @@ pub struct UiState {
     pub text_size: u16,
     /// The UI scale setting in percent (50 to 300): every screen's sizes times it.
     pub ui_scale: u16,
+    /// The screen's dots per inch (96 is the system's 100%): `scale dpi` screens follow it.
+    pub dpi: u16,
     /// The picture size focus and the mouse lay the screens out at.
     pub size: (usize, usize),
     /// Held keys the UI took (one bit per [`Key`]): the game doesn't get them
@@ -106,6 +108,7 @@ impl UiState {
             paused: false,
             text_size: TEXT_SIZES.0 as u16,
             ui_scale: 100,
+            dpi: 96,
             size: (1920, 1080),
             taken: 0,
             pointer: None,
@@ -196,6 +199,9 @@ impl UiState {
         if self.ui_scale != 100 {
             words.push(format!("ui-scale={}", self.ui_scale));
         }
+        if self.dpi != 96 {
+            words.push(format!("dpi={}", self.dpi));
+        }
         for &s in &self.stack {
             let name = &ui.screen_node(s).path;
             words.push(match self.focus[s] {
@@ -245,6 +251,12 @@ impl UiState {
                     .ok_or(format!("ui-state: bad ui-scale '{n}'"))?;
                 continue;
             }
+            if let Some(n) = word.strip_prefix("dpi=") {
+                let (lo, hi) = super::DPIS;
+                state.dpi =
+                    n.parse().ok().filter(|v| (lo..=hi).contains(v)).ok_or(format!("ui-state: bad dpi '{n}'"))?;
+                continue;
+            }
             let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
             let s =
                 ui.screen(name).ok_or(format!("ui-state names the screen '{name}', which the UI files don't have"))?;
@@ -287,12 +299,15 @@ pub fn advance(
     if let Some([w, h]) = input.resize {
         state.size = (w as usize, h as usize);
     }
+    if let Some(dpi) = input.dpi {
+        state.dpi = dpi;
+    }
     if ui.is_empty() {
         out.events = game::advance(player, game, input, settings);
         return out;
     }
     let mut left = *input;
-    (left.ui, left.pointer, left.resize) = (0, None, None);
+    (left.ui, left.pointer, left.resize, left.dpi) = (0, None, None, None);
     const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
     let mode = state.input_screen(ui).map(|s| ui.screen_node(s).input);
     let menu_has_keys = mode == Some(InputMode::Ui);

@@ -116,6 +116,7 @@ pub fn run(
     let window = Window::open("lumel", cli.width, cli.height)?;
     let (mut width, mut height) = window.size();
     session.state.size = (width.max(1), height.max(1));
+    session.state.dpi = clamp_dpi(window.dpi());
     // Where the mouse is, for a click on a menu.
     let mut mouse_at: Option<[i16; 2]> = None;
     let mut fps_now = 0u32;
@@ -311,6 +312,11 @@ pub fn run(
                     // Their releases won't arrive: `release` bindings fire now.
                     pending.bound_up |= std::mem::take(&mut bound_held);
                 }
+                Event::Dpi { dpi } => match session.ui.is_empty() {
+                    // Like a resize: a step event with UI files, so a recording replays it.
+                    true => session.state.dpi = clamp_dpi(dpi),
+                    false => pending.dpi = Some(clamp_dpi(dpi)),
+                },
                 Event::FocusGained => focused = true,
             }
         }
@@ -633,6 +639,16 @@ fn resized(session: &mut Session, pending: &mut Input, (w, h): (usize, usize)) {
     match session.ui.is_empty() {
         true => session.state.size = (size[0] as usize, size[1] as usize),
         false => pending.resize = Some(size),
+    }
+}
+
+/// A screen's DPI within what scripts accept (an old Windows answers 0).
+fn clamp_dpi(dpi: u16) -> u16 {
+    let (lo, hi) = lumel::ui::DPIS;
+    if dpi == 0 {
+        96
+    } else {
+        dpi.clamp(lo, hi)
     }
 }
 
@@ -1074,7 +1090,7 @@ mod tests {
         resized.resize = Some([640, 360]);
         step(&mut player, &mut game, &mut settings, resized, &mut recording, &mut session);
         let mut click = Input::default().press_ui(UiKey::Click);
-        click.pointer = Some(session.middle_of("menu/options", (640, 360), &Values::of(&game)).unwrap());
+        click.pointer = Some(session.middle_of("menu/options", (640, 360), None, &Values::of(&game)).unwrap());
         step(&mut player, &mut game, &mut settings, click, &mut recording, &mut session);
         assert!(session.state.stack.contains(&session.ui.screen("options").unwrap()), "the click opened Options");
 

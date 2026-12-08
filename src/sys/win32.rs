@@ -102,6 +102,8 @@ extern "system" {
     pub fn ReleaseCapture() -> i32;
     pub fn IsIconic(hwnd: Hwnd) -> i32;
     pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+    /// The dots per inch of the screen the window is on (96 is 100%); Windows 10 1607 and later.
+    pub fn GetDpiForWindow(hwnd: Hwnd) -> u32;
     pub fn RegisterRawInputDevices(devices: *const RawInputDevice, count: u32, size: u32) -> i32;
     pub fn GetRawInputData(input: *mut c_void, command: u32, data: *mut c_void, size: *mut u32, header: u32) -> u32;
     /// Shows (1) or hides (0) the cursor: a counter, shown while it is 0 or more; returns the new count.
@@ -191,6 +193,8 @@ pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_SIZE: u32 = 0x0005;
+/// The window moved to a screen with another scale: `wparam`'s low word is the new DPI.
+pub const WM_DPICHANGED: u32 = 0x02E0;
 pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_ERASEBKGND: u32 = 0x0014;

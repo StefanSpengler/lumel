@@ -73,6 +73,7 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Scale(Scale::Width) => "width".into(),
         Prop::Scale(Scale::Height) => "height".into(),
         Prop::Scale(Scale::Fixed) => "fixed".into(),
+        Prop::Scale(Scale::Dpi) => "dpi".into(),
         Prop::Percent(_, v) => format!("{v}%"),
         Prop::ShowWidth([lo, hi]) if *hi >= 100_000.0 => format!("{lo}"),
         Prop::ShowWidth([lo, hi]) => format!("{lo} {hi}"),

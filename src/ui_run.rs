@@ -273,6 +273,7 @@ impl Session {
                 }
                 (state.paused, state.text_size, state.size, state.taken, state.ui_scale) =
                     (self.state.paused, self.state.text_size, self.state.size, self.state.taken, self.state.ui_scale);
+                state.dpi = self.state.dpi;
                 (self.ui, self.state, self.error) = (ui, state, None);
                 self.stamps = stamps(&self.wanted, &self.ui);
                 true
@@ -285,9 +286,24 @@ impl Session {
     }
 
     /// The middle of `path` now, in pixels of a `size` picture (a script's `click PATH`).
-    pub fn middle_of(&self, path: &str, size: (usize, usize), values: &Values) -> Result<[i16; 2], String> {
+    /// `dpi`: the screen's DPI changes to it first (a `ui-dpi` line on the step).
+    pub fn middle_of(
+        &self,
+        path: &str,
+        size: (usize, usize),
+        dpi: Option<u16>,
+        values: &Values,
+    ) -> Result<[i16; 2], String> {
         let i = self.ui.find(path).ok_or(format!("click: the UI has no element '{path}'"))?;
-        let laid = ui::layout(&self.ui, &self.state, size, values);
+        let moved;
+        let state = match dpi {
+            Some(dpi) => {
+                moved = UiState { dpi, ..self.state.clone() };
+                &moved
+            }
+            None => &self.state,
+        };
+        let laid = ui::layout(&self.ui, state, size, values);
         let [x0, y0, x1, y1] = laid[i].rect;
         Ok([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16])
     }

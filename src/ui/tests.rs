@@ -380,6 +380,22 @@ fn a_resize_is_a_step_event_and_clicks_land_at_the_new_size() {
 }
 
 #[test]
+fn a_new_dpi_is_a_step_event_kept_in_the_ui_state_words() {
+    let text = "lumel ui 1\nscreen s\n  anchor top-left\n  width 200\n  height 100\n  scale dpi\n  shown\n";
+    let ui = Ui::build(&[("s.ui".into(), parsed(text))]);
+    let mut state = UiState::start(&ui);
+    let mut input = Input::default();
+    input.dpi = Some(120);
+    step(&ui, &mut state, &mut world(), input);
+    assert_eq!(state.dpi, 120);
+    assert_eq!(layout::layout(&ui, &state, (1280, 720), &Values::default())[0].rect, [0, 0, 250, 125]);
+    let words = state.to_words(&ui);
+    assert!(words.contains("dpi=120"), "{words}");
+    assert_eq!(UiState::from_words(&ui, &words).unwrap().dpi, 120, "a recording starts at the DPI it was made at");
+    assert!(UiState::from_words(&ui, "100 running 1920x1080 dpi=7").is_err());
+}
+
+#[test]
 fn the_frame_rate_never_moves_what_the_mouse_hits() {
     let text = "lumel ui 1\nfont f f.ttf\nscreen s\n  layout row\n  input ui\n  shown\n  font f\ntext s/fps\n  \
         label \"{fps} FPS\"\nbutton s/b\n  label \"Go\"\n";

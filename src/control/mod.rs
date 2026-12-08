@@ -230,6 +230,9 @@ pub struct Input {
     pub pointer: Option<[i16; 2]>,
     /// The picture's new size, from this step on, when the window was resized (menus only).
     pub resize: Option<[u16; 2]>,
+    /// The screen's new dots per inch, from this step on, when the window moved to a screen with
+    /// another scale (menus only; `scale dpi` screens follow it).
+    pub dpi: Option<u16>,
     /// Bound buttons ([`bind::Button`] bits) pressed and let go this step
     /// (only buttons a scene binds; their default jobs are off).
     pub bound_down: u64,
@@ -268,9 +271,9 @@ impl Input {
     }
 
     /// The same input with nothing pressed (presses happen once, holds last;
-    /// menu presses, the mouse's move and a resize happen once too).
+    /// menu presses, the mouse's move, a resize and a new DPI happen once too).
     pub fn without_presses(mut self) -> Self {
-        (self.pressed, self.ui, self.pointer, self.resize) = (0, 0, None, None);
+        (self.pressed, self.ui, self.pointer, self.resize, self.dpi) = (0, 0, None, None, None);
         self.without_bound()
     }
 

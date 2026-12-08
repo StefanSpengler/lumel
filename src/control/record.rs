@@ -73,6 +73,9 @@ impl Script {
             if let Some([w, h]) = first.resize {
                 out += &format!("ui-size {w} {h}\n");
             }
+            if let Some(dpi) = first.dpi {
+                out += &format!("ui-dpi {dpi}\n");
+            }
             if let Some([x, y]) = first.pointer {
                 out += &format!("mouse {x} {y}\n");
             }
@@ -314,6 +317,16 @@ mod tests {
         assert!(text.ends_with("wait 1\nui-size 800 450\nhold W 2\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
         assert!(Script::parse("ui-size 0 5\nwait 1").unwrap_err().contains("line 1: ui-size needs pixels"));
+    }
+
+    #[test]
+    fn a_new_dpi_is_written_on_its_step_and_reads_back() {
+        let moved = Input { dpi: Some(144), ..Input::default() };
+        let script = Script { steps: vec![Input::default(), moved, Input::default()], ..Script::default() };
+        let text = script.to_text();
+        assert!(text.ends_with("wait 1\nui-dpi 144\nwait 2\n"), "{text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+        assert!(Script::parse("ui-dpi 9\nwait 1").unwrap_err().contains("line 1: ui-dpi needs 48 to 480"));
     }
 
     #[test]
