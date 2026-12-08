@@ -1,13 +1,14 @@
 //! Tracks in scene files: `track NAME` blocks of keyframes that move the
-//! number properties of a camera or of an object over time (the format is
-//! in the module doc of `scene_file`). This file owns one track line's values,
+//! number properties of a camera, an object or the scene itself over time
+//! (the format is in the module doc of `scene_file`). This file owns one track line's values,
 //! the checks on a track (what it moves, keys in time order) and
 //! [`TrackRig`], a track ready to play: `game::camera_set` plays camera
-//! tracks, `game::tracks` object tracks, both from the world's step count.
+//! tracks, `game::tracks` object and scene tracks, all from the world's step count.
 //!
 //! ```text
 //! track sweep
-//!   camera intro                 the camera it moves (or `moves NAME`: an object; one, required)
+//!   camera intro                 the camera it moves (or `moves NAME`: an object, or
+//!                                `scene`: the scene's sun, ambient, sky and fog; one, required)
 //!   loop                         start again at the end (else it plays once and stops)
 //!   playing                      plays from the start of the scene (else play-track starts it)
 //!   key 0 at 0 6 12              at 0 seconds, at is 0 6 12
@@ -20,15 +21,24 @@
 //! an `object` line starts an object block, and the lines after a track
 //! are where objects begin. Its keys take the object table's number
 //! properties (`at`, `turn`, `color`...), checked as `set object` checks
-//! them, so `moves` comes above its keys.
+//! them, so `moves` comes above its keys. A `scene` track's keys take the
+//! scene's number properties (`sun-angle`, `sun-brightness`...) the same way.
 
 use super::values::{bad, Bad};
 use super::write::number as number_text;
 use super::{Notes, Placed};
-use crate::control::command::{CameraValue, Numbers, ObjectValue, Value};
+use crate::control::command::{CameraValue, Numbers, ObjectValue, SceneValue, Value};
 
-/// The lines a track block has, in their save order (`camera` and `moves` share the first place).
-pub const KEYWORDS: [&str; 5] = ["camera", "moves", "loop", "playing", "key"];
+/// The lines a track block has, in their save order (`camera`, `moves` and `scene` share the first place).
+pub const KEYWORDS: [&str; 6] = ["camera", "moves", "scene", "loop", "playing", "key"];
+
+/// Whose properties a track's keys name (from its `moves` or `scene` line above them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    Camera,
+    Object,
+    Scene,
+}
 
 /// Longest a key may be from a track's start, in seconds (one hour).
 pub const MAX_KEY_SECONDS: f32 = 3600.0;
@@ -49,6 +59,8 @@ pub enum TrackLine {
     Camera(String),
     /// The object it moves.
     Moves(String),
+    /// It moves the scene's own properties.
+    Scene,
     Loop,
     Playing,
     Key(Key),
@@ -59,6 +71,7 @@ pub enum TrackLine {
 pub enum TrackProp {
     Camera(CameraValue),
     Object(ObjectValue),
+    Scene(SceneValue),
 }
 
 impl TrackProp {
@@ -66,6 +79,7 @@ impl TrackProp {
         match self {
             TrackProp::Camera(p) => p.name(),
             TrackProp::Object(p) => p.name(),
+            TrackProp::Scene(p) => p.name(),
         }
     }
 
@@ -73,6 +87,7 @@ impl TrackProp {
         match self {
             TrackProp::Camera(p) => p.text(value),
             TrackProp::Object(p) => p.text(value),
+            TrackProp::Scene(p) => p.text(value),
         }
     }
 }
@@ -90,7 +105,7 @@ impl TrackLine {
     /// Where it goes in a saved track.
     pub fn rank(&self) -> usize {
         match self {
-            TrackLine::Camera(_) | TrackLine::Moves(_) => 0,
+            TrackLine::Camera(_) | TrackLine::Moves(_) | TrackLine::Scene => 0,
             TrackLine::Loop => 1,
             TrackLine::Playing => 2,
             TrackLine::Key(_) => 3,
@@ -101,6 +116,7 @@ impl TrackLine {
         match self {
             TrackLine::Camera(_) => "camera",
             TrackLine::Moves(_) => "moves",
+            TrackLine::Scene => "scene",
             TrackLine::Loop => "loop",
             TrackLine::Playing => "playing",
             TrackLine::Key(_) => "key",
@@ -111,7 +127,7 @@ impl TrackLine {
         match self {
             TrackLine::Camera(name) => format!("camera {name}"),
             TrackLine::Moves(name) => format!("moves {name}"),
-            TrackLine::Loop | TrackLine::Playing => self.keyword().into(),
+            TrackLine::Scene | TrackLine::Loop | TrackLine::Playing => self.keyword().into(),
             TrackLine::Key(k) => {
                 let value = k.prop.text(&Value::Numbers(k.value));
                 let ease = if k.smooth { " smooth" } else { "" };
@@ -122,8 +138,8 @@ impl TrackLine {
 }
 
 /// A line inside a track block: its lowercase keyword and the words after
-/// it; `object` when the track has a `moves` line above (its keys are an object's).
-pub(super) fn track_line(keyword: &str, args: &[&str], object: bool) -> Result<TrackLine, Bad> {
+/// it; `keys` says whose properties its keys name (a `moves` or `scene` line above).
+pub(super) fn track_line(keyword: &str, args: &[&str], keys: Keys) -> Result<TrackLine, Bad> {
     let alone = |line: TrackLine| match args {
         [] => Ok(line),
         _ => Err(bad("syntax", format!("{keyword} takes nothing after it"), format!("write {keyword} alone"))),
@@ -137,6 +153,7 @@ pub(super) fn track_line(keyword: &str, args: &[&str], object: bool) -> Result<T
             [] => Err(bad("syntax", "moves needs the name of an object", "write it as moves NAME")),
             name => Ok(TrackLine::Moves(name.join(" "))),
         },
+        "scene" => alone(TrackLine::Scene),
         "loop" => alone(TrackLine::Loop),
         "playing" => alone(TrackLine::Playing),
         "key" => {
@@ -153,7 +170,14 @@ pub(super) fn track_line(keyword: &str, args: &[&str], object: bool) -> Result<T
                 [v @ .., e] if e.eq_ignore_ascii_case("linear") => (v, false),
                 v => (v, false),
             };
-            let (prop, value) = if object {
+            let (prop, value) = if keys == Keys::Scene {
+                let names: Vec<&str> = SceneValue::ALL.iter().filter(|p| p.blends()).map(|p| p.name()).collect();
+                let p = SceneValue::from_name(prop).filter(|p| p.blends()).ok_or_else(|| {
+                    let what = format!("a track can't move the scene's '{prop}'");
+                    bad("unknown_property", what, format!("use a number property: {}", names.join(", ")))
+                })?;
+                (TrackProp::Scene(p), p.read(rest)?)
+            } else if keys == Keys::Object {
                 let movable = |p: &ObjectValue| p.count() > 0 && p.settable();
                 let names: Vec<&str> = ObjectValue::ALL.iter().filter(|p| movable(p)).map(|p| p.name()).collect();
                 let p = ObjectValue::from_name(prop).filter(movable).ok_or_else(|| {
@@ -178,7 +202,7 @@ pub(super) fn track_line(keyword: &str, args: &[&str], object: bool) -> Result<T
         }
         other => {
             let what = format!("unknown track line '{other}'");
-            Err(bad("unknown_property", what, "use camera, moves, loop, playing or key"))
+            Err(bad("unknown_property", what, "use camera, moves, scene, loop, playing or key"))
         }
     }
 }
@@ -192,11 +216,13 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
             let what = format!("two tracks are called '{}' (the other is on line {})", t.name, first.line);
             found.push((t.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
         }
-        let target = t.lines.iter().find(|l| matches!(l.value, TrackLine::Camera(_) | TrackLine::Moves(_)));
+        let target = t.lines.iter().find(|l| l.value.rank() == 0);
+        let first_key = t.lines.iter().find(|l| matches!(l.value, TrackLine::Key(_))).map(|l| l.line);
         match target.map(|l| (l.line, &l.value)) {
             None => {
-                let what = format!("track '{}' has no camera or moves line", t.name);
-                let fix = "add 'camera NAME' (the camera it moves) or 'moves NAME' (the object), above the keys";
+                let what = format!("track '{}' has no camera, moves or scene line", t.name);
+                let fix = "add 'camera NAME' (the camera it moves), 'moves NAME' (the object) or 'scene' (the \
+                           scene's sun, ambient, sky and fog), above the keys";
                 found.push((t.line, bad("syntax", what, fix), true));
             }
             Some((line, TrackLine::Camera(name)))
@@ -210,12 +236,15 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
                     let what = format!("there is no object called '{name}' in this file");
                     found.push((line, bad("missing_object", what, "write the name of an object in this file"), true));
                 }
-                let first_key = t.lines.iter().find(|l| matches!(l.value, TrackLine::Key(_))).map(|l| l.line);
                 if first_key.is_some_and(|k| k < line) {
                     let what =
                         format!("track '{}' has keys above its moves line, so they were read as a camera's", t.name);
                     found.push((line, bad("syntax", what, "move the moves line above the keys"), true));
                 }
+            }
+            Some((line, TrackLine::Scene)) if first_key.is_some_and(|k| k < line) => {
+                let what = format!("track '{}' has keys above its scene line, so they were read as a camera's", t.name);
+                found.push((line, bad("syntax", what, "move the scene line above the keys"), true));
             }
             Some(_) => {}
         }
@@ -261,6 +290,8 @@ pub struct TrackRig {
     pub camera: String,
     /// The object it moves (`moves NAME`), if it is an object's track.
     pub object: Option<String>,
+    /// It moves the scene's own properties (`scene`).
+    pub scene: bool,
     pub looping: bool,
     pub playing: bool,
     pub curves: Vec<Curve>,
@@ -273,11 +304,12 @@ impl SceneFileTrack {
         let mut curves: Vec<Curve> = Vec::new();
         let mut camera = String::new();
         let mut object = None;
-        let (mut looping, mut playing) = (false, false);
+        let (mut looping, mut playing, mut scene) = (false, false, false);
         for l in &self.lines {
             match &l.value {
                 TrackLine::Camera(c) => camera = c.clone(),
                 TrackLine::Moves(o) => object = Some(o.clone()),
+                TrackLine::Scene => scene = true,
                 TrackLine::Loop => looping = true,
                 TrackLine::Playing => playing = true,
                 TrackLine::Key(k) => match curves.iter_mut().find(|c| c.prop == k.prop) {
@@ -287,7 +319,7 @@ impl SceneFileTrack {
             }
         }
         let length = curves.iter().flat_map(|c| c.keys.iter().map(|k| k.0)).fold(0.0, f32::max);
-        TrackRig { name: self.name.clone(), camera, object, looping, playing, curves, length }
+        TrackRig { name: self.name.clone(), camera, object, scene, looping, playing, curves, length }
     }
 }
 

@@ -13,6 +13,8 @@
 //! stop-track NAME                              stop it where it is (its values stay)
 //! set object NAME PROPERTY VALUE... [SECONDS [EASE]]   EASE: linear (default), in, out, in-out
 //! add object NAME PROPERTY AMOUNT...
+//! set scene PROPERTY VALUE... [SECONDS [EASE]]   the sun, ambient light, sky and fog
+//! add scene PROPERTY AMOUNT...                 (`scene_value.rs`, `scene_command.rs`)
 //! spawn TEMPLATE [at X Y Z | at NAME]          a copy, "TEMPLATE #N", now (at the template's place)
 //! destroy NAME                                 it goes at the end of the step, and all attached to it
 //! attach NAME to PARENT   detach NAME          it follows PARENT, keeping where it is now
@@ -78,6 +80,18 @@ pub enum Command {
         prop: ObjectValue,
         amount: Numbers,
     },
+    /// The scene's `prop` becomes `value`, blended over `seconds` with `ease` (0: now).
+    SetScene {
+        prop: SceneValue,
+        value: Value,
+        seconds: f32,
+        ease: Ease,
+    },
+    /// A number property of the scene goes up by `amount` (kept in range).
+    AddScene {
+        prop: SceneValue,
+        amount: Numbers,
+    },
     Spawn {
         template: String,
         at: Option<Place>,
@@ -107,6 +121,7 @@ pub enum Place {
 }
 
 pub use super::object_value::{Ease, ObjectValue};
+pub use super::scene_value::SceneValue;
 
 /// The kind of thing a `set` or `add` changes (the word after it). Only
 /// cameras now; objects, sound and light join here with their own property
@@ -367,6 +382,8 @@ impl Command {
             Command::StopTrack(_) => "stop-track",
             Command::SetObject { .. } => "set",
             Command::AddObject { .. } => "add",
+            Command::SetScene { .. } => "set",
+            Command::AddScene { .. } => "add",
             Command::Spawn { .. } => "spawn",
             Command::Destroy(_) => "destroy",
             Command::Attach { .. } => "attach",
@@ -421,6 +438,9 @@ impl Command {
             "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("object")) => {
                 return super::object_command::set_or_add(&keyword, &args[1..]);
             }
+            "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("scene")) => {
+                return super::scene_command::set_or_add(&keyword, &args[1..]);
+            }
             "set" | "add" => {}
             "spawn" | "destroy" | "attach" | "detach" | "start" | "stop" | "use-camera" | "emit" => {
                 return super::object_command::parse(&keyword, args);
@@ -440,7 +460,7 @@ impl Command {
             }
         }
         let usage = format!(
-            "write {keyword} camera|object NAME PROPERTY VALUE...{}",
+            "write {keyword} camera|object NAME PROPERTY VALUE...{} (or {keyword} scene PROPERTY VALUE...)",
             if keyword == "set" { " [SECONDS]" } else { "" }
         );
         let [thing, name, prop, rest @ ..] = args else {
@@ -448,7 +468,8 @@ impl Command {
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(thing));
         let Some(kind) = kind else {
-            return Err(wrong("syntax", format!("{keyword} can change a camera or an object, not '{thing}'"), usage));
+            let what = format!("{keyword} can change a camera, an object or the scene, not '{thing}'");
+            return Err(wrong("syntax", what, usage));
         };
         let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
         let prop = CameraValue::from_name(prop).ok_or_else(|| {
@@ -505,6 +526,7 @@ impl std::fmt::Display for Command {
             Command::StopTrack(t) => write!(f, "stop-track {t}"),
             Command::LoadScene(name) => write!(f, "load-scene {name}"),
             Command::RestartScene => write!(f, "restart-scene"),
+            Command::SetScene { .. } | Command::AddScene { .. } => super::scene_command::write(self, f),
             other => super::object_command::write(other, f),
         }
     }

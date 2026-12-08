@@ -1,0 +1,262 @@
+//! The scene's own properties, beside the objects' [`ObjectValue`] and the
+//! cameras' [`CameraValue`] and in the same shape: the sun, the light from
+//! the surroundings (ambient), the sky's colors and the fog. This is the one
+//! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
+//! `set scene` and `add scene` commands and their blends, scene tracks'
+//! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
+//! `check` and `lumel help scene` all read it. Values are written as the
+//! files write them (angles in degrees, colors 0 to 1, switches on/off);
+//! `game::scene_props` turns them into what the renderers draw.
+//!
+//! # How to add a scene property
+//!
+//! A variant here and its row in `INFO` (same order as [`SceneValue::ALL`]),
+//! then its arm in `game::scene_props` (its default and what it changes in
+//! the [`Environment`](crate::scene::Environment)); a missing arm stops the
+//! game from compiling.
+//!
+//! [`ObjectValue`]: super::command::ObjectValue
+//! [`CameraValue`]: super::command::CameraValue
+
+use super::command::{Numbers, Shape, Value, Wrong};
+
+/// A property of the scene as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SceneValue {
+    Sun,
+    SunAngle,
+    SunColor,
+    SunBrightness,
+    SunShadows,
+    AmbientColor,
+    AmbientBrightness,
+    SkyColor,
+    HorizonColor,
+    GroundColor,
+    FogDensity,
+}
+
+/// What a property takes and means.
+struct Info {
+    name: &'static str,
+    /// Each number's range; none for a switch.
+    ranges: &'static [(f32, f32)],
+    form: &'static str,
+    meaning: &'static str,
+}
+
+const COLOR: &[(f32, f32)] = &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)];
+const SWITCH: &[(f32, f32)] = &[];
+
+const fn info(name: &'static str, ranges: &'static [(f32, f32)], form: &'static str, meaning: &'static str) -> Info {
+    Info { name, ranges, form, meaning }
+}
+
+const INFO: [Info; 11] = [
+    info(
+        "sun",
+        SWITCH,
+        "sun on|off",
+        "whether the sun shines: off, no sunlight, no sun shadows, no sun in the sky (default on)",
+    ),
+    info(
+        "sun-angle",
+        &[(-360.0, 360.0), (-90.0, 90.0)],
+        "sun-angle TURN HEIGHT",
+        "where the sun is: TURN degrees round from straight ahead (-Z, where a camera's yaw 0 looks; 90 is +X), \
+         HEIGHT degrees above the horizon (90 overhead; below 0 it lights from underneath); its shadows follow it \
+         (default about -131.1 40.3)",
+    ),
+    info("sun-color", COLOR, "sun-color R G B", "the sun's light color, each 0 to 1 (default 1 0.9 0.76)"),
+    info("sun-brightness", &[(0.0, 100.0)], "sun-brightness N", "how strong sunlight is, 0 to 100 (default 1.6)"),
+    info("sun-shadows", SWITCH, "sun-shadows on|off", "whether the sun casts shadows (default on)"),
+    info(
+        "ambient-color",
+        COLOR,
+        "ambient-color R G B",
+        "tints the light from the sky and ground that reaches every surface, shadowed ones too, and the sky shiny \
+         surfaces mirror; each 0 to 1 (default 1 1 1)",
+    ),
+    info(
+        "ambient-brightness",
+        &[(0.0, 100.0)],
+        "ambient-brightness N",
+        "how strong that light and those mirrored skies are, 0 to 100 (default 1; 0: only the sun and lights light \
+         things)",
+    ),
+    info("sky-color", COLOR, "sky-color R G B", "the sky straight up, each 0 to 1 (default 0.06 0.16 0.5)"),
+    info(
+        "horizon-color",
+        COLOR,
+        "horizon-color R G B",
+        "the sky at the horizon, which fog fades into, each 0 to 1 (default 0.45 0.56 0.74)",
+    ),
+    info(
+        "ground-color",
+        COLOR,
+        "ground-color R G B",
+        "light bouncing up from the ground, and the sky below the horizon, each 0 to 1 (default 0.24 0.2 0.16)",
+    ),
+    info(
+        "fog-density",
+        &[(0.0, 1.0)],
+        "fog-density N",
+        "how fast distant things fade into the horizon's color, per metre, 0 to 1 (default 0.009: half faded at \
+         77 m; 0: no fog)",
+    ),
+];
+
+impl SceneValue {
+    pub const ALL: [SceneValue; 11] = [
+        SceneValue::Sun,
+        SceneValue::SunAngle,
+        SceneValue::SunColor,
+        SceneValue::SunBrightness,
+        SceneValue::SunShadows,
+        SceneValue::AmbientColor,
+        SceneValue::AmbientBrightness,
+        SceneValue::SkyColor,
+        SceneValue::HorizonColor,
+        SceneValue::GroundColor,
+        SceneValue::FogDensity,
+    ];
+
+    fn info(self) -> &'static Info {
+        &INFO[self as usize]
+    }
+
+    pub fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    pub fn from_name(name: &str) -> Option<SceneValue> {
+        SceneValue::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Its name as a script writes it (no dashes: `sun_angle`).
+    pub fn script_name(self) -> String {
+        self.name().replace('-', "_")
+    }
+
+    /// How many numbers it holds (0 for a switch).
+    pub fn count(self) -> usize {
+        self.info().ranges.len()
+    }
+
+    /// The values it takes (the widest range of its numbers).
+    pub fn shape(self) -> Shape {
+        let r = self.info().ranges;
+        match r.len() {
+            0 => Shape::Switch,
+            count => Shape::Numbers {
+                count,
+                lo: r.iter().map(|r| r.0).fold(f32::INFINITY, f32::min),
+                hi: r.iter().map(|r| r.1).fold(f32::NEG_INFINITY, f32::max),
+            },
+        }
+    }
+
+    /// Whether it can blend over time (numbers can; switches switch at once).
+    pub fn blends(self) -> bool {
+        self.count() > 0
+    }
+
+    /// How a line writes it ("sun-color R G B").
+    pub fn form(self) -> &'static str {
+        self.info().form
+    }
+
+    /// What it means, for `lumel help scene`.
+    pub fn meaning(self) -> &'static str {
+        self.info().meaning
+    }
+
+    /// Number `i` kept inside its range (an `add` may push it out).
+    pub fn clamp(self, i: usize, v: f32) -> f32 {
+        let (lo, hi) = self.info().ranges[i];
+        v.clamp(lo, hi)
+    }
+
+    /// Reads its value from exactly its words, each number checked against its range.
+    pub fn read(self, words: &[&str]) -> Result<Value, Wrong> {
+        self.read_checked(words, true)
+    }
+
+    /// Reads its value; numbers checked against their ranges only if `ranged`
+    /// (an amount to add may be anything; the sum is kept in range).
+    pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
+        let usage = || ("syntax", format!("{} needs other values", self.name()), format!("write {}", self.form()));
+        let ranges = self.info().ranges;
+        if ranges.is_empty() {
+            return match words {
+                [w] if w.eq_ignore_ascii_case("on") => Ok(Value::Switch(true)),
+                [w] if w.eq_ignore_ascii_case("off") => Ok(Value::Switch(false)),
+                _ => Err(usage()),
+            };
+        }
+        if words.len() != ranges.len() {
+            return Err(usage());
+        }
+        let mut v: Numbers = [0.0; 4];
+        for ((slot, w), (lo, hi)) in v.iter_mut().zip(words).zip(ranges) {
+            let n = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(usage)?;
+            if ranged && !(*lo..=*hi).contains(&n) {
+                let what = format!("{} {w} is out of range (use {lo} to {hi})", self.name());
+                return Err(("out_of_range", what, format!("write {}", self.form())));
+            }
+            *slot = n;
+        }
+        Ok(Value::Numbers(v))
+    }
+
+    /// `None` if `value` is of its kind and in its range, else what is wrong.
+    pub fn check(self, value: &Value) -> Option<String> {
+        let ranges = self.info().ranges;
+        match value {
+            Value::Switch(_) if ranges.is_empty() => None,
+            Value::Numbers(n) if !ranges.is_empty() => {
+                let out = n.iter().zip(ranges).find(|(v, (lo, hi))| !(v.is_finite() && (*lo..=*hi).contains(*v)));
+                out.map(|(v, (lo, hi))| format!("{} {v} is out of range (use {lo} to {hi})", self.name()))
+            }
+            _ => Some(format!("{} takes {}", self.name(), self.form())),
+        }
+    }
+
+    /// The text of its value, as lines and commands write it (reads back to the same bits).
+    pub fn text(self, value: &Value) -> String {
+        match value {
+            Value::Numbers(v) => v[..self.count()].iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(" "),
+            Value::Name(name) => name.clone(),
+            Value::Switch(on) => (if *on { "on" } else { "off" }).into(),
+        }
+    }
+
+    /// The fix for an unknown scene property `word`.
+    pub fn names() -> String {
+        SceneValue::ALL.map(|p| p.name()).join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_property_reads_its_text_back_and_checks_its_range() {
+        for p in SceneValue::ALL {
+            assert_eq!(SceneValue::from_name(&p.name().to_uppercase()), Some(p));
+            assert!(p.form().starts_with(p.name()), "{}", p.form());
+            assert!(!p.meaning().is_empty() && !p.script_name().contains('-'));
+            let words = if p.count() == 0 { vec!["off"] } else { vec!["0.5"; p.count()] };
+            let value = p.read(&words).unwrap();
+            assert_eq!(p.text(&value), words.join(" "), "{}", p.name());
+            assert_eq!(p.blends(), p.count() > 0);
+        }
+        assert_eq!(SceneValue::SunAngle.read(&["10", "95"]).unwrap_err().0, "out_of_range", "height within 90");
+        assert_eq!(SceneValue::SunColor.read(&["1", "2", "1"]).unwrap_err().0, "out_of_range");
+        assert_eq!(SceneValue::SunColor.read(&["1", "1"]).unwrap_err().0, "syntax");
+        assert_eq!(SceneValue::Sun.read(&["maybe"]).unwrap_err().0, "syntax");
+        assert!(SceneValue::FogDensity.read_checked(&["-5"], false).is_ok(), "amounts aren't ranged");
+        assert_eq!(SceneValue::SunAngle.clamp(1, 120.0), 90.0);
+    }
+}

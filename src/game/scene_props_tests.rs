@@ -1,0 +1,132 @@
+//! The scene's own properties in the running world: defaults that leave the
+//! environment's bits alone, scene lines, `set scene` blends at exact steps,
+//! `add scene` kept in range, scene tracks, and the sun's direction.
+
+use super::scene_props::{default_value, sun_direction};
+use super::*;
+use crate::control::command::{Command, SceneValue, Value};
+use crate::control::{Input, Player};
+use crate::render::RenderSettings;
+use crate::scene::Environment;
+
+fn world(lines: &str) -> Game {
+    let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 50 0 0\n{lines}"));
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
+}
+
+fn steps(game: &mut Game, n: usize) {
+    let mut player = Player::new(Camera::new(Vec3::new(0.0, 1.0, 50.0)), 0.0, false);
+    for _ in 0..n {
+        advance(&mut player, game, &Input::default(), &mut RenderSettings::default());
+    }
+}
+
+fn run(game: &mut Game, line: &str) {
+    game.run(&Command::parse_line(line).unwrap()).unwrap();
+}
+
+fn number(game: &Game, p: SceneValue) -> f32 {
+    match game.scene_property(p) {
+        Value::Numbers(n) => n[0],
+        v => panic!("{v:?}"),
+    }
+}
+
+#[test]
+fn a_scene_without_lines_keeps_the_default_environment_bit_for_bit() {
+    let game = world("object floor\n  shape box\n");
+    assert_eq!(game.scene().env, Environment::default());
+    assert!(game.scene_props().is_none(), "inspect lists them only once something set one");
+    // Writing every default as a line changes nothing but the sun's direction, which comes from its angles.
+    let lines: String =
+        SceneValue::ALL.iter().map(|&p| format!("{} {}\n", p.name(), p.text(&default_value(p)))).collect();
+    let game = world(&format!("{lines}object floor\n  shape box\n"));
+    let (env, default) = (game.scene().env, Environment::default());
+    assert_eq!(Environment { sun_dir: default.sun_dir, ..env }, default);
+    assert!((env.sun_dir - default.sun_dir).length() < 1e-6, "{:?}", env.sun_dir);
+}
+
+#[test]
+fn lines_decide_the_sun_ambient_sky_and_fog() {
+    let game = world(
+        "sun-angle 90 30\nsun-color 1 0.5 0.25\nsun-brightness 2\nambient-color 0.5 1 1\nambient-brightness 0.2\n\
+         sky-color 0 0 0.1\nhorizon-color 0.2 0.2 0.3\nground-color 0.1 0 0\nfog-density 0.05\n",
+    );
+    let env = game.scene().env;
+    assert_eq!(env.sun_color, Vec3::new(2.0, 1.0, 0.5));
+    assert!((env.sun_dir - Vec3::new(0.75f32.sqrt(), 0.5, 0.0)).length() < 1e-6, "turn 90 is +X: {:?}", env.sun_dir);
+    assert_eq!(env.ambient, Vec3::new(0.5, 1.0, 1.0) * (0.2 * crate::scene::AMBIENT_FILL));
+    assert_eq!(env.sky_reflect, Vec3::new(0.1, 0.2, 0.2));
+    assert_eq!(
+        (env.zenith, env.horizon, env.ground_bounce),
+        (Vec3::new(0.0, 0.0, 0.1), Vec3::new(0.2, 0.2, 0.3), Vec3::new(0.1, 0.0, 0.0))
+    );
+    assert_eq!(env.fog_density, 0.05);
+    assert!(env.sun_shadows);
+    let off = world("sun off\n");
+    assert_eq!((off.scene().env.sun_color, off.scene().env.sun_shadows), (Vec3::ZERO, false));
+    assert!(!world("sun-shadows off\n").scene().env.sun_shadows);
+    assert_eq!(world("sun-shadows off\n").scene().env.sun_color, Environment::default().sun_color);
+}
+
+#[test]
+fn the_sun_angle_is_where_a_camera_with_that_yaw_and_pitch_looks() {
+    for (turn, height) in [(0.0f32, 10.0f32), (90.0, 45.0), (-131.0, 40.0), (200.0, -5.0), (0.0, 90.0)] {
+        let mut camera = Camera::new(Vec3::ZERO);
+        (camera.yaw, camera.pitch) = (turn.to_radians(), height.to_radians());
+        assert!((sun_direction(turn, height) - camera.forward()).length() < 1e-5, "{turn} {height}");
+    }
+    let Value::Numbers([turn, height, ..]) = default_value(SceneValue::SunAngle) else { panic!() };
+    assert!((sun_direction(turn, height) - Environment::default().sun_dir).length() < 1e-6, "{turn} {height}");
+}
+
+#[test]
+fn set_scene_blends_at_exact_steps_and_a_newer_set_takes_over() {
+    let mut game = world("sun-brightness 1\n");
+    run(&mut game, "set scene sun-brightness 3 1");
+    assert_eq!(number(&game, SceneValue::SunBrightness), 1.0, "it moves from the next step");
+    steps(&mut game, 30);
+    assert_eq!(number(&game, SceneValue::SunBrightness), 2.0, "half way at 0.5 s, linear");
+    assert_eq!(game.scene().env.sun_color, crate::scene::SUN_COLOR * 2.0, "the drawn sun follows");
+    steps(&mut game, 30);
+    assert_eq!(number(&game, SceneValue::SunBrightness), 3.0, "on its value at 1 s");
+    run(&mut game, "set scene fog-density 0.1 1 in");
+    steps(&mut game, 30);
+    let fog = number(&game, SceneValue::FogDensity);
+    let wanted = 0.009 + (0.1 - 0.009) * 0.25;
+    assert!((fog - wanted).abs() < 1e-6, "eased in: a quarter at half time: {fog}");
+    run(&mut game, "set scene fog-density 0");
+    steps(&mut game, 40);
+    assert_eq!(number(&game, SceneValue::FogDensity), 0.0, "a newer set took over");
+    run(&mut game, "set scene sun off");
+    assert_eq!(game.scene().env.sun_color, Vec3::ZERO, "switches go at once");
+    assert!(game.scene_props().is_some());
+}
+
+#[test]
+fn add_scene_keeps_inside_the_range_and_bad_values_say_so() {
+    let mut game = world("sun-angle 350 80\n");
+    run(&mut game, "add scene sun-angle 20 20");
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[360.0, 90.0]));
+    let err = game.set_scene(SceneValue::SunColor, Value::numbers(&[2.0, 0.0, 0.0]), 0.0, Ease::Linear).unwrap_err();
+    assert!(err.contains("out of range"), "{err}");
+    assert!(game.set_scene(SceneValue::Sun, Value::Switch(false), 1.0, Ease::Linear).is_err(), "no blend for a switch");
+}
+
+#[test]
+fn a_scene_track_moves_the_sun_at_exact_steps() {
+    let mut game =
+        world("track day\n  scene\n  key 0 sun-angle 0 10\n  key 2 sun-angle 90 50\n  key 2 sun-brightness 0.5\n");
+    steps(&mut game, 5);
+    assert_eq!(game.scene_property(SceneValue::SunAngle), default_value(SceneValue::SunAngle), "waits for play-track");
+    run(&mut game, "play-track day");
+    steps(&mut game, 60);
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[45.0, 30.0]), "half way at 1 s");
+    assert_eq!(game.scene().env.sun_dir, sun_direction(45.0, 30.0), "the shadows' sun follows it");
+    steps(&mut game, 70);
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[90.0, 50.0]), "ends on its last keys");
+    run(&mut game, "set scene sun-angle 10 10");
+    steps(&mut game, 2);
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[10.0, 10.0]), "an ended track lets go");
+}

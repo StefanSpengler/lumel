@@ -12,6 +12,11 @@
 //! player walk | player fly             how the player moves by default (optional, before the first object)
 //! gravity X Y Z                        what pulls physics bodies, m/s^2 (default 0 -9.81 0)
 //! push NEWTONS                         how hard the walking player pushes bodies (default 800)
+//! sun on|off   sun-angle TURN HEIGHT   sun-color R G B   sun-brightness N   sun-shadows on|off
+//! ambient-color R G B   ambient-brightness N   sky-color R G B   horizon-color R G B
+//! ground-color R G B   fog-density N   the scene's own properties, each once, before the first
+//!                                      object (`control::scene_value` has their ranges; `set scene`
+//!                                      changes them while it runs, `game::scene_props`)
 //! ui FILE.ui                           a UI file (menus, HUD) relative to the scene; any number,
 //!                                      before the first object (`crate::ui` owns the format)
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
@@ -140,6 +145,7 @@
 //! the file), `lights.rs` (the checks across light lines and lights), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
 //! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
+//! `scene_line_tests.rs` (the sun, ambient, sky and fog lines and scene tracks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
 //! lines, warnings, import, fingerprint, read once), `sound_tests.rs` (sound
@@ -189,6 +195,8 @@ mod rig;
 mod rule_tests;
 mod rules;
 #[cfg(test)]
+mod scene_line_tests;
+#[cfg(test)]
 mod sound_tests;
 mod sounds;
 #[cfg(test)]
@@ -216,7 +224,7 @@ pub use track::{SceneFileTrack, TrackLine, TrackRig};
 pub use views::CameraView;
 
 use crate::collision::CollideAs;
-use crate::control::command::ObjectValue;
+use crate::control::command::{ObjectValue, SceneValue};
 pub use crate::control::Mode;
 use crate::math::Vec3;
 
@@ -235,6 +243,9 @@ pub struct SceneFile {
     pub gravity: Option<Placed<Vec3>>,
     /// The `push` line: how hard the walking player pushes bodies, newtons.
     pub push: Option<Placed<f32>>,
+    /// The scene's property lines (`sun-angle 30 20`, `ambient-color 1 1 1`...),
+    /// in file order; saved in [`SceneValue::ALL`] order (`game::scene_props` uses them).
+    pub scene_lines: Vec<Placed<(SceneValue, crate::control::command::Value)>>,
     /// The `ui` lines: UI files as written, relative to the scene file.
     pub ui: Vec<Placed<String>>,
     /// The `sound` lines: cues, their files relative to the scene file.

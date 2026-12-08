@@ -224,8 +224,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 12 rows of 16 bytes; Instance is 9 float4s.
-        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 12 * 16);
+        // shaders.hlsl: Frame is 2 matrices + 14 rows of 16 bytes; Instance is 9 float4s.
+        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 14 * 16);
         assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
     }
 

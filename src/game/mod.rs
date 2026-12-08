@@ -79,7 +79,8 @@
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
 //! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
-//! (object tracks), `switch.rs` (another scene replacing this one, what
+//! (object and scene tracks), `scene_props.rs` (the scene's sun, ambient
+//! light, sky and fog as properties, their blends; `scene_props_tests.rs`), `switch.rs` (another scene replacing this one, what
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
 //! from scripts; `saving_tests.rs`), `tags.rs` (tags: names, sets, the per-tag lists),
 //! `tag_check.rs` (check and doctor: a tag used that nothing sets),
@@ -123,6 +124,9 @@ mod rules;
 mod saving;
 #[cfg(test)]
 mod saving_tests;
+pub mod scene_props;
+#[cfg(test)]
+mod scene_props_tests;
 pub mod schema;
 mod script_host;
 #[cfg(test)]
@@ -447,6 +451,8 @@ pub struct Game {
     queries: Option<Box<query_index::Index>>,
     /// The objects that give light, by slot (sorted), and their lights (`lights.rs`).
     lights: Vec<(u32, lights::LightPart)>,
+    /// The scene's sun, ambient light, sky and fog (`scene_props.rs`).
+    scene_props: scene_props::SceneProps,
 }
 
 impl Game {
@@ -484,6 +490,8 @@ impl Game {
         let things: Vec<Thing> = things.collect();
         let listening = !scene_file.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
         let mut game = Game::new(scene, things, scene_file.start_camera());
+        // The build put the scene's property lines into the environment; keep their values.
+        game.scene_props = scene_props::apply_lines(&scene_file.scene_values(), &mut game.scene.env);
         game.load_tags(tag_lines)?;
         game.load_lights(light_lines);
         game.mode = scene_file.mode();
@@ -558,6 +566,7 @@ impl Game {
             tags: Tags::default(),
             queries: None,
             lights: Vec::new(),
+            scene_props: scene_props::SceneProps::default(),
         };
         game.start_physics();
         game.sync();

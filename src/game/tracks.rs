@@ -9,7 +9,8 @@
 //! starts one from its beginning (a `playing` line: from step 0),
 //! `stop-track` leaves its values where they are. Frames between steps show
 //! the in-between values (`Game::blend_frame`). An object that is gone
-//! stops its track.
+//! stops its track. A `scene` track plays the same way into the scene's
+//! own properties (`scene_props.rs`; at steps only, and without `finished`).
 
 use super::props::{row, Value};
 use super::rules::EventKind;
@@ -41,7 +42,7 @@ impl ObjectTrack {
 
 /// The object tracks of `tracks` (a scene's, in file order).
 pub(super) fn object_tracks(tracks: &[crate::scene_file::SceneFileTrack]) -> Vec<ObjectTrack> {
-    let rigs = tracks.iter().map(|t| t.rig()).filter(|r| r.object.is_some());
+    let rigs = tracks.iter().map(|t| t.rig()).filter(|r| r.object.is_some() || r.scene);
     rigs.map(|rig| ObjectTrack { start: rig.playing.then_some(0), rig }).collect()
 }
 
@@ -78,6 +79,25 @@ impl Game {
         for i in 0..self.rules.tracks.len() {
             let Some(start) = self.rules.tracks[i].start else { continue };
             let track = &self.rules.tracks[i];
+            if track.rig.scene {
+                let (seconds, ended) = track.seconds(start, self.steps as f32);
+                let values: Vec<_> = track
+                    .rig
+                    .curves
+                    .iter()
+                    .filter_map(|c| match c.prop {
+                        TrackProp::Scene(p) => Some((p, c.at(seconds))),
+                        _ => None,
+                    })
+                    .collect();
+                for (p, v) in values {
+                    self.put_scene(p, &Value::Numbers(v));
+                }
+                if ended {
+                    self.rules.tracks[i].start = None;
+                }
+                continue;
+            }
             let Some(id) = track.rig.object.as_deref().and_then(|name| self.find(name)) else {
                 self.rules.tracks[i].start = None;
                 continue;
@@ -89,7 +109,7 @@ impl Game {
                 .iter()
                 .filter_map(|c| match c.prop {
                     TrackProp::Object(p) => Some((p, c.at(seconds))),
-                    TrackProp::Camera(_) => None,
+                    _ => None,
                 })
                 .collect();
             for (p, v) in values {

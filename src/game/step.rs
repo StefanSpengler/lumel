@@ -157,6 +157,7 @@ impl Game {
         self.refill_scripts();
         self.begin_rules(time);
         self.advance_tweens();
+        self.advance_scene_ramps();
         let tracks = self.tracks_playing();
         if tracks {
             self.play_tracks();

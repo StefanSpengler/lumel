@@ -42,7 +42,8 @@
 //! (expect lines), `command.rs` (the commands bindings, UI actions, play
 //! scripts and scene rules run; CameraValue), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
-//! text), `motion.rs` (the motion check: jump, snap, inside,
+//! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
+//! fog properties), `scene_command.rs` (`set scene`, `add scene`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
 //! walk, the only one, `scene_file` re-exports it; Walker: the walking body, feel
@@ -66,6 +67,8 @@ pub mod motion;
 mod object_command;
 pub mod object_value;
 mod record;
+mod scene_command;
+pub mod scene_value;
 pub mod script;
 pub mod walk;
 pub mod walking;

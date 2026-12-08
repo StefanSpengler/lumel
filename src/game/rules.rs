@@ -394,6 +394,8 @@ impl Game {
                 let id = self.target(name, this, other)?;
                 self.add_property(id, *prop, *amount)
             }
+            Command::SetScene { prop, value, seconds, ease } => self.set_scene(*prop, value.clone(), *seconds, *ease),
+            Command::AddScene { prop, amount } => self.add_scene(*prop, *amount),
             Command::Spawn { template, at } => {
                 let source = self.target(template, this, other)?;
                 let point = match at {
@@ -456,8 +458,11 @@ impl Game {
             _ => None,
         });
         for (owner, command) in scene_rules.chain(rules).chain(touch).chain(binds) {
-            // A camera's target or look-at object only gets looked at.
-            if matches!(command, Command::Set { .. } | Command::Add { .. }) {
+            // A camera's target or look-at object only gets looked at; the scene's properties move nothing.
+            if matches!(
+                command,
+                Command::Set { .. } | Command::Add { .. } | Command::SetScene { .. } | Command::AddScene { .. }
+            ) {
                 continue;
             }
             names.extend(owner.map(|t| t.name.clone()));

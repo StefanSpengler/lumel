@@ -429,13 +429,25 @@ pub const OBJECT: Section = Section {
 pub const TRACK: Section = Section {
     title: "Track lines (inside track NAME; keys are linear unless smooth, each property's in time order)",
     lines: &[
-        line("camera", "camera NAME", "the camera it moves (a track has this or a moves line)", "camera follow"),
+        line(
+            "camera",
+            "camera NAME",
+            "the camera it moves (a track has this, a moves or a scene line)",
+            "camera follow",
+        ),
         line(
             "moves",
             "moves NAME",
             "the object it moves instead (above the keys; they take the object's number properties: at, turn, \
              color...)",
             "moves lift",
+        ),
+        line(
+            "scene",
+            "scene",
+            "it moves the scene's own number properties instead (above the keys: sun-angle, sun-brightness, \
+             ambient-color...)",
+            "scene",
         ),
         line("loop", "loop", "start again at the end (else it plays once and stops)", "loop"),
         line("playing", "playing", "plays from the scene's start (else play-track starts it)", "playing"),
@@ -503,14 +515,14 @@ pub const COMMANDS: Section = Section {
     lines: &[
         line(
             "set",
-            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
-            "sets a property (camera ones above, object ones below) now, or over SECONDS (0 to 600); an object's \
-             with EASE linear (default), in, out or in-out, starting from where it is",
+            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... [SECONDS [EASE]]",
+            "sets a property (camera ones above, the scene's and objects' below) now, or over SECONDS (0 to 600); \
+             an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is",
             "set object door at 0 4 -6 1.5 in-out",
         ),
         line(
             "add",
-            "add camera|object NAME PROPERTY AMOUNT...",
+            "add camera|object NAME PROPERTY AMOUNT... | add scene PROPERTY AMOUNT...",
             "adds to a number property now, kept in its range (a bound wheel or mouse scales it)",
             "add object door turn 0 15 0",
         ),
@@ -569,6 +581,17 @@ fn properties() -> Section {
     Section { title, lines: Box::leak(lines.into_boxed_slice()) }
 }
 
+/// The scene's own properties: file lines above the first object, `set scene`, `expect scene`, from the one list.
+fn scene_properties() -> Section {
+    use crate::control::command::SceneValue;
+    let lines: Vec<crate::help::Line> =
+        SceneValue::ALL.iter().map(|p| line(p.name(), p.form(), p.meaning(), "")).collect();
+    let title = "Scene properties (file lines above the first object, each once; set scene PROPERTY VALUE... \
+                 [SECONDS [EASE]], add scene, expect scene PROPERTY VALUE..., a track's scene keys; scripts: \
+                 get_scene, set_scene)";
+    Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
+
 /// The words after `shape`.
 pub const SHAPES: Section = Section {
     title: "Shapes (after shape)",
@@ -603,8 +626,9 @@ pub const SHAPES: Section = Section {
 
 /// The whole `lumel help scene` text.
 pub fn text() -> String {
-    let props = properties();
-    let sections = [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &props, &SHAPES, &crate::audio::CUE_HELP];
+    let (props, scene) = (properties(), scene_properties());
+    let sections =
+        [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &scene, &props, &SHAPES, &crate::audio::CUE_HELP];
     crate::help::text("Scene files (.scene)", NOTES, &sections)
 }
 
@@ -641,6 +665,20 @@ mod tests {
         same_words("properties", &keys(&properties()), &table);
     }
 
+    #[test]
+    fn every_scene_property_is_listed_and_reads_as_a_line_and_a_command() {
+        use crate::control::command::{Command, SceneValue};
+        let table: Vec<String> = SceneValue::ALL.iter().map(|p| p.name().into()).collect();
+        same_words("scene properties", &keys(&scene_properties()), &table);
+        for p in SceneValue::ALL {
+            let value = p.text(&crate::game::scene_props::default_value(p));
+            let (_, problems) = crate::scene_file::parse(&format!("lumel scene 1\n{} {value}\n", p.name()));
+            assert!(problems.is_empty(), "{}: {problems:?}", p.name());
+            Command::parse_line(&format!("set scene {} {value}", p.name())).unwrap();
+            assert!(text().contains(p.form()), "{}", p.form());
+        }
+    }
+
     /// A scene with every name the examples use, the example on its last line.
     fn with(section: &Section, example: &str) -> String {
         let head = "lumel scene 1\nsound coin coin.wav\ntimer clock 1\ncamera follow\nmode orbit\n";
@@ -658,6 +696,9 @@ mod tests {
             t if t == CAMERA.title => format!("{head}camera other\n{mode}{example}\n{tail}"),
             t if t == TRACK.title && example.starts_with("moves") => {
                 format!("{head}track other\n{example}\nkey 0 at 0 1 0\n{tail}object lift\nshape box\n")
+            }
+            t if t == TRACK.title && example == "scene" => {
+                format!("{head}track other\n{example}\nkey 0 sun-brightness 1\n{tail}")
             }
             t if t == TRACK.title => {
                 let camera = if example.starts_with("camera") { "" } else { "camera follow\n" };

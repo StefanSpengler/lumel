@@ -54,6 +54,7 @@ impl SceneFile {
     /// (`textures`, a load of this scene), so no image file is read again.
     pub fn build_objects_with(&self, dir: &Path, textures: &SceneFileTextures) -> Result<(Scene, Vec<Built>), String> {
         let mut scene = Scene::default();
+        crate::game::scene_props::apply_lines(&self.scene_values(), &mut scene.env);
         scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
         let mut built = Vec::new();
@@ -105,6 +106,11 @@ impl SceneFile {
             }
         }
         Ok(scene)
+    }
+
+    /// The scene's property lines as (property, value), in file order.
+    pub fn scene_values(&self) -> Vec<(crate::control::command::SceneValue, crate::control::command::Value)> {
+        self.scene_lines.iter().map(|l| l.value.clone()).collect()
     }
 
     fn start_or_default(&self) -> Start {

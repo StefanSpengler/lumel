@@ -1,5 +1,6 @@
 //! Writing scene files in one fixed order: the header, the start, the player,
-//! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the timers, the
+//! gravity, push, the scene's property lines (sun, ambient, sky, fog, in
+//! `SceneValue::ALL` order), the UI files, the mouse, the blends, the cursor, the binds, the timers, the
 //! scene's `on` lines, its `script` and `script-budget`, `game`, `save-version` and the `value`s, the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
@@ -30,6 +31,12 @@ impl SceneFile {
         }
         if let Some(push) = &self.push {
             write_line(&mut out, "", &format!("push {}", number(push.value)), &push.notes);
+        }
+        let mut scene_lines: Vec<_> = self.scene_lines.iter().collect();
+        scene_lines.sort_by_key(|l| l.value.0);
+        for l in scene_lines {
+            let (p, v) = &l.value;
+            write_line(&mut out, "", &format!("{} {}", p.name(), p.text(v)), &l.notes);
         }
         for ui in &self.ui {
             write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
@@ -196,6 +203,9 @@ sound {path}
         }
         if let Some(push) = &mut bare.push {
             push.notes = Notes::default();
+        }
+        for l in &mut bare.scene_lines {
+            l.notes = Notes::default();
         }
         for ui in &mut bare.ui {
             ui.notes = Notes::default();

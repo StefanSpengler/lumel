@@ -1,0 +1,224 @@
+//! The scene's own properties ([`SceneValue`]: sun, ambient light, sky
+//! colors, fog) while the game runs: their values in file units, what each
+//! changes in the drawn [`Environment`], and their blends. A scene file's
+//! lines set them before the first frame (`SceneFile::build_objects_with`
+//! uses [`apply_lines`], so every renderer path draws them); `set scene` and
+//! `add scene` (commands, rules, binds, UI), scripts' `set_scene` and
+//! scene tracks change them while it runs, through [`Game::set_scene`].
+//!
+//! A property a scene never sets leaves its fields of the environment
+//! exactly as [`Environment::default`] has them (no recomputing), so such
+//! scenes draw the same bits as before these properties existed. A blend
+//! works as an object's tween (`tweens.rs`): made in step S, it first moves
+//! in step S+1 and lands on its value in step S+N; a newer `set` of the
+//! same property takes over from where it is. They move at world steps
+//! only (frames between steps show the last step's value), and send no
+//! `finished` event.
+
+use super::Game;
+use crate::control::command::{Ease, Numbers, SceneValue, Value};
+use crate::control::STEPS_PER_SECOND;
+use crate::math::Vec3;
+use crate::scene::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
+
+const COUNT: usize = SceneValue::ALL.len();
+
+/// The scene's properties now, and those blending.
+#[derive(Clone, Debug)]
+pub struct SceneProps {
+    values: [Value; COUNT],
+    ramps: Vec<Ramp>,
+    /// A line, command, script or track has set one (`inspect` lists them then).
+    pub(super) used: bool,
+}
+
+/// One property on its way from `from` to `to`.
+#[derive(Clone, Debug)]
+struct Ramp {
+    prop: SceneValue,
+    from: Numbers,
+    to: Numbers,
+    start: u64,
+    steps: u64,
+    ease: Ease,
+}
+
+impl Default for SceneProps {
+    fn default() -> Self {
+        SceneProps { values: SceneValue::ALL.map(default_value), ramps: Vec::new(), used: false }
+    }
+}
+
+fn color(v: Vec3) -> Value {
+    Value::numbers(&[v.x, v.y, v.z])
+}
+
+/// Turn and height in degrees (`sun-angle`) of the direction `d` towards the sun.
+fn angles(d: Vec3) -> [f32; 2] {
+    let (x, y, z) = (d.x as f64, d.y as f64, d.z as f64);
+    let turn = x.atan2(-z).to_degrees();
+    let height = (y / (x * x + y * y + z * z).sqrt()).clamp(-1.0, 1.0).asin().to_degrees();
+    [turn as f32, height as f32]
+}
+
+/// The unit direction towards a sun at `turn` and `height` degrees: where a
+/// camera with that yaw and pitch looks (`Camera::forward`).
+pub fn sun_direction(turn: f32, height: f32) -> Vec3 {
+    let (st, ct) = (turn as f64).to_radians().sin_cos();
+    let (sh, ch) = (height as f64).to_radians().sin_cos();
+    Vec3::new((ch * st) as f32, sh as f32, (-ch * ct) as f32).normalize()
+}
+
+/// What the property is when nothing set it: today's sun and sky.
+pub fn default_value(p: SceneValue) -> Value {
+    let env = Environment::default();
+    let n = |x: f32| Value::numbers(&[x]);
+    match p {
+        SceneValue::Sun | SceneValue::SunShadows => Value::Switch(true),
+        SceneValue::SunAngle => Value::numbers(&angles(env.sun_dir)),
+        SceneValue::SunColor => color(SUN_COLOR),
+        SceneValue::SunBrightness => n(SUN_BRIGHTNESS),
+        SceneValue::AmbientColor => color(Vec3::ONE),
+        SceneValue::AmbientBrightness => n(1.0),
+        SceneValue::SkyColor => color(env.zenith),
+        SceneValue::HorizonColor => color(env.horizon),
+        SceneValue::GroundColor => color(env.ground_bounce),
+        SceneValue::FogDensity => n(env.fog_density),
+    }
+}
+
+impl SceneProps {
+    /// A property's value now, in file units.
+    pub fn get(&self, p: SceneValue) -> &Value {
+        &self.values[p as usize]
+    }
+
+    fn vec(&self, p: SceneValue) -> Vec3 {
+        match self.get(p) {
+            Value::Numbers([x, y, z, _]) => Vec3::new(*x, *y, *z),
+            _ => Vec3::ZERO,
+        }
+    }
+
+    fn number(&self, p: SceneValue) -> f32 {
+        match self.get(p) {
+            Value::Numbers([x, ..]) => *x,
+            _ => 0.0,
+        }
+    }
+
+    fn on(&self, p: SceneValue) -> bool {
+        self.get(p) == &Value::Switch(true)
+    }
+
+    /// Sets `p` to `value` (checked by its reader) and the fields of `env` it decides.
+    pub fn put(&mut self, p: SceneValue, value: &Value, env: &mut Environment) {
+        self.values[p as usize] = value.clone();
+        self.used = true;
+        use SceneValue::*;
+        match p {
+            Sun | SunColor | SunBrightness | SunShadows => {
+                let on = self.on(Sun);
+                env.sun_color = if on { self.vec(SunColor) * self.number(SunBrightness) } else { Vec3::ZERO };
+                env.sun_shadows = on && self.on(SunShadows);
+            }
+            SunAngle => {
+                if let Value::Numbers([turn, height, ..]) = value {
+                    env.sun_dir = sun_direction(*turn, *height);
+                }
+            }
+            AmbientColor | AmbientBrightness => {
+                let (tint, brightness) = (self.vec(AmbientColor), self.number(AmbientBrightness));
+                env.ambient = tint * (brightness * AMBIENT_FILL);
+                env.sky_reflect = tint * brightness;
+            }
+            SkyColor => env.zenith = self.vec(SkyColor),
+            HorizonColor => env.horizon = self.vec(HorizonColor),
+            GroundColor => env.ground_bounce = self.vec(GroundColor),
+            FogDensity => env.fog_density = self.number(FogDensity),
+        }
+    }
+}
+
+/// A scene file's property lines, in file order, put into `env` (and returned).
+pub fn apply_lines(lines: &[(SceneValue, Value)], env: &mut Environment) -> SceneProps {
+    let mut props = SceneProps::default();
+    for (p, v) in lines {
+        props.put(*p, v, env);
+    }
+    props
+}
+
+fn numbers(v: &Value) -> Numbers {
+    match v {
+        Value::Numbers(n) => *n,
+        _ => [0.0; 4],
+    }
+}
+
+impl Game {
+    /// The scene's property `p` now, in file units.
+    pub fn scene_property(&self, p: SceneValue) -> Value {
+        self.scene_props.get(p).clone()
+    }
+
+    /// The scene's properties, for `inspect` (`None` while nothing set any).
+    pub fn scene_props(&self) -> Option<&SceneProps> {
+        Some(&self.scene_props).filter(|s| s.used)
+    }
+
+    /// Sets the scene's property `p` to `value` over `seconds` (whole steps,
+    /// eased; 0: now), taking over from a blend of it already going.
+    pub fn set_scene(&mut self, p: SceneValue, value: Value, seconds: f32, ease: Ease) -> Result<(), String> {
+        if let Some(what) = p.check(&value) {
+            return Err(what);
+        }
+        self.scene_props.ramps.retain(|r| r.prop != p);
+        let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;
+        match &value {
+            Value::Numbers(to) if steps > 0 => {
+                let from = numbers(self.scene_props.get(p));
+                self.scene_props.ramps.push(Ramp { prop: p, from, to: *to, start: self.steps, steps, ease });
+                self.scene_props.used = true;
+            }
+            _ if steps > 0 => return Err(format!("{} is on or off, so it can't change over time", p.name())),
+            _ => self.scene_props.put(p, &value, &mut self.scene.env),
+        }
+        Ok(())
+    }
+
+    /// Adds `amount` to the scene's number property `p` now, kept in its range.
+    pub fn add_scene(&mut self, p: SceneValue, amount: Numbers) -> Result<(), String> {
+        let Value::Numbers(mut v) = self.scene_property(p) else {
+            return Err(format!("{} is not a number property", p.name()));
+        };
+        for (i, (n, a)) in v.iter_mut().zip(amount).take(p.count()).enumerate() {
+            *n = p.clamp(i, *n + a);
+        }
+        self.set_scene(p, Value::Numbers(v), 0.0, Ease::Linear)
+    }
+
+    /// Puts a scene track's value of `p` now (no checks: its keys were read in range).
+    pub(super) fn put_scene(&mut self, p: SceneValue, value: &Value) {
+        self.scene_props.put(p, value, &mut self.scene.env);
+    }
+
+    /// Moves every blending scene property to this step (after the objects' tweens).
+    pub(super) fn advance_scene_ramps(&mut self) {
+        if self.scene_props.ramps.is_empty() {
+            return;
+        }
+        let ramps = std::mem::take(&mut self.scene_props.ramps);
+        for r in &ramps {
+            let done = self.steps.saturating_sub(r.start).min(r.steps);
+            let v = if done == r.steps {
+                r.to
+            } else {
+                let t = r.ease.apply(done as f32 / r.steps as f32);
+                std::array::from_fn(|i| r.from[i] + (r.to[i] - r.from[i]) * t)
+            };
+            self.scene_props.put(r.prop, &Value::Numbers(v), &mut self.scene.env);
+        }
+        self.scene_props.ramps = ramps.into_iter().filter(|r| self.steps < r.start + r.steps).collect();
+    }
+}

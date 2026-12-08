@@ -7,6 +7,7 @@
 use super::camera::{blend, camera_prop, mouse, CameraProp, SceneFileCamera};
 use super::values::{bad, gravity, mode, property, push, start, Bad};
 use super::{Notes, Placed, Problem, Property, SceneFile, SceneFileObject, VERSION};
+use crate::control::command::SceneValue;
 
 /// Reads a scene file. The scene file holds every line that could be read; it is
 /// only usable if none of the problems is an error.
@@ -85,14 +86,20 @@ impl Parser {
         // A track's own lines; anything else ends the track (so camera blocks go above tracks).
         if self.in_track && super::track::KEYWORDS.contains(&keyword.as_str()) {
             let track = self.scene_file.tracks.last_mut().expect("in_track is set by a track line");
-            let object = track.lines.iter().any(|l| matches!(l.value, super::track::TrackLine::Moves(_)));
-            let value = super::track::track_line(&keyword, args, object)?;
+            use super::track::{Keys, TrackLine};
+            let keys = match track.lines.iter().find(|l| l.value.rank() == 0).map(|l| &l.value) {
+                Some(TrackLine::Moves(_)) => Keys::Object,
+                Some(TrackLine::Scene) => Keys::Scene,
+                _ => Keys::Camera,
+            };
+            let value = super::track::track_line(&keyword, args, keys)?;
             let once = !matches!(value, super::track::TrackLine::Key(_));
             if let Some(first) = track.lines.iter().find(|l| once && l.value.rank() == value.rank()) {
                 let (name, k) = (&track.name, first.value.keyword());
                 let what = format!("track '{name}' already has a {k} line (line {})", first.line);
                 let fix = match value.rank() {
-                    0 => "keep one camera or moves line: a track moves one camera or one object".to_string(),
+                    0 => "keep one camera, moves or scene line: a track moves one camera, one object or the scene"
+                        .to_string(),
                     _ => format!("keep one {k} line"),
                 };
                 return Err(bad("duplicate_property", what, fix));
@@ -230,6 +237,16 @@ impl Parser {
                 }
                 self.scene_file.script_budget =
                     Some(Placed { line, notes, value: super::values::script_budget(args)? });
+            }
+            word if SceneValue::from_name(word).is_some() => {
+                before_objects(&self.scene_file, word)?;
+                let p = SceneValue::from_name(word).expect("matched above");
+                if let Some(first) = self.scene_file.scene_lines.iter().find(|l| l.value.0 == p) {
+                    let what = format!("{word} is set twice (first on line {})", first.line);
+                    return Err(bad("duplicate_property", what, format!("keep one {word} line")));
+                }
+                let value = p.read(args)?;
+                self.scene_file.scene_lines.push(Placed { line, notes, value: (p, value) });
             }
             "game" | "save-version" | "value" => {
                 super::game_lines::read(&mut self.scene_file, &keyword, args, line, notes)?;
