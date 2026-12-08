@@ -149,6 +149,22 @@ fn images_match_stretched_fitted_sliced_and_tinted() {
 }
 
 #[test]
+fn images_off_the_picture_and_inside_out_shadows_match() {
+    // An image that starts above and left of the picture, and an inner shadow
+    // and border wider than half their element (the box turns inside out).
+    let text = "lumel ui 1\nscreen s\n  anchor top-left -150 -150\n  scale fixed\n  layout row\n  gap 10\n  shown\n\
+        image s/a\n  file scenes/bricks.png\n  width 300\n  height 300\n  radius 20\n\
+        panel s/b\n  width 40\n  height 40\n  color 0.5 0.5 0.5\n  inner-shadow 0 0 4 30 0 0 0\n\
+        panel s/c\n  width 40\n  height 40\n  color 0.5 0.5 0.5\n  border 30 1 0 0\n";
+    let (file, problems) = ui::parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let ui = Ui::build(&[("t.ui".into(), file)]);
+    let state = UiState::start(&ui);
+    let laid = ui::layout(&ui, &state, (W, H), &Values::default());
+    check("off the picture", &ui::frame(&ui, &state, &laid));
+}
+
+#[test]
 fn opacity_and_rounded_clips_match_with_text_inside() {
     check(
         "groups",

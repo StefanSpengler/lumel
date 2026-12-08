@@ -217,7 +217,25 @@ pub fn on_picture(r: [i32; 4], width: usize, height: usize) -> [i32; 4] {
 /// `glyphs`, shapes by [`paint_shapes`], groups by saving and restoring.
 pub fn draw_frame(frame: &Frame, pixels: &mut [u32], width: usize, height: usize, glyphs: &mut Glyphs) {
     let mut saved: Vec<([i32; 4], Vec<u32>)> = Vec::new();
-    let on = |s: &Shape| Shape { area: on_picture(s.area, width, height), ..s.clone() };
+    // Cut to the picture; an image's texel maps lose the same columns and rows.
+    let on = |s: &Shape| {
+        let area = on_picture(s.area, width, height);
+        let paint = match &s.paint {
+            super::shape::Paint::Image { at, columns, rows, tint } => {
+                let keep = |v: &[i32], from: i32, n: i32| -> Vec<i32> {
+                    v.iter().skip(from as usize).take(n.max(0) as usize).copied().collect()
+                };
+                super::shape::Paint::Image {
+                    at: *at,
+                    columns: keep(columns, area[0] - s.area[0], area[2] - area[0]),
+                    rows: keep(rows, area[1] - s.area[1], area[3] - area[1]),
+                    tint: *tint,
+                }
+            }
+            other => other.clone(),
+        };
+        Shape { area, paint, ..s.clone() }
+    };
     for part in &frame.parts {
         match part {
             Part::Panels(qs) => paint(qs, pixels, width, height),

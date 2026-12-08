@@ -27,6 +27,13 @@ pub fn intersect(a: [i32; 4], b: [i32; 4]) -> Option<[i32; 4]> {
     (r[0] < r[2] && r[1] < r[3]).then_some(r)
 }
 
+/// `r`, or where a spread or border turned it inside out, an empty box at its middle.
+fn upright(r: [f32; 4]) -> [f32; 4] {
+    let mid = |a: f32, b: f32| if a <= b { (a, b) } else { ((a + b) / 2.0, (a + b) / 2.0) };
+    let ((x0, x1), (y0, y1)) = (mid(r[0], r[2]), mid(r[1], r[3]));
+    [x0, y0, x1, y1]
+}
+
 fn cut(r: [i32; 4], clip: Option<[i32; 4]>) -> Option<[i32; 4]> {
     match clip {
         Some(c) => intersect(r, c),
@@ -233,7 +240,7 @@ impl<'a> Emit<'a> {
         }
         if let Some(s) = look.inner_shadow {
             let (dx, dy, sp) = (s.x * f, s.y * f, s.spread * f);
-            let r = [rect[0] + dx + sp, rect[1] + dy + sp, rect[2] + dx - sp, rect[3] + dy - sp];
+            let r = upright([rect[0] + dx + sp, rect[1] + dy + sp, rect[2] + dx - sp, rect[3] + dy - sp]);
             let a = RoundBox::from_px(r, radii.map(|v| (v - sp).max(0.0)));
             let inner = Shape {
                 b: element,
@@ -245,7 +252,7 @@ impl<'a> Emit<'a> {
         let widths = look.border.map(|(w, _)| w * f);
         if widths.iter().any(|&w| w > 0.0) {
             let [t, r, b, l] = widths;
-            let inner_rect = [rect[0] + l, rect[1] + t, rect[2] - r, rect[3] - b];
+            let inner_rect = upright([rect[0] + l, rect[1] + t, rect[2] - r, rect[3] - b]);
             let inner_radii = [radii[0] - t.max(l), radii[1] - t.max(r), radii[2] - b.max(r), radii[3] - b.max(l)];
             let inner = RoundBox::from_px(inner_rect, inner_radii.map(|v| v.max(0.0)));
             let subs = widths.map(|w| (w * SUB as f32).round() as i32);
