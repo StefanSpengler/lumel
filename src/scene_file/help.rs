@@ -296,6 +296,13 @@ pub const OBJECT: Section = Section {
             "the layers it is in (any names, at most 16 in a scene); a camera's hide line leaves them out",
             "layer roof",
         ),
+        line(
+            "tag",
+            "tag NAME...",
+            "its tags (any one-word names, any case, at most 256 in a game; repeatable; copies get them): \
+             scripts and queries pick objects by them",
+            "tag enemy flying",
+        ),
         line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
         line(
             "mover",

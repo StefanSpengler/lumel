@@ -154,6 +154,13 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::Thing(|t, v| t.physics.get_or_insert_with(Default::default).friction = first(v)),
             blend: None,
         },
+        // Names need the game's tag list: `Game::put` sets them (`tags.rs`).
+        ObjectValue::Tags => Row {
+            effect: Effect::None,
+            get: |t, now| Some(Value::Name(now.tags.text(&t.tags))),
+            set: Setter::Tags,
+            blend: None,
+        },
     }
 }
 

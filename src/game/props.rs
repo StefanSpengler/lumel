@@ -61,6 +61,8 @@ pub enum Setter {
     At,
     /// A physics body's own state (velocity, mass): `Game::put` changes the body.
     Body,
+    /// `tags`: `Game::put` sets them through the game's tag names.
+    Tags,
 }
 
 /// How the game reads and changes one property.
@@ -80,13 +82,15 @@ pub struct Now<'a> {
     pub time: f32,
     pub parent: Option<&'a str>,
     pub body: Option<crate::physics::State>,
+    /// The game's tag names.
+    pub tags: &'a super::Tags,
 }
 
 impl Row {
     /// Sets it on `t` at `time` (`value` already checked with [`ObjectValue::check`]).
     pub fn apply(&self, t: &mut Thing, value: &Value, time: f32) {
         match self.set {
-            Setter::ReadOnly | Setter::Body => {}
+            Setter::ReadOnly | Setter::Body | Setter::Tags => {}
             Setter::Object(f) => {
                 if let Some(o) = t.object.as_mut() {
                     f(o, value, time);

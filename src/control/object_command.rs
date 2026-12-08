@@ -44,7 +44,9 @@ pub(super) fn set_or_add(keyword: &str, args: &[&str]) -> Result<Command, Wrong>
         };
         return Ok(Command::AddObject { name, prop, amount });
     }
-    let words = count.max(1);
+    // A list of names (tags) takes every word left: it never blends.
+    let many = matches!(prop.shape(), super::command::Shape::Name { many: true });
+    let words = if many { rest.len().max(1) } else { count.max(1) };
     if rest.len() < words {
         return Err(wrong("syntax", format!("{} needs other values", prop.name()), format!("write {}", prop.form())));
     }

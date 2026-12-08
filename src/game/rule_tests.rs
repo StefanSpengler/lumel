@@ -84,6 +84,7 @@ fn every_field_is_a_property_or_says_why_not() {
         physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the scene loads
         script: _,  // not a property: its script file (script lines)
         felt: _,    // not a property: whether a script listens for touching it
+        tags: _,    // tags
     } = t;
     let crate::scene::Object {
         name: _,         // name
@@ -125,6 +126,7 @@ fn every_field_is_a_property_or_says_why_not() {
         "friction", // physics
         "velocity", // its body's
         "asleep",   // its body's
+        "tags",     // the thing's tags
     ];
     let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
@@ -142,9 +144,9 @@ fn the_table_is_consistent() {
             matches!(p, ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction);
         let drawn = p.blends() && p.settable() && !physics;
         assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
-        let named = matches!(p.shape(), Shape::Name { .. });
+        let named = matches!(p.shape(), Shape::Name { many: false });
         let engine_only = named || p == ObjectValue::Asleep;
-        assert_eq!(p.settable(), !engine_only, "{}: only names and asleep are read-only", p.name());
+        assert_eq!(p.settable(), !engine_only, "{}: only names and asleep are read-only (tags are settable)", p.name());
         assert_eq!(matches!(r.set, Setter::ReadOnly), !p.settable(), "{}", p.name());
         if let Setter::Object(_) = r.set {
             assert!(p.blends() || p == ObjectValue::Shadow, "{}", p.name());
@@ -174,6 +176,7 @@ fn every_settable_property_reads_back_what_was_set() {
         ("mass", "7"),
         ("bounce", "0.5"),
         ("friction", "1.5"),
+        ("tags", "enemy loot"),
     ];
     for (name, text) in samples {
         let p = prop(name);

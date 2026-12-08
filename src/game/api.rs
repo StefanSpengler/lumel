@@ -42,7 +42,7 @@ impl Game {
         let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
         let body = self.body_state(id.index);
         let name = prop.name();
-        (row(prop).get)(t, &Now { time, parent, body }).ok_or_else(|| match row(prop).set {
+        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags }).ok_or_else(|| match row(prop).set {
             super::props::Setter::Body => {
                 format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
             }
@@ -102,6 +102,9 @@ impl Game {
     pub(super) fn put(&mut self, id: ObjectId, prop: ObjectValue, value: &Value) -> Result<(), String> {
         let time = self.rules.time;
         self.property_now(id, prop)?; // alive, and has it
+        if let (ObjectValue::Tags, Value::Name(words)) = (prop, value) {
+            return self.set_tags(id, words);
+        }
         let at = match prop {
             ObjectValue::Size => self.property_now(id, ObjectValue::At).ok().map(|v| super::prop_table::vec3(&v)),
             _ => None,
@@ -154,6 +157,7 @@ impl Game {
         if let Some(reach) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.reach()) {
             self.solids.add(slot, reach);
         }
+        self.query_changed(slot);
         self.refresh(slot);
     }
 

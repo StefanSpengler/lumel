@@ -42,6 +42,7 @@ pub enum ObjectValue {
     Bounce,
     Friction,
     Asleep,
+    Tags,
 }
 
 /// What a property takes and means.
@@ -75,7 +76,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 20] = [
+const INFO: [Info; 21] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -246,10 +247,19 @@ const INFO: [Info; 20] = [
         "on while a physics body rests and the step skips it (read-only: anything that moves it wakes it)",
         &["sleeping", "awake", "resting"],
     ),
+    info(
+        "tags",
+        0,
+        SWITCH,
+        true,
+        "tags NAME...|none",
+        "its tags, sorted, or none (setting it replaces them all; tag lines and the tag built-ins add one)",
+        &["tag", "group", "groups", "labels"],
+    ),
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 20] = [
+    pub const ALL: [ObjectValue; 21] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -270,6 +280,7 @@ impl ObjectValue {
         ObjectValue::Bounce,
         ObjectValue::Friction,
         ObjectValue::Asleep,
+        ObjectValue::Tags,
     ];
 
     fn info(self) -> &'static Info {
@@ -289,6 +300,7 @@ impl ObjectValue {
         let i = self.info();
         match (i.count, self) {
             (0, ObjectValue::Name | ObjectValue::Parent) => Shape::Name { many: false },
+            (0, ObjectValue::Tags) => Shape::Name { many: true },
             (0, _) => Shape::Switch,
             (count, _) => {
                 let lo = i.ranges.iter().map(|r| r.0).fold(f32::INFINITY, f32::min);
@@ -375,6 +387,16 @@ impl ObjectValue {
             }
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("on") => Value::Switch(true),
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("off") => Value::Switch(false),
+            // Tags as one sorted, lowercase text, so any order of the same tags reads the same.
+            Shape::Name { many: true } if !words.is_empty() => {
+                let mut tags: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+                tags.sort_unstable();
+                tags.dedup();
+                if tags.len() > 1 {
+                    tags.retain(|t| t != "none");
+                }
+                Value::Name(tags.join(" "))
+            }
             Shape::Name { .. } if !words.is_empty() => Value::Name(words.join(" ")),
             _ => return Err(usage()),
         };

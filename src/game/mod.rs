@@ -81,7 +81,10 @@
 //! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
 //! (object tracks), `switch.rs` (another scene replacing this one, what
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
-//! from scripts; `saving_tests.rs`).
+//! from scripts; `saving_tests.rs`), `tags.rs` (tags: names, sets, the per-tag lists),
+//! `queries.rs` (asking the world: rays, casts, overlaps, nearest; filters),
+//! `query_index.rs` (where questions look: still and moving trees, made at
+//! the first question; what each object answers as), `query_tests.rs`.
 
 mod api;
 mod attach;
@@ -100,6 +103,10 @@ mod physics;
 mod physics_tests;
 mod prop_table;
 pub mod props;
+pub mod queries;
+mod query_index;
+#[cfg(test)]
+mod query_tests;
 #[cfg(test)]
 mod rule_tests;
 mod rules;
@@ -115,6 +122,7 @@ mod step;
 pub mod switch;
 #[cfg(test)]
 mod switch_tests;
+mod tags;
 pub mod target;
 #[cfg(test)]
 mod tests;
@@ -128,6 +136,7 @@ pub use physics::Hit;
 pub use rules::{Args, EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
 pub use scripts::{compile_scene_scripts as compile_scripts, ScriptLines, DEFAULT_BUDGET as DEFAULT_SCRIPT_BUDGET};
 pub use step::{advance, Event};
+pub use tags::{bad_name as bad_tag_name, TagSet, Tags, MAX_TAGS};
 pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
@@ -197,6 +206,8 @@ pub struct Thing {
     /// A script (its own or the scene's) has `on_touched` or `on_left`, so
     /// touching it does something.
     felt: bool,
+    /// Its tags (`tags.rs`); copies get their template's.
+    tags: TagSet,
 }
 
 /// A spawner part: a copy of `template` every `every` steps while fewer than `max` of its copies are alive.
@@ -235,6 +246,7 @@ impl Thing {
             copies: 0,
             script: None,
             felt: false,
+            tags: TagSet::default(),
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -419,6 +431,10 @@ pub struct Game {
     unadopted: Vec<ObjectId>,
     /// The run this scene is part of: its file, saves, switches (`switch.rs`).
     run: switch::Run,
+    /// Tag names and who carries each (`tags.rs`).
+    tags: Tags,
+    /// Where questions look (`query_index.rs`), made at the first question.
+    queries: Option<Box<query_index::Index>>,
 }
 
 impl Game {
@@ -446,6 +462,7 @@ impl Game {
     ) -> Result<Game, String> {
         let programs = scripts::compile_scene_scripts(scene_file, dir)?;
         let (scene, built) = scene_file.build_objects_with(dir, textures)?;
+        let tag_lines = built.iter().map(|b| b.parts.iter().flat_map(Property::tag_names).collect()).collect();
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
             solid_as: solid.unwrap_or(CollideAs::Box),
@@ -454,6 +471,7 @@ impl Game {
         let things: Vec<Thing> = things.collect();
         let listening = !scene_file.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
         let mut game = Game::new(scene, things, scene_file.start_camera());
+        game.load_tags(tag_lines)?;
         game.mode = scene_file.mode();
         game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
@@ -523,6 +541,8 @@ impl Game {
             keys_step: 0,
             unadopted: Vec::new(),
             run: switch::Run::default(),
+            tags: Tags::default(),
+            queries: None,
         };
         game.start_physics();
         game.sync();
@@ -711,6 +731,11 @@ impl Game {
         if scripted {
             self.unadopted.push(id);
         }
+        let thing = self.slots[id.index as usize].thing.as_ref().expect("just put there");
+        if !thing.template {
+            self.tags.listed(id.index, &thing.tags, true);
+        }
+        self.query_changed(id.index);
         if active {
             if let Err(at) = self.active.binary_search(&id.index) {
                 self.active.insert(at, id.index);
@@ -734,7 +759,12 @@ impl Game {
             return false;
         }
         let slot = &mut self.slots[id.index as usize];
-        (slot.thing, slot.generation) = (None, slot.generation + 1);
+        let gone = slot.thing.take().expect("checked above");
+        slot.generation += 1;
+        if !gone.template {
+            self.tags.listed(id.index, &gone.tags, false);
+        }
+        self.query_changed(id.index);
         self.free.push(id.index);
         if let Ok(at) = self.active.binary_search(&id.index) {
             self.active.remove(at);

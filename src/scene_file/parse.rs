@@ -294,7 +294,8 @@ impl Parser {
                 };
                 let value = property(&keyword, args)?;
                 let twice = object.properties.iter().find(|p| p.value.rank() == value.rank());
-                let many = matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_));
+                let many =
+                    matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_) | Property::Tag(_));
                 if let (Some(first), false) = (twice, many) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));

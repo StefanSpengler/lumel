@@ -261,6 +261,9 @@ impl Game {
             }
         }
         self.solids.set_bodies(list);
+        if let Some(index) = self.queries.as_mut() {
+            index.bodies_moved();
+        }
     }
 
     /// How the object in `slot` carries `point` from `from` to `to`: a body

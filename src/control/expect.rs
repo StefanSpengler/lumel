@@ -36,6 +36,7 @@
 //! expect value NAME "TEXT"  a script's named value (set_value) shows as TEXT now
 //! expect scene NAME     the running scene is NAME (as `scene()` names it: from the
 //!                       game's folder, no .scene)
+//! expect tagged TAG COUNT   COUNT live objects carry the tag TAG now
 //! ```
 
 /// One thing a script expects.
@@ -78,6 +79,8 @@ pub enum Expect {
     Value(String, String),
     /// The running scene has this name.
     Scene(String),
+    /// This many live objects carry the tag now (`game::tags`).
+    Tagged(String, usize),
 }
 
 /// How far a number may be from an `expect object` value without a tolerance.
@@ -125,6 +128,7 @@ impl std::fmt::Display for Expect {
             Expect::NoErrors => write!(f, "expect no-errors"),
             Expect::Value(name, text) => write!(f, "expect value {name} \"{text}\""),
             Expect::Scene(name) => write!(f, "expect scene {name}"),
+            Expect::Tagged(tag, n) => write!(f, "expect tagged {tag} {n}"),
         }
     }
 }
@@ -135,8 +139,8 @@ impl Expect {
         let usage = "expect needs score N, gone NAME, exists NAME, at-start, on-ground, in-air, near NAME R, \
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
                      camera-distance MIN MAX, target-visible, sound CUE [within N], silent, \
-                     object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors, value NAME \"TEXT\" or \
-                     scene NAME";
+                     object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors, value NAME \"TEXT\", \
+                     scene NAME or tagged TAG COUNT";
         let quoted = |what: &str, words: &[&str]| {
             let text = words.join(" ");
             let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
@@ -196,6 +200,10 @@ impl Expect {
             ("no-errors", []) => Expect::NoErrors,
             ("value", [name, text @ ..]) if !text.is_empty() => Expect::Value(name.to_string(), quoted("value", text)?),
             ("scene", name) if !name.is_empty() => Expect::Scene(name.join(" ")),
+            ("tagged", [tag, n]) => {
+                let n = n.parse().map_err(|_| format!("expect tagged TAG COUNT needs a whole number, got '{n}'"))?;
+                Expect::Tagged(tag.to_ascii_lowercase(), n)
+            }
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
@@ -270,6 +278,9 @@ mod tests {
             "expect value crates \"2\"",
             "expect object lamp #1 parent moving cart",
             "expect scene rooms/cellar",
+            "expect tagged enemy 3",
+            "expect object crate tags enemy loot",
+            "expect object crate tags none",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -293,6 +304,7 @@ mod tests {
             (&["object", "door", "visible", "on", "1"], "visible on|off"),
             (&["object", "door", "at", "1", "2", "3", "-1"], "tolerance"),
             (&["object", "door", "parent"], "parent"),
+            (&["tagged", "enemy", "many"], "whole number"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

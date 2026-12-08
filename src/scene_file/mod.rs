@@ -74,6 +74,7 @@
 //!   also on still solids: what bodies feel there)
 //!   on EVENT COMMAND   (touched, left, collected, spawned, destroyed, hit, finished...: `rules.rs`; repeatable)
 //!   script FILE.script (its own script, self = it; each copy of it gets its own)
+//!   tag NAME...   (any names, any case; repeatable; copies get them: `game::tags`)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -365,6 +366,8 @@ pub enum Property {
     On(Rule),
     /// `script FILE.script`: its script, relative to the scene file (`game::scripts`).
     Script(String),
+    /// `tag NAME...`: its tags, lowercase (`game::tags`; repeatable, copies get them).
+    Tag(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -425,7 +428,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 33] = [
+    pub const KEYWORDS: [&'static str; 34] = [
         "shape",
         "at",
         "size",
@@ -459,6 +462,7 @@ impl Property {
         "friction",
         "on",
         "script",
+        "tag",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -495,6 +499,15 @@ impl Property {
             Property::Friction(_) => 30,
             Property::On(_) => 31,
             Property::Script(_) => 32,
+            Property::Tag(_) => 33,
+        }
+    }
+
+    /// The tag names on a `tag` line (none for any other line).
+    pub fn tag_names(&self) -> Vec<String> {
+        match self {
+            Property::Tag(names) => names.clone(),
+            _ => Vec::new(),
         }
     }
 

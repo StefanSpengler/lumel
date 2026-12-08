@@ -49,6 +49,7 @@ fn usage(keyword: &str) -> &'static str {
         "sound" => "sound CUE (a sound line's name)",
         "emitter" => "emitter CUE (a sound line's name)",
         "layer" => "layer NAME... (one or more layer names)",
+        "tag" => "tag NAME... (one or more tag names)",
         "gravity" => "gravity X Y Z (metres a second squared, each within 1000)",
         "push" => "push NEWTONS (0 to 1000000)",
         "mass" => "mass KG (above 0, at most 1000000)",
@@ -253,6 +254,13 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "see-through" => alone(Property::SeeThrough)?,
         "layer" if !args.is_empty() => Property::Layer(args.iter().map(|s| s.to_string()).collect()),
         "layer" => return Err(wrong(keyword)),
+        "tag" if !args.is_empty() => {
+            if let Some(what) = args.iter().find_map(|a| crate::game::bad_tag_name(a)) {
+                return Err(bad("syntax", what, "write tag NAME... with one-word names"));
+            }
+            Property::Tag(args.iter().map(|s| s.to_ascii_lowercase()).collect())
+        }
+        "tag" => return Err(wrong(keyword)),
         "collectible" => alone(Property::Collectible)?,
         "kill" => alone(Property::Kill)?,
         "template" => alone(Property::Template)?,

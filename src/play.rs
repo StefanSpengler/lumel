@@ -478,6 +478,10 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
                 None => Some(format!("no script set a value called {name}")),
             }
         }
+        Expect::Tagged(tag, n) => {
+            let now = game.tagged(tag).len();
+            (now != *n).then(|| format!("{now} live objects carry the tag {tag}"))
+        }
     }
 }
 

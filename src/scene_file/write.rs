@@ -360,7 +360,7 @@ fn property_text(p: &Property) -> String {
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
         Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
-        Property::Layer(names) => names.join(" "),
+        Property::Layer(names) | Property::Tag(names) => names.join(" "),
         Property::Do(command) => return command.to_string(),
         Property::Body => return keyword.into(),
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),

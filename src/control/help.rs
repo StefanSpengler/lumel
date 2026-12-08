@@ -228,6 +228,12 @@ pub const EXPECT: Section = Section {
             "the running scene is NAME (from the game's folder, without .scene; load-scene and load switch it)",
             "expect scene rooms/cellar",
         ),
+        line(
+            "tagged",
+            "tagged TAG COUNT",
+            "COUNT live objects carry the tag TAG now (templates and objects going this step don't count)",
+            "expect tagged enemy 3",
+        ),
     ],
 };
 
