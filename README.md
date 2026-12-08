@@ -357,6 +357,59 @@ script` lists the whole language, and play scripts can `expect log "TEXT"`,
 is a small game made this way: push the crate onto the plate to open the
 gate, then take the gems. `scenes/playground-run.txt` plays it through.
 
+## Switching scenes
+
+A game can be several scene files. `load-scene NAME` (a command, so it works
+in an `on` line, a UI button, a `bind` and a play script) or `load_scene(NAME)`
+in a script replaces the whole world with `NAME.scene` from the same folder,
+at the end of the step; `restart-scene` loads the running one again. Values
+marked `keep` carry over, everything else starts fresh from the file:
+
+```
+# hub.scene
+value coins 0 keep                  # a value that lives across scenes
+
+object door
+  shape box
+  solid off
+  on touched load-scene room        # walk in: the room replaces the hub
+```
+
+The old scene hears `leaving(to)` (its scripts can still save), the new one
+`start`, then `scene_loaded(from)`; `scene()` names the running scene. Step
+count and random numbers go on, so a run across switches replays exactly,
+and play scripts check where they are with `expect scene room`. `lumel check`
+reports a `load-scene` whose scene file isn't there.
+
+## Saving
+
+Scripts save and load named slots. A save holds the game's values and the
+scene it was made in; loading switches to that scene with those values:
+
+```
+-- room.script
+function on_collected(coin)
+  set_value("coins", value("coins") + 1)
+  save("slot1")                      -- or save("slot1", ["coins"]) for some values
+end
+
+-- hub.script
+function on_load_game()               -- a `bind l emit load_game` line sends it
+  if not load("slot1") then print("no save yet") end
+end
+```
+
+Also `has_save`, `delete_save` and `saves()`. A scene names its game and
+format with `game Lumel Rooms` and `save-version 1`; after a load the scene
+hears `save_loaded(version)`, so an old save can be brought up to date. Saves
+are short text files with a checksum, in `Saved Games\Lumel\<game>` (`lumel
+doctor` prints where; `--saves DIR` or `LUMEL_SAVES` puts them elsewhere).
+Each write goes to a temp file first and keeps the last save as `.bak`; a
+damaged save falls back to it. `play`, `shot` and the other commands without a
+window save into a throwaway folder unless given `--saves`.
+`scenes/hub.scene` and `scenes/room.scene` use all of it, and
+`scenes/hub-run.txt` plays it through.
+
 ## Sound
 
 Sounds are set in the scene and UI files too. A `sound` line names a cue and
