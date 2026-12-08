@@ -92,6 +92,12 @@ impl Context {
 
     /// Maps subresource 0 of `resource` (`MAP_WRITE_DISCARD` or `MAP_READ`). Unmap with [`Context::unmap`].
     pub fn map(&self, resource: &Com, kind: u32) -> Result<Mapped, String> {
+        self.map_at(resource, 0, kind)
+    }
+
+    /// [`Context::map`] for subresource `sub` (a texture array's slice, with one level each).
+    /// Unmap with [`Context::unmap_at`].
+    pub fn map_at(&self, resource: &Com, sub: u32, kind: u32) -> Result<Mapped, String> {
         let mut m = Mapped { data: null_mut(), row_pitch: 0, depth_pitch: 0 };
         let hr = unsafe {
             com_call!(
@@ -99,7 +105,7 @@ impl Context {
                 14,
                 fn(*mut c_void, u32, u32, u32, *mut Mapped) -> HResult,
                 resource.as_raw(),
-                0,
+                sub,
                 kind,
                 0,
                 &mut m
@@ -110,7 +116,11 @@ impl Context {
     }
 
     pub fn unmap(&self, resource: &Com) {
-        unsafe { com_call!(self.0, 15, fn(*mut c_void, u32) -> (), resource.as_raw(), 0) }
+        self.unmap_at(resource, 0)
+    }
+
+    pub fn unmap_at(&self, resource: &Com, sub: u32) {
+        unsafe { com_call!(self.0, 15, fn(*mut c_void, u32) -> (), resource.as_raw(), sub) }
     }
 
     /// Replaces the whole contents of a `USAGE_DYNAMIC` buffer with `bytes`

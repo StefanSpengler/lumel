@@ -24,6 +24,7 @@ use super::meshes::Meshes;
 use crate::math::Vec3;
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::casters;
+use crate::render::still_plan::{Cache, Kind};
 use crate::render::translucent::Translucent;
 use crate::scene::{Layers, Object, Pattern, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
@@ -86,6 +87,10 @@ pub struct Views<'a> {
     pub see: &'a [Translucent],
     /// A lit view: see-through objects (even ones not drawn) stay out of the scene groups.
     pub lit: bool,
+    /// The shadow cache (`render::still_plan`) and which zones draw from a
+    /// layer: their still casters go in the zone's second list (zone + 4),
+    /// only those the frame draws into the layer.
+    pub still: Option<(&'a Cache, [bool; MAX_CASCADES])>,
 }
 
 /// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
@@ -139,8 +144,8 @@ const NOT_PLACED: Placed = Placed {
 #[derive(Default)]
 pub struct Instances {
     scene_picked: Picked,
-    /// Per sun zone.
-    shadow_picked: [Picked; MAX_CASCADES],
+    /// Per sun zone, then per zone its still casters for its layer ([`Views::still`]).
+    shadow_picked: [Picked; 2 * MAX_CASCADES],
     spot_picked: Picked,
     /// Meshes in the order the scene first uses them, and which are in it.
     order: Vec<usize>,
@@ -150,14 +155,14 @@ pub struct Instances {
     buffer: Option<(Buffer, usize)>,
     /// This frame's draws for each pass.
     pub scene: Vec<Batch>,
-    /// Per sun zone.
-    pub shadow: [Vec<Batch>; MAX_CASCADES],
+    /// Per sun zone, then per zone its still casters for its layer.
+    pub shadow: [Vec<Batch>; 2 * MAX_CASCADES],
     /// What the spot shadow tiles draw (each tile all of them).
     pub spot: Vec<Batch>,
     /// The see-through objects in view, in drawing order.
     pub see: Vec<SeeDraw>,
     /// The casters with a lighter shadow, in each sun zone's map and in the spot tiles.
-    pub shadow_cells: [Vec<CellsDraw>; MAX_CASCADES],
+    pub shadow_cells: [Vec<CellsDraw>; 2 * MAX_CASCADES],
     pub spot_cells: Vec<CellsDraw>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
@@ -192,6 +197,8 @@ impl Instances {
         let passes = [(&mut self.scene_picked, &mut self.scene), (&mut self.spot_picked, &mut self.spot)];
         for (picked, batches) in passes.into_iter().chain(self.shadow_picked.iter_mut().zip(&mut self.shadow)) {
             batches.clear();
+            // Room for every group, made once (a zone's still casters first come frames later).
+            batches.reserve(self.order.len() * 2);
             for &mesh in &self.order {
                 for textured in [false, true] {
                     let g = group(mesh, textured);
@@ -299,7 +306,13 @@ impl Instances {
                     true => zones.casts(z, center, reach),
                     false => zones.big_enough(z, reach),
                 };
-                for z in (0..zones.count).filter(|&z| keep(z)) {
+                // A zone with a layer: still casters into the layer where it is drawn again, the rest as moving.
+                let list = |z: usize| match views.still.filter(|s| s.1[z]).map(|s| s.0.kind(z, i, zones)) {
+                    None | Some(Kind::Moving) => keep(z).then_some(z),
+                    Some(Kind::Kept(true)) => zones.big_enough(z, reach).then_some(z + MAX_CASCADES),
+                    Some(Kind::Kept(false)) => None,
+                };
+                for z in (0..zones.count).filter_map(list) {
                     match cells {
                         SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
                         _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),
