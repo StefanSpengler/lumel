@@ -173,6 +173,23 @@ fn a_forged_index_is_refused_with_a_reason() {
 }
 
 #[test]
+fn a_forged_save_folder_name_is_refused() {
+    let dir = folder("game-name");
+    for game in ["../../Windows", "C:\\Users", "a/b", ""] {
+        let mut index = Vec::new();
+        for t in ["n", game, "1", "a"] {
+            text(&mut index, t);
+        }
+        index.extend_from_slice(&1u32.to_le_bytes());
+        text(&mut index, "a");
+        index.extend_from_slice(&[0; 20]);
+        let err = open(&dir, &forged(&index, 4, 1, 0, 0)).unwrap_err();
+        assert!(err.contains("save folder"), "{game}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn keys_ignore_case_and_never_leave_the_root() {
     assert_eq!(key(Path::new("Sounds/../Scripts/./A.script")).as_deref(), Some("scripts/a.script"));
     assert_eq!(key(Path::new("a\\B.png")).as_deref(), Some("a/b.png"));

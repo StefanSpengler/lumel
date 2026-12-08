@@ -333,7 +333,8 @@ impl Place {
 /// name; in an exported game, the name its folder gave, so saves stay put).
 pub fn game_name(path: &str, scene_file: &SceneFile) -> String {
     if let Some(pack) = lumel::assets::mounted() {
-        return pack.meta.game.clone();
+        // Made safe again: a pack is a file anyone may have changed.
+        return lumel::save::folder::game_name(Some(&pack.meta.game), Path::new(""));
     }
     lumel::save::folder::game_name(scene_file.game_lines.game.as_ref().map(|g| g.value.as_str()), Path::new(path))
 }

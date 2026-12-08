@@ -226,6 +226,10 @@ const MIN_ENTRY: usize = 2 + 8 + 8 + 4;
 fn parse_index(index: &[u8], data_end: u64) -> Result<(Meta, Vec<Entry>), String> {
     let mut r = Reader { bytes: index, at: 0 };
     let meta = Meta { name: r.text()?, game: r.text()?, version: r.text()?, start: r.text()? };
+    // It names the save folder: one plain part, never a way to another folder.
+    if !valid_path(&meta.game) || meta.game.contains('/') {
+        return Err(format!("its save folder '{}' is not one plain name", meta.game.escape_debug()));
+    }
     let count = r.u32()? as usize;
     if count > (index.len() - r.at) / MIN_ENTRY {
         return Err(format!("{count} files can't fit in {} bytes", index.len()));
