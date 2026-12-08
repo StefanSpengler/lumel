@@ -80,6 +80,24 @@ fn a_code_point_in_a_label_is_that_glyph_and_a_bad_one_is_an_error() {
     assert_eq!(ui("{U+41}"), ui("A"));
 }
 
+#[test]
+fn check_names_the_svg_line_outside_the_subset() {
+    let dir = std::env::temp_dir().join(format!("lumel-ui-svg-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bad.svg"), "<svg viewBox=\"0 0 4 4\">\n  <rect width=\"4\"/>\n</svg>\n").unwrap();
+    std::fs::write(dir.join("good.svg"), "<svg viewBox=\"0 0 4 4\"><path d=\"M0 0h4v4z\"/></svg>").unwrap();
+    let ui = dir.join("t.ui");
+    std::fs::write(&ui, "lumel ui 1\nscreen s\nimage s/a\n  file bad.svg\nimage s/b\n  file good.svg\n").unwrap();
+    let (_, problems) = crate::ui::read(ui.to_str().unwrap()).unwrap();
+    let built = Ui::read(&[ui.to_string_lossy().into_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let p = &problems[0];
+    assert!(p.error && p.kind == "bad_svg" && p.line == 4, "{p:?}");
+    assert!(p.what.contains("bad.svg line 2") && p.what.contains("<rect>"), "{p:?}");
+    assert!(built.is_err(), "a UI with a bad icon doesn't run");
+}
+
 fn frame_of(text: &str) -> crate::ui::Frame {
     let (file, problems) = parse(text);
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");

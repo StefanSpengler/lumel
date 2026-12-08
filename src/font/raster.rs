@@ -70,6 +70,69 @@ pub fn rasterize(outline: &Outline, px: f32, units_per_em: u16) -> Bitmap {
 
 type P = (f64, f64);
 
+/// The coverage (0..=255 a pixel, rows from the top) of closed polygons in
+/// pixels on a `width` x `height` bitmap, by the same exact-area rule as
+/// glyphs (non-zero winding). Polygons may reach outside the bitmap: each
+/// edge is cut at the top and bottom, and what lies left of it is pushed
+/// onto its left edge, which leaves every pixel inside as it would be.
+pub fn fill_polygons(polygons: &[Vec<P>], width: usize, height: usize) -> Vec<u8> {
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return Vec::new();
+    }
+    let stride = width + 2;
+    let mut acc = vec![0.0f64; stride * height];
+    let (h, w) = (height as f64, width as f64);
+    for poly in polygons {
+        for (i, &a) in poly.iter().enumerate() {
+            let b = poly[(i + 1) % poly.len()];
+            // Cut to 0 <= y <= h.
+            let (mut a, mut b) = (a, b);
+            if (a.1 < 0.0 && b.1 < 0.0) || (a.1 > h && b.1 > h) || a.1 == b.1 {
+                continue;
+            }
+            let cut = |p: P, q: P, y: f64| (p.0 + (q.0 - p.0) * (y - p.1) / (q.1 - p.1), y);
+            for edge in [0.0, h] {
+                if (a.1 - edge) * (b.1 - edge) < 0.0 {
+                    let m = cut(a, b, edge);
+                    if (a.1 < edge) == (edge == 0.0) {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+            }
+            // Cut at x = 0 and x = w; parts outside run down that edge instead.
+            let mut pieces = vec![(a, b)];
+            for edge in [0.0, w] {
+                let mut next = Vec::new();
+                for (p, q) in pieces {
+                    if (p.0 - edge) * (q.0 - edge) < 0.0 {
+                        let m = (edge, p.1 + (q.1 - p.1) * (edge - p.0) / (q.0 - p.0));
+                        next.extend([(p, m), (m, q)]);
+                    } else {
+                        next.push((p, q));
+                    }
+                }
+                pieces = next;
+            }
+            for (p, q) in pieces {
+                let (p, q) = ((p.0.clamp(0.0, w), p.1), (q.0.clamp(0.0, w), q.1));
+                let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+                add_curve(&mut acc, stride, width, height, [p, mid, q]);
+            }
+        }
+    }
+    let mut coverage = vec![0u8; width * height];
+    for y in 0..height {
+        let mut sum = 0.0;
+        for x in 0..width {
+            sum += acc[y * stride + x];
+            coverage[y * width + x] = (sum.abs().min(1.0) * 255.0 + 0.5).floor() as u8;
+        }
+    }
+    coverage
+}
+
 /// Adds one quadratic curve (pixels, inside the bitmap) to the area buffer.
 fn add_curve(acc: &mut [f64], stride: usize, width: usize, height: usize, p: [P; 3]) {
     let mut ts = vec![0.0, 1.0];

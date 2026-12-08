@@ -128,10 +128,20 @@ fn images_match_stretched_fitted_sliced_and_tinted() {
     let file = dir.join("p.png");
     std::fs::write(&file, lumel::png::encode_rgba(16, 12, &pixels)).unwrap();
     let f = file.to_string_lossy().replace('\\', "/");
+    let svg = dir.join("i.svg");
+    std::fs::write(
+        &svg,
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" \
+         stroke-linejoin=\"round\"><path d=\"M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0\"/><path d=\"M9 12l2 2 4-4\" \
+         stroke=\"#e9a94f\"/></svg>",
+    )
+    .unwrap();
+    let v = svg.to_string_lossy().replace('\\', "/");
     let body = format!(
         "image s/a\n  file {f}\n  width 300\n  radius 40\n  tint 1 0.8 0.6 0.9\nimage s/b\n  file {f}\n  width 410\n  \
          fit contain\n  color 0.2 0.2 0.2\nimage s/c\n  file {f}\n  width 300\n  slice 3 4\n  fit stretch\n\
-         image s/d\n  file {f}\n  width 200\n  fit cover\n  radius 100\n"
+         image s/d\n  file {f}\n  width 200\n  fit cover\n  radius 100\nimage s/e\n  file {v}\n  width 150\n  \
+         tint 0.4 0.8 1\n"
     );
     let frame = frame(&body);
     let _ = std::fs::remove_dir_all(&dir);

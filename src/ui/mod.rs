@@ -145,6 +145,7 @@ pub mod shape;
 #[cfg(test)]
 mod sound_tests;
 mod state;
+pub mod svg;
 #[cfg(test)]
 mod tests;
 pub mod text_adapter;

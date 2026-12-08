@@ -123,7 +123,7 @@ impl Emit<'_> {
         let fill = match (node.kind, is_focused) {
             (Kind::Button, true) => Some(node.focus_color.unwrap_or(FOCUSED)),
             (Kind::Button, false) => Some(node.color.unwrap_or(BUTTON)),
-            (Kind::Image, _) if node.picture.is_some() => node.color,
+            (Kind::Image, _) if node.picture.is_some() || node.vector.is_some() => node.color,
             (Kind::Image, _) => Some(node.color.unwrap_or(IMAGE)),
             _ => node.color,
         };
@@ -140,10 +140,22 @@ impl Emit<'_> {
                 self.shapes(i, fill, solid, clip, out)
             }
         }
-        if let Some(at_atlas) = node.picture {
+        // An SVG icon is drawn at the element's size in pixels, then read texel for pixel.
+        let (picture, fit, slice) = match &node.vector {
+            Some((key, icon)) => {
+                let (w, h) =
+                    ((at.rect[2] - at.rect[0]).clamp(0, 2048) as u32, (at.rect[3] - at.rect[1]).clamp(0, 2048) as u32);
+                let placed = ui.images.place(&format!("{key}@{w}x{h}"), || {
+                    (w > 0 && h > 0).then(|| (w, h, super::svg::draw(icon, w, h)))
+                });
+                (placed, super::look::Fit::Stretch, [0.0; 4])
+            }
+            None => (node.picture, node.look.fit, node.look.slice),
+        };
+        if let Some(at_atlas) = picture {
             let look = &node.look;
             let size = (at_atlas[2], at_atlas[3]);
-            if let Some((area, columns, rows)) = images::maps(at.rect, size, look.fit, look.slice, at.scale, clip) {
+            if let Some((area, columns, rows)) = images::maps(at.rect, size, fit, slice, at.scale, clip) {
                 let element = RoundBox::from_px(at.rect.map(|v| v as f32), look.radius.map(|r| r * at.scale));
                 let paint = Paint::Image { at: at_atlas, columns, rows, tint: rgba8(look.tint) };
                 out.shape(Shape::new(ShapeKind::Fill, area, element, paint));

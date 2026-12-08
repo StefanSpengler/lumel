@@ -201,7 +201,14 @@ pub const ELEMENT: Section = Section {
             "text, button: text that is cut ends with ... (default off)",
             "ellipsis on",
         ),
-        line("file", "file FILE.png", "image: its file, relative to this file", "file logo.png"),
+        line(
+            "file",
+            "file FILE.png|FILE.svg",
+            "image: its file, relative to this file; an .svg icon is drawn sharp at its size (only <svg viewBox> \
+             and <path> with M L H V C S Q T A Z, fill, stroke, stroke-width, -linecap, -linejoin; currentColor is \
+             white, so tint colors it)",
+            "file logo.png",
+        ),
         line(
             "fit",
             "fit stretch|contain|cover|center",

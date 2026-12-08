@@ -77,6 +77,8 @@ pub struct Node {
     pub look: Look,
     /// An image's picture in [`Ui::images`] (x, y, width, height), if its file reads.
     pub picture: Option<[u32; 4]>,
+    /// An image whose file is an SVG icon: its path (the atlas key) and the icon, drawn at its size.
+    pub vector: Option<(String, std::sync::Arc<super::svg::Icon>)>,
     /// Text lines: room per line and after each letter (inherited), wrapping, most lines, `...`.
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
@@ -189,10 +191,22 @@ impl Ui {
                     neighbours: [None; 4],
                     press_sound: e.get(|p| if let Prop::PressSound(c) = p { Some(c.clone()) } else { None }),
                     focus_sound: e.get(|p| if let Prop::FocusSound(c) = p { Some(c.clone()) } else { None }),
-                    picture: e.get(|p| if let Prop::File(f) = p { Some(f.clone()) } else { None }).and_then(|f| {
-                        let full = dir.join(&f);
-                        ui.images.place(&full.to_string_lossy(), || super::images::read_png(&full))
-                    }),
+                    picture: e
+                        .get(|p| if let Prop::File(f) = p { Some(f.clone()) } else { None })
+                        .filter(|f| !is_svg(f))
+                        .and_then(|f| {
+                            let full = dir.join(&f);
+                            ui.images.place(&full.to_string_lossy(), || super::images::read_png(&full))
+                        }),
+                    vector: e
+                        .get(|p| if let Prop::File(f) = p { Some(f.clone()) } else { None })
+                        .filter(|f| is_svg(f))
+                        .and_then(|f| {
+                            let full = dir.join(&f);
+                            let text = std::fs::read_to_string(&full).ok()?;
+                            let icon = super::svg::read(&text).ok()?;
+                            Some((full.to_string_lossy().into_owned(), std::sync::Arc::new(icon)))
+                        }),
                     look: e.props.iter().fold(Look::default(), |mut look, p| {
                         look.apply(&p.value);
                         look
@@ -322,6 +336,21 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
                     fix: "put the .png there (relative to this UI file) or fix the path".into(),
                     error: false,
                 }),
+                Prop::File(path) if is_svg(path) => {
+                    let text = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+                    if let Err((line, why)) = super::svg::read(&text) {
+                        out.push(Problem {
+                            line: p.line,
+                            kind: "bad_svg",
+                            what: format!("{path} line {line}: {why}"),
+                            fix:
+                                "keep to the SVG subset in lumel help ui: <svg viewBox> with <path> lines (M L H V C S \
+                                  Q T A Z, fill, stroke, stroke-width, -linecap, -linejoin)"
+                                    .into(),
+                            error: true,
+                        });
+                    }
+                }
                 Prop::File(path) if super::images::read_png(&dir.join(path)).is_none() => out.push(Problem {
                     line: p.line,
                     kind: "broken_image",
@@ -396,6 +425,11 @@ pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::s
         hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     hash
+}
+
+/// An image file Lumel draws as a vector icon.
+pub fn is_svg(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".svg")
 }
 
 /// 64-bit FNV-1a going on from `hash` (the same as scene fingerprints).
