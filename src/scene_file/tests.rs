@@ -45,6 +45,9 @@ object lava
   at -4 0.05 0
   size 3 0.1 3
   color 1 0.2 0
+  opacity 0.75
+  shadow-opacity 0.5
+  order -2
   kill
 
 object coin template
@@ -215,6 +218,9 @@ fn every_problem_names_its_line_kind_and_fix() {
         (&*format!("{head}object a\n  shape box\nstart 0 1 0 0 0\n"), 4, "syntax", "before the first object"),
         (&*format!("{head}object a\n  shape box\n  glow 1\n"), 4, "unknown_property", "unknown property 'glow'"),
         (&*format!("{head}object a\n  shape cone\n"), 3, "unknown_shape", "unknown shape 'cone'"),
+        (&*format!("{head}object a\n  shape box\n  opacity 1.5\n"), 4, "out_of_range", "opacity 1.5 is out of range"),
+        (&*format!("{head}object a\n  shape box\n  shadow-opacity\n"), 4, "syntax", "shadow-opacity needs"),
+        (&*format!("{head}object a\n  shape box\n  order first\n"), 4, "syntax", "order needs other values"),
         (
             &*format!("{head}object a\n  shape box\n  at 0 0 0\n  at 1 1 1\n"),
             5,
@@ -280,6 +286,22 @@ fn two_spawners_of_one_template_get_a_warning() {
     let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(kinds, [(7, "shared_template", false)], "one warning, at the second spawner");
     assert!(problems[0].what.contains("'left' and 'right' both copy 'coin'"), "{}", problems[0].what);
+}
+
+#[test]
+fn look_lines_build_see_through_objects_whose_shadow_follows_their_opacity() {
+    let text = "lumel scene 1\nobject glass\n  shape box\n  opacity 0.25\n  order 3\n\
+        object pane\n  shape box\n  opacity 0.5\n  shadow-opacity 0.75\nobject wall\n  shape box\n";
+    let (scene_file, problems) = parse(text);
+    assert_eq!(problems, []);
+    let scene = scene_file.build(Path::new(".")).unwrap();
+    let (glass, pane, wall) = (&scene.objects[0], &scene.objects[1], &scene.objects[2]);
+    assert_eq!((glass.opacity, glass.order, glass.shadow_amount(), glass.shadow_cells()), (0.25, 3.0, 0.25, 4));
+    assert_eq!((pane.opacity, pane.shadow_amount(), pane.shadow_cells()), (0.5, 0.75, 12));
+    assert!(glass.translucent() && pane.translucent() && !wall.translucent());
+    assert_eq!((wall.opacity, wall.order, wall.shadow_cells()), (1.0, 0.0, crate::scene::SHADOW_CELLS));
+    let saved = scene_file.to_text();
+    assert!(saved.contains("  opacity 0.25\n  order 3\n") && saved.contains("  opacity 0.5\n  shadow-opacity 0.75\n"));
 }
 
 #[test]

@@ -285,6 +285,10 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
                 _ => return Err(wrong(keyword)),
             }
         }
+        "opacity" | "shadow-opacity" | "order" => {
+            let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a look property");
+            Property::Look { prop, value: prop.read(args)? }
+        }
         "light" | "shine" | "light-color" | "brightness" | "range" | "aim" | "cone" | "light-shadows" => {
             let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a light property");
             Property::Light { prop, value: prop.read(args)? }

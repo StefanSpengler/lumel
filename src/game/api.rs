@@ -167,6 +167,7 @@ impl Game {
         let drawn = &mut self.scene.objects[i as usize];
         (drawn.position, drawn.rotation, drawn.scale, drawn.spin) = (o.position, o.rotation, o.scale, o.spin);
         (drawn.material, drawn.casts_shadow) = (o.material, o.casts_shadow);
+        (drawn.opacity, drawn.shadow_opacity, drawn.order) = (o.opacity, o.shadow_opacity, o.order);
         drawn.slide.clone_from(&o.slide);
         self.scene.follow_parts(i as usize);
     }

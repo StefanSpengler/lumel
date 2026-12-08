@@ -86,16 +86,19 @@ fn every_field_is_a_property_or_says_why_not() {
         felt: _,    // not a property: whether a script listens for touching it
     } = t; // tags: the game keeps them by slot (`tags.rs`)
     let crate::scene::Object {
-        name: _,         // name
-        mesh: _,         // not a property: the shape is chosen when the scene loads
-        position: _,     // at
-        rotation: _,     // turn
-        scale: _,        // size
-        spin: _,         // spin
-        slide: _,        // not a property: the mover (start and stop commands drive it)
-        material,        // below
-        casts_shadow: _, // shadow
-        layers: _,       // not a property: layer names become one mask for the whole scene when it loads
+        name: _,           // name
+        mesh: _,           // not a property: the shape is chosen when the scene loads
+        position: _,       // at
+        rotation: _,       // turn
+        scale: _,          // size
+        spin: _,           // spin
+        slide: _,          // not a property: the mover (start and stop commands drive it)
+        material,          // below
+        casts_shadow: _,   // shadow
+        layers: _,         // not a property: layer names become one mask for the whole scene when it loads
+        opacity: _,        // opacity
+        shadow_opacity: _, // shadow-opacity
+        order: _,          // order
     } = object.unwrap();
     let crate::scene::Material {
         color: _,        // color
@@ -140,6 +143,9 @@ fn every_field_is_a_property_or_says_why_not() {
         "size",
         "spin",
         "shadow",
+        "opacity",
+        "shadow-opacity",
+        "order",
         "color",
         "shiny",
         "reflect",
@@ -155,6 +161,24 @@ fn every_field_is_a_property_or_says_why_not() {
     let mut listed = listed.to_vec();
     listed.sort_unstable();
     assert_eq!(table, listed, "the table and the fields above name the same properties");
+}
+
+#[test]
+fn shadow_opacity_follows_opacity_until_it_is_set() {
+    let mut game = world("object a\n  shape box\n");
+    let a = game.find("a").unwrap();
+    let number = |game: &Game, p: &str| match game.property(a, prop(p)).unwrap() {
+        Value::Numbers([n, ..]) => n,
+        v => panic!("{v:?}"),
+    };
+    assert_eq!((number(&game, "opacity"), number(&game, "shadow-opacity"), number(&game, "order")), (1.0, 1.0, 0.0));
+    game.set_property(a, prop("opacity"), Value::numbers(&[0.3]), 0.0, Ease::Linear).unwrap();
+    assert_eq!(number(&game, "shadow-opacity"), 0.3, "follows");
+    game.set_property(a, prop("shadow-opacity"), Value::numbers(&[0.8]), 0.0, Ease::Linear).unwrap();
+    game.set_property(a, prop("opacity"), Value::numbers(&[0.6]), 0.0, Ease::Linear).unwrap();
+    assert_eq!(number(&game, "shadow-opacity"), 0.8, "set: it stays");
+    let drawn = game.scene().objects.iter().find(|o| &*o.name == "a").unwrap();
+    assert_eq!((drawn.opacity, drawn.shadow_cells()), (0.6, 13), "the drawn object has both");
 }
 
 #[test]
@@ -199,6 +223,9 @@ fn every_settable_property_reads_back_what_was_set() {
         ("shiny", "5 60"),
         ("reflect", "0.25"),
         ("shadow", "off"),
+        ("opacity", "0.25"),
+        ("shadow-opacity", "0.5"),
+        ("order", "-3"),
         ("visible", "off"),
         ("solid", "off"),
         ("see-through", "on"),

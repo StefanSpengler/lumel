@@ -7,7 +7,7 @@
 use super::props::{Effect, Now, ObjectValue, Row, Setter, Value};
 use super::Thing;
 use crate::math::Vec3;
-use crate::scene::Object;
+use crate::scene::{Object, SHADOW_FOLLOWS_OPACITY};
 
 /// A switch of the game's own (not drawn).
 fn switch(effect: Effect, get: fn(&Thing, &Now) -> Option<Value>, set: fn(&mut Thing, &Value)) -> Row {
@@ -91,6 +91,27 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::Object(|o, v, _| o.casts_shadow = on(v)),
             blend: None,
         },
+        ObjectValue::Opacity => drawn(
+            Effect::Looks,
+            |t, _| t.object.as_ref().map(|o| Value::numbers(&[o.opacity])),
+            |o, v, _| o.opacity = first(v),
+        ),
+        // Read as it draws: its opacity while it follows that.
+        ObjectValue::ShadowOpacity => drawn(
+            Effect::Looks,
+            |t, _| {
+                t.object.as_ref().map(|o| {
+                    let s = if o.shadow_opacity == SHADOW_FOLLOWS_OPACITY { o.opacity } else { o.shadow_opacity };
+                    Value::numbers(&[s])
+                })
+            },
+            |o, v, _| o.shadow_opacity = first(v),
+        ),
+        ObjectValue::Order => drawn(
+            Effect::Looks,
+            |t, _| t.object.as_ref().map(|o| Value::numbers(&[o.order])),
+            |o, v, _| o.order = first(v),
+        ),
         ObjectValue::Visible => {
             switch(Effect::Drawn, |t, _| t.object.as_ref().map(|_| Value::Switch(!t.hidden)), |t, v| t.hidden = !on(v))
         }

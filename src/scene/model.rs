@@ -4,7 +4,8 @@
 //! with its own look. An object uses the carrier's id, so it has one box, one
 //! place and one material like any object; [`Scene::add`] puts a drawn copy
 //! of each part right after it, and [`Scene::follow_parts`] copies the
-//! carrier's place, turn, size, spin, slide, shadow and layers onto them
+//! carrier's place, turn, size, spin, slide, shadow, layers, opacity,
+//! shadow opacity and order onto them
 //! again after something moves it. The renderers need nothing new: a part
 //! is a plain object, and the carrier draws no triangles.
 //!
@@ -62,18 +63,18 @@ impl Scene {
             .into_iter()
             .map(|(mesh, look)| {
                 let id = self.add_mesh(mesh);
-                self.roles[id.0] = Role::Part(look);
+                self.roles[id.index()] = Role::Part(look);
                 id
             })
             .collect();
-        self.roles[carrier.0] = Role::Carrier(ids.into());
+        self.roles[carrier.index()] = Role::Carrier(ids.into());
         self.has_models = true;
         carrier
     }
 
     /// The part meshes of a model's carrier (none for any other mesh).
     pub fn parts_of(&self, mesh: MeshId) -> &[MeshId] {
-        match &self.roles[mesh.0] {
+        match &self.roles[mesh.index()] {
             Role::Carrier(parts) => parts,
             _ => &[],
         }
@@ -81,7 +82,7 @@ impl Scene {
 
     /// Whether object `index` is a drawn part of the model object before it.
     pub fn is_part(&self, index: usize) -> bool {
-        matches!(self.roles[self.objects[index].mesh.0], Role::Part(_))
+        matches!(self.roles[self.objects[index].mesh.index()], Role::Part(_))
     }
 
     /// The object a drawn part belongs to (its carrier), or `index` itself.
@@ -104,7 +105,7 @@ impl Scene {
             .parts_of(carrier.mesh)
             .iter()
             .map(|&id| {
-                let Role::Part(look) = &self.roles[id.0] else { unreachable!("a carrier lists only parts") };
+                let Role::Part(look) = &self.roles[id.index()] else { unreachable!("a carrier lists only parts") };
                 Object { mesh: id, material: dressed(look, &carrier.material), ..carrier.clone() }
             })
             .collect();
@@ -115,14 +116,14 @@ impl Scene {
     /// them in its material (nothing for an object that isn't a model).
     pub fn follow_parts(&mut self, index: usize) {
         let Some(carrier) = self.objects.get(index) else { return };
-        let Role::Carrier(parts) = &self.roles[carrier.mesh.0] else { return };
+        let Role::Carrier(parts) = &self.roles[carrier.mesh.index()] else { return };
         if index + parts.len() >= self.objects.len() {
             return;
         }
         let (head, tail) = self.objects.split_at_mut(index + 1);
         let carrier = &head[index];
         for (part, &id) in tail.iter_mut().zip(parts) {
-            let Role::Part(look) = &self.roles[id.0] else { continue };
+            let Role::Part(look) = &self.roles[id.index()] else { continue };
             if part.mesh != id {
                 return; // not this object's parts (the list was changed by hand)
             }
@@ -130,6 +131,7 @@ impl Scene {
                 (carrier.position, carrier.rotation, carrier.scale, carrier.spin);
             part.slide.clone_from(&carrier.slide);
             (part.casts_shadow, part.layers) = (carrier.casts_shadow, carrier.layers);
+            (part.opacity, part.shadow_opacity, part.order) = (carrier.opacity, carrier.shadow_opacity, carrier.order);
             part.material = dressed(look, &carrier.material);
             if part.name != carrier.name {
                 part.name.clone_from(&carrier.name);

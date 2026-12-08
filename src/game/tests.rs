@@ -339,9 +339,9 @@ fn the_still_scene_has_what_a_trigger_removes_by_name() {
 #[test]
 fn a_built_world_without_parts_draws_the_same_scene() {
     let scene = crate::demo::build_scene(None);
-    let names: Vec<Box<str>> = scene.objects.iter().map(|o| o.name.clone()).collect();
+    let names: Vec<crate::scene::Name> = scene.objects.iter().map(|o| o.name.clone()).collect();
     let game = Game::from_scene(scene, crate::demo::default_camera());
-    let after: Vec<Box<str>> = game.scene().objects.iter().map(|o| o.name.clone()).collect();
+    let after: Vec<crate::scene::Name> = game.scene().objects.iter().map(|o| o.name.clone()).collect();
     assert_eq!(after, names);
     assert!(!game.keeps_score() && game.still_scene().objects.len() == names.len());
 }

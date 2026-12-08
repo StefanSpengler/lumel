@@ -282,6 +282,27 @@ pub const OBJECT: Section = Section {
         ),
         line("reflect", "reflect AMOUNT", "how much it mirrors the sky, 0 to 1", "reflect 0.3"),
         line("shadow", "shadow on|off", "whether it casts a shadow (default on)", "shadow off"),
+        // The look lines say what the property table says (a test holds them to it).
+        line(
+            "opacity",
+            "opacity AMOUNT",
+            "how much it covers what is behind it, 0 to 1 (default 1); below 1 it is drawn see-through, over \
+             what is behind it",
+            "opacity 0.4",
+        ),
+        line(
+            "shadow-opacity",
+            "shadow-opacity AMOUNT",
+            "how dark its shadow is, 0 (none) to 1 (default: its opacity, following it until set)",
+            "shadow-opacity 0.5",
+        ),
+        line(
+            "order",
+            "order N",
+            "where it draws among see-through objects, -1000 to 1000: lower first, so higher shows in front; \
+             the camera distance only breaks ties (default 0)",
+            "order 1",
+        ),
         line(
             "solid",
             "solid off|box",
@@ -655,6 +676,14 @@ mod tests {
 
     fn keys(section: &Section) -> Vec<&'static str> {
         section.lines.iter().map(|l| l.key).collect()
+    }
+
+    #[test]
+    fn the_look_lines_say_what_the_property_table_says() {
+        for p in crate::scene_file::LOOK_LINES {
+            let l = OBJECT.lines.iter().find(|l| l.key == p.name()).expect("a help line");
+            assert_eq!((l.form, l.meaning), (p.form(), p.meaning()), "{}", p.name());
+        }
     }
 
     #[test]

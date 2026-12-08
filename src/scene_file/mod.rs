@@ -68,6 +68,8 @@
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
+//!   opacity AMOUNT   shadow-opacity AMOUNT   order N   (see-through objects: each the object
+//!                                      property of the same name, read by the property table)
 //!   solid off|box   see-through (cameras look through it and never pull in for it)
 //!   layer NAME...   (any names, at most 16 in a scene; a camera's `hide` leaves them out)
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
@@ -341,6 +343,12 @@ pub enum Property {
     },
     Reflect(f32),
     Shadow(bool),
+    /// A look line read by the property table (`opacity`, `shadow-opacity`,
+    /// `order`): the object property of the same name and its value.
+    Look {
+        prop: ObjectValue,
+        value: crate::control::command::Value,
+    },
     /// `solid off` or `solid box`: what a walking player collides with.
     Solid(Solid),
     /// Cameras see through it: it never pulls a camera in or hides its target.
@@ -397,6 +405,9 @@ pub enum Property {
         value: crate::control::command::Value,
     },
 }
+
+/// The look lines the property table reads, in their save order (after `shadow`).
+pub const LOOK_LINES: [ObjectValue; 3] = [ObjectValue::Opacity, ObjectValue::ShadowOpacity, ObjectValue::Order];
 
 /// The light lines, in their save order (after `tag`).
 pub const LIGHT_LINES: [ObjectValue; 8] = [
@@ -468,7 +479,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 42] = [
+    pub const KEYWORDS: [&'static str; 45] = [
         "shape",
         "at",
         "size",
@@ -480,6 +491,9 @@ impl Property {
         "shiny",
         "reflect",
         "shadow",
+        "opacity",
+        "shadow-opacity",
+        "order",
         "solid",
         "see-through",
         "layer",
@@ -527,28 +541,29 @@ impl Property {
             Property::Shiny { .. } => 8,
             Property::Reflect(_) => 9,
             Property::Shadow(_) => 10,
-            Property::Solid(_) => 11,
-            Property::SeeThrough => 12,
-            Property::Layer(_) => 13,
-            Property::Spin(_) => 14,
-            Property::Mover { .. } => 15,
-            Property::Collectible => 16,
-            Property::Kill => 17,
-            Property::Trigger { .. } => 18,
-            Property::Spawner { .. } => 19,
-            Property::Template => 20,
-            Property::Sound(_) => 21,
-            Property::Emitter(_) => 22,
-            Property::Do(_) => 23,
-            // 24 to 26 are the other command keywords (they rank as `set`).
-            Property::Body => 27,
-            Property::Mass(_) => 28,
-            Property::Bounce(_) => 29,
-            Property::Friction(_) => 30,
-            Property::On(_) => 31,
-            Property::Script(_) => 32,
-            Property::Tag(_) => 33,
-            Property::Light { prop, .. } => 34 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Look { prop, .. } => 11 + LOOK_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Solid(_) => 14,
+            Property::SeeThrough => 15,
+            Property::Layer(_) => 16,
+            Property::Spin(_) => 17,
+            Property::Mover { .. } => 18,
+            Property::Collectible => 19,
+            Property::Kill => 20,
+            Property::Trigger { .. } => 21,
+            Property::Spawner { .. } => 22,
+            Property::Template => 23,
+            Property::Sound(_) => 24,
+            Property::Emitter(_) => 25,
+            Property::Do(_) => 26,
+            // 27 to 29 are the other command keywords (they rank as `set`).
+            Property::Body => 30,
+            Property::Mass(_) => 31,
+            Property::Bounce(_) => 32,
+            Property::Friction(_) => 33,
+            Property::On(_) => 34,
+            Property::Script(_) => 35,
+            Property::Tag(_) => 36,
+            Property::Light { prop, .. } => 37 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
         }
     }
 

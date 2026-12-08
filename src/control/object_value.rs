@@ -30,6 +30,9 @@ pub enum ObjectValue {
     Shiny,
     Reflect,
     Shadow,
+    Opacity,
+    ShadowOpacity,
+    Order,
     Visible,
     Solid,
     SeeThrough,
@@ -87,7 +90,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 29] = [
+const INFO: [Info; 32] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -147,6 +150,35 @@ const INFO: [Info; 29] = [
         &["reflectivity", "mirror"],
     ),
     info("shadow", 0, SWITCH, true, "shadow on|off", "whether it casts a shadow", &["shadows", "casts-shadow"]),
+    info(
+        "opacity",
+        1,
+        &[(0.0, 1.0)],
+        true,
+        "opacity AMOUNT",
+        "how much it covers what is behind it, 0 to 1 (default 1); below 1 it is drawn see-through, over \
+         what is behind it",
+        &["alpha", "transparency", "translucency", "opaque", "fade"],
+    ),
+    info(
+        "shadow-opacity",
+        1,
+        &[(0.0, 1.0)],
+        true,
+        "shadow-opacity AMOUNT",
+        "how dark its shadow is, 0 (none) to 1 (default: its opacity, following it until set)",
+        &["shadowopacity", "shadow-alpha", "shadow-strength", "shadow-darkness"],
+    ),
+    info(
+        "order",
+        1,
+        &[(-1000.0, 1000.0)],
+        true,
+        "order N",
+        "where it draws among see-through objects, -1000 to 1000: lower first, so higher shows in front; \
+         the camera distance only breaks ties (default 0)",
+        &["draw-order", "sort", "sorting", "priority"],
+    ),
     info(
         "visible",
         0,
@@ -343,7 +375,7 @@ const INFO: [Info; 29] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 29] = [
+    pub const ALL: [ObjectValue; 32] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -352,6 +384,9 @@ impl ObjectValue {
         ObjectValue::Shiny,
         ObjectValue::Reflect,
         ObjectValue::Shadow,
+        ObjectValue::Opacity,
+        ObjectValue::ShadowOpacity,
+        ObjectValue::Order,
         ObjectValue::Visible,
         ObjectValue::Solid,
         ObjectValue::SeeThrough,

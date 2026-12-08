@@ -52,23 +52,64 @@ use std::sync::Arc;
 
 /// Handle to a mesh stored in a [`Scene`]. Only [`Scene::add_mesh`] makes one,
 /// so a mesh handle can't be mixed up with an object index.
+/// Four bytes, not a `usize`: see `an_object_fits_in_two_cache_lines`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MeshId(usize);
+pub struct MeshId(u32);
 
 impl MeshId {
     /// Where the mesh sits in [`Scene::meshes`].
     pub fn index(self) -> usize {
-        self.0
+        self.0 as usize
     }
 }
+
+/// An object's name: one pointer wide (a `Box<str>` is two), and no
+/// allocation for an empty one; reads as a `&str`. See `an_object_fits_in_two_cache_lines`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Name(Option<Box<Box<str>>>);
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0.as_deref().map_or("", |s| s)
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Name {
+        Name((!s.is_empty()).then(|| Box::new(s.into())))
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Name {
+        Name::from(s.as_str())
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+/// [`Object::shadow_opacity`] when it follows the object's opacity (the default).
+pub const SHADOW_FOLLOWS_OPACITY: f32 = -1.0;
+/// The cells of the 4x4 shadow pattern: a full shadow covers them all.
+pub const SHADOW_CELLS: u8 = 16;
 
 /// One mesh placed in the world. Build it with the chained setters:
 /// `Object::new(mesh, material).at(0.0, 1.0, 0.0).spinning(0.0, 1.0, 0.0)`.
 #[derive(Clone, Debug)]
 pub struct Object {
     /// What reports and warnings call it ("red sphere"). Empty = "object N".
-    /// A `Box<str>`, not a `String`: see `an_object_fits_in_two_cache_lines`.
-    pub name: Box<str>,
+    pub name: Name,
     pub mesh: MeshId,
     pub position: Vec3,
     /// Euler angles in radians, applied Z, then X, then Y.
@@ -84,6 +125,15 @@ pub struct Object {
     /// The layers it is in, a bit each (a scene file's `layer` names): a camera
     /// that hides one of them doesn't draw it (`render::Pane::hide`). 0: none.
     pub layers: Layers,
+    /// How much it covers what is behind it, 0 to 1 (default 1). Below 1 it
+    /// is drawn see-through, after the opaque objects (`render::translucent`).
+    pub opacity: f32,
+    /// How dark its shadow is, 0 (none) to 1, or [`SHADOW_FOLLOWS_OPACITY`]
+    /// (the default); [`Object::shadow_cells`] is what drawing uses.
+    pub shadow_opacity: f32,
+    /// Where it goes among see-through objects: lower draws first, the
+    /// camera distance only breaks ties (default 0).
+    pub order: f32,
 }
 
 /// A set of layers, one bit each: at most [`MAX_LAYERS`] (16 bits keep
@@ -174,7 +224,7 @@ impl Slide {
 impl Object {
     pub fn new(mesh: MeshId, material: Material) -> Self {
         Self {
-            name: Box::default(),
+            name: Name::default(),
             mesh,
             position: Vec3::ZERO,
             rotation: Vec3::ZERO,
@@ -184,7 +234,32 @@ impl Object {
             material,
             casts_shadow: true,
             layers: 0,
+            opacity: 1.0,
+            shadow_opacity: SHADOW_FOLLOWS_OPACITY,
+            order: 0.0,
         }
+    }
+
+    /// Whether it is drawn see-through (translucent): opacity below 1 (`render::translucent`).
+    pub fn translucent(&self) -> bool {
+        self.opacity < 1.0
+    }
+
+    /// How dark its shadow is, 0 to 1: its `shadow_opacity`, or its opacity
+    /// while that follows it; 0 with `casts_shadow` off.
+    pub fn shadow_amount(&self) -> f32 {
+        match (self.casts_shadow, self.shadow_opacity) {
+            (false, _) => 0.0,
+            (true, s) if s == SHADOW_FOLLOWS_OPACITY => self.opacity,
+            (true, s) => s,
+        }
+    }
+
+    /// How many of the 16 cells of the shadow pattern it covers
+    /// ([`SHADOW_CELLS`]): 0 casts no shadow, 16 a full one, anything
+    /// between a lighter one (`render::translucent::covers`).
+    pub fn shadow_cells(&self) -> u8 {
+        (self.shadow_amount().clamp(0.0, 1.0) * SHADOW_CELLS as f32).round() as u8
     }
 
     pub fn named(mut self, name: &str) -> Self {
@@ -267,6 +342,8 @@ pub struct Scene {
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.
     mesh_bounds: Vec<Option<Aabb>>,
+    /// Whether each mesh is closed, once something asked ([`Scene::mesh_closed`]).
+    closed: Vec<std::sync::OnceLock<bool>>,
     /// What each mesh is: plain, a model's carrier, or one of its parts (`model.rs`).
     roles: Vec<model::Role>,
     /// Some mesh is a model's carrier ([`Scene::follow_all_parts`] has work).
@@ -300,6 +377,7 @@ impl Default for Scene {
             meshes_id: next_meshes_id(),
             meshes: Vec::new(),
             mesh_bounds: Vec::new(),
+            closed: Vec::new(),
             roles: Vec::new(),
             has_models: false,
             objects: Vec::new(),
@@ -322,8 +400,15 @@ impl Scene {
         self.meshes_id = next_meshes_id();
         self.mesh_bounds.push(mesh.bounds());
         self.roles.push(model::Role::Plain);
+        self.closed.push(std::sync::OnceLock::new());
         self.meshes.push(mesh);
-        MeshId(self.meshes.len() - 1)
+        MeshId(u32::try_from(self.meshes.len() - 1).expect("at most 4 billion meshes"))
+    }
+
+    /// Whether mesh `id` is closed ([`Mesh::is_closed`]), worked out the
+    /// first time a see-through object asks.
+    pub fn mesh_closed(&self, id: MeshId) -> bool {
+        *self.closed[id.index()].get_or_init(|| self.meshes[id.index()].is_closed())
     }
 
     /// The order both renderers draw the objects in, so where two are at
@@ -335,11 +420,11 @@ impl Scene {
         let mut rank = vec![usize::MAX; self.meshes.len()];
         let mut ranks = 0;
         for o in &self.objects {
-            if rank[o.mesh.0] == usize::MAX {
-                (rank[o.mesh.0], ranks) = (ranks, ranks + 1);
+            if rank[o.mesh.index()] == usize::MAX {
+                (rank[o.mesh.index()], ranks) = (ranks, ranks + 1);
             }
         }
-        let run = |o: &Object| rank[o.mesh.0] * 2 + o.material.is_textured() as usize;
+        let run = |o: &Object| rank[o.mesh.index()] * 2 + o.material.is_textured() as usize;
         // Where each run starts, counted, then filled in scene order.
         let mut next = vec![0; ranks * 2 + 1];
         for o in &self.objects {
@@ -360,7 +445,7 @@ impl Scene {
     /// or `None` if its mesh is empty.
     pub fn object_bounds(&self, index: usize, time: f32) -> Option<Aabb> {
         let object = &self.objects[index];
-        self.mesh_bounds[object.mesh.0].map(|b| b.transformed(&object.model_matrix(time)))
+        self.mesh_bounds[object.mesh.index()].map(|b| b.transformed(&object.model_matrix(time)))
     }
 
     /// What to call object `index` in reports: its name, or "object N".
@@ -380,7 +465,7 @@ impl Scene {
     }
 
     pub fn mesh(&self, id: MeshId) -> &Mesh {
-        &self.meshes[id.0]
+        &self.meshes[id.index()]
     }
 
     /// Every mesh, in the order [`Scene::add_mesh`] stored them.
@@ -393,7 +478,7 @@ impl Scene {
     /// scene's meshes (a handle from a bigger scene). A handle from another
     /// scene that happens to be in range is not caught.
     pub fn add(&mut self, object: Object) -> usize {
-        assert!(object.mesh.0 < self.meshes.len(), "object uses an unknown mesh (a handle from another scene?)");
+        assert!(object.mesh.index() < self.meshes.len(), "object uses an unknown mesh (a handle from another scene?)");
         self.objects.push(object);
         let index = self.objects.len() - 1;
         self.push_parts(index);

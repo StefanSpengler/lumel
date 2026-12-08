@@ -216,5 +216,13 @@ fn object_of(o: &SceneFileObject, mesh: MeshId) -> Object {
     if o.get(|p| if let Property::Shadow(on) = p { Some(*on) } else { None }) == Some(false) {
         object = object.no_shadow();
     }
+    // Opacity, shadow-opacity and order: as the property table sets them.
+    for p in &o.properties {
+        if let Property::Look { prop, value } = &p.value {
+            if let crate::game::props::Setter::Object(set) = crate::game::props::row(*prop).set {
+                set(&mut object, value, 0.0);
+            }
+        }
+    }
     object
 }

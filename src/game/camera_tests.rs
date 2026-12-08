@@ -104,7 +104,7 @@ fn the_highest_priority_orbit_sits_behind_the_player_pulled_in_by_the_wall() {
     assert!((r.position.z - (2.9 - 0.2 - 0.001)).abs() < 1e-3, "{r:?}");
     assert!((r.wanted - 4.0).abs() < 1e-5 && r.distance < 2.8, "{r:?}");
     assert!(r.target_visible && !r.body_hidden && r.blend == 1.0, "{r:?}");
-    assert_eq!(game.scene().objects.last().unwrap().name.as_ref(), "player", "the body is drawn last");
+    assert_eq!(game.scene().objects.last().unwrap().name[..], *"player", "the body is drawn last");
 }
 
 #[test]

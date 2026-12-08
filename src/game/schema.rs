@@ -72,6 +72,7 @@ pub fn script_name(p: ObjectValue) -> &'static str {
         ObjectValue::SeeThrough => "see_through",
         ObjectValue::LightColor => "light_color",
         ObjectValue::LightShadows => "light_shadows",
+        ObjectValue::ShadowOpacity => "shadow_opacity",
         p => p.name(),
     }
 }
