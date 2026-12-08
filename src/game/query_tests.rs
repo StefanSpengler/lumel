@@ -92,6 +92,16 @@ fn turned_and_sized_objects_answer_as_placed() {
 }
 
 #[test]
+fn a_turned_body_answers_where_its_turned_ends_are() {
+    // A body keeps its turn apart from its object's: its ends at z = +-2 still count.
+    let mut game = world("object plank\n  shape box\n  size 4 1 1\n  turn 0 90 0\n  body\n");
+    let none = Filter::default();
+    assert_eq!(hits(&mut game, ray(v(10.0, 0.0, 1.5), v(-1.0, 0.0, 0.0)), &none), ["plank"]);
+    assert_eq!(hits(&mut game, Ask::OverlapBall { center: v(0.0, 0.0, 1.8), radius: 0.1 }, &none), ["plank"]);
+    assert!(hits(&mut game, ray(v(1.8, 10.0, 0.0), v(0.0, -1.0, 0.0)), &none).is_empty());
+}
+
+#[test]
 fn a_ring_answers_as_its_triangles() {
     let mut game = world("object ring\n  shape ring\n  turn 90 0 0\n");
     let none = Filter::default();
@@ -100,6 +110,14 @@ fn a_ring_answers_as_its_triangles() {
     let thick = crate::scene_file::RING_THICKNESS;
     assert!((tube[0].distance - (10.0 - thick)).abs() < 0.02, "{tube:?}");
     assert!(tube[0].normal.z > 0.9, "{tube:?}");
+    // A script pays for every triangle tested, not one per mesh.
+    let tested = game.ask(&ray(v(1.0, 0.0, 10.0), v(0.0, 0.0, -1.0)), &none).unwrap().tested;
+    assert_eq!(
+        tested,
+        game.scene.meshes()[game.get(game.find("ring").unwrap()).unwrap().object.as_ref().unwrap().mesh.index()]
+            .triangles
+            .len()
+    );
 }
 
 #[test]

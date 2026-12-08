@@ -10,8 +10,8 @@
 //! a question is an optional filter map `{tags = [..], without = [..],
 //! solid = true, ignore = [..]}`; any other key is an error (the check
 //! names it before the game runs, `world_check.rs`). A question costs one
-//! instruction plus one for every 4 objects it tested exactly and one for
-//! every answer.
+//! instruction plus one for every 4 exact tests (a shape is one, a mesh one
+//! per triangle) and one for every answer.
 
 use super::builtins::{Builtin, Ctx};
 use super::host::{ObjectId, Type};
@@ -49,7 +49,7 @@ pub struct Hit {
     pub inside: bool,
 }
 
-/// A question's answers (nearest first, or by ID for overlaps) and how many objects it tested.
+/// A question's answers (nearest first, or by ID for overlaps) and how many exact tests it made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     pub hits: Vec<Hit>,

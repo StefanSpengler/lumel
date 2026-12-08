@@ -66,7 +66,8 @@ pub struct Found {
     pub inside: bool,
 }
 
-/// What a question cost: answers, and how many objects it tested exactly.
+/// What a question cost: answers, and how many exact tests it made (one per
+/// shape, one per triangle of a mesh).
 #[derive(Debug)]
 pub struct Answer {
     pub found: Vec<Found>,
@@ -173,10 +174,14 @@ impl Game {
             if !keeps(slot) {
                 return None;
             }
-            tested += 1;
             let t = self.slots[slot as usize].thing.as_ref()?;
             let id = ObjectId { index: slot, generation: self.slots[slot as usize].generation };
             let form = index.form(self, t, time)?;
+            // A mesh costs what it does: one test per triangle.
+            tested += match &form {
+                Form::Mesh(mesh, _) => mesh.triangles.len(),
+                Form::Shape(_) => 1,
+            };
             exact(ask, &form, limit).map(|(point, normal, distance, inside)| Found {
                 id,
                 point,

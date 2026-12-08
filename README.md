@@ -464,8 +464,8 @@ started inside it: distance 0). Every question takes an optional filter as
 its last value: `tags` (carries at least one), `without` (carries none), `solid`
 (true or false) and `ignore` (a list of objects). Ties go to the lower ID, so
 the same run gives the same answers every time. Objects are tested by their
-real shape, turned and sized; meshes by their triangles. Each object tested
-counts toward the script budget. `scenes/queries.scene` is a turret that
+real shape, turned and sized; meshes by their triangles. Every shape and
+triangle tested counts toward the script budget. `scenes/queries.scene` is a turret that
 finds targets with a ray and a sweeper that counts coins near it;
 `scenes/queries-run.txt` plays it through.
 

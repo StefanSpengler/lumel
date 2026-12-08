@@ -61,9 +61,14 @@ fn kind(mesh: &Mesh) -> Kind {
     Kind::Triangles
 }
 
-/// The box an object can never leave, if it can be asked about (a shape, in the world).
-fn reach_of(t: &Thing) -> Option<Aabb> {
+/// The box an object can never leave, if it can be asked about (a shape, in
+/// the world). A physics body keeps its turn apart from its object's
+/// (`physics.rs`): its box is its turned shape's at `time`, as it is now.
+fn reach_of(t: &Thing, time: f32) -> Option<Aabb> {
     match (&t.object, t.local_box, t.template) {
+        (Some(object), Some(local), false) if t.is_body() => {
+            Some(t.shape(time).unwrap_or_else(|| Shape::of(object, local, CollideAs::Box, time)).bounds())
+        }
         (Some(object), Some(local), false) => Some(reach(object, local)),
         _ => None,
     }
@@ -93,7 +98,7 @@ impl Index {
         let mut still = Vec::new();
         let mut bodies = Vec::new();
         for (id, t) in game.things() {
-            match reach_of(t) {
+            match reach_of(t, game.rules.time) {
                 Some(_) if t.is_body() => bodies.push(id.index),
                 Some(b) => still.push((id.index, b)),
                 None => {}
@@ -149,7 +154,8 @@ impl Index {
             *self = Index::new(game);
             self.version = version;
         }
-        let live = |&slot: &u32| Some((slot, reach_of(game.slots.get(slot as usize)?.thing.as_ref()?)?));
+        let time = game.rules.time;
+        let live = |&slot: &u32| Some((slot, reach_of(game.slots.get(slot as usize)?.thing.as_ref()?, time)?));
         let boxes: Vec<(u32, Aabb)> = self.moved.iter().chain(&self.bodies).filter_map(live).collect();
         let mut boxes = boxes;
         boxes.sort_unstable_by_key(|(slot, _)| *slot);
