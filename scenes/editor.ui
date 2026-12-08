@@ -72,7 +72,7 @@ screen top
     press restart
     label "Restart"
   text top/bar/middle/state
-    width 68
+    width 76
     padding 0 0 0 8
     text-color 0.725 0.733 0.749
     label "Time {time}"
@@ -81,7 +81,7 @@ screen top
   # The search field waits for text entry: an empty slot of its width keeps
   # the middle centred. A field you cannot type in would be a fake control.
   panel top/bar/find
-    width 420
+    width 424
 
 # Objects panel: 256 wide, its last pixel column is the line beside it.
 # Names are unique in a screen, so row n has name nN and kind kN.
