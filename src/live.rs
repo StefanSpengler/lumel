@@ -28,11 +28,18 @@
 //! Each image file is read once per start or reload: `level::read_with_images`,
 //! `Game::from_level_with` and `Level::fingerprint_with` share it
 //! (`level::image_reads` counts reads; a test here checks it). (binary only)
+//!
+//! Script files are watched too: a saved `.script` that reads without errors
+//! starts its scripts over in the running world (`Game::reload_script`:
+//! their globals reset, the world, object properties and `set_value` values
+//! stay); a broken one keeps the old script running and puts its first error
+//! in the title until fixed. A recording made across a script reload won't
+//! replay the same (the old script is not kept).
 
 use lumel::control::Player;
 use lumel::game::Game;
 use lumel::level::{Level, LevelTextures};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// A level file the window runs, and what it last saw of it.
@@ -47,6 +54,10 @@ pub struct LevelWatch {
     pub error: Option<String>,
     /// The images of the level running now, kept current by [`LevelWatch::check`].
     pub textures: LevelTextures,
+    /// The running world's script files and when each last changed (filled at the first look).
+    scripts: Vec<(PathBuf, Option<SystemTime>)>,
+    /// [`LevelWatch::error`] is a script's (a fixed script clears it).
+    script_broken: bool,
 }
 
 impl LevelWatch {
@@ -58,7 +69,47 @@ impl LevelWatch {
         let level = lumel::level::parse(&text).0;
         let textures = textures.unwrap_or_else(|| LevelTextures::load(&level, dir(path)));
         let fingerprint = lumel::ui::level_fingerprint(&level, dir(path), &textures);
-        Ok(LevelWatch { path: path.to_string(), modified, text, fingerprint, error: None, textures })
+        let (scripts, script_broken) = (Vec::new(), false);
+        let path = path.to_string();
+        Ok(LevelWatch { path, modified, text, fingerprint, error: None, textures, scripts, script_broken })
+    }
+
+    /// Reloads each of `game`'s scripts whose file changed since the last
+    /// look (the first look only notes the times): a file without errors
+    /// starts its scripts over in the running world; a broken one keeps the
+    /// old script and puts its first error in [`LevelWatch::error`] until fixed.
+    fn check_scripts(&mut self, game: &mut Game) {
+        let files: Vec<PathBuf> = game.script_files().into_iter().map(|(_, full)| full.to_path_buf()).collect();
+        if self.scripts.len() != files.len() || self.scripts.iter().zip(&files).any(|(s, f)| s.0 != *f) {
+            self.scripts = files.into_iter().map(|f| (modified_at(&f), f)).map(|(m, f)| (f, m)).collect();
+            return;
+        }
+        for i in 0..self.scripts.len() {
+            let now = modified_at(&self.scripts[i].0);
+            if now == self.scripts[i].1 {
+                continue;
+            }
+            self.scripts[i].1 = now;
+            let full = self.scripts[i].0.clone();
+            let reloaded = std::fs::read_to_string(&full)
+                .map_err(|e| format!("can't read script {}: {e}", full.display()))
+                .and_then(|text| game.reload_script(&full, &text));
+            match reloaded {
+                Ok(_) => {
+                    if std::mem::take(&mut self.script_broken) {
+                        self.error = None;
+                    }
+                    if let Ok(level) = level_of(&self.path, &self.text) {
+                        // Recordings from now on know the new script.
+                        self.fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &self.textures);
+                    }
+                }
+                Err(e) => {
+                    self.error = Some(e.lines().next().unwrap_or("").to_string());
+                    self.script_broken = true;
+                }
+            }
+        }
     }
 
     /// The level file, as given.
@@ -87,6 +138,7 @@ impl LevelWatch {
         }
         let now = modified(&self.path);
         if now == self.modified {
+            self.check_scripts(game);
             return None;
         }
         self.modified = now;
@@ -107,8 +159,10 @@ impl LevelWatch {
                 // An old camera's look limits; the new level's cameras set their own.
                 player.pitch_limits = [-lumel::control::MAX_PITCH, lumel::control::MAX_PITCH];
                 let fingerprint = lumel::ui::level_fingerprint(&level, dir(&self.path), &textures);
-                (self.fingerprint, self.error) = (fingerprint, None);
+                (self.fingerprint, self.error, self.script_broken) = (fingerprint, None, false);
                 self.textures = textures;
+                // The fresh world read its scripts as they are now: the next look notes their times.
+                self.scripts.clear();
                 Some(std::mem::replace(&mut self.text, text))
             }
             Err(e) => {
@@ -121,6 +175,10 @@ impl LevelWatch {
 
 /// When the file last changed; `None` if it can't be looked at (gone, or being saved).
 fn modified(path: &str) -> Option<SystemTime> {
+    modified_at(Path::new(path))
+}
+
+fn modified_at(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
@@ -393,5 +451,37 @@ mod tests {
         assert!(again.ends_with("level-rec-2.lvl"), "never over another copy: {again}");
         let level = lumel::level::read(&copy).unwrap().0;
         assert_eq!(level.fingerprint(dir(&copy)), recorded, "the copy is the level it was recorded in");
+    }
+
+    #[test]
+    fn a_saved_script_reloads_in_the_running_world_and_a_broken_one_keeps_the_old() {
+        let level = "lumel level 1\nstart 0 1 8 0 0\nscript game.script\nobject box\n  shape box\n  at 0 1 0\n";
+        let file = File::new("script", level);
+        let script = file.0.with_file_name("game.script");
+        let save = |text: &str, seconds: u64| {
+            std::fs::write(&script, text).unwrap();
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + seconds);
+            std::fs::File::options().write(true).open(&script).unwrap().set_modified(time).unwrap();
+        };
+        save("local n = 0\nfunction on_step() n = n + 1 set_value(\"n\", n) end\n", 0);
+        let (mut game, mut player, mut watch) = start(&file);
+        let n = |game: &Game| game.value_texts().into_iter().find(|v| v.0 == "n").unwrap().1;
+        assert!(watch.check(&mut game, &mut player).is_none(), "the first look notes the script's time");
+        run(&mut game, &mut player, 10);
+        let fingerprint = watch.fingerprint;
+        save("local n = 0\nfunction on_step( n = n + 1 end\n", 1);
+        assert!(watch.check(&mut game, &mut player).is_none(), "a script reload is not a level reload");
+        assert!(watch.error.as_deref().is_some_and(|e| e.contains("game.script:line 2")), "{:?}", watch.error);
+        run(&mut game, &mut player, 1);
+        assert_eq!(n(&game), "11", "the old script runs on");
+        let box_at = game.property(game.find("box").unwrap(), lumel::control::command::ObjectValue::At).unwrap();
+        save("local n = 100\nfunction on_step() n = n + 1 set_value(\"n\", n) end\n", 2);
+        watch.check(&mut game, &mut player);
+        assert!(watch.error.is_none(), "fixed: {:?}", watch.error);
+        assert_ne!(watch.fingerprint, fingerprint, "recordings from now on know the new script");
+        run(&mut game, &mut player, 1);
+        assert_eq!(n(&game), "101", "its globals started again");
+        let still = game.property(game.find("box").unwrap(), lumel::control::command::ObjectValue::At).unwrap();
+        assert_eq!(still, box_at, "the world stays");
     }
 }
