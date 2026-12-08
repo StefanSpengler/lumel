@@ -181,17 +181,30 @@ pub enum UiKey {
     Accept,
     /// Escape.
     Back,
-    /// A mouse click where [`Input::pointer`] is.
+    /// A mouse click where [`Input::pointer`] is (the left button going down).
     Click,
+    /// The right button going down where [`Input::pointer`] is.
+    RightClick,
+    /// The left button let go (ends a drag).
+    Release,
 }
 
 impl UiKey {
-    pub const ALL: [UiKey; 7] =
-        [UiKey::Up, UiKey::Down, UiKey::Left, UiKey::Right, UiKey::Accept, UiKey::Back, UiKey::Click];
+    pub const ALL: [UiKey; 9] = [
+        UiKey::Up,
+        UiKey::Down,
+        UiKey::Left,
+        UiKey::Right,
+        UiKey::Accept,
+        UiKey::Back,
+        UiKey::Click,
+        UiKey::RightClick,
+        UiKey::Release,
+    ];
 
     /// Its name in scripts (`press up`).
     pub fn name(self) -> &'static str {
-        ["up", "down", "left", "right", "enter", "escape", "click"][self as usize]
+        ["up", "down", "left", "right", "enter", "escape", "click", "right-click", "release"][self as usize]
     }
 
     /// The key with this name, ignoring case (`space` is Enter).
@@ -212,7 +225,7 @@ pub struct Input {
     /// [right, up]. Whole numbers, so a recording replays exactly.
     pub turn: [i32; 2],
     /// Menu presses this step, one bit per [`UiKey`].
-    pub ui: u8,
+    pub ui: u16,
     /// Where the mouse moved to this step, in pixels of the UI's size (menus only).
     pub pointer: Option<[i16; 2]>,
     /// The picture's new size, from this step on, when the window was resized (menus only).
@@ -274,12 +287,12 @@ impl Input {
     }
 
     pub fn press_ui(mut self, key: UiKey) -> Self {
-        self.ui |= 1 << key as u8;
+        self.ui |= 1 << key as u16;
         self
     }
 
     pub fn is_ui_pressed(&self, key: UiKey) -> bool {
-        self.ui & (1 << key as u8) != 0
+        self.ui & (1 << key as u16) != 0
     }
 
     pub fn ui_keys(&self) -> impl Iterator<Item = UiKey> + '_ {

@@ -42,6 +42,15 @@ pub struct UiState {
     /// Held keys the UI took (one bit per [`Key`]): the game doesn't get them
     /// until they are let go.
     pub taken: u16,
+    /// Where the mouse is, the deepest element under it, and the element the
+    /// left button went down on (where, and whether it has moved since).
+    pub pointer: Option<[i16; 2]>,
+    pub under: Option<usize>,
+    pub down: Option<(usize, [i16; 2], bool)>,
+    /// The UI's own steps (they go on while the game is paused): transitions count them.
+    pub steps: u64,
+    /// Transitions under way (`live.rs`).
+    pub blends: Vec<super::live::Blend>,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -94,6 +103,11 @@ impl UiState {
             text_size: TEXT_SIZES.0 as u16,
             size: (1920, 1080),
             taken: 0,
+            pointer: None,
+            under: None,
+            down: None,
+            steps: 0,
+            blends: Vec::new(),
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -107,7 +121,10 @@ impl UiState {
     /// button if it takes keys and has no focus yet.
     pub fn show(&mut self, ui: &Ui, s: usize) {
         self.stack.retain(|&o| o != s);
-        self.stack.push(s);
+        // On top of its layer: below every screen of a higher one.
+        let layer = ui.screen_node(s).layer;
+        let at = self.stack.iter().position(|&o| ui.screen_node(o).layer > layer).unwrap_or(self.stack.len());
+        self.stack.insert(at, s);
         if self.focus[s].is_none() && ui.screen_node(s).input != InputMode::Game {
             self.focus[s] = ui.buttons(s).next();
         }
@@ -167,6 +184,9 @@ impl UiState {
                 Key::ALL.iter().filter(|&&k| self.taken & (1 << k as u16) != 0).map(|k| k.name()).collect();
             words.push(format!("taken={}", keys.join("+")));
         }
+        if self.steps != 0 {
+            words.push(format!("steps={}", self.steps));
+        }
         for &s in &self.stack {
             let name = &ui.screen_node(s).path;
             words.push(match self.focus[s] {
@@ -201,6 +221,10 @@ impl UiState {
                     let key = Key::from_name(name).ok_or(format!("ui-state: '{name}' is not a key"))?;
                     state.taken |= 1 << key as u16;
                 }
+                continue;
+            }
+            if let Some(n) = word.strip_prefix("steps=") {
+                state.steps = n.parse().map_err(|_| format!("ui-state: bad steps '{n}'"))?;
                 continue;
             }
             let (name, focus) = word.split_once(':').map_or((*word, None), |(n, f)| (n, Some(f)));
@@ -280,7 +304,8 @@ pub fn advance(
             left = left.release(key);
         }
     }
-    keys(ui, state, input, &Values::of(game), &mut out);
+    let values = Values::of(game);
+    keys(ui, state, input, &values, &mut out);
     // The scene's bindings fire paused too (a key may resume); the UI's actions among them run
     // here. A menu that takes the keys lets only those through (the key that opened it may close it).
     game.bind_step(input, menu_has_keys);
@@ -295,12 +320,34 @@ pub fn advance(
     if !state.pauses(ui) {
         out.events = game::advance(player, game, &left.without_bound(), settings);
     }
+    // Counted only where a transition needs it, so a UI without one has the state it always had.
+    if ui.nodes.iter().any(|n| n.transition.is_some()) {
+        state.steps += 1;
+        super::live::step_blends(ui, state, &values);
+    }
     out
 }
 
 /// The UI's part of a step: the mouse, Escape, the arrows, Enter.
 fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut Stepped) {
     let laid = |state: &UiState| layout(ui, state, state.size, values);
+    if input.pointer.is_some() || input.ui != 0 || state.down.is_some() {
+        let rects = laid(state);
+        let mut events = Vec::new();
+        super::live::mouse(ui, state, input, &rects, &mut events);
+        for (n, event, extra) in events {
+            let mut actions = super::live::actions(ui, n, event).peekable();
+            if actions.peek().is_none() || super::live::disabled(ui, n, values) {
+                continue;
+            }
+            let actions: Vec<Action> = actions.cloned().collect();
+            let extra = if extra.is_empty() { extra } else { format!(" {extra}") };
+            out.ui.push(format!("{} {}{extra}", event.name(), ui.nodes[n].path));
+            for action in &actions {
+                run(ui, state, action, ui.nodes[n].screen, out);
+            }
+        }
+    }
     if let (Some(at), Some(s)) = (input.pointer, state.input_screen(ui)) {
         let rects = laid(state);
         let inside = |b: &usize| {
@@ -313,7 +360,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
                 focused(ui, b, out);
             }
             if input.is_ui_pressed(UiKey::Click) {
-                press(ui, state, b, out);
+                press(ui, state, b, out, values);
             }
         }
     }
@@ -346,7 +393,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
     }
     if input.is_ui_pressed(UiKey::Accept) {
         if let Some(b) = state.focus[s] {
-            press(ui, state, b, out);
+            press(ui, state, b, out, values);
         }
     }
 }
@@ -379,7 +426,10 @@ fn focused(ui: &Ui, b: usize, out: &mut Stepped) {
     }
 }
 
-fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped) {
+fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped, values: &Values) {
+    if super::live::disabled(ui, b, values) {
+        return;
+    }
     out.ui.push(format!("pressed {}", ui.nodes[b].path));
     if let Some(cue) = &ui.nodes[b].press_sound {
         out.requests.push(Request::Sound { file: ui.nodes[b].file, cue: cue.clone() });

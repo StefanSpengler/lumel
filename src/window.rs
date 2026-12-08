@@ -257,9 +257,15 @@ pub fn run(
                 }
                 Event::Button { right, down } => {
                     focused = true;
-                    if !right && down && session.state.input_screen(&session.ui).is_some() {
+                    let ui_key = match (right, down) {
+                        (false, true) => Some(UiKey::Click),
+                        (true, true) => Some(UiKey::RightClick),
+                        (false, false) => Some(UiKey::Release),
+                        (true, false) => None,
+                    };
+                    if let Some(key) = ui_key.filter(|_| session.state.input_screen(&session.ui).is_some()) {
                         pending.pointer = mouse_at;
-                        pending = pending.press_ui(UiKey::Click);
+                        pending = pending.press_ui(key);
                     }
                     let b = if right { Button::MOUSE_RIGHT } else { Button::MOUSE_LEFT };
                     if game.binds(BindInput::Button(b)) {

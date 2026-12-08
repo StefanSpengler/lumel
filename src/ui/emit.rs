@@ -12,6 +12,7 @@
 //! descendants are drawn right after it, in file order; elsewhere the order
 //! is the file's, as it always was.
 
+use super::build::Node;
 use super::draw::{rgba8, Frame, Part, Quad, Text, BUTTON, FOCUSED, FOCUSED_TEXT, IMAGE, TEXT};
 use super::images;
 use super::layout::Laid;
@@ -56,7 +57,12 @@ pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
     out
 }
 
-impl Emit<'_> {
+impl<'a> Emit<'a> {
+    /// Node `i` as it is now (`ui::live`), else as written.
+    fn node(&self, i: usize) -> &'a Node {
+        self.laid[i].node.as_deref().unwrap_or(&self.ui.nodes[i])
+    }
+
     /// Whether `j` lies somewhere under `i`.
     fn under(&self, j: usize, i: usize) -> bool {
         let mut at = self.ui.nodes[j].parent;
@@ -71,7 +77,7 @@ impl Emit<'_> {
 
     fn walk(&mut self, i: usize, clip: Option<[i32; 4]>, out: &mut Frame) {
         self.done[i] = true;
-        let (node, at) = (&self.ui.nodes[i], &self.laid[i]);
+        let (node, at) = (self.node(i), &self.laid[i]);
         let look = &node.look;
         let fade = look.opacity < 1.0;
         if !fade && !look.clip {
@@ -118,7 +124,7 @@ impl Emit<'_> {
 
     /// The element's own drawing: shadow, fill, inner shadow, border, text.
     fn own(&self, i: usize, clip: Option<[i32; 4]>, out: &mut Frame) {
-        let (ui, node, at) = (self.ui, &self.ui.nodes[i], &self.laid[i]);
+        let (ui, node, at) = (self.ui, self.node(i), &self.laid[i]);
         let is_focused = self.focused == Some(i);
         let fill = match (node.kind, is_focused) {
             (Kind::Button, true) => Some(node.focus_color.unwrap_or(FOCUSED)),
@@ -176,7 +182,7 @@ impl Emit<'_> {
 
     /// An element with look lines, as shapes.
     fn shapes(&self, i: usize, fill: Option<[f32; 4]>, gradient_ok: bool, clip: Option<[i32; 4]>, out: &mut Frame) {
-        let (node, at) = (&self.ui.nodes[i], &self.laid[i]);
+        let (node, at) = (self.node(i), &self.laid[i]);
         let (look, f) = (&node.look, at.scale);
         let rect = at.rect.map(|v| v as f32);
         let radii = look.radius.map(|r| r * f);

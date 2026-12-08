@@ -99,7 +99,9 @@ impl Parser {
         };
         let keyword = first.to_ascii_lowercase();
         let args = &words[1..];
-        if keyword != "label" && quoted.is_some() {
+        let state_label = super::live::State::ALL.iter().any(|s| s.name() == keyword)
+            && args.first().is_some_and(|a| a.eq_ignore_ascii_case("label"));
+        if keyword != "label" && !state_label && quoted.is_some() {
             return Err(bad(
                 "syntax",
                 format!("only a label line takes quoted text, not {keyword}"),
@@ -138,8 +140,7 @@ impl Parser {
                     let what = format!("{keyword} doesn't go on a {} ('{}')", element.kind.name(), element.path);
                     return Err(bad("wrong_kind", what, format!("it goes on a {}", kinds.join(" or "))));
                 }
-                let twice = element.props.iter().find(|p| p.value.rank() == value.rank());
-                if let (Some(first), false) = (twice, value.repeats()) {
+                if let Some(first) = element.props.iter().find(|p| p.value.clashes(&value)) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", element.path, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
                 }

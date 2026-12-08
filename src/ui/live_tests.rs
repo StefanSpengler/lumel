@@ -1,0 +1,157 @@
+//! States, live values, transitions, mouse events and layers: how they read,
+//! what they change, and what a step reports.
+
+use super::*;
+use crate::control::{Input, Player, UiKey};
+use crate::game::Game;
+use crate::render::RenderSettings;
+use crate::ui::{advance, layout, parse, Stepped};
+
+const CARD: &str = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  \
+    shown\n  font f\npanel s/card\n  width 200\n  \
+    height 100\n  color 0.1 0.1 0.1\n  hover color 0.3 0.3 0.3\n  pressed color 0.5 0.5 0.5\n  selected {pick}\n  \
+    selected border 2 1 1 1\n  transition 1\n  on click show tip\n  on drag hide tip\n  on drop show tip\n\
+    button s/card/b\n  label \"x\"\n  width {w}\n  disabled {off}\n  on right-click show tip\n\
+    screen tip\n  anchor top-left\n  layer 5\n  input ui\npanel tip/p\n  width 10\n  height 10\n";
+
+fn ui(text: &str) -> Ui {
+    let (file, problems) = parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    Ui::build(&[("t.ui".to_string(), file)])
+}
+
+fn world() -> (Game, Player) {
+    let scene = crate::scene_file::parse("lumel scene 1\nstart 0 1 6 0 0\n").0;
+    let game = Game::from_scene_file(&scene, std::path::Path::new(".")).unwrap();
+    (game, Player::new(scene.start_camera(), 0.0, false))
+}
+
+fn step(ui: &Ui, state: &mut UiState, w: &mut (Game, Player), input: Input) -> Stepped {
+    advance(ui, state, &mut w.1, &mut w.0, &input, &mut RenderSettings::default())
+}
+
+fn at(x: i16, y: i16) -> Input {
+    let mut input = Input::default();
+    input.pointer = Some([x, y]);
+    input
+}
+
+fn values(named: &[(&str, &str)]) -> Values {
+    let named = named.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    Values { named: std::rc::Rc::new(named), ..Values::default() }
+}
+
+#[test]
+fn the_lines_read_write_back_and_say_what_is_wrong() {
+    let (file, _) = parse(CARD);
+    assert_eq!(parse(&file.to_text()).0.to_text(), file.to_text(), "a round trip");
+    assert!(file.to_text().contains("  hover color 0.3 0.3 0.3\n") && file.to_text().contains("  width {w}\n"));
+    for (bad, kind) in [
+        ("hover press show tip", "not_stateful"),
+        ("hover color 1 0 0\n  hover color 0 1 0", "duplicate_property"),
+        ("hover color 2 0 0", "out_of_range"),
+        ("width {w", "syntax"),
+        ("width {w} 3", "syntax"),
+        ("transition 99", "syntax"),
+        ("transition 1 bouncy", "syntax"),
+        ("on hover show tip", "syntax"),
+        ("on click", "syntax"),
+        ("layer 5", "wrong_kind"),
+        ("selected maybe", "not_stateful"),
+    ] {
+        let text = format!("lumel ui 1\nscreen tip\npanel tip/p\n  {bad}\n");
+        let (_, problems) = parse(&text);
+        assert!(problems.iter().any(|p| p.error && p.kind == kind && p.line >= 4), "{bad}: {problems:?}");
+    }
+    // A state and a plain line of one keyword, and two states of one keyword, are fine.
+    let ok = "lumel ui 1\nscreen tip\npanel tip/p\n  color 0 0 0\n  hover color 1 1 1\n  pressed color 1 0 0\n  \
+        selected on\n  selected color 0 1 0\n  hover text-color 1 1 1\n";
+    assert!(parse(ok).1.iter().all(|p| !p.error), "{:?}", parse(ok).1);
+}
+
+#[test]
+fn states_and_live_values_change_any_line() {
+    let ui = ui(CARD);
+    let (card, b) = (ui.find("s/card").unwrap(), ui.find("s/card/b").unwrap());
+    let mut state = UiState::start(&ui);
+    let now = |state: &UiState, v: &Values| nodes(&ui, state, v);
+    let none = values(&[]);
+    assert_eq!(now(&state, &none)[card].as_ref().unwrap().color, Some([0.1, 0.1, 0.1, 1.0]), "as written");
+    state.under = Some(b);
+    assert_eq!(now(&state, &none)[card].as_ref().unwrap().color, Some([0.3, 0.3, 0.3, 1.0]), "hovering a child");
+    state.down = Some((b, [0, 0], false));
+    assert_eq!(now(&state, &none)[card].as_ref().unwrap().color, Some([0.5, 0.5, 0.5, 1.0]), "pressed wins: later");
+    // Live: selected from a value; a width from a value, laid out.
+    let v = values(&[("pick", "1"), ("w", "150")]);
+    let card_now = now(&state, &v)[card].clone().unwrap();
+    assert!(card_now.selected && card_now.look.border[0].0 == 2.0, "selected by a script's 1");
+    let laid = layout(&ui, &state, (1920, 1080), &v);
+    assert_eq!(laid[b].rect[2] - laid[b].rect[0], 150);
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[("w", "oops")]));
+    assert!(laid[b].rect[2] - laid[b].rect[0] != 150, "a value that doesn't read does nothing");
+    // A UI without these lines changes nothing at all.
+    let plain = super::super::Ui::build(&[("p.ui".into(), parse("lumel ui 1\nscreen s\n  shown\n").0)]);
+    assert!(nodes(&plain, &UiState::start(&plain), &none).iter().all(Option::is_none));
+}
+
+#[test]
+fn a_transition_blends_in_ui_steps_and_turns_back_from_where_it_got_to() {
+    let ui = ui(CARD);
+    let card = ui.find("s/card").unwrap();
+    let mut state = UiState::start(&ui);
+    let v = values(&[]);
+    let red = |state: &UiState| nodes(&ui, state, &v)[card].as_ref().unwrap().color.unwrap()[0];
+    step_blends(&ui, &mut state, &v);
+    assert_eq!(red(&state), 0.1);
+    state.under = Some(card);
+    step_blends(&ui, &mut state, &v);
+    state.steps += 30; // half of 1 second
+    assert!((red(&state) - 0.2).abs() < 1e-6, "half way: {}", red(&state));
+    state.under = None;
+    step_blends(&ui, &mut state, &v);
+    assert!((red(&state) - 0.2).abs() < 1e-6, "back from half way, no jump: {}", red(&state));
+    state.steps += 30;
+    assert!((red(&state) - 0.1).abs() < 1e-6, "and home in the other half");
+    state.steps += 100;
+    assert_eq!(red(&state), 0.1);
+}
+
+#[test]
+fn the_mouse_reports_enter_click_drag_drop_and_right_click() {
+    let ui = ui(CARD);
+    let mut state = UiState::start(&ui);
+    let mut w = world();
+    // Below the button, on the card.
+    let s = step(&ui, &mut state, &mut w, at(150, 95));
+    assert!(s.ui.is_empty(), "no enter or leave lines here: {:?}", s.ui);
+    let s = step(&ui, &mut state, &mut w, at(150, 95).press_ui(UiKey::Click));
+    assert!(s.ui.contains(&"click s/card".to_string()) && s.ui.contains(&"show tip".to_string()), "{:?}", s.ui);
+    let s = step(&ui, &mut state, &mut w, at(180, 97));
+    assert!(s.ui.contains(&"drag s/card 30 2".to_string()), "{:?}", s.ui);
+    let s = step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Release));
+    assert!(s.ui.contains(&"drop s/card 30 2".to_string()) && state.down.is_none(), "{:?}", s.ui);
+    // The right click on the button reaches it (the tip covers only its 10 px corner).
+    let laid = layout(&ui, &state, state.size, &values(&[]));
+    let b = laid[ui.find("s/card/b").unwrap()].rect;
+    let (bx, by) = (((b[0] + b[2]) / 2) as i16, ((b[1] + b[3]) / 2) as i16);
+    let s = step(&ui, &mut state, &mut w, at(bx, by).press_ui(UiKey::RightClick));
+    assert!(s.ui.contains(&"right-click s/card/b".to_string()), "{:?}", s.ui);
+    // Layer 5 stays above a layer 0 screen shown after it.
+    let tip = ui.screen("tip").unwrap();
+    state.show(&ui, 0);
+    assert_eq!(state.stack, [0, tip], "the tip stays on top");
+}
+
+#[test]
+fn a_disabled_button_is_not_pressed() {
+    let ui = ui(CARD);
+    let b = ui.find("s/card/b").unwrap();
+    let mut state = UiState::start(&ui);
+    state.focus[0] = Some(b);
+    let mut w = world();
+    let enter = Input::default().press_ui(UiKey::Accept);
+    let pressed = |s: &Stepped| s.ui.iter().any(|l| l == "pressed s/card/b");
+    assert!(pressed(&step(&ui, &mut state, &mut w, enter)));
+    w.0.set_value("off", crate::script::value::Value::Num(1.0)).unwrap();
+    assert!(!pressed(&step(&ui, &mut state, &mut w, enter)), "disabled {{off}} = 1");
+}

@@ -222,7 +222,54 @@ pub const ELEMENT: Section = Section {
             "image: edges in image pixels that keep their size when it stretches (9-slice)",
             "slice 12",
         ),
+        line(
+            "selected",
+            "selected on|off | selected LINE",
+            "any element: whether it is selected (a live {NAME} may set it); or a look, size or text line that \
+             holds while it is",
+            "selected color 0.2 0.4 0.9",
+        ),
+        line(
+            "disabled",
+            "disabled on|off | disabled LINE",
+            "any element: a disabled one can't be pressed or clicked; or a line that holds while it is",
+            "disabled opacity 0.4",
+        ),
+        line(
+            "hover",
+            "hover LINE",
+            "any element: a look, size or text line that holds while the mouse is over it or its children",
+            "hover color 0.3 0.3 0.35",
+        ),
+        line(
+            "pressed",
+            "pressed LINE",
+            "any element: a line that holds while the mouse button is down on it",
+            "pressed radius 2",
+        ),
+        line("focused", "focused LINE", "any element: a line that holds while it has the focus", "focused border 2 1 1 1"),
+        line(
+            "transition",
+            "transition SECONDS [linear|in|out|in-out]",
+            "any element: its numbers (sizes, colors, corners, borders, shadows, opacity) blend over SECONDS \
+             (0 to 60) when a state starts or ends",
+            "transition 0.15 out",
+        ),
         line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
+        line(
+            "on",
+            "on click|right-click|enter|leave|drag|drop ACTION",
+            "any element: an action for a mouse event, several run in order; the step reports it as \
+             'click PATH', 'drag PATH DX DY' (pixels from where the button went down)",
+            "on right-click show menu",
+        ),
+        line(
+            "layer",
+            "layer N",
+            "screen: -100 to 100 (default 0); higher layers draw above and get the mouse and keys first (popups, \
+             tooltips)",
+            "layer 10",
+        ),
         line("up", "up NAME|PATH", "button: the button focus goes to on up (default: the nearest)", "up play"),
         line("down", "down NAME|PATH", "button: the button focus goes to on down", "down play"),
         line("left", "left NAME|PATH", "button: the button focus goes to on left", "left play"),
@@ -316,7 +363,8 @@ pub const VALUES: Section = Section {
         line(
             "NAME",
             "{NAME}",
-            "a value a script set with set_value(\"NAME\", ...) (shown as {NAME} until it is set)",
+            "a value a script set with set_value(\"NAME\", ...) (shown as {NAME} until it is set); also a whole \
+             word of any number or on/off line (width {bar}, opacity {fade}), read again each frame",
             "label \"Crates: {crates}\"",
         ),
     ],
@@ -348,6 +396,8 @@ mod tests {
         same_words("file lines", &keys(&FILE), &file);
         let mut element = arms(include_str!("props.rs"), "property");
         element.extend(arms(include_str!("look.rs"), "look"));
+        element.extend(crate::ui::live::State::ALL.map(|s| s.name().to_string()));
+        element.extend(strings(&["transition", "on", "layer"])); // live.rs reads these by tuple
         same_words("element lines", &keys(&ELEMENT), &element);
         same_words("element keywords", &keys(&ELEMENT), &strings(&Prop::KEYWORDS));
         same_words("actions", &keys(&ACTIONS), &arms(include_str!("props.rs"), "action"));

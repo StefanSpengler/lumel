@@ -46,7 +46,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "file" => "file FILE.png",
         "up" | "down" | "left" | "right" => "a button's name or path",
         "press-sound" | "focus-sound" => "a sound line's name",
-        other => super::look::usage(other).unwrap_or("the keyword alone"),
+        other => super::look::usage(other).or(super::live::usage(other)).unwrap_or("the keyword alone"),
     }
 }
 
@@ -99,6 +99,9 @@ fn name(args: &[&str], keyword: &str) -> Result<String, Bad> {
 /// A property line: its lowercase keyword and the words after it. `quoted`
 /// is the text between the line's quotes, for `label`.
 pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Result<Prop, Bad> {
+    if let Some(dynamic) = super::live::prop(keyword, args, quoted) {
+        return dynamic;
+    }
     let alone = |p: Prop| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
     let one = || match args {
         [w] => Ok(*w),

@@ -138,6 +138,7 @@ mod emit;
 pub mod help;
 pub mod images;
 mod layout;
+pub mod live;
 pub mod look;
 mod parse;
 mod props;
@@ -441,11 +442,23 @@ pub enum Prop {
     Wrap(bool),
     MaxLines(f32),
     Ellipsis(bool),
+    /// A line that holds while a state does (`hover color 1 0 0`).
+    When(live::State, Box<Prop>),
+    /// A line with `{NAME}` values, read again each frame: its keyword and words.
+    Live(&'static str, Vec<String>),
+    Selected(bool),
+    Disabled(bool),
+    /// Seconds and ease of the blend between states.
+    Transition(f32, crate::control::object_value::Ease),
+    /// A mouse event's action (several lines).
+    On(live::Event, Action),
+    /// A screen's layer: higher ones draw above and get the mouse and keys first.
+    Layer(f32),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 50] = [
+    pub const KEYWORDS: [&'static str; 58] = [
         "anchor",
         "width",
         "height",
@@ -455,6 +468,7 @@ impl Prop {
         "input",
         "pause",
         "shown",
+        "layer",
         "back",
         "layout",
         "padding",
@@ -489,7 +503,14 @@ impl Prop {
         "fit",
         "tint",
         "slice",
+        "selected",
+        "disabled",
+        "transition",
+        "hover",
+        "pressed",
+        "focused",
         "press",
+        "on",
         "up",
         "down",
         "left",
@@ -550,12 +571,29 @@ impl Prop {
             Prop::Wrap(_) => "wrap",
             Prop::MaxLines(_) => "max-lines",
             Prop::Ellipsis(_) => "ellipsis",
+            Prop::When(state, _) => state.name(),
+            Prop::Live(keyword, _) => keyword,
+            Prop::Selected(_) => "selected",
+            Prop::Disabled(_) => "disabled",
+            Prop::Transition(..) => "transition",
+            Prop::On(..) => "on",
+            Prop::Layer(_) => "layer",
         }
     }
 
     /// Lines an element may have several of.
     pub fn repeats(&self) -> bool {
-        matches!(self, Prop::Press(_) | Prop::Back(_) | Prop::Stop(..))
+        matches!(self, Prop::Press(_) | Prop::Back(_) | Prop::Stop(..) | Prop::On(..))
+    }
+
+    /// Whether this line and `other` can't both be in one element: the same
+    /// keyword once (a state's lines: the same state and keyword once).
+    pub fn clashes(&self, other: &Prop) -> bool {
+        match (self, other) {
+            (Prop::When(a, p), Prop::When(b, q)) => a == b && p.clashes(q),
+            (Prop::When(..), _) | (_, Prop::When(..)) => false,
+            _ => self.rank() == other.rank() && !self.repeats(),
+        }
     }
 
     /// The kinds of element this line may go on.
@@ -592,6 +630,10 @@ impl Prop {
             | Prop::Clip(_) => &[Screen, Panel, Text, Button, Image],
             Prop::LineHeight(_) | Prop::LetterSpacing(_) => &[Screen, Panel, Text, Button],
             Prop::Wrap(_) | Prop::MaxLines(_) | Prop::Ellipsis(_) => &[Text, Button],
+            Prop::When(_, p) => p.kinds(),
+            Prop::Live(keyword, args) => live::sample_of(keyword, args).map_or(&Kind::ALL, |p| p.kinds()),
+            Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
+            Prop::Layer(_) => &[Screen],
         }
     }
 }

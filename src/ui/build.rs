@@ -36,7 +36,7 @@ pub struct Ui {
 }
 
 /// One element, its looks resolved.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub kind: Kind,
     pub path: String,
@@ -85,6 +85,16 @@ pub struct Node {
     pub wrap: bool,
     pub max_lines: Option<u32>,
     pub ellipsis: bool,
+    /// `selected on` and `disabled on` (live lines may change them).
+    pub selected: bool,
+    pub disabled: bool,
+    /// State lines (`hover color ...`), live lines (`width {bar}`), its
+    /// `transition`, its `on` lines, and a screen's `layer` (`live.rs`).
+    pub when: Vec<(super::live::State, Prop)>,
+    pub live: Vec<Prop>,
+    pub transition: Option<(f32, crate::control::object_value::Ease)>,
+    pub on: Vec<(super::live::Event, Action)>,
+    pub layer: f32,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -219,6 +229,26 @@ impl Ui {
                     wrap: e.get(|p| if let Prop::Wrap(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     max_lines: get(&|p| if let Prop::MaxLines(v) = p { Some(*v) } else { None }).map(|v| v as u32),
                     ellipsis: e.get(|p| if let Prop::Ellipsis(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    selected: e.get(|p| if let Prop::Selected(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    disabled: e.get(|p| if let Prop::Disabled(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    when: e
+                        .props
+                        .iter()
+                        .filter_map(|p| if let Prop::When(s, l) = &p.value { Some((*s, (**l).clone())) } else { None })
+                        .collect(),
+                    live: e
+                        .props
+                        .iter()
+                        .filter(|p| matches!(p.value, Prop::Live(..)))
+                        .map(|p| p.value.clone())
+                        .collect(),
+                    transition: e.get(|p| if let Prop::Transition(s, ease) = p { Some((*s, *ease)) } else { None }),
+                    on: e
+                        .props
+                        .iter()
+                        .filter_map(|p| if let Prop::On(ev, a) = &p.value { Some((*ev, a.clone())) } else { None })
+                        .collect(),
+                    layer: get(&|p| if let Prop::Layer(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
                     file: number,
                     dir: dir.clone(),
                 };

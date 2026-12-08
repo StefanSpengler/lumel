@@ -249,7 +249,7 @@ impl Script {
                         (None, None) => {
                             return Err(at(format!(
                                 "press needs F, T, V, B, P or G, or a menu key (up, down, left, right, enter, \
-                                 space, escape, click), got '{key}'"
+                                 space, escape, click, right-click, release), got '{key}'"
                             )))
                         }
                     }

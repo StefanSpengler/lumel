@@ -1,0 +1,612 @@
+//! Lines that change an element while the game runs: states, live values,
+//! transitions and mouse events.
+//!
+//! - **States**: `hover LINE`, `pressed LINE`, `focused LINE`, `selected
+//!   LINE`, `disabled LINE` hold any look, size or text line (`hover color 1
+//!   0 0`, `pressed radius 2`, `disabled opacity 0.4`), applied over the
+//!   element's own lines while the state holds, in file order. `selected
+//!   on|off` and `disabled on|off` set those two (a disabled button can't be
+//!   pressed or clicked). Hover covers the element under the mouse and the
+//!   ones holding it; pressed, the one the button went down on until it is
+//!   let go. Why lines and not a style sheet: every state of an element sits
+//!   next to its own lines, `check` reads each with its line number, and any
+//!   new property works in a state with no extra code.
+//! - **Live values**: any number or on/off line may say `{NAME}` for a word
+//!   (`width {bar}`, `opacity {fade}`, `selected {tab_play}`): a script's
+//!   named value (`set_value`) fills it in each frame; until it is set, or if
+//!   it doesn't read, the line does nothing. `check` reads the line with 1 (or
+//!   `on`) in place of each value. Why text substitution: the value goes
+//!   through the same reader as a written line, so ranges and errors are the
+//!   same and every property is live without a list of live ones.
+//! - **Transitions**: `transition SECONDS [linear|in|out|in-out]` blends
+//!   every number of the element (sizes, colors, corners, borders, shadows,
+//!   opacity, text spacing) when a state starts or ends, counted in the UI's
+//!   own fixed steps (60 a second, running while the game is paused), so the
+//!   same input gives the same pixels. A state that ends before its blend has
+//!   finished blends back from where it got to.
+//! - **Mouse events**: `on click|right-click|enter|leave|drag|drop ACTION`
+//!   runs an action (several lines run in order) on any element; the step
+//!   reports `click PATH`, `drag PATH DX DY` (pixels from where the button
+//!   went down) and so on for elements with such a line, so scripts and play
+//!   runs see them. `layer N` on a screen keeps it above lower layers
+//!   (popups, menus, tooltips over the HUD): drawn later and first to get
+//!   the keys and the mouse, whatever order screens were shown in.
+
+use super::build::{Node, Ui};
+use super::layout::Values;
+use super::props::{bad, Bad};
+use super::state::UiState;
+use super::{Action, Prop};
+use crate::control::object_value::Ease;
+
+/// A state an element can be in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Hover,
+    Pressed,
+    Focused,
+    Selected,
+    Disabled,
+}
+
+impl State {
+    pub const ALL: [State; 5] = [State::Hover, State::Pressed, State::Focused, State::Selected, State::Disabled];
+
+    pub fn name(self) -> &'static str {
+        ["hover", "pressed", "focused", "selected", "disabled"][self as usize]
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// A mouse event an `on` line reacts to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Click,
+    RightClick,
+    Enter,
+    Leave,
+    Drag,
+    Drop,
+}
+
+impl Event {
+    pub const ALL: [Event; 6] = [Event::Click, Event::RightClick, Event::Enter, Event::Leave, Event::Drag, Event::Drop];
+
+    pub fn name(self) -> &'static str {
+        ["click", "right-click", "enter", "leave", "drag", "drop"][self as usize]
+    }
+}
+
+/// The lines a state may hold: looks, sizes and text.
+const STATEFUL: [&str; 32] = [
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "padding",
+    "gap",
+    "align",
+    "grow",
+    "color",
+    "focus-color",
+    "text-color",
+    "size",
+    "label",
+    "line-height",
+    "letter-spacing",
+    "wrap",
+    "max-lines",
+    "ellipsis",
+    "radius",
+    "border",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "shadow",
+    "inner-shadow",
+    "opacity",
+    "clip",
+    "fit",
+    "tint",
+    "slice",
+    "layout",
+];
+
+/// How the dynamic lines are written, for error messages.
+pub(super) fn usage(keyword: &str) -> Option<&'static str> {
+    Some(match keyword {
+        "hover" | "pressed" | "focused" => "hover LINE, like hover color 1 0 0 (a look, size or text line)",
+        "selected" | "disabled" => "selected on|off, or selected LINE like selected color 1 0 0",
+        "transition" => "transition SECONDS [linear|in|out|in-out] (0 to 60 seconds)",
+        "on" => "on click|right-click|enter|leave|drag|drop ACTION",
+        "layer" => "layer N (-100 to 100; higher layers draw above and get the mouse first)",
+        _ => return None,
+    })
+}
+
+fn wrong(keyword: &str) -> Bad {
+    let how = usage(keyword).unwrap_or("the keyword alone");
+    bad("syntax", format!("this {keyword} line doesn't read"), format!("write it as {how}"))
+}
+
+/// The `{NAME}` words of a line filled with `with`, or `None` if a brace isn't closed.
+fn fill(args: &[&str], with: &dyn Fn(&str) -> Option<String>) -> Option<Vec<String>> {
+    args.iter()
+        .map(|a| match a.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+            Some(name) if !name.is_empty() && !name.contains(['{', '}']) => with(name),
+            _ if a.contains(['{', '}']) => None,
+            _ => Some(a.to_string()),
+        })
+        .collect()
+}
+
+/// A line read with `word` for each value: how `check` reads a live line.
+fn sample(keyword: &str, args: &[String], word: &str) -> Result<Prop, Bad> {
+    let filled = fill(&args.iter().map(String::as_str).collect::<Vec<_>>(), &|_| Some(word.into()));
+    let filled = filled.ok_or_else(|| wrong_value(keyword))?;
+    super::props::property(keyword, &filled.iter().map(String::as_str).collect::<Vec<_>>(), None)
+}
+
+fn wrong_value(keyword: &str) -> Bad {
+    bad(
+        "syntax",
+        format!("a value in this {keyword} line doesn't read"),
+        "write a whole word as {NAME}, like width {bar}",
+    )
+}
+
+/// A live line read as written now (1, then `on`, for each value).
+pub(super) fn sample_of(keyword: &str, args: &[String]) -> Result<Prop, Bad> {
+    sample(keyword, args, "1").or_else(|e| sample(keyword, args, "on").map_err(|_| e))
+}
+
+/// The dynamic lines, read before any other: `None` when `keyword` is not one.
+pub(super) fn prop(keyword: &str, args: &[&str], quoted: Option<&str>) -> Option<Result<Prop, Bad>> {
+    let state = State::ALL.into_iter().find(|s| s.name() == keyword);
+    let on_off = |w: &str| w.eq_ignore_ascii_case("on") || w.eq_ignore_ascii_case("off");
+    Some(match (state, keyword, args) {
+        (Some(State::Selected | State::Disabled), _, [w]) if on_off(w) || w.starts_with('{') => {
+            if w.starts_with('{') {
+                live(keyword, args)
+            } else {
+                let on = w.eq_ignore_ascii_case("on");
+                Ok(if keyword == "selected" { Prop::Selected(on) } else { Prop::Disabled(on) })
+            }
+        }
+        (Some(state), _, [inner, rest @ ..]) => {
+            let inner = inner.to_ascii_lowercase();
+            if !STATEFUL.contains(&inner.as_str()) {
+                let what = format!("a {keyword} line can't change {inner}");
+                return Some(Err(bad("not_stateful", what, format!("use one of: {}", STATEFUL.join(", ")))));
+            }
+            super::props::property(&inner, rest, quoted).map(|p| Prop::When(state, Box::new(p)))
+        }
+        (Some(_), _, []) => Err(wrong(keyword)),
+        (None, "transition", [s, ease @ ..]) => {
+            let seconds = s.parse::<f32>().ok().filter(|v| (0.0..=60.0).contains(v));
+            let ease = match ease {
+                [] => Some(Ease::Linear),
+                [e] => Ease::from_name(e),
+                _ => None,
+            };
+            match (seconds, ease) {
+                (Some(s), Some(e)) => Ok(Prop::Transition(s, e)),
+                _ => Err(wrong(keyword)),
+            }
+        }
+        (None, "on", [event, action @ ..]) => match Event::ALL.into_iter().find(|e| e.name() == *event) {
+            Some(e) if !action.is_empty() => super::props::action(action).map(|a| Prop::On(e, a)),
+            _ => Err(wrong(keyword)),
+        },
+        (None, "layer", [n]) => match n.parse::<f32>().ok().filter(|v| (-100.0..=100.0).contains(v)) {
+            Some(v) => Ok(Prop::Layer(v.round())),
+            None => Err(wrong(keyword)),
+        },
+        (None, "transition" | "on" | "layer", _) => Err(wrong(keyword)),
+        _ if args.iter().any(|a| a.contains('{')) && STATEFUL.contains(&keyword) && keyword != "label" => {
+            live(keyword, args)
+        }
+        _ => return None,
+    })
+}
+
+fn live(keyword: &str, args: &[&str]) -> Result<Prop, Bad> {
+    let word = Prop::KEYWORDS.iter().copied().find(|k| *k == keyword).ok_or_else(|| wrong(keyword))?;
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    sample_of(word, &args)?;
+    Ok(Prop::Live(word, args))
+}
+
+/// A live line with the named values now, or `None` until they read.
+fn resolve(keyword: &str, args: &[String], values: &Values) -> Option<Prop> {
+    let value = |name: &str| values.named.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone());
+    let words = fill(&args.iter().map(String::as_str).collect::<Vec<_>>(), &value)?;
+    let read = |words: &[String]| {
+        super::props::property(keyword, &words.iter().map(String::as_str).collect::<Vec<_>>(), None).ok()
+    };
+    read(&words).or_else(|| {
+        // A number standing for on (not 0) or off, as scripts set flags.
+        let flags: Vec<String> = words
+            .iter()
+            .map(|w| match w.parse::<f32>() {
+                Ok(v) => (if v != 0.0 { "on" } else { "off" }).to_string(),
+                Err(_) => w.clone(),
+            })
+            .collect();
+        read(&flags)
+    })
+}
+
+/// Puts one line onto `node`, over what it had.
+pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
+    match p {
+        Prop::Width(v) => node.width = Some(*v),
+        Prop::Height(v) => node.height = Some(*v),
+        Prop::MinWidth(v) => node.min[0] = *v,
+        Prop::MinHeight(v) => node.min[1] = *v,
+        Prop::Padding(v) => node.padding = *v,
+        Prop::Gap(v) => node.gap = *v,
+        Prop::Align(a) => node.align = Some(*a),
+        Prop::Grow(v) => node.grow = *v,
+        Prop::Layout(d) => node.layout = *d,
+        Prop::Color(c) => node.color = Some(*c),
+        Prop::FocusColor(c) => node.focus_color = Some(*c),
+        Prop::TextColor(c) => node.text_color = Some(*c),
+        Prop::Size(v) => node.size = *v,
+        Prop::Label(l) => node.label = Some(super::props::characters(l)),
+        Prop::LineHeight(v) => node.line_height = Some(*v),
+        Prop::LetterSpacing(v) => node.letter_spacing = *v,
+        Prop::Wrap(on) => node.wrap = *on,
+        Prop::MaxLines(v) => node.max_lines = Some(*v as u32),
+        Prop::Ellipsis(on) => node.ellipsis = *on,
+        Prop::Selected(on) => node.selected = *on,
+        Prop::Disabled(on) => node.disabled = *on,
+        Prop::Live(k, args) => {
+            if let Some(p) = resolve(k, args, values) {
+                apply(node, &p, values);
+            }
+        }
+        other => node.look.apply(other),
+    }
+}
+
+/// Whether `node` changes while running: it has live, state or transition lines.
+pub fn moves(node: &Node) -> bool {
+    !node.live.is_empty() || !node.when.is_empty()
+}
+
+/// The state bits of node `i` now (its live `selected` and `disabled` from `base`).
+fn bits(ui: &Ui, state: &UiState, i: usize, base: &Node) -> u8 {
+    let holds = |at: Option<usize>| {
+        let mut at = at;
+        while let Some(n) = at {
+            if n == i {
+                return true;
+            }
+            at = ui.nodes[n].parent;
+        }
+        false
+    };
+    let mut out = 0;
+    if holds(state.under) {
+        out |= State::Hover.bit();
+    }
+    if holds(state.down.map(|d| d.0)) {
+        out |= State::Pressed.bit();
+    }
+    if state.focus.get(ui.nodes[i].screen).copied().flatten() == Some(i) {
+        out |= State::Focused.bit();
+    }
+    if base.selected {
+        out |= State::Selected.bit();
+    }
+    if base.disabled {
+        out |= State::Disabled.bit();
+    }
+    out
+}
+
+/// Node `i` with its live lines filled in, then the lines of the states in `bits`.
+fn with_states(ui: &Ui, i: usize, bits: u8, values: &Values) -> Node {
+    let mut node = live_only(ui, i, values);
+    for (s, p) in &ui.nodes[i].when {
+        if bits & s.bit() != 0 {
+            apply(&mut node, p, values);
+        }
+    }
+    node
+}
+
+fn live_only(ui: &Ui, i: usize, values: &Values) -> Node {
+    let mut node = ui.nodes[i].clone();
+    for p in &ui.nodes[i].live {
+        apply(&mut node, p, values);
+    }
+    node
+}
+
+/// The state bits of every moving node now (0 for the others).
+pub fn all_bits(ui: &Ui, state: &UiState, values: &Values) -> Vec<u8> {
+    (0..ui.nodes.len())
+        .map(|i| match moves(&ui.nodes[i]) {
+            true => bits(ui, state, i, &live_only(ui, i, values)),
+            false => 0,
+        })
+        .collect()
+}
+
+/// Every node as it is now, `None` for one that is exactly as written (most:
+/// a UI without these lines costs nothing more).
+pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
+    (0..ui.nodes.len())
+        .map(|i| {
+            let node = &ui.nodes[i];
+            if !moves(node) {
+                return None;
+            }
+            let now = bits(ui, state, i, &live_only(ui, i, values));
+            let blend = node.transition.and_then(|(seconds, ease)| {
+                let b = state.blends.iter().find(|b| b.node == i)?;
+                let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0);
+                let u = (state.steps.saturating_sub(b.start) as f32 / total).min(1.0);
+                (u < 1.0).then(|| (b.from, b.to, ease.apply(u)))
+            });
+            Some(match blend {
+                Some((from, to, t)) => {
+                    let (a, b) = (with_states(ui, i, from, values), with_states(ui, i, to, values));
+                    mix(&a, &b, t)
+                }
+                None => with_states(ui, i, now, values),
+            })
+        })
+        .collect()
+}
+
+/// A transition under way: node, the states it blends from and to, and the
+/// UI step it started on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blend {
+    pub node: usize,
+    pub from: u8,
+    pub to: u8,
+    pub start: u64,
+}
+
+/// Starts, turns back or ends the transitions after a step changed the states.
+pub fn step_blends(ui: &Ui, state: &mut UiState, values: &Values) {
+    let bits = all_bits(ui, state, values);
+    for (i, node) in ui.nodes.iter().enumerate() {
+        let Some((seconds, _)) = node.transition.filter(|_| moves(node)) else { continue };
+        let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0) as u64;
+        let now = state.steps;
+        match state.blends.iter_mut().find(|b| b.node == i) {
+            Some(b) if b.to == bits[i] => {}
+            Some(b) => {
+                let done = now.saturating_sub(b.start).min(total);
+                // Back where it came from: go back from where it got to.
+                let start = if b.from == bits[i] { now.saturating_sub(total - done) } else { now };
+                *b = Blend { node: i, from: b.to, to: bits[i], start };
+            }
+            None => state.blends.push(Blend { node: i, from: bits[i], to: bits[i], start: now.saturating_sub(total) }),
+        }
+    }
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|k| lerp(a[k], b[k], t))
+}
+
+fn lerp_opt(a: Option<f32>, b: Option<f32>, t: f32) -> Option<f32> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(lerp(a, b, t)),
+        _ => {
+            if t < 0.5 {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}
+
+fn lerp_color(a: Option<[f32; 4]>, b: Option<[f32; 4]>, t: f32) -> Option<[f32; 4]> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(lerp4(a, b, t)),
+        // From or to nothing: the same color fading in or out.
+        (Some(a), None) => Some([a[0], a[1], a[2], a[3] * (1.0 - t)]),
+        (None, Some(b)) => Some([b[0], b[1], b[2], b[3] * t]),
+        (None, None) => None,
+    }
+}
+
+fn lerp_shadow(a: Option<super::look::Shadow>, b: Option<super::look::Shadow>, t: f32) -> Option<super::look::Shadow> {
+    use super::look::Shadow;
+    let clear = |s: Shadow| Shadow { color: [s.color[0], s.color[1], s.color[2], 0.0], ..s };
+    let (a, b) = match (a, b) {
+        (None, None) => return None,
+        (Some(a), None) => (a, clear(a)),
+        (None, Some(b)) => (clear(b), b),
+        (Some(a), Some(b)) => (a, b),
+    };
+    Some(Shadow {
+        x: lerp(a.x, b.x, t),
+        y: lerp(a.y, b.y, t),
+        blur: lerp(a.blur, b.blur, t),
+        spread: lerp(a.spread, b.spread, t),
+        color: lerp4(a.color, b.color, t),
+    })
+}
+
+/// `a` blended `t` of the way to `b`: every number; words (labels, fonts,
+/// layout) switch half way.
+fn mix(a: &Node, b: &Node, t: f32) -> Node {
+    let mut out = if t < 0.5 { a.clone() } else { b.clone() };
+    out.width = lerp_opt(a.width, b.width, t);
+    out.height = lerp_opt(a.height, b.height, t);
+    out.min = [lerp(a.min[0], b.min[0], t), lerp(a.min[1], b.min[1], t)];
+    out.padding = lerp4(a.padding, b.padding, t);
+    out.gap = lerp(a.gap, b.gap, t);
+    out.grow = lerp(a.grow, b.grow, t);
+    out.color = lerp_color(a.color, b.color, t);
+    out.focus_color = lerp_color(a.focus_color, b.focus_color, t);
+    out.text_color = lerp_color(a.text_color, b.text_color, t);
+    out.size = lerp(a.size, b.size, t);
+    out.line_height = lerp_opt(a.line_height, b.line_height, t);
+    out.letter_spacing = lerp(a.letter_spacing, b.letter_spacing, t);
+    let (la, lb, lo) = (&a.look, &b.look, &mut out.look);
+    lo.radius = lerp4(la.radius, lb.radius, t);
+    for k in 0..4 {
+        let (wa, ca) = la.border[k];
+        let (wb, cb) = lb.border[k];
+        lo.border[k] = (lerp(wa, wb, t), lerp4(ca, cb, t));
+    }
+    lo.shadow = lerp_shadow(la.shadow, lb.shadow, t);
+    lo.inner_shadow = lerp_shadow(la.inner_shadow, lb.inner_shadow, t);
+    lo.opacity = lerp(la.opacity, lb.opacity, t);
+    lo.tint = lerp4(la.tint, lb.tint, t);
+    out
+}
+
+/// What a step's mouse did to the elements under it: hover moves, enter and
+/// leave, clicks, drags and drops, with the `on` lines they run.
+pub(super) fn mouse(
+    ui: &Ui,
+    state: &mut UiState,
+    input: &crate::control::Input,
+    laid: &[super::Laid],
+    out: &mut Vec<(usize, Event, String)>,
+) {
+    use crate::control::UiKey;
+    if let Some(at) = input.pointer {
+        state.pointer = Some(at);
+    }
+    let under = state.pointer.and_then(|at| top_under(ui, state, laid, at));
+    if under != state.under {
+        let chain = |from: Option<usize>| {
+            let mut v = Vec::new();
+            let mut at = from;
+            while let Some(n) = at {
+                v.push(n);
+                at = ui.nodes[n].parent;
+            }
+            v
+        };
+        let (old, new) = (chain(state.under), chain(under));
+        for &n in old.iter().filter(|n| !new.contains(n)) {
+            out.push((n, Event::Leave, String::new()));
+        }
+        for &n in new.iter().rev().filter(|n| !old.contains(n)) {
+            out.push((n, Event::Enter, String::new()));
+        }
+        state.under = under;
+    }
+    let target = |event: Event| {
+        let mut at = under;
+        while let Some(n) = at {
+            if ui.nodes[n].on.iter().any(|(e, _)| *e == event) {
+                return Some(n);
+            }
+            at = ui.nodes[n].parent;
+        }
+        None
+    };
+    if input.is_ui_pressed(UiKey::Click) {
+        if let (Some(u), Some(at)) = (under, state.pointer) {
+            state.down = Some((u, at, false));
+        }
+        if let Some(n) = target(Event::Click) {
+            out.push((n, Event::Click, String::new()));
+        }
+    }
+    if input.is_ui_pressed(UiKey::RightClick) {
+        if let Some(n) = target(Event::RightClick) {
+            out.push((n, Event::RightClick, String::new()));
+        }
+    }
+    let Some((n, from, dragged)) = state.down else { return };
+    let distance = |at: [i16; 2]| format!("{} {}", at[0] as i32 - from[0] as i32, at[1] as i32 - from[1] as i32);
+    let on_drag = |event: Event| {
+        let mut at = Some(n);
+        while let Some(k) = at {
+            if ui.nodes[k].on.iter().any(|(e, _)| *e == event) {
+                return Some(k);
+            }
+            at = ui.nodes[k].parent;
+        }
+        None
+    };
+    // The mouse moved this step with the button down: a drag (once it left where it went down).
+    if let Some(at) = input.pointer.filter(|&at| at != from || dragged) {
+        state.down = Some((n, from, true));
+        if let Some(k) = on_drag(Event::Drag) {
+            out.push((k, Event::Drag, distance(at)));
+        }
+    }
+    if input.is_ui_pressed(UiKey::Release) {
+        if let (Some(k), Some(true), Some(at)) = (on_drag(Event::Drop), state.down.map(|d| d.2), state.pointer) {
+            out.push((k, Event::Drop, distance(at)));
+        }
+        state.down = None;
+    }
+}
+
+/// The deepest element under `at` on the top shown screen that has one there.
+fn top_under(ui: &Ui, state: &UiState, laid: &[super::Laid], at: [i16; 2]) -> Option<usize> {
+    let inside = |i: usize| {
+        let [x0, y0, x1, y1] = laid[i].rect;
+        (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+    };
+    for &s in state.stack.iter().rev() {
+        let root = ui.screens[s];
+        if !inside(root) {
+            continue;
+        }
+        let mut at = root;
+        // Later children draw on top: the last one under the point wins.
+        while let Some(&c) = ui.nodes[at].children.iter().rev().find(|&&c| inside(c)) {
+            at = c;
+        }
+        return Some(at);
+    }
+    None
+}
+
+/// Whether node `i` is disabled now.
+pub fn disabled(ui: &Ui, i: usize, values: &Values) -> bool {
+    match ui.nodes[i].live.is_empty() {
+        true => ui.nodes[i].disabled,
+        false => live_only(ui, i, values).disabled,
+    }
+}
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;
+
+/// The words after the keyword of a dynamic line, or `None` for another line.
+pub(super) fn text(p: &Prop) -> Option<String> {
+    let on = |b: &bool| if *b { "on" } else { "off" }.to_string();
+    Some(match p {
+        Prop::When(_, inner) => super::write::prop_text(inner),
+        Prop::Live(_, args) => args.join(" "),
+        Prop::Selected(b) | Prop::Disabled(b) => on(b),
+        Prop::Transition(s, Ease::Linear) => format!("{s}"),
+        Prop::Transition(s, e) => format!("{s} {}", e.name()),
+        Prop::On(e, a) => format!("{} {a}", e.name()),
+        Prop::Layer(v) => format!("{v}"),
+        _ => return None,
+    })
+}
+
+/// The action lines `event` runs on node `i`.
+pub fn actions(ui: &Ui, i: usize, event: Event) -> impl Iterator<Item = &Action> {
+    ui.nodes[i].on.iter().filter(move |(e, _)| *e == event).map(|(_, a)| a)
+}

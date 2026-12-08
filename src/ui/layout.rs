@@ -42,6 +42,9 @@ pub struct Laid {
     pub text_at: (i32, i32),
     /// How its text is laid out: wrap width, line alignment, spacing.
     pub text_look: text_adapter::Look,
+    /// The element as it is now, if its states, live values or a transition
+    /// changed it from its lines (`ui::live`).
+    pub node: Option<std::sync::Arc<Node>>,
     /// Its screen is shown.
     pub visible: bool,
     /// Picture pixels per 1920x1080 pixel (its screen's factor).
@@ -58,10 +61,13 @@ const IMAGE_SIZE: f32 = 64.0;
 pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -> Vec<Laid> {
     let mut out = vec![Laid::default(); ui.nodes.len()];
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    // Each node as it is now (states, live values, transitions): `None` for the unchanged.
+    let over = super::live::nodes(ui, state, values);
+    let nodes: Vec<&Node> = over.iter().zip(&ui.nodes).map(|(o, n)| o.as_ref().unwrap_or(n)).collect();
     for (s, &root) in ui.screens.iter().enumerate() {
         let screen = &ui.nodes[root];
         let f = if screen.scale_width { w / AUTHORED.0 } else { h / AUTHORED.1 };
-        let pass = Pass { ui, f, text_scale: state.text_size as f32 / 100.0, values, state };
+        let pass = Pass { ui, nodes: &nodes, f, text_scale: state.text_size as f32 / 100.0, values, state };
         let canvas = (w / f, h / f);
         let (bw, bh) = pass.natural(root, None);
         let (ax, ay) = screen.anchor.0.fraction();
@@ -74,6 +80,9 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
                 laid.visible = visible;
             }
         }
+    }
+    for (laid, node) in out.iter_mut().zip(over) {
+        laid.node = node.map(std::sync::Arc::new);
     }
     out
 }
@@ -109,6 +118,8 @@ pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
 
 struct Pass<'a> {
     ui: &'a Ui,
+    /// Every node as it is now.
+    nodes: &'a [&'a Node],
     /// Picture pixels per 1920x1080 pixel.
     f: f32,
     text_scale: f32,
@@ -160,7 +171,7 @@ impl Pass<'_> {
     /// Width and height `i` wants, in 1920x1080 pixels; `room`: the width it
     /// can have, if its parent knows (a column's inside), for wrapping text.
     fn natural(&self, i: usize, room: Option<f32>) -> (f32, f32) {
-        let node = &self.ui.nodes[i];
+        let node = &self.nodes[i];
         let [t, r, b, l] = node.padding;
         let room = node.width.or(room);
         let content = match node.kind {
@@ -190,7 +201,7 @@ impl Pass<'_> {
                     })
                     .collect();
                 let gaps = node.gap * sizes.len().saturating_sub(1) as f32;
-                let grows = node.children.iter().map(|&c| self.ui.nodes[c].grow);
+                let grows = node.children.iter().map(|&c| self.nodes[c].grow);
                 let sum = match node.share_whole {
                     // Room for every growing child to get its share at its own natural size.
                     true => {
@@ -220,7 +231,7 @@ impl Pass<'_> {
 
     /// Puts `i` at `rect` (1920x1080 pixels: x0, y0, x1, y1), then its children.
     fn place(&self, i: usize, rect: [f32; 4], out: &mut [Laid]) {
-        let node = &self.ui.nodes[i];
+        let node = &self.nodes[i];
         let [t, r, b, l] = node.padding;
         let pixels = [self.px(rect[0]), self.px(rect[1]), self.px(rect[2]), self.px(rect[3])];
         out[i].rect = pixels;
@@ -260,10 +271,10 @@ impl Pass<'_> {
             })
             .collect();
         let gaps = node.gap * (sizes.len() - 1) as f32;
-        let grow: f32 = node.children.iter().map(|&c| self.ui.nodes[c].grow).sum();
+        let grow: f32 = node.children.iter().map(|&c| self.nodes[c].grow).sum();
         // What growing children split: the room left over, or with `share whole`
         // everything but the gaps and the children that don't grow.
-        let counted = |(s, &c): (&(f32, f32), &usize)| match node.share_whole && self.ui.nodes[c].grow > 0.0 {
+        let counted = |(s, &c): (&(f32, f32), &usize)| match node.share_whole && self.nodes[c].grow > 0.0 {
             true => 0.0,
             false => s.0,
         };
@@ -271,7 +282,7 @@ impl Pass<'_> {
         let mains = self.split(node, &sizes, spare, grow);
         let mut at = if column { inner[1] } else { inner[0] };
         for ((&c, &(_, cross)), &main) in node.children.iter().zip(&sizes).zip(&mains) {
-            let child = &self.ui.nodes[c];
+            let child = &self.nodes[c];
             let fixed_cross = if column { child.width } else { child.height };
             let (cross_at, cross) = match node.align.unwrap_or(Align::Stretch) {
                 Align::Stretch if fixed_cross.is_none() => (0.0, cross_len),
@@ -294,7 +305,7 @@ impl Pass<'_> {
     /// min-height): such a child keeps its natural size and the others split
     /// what is left, again by grow, until every part fits.
     fn split(&self, node: &Node, sizes: &[(f32, f32)], spare: f32, grow: f32) -> Vec<f32> {
-        let grows: Vec<f32> = node.children.iter().map(|&c| self.ui.nodes[c].grow).collect();
+        let grows: Vec<f32> = node.children.iter().map(|&c| self.nodes[c].grow).collect();
         if !node.share_whole {
             return sizes
                 .iter()

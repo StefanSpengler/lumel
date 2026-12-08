@@ -68,7 +68,8 @@ pub const FRAMES: Section = Section {
             "press",
             "press KEY",
             "on the next frame: F shadows, T anti-aliasing, V view, B boxes, P pause, G walk or fly; or a menu \
-             key: up down left right enter (or space) escape click",
+             key: up down left right enter (or space) escape click right-click release (the left button let \
+             go: ends a drag)",
             "press G",
         ),
         line("mouse", "mouse X Y", "the mouse moves to pixel X Y on the next frame (menus: hover)", "mouse 640 360"),

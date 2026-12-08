@@ -66,7 +66,7 @@ fn color(c: &[f32; 4]) -> String {
     }
 }
 
-fn prop_text(p: &Prop) -> String {
+pub(super) fn prop_text(p: &Prop) -> String {
     let rest = match p {
         Prop::Anchor { point, x, y } if x.to_bits() == 0 && y.to_bits() == 0 => point.name().to_string(),
         Prop::Anchor { point, x, y } => format!("{} {x} {y}", point.name()),
@@ -107,7 +107,9 @@ fn prop_text(p: &Prop) -> String {
         | Prop::PressSound(name)
         | Prop::FocusSound(name) => name.clone(),
         Prop::Label(text) => format!("\"{text}\""),
-        other => super::look::text(other).expect("every other line is a look line"),
+        other => super::look::text(other)
+            .or_else(|| super::live::text(other))
+            .expect("every other line is a look or dynamic line"),
     };
     format!("{} {rest}", p.keyword())
 }
