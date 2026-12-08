@@ -22,6 +22,8 @@
 //!    (images read by `sample`; see the `texture` module). A debug [`View`]
 //!    swaps shading for `debug::color`. Then `sky::fill_background` paints
 //!    the pixels nothing covered, four at a time (black in a debug view).
+//!    Then, lit, the see-through objects (opacity below 1), sorted far to
+//!    near, blended over the light (`translucent`; listed with the geometry in step 3).
 //! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
 //!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), the
 //!    white balance and exposure matrix (`film`), the curve. A debug view's
@@ -55,6 +57,7 @@
 //!   ObjectReport, PixelReport
 //! - `geometry.rs`: vertex stage + triangle setup (clip, cull, project) -> TriangleList
 //! - `raster.rs`: fill / fill_quads: the pixels of one triangle in one band, depth test;
+//!   blend_quads (no depth write, see-through), fill_cells (a lighter shadow's texels);
 //!   `raster/edges.rs`: EdgeFn (shared edges watertight: no holes, no double
 //!   pixels), row_span (the exact columns of a row inside a triangle);
 //!   `raster/textured.rs`: fill_textured, TexLane: also each pixel's steps
@@ -72,7 +75,10 @@
 //! - `clusters.rs`: LightGrid: the lights each cluster of a view shades
 //!   (16x9 tiles, 24 depth slices), the caps and what is left out past them;
 //!   `clusters_tests.rs`
-//! - `half.rs`: float16 as the card stores it (round toward zero), pack4, unpack
+//! - `half.rs`: float16 as the card stores it (round toward zero), pack4, unpack, blend
+//! - `translucent.rs`: see-through objects: order (the sort), TranslucentPass
+//!   (their triangles, insides first, blended per band), the 3x3 shadow
+//!   pattern for lighter shadows (PATTERN, covers)
 //! - `film.rs`: Film (exposure, Curve, white balance, tint, Auto), its matrix
 //!   (Kelvin to the locus, Bradford); public
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
@@ -159,6 +165,7 @@ pub(crate) mod spot_shadows;
 pub(crate) mod surface;
 pub(crate) mod target;
 pub(crate) mod tone;
+pub(crate) mod translucent;
 
 pub use debug::View;
 pub use film::{Auto, Curve, Film};
@@ -252,6 +259,8 @@ pub struct Renderer {
     spots: spot_shadows::SpotShadows,
     /// Auto exposure per pane (in the order given), kept between frames (`meter`).
     meters: Vec<Option<meter::Meter>>,
+    /// The see-through objects' triangles of the camera being drawn (`translucent`).
+    translucent: translucent::TranslucentPass,
 }
 
 impl Renderer {
@@ -274,6 +283,7 @@ impl Renderer {
             grid: clusters::LightGrid::default(),
             spots: spot_shadows::SpotShadows::default(),
             meters: Vec::new(),
+            translucent: translucent::TranslucentPass::default(),
         }
     }
 
@@ -350,6 +360,8 @@ pub(crate) struct Work<'a> {
     grid: &'a mut clusters::LightGrid,
     /// The shadowed spots' tiles.
     spots: &'a spot_shadows::SpotShadows,
+    /// The see-through pass's lists.
+    translucent: &'a mut translucent::TranslucentPass,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -364,7 +376,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, bins, shadow, settings, lamps, grid, spots } = work;
+    let Work { geometry, bins, shadow, settings, lamps, grid, spots, translucent } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -379,7 +391,12 @@ fn draw_view(
         let aspect = width as f32 / height as f32;
         let view_proj = camera.projection(aspect) * camera.view();
         geometry.begin(view_proj, width, height, Cull::Back);
-        geometry.add_scene(scene, models, |o| o.layers & hide == 0);
+        // Lit, see-through objects draw after the sky, blended (`translucent`); debug views draw them as any.
+        let lit = settings.view == View::Lit;
+        geometry.add_scene(scene, models, |o| o.layers & hide == 0 && !(lit && o.translucent()));
+        let rows = parallel::rows_per_band(height, threads);
+        let see_through =
+            lit && translucent.prepare(scene, models, (camera, hide), view_proj, (width, height), rows, time);
         ms.geometry += lap();
 
         // 4. Raster, shading and sky, one band of rows per task.
@@ -392,8 +409,8 @@ fn draw_view(
         let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel(), lights };
         let rays = camera.ray_basis(aspect);
         let triangles = &geometry.triangles;
-        bins.sort(triangles, height, parallel::rows_per_band(height, threads));
-        let bins = &*bins;
+        bins.sort(triangles, height, rows);
+        let (bins, translucent) = (&*bins, &*translucent);
         let view = settings.view;
         let uvs = &geometry.uvs;
         let surfaces = surfaces(scene, time);
@@ -424,6 +441,9 @@ fn draw_view(
                 View::Lit => sky::fill_background(&mut band, &scene.env, &rays),
                 _ => debug::fill_background(&mut band),
             }
+            if see_through {
+                shaded += translucent.draw(&mut band, scene, &ctx, &surfaces);
+            }
             shaded
         });
         ms.pixels += lap();
@@ -451,7 +471,7 @@ fn draw_view(
             overlay::draw_boxes(&mut Canvas::new(output, width, height), scene, &view_proj, time);
         }
         ms.post += lap();
-        (triangles.len(), pixels_per_band.iter().sum())
+        (triangles.len() + translucent.triangles(), pixels_per_band.iter().sum())
     }
 }
 

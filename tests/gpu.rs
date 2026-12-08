@@ -258,6 +258,72 @@ fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
     assert!(missing.pixels() == cpu.pixels(), "the CPU draws it as missing");
 }
 
+/// A spot whose shadow a lighter caster (a see-through textured pane)
+/// makes, beside the glass scene.
+const SPOT_PANE: &str = "lumel scene 1\nobject lamp\n  at 0 4 0\n  light spot\n  light-shadows on\n  \
+    brightness 60\n  range 10\nobject pane\n  shape box\n  at 0 2 0\n  size 2 0.1 2\n  turn 0 30 0\n  \
+    texture bricks.png\n  opacity 0.4\nobject floor\n  shape box\n  at 0 -0.25 0\n  size 10 0.5 10\n";
+
+/// See-through objects blended in order over the light, and lighter shadows
+/// in the sun's map and a spot's tile: the pictures within the usual
+/// tolerance, and the light before the tone map (float16) close. The CPU
+/// rounds each blend toward zero as D3D11 says and WARP does; measured on an
+/// RTX 3060 Ti the card's blender rounds to nearest, so behind several layers
+/// the CPU's light sits a step or two below it (in "glass close" 16% of
+/// channels one step, 2.2% two). Three or more steps apart: 0.19% of
+/// channels there, 0.03% with every object opaque; at most 0.5% passes.
+fn check_see_through(software: bool) {
+    let (glass, _) = lumel::scene_file::read("scenes/glass.scene").unwrap();
+    let (spot, problems) = lumel::scene_file::parse(SPOT_PANE);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let dir = std::path::Path::new("scenes");
+    let close = Camera::new(Vec3::new(-1.0, 3.0, 4.0)).looking_at(Vec3::new(-2.0, 0.5, -1.0));
+    let mut top = Camera::new(Vec3::new(3.0, 7.0, 3.0)).looking_at(Vec3::ZERO);
+    top.projection = lumel::camera::Projection::Orthographic;
+    let views = [
+        ("glass", glass.build(dir).unwrap(), glass.start_camera()),
+        ("glass close", glass.build(dir).unwrap(), close),
+        ("spot pane", spot.build(dir).unwrap(), Camera::new(Vec3::new(4.0, 5.0, 6.0)).looking_at(Vec3::ZERO)),
+        ("spot pane above", spot.build(dir).unwrap(), top),
+    ];
+    for (name, scene, camera) in views {
+        let s = settings(View::Lit, false);
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        let mut gpu = open(s, software);
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
+        let share = d.different as f64 / (W * H) as f64;
+        let what = format!("{} {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
+        eprintln!("{what}");
+        let (most, mean) = allowed(false);
+        assert!(share <= most && d.mean <= mean, "{what}");
+        // The light, channel by channel, in float16 steps (all of it is 0 or above).
+        let (a, b) = (cpu.light().to_vec(), gpu.light().unwrap());
+        // Steps the CPU is below (-) or above (+) the card, -3 or less to 3 or more.
+        let mut steps = [0usize; 7];
+        for (x, y) in a.iter().zip(&b) {
+            for c in 0..3 {
+                let (p, q) = ((x >> (16 * c)) as u16 as i32, (y >> (16 * c)) as u16 as i32);
+                steps[((p - q).clamp(-3, 3) + 3) as usize] += 1;
+            }
+        }
+        let far = (steps[0] + steps[6]) as f64 / (W * H * 3) as f64;
+        eprintln!("{name}: light channels by float16 steps (cpu - card, -3..3) {steps:?}");
+        assert!(far <= 0.005, "{name}: {:.3}% of light channels 3 or more float16 steps apart", far * 100.0);
+    }
+}
+
+#[test]
+fn see_through_objects_and_lighter_shadows_match_the_cpu_on_the_graphics_card() {
+    check_see_through(false);
+}
+
+#[test]
+fn see_through_objects_and_lighter_shadows_match_the_cpu_on_warp() {
+    check_see_through(true);
+}
+
 #[test]
 fn textured_views_match_the_cpu_on_the_graphics_card() {
     check_textured(false);

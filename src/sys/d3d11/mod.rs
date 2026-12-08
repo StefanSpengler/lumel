@@ -63,6 +63,7 @@ pub const TOPOLOGY_TRIANGLELIST: u32 = 4;
 
 pub const FILL_SOLID: u32 = 3;
 pub const CULL_NONE: u32 = 1;
+pub const CULL_FRONT: u32 = 2;
 pub const CULL_BACK: u32 = 3;
 
 pub const COMPARISON_LESS: u32 = 2;

@@ -5,6 +5,9 @@
 //!
 //! The sun's view is the shadow box that `Environment::shadow_view` and
 //! `Environment::in_shadow_box` define. Casters outside the box cast no shadow.
+//! A caster with a lighter shadow (`shadow-opacity`) writes only some
+//! texels of a fixed 3x3 pattern (`translucent`), which the lookup's filter
+//! averages exactly.
 
 use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
@@ -12,7 +15,7 @@ use super::parallel::{self, rows_per_band};
 use super::raster;
 use super::target::{split_bands, Bins};
 use crate::math::{floor, Mat4, Vec3, Vec4};
-use crate::scene::{Environment, Scene, SHADOW_DEPTH_RANGE};
+use crate::scene::{Environment, Scene, SHADOW_CELLS, SHADOW_DEPTH_RANGE};
 
 /// Side length of the shadow map in pixels.
 pub const SHADOW_MAP_SIZE: usize = 2048;
@@ -61,12 +64,21 @@ impl ShadowMap {
     pub fn build(&mut self, scene: &Scene, models: &[Mat4], threads: usize) {
         let (light_vp, bias) = sun_projection(&scene.env);
         self.bias = bias;
-        self.draw(light_vp, threads, |geometry| geometry.add_scene(scene, models, |object| object.casts_shadow));
+        let add = |geometry: &mut TriangleList| geometry.add_scene(scene, models, |o| o.shadow_cells() > 0);
+        self.draw(light_vp, threads, add, |i| scene.objects[i].shadow_cells());
     }
 
     /// Renders the depth of what `add` puts into the geometry, as seen
-    /// through `light_vp` (spot shadows draw their tiles with this too).
-    pub(super) fn draw(&mut self, light_vp: Mat4, threads: usize, add: impl FnOnce(&mut TriangleList)) {
+    /// through `light_vp` (spot shadows draw their tiles with this too). A
+    /// triangle of object `i` writes only the texels its `cells(i)` of 9
+    /// cover (`translucent::covers`; 9: all of them).
+    pub(super) fn draw(
+        &mut self,
+        light_vp: Mat4,
+        threads: usize,
+        add: impl FnOnce(&mut TriangleList),
+        cells: impl Fn(usize) -> u8 + Sync,
+    ) {
         self.light_vp = light_vp;
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
         add(&mut self.geometry);
@@ -84,7 +96,11 @@ impl ShadowMap {
             }
             for &index in bins.of(&band) {
                 let t = &triangles[index as usize];
-                if raster::fill(&mut band, t, |_| 0) > 0 {
+                let drawn = match cells(t.object) {
+                    SHADOW_CELLS => raster::fill(&mut band, t, |_| 0),
+                    some => raster::fill_cells(&mut band, t, some),
+                };
+                if drawn > 0 {
                     for span in &mut dirty[t.y0.max(band.y0) - band.y0..t.y1.min(band.y1) - band.y0] {
                         *span = (span.0.min(t.x0), span.1.max(t.x1));
                     }

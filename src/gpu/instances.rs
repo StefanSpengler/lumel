@@ -4,6 +4,11 @@
 //! both plain and with images is two, as those take other shaders) and their
 //! [`Instance`] data goes into one buffer, written with one map per frame.
 //!
+//! In a lit view, see-through objects stay out of the groups: each is a
+//! single draw ([`SeeDraw`]) in the order `render::translucent::order` gives;
+//! so is each shadow caster with a lighter shadow ([`CellsDraw`]). Their
+//! instances go after every group's.
+//!
 //! Groups are drawn in the order the scene first uses their mesh, so the
 //! floor, added last, is drawn last; within a group, objects keep the
 //! scene's order. That is [`Scene::draw_order`], which the CPU follows too,
@@ -16,7 +21,8 @@ use super::constants::{placement, Instance, Slot};
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
-use crate::scene::{Layers, Object, Pattern, Scene};
+use crate::render::translucent::Translucent;
+use crate::scene::{Layers, Object, Pattern, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance buffer.
@@ -31,6 +37,25 @@ pub struct Batch {
     /// They show images (or the missing checker): the scene pass draws them
     /// with the textured shaders. Always false in the shadow pass.
     pub textured: bool,
+}
+
+/// One see-through object's draw (`render::translucent`): its one instance,
+/// its opacity, and whether its mesh is closed (then its inside first).
+#[derive(Clone, Copy, Debug)]
+pub struct SeeDraw {
+    pub object: u32,
+    pub batch: Batch,
+    pub opacity: f32,
+    pub closed: bool,
+}
+
+/// One shadow caster with a lighter shadow: its one instance and the
+/// pattern cells it covers (1 to 15).
+#[derive(Clone, Copy, Debug)]
+pub struct CellsDraw {
+    pub object: u32,
+    pub batch: Batch,
+    pub cells: u8,
 }
 
 /// Which group an object is drawn in: two per mesh, plain then textured.
@@ -52,6 +77,12 @@ pub struct Views<'a> {
     /// Each shadowed spot's place and range: casters touching one go into
     /// the spot tiles' pass.
     pub spots: &'a [(Vec3, f32)],
+    /// The see-through objects in drawing order (`translucent::order`): in
+    /// a lit view they are drawn one by one after the sky, not with the
+    /// rest; empty in a debug view, which draws them as any.
+    pub see: &'a [Translucent],
+    /// A lit view: see-through objects (even ones not drawn) stay out of the scene groups.
+    pub lit: bool,
 }
 
 /// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
@@ -118,6 +149,11 @@ pub struct Instances {
     pub shadow: Vec<Batch>,
     /// What the spot shadow tiles draw (each tile all of them).
     pub spot: Vec<Batch>,
+    /// The see-through objects in view, in drawing order.
+    pub see: Vec<SeeDraw>,
+    /// The casters with a lighter shadow, in the sun's map and in the spot tiles.
+    pub shadow_cells: Vec<CellsDraw>,
+    pub spot_cells: Vec<CellsDraw>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
 }
@@ -142,7 +178,11 @@ impl Instances {
         views: Views,
     ) -> Result<(), String> {
         self.pick(scene, meshes, time, views);
-        let total = self.scene_picked.objects.len() + self.shadow_picked.objects.len() + self.spot_picked.objects.len();
+        let singles = self.see.len() + self.shadow_cells.len() + self.spot_cells.len();
+        let total = self.scene_picked.objects.len()
+            + self.shadow_picked.objects.len()
+            + self.spot_picked.objects.len()
+            + singles;
         let mut next = 0;
         for (picked, batches) in [
             (&mut self.scene_picked, &mut self.scene),
@@ -195,6 +235,20 @@ impl Instances {
                 *next += 1;
             }
         }
+        // The single draws after every group: see-through objects, then the lighter shadows.
+        let singles = self.see.iter_mut().map(|d| (d.object, &mut d.batch));
+        let cells = self.shadow_cells.iter_mut().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
+        for (i, batch) in singles.chain(cells) {
+            let (i, object) = (i as usize, &scene.objects[i as usize]);
+            let image = match object.material.pattern {
+                Pattern::Texture(t) if batch.textured => images.get(t.index as usize).copied().flatten(),
+                _ => None,
+            };
+            let uv = meshes.meshes[batch.mesh].as_ref().is_some_and(|m| m.has_uvs());
+            out[next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
+            batch.start = next;
+            next += 1;
+        }
         ctx.unmap(&buffer.0);
         Ok(())
     }
@@ -210,6 +264,10 @@ impl Instances {
         self.order.clear();
         self.placed.resize(objects, NOT_PLACED);
         self.triangles = 0;
+        self.see.clear();
+        self.shadow_cells.clear();
+        self.spot_cells.clear();
+        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false };
         for (i, object) in scene.objects.iter().enumerate() {
             let m = object.mesh.index();
             let Some(mesh) = &meshes.meshes[m] else { continue };
@@ -220,17 +278,41 @@ impl Instances {
             }
             let radius = object_radius(mesh.radius, object.scale);
             let position = object.position_at(time);
-            if object.layers & views.hide == 0 && (!views.cull || views.camera.touches(position, radius)) {
+            let drawn_alone = views.lit && object.translucent();
+            if !drawn_alone
+                && object.layers & views.hide == 0
+                && (!views.cull || views.camera.touches(position, radius))
+            {
                 self.scene_picked.add(i, group(m, object.material.is_textured()));
             }
-            if let Some(sun) = views.sun.filter(|_| object.casts_shadow) {
+            let cells = object.shadow_cells();
+            let (object_index, batch) = (i as u32, single(m));
+            if let Some(sun) = views.sun.filter(|_| cells > 0) {
                 if !views.cull || sun.touches(position, radius) {
-                    self.shadow_picked.add(i, group(m, false));
+                    match cells {
+                        SHADOW_CELLS => self.shadow_picked.add(i, group(m, false)),
+                        _ => self.shadow_cells.push(CellsDraw { object: object_index, batch, cells }),
+                    }
                 }
             }
             let near_spot = |&(at, range): &(Vec3, f32)| (position - at).length() <= radius + range;
-            if object.casts_shadow && !views.spots.is_empty() && (!views.cull || views.spots.iter().any(near_spot)) {
-                self.spot_picked.add(i, group(m, false));
+            if cells > 0 && !views.spots.is_empty() && (!views.cull || views.spots.iter().any(near_spot)) {
+                match cells {
+                    SHADOW_CELLS => self.spot_picked.add(i, group(m, false)),
+                    _ => self.spot_cells.push(CellsDraw { object: object_index, batch, cells }),
+                }
+            }
+        }
+        // See-through objects in their drawing order (`order` left out hidden layers already).
+        for t in views.see {
+            let object = &scene.objects[t.index];
+            let m = object.mesh.index();
+            let Some(mesh) = &meshes.meshes[m] else { continue };
+            let radius = object_radius(mesh.radius, object.scale);
+            if !views.cull || views.camera.touches(object.position_at(time), radius) {
+                let batch = Batch { textured: object.material.is_textured(), ..single(m) };
+                let closed = scene.mesh_closed(object.mesh);
+                self.see.push(SeeDraw { object: t.index as u32, batch, opacity: object.opacity, closed });
             }
         }
     }

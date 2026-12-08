@@ -296,8 +296,8 @@ fn look_lines_build_see_through_objects_whose_shadow_follows_their_opacity() {
     assert_eq!(problems, []);
     let scene = scene_file.build(Path::new(".")).unwrap();
     let (glass, pane, wall) = (&scene.objects[0], &scene.objects[1], &scene.objects[2]);
-    assert_eq!((glass.opacity, glass.order, glass.shadow_amount(), glass.shadow_cells()), (0.25, 3.0, 0.25, 4));
-    assert_eq!((pane.opacity, pane.shadow_amount(), pane.shadow_cells()), (0.5, 0.75, 12));
+    assert_eq!((glass.opacity, glass.order, glass.shadow_amount(), glass.shadow_cells()), (0.25, 3.0, 0.25, 2));
+    assert_eq!((pane.opacity, pane.shadow_amount(), pane.shadow_cells()), (0.5, 0.75, 7), "of 9 cells");
     assert!(glass.translucent() && pane.translucent() && !wall.translucent());
     assert_eq!((wall.opacity, wall.order, wall.shadow_cells()), (1.0, 0.0, crate::scene::SHADOW_CELLS));
     let saved = scene_file.to_text();

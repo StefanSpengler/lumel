@@ -7,8 +7,8 @@
 //! have the same soft edge for their resolution.
 //!
 //! A tile is drawn again only when what it shows can have changed: its
-//! [`Tile::key`] holds the spot's view and every caster's number, mesh and
-//! placement, and the scene's meshes; a frame where none of that moved
+//! [`Tile::key`] holds the spot's view and every caster's number, mesh,
+//! shadow cells (`shadow-opacity`, as in the sun's map) and placement, and the scene's meshes; a frame where none of that moved
 //! draws nothing. The card (`gpu/spot_shadows.rs`) uses the same tiles,
 //! matrices and keys.
 //!
@@ -88,13 +88,14 @@ fn plan_tile(scene: &Scene, time: f32, lamp: &Lamp, on: Option<u32>, outer: f32,
     // Depth only: the order casters are drawn in changes nothing, so no draw-order list.
     for i in 0..scene.objects.len() {
         let o = &scene.objects[i];
-        let Some(b) = scene.object_bounds(i, time).filter(|_| o.casts_shadow) else { continue };
+        let cells = o.shadow_cells();
+        let Some(b) = scene.object_bounds(i, time).filter(|_| cells > 0) else { continue };
         let gap = b.closest_point(lamp.at) - lamp.at;
         if gap.dot(gap) > range2 {
             continue;
         }
         tile.casters.push(i);
-        tile.key.extend([i as u32, o.mesh.index() as u32]);
+        tile.key.extend([i as u32, o.mesh.index() as u32, cells as u32]);
         tile.key.extend(bits(&o.model_matrix(time)));
     }
 }
@@ -124,11 +125,12 @@ impl SpotShadows {
             if self.drawn[t] == tile.key {
                 continue;
             }
-            self.maps[t].draw(tile.light_vp, threads, |geometry| {
+            let add = |geometry: &mut super::geometry::TriangleList| {
                 for &i in &tile.casters {
                     geometry.add_mesh(scene.mesh(scene.objects[i].mesh), &models[i], i);
                 }
-            });
+            };
+            self.maps[t].draw(tile.light_vp, threads, add, |i| scene.objects[i].shadow_cells());
             self.drawn[t].clone_from(&tile.key);
             self.redrawn += 1;
         }

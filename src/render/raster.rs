@@ -13,7 +13,7 @@ mod edges;
 mod textured;
 
 pub use edges::EdgeFn;
-pub use textured::{fill_textured, TexLane};
+pub use textured::{blend_textured, fill_textured, TexLane};
 
 use super::lanes::Vec3x4;
 use super::target::Band;
@@ -63,32 +63,73 @@ pub struct Fragment {
 pub fn fill<P>(band: &mut Band<P>, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment) -> P) -> usize {
     let rows = (band.y0, band.y1, band.width);
     match band.color.as_deref_mut() {
-        Some(color) => walk(band.depth, rows, t, true, |i, f| color[i] = shade(f)),
-        None => walk(band.depth, rows, t, false, |_, _| {}),
+        Some(color) => walk(band.depth, rows, t, Pass::OPAQUE, |i, f| color[i] = shade(f)),
+        None => walk(band.depth, rows, t, Pass::DEPTH, |_, _| {}),
     }
+}
+
+/// Like [`fill`] into a depth-only band (a shadow map), writing only the
+/// texels a shadow of `cells` of 9 covers (`translucent::covers`).
+pub fn fill_cells<P>(band: &mut Band<P>, t: &ScreenTriangle, cells: u8) -> usize {
+    let (rows, keep) = ((band.y0, band.y1, band.width), Some(cells));
+    walk(band.depth, rows, t, Pass { frags: false, write_depth: true, keep }, |_, _| {})
 }
 
 /// Like [`fill`], but hands the shader four pixels at a time (in the order
 /// [`fill`] visits them), as world positions and normals. `shade4` returns
 /// the four colors. The last group of a triangle may be short: its spare
 /// lanes repeat a real pixel and their colors are thrown away.
-pub fn fill_quads<P>(
+pub fn fill_quads<P>(band: &mut Band<P>, t: &ScreenTriangle, shade4: impl FnMut(Vec3x4, Vec3x4) -> [P; 4]) -> usize {
+    quads(band, t, Pass::OPAQUE, shade4, |p, c| *p = c)
+}
+
+/// [`fill_quads`] for a see-through triangle: depth tested, not written,
+/// and `put` combines each shaded result with the pixel already there.
+pub fn blend_quads<P, S>(
     band: &mut Band<P>,
     t: &ScreenTriangle,
-    mut shade4: impl FnMut(Vec3x4, Vec3x4) -> [P; 4],
+    shade4: impl FnMut(Vec3x4, Vec3x4) -> [S; 4],
+    put: impl FnMut(&mut P, S),
+) -> usize {
+    quads(band, t, Pass::BLEND, shade4, put)
+}
+
+/// What a walk over a triangle does with each pixel that passes the depth test.
+#[derive(Clone, Copy)]
+pub(crate) struct Pass {
+    /// Interpolate its values and visit it.
+    frags: bool,
+    /// Write its depth (off for see-through triangles).
+    write_depth: bool,
+    /// Only the texels a shadow of this many cells covers (shadow maps).
+    keep: Option<u8>,
+}
+
+impl Pass {
+    const OPAQUE: Pass = Pass { frags: true, write_depth: true, keep: None };
+    const DEPTH: Pass = Pass { frags: false, write_depth: true, keep: None };
+    const BLEND: Pass = Pass { frags: true, write_depth: false, keep: None };
+}
+
+fn quads<P, S>(
+    band: &mut Band<P>,
+    t: &ScreenTriangle,
+    pass: Pass,
+    mut shade4: impl FnMut(Vec3x4, Vec3x4) -> [S; 4],
+    mut put: impl FnMut(&mut P, S),
 ) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let Some(color) = band.color.as_deref_mut() else {
-        return walk(band.depth, rows, t, false, |_, _| {});
+        return walk(band.depth, rows, t, Pass { frags: false, ..pass }, |_, _| {});
     };
     let (mut index, mut world, mut normal, mut queued) = ([0; 4], [Vec3::ZERO; 4], [Vec3::ZERO; 4], 0);
-    let written = walk(band.depth, rows, t, true, |i, f| {
+    let written = walk(band.depth, rows, t, pass, |i, f| {
         (index[queued], world[queued], normal[queued]) = (i, f.world, f.normal);
         queued += 1;
         if queued == 4 {
             let colors = shade4(Vec3x4::new(world), Vec3x4::new(normal));
             for (&i, c) in index.iter().zip(colors) {
-                color[i] = c;
+                put(&mut color[i], c);
             }
             queued = 0;
         }
@@ -99,7 +140,7 @@ pub fn fill_quads<P>(
         }
         let colors = shade4(Vec3x4::new(world), Vec3x4::new(normal));
         for (&i, c) in index.iter().zip(colors).take(queued) {
-            color[i] = c;
+            put(&mut color[i], c);
         }
     }
     written
@@ -107,14 +148,15 @@ pub fn fill_quads<P>(
 
 /// The pixels of `t` in rows `rows.0..rows.1` (of an image `rows.2` wide)
 /// that pass the depth test against `depth` (which holds just those rows).
-/// Writes their depth and, if `frags`, calls `visit` with each one's index
-/// into `depth` and its interpolated values. Returns how many passed.
+/// Writes their depth if `pass` says so and, if it asks for fragments, calls
+/// `visit` with each one's index into `depth` and its interpolated values.
+/// Returns how many passed.
 #[inline(always)]
 fn walk(
     depth: &mut [f32],
     rows: (usize, usize, usize),
     t: &ScreenTriangle,
-    frags: bool,
+    pass: Pass,
     mut visit: impl FnMut(usize, &Fragment),
 ) -> usize {
     let (band_y0, band_y1, width) = rows;
@@ -145,8 +187,13 @@ fn walk(
             if !(0.0..=1.0).contains(&z) || z >= depth[i] {
                 continue;
             }
-            depth[i] = z;
-            if frags {
+            if pass.keep.is_some_and(|cells| !super::translucent::covers(cells, px, py)) {
+                continue;
+            }
+            if pass.write_depth {
+                depth[i] = z;
+            }
+            if pass.frags {
                 // Perspective-correct weights.
                 let (q0, q1, q2) = (b0 * a.inv_w, b1 * b.inv_w, b2 * c.inv_w);
                 let s = 1.0 / (q0 + q1 + q2);

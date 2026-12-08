@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 23] = [
+pub const SHADERS: [(&str, &[u8]); 26] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -23,6 +23,9 @@ pub const SHADERS: [(&str, &[u8]); 23] = [
     ("vs_overlay", shader!("vs_overlay")),
     ("ps_lit", shader!("ps_lit")),
     ("ps_debug", shader!("ps_debug")),
+    ("ps_lit_see", shader!("ps_lit_see")),
+    ("ps_textured_see", shader!("ps_textured_see")),
+    ("ps_shadow_cells", shader!("ps_shadow_cells")),
     ("ps_sky", shader!("ps_sky")),
     ("ps_fxaa", shader!("ps_fxaa")),
     ("ps_copy", shader!("ps_copy")),
@@ -83,6 +86,53 @@ pub struct Pipeline {
     pub frame: Buffer,
     /// UI rectangles (`gpu/ui.rs`): their shaders, layout and alpha blending.
     pub ui: UiPipeline,
+    /// See-through objects and lighter shadows (`render::translucent`).
+    pub see: SeePipeline,
+}
+
+/// What the see-through pass and the lighter shadows bind.
+pub struct SeePipeline {
+    pub ps_lit: PixelShader,
+    pub ps_textured: PixelShader,
+    /// Writes a caster's depth only on the pattern cells its shadow covers.
+    pub ps_cells: PixelShader,
+    /// Front faces culled: an object's inside, drawn first.
+    pub cull_front: RasterizerState,
+    /// Nearer passes, nothing is written: see-through objects never hide each other.
+    pub depth_test: DepthState,
+    /// `src * a + dst * (1 - a)` on the light; its alpha is kept.
+    pub over: BlendState,
+    /// The `Draw` constants (b4): opacity, shadow cells; rewritten per draw.
+    pub draw: Buffer,
+}
+
+/// The constant buffer slot of [`SeePipeline::draw`].
+pub const DRAW_SLOT: u32 = 4;
+
+impl SeePipeline {
+    fn new(device: &Device, code: impl Fn(&str) -> &'static [u8]) -> Result<Self, String> {
+        let target = RenderTargetBlendDesc {
+            blend_enable: 1,
+            src_blend: BLEND_SRC_ALPHA,
+            dest_blend: BLEND_INV_SRC_ALPHA,
+            blend_op: BLEND_OP_ADD,
+            src_blend_alpha: BLEND_ZERO,
+            dest_blend_alpha: BLEND_ONE,
+            blend_op_alpha: BLEND_OP_ADD,
+            render_target_write_mask: COLOR_WRITE_ALL,
+        };
+        let mut desc = BlendDesc::default();
+        desc.render_target[0] = target;
+        Ok(SeePipeline {
+            ps_lit: device.pixel_shader(code("ps_lit_see"))?,
+            ps_textured: device.pixel_shader(code("ps_textured_see"))?,
+            ps_cells: device.pixel_shader(code("ps_shadow_cells"))?,
+            cull_front: device.rasterizer_state(&rasterizer(CULL_FRONT))?,
+            depth_test: device.depth_state(&depth(true, DEPTH_WRITE_ZERO, COMPARISON_LESS))?,
+            over: device.blend_state(&desc)?,
+            draw: constant_buffer(device, 16)?,
+        })
+    }
 }
 
 /// What the UI pass binds.
@@ -175,6 +225,7 @@ impl Pipeline {
             depth_off: device.depth_state(&depth(false, DEPTH_WRITE_ZERO, COMPARISON_ALWAYS))?,
             frame: constant_buffer(device, frame_bytes)?,
             ui: UiPipeline::new(device, code)?,
+            see: SeePipeline::new(device, code)?,
         })
     }
 }

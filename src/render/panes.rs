@@ -76,6 +76,7 @@ impl Renderer {
                 lamps: &self.lamps,
                 grid: &mut self.grid,
                 spots: &self.spots,
+                translucent: &mut self.translucent,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {

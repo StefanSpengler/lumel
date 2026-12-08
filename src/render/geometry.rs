@@ -17,6 +17,8 @@ pub enum Cull {
     Back,
     /// Keep every triangle (used for the shadow map).
     Off,
+    /// Keep only the triangles facing away (a see-through object's inside).
+    Front,
 }
 
 /// A vertex after the vertex stage: clip-space position plus shading attributes.
@@ -54,20 +56,29 @@ impl TriangleList {
         (self.width, self.height, self.cull) = (width, height, cull);
     }
 
+    /// Which triangles the next meshes added keep (`begin` sets it first).
+    pub fn set_cull(&mut self, cull: Cull) {
+        self.cull = cull;
+    }
+
+    /// Adds object `index` of `scene` placed by `model`, with its UVs if it shows an image by them.
+    pub fn add_object(&mut self, scene: &Scene, model: &Mat4, index: usize) {
+        let (object, mesh) = (&scene.objects[index], scene.mesh(scene.objects[index].mesh));
+        if self.with_uvs && object.material.is_textured() && mesh.has_uvs() {
+            self.add_mesh_with_uvs(mesh, model, index);
+        } else {
+            self.add_mesh(mesh, model, index);
+        }
+    }
+
     /// Adds every object of `scene` that `include` accepts. `models` holds each
     /// object's model matrix, in `scene.objects` order.
     pub fn add_scene(&mut self, scene: &Scene, models: &[Mat4], include: impl Fn(&Object) -> bool) {
         assert_eq!(models.len(), scene.objects.len(), "need one model matrix per object");
         // The card's order: on equal depths the first drawn wins on both.
         for index in scene.draw_order() {
-            let (object, model) = (&scene.objects[index], &models[index]);
-            if include(object) {
-                let mesh = scene.mesh(object.mesh);
-                if self.with_uvs && object.material.is_textured() && mesh.has_uvs() {
-                    self.add_mesh_with_uvs(mesh, model, index);
-                } else {
-                    self.add_mesh(mesh, model, index);
-                }
+            if include(&scene.objects[index]) {
+                self.add_object(scene, &models[index], index);
             }
         }
     }
@@ -228,7 +239,7 @@ fn project(
     // The screen's y axis points down, so counter-clockwise (front) faces have negative area.
     let area = edge(&a, &b, c.x, c.y);
     let front = area < 0.0;
-    if area.abs() < 1e-9 || (cull == Cull::Back && !front) {
+    if area.abs() < 1e-9 || (cull == Cull::Back && !front) || (cull == Cull::Front && front) {
         return None;
     }
     let v = if front { [a, c, b] } else { [a, b, c] };
@@ -292,6 +303,11 @@ mod tests {
         assert_eq!(setup([a, b, c], Cull::Back).len(), 1);
         assert_eq!(setup([a, c, b], Cull::Back).len(), 0);
         assert_eq!(setup([a, c, b], Cull::Off).len(), 1);
+        assert_eq!(
+            (setup([a, b, c], Cull::Front).len(), setup([a, c, b], Cull::Front).len()),
+            (0, 1),
+            "the inside only"
+        );
     }
 
     #[test]

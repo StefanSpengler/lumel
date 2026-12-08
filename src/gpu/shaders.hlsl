@@ -483,6 +483,44 @@ float4 ps_textured(TexturedOut t) : SV_Target {
     return float4(shade(t.s.world, t.s.normal, m, albedo), 1.0);
 }
 
+// ---- translucent.rs: see-through objects, one draw per object and side,
+// blended over the light (SRC_ALPHA, INV_SRC_ALPHA); and shadow casters with
+// a lighter shadow, which write only the cells of the 3x3 pattern they cover.
+
+cbuffer Draw : register(b4) {
+    float draw_opacity;    // the object's opacity
+    float draw_cells;      // shadow passes: the pattern cells it covers, 1 to 8
+    float2 draw_pad;
+};
+
+static const uint PATTERN[9] = { 0, 7, 3, 6, 5, 2, 4, 1, 8 };
+
+// An inside (a back face, drawn first) is lit as seen from inside: its normal turned round.
+float4 ps_lit_see(SceneOut i, bool front : SV_IsFrontFace) : SV_Target {
+    Material m = material_of(i);
+    float3 n = front ? i.normal : -i.normal;
+    return float4(shade(i.world, n, m, albedo_at(i.world, m)), draw_opacity);
+}
+
+float4 ps_textured_see(TexturedOut t, bool front : SV_IsFrontFace) : SV_Target {
+    float3 dx = ddx_fine(t.local), dy = ddy_fine(t.local);
+    Material m = material_of(t.s);
+    m.tile = t.image.xy;
+    m.layer = t.image.z;
+    m.group = (int)t.image.w;
+    m.uv = t.uv > 0.5;
+    float3 albedo = surface_albedo(t.s.world, t.local, t.local_normal, dx, dy, m);
+    float3 n = front ? t.s.normal : -t.s.normal;
+    return float4(shade(t.s.world, n, m, albedo), draw_opacity);
+}
+
+void ps_shadow_cells(float4 pos : SV_Position) {
+    uint2 p = (uint2)pos.xy % 3;
+    if ((float)PATTERN[p.y * 3 + p.x] >= draw_cells) {
+        discard;
+    }
+}
+
 // debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects.
 float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);

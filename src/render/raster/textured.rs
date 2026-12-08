@@ -7,7 +7,7 @@
 //! there, as the card's helper pixels do. Texture sampling picks its mip
 //! level from these steps.
 
-use super::{walk, Fragment, ScreenTriangle};
+use super::{walk, Fragment, Pass, ScreenTriangle};
 use crate::math::Vec3;
 use crate::render::target::Band;
 
@@ -33,20 +33,43 @@ pub fn fill_textured<P>(
     band: &mut Band<P>,
     t: &ScreenTriangle,
     uvs: Option<&[[f32; 2]; 3]>,
-    mut shade4: impl FnMut(&[TexLane; 4]) -> [P; 4],
+    shade4: impl FnMut(&[TexLane; 4]) -> [P; 4],
+) -> usize {
+    textured(band, t, uvs, Pass::OPAQUE, shade4, |p, c| *p = c)
+}
+
+/// [`fill_textured`] for a see-through triangle: depth tested, not
+/// written, and `put` combines each shaded result with the pixel already there.
+pub fn blend_textured<P, S>(
+    band: &mut Band<P>,
+    t: &ScreenTriangle,
+    uvs: Option<&[[f32; 2]; 3]>,
+    shade4: impl FnMut(&[TexLane; 4]) -> [S; 4],
+    put: impl FnMut(&mut P, S),
+) -> usize {
+    textured(band, t, uvs, Pass::BLEND, shade4, put)
+}
+
+fn textured<P, S>(
+    band: &mut Band<P>,
+    t: &ScreenTriangle,
+    uvs: Option<&[[f32; 2]; 3]>,
+    pass: Pass,
+    mut shade4: impl FnMut(&[TexLane; 4]) -> [S; 4],
+    mut put: impl FnMut(&mut P, S),
 ) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let (y0, width) = (band.y0, band.width);
     let Some(color) = band.color.as_deref_mut() else {
-        return walk(band.depth, rows, t, false, |_, _| {});
+        return walk(band.depth, rows, t, Pass::DEPTH, |_, _| {});
     };
     let (mut lanes, mut index, mut queued) = ([TexLane::default(); 4], [0; 4], 0);
-    let written = walk(band.depth, rows, t, true, |i, f| {
+    let written = walk(band.depth, rows, t, pass, |i, f| {
         (lanes[queued], index[queued]) = (lane(t, uvs, i % width, y0 + i / width, f), i);
         queued += 1;
         if queued == 4 {
             for (&i, c) in index.iter().zip(shade4(&lanes)) {
-                color[i] = c;
+                put(&mut color[i], c);
             }
             queued = 0;
         }
@@ -56,7 +79,7 @@ pub fn fill_textured<P>(
             lanes[k] = lanes[0];
         }
         for (&i, c) in index.iter().zip(shade4(&lanes)).take(queued) {
-            color[i] = c;
+            put(&mut color[i], c);
         }
     }
     written

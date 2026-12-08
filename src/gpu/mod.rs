@@ -9,7 +9,8 @@
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
 //!    RGBA16F light target (a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`)
-//! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn
+//! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
+//!    then the see-through objects, one draw per object and side, blended over the light
 //! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`)
 //! 5. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 6. overlay: the boxes and labels, if on
@@ -52,6 +53,12 @@
 //!    view (`lights.rs`), and `ps_lit` loops its pixel's cluster's list.
 //! 3. sky: one screen-sized triangle at the far plane (`ps_sky`), drawn only
 //!    where depth is still empty; skipped in debug views (they stay black).
+//!    Then the see-through objects in the CPU's order (`render::translucent`):
+//!    each its own instance, a closed one's inside (front faces culled) then
+//!    its outside, `ps_lit_see` / `ps_textured_see` with its opacity in the
+//!    `Draw` constants (b4), SRC_ALPHA / INV_SRC_ALPHA blending, depth tested
+//!    and not written. Casters with a lighter shadow are drawn one by one
+//!    after the others in the shadow and spot passes with `ps_shadow_cells`.
 //! 4. tone map (lit view): with auto exposure on, `cs_meter` and `cs_adapt`
 //!    (the view's ev stays on the card), then `ps_tone` reads the light and
 //!    writes the 8-bit colors (`tone.rs`, the CPU's `render::tone`).
@@ -190,6 +197,8 @@ pub struct GpuRenderer {
     spots: Option<spot_shadows::GpuSpotShadows>,
     /// The tone map pass and each view's auto exposure (`tone.rs`).
     tone: tone::GpuTone,
+    /// The pane's see-through objects in drawing order (`render::translucent::order`), kept.
+    see_order: Vec<crate::render::translucent::Translucent>,
 }
 
 impl GpuRenderer {
@@ -248,6 +257,7 @@ impl GpuRenderer {
             lights: lights::ViewLights::default(),
             spots: None,
             tone: tone::GpuTone::new(&device)?,
+            see_order: Vec::new(),
             pipe,
             adapter,
             software,
@@ -376,16 +386,22 @@ impl GpuRenderer {
         let sun = cast.map(|s| Frustum::new(&s.light_vp));
         // The spot tiles are drawn once a frame, in the first pane.
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
+        let view = self.settings.view;
+        match view {
+            View::Lit => crate::render::translucent::order(scene, camera, time, pane.hide, &mut self.see_order),
+            _ => self.see_order.clear(),
+        }
         let views = Views {
             camera: &Frustum::new(&view_proj),
             sun: sun.as_ref(),
             cull: self.cull,
             hide: pane.hide,
             spots: &spots,
+            see: &self.see_order,
+            lit: view == View::Lit,
         };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
-        let view = self.settings.view;
         let lights = self.lights.view(&self.device, &self.ctx, camera, w as f32 / h as f32)?;
         let inputs = FrameInputs {
             env: &scene.env,
@@ -429,6 +445,7 @@ impl GpuRenderer {
             ctx.vs_shader(&self.pipe.vs_shadow);
             ctx.ps_shader(None);
             self.instances.shadow.iter().for_each(|b| self.draw_batch(b));
+            self.draw_cells(&self.instances.shadow_cells)?;
         }
         if first {
             self.timer.mark(&self.ctx, 1);
@@ -482,6 +499,8 @@ impl GpuRenderer {
             ctx.vs_shader(&self.pipe.vs_full);
             ctx.ps_shader(Some(&self.pipe.ps_sky));
             ctx.draw(3, 0);
+            // 3b. See-through objects, over the sky (`render::translucent`).
+            self.draw_see_through()?;
         }
         if last {
             self.timer.mark(&self.ctx, 3);
@@ -652,8 +671,60 @@ impl GpuRenderer {
             ctx.render_targets(&[], Some(spots.slice(t)));
             ctx.clear_depth(spots.slice(t), 1.0);
             self.instances.spot.iter().for_each(|b| self.draw_batch(b));
+            self.draw_cells(&self.instances.spot_cells)?;
         }
         Ok(true)
+    }
+
+    /// The casters with a lighter shadow into the bound depth map, one by
+    /// one: each writes only the pattern cells it covers (`ps_shadow_cells`).
+    fn draw_cells(&self, draws: &[instances::CellsDraw]) -> Result<(), String> {
+        if draws.is_empty() {
+            return Ok(());
+        }
+        let (ctx, see) = (&self.ctx, &self.pipe.see);
+        ctx.ps_shader(Some(&see.ps_cells));
+        ctx.ps_constant_buffers(pipeline::DRAW_SLOT, &[&see.draw]);
+        for d in draws {
+            ctx.write_buffer(&see.draw, bytes_of(&[0.0, d.cells as f32, 0.0, 0.0f32]))?;
+            self.draw_batch(&d.batch);
+        }
+        ctx.ps_shader(None);
+        Ok(())
+    }
+
+    /// The see-through objects in view over the light, in drawing order:
+    /// each closed one's inside, then its outside, blended, depth tested
+    /// and not written. The scene pass's targets, views and samplers are still bound.
+    fn draw_see_through(&self) -> Result<(), String> {
+        if self.instances.see.is_empty() {
+            return Ok(());
+        }
+        let (ctx, see) = (&self.ctx, &self.pipe.see);
+        ctx.input_layout(Some(&self.pipe.scene_layout));
+        if let Some(buffer) = self.instances.buffer() {
+            ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
+        }
+        ctx.depth_state(&see.depth_test);
+        ctx.blend_state(Some(&see.over));
+        ctx.ps_constant_buffers(pipeline::DRAW_SLOT, &[&see.draw]);
+        for d in &self.instances.see {
+            let (vs, ps) = match d.batch.textured {
+                true => (&self.pipe.vs_textured, &see.ps_textured),
+                false => (&self.pipe.vs_scene, &see.ps_lit),
+            };
+            ctx.vs_shader(vs);
+            ctx.ps_shader(Some(ps));
+            ctx.write_buffer(&see.draw, bytes_of(&[d.opacity, 0.0, 0.0, 0.0f32]))?;
+            if d.closed {
+                ctx.rasterizer_state(&see.cull_front);
+                self.draw_batch(&d.batch);
+            }
+            ctx.rasterizer_state(&self.pipe.cull_back);
+            self.draw_batch(&d.batch);
+        }
+        ctx.blend_state(None);
+        Ok(())
     }
 
     fn draw_batch(&self, batch: &Batch) {

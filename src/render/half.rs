@@ -74,6 +74,17 @@ pub fn pack4(c: Vec3x4) -> [u64; 4] {
     std::array::from_fn(|i| to_half(r[i]) as u64 | (to_half(g[i]) as u64) << 16 | (to_half(b[i]) as u64) << 32)
 }
 
+/// `src` (float32 light) over the stored pixel `dst` with opacity `a`, as
+/// the card's blender does with SRC_ALPHA and INV_SRC_ALPHA on an RGBA16F
+/// target: `src * a + dst * (1 - a)` per channel in float32, rounded toward
+/// zero into float16. The stored alpha stays.
+#[inline(always)]
+pub fn blend(dst: u64, src: [f32; 3], a: f32) -> u64 {
+    let (d, keep) = (unpack(dst), 1.0 - a);
+    let c = |i: usize| to_half(src[i] * a + d[i] * keep) as u64;
+    c(0) | c(1) << 16 | c(2) << 32 | (dst & 0xffff << 48)
+}
+
 /// One pixel's red, green and blue.
 #[inline(always)]
 pub fn unpack(p: u64) -> [f32; 3] {
@@ -149,6 +160,17 @@ mod tests {
         assert_eq!(to_half(1e9), MAX_FINITE, "too big: the largest float16, as rounding toward zero gives");
         assert_eq!(to_f32(to_half(1.0 + 1.0 / 2048.0)), 1.0, "half a step up rounds down, not to nearest");
         assert_eq!(to_f32(to_half(-0.3)), -to_f32(to_half(0.3)));
+    }
+
+    #[test]
+    fn blending_mixes_in_float32_and_rounds_toward_zero() {
+        let dst = to_half(0.5) as u64 | (to_half(2.0) as u64) << 16 | (to_half(0.1) as u64) << 32;
+        let out = blend(dst, [1.0, 0.0, 0.3], 0.25);
+        let want = [1.0f32 * 0.25 + 0.5 * 0.75, 0.0 * 0.25 + 2.0 * 0.75, 0.3 * 0.25 + to_f32(to_half(0.1)) * 0.75];
+        assert_eq!(unpack(out), want.map(|w| to_f32(to_half(w))));
+        assert!(unpack(out)[2] <= want[2], "toward zero");
+        assert_eq!(blend(dst, [9.0, 9.0, 9.0], 0.0), dst, "opacity 0 keeps the pixel bit for bit");
+        assert_eq!(unpack(blend(dst, [0.75, 4.0, 0.0], 1.0)), [0.75, 4.0, 0.0], "opacity 1 replaces it");
     }
 
     #[test]

@@ -101,8 +101,8 @@ impl std::fmt::Display for Name {
 
 /// [`Object::shadow_opacity`] when it follows the object's opacity (the default).
 pub const SHADOW_FOLLOWS_OPACITY: f32 = -1.0;
-/// The cells of the 4x4 shadow pattern: a full shadow covers them all.
-pub const SHADOW_CELLS: u8 = 16;
+/// The cells of the 3x3 shadow pattern: a full shadow covers them all.
+pub const SHADOW_CELLS: u8 = 9;
 
 /// One mesh placed in the world. Build it with the chained setters:
 /// `Object::new(mesh, material).at(0.0, 1.0, 0.0).spinning(0.0, 1.0, 0.0)`.
@@ -255,9 +255,10 @@ impl Object {
         }
     }
 
-    /// How many of the 16 cells of the shadow pattern it covers
-    /// ([`SHADOW_CELLS`]): 0 casts no shadow, 16 a full one, anything
-    /// between a lighter one (`render::translucent::covers`).
+    /// How many of the 9 cells of the shadow pattern it covers
+    /// ([`SHADOW_CELLS`]), its shadow amount rounded to ninths: 0 casts no
+    /// shadow, 9 a full one, anything between a lighter one
+    /// (`render::translucent::covers`).
     pub fn shadow_cells(&self) -> u8 {
         (self.shadow_amount().clamp(0.0, 1.0) * SHADOW_CELLS as f32).round() as u8
     }

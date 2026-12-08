@@ -178,7 +178,7 @@ fn shadow_opacity_follows_opacity_until_it_is_set() {
     game.set_property(a, prop("opacity"), Value::numbers(&[0.6]), 0.0, Ease::Linear).unwrap();
     assert_eq!(number(&game, "shadow-opacity"), 0.8, "set: it stays");
     let drawn = game.scene().objects.iter().find(|o| &*o.name == "a").unwrap();
-    assert_eq!((drawn.opacity, drawn.shadow_cells()), (0.6, 13), "the drawn object has both");
+    assert_eq!((drawn.opacity, drawn.shadow_cells()), (0.6, 7), "the drawn object has both: 0.8 of 9 cells");
 }
 
 #[test]
