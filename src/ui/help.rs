@@ -103,7 +103,13 @@ pub const ELEMENT: Section = Section {
             "screen: what Escape does, several run in order (default for ui and both screens: back)",
             "back hide pause",
         ),
-        line("layout", "layout column|row", "screen, panel: the direction children go (default column)", "layout row"),
+        line(
+            "layout",
+            "layout column|row|wrap",
+            "screen, panel: the direction children go (default column); wrap: a grid, as many columns as the \
+             first child's width fits, growing children widened to their column, gap between rows and columns",
+            "layout row",
+        ),
         line(
             "padding",
             "padding N | padding V H | padding T R B L",
@@ -300,7 +306,7 @@ pub const ELEMENT: Section = Section {
         line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
         line(
             "on",
-            "on click|right-click|enter|leave|drag|drop|change|submit ACTION",
+            "on click|double-click|right-click|enter|leave|drag|drop|change|submit ACTION",
             "any element: an action for a mouse event, several run in order; the step reports it as \
              'click PATH', 'drag PATH DX DY' (pixels from where the button went down); change and submit: a text \
              field's (edit)",

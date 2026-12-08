@@ -277,6 +277,49 @@ fn a_button_on_a_pinned_screen_takes_clicks_where_it_is_drawn() {
 }
 
 #[test]
+fn two_quick_clicks_on_one_element_are_a_double_click() {
+    let text = "lumel ui 1\nscreen s\n  anchor top-left\n  input ui\n  shown\n  scale fixed\n  layout row\n\
+        panel s/a\n  width 100\n  height 50\n  on double-click show tip\npanel s/b\n  width 100\n  height 50\n  \
+        on double-click show tip\nscreen tip\n  anchor top-left 0 500\n  layer 5\npanel tip/p\n  width 10\n  height 10\n";
+    let ui = ui(text);
+    let mut w = world();
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    let click = |x| at(x, 20).press_ui(UiKey::Click).press_ui(UiKey::Release);
+    let doubled = |s: &Stepped| s.ui.iter().any(|l| l.starts_with("double-click"));
+    assert!(!doubled(&step(&ui, &mut state, &mut w, click(50))), "one click is not a double click");
+    assert!(!doubled(&step(&ui, &mut state, &mut w, click(150))), "two elements are not");
+    let s = step(&ui, &mut state, &mut w, click(150));
+    assert!(s.ui.contains(&"double-click s/b".to_string()), "{:?}", s.ui);
+    assert!(!doubled(&step(&ui, &mut state, &mut w, click(150))), "a third click starts again");
+    for _ in 0..crate::ui::live::DOUBLE_STEPS + 1 {
+        step(&ui, &mut state, &mut w, Input::default());
+    }
+    assert!(!doubled(&step(&ui, &mut state, &mut w, click(150))), "too slow");
+}
+
+#[test]
+fn a_live_file_line_draws_the_picture_its_value_names() {
+    let dir = std::env::temp_dir().join(format!("lumel-live-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("thumb.png");
+    crate::png::save(&png.to_string_lossy(), 2, 2, &[0xFFFFFF; 4]).unwrap();
+    let text =
+        "lumel ui 1\nscreen s\n  anchor top-left\n  shown\n  scale fixed\nimage s/pic\n  width 40\n  height 40\n  \
+        file {thumb}\n";
+    let ui = ui(text);
+    let state = UiState::start(&ui);
+    let path = png.to_string_lossy().replace('\\', "/");
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[("thumb", &path)]));
+    let frame = crate::ui::frame(&ui, &state, &laid);
+    assert!(frame.atlas.width > 0 && frame.atlas.height > 0, "the picture went into the atlas");
+    let none = layout(&ui, &state, (1920, 1080), &values(&[("thumb", "")]));
+    assert!(laid[ui.find("s/pic").unwrap()].node.as_ref().unwrap().live_file.is_some());
+    assert_eq!(none[ui.find("s/pic").unwrap()].node.as_ref().unwrap().live_file.as_deref(), Some(""));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn screens_side_by_side_each_take_the_mouse_and_a_click_gives_the_keys() {
     // Two panels as screens of their own, left and right, both taking keys.
     let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen a\n  anchor top-left\n  input ui\n  shown\n  \

@@ -165,7 +165,7 @@ impl<'a> Emit<'a> {
         }
         let f = at.scale;
         let [x0, y0, x1, y1] = at.rect.map(|v| v as f32);
-        let column = node.layout == super::Direction::Column;
+        let column = node.layout != super::Direction::Row;
         let view = if column { y1 - y0 } else { x1 - x0 } / f;
         let thumb = (view * view / (view + at.scroll_max)).max(16.0);
         let start = at.scrolled / at.scroll_max * (view - thumb);
@@ -186,7 +186,9 @@ impl<'a> Emit<'a> {
         let fill = match (node.kind, is_focused) {
             (Kind::Button, true) => Some(node.focus_color.unwrap_or(FOCUSED)),
             (Kind::Button, false) => Some(node.color.unwrap_or(BUTTON)),
-            (Kind::Image, _) if node.picture.is_some() || node.vector.is_some() => node.color,
+            (Kind::Image, _) if node.picture.is_some() || node.vector.is_some() || node.live_file.is_some() => {
+                node.color
+            }
             (Kind::Image, _) => Some(node.color.unwrap_or(IMAGE)),
             _ => node.color,
         };
@@ -218,7 +220,13 @@ impl<'a> Emit<'a> {
                 });
                 (placed, super::look::Fit::Stretch, [0.0; 4])
             }
-            None => (node.picture, node.look.fit, node.look.slice),
+            None => {
+                let live = || {
+                    let file = node.live_file.as_deref().filter(|f| !f.is_empty())?;
+                    ui.images.place(file, || images::read_png(std::path::Path::new(file)))
+                };
+                (node.picture.or_else(live), node.look.fit, node.look.slice)
+            }
         };
         if let Some(at_atlas) = picture {
             let look = &node.look;

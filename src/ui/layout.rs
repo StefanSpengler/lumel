@@ -280,6 +280,14 @@ impl Pass<'_> {
                 (None, Some((_, icon))) => (icon.view[2] as f32, icon.view[3] as f32),
                 (None, None) => (IMAGE_SIZE, IMAGE_SIZE),
             },
+            Kind::Screen | Kind::Panel if node.layout == Direction::Wrap => {
+                let kids = self.kids(i);
+                let inside = room.map(|w| (w - l - r).max(0.0));
+                let cells = self.cells(node, &kids, inside);
+                let height = cells.iter().map(|c| c[1] + c[3]).fold(0.0, f32::max);
+                let width = cells.iter().map(|c| c[0] + c[2]).fold(0.0, f32::max);
+                (inside.unwrap_or(width), if node.scroll { 0.0 } else { height })
+            }
             Kind::Screen | Kind::Panel => {
                 let column = node.layout == Direction::Column;
                 let inside = room.filter(|_| column).map(|w| (w - l - r).max(0.0));
@@ -315,7 +323,7 @@ impl Pass<'_> {
                 let (sum, gaps) = if node.scroll { (0.0, 0.0) } else { (sum, gaps) };
                 match node.layout {
                     Direction::Column => (max, sum + gaps),
-                    Direction::Row => (sum + gaps, max),
+                    Direction::Row | Direction::Wrap => (sum + gaps, max),
                 }
             }
         };
@@ -391,6 +399,22 @@ impl Pass<'_> {
             return;
         }
         let inner = [rect[0] + l, rect[1] + t, rect[2] - r, rect[3] - b];
+        if node.layout == Direction::Wrap {
+            let cells = self.cells(node, &kids, Some(inner[2] - inner[0]));
+            let mut top = inner[1];
+            if node.scroll {
+                let content = cells.iter().map(|c| c[1] + c[3]).fold(0.0, f32::max);
+                let max = (content - (inner[3] - inner[1])).max(0.0);
+                let wanted = self.state.scroll.iter().find(|s| s.0 == i).map_or(0.0, |s| s.1 as f32);
+                out[i].scroll_max = max;
+                out[i].scrolled = wanted.clamp(0.0, max);
+                top -= out[i].scrolled;
+            }
+            for (&c, [x, y, w, h]) in kids.iter().zip(cells) {
+                self.place(c, [inner[0] + x, top + y, inner[0] + x + w, top + y + h], out);
+            }
+            return;
+        }
         let column = node.layout == Direction::Column;
         let (main_len, cross_len) = match column {
             true => (inner[3] - inner[1], inner[2] - inner[0]),
@@ -453,6 +477,37 @@ impl Pass<'_> {
         }
     }
 
+    /// A `layout wrap` grid's cells (x, y, width, height from its inside's corner): as many
+    /// columns as the first child's width fits in `width` (one row when unknown), growing
+    /// children widened to the column, each row as tall as its tallest child.
+    fn cells(&self, node: &Node, kids: &[usize], width: Option<f32>) -> Vec<[f32; 4]> {
+        let Some(&first) = kids.first() else { return Vec::new() };
+        let gap = node.gap;
+        let cell = self.natural(first, None).0.max(1.0);
+        let columns = match width {
+            Some(w) => (((w + gap) / (cell + gap)).floor() as usize).clamp(1, kids.len()),
+            None => kids.len(),
+        };
+        let column_w = width.map_or(cell, |w| ((w - gap * (columns - 1) as f32) / columns as f32).max(cell));
+        let mut out = Vec::with_capacity(kids.len());
+        let mut y = 0.0;
+        for line in kids.chunks(columns) {
+            let sizes: Vec<(f32, f32)> = line
+                .iter()
+                .map(|&c| {
+                    let w = if self.nodes[c].grow > 0.0 { column_w } else { self.natural(c, None).0 };
+                    (w, self.natural(c, Some(w)).1)
+                })
+                .collect();
+            let tall = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
+            for (k, (w, _)) in sizes.into_iter().enumerate() {
+                out.push([k as f32 * (column_w + gap), y, w, tall]);
+            }
+            y += tall + gap;
+        }
+        out
+    }
+
     /// Each child's main length: its natural size plus its part of `spare` by
     /// `grow`. With `share whole` a growing child gets its part of `spare`
     /// alone, but never less than its natural size (which holds its min-width or
@@ -511,6 +566,22 @@ mod tests {
     const MENU: &str = "lumel ui 1\nscreen m\n  anchor top-left 100 50\n  width 400\n  height 300\n  padding 10\n  \
         gap 20\n  shown\npanel m/a\n  height 50\npanel m/b\n  height 30\n  grow 1\npanel m/c\n  width 100\n  \
         height 40\n  grow 3\n";
+
+    #[test]
+    fn a_wrap_panel_lays_its_children_out_as_a_grid() {
+        // 5 tiles at least 100 wide in 350: 3 columns of (350 - 2 * 10) / 3 = 110, then a second row.
+        let mut grid =
+            "lumel ui 1\nscreen s\n  anchor top-left\n  layout wrap\n  width 350\n  gap 10\n  shown\n".to_string();
+        for k in 1..=5 {
+            grid += &format!("panel s/t{k}\n  min-width 100\n  height {}\n  grow 1\n", if k == 2 { 60 } else { 40 });
+        }
+        let (ui, laid) = lay(&grid, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/t1"), [0, 0, 110, 60], "a row is as tall as its tallest");
+        assert_eq!(rect(&ui, &laid, "s/t3"), [240, 0, 350, 60]);
+        assert_eq!(rect(&ui, &laid, "s/t4"), [0, 70, 110, 110], "the next row, not stretched wider");
+        assert_eq!(rect(&ui, &laid, "s/t5"), [120, 70, 230, 110]);
+        assert_eq!(rect(&ui, &laid, "s"), [0, 0, 350, 110]);
+    }
 
     #[test]
     fn share_whole_splits_the_whole_row_by_grow_and_fits_the_widest() {

@@ -146,7 +146,11 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "shown" => alone(Prop::Shown)?,
         "back" => Prop::Back(action(args)?),
         "press" => Prop::Press(action(args)?),
-        "layout" => Prop::Layout(pick(one()?, &[("column", Direction::Column), ("row", Direction::Row)], keyword)?),
+        "layout" => Prop::Layout(pick(
+            one()?,
+            &[("column", Direction::Column), ("row", Direction::Row), ("wrap", Direction::Wrap)],
+            keyword,
+        )?),
         "width" | "height" if one()?.ends_with('%') => {
             let v = number(one()?.trim_end_matches('%'))?;
             let v = limit(v, (0.0..=100.0).contains(&v), &format!("a {keyword}"), "from 0% to 100%")?;

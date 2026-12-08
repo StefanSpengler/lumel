@@ -67,6 +67,8 @@ pub struct UiState {
     /// The screen keys go to when several that take keys are shown side by side: the one last
     /// shown or clicked (else the top one).
     pub keys: Option<usize>,
+    /// The element the last click's `on double-click` line would run on, and the step it came.
+    pub last_click: Option<(usize, u64)>,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -138,6 +140,7 @@ impl UiState {
             fields: Vec::new(),
             typed: String::new(),
             keys: None,
+            last_click: None,
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -426,7 +429,8 @@ pub fn advance(
         out.events = game::advance(player, game, &left.without_bound(), settings);
     }
     // Counted only where a transition needs it, so a UI without one has the state it always had.
-    if ui.nodes.iter().any(|n| n.transition.is_some()) {
+    let double = |n: &super::build::Node| n.on.iter().any(|(e, _)| *e == super::live::Event::DoubleClick);
+    if ui.nodes.iter().any(|n| n.transition.is_some() || double(n)) {
         state.steps += 1;
         super::live::step_blends(ui, state, &values);
     }

@@ -353,6 +353,9 @@ pub enum InputMode {
 pub enum Direction {
     Column,
     Row,
+    /// A grid: rows of as many cells as fit the first child's width, each growing child
+    /// widened to its cell (tiles, swatches, icon pickers).
+    Wrap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

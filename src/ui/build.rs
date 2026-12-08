@@ -85,6 +85,8 @@ pub struct Node {
     pub picture: Option<[u32; 4]>,
     /// An image whose file is an SVG icon: its path (the atlas key) and the icon, drawn at its size.
     pub vector: Option<(String, std::sync::Arc<super::svg::Icon>)>,
+    /// A live `file {thumb}` line's PNG now (from where lumel runs, or absolute), read when drawn.
+    pub live_file: Option<String>,
     /// Text lines: room per line and after each letter (inherited), wrapping, most lines, `...`.
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
@@ -250,6 +252,7 @@ impl Ui {
                             let icon = super::svg::read(&text).ok()?;
                             Some((full.to_string_lossy().into_owned(), std::sync::Arc::new(icon)))
                         }),
+                    live_file: None,
                     look: e.props.iter().fold(Look::default(), |mut look, p| {
                         look.apply(&p.value);
                         look

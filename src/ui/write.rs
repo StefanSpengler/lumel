@@ -98,6 +98,7 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Back(a) | Prop::Press(a) => a.to_string(),
         Prop::Layout(Direction::Column) => "column".into(),
         Prop::Layout(Direction::Row) => "row".into(),
+        Prop::Layout(Direction::Wrap) => "wrap".into(),
         Prop::Width(v)
         | Prop::Height(v)
         | Prop::MinWidth(v)

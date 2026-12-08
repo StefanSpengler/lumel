@@ -24,7 +24,7 @@
 //!   own fixed steps (60 a second, running while the game is paused), so the
 //!   same input gives the same pixels. A state change mid-blend starts the
 //!   next blend from the look as it showed then (frozen), so nothing jumps.
-//! - **Mouse events**: `on click|right-click|enter|leave|drag|drop ACTION`
+//! - **Mouse events**: `on click|double-click|right-click|enter|leave|drag|drop ACTION`
 //!   runs an action (several lines run in order) on any element; the step
 //!   reports `click PATH`, `drag PATH DX DY` (pixels from where the button
 //!   went down) and so on for elements with such a line, so scripts and play
@@ -72,10 +72,15 @@ pub enum Event {
     Drop,
     Change,
     Submit,
+    /// A second click on the same element within [`DOUBLE_STEPS`] (its click runs too).
+    DoubleClick,
 }
 
+/// Steps (60 a second) a second click may come after the first to make a double click.
+pub const DOUBLE_STEPS: u64 = 30;
+
 impl Event {
-    pub const ALL: [Event; 8] = [
+    pub const ALL: [Event; 9] = [
         Event::Click,
         Event::RightClick,
         Event::Enter,
@@ -84,16 +89,18 @@ impl Event {
         Event::Drop,
         Event::Change,
         Event::Submit,
+        Event::DoubleClick,
     ];
 
     pub fn name(self) -> &'static str {
-        ["click", "right-click", "enter", "leave", "drag", "drop", "change", "submit"][self as usize]
+        ["click", "right-click", "enter", "leave", "drag", "drop", "change", "submit", "double-click"][self as usize]
     }
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 36] = [
+const STATEFUL: [&str; 37] = [
     "hidden",
+    "file",
     "window",
     "anchor",
     "width",
@@ -137,7 +144,7 @@ pub(super) fn usage(keyword: &str) -> Option<&'static str> {
         "hover" | "pressed" | "focused" => "hover LINE, like hover color 1 0 0 (a look, size or text line)",
         "selected" | "disabled" => "selected on|off, or selected LINE like selected color 1 0 0",
         "transition" => "transition SECONDS [linear|in|out|in-out] (0 to 60 seconds)",
-        "on" => "on click|right-click|enter|leave|drag|drop ACTION",
+        "on" => "on click|double-click|right-click|enter|leave|drag|drop ACTION",
         "layer" => "layer N (-100 to 100; higher layers draw above and get the mouse first)",
         _ => return None,
     })
@@ -313,6 +320,7 @@ pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
         Prop::Disabled(on) => node.disabled = *on,
         Prop::Hidden(on) => node.hidden = *on,
         Prop::Window(w) => node.window = Some(*w),
+        Prop::File(f) => node.live_file = Some(f.clone()),
         Prop::Anchor { point, x, y } => node.anchor = (*point, *x, *y),
         Prop::Live(k, args) => {
             if let Some(p) = resolve(k, args, values) {
@@ -622,6 +630,15 @@ pub(super) fn mouse(
         if let Some(n) = target(Event::Click) {
             out.push((n, Event::Click, String::new()));
         }
+        let twice = target(Event::DoubleClick);
+        let again = matches!(state.last_click, Some((k, at)) if Some(k) == twice && state.steps <= at + DOUBLE_STEPS);
+        match (twice, again) {
+            (Some(n), true) => {
+                out.push((n, Event::DoubleClick, String::new()));
+                state.last_click = None;
+            }
+            _ => state.last_click = twice.map(|n| (n, state.steps)),
+        }
     }
     if input.is_ui_pressed(UiKey::RightClick) {
         if let Some(n) = target(Event::RightClick) {
@@ -680,7 +697,7 @@ fn scroller(ui: &Ui, laid: &[super::Laid], n: usize) -> Option<usize> {
 /// `moved` picture pixels along its layout, kept within its range.
 fn scroll_by(ui: &Ui, state: &mut UiState, laid: &[super::Laid], n: usize, pixels: f32, moved: Option<[f32; 2]>) {
     let Some(k) = scroller(ui, laid, n) else { return };
-    let column = ui.nodes[k].layout == super::Direction::Column;
+    let column = ui.nodes[k].layout != super::Direction::Row;
     let by = match moved {
         Some(m) => -(if column { m[1] } else { m[0] }) / laid[k].scale,
         None => pixels,
@@ -702,7 +719,7 @@ pub(super) fn reveal(ui: &Ui, state: &mut UiState, laid: &[super::Laid], n: usiz
     let mut at = ui.nodes[n].parent;
     while let Some(k) = at {
         if ui.nodes[k].scroll && laid[k].scroll_max > 0.0 {
-            let column = ui.nodes[k].layout == super::Direction::Column;
+            let column = ui.nodes[k].layout != super::Direction::Row;
             let (a, b) = if column { (1, 3) } else { (0, 2) };
             let (view, item) = (laid[k].rect, laid[n].rect);
             let f = laid[k].scale;

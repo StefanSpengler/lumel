@@ -310,6 +310,33 @@ screen sheet
         size 12
         text-color 0.561 0.573 0.596
         label "repeat rows 8, window ROWS 24"
+    panel sheet/media/g6
+      gap 4
+      panel sheet/media/g6/tiles
+        layout wrap
+        gap 8
+        repeat pics 10
+        panel sheet/media/g6/tiles/tile
+          min-width 48
+          height 48
+          grow 1
+          padding 6
+          radius 4
+          color 0.153 0.161 0.173
+          selected {picked} = {index}
+          selected border 1 0.929 0.929 0.922
+          on double-click set value picked {index}
+          image sheet/media/g6/tiles/tile/pic
+            width 36
+            height 36
+            fit contain
+            file {item}
+      text sheet/media/g6/c21
+        height 16
+        font mono
+        size 12
+        text-color 0.561 0.573 0.596
+        label "layout wrap, file {item}, on double-click"
 
   panel sheet/acts
     width 336
