@@ -19,11 +19,11 @@
 //! (`Player::restart_clock`) and resets the score, exactly a fresh world
 //! started there (tested); a broken file puts its first error in the title
 //! until fixed. A reload ends a recording: it is saved pointing at a copy of
-//! the old level text, NAME-rec-N.lvl next to the level, so it still replays;
+//! the old level text, NAME-rec-N.scene next to the level, so it still replays;
 //! the title says where. R in a level starts a recording from a fresh load of
 //! the running level's text (which also refreshes the fingerprint with the
 //! models as they are now) at the current camera and clock, as `play`
-//! starts. The copies are git-ignored (`*-rec-N.lvl`). Images read again go
+//! starts. The copies are git-ignored (`*-rec-N.scene`). Images read again go
 //! into the game with `Game::set_textures`, and the card re-uploads them.
 //! Each image file is read once per start or reload: `level::read_with_images`,
 //! `Game::from_level_with` and `Level::fingerprint_with` share it
@@ -202,13 +202,13 @@ fn game_of(path: &str, level: &Level, textures: &LevelTextures) -> Result<Game, 
 }
 
 /// Saves `text` (a level that was replaced) next to the level file at
-/// `path`, as NAME-rec-N.lvl with the first free N, so a recording made in it
+/// `path`, as NAME-rec-N.scene with the first free N, so a recording made in it
 /// can still be replayed there (models load from the same folder). Returns
 /// the copy's path, written the way `path` is.
 pub fn keep_level_copy(path: &str, text: &str) -> Result<String, String> {
     let stem = Path::new(path).file_stem().map_or("level".into(), |s| s.to_string_lossy());
     for n in 1.. {
-        let copy = dir(path).join(format!("{stem}-rec-{n}.lvl"));
+        let copy = dir(path).join(format!("{stem}-rec-{n}.scene"));
         if !copy.exists() {
             std::fs::write(&copy, text).map_err(|e| format!("can't write {}: {e}", copy.display()))?;
             return Ok(copy.to_string_lossy().into_owned());
@@ -238,7 +238,7 @@ mod tests {
         fn new(name: &str, text: &str) -> File {
             let dir = std::env::temp_dir().join(format!("lumel-live-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
-            let file = File(dir.join("level.lvl"));
+            let file = File(dir.join("level.scene"));
             std::fs::write(&file.0, text).unwrap();
             file
         }
@@ -446,9 +446,9 @@ mod tests {
         let old = watch.check(&mut game, &mut player).unwrap();
         assert_ne!(watch.fingerprint, recorded, "the file is another level now");
         let copy = keep_level_copy(file.path(), &old).unwrap();
-        assert!(copy.ends_with("level-rec-1.lvl"), "{copy}");
+        assert!(copy.ends_with("level-rec-1.scene"), "{copy}");
         let again = keep_level_copy(file.path(), &old).unwrap();
-        assert!(again.ends_with("level-rec-2.lvl"), "never over another copy: {again}");
+        assert!(again.ends_with("level-rec-2.scene"), "never over another copy: {again}");
         let level = lumel::level::read(&copy).unwrap().0;
         assert_eq!(level.fingerprint(dir(&copy)), recorded, "the copy is the level it was recorded in");
     }

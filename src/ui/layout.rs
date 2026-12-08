@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_row_with_text_sizes_to_its_text_and_aligns_across() {
-        let text = "lumel ui 1\nfont f levels/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  width 1000\n  \
+        let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  width 1000\n  \
             height 100\n  layout row\n  align center\n  font f\n  size 14\ntext s/a\n  label \"AB\"\nbutton s/b\n  \
             label \"C\"\n  padding 5\n";
         let (ui, laid) = lay(text, (1920, 1080));

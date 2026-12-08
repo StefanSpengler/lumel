@@ -142,7 +142,7 @@ pub const ACTIONS: Section = Section {
         line("resume", "resume", "runs the game step again and hides the shown screens that pause", "resume"),
         line("restart", "restart", "starts the level again", "restart"),
         line("quit", "quit", "closes the game", "quit"),
-        line("level", "level FILE.lvl", "loads another level, relative to this file", "level next.lvl"),
+        line("level", "level FILE.scene", "loads another level, relative to this file", "level next.scene"),
         line(
             "text-size",
             "text-size N|+N|-N",

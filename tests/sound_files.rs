@@ -1,4 +1,4 @@
-//! The example sounds in levels/sounds/ (used by levels/sound.lvl and
+//! The example sounds in scenes/sounds/ (used by scenes/sound.scene and
 //! sound.ui) are made by this test, from plain arithmetic (triangle and
 //! square waves, no maths library), so they come out the same bytes on any
 //! PC: the test fails if the files differ from what it makes, and
@@ -6,7 +6,7 @@
 //! engine reads: 16-bit WAV at 22.05 kHz, 8-bit WAV, float WAV and QOA at
 //! 24 kHz (each resampled at load).
 
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/levels/sounds");
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes/sounds");
 
 /// A triangle wave, -1 to 1, at `hz` for sample `i` of `rate`.
 fn triangle(hz: f64, i: usize, rate: u32) -> f64 {

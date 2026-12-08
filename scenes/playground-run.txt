@@ -1,6 +1,6 @@
-# Walks through playground.lvl and checks what its scripts did. 376 frames.
-# Try: lumel play levels/playground-run.txt --film film.png --trace trace.jsonl
-level playground.lvl
+# Walks through playground.scene and checks what its scripts did. 376 frames.
+# Try: lumel play scenes/playground-run.txt --film film.png --trace trace.jsonl
+level playground.scene
 mode walk
 # The level's script spawned three gems at its first step and set the HUD's values.
 wait 1

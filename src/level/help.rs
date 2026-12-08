@@ -529,7 +529,7 @@ pub const SHAPES: Section = Section {
 pub fn text() -> String {
     let props = properties();
     let sections = [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &props, &SHAPES, &crate::audio::CUE_HELP];
-    crate::help::text("Level files (.lvl)", NOTES, &sections)
+    crate::help::text("Level files (.scene)", NOTES, &sections)
 }
 
 #[cfg(test)]

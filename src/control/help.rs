@@ -12,7 +12,7 @@ Start lines go at the top, before the first frame. A press, mouse, click or ui-s
 next frame, so a wait, hold or turn line must follow it. Angles are degrees, kept to thousandths.
 W moves where the camera looks and D to its right (yaw 0 looks down -Z, so D goes to +X), at
 5 m/s flying or walking (Shift: 14 flying, 9 walking): 60 frames of W go 5 m. A play script is
-a plain text file (the examples are levels/*-run.txt); play checks it, `lumel check` doesn't.";
+a plain text file (the examples are scenes/*-run.txt); play checks it, `lumel check` doesn't.";
 
 /// Lines that set up the start (before the first frame).
 pub const START: Section = Section {
@@ -26,10 +26,10 @@ pub const START: Section = Section {
         ),
         line(
             "level",
-            "level FILE.lvl [FINGERPRINT]",
+            "level FILE.scene [FINGERPRINT]",
             "or the level it runs in, relative to the script; recordings add the level's fingerprint (16 hex \
              digits) and play refuses a level changed since",
-            "level coins.lvl",
+            "level coins.scene",
         ),
         line("camera", "camera X Y Z YAW PITCH", "where the camera starts", "camera 0 1.6 8 0 -10"),
         line("time", "time SECONDS", "the animation time at the start", "time 2.5"),

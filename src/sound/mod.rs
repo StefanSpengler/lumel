@@ -64,7 +64,7 @@
 //! (`expect sound CUE within N`, `expect silent`), and hear it with
 //! `lumel listen LEVEL --script RUN --out run.wav` (no `--script`: 5 s
 //! standing still; it prints frames, `peak_dbfs`, `rms_dbfs`, `hash`,
-//! `started`, `voices`). `levels/sound.lvl` and `sound-run.txt` show all of
+//! `started`, `voices`). `scenes/sound.scene` and `sound-run.txt` show all of
 //! it. The window plays without sound with `--mute` (or `LUMEL_MUTE=1`): a
 //! silent device, the game's sound still runs the same.
 

@@ -21,7 +21,7 @@
 //!
 //! A level without `camera` lines is seen from the player's eyes, exactly as
 //! before (no cameras, no body; `tests/fly.rs` and the walk pins hold). With
-//! them (`levels/camera.lvl`; the lines: `lumel help level`), the player
+//! them (`scenes/camera.scene`; the lines: `lumel help level`), the player
 //! still moves as always and `Player::camera` stays the eyes (walking,
 //! touches, the motion check and traces use it); the view is the live
 //! camera's (`Game::view`), placed here after every step (also while paused)

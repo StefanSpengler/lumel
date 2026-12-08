@@ -1,4 +1,4 @@
-# The HUD of levels/menu.lvl: score, time and coins left in the top-left corner.
+# The HUD of scenes/menu.scene: score, time and coins left in the top-left corner.
 lumel ui 1
 font body fonts/strokes.ttf
 

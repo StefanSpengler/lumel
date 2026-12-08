@@ -27,7 +27,7 @@ pub fn build_textured(objects: usize) -> Scene {
 }
 
 /// Bricks (64x64), planks (128x64), tiles (32x32) and rings (64x64). Their
-/// first levels are also `levels/*.png` for `levels/textured.lvl` (a test keeps them in step).
+/// first levels are also `scenes/*.png` for `scenes/textured.scene` (a test keeps them in step).
 pub fn images() -> Vec<Arc<Texture>> {
     [bricks(), planks(), tiles(), rings()].into_iter().map(Arc::new).collect()
 }

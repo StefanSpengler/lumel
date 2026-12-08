@@ -6,7 +6,7 @@
 //! # a comment
 //! world demo | world stress N | world textured N
 //!                               the built-in world it was made in (optional, at the top; demo if left out)
-//! level FILE.lvl [FINGERPRINT]  or the level file it was made in, relative to the script (optional, at the top);
+//! level FILE.scene [FINGERPRINT]  or the level file it was made in, relative to the script (optional, at the top);
 //!                               recordings add the level's fingerprint (16 hex digits) and `play`
 //!                               refuses a level that has changed since
 //! camera X Y Z YAW PITCH       start here, angles in degrees    (optional, at the top)
@@ -540,8 +540,8 @@ mod tests {
             ("mode walk\nwalk-state 0 0\nwait 1", "line 2: walk-state needs VX"),
             ("wait 300000", "longer than one hour"),
             ("level\nwait 1", "line 1: level needs the level file's path"),
-            ("wait 1\nlevel a.lvl", "line 2: 'level' must come before"),
-            ("world demo\nlevel a.lvl\nwait 1", "a world or a level, not both"),
+            ("wait 1\nlevel a.scene", "line 2: 'level' must come before"),
+            ("world demo\nlevel a.scene\nwait 1", "a world or a level, not both"),
         ] {
             let err = Script::parse(text).unwrap_err();
             assert!(err.contains(wanted), "{text:?}: {err}");

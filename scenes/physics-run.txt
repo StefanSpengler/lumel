@@ -1,7 +1,7 @@
-# Walks physics.lvl: pushes the light crate along, then walks into the
+# Walks physics.scene: pushes the light crate along, then walks into the
 # heavy one, which doesn't move. About 6 seconds.
-# Try: lumel play levels/physics-run.txt --film film.png --trace trace.jsonl
-level physics.lvl
+# Try: lumel play scenes/physics-run.txt --film film.png --trace trace.jsonl
+level physics.scene
 mode walk
 wait 30
 expect on-ground

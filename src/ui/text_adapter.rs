@@ -208,7 +208,7 @@ mod tests {
     use super::*;
 
     fn strokes() -> Font {
-        Font::load("f", "levels/fonts/strokes.ttf".into())
+        Font::load("f", "scenes/fonts/strokes.ttf".into())
     }
 
     #[test]

@@ -1,5 +1,5 @@
-# Through the start menu, its options, the game and the pause menu of menu.lvl.
-level menu.lvl
+# Through the start menu, its options, the game and the pause menu of menu.scene.
+level menu.scene
 mode walk
 
 # The start menu is up, the game waits behind it.

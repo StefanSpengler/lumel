@@ -1,7 +1,7 @@
 # Images on surfaces: each shape wears a PNG from this folder (made by
 # tests/textured_level.rs), one image is missing on purpose (the magenta and
 # black checker), and the floor repeats its tiles once per 2 metres.
-# Try: lumel shot textured.png --level levels/textured.lvl
+# Try: lumel shot textured.png --level scenes/textured.scene
 lumel level 1
 start 0 3 8 0 -14
 

@@ -1,6 +1,6 @@
-# Collects every coin in coins.lvl, then steps into the lava. 600 frames.
-# Try: lumel play levels/coins-run.txt --film film.png --trace trace.jsonl
-level coins.lvl
+# Collects every coin in coins.scene, then steps into the lava. 600 frames.
+# Try: lumel play scenes/coins-run.txt --film film.png --trace trace.jsonl
+level coins.scene
 expect score 0
 # Along the path to the button, which opens the door.
 hold W 120

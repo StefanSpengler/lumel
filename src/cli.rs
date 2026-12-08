@@ -35,13 +35,13 @@ usage:
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
   lumel play SCRIPT [options]     run an input script (its format: lumel help play),
                                    check the camera path for jumps and clipping, one JSON line
-  lumel listen LEVEL.lvl --out FILE.wav [--script SCRIPT]
+  lumel listen LEVEL.scene --out FILE.wav [--script SCRIPT]
                                   run the script (or 5 s standing still) and write its sound
                                    to a WAV file; one JSON line with its loudness and hash
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
-  lumel check LEVEL.lvl           every problem in a level file (line, what, fix), one JSON
+  lumel check LEVEL.scene           every problem in a level file (line, what, fix), one JSON
                                    line; exit code 1 if any is an error (also FILE.ui, FILE.script)
-  lumel format LEVEL.lvl          rewrite a level file in the fixed order, one JSON line
+  lumel format LEVEL.scene          rewrite a level file in the fixed order, one JSON line
                                    (also FILE.ui)
   lumel help                      show this text
   lumel help level|ui|play        every line a level file, UI file or play script can have:
@@ -70,7 +70,7 @@ options:
                       textured (the stress world with images); play uses the world a script
                       names (its `world` line)
   --objects N         objects in the stress or textured world (default 10000)
-  --level FILE.lvl    the world from a level file instead of --scene (see levels/demo.lvl);
+  --level FILE.scene    the world from a level file instead of --scene (see scenes/demo.scene);
                       play uses the level a script names (its `level` line)
   --ui FILE.ui        also run this UI file (menus, HUD; more than once for several); a
                       level's own `ui` lines always run
@@ -599,13 +599,13 @@ mod tests {
 
     #[test]
     fn camera_takes_a_position_or_a_levels_camera_name() {
-        let cli = parse_str("shot out.png --level a.lvl --camera room").unwrap();
+        let cli = parse_str("shot out.png --level a.scene --camera room").unwrap();
         assert_eq!((cli.camera, cli.camera_name.as_deref()), (None, Some("room")));
-        assert!(parse_str("inspect --level a.lvl --camera room").is_ok());
+        assert!(parse_str("inspect --level a.scene --camera room").is_ok());
         for (bad, wanted) in [
             ("play run.txt --camera room", "only works with shot and inspect"),
             ("shot out.png --camera room", "needs --level"),
-            ("shot out.png --level a.lvl --camera room --look 0,0,0", "no --frame or --look"),
+            ("shot out.png --level a.scene --camera room --look 0,0,0", "no --frame or --look"),
         ] {
             assert!(parse_str(bad).unwrap_err().contains(wanted), "{bad}");
         }
@@ -733,17 +733,17 @@ mod tests {
 
     #[test]
     fn level_files_and_their_commands() {
-        let cli = parse_str("shot x.png --level levels/coins.lvl").unwrap();
-        assert_eq!((cli.level.as_deref(), cli.world), (Some("levels/coins.lvl"), World::Demo));
-        assert_eq!(parse_str("check a.lvl").unwrap().command, Command::Check { path: "a.lvl".into() });
-        assert_eq!(parse_str("format a.lvl").unwrap().command, Command::Format { path: "a.lvl".into() });
+        let cli = parse_str("shot x.png --level scenes/coins.scene").unwrap();
+        assert_eq!((cli.level.as_deref(), cli.world), (Some("scenes/coins.scene"), World::Demo));
+        assert_eq!(parse_str("check a.scene").unwrap().command, Command::Check { path: "a.scene".into() });
+        assert_eq!(parse_str("format a.scene").unwrap().command, Command::Format { path: "a.scene".into() });
         for (args, wanted) in [
-            ("--level a.lvl --scene demo", "use one of them"),
-            ("bench --scene stress --level a.lvl", "use one of them"),
-            ("shot x.png --level a.lvl --obj m.obj", "put 'shape model FILE.obj' in the level"),
-            ("check a.lvl --level b.lvl", "--level only works with shot"),
-            ("diff a.png b.png --level b.lvl", "--level only works with shot"),
-            ("format a.lvl --scene demo", "--scene only works with shot"),
+            ("--level a.scene --scene demo", "use one of them"),
+            ("bench --scene stress --level a.scene", "use one of them"),
+            ("shot x.png --level a.scene --obj m.obj", "put 'shape model FILE.obj' in the level"),
+            ("check a.scene --level b.scene", "--level only works with shot"),
+            ("diff a.png b.png --level b.scene", "--level only works with shot"),
+            ("format a.scene --scene demo", "--scene only works with shot"),
             ("check", "check needs a value"),
         ] {
             let err = parse_str(args).unwrap_err();

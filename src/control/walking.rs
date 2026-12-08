@@ -30,7 +30,7 @@
 //! or the removal of what it stands on clears `standing_on`.
 //!
 //! A level's `player walk` is the default mode for scripts and recordings; a
-//! script's `mode` line overrides it, so walking scripts in `levels/` say
+//! script's `mode` line overrides it, so walking scripts in `scenes/` say
 //! `mode walk`. Walking, touches use the body grown by 0.05 m instead of the
 //! 0.4 m sphere, and falling below -50 m starts again (`Event::Fell`). A kill
 //! resets the walker at the start.

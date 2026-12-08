@@ -2,7 +2,7 @@
 # louder up close, to the left or right as you turn), coins that chime when
 # you pick them up, and a start menu that ticks and clicks (sound.ui). The
 # sounds are made by tests/sound_files.rs. A run through it: sound-run.txt.
-# Hear it: lumel listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
+# Hear it: lumel listen scenes/sound.scene --script scenes/sound-run.txt --out run.wav
 lumel level 1
 start 0 1.6 8 0 -8
 player walk

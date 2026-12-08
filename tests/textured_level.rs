@@ -1,4 +1,4 @@
-//! `levels/textured.lvl` and its images: the PNGs in `levels/` are the
+//! `scenes/textured.scene` and its images: the PNGs in `scenes/` are the
 //! textured world's images made in code (`lumel::demo::images`), saved by
 //! this test (`UPDATE_PICTURES=1` writes them again), and the level draws
 //! them on both renderers, with its missing image as the magenta checker.
@@ -14,7 +14,7 @@ fn the_level_images_are_the_generated_ones() {
     for (name, texture) in NAMES.iter().zip(lumel::demo::images()) {
         let m = &texture.mips[0];
         let png = lumel::png::encode_rgba(m.width, m.height, &m.texels);
-        let path = format!("levels/{name}.png");
+        let path = format!("scenes/{name}.png");
         if std::env::var_os("UPDATE_PICTURES").is_some() {
             std::fs::write(&path, &png).unwrap();
         }
@@ -28,10 +28,10 @@ fn the_level_images_are_the_generated_ones() {
 
 #[test]
 fn the_textured_level_shows_its_images_and_the_missing_checker() {
-    let (level, problems) = read("levels/textured.lvl").unwrap();
+    let (level, problems) = read("scenes/textured.scene").unwrap();
     let kinds: Vec<_> = problems.iter().map(|p| p.kind).collect();
     assert_eq!(kinds, ["missing_texture"], "only the image missing on purpose");
-    let scene = level.build(Path::new("levels")).unwrap();
+    let scene = level.build(Path::new("scenes")).unwrap();
     assert_eq!(scene.textures.len(), 5, "four images and the missing one, each once");
     assert_eq!(scene.textures.iter().filter(|t| t.mips.is_empty()).count(), 1);
     let mut cpu = Renderer::with_settings(320, 180, RenderSettings { threads: 4, ..RenderSettings::default() });

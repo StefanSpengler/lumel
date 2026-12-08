@@ -105,36 +105,36 @@
 //!
 //! # Example files
 //!
-//! `levels/` holds the files the app, tests and pictures use (their formats:
+//! `scenes/` holds the files the app, tests and pictures use (their formats:
 //! `lumel help level|ui|play`):
-//! - `demo.lvl`: the built-in demo world (built in with `include_str!`);
-//!   `shapes.lvl`: one of each shape; `coins.lvl`: every part, with
-//!   `coins-run.txt`, a play script that collects every coin; `rules.lvl`:
+//! - `demo.scene`: the built-in demo world (built in with `include_str!`);
+//!   `shapes.scene`: one of each shape; `coins.scene`: every part, with
+//!   `coins-run.txt`, a play script that collects every coin; `rules.scene`:
 //!   on, timer, set, spawn, destroy and attach lines only, with
 //!   `rules-run.txt` (pinned in `tests/fly/`), which checks each with `expect object`.
-//! - `obby.lvl`: the walking course (gaps sized to the jump, a lift, a wall, a
+//! - `obby.scene`: the walking course (gaps sized to the jump, a lift, a wall, a
 //!   spinner) and `obby-run.txt` (mode walk: finishes it; `tests/cli.rs` pins
 //!   it at 0 problems).
-//! - `textured.lvl`: images on every shape, one missing on purpose, with
+//! - `textured.scene`: images on every shape, one missing on purpose, with
 //!   `bricks/planks/tiles/rings.png` (written and pinned by
 //!   `tests/textured_level.rs` from `demo::images`; `UPDATE_PICTURES=1`
 //!   rewrites them).
 //! - `fonts/strokes.ttf`: a round-stroke font made in code (`tests/font_file.rs`).
-//! - `menu.lvl` with `menu.ui` (start menu, options, pause) and `hud.ui`, both
+//! - `menu.scene` with `menu.ui` (start menu, options, pause) and `hud.ui`, both
 //!   in strokes.ttf, and `menu-run.txt` (through every screen; `tests/cli.rs`
 //!   pins it).
-//! - `sound.lvl` with `sound.ui` and `sounds/` (music, a 3D humming engine,
+//! - `sound.scene` with `sound.ui` and `sounds/` (music, a 3D humming engine,
 //!   chiming coins, menu ticks and clicks) and `sound-run.txt` (`expect sound`
 //!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).
-//! - `camera.lvl` (every camera mode on one walk: shoulder, tunnel pull-in, a
+//! - `camera.scene` (every camera mode on one walk: shoulder, tunnel pull-in, a
 //!   room's fixed camera, a top-down plaza) and `camera-run.txt` (pinned).
 //! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that
 //!   `check` passes (`tests/script_cli.rs`) and that run in the fake world
 //!   (`script` tests).
-//! - `physics.lvl` (a ten-crate stack, balls down a ramp, a light and a heavy
+//! - `physics.scene` (a ten-crate stack, balls down a ramp, a light and a heavy
 //!   crate) and `physics-run.txt` (pushes one, not the other; `tests/cli.rs`
 //!   pins it, `game::physics_tests` pins its 10 s state hash).
-//! - `playground.lvl` with `playground.ui` and `scripts/playground`, `plate`
+//! - `playground.scene` with `playground.ui` and `scripts/playground`, `plate`
 //!   and `gem.script`: a crate pushed onto a plate opens a gate (a hit, an
 //!   object track), gems the script spawns are taken and counted, a timer
 //!   counts down, the HUD shows the script's values; `playground-run.txt`

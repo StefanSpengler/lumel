@@ -60,7 +60,7 @@ pub fn check(path: &str) -> Result<(), String> {
         ("elements", file.elements.len(), problems)
     } else {
         // A play script (or anything else) would read as a level full of errors.
-        let is_level = path.to_ascii_lowercase().ends_with(".lvl")
+        let is_level = path.to_ascii_lowercase().ends_with(".scene")
             || std::fs::read_to_string(path).map_or(true, |t| {
                 t.lines()
                     .map(str::trim)
@@ -69,7 +69,7 @@ pub fn check(path: &str) -> Result<(), String> {
             });
         if !is_level {
             return Err(format!(
-                "{path} is not a level, UI file or script: check takes .lvl, .ui and .script files \
+                "{path} is not a level, UI file or script: check takes .scene, .ui and .script files \
                  (a play script is checked by running it: lumel play {path})"
             ));
         }

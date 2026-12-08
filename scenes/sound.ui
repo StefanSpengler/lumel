@@ -1,4 +1,4 @@
-# The start menu of levels/sound.lvl: a tick when the focus moves, a click
+# The start menu of scenes/sound.scene: a tick when the focus moves, a click
 # when a button is pressed, and a button that turns the music down.
 lumel ui 1
 font body fonts/strokes.ttf

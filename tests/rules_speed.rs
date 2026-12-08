@@ -47,18 +47,18 @@ fn grid(n: usize, extra: &str) -> String {
 #[test]
 #[ignore]
 fn step_time_with_and_without_rules() {
-    let coins = std::fs::read_to_string("levels/coins.lvl").unwrap();
+    let coins = std::fs::read_to_string("scenes/coins.scene").unwrap();
     // Missing in builds from before rules (the speed test is also run on those, for before/after).
-    let rules = std::fs::read_to_string("levels/rules.lvl").unwrap_or_default();
+    let rules = std::fs::read_to_string("scenes/rules.scene").unwrap_or_default();
     let cases = [
-        ("coins.lvl (plain)", coins, 2000),
+        ("coins.scene (plain)", coins, 2000),
         ("1000 plain spinning boxes", grid(1000, "  collectible\n"), 300),
-        ("rules.lvl", rules, 2000),
+        ("rules.scene", rules, 2000),
         ("1000 boxes, 1000 tweens running", grid(1000, "  on start set object self at 0 9 0 600\n"), 300),
         ("1000 boxes, 1000 color tweens", grid(1000, "  on start set object self color 1 0 0 600\n"), 300),
     ];
     for (name, text, steps) in cases {
-        match per_step(&text, "levels", steps) {
+        match per_step(&text, "scenes", steps) {
             Some((median, lo, hi)) => println!("{name}: {median:.2} us per step (from {lo:.2} to {hi:.2})"),
             None => println!("{name}: not in this build"),
         }

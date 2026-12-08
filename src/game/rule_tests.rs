@@ -533,10 +533,10 @@ fn a_listener_hears_every_event_after_the_rules_and_can_change_the_world() {
 
 #[test]
 fn the_same_inputs_give_the_same_world_with_rules_at_every_step() {
-    let text = std::fs::read_to_string("levels/rules.lvl").unwrap();
+    let text = std::fs::read_to_string("scenes/rules.scene").unwrap();
     let level = crate::level::parse(&text).0;
     let run = || {
-        let mut game = Game::from_level(&level, Path::new("levels")).unwrap();
+        let mut game = Game::from_level(&level, Path::new("scenes")).unwrap();
         let mut p = Player::new(level.start_camera(), 1.0, false);
         let mut settings = RenderSettings::default();
         let mut states = Vec::new();

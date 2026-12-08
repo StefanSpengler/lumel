@@ -73,9 +73,9 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// world's step together, as `play` runs it).
 fn obby_run() -> f64 {
     use lumel::control::script::Script;
-    let script = Script::parse(&std::fs::read_to_string("levels/obby-run.txt").unwrap()).unwrap();
-    let level = lumel::level::read("levels/obby.lvl").unwrap().0;
-    let mut game = lumel::game::Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+    let script = Script::parse(&std::fs::read_to_string("scenes/obby-run.txt").unwrap()).unwrap();
+    let level = lumel::level::read("scenes/obby.scene").unwrap().0;
+    let mut game = lumel::game::Game::from_level(&level, std::path::Path::new("scenes")).unwrap();
     let mut player = lumel::control::Player::of_script(&script, level.start_camera(), 1.0, game.mode());
     let mut settings = lumel::render::RenderSettings::default();
     let started = Instant::now();

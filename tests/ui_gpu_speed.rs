@@ -1,4 +1,4 @@
-//! (ignored) What the menu.lvl UI costs on the card, as the window draws it:
+//! (ignored) What the menu.scene UI costs on the card, as the window draws it:
 //! the demo world, then the UI over it, at 2560x1440. Fresh at 150% text,
 //! and after stepping the text size 100 -> 125 -> 150 with the same glyph
 //! cache (what the window does), and the HUD alone after that. Per case:
@@ -49,7 +49,7 @@ fn run(gpu: &mut GpuRenderer, ui: &Ui, state: &UiState, glyphs: &mut Glyphs) -> 
 #[test]
 #[ignore]
 fn ui_gpu_time_after_text_size_changes() {
-    let ui = Ui::read(&["levels/menu.ui".to_string(), "levels/hud.ui".to_string()]).unwrap();
+    let ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
     let screen = |name: &str, size| UiState {
         stack: ui.screen(name).into_iter().collect(),
         text_size: size,

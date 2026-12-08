@@ -47,7 +47,7 @@
 //! it. `check` warns `missing_texture` (at the first line naming the file)
 //! when the image is missing or not a usable PNG (each side at most 4096),
 //! and `too_many_texture_sizes` past 16 image sizes; such an object draws the
-//! magenta and black checker. `levels/textured.lvl` shows every case. A test
+//! magenta and black checker. `scenes/textured.scene` shows every case. A test
 //! can make an image with `png::encode_rgba`. `tests/texture_speed.rs`
 //! (ignored) times decoding and importing a 1024x1024 PNG.
 pub mod import;

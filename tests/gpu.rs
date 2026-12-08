@@ -223,7 +223,7 @@ fn two_objects_in_the_same_place_show_the_same_one_on_both() {
         );
         let (level, problems) = lumel::level::parse(&text);
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
-        let scene = level.build(std::path::Path::new("levels")).unwrap();
+        let scene = level.build(std::path::Path::new("scenes")).unwrap();
         let camera = Camera::new(Vec3::new(1.5, 2.5, 4.0)).looking_at(Vec3::new(0.0, 1.0, 0.0));
         let s = settings(View::Lit, false);
         let mut gpu = open(s, false);
@@ -272,8 +272,8 @@ fn textured_views_match_the_cpu_on_warp() {
 fn physics_bodies_match_the_cpu_between_steps_and_move_on_the_card() {
     use lumel::control::{Input, Player};
     use lumel::game::{advance, Game};
-    let (level, _) = lumel::level::read("levels/physics.lvl").unwrap();
-    let mut game = Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+    let (level, _) = lumel::level::read("scenes/physics.scene").unwrap();
+    let mut game = Game::from_level(&level, std::path::Path::new("scenes")).unwrap();
     let camera = Camera::new(Vec3::new(-1.0, 3.0, 4.0)).looking_at(Vec3::new(-1.0, 1.5, -3.5));
     let mut player = Player::new(camera, 0.0, false);
     let mut gpu = open(settings(View::Lit, false), false);

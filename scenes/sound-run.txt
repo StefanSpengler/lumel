@@ -1,7 +1,7 @@
-# Through the start menu of sound.lvl, then past both coins towards the
+# Through the start menu of sound.scene, then past both coins towards the
 # humming engine. Every sound is checked at the step it starts.
-# Hear it: lumel listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
-level sound.lvl
+# Hear it: lumel listen scenes/sound.scene --script scenes/sound-run.txt --out run.wav
+level sound.scene
 mode walk
 
 # The music and the engine start with the first step; the menu waits.

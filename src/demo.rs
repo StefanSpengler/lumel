@@ -1,15 +1,15 @@
 //! The built-in worlds and their cameras, used by the app and the tests: the
-//! small demo world (the level file `levels/demo.lvl`, built into the
+//! small demo world (the level file `scenes/demo.scene`, built into the
 //! program), the stress world (thousands of objects, made in code, to see
 //! how the renderers cope with a game-sized scene), and the textured world
 //! (the stress world with images, `textures.rs`, its four images made in
 //! code). `World` is what `--scene` picks; each world has its cameras
-//! (default, orbit) and `LOOK_AT`; the demo is `levels/demo.lvl`, built in
+//! (default, orbit) and `LOOK_AT`; the demo is `scenes/demo.scene`, built in
 //! with `include_str!` (`DEMO_LEVEL`).
 //!
 //! # How to change the demo world
 //!
-//! Edit `levels/demo.lvl` (then `format` it), and the cameras here
+//! Edit `scenes/demo.scene` (then `format` it), and the cameras here
 //! (`default_camera` must stay the level's start, `LOOK_AT`; `bench`'s orbit).
 //! `the_demo_level_builds_exactly_the_world_the_code_built` pins the old
 //! scene: change its `reference_demo` the same way. `tests/render.rs` expects
@@ -194,16 +194,16 @@ fn unit(n: u32, salt: u32) -> f32 {
 }
 
 /// The demo world as a level file, built into the program so it runs alone.
-pub const DEMO_LEVEL: &str = include_str!("../levels/demo.lvl");
+pub const DEMO_LEVEL: &str = include_str!("../scenes/demo.scene");
 
 /// The demo level, read from [`DEMO_LEVEL`]. A test keeps it free of problems.
 pub fn demo_level() -> Level {
     let (level, problems) = level::parse(DEMO_LEVEL);
-    assert!(problems.is_empty(), "levels/demo.lvl has problems: {problems:?}");
+    assert!(problems.is_empty(), "scenes/demo.scene has problems: {problems:?}");
     level
 }
 
-/// Builds the demo world from `levels/demo.lvl` (its comments describe the
+/// Builds the demo world from `scenes/demo.scene` (its comments describe the
 /// layout). `extra` is an optional loaded model, shown up front at
 /// (-1.4, 1.3, 2.4) just before the floor, which stays last.
 pub fn build_scene(extra: Option<Mesh>) -> Scene {

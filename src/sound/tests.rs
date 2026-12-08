@@ -179,8 +179,8 @@ fn checking_a_level_and_loading_its_sounds_decode_each_file_once() {
     let (dir, _) = setup("once");
     // A file no other test has: its first decode is this test's.
     std::fs::write(dir.join("coin.wav"), encode_wav(&vec![0.3125; 2222])).unwrap();
-    std::fs::write(dir.join("a.lvl"), LEVEL).unwrap();
-    let (level, problems) = crate::level::read(dir.join("a.lvl").to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("a.scene"), LEVEL).unwrap();
+    let (level, problems) = crate::level::read(dir.join("a.scene").to_str().unwrap()).unwrap();
     assert!(!problems.iter().any(|p| p.error), "{problems:?}");
     let mut sound = GameSound::new();
     sound.load(Some((&level, &dir)), &Ui::default());

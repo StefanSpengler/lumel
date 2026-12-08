@@ -94,7 +94,7 @@
 //!   `cargo test --release --lib mixer_speed -- --ignored --nocapture`
 //! - The real sound device (plays a quiet 0.5 s tone):
 //!   `cargo test --release --lib device_plays_a_tone -- --ignored --nocapture`
-//! - The example sounds in `levels/sounds/` are written by
+//! - The example sounds in `scenes/sounds/` are written by
 //!   `UPDATE_PICTURES=1 cargo test --release --test sound_files`.
 
 mod cues;

@@ -2,12 +2,12 @@
 //! (0 differing, no tolerance), over a made-up picture and over a rendered
 //! frame, at several sizes, wrapped, aligned, see-through, overlapping, cut
 //! by the picture's edge, and with a missing character. Uses the font the
-//! `font_file` test writes (`levels/fonts/strokes.ttf`).
+//! `font_file` test writes (`scenes/fonts/strokes.ttf`).
 
 use lumel::font::Font;
 use lumel::text::{self, Align, Glyphs, Layout, TextDraw};
 
-const FONT: &str = "levels/fonts/strokes.ttf";
+const FONT: &str = "scenes/fonts/strokes.ttf";
 const W: usize = 480;
 const H: usize = 270;
 

@@ -1,7 +1,7 @@
-# Finishes obby.lvl, walking: into the lava pool first (back to the start),
+# Finishes obby.scene, walking: into the lava pool first (back to the start),
 # then the whole course to the coin. About 19 seconds.
-# Try: lumel play levels/obby-run.txt --film film.png --trace trace.jsonl
-level obby.lvl
+# Try: lumel play scenes/obby-run.txt --film film.png --trace trace.jsonl
+level obby.scene
 mode walk
 wait 2
 expect on-ground

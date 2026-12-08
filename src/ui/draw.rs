@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_panel_joins_the_last_panels_only_when_it_misses_the_text_between() {
-        let font = text_adapter::Font::load("f", "levels/fonts/strokes.ttf".into());
+        let font = text_adapter::Font::load("f", "scenes/fonts/strokes.ttf".into());
         let blocks = text_adapter::Blocks::default();
         let text = |x, y| {
             let (layout, ink) = text_adapter::inked(&blocks, Some(&font), 20.0, "Hi");
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_panel_counts_as_touching_text_exactly_where_its_glyphs_can_draw() {
-        let font = text_adapter::Font::load("f", "levels/fonts/strokes.ttf".into());
+        let font = text_adapter::Font::load("f", "scenes/fonts/strokes.ttf".into());
         let gone = text_adapter::Font::load("g", "no/such.ttf".into());
         let blocks = text_adapter::Blocks::default();
         for (font, words) in [(&font, "Hi, Ågj 100%"), (&gone, "boxes")] {

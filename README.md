@@ -99,7 +99,7 @@ model file that can't be read), 2 = a wrong argument.
 
 A level is a plain text file that lists the objects of a world, one block
 per object and one setting per line. Lines starting with `#` are comments.
-This is part of `levels/coins.lvl`:
+This is part of `scenes/coins.scene`:
 
 ```
 lumel level 1
@@ -150,14 +150,14 @@ three sides and sticks to the object when it moves or spins. Models (`.obj`)
 use their own texture coordinates. A missing or broken image draws as a
 magenta and black checker and `check` names the file, so a level never
 crashes on a bad image. Saving a changed image while the window runs shows it
-right away. `levels/textured.lvl` shows each case:
+right away. `scenes/textured.scene` shows each case:
 
 ![Bricks on a cube and a pillar, wood on a ball, stone on a ring, blue tiles on the floor, and a magenta checker where an image is missing](docs/textured.png)
 
 ```
-cargo run --release -- check levels/coins.lvl     # every problem, with its line and a fix
-cargo run --release -- format my.lvl              # tidy it into the standard order
-cargo run --release -- --level levels/coins.lvl   # play it in the window
+cargo run --release -- check scenes/coins.scene     # every problem, with its line and a fix
+cargo run --release -- format my.scene              # tidy it into the standard order
+cargo run --release -- --level scenes/coins.scene   # play it in the window
 ```
 
 `check` exits with code 1 if the level has an error. `format` keeps your
@@ -197,7 +197,7 @@ objects marked `see-through`. Close to the camera the player's body is
 hidden (`fade-near`). Switch cameras with a part `trigger camera NAME`, a
 button `press camera NAME`, or `use-camera NAME` in a play script; look
 through one with `shot out.png --level L --camera NAME`.
-`levels/camera.lvl` has all four kinds on one walk.
+`scenes/camera.scene` has all four kinds on one walk.
 
 ### Building your own camera moves
 
@@ -229,7 +229,7 @@ it, and `play-track NAME` plays a track. A camera can also draw flat with
 `projection orthographic`, draw into part of the window with `viewport X Y
 WIDTH HEIGHT` (with `show on` it draws even when it isn't the live one, so
 you get split screens and minimaps), and skip objects with `hide LAYER`.
-`levels/camera-blocks.lvl` uses the bindings, offsets and tracks.
+`scenes/camera-blocks.scene` uses the bindings, offsets and tracks.
 
 ## Walking
 
@@ -249,14 +249,14 @@ are not. `solid off` makes an object one you walk through (a pressure
 plate), and `solid box` makes a ring or model collide as its box. A line
 `player walk` near the top of a level starts it walking.
 
-`levels/obby.lvl` is a short course to try it: steps, a ramp, a gap to
+`scenes/obby.scene` is a short course to try it: steps, a ramp, a gap to
 jump at a walk and a longer one that needs a run, a lift, a slanted wall to
 slide along, a spinning platform, lava and a coin behind a door.
-`levels/obby-run.txt` finishes it:
+`scenes/obby-run.txt` finishes it:
 
 ```
-cargo run --release -- --level levels/obby.lvl
-cargo run --release -- play levels/obby-run.txt --film film.png
+cargo run --release -- --level scenes/obby.scene
+cargo run --release -- play scenes/obby-run.txt --film film.png
 ```
 
 Play scripts can check walking too: `expect on-ground`, `expect in-air`,
@@ -284,7 +284,7 @@ every time. `gravity X Y Z` and `push NEWTONS` near the top of a level change
 the pull and how hard you push. While the game runs, rules and scripts can
 read and change a body's `velocity`, `mass`, `bounce` and `friction`, read
 whether it is `asleep` (resting), and get a `hit` event when two objects
-start touching. `levels/physics.lvl` has a stack, a ramp and two crates.
+start touching. `scenes/physics.scene` has a stack, a ramp and two crates.
 
 ## Rules
 
@@ -309,7 +309,7 @@ command), and per object `touched`, `left`, `collected`, `spawned`,
 property, `spawn TEMPLATE [at X Y Z | at NAME]`, `destroy NAME`, `attach
 NAME to PARENT`, `detach NAME`, `start`/`stop` a mover, `play-track`,
 `emit NAME`. `lumel help level` lists every property, and
-`levels/rules.lvl` uses each kind of line.
+`scenes/rules.scene` uses each kind of line.
 
 ## Scripts
 
@@ -352,9 +352,9 @@ window runs reloads it.
 
 `lumel check` checks a level's scripts with their file and line, `lumel help
 script` lists the whole language, and play scripts can `expect log "TEXT"`,
-`expect value NAME "TEXT"` and `expect no-errors`. `levels/playground.lvl`
+`expect value NAME "TEXT"` and `expect no-errors`. `scenes/playground.scene`
 is a small game made this way: push the crate onto the plate to open the
-gate, then take the gems. `levels/playground-run.txt` plays it through.
+gate, then take the gems. `scenes/playground-run.txt` plays it through.
 
 ## Sound
 
@@ -381,13 +381,13 @@ for as long as it is there. In UI files, buttons take `press-sound CUE` and
 The sound is part of the fixed step, so a run always sounds the same:
 
 ```
-cargo run --release -- listen levels/sound.lvl --script levels/sound-run.txt --out run.wav
+cargo run --release -- listen scenes/sound.scene --script scenes/sound-run.txt --out run.wav
 ```
 
 writes the run's sound to a WAV file and prints how loud it is. Play scripts
 check it with `expect sound CUE` (it started in this frame), `expect sound
 CUE within N` and `expect silent`. `--mute` (or `LUMEL_MUTE=1`) keeps the
-window quiet. `levels/sound.lvl` has music, a humming engine, coins that
+window quiet. `scenes/sound.scene` has music, a humming engine, coins that
 chime and a menu that clicks; its sounds are made in code by
 `tests/sound_files.rs`.
 
@@ -486,7 +486,7 @@ In a level with coins, buttons and spawners, `expect` lines check the world
 at that frame, and `play` exits with code 1 naming each one that failed:
 
 ```
-level coins.lvl
+level coins.scene
 hold W 120
 expect score 3
 expect gone coin 3
@@ -497,8 +497,8 @@ Also `expect at-start` (sent back by something deadly), and while walking
 `expect on-ground`, `expect in-air`, `expect near NAME R` (eyes within R metres of its real shape)
 and `expect standing-on NAME`. The JSON gives the
 final `score`, and `--trace` lists what happened at every frame
-(`"events":["collected coin 1"]`). `levels/coins-run.txt` collects every coin
-in `levels/coins.lvl`.
+(`"events":["collected coin 1"]`). `scenes/coins-run.txt` collects every coin
+in `scenes/coins.scene`.
 
 ### Did my change alter the picture? `diff` and picture tests
 

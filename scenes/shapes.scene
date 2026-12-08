@@ -1,5 +1,5 @@
 # A small level with one of each built-in shape on a checkered floor.
-# Try: lumel shot shapes.png --level levels/shapes.lvl
+# Try: lumel shot shapes.png --level scenes/shapes.scene
 lumel level 1
 start 0 3 8 0 -14
 

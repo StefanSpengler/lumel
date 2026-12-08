@@ -255,13 +255,13 @@ fn a_sized_body_collides_at_its_new_size_and_a_body_cannot_be_attached() {
 #[test]
 fn the_example_level_replays_to_the_same_bits() {
     let run = || {
-        let (level, _) = crate::level::read("levels/physics.lvl").unwrap();
-        let mut game = Game::from_level(&level, Path::new("levels")).unwrap();
+        let (level, _) = crate::level::read("scenes/physics.scene").unwrap();
+        let mut game = Game::from_level(&level, Path::new("scenes")).unwrap();
         let mut p = player(&game, false);
         steps(&mut game, &mut p, &Input::default(), 600);
         game.physics_hash()
     };
     let first = run();
     assert_eq!(first, run());
-    assert_eq!(first, 11312063119131982656, "the pinned hash of 10 s of levels/physics.lvl");
+    assert_eq!(first, 11312063119131982656, "the pinned hash of 10 s of scenes/physics.scene");
 }

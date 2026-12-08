@@ -1,5 +1,5 @@
 //! (ignored) What scripts cost the running world: microseconds per step of
-//! `levels/playground.lvl` standing still, of 200 objects each running an
+//! `scenes/playground.scene` standing still, of 200 objects each running an
 //! empty or a small `on_step` handler (reads `self.at`), and of the same 200
 //! objects with no script (the world's own cost). Median of 9 runs of 600
 //! steps each.
@@ -52,9 +52,9 @@ fn game_script_speed() {
     let handler = "local sum = 0\nfunction on_step()\n  sum = sum + self.at.y\n  if sum > 1000000 then\n    sum = 0\n  end\nend\n";
     std::fs::write(dir.join("small.script"), handler).unwrap();
     std::fs::write(dir.join("empty.script"), "function on_step()\nend\n").unwrap();
-    let playground = std::fs::read_to_string("levels/playground.lvl").unwrap();
+    let playground = std::fs::read_to_string("scenes/playground.scene").unwrap();
     let rows = [
-        ("playground.lvl, standing still", per_step(&playground, Path::new("levels"))),
+        ("playground.scene, standing still", per_step(&playground, Path::new("scenes"))),
         ("200 objects, no script", per_step(&boxes(200, ""), &dir)),
         ("200 objects, each an empty on_step", per_step(&boxes(200, "  script empty.script\n"), &dir)),
         ("200 objects, each a small on_step", per_step(&boxes(200, "  script small.script\n"), &dir)),

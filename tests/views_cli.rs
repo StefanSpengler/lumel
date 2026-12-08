@@ -48,7 +48,7 @@ impl Dir {
     fn new(name: &str, text: &str) -> (Dir, String) {
         let dir = std::env::temp_dir().join(format!("lumel_views_{}_{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("views.lvl");
+        let path = dir.join("views.scene");
         std::fs::write(&path, text).unwrap();
         (Dir(dir), path.to_str().unwrap().to_string())
     }
@@ -78,7 +78,7 @@ fn check_and_format_take_the_new_lines() {
     assert!(out.contains(r#""changed":false"#), "formatted once, the same again: {out}");
     let text = std::fs::read_to_string(&level).unwrap();
     assert!(text.contains("  viewport 0.75 0 0.25 0.5\n  show on\n  order 1\n  hide roof\n"), "{text}");
-    let broken = dir.path("broken.lvl");
+    let broken = dir.path("broken.scene");
     std::fs::write(&broken, LEVEL.replace("viewport 0.75 0 0.25 0.5", "viewport 0.75 0 0.5 0.5")).unwrap();
     let out = lumel(&["check", &broken]);
     let text = String::from_utf8_lossy(&out.stdout);
@@ -122,7 +122,7 @@ fn inspect_reports_each_view_its_layers_and_what_it_hides() {
 #[test]
 fn shot_draws_the_map_in_its_corner_on_both_renderers() {
     let (dir, level) = Dir::new("shot", LEVEL);
-    let without = dir.path("without.lvl");
+    let without = dir.path("without.scene");
     std::fs::write(&without, LEVEL.replace("  show on\n", "")).unwrap();
     for gpu in [false, true] {
         let shot = |level: &str, name: &str| {

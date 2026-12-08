@@ -66,7 +66,7 @@ fn sound_files_must_be_there_and_read() {
     let dir = folder("files");
     std::fs::write(dir.join("coin.wav"), crate::audio::encode_wav(&[0.0, 0.0, 0.5, 0.5])).unwrap();
     std::fs::write(dir.join("hum.qoa"), b"qoaf broken").unwrap();
-    let path = dir.join("a.lvl");
+    let path = dir.join("a.scene");
     std::fs::write(&path, LEVEL).unwrap();
     let (_, problems) = read(path.to_str().unwrap()).unwrap();
     let got: Vec<_> = problems.iter().map(|p| (p.line, p.kind)).collect();

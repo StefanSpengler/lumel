@@ -1,4 +1,4 @@
-# The start menu, its options and the pause menu of levels/menu.lvl.
+# The start menu, its options and the pause menu of scenes/menu.scene.
 # Every screen is at least 720 wide, so the panel keeps its size between screens,
 # and grows past that with its text (the text-size setting goes up to 200%).
 lumel ui 1

@@ -1,4 +1,4 @@
-# The HUD of levels/playground.lvl: values its script sets with set_value.
+# The HUD of scenes/playground.scene: values its script sets with set_value.
 lumel ui 1
 font body fonts/strokes.ttf
 

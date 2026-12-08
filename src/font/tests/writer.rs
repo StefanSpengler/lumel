@@ -3,7 +3,7 @@
 //! 12, loca short or long, glyf simple and composite, kern format 0, GPOS
 //! pair kerning formats 1 and 2, optionally inside an extension lookup).
 //! Independent of the reader, so a round trip tests both. Also used by
-//! `tests/text.rs` (through `#[path]`) to write the fonts in `levels/fonts/`.
+//! `tests/text.rs` (through `#[path]`) to write the fonts in `scenes/fonts/`.
 
 #![allow(dead_code)]
 

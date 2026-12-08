@@ -30,7 +30,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "pause" => "pause on or pause off",
         "back" | "press" => {
             "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
-                             level FILE.lvl, text-size N|+N|-N, camera NAME, sensitivity DEGREES, \
+                             level FILE.scene, text-size N|+N|-N, camera NAME, sensitivity DEGREES, \
                              invert-y on|off, play CUE or volume BUS N|+N|-N"
         }
         "layout" => "layout column or layout row",
@@ -227,7 +227,7 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         "restart" => alone(Action::Restart),
         "quit" => alone(Action::Quit),
         "level" if !rest.is_empty() => Ok(Action::Level(rest.join(" "))),
-        "level" => Err(bad("syntax", "level needs a level file", "write it as level FILE.lvl")),
+        "level" => Err(bad("syntax", "level needs a level file", "write it as level FILE.scene")),
         "text-size" => {
             let [n] = rest else {
                 return Err(bad("syntax", "text-size needs a percent", "write it as text-size 150, +25 or -25"));

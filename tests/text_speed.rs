@@ -1,6 +1,6 @@
 //! (ignored) How long loading a font and baking its atlas take: parse the
 //! font file, then bake printable ASCII (95 characters) at 18, 32 and 64 px,
-//! median and spread of 9 runs each. The font is `levels/fonts/strokes.ttf`,
+//! median and spread of 9 runs each. The font is `scenes/fonts/strokes.ttf`,
 //! or the file in `LUMEL_SPEED_FONT`.
 //! `cargo test --release --test text_speed -- --ignored --nocapture`
 
@@ -16,7 +16,7 @@ fn median_and_spread(mut ms: Vec<f64>) -> (f64, f64, f64) {
 #[test]
 #[ignore]
 fn font_parse_and_atlas_bake_times() {
-    let path = std::env::var("LUMEL_SPEED_FONT").unwrap_or("levels/fonts/strokes.ttf".into());
+    let path = std::env::var("LUMEL_SPEED_FONT").unwrap_or("scenes/fonts/strokes.ttf".into());
     let bytes = std::fs::read(&path).unwrap();
     let runs = |f: &mut dyn FnMut()| {
         (0..9)

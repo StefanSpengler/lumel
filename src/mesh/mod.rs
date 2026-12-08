@@ -27,7 +27,7 @@
 //!    words in `shape` (`level/values.rs`) and `shape_text`
 //!    (`level/write.rs`), its mesh in `mesh` (`level/build.rs`), a line in
 //!    the format doc at the top of `level/mod.rs` and in `level/help.rs`.
-//! 4. To show it, add an object to `levels/demo.lvl` above the floor (its top
+//! 4. To show it, add an object to `scenes/demo.scene` above the floor (its top
 //!    comment says where the open floor is), or to a level of your own.
 //! 5. Verify, then `shot out.png --frame name` and look. Adding an object to
 //!    the demo changes the reference pictures: look at the new ones, then

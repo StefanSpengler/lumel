@@ -91,11 +91,11 @@ fn check_warns_once_per_image_that_cant_be_used_and_the_level_still_loads() {
     folder.write("good.png", &image([9, 9, 9, 255]));
     folder.write("broken.png", b"this is not a picture");
     folder.write(
-        "level.lvl",
+        "level.scene",
         b"lumel level 1\nobject a\n  shape box\n  texture good.png\nobject b\n  shape box\n  texture gone.png\n\
           object c\n  shape box\n  texture broken.png\nobject d\n  shape box\n  texture gone.png\n",
     );
-    let (_, problems) = read(folder.0.join("level.lvl").to_str().unwrap()).unwrap();
+    let (_, problems) = read(folder.0.join("level.scene").to_str().unwrap()).unwrap();
     let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(found, [(7, "missing_texture", false), (10, "missing_texture", false)], "{problems:?}");
     assert!(problems[0].what.contains("texture 'gone.png' can't be used (can't read it"), "{}", problems[0].what);
@@ -113,8 +113,8 @@ fn check_warns_about_an_image_size_past_the_cards_arrays() {
         folder.write(&format!("w{w:02}.png"), &encode_rgba(w, 2, &vec![[9, 9, 9, 255]; (w * 2) as usize]));
         text += &format!("object o{w}\n  shape box\n  texture w{w:02}.png\n");
     }
-    folder.write("level.lvl", text.as_bytes());
-    let (_, problems) = read(folder.0.join("level.lvl").to_str().unwrap()).unwrap();
+    folder.write("level.scene", text.as_bytes());
+    let (_, problems) = read(folder.0.join("level.scene").to_str().unwrap()).unwrap();
     let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
     assert_eq!(found, [(52, "too_many_texture_sizes", false)], "the 17th size, on its texture line: {problems:?}");
     assert!(problems[0].what.contains("'w17.png'") && problems[0].what.contains("16"), "{}", problems[0]);

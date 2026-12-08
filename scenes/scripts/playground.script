@@ -1,4 +1,4 @@
--- The playground's rules (levels/playground.lvl): it keeps the points,
+-- The playground's rules (scenes/playground.scene): it keeps the points,
 -- puts gems behind the gate, counts the time down and says when the gate
 -- opens. Everything it shows goes through set_value, which the HUD
 -- (playground.ui) shows as {gems}, {points} and {seconds}.

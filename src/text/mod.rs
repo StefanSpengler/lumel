@@ -15,7 +15,7 @@
 //!
 //! The engine ships no font: a game loads its own `.ttf` (`Font::load(path)`,
 //! `Font::parse(bytes)`), as many as it likes; `Font::id` (FNV-1a of the
-//! bytes) keys caches. Pictures and tests use `levels/fonts/strokes.ttf`,
+//! bytes) keys caches. Pictures and tests use `scenes/fonts/strokes.ttf`,
 //! made in code by `tests/font_file.rs`.
 //!
 //! - **Lay out**: `layout(&font, px, text, max_width, align)` -> [`Layout`]
@@ -55,7 +55,7 @@
 //! ```no_run
 //! use lumel::font::Font;
 //! use lumel::text::{self, Align, Glyphs, TextDraw};
-//! let font = Font::load("levels/fonts/strokes.ttf").unwrap();
+//! let font = Font::load("scenes/fonts/strokes.ttf").unwrap();
 //! let block = text::layout(&font, 32.0, "Score: 3", None, Align::Left);
 //! let (w, h) = block.size();
 //! let mut glyphs = Glyphs::default();

@@ -322,7 +322,7 @@ fn a_level_builds_its_scene_and_cameras() {
 
 #[test]
 fn reading_names_the_file_and_every_error() {
-    let path = std::env::temp_dir().join(format!("lumel_level_read_{}.lvl", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lumel_level_read_{}.scene", std::process::id()));
     std::fs::write(&path, "lumel level 1\nobject a\n  shape cone\n  glow 1\nobject b\n").unwrap();
     let name = path.to_str().unwrap();
     let (_, problems) = read(name).unwrap();
@@ -334,15 +334,15 @@ fn reading_names_the_file_and_every_error() {
     let warnings: Vec<Problem> = problems.iter().filter(|p| !p.error).cloned().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(errors(name, &warnings), None);
-    assert!(read("does-not-exist.lvl").unwrap_err().contains("can't read level"));
+    assert!(read("does-not-exist.scene").unwrap_err().contains("can't read level"));
 }
 
 #[test]
 fn every_level_in_the_repo_formats_to_the_same_bytes() {
     let mut count = 0;
-    for entry in std::fs::read_dir("levels").unwrap() {
+    for entry in std::fs::read_dir("scenes").unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "lvl") {
+        if path.extension().is_some_and(|e| e == "scene") {
             // As stored in git: a Windows checkout may turn line ends into CRLF.
             let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             let (level, problems) = parse(&text);
@@ -407,7 +407,7 @@ fn what_each_object_collides_as() {
 
 /// The problems `read` finds in `text`, saved as a level file.
 fn read_problems(text: &str, tag: &str) -> Vec<(usize, &'static str)> {
-    let path = std::env::temp_dir().join(format!("lumel_walk_{tag}_{}.lvl", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lumel_walk_{tag}_{}.scene", std::process::id()));
     std::fs::write(&path, text).unwrap();
     let (_, problems) = read(path.to_str().unwrap()).unwrap();
     std::fs::remove_file(&path).ok();

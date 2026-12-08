@@ -10,7 +10,7 @@ fn lumel(args: &[&str]) -> std::process::Output {
 
 #[test]
 fn the_example_scripts_check_clean() {
-    let dir = std::fs::read_dir("levels/scripts").unwrap();
+    let dir = std::fs::read_dir("scenes/scripts").unwrap();
     let mut count = 0;
     for entry in dir {
         let path = entry.unwrap().path();
@@ -24,12 +24,12 @@ fn the_example_scripts_check_clean() {
         assert!(stdout.contains(r#""ok":true"#) && stdout.matches(r#""kind""#).count() == rest, "{path}: {stdout}");
         count += 1;
     }
-    assert!(count >= 3, "levels/scripts holds the examples");
+    assert!(count >= 3, "scenes/scripts holds the examples");
 }
 
 #[test]
 fn check_on_a_play_script_says_so_in_one_line() {
-    let out = lumel(&["check", "levels/playground-run.txt"]);
+    let out = lumel(&["check", "scenes/playground-run.txt"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("is not a level, UI file or script") && stderr.contains("lumel play"), "{stderr}");
@@ -46,8 +46,8 @@ fn a_ui_value_no_script_of_the_level_sets_is_an_error_in_the_level_check() {
     )
     .unwrap();
     std::fs::write(dir.join("a.script"), "set_value(\"lives\", 3)\n").unwrap();
-    std::fs::write(dir.join("t.lvl"), "lumel level 1\nui hud.ui\nscript a.script\n").unwrap();
-    let out = lumel(&["check", dir.join("t.lvl").to_str().unwrap()]);
+    std::fs::write(dir.join("t.scene"), "lumel level 1\nui hud.ui\nscript a.script\n").unwrap();
+    let out = lumel(&["check", dir.join("t.scene").to_str().unwrap()]);
     std::fs::remove_dir_all(&dir).ok();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stdout}");
@@ -58,7 +58,7 @@ fn a_ui_value_no_script_of_the_level_sets_is_an_error_in_the_level_check() {
 
 #[test]
 fn a_level_check_knows_the_events_its_scripts_send_each_other() {
-    let out = lumel(&["check", "levels/playground.lvl"]);
+    let out = lumel(&["check", "scenes/playground.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success() && stdout.contains(r#""problems":[]"#), "{stdout}");
     let dir = std::env::temp_dir().join(format!("lumel_{}_events", std::process::id()));
@@ -70,8 +70,8 @@ fn a_level_check_knows_the_events_its_scripts_send_each_other() {
     .unwrap();
     std::fs::write(dir.join("b.script"), "function on_start()\n  emit(\"ping\")\nend\n").unwrap();
     let level = "lumel level 1\nscript a.script\non start emit pong\nobject b\n  shape box\n  script b.script\n";
-    std::fs::write(dir.join("t.lvl"), level).unwrap();
-    let out = lumel(&["check", dir.join("t.lvl").to_str().unwrap()]);
+    std::fs::write(dir.join("t.scene"), level).unwrap();
+    let out = lumel(&["check", dir.join("t.scene").to_str().unwrap()]);
     std::fs::remove_dir_all(&dir).ok();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("no event called nobody") && !stdout.contains("no event called p"), "{stdout}");

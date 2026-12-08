@@ -1,4 +1,4 @@
-//! (ignored) Where a UI frame's time goes, on menu.lvl's menu and HUD at
+//! (ignored) Where a UI frame's time goes, on menu.scene's menu and HUD at
 //! 1280x720: layout, building the frame, drawing it on the CPU. Median of 9
 //! runs of 200 frames each. `cargo test --release --test ui_speed -- --ignored --nocapture`
 
@@ -14,7 +14,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 #[test]
 #[ignore]
 fn ui_frame_times() {
-    let ui = Ui::read(&["levels/menu.ui".to_string(), "levels/hud.ui".to_string()]).unwrap();
+    let ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
     let mut state = UiState::start(&ui);
     state.show(&ui, ui.screen("hud").unwrap());
     let size = (1280, 720);

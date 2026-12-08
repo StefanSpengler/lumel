@@ -202,7 +202,7 @@ fn printing_functions_and_text_nesting() {
     assert_eq!(run(src), "function f [\"a\", function f] {x = vec(1, 2, 3)}");
 }
 
-/// Runs an example from levels/scripts for `steps` steps, attached to `me`,
+/// Runs an example from scenes/scripts for `steps` steps, attached to `me`,
 /// with `events` (step, event, object name) along the way; the log.
 fn play(source: &str, me: Option<&str>, steps: u64, events: &[(u64, &str, &str)]) -> String {
     let mut w = world();
@@ -228,7 +228,7 @@ fn play(source: &str, me: Option<&str>, steps: u64, events: &[(u64, &str, &str)]
 #[test]
 fn the_example_scripts_run() {
     let door = play(
-        include_str!("../../../levels/scripts/door.script"),
+        include_str!("../../../scenes/scripts/door.script"),
         Some("door"),
         400,
         &[(20, "touched", "door"), (30, "touched", "door")],
@@ -244,12 +244,12 @@ fn the_example_scripts_run() {
     );
 
     let touches: Vec<(u64, &str, &str)> = (1..=10).map(|i| (i * 7, "collected", "coin")).collect();
-    let coins = play(include_str!("../../../levels/scripts/coins.script"), None, 600, &touches);
+    let coins = play(include_str!("../../../scenes/scripts/coins.script"), None, 600, &touches);
     assert!(coins.starts_with("coins: 1 of 10\ncoins: 2 of 10"), "{coins}");
     assert!(coins.contains("coins: 10 of 10\n> set exit.visible = true over 0 linear\n> emit all_coins()"), "{coins}");
     assert_eq!(coins.matches("> spawn coin").count(), 2, "a coin every 300 steps: {coins}");
 
-    let circler = play(include_str!("../../../levels/scripts/circler.script"), Some("door"), 3, &[]);
+    let circler = play(include_str!("../../../scenes/scripts/circler.script"), Some("door"), 3, &[]);
     // Space is held, so it turns 0.04 radians a step: 3 cos(0.04) = 2.9976...
     assert!(circler.starts_with("> set door.at = vec(2.9976003199829337, 0, 0.11996800255990248)"), "{circler}");
     assert_eq!(circler.lines().count(), 6, "at and turn each step: {circler}");

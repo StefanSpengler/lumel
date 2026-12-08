@@ -369,7 +369,7 @@ fn bad_arguments_exit_with_code_2_and_show_usage() {
 #[test]
 fn help_prints_each_file_format() {
     for (topic, first, line) in [
-        ("level", "Level files (.lvl)", "spawner SECONDS MAX NAME"),
+        ("level", "Level files (.scene)", "spawner SECONDS MAX NAME"),
         ("ui", "UI files (.ui)", "press ACTION"),
         ("play", "Play scripts (lumel play)", "expect CHECK"),
     ] {
@@ -411,7 +411,7 @@ const BROKEN_LEVEL: &str = "lumel level 1\nobject a\n  shape cone\n  glow 1\n  s
 #[test]
 fn check_lists_every_problem_of_a_level_and_exits_1_on_errors() {
     let dir = TempDir::new("check");
-    let out = lumel(&["check", &dir.file("broken.lvl", BROKEN_LEVEL)]);
+    let out = lumel(&["check", &dir.file("broken.scene", BROKEN_LEVEL)]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
@@ -424,19 +424,19 @@ fn check_lists_every_problem_of_a_level_and_exits_1_on_errors() {
     assert!(stdout.contains(r#""line":10,"kind":"does_nothing","error":false"#), "{stdout}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("line 4: unknown property 'glow'"));
 
-    for level in ["levels/demo.lvl", "levels/shapes.lvl"] {
+    for level in ["scenes/demo.scene", "scenes/shapes.scene"] {
         let out = lumel(&["check", level]);
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(out.status.success() && stdout.contains(r#""ok":true"#) && stdout.contains(r#""problems":[]"#));
     }
-    assert_eq!(lumel(&["check", "no-such.lvl"]).status.code(), Some(1));
+    assert_eq!(lumel(&["check", "no-such.scene"]).status.code(), Some(1));
 }
 
 #[test]
 fn format_saves_a_level_in_the_fixed_order_and_refuses_a_broken_one() {
     let dir = TempDir::new("format");
     let messy = "# a box\nlumel level 1\nobject box   # mine\n  color 1 0 0\n\n\n  shape box\n  at 0.10 1 0\n";
-    let path = dir.file("messy.lvl", messy);
+    let path = dir.file("messy.scene", messy);
     let out = lumel(&["format", &path]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -447,7 +447,7 @@ fn format_saves_a_level_in_the_fixed_order_and_refuses_a_broken_one() {
     let again = String::from_utf8(lumel(&["format", &path]).stdout).unwrap();
     assert!(again.contains(r#""changed":false"#), "{again}");
 
-    let broken = dir.file("broken.lvl", BROKEN_LEVEL);
+    let broken = dir.file("broken.scene", BROKEN_LEVEL);
     let out = lumel(&["format", &broken]);
     assert_eq!((out.status.code(), out.stdout.len()), (Some(1), 0));
     assert!(String::from_utf8_lossy(&out.stderr).contains("line 3: unknown shape"));
@@ -457,7 +457,7 @@ fn format_saves_a_level_in_the_fixed_order_and_refuses_a_broken_one() {
 #[test]
 fn the_built_in_demo_and_its_level_file_draw_the_same_picture() {
     let (built_in, from_file) = (TempFile::new("built_in.png"), TempFile::new("from_file.png"));
-    for (file, extra) in [(&built_in, &[][..]), (&from_file, &["--level", "levels/demo.lvl"][..])] {
+    for (file, extra) in [(&built_in, &[][..]), (&from_file, &["--level", "scenes/demo.scene"][..])] {
         let out = lumel(&[&["shot", file.path(), "--size", "160x90", "--threads", "2"], extra].concat());
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(json_keys(&String::from_utf8(out.stdout).unwrap()), SHOT_KEYS);
@@ -467,7 +467,7 @@ fn the_built_in_demo_and_its_level_file_draw_the_same_picture() {
 
 #[test]
 fn every_world_command_takes_a_level() {
-    let level = ["--level", "levels/shapes.lvl"];
+    let level = ["--level", "scenes/shapes.scene"];
     let out = lumel(&[&["bench", "--frames", "2", "--size", "64x36"][..], &level].concat());
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
@@ -482,28 +482,28 @@ fn every_world_command_takes_a_level() {
     let out = lumel(&[&["doctor"][..], &level].concat());
     assert!(String::from_utf8(out.stdout).unwrap().contains(r#""problems":0,"warnings":[]"#));
     let shot = TempFile::new("pebble.png");
-    let out = lumel(&["shot", shot.path(), "--level", "levels/shapes.lvl", "--frame", "pebble", "--size", "32x18"]);
+    let out = lumel(&["shot", shot.path(), "--level", "scenes/shapes.scene", "--frame", "pebble", "--size", "32x18"]);
     assert!(out.status.success(), "--frame finds a level's objects: {}", String::from_utf8_lossy(&out.stderr));
 
-    for args in [&["shot", "x.png", "--level", "a.lvl", "--scene", "demo"][..], &["--level", "a.lvl", "--obj", "m.obj"]]
+    for args in [&["shot", "x.png", "--level", "a.scene", "--scene", "demo"][..], &["--level", "a.scene", "--obj", "m.obj"]]
     {
         assert_eq!(lumel(args).status.code(), Some(2), "{args:?}");
     }
-    let out = lumel(&["shot", "x.png", "--level", "no-such.lvl"]);
+    let out = lumel(&["shot", "x.png", "--level", "no-such.scene"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("can't read level no-such.lvl"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't read level no-such.scene"));
 }
 
 #[test]
 fn doctor_lists_a_levels_problems_and_a_broken_level_stops_every_command() {
     let dir = TempDir::new("doctor");
-    let warned = dir.file("warned.lvl", "lumel level 1\nobject box\n  shape box\nobject marker\n  at 1 1 1\n");
+    let warned = dir.file("warned.scene", "lumel level 1\nobject box\n  shape box\nobject marker\n  at 1 1 1\n");
     let out = lumel(&["doctor", "--level", &warned]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success(), "a warning doesn't stop it");
     assert!(stdout.contains(r#"{"kind":"does_nothing","object":null,"name":null,"problem":"line 4: "#), "{stdout}");
 
-    let broken = dir.file("broken.lvl", BROKEN_LEVEL);
+    let broken = dir.file("broken.scene", BROKEN_LEVEL);
     let out = lumel(&["doctor", "--level", &broken]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -513,7 +513,7 @@ fn doctor_lists_a_levels_problems_and_a_broken_level_stops_every_command() {
     let out = lumel(&["shot", "x.png", "--level", &broken]);
     assert_eq!((out.status.code(), out.stdout.len()), (Some(1), 0));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("broken.lvl line 3: unknown shape 'cone' (fix: "), "{stderr}");
+    assert!(stderr.contains("broken.scene line 3: unknown shape 'cone' (fix: "), "{stderr}");
 }
 
 #[test]
@@ -521,28 +521,28 @@ fn a_levels_model_paths_are_relative_to_the_level_file() {
     let dir = TempDir::new("model");
     // The level sits next to its models folder, far from the folder the command runs in.
     dir.file("rooms/models/tri.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
-    let level = dir.file("rooms/with model.lvl", "lumel level 1\nobject tri\n  shape model models/tri.obj\n");
+    let level = dir.file("rooms/with model.scene", "lumel level 1\nobject tri\n  shape model models/tri.obj\n");
     let out = lumel(&["inspect", "--size", "64x36", "--level", &level]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8(out.stdout).unwrap().contains(r#""name":"tri""#));
 
-    let missing = dir.file("missing.lvl", "lumel level 1\nobject tri\n  shape model nope.obj\n");
+    let missing = dir.file("missing.scene", "lumel level 1\nobject tri\n  shape model nope.obj\n");
     let out = lumel(&["inspect", "--level", &missing]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("missing.lvl line 3: can't read"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing.scene line 3: can't read"));
 }
 
 #[test]
 fn play_replays_a_script_in_the_level_it_names() {
     let dir = TempDir::new("play_level");
-    let copy = dir.file("levels/shapes.lvl", &std::fs::read_to_string("levels/shapes.lvl").unwrap());
+    let copy = dir.file("scenes/shapes.scene", &std::fs::read_to_string("scenes/shapes.scene").unwrap());
     let trace_of = |script: &str, extra: &[&str]| {
         let trace = dir.0.join("trace.jsonl");
         let out = lumel(&[&["play", script, "--trace", trace.to_str().unwrap()], extra].concat());
         assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
         std::fs::read_to_string(trace).unwrap()
     };
-    let script = dir.file("run.txt", "level levels/shapes.lvl\nhold W 20\n");
+    let script = dir.file("run.txt", "level scenes/shapes.scene\nhold W 20\n");
     let in_level = trace_of(&script, &[]);
     assert!(in_level.lines().next().unwrap().contains(r#""camera":[0.00,3.00,8.00]"#), "{in_level}");
     let plain = dir.file("plain.txt", "hold W 20\n");
@@ -551,7 +551,7 @@ fn play_replays_a_script_in_the_level_it_names() {
 
     let script = script.as_str();
     for (args, wanted) in [
-        (["play", script, "--level", "levels/demo.lvl"], "--level levels/demo.lvl doesn't match"),
+        (["play", script, "--level", "scenes/demo.scene"], "--level scenes/demo.scene doesn't match"),
         (["play", script, "--scene", "demo"], "--scene demo doesn't match"),
     ] {
         let out = lumel(&args);
@@ -569,7 +569,7 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
     let mut traces = Vec::new();
     for run in 0..2 {
         let trace = TempFile::new(&format!("coins{run}.jsonl"));
-        let out = lumel(&["play", "levels/coins-run.txt", "--trace", trace.path()]);
+        let out = lumel(&["play", "scenes/coins-run.txt", "--trace", trace.path()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(stdout.contains(r#""frames":600,"#), "{stdout}");
@@ -586,31 +586,31 @@ fn the_coins_run_collects_every_coin_and_runs_the_same_twice() {
 
 #[test]
 fn the_physics_run_pushes_one_crate_and_not_the_other_and_inspect_lists_bodies() {
-    let out = lumel(&["check", "levels/physics.lvl"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "physics.lvl checks clean");
-    let out = lumel(&["play", "levels/physics-run.txt"]);
+    let out = lumel(&["check", "scenes/physics.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "physics.scene checks clean");
+    let out = lumel(&["play", "scenes/physics-run.txt"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""end":[3.75,1.60,5.95]"#), "stopped by the heavy crate: {stdout}");
     assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":4,"expects_failed":0"#), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/physics.lvl"]);
+    let out = lumel(&["inspect", "--level", "scenes/physics.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     let light = r#"{"name":"crate light","position":[0.00,0.40,5.00],"velocity":[0.00,0.00,0.00],"asleep":false}"#;
     assert!(stdout.contains(r#""bodies":[{"name":"stack 1""#) && stdout.contains(light), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/obby.lvl"]);
+    let out = lumel(&["inspect", "--level", "scenes/obby.scene"]);
     assert!(!String::from_utf8(out.stdout).unwrap().contains("bodies"), "no bodies, no key");
 }
 
 #[test]
 fn the_playground_run_opens_the_gate_takes_every_gem_and_inspect_shows_the_scripts() {
-    let out = lumel(&["check", "levels/playground.lvl"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "playground.lvl checks clean");
-    let out = lumel(&["play", "levels/playground-run.txt"]);
+    let out = lumel(&["check", "scenes/playground.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "playground.scene checks clean");
+    let out = lumel(&["play", "scenes/playground-run.txt"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""frames":376"#) && stdout.contains(r#""end":[-2.22,1.60,-16.01]"#), "{stdout}");
     assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":21,"expects_failed":0"#), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/playground.lvl"]);
+    let out = lumel(&["inspect", "--level", "scenes/playground.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     let files = r#""files":["scripts/playground.script","scripts/plate.script","scripts/gem.script"]"#;
     let values = r#""values":{"gems":"0","points":"0","seconds":"90"}"#;
@@ -620,9 +620,9 @@ fn the_playground_run_opens_the_gate_takes_every_gem_and_inspect_shows_the_scrip
 
 #[test]
 fn the_obby_run_finishes_the_walking_course_with_no_problems() {
-    let out = lumel(&["check", "levels/obby.lvl"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "obby.lvl checks clean");
-    let out = lumel(&["play", "levels/obby-run.txt"]);
+    let out = lumel(&["check", "scenes/obby.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "obby.scene checks clean");
+    let out = lumel(&["play", "scenes/obby-run.txt"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(
@@ -633,9 +633,9 @@ fn the_obby_run_finishes_the_walking_course_with_no_problems() {
 
 #[test]
 fn the_menu_run_goes_through_every_screen_the_same_twice() {
-    let out = lumel(&["check", "levels/menu.lvl"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "menu.lvl checks clean");
-    for file in ["levels/menu.ui", "levels/hud.ui"] {
+    let out = lumel(&["check", "scenes/menu.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "menu.scene checks clean");
+    for file in ["scenes/menu.ui", "scenes/hud.ui"] {
         let out = lumel(&["check", file]);
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && stdout.contains(r#""errors":0"#), "{file}: {stdout}");
@@ -644,7 +644,7 @@ fn the_menu_run_goes_through_every_screen_the_same_twice() {
     let mut traces = Vec::new();
     for run in 0..2 {
         let trace = TempFile::new(&format!("menu{run}.jsonl"));
-        let out = lumel(&["play", "levels/menu-run.txt", "--trace", trace.path()]);
+        let out = lumel(&["play", "scenes/menu-run.txt", "--trace", trace.path()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(stdout.contains(r#""frames":292,"#), "{stdout}");
@@ -664,12 +664,12 @@ fn the_menu_run_goes_through_every_screen_the_same_twice() {
 
 #[test]
 fn the_camera_run_switches_every_camera_the_same_twice() {
-    let out = lumel(&["check", "levels/camera.lvl"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.lvl checks clean");
+    let out = lumel(&["check", "scenes/camera.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.scene checks clean");
     let mut traces = Vec::new();
     for run in 0..2 {
         let trace = TempFile::new(&format!("camera{run}.jsonl"));
-        let out = lumel(&["play", "levels/camera-run.txt", "--trace", trace.path()]);
+        let out = lumel(&["play", "scenes/camera-run.txt", "--trace", trace.path()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(
@@ -687,29 +687,29 @@ fn the_camera_run_switches_every_camera_the_same_twice() {
 
 #[test]
 fn the_camera_blocks_run_plays_its_track_and_bindings_the_same_twice() {
-    let out = lumel(&["check", "levels/camera-blocks.lvl"]);
+    let out = lumel(&["check", "scenes/camera-blocks.scene"]);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#),
-        "camera-blocks.lvl checks clean"
+        "camera-blocks.scene checks clean"
     );
     let mut traces = Vec::new();
     for run in 0..2 {
         let trace = TempFile::new(&format!("blocks{run}.jsonl"));
-        let out = lumel(&["play", "levels/camera-blocks-run.txt", "--trace", trace.path()]);
+        let out = lumel(&["play", "scenes/camera-blocks-run.txt", "--trace", trace.path()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":14,"expects_failed":0"#), "{stdout}");
         traces.push(std::fs::read_to_string(&trace.0).unwrap());
     }
     assert!(traces[0] == traces[1], "the blocks run twice gives the same trace");
-    let out = lumel(&["inspect", "--level", "levels/camera-blocks.lvl", "--size", "320x180", "--camera", "ride"]);
+    let out = lumel(&["inspect", "--level", "scenes/camera-blocks.scene", "--size", "320x180", "--camera", "ride"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""turn_with":true"#) && stdout.contains(r#""tracks":["#), "{stdout}");
 }
 
 #[test]
 fn inspect_and_shot_look_through_a_levels_cameras() {
-    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--size", "320x180"]);
+    let out = lumel(&["inspect", "--level", "scenes/camera.scene", "--size", "320x180"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let live = stdout.split(r#","live_camera":"#).nth(1).expect("the live camera comes last");
@@ -717,13 +717,13 @@ fn inspect_and_shot_look_through_a_levels_cameras() {
     assert_eq!(json_keys(live), [&keys[..], &["target_visible", "body_hidden"]].concat());
     assert!(live.starts_with(r#"{"name":"follow","mode":"orbit","position":[0.50,2.64,13.86]"#), "{live}");
     assert!(stdout.contains(r#""camera":[0.50,2.64,13.86]"#) && stdout.contains(r#""name":"player""#), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--size", "320x180", "--camera", "room"]);
+    let out = lumel(&["inspect", "--level", "scenes/camera.scene", "--size", "320x180", "--camera", "room"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(r#""camera":[-5.40,3.60,-8.60]"#) && stdout.contains(r#""mode":"fixed""#), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/camera.lvl", "--camera", "nowhere"]);
+    let out = lumel(&["inspect", "--level", "scenes/camera.scene", "--camera", "nowhere"]);
     assert_eq!(out.status.code(), Some(2), "an unknown camera is a bad argument");
     assert!(String::from_utf8_lossy(&out.stderr).contains("there is no camera called 'nowhere'"));
-    let out = lumel(&["inspect", "--level", "levels/demo.lvl", "--size", "320x180"]);
+    let out = lumel(&["inspect", "--level", "scenes/demo.scene", "--size", "320x180"]);
     assert!(
         !String::from_utf8_lossy(&out.stdout).contains("live_camera"),
         "levels without cameras print what they did"
@@ -733,7 +733,7 @@ fn inspect_and_shot_look_through_a_levels_cameras() {
 #[test]
 fn the_space_that_presses_play_or_resume_does_not_also_jump() {
     let dir = TempDir::new("menuspace");
-    let level = format!("{}/levels/menu.lvl", env!("CARGO_MANIFEST_DIR"));
+    let level = format!("{}/scenes/menu.scene", env!("CARGO_MANIFEST_DIR"));
     // Space on Play, held on for 6 steps; then Escape, Space on Resume, held on.
     let run = format!(
         "level {level}\nmode walk\nwait 2\npress space\nhold Space 6\nexpect on-ground\nwait 2\npress escape\n\
@@ -748,13 +748,13 @@ fn the_space_that_presses_play_or_resume_does_not_also_jump() {
 
 #[test]
 fn inspect_lists_the_ui_tree_last_and_show_opens_a_screen() {
-    let out = lumel(&["inspect", "--level", "levels/menu.lvl", "--show", "pause"]);
+    let out = lumel(&["inspect", "--level", "scenes/menu.scene", "--show", "pause"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.trim_end().ends_with("]}") && stdout.contains(r#","ui":["#), "{stdout}");
     assert!(stdout.contains(r#""path":"pause/resume","kind":"button""#), "{stdout}");
     assert!(stdout.contains(r#""focused":true"#), "{stdout}");
-    let out = lumel(&["inspect", "--level", "levels/demo.lvl"]);
+    let out = lumel(&["inspect", "--level", "scenes/demo.scene"]);
     assert!(!String::from_utf8_lossy(&out.stdout).contains(r#""ui""#), "levels without UI print what they did");
 }
 
@@ -789,9 +789,9 @@ fn a_walk_level_walks_and_its_expect_lines_check_the_body() {
     let level = "lumel level 1\nstart 0 1.601 4 0 0\nplayer walk\nobject floor\n  shape box\n  at 0 -0.5 0\n  \
                  size 20 1 20\nobject block\n  shape box\n  at 0 0.5 -3\n  size 4 1 4\nobject coin\n  shape box\n  \
                  at 0 0.2 0\n  size 0.3\n  collectible\n";
-    dir.file("walk.lvl", level);
+    dir.file("walk.scene", level);
     // No mode line: the level's `player walk` decides. Walk into the block, jump onto it.
-    let run = "level walk.lvl\nwait 2\nexpect on-ground\nexpect standing-on floor\nhold W 70\nexpect score 1\n\
+    let run = "level walk.scene\nwait 2\nexpect on-ground\nexpect standing-on floor\nhold W 70\nexpect score 1\n\
                expect near block 1\nhold W Space 8\nexpect in-air\nhold W Space 16\nhold W 4\nwait 30\n\
                expect standing-on block\n";
     let script = dir.file("run.txt", run);
@@ -800,7 +800,7 @@ fn a_walk_level_walks_and_its_expect_lines_check_the_body() {
     assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains(r#""problems":0"#) && stdout.contains(r#""expects":6,"expects_failed":0"#), "{stdout}");
     // The same run flying: the body checks fail and say why.
-    let fly = dir.file("fly.txt", &run.replace("level walk.lvl\n", "level walk.lvl\nmode fly\n"));
+    let fly = dir.file("fly.txt", &run.replace("level walk.scene\n", "level walk.scene\nmode fly\n"));
     let out = lumel(&["play", &fly]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1));
@@ -810,8 +810,8 @@ fn a_walk_level_walks_and_its_expect_lines_check_the_body() {
 #[test]
 fn a_failed_expect_exits_1_and_names_the_step() {
     let dir = TempDir::new("expect");
-    std::fs::copy("levels/coins.lvl", dir.0.join("coins.lvl")).unwrap();
-    let script = dir.file("run.txt", "level coins.lvl\nhold W 60\nexpect score 3\nexpect exists coin 1\nwait 1\n");
+    std::fs::copy("scenes/coins.scene", dir.0.join("coins.scene")).unwrap();
+    let script = dir.file("run.txt", "level coins.scene\nhold W 60\nexpect score 3\nexpect exists coin 1\nwait 1\n");
     let out = lumel(&["play", &script]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -824,43 +824,43 @@ fn a_failed_expect_exits_1_and_names_the_step() {
 #[test]
 fn play_refuses_a_level_changed_since_the_recording() {
     let dir = TempDir::new("fingerprint");
-    let text = std::fs::read_to_string("levels/coins.lvl").unwrap();
-    std::fs::write(dir.0.join("coins.lvl"), &text).unwrap();
+    let text = std::fs::read_to_string("scenes/coins.scene").unwrap();
+    std::fs::write(dir.0.join("coins.scene"), &text).unwrap();
     let right = lumel::level::parse(&text).0.fingerprint(&dir.0);
-    let ok = dir.file("ok.txt", &format!("level coins.lvl {right:016x}\nhold W 60\nexpect score 1\n"));
+    let ok = dir.file("ok.txt", &format!("level coins.scene {right:016x}\nhold W 60\nexpect score 1\n"));
     let out = lumel(&["play", &ok]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
     // Comments don't count; moving a coin does.
-    std::fs::write(dir.0.join("coins.lvl"), format!("# my notes\n{text}")).unwrap();
+    std::fs::write(dir.0.join("coins.scene"), format!("# my notes\n{text}")).unwrap();
     assert!(lumel(&["play", &ok]).status.success(), "a comment edit still plays");
     let moved = text.replace("at 0 0.8 4", "at 0 0.8 3.5");
-    std::fs::write(dir.0.join("coins.lvl"), &moved).unwrap();
+    std::fs::write(dir.0.join("coins.scene"), &moved).unwrap();
     let now = lumel::level::parse(&moved).0.fingerprint(&dir.0);
     let out = lumel(&["play", &ok]);
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("coins.lvl has changed since the script was recorded"), "{stderr}");
+    assert!(stderr.contains("coins.scene has changed since the script was recorded"), "{stderr}");
     assert!(stderr.contains(&format!("{now:016x}")) && stderr.contains(&format!("{right:016x}")), "{stderr}");
 
     // Written by hand, without a fingerprint: it plays any version.
-    let by_hand = dir.file("hand.txt", "level coins.lvl\nhold W 60\n");
+    let by_hand = dir.file("hand.txt", "level coins.scene\nhold W 60\n");
     assert!(lumel(&["play", &by_hand]).status.success());
 }
 
 #[test]
 fn templates_and_spawner_markers_are_not_drawn() {
-    let out = lumel(&["inspect", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    let out = lumel(&["inspect", "--size", "64x36", "--level", "scenes/coins.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.matches(r#""visible_pixels":"#).count(), 11, "13 objects less the template and the spawner");
     assert!(!stdout.contains("coin template") && !stdout.contains("coin maker"));
-    let out = lumel(&["bench", "--frames", "3", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    let out = lumel(&["bench", "--frames", "3", "--size", "64x36", "--level", "scenes/coins.scene"]);
     assert!(String::from_utf8(out.stdout).unwrap().contains(r#""scene":"level","objects":11,"ms_step":"#));
 }
 
 #[test]
 fn inspect_lists_the_properties_and_timers_of_a_level_with_rules_only() {
-    let out = lumel(&["inspect", "--size", "64x36", "--level", "levels/rules.lvl"]);
+    let out = lumel(&["inspect", "--size", "64x36", "--level", "scenes/rules.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     let rules = &stdout[stdout.find(r#""rules":"#).expect("a rules key")..];
     assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
@@ -869,7 +869,7 @@ fn inspect_lists_the_properties_and_timers_of_a_level_with_rules_only() {
         "templates are not listed"
     );
     assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");
-    let plain = lumel(&["inspect", "--size", "64x36", "--level", "levels/coins.lvl"]);
+    let plain = lumel(&["inspect", "--size", "64x36", "--level", "scenes/coins.scene"]);
     assert!(!String::from_utf8(plain.stdout).unwrap().contains(r#""rules":"#));
 }
 
@@ -889,7 +889,7 @@ fn shot_draws_text_in_the_font_it_is_given() {
     let out = lumel(&[&["shot", plain.to_str().unwrap()][..], &base].concat());
     assert!(out.status.success());
     let words =
-        ["--text", "Hi AV", "--font", "levels/fonts/strokes.ttf", "--text-size", "24", "--text-color", "ff0000"];
+        ["--text", "Hi AV", "--font", "scenes/fonts/strokes.ttf", "--text-size", "24", "--text-color", "ff0000"];
     let out = lumel(&[&["shot", text.to_str().unwrap()][..], &base, &words].concat());
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(json_keys(&String::from_utf8(out.stdout).unwrap()), SHOT_KEYS, "the same line as any shot");
@@ -905,8 +905,8 @@ fn shot_draws_text_in_the_font_it_is_given() {
     let out = lumel(&["shot", "x.png", "--text", "Hi"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--text needs --font FILE.ttf"));
-    let out = lumel(&["shot", "x.png", "--text", "Hi", "--font", "levels/bricks.png"]);
+    let out = lumel(&["shot", "x.png", "--text", "Hi", "--font", "scenes/bricks.png"]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("levels/bricks.png: this is not a TrueType font file"), "{err}");
+    assert!(err.contains("scenes/bricks.png: this is not a TrueType font file"), "{err}");
 }

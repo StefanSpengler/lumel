@@ -1,4 +1,4 @@
 # Fly through the shapes level and down through its floor (flags); pinned like every-key.txt.
-level ../../levels/shapes.lvl
+level ../../scenes/shapes.scene
 hold W 40
 hold Q 60

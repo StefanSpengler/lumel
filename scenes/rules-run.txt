@@ -1,6 +1,6 @@
-# Flies through rules.lvl and checks what its rules did. 200 frames.
-# Try: lumel play levels/rules-run.txt --film film.png --trace trace.jsonl
-level rules.lvl
+# Flies through rules.scene and checks what its rules did. 200 frames.
+# Try: lumel play scenes/rules-run.txt --film film.png --trace trace.jsonl
+level rules.scene
 expect object door at 0 1.5 -2
 expect exists glass wall
 expect object platform at 1 0.5 -5

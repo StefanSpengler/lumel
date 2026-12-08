@@ -946,7 +946,7 @@ mod tests {
     fn a_recording_started_mid_run_replays_to_the_same_world() {
         let dir = std::env::temp_dir().join(format!("lumel-midrun-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("here.lvl");
+        let path = dir.join("here.scene");
         std::fs::write(&path, LEVEL).unwrap();
         let path = path.to_str().unwrap();
         let level = lumel::level::parse(LEVEL).0;
@@ -981,7 +981,7 @@ mod tests {
 
     /// The menu level's UI, its start menu up.
     fn menu_session(level: Option<&str>) -> Session {
-        let files = ["levels/menu.ui".to_string(), "levels/hud.ui".to_string()];
+        let files = ["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()];
         Session::new(&files, &[], level, World::Demo, (1280, 720)).unwrap()
     }
 
@@ -1020,12 +1020,12 @@ mod tests {
     fn a_level_action_cuts_to_the_new_start_and_live_reload_follows_it() {
         let dir = std::env::temp_dir().join(format!("lumel-next-level-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ui = "lumel ui 1\nscreen m\n  input ui\n  shown\nbutton m/next\n  press level two.lvl\n\
+        let ui = "lumel ui 1\nscreen m\n  input ui\n  shown\nbutton m/next\n  press level two.scene\n\
             button m/again\n  press restart\n";
         std::fs::write(dir.join("m.ui"), ui).unwrap();
-        std::fs::write(dir.join("one.lvl"), "lumel level 1\nstart 0 1 6 0 0\nui m.ui\n").unwrap();
-        std::fs::write(dir.join("two.lvl"), "lumel level 1\nstart 5 1 5 0 0\nui m.ui\n").unwrap();
-        let one = dir.join("one.lvl").to_str().unwrap().to_string();
+        std::fs::write(dir.join("one.scene"), "lumel level 1\nstart 0 1 6 0 0\nui m.ui\n").unwrap();
+        std::fs::write(dir.join("two.scene"), "lumel level 1\nstart 5 1 5 0 0\nui m.ui\n").unwrap();
+        let one = dir.join("one.scene").to_str().unwrap().to_string();
         let mut session =
             Session::new(&[dir.join("m.ui").to_str().unwrap().into()], &[], Some(&one), World::Demo, (1280, 720))
                 .unwrap();
@@ -1037,7 +1037,7 @@ mod tests {
         let press = Input::default().press_ui(UiKey::Accept);
         let back = step(&mut player, &mut game, &mut settings, press, &mut None, &mut session);
         follow_level(&mut watch, &session);
-        let two = dir.join("two.lvl").to_str().unwrap().to_string();
+        let two = dir.join("two.scene").to_str().unwrap().to_string();
         assert!(back, "no blended frame sliding from the old level's spot");
         assert_eq!(player.camera.position.x, 5.0, "at the new level's start");
         assert_eq!(watch.as_ref().map(|w| w.path()), Some(two.as_str()), "R and edits go to the level running now");
@@ -1050,11 +1050,11 @@ mod tests {
 
     #[test]
     fn a_window_resized_while_recording_replays_its_clicks_the_same() {
-        let level = lumel::level::read("levels/menu.lvl").unwrap().0;
-        let fresh = || Game::from_level(&level, std::path::Path::new("levels")).unwrap();
+        let level = lumel::level::read("scenes/menu.scene").unwrap().0;
+        let fresh = || Game::from_level(&level, std::path::Path::new("scenes")).unwrap();
         let (mut game, mut settings) = (fresh(), lumel::render::RenderSettings::default());
         let mut player = Player::new(level.start_camera(), 0.0, false);
-        let mut session = menu_session(Some("levels/menu.lvl"));
+        let mut session = menu_session(Some("scenes/menu.scene"));
         let mut recording = Some(new_recording(&mut player, &settings, (World::Demo, None)));
         record_ui(recording.as_mut().unwrap(), &session);
         // Resized to 640x360, then a click on Options where it is at that size.
@@ -1067,7 +1067,7 @@ mod tests {
         assert!(session.state.stack.contains(&session.ui.screen("options").unwrap()), "the click opened Options");
 
         let script = Script::parse(&recording.unwrap().to_text()).unwrap();
-        let mut again = menu_session(Some("levels/menu.lvl"));
+        let mut again = menu_session(Some("scenes/menu.scene"));
         again.state = lumel::ui::UiState::from_words(&again.ui, script.ui_state.as_deref().unwrap()).unwrap();
         let (mut replayed, mut player2) =
             (fresh(), crate::play::start_player(&script, &game, level.start_camera(), 9.0));
@@ -1104,7 +1104,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
         std::fs::write(dir.join("tri.obj"), obj).unwrap();
-        let path = dir.join("here.lvl");
+        let path = dir.join("here.scene");
         std::fs::write(&path, "lumel level 1\nobject tri\n  shape model tri.obj\n").unwrap();
         let mut watch = LevelWatch::new(path.to_str().unwrap(), None).unwrap();
         // The model changes; the level file doesn't, so nothing reloads.
@@ -1121,15 +1121,15 @@ mod tests {
     #[test]
     fn a_recording_made_in_a_level_names_the_level_file() {
         let mut player = Player::new(World::Demo.default_camera(), 1.0, false);
-        let watch = LevelWatch::new("levels/demo.lvl", None).unwrap();
+        let watch = LevelWatch::new("scenes/demo.scene", None).unwrap();
         let mut script = new_recording(&mut player, &Default::default(), (World::Demo, Some(&watch)));
         script.steps.push(Input::default());
         let text = script.to_text();
-        let fingerprint = lumel::level::read("levels/demo.lvl").unwrap().0.fingerprint(std::path::Path::new("levels"));
-        assert!(text.contains(&format!("\nlevel levels/demo.lvl {fingerprint:016x}\n")), "{text}");
+        let fingerprint = lumel::level::read("scenes/demo.scene").unwrap().0.fingerprint(std::path::Path::new("scenes"));
+        assert!(text.contains(&format!("\nlevel scenes/demo.scene {fingerprint:016x}\n")), "{text}");
         assert!(!text.contains("world"), "{text}");
         let back = Script::parse(&text).unwrap();
-        assert_eq!((back.level.as_deref(), back.fingerprint), (Some("levels/demo.lvl"), Some(fingerprint)));
+        assert_eq!((back.level.as_deref(), back.fingerprint), (Some("scenes/demo.scene"), Some(fingerprint)));
     }
 
     #[test]
@@ -1151,8 +1151,8 @@ mod tests {
             }
             audio.map(|(output, _): (Output, u64)| (output.stats(), session.sound.time()))
         };
-        assert!(run("levels/menu.lvl", 30).is_none(), "a level without sounds opens no device");
-        let (stats, time) = run("levels/sound.lvl", 120).expect("a level with sounds plays");
+        assert!(run("scenes/menu.scene", 30).is_none(), "a level without sounds opens no device");
+        let (stats, time) = run("scenes/sound.scene", 120).expect("a level with sounds plays");
         assert_eq!(time, 120 * 800);
         assert_eq!((stats.dropped, stats.held, stats.device.as_deref()), (0, 0, None), "{stats:?}");
     }

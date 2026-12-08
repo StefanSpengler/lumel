@@ -28,7 +28,7 @@ fn background() -> Vec<u32> {
 /// see-through quads with every 17th alpha, then the text again over them.
 fn frame() -> Frame {
     let text =
-        "lumel ui 1\nfont f levels/fonts/strokes.ttf\nfont g missing.ttf\nscreen hud\n  anchor top-left 40 40\n  \
+        "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nfont g missing.ttf\nscreen hud\n  anchor top-left 40 40\n  \
         width 600\n  height 120\n  color 0 0 0 0.5\n  font f\n  size 48\n  shown\ntext hud/score\n  \
         label \"Score: {score}\"\n  text-color 1 0.8 0.2 0.7\nscreen pause\n  input ui\n  width 900\n  height 700\n  \
         color 0.05 0.05 0.1 0.75\n  padding 40\n  gap 24\n  font g\n  size 56\n  shown\nbutton pause/resume\n  \

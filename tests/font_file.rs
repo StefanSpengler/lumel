@@ -1,4 +1,4 @@
-//! `levels/fonts/strokes.ttf`: a font made in code for pictures, examples
+//! `scenes/fonts/strokes.ttf`: a font made in code for pictures, examples
 //! and tests (the engine ships no font; games load their own). Every glyph
 //! is round-capped strokes: straight lines and quarter/eighth ellipse arcs
 //! written as quadratic curves, so it exercises lines, curves, holes (o, 0),
@@ -13,7 +13,7 @@ mod writer;
 use lumel::font::Font;
 use writer::{Glyph, Gpos, Part, Shape, Spec};
 
-pub const PATH: &str = "levels/fonts/strokes.ttf";
+pub const PATH: &str = "scenes/fonts/strokes.ttf";
 
 /// Half the stroke width, in font units (em 1000).
 const H: f64 = 40.0;
@@ -298,7 +298,7 @@ pub fn spec() -> Spec {
 fn the_font_file_is_the_generated_one() {
     let bytes = writer::write(&spec());
     if std::env::var_os("UPDATE_PICTURES").is_some() {
-        std::fs::create_dir_all("levels/fonts").unwrap();
+        std::fs::create_dir_all("scenes/fonts").unwrap();
         std::fs::write(PATH, &bytes).unwrap();
     }
     let on_disk = std::fs::read(PATH).unwrap_or_default();

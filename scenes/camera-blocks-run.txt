@@ -1,8 +1,8 @@
-# Runs the camera blocks in camera-blocks.lvl: the fly-over track half way
+# Runs the camera blocks in camera-blocks.scene: the fly-over track half way
 # and at its end, the mat to the follow camera, then every binding: wheel
 # zoom, shoulder swap, aim while held, lean while held, riding the cart and
 # back. tests/cli.rs pins it: 0 problems, every expect holds.
-level camera-blocks.lvl
+level camera-blocks.scene
 mode walk
 expect camera intro
 expect camera intro fov 70

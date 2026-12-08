@@ -56,7 +56,7 @@
 //! Actions (a fixed list until scripts exist): `show SCREEN`, `hide SCREEN`,
 //! `toggle SCREEN`, `back` (hide the screen it came from), `pause`, `resume`
 //! (also hides the shown screens that pause), `restart`, `quit`, `level
-//! FILE.lvl` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
+//! FILE.scene` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
 //! `camera NAME` (the level's camera goes live), `sensitivity DEGREES` (per
 //! mouse count), `invert-y on|off` (the mouse's up and down), `play CUE` (a
 //! cue of this file), `volume master|music|effects|ui N|+N|-N` (percent,
@@ -99,15 +99,15 @@
 //! 1. Write `my.ui` next to the level: `lumel ui 1`, then `font NAME FILE.ttf`
 //!    lines (the game's own fonts; there is no built-in one), then `screen`
 //!    blocks with `text`, `button`, `panel` and `image` children
-//!    (`lumel help ui`; `levels/menu.ui` and `levels/hud.ui` show most of
+//!    (`lumel help ui`; `scenes/menu.ui` and `scenes/hud.ui` show most of
 //!    it). Use `min-width`/`min-height` rather than fixed sizes where text
 //!    sits, so screens grow with the text-size setting; `share whole` on a
 //!    row makes its `grow 1` buttons equal.
 //! 2. Add `ui my.ui` to the level above the first object (or run it with
 //!    `--ui my.ui`, more than once for several).
-//! 3. `check my.lvl` (and `check my.ui`) until 0 errors; `shot out.png
-//!    --level my.lvl --show SCREEN` (and `--gpu`) for each screen and look;
-//!    `inspect --level my.lvl --show SCREEN` for exact rectangles.
+//! 3. `check my.scene` (and `check my.ui`) until 0 errors; `shot out.png
+//!    --level my.scene --show SCREEN` (and `--gpu`) for each screen and look;
+//!    `inspect --level my.scene --show SCREEN` for exact rectangles.
 //! 4. A play script with `press down`, `press enter`, `click PATH`,
 //!    `ui-size W H` (the window was resized; recordings write it),
 //!    `expect focus PATH`, `expect visible NAME`, `expect text PATH "TEXT"`

@@ -1,4 +1,4 @@
-//! Fly mode must not change: every play script in `levels/` and in
+//! Fly mode must not change: every play script in `scenes/` and in
 //! `tests/fly/` gives the very same play line and trace, byte for byte, as
 //! the build before walking existed. The pinned outputs sit next to each
 //! script in `tests/fly/` (NAME.json: the play line with the trace path as
@@ -9,8 +9,8 @@ use std::process::Command;
 
 /// Every pinned script, as given to `play` from the crate folder.
 const SCRIPTS: [&str; 5] = [
-    "levels/coins-run.txt",
-    "levels/rules-run.txt",
+    "scenes/coins-run.txt",
+    "scenes/rules-run.txt",
     "tests/fly/every-key.txt",
     "tests/fly/stress.txt",
     "tests/fly/shapes.txt",
@@ -41,15 +41,15 @@ fn every_fly_script_plays_byte_for_byte_as_before() {
     }
 }
 
-/// Every flying script in `levels/` (no `mode walk` line) must be in [`SCRIPTS`].
+/// Every flying script in `scenes/` (no `mode walk` line) must be in [`SCRIPTS`].
 #[test]
 fn every_play_script_in_levels_is_pinned() {
-    for entry in std::fs::read_dir("levels").unwrap() {
+    for entry in std::fs::read_dir("scenes").unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let walks = text.lines().any(|l| l.trim().eq_ignore_ascii_case("mode walk"));
         if path.extension().is_some_and(|e| e == "txt") && !walks {
-            let name = format!("levels/{}", path.file_name().unwrap().to_str().unwrap());
+            let name = format!("scenes/{}", path.file_name().unwrap().to_str().unwrap());
             assert!(SCRIPTS.contains(&name.as_str()), "{name} is not in SCRIPTS: pin its output");
         }
     }

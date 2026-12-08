@@ -148,10 +148,10 @@ fn every_problem_names_its_line_kind_and_fix() {
 fn files_on_disk_and_across_files_are_checked() {
     let dir = std::env::temp_dir().join(format!("lumel-ui-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy("levels/fonts/strokes.ttf", dir.join("ok.ttf")).unwrap();
+    std::fs::copy("scenes/fonts/strokes.ttf", dir.join("ok.ttf")).unwrap();
     std::fs::write(dir.join("empty.ttf"), b"").unwrap();
     let text = "lumel ui 1\nfont a ok.ttf\nfont b empty.ttf\nfont c gone.ttf\nscreen s\nimage s/i\n  file no.png\n\
-        button s/b\n  press level nowhere.lvl\n";
+        button s/b\n  press level nowhere.scene\n";
     let path = dir.join("a.ui");
     std::fs::write(&path, text).unwrap();
     let (_, problems) = read(path.to_str().unwrap()).unwrap();
@@ -393,12 +393,12 @@ fn the_frame_rate_never_moves_what_the_mouse_hits() {
 fn a_level_a_button_loads_is_in_the_fingerprint() {
     let dir = std::env::temp_dir().join(format!("lumel-ui-next-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("m.ui"), "lumel ui 1\nscreen s\nbutton s/b\n  press level two.lvl\n").unwrap();
-    std::fs::write(dir.join("two.lvl"), "lumel level 1\n").unwrap();
+    std::fs::write(dir.join("m.ui"), "lumel ui 1\nscreen s\nbutton s/b\n  press level two.scene\n").unwrap();
+    std::fs::write(dir.join("two.scene"), "lumel level 1\n").unwrap();
     let level = crate::level::parse("lumel level 1\nui m.ui\n").0;
     let print = || level_fingerprint(&level, &dir, &Default::default());
     let before = print();
-    std::fs::write(dir.join("two.lvl"), "lumel level 1\nstart 0 2 0 0 0\n").unwrap();
+    std::fs::write(dir.join("two.scene"), "lumel level 1\nstart 0 2 0 0 0\n").unwrap();
     let after = print();
     let _ = std::fs::remove_dir_all(&dir);
     assert_ne!(before, after, "a replay would switch to a changed level unwarned");
@@ -406,7 +406,7 @@ fn a_level_a_button_loads_is_in_the_fingerprint() {
 
 #[test]
 fn a_still_menu_lays_out_each_label_once_over_many_frames() {
-    let ui = Ui::read(&["levels/menu.ui".to_string(), "levels/hud.ui".to_string()]).unwrap();
+    let ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
     let mut state = UiState::start(&ui);
     state.size = (1280, 720);
     let labels = ui.nodes.iter().filter(|n| n.label.is_some()).count();

@@ -39,7 +39,7 @@ impl Drop for Folder {
 fn the_sound_run_hears_every_cue_at_its_step() {
     let dir = Folder::new("run");
     let trace = dir.path("trace.jsonl");
-    let out = stdout(&lumel(&["play", "levels/sound-run.txt", "--trace", &trace]));
+    let out = stdout(&lumel(&["play", "scenes/sound-run.txt", "--trace", &trace]));
     assert!(out.contains(r#""frames":82,"#), "{out}");
     assert!(
         out.contains(r#""problems":0,"flags":[],"score":2,"expects":14,"expects_failed":0,"mode":"walk"}"#),
@@ -54,7 +54,7 @@ fn the_sound_run_hears_every_cue_at_its_step() {
 #[test]
 fn listen_runs_a_script_exactly_as_play_does() {
     let dir = Folder::new("same");
-    let level = format!("{}/levels/sound.lvl", env!("CARGO_MANIFEST_DIR"));
+    let level = format!("{}/scenes/sound.scene", env!("CARGO_MANIFEST_DIR"));
     // The menu is not shown (ui-state): Down moves no focus, so no tick.
     let run = format!("level {level}\nui-state 100 running 1280x720\nmode walk\nwait 1\npress down\nwait 1\n");
     std::fs::write(dir.0.join("run.txt"), &run).unwrap();
@@ -63,12 +63,12 @@ fn listen_runs_a_script_exactly_as_play_does() {
     let out = lumel(&["play", &dir.path("ticks.txt")]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("'tick' did not start"), "play hears no tick");
     let wav = dir.path("a.wav");
-    let out = stdout(&lumel(&["listen", "levels/sound.lvl", "--script", &dir.path("run.txt"), "--out", &wav]));
+    let out = stdout(&lumel(&["listen", "scenes/sound.scene", "--script", &dir.path("run.txt"), "--out", &wav]));
     assert!(out.contains(r#""started":2,"#), "song and hum only, as in play: {out}");
     // A failed expect fails listen too (the WAV is still written).
     std::fs::write(dir.0.join("score.txt"), format!("{run}expect score 99\n")).unwrap();
     let score = dir.path("score.txt");
-    for args in [&["play", &score][..], &["listen", "levels/sound.lvl", "--script", &score, "--out", &wav]] {
+    for args in [&["play", &score][..], &["listen", "scenes/sound.scene", "--script", &score, "--out", &wav]] {
         let out = lumel(args);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && err.contains("1 of 1 expect lines failed"), "{args:?}: {err}");
@@ -78,17 +78,17 @@ fn listen_runs_a_script_exactly_as_play_does() {
 #[test]
 fn the_listener_is_the_camera_you_see_through() {
     let dir = Folder::new("camera");
-    std::fs::copy("levels/sounds/hum.wav", dir.0.join("hum.wav")).unwrap();
+    std::fs::copy("scenes/sounds/hum.wav", dir.0.join("hum.wav")).unwrap();
     let level = "lumel level 1\nstart 0 1.6 8 0 -8\nplayer walk\nsound hum hum.wav 3d 2 30 loop\n\n\
                  camera side\n  mode fixed\n  at -12 3 8\n  look 0 1.6 8\n\n\
                  object engine\n  shape box\n  at 4 0.5 4\n  emitter hum\n";
-    std::fs::write(dir.0.join("a.lvl"), level).unwrap();
+    std::fs::write(dir.0.join("a.scene"), level).unwrap();
     let gains = |out: &str| {
         let at = out.find(r#""cue":"hum""#).expect("the hum plays") + r#""cue":"hum","bus":"effects","gains":"#.len();
         out[at..at + out[at..].find(']').unwrap() + 1].to_string()
     };
-    let seen = gains(&stdout(&lumel(&["inspect", "--level", &dir.path("a.lvl")])));
-    let heard = gains(&stdout(&lumel(&["listen", &dir.path("a.lvl"), "--out", &dir.path("a.wav")])));
+    let seen = gains(&stdout(&lumel(&["inspect", "--level", &dir.path("a.scene")])));
+    let heard = gains(&stdout(&lumel(&["listen", &dir.path("a.scene"), "--out", &dir.path("a.wav")])));
     assert_eq!(heard, seen, "listen hears from the camera inspect looks through");
 }
 
@@ -98,7 +98,7 @@ fn listen_renders_the_run_the_same_every_time() {
     let mut hashes = Vec::new();
     for name in ["a.wav", "b.wav"] {
         let wav = dir.path(name);
-        let out = stdout(&lumel(&["listen", "levels/sound.lvl", "--script", "levels/sound-run.txt", "--out", &wav]));
+        let out = stdout(&lumel(&["listen", "scenes/sound.scene", "--script", "scenes/sound-run.txt", "--out", &wav]));
         assert!(out.contains(r#""steps":82,"frames":65600,"seconds":1.37,"#), "{out}");
         assert!(out.contains(r#""peak_dbfs":-4.13,"rms_dbfs":-21.74,"#), "{out}");
         assert!(out.contains(r#""started":8,"#), "{out}");
@@ -111,30 +111,30 @@ fn listen_renders_the_run_the_same_every_time() {
     assert_eq!(hashes[0], hashes[1]);
     assert_eq!(hashes[0], r#""hash":"1d6b0e78b0b883d0""#, "the pinned render");
     // Without a script: five seconds standing at the start, behind the menu.
-    let out = stdout(&lumel(&["listen", "levels/sound.lvl", "--out", &dir.path("idle.wav")]));
+    let out = stdout(&lumel(&["listen", "scenes/sound.scene", "--out", &dir.path("idle.wav")]));
     assert!(out.contains(r#""steps":300,"frames":240000,"seconds":5.00,"#), "{out}");
 }
 
 #[test]
 fn inspect_lists_what_plays_after_the_first_step() {
-    let out = stdout(&lumel(&["inspect", "--level", "levels/sound.lvl"]));
+    let out = stdout(&lumel(&["inspect", "--level", "scenes/sound.scene"]));
     let sound = &out[out.find(r#""sound":"#).expect("a level with sounds lists its voices")..];
     assert!(sound
         .starts_with(r#""sound":[{"cue":"song","bus":"music","gains":[0.40,0.40],"fading":false,"position":null},"#));
     assert!(sound.contains(r#"{"cue":"hum","bus":"effects","#));
-    let out = stdout(&lumel(&["inspect", "--level", "levels/menu.lvl"]));
+    let out = stdout(&lumel(&["inspect", "--level", "scenes/menu.scene"]));
     assert!(!out.contains(r#""sound""#), "a level without sounds prints what it always did");
 }
 
 #[test]
 fn expect_silent_holds_once_a_sound_ends() {
     let dir = Folder::new("silent");
-    std::fs::copy("levels/sounds/click.wav", dir.0.join("click.wav")).unwrap();
+    std::fs::copy("scenes/sounds/click.wav", dir.0.join("click.wav")).unwrap();
     let level = "lumel level 1\nstart 0 0 1.5 0 0\nsound click click.wav\n\nobject coin\n  shape box\n  collectible\n  sound click\n";
-    std::fs::write(dir.0.join("a.lvl"), level).unwrap();
+    std::fs::write(dir.0.join("a.scene"), level).unwrap();
     // Flying forward into the coin: the click (0.03 s) plays, then nothing does.
     // The coin is reached in step 8; the click lasts 0.06 s (4 steps).
-    let run = "level a.lvl\nexpect silent\nhold W 8\nexpect score 1\nexpect sound click\nwait 10\nexpect silent\n";
+    let run = "level a.scene\nexpect silent\nhold W 8\nexpect score 1\nexpect sound click\nwait 10\nexpect silent\n";
     std::fs::write(dir.0.join("run.txt"), run).unwrap();
     let out = stdout(&lumel(&["play", &dir.path("run.txt")]));
     assert!(out.contains(r#""expects":4,"expects_failed":0"#), "{out}");
@@ -151,8 +151,8 @@ fn expect_silent_holds_once_a_sound_ends() {
 fn check_names_a_broken_sound_file_and_its_line() {
     let dir = Folder::new("check");
     std::fs::write(dir.0.join("bad.wav"), b"RIFF....WAVEjunk").unwrap();
-    std::fs::write(dir.0.join("a.lvl"), "lumel level 1\nsound boom bad.wav\nsound pop gone.wav\n").unwrap();
-    let out = lumel(&["check", &dir.path("a.lvl")]);
+    std::fs::write(dir.0.join("a.scene"), "lumel level 1\nsound boom bad.wav\nsound pop gone.wav\n").unwrap();
+    let out = lumel(&["check", &dir.path("a.scene")]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(!out.status.success());
     assert!(
@@ -164,9 +164,9 @@ fn check_names_a_broken_sound_file_and_its_line() {
 #[test]
 fn sound_flags_only_go_with_their_commands() {
     for (args, wanted) in [
-        (&["listen", "levels/sound.lvl"][..], "listen needs --out"),
+        (&["listen", "scenes/sound.scene"][..], "listen needs --out"),
         (&["shot", "x.png", "--mute"], "--mute only works with the window"),
-        (&["play", "levels/sound-run.txt", "--script", "x.txt"], "--script only works with listen"),
+        (&["play", "scenes/sound-run.txt", "--script", "x.txt"], "--script only works with listen"),
         (&["bench", "--out", "x.wav"], "only work with diff"),
     ] {
         let out = lumel(args);
