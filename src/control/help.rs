@@ -121,7 +121,12 @@ pub const FRAMES: Section = Section {
         line("detach", "detach NAME", "NAME moves on its own again", "detach lamp"),
         line("start", "start NAME", "NAME's mover slides on", "start lift"),
         line("stop", "stop NAME", "NAME's mover stops", "stop lift"),
-        line("emit", "emit EVENT", "sends EVENT to the level's on event EVENT lines", "emit open"),
+        line(
+            "emit",
+            "emit EVENT",
+            "sends EVENT to the level's on event EVENT lines and scripts' on_EVENT",
+            "emit open",
+        ),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
     ],
 };

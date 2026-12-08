@@ -99,6 +99,9 @@ impl Schema for WorldSchema {
     fn inputs(&self) -> Vec<&str> {
         Button::all().map(Button::name).filter(|n| !n.is_empty()).collect()
     }
+    fn taken_values(&self) -> Vec<&str> {
+        crate::ui::VALUES.to_vec()
+    }
     fn command(&self, line: &str) -> Result<(), (String, String)> {
         Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
     }

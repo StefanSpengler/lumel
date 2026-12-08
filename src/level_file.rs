@@ -134,6 +134,7 @@ fn script_problems(level: &level::Level, dir: &std::path::Path) -> Vec<Problem> 
     });
     let mut seen: Vec<&str> = Vec::new();
     let mut found = Vec::new();
+    let mut texts = Vec::new();
     for (line, path) in level_line.chain(object_lines) {
         if seen.contains(&path) {
             continue;
@@ -146,7 +147,24 @@ fn script_problems(level: &level::Level, dir: &std::path::Path) -> Vec<Problem> 
             found.push(Problem { line, kind: "missing_script", what, fix: fix.into(), error: true });
             continue;
         };
-        for p in script::check(&text, &script::host::SCHEMA) {
+        texts.push((line, path, text));
+    }
+    // A handler for an event another of the level's scripts (or an `emit`
+    // rule) sends is known, not a typo.
+    let mut known: Vec<String> = level
+        .rules
+        .iter()
+        .filter_map(|r| match &r.value.command {
+            lumel::control::command::Command::Emit(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    for (_, _, text) in &texts {
+        known.extend(script::compile_knowing("check", text, &script::host::SCHEMA, &[]).2);
+    }
+    for (line, path, text) in texts {
+        let (_, problems, _) = script::compile_knowing("check", &text, &script::host::SCHEMA, &known);
+        for p in problems {
             let what = format!("{path} line {}: {}", p.line, p.what);
             found.push(Problem { line, kind: p.kind, what, fix: p.fix, error: p.error });
         }

@@ -209,6 +209,7 @@ fn every_problem_names_its_line_kind_and_fix() {
         (&*format!("{head}object a\n  shape box\n  at 1 1e40 3\n"), 4, "out_of_range", "'1e40' is too big for this"),
         (&*format!("{head}object a\n  shape box\n  turn 0 -1e400 0\n"), 4, "out_of_range", "'-1e400' is too big"),
         (&*format!("{head}shape box\n"), 2, "syntax", "must be inside an object"),
+        (&*format!("{head}moves gate\n"), 2, "syntax", "'moves' must be inside a track"),
         (&*format!("{head}object\n"), 2, "syntax", "object needs a name"),
         (&*format!("{head}object 7\n  shape box\n"), 2, "syntax", "only a number"),
         (&*format!("{head}object a\n  shape box\nstart 0 1 0 0 0\n"), 4, "syntax", "before the first object"),

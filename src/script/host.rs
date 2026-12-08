@@ -105,6 +105,11 @@ pub trait Schema {
     /// Whether a command line (`run("set camera follow fov 40 0.2")`) reads
     /// without an error; `Err((what, fix))` when it doesn't.
     fn command(&self, line: &str) -> Result<(), (String, String)>;
+    /// Names `set_value` can't take because the UI already shows its own
+    /// value under them (`{time}`, `{score}`...).
+    fn taken_values(&self) -> Vec<&str> {
+        Vec::new()
+    }
 }
 
 /// The world as a running script sees it. Every call that can fail returns

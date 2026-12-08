@@ -134,10 +134,11 @@ impl std::fmt::Display for Problem {
 
 /// Every problem kind the check gives (errors and warnings), for the docs
 /// and the test that each one is produced.
-pub const KINDS: [&str; 32] = [
+pub const KINDS: [&str; 33] = [
     "never_equal",
     "unknown_input",
     "command",
+    "taken_value",
     "syntax",
     "habit",
     "too_deep",
@@ -172,15 +173,22 @@ pub const KINDS: [&str; 32] = [
 /// Compiles a script. The program is `None` when any problem is an error;
 /// warnings come back either way, sorted by line. `file` names it in runtime errors.
 pub fn compile(file: &str, source: &str, schema: &dyn Schema) -> (Option<Program>, Vec<Problem>) {
+    let (program, problems, _) = compile_knowing(file, source, schema, &[]);
+    (program, problems)
+}
+
+/// [`compile`], where `known` are events something else emits (so their
+/// handlers aren't unknown); also gives back every event this script emits.
+pub fn compile_knowing(file: &str, source: &str, schema: &dyn Schema, known: &[String]) -> compiler::Compiled {
     let tokens = match lexer::lex(source) {
         Ok(t) => t,
-        Err(p) => return (None, vec![p]),
+        Err(p) => return (None, vec![p], Vec::new()),
     };
     let block = match parser::parse(tokens) {
         Ok(b) => b,
-        Err(p) => return (None, vec![p]),
+        Err(p) => return (None, vec![p], Vec::new()),
     };
-    compiler::compile(file, &block, schema)
+    compiler::compile(file, &block, schema, known)
 }
 
 /// Every problem in a script (`lumel check FILE.script`).

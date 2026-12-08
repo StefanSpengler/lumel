@@ -203,8 +203,13 @@ impl<'s> Compiler<'s> {
     }
 }
 
-/// Compiles a parsed script; `None` when any problem is an error.
-pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Program>, Vec<Problem>) {
+/// What compiling a script gives: the program (`None` when any problem is
+/// an error), the problems, and every event name it emits (plus `known`).
+pub type Compiled = (Option<Program>, Vec<Problem>, Vec<String>);
+
+/// Compiles a parsed script. `known` are events something else emits (the
+/// level's other scripts), so handlers for them aren't unknown.
+pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String]) -> Compiled {
     let mut c = Compiler {
         schema,
         problems: Vec::new(),
@@ -214,7 +219,7 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Progra
         functions: Vec::new(),
         f: FnState::default(),
         line: 1,
-        emitted: Vec::new(),
+        emitted: known.to_vec(),
         inputs: Vec::new(),
         too_big: false,
     };
@@ -237,8 +242,9 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Progra
     c.check_handlers();
     let mut problems = std::mem::take(&mut c.problems);
     problems.sort_by_key(|p| p.line);
+    let emitted = std::mem::take(&mut c.emitted);
     if problems.iter().any(|p| p.error) {
-        return (None, problems);
+        return (None, problems, emitted);
     }
     let mut handlers: Vec<(String, u16)> = c
         .functions
@@ -258,5 +264,5 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema) -> (Option<Progra
         globals: c.globals.into_iter().map(|g| g.name).collect(),
         handlers,
     };
-    (Some(program), problems)
+    (Some(program), problems, emitted)
 }

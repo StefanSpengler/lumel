@@ -470,7 +470,12 @@ pub const COMMANDS: Section = Section {
         line("start", "start NAME", "starts NAME's mover", "start door"),
         line("stop", "stop NAME", "stops NAME's mover where it is", "stop door"),
         line("use-camera", "use-camera CAMERA", "makes the level's camera CAMERA the live one", "use-camera follow"),
-        line("emit", "emit NAME", "sends the event NAME to every on event NAME line (one word)", "emit open"),
+        line(
+            "emit",
+            "emit NAME",
+            "sends the event NAME to every on event NAME line and script on_NAME (one word)",
+            "emit open",
+        ),
     ],
 };
 

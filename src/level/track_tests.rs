@@ -105,6 +105,11 @@ fn every_track_and_command_problem_names_its_line_kind_and_fix() {
         let p = p.unwrap_or_else(|| panic!("{text:?}: {problems:?}"));
         assert!(p.error && !p.fix.is_empty(), "{text:?}: {p:?}");
     }
+    // A name of two words: one problem, whose fix joins them (the track's
+    // own lines aren't reported again as lines of the camera above).
+    let problems = parse(&format!("{head}track gate open\n  moves a\n  key 0 at 0 0 0\nobject a\n  shape box\n")).1;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].fix, "join the words: 'track gate_open'", "{problems:?}");
     // Hiding a layer no object has is a warning, as on a camera's hide line.
     let text = format!("{head}object a\n  shape box\n  layer roof\n  set camera c hide roof plants\n");
     let problems = parse(&text).1;

@@ -171,6 +171,15 @@ impl Compiler<'_> {
                     self.emitted.push(event);
                 }
             }
+            "set_value" => {
+                if let Some((name, line)) = text(0) {
+                    if self.schema.taken_values().contains(&name.as_str()) {
+                        let what =
+                            format!("{{{name}}} is already the UI's own value, so the UI would never show yours");
+                        self.error(line, "taken_value", what, format!("pick another name, like \"{name}_left\""));
+                    }
+                }
+            }
             "held" | "pressed" => {
                 if let Some((key, line)) = text(0) {
                     let keys: Vec<String> = self.schema.inputs().iter().map(|s| s.to_string()).collect();

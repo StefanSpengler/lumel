@@ -30,6 +30,8 @@ struct Parser {
     in_camera: bool,
     /// Lines go into the last track.
     in_track: bool,
+    /// A track line had an error: its own lines are skipped, not reported again.
+    in_bad_track: bool,
 }
 
 /// Lines that only go above the first object.
@@ -93,7 +95,10 @@ impl Parser {
             track.lines.push(Placed { line, notes, value });
             return Ok(());
         }
-        self.in_track = false;
+        if self.in_bad_track && super::track::KEYWORDS.contains(&keyword.as_str()) {
+            return Ok(());
+        }
+        (self.in_track, self.in_bad_track) = (false, false);
         match keyword.as_str() {
             "lumel" => return Err(bad("syntax", "the 'lumel level' header can only be the first line", "remove it")),
             "start" => {
@@ -186,7 +191,12 @@ impl Parser {
             "track" => {
                 before_objects(&self.level, "track")?;
                 let [name] = args else {
-                    return Err(bad("syntax", "track needs a one-word name", "write it like 'track sweep'"));
+                    let fix = match args.len() {
+                        0 => "write it like 'track sweep'".to_string(),
+                        _ => format!("join the words: 'track {}'", args.join("_")),
+                    };
+                    (self.in_bad_track, self.in_camera) = (true, false);
+                    return Err(bad("syntax", "track needs a one-word name", fix));
                 };
                 let track = super::LevelTrack { name: name.to_string(), line, notes, lines: Vec::new() };
                 self.level.tracks.push(track);
@@ -261,6 +271,10 @@ impl Parser {
             }
             _ => {
                 let Some(object) = self.level.objects.last_mut() else {
+                    if super::track::KEYWORDS[1..].contains(&keyword.as_str()) {
+                        let what = format!("'{keyword}' must be inside a track");
+                        return Err(bad("syntax", what, "put it under a 'track NAME' line (above the objects)"));
+                    }
                     let what = format!("'{keyword}' must be inside an object");
                     return Err(bad("syntax", what, "start an object above it with 'object NAME'"));
                 };
