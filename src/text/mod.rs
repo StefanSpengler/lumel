@@ -251,7 +251,7 @@ fn ellipsize(font: &Font, line: &mut Vec<Shaped>, max: Option<f64>, space: f64) 
         }
         let width = line.iter().map(|g| (g.advance + g.kern) as f64 + space).sum::<f64>();
         let last_kern = line.last().map_or(0.0, |g| g.kern as f64);
-        if line.is_empty() || max.is_none_or(|m| width - last_kern + dots_width <= m) {
+        if line.is_empty() || max.map_or(true, |m| width - last_kern + dots_width <= m) {
             break;
         }
         line.pop();

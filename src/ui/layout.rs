@@ -251,7 +251,7 @@ impl Pass<'_> {
             .children
             .iter()
             .map(|&c| {
-                let (w, h) = self.natural(c, Some(cross_len).filter(|_| column));
+                let (w, h) = self.natural(c, column.then_some(cross_len));
                 if column {
                     (h, w)
                 } else {
