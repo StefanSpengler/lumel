@@ -378,7 +378,9 @@ pub const OBJECT: Section = Section {
             "set camera|object NAME PROPERTY VALUE... [SECONDS]",
             "touching it sets a property (an object's: below; self is this one), eased over SECONDS; a camera's: (fov, distance, offset, rotate, at, look, \
              smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with, projection, ortho-size, near, \
-             far, viewport, show, order, hide; values as its camera line takes them); repeatable",
+             far, viewport, show, order, hide, exposure, tonemap, white-balance, tint, auto-exposure, \
+             exposure-min, exposure-max, adapt-up, adapt-down, meter-target; values as its camera line takes \
+             them); repeatable",
             "set camera follow fov 40 0.5",
         ),
         line(
@@ -572,6 +574,17 @@ pub const COMMANDS: Section = Section {
     ],
 };
 
+/// The camera block's lines: [`CAMERA`], then its film lines from the one list (`control::film_value`).
+fn camera() -> Section {
+    use crate::control::command::FilmValue;
+    let film = FilmValue::ALL.iter().map(|p| {
+        let (form, meaning, example) = p.help();
+        line(p.name(), form, meaning, example)
+    });
+    let lines: Vec<crate::help::Line> = CAMERA.lines.iter().copied().chain(film).collect();
+    Section { title: CAMERA.title, lines: Box::leak(lines.into_boxed_slice()) }
+}
+
 /// The properties `set object` changes and `expect object` checks, from the one list.
 fn properties() -> Section {
     use crate::control::command::ObjectValue;
@@ -629,9 +642,9 @@ pub const SHAPES: Section = Section {
 
 /// The whole `lumel help scene` text.
 pub fn text() -> String {
-    let (props, scene) = (properties(), scene_properties());
+    let (props, scene, camera) = (properties(), scene_properties(), camera());
     let sections =
-        [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &scene, &props, &SHAPES, &crate::audio::CUE_HELP];
+        [&FILE, &camera, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &scene, &props, &SHAPES, &crate::audio::CUE_HELP];
     crate::help::text("Scene files (.scene)", NOTES, &sections)
 }
 
@@ -647,7 +660,10 @@ mod tests {
     #[test]
     fn the_help_lists_every_line_the_parser_reads() {
         same_words("file lines", &keys(&FILE), &arms(include_str!("parse.rs"), "content"));
-        same_words("camera lines", &keys(&CAMERA), &arms(include_str!("camera.rs"), "camera_prop"));
+        // Film lines are read from their list (`FilmValue::from_name`), not by literal arms.
+        let mut read = arms(include_str!("camera.rs"), "camera_prop");
+        read.extend(crate::control::command::FilmValue::ALL.iter().map(|p| p.name().to_string()));
+        same_words("camera lines", &keys(&camera()), &read);
         same_words("track lines", &keys(&TRACK), &arms(include_str!("track.rs"), "track_line"));
         let set = OBJECT.lines.iter().find(|l| l.key == "set").unwrap();
         for p in crate::control::command::CameraValue::ALL {
@@ -660,7 +676,7 @@ mod tests {
         let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("object keywords", &keys(&OBJECT), &saved);
         let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
-        same_words("camera keywords", &keys(&CAMERA), &saved);
+        same_words("camera keywords", &keys(&camera()), &saved);
         same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
         let commands: Vec<String> = crate::control::command::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("command keywords", &keys(&COMMANDS), &commands);
@@ -715,7 +731,7 @@ mod tests {
 
     #[test]
     fn every_example_reads_without_an_error() {
-        for section in [&FILE, &CAMERA, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &SHAPES] {
+        for section in [&FILE, &camera(), &TRACK, &OBJECT, &EVENTS, &COMMANDS, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

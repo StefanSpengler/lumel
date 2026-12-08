@@ -191,6 +191,7 @@ impl Cameras {
                 rig.hide = names.split_whitespace().map(String::from).collect();
                 rig.hide_bits = crate::scene_file::views::layer_bits(layers, &rig.hide);
             }
+            (Film(f), value) => f.put(&mut rig.film, value),
             _ => {}
         }
     }
@@ -231,6 +232,7 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
         Show => Value::Switch(rig.show),
         Order => n(rig.order as f32),
         Hide => Value::Name(rig.hide.join(" ")),
+        Film(f) => f.get(&rig.film),
     }
 }
 

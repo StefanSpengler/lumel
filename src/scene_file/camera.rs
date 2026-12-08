@@ -9,6 +9,7 @@ use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};
 use super::write::{degrees as degrees_text, number as number_text};
 use super::{Notes, Placed};
 use crate::camera::{Projection, Viewport};
+use crate::control::command::{CameraValue, FilmValue, Value};
 use crate::math::Vec3;
 
 /// One `camera NAME` block.
@@ -94,6 +95,8 @@ pub enum CameraProp {
     Order(i32),
     /// Layer names it doesn't draw, as written.
     Hide(Vec<String>),
+    /// Exposure, tone curve, white balance or auto exposure, as written (`control::film_value`).
+    Film(FilmValue, Value),
 }
 
 /// Steepest pitch a camera may have, in radians (the camera's own limit).
@@ -101,7 +104,7 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 27] = [
+    pub const KEYWORDS: [&'static str; 37] = [
         "mode",
         "target",
         "turn-with",
@@ -129,6 +132,17 @@ impl CameraProp {
         "show",
         "order",
         "hide",
+        // The film lines, in `FilmValue::ALL` order (a test holds them to it).
+        "exposure",
+        "tonemap",
+        "white-balance",
+        "tint",
+        "auto-exposure",
+        "exposure-min",
+        "exposure-max",
+        "adapt-up",
+        "adapt-down",
+        "meter-target",
     ];
 
     /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).
@@ -162,6 +176,7 @@ impl CameraProp {
             Show(_) => 24,
             Order(_) => 25,
             Hide(_) => 26,
+            Film(f, _) => 27 + f.index(),
         }
     }
 
@@ -181,8 +196,8 @@ impl CameraProp {
     /// Whether a camera of `mode` uses this line.
     pub fn used_by(&self, mode: CameraMode) -> bool {
         let k = self.keyword();
-        if super::views::KEYWORDS.contains(&k) {
-            return true; // how and where it draws: every mode
+        if super::views::KEYWORDS.contains(&k) || matches!(self, CameraProp::Film(..)) {
+            return true; // how and where it draws, and its film: every mode
         }
         match mode {
             CameraMode::FirstPerson => {
@@ -217,6 +232,7 @@ impl CameraProp {
             Viewport(v) => [v.x, v.y, v.width, v.height].map(number_text).join(" "),
             Show(on) => (if *on { "on" } else { "off" }).to_string(),
             Hide(names) => names.join(" "),
+            Film(f, value) => CameraValue::Film(*f).text(value),
         };
         format!("{} {rest}", self.keyword())
     }
@@ -363,6 +379,10 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
         },
         "hide" if !args.is_empty() => CameraProp::Hide(args.iter().map(|s| s.to_string()).collect()),
         "hide" => return Err(wrong(keyword)),
+        film if FilmValue::from_name(film).is_some() => {
+            let f = FilmValue::from_name(film).expect("matched above");
+            CameraProp::Film(f, CameraValue::Film(f).read(args)?)
+        }
         other => {
             let what = format!("unknown camera line '{other}'");
             return Err(bad("unknown_property", what, format!("use one of: {}", CameraProp::KEYWORDS.join(", "))));
@@ -407,6 +427,20 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
             let what = format!("a fixed camera with an at line doesn't use its target line ('{}')", c.name);
             let fix = "drop the target line, or the at line to ride on the target";
             found.push((p.line, bad("unused_camera_line", what, fix), false));
+        }
+        let film = |f: FilmValue| {
+            c.properties.iter().find_map(|p| match &p.value {
+                CameraProp::Film(k, Value::Numbers(v)) if *k == f => Some((p.line, v[0])),
+                _ => None,
+            })
+        };
+        // The range auto exposure keeps to, written or default, must not cross.
+        let (min, max) = (film(FilmValue::ExposureMin), film(FilmValue::ExposureMax));
+        let defaults = crate::render::Auto::default();
+        let (lo, hi) = (min.map_or(defaults.min, |m| m.1), max.map_or(defaults.max, |m| m.1));
+        if let Some((line, _)) = max.or(min).filter(|_| lo > hi) {
+            let what = format!("camera '{}' has exposure-min {lo} above exposure-max {hi}", c.name);
+            found.push((line, bad("out_of_range", what, "make exposure-min at most exposure-max"), true));
         }
         for p in &c.properties {
             if let Some(name) = p.value.names().filter(|name| scene_file.find(name).is_none()) {

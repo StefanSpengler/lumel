@@ -102,6 +102,8 @@ pub mod camera_set;
 mod camera_tests;
 pub mod cameras;
 mod carry;
+#[cfg(test)]
+mod film_tests;
 mod light_props;
 #[cfg(test)]
 mod light_tests;

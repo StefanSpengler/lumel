@@ -6,7 +6,9 @@ use super::camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
 use super::views::{view, CameraView, KEYWORDS as VIEW_KEYWORDS};
 use super::SceneFile;
 use crate::camera::{Camera, Projection, Viewport};
+use crate::control::command::FilmValue;
 use crate::math::Vec3;
+use crate::render::Film;
 use crate::scene::Layers;
 
 /// Behind the player: far enough to see the whole body and some floor ahead.
@@ -95,13 +97,15 @@ pub struct Rig {
     /// The layer names it hides, as written, and their bits.
     pub hide: Vec<String>,
     pub hide_bits: Layers,
+    /// Exposure, tone curve, white balance, auto exposure (defaults: `Film::default`).
+    pub film: Film,
 }
 
 impl Rig {
-    /// `camera` with this rig's lens (projection, ortho-size, near, far).
+    /// `camera` with this rig's lens (projection, ortho-size, near, far) and film.
     pub fn lens(&self, mut camera: Camera) -> Camera {
-        (camera.projection, camera.ortho_size, camera.near, camera.far) =
-            (self.projection, self.ortho_size, self.near, self.far);
+        (camera.projection, camera.ortho_size, camera.near, camera.far, camera.film) =
+            (self.projection, self.ortho_size, self.near, self.far, self.film);
         camera
     }
 }
@@ -280,5 +284,27 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         order: v.order,
         hide: v.hide,
         hide_bits: v.hide_bits,
+        film: film(c),
     }
+}
+
+/// A camera block's film lines on top of the defaults, in file order.
+fn film(c: &SceneFileCamera) -> Film {
+    let mut film = Film::default();
+    // A min or max never crosses the other (`FilmValue::put`), so the range
+    // lines go in twice, backwards then forwards: `exposure-min 8` before
+    // `exposure-max 10` still goes in past the default max of 6. (A file
+    // whose own min is above its max is an error in `check`.)
+    let (ranges, rest): (Vec<_>, Vec<_>) = c
+        .properties
+        .iter()
+        .filter_map(|p| match &p.value {
+            CameraProp::Film(f, v) => Some((*f, v)),
+            _ => None,
+        })
+        .partition(|(f, _)| matches!(f, FilmValue::ExposureMin | FilmValue::ExposureMax));
+    for (f, v) in ranges.iter().rev().chain(&ranges).chain(&rest) {
+        f.put(&mut film, v);
+    }
+    film
 }

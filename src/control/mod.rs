@@ -40,7 +40,8 @@
 //! clock; the fixed step), `script.rs` (reading input scripts,
 //! StartSettings, split_comment), `record.rs` (writing them), `expect.rs`
 //! (expect lines), `command.rs` (the commands bindings, UI actions, play
-//! scripts and scene rules run; CameraValue), `object_value.rs` (ObjectValue:
+//! scripts and scene rules run; CameraValue), `film_value.rs` (FilmValue: a
+//! camera's exposure, tone curve, white balance, auto exposure), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
 //! fog properties), `scene_command.rs` (`set scene`, `add scene`), `motion.rs` (the motion check: jump, snap, inside,
@@ -62,6 +63,7 @@
 pub mod bind;
 pub mod command;
 pub mod expect;
+pub mod film_value;
 pub mod help;
 pub mod motion;
 mod object_command;

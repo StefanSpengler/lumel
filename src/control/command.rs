@@ -36,7 +36,9 @@
 //! collide, ease-out, hold, fade-near, target NAME|player, look-at NAME,
 //! turn-with on|off, and how it draws: projection perspective|orthographic,
 //! ortho-size, near, far, viewport X Y WIDTH HEIGHT, show on|off, order,
-//! hide LAYER... Each takes the ranges of its camera line. Numbers stay as
+//! hide LAYER..., and its film: exposure, tonemap, white-balance, tint,
+//! auto-exposure and its settings ([`FilmValue`], `film_value.rs`). Each
+//! takes the ranges of its camera line. Numbers stay as
 //! written (degrees as degrees), so a line saves back to the same text.
 
 /// A problem with a command line: (kind, what, fix), like a scene file's.
@@ -120,6 +122,7 @@ pub enum Place {
     Object(String),
 }
 
+pub use super::film_value::FilmValue;
 pub use super::object_value::{Ease, ObjectValue};
 pub use super::scene_value::SceneValue;
 
@@ -187,6 +190,8 @@ pub enum CameraValue {
     Show,
     Order,
     Hide,
+    /// Exposure, tone curve, white balance and auto exposure (`film_value.rs`).
+    Film(FilmValue),
 }
 
 /// What kind of value a property takes.
@@ -229,7 +234,7 @@ pub const KEYWORDS: [&str; 14] = [
 pub const MAX_SECONDS: f32 = 600.0;
 
 impl CameraValue {
-    pub const ALL: [CameraValue; 22] = [
+    pub const ALL: [CameraValue; 32] = [
         CameraValue::Fov,
         CameraValue::Distance,
         CameraValue::Offset,
@@ -252,9 +257,23 @@ impl CameraValue {
         CameraValue::Show,
         CameraValue::Order,
         CameraValue::Hide,
+        CameraValue::Film(FilmValue::Exposure),
+        CameraValue::Film(FilmValue::Tonemap),
+        CameraValue::Film(FilmValue::WhiteBalance),
+        CameraValue::Film(FilmValue::Tint),
+        CameraValue::Film(FilmValue::AutoExposure),
+        CameraValue::Film(FilmValue::ExposureMin),
+        CameraValue::Film(FilmValue::ExposureMax),
+        CameraValue::Film(FilmValue::AdaptUp),
+        CameraValue::Film(FilmValue::AdaptDown),
+        CameraValue::Film(FilmValue::MeterTarget),
     ];
 
     pub fn name(self) -> &'static str {
+        if let CameraValue::Film(f) = self {
+            return f.name();
+        }
+        let index = CameraValue::ALL.iter().position(|&p| p == self).expect("every property is in ALL");
         [
             "fov",
             "distance",
@@ -278,7 +297,7 @@ impl CameraValue {
             "show",
             "order",
             "hide",
-        ][self as usize]
+        ][index]
     }
 
     pub fn from_name(name: &str) -> Option<CameraValue> {
@@ -306,6 +325,7 @@ impl CameraValue {
             Viewport => n(4, 0.0, 1.0),
             Order => n(1, -1_000_000.0, 1_000_000.0),
             Hide => Shape::Name { many: true },
+            Film(f) => f.shape(),
         }
     }
 
