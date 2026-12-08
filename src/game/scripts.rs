@@ -75,9 +75,9 @@ pub(super) struct Scripts {
 /// What the game keeps of its scripts' output, for `inspect` and `expect`.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptLines {
-    /// `print` lines, the last [`KEPT_LINES`].
+    /// `print` lines, the last 1000 (`KEPT_LINES`).
     pub log: Vec<String>,
-    /// Errors (script and rule), the last [`KEPT_LINES`].
+    /// Errors (script and rule), the last 1000 (`KEPT_LINES`).
     pub errors: Vec<String>,
 }
 

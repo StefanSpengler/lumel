@@ -1,6 +1,7 @@
 //! Events and the rules that react to them: one queue per step, drained at
 //! fixed points of the step, running each event's `on` lines (from the
-//! level file) and then the game's [`Listener`] (where scripts plug in).
+//! level file), then the scripts' handlers (`scripts.rs`), then the game's
+//! [`Listener`].
 //!
 //! # How events are ordered
 //!
@@ -10,21 +11,27 @@
 //! (the object's ID), so ties never depend on anything else. The phases of a
 //! step (`step.rs` has the whole step):
 //!
-//! 1. `start` (the first step only), then due timers in file order;
+//! 1. `start` (the first step only), then `step` (only while a script
+//!    handles it), then due timers in file order;
 //! 2. tweens move, in (slot, property) order; those that end send `finished`;
 //! 3. touches, in slot order: `touched` (then `collected`) or `left`, with
 //!    the old touch parts (collect, trigger, kill) as before;
 //! 4. **drain**: each event runs, in order, the rules it wakes: an object
 //!    event its object's `on` lines (self = it), a level event (`start`,
 //!    `timer`, `event`) the level's own lines and then every object's in
-//!    slot order (self = that object); then the listener;
+//!    slot order (self = that object); then the scripts (object event: its
+//!    own script, then the level's; level event: the level's, then each
+//!    object's in slot order); then the listener;
 //! 5. end of step: everything removed this step (collected, trigger
 //!    `remove`, `destroy` commands, and what is attached to them) sends
 //!    `destroyed` while still there, a **drain**, then it goes (a destroy
 //!    asked for in that drain goes the same way, in another round); then
 //!    spawner copies arrive and send `spawned`, a **drain**, and the removal
 //!    rounds again;
-//! 6. attached objects follow their parents (parents first), and a walking
+//! 6. physics bodies move, then `hit` for each new touch between two
+//!    objects (one per object of the pair, in sorted order; only while an
+//!    `on hit` line or handler wants them), a **drain** and its removals;
+//!    then attached objects follow their parents (parents first), and a walking
 //!    player standing on something a rule moved is carried with it.
 //!
 //! A command runs at once (a `set` with seconds starts its tween now; a

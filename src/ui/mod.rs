@@ -64,7 +64,8 @@
 //! NAME PROPERTY VALUE... [SECONDS]`, `add camera ...`, `play-track NAME`,
 //! `stop-track NAME`; the forms are in `control::command`).
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
-//! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%).
+//! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%),
+//! and `{NAME}`: a script's named value (`set_value`; shown as written until it is set).
 //! `lumel help ui` prints every line, with ranges (from `help.rs`).
 //!
 //! Files: `mod.rs` (UiFile, Element, Kind, Prop: every keyword and its save

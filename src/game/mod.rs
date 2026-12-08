@@ -51,6 +51,17 @@
 //! [`Game::events`], [`Game::run`] (a parsed command) and
 //! [`Game::set_listener`] to hear every event.
 //!
+//! Scripts (`script` lines; block 5): `scripts.rs` runs each file's
+//! handlers as the queue drains, after the `on` lines and before the
+//! listener (its doc has the order and the shared step budget);
+//! `script_host.rs` is the world a script sees (find, get and set through
+//! the property table, spawn, emit, impulse, named values for the UI's
+//! `{NAME}`); `schema.rs` is the one list of events and properties that
+//! `check`, `help script` and the running game share. A `step` event comes
+//! only when a script handles it, and `hit` (physics touches) only when an
+//! `on hit` line or handler wants it, so levels without them pay nothing.
+//! Object tracks (`moves NAME`) play in `tracks.rs`.
+//!
 //! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
 //! remove, the drawn Scene; Thing: an object and its parts; summary),
 //! `physics.rs` (physics bodies from objects, their poses drawn between
@@ -66,7 +77,9 @@
 //! a half-life; pure), `body.rs` (the player's body in levels with cameras:
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
-//! each tie-break, same inputs same world).
+//! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
+//! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
+//! (object tracks).
 
 mod api;
 mod attach;

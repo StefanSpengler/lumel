@@ -199,6 +199,38 @@ button `press camera NAME`, or `use-camera NAME` in a play script; look
 through one with `shot out.png --level L --camera NAME`.
 `levels/camera.lvl` has all four kinds on one walk.
 
+### Building your own camera moves
+
+There is no zoom button or shoulder swap built in. Instead a camera has
+plain settings you can change while the game runs, and you build those
+moves yourself:
+
+```
+cursor locked                                   # hide the mouse; every move turns the view
+bind mouse-right set camera follow fov 40 0.2   # hold to zoom in over 0.2 s...
+bind mouse-right release set camera follow fov 60 0.2   # ...let go to zoom out
+bind q set camera follow offset -0.6 1.6 0 0.25 # swap shoulders
+bind wheel add camera follow distance -0.5      # the wheel pulls the camera in
+
+camera follow
+  mode orbit
+  target player          # or any object by name
+  offset 0.6 1.6 0       # right, up, back from the target's feet
+  rotate 0 0 0           # extra turn: yaw, pitch, roll (roll tilts the view)
+
+track intro              # keyframes over time, for a camera or an object
+  camera follow          # or `moves NAME` to move an object
+  key 0 fov 70
+  key 2 fov 50 smooth
+```
+
+`set` changes a setting (over some seconds, if you give them), `add` adds to
+it, and `play-track NAME` plays a track. A camera can also draw flat with
+`projection orthographic`, draw into part of the window with `viewport X Y
+WIDTH HEIGHT` (with `show on` it draws even when it isn't the live one, so
+you get split screens and minimaps), and skip objects with `hide LAYER`.
+`levels/camera-blocks.lvl` uses the bindings, offsets and tracks.
+
 ## Walking
 
 Press G to switch between flying and walking. Walking, you are a body 1.8 m
@@ -230,6 +262,99 @@ cargo run --release -- play levels/obby-run.txt --film film.png
 Play scripts can check walking too: `expect on-ground`, `expect in-air`,
 `expect standing-on NAME` and `expect near NAME R` (your eyes within R metres
 of the object's real shape, so a turned wall counts only where it really is).
+
+### Things that fall and get pushed
+
+Add `body` to an object and it falls, stacks, tips over and gets pushed
+when you walk into it:
+
+```
+object crate
+  shape box
+  at 0 0.4 4
+  size 0.8
+  body
+  mass 15          # kg (default: 100 kg a cubic metre)
+  bounce 0.3       # 0 = lands dead, 1 = bounces all the way back
+  friction 0.6     # 0 = ice, 2 = very grippy
+```
+
+Same input, same result: the same walk pushes the same crates the same way
+every time. `gravity X Y Z` and `push NEWTONS` near the top of a level change
+the pull and how hard you push. While the game runs, rules and scripts can
+read and change a body's `velocity`, `mass`, `bounce` and `friction`, read
+whether it is `asleep` (resting), and get a `hit` event when two objects
+start touching. `levels/physics.lvl` has a stack, a ramp and two crates.
+
+## Rules
+
+Small reactions go right in the level file, with no code: when something
+happens (`on EVENT`), do something (a command).
+
+```
+timer drop 1 repeat                 # fires every second
+on start spawn lamp at platform     # level rules go above the objects
+on timer drop spawn lantern at dropper
+
+object button
+  shape box
+  on touched set object door at 0 4.6 -2 1.5 in-out   # slide the door up over 1.5 s
+  on touched set object self color 0.9 0.8 0.2        # self is this object
+  on finished at set object self color 0.3 0.7 0.3    # when its move is done
+```
+
+Events: `start`, `timer NAME`, `event NAME` (sent by an `emit NAME`
+command), and per object `touched`, `left`, `collected`, `spawned`,
+`destroyed`, `hit` and `finished PROPERTY`. Commands: `set` and `add` any
+property, `spawn TEMPLATE [at X Y Z | at NAME]`, `destroy NAME`, `attach
+NAME to PARENT`, `detach NAME`, `start`/`stop` a mover, `play-track`,
+`emit NAME`. `lumel help level` lists every property, and
+`levels/rules.lvl` uses each kind of line.
+
+## Scripts
+
+When a game needs more than one-line rules (counting, choosing, waiting),
+give it a script. A `script` line above the objects is the level's own; one
+inside an object belongs to that object, and `self` is that object (every
+copy of a template gets its own):
+
+```
+script scripts/playground.script        # the level's script
+
+object gem
+  shape ball
+  template
+  script scripts/gem.script             # each gem copy runs its own
+```
+
+```
+-- gem.script
+function on_touched(object, other)
+  emit("gem_taken", self)               # tell the level's script
+  destroy(self)
+end
+
+-- playground.script
+local gems = 0
+function on_gem_taken(gem)
+  gems = gems + 1
+  set_value("gems", gems)               # a UI label "Gems: {gems}" shows it
+end
+```
+
+A script reacts to the same events as rules, with `on_EVENT` functions,
+plus `on_step` (every step) and any name it sends with `emit`. Scripts can
+find objects, read and change any property, spawn and destroy, push bodies
+(`impulse`), read keys and run any command. All scripts together get a fixed
+amount of work per step (`script-budget`); a script that runs over stops with
+an error naming its line, and the game carries on. Saving a script while the
+window runs reloads it.
+
+`lumel check` checks a level's scripts with their file and line, `lumel help
+script` lists the whole language, and play scripts can `expect log "TEXT"`,
+`expect value NAME "TEXT"` and `expect no-errors`. `levels/playground.lvl`
+is a small game made this way: push the crate onto the plate to open the
+gate, then take the gems. `levels/playground-run.txt` plays it through.
 
 ## Sound
 

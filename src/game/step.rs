@@ -3,8 +3,9 @@
 //! 1. (before) the player moves (`Player::advance_on`, a walking body
 //!    against the solid objects); a walking body that fell below the world
 //!    starts again;
-//! 2. rules: `start` (first step), due timers, then tweens move (`rules.rs`,
-//!    `tweens.rs`);
+//! 2. rules: the scripts' budget refills, `start` (first step), `step`
+//!    (while a script handles it), due timers, then tweens move and object
+//!    tracks play (`rules.rs`, `tweens.rs`, `tracks.rs`);
 //! 3. touches: every object whose box the player's touch sphere (walking:
 //!    the body grown by `BODY_TOUCH`) entered
 //!    this step (outside at the last step, inside now), in slot order, with
@@ -15,10 +16,12 @@
 //!    command (`set`, `add`, `play-track`, `stop-track`: `Game::run`), kill (queued);
 //! 5. spawners whose timer is due (every N steps from the start) make a copy
 //!    of their template if fewer than their maximum are alive;
-//! 6. the rules' drain (each event's `on` lines and the listener);
+//! 6. the rules' drain (each event's `on` lines, the scripts' handlers,
+//!    then the listener);
 //! 7. removals and destroys (each sends `destroyed` first, then a drain),
 //!    then the copies (`spawned`, a drain, removals again), then physics
-//!    bodies move (`physics.rs`, the walking player pushing), then attached
+//!    bodies move (`physics.rs`, the walking player pushing) and send `hit`
+//!    when something wants it (a drain and removals again), then attached
 //!    objects follow their parents and a rider is carried, then a queued
 //!    kill sends the player to the start;
 //! 8. (after) the cameras place the view (`cameras`), while paused too.

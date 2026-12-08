@@ -50,8 +50,9 @@
 //!   show on|off   order N                  (drawn every frame, live or not; higher draws on top)
 //!   hide LAYER...                          (objects in these layers aren't drawn by this camera)
 //!
-//! track NAME                          keyframes moving a camera's number properties
-//!   camera NAME   loop   playing      (before the first object; the lines are in `track`)
+//! track NAME                          keyframes moving a camera's or an object's number
+//!   camera NAME | moves NAME          properties (before the first object; the lines are in `track`)
+//!   loop   playing
 //!   key SECONDS PROPERTY VALUE... [linear|smooth]
 //!
 //! object NAME                         starts an object; names are unique in any case
@@ -130,7 +131,8 @@
 //! specific rule; `Level::camera_setup`), `walk.rs` (walk-level checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
-//! the file), `help.rs` (`lumel help level`), and tests: `physics_tests.rs`
+//! the file), `track.rs` (track blocks: camera or object keys, their
+//! checks; `track_tests.rs`), `help.rs` (`lumel help level`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
