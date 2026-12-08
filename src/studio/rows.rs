@@ -75,11 +75,18 @@ pub fn parents(file: &SceneFile) -> Vec<(String, String)> {
 /// a filter keeps the rows whose name holds it (any case) and shows them flat;
 /// a folded parent hides its children.
 pub fn tree(file: &SceneFile, filter: &str, folded: &[String]) -> Vec<TreeRow> {
-    let parents = parents(file);
-    let parent_of = |name: &str| -> Option<String> {
-        let (_, p) = parents.iter().find(|(c, _)| c == name)?;
-        file.objects.iter().any(|o| &o.name == p).then(|| p.clone())
-    };
+    use std::collections::{HashMap, HashSet};
+    // Each object's parent (one that exists), and each parent's children in file order:
+    // worked out once, so thousands of objects list at once.
+    let names: HashSet<&str> = file.objects.iter().map(|o| o.name.as_str()).collect();
+    let parents: HashMap<String, String> =
+        parents(file).into_iter().filter(|(_, p)| names.contains(p.as_str())).collect();
+    let mut children: HashMap<&str, Vec<&SceneFileObject>> = HashMap::new();
+    for o in &file.objects {
+        if let Some(p) = parents.get(&o.name) {
+            children.entry(p.as_str()).or_default().push(o);
+        }
+    }
     let filter = filter.trim().to_lowercase();
     if !filter.is_empty() {
         return file
@@ -90,31 +97,24 @@ pub fn tree(file: &SceneFile, filter: &str, folded: &[String]) -> Vec<TreeRow> {
             .collect();
     }
     let mut out = Vec::new();
-    fn add(
-        file: &SceneFile,
-        o: &SceneFileObject,
-        depth: usize,
-        folded: &[String],
-        parent_of: &dyn Fn(&str) -> Option<String>,
-        out: &mut Vec<TreeRow>,
-    ) {
-        let children: Vec<&SceneFileObject> =
-            file.objects.iter().filter(|c| parent_of(&c.name).as_deref() == Some(o.name.as_str())).collect();
+    type Children<'a> = HashMap<&'a str, Vec<&'a SceneFileObject>>;
+    fn add(o: &SceneFileObject, depth: usize, folded: &[String], children: &Children, out: &mut Vec<TreeRow>) {
+        let mine = children.get(o.name.as_str()).map_or(&[][..], |c| &c[..]);
         let closed = folded.contains(&o.name);
-        let fold = match (children.is_empty(), closed) {
+        let fold = match (mine.is_empty(), closed) {
             (true, _) => "none",
             (false, true) => "closed",
             (false, false) => "open",
         };
         out.push(TreeRow { name: o.name.clone(), kind: kind(o), depth, fold });
         if !closed && depth < 8 {
-            for c in children {
-                add(file, c, depth + 1, folded, parent_of, out);
+            for c in mine {
+                add(c, depth + 1, folded, children, out);
             }
         }
     }
-    for o in file.objects.iter().filter(|o| parent_of(&o.name).is_none()) {
-        add(file, o, 0, folded, &parent_of, &mut out);
+    for o in file.objects.iter().filter(|o| !parents.contains_key(&o.name)) {
+        add(o, 0, folded, &children, &mut out);
     }
     out
 }

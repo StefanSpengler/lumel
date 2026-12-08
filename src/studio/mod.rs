@@ -27,6 +27,7 @@
 
 pub mod act;
 pub mod doc;
+pub mod dock;
 pub mod drag;
 pub mod draw;
 pub mod expect;
@@ -113,6 +114,8 @@ pub struct Studio {
     published: publish::Seen,
     /// The rows on screen now.
     pub tree: Vec<rows::TreeRow>,
+    /// The tree's first row in sight: row K on screen is `tree[tree_first + K - 1]`.
+    pub tree_first: usize,
     pub props: Vec<rows::PropRow>,
     /// Field texts typed since the field took the focus, by value name.
     typed: Vec<typing::Typed>,
@@ -166,6 +169,7 @@ impl Studio {
             frame_ms: 0.0,
             published: publish::Seen::default(),
             tree: Vec::new(),
+            tree_first: 0,
             props: Vec::new(),
             typed: Vec::new(),
             focused: None,

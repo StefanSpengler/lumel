@@ -15,8 +15,8 @@ use lumel::camera::Camera;
 use lumel::math::{Vec3, Vec4};
 
 /// UI pixels: an axis, a ring's radius, and how close the mouse must come to pick a part.
-pub const AXIS: f32 = 96.0;
-pub const RING: f32 = 84.0;
+pub const AXIS: f32 = 110.0;
+pub const RING: f32 = 96.0;
 const NEAR: f32 = 8.0;
 /// A plane square spans this share of an axis: in the corner between its two arms.
 const PLANE: [f32; 2] = [0.06, 0.24];

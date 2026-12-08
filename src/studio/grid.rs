@@ -42,11 +42,12 @@ fn strip(mesh: &mut Mesh, [x0, z0]: [f32; 2], [x1, z1]: [f32; 2]) {
     mesh.triangles.push([base, base + 2, base + 1]);
 }
 
-/// Adds the grid to `scene`: light grey, half see-through, casting no shadow.
+/// Adds the grid to `scene`: near black and half see-through, so it darkens
+/// whatever floor is under it (the lit floors scenes have), casting no shadow.
 pub fn add(scene: &mut Scene) {
     let id = scene.add_mesh(mesh());
-    let mut grid = Object::new(id, Material::matte(Vec3::new(0.9, 0.9, 0.9))).named(NAME).no_shadow();
-    grid.opacity = 0.6;
+    let mut grid = Object::new(id, Material::matte(Vec3::new(0.05, 0.05, 0.05))).named(NAME).no_shadow();
+    grid.opacity = 0.5;
     scene.add(grid);
 }
 

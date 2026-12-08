@@ -4,6 +4,7 @@
 //! (`LUMEL_STUDIO` names another file). Headless commands start from the
 //! defaults, so their pictures don't depend on whoever ran the window last.
 
+pub use super::dock::Dock;
 pub use super::handle_drag::Snap;
 use lumel::camera::Camera;
 use lumel::math::Vec3;
@@ -25,6 +26,8 @@ pub enum PlayIn {
     View,
     /// Over the whole window; the panels come back on Stop.
     Window,
+    /// In a window of its own; the studio stays usable beside it, Stop closes it.
+    Separate,
 }
 
 impl PlayIn {
@@ -32,11 +35,12 @@ impl PlayIn {
         match self {
             PlayIn::View => "view",
             PlayIn::Window => "window",
+            PlayIn::Separate => "separate",
         }
     }
 
     pub fn from_name(name: &str) -> Option<PlayIn> {
-        [PlayIn::View, PlayIn::Window].into_iter().find(|p| p.name() == name)
+        [PlayIn::View, PlayIn::Window, PlayIn::Separate].into_iter().find(|p| p.name() == name)
     }
 }
 
@@ -51,6 +55,8 @@ pub struct Prefs {
     pub play_in: PlayIn,
     /// Snapping for the handles: on or off, and each tool's step.
     pub snap: Snap,
+    /// Which panels sit where, as tabs (`dock.rs`).
+    pub dock: Dock,
 }
 
 impl Default for Prefs {
@@ -63,6 +69,7 @@ impl Default for Prefs {
             output_height: OUTPUT[0],
             play_in: PlayIn::View,
             snap: Snap::default(),
+            dock: Dock::default(),
         }
     }
 }
@@ -99,6 +106,7 @@ impl Prefs {
                 "snap-move" => p.snap.moves = clamp(num(rest), SNAP_MOVE),
                 "snap-turn" => p.snap.turns = clamp(num(rest), SNAP_TURN),
                 "snap-size" => p.snap.sizes = clamp(num(rest), SNAP_SIZE),
+                "dock" | "dock-shown" => _ = p.dock.read_line(key, rest),
                 _ => {}
             }
         }
@@ -129,6 +137,7 @@ impl Prefs {
         out += &format!("snap-move {}\n", self.snap.moves);
         out += &format!("snap-turn {}\n", self.snap.turns);
         out += &format!("snap-size {}\n", self.snap.sizes);
+        out += &self.dock.text();
         out
     }
 
@@ -168,12 +177,31 @@ mod tests {
             output_height: 200.0,
             play_in: PlayIn::Window,
             snap: Snap { on: true, moves: 0.5, turns: 5.0, sizes: 0.25 },
+            dock: {
+                let mut d = Dock::default();
+                d.put("output", 1);
+                d
+            },
         };
         let back = Prefs::read(&p.text());
+        assert_eq!((&back.dock, back.snap, back.play_in), (&p.dock, p.snap, p.play_in));
         assert_eq!(back.text(), p.text());
-        assert_eq!(back.play_in, PlayIn::Window);
-        let odd = Prefs::read("objects-width 9000\nprops-width wide\nplay-in moon\ncamera 1 2\n");
+        let odd = Prefs::read("objects-width 9000\nprops-width wide\nplay-in moon\ncamera 1 2\nsnap-move -4\n");
         assert_eq!(odd.objects_width, OBJECTS[2], "kept within its range");
         assert_eq!((odd.props_width, odd.play_in, odd.camera), (PROPS[0], PlayIn::View, None));
+        assert_eq!(odd.snap.moves, SNAP_MOVE[1]);
+        assert_eq!(Prefs::read("play-in separate\n").play_in, PlayIn::Separate);
+    }
+
+    #[test]
+    fn a_missing_or_broken_settings_file_gives_the_defaults() {
+        assert_eq!(Prefs::read(""), Prefs::default());
+        let junk = "\u{0}\u{fffd}dock\ndock nowhere a b\ndock-shown left many\n\u{7f}objects-width\n";
+        let p = Prefs::read(junk);
+        assert_eq!((p.dock.places.clone(), p.objects_width), (Dock::default().places, OBJECTS[0]));
+        assert_eq!(p.dock.shown, [0; 3]);
+        let missing = std::env::temp_dir().join("lumel-no-such-settings").join("studio.txt");
+        let read = std::fs::read_to_string(&missing).ok().map_or_else(Prefs::default, |t| Prefs::read(&t));
+        assert_eq!(read, Prefs::default());
     }
 }

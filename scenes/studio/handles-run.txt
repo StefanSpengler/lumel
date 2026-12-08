@@ -12,14 +12,14 @@ expect value tool "move"
 
 # Move along x (it runs right to left here), along y, then in the x-z plane.
 drag-handle x 60 0
-expect line "table" at "2.884 0.4 3"
+expect line "table" at "2.872 0.4 3"
 key ctrl+z
 expect line "table" at "4 0.4 3"
 drag-handle y 0 -40
-expect line "table" at "4 0.962 3"
+expect line "table" at "4 0.96 3"
 key ctrl+z
 drag-handle plane-y 30 20
-expect line "table" at "3.015 0.4 2.576"
+expect line "table" at "3.007 0.4 2.57"
 key ctrl+z
 expect line "table" at "4 0.4 3"
 
@@ -43,10 +43,10 @@ expect line "table" turn ""
 # Scale (R): one axis, then all three.
 key r
 drag-handle scale-x 48 0
-expect line "table" size "0.518 0.8 1"
+expect line "table" size "0.579 0.8 1"
 key ctrl+z
 drag-handle scale-all 30 -30
-expect line "table" size "1.313 1.05 1.313"
+expect line "table" size "1.273 1.018 1.273"
 key ctrl+z
 expect line "table" size "1 0.8 1"
 

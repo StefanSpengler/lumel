@@ -28,8 +28,8 @@ fn keys(s: &mut Studio, keys: Vec<Key>) {
 fn a_scene_bigger_than_the_lists_opens_and_selects_all() {
     let dir = folder("big");
     let mut text = String::from("lumel scene 1\n");
-    for i in 0..600 {
-        text += &format!("object box {i}\n  shape box\n  at {} 0.5 {}\n\n", i % 30, i / 30);
+    for i in 0..5000 {
+        text += &format!("object box {i}\n  shape box\n  at {} 0.5 {}\n\n", i % 70, i / 70);
     }
     // One object with far more lines than the properties panel shows.
     text += "object busy\n  shape box\n";
@@ -41,10 +41,22 @@ fn a_scene_bigger_than_the_lists_opens_and_selects_all() {
     let mut s = open(path.to_str().unwrap());
     keys(&mut s, vec![Key::SelectAll]);
     keys(&mut s, vec![]);
-    assert_eq!(s.selected.len(), 601);
-    assert!(s.tree.len() <= super::publish::TREE_ROWS, "{} rows", s.tree.len());
-    assert!(matches!(s.store.value("count"), Some(lumel::script::Value::Str(c)) if **c == *"200 of 601"));
+    assert_eq!(s.selected.len(), 5001);
+    assert_eq!(s.tree.len(), 5001, "every object is in the tree");
+    assert!(matches!(s.store.value("count"), Some(lumel::script::Value::Str(c)) if **c == *"5001"));
     assert!(s.output.iter().all(|l| l.kind != "error"), "{:?}", s.output);
+    // The wheel scrolls the tree to its end; the last row on screen is the last object.
+    let list = super::run::middle(&s, "studio/main/left/list").expect("the tree shows");
+    s.step(&Input { pointer: Some(list), ..Input::default() });
+    for _ in 0..40 {
+        s.step(&Input { wheel: -100, ..Input::default() });
+    }
+    assert!(s.tree_first > 4900, "scrolled to row {}", s.tree_first);
+    let shown = match s.store.value("rows") {
+        Some(lumel::script::Value::List(l)) => l.0.borrow().iter().map(|v| format!("{v:?}")).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert!(shown.iter().any(|r| r.contains("busy")), "the last rows show: {shown:?}");
     s.selected = vec!["busy".into()];
     keys(&mut s, vec![]);
     assert!(s.props.len() <= super::publish::PROP_ROWS, "{} property rows", s.props.len());

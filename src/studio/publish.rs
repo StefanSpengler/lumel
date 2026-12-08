@@ -7,9 +7,10 @@
 //! - top bar: `scene_dir`, `scene_name`, `unsaved` (1 or 0), `mode` (edit or
 //!   play), `playing`, `paused`, `takeover` (1: the game has the whole
 //!   window), `play_in` (view or window), `frame_ms`, `play_time`
-//! - tree: list `rows` (names) with `rows_kind` (icon word), `rows_indent`
-//!   (pixels), `rows_sel` (1 or 0), `rows_fold` (open, closed, none);
-//!   `count` ("19", or "3 of 19" while the find field filters)
+//! - tree: list `rows` (names: the rows in sight, from the `rows_first` the
+//!   UI's window sets) with `rows_kind` (icon word), `rows_indent` (pixels),
+//!   `rows_sel` (1 or 0), `rows_fold` (open, closed, none); `tree_total` (every
+//!   row); `count` ("19", or "3 of 19" while the find field filters)
 //! - properties: list `p` (labels) with `p_kind` (head, fields, toggle,
 //!   fixed), `p_tip` (the file word), `p_unit`, `p_on`, `p_f2` and `p_f3` (the
 //!   row has a 2nd, 3rd field: 1 or 0), `p_ax1`..`p_ax3` (captions),
@@ -28,8 +29,9 @@ use lumel::script::Value;
 /// The least width (UI pixels) the view keeps before the side panels give way.
 const VIEW_LEAST: f32 = 460.0;
 
-/// The most tree rows and property rows handed over (the `.ui` repeats this many).
-pub const TREE_ROWS: usize = 200;
+/// The tree rows handed over at once (the `.ui`'s pool: rows in sight in the
+/// tallest window) and the most property rows (the `.ui` repeats this many).
+pub const TREE_ROWS: usize = 48;
 pub const PROP_ROWS: usize = 60;
 /// The most items a list value holds (the game's value store refuses more).
 const STORE_LIST: usize = 500;
@@ -37,7 +39,9 @@ const STORE_LIST: usize = 500;
 /// What the lists were last made from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
-    lists: Option<(u64, Vec<String>, String, Vec<String>)>,
+    lists: Option<(u64, Vec<String>)>,
+    /// What the whole tree was last worked out from: the file's version, the find text, the folds.
+    tree: Option<(u64, String, Vec<String>)>,
     output: usize,
     props: usize,
     /// Each list as last handed over, so an unchanged one isn't handed over again.
@@ -88,11 +92,12 @@ impl Studio {
 
     /// Every value but the marks over the view (those need a layout).
     pub fn publish_values(&mut self) {
-        let key = (self.doc.version(), self.selected.clone(), self.filter.clone(), self.folded.clone());
-        if self.published.lists.as_ref() != Some(&key) {
-            self.publish_tree();
+        self.publish_tree();
+        // (Comparing the selection, not cloning it, when nothing changed: Ctrl+A on thousands.)
+        let same = self.published.lists.as_ref().is_some_and(|(v, s)| *v == self.doc.version() && *s == self.selected);
+        if !same {
             self.publish_props();
-            self.published.lists = Some(key);
+            self.published.lists = Some((self.doc.version(), self.selected.clone()));
         }
         if self.published.output != self.output.len() {
             // Newest first, so the last line is always in sight.
@@ -148,13 +153,28 @@ impl Studio {
         ((lo_l + (left - lo_l) * f).round(), (lo_r + (right - lo_r) * f).round())
     }
 
+    /// The tree: every row worked out again only when the file, the find text or
+    /// the folds change; the rows in sight (the `.ui`'s window sets `rows_first`) each step.
     fn publish_tree(&mut self) {
-        let mut tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
-        let listed = tree.len();
-        // A huge scene lists its first rows; the count says so and Find reaches the rest.
-        tree.truncate(TREE_ROWS);
-        self.tree = tree;
-        let rows = self.tree.clone();
+        let key = (self.doc.version(), self.filter.clone(), self.folded.clone());
+        if self.published.tree.as_ref() != Some(&key) {
+            self.tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
+            self.published.tree = Some(key);
+            let total = self.doc.file.objects.len();
+            let count = match self.filter.trim().is_empty() {
+                true => format!("{total}"),
+                false => format!("{} of {total}", self.tree.len()),
+            };
+            self.set_pub("count", count);
+            self.set_pub("tree_total", format!("{}", self.tree.len()));
+        }
+        let first = match self.store.value("rows_first") {
+            Some(Value::Num(n)) => *n as usize,
+            _ => 0,
+        };
+        self.tree_first = first.min(self.tree.len());
+        let end = (self.tree_first + TREE_ROWS).min(self.tree.len());
+        let rows = self.tree[self.tree_first..end].to_vec();
         self.set_list("rows", rows.iter().map(|r| r.name.clone()));
         self.set_list("rows_kind", rows.iter().map(|r| r.kind.to_string()));
         self.set_list("rows_indent", rows.iter().map(|r| format!("{}", 8 + 24 * r.depth)));
@@ -162,12 +182,6 @@ impl Studio {
         let flags: Vec<String> = rows.iter().map(|r| sel(&r.name).to_string()).collect();
         self.set_list("rows_sel", flags);
         self.set_list("rows_fold", rows.iter().map(|r| r.fold.to_string()));
-        let total = self.doc.file.objects.len();
-        let count = match self.filter.trim().is_empty() && listed == rows.len() {
-            true => format!("{total}"),
-            false => format!("{} of {total}", rows.len()),
-        };
-        self.set_pub("count", count);
     }
 
     fn publish_props(&mut self) {

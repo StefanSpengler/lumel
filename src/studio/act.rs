@@ -180,10 +180,12 @@ impl Studio {
 
     fn button(&mut self, name: &str, arg: &str, input: &Input) {
         let k = arg.parse::<usize>().ok().filter(|&k| k >= 1).map(|k| k - 1);
+        // A tree row on screen is a row of the whole tree from its first row in sight.
+        let tree_row = k.map(|k| k + self.tree_first);
         match (name, k) {
-            ("pick", Some(k)) => self.pick_row(k, input.ctrl, input.shift),
-            ("fold", Some(k)) => {
-                if let Some(row) = self.tree.get(k) {
+            ("pick", Some(_)) => self.pick_row(tree_row.unwrap_or(0), input.ctrl, input.shift),
+            ("fold", Some(_)) => {
+                if let Some(row) = tree_row.and_then(|k| self.tree.get(k)) {
                     let name = row.name.clone();
                     match self.folded.iter().position(|f| *f == name) {
                         Some(i) => _ = self.folded.remove(i),
@@ -244,11 +246,10 @@ impl Studio {
         let here = self.tree.iter().position(|r| r.name == name);
         match (ctrl, shift, last, here) {
             (_, true, Some(a), Some(b)) => {
-                for r in &self.tree[a.min(b)..=a.max(b)] {
-                    if !self.selected.contains(&r.name) {
-                        self.selected.push(r.name.clone());
-                    }
-                }
+                let had: std::collections::HashSet<String> = self.selected.iter().cloned().collect();
+                let run = self.tree[a.min(b)..=a.max(b)].iter().filter(|r| !had.contains(&r.name));
+                let names: Vec<String> = run.map(|r| r.name.clone()).collect();
+                self.selected.extend(names);
             }
             (true, _, _, _) => match self.selected.iter().position(|s| s == name) {
                 Some(i) => _ = self.selected.remove(i),

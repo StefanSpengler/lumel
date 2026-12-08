@@ -172,7 +172,8 @@ screen studio
         scroll on
         scrollbar 0.937 0.937 0.937 0.2
         padding 0 12 8 10
-        repeat rows 200
+        repeat rows 48
+        window {tree_total} 32
         panel studio/main/left/list/row
           use row
           padding 0 8 0 {rows_indent.{index}}

@@ -40,12 +40,18 @@ pub fn publish(s: &mut Studio) {
     let [x0, y0, _, y1] = rect.map(|v| v as f32 / scale);
     s.set_pub("vw_x", format!("{}", x0.round()));
     s.set_pub("vw_y", format!("{}", y0.round()));
-    let boxes: Vec<Aabb> = match s.playing {
-        Some(_) => Vec::new(),
-        None => s.selected.iter().filter_map(|n| bounds(s, n)).collect(),
-    };
-    // At most the lines the `.ui` draws (a big selection outlines its first boxes).
-    let lines = boxes.iter().flat_map(|b| box_lines(&camera, rect, scale, b)).take(SEL_LINES).collect::<Vec<_>>();
+    // At most the lines the `.ui` draws: a big selection outlines its first boxes (found
+    // one by one, so Ctrl+A on thousands looks up only those).
+    let mut lines = Vec::new();
+    if s.playing.is_none() {
+        for b in s.selected.iter().filter_map(|n| bounds(s, n)) {
+            lines.extend(box_lines(&camera, rect, scale, &b));
+            if lines.len() >= SEL_LINES {
+                break;
+            }
+        }
+    }
+    lines.truncate(SEL_LINES);
     let text = |l: [f32; 4]| l.map(|v| format!("{}", (v * 10.0).round() / 10.0)).join(" ");
     s.set_list("sel_lines", lines.into_iter().map(text));
     let centre = [x0 + INSET + BOX / 2.0, y1 - INSET - BOX / 2.0];
