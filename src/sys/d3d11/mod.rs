@@ -77,6 +77,8 @@ pub const SRV_DIMENSION_TEXTURE2D: u32 = 4;
 /// The union then holds (most detailed mip, mip levels, first layer, layers).
 pub const SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;
 pub const DSV_DIMENSION_TEXTURE2D: u32 = 3;
+/// The union then holds (mip slice, first layer, layers).
+pub const DSV_DIMENSION_TEXTURE2DARRAY: u32 = 4;
 pub const CLEAR_DEPTH: u32 = 0x1;
 
 pub const BLEND_ZERO: u32 = 1;

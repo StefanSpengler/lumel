@@ -12,6 +12,7 @@
 //! Diffuse light is `color * light * n·l` and the highlight uses the
 //! material's shiny numbers, as the sun does.
 
+use super::spot_shadows::SpotShadows;
 use crate::math::{Vec3, Vec4};
 use crate::scene::{LightKind, Material, Scene};
 
@@ -107,18 +108,26 @@ pub fn spot(cos: f32, scale: f32, offset: f32) -> f32 {
 /// the light for the diffuse part (multiplied by the surface's color) and
 /// the highlight. `None` when it adds nothing (out of range, facing away,
 /// outside the cone or in its shadow), so the caller adds nothing.
-pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, mat: &Material) -> Option<(Vec3, Vec3)> {
+pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, mat: &Material, spots: &SpotShadows) -> Option<(Vec3, Vec3)> {
     let to = lamp.at - world;
     let d2 = to.dot(to);
     if d2 * lamp.inv_range2 >= 1.0 {
         return None;
     }
-    let l = to * (1.0 / d2.sqrt().max(1e-6));
+    let d = d2.sqrt();
+    let l = to * (1.0 / d.max(1e-6));
     let n_dot_l = n.dot(l);
     if n_dot_l <= 0.0 {
         return None;
     }
     let k = falloff(d2, lamp.inv_range2) * spot(-l.dot(lamp.dir), lamp.scale, lamp.offset);
+    if k <= 0.0 {
+        return None;
+    }
+    let k = match lamp.shadow {
+        Some(tile) => k * spots.lit(tile, world, n, l, d),
+        None => k,
+    };
     if k <= 0.0 {
         return None;
     }
@@ -184,10 +193,11 @@ mod tests {
         let lamp = placed(&scene, 0.0)[0];
         let mat = Material::matte(Vec3::ONE);
         let v = Vec3::UP;
-        let (d, _) = shine(&lamp, Vec3::ZERO, Vec3::UP, v, &mat).unwrap();
+        let none = SpotShadows::default();
+        let (d, _) = shine(&lamp, Vec3::ZERO, Vec3::UP, v, &mat, &none).unwrap();
         // Brightness 10 at 2 m: 10 / 4, times the window (1 - 0.04^2)^2.
         assert!((d.x - 2.5 * (1.0 - 0.0016f32).powi(2)).abs() < 1e-5, "{d:?}");
-        assert!(shine(&lamp, Vec3::ZERO, -Vec3::UP, v, &mat).is_none(), "facing away");
-        assert!(shine(&lamp, Vec3::new(20.0, 0.0, 0.0), Vec3::UP, v, &mat).is_none(), "out of range");
+        assert!(shine(&lamp, Vec3::ZERO, -Vec3::UP, v, &mat, &none).is_none(), "facing away");
+        assert!(shine(&lamp, Vec3::new(20.0, 0.0, 0.0), Vec3::UP, v, &mat, &none).is_none(), "out of range");
     }
 }

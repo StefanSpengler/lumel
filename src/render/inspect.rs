@@ -80,6 +80,8 @@ pub struct ViewLights {
     /// Clusters that had more than `MAX_CLUSTER_LIGHTS` lights.
     pub full_clusters: usize,
     pub(crate) grid: super::clusters::LightGrid,
+    /// The shadowed spots' tiles (empty with shadows off).
+    pub(crate) spots: super::spot_shadows::SpotShadows,
     pub(crate) names: Vec<String>,
 }
 
@@ -117,7 +119,7 @@ impl Inspection {
         let distance = along_view / dir.dot(cam.forward()).max(1e-6);
         let point = from + dir * distance;
         let lights = self.lights.as_ref().map_or(Vec::new(), |l| {
-            l.grid.reaching(point).into_iter().map(|(i, k)| (l.names[i as usize].clone(), k)).collect()
+            l.grid.reaching(point, &l.spots).into_iter().map(|(i, k)| (l.names[i as usize].clone(), k)).collect()
         });
         Some(PixelReport { object, distance, point, sunlit: self.ids[i] & 0xff >= SUNLIT, lights })
     }

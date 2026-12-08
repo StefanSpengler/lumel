@@ -72,6 +72,7 @@ impl Renderer {
                 settings: self.settings,
                 lamps: &self.lamps,
                 grid: &mut self.grid,
+                spots: &self.spots,
             };
             let what = (&pane.camera, pane.hide);
             let (seen, shaded) = if area == full {

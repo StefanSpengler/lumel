@@ -1,7 +1,8 @@
 //! Point lights and spotlights on the graphics card against the CPU: a dim
 //! demo world lit by a few colored lights and spots (one riding a spinning
-//! object), and by 64 and 300 lights (past the caps), within the same
-//! tolerance as every other view (`tests/gpu.rs`). On the card and on WARP.
+//! object), by 64 and 300 lights (past the caps), and by spots casting
+//! shadows over several frames, within the same tolerance as every other
+//! view (`tests/gpu.rs`). On the card and on WARP.
 
 #![cfg(windows)]
 
@@ -54,15 +55,47 @@ pub fn many_lights(count: usize) -> Scene {
     scene
 }
 
+/// Spots that cast shadows: six from above onto the demo's objects, one
+/// riding spinning object 0, and one without shadows; `on` turns their shadows on.
+pub fn shadowed_spots(on: bool) -> Scene {
+    let mut scene = dusk();
+    for i in 0..6 {
+        let at = Vec3::new(i as f32 * 2.4 - 6.0, 4.5, (i % 2) as f32 * 3.0 - 2.0);
+        let aim = Vec3::new(0.25 - (i % 3) as f32 * 0.25, -1.0, 0.2);
+        let color = Vec3::new(1.0, 0.5 + 0.1 * i as f32, 0.4 + 0.1 * i as f32);
+        let spot =
+            Light { color, brightness: 30.0, range: 9.0, cone: [22.0, 34.0], shadows: on, ..Light::spot(at, aim) };
+        scene.lights.push(spot);
+    }
+    let riding = Light::spot(Vec3::new(0.0, 0.8, 1.0), Vec3::new(0.0, -0.6, 1.0));
+    scene.lights.push(Light { brightness: 16.0, range: 7.0, on: Some(0), shadows: on, ..riding });
+    let plain = Light::spot(Vec3::new(3.0, 3.0, 4.0), Vec3::new(-0.3, -1.0, -0.5));
+    scene.lights.push(Light { brightness: 20.0, range: 8.0, ..plain });
+    scene
+}
+
 fn check(name: &str, scene: &Scene, camera: &Camera, software: bool) {
+    check_frames(name, scene, camera, software, &[TIME]);
+}
+
+/// Both renderers draw `scene` at each of `times` in turn (the same
+/// renderers, so what they keep between frames is tested too).
+fn check_frames(name: &str, scene: &Scene, camera: &Camera, software: bool, times: &[f32]) {
     let s = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
     let mut cpu = Renderer::with_settings(W, H, s);
-    cpu.render(scene, camera, TIME);
     let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).expect("a device opens");
     if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
         assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
     }
-    gpu.render(scene, camera, TIME).unwrap();
+    for (frame, &time) in times.iter().enumerate() {
+        cpu.render(scene, camera, time);
+        gpu.render(scene, camera, time).unwrap();
+        let name = if frame == 0 { name.to_string() } else { format!("{name} frame {frame}") };
+        compare_frames(&name, &cpu, &mut gpu, software);
+    }
+}
+
+fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut GpuRenderer, software: bool) {
     let card = gpu.pixels().unwrap();
     // LUMEL_LIGHT_PICTURES=DIR saves both pictures of each view there, to look at.
     if let Some(dir) = std::env::var_os("LUMEL_LIGHT_PICTURES") {
@@ -90,6 +123,9 @@ fn views(software: bool) {
     check("few lights orbit", &few_lights(), &World::Demo.orbit_camera(2.0), software);
     check("64 lights", &many_lights(64), &camera, software);
     check("300 lights", &many_lights(300), &camera, software);
+    // The riding spot's tile is drawn again as object 0 spins; the others are kept.
+    check_frames("shadowed spots", &shadowed_spots(true), &camera, software, &[TIME, TIME, TIME + 0.7]);
+    check("shadowed spots orbit", &shadowed_spots(true), &World::Demo.orbit_camera(2.0), software);
 }
 
 #[test]

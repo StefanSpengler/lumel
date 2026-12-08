@@ -25,6 +25,7 @@
 //! reports lights left out ([`LightGrid::left_out`], [`LightGrid::full`]).
 
 use super::lights::{shine, Lamp};
+use super::spot_shadows::SpotShadows;
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3, Vec4};
 use crate::scene::{Material, MAX_CLUSTER_LIGHTS, MAX_VIEW_LIGHTS};
@@ -184,9 +185,10 @@ impl LightGrid {
     }
 
     /// The lights that reach the world point `p` (ignoring which way the
-    /// surface faces and shadows): each one's place in `Scene::lights` and
-    /// its light there (its brightest color channel times the falloff and cone).
-    pub fn reaching(&self, p: Vec3) -> Vec<(u32, f32)> {
+    /// surface faces; a shadowed spot's shadow counts, looked up as if the
+    /// surface faced the spot): each one's place in `Scene::lights` and its
+    /// light there (its brightest color channel times the falloff, cone and shadow).
+    pub fn reaching(&self, p: Vec3, spots: &SpotShadows) -> Vec<(u32, f32)> {
         let mut out = Vec::new();
         for &i in self.lights_at(p) {
             let lamp = &self.lamps[i as usize];
@@ -194,7 +196,8 @@ impl LightGrid {
             let d2 = to.dot(to);
             let l = to * (1.0 / d2.sqrt().max(1e-6));
             let k = super::lights::falloff(d2, lamp.inv_range2)
-                * super::lights::spot(-l.dot(lamp.dir), lamp.scale, lamp.offset);
+                * super::lights::spot(-l.dot(lamp.dir), lamp.scale, lamp.offset)
+                * lamp.shadow.map_or(1.0, |t| spots.lit(t, p, l, l, d2.sqrt()));
             if k > 0.0 {
                 out.push((lamp.index, k * lamp.color.x.max(lamp.color.y).max(lamp.color.z)));
             }
@@ -204,10 +207,11 @@ impl LightGrid {
 
     /// Everything the lights of `world`'s cluster add there, in their order
     /// ([`shine`]): the light for the diffuse part and the highlight.
-    pub fn shade(&self, world: Vec3, n: Vec3, v: Vec3, mat: &Material) -> (Vec3, Vec3) {
+    /// `spots` has the shadowed spots' tiles.
+    pub fn shade(&self, world: Vec3, n: Vec3, v: Vec3, mat: &Material, spots: &SpotShadows) -> (Vec3, Vec3) {
         let (mut light, mut highlight) = (Vec3::ZERO, Vec3::ZERO);
         for &i in self.lights_at(world) {
-            if let Some((l, h)) = shine(&self.lamps[i as usize], world, n, v, mat) {
+            if let Some((l, h)) = shine(&self.lamps[i as usize], world, n, v, mat, spots) {
                 (light, highlight) = (light + l, highlight + h);
             }
         }

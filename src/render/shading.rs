@@ -14,6 +14,7 @@ use super::lanes::{Vec3x4, F4};
 use super::raster::Fragment;
 use super::shadow::ShadowMap;
 use super::sky;
+use super::spot_shadows::SpotShadows;
 use crate::math::Vec3;
 use crate::scene::{Environment, Material};
 
@@ -25,8 +26,9 @@ pub struct ShadeContext<'a> {
     pub eye: Vec3,
     /// `None` when shadows are off.
     pub shadow: Option<&'a ShadowMap>,
-    /// The view's point lights and spotlights; `None` when the scene has none.
-    pub lights: Option<&'a LightGrid>,
+    /// The view's point lights and spotlights, and the shadowed spots'
+    /// tiles; `None` when the scene has none.
+    pub lights: Option<(&'a LightGrid, &'a SpotShadows)>,
     /// An orthographic camera's unit forward (`Camera::parallel`): every
     /// pixel then looks along it from the camera's plane, so the way to the
     /// eye is `eye - world` cut down to its part along `forward`.
@@ -67,8 +69,8 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
 
     // Point lights and spotlights, in their cluster's order.
     let mut color = diffuse + highlight;
-    if let Some(grid) = ctx.lights {
-        let (light, shine) = grid.shade(frag.world, n, v, mat);
+    if let Some((grid, spots)) = ctx.lights {
+        let (light, shine) = grid.shade(frag.world, n, v, mat, spots);
         color = color + albedo * light + shine;
     }
 
@@ -117,9 +119,9 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
     let spot = n.dot(half).max(F4::splat(0.0)).map(|x| x.powf(mat.shininess));
     let highlight = sun_color * (spot * F4::splat(mat.specular) * sun);
     let mut color = diffuse + highlight;
-    if let Some(grid) = ctx.lights {
+    if let Some((grid, spots)) = ctx.lights {
         // Each pixel its own cluster's lights, one at a time (as `shade`).
-        let each = std::array::from_fn(|k| grid.shade(world.lane(k), n.lane(k), v.lane(k), mat));
+        let each = std::array::from_fn(|k| grid.shade(world.lane(k), n.lane(k), v.lane(k), mat, spots));
         let (light, shine) = (Vec3x4::new(each.map(|e| e.0)), Vec3x4::new(each.map(|e| e.1)));
         color = color + albedo * light + shine;
     }
@@ -209,12 +211,18 @@ mod tests {
             let at = Vec3::new(rand(-15.0, 15.0), rand(0.0, 4.0), rand(-15.0, 15.0));
             let mut l = if i % 2 == 0 { Light::point(at) } else { Light::spot(at, Vec3::new(0.2, -1.0, 0.1)) };
             (l.range, l.color) = (rand(2.0, 12.0), Vec3::new(1.0, rand(0.2, 1.0), 0.5));
+            l.shadows = i % 4 == 1; // ten shadowed spots: the first eight get tiles
             lit.lights.push(l);
         }
-        let mut grid = LightGrid::default();
-        grid.build(&lights::placed(&lit, 1.0), &Camera::new(eye).looking_at(Vec3::ZERO), 16.0 / 9.0);
+        let (mut grid, mut spots) = (LightGrid::default(), SpotShadows::default());
+        let mut lamps = lights::placed(&lit, 1.0);
+        let models: Vec<_> = lit.objects.iter().map(|o| o.model_matrix(1.0)).collect();
+        spots.update(&lit, 1.0, &models, &mut lamps, 2);
+        assert_eq!(spots.redrawn, 8);
+        grid.build(&lamps, &Camera::new(eye).looking_at(Vec3::ZERO), 16.0 / 9.0);
+        let with_lights = Some((&grid, &spots));
         let cases =
-            [(Some(&map), None, None), (None, None, None), (Some(&map), down, None), (Some(&map), None, Some(&grid))];
+            [(Some(&map), None, None), (None, None, None), (Some(&map), down, None), (Some(&map), None, with_lights)];
         for (shadow, parallel, lights) in cases {
             let ctx = ShadeContext { env: &scene.env, eye, shadow, parallel, lights };
             // Every material of the demo, including the checkered floor and the mirrors.
@@ -253,7 +261,8 @@ mod tests {
         let mut grid = LightGrid::default();
         grid.build(&lights::placed(&scene, 0.0), &Camera::new(eye).looking_at(Vec3::ZERO), 1.0);
         let dark = ShadeContext { env: &scene.env, eye, shadow: None, parallel: None, lights: None };
-        let lit = ShadeContext { lights: Some(&grid), ..dark };
+        let none = SpotShadows::default();
+        let lit = ShadeContext { lights: Some((&grid, &none)), ..dark };
         let mat = Material::matte(Vec3::splat(0.5));
         let under = frag_at_origin();
         assert!(brightness(shade(&lit, &mat, &under)) > brightness(shade(&dark, &mat, &under)) + 1.0);

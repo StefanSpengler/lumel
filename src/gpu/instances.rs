@@ -49,6 +49,9 @@ pub struct Views<'a> {
     /// Layers the camera doesn't show: their objects stay out of the scene
     /// pass (they still cast shadows).
     pub hide: Layers,
+    /// Each shadowed spot's place and range: casters touching one go into
+    /// the spot tiles' pass.
+    pub spots: &'a [(Vec3, f32)],
 }
 
 /// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
@@ -103,6 +106,7 @@ const NOT_PLACED: Placed = Placed {
 pub struct Instances {
     scene_picked: Picked,
     shadow_picked: Picked,
+    spot_picked: Picked,
     /// Meshes in the order the scene first uses them, and which are in it.
     order: Vec<usize>,
     seen: Vec<bool>,
@@ -112,6 +116,8 @@ pub struct Instances {
     /// This frame's draws for each pass.
     pub scene: Vec<Batch>,
     pub shadow: Vec<Batch>,
+    /// What the spot shadow tiles draw (each tile all of them).
+    pub spot: Vec<Batch>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
 }
@@ -136,11 +142,13 @@ impl Instances {
         views: Views,
     ) -> Result<(), String> {
         self.pick(scene, meshes, time, views);
-        let total = self.scene_picked.objects.len() + self.shadow_picked.objects.len();
+        let total = self.scene_picked.objects.len() + self.shadow_picked.objects.len() + self.spot_picked.objects.len();
         let mut next = 0;
-        for (picked, batches) in
-            [(&mut self.scene_picked, &mut self.scene), (&mut self.shadow_picked, &mut self.shadow)]
-        {
+        for (picked, batches) in [
+            (&mut self.scene_picked, &mut self.scene),
+            (&mut self.shadow_picked, &mut self.shadow),
+            (&mut self.spot_picked, &mut self.spot),
+        ] {
             batches.clear();
             for &mesh in &self.order {
                 for textured in [false, true] {
@@ -172,7 +180,8 @@ impl Instances {
         let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
         // SAFETY: the mapped buffer holds `capacity` instances and stays mapped until `unmap` below.
         let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<Instance>(), *capacity) };
-        for (picked, pass_tells_apart) in [(&mut self.scene_picked, true), (&mut self.shadow_picked, false)] {
+        let passes = [(&mut self.scene_picked, true), (&mut self.shadow_picked, false), (&mut self.spot_picked, false)];
+        for (picked, pass_tells_apart) in passes {
             for &i in &picked.objects {
                 let (i, object) = (i as usize, &scene.objects[i as usize]);
                 let mesh = object.mesh.index();
@@ -195,6 +204,7 @@ impl Instances {
         let (objects, mesh_count) = (scene.objects.len(), meshes.meshes.len());
         self.scene_picked.reset(objects, mesh_count);
         self.shadow_picked.reset(objects, mesh_count);
+        self.spot_picked.reset(objects, mesh_count);
         self.seen.clear();
         self.seen.resize(mesh_count, false);
         self.order.clear();
@@ -217,6 +227,10 @@ impl Instances {
                 if !views.cull || sun.touches(position, radius) {
                     self.shadow_picked.add(i, group(m, false));
                 }
+            }
+            let near_spot = |&(at, range): &(Vec3, f32)| (position - at).length() <= radius + range;
+            if object.casts_shadow && !views.spots.is_empty() && (!views.cull || views.spots.iter().any(near_spot)) {
+                self.spot_picked.add(i, group(m, false));
             }
         }
     }

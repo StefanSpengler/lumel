@@ -41,7 +41,9 @@
 //!
 //! 1. shadow: every shadow-casting object inside the sun's box, depth only,
 //!    into a 2048x2048 map (`vs_shadow`), with the same light matrix as the
-//!    CPU (`render::shadow::sun_projection`).
+//!    CPU (`render::shadow::sun_projection`). Before it, the spot shadow
+//!    tiles whose key changed (`spot_shadows.rs`, the CPU's plan), with
+//!    `vs_shadow` too and each tile's matrix in the frame's `light_vp`.
 //! 2. scene: every object in view with `vs_scene` and `ps_lit` (the same
 //!    lighting as `shading::shade`, 16 shadow samples like `ShadowMap`) or `ps_debug`.
 //!    Point lights and spotlights: the CPU lists them per cluster of the
@@ -73,6 +75,8 @@
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
 //! - `lights.rs`: ViewLights: the frame's point lights and spotlights, each
 //!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
+//! - `spot_shadows.rs`: GpuSpotShadows: the spot shadow tiles as one depth
+//!   texture array (t24) and their matrices (b2), slices drawn again by key
 //! - `targets.rs`: SceneTargets (color + depth), ShadowTarget, Output (window
 //!   or offscreen), read back
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
@@ -111,6 +115,7 @@ mod lights;
 mod meshes;
 mod overlay;
 mod pipeline;
+mod spot_shadows;
 mod targets;
 mod text;
 mod textures;
@@ -119,6 +124,7 @@ mod ui;
 
 use crate::camera::Camera;
 use crate::render::shadow::{sun_projection, SHADOW_MAP_SIZE};
+use crate::render::spot_shadows::TILE_SIZE;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
@@ -165,6 +171,8 @@ pub struct GpuRenderer {
     software: bool,
     /// Point lights and spotlights: where they are and each view's lists (`lights.rs`).
     lights: lights::ViewLights,
+    /// The spot shadow tiles, made the first time a spot casts shadows (`spot_shadows.rs`).
+    spots: Option<spot_shadows::GpuSpotShadows>,
 }
 
 impl GpuRenderer {
@@ -220,6 +228,7 @@ impl GpuRenderer {
             upload: None,
             text: None,
             lights: lights::ViewLights::default(),
+            spots: None,
             pipe,
             adapter,
             software,
@@ -301,7 +310,7 @@ impl GpuRenderer {
             let output = self.output.as_ref().expect("an output exists outside resize");
             self.ctx.clear_target(output.view(), [0.0, 0.0, 0.0, 1.0]);
         }
-        self.lights.place(scene, time);
+        self.lights.place(scene, time, self.settings.shadows);
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
         for (i, (pane, area)) in panes.iter().filter_map(|p| Some((p, area(p)?))).enumerate() {
@@ -343,7 +352,15 @@ impl GpuRenderer {
         // Later panes read the shadow map the first one drew.
         let cast = shadow.as_ref().filter(|_| first);
         let sun = cast.map(|s| Frustum::new(&s.light_vp));
-        let views = Views { camera: &Frustum::new(&view_proj), sun: sun.as_ref(), cull: self.cull, hide: pane.hide };
+        // The spot tiles are drawn once a frame, in the first pane.
+        let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
+        let views = Views {
+            camera: &Frustum::new(&view_proj),
+            sun: sun.as_ref(),
+            cull: self.cull,
+            hide: pane.hide,
+            spots: &spots,
+        };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
         let view = self.settings.view;
@@ -358,10 +375,16 @@ impl GpuRenderer {
             origin: (x as usize, y as usize),
             lights,
         };
-        self.ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
+        let frame = FrameConstants::new(&inputs);
+        self.ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
         if first {
             // The frame's clock starts once the first uploads are made, as it always did.
             self.timer.begin(&self.ctx)?;
+            // 0. Spot shadow tiles whose key changed (they write their own
+            // matrices into the frame's constants, so those go back after).
+            if self.draw_spot_tiles()? {
+                self.ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
+            }
         }
         let ctx = &self.ctx;
         ctx.ps_shader_views(0, &[None, None]);
@@ -400,6 +423,10 @@ impl GpuRenderer {
         ctx.vs_shader(&self.pipe.vs_scene);
         ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
         ctx.ps_shader_views(0, &[shadow.as_ref().map(|_| &self.shadow.view)]);
+        if let Some(spots) = self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()) {
+            ctx.ps_shader_views(spot_shadows::SLOT, &[Some(&spots.view)]);
+            ctx.ps_constant_buffers(spot_shadows::CONSTANTS_SLOT, &[&spots.constants]);
+        }
         ctx.ps_shader_views(textures::FIRST_SLOT, &self.textures.views());
         ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
         ctx.ps_samplers(0, &[&self.textures.sampler]);
@@ -554,6 +581,44 @@ impl GpuRenderer {
     }
 
     /// One instanced draw: every object of one mesh in one pass.
+    /// Draws the spot shadow tiles whose key changed (`render::spot_shadows`),
+    /// each with every caster near a shadowed spot. True if it drew any
+    /// (the frame's constants then hold the last tile's matrix).
+    fn draw_spot_tiles(&mut self) -> Result<bool, String> {
+        let tiles = self.lights.tiles();
+        if tiles.is_empty() {
+            return Ok(false);
+        }
+        if self.spots.is_none() {
+            self.spots = Some(spot_shadows::GpuSpotShadows::new(&self.device)?);
+        }
+        let stale = self.spots.as_mut().expect("made above").update(&self.ctx, tiles)?;
+        if stale.is_empty() {
+            return Ok(false);
+        }
+        let (ctx, spots, size) = (&self.ctx, self.spots.as_ref().expect("made above"), TILE_SIZE as u32);
+        ctx.ps_shader_views(spot_shadows::SLOT, &[None]);
+        ctx.vs_constant_buffers(0, &[&self.pipe.frame]);
+        ctx.input_layout(Some(&self.pipe.scene_layout));
+        ctx.topology(TOPOLOGY_TRIANGLELIST);
+        if let Some(buffer) = self.instances.buffer() {
+            ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
+        }
+        ctx.viewport(size, size);
+        ctx.rasterizer_state(&self.pipe.cull_none);
+        ctx.depth_state(&self.pipe.depth_write);
+        ctx.vs_shader(&self.pipe.vs_shadow);
+        ctx.ps_shader(None);
+        for t in stale {
+            let constants = FrameConstants { light_vp: constants::flat(&tiles[t].light_vp), ..Default::default() };
+            ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
+            ctx.render_targets(&[], Some(spots.slice(t)));
+            ctx.clear_depth(spots.slice(t), 1.0);
+            self.instances.spot.iter().for_each(|b| self.draw_batch(b));
+        }
+        Ok(true)
+    }
+
     fn draw_batch(&self, batch: &Batch) {
         let mesh = self.meshes.meshes[batch.mesh].as_ref().expect("only meshes with triangles are batched");
         self.ctx.vertex_buffer(0, &mesh.vertices, SCENE_STRIDE);

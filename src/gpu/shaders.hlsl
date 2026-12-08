@@ -1,7 +1,7 @@
 // Lumel's graphics card shaders. The lighting, surface patterns and images,
 // sky, shadow lookup, debug colors and anti-aliasing are the CPU renderer's,
 // written again in HLSL: src/render/shading.rs, surface.rs, sample.rs, sky.rs,
-// color.rs, shadow.rs, debug.rs and post.rs.
+// color.rs, shadow.rs, lights.rs, clusters.rs, spot_shadows.rs, debug.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
 // The Frame constant buffer and the Instance input match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
@@ -273,6 +273,50 @@ uint cluster_of(float3 p) {
     return (slice * TILES_Y + ty) * TILES_X + tx;
 }
 
+// ---- spot_shadows.rs: a tile per shadowed spot, the sun's soft lookup ----
+
+cbuffer Spots : register(b2) {
+    row_major float4x4 spot_vp[8];
+    float4 spot_texel[8];  // x: a texel's width per unit of distance from the spot
+};
+Texture2DArray<float> spot_maps : register(t24);
+
+static const float SPOT_SIZE = 512.0;
+static const float SPOT_NORMAL_TEXELS = 1.5;
+static const float SPOT_TOWARD_TEXELS = 1.5;
+
+// How much of the spot with tile t reaches world (l: towards it, d: how far).
+float spot_lit(uint t, float3 world, float3 n, float3 l, float d) {
+    float texel = d * spot_texel[t].x;
+    float3 at = world + n * (texel * SPOT_NORMAL_TEXELS) + l * (texel * SPOT_TOWARD_TEXELS);
+    float4 p = mul(spot_vp[t], float4(at, 1.0));
+    if (p.w <= 0.0) {
+        return 1.0;
+    }
+    float u = (p.x / p.w + 1.0) * 0.5 * SPOT_SIZE;
+    float v = (1.0 - p.y / p.w) * 0.5 * SPOT_SIZE;
+    float depth = p.z / p.w * 0.5 + 0.5;
+    if (u < 0.0 || u >= SPOT_SIZE || v < 0.0 || v >= SPOT_SIZE || depth > 1.0) {
+        return 1.0;
+    }
+    float fx = u - 0.5, fy = v - 0.5;
+    float tx = fx - floor(fx), ty = fy - floor(fy);
+    float wx[4] = { 1.0 - tx, 1.0, 1.0, tx };
+    float wy[4] = { 1.0 - ty, 1.0, 1.0, ty };
+    int x0 = (int)floor(fx) - 1, y0 = (int)floor(fy) - 1, last = (int)SPOT_SIZE - 1;
+    float lit = 0.0;
+    [unroll] for (int j = 0; j < 4; j++) {
+        int y = clamp(y0 + j, 0, last);
+        [unroll] for (int i = 0; i < 4; i++) {
+            int x = clamp(x0 + i, 0, last);
+            if (depth <= spot_maps.Load(int4(x, y, t, 0))) {
+                lit += wx[i] * wy[j];
+            }
+        }
+    }
+    return lit / 9.0;
+}
+
 // What lamp i adds: light for the diffuse part, and the highlight.
 void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 light, inout float3 highlight) {
     float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2];
@@ -282,7 +326,8 @@ void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 li
     if (x >= 1.0) {
         return;
     }
-    float3 l = to * (1.0 / max(sqrt(d2), 1e-6));
+    float d = sqrt(d2);
+    float3 l = to * (1.0 / max(d, 1e-6));
     float n_dot_l = dot(n, l);
     if (n_dot_l <= 0.0) {
         return;
@@ -292,6 +337,13 @@ void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 li
     float k = w * w / max(d2, 1e-4) * (cone * cone);
     if (k <= 0.0) {
         return;
+    }
+    float tile = lamps[i * 4 + 3].x;
+    if (tile >= 0.0) {
+        k *= spot_lit((uint)tile, world, n, l, d);
+        if (k <= 0.0) {
+            return;
+        }
     }
     float3 e = c.xyz * k;
     float3 h = normalize(l + v);

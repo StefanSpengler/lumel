@@ -7,7 +7,8 @@
 //! 2. `shadow`: if shadows are on, the sun's view becomes a `TriangleList`,
 //!    filled depth-only into the shadow map, one band per task; then
 //!    `lights::place` puts the point lights and spotlights where they are
-//!    (only in a scene that has some), and per camera `clusters` lists
+//!    (only in a scene that has some), `spot_shadows` draws the tiles of
+//!    shadowed spots whose view changed, and per camera `clusters` lists
 //!    which of them each part of its view shades (`shading` adds them up)
 //! 3. `geometry`: the camera's `TriangleList`. Clipping, culling and
 //!    projection happen once here, not per band
@@ -70,6 +71,9 @@
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
 //! - `shadow.rs`: ShadowMap: build from the sun, soft lookup (four lanes);
 //!   clears only the columns the last build drew into
+//! - `spot_shadows.rs`: SpotShadows: a 512x512 tile per shadowed spot (up to
+//!   8), plan (which spot gets which tile, its view, casters and key), drawn
+//!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
 //! - `debug.rs`: View (lit, depth, normals, shadow, objects): debug pixel colors, object palette
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
@@ -140,6 +144,7 @@ pub(crate) mod sample;
 pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod sky;
+pub(crate) mod spot_shadows;
 pub(crate) mod surface;
 pub(crate) mod target;
 
@@ -230,6 +235,8 @@ pub struct Renderer {
     lamps: Vec<lights::Lamp>,
     /// Which of them each part of the view shades (`clusters`), per camera.
     grid: clusters::LightGrid,
+    /// The tiles of the spots that cast shadows (`spot_shadows`), kept between frames.
+    spots: spot_shadows::SpotShadows,
 }
 
 impl Renderer {
@@ -250,6 +257,7 @@ impl Renderer {
             panes: Vec::new(),
             lamps: Vec::new(),
             grid: clusters::LightGrid::default(),
+            spots: spot_shadows::SpotShadows::default(),
         }
     }
 
@@ -286,8 +294,12 @@ impl Renderer {
         if self.settings.shadows {
             self.shadow.build(scene, &models, self.settings.threads.max(1));
         }
-        // Point lights and spotlights (none in most scenes: nothing to do).
+        // Point lights and spotlights (none in most scenes: nothing to do),
+        // and the tiles of the spots that cast shadows.
         lights::place(scene, time, &mut self.lamps);
+        if self.settings.shadows && !self.lamps.is_empty() {
+            self.spots.update(scene, time, &models, &mut self.lamps, self.settings.threads.max(1));
+        }
         models
     }
 }
@@ -307,6 +319,8 @@ pub(crate) struct Work<'a> {
     /// The frame's lights, and the grid that lists them per cluster of this view.
     lamps: &'a [lights::Lamp],
     grid: &'a mut clusters::LightGrid,
+    /// The shadowed spots' tiles.
+    spots: &'a spot_shadows::SpotShadows,
 }
 
 /// Steps 3 to 6 for one camera into `target`, the objects in its hidden
@@ -321,7 +335,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, bins, shadow, settings, lamps, grid } = work;
+    let Work { geometry, bins, shadow, settings, lamps, grid, spots } = work;
     let Target { frame, output } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -344,7 +358,7 @@ fn draw_view(
             None
         } else {
             grid.build(lamps, camera, aspect);
-            Some(&*grid)
+            Some((&*grid, spots))
         };
         let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel(), lights };
         let rays = camera.ray_basis(aspect);
@@ -439,6 +453,11 @@ impl Renderer {
         if !scene.lights.is_empty() {
             let mut grid = clusters::LightGrid::default();
             lights::place(scene, time, &mut self.lamps);
+            // The report keeps the tiles; the next frame draws them again.
+            let mut spots = std::mem::take(&mut self.spots);
+            if self.settings.shadows {
+                spots.update(scene, time, &models, &mut self.lamps, threads);
+            }
             grid.build(&self.lamps, camera, width as f32 / height as f32);
             report.lights = Some(inspect::ViewLights {
                 in_view: grid.lamps.len(),
@@ -446,6 +465,7 @@ impl Renderer {
                 full_clusters: grid.full,
                 names: scene.lights.iter().map(|l| l.name.to_string()).collect(),
                 grid,
+                spots,
             });
         }
         // Window pixels, as `Inspection::at` takes them.

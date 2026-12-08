@@ -7,6 +7,7 @@
 
 use crate::render::clusters::{LightGrid, CELLS};
 use crate::render::lights::Lamp;
+use crate::render::spot_shadows::Tile;
 use crate::scene::MAX_VIEW_LIGHTS;
 use crate::sys::d3d11::*;
 
@@ -93,12 +94,29 @@ pub struct ViewLights {
     lamps: Vec<Lamp>,
     grid: LightGrid,
     gpu: Option<GpuLights>,
+    /// The shadowed spots' tiles (`render::spot_shadows::plan`).
+    tiles: Vec<Tile>,
 }
 
 impl ViewLights {
-    /// Puts the scene's lights where they are at `time` (once a frame).
-    pub fn place(&mut self, scene: &crate::scene::Scene, time: f32) {
+    /// Puts the scene's lights where they are at `time` and, with
+    /// `shadows` on, plans the shadowed spots' tiles (once a frame).
+    pub fn place(&mut self, scene: &crate::scene::Scene, time: f32, shadows: bool) {
         crate::render::lights::place(scene, time, &mut self.lamps);
+        self.tiles.clear();
+        if shadows && !self.lamps.is_empty() {
+            crate::render::spot_shadows::plan(scene, time, &mut self.lamps, &mut self.tiles);
+        }
+    }
+
+    /// This frame's shadowed spot tiles, in tile order.
+    pub fn tiles(&self) -> &[Tile] {
+        &self.tiles
+    }
+
+    /// Where each shadowed spot is and how far it reaches.
+    pub fn shadowed_spheres(&self) -> Vec<(crate::math::Vec3, f32)> {
+        self.lamps.iter().filter(|l| l.shadow.is_some()).map(|l| (l.at, l.range)).collect()
     }
 
     /// Lists and uploads the lights of one camera's view (`aspect`: its

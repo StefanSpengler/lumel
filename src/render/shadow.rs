@@ -59,10 +59,17 @@ impl ShadowMap {
     /// Renders the depth of every shadow-casting object as seen from the sun.
     /// `models` holds each object's model matrix, in `scene.objects` order.
     pub fn build(&mut self, scene: &Scene, models: &[Mat4], threads: usize) {
-        (self.light_vp, self.bias) = sun_projection(&scene.env);
+        let (light_vp, bias) = sun_projection(&scene.env);
+        self.bias = bias;
+        self.draw(light_vp, threads, |geometry| geometry.add_scene(scene, models, |object| object.casts_shadow));
+    }
 
+    /// Renders the depth of what `add` puts into the geometry, as seen
+    /// through `light_vp` (spot shadows draw their tiles with this too).
+    pub(super) fn draw(&mut self, light_vp: Mat4, threads: usize, add: impl FnOnce(&mut TriangleList)) {
+        self.light_vp = light_vp;
         self.geometry.begin(self.light_vp, self.size, self.size, Cull::Off);
-        self.geometry.add_scene(scene, models, |object| object.casts_shadow);
+        add(&mut self.geometry);
 
         let (triangles, size, rows) = (&self.geometry.triangles, self.size, rows_per_band(self.size, threads));
         self.bins.sort(triangles, size, rows);
@@ -184,6 +191,44 @@ impl ShadowMap {
         }
         let lit = (lit / F4::splat(9.0)).to_array();
         F4::new(std::array::from_fn(|k| if on_map[k] { lit[k] } else { 1.0 }))
+    }
+
+    /// The soft lookup of `sample` at map pixel (`u`, `v`) for a point of
+    /// map depth `test` (bias already taken off): 0 shadowed to 1 lit.
+    /// Points off the map are lit.
+    pub(super) fn lit_at(&self, u: f32, v: f32, test: f32) -> f32 {
+        let size = self.size as f32;
+        if !(0.0..size).contains(&u) || !(0.0..size).contains(&v) || test > 1.0 {
+            return 1.0;
+        }
+        let (fx, fy) = (u - 0.5, v - 0.5);
+        let (floor_x, floor_y) = (floor(fx), floor(fy));
+        let (tx, ty) = (fx - floor_x, fy - floor_y);
+        let (wx, wy) = ([1.0 - tx, 1.0, 1.0, tx], [1.0 - ty, 1.0, 1.0, ty]);
+        let (x0, y0, last) = (floor_x as isize - 1, floor_y as isize - 1, self.size as isize - 1);
+        let mut lit = 0.0;
+        for (j, weight_y) in wy.iter().enumerate() {
+            let y = (y0 + j as isize).clamp(0, last) as usize;
+            for (i, weight_x) in wx.iter().enumerate() {
+                let x = (x0 + i as isize).clamp(0, last) as usize;
+                lit += if test <= self.depth[y * self.size + x] { weight_x * weight_y } else { 0.0 };
+            }
+        }
+        lit / 9.0
+    }
+
+    /// World to map clip space, as last drawn.
+    pub(super) fn light_vp(&self) -> &Mat4 {
+        &self.light_vp
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
+    #[cfg(test)]
+    pub(super) fn depth_bits(&self) -> Vec<u32> {
+        self.depth.iter().map(|d| d.to_bits()).collect()
     }
 }
 
