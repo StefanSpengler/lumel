@@ -39,6 +39,7 @@ pub enum SceneValue {
     ShadowZoneScale,
     ShadowMinCaster,
     ShadowZoneRefresh,
+    ShadowCache,
     AmbientColor,
     AmbientBrightness,
     SkyColor,
@@ -64,7 +65,7 @@ const fn info(name: &'static str, ranges: &'static [(f32, f32)], form: &'static 
     Info { name, ranges, form, meaning }
 }
 
-const INFO: [Info; 20] = [
+const INFO: [Info; 21] = [
     info(
         "sun",
         SWITCH,
@@ -145,6 +146,14 @@ const INFO: [Info; 20] = [
          whole number (default 1 1 1 1: every frame)",
     ),
     info(
+        "shadow-cache",
+        &[(0.0, 4096.0)],
+        "shadow-cache MB",
+        "memory, in megabytes, that keeps the shadow depth of objects that hold still, so each frame draws only \
+         what moves: a zone takes its map's size again (16 at 2048), nearest zone first while they fit; the rest \
+         draw everything every frame; the same shadows either way (default 64; 0: off)",
+    ),
+    info(
         "ambient-color",
         COLOR,
         "ambient-color R G B",
@@ -181,7 +190,7 @@ const INFO: [Info; 20] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 20] = [
+    pub const ALL: [SceneValue; 21] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -196,6 +205,7 @@ impl SceneValue {
         SceneValue::ShadowZoneScale,
         SceneValue::ShadowMinCaster,
         SceneValue::ShadowZoneRefresh,
+        SceneValue::ShadowCache,
         SceneValue::AmbientColor,
         SceneValue::AmbientBrightness,
         SceneValue::SkyColor,

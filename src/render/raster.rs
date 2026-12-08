@@ -14,7 +14,7 @@ mod depth;
 mod edges;
 mod textured;
 
-pub use depth::{fill_depth, DepthTriangle};
+pub use depth::{fill_depth, fill_depth_wrapped, DepthTriangle};
 pub use edges::EdgeFn;
 pub use textured::{blend_textured, fill_textured, TexLane};
 

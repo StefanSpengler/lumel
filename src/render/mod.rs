@@ -100,7 +100,16 @@
 //!   grid, its fixed depth range, and the snapped drawing that gives the same
 //!   bits wherever the map lies
 //! - `sun_shadows.rs`: SunShadows: a map per zone, the lookup that picks,
-//!   blends and fades (four lanes)
+//!   blends and fades (four lanes); `sun_shadows_tests.rs`
+//! - `still.rs`: Still: which casters hold still, and the spheres of those
+//!   that join or leave them
+//! - `still_plan.rs`: the shadow cache's plan (shadow-cache): per zone a
+//!   layer of still casters' depth, the pages and strips to draw again, which
+//!   casters go where; `still_plan_tests.rs`
+//! - `still_layer.rs`: Layer: the CPU's layer, and a zone drawn from it;
+//!   `still_tests.rs`: cached maps against fresh ones, step by step
+//! - `shadow_wrap.rs`: maps stored by place on the sun's grid (wrapping),
+//!   cut into bands and runs
 //! - `casters.rs`: which casters each zone draws (Zones::casts: its slice of
 //!   the view, padded; shadow-min-caster), the caster sphere both renderers
 //!   use; `casters_tests.rs`: culled against unculled, every lookup
@@ -186,8 +195,12 @@ pub(crate) mod raster;
 pub(crate) mod sample;
 pub(crate) mod shading;
 pub(crate) mod shadow;
+pub(crate) mod shadow_wrap;
 pub(crate) mod sky;
 pub(crate) mod spot_shadows;
+pub(crate) mod still;
+pub(crate) mod still_layer;
+pub(crate) mod still_plan;
 pub(crate) mod sun_grid;
 pub(crate) mod sun_shadows;
 pub(crate) mod surface;

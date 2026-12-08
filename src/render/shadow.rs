@@ -26,10 +26,13 @@ pub struct ShadowMap {
     /// World to shadow-map clip space.
     pub(super) light_vp: Mat4,
     pub(super) geometry: TriangleList,
-    /// Per row, the columns `start..end` the last build may have drawn into.
-    /// Everything outside them is what a build starts from: infinitely far,
-    /// or for a sun zone that keeps its still casters, their layer (`still_layer`).
+    /// Per stored row, the stored columns `start..end` the last build may
+    /// have drawn into. Everything outside them is what a build starts from:
+    /// infinitely far, or for a sun zone that keeps its still casters, their layer (`still_layer`).
     pub(super) dirty: Vec<(usize, usize)>,
+    /// Where texel (x, y) is stored: at ((x + shift.0) mod size, (y + shift.1)
+    /// mod size) (`shadow_wrap`); (0, 0) but for a sun zone with a layer.
+    pub(super) shift: [usize; 2],
 }
 
 impl ShadowMap {
@@ -43,7 +46,14 @@ impl ShadowMap {
             light_vp: Mat4::IDENTITY,
             geometry,
             dirty: vec![(0, 0); size],
+            shift: [0, 0],
         }
+    }
+
+    /// Where texel (`x`, `y`) of the map is stored.
+    #[inline(always)]
+    fn at(&self, x: usize, y: usize) -> usize {
+        wrap(y + self.shift[1], self.size) * self.size + wrap(x + self.shift[0], self.size)
     }
 
     /// Renders the depth of what `add` puts into the geometry, as seen
@@ -88,6 +98,10 @@ impl ShadowMap {
         add: impl FnOnce(&mut TriangleList),
         cells: impl Fn(usize) -> u8 + Sync,
     ) {
+        if self.shift != [0, 0] {
+            self.touch_all(); // stored another way: every texel starts again
+            self.shift = [0, 0];
+        }
         self.light_vp = light_vp;
         self.geometry.threads = threads;
         self.geometry.grid = grid;
@@ -147,7 +161,7 @@ impl ShadowMap {
             let y = (y0 + j as isize).clamp(0, last) as usize;
             for (i, weight_x) in wx[..nx].iter().enumerate() {
                 let x = (x0 + i as isize).clamp(0, last) as usize;
-                lit += if test <= self.depth[y * self.size + x] { weight_x * weight_y } else { 0.0 };
+                lit += if test <= self.depth[self.at(x, y)] { weight_x * weight_y } else { 0.0 };
             }
         }
         lit
@@ -169,11 +183,12 @@ impl ShadowMap {
         // Taps that fail add 0.0, which leaves the sum unchanged, so the
         // result is the same as adding only the passing ones, without branches.
         let mut lit = 0.0;
-        if x0 >= 0 && y0 >= 0 && x0 + 3 <= last && y0 + 3 <= last {
+        let (n, [sx, sy]) = (self.size, self.shift);
+        if x0 >= 0 && y0 >= 0 && x0 + 3 <= last && y0 + 3 <= last && wrap(x0 as usize + sx, n) + 4 <= n {
             // Away from the border: four whole rows of four texels, no clamping.
-            let (x0, y0) = (x0 as usize, y0 as usize);
+            let (x0, y0) = (wrap(x0 as usize + sx, n), y0 as usize);
             for (j, weight_y) in wy.iter().enumerate() {
-                let start = (y0 + j) * self.size + x0;
+                let start = wrap(y0 + j + sy, n) * n + x0;
                 let row: &[f32; 4] = self.depth[start..start + 4].try_into().expect("four texels");
                 for (weight_x, texel) in wx.iter().zip(row) {
                     lit += if test <= *texel { weight_x * weight_y } else { 0.0 };
@@ -184,7 +199,7 @@ impl ShadowMap {
                 let y = (y0 + j as isize).clamp(0, last) as usize;
                 for (i, weight_x) in wx.iter().enumerate() {
                     let x = (x0 + i as isize).clamp(0, last) as usize;
-                    lit += if test <= self.depth[y * self.size + x] { weight_x * weight_y } else { 0.0 };
+                    lit += if test <= self.depth[self.at(x, y)] { weight_x * weight_y } else { 0.0 };
                 }
             }
         }
@@ -220,13 +235,15 @@ impl ShadowMap {
             let (floor_x, floor_y) = (floor(fx), floor(fy));
             (tx[k], ty[k]) = (fx - floor_x, fy - floor_y);
             let (x0, y0) = (floor_x as isize - 1, floor_y as isize - 1);
+            let (n, [sx, sy]) = (self.size, self.shift);
             for (j, row) in texels[k].iter_mut().enumerate() {
-                let start = (y0 + j as isize).clamp(0, last) as usize * self.size;
-                *row = if x0 >= 0 && x0 + 3 <= last {
-                    let x0 = x0 as usize;
+                let start = wrap((y0 + j as isize).clamp(0, last) as usize + sy, n) * n;
+                *row = if x0 >= 0 && x0 + 3 <= last && wrap(x0 as usize + sx, n) + 4 <= n {
+                    let x0 = wrap(x0 as usize + sx, n);
                     F4::load(self.depth[start + x0..start + x0 + 4].try_into().expect("four texels"))
                 } else {
-                    F4::new(std::array::from_fn(|i| self.depth[start + (x0 + i as isize).clamp(0, last) as usize]))
+                    let x = |i: usize| wrap((x0 + i as isize).clamp(0, last) as usize + sx, n);
+                    F4::new(std::array::from_fn(|i| self.depth[start + x(i)]))
                 };
             }
         }
@@ -279,9 +296,21 @@ impl ShadowMap {
         self.size
     }
 
+    /// Every texel's depth as bits, row by row from the map's top-left.
     #[cfg(test)]
     pub(super) fn depth_bits(&self) -> Vec<u32> {
-        self.depth.iter().map(|d| d.to_bits()).collect()
+        let n = self.size;
+        (0..n * n).map(|i| self.depth[self.at(i % n, i / n)].to_bits()).collect()
+    }
+}
+
+/// `v` (below `2 n`) round a ring of `n`.
+#[inline(always)]
+pub(super) fn wrap(v: usize, n: usize) -> usize {
+    if v >= n {
+        v - n
+    } else {
+        v
     }
 }
 

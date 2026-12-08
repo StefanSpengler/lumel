@@ -46,6 +46,13 @@ impl From<&ScreenTriangle> for DepthTriangle {
 /// is nearer than what is there and, for a lighter shadow of `cells` of 9,
 /// in its pattern (`translucent::covers`). Returns how many it wrote.
 pub fn fill_depth<P>(band: &mut Band<P>, t: &DepthTriangle, cells: u8) -> usize {
+    fill_depth_wrapped(band, t, cells, 0)
+}
+
+/// [`fill_depth`] into rows stored turned round by `turn` columns: column x
+/// at `(x + turn) mod width` (`render::shadow_wrap`).
+#[inline(always)]
+pub fn fill_depth_wrapped<P>(band: &mut Band<P>, t: &DepthTriangle, cells: u8, turn: usize) -> usize {
     let (y_start, y_end) = ((t.y0 as usize).max(band.y0), (t.y1 as usize).min(band.y1));
     if y_start >= y_end {
         return 0;
@@ -68,7 +75,8 @@ pub fn fill_depth<P>(band: &mut Band<P>, t: &DepthTriangle, cells: u8) -> usize 
             let (w0, w1, w2) = (e0.weight(raw[0]), e1.weight(raw[1]), e2.weight(raw[2]));
             let (b0, b1, b2) = (w0 * t.inv_area, w1 * t.inv_area, w2 * t.inv_area);
             let z = b0 * t.z[0] + b1 * t.z[1] + b2 * t.z[2];
-            let i = row + px;
+            let x = px + turn;
+            let i = row + if x >= band.width { x - band.width } else { x };
             if !(0.0..=1.0).contains(&z) || z >= band.depth[i] {
                 continue;
             }

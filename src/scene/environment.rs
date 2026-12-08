@@ -58,6 +58,9 @@ pub struct Environment {
     /// Per zone, how many world steps it keeps its map before drawing it
     /// again (1: every frame); it draws on steps that are a multiple of it.
     pub shadow_zone_refresh: [u32; 4],
+    /// Megabytes that keep still casters' shadow depth between frames
+    /// (`render::still_plan`; 0: off); the pixels are the same either way.
+    pub shadow_cache: f32,
     /// The world step this frame shows (the game sets it each step); zones
     /// that keep their map go by it, never by the clock.
     pub step: u64,
@@ -85,6 +88,7 @@ impl Default for Environment {
             shadow_zone_scale: [1.0; 4],
             shadow_min_caster: [0.0; 4],
             shadow_zone_refresh: [1; 4],
+            shadow_cache: 64.0,
             step: 0,
         }
     }
