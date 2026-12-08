@@ -209,6 +209,7 @@ pub mod help;
 pub mod jpeg;
 pub mod math;
 pub mod mesh;
+pub mod nav;
 pub mod particles;
 pub mod physics;
 pub mod png;
