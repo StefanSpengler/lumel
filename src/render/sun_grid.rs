@@ -127,10 +127,14 @@ impl Grid {
     }
 }
 
-/// `v` (texels) to the nearest 1/[`SNAP`] of a texel.
+/// `v` (texels) to the nearest 1/[`SNAP`] of a texel (halves to even, as
+/// the card rounds): adding and taking away 1.5 x 2^52 rounds an f64 to a
+/// whole number exactly, faster than a call to `round`.
 #[inline]
 pub fn snap(v: f32) -> f32 {
-    (v * SNAP).round() / SNAP
+    const MAGIC: f64 = 6_755_399_441_055_744.0;
+    let whole = (v as f64 * SNAP as f64 + MAGIC) - MAGIC;
+    (whole * (1.0 / SNAP as f64)) as f32
 }
 
 #[cfg(test)]
