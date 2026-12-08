@@ -731,9 +731,14 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     // inspect counts the view's lights and names those reaching a pixel.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "60,140", "--size", "320x180"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains(r#""lights":{"in_view":4,"left_out":0,"full_clusters":0}"#), "{stdout}");
-    let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70}]"#;
-    assert!(stdout.contains(reach), "the floor pixel is reached by two lights: {stdout}");
+    assert!(stdout.contains(r#""lights":{"in_view":5,"left_out":0,"full_clusters":0}"#), "{stdout}");
+    let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70},{"name":"hall light","light":1.05}]"#;
+    assert!(stdout.contains(reach), "the floor in the doorway's light is reached by three lights: {stdout}");
+    // In front of the hall wall: the hall light is in range but the wall shadows it.
+    let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let reach = r#""point":[-1.94,-0.00,0.03],"sunlit":false,"lights":[{"name":"cart lamp","light":0.55},{"name":"beacon","light":0.25}]"#;
+    assert!(stdout.contains(reach), "the wall's shadow keeps the hall light out: {stdout}");
 }
 
 #[test]

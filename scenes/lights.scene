@@ -1,8 +1,9 @@
 # A closed room lit only by its own lights, each made from the light
 # building blocks in this file: a lamp riding a sliding cart (attach), a spot
 # on the ceiling whose aim a track sweeps, a lamp a floor plate switches on,
-# a candle whose flicker is a track of brightness keys, and a beacon whose
-# color lights.script changes. The run: lights-run.txt.
+# a candle whose flicker is a track of brightness keys, a beacon whose
+# color lights.script changes, and a hall light shining through a doorway
+# (it and the spot cast shadows). The run: lights-run.txt.
 lumel scene 1
 start 0 1.6 5 0 -5
 player walk
@@ -51,6 +52,7 @@ object sweeper
   range 9
   aim -0.7 -1 0
   cone 16 24
+  light-shadows on
 
 object table
   shape box
@@ -98,6 +100,34 @@ object beacon
   range 6
   aim 1 -0.4 0
   cone 30 50
+
+object hall light
+  at -3.4 2.4 -2.8
+  light spot
+  light-color 0.7 0.85 1
+  brightness 30
+  range 9
+  aim 0 -0.55 1
+  cone 30 42
+  light-shadows on
+
+object hall wall west
+  shape box
+  at -4.95 1.3 -0.8
+  size 2.1 2.6 0.2
+  color 0.6 0.58 0.55
+
+object hall wall east
+  shape box
+  at -2.05 1.3 -0.8
+  size 1.7 2.6 0.2
+  color 0.6 0.58 0.55
+
+object hall lintel
+  shape box
+  at -3.4 2.35 -0.8
+  size 1 0.5 0.2
+  color 0.6 0.58 0.55
 
 object ceiling
   shape box

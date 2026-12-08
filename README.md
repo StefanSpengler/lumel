@@ -460,7 +460,10 @@ A flicker is a looping track of `brightness` keys; a sweeping searchlight a
 track of `aim` keys (see `scenes/lights.scene`). Up to 256 lights light one
 view (64 in any one part of it; the first in the file win), and drawing cost
 stays flat as lights are added. Without `light-shadows on`, light passes
-through walls. `inspect --pixel X,Y` names the lights reaching a pixel.
+through walls. With it, a spot casts soft shadows like the sun's (up to 8
+spots; point lights cast none), redrawn only when the spot or something near
+it moves; a spot inside its own lamp shade is not shadowed by the shade.
+`inspect --pixel X,Y` names the lights reaching a pixel.
 
 ## Asking the world questions
 
