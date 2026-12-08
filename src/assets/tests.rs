@@ -65,10 +65,8 @@ fn a_cut_pack_is_never_read() {
     let bytes = packed(&dir, &prefix);
     for len in 0..bytes.len() {
         // Cut anywhere, the footer is gone or doesn't add up.
-        match open(&dir, &bytes[..len]) {
-            Ok(Some(_)) => panic!("a pack cut to {len} of {} bytes opened", bytes.len()),
-            Ok(None) | Err(_) => {}
-        }
+        let opened = open(&dir, &bytes[..len]);
+        assert!(!matches!(opened, Ok(Some(_))), "a pack cut to {len} of {} bytes opened", bytes.len());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
