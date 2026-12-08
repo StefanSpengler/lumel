@@ -51,6 +51,7 @@ impl Writer {
             "SCALAR" => 1,
             "VEC2" => 2,
             "VEC3" => 3,
+            "MAT4" => 16,
             _ => 4,
         };
         let view = self.view(&f32_bytes(values), None);

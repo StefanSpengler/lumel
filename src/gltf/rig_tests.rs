@@ -130,6 +130,29 @@ fn broken_rigs_say_where() {
     }
 }
 
+#[test]
+fn many_skins_sharing_one_big_matrix_accessor_decode_it_once() {
+    // 8192 one-joint skins all naming one 32768-matrix accessor: decoding it
+    // per skin took about 28 s; read once, it takes milliseconds.
+    let mut w = Writer::default();
+    let pos = w.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], "VEC3");
+    let weights = w.floats(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], "VEC4");
+    let view = w.view(&[0; 12], None);
+    let j = w.accessor(&format!(r#""bufferView":{view},"componentType":5121,"count":3,"type":"VEC4""#));
+    let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mats = w.floats(&identity.repeat(1 << 15), "MAT4");
+    let mesh = w.mesh(&[format!(r#"{{"attributes":{{"POSITION":{pos},"JOINTS_0":{j},"WEIGHTS_0":{weights}}}}}"#)]);
+    let bone = w.node(r#""name":"bone""#);
+    let body = w.node(&format!(r#""mesh":{mesh},"skin":0"#));
+    w.roots = vec![bone, body];
+    let skin = format!(r#"{{"joints":[0],"inverseBindMatrices":{mats}}}"#);
+    w.extra.push(format!(r#""skins":[{}]"#, vec![skin; 8192].join(",")));
+    let started = std::time::Instant::now();
+    let model = read(&w.glb(), None).unwrap();
+    assert_eq!(model.rig.unwrap().palette.len(), 8192);
+    assert!(started.elapsed().as_secs_f32() < 3.0, "took {:?}", started.elapsed());
+}
+
 /// A model whose only animation has `times` and translation `values` on node 0.
 fn clip(times: &[f32], values: &[f32], interp: &str, twice: bool) -> Result<super::Model, String> {
     let mut w = super::tests::textured_cube();

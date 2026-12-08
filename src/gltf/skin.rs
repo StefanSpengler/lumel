@@ -12,7 +12,7 @@
 //! [`MAX_PALETTE`] entries, every index checked, a node loop never walked
 //! (nodes outside the trees from parentless nodes stay at the origin).
 
-use super::accessor::{floats, Allow};
+use super::accessor::Allow;
 use super::data::Data;
 use super::fields::{index, list, numbers, string, uint};
 use super::json::Json;
@@ -76,6 +76,7 @@ pub fn rig(root: &Json, data: &Data) -> Result<(Rig, Vec<Option<Binding>>), Stri
     }
     let mut palette: Vec<(u16, Mat4)> = Vec::new();
     let mut skins: Vec<(u16, u16)> = Vec::new();
+    let mut reads = super::accessor::Reads::new(root, data);
     for (s, skin) in list(root, "skins")?.iter().enumerate() {
         let path = format!("skins[{s}]");
         let joints = joint_list(skin, &path, nodes.len())?;
@@ -91,11 +92,13 @@ pub fn rig(root: &Json, data: &Data) -> Result<(Rig, Vec<Option<Binding>>), Stri
                         "accessors[{a}].count: an inverseBindMatrices accessor holds at most {MAX_PALETTE}"
                     ));
                 }
-                let (m, _) = floats(root, data, a, &[("MAT4", 16)], Allow::Float)?;
+                // Through `reads`: skins sharing one accessor decode it once, and it counts to the cap.
+                let m = reads.get(a, &[("MAT4", 16)], Allow::Float)?;
                 if m.len() / 16 < joints.len() {
                     return Err(format!("{path}.inverseBindMatrices: has fewer matrices than the skin has joints"));
                 }
                 m.chunks_exact(16)
+                    .take(joints.len())
                     .map(|m| Mat4 { m: std::array::from_fn(|r| std::array::from_fn(|c| m[c * 4 + r])) })
                     .collect()
             }
