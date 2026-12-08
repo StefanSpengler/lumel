@@ -214,6 +214,43 @@ fn glyphs_sharing_a_pixel_add_their_coverage_and_draws_stack_in_order() {
 }
 
 #[test]
+fn letter_spacing_and_line_height_move_glyphs_and_lines_by_whole_pixels() {
+    // 10 px em: x is 5 px; 2 px after each glyph.
+    let f = font();
+    let style = Style { letter_spacing: 2.0, ..Style::default() };
+    let l = layout_styled(&f, 10.0, "xxx", None, Align::Left, &style);
+    assert_eq!((xs(&l), l.size().0), (vec![0, 7, 14], 19), "the last glyph gets no space after it");
+    // The font's lines are 12 px; at 20 the text sits in the middle of each: 8 + 4.
+    let style = Style { line_height: Some(20.0), ..Style::default() };
+    let l = layout_styled(&f, 10.0, "x\nx", None, Align::Left, &style);
+    let baselines: Vec<i32> = l.lines.iter().map(|l| l.baseline).collect();
+    assert_eq!((baselines, l.height), (vec![12, 32], 40));
+    assert_eq!(layout_styled(&f, 10.0, "x\nx", None, Align::Left, &Style::default()).height, 24, "the font's own");
+}
+
+#[test]
+fn max_lines_and_ellipsis_cut_what_does_not_fit() {
+    // 30 px wraps "xx xx xx xx" into two lines; one line kept, ended in dots
+    // (this font has no '.': three 5 px boxes) that still fit 30 px.
+    let f = font();
+    let style = Style { wrap: true, max_lines: Some(1), ellipsis: true, ..Style::default() };
+    let l = layout_styled(&f, 10.0, "xx xx xx xx", Some(30.0), Align::Left, &style);
+    let glyphs: Vec<u32> = l.glyphs.iter().map(|g| g.glyph).collect();
+    assert_eq!((l.lines.len(), glyphs), (1, vec![5, 5, MISSING, MISSING, MISSING]));
+    assert_eq!((l.size().0, l.height), (25, 12));
+    // Without the ellipsis the line is only dropped.
+    let style = Style { ellipsis: false, ..style };
+    let l = layout_styled(&f, 10.0, "xx xx xx xx", Some(30.0), Align::Left, &style);
+    assert_eq!((l.lines.len(), l.glyphs.len(), l.size().0), (1, 6, 23), "xx xx, its space hanging");
+    // Not wrapping, a line wider than 30 px keeps as many letters as fit with the dots.
+    let style = Style { ellipsis: true, ..Style::default() };
+    let l = layout_styled(&f, 10.0, "xxxxxxxx", Some(30.0), Align::Left, &style);
+    assert_eq!((l.glyphs.len(), l.size().0), (6, 30));
+    let l = layout_styled(&f, 10.0, "xx", Some(30.0), Align::Right, &style);
+    assert_eq!((xs(&l), l.size().0), (vec![20, 25], 10), "fits: untouched, aligned right in 30");
+}
+
+#[test]
 fn text_off_the_picture_is_cut_not_a_crash() {
     let f = font();
     let mut glyphs = Glyphs::default();

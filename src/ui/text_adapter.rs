@@ -51,9 +51,44 @@ pub fn block(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> Arc<L
 
 /// [`block`], with its [`ink`].
 pub fn inked(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (Arc<Layout>, Ink) {
+    styled(blocks, font, px, text, &Look::default())
+}
+
+/// How a block is laid out beyond font, size and text: the width its lines
+/// wrap or are cut at, how they align in it, and their spacing. The default
+/// is one line per `\n`, left, the font's own spacing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub width: Option<f32>,
+    pub align: Align,
+    pub style: text::Style,
+}
+
+impl Look {
+    fn key(&self) -> LookKey {
+        let s = &self.style;
+        let bits = |v: Option<f32>| v.map(f32::to_bits);
+        (
+            bits(self.width),
+            self.align as u8,
+            s.wrap,
+            bits(s.line_height),
+            s.letter_spacing.to_bits(),
+            s.max_lines,
+            s.ellipsis,
+        )
+    }
+}
+
+type LookKey = (Option<u32>, u8, bool, Option<u32>, u32, Option<u32>, bool);
+
+/// [`inked`] with a [`Look`].
+pub fn styled(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str, look: &Look) -> (Arc<Layout>, Ink) {
     let font = font.and_then(|f| f.font.as_ref()).unwrap_or_else(|| no_glyphs());
     let px = px.max(1.0);
-    blocks.get((font.id(), px.to_bits(), text), || text::layout(font, px, text, None, Align::Left))
+    blocks.get((font.id(), px.to_bits(), text, look.key()), || {
+        text::layout_styled(font, px, text, look.width, look.align, &look.style)
+    })
 }
 
 /// Every pixel a block's glyphs can cover, from its top-left corner: (x0, y0,
@@ -92,12 +127,11 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
     (w as i32, h as i32)
 }
 
-/// A cached block's key: font id, pixel size bits, text.
-type Key = (u64, u32, String);
+/// A cached block's key: font id, pixel size bits, text, look.
+type Key = (u64, u32, String, LookKey);
 
-/// Laid-out text by font (its id: the file's bytes), pixel size (its bits)
-/// and text. UI text never wraps and is always laid out left-aligned (the
-/// layout places it), so those aren't in the key. A layout depends on nothing
+/// Laid-out text by font (its id: the file's bytes), pixel size (its bits),
+/// text and [`Look`] (wrap width, alignment, spacing). A layout depends on nothing
 /// else, so a hit is exactly what laying out again would give. A new font
 /// file is a new id; a new text size is a new `px`. Holds at most
 /// [`Blocks::MOST`] (then starts again empty), so changing values like
@@ -111,9 +145,9 @@ pub struct Blocks {
 impl Blocks {
     pub const MOST: usize = 1024;
 
-    fn get(&self, key: (u64, u32, &str), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
+    fn get(&self, key: (u64, u32, &str, LookKey), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        let full = (key.0, key.1, key.2.to_string());
+        let full = (key.0, key.1, key.2.to_string(), key.3);
         if let Some(found) = map.get(&full) {
             return found.clone();
         }

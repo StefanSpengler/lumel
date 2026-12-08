@@ -145,30 +145,78 @@ impl Layout {
     }
 }
 
+/// How lines are spaced and cut, beyond the font and size: what
+/// [`layout_styled`] takes. The default is the font's own spacing, nothing cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    /// Lines break to fit the width. Off, the width only aligns lines and,
+    /// with `ellipsis`, cuts a line wider than it.
+    pub wrap: bool,
+    /// Pixels from one baseline to the next, the text centred in each line;
+    /// `None`: the font's own (`hhea`).
+    pub line_height: Option<f32>,
+    /// Pixels added after every glyph (negative pulls them together).
+    pub letter_spacing: f32,
+    /// At most this many lines; the rest is dropped.
+    pub max_lines: Option<u32>,
+    /// A cut line ends in "…" (three dots if the font has no "…"), shortened
+    /// until it fits the width: the last line kept by `max_lines`, or without
+    /// `wrap` any line wider than the width.
+    pub ellipsis: bool,
+}
+
 /// Lays out `text` in `font` with an em of `px` pixels. With `max_width`,
 /// lines wrap to fit it; `align` places each line in `max_width` (or in the
 /// widest line's width without one). `\n` (or `\r\n`) starts a new line.
 pub fn layout(font: &Font, px: f32, text: &str, max_width: Option<f32>, align: Align) -> Layout {
+    layout_styled(font, px, text, max_width, align, &Style { wrap: true, ..Style::default() })
+}
+
+/// [`layout`] with a [`Style`]: `width` wraps lines only with `style.wrap`.
+pub fn layout_styled(font: &Font, px: f32, text: &str, width: Option<f32>, align: Align, style: &Style) -> Layout {
     assert!(px.is_finite() && px > 0.0, "text needs a pixel size above 0, got {px}");
     let em = font.units_per_em() as f64;
     // Multiplied first, in f64, so whole units at whole sizes land exactly (as in `font::raster`).
-    let to_px = |units: i64| units as f64 * px as f64 / em;
+    let to_px = |units: f64| units * px as f64 / em;
+    let to_units = |pixels: f64| pixels * em / px as f64;
     let snap = |v: f64| (v + 0.5).floor() as i32;
-    let mut glyphs = Vec::new();
-    let mut lines: Vec<(Vec<Shaped>, u32)> = Vec::new();
+    let space = to_units(style.letter_spacing as f64);
+    let max = width.map(|w| to_units(w as f64));
+    let mut lines: Vec<(Vec<Shaped>, bool)> = Vec::new();
     for paragraph in text.split('\n') {
         let shaped = shape::shape(font, paragraph.strip_suffix('\r').unwrap_or(paragraph));
-        for line in wrap(&shaped, max_width.map(|w| w as f64 * em / px as f64)) {
-            let width = line_units(line);
-            lines.push((line.to_vec(), to_px(width).ceil().clamp(0.0, u32::MAX as f64) as u32));
+        for line in wrap(&shaped, max.filter(|_| style.wrap), space) {
+            let wide = !style.wrap && max.is_some_and(|m| line_units(line, space) > m);
+            lines.push((line.to_vec(), wide));
         }
     }
-    let box_width = match max_width {
+    if let Some(n) = style.max_lines.map(|n| n.max(1) as usize).filter(|&n| lines.len() > n) {
+        lines.truncate(n);
+        lines[n - 1].1 = true;
+    }
+    if style.ellipsis {
+        for (line, _) in lines.iter_mut().filter(|l| l.1) {
+            ellipsize(font, line, max, space);
+        }
+    }
+    let lines: Vec<(Vec<Shaped>, u32)> = lines
+        .into_iter()
+        .map(|(line, _)| {
+            let width = to_px(line_units(&line, space)).ceil().clamp(0.0, u32::MAX as f64) as u32;
+            (line, width)
+        })
+        .collect();
+    let box_width = match width {
         Some(w) => w.ceil().max(0.0) as u32,
         None => lines.iter().map(|l| l.1).max().unwrap_or(0),
     };
-    let line_height = font.line_height() as i64;
-    let ascender = font.ascender() as i64;
+    let line_height = font.line_height() as f64;
+    let ascender = font.ascender() as f64;
+    let baseline = |n: usize| match style.line_height {
+        None => snap(to_px(ascender + n as f64 * line_height)),
+        Some(h) => snap(to_px(ascender) + (h as f64 - to_px(line_height)) / 2.0 + n as f64 * h as f64),
+    };
+    let mut glyphs = Vec::new();
     let mut out_lines = Vec::with_capacity(lines.len());
     for (n, (line, width)) in lines.iter().enumerate() {
         let x = match align {
@@ -176,45 +224,71 @@ pub fn layout(font: &Font, px: f32, text: &str, max_width: Option<f32>, align: A
             Align::Center => (box_width as i32 - *width as i32).div_euclid(2),
             Align::Right => box_width as i32 - *width as i32,
         };
-        let baseline = snap(to_px(ascender + n as i64 * line_height));
+        let baseline = baseline(n);
         let start = glyphs.len();
-        let mut pen = 0i64;
+        let mut pen = 0.0;
         for g in line {
             glyphs.push(Placed { glyph: g.glyph, x: x + snap(to_px(pen)), y: baseline });
-            pen += (g.advance + g.kern) as i64;
+            pen += (g.advance + g.kern) as f64 + space;
         }
         out_lines.push(Line { x, baseline, width: *width, glyphs: start..glyphs.len() });
     }
-    let height = snap(to_px(lines.len() as i64 * line_height)).max(0) as u32;
-    Layout { font: font.clone(), px, glyphs, lines: out_lines, box_width, height }
+    let height = match style.line_height {
+        None => snap(to_px(lines.len() as f64 * line_height)),
+        Some(h) => snap(lines.len() as f64 * h as f64),
+    };
+    Layout { font: font.clone(), px, glyphs, lines: out_lines, box_width, height: height.max(0) as u32 }
+}
+
+/// Ends `line` in "…" (or "..."), dropping glyphs from its end (and the
+/// spaces before the dots) until it fits `max` font units, if given.
+fn ellipsize(font: &Font, line: &mut Vec<Shaped>, max: Option<f64>, space: f64) {
+    let dots = shape::shape(font, if font.glyph('\u{2026}').is_some() { "\u{2026}" } else { "..." });
+    let dots_width = line_units(&dots, space);
+    loop {
+        while line.last().is_some_and(|g| g.ch == ' ') {
+            line.pop();
+        }
+        let width = line.iter().map(|g| (g.advance + g.kern) as f64 + space).sum::<f64>();
+        let last_kern = line.last().map_or(0.0, |g| g.kern as f64);
+        if line.is_empty() || max.is_none_or(|m| width - last_kern + dots_width <= m) {
+            break;
+        }
+        line.pop();
+    }
+    if let Some(last) = line.last_mut() {
+        last.kern = 0;
+    }
+    line.extend(dots);
 }
 
 /// From the first glyph's pen to the end of the last glyph that isn't a
-/// space, in font units (the last glyph's own advance, without kerning).
-fn line_units(line: &[Shaped]) -> i64 {
-    let Some(last) = line.iter().rposition(|g| g.ch != ' ') else { return 0 };
-    line[..last].iter().map(|g| (g.advance + g.kern) as i64).sum::<i64>() + line[last].advance as i64
+/// space, in font units (the last glyph's own advance, without kerning),
+/// with `space` after every glyph before it.
+fn line_units(line: &[Shaped], space: f64) -> f64 {
+    let Some(last) = line.iter().rposition(|g| g.ch != ' ') else { return 0.0 };
+    line[..last].iter().map(|g| (g.advance + g.kern) as f64 + space).sum::<f64>() + line[last].advance as f64
 }
 
 /// Greedy wrapping: as many glyphs per line as fit in `max` font units,
 /// breaking after a space (the spaces hang past the end) or a hyphen; a word
 /// too long for a line breaks between letters. No width: one line.
-fn wrap(shaped: &[Shaped], max: Option<f64>) -> Vec<&[Shaped]> {
+fn wrap(shaped: &[Shaped], max: Option<f64>, space: f64) -> Vec<&[Shaped]> {
     let Some(max) = max else { return vec![shaped] };
     let mut lines = Vec::new();
     let mut start = 0;
     while start < shaped.len() {
         let mut end = start; // one past the last glyph that fits
         let mut brk = None; // the last place a line may end
-        let mut pen = 0i64;
+        let mut pen = 0.0;
         let mut i = start;
         while i < shaped.len() {
             let g = shaped[i];
-            let fits = g.ch == ' ' || (pen + g.advance as i64) as f64 <= max;
+            let fits = g.ch == ' ' || pen + g.advance as f64 <= max;
             if !fits {
                 break;
             }
-            pen += (g.advance + g.kern) as i64;
+            pen += (g.advance + g.kern) as f64 + space;
             i += 1;
             if g.ch != ' ' {
                 end = i;

@@ -40,6 +40,8 @@ pub struct Laid {
     /// The text's size in pixels and its top-left corner.
     pub text_px: f32,
     pub text_at: (i32, i32),
+    /// How its text is laid out: wrap width, line alignment, spacing.
+    pub text_look: text_adapter::Look,
     /// Its screen is shown.
     pub visible: bool,
     /// Picture pixels per 1920x1080 pixel (its screen's factor).
@@ -61,7 +63,7 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         let f = if screen.scale_width { w / AUTHORED.0 } else { h / AUTHORED.1 };
         let pass = Pass { ui, f, text_scale: state.text_size as f32 / 100.0, values, state };
         let canvas = (w / f, h / f);
-        let (bw, bh) = pass.natural(root);
+        let (bw, bh) = pass.natural(root, None);
         let (ax, ay) = screen.anchor.0.fraction();
         let x = canvas.0 * ax + screen.anchor.1 - bw * ax;
         let y = canvas.1 * ay + screen.anchor.2 - bh * ay;
@@ -119,27 +121,53 @@ impl Pass<'_> {
         (v * self.f).round() as i32
     }
 
-    /// The text of `node` and its size in picture pixels. `sizing`: as it
-    /// counts for sizes, with `{fps}` always [`FPS_ROOM`], so the frame rate
-    /// (which only the window knows) never moves anything: the mouse hits
-    /// what is drawn, and a replay hits the same.
-    fn text(&self, node: &Node, sizing: bool) -> Option<(String, f32, (i32, i32))> {
+    /// The text of `node`, its size, look and measured size in picture
+    /// pixels. `width`: the picture pixels its lines may take (wrapping and
+    /// "..." need one). `sizing`: as it counts for sizes, with `{fps}` always
+    /// [`FPS_ROOM`], so the frame rate (which only the window knows) never
+    /// moves anything: the mouse hits what is drawn, and a replay hits the same.
+    fn text(
+        &self,
+        node: &Node,
+        sizing: bool,
+        width: Option<i32>,
+    ) -> Option<(String, f32, text_adapter::Look, (i32, i32))> {
         let label = node.label.as_ref()?;
         let room = Values { fps: FPS_ROOM, ..self.values.clone() };
         let text = fill(label, if sizing { &room } else { self.values }, self.state.text_size);
-        let px = node.size * self.f * self.text_scale;
+        let k = self.f * self.text_scale;
+        let px = node.size * k;
+        let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };
+        let align = match node.align.unwrap_or(default) {
+            Align::Center => crate::text::Align::Center,
+            Align::End => crate::text::Align::Right,
+            Align::Start | Align::Stretch => crate::text::Align::Left,
+        };
+        let style = crate::text::Style {
+            wrap: node.wrap,
+            line_height: node.line_height.map(|v| v * k),
+            letter_spacing: node.letter_spacing * k,
+            max_lines: node.max_lines,
+            ellipsis: node.ellipsis,
+        };
+        let width = width.filter(|_| node.wrap || node.ellipsis).map(|w| w.max(1) as f32);
+        let look = text_adapter::Look { width, align, style };
         let font = node.font.map(|f| &self.ui.fonts[f]);
-        let measured = text_adapter::measure(&self.ui.blocks, font, px, &text);
-        Some((text, px, measured))
+        let size = text_adapter::styled(&self.ui.blocks, font, px, &text, &look).0.size();
+        Some((text, px, look, (size.0 as i32, size.1 as i32)))
     }
 
-    /// Width and height `i` wants, in 1920x1080 pixels.
-    fn natural(&self, i: usize) -> (f32, f32) {
+    /// Width and height `i` wants, in 1920x1080 pixels; `room`: the width it
+    /// can have, if its parent knows (a column's inside), for wrapping text.
+    fn natural(&self, i: usize, room: Option<f32>) -> (f32, f32) {
         let node = &self.ui.nodes[i];
         let [t, r, b, l] = node.padding;
+        let room = node.width.or(room);
         let content = match node.kind {
             Kind::Text | Kind::Button => {
-                self.text(node, true).map_or((0.0, 0.0), |(_, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
+                let width = room.map(|w| self.px(w) - self.px(l) - self.px(r));
+                self.text(node, true, width)
+                    .map_or((0.0, 0.0), |(_, _, _, (tw, th))| (tw as f32 / self.f, th as f32 / self.f))
             }
             Kind::Image => match (node.picture, &node.vector) {
                 (Some([_, _, w, h]), _) => (w as f32, h as f32),
@@ -148,11 +176,12 @@ impl Pass<'_> {
             },
             Kind::Screen | Kind::Panel => {
                 let column = node.layout == Direction::Column;
+                let inside = room.filter(|_| column).map(|w| (w - l - r).max(0.0));
                 let sizes: Vec<(f32, f32)> = node
                     .children
                     .iter()
                     .map(|&c| {
-                        let (w, h) = self.natural(c);
+                        let (w, h) = self.natural(c, inside);
                         if column {
                             (h, w)
                         } else {
@@ -196,17 +225,18 @@ impl Pass<'_> {
         let pixels = [self.px(rect[0]), self.px(rect[1]), self.px(rect[2]), self.px(rect[3])];
         out[i].rect = pixels;
         out[i].scale = self.f;
-        if let Some((text, px, (tw, th))) = self.text(node, false) {
-            let inner =
-                [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];
+        let inner = [pixels[0] + self.px(l), pixels[1] + self.px(t), pixels[2] - self.px(r), pixels[3] - self.px(b)];
+        if let Some((text, px, look, (tw, th))) = self.text(node, false, Some(inner[2] - inner[0])) {
             let default = if node.kind == Kind::Button { Align::Center } else { Align::Start };
+            // A block with a width has its lines aligned inside it already.
             let x = match node.align.unwrap_or(default) {
+                _ if look.width.is_some() => inner[0],
                 Align::Start | Align::Stretch => inner[0],
                 Align::Center => inner[0] + (inner[2] - inner[0] - tw).div_euclid(2),
                 Align::End => inner[2] - tw,
             };
             let y = inner[1] + (inner[3] - inner[1] - th).div_euclid(2);
-            (out[i].text, out[i].text_px, out[i].text_at) = (Some(text), px, (x, y));
+            (out[i].text, out[i].text_px, out[i].text_at, out[i].text_look) = (Some(text), px, (x, y), look);
         }
         if !node.kind.holds() || node.children.is_empty() {
             return;
@@ -221,7 +251,7 @@ impl Pass<'_> {
             .children
             .iter()
             .map(|&c| {
-                let (w, h) = self.natural(c);
+                let (w, h) = self.natural(c, Some(cross_len).filter(|_| column));
                 if column {
                     (h, w)
                 } else {
@@ -422,6 +452,29 @@ mod tests {
         let top = middle(ch + 10);
         assert_eq!(rect(&ui, &laid, "s/b"), [aw, top, aw + cw + 10, top + ch + 10]);
         assert_eq!(laid[ui.find("s/b").unwrap()].text_at, (aw + 5, top + 5));
+    }
+
+    #[test]
+    fn wrapped_text_takes_its_column_width_and_grows_down() {
+        let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  width 200\n  \
+            padding 10\n  font f\n  size 20\n  shown\ntext s/a\n  label \"one two three four five six seven eight nine ten eleven twelve\"\n  \
+            wrap on\n  line-height 30\n";
+        let (ui, laid) = lay(text, (1920, 1080));
+        let a = &laid[ui.find("s/a").unwrap()];
+        assert_eq!((a.rect[0], a.rect[2]), (10, 190), "stretched across the column");
+        let lines = (a.rect[3] - a.rect[1]) / 30;
+        assert!(lines >= 3 && a.rect[3] - a.rect[1] == lines * 30, "{:?}: whole 30 px lines", a.rect);
+        let (block, _) =
+            text_adapter::styled(&ui.blocks, Some(&ui.fonts[0]), 20.0, a.text.as_ref().unwrap(), &a.text_look);
+        assert!(block.size().0 <= 180 && block.lines.len() as i32 == lines);
+        // Two lines at most, the second ended in dots: two lines tall.
+        let (ui, laid) = lay(&text.replace("  wrap on\n", "  wrap on\n  max-lines 2\n  ellipsis on\n"), (1920, 1080));
+        let a = &laid[ui.find("s/a").unwrap()];
+        assert_eq!(a.rect[3] - a.rect[1], 60);
+        // With no width to wrap at, it is one line as wide as it needs: the screen grows.
+        let (ui, laid) = lay(&text.replace("  width 200\n", ""), (1920, 1080));
+        let a = rect(&ui, &laid, "s/a");
+        assert!(rect(&ui, &laid, "s")[2] > 200 && a[3] - a[1] == 30, "{a:?}");
     }
 
     #[test]

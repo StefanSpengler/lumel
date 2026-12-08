@@ -193,7 +193,7 @@ pub const ELEMENT: Section = Section {
             "screen, panel, text, button: room added after each letter, -100 to 100 (children inherit it)",
             "letter-spacing 1",
         ),
-        line("wrap", "wrap on|off", "text, button: lines break to fit its width (default off)", "wrap on"),
+        line("wrap", "wrap on|off", "text, button: lines break to fit its width (its own, or the column it fills); align sets each line (default off)", "wrap on"),
         line("max-lines", "max-lines N", "text, button: at most N lines, 1 to 1000; the rest is cut", "max-lines 2"),
         line(
             "ellipsis",

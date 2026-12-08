@@ -168,7 +168,7 @@ impl Emit<'_> {
             };
             let [r, g, b, a] = rgba8(node.text_color.unwrap_or(default));
             let font = node.font.map(|f| &ui.fonts[f]);
-            let (layout, ink) = text_adapter::inked(&ui.blocks, font, at.text_px, text);
+            let (layout, ink) = text_adapter::styled(&ui.blocks, font, at.text_px, text, &at.text_look);
             let color = (r as u32) << 16 | (g as u32) << 8 | b as u32;
             out.text(Text { layout, x: at.text_at.0, y: at.text_at.1, color, alpha: a, ink, clip });
         }
