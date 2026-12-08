@@ -34,6 +34,14 @@ impl Clone for Animated {
     }
 }
 
+/// A copy of a posed object starts on the model's own meshes, never on the
+/// original's copy (its pose gets meshes of its own when it first plays).
+pub(super) fn unshare(copy: &mut Thing) {
+    if let (Some(a), Some(o)) = (copy.anim.as_deref(), copy.object.as_mut()) {
+        o.mesh = a.source;
+    }
+}
+
 /// The game's moving objects: whether there are any, and spare mesh copies.
 #[derive(Default)]
 pub struct Anims {

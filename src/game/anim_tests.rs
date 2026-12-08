@@ -36,6 +36,22 @@ fn drawn(game: &Game, name: &str) -> Vec<Vec3> {
     scene.parts_of(scene.objects[i].mesh).iter().flat_map(|&m| scene.mesh(m).vertices.iter().map(|v| v.pos)).collect()
 }
 
+#[test]
+fn a_copy_of_a_posed_object_never_shares_its_meshes() {
+    let mut game = world_in("live-copy", &format!("{FIGURE}  clip walk\nobject still\n  shape model figure.gltf\n"), &[]);
+    steps(&mut game, 10);
+    let hero = game.find("hero").unwrap();
+    game.set_clip(hero, "walk", ClipValue::Weight, 0.0, 0.0, Ease::Linear).unwrap();
+    steps(&mut game, 2);
+    let copy = game.spawn_copy(hero, Some(Vec3::new(3.0, 0.0, 0.0)), None).unwrap();
+    let copy_name = game.get(copy).unwrap().name.clone();
+    game.set_clip(hero, "walk", ClipValue::Weight, 1.0, 0.0, Ease::Linear).unwrap();
+    steps(&mut game, 7);
+    // Its clips weigh 0: the rest pose, like an object without clips.
+    assert_eq!(drawn(&game, &copy_name), drawn(&game, "still"), "the copy rides its own (rest) meshes");
+    assert_ne!(drawn(&game, "hero"), drawn(&game, "still"), "the original walks");
+}
+
 /// The lowest point of the left foot's part of the figure: where its leg swings to.
 fn left_foot_z(game: &Game, name: &str) -> f32 {
     let v = drawn(game, name);

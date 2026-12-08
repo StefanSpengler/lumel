@@ -219,6 +219,7 @@ impl Game {
             }
         }
         (copy.template, copy.touching, copy.link, copy.copies) = (false, false, None, 0);
+        super::anim::unshare(&mut copy);
         if let Some(spawner) = copy.spawner.as_mut() {
             (spawner.made, spawner.alive) = (0, Vec::new());
         }
