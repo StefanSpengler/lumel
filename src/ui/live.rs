@@ -92,8 +92,9 @@ impl Event {
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 35] = [
+const STATEFUL: [&str; 36] = [
     "hidden",
+    "window",
     "anchor",
     "width",
     "height",
@@ -311,6 +312,7 @@ pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
         Prop::Selected(on) => node.selected = *on,
         Prop::Disabled(on) => node.disabled = *on,
         Prop::Hidden(on) => node.hidden = *on,
+        Prop::Window(w) => node.window = Some(*w),
         Prop::Anchor { point, x, y } => node.anchor = (*point, *x, *y),
         Prop::Live(k, args) => {
             if let Some(p) = resolve(k, args, values) {

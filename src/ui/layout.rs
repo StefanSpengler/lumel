@@ -91,6 +91,11 @@ pub const FPS_ROOM: u32 = 999;
 const IMAGE_SIZE: f32 = 64.0;
 
 /// Every node of `ui` laid out on a `size` picture, with `state`'s text size.
+/// The rows of `row` pixels a window scrolled `scrolled` pixels has passed.
+pub fn first_row(scrolled: f32, row: f32) -> usize {
+    (scrolled / row.max(1.0)).floor().max(0.0) as usize
+}
+
 pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -> Vec<Laid> {
     let mut out = vec![Laid::default(); ui.nodes.len()];
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
@@ -416,12 +421,19 @@ impl Pass<'_> {
         let mains = self.split(node, &kids, &sizes, spare, grow);
         let mut at = if column { inner[1] } else { inner[0] };
         if node.scroll {
-            let content = mains.iter().sum::<f32>() + gaps;
+            // A window stands for all its rows; its pool sits at the first row in sight.
+            let content = match node.window {
+                Some([rows, row]) => rows * row,
+                None => mains.iter().sum::<f32>() + gaps,
+            };
             let max = (content - main_len).max(0.0);
             let wanted = self.state.scroll.iter().find(|s| s.0 == i).map_or(0.0, |s| s.1 as f32);
             out[i].scroll_max = max;
             out[i].scrolled = wanted.clamp(0.0, max);
-            at -= out[i].scrolled;
+            at -= match node.window {
+                Some([_, row]) => out[i].scrolled - first_row(out[i].scrolled, row) as f32 * row,
+                None => out[i].scrolled,
+            };
         }
         for ((&c, &(_, cross)), &main) in kids.iter().zip(&sizes).zip(&mains) {
             let child = &self.nodes[c];

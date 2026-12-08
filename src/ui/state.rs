@@ -395,6 +395,16 @@ pub fn advance(
         state.steps += 1;
         super::live::step_blends(ui, state, &values);
     }
+    // Each window's first row in sight, for the game to fill the rows from (`repeat.rs`).
+    if ui.nodes.iter().any(|n| n.window.is_some()) {
+        let laid = layout(ui, state, state.size, &values);
+        for (name, first) in super::window_firsts(ui, &laid) {
+            let same = matches!(game.value(&name), Some(crate::script::Value::Num(n)) if *n == first as f64);
+            if !same {
+                let _ = game.set_value(&name, crate::script::Value::Num(first as f64));
+            }
+        }
+    }
     out
 }
 

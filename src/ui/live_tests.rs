@@ -129,6 +129,37 @@ fn a_transition_blends_in_ui_steps_and_turns_back_from_where_it_got_to() {
 }
 
 #[test]
+fn a_window_scrolls_the_whole_list_with_only_its_pool_built() {
+    let ui = ui("lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \
+         font f\npanel s/list\n  width 200\n  height 100\n  scroll on\n  repeat items 6\n  window {total} 20\n\
+         text s/list/row\n  height 20\n  label \"{item}\"\n");
+    let list = ui.find("s/list").unwrap();
+    assert_eq!(ui.nodes.iter().filter(|n| n.path.starts_with("s/list/row@")).count(), 6, "the pool only");
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    let mut w = world();
+    let items: Vec<crate::script::Value> = (1..=6).map(|k| crate::script::Value::text(&format!("{k}"))).collect();
+    w.0.set_value("items", crate::script::Value::list(items)).unwrap();
+    w.0.set_value("total", crate::script::Value::Num(5000.0)).unwrap();
+    let laid = |state: &UiState, w: &(Game, Player)| layout(&ui, state, (1920, 1080), &Values::of(&w.0));
+    assert_eq!(laid(&state, &w)[list].scroll_max, 5000.0 * 20.0 - 100.0, "scrolls the whole length");
+    let mut wheel = at(50, 50);
+    wheel.wheel = -1;
+    step(&ui, &mut state, &mut w, wheel);
+    let row1 = ui.find("s/list/row@1").unwrap();
+    let laid_now = laid(&state, &w);
+    assert_eq!(laid_now[list].scrolled, 48.0);
+    assert_eq!(laid_now[row1].rect[1], -8, "the pool sits 8 px into the third row");
+    let first = w.0.value("items_first").cloned();
+    assert!(matches!(first, Some(crate::script::Value::Num(n)) if n == 2.0), "two rows passed: {first:?}");
+    // Past the end it stops at the last rows.
+    for _ in 0..3000 {
+        step(&ui, &mut state, &mut w, wheel);
+    }
+    assert_eq!(crate::ui::window_firsts(&ui, &laid(&state, &w)), vec![("items_first".to_string(), 4995)]);
+}
+
+#[test]
 fn a_scroll_panel_scrolls_by_wheel_drag_and_focus_and_cuts_its_children() {
     let rows: String = (1..=5).map(|k| format!("button s/list/b{k}\n  height 40\n  label \"{k}\"\n")).collect();
     let ui = ui(&format!(

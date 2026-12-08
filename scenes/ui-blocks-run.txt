@@ -49,19 +49,19 @@ wait 1
 expect hidden menu
 
 # Down on the pad, then moved with the button held: on drag hides the popup again.
-mouse 1308 640
+mouse 1308 566
 wait 1
 press click
 wait 1
 expect visible menu
-mouse 1368 652
+mouse 1368 578
 wait 1
 expect hidden menu
 press release
 wait 1
 
 # A right-click opens it; its own button closes it.
-mouse 1308 640
+mouse 1308 566
 wait 1
 press right-click
 wait 1
@@ -69,3 +69,11 @@ expect visible menu
 click menu/close
 wait 1
 expect hidden menu
+
+# The window list: one notch scrolls 48 px, two of its 24 px rows, and the script fills from there.
+expect value rows_first "0"
+mouse 960 728
+wheel -1
+wait 2
+expect value rows_first "2"
+expect text sheet/media/g5/rows/r@1 "Row 3"

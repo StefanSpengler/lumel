@@ -56,6 +56,8 @@
 //!   pin OBJECT [X Y Z]                a screen's anchor follows a scene object (hidden behind the camera)
 //!   scroll on|off   scrollbar R G B [A]   a screen or panel scrolls its children, cut to it
 //!   repeat LIST [N]                   a panel's children once per item of a script list ({item}, {index}, row@K)
+//!   window ROWS HEIGHT                a scrolling repeat stands for ROWS rows of HEIGHT: the game
+//!                                     fills only the rows in sight, {LIST_first} rows in (`repeat.rs`)
 //!   edit NAME                         a button is a one-line text field for the value NAME
 //!   use STYLE                         a style's lines (several: the first named wins a clash)
 //!   hidden on|off                     not shown and takes no room (`hidden {flag}` switches it)
@@ -184,8 +186,9 @@ mod write;
 pub use build::{across, scene_fingerprint, Ui};
 pub use draw::{blend, draw_frame, on_picture, paint, Frame, Part, Quad, Text};
 pub use emit::frame;
-pub use layout::{layout, pins, Laid, Values};
+pub use layout::{first_row, layout, pins, Laid, Values};
 pub use parse::parse;
+pub use repeat::window_firsts;
 pub use state::{advance, step_values, Request, Stepped, UiState};
 
 pub use crate::scene_file::{Notes, Placed, Problem};
@@ -523,6 +526,10 @@ pub enum Prop {
     /// A panel's children are drawn once per item of the list value NAME,
     /// at most N times (`repeat.rs`).
     Repeat(String, u16),
+    /// A scrolling repeat stands for ROWS rows of HEIGHT pixels, though it
+    /// builds only its pool: it scrolls the whole length and the game fills
+    /// the rows in sight (`{LIST_first}` rows are scrolled past; `repeat.rs`).
+    Window([f32; 2]),
     /// A button is a text field editing the named value NAME (`field.rs`).
     Edit(String),
     /// The lines of the style NAME go on this element (its own lines win; `styles.rs`).
@@ -537,11 +544,12 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 69] = [
+    pub const KEYWORDS: [&'static str; 70] = [
         "use",
         "anchor",
         "pin",
         "repeat",
+        "window",
         "edit",
         "view",
         "width",
@@ -676,6 +684,7 @@ impl Prop {
             Prop::Scrollbar(_) => "scrollbar",
             Prop::Pin(..) => "pin",
             Prop::Repeat(..) => "repeat",
+            Prop::Window(_) => "window",
             Prop::Edit(_) => "edit",
             Prop::Use(_) => "use",
             Prop::Hidden(_) => "hidden",
@@ -738,7 +747,7 @@ impl Prop {
             Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
             Prop::Layer(_) | Prop::Pin(..) => &[Screen],
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
-            Prop::Repeat(..) => &[Panel],
+            Prop::Repeat(..) | Prop::Window(_) => &[Panel],
             Prop::Edit(_) => &[Button],
             Prop::Use(_) | Prop::Hidden(_) | Prop::Tip(_) => &Kind::ALL,
             Prop::View(_) => &[Panel],

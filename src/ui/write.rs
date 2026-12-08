@@ -122,6 +122,7 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Pin(name, [x, y, z]) => format!("{name} {x} {y} {z}"),
         Prop::Repeat(name, n) if *n == super::repeat::DEFAULT => name.clone(),
         Prop::Repeat(name, n) => format!("{name} {n}"),
+        Prop::Window([rows, height]) => format!("{rows} {height}"),
         Prop::Scroll(true) | Prop::Hidden(true) | Prop::View(true) => "on".into(),
         Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) => "off".into(),
         Prop::Use(name) => name.clone(),

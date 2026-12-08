@@ -289,6 +289,27 @@ screen sheet
         size 12
         text-color 0.561 0.573 0.596
         label "repeat things, scroll on: objects()"
+    panel sheet/media/g5
+      gap 4
+      panel sheet/media/g5/rows
+        height 120
+        scroll on
+        color 0.153 0.161 0.173
+        radius 4
+        clip on
+        repeat rows 8
+        window {rows_total} 24
+        text sheet/media/g5/rows/r
+          height 24
+          padding 0 8
+          text-color 0.725 0.733 0.749
+          label "{item}"
+      text sheet/media/g5/c20
+        height 16
+        font mono
+        size 12
+        text-color 0.561 0.573 0.596
+        label "repeat rows 8, window ROWS 24"
 
   panel sheet/acts
     width 336

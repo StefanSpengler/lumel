@@ -34,6 +34,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "view" => "view on or view off",
         "edit" => "edit NAME (a value name: letters, digits and _)",
         "repeat" => "repeat LIST or repeat LIST N (a list value's name; N rows at most, 1 to 500, default 50)",
+        "window" => "window ROWS HEIGHT (rows the list stands for, each HEIGHT pixels; ROWS may be {NAME})",
         "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
         "scrollbar" => "scrollbar R G B [A] (each 0 to 1)",
         "input" => "input ui, input game or input both",
@@ -185,6 +186,19 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
             match args {
                 [name] => Prop::Repeat(value_name(name)?, super::repeat::DEFAULT),
                 [name, n] => Prop::Repeat(value_name(name)?, most(n)?),
+                _ => return Err(wrong(keyword)),
+            }
+        }
+        "window" => {
+            let n = |s: &str, lo: f32, hi: f32| s.parse::<f32>().ok().filter(|v| (lo..=hi).contains(v));
+            match args {
+                [rows, height] => match (n(rows, 0.0, 1_000_000.0), n(height, 1.0, 1000.0)) {
+                    (Some(r), Some(h)) => Prop::Window([r.floor(), h]),
+                    _ => {
+                        let what = format!("window {rows} {height} is out of range");
+                        return Err(bad("out_of_range", what, "rows 0 to 1000000, a row 1 to 1000 pixels high"));
+                    }
+                },
                 _ => return Err(wrong(keyword)),
             }
         }

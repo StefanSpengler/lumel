@@ -7,6 +7,13 @@
 //! `{index}` reads K and `{item}` reads `{LIST.K}`, the item's text, which
 //! the game fills in each frame (`Game::value_texts`). Row K's paths end
 //! their first part below the panel in `@K`: `list/row@2/name`.
+//!
+//! `window ROWS HEIGHT` on a scrolling repeat: a list too long to build
+//! (thousands of objects) scrolls as if all ROWS rows of HEIGHT pixels were
+//! there, while only the pool is built and laid out at the first row in
+//! sight. Each step the UI sets the value `LIST_first` (rows scrolled past),
+//! and the game sets LIST to the items from there: row K shows item
+//! `LIST_first + K`. Rows must be HEIGHT tall with no gap.
 
 use super::{Element, Placed, Prop, UiFile};
 use std::borrow::Cow;
@@ -80,6 +87,13 @@ pub(super) fn row_of(parent_repeat: Option<&(String, u16)>, path: &str) -> Optio
     let last = path.rsplit('/').next()?;
     let k = last.rsplit_once('@')?.1.parse().ok()?;
     Some((name.clone(), k))
+}
+
+/// Each window's first row in sight, as `LIST_first` values (its list's
+/// name, then `_first`): the rows scrolled past, from a layout `laid`.
+pub fn window_firsts(ui: &super::Ui, laid: &[super::Laid]) -> Vec<(String, usize)> {
+    let windows = ui.nodes.iter().enumerate().filter_map(|(i, n)| Some((i, n.window?, n.repeat.as_ref()?)));
+    windows.map(|(i, [_, row], (list, _))| (format!("{list}_first"), super::first_row(laid[i].scrolled, row))).collect()
 }
 
 /// How many items the list value `name` has now (0 until a script sets it).

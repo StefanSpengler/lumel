@@ -1,6 +1,7 @@
 -- The values ui-blocks.ui shows: the bar fills 304 px over 2.5 seconds, then
 -- starts again, the selected tab moves from Lit to Shadow after a second,
--- the list shows the scene's objects and the text field starts with a name.
+-- the list shows the scene's objects, the window list 10000 numbered rows
+-- (only the 8 in sight are made), and the text field starts with a name.
 
 set_value("things", objects())
 set_value("player", "Ada Lovelace")
@@ -8,8 +9,26 @@ set_value("picked", 2)
 set_value("fill", 200)
 set_value("tab_lit", 1)
 set_value("tab_shadow", 0)
+set_value("rows_total", 10000)
+local shown_from = -1
+
+-- The window list's rows from the first one in sight (the UI sets rows_first).
+function fill_rows()
+  local first = value("rows_first") or 0
+  if first != shown_from then
+    local rows = []
+    for k = first + 1, min(first + 8, 10000) do
+      push(rows, "Row " .. str(k))
+    end
+    set_value("rows", rows)
+    shown_from = first
+  end
+end
+
+fill_rows()
 
 function on_step()
+  fill_rows()
   set_value("fill", step() % 153 * 2)
   if step() < 60 then
     set_value("tab_lit", 1)

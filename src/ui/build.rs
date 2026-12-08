@@ -109,6 +109,8 @@ pub struct Node {
     /// A panel's `repeat`: the list value and how many rows; a row's first
     /// element: the list and its number from 1 (`repeat.rs`).
     pub repeat: Option<(String, u16)>,
+    /// A repeat's `window`: the rows it stands for and each row's height.
+    pub window: Option<[f32; 2]>,
     pub row: Option<(String, usize)>,
     /// A text field's value name (`edit`).
     pub edit: Option<String>,
@@ -282,6 +284,12 @@ impl Ui {
                     layer: get(&|p| if let Prop::Layer(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
                     pin: e.get(|p| if let Prop::Pin(n, o) = p { Some((n.clone(), *o)) } else { None }),
                     repeat: e.get(|p| if let Prop::Repeat(n, k) = p { Some((n.clone(), *k)) } else { None }),
+                    // A live `window {rows} 32` is a window too: its row height is known now.
+                    window: e.get(|p| match p {
+                        Prop::Window(w) => Some(*w),
+                        Prop::Live("window", args) => Some([0.0, args.get(1)?.parse().ok()?]),
+                        _ => None,
+                    }),
                     row: super::repeat::row_of(up.and_then(|n| n.repeat.as_ref()), &e.path),
                     edit: e.get(|p| if let Prop::Edit(n) = p { Some(n.clone()) } else { None }),
                     hidden: e.get(|p| if let Prop::Hidden(on) = p { Some(*on) } else { None }).unwrap_or(false),
