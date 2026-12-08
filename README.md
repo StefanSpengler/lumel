@@ -4,13 +4,13 @@ Lumel is a 3D game engine written from scratch in Rust, with no dependencies.
 Games are made from plain text files, and every tool can answer without a
 screen, so a script or an AI coding agent can check its own work.
 
-![The demo world: a tilted orange cube, a red sphere, a gold ring and a mirror ball on a checkered floor, with soft sun shadows and a hazy sky](docs/screenshot.png)
+![The demo world rendered by Lumel](docs/screenshot.png)
 
 ## How it is built
 
-Nothing is used beyond Rust's standard library. The window draws on the graphics card through
-hand-written Direct3D 11 bindings (Direct3D is Windows' own graphics
-interface), and the window itself is plain Win32 code.
+The window draws on the graphics card through hand-written Direct3D 11
+bindings (Direct3D is Windows' own graphics interface), and the window itself
+is plain Win32 code.
 
 A second renderer draws the same frame on the processor alone. It is the
 exact reference: a test draws every view on both and fails if more than 0.5%
@@ -28,12 +28,9 @@ frame. The processor renderer draws the demo in 9.9 ms using 16 threads.
 
 ## Making a game
 
-A game is a folder of text files. A `.scene` file lists the objects, one
-block each. A `.script` file holds the rules that need more than one line.
-A `.ui` file draws menus and the HUD. The window reloads any of them when you
-save it.
-
-This is a complete game: a coin to walk to, and a script that counts it.
+A game is a folder of text files: scenes list the objects, scripts hold the
+rules, and `.ui` files draw menus and the HUD. The window reloads a file as
+soon as you save it. Here is a complete game with one coin to pick up:
 
 ```
 # coins.scene
@@ -88,8 +85,7 @@ between walking and flying, and Esc quits.
 ## Checking work without a screen
 
 Every command except the window prints one line of JSON and exits with 0 when
-it worked, 1 when something failed and 2 for a wrong argument. A person can
-read it, and so can a script or an agent.
+it worked, 1 when something failed and 2 for a wrong argument.
 
 | Command | Answers |
 |---|---|
