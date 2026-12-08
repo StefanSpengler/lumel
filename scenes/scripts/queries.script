@@ -1,0 +1,26 @@
+-- The rules of scenes/queries.scene: puts the coins down (copies of the
+-- coin template, so each has its "coin" tag), then each step counts the
+-- coins near the sliding sweeper and names the closest one, for the HUD.
+
+local spots = [vec(-4, 1, 3), vec(-2, 1, 3), vec(0, 1, 3), vec(2, 1, 3), vec(4, 1, 3), vec(0, 1, 0.5)]
+
+set_value("near", 0)
+set_value("closest", "none")
+
+function on_start()
+  for i = 1, len(spots) do
+    spawn("coin", spots[i])
+  end
+end
+
+function on_step()
+  local sweeper = find("sweeper")
+  local near = overlap_sphere(sweeper.at, 2.5, {tags = ["coin"]})
+  set_value("near", len(near))
+  local closest = nearest(sweeper.at, 30, {tags = ["coin"]})
+  if closest == nil then
+    set_value("closest", "none")
+  else
+    set_value("closest", closest.object.name)
+  end
+end

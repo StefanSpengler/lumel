@@ -46,7 +46,7 @@ pub(super) fn check(c: &mut Compiler, name: &str, args: &[Expr]) {
     match name {
         "tag" => c.tags.set.extend(literal(args.get(1)).map(|(t, _)| t)),
         "untag" | "has_tag" => c.tags.used.extend(literal(args.get(1))),
-        "tagged" | "first_tagged" => c.tags.used.extend(literal(args.get(0))),
+        "tagged" | "first_tagged" => c.tags.used.extend(literal(args.first())),
         "set" if literal(args.get(1)).is_some_and(|(p, _)| p == "tags") => {
             if let Some(value) = args.get(2) {
                 tags_written(c, value);

@@ -146,6 +146,10 @@
 //!   a door loads the other scene, a `keep` value counts coins across both,
 //!   taking the coin saves; `hub-run.txt` switches, restarts, starts over and
 //!   loads the save (`tests/saving_cli.rs` pins it).
+//! - `queries.scene` with `queries.ui` and `scripts/turret` and
+//!   `queries.script`: tags and questions only (a spinning turret's ray finds
+//!   and retags targets, a wall hides one; a sliding sweeper counts the
+//!   tagged coins near it and names the nearest); `queries-run.txt` (pinned).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

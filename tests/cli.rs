@@ -688,6 +688,30 @@ fn the_menu_run_goes_through_every_screen_the_same_twice() {
 }
 
 #[test]
+fn the_queries_run_finds_every_visible_target_and_counts_coins_the_same_twice() {
+    for file in ["scenes/queries.scene", "scenes/scripts/turret.script", "scenes/scripts/queries.script"] {
+        let out = lumel(&["check", file]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "{file} checks clean");
+    }
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("queries{run}.jsonl"));
+        let out = lumel(&["play", "scenes/queries-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":411"#)
+                && stdout.contains(r#""problems":0,"flags":[],"score":2,"expects":22,"expects_failed":0"#),
+            "{stdout}"
+        );
+        let text = std::fs::read_to_string(&trace.0).unwrap();
+        assert!(text.contains(r#""events":["log found target east at 4.5 m"]"#), "the trace has the turret's log");
+        traces.push(text);
+    }
+    assert!(traces[0] == traces[1], "the queries run twice gives the same trace");
+}
+
+#[test]
 fn the_camera_run_switches_every_camera_the_same_twice() {
     let out = lumel(&["check", "scenes/camera.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "camera.scene checks clean");
@@ -890,7 +914,7 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
     let rules = &stdout[stdout.find(r#""rules":"#).expect("a rules key")..];
     assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
     assert!(
-        rules.contains(r#""parent":"none"}"#) && !rules.contains(r#""name":"lantern""#),
+        rules.contains(r#""parent":"none","tags":"none"}"#) && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
     );
     assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");

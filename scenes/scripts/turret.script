@@ -1,0 +1,25 @@
+-- The turret of scenes/queries.scene: each step a ray goes out along its
+-- beam (its -z, turned by its spin). The first thing the ray meets, other
+-- than the turret itself, the beam and the coins, is what it sees; a target
+-- it sees turns gold and is retagged "found", so it is found once.
+
+local found = 0
+set_value("found", found)
+
+function on_start()
+  attach(find("beam"), self)
+end
+
+function on_step()
+  local yaw = self.turn.y * pi / 180
+  local way = vec(-sin(yaw), 0, -cos(yaw))
+  local hit = raycast(self.at, way, 20, {ignore = [self], without = ["beam", "coin"]})
+  if hit != nil and has_tag(hit.object, "target") then
+    set(hit.object, "color", vec(0.95, 0.75, 0.1))
+    untag(hit.object, "target")
+    tag(hit.object, "found")
+    found = found + 1
+    set_value("found", found)
+    print("found " .. hit.object.name .. " at " .. round(hit.distance * 10) / 10 .. " m")
+  end
+end

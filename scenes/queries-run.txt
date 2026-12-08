@@ -1,0 +1,38 @@
+# Walks into queries.scene, takes two coins, steps back and watches the
+# turret's ray find every target it can see. 411 frames.
+# Try: lumel play scenes/queries-run.txt --film film.png --trace trace.jsonl
+scene queries.scene
+mode walk
+# The scene's script put six coins down; each copy has the template's tag.
+wait 1
+expect tagged coin 6
+expect tagged target 4
+expect object coin #1 tags coin
+expect value found "0"
+# The sweeper's slide started with the clock: a quarter of the way along, three coins are near.
+expect value near "3"
+expect value closest "coin #2"
+# Walking ahead takes the coins at 0 1 3 and 0 1 0.5: they leave the tag's list.
+hold W 100
+expect gone coin #3
+expect gone coin #6
+expect tagged coin 4
+expect score 2
+# Back up to see the turret; soon its ray finds the target south-east.
+hold S 60
+expect value found "0"
+wait 70
+expect log "found target south-east at 5 m"
+expect object target south-east tags found
+expect object target south-east color 0.95 0.75 0.1
+# One full turn: east and north are found too; the hidden one never is
+# (the wall is in the way), and it keeps its tag and its colour.
+wait 180
+expect log "found target east at 4.5 m"
+expect log "found target north at 5.2 m"
+expect value found "3"
+expect tagged found 3
+expect tagged target 1
+expect object target hidden tags target
+expect object target hidden color 0.75 0.12 0.1
+expect no-errors
