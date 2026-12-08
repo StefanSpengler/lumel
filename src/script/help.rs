@@ -119,8 +119,8 @@ pub const BUILTIN_HELP: Section = Section {
         line("destroy", "destroy(OBJECT)", "removes the object (at the end of the step)", "destroy(self)"),
         line(
             "attach",
-            "attach(CHILD, PARENT)",
-            "the child moves with the parent from now on",
+            "attach(CHILD, PARENT[, BONE])",
+            "the child moves with the parent (or with the parent's bone BONE, see bones) from now on",
             "attach(self, find(\"cart\"))",
         ),
         line("detach", "detach(CHILD)", "the child moves on its own again", "detach(self)"),
@@ -255,7 +255,8 @@ file's words, with _ for - ; sun_angle is a list [TURN, HEIGHT])
 
 /// The whole `lumel help script` text, with the habits and the events.
 pub fn text() -> String {
-    let sections = [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::saving::HELP, &super::world_check::HELP];
+    let sections =
+        [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::saving::HELP, &super::world_check::HELP, &super::clips::HELP];
     let mut out = crate::help::text("Scripts (.script)", NOTES, &sections);
     out.push_str(EVENT_NOTES);
     for (i, event) in SCHEMA.events().into_iter().enumerate() {
@@ -300,14 +301,22 @@ mod tests {
         same_words("built-ins", &helped, &builtins);
         let world: Vec<String> = super::super::world::WORLD.iter().map(|b| b.name.to_string()).collect();
         same_words("world built-ins", &keys(&super::super::world_check::HELP), &world);
+        let clips: Vec<String> = super::super::clips::CLIPS.iter().map(|b| b.name.to_string()).collect();
+        same_words("clip built-ins", &keys(&super::super::clips::HELP), &clips);
         let names: Vec<String> = super::super::compiler::NAMES.iter().map(|n| n.to_string()).collect();
         same_words("names", &keys(&NAMES), &names);
     }
 
     #[test]
     fn every_example_checks_without_an_error() {
-        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::super::saving::HELP, &super::super::world_check::HELP]
-        {
+        for section in [
+            &KEYWORDS,
+            &NAMES,
+            &BUILTIN_HELP,
+            &super::super::saving::HELP,
+            &super::super::world_check::HELP,
+            &super::super::clips::HELP,
+        ] {
             for l in section.lines {
                 assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);
                 let source = if l.key == "function" {

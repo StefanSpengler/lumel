@@ -142,6 +142,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
     let mut game = place.game(extra, cli)?;
+    if matches!(cli.command, Command::Shot { .. } | Command::Inspect) {
+        // A picture at --time shows its clips there, as spinners and movers are.
+        game.pose_clips_at(cli.time);
+    }
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,

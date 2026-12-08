@@ -209,6 +209,33 @@ impl Host for World<'_> {
     fn detach(&mut self, child: ScriptId) -> Result<(), String> {
         self.game.detach(gid(child))
     }
+    fn attach_bone(&mut self, child: ScriptId, parent: ScriptId, bone: &str) -> Result<(), String> {
+        self.game.attach_to(gid(child), gid(parent), Some(bone))
+    }
+    fn clip(&mut self, id: ScriptId, clip: &str, value: &str) -> Result<Value, String> {
+        super::clip_values::script_clip(self.game, gid(id), clip, value)
+    }
+    fn set_clip(
+        &mut self,
+        id: ScriptId,
+        clip: &str,
+        value: &str,
+        to: &Value,
+        s: f64,
+        ease: &str,
+    ) -> Result<(), String> {
+        super::clip_values::script_set_clip(self.game, gid(id), clip, value, to, s, ease)
+    }
+    fn clips(&mut self, id: ScriptId) -> Result<Vec<String>, String> {
+        self.game.clip_names(gid(id))
+    }
+    fn bones(&mut self, id: ScriptId) -> Result<Vec<String>, String> {
+        self.game.bone_names(gid(id))
+    }
+    fn bone(&mut self, id: ScriptId, bone: &str) -> Result<[f64; 3], String> {
+        let at = self.game.bone_at(gid(id), bone)?;
+        Ok([at.x as f64, at.y as f64, at.z as f64])
+    }
     fn step(&self) -> u64 {
         self.game.steps()
     }

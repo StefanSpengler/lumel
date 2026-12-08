@@ -93,6 +93,8 @@
 //!   particle-blend N   particle-area X Y Z   particle-area-shape box|ball
 //!   particle-space world|local   particle-max N   particle-seed N   particle-stretch SECONDS
 //!   particle-soft METRES               (each the object property of the same name: `game::particles`)
+//!   clip NAME [weight W] [speed S] [time T] [loop on|off]   (a clip of its glTF model, as it
+//!                                      plays from the start; repeatable: `clips.rs`, `game::anim`)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -197,6 +199,7 @@ mod build;
 pub mod camera;
 #[cfg(test)]
 mod camera_tests;
+pub mod clips;
 pub mod game_lines;
 pub mod help;
 mod lights;
@@ -421,6 +424,8 @@ pub enum Property {
         prop: ObjectValue,
         value: crate::control::command::Value,
     },
+    /// `clip NAME ...`: how one clip of its glTF model plays from the start (`clips.rs`; repeatable).
+    Clip(clips::ClipLine),
 }
 
 /// The look lines the property table reads, in their save order (after `shadow`).
@@ -496,7 +501,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 68] = [
+    pub const KEYWORDS: [&'static str; 69] = [
         "shape",
         "at",
         "size",
@@ -566,6 +571,7 @@ impl Property {
         "particle-seed",
         "particle-stretch",
         "particle-soft",
+        "clip",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -608,6 +614,7 @@ impl Property {
             Property::Particle { prop, .. } => {
                 45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
             }
+            Property::Clip(_) => 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
         }
     }
 
@@ -805,6 +812,7 @@ pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFil
         }
         problems.extend(sounds::problems(&scene_file, dir));
         problems.extend(models::problems(&scene_file, dir, &images));
+        problems.extend(clips::problems(&scene_file, dir));
         problems.extend(walk::problems(&scene_file, dir, &images));
         problems.sort_by_key(|p| p.line);
     }

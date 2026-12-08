@@ -173,6 +173,11 @@
 //!   exposure adapts walking in, three shown cameras put the yard through each
 //!   tone curve; `exposure-run.txt` walks in, adds a stop, switches the curve
 //!   (`tests/exposure_cli.rs` pins it and its film).
+//! - `anim.scene` with `scripts/walker.script` and `models/figure.gltf` (a
+//!   skinned figure made in code, `gltf::figure`): a walk with a wave blended
+//!   in, a rod riding the hand bone, a crossfade to the idle; `anim-run.txt`
+//!   (pinned). `anim-crowd.scene` with `scripts/crowd.script`: 100 figures
+//!   for `bench`.
 //! - `glass.scene`: see-through panes of three opacities one behind the other
 //!   in a tank of water drawn after them (`order`), balls with lighter or no
 //!   shadows, a ball a track fades; `glass-run.txt` expects the fade and

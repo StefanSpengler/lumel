@@ -359,6 +359,14 @@ pub const OBJECT: Section = Section {
             "objects block a spot's light (at most 8 spots in a scene, cone at most 89; default off)",
             "light-shadows on",
         ),
+        line(
+            "clip",
+            "clip NAME [weight 0..1] [speed -100..100] [time SECONDS] [loop on|off]",
+            "a clip of its glTF model as it plays from the start: how much it counts in the pose, how fast \
+             (negative: backwards), where, and whether it wraps (defaults: weight 1, speed 1, time 0, loop on; \
+             clips without a line weigh 0); one line per clip; scripts change them with set_clip",
+            "clip walk weight 0.5 speed 1.2",
+        ),
         line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
         line(
             "mover",

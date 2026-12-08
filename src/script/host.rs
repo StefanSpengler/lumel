@@ -221,6 +221,38 @@ pub trait Host {
     fn tags(&mut self, _id: ObjectId) -> Result<Vec<String>, String> {
         Err("this world has no tags".into())
     }
+    /// Clip value `value` (weight, speed, time, loop, length) of `clip` on the object (`script::clips`).
+    fn clip(&mut self, _id: ObjectId, _clip: &str, _value: &str) -> Result<Value, String> {
+        Err("this world has no clips".into())
+    }
+    /// Sets clip value `value` of `clip` to `to`, over `seconds` with `ease` (weight and speed).
+    fn set_clip(
+        &mut self,
+        _id: ObjectId,
+        _clip: &str,
+        _value: &str,
+        _to: &Value,
+        _s: f64,
+        _ease: &str,
+    ) -> Result<(), String> {
+        Err("this world has no clips".into())
+    }
+    /// The object's clips' names.
+    fn clips(&mut self, _id: ObjectId) -> Result<Vec<String>, String> {
+        Err("this world has no clips".into())
+    }
+    /// The object's bones' names.
+    fn bones(&mut self, _id: ObjectId) -> Result<Vec<String>, String> {
+        Err("this world has no bones".into())
+    }
+    /// Where the object's bone `bone` is in the world now.
+    fn bone(&mut self, _id: ObjectId, _bone: &str) -> Result<[f64; 3], String> {
+        Err("this world has no bones".into())
+    }
+    /// Makes `child` ride `parent`'s bone `bone`, keeping where it is now.
+    fn attach_bone(&mut self, _child: ObjectId, _parent: ObjectId, _bone: &str) -> Result<(), String> {
+        Err("this world has no bones".into())
+    }
     /// Answers a question about the world (`script::world`), and how many
     /// objects it tested (the script pays for them).
     fn ask(&mut self, _q: &super::world::Question, _f: &super::world::Filter) -> Result<super::world::Answer, String> {

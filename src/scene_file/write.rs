@@ -380,6 +380,7 @@ pub fn property_text(p: &Property) -> String {
         Property::Light { prop, value } | Property::Look { prop, value } | Property::Particle { prop, value } => {
             prop.text(value)
         }
+        Property::Clip(c) => super::clips::text(c),
     };
     format!("{keyword} {rest}")
 }

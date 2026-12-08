@@ -62,16 +62,19 @@ pub fn find(name: &str) -> Option<u16> {
     all().position(|b| b.name == name).map(|i| i as u16)
 }
 
-/// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and questions).
+/// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and
+/// questions), then the clips' and bones' (`clips.rs`).
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
-    BUILTINS.iter().chain(super::world::WORLD.iter())
+    BUILTINS.iter().chain(super::world::WORLD.iter()).chain(super::clips::CLIPS.iter())
 }
 
 /// The built-in [`find`] gave.
 pub fn get(id: u16) -> &'static Builtin {
-    match BUILTINS.get(id as usize) {
-        Some(b) => b,
-        None => &super::world::WORLD[id as usize - BUILTINS.len()],
+    let (id, world) = (id as usize, BUILTINS.len() + super::world::WORLD.len());
+    match id {
+        _ if id < BUILTINS.len() => &BUILTINS[id],
+        _ if id < world => &super::world::WORLD[id - BUILTINS.len()],
+        _ => &super::clips::CLIPS[id - world],
     }
 }
 
@@ -233,9 +236,16 @@ pub const BUILTINS: [Builtin; 59] = [
     },
     Builtin {
         name: "attach",
-        params: "oo",
+        params: "oos?",
         ret: Nil,
-        run: |c, a| c.host.attach(obj(a, 0, "attach")?, obj(a, 1, "attach")?).map(|_| Value::Nil),
+        run: |c, a| {
+            let (child, parent) = (obj(a, 0, "attach")?, obj(a, 1, "attach")?);
+            match a.len() > 2 {
+                true => c.host.attach_bone(child, parent, text(a, 2, "attach")?),
+                false => c.host.attach(child, parent),
+            }
+            .map(|_| Value::Nil)
+        },
     },
     Builtin {
         name: "detach",

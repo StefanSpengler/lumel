@@ -249,6 +249,7 @@ impl Game {
             self.drain();
             self.remove_doomed(Vec::new(), player);
         }
+        self.step_anims(); // clips advance and pose before what rides a bone is placed
         self.step_physics(player, time);
         if self.rules.wants_hits {
             self.emit_hits();

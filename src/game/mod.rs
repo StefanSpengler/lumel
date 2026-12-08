@@ -91,8 +91,14 @@
 //! their rows of the property table; `particle_tests.rs`),
 //! `queries.rs` (asking the world: rays, casts, overlaps, nearest; filters),
 //! `query_index.rs` (where questions look: still and moving trees, made at
-//! the first question; what each object answers as), `query_tests.rs`.
+//! the first question; what each object answers as), `query_tests.rs`,
+//! `anim.rs` (`clip` lines: each rigged object's clips, advanced and posed
+//! into its own mesh copies in the step; bones; `anim_tests.rs`),
+//! `clip_values.rs` (clip values by name, for scripts).
 
+pub mod anim;
+#[cfg(test)]
+mod anim_tests;
 mod api;
 mod attach;
 mod binds;
@@ -104,6 +110,7 @@ pub mod camera_set;
 mod camera_tests;
 pub mod cameras;
 mod carry;
+pub mod clip_values;
 #[cfg(test)]
 mod film_tests;
 mod light_props;
@@ -229,6 +236,8 @@ pub struct Thing {
     /// A script (its own or the scene's) has `on_touched` or `on_left`, so
     /// touching it does something.
     felt: bool,
+    /// Its clips and its own posed meshes, if it plays any (`anim.rs`).
+    anim: Option<Box<anim::Animated>>,
     // Its tags are the game's, by slot (`tags.rs`): 8 bytes more here made
     // 1000 tweens 5% slower (each slot no longer a whole number of cache lines).
 }
@@ -247,7 +256,9 @@ pub struct Spawner {
 impl Thing {
     fn new(name: String, at: Vec3, object: Option<Object>, parts: &[Property], scene: &Scene) -> Thing {
         let local_box = object.as_ref().and_then(|o| scene.mesh(o.mesh).bounds());
+        let anim = anim::from_lines(object.as_ref(), parts, scene);
         let mut thing = Thing {
+            anim,
             name,
             at,
             object,
@@ -463,6 +474,8 @@ pub struct Game {
     particle_slots: Vec<u32>,
     /// The scene's sun, ambient light, sky and fog (`scene_props.rs`).
     scene_props: scene_props::SceneProps,
+    /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
+    anims: anim::Anims,
 }
 
 impl Game {
@@ -541,6 +554,8 @@ impl Game {
     fn new(scene: Scene, things: Vec<Thing>, start: Camera) -> Game {
         let active = (0..things.len() as u32).filter(|&i| things[i as usize].active()).collect();
         let names = things.iter().map(|t| t.name.to_ascii_lowercase()).collect();
+        let mut anims = anim::Anims::default();
+        anims.any = things.iter().any(|t| t.anim.is_some());
         let solids = Solids::new(things.iter().enumerate().filter_map(|(i, t)| Some((i as u32, t.reach()?))).collect());
         let slots = things.into_iter().map(|t| Slot { generation: 0, thing: Some(t) }).collect();
         let (free, score, steps) = (Vec::new(), 0, 0);
@@ -580,6 +595,7 @@ impl Game {
             lights: Vec::new(),
             particle_slots: Vec::new(),
             scene_props: scene_props::SceneProps::default(),
+            anims,
         };
         game.start_physics();
         game.sync();
@@ -796,6 +812,7 @@ impl Game {
         let slot = &mut self.slots[id.index as usize];
         let gone = slot.thing.take().expect("checked above");
         slot.generation += 1;
+        self.keep_spare(&gone);
         // The slot's next object starts with no tags and no light.
         self.tags.give(id.index, TagSet::default(), !gone.template);
         self.set_light(id.index, None);

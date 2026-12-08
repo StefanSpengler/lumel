@@ -84,6 +84,7 @@ fn every_field_is_a_property_or_says_why_not() {
         physics: _, // mass, bounce, friction (and velocity, asleep from the body); body is chosen when the scene loads
         script: _,  // not a property: its script file (script lines)
         felt: _,    // not a property: whether a script listens for touching it
+        anim: _,    // clip values, per clip: set_clip and get_clip, clip lines (`anim.rs`)
     } = t; // tags: the game keeps them by slot (`tags.rs`)
     let crate::scene::Object {
         name: _,           // name

@@ -10,6 +10,12 @@
 //! both turned and stretched (then the child is not skewed, as it would be
 //! with matrices).
 //!
+//! A child can ride one of its parent's bones instead ([`Game::attach_to`]):
+//! the parent's frame is then its bone's place in the model's pose of the
+//! step (`anim.rs`; the rest pose while it plays no clip), so a sword in a
+//! hand swings with the arm. A light attached to a bone shines from where
+//! the parent object is, not the bone (`lights.rs` reads the link alone).
+//!
 //! Destroying a parent destroys what is attached to it, children after
 //! their parent, each with its own `destroyed` event: an attached object is
 //! usually a part of its parent (a lamp on a cart, a wheel), and leaving it
@@ -27,13 +33,25 @@ use crate::scene::Object;
 
 type M3 = [[f32; 3]; 3];
 
-/// A child's place relative to its parent.
+/// A child's place relative to its parent (or to one of its parent's bones).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub parent: ObjectId,
     at: Vec3,
     turn: M3,
     scale: Vec3,
+    /// The parent's bone it rides (`anim.rs`), whose pose of the step moves it.
+    pub bone: Option<u16>,
+}
+
+/// A bone's place in its model (a node's global matrix) as a link from the object.
+fn bone_link(parent: ObjectId, m: &Mat4) -> Link {
+    let column = |c: usize| Vec3::new(m.m[0][c], m.m[1][c], m.m[2][c]);
+    let scale = Vec3::new(column(0).length(), column(1).length(), column(2).length());
+    let unit = |c: usize, s: f32| if s > 0.0 { column(c) * (1.0 / s) } else { column(c) };
+    let (x, y, z) = (unit(0, scale.x), unit(1, scale.y), unit(2, scale.z));
+    let turn = [[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]];
+    Link { parent, at: column(3), turn, scale, bone: None }
 }
 
 impl Link {
@@ -107,7 +125,7 @@ impl Pose {
         let at =
             apply(&back, child.at - self.at) * Vec3::new(1.0 / self.scale.x, 1.0 / self.scale.y, 1.0 / self.scale.z);
         let scale = child.scale * Vec3::new(1.0 / self.scale.x, 1.0 / self.scale.y, 1.0 / self.scale.z);
-        Link { parent, at, turn: mul(&back, &child.turn), scale }
+        Link { parent, at, turn: mul(&back, &child.turn), scale, bone: None }
     }
 
     /// Where a child with `link` is.
@@ -130,6 +148,30 @@ impl Pose {
 impl Game {
     /// Attaches `child` to `parent`, keeping where the child is.
     pub fn attach(&mut self, child: ObjectId, parent: ObjectId) -> Result<(), String> {
+        self.attach_to(child, parent, None)
+    }
+
+    /// Attaches `child` to `parent`'s bone called `bone` (any case; `None`:
+    /// to the object itself), keeping where the child is: from then on it
+    /// rides the bone through every pose (`anim.rs`).
+    pub fn attach_to(&mut self, child: ObjectId, parent: ObjectId, bone: Option<&str>) -> Result<(), String> {
+        let bone = match bone {
+            Some(name) => Some(self.bone_index(parent, name)? as u16),
+            None => None,
+        };
+        self.attach_at(child, parent, bone)
+    }
+
+    /// Where `parent` (or its bone `bone`) is at `time`.
+    fn frame(&self, parent: ObjectId, bone: Option<u16>, time: f32) -> Option<Pose> {
+        let pose = Pose::of(self.get(parent)?, time);
+        match bone {
+            None => Some(pose),
+            Some(b) => Some(pose.child(&bone_link(parent, &self.bone_matrix(parent, b as usize)?))),
+        }
+    }
+
+    fn attach_at(&mut self, child: ObjectId, parent: ObjectId, bone: Option<u16>) -> Result<(), String> {
         let time = self.rules.time;
         let (Some(c), Some(p)) = (self.get(child), self.get(parent)) else {
             return Err("attach needs two live objects".into());
@@ -150,13 +192,13 @@ impl Game {
             }
             up = self.get(id).and_then(|t| t.link.as_ref()).map(|l| l.parent);
         }
-        let parent_pose = Pose::of(p, time);
+        let parent_pose = self.frame(parent, bone, time).expect("a live parent, and its bone checked");
         let thing = self.get_mut(child).expect("checked above");
         if let Some(o) = thing.object.as_mut() {
             o.position = o.position_at(time);
             o.slide = None;
         }
-        let link = parent_pose.link(parent, &Pose::of(thing, time));
+        let link = Link { bone, ..parent_pose.link(parent, &Pose::of(thing, time)) };
         thing.link = Some(Box::new(link));
         self.order_links();
         self.refresh(child.index);
@@ -178,10 +220,12 @@ impl Game {
     /// (after a rule moved, turned or sized the child itself).
     pub(super) fn relink(&mut self, child: ObjectId) {
         let time = self.rules.time;
-        let Some(parent) = self.get(child).and_then(|t| t.link.as_ref()).map(|l| l.parent) else { return };
-        let Some(p) = self.get(parent).map(|p| Pose::of(p, time)) else { return };
+        let Some((parent, bone)) = self.get(child).and_then(|t| t.link.as_ref()).map(|l| (l.parent, l.bone)) else {
+            return;
+        };
+        let Some(p) = self.frame(parent, bone, time) else { return };
         let thing = self.get_mut(child).expect("linked above");
-        let link = p.link(parent, &Pose::of(thing, time));
+        let link = Link { bone, ..p.link(parent, &Pose::of(thing, time)) };
         thing.link = Some(Box::new(link));
     }
 
@@ -210,7 +254,7 @@ impl Game {
             let slot = self.rules.linked[i];
             let Some(child) = self.slots[slot as usize].thing.as_ref() else { continue };
             let link = child.link.as_deref().expect("linked slots have a link").clone();
-            let Some(parent) = self.get(link.parent).map(|p| Pose::of(p, time)) else { continue };
+            let Some(parent) = self.frame(link.parent, link.bone, time) else { continue };
             let pose = parent.child(&link);
             let thing = self.slots[slot as usize].thing.as_mut().expect("checked above");
             thing.at = pose.at;
@@ -227,7 +271,11 @@ impl Game {
             let Some(link) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.link.as_deref()) else { continue };
             let drawn = |slot: u32| self.drawn.get(slot as usize).copied().filter(|&i| i != super::rules::NOT_DRAWN);
             let (Some(c), Some(p)) = (drawn(slot), drawn(link.parent.index)) else { continue };
-            let pose = Pose::of_object(&self.scene.objects[p as usize], time).child(link);
+            let mut frame = Pose::of_object(&self.scene.objects[p as usize], time);
+            if let Some(m) = link.bone.and_then(|b| self.bone_matrix(link.parent, b as usize)) {
+                frame = frame.child(&bone_link(link.parent, &m));
+            }
+            let pose = frame.child(link);
             pose.place(&mut self.scene.objects[c as usize], time);
         }
     }

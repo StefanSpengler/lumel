@@ -299,6 +299,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             Property::Particle { prop, value: prop.read(args)? }
         }
         "on" => Property::On(super::rules::rule(args)?),
+        "clip" => Property::Clip(super::clips::parse(args)?),
         "script" => Property::Script(script_file(args)?),
         "spawner" => {
             let [s, max, name @ ..] = args else { return Err(wrong(keyword)) };

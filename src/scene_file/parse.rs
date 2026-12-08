@@ -310,9 +310,14 @@ impl Parser {
                     return Err(bad("syntax", what, "start an object above it with 'object NAME'"));
                 };
                 let value = property(&keyword, args)?;
-                let twice = object.properties.iter().find(|p| p.value.rank() == value.rank());
+                let twice = object.properties.iter().find(|p| match (&p.value, &value) {
+                    // One line per clip.
+                    (Property::Clip(a), Property::Clip(b)) => a.name.eq_ignore_ascii_case(&b.name),
+                    (a, b) => a.rank() == b.rank(),
+                });
                 let many =
-                    matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_) | Property::Tag(_));
+                    matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_) | Property::Tag(_))
+                        || matches!(value, Property::Clip(_) if twice.is_none());
                 if let (Some(first), false) = (twice, many) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
