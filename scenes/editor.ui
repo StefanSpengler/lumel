@@ -1,12 +1,10 @@
-# The first real piece of the Lumel editor (direction A): the top bar and the
-# Objects panel for scenes/lights.scene, drawn by Lumel itself. Sizes, colours
-# and fonts follow .claude/skills/lumel-ui (dark theme, 1920x1080). Parts that
-# need missing building blocks use the fallbacks in its components.md:
-# square corners, borders as padded panels, words instead of icons, fixed rows.
-# Buttons get a dark see-through fill unless told otherwise, so each sets color 0 0 0 0.
-# The rows show lights.scene after an agent added "table spot" (18 objects plus 1),
-# which is brainstorms/editor-ui/lights-after.scene, so render with that scene:
-# lumel shot out.png --scene brainstorms/editor-ui/lights-after.scene --ui scenes/editor.ui --size 1920x1080
+# The first piece of the editor: the top bar and the Objects panel for
+# scenes/lights.scene, drawn by Lumel's own UI (dark theme, 1920x1080).
+# Corners are square, borders are 1 px panels and words stand in for icons,
+# until the UI can draw those. Buttons get a dark see-through fill unless told
+# otherwise, so each sets color 0 0 0 0. The rows are fixed text for now, with
+# "table spot" marked as a newly added object.
+# lumel shot out.png --scene scenes/lights.scene --ui scenes/editor.ui --size 1920x1080
 lumel ui 1
 font sans fonts/SourceSans3-Regular.ttf
 font semi fonts/SourceSans3-Semibold.ttf
