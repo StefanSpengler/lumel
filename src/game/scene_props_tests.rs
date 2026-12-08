@@ -108,7 +108,12 @@ fn set_scene_blends_at_exact_steps_and_a_newer_set_takes_over() {
 fn add_scene_keeps_inside_the_range_and_bad_values_say_so() {
     let mut game = world("sun-angle 350 80\n");
     run(&mut game, "add scene sun-angle 20 20");
-    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[360.0, 90.0]));
+    // The turn goes round (a day built from adds never sticks); the height stops at overhead.
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[10.0, 90.0]));
+    run(&mut game, "add scene sun-angle -400 0");
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[330.0, 90.0]));
+    let ease_on_a_switch = game.set_scene(SceneValue::Sun, Value::Switch(false), 0.0, Ease::In);
+    assert!(ease_on_a_switch.is_err(), "as the command refuses 'set scene sun off 0 in'");
     let err = game.set_scene(SceneValue::SunColor, Value::numbers(&[2.0, 0.0, 0.0]), 0.0, Ease::Linear).unwrap_err();
     assert!(err.contains("out of range"), "{err}");
     assert!(game.set_scene(SceneValue::Sun, Value::Switch(false), 1.0, Ease::Linear).is_err(), "no blend for a switch");

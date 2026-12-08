@@ -64,8 +64,8 @@ const INFO: [Info; 11] = [
         &[(-360.0, 360.0), (-90.0, 90.0)],
         "sun-angle TURN HEIGHT",
         "where the sun is: TURN degrees round from straight ahead (-Z, where a camera's yaw 0 looks; 90 is +X), \
-         HEIGHT degrees above the horizon (90 overhead; below 0 it lights from underneath); its shadows follow it \
-         (default about -131.1 40.3)",
+         HEIGHT degrees above the horizon (90 overhead; below 0 it lights from underneath); its shadows follow it; \
+         add goes round past 360 (default about -131.1 40.3)",
     ),
     info("sun-color", COLOR, "sun-color R G B", "the sun's light color, each 0 to 1 (default 1 0.9 0.76)"),
     info("sun-brightness", &[(0.0, 100.0)], "sun-brightness N", "how strong sunlight is, 0 to 100 (default 1.6)"),
@@ -171,10 +171,14 @@ impl SceneValue {
         self.info().meaning
     }
 
-    /// Number `i` kept inside its range (an `add` may push it out).
+    /// Number `i` kept inside its range (an `add` may push it out): the
+    /// sun's turn goes round (past 360 it starts again from 0), the rest stop at their ends.
     pub fn clamp(self, i: usize, v: f32) -> f32 {
         let (lo, hi) = self.info().ranges[i];
-        v.clamp(lo, hi)
+        match (self, i) {
+            (SceneValue::SunAngle, 0) if !(lo..=hi).contains(&v) => v.rem_euclid(360.0),
+            _ => v.clamp(lo, hi),
+        }
     }
 
     /// Reads its value from exactly its words, each number checked against its range.
@@ -258,5 +262,6 @@ mod tests {
         assert_eq!(SceneValue::Sun.read(&["maybe"]).unwrap_err().0, "syntax");
         assert!(SceneValue::FogDensity.read_checked(&["-5"], false).is_ok(), "amounts aren't ranged");
         assert_eq!(SceneValue::SunAngle.clamp(1, 120.0), 90.0);
+        assert_eq!((SceneValue::SunAngle.clamp(0, 370.0), SceneValue::SunAngle.clamp(0, -365.0)), (10.0, 355.0));
     }
 }

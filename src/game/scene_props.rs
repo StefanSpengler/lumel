@@ -173,6 +173,9 @@ impl Game {
         if let Some(what) = p.check(&value) {
             return Err(what);
         }
+        if !p.blends() && ease != Ease::Linear {
+            return Err(format!("{} is on or off, so it takes no ease", p.name()));
+        }
         self.scene_props.ramps.retain(|r| r.prop != p);
         let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;
         match &value {
