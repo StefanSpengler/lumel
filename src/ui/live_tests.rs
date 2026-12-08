@@ -156,7 +156,8 @@ fn a_window_scrolls_the_whole_list_with_only_its_pool_built() {
     for _ in 0..3000 {
         step(&ui, &mut state, &mut w, wheel);
     }
-    assert_eq!(crate::ui::window_firsts(&ui, &laid(&state, &w)), vec![("items_first".to_string(), 4995)]);
+    let firsts = crate::ui::window_firsts(&ui, &laid(&state, &w));
+    assert_eq!(firsts, vec![("items_first".to_string(), 4995), ("items_below".to_string(), 0)]);
 }
 
 #[test]

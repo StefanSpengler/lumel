@@ -349,8 +349,9 @@ pub const ELEMENT: Section = Section {
             "window ROWS HEIGHT",
             "a scrolling repeat panel: it stands for ROWS rows of HEIGHT pixels (a list far longer than its \
              pool, thousands of items) and scrolls the whole length; each step the UI sets LIST_first, the rows \
-             scrolled past, and the game sets LIST to the items from there, so row K shows item LIST_first + K. \
-             ROWS may be {NAME}; rows must be HEIGHT tall with no gap",
+             scrolled past, and the game sets LIST to the items from there, so row K shows item LIST_first + K; \
+             LIST_below is the rows still under the last one in sight (to say there are more). ROWS may be \
+             {NAME}; rows must be HEIGHT tall with no gap",
             "window {item_count} 32",
         ),
         line(

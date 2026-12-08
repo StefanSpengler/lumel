@@ -13,7 +13,8 @@
 //! there, while only the pool is built and laid out at the first row in
 //! sight. Each step the UI sets the value `LIST_first` (rows scrolled past),
 //! and the game sets LIST to the items from there: row K shows item
-//! `LIST_first + K`. Rows must be HEIGHT tall with no gap.
+//! `LIST_first + K`. Rows must be HEIGHT tall with no gap. `LIST_below` is
+//! the rows not yet in sight under it, so the UI can say there are more.
 
 use super::{Element, Placed, Prop, UiFile};
 use std::borrow::Cow;
@@ -89,11 +90,18 @@ pub(super) fn row_of(parent_repeat: Option<&(String, u16)>, path: &str) -> Optio
     Some((name.clone(), k))
 }
 
-/// Each window's first row in sight, as `LIST_first` values (its list's
-/// name, then `_first`): the rows scrolled past, from a layout `laid`.
+/// Each window's rows scrolled past and rows still below the last one in
+/// sight, as `LIST_first` and `LIST_below` values, from a layout `laid`.
 pub fn window_firsts(ui: &super::Ui, laid: &[super::Laid]) -> Vec<(String, usize)> {
     let windows = ui.nodes.iter().enumerate().filter_map(|(i, n)| Some((i, n.window?, n.repeat.as_ref()?)));
-    windows.map(|(i, [_, row], (list, _))| (format!("{list}_first"), super::first_row(laid[i].scrolled, row))).collect()
+    windows
+        .flat_map(|(i, [_, row], (list, _))| {
+            let first = super::first_row(laid[i].scrolled, row);
+            // A row cut by the bottom edge counts as below: it is not all in sight.
+            let below = ((laid[i].scroll_max - laid[i].scrolled) / row.max(1.0)).ceil().max(0.0) as usize;
+            [(format!("{list}_first"), first), (format!("{list}_below"), below)]
+        })
+        .collect()
 }
 
 /// How many items the list value `name` has now (0 until a script sets it).
