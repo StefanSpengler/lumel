@@ -10,7 +10,10 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
 
 /// A world from scene lines, with `files` (name, text) beside it.
 fn world_with(lines: &str, files: &[(&str, &str)]) -> Game {
-    let dir = std::env::temp_dir().join(format!("lumel_{}_query_edge_{}", std::process::id(), files.len()));
+    // Each world its own folder: tests run at the same time.
+    static WORLDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = WORLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("lumel_{}_query_edge_{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
@@ -58,4 +61,37 @@ fn a_model_with_faces_of_no_area_answers_every_question_with_real_numbers() {
     }
     let near = found(&mut game, Ask::Nearest { point: p, max: 10.0 })[0];
     assert!((near.distance - 0.1 * 2f32.sqrt()).abs() < 1e-5, "{near:?}");
+}
+
+/// Whether `p` is in the box `center` ± `half` (to 1 mm).
+fn in_box(p: Vec3, center: Vec3, half: Vec3) -> bool {
+    let d = p - center;
+    d.x.abs() <= half.x + 1e-3 && d.y.abs() <= half.y + 1e-3 && d.z.abs() <= half.z + 1e-3
+}
+
+#[test]
+fn a_moving_box_reports_where_it_touches() {
+    // A ball of radius 1 at the origin; a box 10 m wide coming along x, its middle 4 m higher.
+    let mut game = world_with("object ball\n  shape ball\n", &[]);
+    let (from, half, x) = (v(-20.0, 4.0, 0.0), Vec3::splat(5.0), v(1.0, 0.0, 0.0));
+    let hit = found(&mut game, Ask::Box { from, half, dir: x, max: 100.0 })[0];
+    assert_eq!((hit.distance, hit.normal), (14.0, -x));
+    assert!((hit.point - v(-1.0, 0.0, 0.0)).length() < 1e-5, "{hit:?}");
+    // A turned box and a triangle (not solid: its triangles): the point is on
+    // them and on the moved box.
+    let obj = "v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n";
+    let mut game = world_with(
+        "object turned\n  shape box\n  turn 30 40 0\nobject flake\n  shape model flake.obj\n  turn 0 70 0\n  at 0 0 -10\n  solid off\n",
+        &[("flake.obj", obj)],
+    );
+    for (from, target) in [(v(-6.0, 0.9, 0.0), v(0.0, 0.0, 0.0)), (v(-6.0, 0.2, -10.0), v(0.0, 0.0, -10.0))] {
+        let half = v(0.5, 0.5, 0.5);
+        let hits = found(&mut game, Ask::Box { from, half, dir: x, max: 100.0 });
+        assert_eq!(hits.len(), 1, "{target:?}");
+        let hit = hits[0];
+        let moved = from + x * hit.distance;
+        assert!(in_box(hit.point, moved, half), "{target:?}: {hit:?}");
+        let on = found(&mut game, Ask::Nearest { point: hit.point, max: 1.0 })[0];
+        assert!(on.distance < 1e-3, "{target:?}: {hit:?} is {} m off the object", on.distance);
+    }
 }

@@ -23,6 +23,7 @@ use crate::collision::cast::{
     ball_shape, ball_triangle, box_shape, box_triangle, closest_on_shape, closest_on_triangle,
 };
 use crate::collision::ray::{ray_shape, ray_triangle, Touch};
+use crate::collision::Shape;
 use crate::math::{Aabb, Vec3};
 
 /// One question.
@@ -311,11 +312,28 @@ fn exact(ask: &Ask, form: &Form, limit: f32) -> Option<(Vec3, Vec3, f32, bool)> 
         Ask::Box { from, half, dir, .. } => {
             let hit = |tri: &[Vec3; 3]| box_triangle(from, half, dir, limit, *tri);
             let (t, tri) = first(&hit, &|| box_shape(from, half, dir, limit, &shape()?))?;
+            // Where they touch: on a ball, the box's point nearest its centre;
+            // else where both are nearest each other: the point of each nearest
+            // the other in turn (alternating projections onto two convex
+            // shapes), until it stays put, at most 64 times.
             let at = from + dir * t.t;
+            let on_box = |p: Vec3| p.max(at - half).min(at + half);
+            let touching = |on_it: &dyn Fn(Vec3) -> Vec3| {
+                let mut p = on_it(at);
+                for _ in 0..64 {
+                    let next = on_it(on_box(p));
+                    if next == p {
+                        break;
+                    }
+                    p = next;
+                }
+                p
+            };
             let point = match (t.inside, tri, form) {
                 (true, ..) => from,
-                (false, Some(tri), _) => closest_on_triangle(at, tri),
-                (false, None, _) => nearest(at),
+                (false, _, Form::Shape(Shape::Sphere { center, .. })) => on_box(*center),
+                (false, Some(tri), _) => touching(&|p| closest_on_triangle(p, tri)),
+                (false, None, _) => touching(&nearest),
             };
             Some((point, t.normal, t.t, t.inside))
         }
