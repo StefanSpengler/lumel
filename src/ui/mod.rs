@@ -494,6 +494,8 @@ pub enum Prop {
     Fit(look::Fit),
     Tint([f32; 4]),
     Slice([f32; 4]),
+    /// A line drawn in the element.
+    Line(look::Line),
     LineHeight(f32),
     LetterSpacing(f32),
     Wrap(bool),
@@ -535,7 +537,7 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 68] = [
+    pub const KEYWORDS: [&'static str; 69] = [
         "use",
         "anchor",
         "pin",
@@ -571,6 +573,7 @@ impl Prop {
         "border-left",
         "shadow",
         "inner-shadow",
+        "line",
         "opacity",
         "clip",
         "scroll",
@@ -656,6 +659,7 @@ impl Prop {
             Prop::Fit(_) => "fit",
             Prop::Tint(_) => "tint",
             Prop::Slice(_) => "slice",
+            Prop::Line(_) => "line",
             Prop::LineHeight(_) => "line-height",
             Prop::LetterSpacing(_) => "letter-spacing",
             Prop::Wrap(_) => "wrap",
@@ -725,6 +729,7 @@ impl Prop {
             | Prop::Gradient(_)
             | Prop::Stop(..)
             | Prop::Opacity(_)
+            | Prop::Line(_)
             | Prop::Clip(_) => &[Screen, Panel, Text, Button, Image],
             Prop::LineHeight(_) | Prop::LetterSpacing(_) => &[Screen, Panel, Text, Button],
             Prop::Wrap(_) | Prop::MaxLines(_) | Prop::Ellipsis(_) => &[Text, Button],

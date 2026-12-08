@@ -18,6 +18,16 @@ pub struct Shadow {
     pub color: [f32; 4],
 }
 
+/// A line drawn in an element: from and to (pixels at 1920x1080 from its
+/// top-left corner), its width and color.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Line {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub width: f32,
+    pub color: [f32; 4],
+}
+
 /// How an image fills its element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fit {
@@ -60,6 +70,7 @@ pub struct Look {
     pub tint: [f32; 4],
     /// The image's edges that keep their size: top, right, bottom, left, in image pixels.
     pub slice: [f32; 4],
+    pub line: Option<Line>,
 }
 
 impl Default for Look {
@@ -75,6 +86,7 @@ impl Default for Look {
             fit: Fit::Stretch,
             tint: [1.0; 4],
             slice: [0.0; 4],
+            line: None,
         }
     }
 }
@@ -87,6 +99,7 @@ impl Look {
             && self.shadow.is_none()
             && self.inner_shadow.is_none()
             && self.gradient.is_none()
+            && self.line.is_none()
     }
 
     /// Sets what one look line says (other lines change nothing).
@@ -108,6 +121,7 @@ impl Look {
             Prop::Fit(f) => self.fit = *f,
             Prop::Tint(c) => self.tint = *c,
             Prop::Slice(s) => self.slice = *s,
+            Prop::Line(l) => self.line = Some(*l),
             _ => {}
         }
     }
@@ -178,6 +192,7 @@ pub fn usage(keyword: &str) -> Option<&'static str> {
         "fit" => "fit stretch, contain, cover or center",
         "tint" => "tint R G B [A] (each 0 to 1)",
         "slice" => "slice N, slice V H or slice T R B L (image pixels that keep their size)",
+        "line" => "line X1 Y1 X2 Y2 WIDTH R G B [A] (pixels from its top-left; at most 2048 long; width 0 to 64)",
         "line-height" => "line-height PX (above 0, at most 1000)",
         "letter-spacing" => "letter-spacing PX (-100 to 100)",
         "wrap" => "wrap on or wrap off",
@@ -245,6 +260,17 @@ pub(super) fn look(keyword: &str, args: &[&str]) -> Result<Prop, Bad> {
         },
         "tint" => Prop::Tint(color(args, keyword)?),
         "slice" => Prop::Slice(four(args, keyword, "a slice", 100_000.0)?),
+        "line" => {
+            let [x1, y1, x2, y2, w, c @ ..] = args else { return Err(wrong(keyword)) };
+            let at = |s: &str| within(s, "a line's end", -4096.0, 4096.0);
+            let (from, to) = ([at(x1)?, at(y1)?], [at(x2)?, at(y2)?]);
+            let long = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+            if long > super::shape::LONGEST_LINE {
+                let what = format!("this line is {long:.0} pixels long");
+                return Err(bad("out_of_range", what, "keep a line at most 2048 pixels long (use several)"));
+            }
+            Prop::Line(Line { from, to, width: within(w, "a line's width", 0.0, 64.0)?, color: color(c, keyword)? })
+        }
         "line-height" => match args {
             [v] => Prop::LineHeight(number(v).and_then(|v| match v > 0.0 && v <= 1000.0 {
                 true => Ok(v),
@@ -308,6 +334,9 @@ pub(super) fn text(p: &Prop) -> Option<String> {
         Prop::Fit(f) => f.name().to_string(),
         Prop::Tint(c) => color_text(c),
         Prop::Slice(s) => four_text(*s),
+        Prop::Line(l) => {
+            format!("{} {} {} {} {} {}", l.from[0], l.from[1], l.to[0], l.to[1], l.width, color_text(&l.color))
+        }
         _ => return None,
     })
 }

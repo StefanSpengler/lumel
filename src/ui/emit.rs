@@ -46,12 +46,31 @@ struct Emit<'a> {
     laid: &'a [Laid],
     focused: Option<usize>,
     done: Vec<bool>,
+    /// The shown `view on` panel and its box: the plain fills of the
+    /// elements it sits in leave that box clear, so the game shows through.
+    hole: Option<(usize, [i32; 4])>,
+}
+
+/// `r` without `hole`: up to four boxes around it (above, below, left, right).
+fn around(r: [i32; 4], hole: [i32; 4]) -> Vec<[i32; 4]> {
+    let Some([hx0, hy0, hx1, hy1]) = intersect(r, hole) else { return vec![r] };
+    let [x0, y0, x1, y1] = r;
+    [[x0, y0, x1, hy0], [x0, hy1, x1, y1], [x0, hy0, hx0, hy1], [hx1, hy0, x1, hy1]]
+        .into_iter()
+        .filter(|b| b[0] < b[2] && b[1] < b[3])
+        .collect()
 }
 
 /// What every shown screen draws, from a layout of `ui` (see [`Frame`]).
 pub fn frame(ui: &Ui, state: &UiState, laid: &[Laid]) -> Frame {
     let mut out = Frame::default();
-    let mut emit = Emit { ui, laid, focused: state.focused(ui), done: vec![false; ui.nodes.len()] };
+    let view = (0..ui.nodes.len()).find(|&i| {
+        let rect = laid[i].rect;
+        let on = laid[i].node.as_ref().map_or(ui.nodes[i].view, |n| n.view);
+        on && laid[i].visible && rect[0] < rect[2] && rect[1] < rect[3]
+    });
+    let hole = view.map(|v| (v, laid[v].rect));
+    let mut emit = Emit { ui, laid, focused: state.focused(ui), done: vec![false; ui.nodes.len()], hole };
     for &screen in &state.stack {
         for i in 0..ui.nodes.len() {
             if ui.nodes[i].screen == screen && !emit.done[i] {
@@ -174,14 +193,19 @@ impl<'a> Emit<'a> {
         match node.look.is_plain() {
             true => {
                 if let Some(c) = fill.map(rgba8).filter(|c| c[3] > 0) {
-                    if let Some([x0, y0, x1, y1]) = cut(at.rect, clip) {
+                    let boxes = match self.hole {
+                        Some((v, hole)) if self.under(v, i) => around(at.rect, hole),
+                        _ => vec![at.rect],
+                    };
+                    for [x0, y0, x1, y1] in boxes.into_iter().filter_map(|b| cut(b, clip)) {
                         out.panel(Quad { x0, y0, x1, y1, rgba: c });
                     }
                 }
             }
             false => {
                 let solid = !(is_focused && node.focus_color.is_some());
-                self.shapes(i, fill, solid, clip, out)
+                self.shapes(i, fill, solid, clip, out);
+                self.line(i, clip, out);
             }
         }
         // An SVG icon is drawn at the element's size in pixels, then read texel for pixel.
@@ -312,5 +336,25 @@ impl<'a> Emit<'a> {
                 out.shape(ring);
             }
         }
+    }
+
+    /// The element's `line`, over its fill and border (it may reach outside the element).
+    fn line(&self, i: usize, clip: Option<[i32; 4]>, out: &mut Frame) {
+        let (node, at) = (self.node(i), &self.laid[i]);
+        let Some(l) = node.look.line.filter(|l| l.color[3] > 0.0 && l.width > 0.0) else { return };
+        let f = at.scale;
+        let (x0, y0) = (at.rect[0] as f32, at.rect[1] as f32);
+        let ends = [x0 + l.from[0] * f, y0 + l.from[1] * f, x0 + l.to[0] * f, y0 + l.to[1] * f];
+        let half = l.width * f / 2.0;
+        let reach = [
+            (ends[0].min(ends[2]) - half).floor() as i32 - 1,
+            (ends[1].min(ends[3]) - half).floor() as i32 - 1,
+            (ends[0].max(ends[2]) + half).ceil() as i32 + 1,
+            (ends[1].max(ends[3]) + half).ceil() as i32 + 1,
+        ];
+        let Some(area) = cut(reach, clip) else { return };
+        let s = |v: f32| (v * SUB as f32).round() as i32;
+        let a = RoundBox { rect: ends.map(s), radii: [s(half), 0, 0, 0] };
+        out.shape(Shape::new(ShapeKind::Segment, area, a, Paint::Solid(rgba8(l.color))));
     }
 }

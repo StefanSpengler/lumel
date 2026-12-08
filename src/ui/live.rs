@@ -92,7 +92,7 @@ impl Event {
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 34] = [
+const STATEFUL: [&str; 35] = [
     "hidden",
     "anchor",
     "width",
@@ -121,6 +121,7 @@ const STATEFUL: [&str; 34] = [
     "border-left",
     "shadow",
     "inner-shadow",
+    "line",
     "opacity",
     "clip",
     "fit",
@@ -178,10 +179,11 @@ fn wrong_value(keyword: &str) -> Bad {
 
 /// A live line read as written now (1, then `on`, for each value).
 pub(super) fn sample_of(keyword: &str, args: &[String]) -> Result<Prop, Bad> {
-    // A color's value is three words (`color {tint}`).
+    // A color's value is three words (`color {tint}`), a line's ends four (`line {ends} 2 1 1 1`).
     sample(keyword, args, "1")
         .or_else(|e| sample(keyword, args, "on").map_err(|_| e))
         .or_else(|e| sample(keyword, args, "1 1 1").map_err(|_| e))
+        .or_else(|e| sample(keyword, args, "1 1 1 1").map_err(|_| e))
 }
 
 /// The dynamic lines, read before any other: `None` when `keyword` is not one.
@@ -382,6 +384,9 @@ pub fn all_bits(ui: &Ui, state: &UiState, values: &Values) -> Vec<u8> {
         .collect()
 }
 
+/// How strong an empty field's hint (its `label`) is drawn, of its text color.
+pub const PLACEHOLDER: f32 = 0.6;
+
 /// Every node as it is now, `None` for one that is exactly as written (most:
 /// a UI without these lines costs nothing more).
 pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
@@ -392,7 +397,16 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
             if node.edit.is_some() {
                 // A field shows its value, or what is being typed into it.
                 let mut field = now.unwrap_or_else(|| node.clone());
-                field.label = Some(super::field::shown_text(ui, state, i, values));
+                let text = super::field::shown_text(ui, state, i, values);
+                let editing = state.fields.iter().any(|(n, _)| *n == i);
+                if text.is_empty() && !editing && field.label.is_some() {
+                    // An empty field shows its label as a hint, fainter.
+                    if let Some(c) = &mut field.text_color {
+                        c[3] *= PLACEHOLDER;
+                    }
+                } else {
+                    field.label = Some(text);
+                }
                 now = Some(field);
             }
             now

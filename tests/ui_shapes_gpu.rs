@@ -90,6 +90,18 @@ fn borders_match() {
 }
 
 #[test]
+fn lines_match() {
+    check(
+        "line",
+        &frame(
+            "panel s/a\n  width 300\n  line 10 20 290 900 6 1 1 1\npanel s/b\n  width 410\n  \
+             line 400 40 -60 41 13.5 0.2 0.9 0.4 0.6\npanel s/c\n  width 300\n  line 150 500 150 500 40 1 0 0\npanel s/e\n  width 10\n  line -800 1000 1100 300 3 0 0 1\n\
+             panel s/d\n  width 200\n  color 0.1 0.1 0.1\n  line 0 1000 200 0 1.5 0.9 0.8 0.1\n",
+        ),
+    );
+}
+
+#[test]
 fn shadows_match() {
     check(
         "shadow",

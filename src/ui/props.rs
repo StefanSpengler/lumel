@@ -246,7 +246,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
 /// (`NAME.K`).
 fn label(text: &str) -> Result<String, Bad> {
     // A repeat row's `{index}` may sit inside a name (`{kinds.{index}}`): read as row 1.
-    let plain = text.replace(".{index}}", ".1}");
+    let plain = text.replace("{index}", "1");
     let mut rest = plain.as_str();
     while let Some(open) = rest.find('{') {
         let Some(close) = rest[open..].find('}') else {

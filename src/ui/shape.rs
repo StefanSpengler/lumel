@@ -49,6 +49,33 @@ pub enum ShapeKind {
     Inner = 3,
     /// Mixes the saved picture back: by `255 - opacity x coverage of a`.
     Restore = 4,
+    /// A line with round ends: from (`a.rect[0]`, `a.rect[1]`) to
+    /// (`a.rect[2]`, `a.rect[3]`), `a.radii[0]` sub-pixels each side of it.
+    Segment = 5,
+}
+
+/// The longest line a [`ShapeKind::Segment`] draws, in pixels (keeps its maths in 32 bits).
+pub const LONGEST_LINE: f32 = 2048.0;
+
+/// How much of pixel (`x`, `y`) line `b` covers (see [`ShapeKind::Segment`]): 0..=4096.
+/// Distance to the line between its ends, or to the nearer end beyond them.
+/// The products are taken in 1/8 pixels so a 2048-pixel line stays in 32
+/// bits; the distance comes out in sub-pixels.
+pub fn segment_cover(b: &RoundBox, x: i32, y: i32) -> i32 {
+    let [ax, ay, bx, by] = b.rect.map(|v| v >> 1);
+    let (px, py) = (x * 8 + 4, y * 8 + 4);
+    let (dx, dy, vx, vy) = (bx - ax, by - ay, px - ax, py - ay);
+    let len2 = dx * dx + dy * dy;
+    let along = vx * dx + vy * dy;
+    let d = if along <= 0 || len2 == 0 {
+        isqrt(4 * (vx * vx + vy * vy) as u32)
+    } else if along >= len2 {
+        let (wx, wy) = (px - bx, py - by);
+        isqrt(4 * (wx * wx + wy * wy) as u32)
+    } else {
+        2 * (vx * dy - vy * dx).abs() / isqrt(len2 as u32).max(1)
+    };
+    (16 - 2 * (d - b.radii[0])).clamp(0, 32) * 128
 }
 
 /// A rounded box in sub-pixels: x0, y0, x1, y1, and radii top-left,
@@ -338,6 +365,7 @@ pub fn pixel(s: &Shape, t: &Tables, atlas: &Atlas, x: i32, y: i32) -> ([i32; 3],
         }
         ShapeKind::Shadow => (blurred(t, &s.a, s.sigma, x, y) * (4096 - cover(&s.b, x, y)) + 2048) >> 12,
         ShapeKind::Inner => (cover(&s.b, x, y) * (4096 - blurred(t, &s.a, s.sigma, x, y)) + 2048) >> 12,
+        ShapeKind::Segment => segment_cover(&s.a, x, y),
         ShapeKind::Restore => {
             let cov = if s.clip_shape { cover(&s.a, x, y) } else { 4096 };
             let m = (s.opacity as i32 * cov + 2048) >> 12;

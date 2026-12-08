@@ -955,6 +955,30 @@ int shape_cover(int4 b, int4 radii, int2 p) {
     return clamp(16 - shape_distance(b, radii, p.x * 16 + 8, p.y * 16 + 8), 0, 32) * 128;
 }
 
+// ui::shape::segment_cover: a line from b.xy to b.zw, half as wide as w (sub-pixels).
+int shape_segment(int4 b16, int w, int2 p) {
+    int4 b = b16 >> 1;
+    int px = p.x * 8 + 4;
+    int py = p.y * 8 + 4;
+    int dx = b.z - b.x;
+    int dy = b.w - b.y;
+    int vx = px - b.x;
+    int vy = py - b.y;
+    int len2 = dx * dx + dy * dy;
+    int along = vx * dx + vy * dy;
+    int d;
+    if (along <= 0 || len2 == 0) {
+        d = shape_isqrt(4u * (uint)(vx * vx + vy * vy));
+    } else if (along >= len2) {
+        int wx = px - b.z;
+        int wy = py - b.w;
+        d = shape_isqrt(4u * (uint)(wx * wx + wy * wy));
+    } else {
+        d = 2 * abs(vx * dy - vy * dx) / max(shape_isqrt((uint)len2), 1);
+    }
+    return clamp(16 - 2 * (d - w), 0, 32) * 128;
+}
+
 int shape_phi(int v, int s) {
     v = clamp(v, -4 * s, 4 * s);
     return (int)shape_tables[clamp(1024 + v * 256 / s, 0, 2048)];
@@ -1100,6 +1124,8 @@ float4 ps_ui_shape(ShapeVertex i) : SV_Target {
         cov = (shape_blurred(a, ar, (int)info.y, p) * (4096 - shape_cover(b, br, p)) + 2048) >> 12;
     } else if (info.x == 3) {
         cov = (shape_cover(b, br, p) * (4096 - shape_blurred(a, ar, (int)info.y, p)) + 2048) >> 12;
+    } else if (info.x == 5) {
+        cov = shape_segment(a, ar.x, p);
     } else {
         uint4 g = shape_rows[base + 8];
         int c = g.w != 0 ? shape_cover(a, ar, p) : 4096;

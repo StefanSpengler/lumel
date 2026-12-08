@@ -209,6 +209,12 @@ pub const ELEMENT: Section = Section {
             "any element: a soft shadow inside its edge",
             "inner-shadow 0 1 4 0 0 0 0 0.5",
         ),
+        line(
+            "line",
+            "line X1 Y1 X2 Y2 WIDTH R G B [A]",
+            "any element: a straight line with round ends, from X1 Y1 to X2 Y2 (pixels from its top-left corner, at most 2048 long), width 0 to 64; the numbers may be values ({x}) that move it while it runs: axes, graphs, connectors",
+            "line 0 0 40 20 2 1 1 1",
+        ),
         line("opacity", "opacity N", "any element: 0 to 1, it and its children fade as one (default 1)", "opacity 0.5"),
         line(
             "clip",
@@ -312,7 +318,8 @@ pub const ELEMENT: Section = Section {
             "edit NAME",
             "button: a one-line text field for the value NAME; focused (a click or the arrows), typing, \
              shift+arrows, ctrl+arrows (words), home, end, ctrl+a/c/x/v/z/y work in it; each change sets NAME as \
-             text and runs on change, Enter runs on submit",
+             text and runs on change, Enter runs on submit; while empty and not being typed in, its label shows \
+             as a fainter hint",
             "edit player_name",
         ),
         line(

@@ -3,6 +3,21 @@
 
 use super::*;
 
+#[test]
+fn a_line_covers_its_width_and_rounds_its_ends() {
+    // From (2, 5.5) to (12, 5.5), 2 pixels wide: rows 4.5..6.5.
+    let line = RoundBox { rect: [32, 88, 192, 88], radii: [16, 0, 0, 0] };
+    assert_eq!(segment_cover(&line, 7, 5), 4096, "on it");
+    assert_eq!(segment_cover(&line, 7, 8), 0, "beside it");
+    assert_eq!(segment_cover(&line, 15, 5), 0, "past its end");
+    assert_eq!(segment_cover(&line, 7, 4), 2048, "half a pixel at its edge");
+    assert!(segment_cover(&line, 12, 5) > 0, "its round end");
+    // A slanted one: the pixel on its middle is covered.
+    let slant = RoundBox { rect: [0, 0, 320, 320], radii: [16, 0, 0, 0] };
+    assert_eq!(segment_cover(&slant, 10, 10), 4096);
+    assert_eq!(segment_cover(&slant, 10, 14), 0);
+}
+
 fn bx(rect: [f32; 4], r: f32) -> RoundBox {
     RoundBox::from_px(rect, [r; 4])
 }
