@@ -59,6 +59,20 @@ pub fn check(path: &str) -> Result<(), String> {
         let (file, problems) = ui::read(path)?;
         ("elements", file.elements.len(), problems)
     } else {
+        // A play script (or anything else) would read as a level full of errors.
+        let is_level = path.to_ascii_lowercase().ends_with(".lvl")
+            || std::fs::read_to_string(path).map_or(true, |t| {
+                t.lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty() && !l.starts_with('#'))
+                    .is_some_and(|l| l.starts_with("lumel"))
+            });
+        if !is_level {
+            return Err(format!(
+                "{path} is not a level, UI file or script: check takes .lvl, .ui and .script files \
+                 (a play script is checked by running it: lumel play {path})"
+            ));
+        }
         let (level, mut problems) = level::read(path)?;
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
         // Each UI file's own problems (a screen another file has is no problem

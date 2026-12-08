@@ -390,7 +390,12 @@ pub const EVENTS: Section = Section {
     title: "Events (after on; self is the object the event is about, other the one that caused it)",
     lines: &[
         line("start", "start", "the level began (its first step)", "on start start door"),
-        line("touched", "touched", "the player touched it (entered its box)", "on touched destroy door"),
+        line(
+            "touched",
+            "touched",
+            "the player entered its box (again only after leaving it)",
+            "on touched destroy door",
+        ),
         line("left", "left", "the player left its box", "on left set object self visible on"),
         line(
             "collected",

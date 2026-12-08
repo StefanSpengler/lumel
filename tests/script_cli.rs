@@ -28,6 +28,15 @@ fn the_example_scripts_check_clean() {
 }
 
 #[test]
+fn check_on_a_play_script_says_so_in_one_line() {
+    let out = lumel(&["check", "levels/playground-run.txt"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("is not a level, UI file or script") && stderr.contains("lumel play"), "{stderr}");
+    assert_eq!(stderr.trim().lines().count(), 1, "{stderr}");
+}
+
+#[test]
 fn a_ui_value_no_script_of_the_level_sets_is_an_error_in_the_level_check() {
     let dir = std::env::temp_dir().join(format!("lumel_{}_ui_values", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -9,7 +9,10 @@ An input script says what is held, turned and pressed, frame by frame (60 frames
 `lumel play SCRIPT` runs it, checks its expect lines and the camera path, and the window's R
 records one. `#` starts a comment (a `#` right before a digit is part of a name: `coin #3`).
 Start lines go at the top, before the first frame. A press, mouse, click or ui-size lands on the
-next frame, so a wait, hold or turn line must follow it. Angles are degrees, kept to thousandths.";
+next frame, so a wait, hold or turn line must follow it. Angles are degrees, kept to thousandths.
+W moves where the camera looks and D to its right (yaw 0 looks down -Z, so D goes to +X), at
+5 m/s flying or walking (Shift: 14 flying, 9 walking): 60 frames of W go 5 m. A play script is
+a plain text file (the examples are levels/*-run.txt); play checks it, `lumel check` doesn't.";
 
 /// Lines that set up the start (before the first frame).
 pub const START: Section = Section {
