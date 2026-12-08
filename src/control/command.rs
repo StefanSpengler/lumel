@@ -15,6 +15,8 @@
 //! add object NAME PROPERTY AMOUNT...
 //! set scene PROPERTY VALUE... [SECONDS [EASE]]   the sun, ambient light, sky and fog
 //! add scene PROPERTY AMOUNT...                 (`scene_value.rs`, `scene_command.rs`)
+//! set value NAME [TEXT...]                     a named value (scripts' value(NAME), UI {NAME});
+//!                                              a number if TEXT reads as one
 //! spawn TEMPLATE [at X Y Z | at NAME]          a copy, "TEMPLATE #N", now (at the template's place)
 //! destroy NAME                                 it goes at the end of the step, and all attached to it
 //! attach NAME to PARENT   detach NAME          it follows PARENT, keeping where it is now
@@ -112,6 +114,11 @@ pub enum Command {
     LoadScene(String),
     /// This scene starts again from its file at the end of the step.
     RestartScene,
+    /// The named value `name` (scripts' `value(NAME)`, UI's `{NAME}`) becomes `text`: a number if it reads as one.
+    SetValue {
+        name: String,
+        text: String,
+    },
 }
 
 /// Where `spawn` puts a copy.
@@ -414,6 +421,7 @@ impl Command {
             Command::Emit(_) => "emit",
             Command::LoadScene(_) => "load-scene",
             Command::RestartScene => "restart-scene",
+            Command::SetValue { .. } => "set",
         }
     }
 
@@ -460,6 +468,17 @@ impl Command {
             }
             "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("scene")) => {
                 return super::scene_command::set_or_add(&keyword, &args[1..]);
+            }
+            "set" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("value")) => {
+                let [_, name, text @ ..] = args else {
+                    return Err(wrong("syntax", "set value needs a name", "write it as set value NAME TEXT"));
+                };
+                let ok = name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                if !ok {
+                    let what = format!("'{name}' is not a value name");
+                    return Err(wrong("syntax", what, "use letters, digits and _ (at most 64)"));
+                }
+                return Ok(Command::SetValue { name: name.to_string(), text: text.join(" ") });
             }
             "set" | "add" => {}
             "spawn" | "destroy" | "attach" | "detach" | "start" | "stop" | "use-camera" | "emit" => {
@@ -546,6 +565,8 @@ impl std::fmt::Display for Command {
             Command::StopTrack(t) => write!(f, "stop-track {t}"),
             Command::LoadScene(name) => write!(f, "load-scene {name}"),
             Command::RestartScene => write!(f, "restart-scene"),
+            Command::SetValue { name, text } if text.is_empty() => write!(f, "set value {name}"),
+            Command::SetValue { name, text } => write!(f, "set value {name} {text}"),
             Command::SetScene { .. } | Command::AddScene { .. } => super::scene_command::write(self, f),
             other => super::object_command::write(other, f),
         }
@@ -581,6 +602,9 @@ mod tests {
             "load-scene rooms/cellar",
             "load-scene my room.scene",
             "restart-scene",
+            "set value picked 3",
+            "set value title Hello there",
+            "set value title",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);
@@ -624,6 +648,8 @@ mod tests {
             ("jump camera c fov 3", "syntax"),
             ("load-scene", "syntax"),
             ("restart-scene now", "syntax"),
+            ("set value", "syntax"),
+            ("set value a.b 1", "syntax"),
         ] {
             let (k, what, fix) = Command::parse_line(line).unwrap_err();
             assert_eq!(k, kind, "{line}: {what}");

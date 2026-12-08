@@ -441,6 +441,13 @@ impl Game {
             }
             Command::LoadScene(name) => self.ask_scene(name),
             Command::RestartScene => self.ask_restart(),
+            Command::SetValue { name, text } => {
+                let value = match text.trim().parse::<f64>() {
+                    Ok(n) if n.is_finite() && !text.trim().is_empty() => crate::script::Value::Num(n),
+                    _ => crate::script::Value::text(text),
+                };
+                self.set_value(name, value)
+            }
         }
     }
 

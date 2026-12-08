@@ -538,9 +538,11 @@ pub const COMMANDS: Section = Section {
     lines: &[
         line(
             "set",
-            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... [SECONDS [EASE]]",
+            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... [SECONDS [EASE]] \
+             | set value NAME [TEXT...]",
             "sets a property (camera ones above, the scene's and objects' below) now, or over SECONDS (0 to 600); \
-             an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is",
+             an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is; \
+             set value sets a named value (scripts' value(NAME), UI {NAME}), a number if TEXT reads as one",
             "set object door at 0 4 -6 1.5 in-out",
         ),
         line(

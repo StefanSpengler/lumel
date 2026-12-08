@@ -108,7 +108,7 @@ pub const FRAMES: Section = Section {
         ),
         line(
             "set",
-            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]]",
+            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set value NAME [TEXT...]",
             "runs before the next frame, as the command does in a scene (`lumel help scene` lists every command)",
             "set camera follow fov 40 0.5",
         ),
