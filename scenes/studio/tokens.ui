@@ -32,6 +32,45 @@ style panel
   border 1 0.082 0.082 0.082
   clip on
 
+# A docked panel (a screen of its own, placed by the studio) and its head:
+# the tabs of the panels sharing its place, then the panel's own controls.
+style pane
+  layout column
+  color 0.098 0.098 0.098
+  radius 12
+  border 1 0.082 0.082 0.082
+  clip on
+  font body
+  size 14
+  text-color 0.937 0.937 0.937
+
+style pane-head
+  layout row
+  height 48
+  padding 0 8 0 16
+  gap 8
+  align center
+
+style tabs
+  layout row
+  grow 1
+  gap 16
+  align center
+
+# A tab: the shown panel's title is a heading, the others are muted.
+style tab
+  height 48
+  font serifbold
+  size 17
+  text-color 0.584 0.584 0.584
+  hover text-color 0.784 0.784 0.784
+  selected text-color 0.937 0.937 0.937
+
+# Where a dragged panel will land: a plain outline, nothing else.
+style drop-outline
+  radius 12
+  border 2 0.937 0.937 0.937
+
 # Every heading: panel titles. A heading font change happens here only.
 style heading
   font serifbold

@@ -6,7 +6,7 @@ size 1920 1080
 wait 2
 # From the room's corner, looking at the table across x and z.
 view -3 3.2 -4 135 -16
-click studio/main/left/list/row@4
+click pane_objects/list/row@4
 expect selected "table"
 expect value tool "move"
 

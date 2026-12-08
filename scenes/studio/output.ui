@@ -1,0 +1,70 @@
+# The Output panel: the scene's problems, script prints and errors, newest
+# first. Placed like every panel (objects.ui says how).
+lumel ui 1
+import tokens.ui
+
+screen pane_output
+  anchor top-left {output_x} {output_y}
+  scale dpi
+  layer 1
+  input ui
+  shown
+  width {output_w}
+  height {output_h}
+  hidden {output_on} = 0
+  use pane
+  panel pane_output/head
+    use pane-head
+    panel pane_output/head/tabs
+      use tabs
+      repeat output_tabs 8
+      text pane_output/head/tabs/tab
+        use tab
+        selected {output_me} = {index}
+        on click set value tab output {index}
+        on drag set value tab_drag 1
+        on drop set value tab_drop 1
+        tip "Drag to move the panel; drop on another panel to join its tabs"
+        label "{item}"
+    text pane_output/head/outcount
+      use chip
+      hidden {out_errors} = 0
+      label "{out_count}"
+    panel pane_output/head/clear
+      use tool
+      on click set value clear_output 1
+      tip "Clear the output"
+      image pane_output/head/clear/clearicon
+        use icon
+        file icons/clear.svg
+  panel pane_output/outlist
+    grow 1
+    scroll on
+    scrollbar 0.937 0.937 0.937 0.2
+    padding 0 10 8 10
+    repeat out 120
+    panel pane_output/outlist/line
+      layout row
+      height 26
+      padding 0 6
+      gap 8
+      align center
+      image pane_output/outlist/line/error
+        use icon-error
+        hidden {out_kind.{index}} != error
+        file icons/error.svg
+      image pane_output/outlist/line/warning
+        use icon-warning
+        hidden {out_kind.{index}} != warning
+        file icons/warning.svg
+      image pane_output/outlist/line/info
+        use icon
+        hidden {out_kind.{index}} != info
+        file icons/info.svg
+      text pane_output/outlist/line/text
+        use mono
+        width 1
+        grow 1
+        ellipsis on
+        label "{item}"
+

@@ -18,6 +18,9 @@
 //! | `snap 1`            | snapping on or off |
 //! | `snap_step move|turn|size N` | a tool's snap step |
 //! | `clear_output 1`    | empty the output panel |
+//! | `tab PANEL K`       | show the Kth tab of the place PANEL sits in (dragging a tab moves the panel: `panes.rs`) |
+//!
+//! Enter in the find field runs a command when the text is one: `Reset layout`.
 
 use super::input::{Input, Key};
 use super::prefs::PlayIn;
@@ -26,7 +29,19 @@ use lumel::control::command::Command;
 use lumel::control::Player;
 use lumel::ui::{Request, Stepped};
 
+/// The find field.
+const FIND: &str = "studio/top/find/field";
+
 impl Studio {
+    /// Runs `text` if it names a command (any case); whether it did.
+    pub fn command(&mut self, text: &str) -> bool {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "reset layout" => self.reset_layout(),
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn key(&mut self, key: Key, typing: bool) {
         match key {
             Key::Save => self.save(),
@@ -41,8 +56,8 @@ impl Studio {
             Key::Stop => self.stop(),
             Key::Step => self.step_once(),
             Key::Find => {
-                if let Some(f) = self.ui.find("studio/top/find/field") {
-                    self.state.focus[self.ui.nodes[f].screen] = Some(f);
+                if let Some(f) = self.ui.find(FIND) {
+                    self.state.focus_on(&self.ui, f);
                 }
             }
             Key::SelectAll if !typing => self.selected = self.doc.file.objects.iter().map(|o| o.name.clone()).collect(),
@@ -153,6 +168,10 @@ impl Studio {
             let mut words = line.split(' ');
             match (words.next(), words.next()) {
                 (Some("submit"), Some(path)) => {
+                    if path == FIND && self.command(&self.filter.clone()) {
+                        self.filter.clear();
+                        self.set_pub("find", "");
+                    }
                     self.commit(path);
                     // Enter is done with the field: the studio's keys (Ctrl+Z...) work again.
                     if let Some(f) = self.ui.find(path) {
@@ -162,10 +181,15 @@ impl Studio {
                 (Some("drag"), Some(path)) => {
                     let n: Vec<f32> = words.filter_map(|w| w.parse().ok()).collect();
                     if let [dx, dy] = n[..] {
-                        self.dragged(path, dx, dy);
+                        if !self.drag_tab(path, dx, dy) {
+                            self.dragged(path, dx, dy);
+                        }
                     }
                 }
-                (Some("drop"), _) => self.dropped(),
+                (Some("drop"), _) => {
+                    self.drop_tab();
+                    self.dropped()
+                }
                 _ => {}
             }
         }
@@ -225,6 +249,7 @@ impl Studio {
                 self.hide("snapmenu");
             }
             ("clear_output", _) => self.output.clear(),
+            ("tab", _) => self.click_tab(arg),
             _ => {}
         }
     }

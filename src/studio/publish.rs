@@ -87,6 +87,7 @@ impl Studio {
     /// Hands every value to the UI (lists only when they changed), and the marks over the view.
     pub fn publish(&mut self) {
         self.publish_values();
+        super::panes::publish(self);
         super::marks::publish(self);
     }
 

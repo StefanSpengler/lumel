@@ -46,7 +46,7 @@ fn a_scene_bigger_than_the_lists_opens_and_selects_all() {
     assert!(matches!(s.store.value("count"), Some(lumel::script::Value::Str(c)) if **c == *"5001"));
     assert!(s.output.iter().all(|l| l.kind != "error"), "{:?}", s.output);
     // The wheel scrolls the tree to its end; the last row on screen is the last object.
-    let list = super::run::middle(&s, "studio/main/left/list").expect("the tree shows");
+    let list = super::run::middle(&s, "pane_objects/list").expect("the tree shows");
     s.step(&Input { pointer: Some(list), ..Input::default() });
     for _ in 0..40 {
         s.step(&Input { wheel: -100, ..Input::default() });

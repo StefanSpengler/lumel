@@ -7,19 +7,19 @@ size 1920 1080
 wait 2
 
 # Pick in Objects, add one with Ctrl, Escape clears; pick in the view.
-click studio/main/left/list/row@4
+click pane_objects/list/row@4
 expect selected "table"
-expect text studio/main/right/one/selname "table"
-click studio/main/left/list/row@7 ctrl
+expect text pane_properties/one/selname "table"
+click pane_objects/list/row@7 ctrl
 expect selected "table" "plate"
-expect visible studio/main/right/many
+expect visible pane_properties/many
 key escape
 expect selected none
 click 920 640
 expect selected "plate"
 
 # Type a number: Enter puts it in the scene; undo and redo it.
-click studio/main/right/plist/prow@2/fields/f2/v2
+click pane_properties/plist/prow@2/fields/f2/v2
 edit select-all
 type "0.5"
 edit enter
@@ -31,13 +31,13 @@ key ctrl+y
 expect line "plate" at "0 0.5 0"
 
 # Drag a caption to change its number; one undo takes the whole drag back.
-drag studio/main/right/plist/prow@2/fields/f1/ax1 50 0
+drag pane_properties/plist/prow@2/fields/f1/ax1 50 0
 expect line "plate" at "0.5 0.5 0"
 key ctrl+z
 expect line "plate" at "0 0.5 0"
 
 # A switch.
-click studio/main/right/plist/prow@8/toggle/switch
+click pane_properties/plist/prow@8/toggle/switch
 expect line "plate" shadow "off"
 
 # Play, pause, step, stop: the scene comes back as it was.
@@ -68,10 +68,10 @@ click studio/top/mid/modes/where
 click playmenu/window
 expect value play_in "window"
 key f5
-expect hidden studio/main/left
-expect hidden studio/main/right
+expect hidden pane_objects
+expect hidden pane_properties
 key shift+f5
-expect visible studio/main/left
+expect visible pane_objects
 click studio/top/mid/modes/where
 click playmenu/view
 expect value play_in "view"
@@ -80,7 +80,7 @@ expect value play_in "view"
 key ctrl+f
 type "wall"
 expect value count "6 of 18"
-expect text studio/main/left/list/row@1/rowname "hall wall west"
+expect text pane_objects/list/row@1/rowname "hall wall west"
 edit select-all
 edit backspace
 expect value count "18"
@@ -91,8 +91,30 @@ expect value left_w "320"
 drag studio/main/centre/out_edge 0 -60
 expect value out_h "228"
 
+# Panels move by their tabs: Output onto Properties joins its tabs, the
+# bottom gives its room back, a tab click switches, Reset layout undoes it.
+drag pane_output/head/tabs/tab@1 onto pane_properties
+expect value bottom_on "0"
+expect value output_on "1"
+expect value properties_on "0"
+expect value drop_on "0"
+click pane_output/head/tabs/tab@1
+expect value properties_on "1"
+expect value output_on "0"
+expect visible pane_properties/head/tabs/tab@2
+drag pane_properties/head/tabs/tab@2 onto studio/main/centre/view/vmid
+expect value right_on "1"
+key ctrl+f
+type "reset layout"
+edit enter
+expect value bottom_on "1"
+expect value output_on "1"
+expect value properties_on "1"
+expect output "Layout reset"
+expect value count "18"
+
 # Fly the view (right mouse and W), then F frames the selection.
-click studio/main/left/list/row@4
+click pane_objects/list/row@4
 hold w 30
 expect value cam "0 1.4 2.5"
 key f

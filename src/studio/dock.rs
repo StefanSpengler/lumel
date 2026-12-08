@@ -61,11 +61,11 @@ impl Dock {
         self.shown[to] = self.places[to].len() - 1;
     }
 
-    /// The layout with exactly `panels` in it: unknown names are dropped, a
+    /// The layout with exactly `panels` in it, each once: unknown names are dropped, a
     /// panel it lacks goes where the default layout puts it (else on the right).
     pub fn fitted(mut self, panels: &[String]) -> Dock {
+        let mut seen = Vec::new();
         for tabs in &mut self.places {
-            let mut seen = Vec::new();
             tabs.retain(|t| {
                 panels.contains(t) && !seen.contains(t) && {
                     seen.push(t.clone());
@@ -148,5 +148,9 @@ mod tests {
         assert_eq!(fitted.places[2], panels(&["output"]));
         assert_eq!(fitted.shown[0], 1);
         assert!(!back.read_line("dock", "middle objects"), "no such place");
+        // A panel named in two places (a hand-edited file) shows in the first only.
+        let twice = Dock { places: [panels(&["properties"]), panels(&["properties"]), vec![]], shown: [0; 3] };
+        let fitted = twice.fitted(&panels(&["properties", "output"]));
+        assert_eq!(fitted.places, [panels(&["properties"]), vec![], panels(&["output"])]);
     }
 }

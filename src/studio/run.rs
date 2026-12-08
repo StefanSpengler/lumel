@@ -12,6 +12,7 @@
 //! mouse X Y                   the mouse moves there
 //! click X Y|PATH [ctrl|shift] a click at a pixel or the middle of a UI element
 //! drag PATH DX DY [ctrl]      the left button drags from PATH's middle by DX DY pixels
+//! drag PATH onto TARGET       the same, to TARGET's middle (a tab onto another panel)
 //! drag-handle PART DX DY [ctrl]  the same from a handle: x y z, plane-x.., ring-x.., scale-x.., scale-all
 //! drag-at X Y DX DY [ctrl]    the same from a pixel
 //! view X Y Z YAW PITCH        the view camera there (degrees)
@@ -160,7 +161,14 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                     }
                     _ => ([num(1)? as i16, num(2)? as i16], 3),
                 };
-                let (dx, dy) = (num(rest)?, num(rest + 1)?);
+                let (dx, dy) = match (w.get(rest).map(String::as_str), w.get(rest + 1)) {
+                    // drag PATH onto TARGET: to the target's middle.
+                    (Some("onto"), Some(target)) => {
+                        let to = middle(&s, target).ok_or_else(|| at(format!("no UI element '{target}' on screen")))?;
+                        ((to[0] - from[0]) as i32, (to[1] - from[1]) as i32)
+                    }
+                    _ => (num(rest)?, num(rest + 1)?),
+                };
                 let ctrl = w.get(rest + 2).is_some_and(|m| m == "ctrl");
                 step(&mut s, Input { pointer: Some(from), ctrl, ..Input::default() });
                 step(&mut s, Input { click: true, ctrl, ..Input::default() });

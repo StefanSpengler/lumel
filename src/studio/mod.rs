@@ -40,6 +40,7 @@ pub mod input;
 pub mod look;
 pub mod marks;
 pub mod menus;
+pub mod panes;
 pub mod prefs;
 pub mod publish;
 pub mod rows;
@@ -128,6 +129,8 @@ pub struct Studio {
     pub local: bool,
     /// A handle being dragged.
     handle_drag: Option<handle_drag::HandleDrag>,
+    /// A panel being dragged by its tab.
+    tab_drag: Option<panes::TabDrag>,
     /// The right button went down over the view: the mouse turns the camera until it goes up.
     flying: bool,
     /// The file's version when closing warned about unsaved edits.
@@ -141,7 +144,7 @@ impl Studio {
         let (doc, problems) = Doc::open(path)?;
         let textures = SceneFileTextures::load(&doc.file, &doc.dir);
         let game = Game::from_scene_file_with(&doc.file, &doc.dir, &textures).map_err(|e| format!("{path} {e}"))?;
-        let ui = Ui::read(&[ui_file.to_string()])?;
+        let ui = Ui::read(&ui_files(ui_file))?;
         let mut state = UiState::start(&ui);
         state.size = size;
         // Nothing has the keys until something is clicked (the studio's shortcuts work at once).
@@ -177,6 +180,7 @@ impl Studio {
             tool: handles::Tool::Move,
             local: false,
             handle_drag: None,
+            tab_drag: None,
             flying: false,
             close_warned: None,
             size,
@@ -191,6 +195,7 @@ impl Studio {
         studio.wears = wears(&studio.doc.file);
         grid::add(studio.game.scene_mut());
         studio.prefs.scene = Some(name);
+        studio.fit_dock();
         studio.publish();
         Ok(studio)
     }
@@ -311,6 +316,23 @@ impl Studio {
             self.say("error", e);
         }
     }
+}
+
+/// The studio's UI files: `main` first, then every other `.ui` file in its folder by name (each
+/// panel is a file of its own, so a new panel is a new file there).
+pub fn ui_files(main: &str) -> Vec<String> {
+    let mut files = vec![main.to_string()];
+    let dir = Path::new(main).parent().unwrap_or(Path::new("."));
+    let mut others: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "ui") && p.file_name() != Path::new(main).file_name())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    others.sort();
+    files.extend(others);
+    files
 }
 
 /// Each object's `texture` and `tile` lines: the images need loading again when these change.

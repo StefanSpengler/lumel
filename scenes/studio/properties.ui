@@ -1,0 +1,182 @@
+# The Properties panel: the selected object's lines, grouped; numbers are
+# typed or dragged. Placed like every panel (objects.ui says how).
+lumel ui 1
+import tokens.ui
+
+screen pane_properties
+  anchor top-left {properties_x} {properties_y}
+  scale dpi
+  layer 1
+  input ui
+  shown
+  width {properties_w}
+  height {properties_h}
+  hidden {properties_on} = 0
+  use pane
+  panel pane_properties/head
+    use pane-head
+    panel pane_properties/head/tabs
+      use tabs
+      repeat properties_tabs 8
+      text pane_properties/head/tabs/tab
+        use tab
+        selected {properties_me} = {index}
+        on click set value tab properties {index}
+        on drag set value tab_drag 1
+        on drop set value tab_drop 1
+        tip "Drag to move the panel; drop on another panel to join its tabs"
+        label "{item}"
+  panel pane_properties/none
+    padding 0 16 12 16
+    gap 6
+    hidden {nothing} = 0
+    text pane_properties/none/nonehint
+      use muted
+      wrap on
+      label "Select an object in Objects or in the view."
+  panel pane_properties/many
+    padding 0 16 12 16
+    gap 6
+    hidden {many} = 0
+    text pane_properties/many/manytitle
+      use heading
+      label "{sel_count} objects"
+    text pane_properties/many/manyhint
+      use muted
+      wrap on
+      label "Select one object to see its properties."
+  panel pane_properties/one
+    layout row
+    height 48
+    padding 0 12 0 16
+    gap 8
+    align center
+    hidden {one} = 0
+    text pane_properties/one/selname
+      use title
+      width 1
+      grow 1
+      ellipsis on
+      label "{sel_name}"
+    image pane_properties/one/lock
+      use icon
+      hidden {playing} = 0
+      tip "Read-only while playing (Shift+F5 stops)"
+      file icons/lock.svg
+    text pane_properties/one/kind
+      use chip
+      label "{sel_kind_text}"
+  panel pane_properties/plist
+    grow 1
+    scroll on
+    scrollbar 0.937 0.937 0.937 0.2
+    padding 0 12 12 8
+    hidden {one} = 0
+    disabled {playing} = 1
+    disabled opacity 0.55
+    repeat p 60
+    panel pane_properties/plist/prow
+      layout row
+      min-height 36
+      padding 0 0 0 8
+      gap 8
+      align center
+      text pane_properties/plist/prow/group
+        use group
+        grow 1
+        padding 14 0 4 0
+        hidden {p_kind.{index}} != head
+        label "{item}"
+      text pane_properties/plist/prow/label
+        use label
+        width 88
+        ellipsis on
+        hidden {p_kind.{index}} = head
+        tip "{p_tip.{index}}"
+        label "{item}"
+      panel pane_properties/plist/prow/fields
+        layout row
+        grow 1
+        gap 6
+        align center
+        share whole
+        hidden {p_kind.{index}} != fields
+        panel pane_properties/plist/prow/fields/f1
+          use field
+          width 1
+          grow 1
+          text pane_properties/plist/prow/fields/f1/ax1
+            use caption
+            on drag set value scrub 1
+            on drop set value scrub 1
+            tip "Drag to change"
+            label "{p_ax1.{index}}"
+          button pane_properties/plist/prow/fields/f1/v1
+            use entry
+            edit v1_{index}
+        panel pane_properties/plist/prow/fields/f2
+          use field
+          width 1
+          grow 1
+          hidden {p_f2.{index}} = 0
+          text pane_properties/plist/prow/fields/f2/ax2
+            use caption
+            on drag set value scrub 1
+            on drop set value scrub 1
+            tip "Drag to change"
+            label "{p_ax2.{index}}"
+          button pane_properties/plist/prow/fields/f2/v2
+            use entry
+            edit v2_{index}
+        panel pane_properties/plist/prow/fields/f3
+          use field
+          width 1
+          grow 1
+          hidden {p_f3.{index}} = 0
+          text pane_properties/plist/prow/fields/f3/ax3
+            use caption
+            on drag set value scrub 1
+            on drop set value scrub 1
+            tip "Drag to change"
+            label "{p_ax3.{index}}"
+          button pane_properties/plist/prow/fields/f3/v3
+            use entry
+            edit v3_{index}
+        panel pane_properties/plist/prow/fields/swatch
+          use swatch
+          color {p_rgb.{index}}
+          hidden {p_sw.{index}} = 0
+        text pane_properties/plist/prow/fields/unit
+          use quiet
+          width 20
+          hidden {p_sw.{index}} = 1
+          label "{p_unit.{index}}"
+      panel pane_properties/plist/prow/toggle
+        layout row
+        grow 1
+        align center
+        hidden {p_kind.{index}} != toggle
+        panel pane_properties/plist/prow/toggle/switch
+          use switch
+          selected {p_on.{index}} = on
+          on click set value toggle {index}
+          panel pane_properties/plist/prow/toggle/switch/swa
+            grow 1
+            hidden {p_on.{index}} != on
+          panel pane_properties/plist/prow/toggle/switch/knob
+            use knob
+            selected {p_on.{index}} = on
+          panel pane_properties/plist/prow/toggle/switch/swb
+            grow 1
+            hidden {p_on.{index}} = on
+      text pane_properties/plist/prow/fixed
+        use mono
+        width 1
+        grow 1
+        # Starts and ends with the fields' text above it (clear of the unit column).
+        padding 0 22 0 12
+        ellipsis on
+        hidden {p_kind.{index}} != fixed
+        tip "{v1_{index}}"
+        label "{v1_{index}}"
+
