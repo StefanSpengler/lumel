@@ -228,9 +228,10 @@ impl Game {
         events.append(&mut self.rules.report);
         self.remove_doomed(removals, player);
         events.append(&mut self.rules.report);
-        for (spawner, copy) in copies {
+        for (spawner, copy, tags) in copies {
             events.push(Event::Spawned(copy.name.clone()));
             let id = self.spawn(copy);
+            self.retag(id, tags);
             self.emit(EventKind::Spawned, Some(id), Some(spawner));
             // Its copies still alive, and the new one (the list never outgrows what is alive).
             // A spawner removed this step made its copy already, but keeps no list.
@@ -276,9 +277,9 @@ impl Game {
         events
     }
 
-    /// The copies due this step: (the spawner, its copy), in slot order.
-    /// A spawner whose template is gone makes nothing.
-    fn due_copies(&mut self) -> Vec<(ObjectId, Thing)> {
+    /// The copies due this step: (the spawner, its copy, its template's
+    /// tags), in slot order. A spawner whose template is gone makes nothing.
+    fn due_copies(&mut self) -> Vec<(ObjectId, Thing, super::TagSet)> {
         let due: Vec<ObjectId> = self
             .active_ids()
             .filter(|&id| {
@@ -292,7 +293,8 @@ impl Game {
             let thing = self.get(id).expect("listed above");
             let spawner = thing.spawner.as_ref().expect("listed above");
             let alive = spawner.alive.iter().filter(|&&copy| self.get(copy).is_some()).count();
-            let Some(template) = self.find(&spawner.template).and_then(|t| self.get(t)) else { continue };
+            let Some(template_id) = self.find(&spawner.template) else { continue };
+            let Some(template) = self.get(template_id) else { continue };
             if alive >= spawner.max as usize {
                 continue;
             }
@@ -308,7 +310,7 @@ impl Game {
             }
             (copy.template, copy.touching) = (false, false);
             self.spawner_mut(id).made += 1;
-            copies.push((id, copy));
+            copies.push((id, copy, self.tags.set_of(template_id.index)));
         }
         copies
     }

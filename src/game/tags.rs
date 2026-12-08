@@ -5,7 +5,9 @@
 //!
 //! Each name is interned once per game into a small number (any case reads
 //! as lowercase, like object names), at most [`MAX_TAGS`] names a game,
-//! and an object holds a 256-bit [`TagSet`] (testing one is a bit test).
+//! and each object has a 256-bit [`TagSet`] (testing one is a bit test),
+//! kept here by slot rather than in the object (see `Thing`'s last line);
+//! a removed object's slot is cleared, and a copy is given its source's.
 //! Each tag also keeps the slots of the live objects that carry it,
 //! ascending, so `tagged("enemy")` is a list read in ID order, never a
 //! search, and never depends on when tags were added. Templates keep their
@@ -54,6 +56,8 @@ pub struct Tags {
     names: Vec<String>,
     /// For each tag, the slots of the live objects carrying it, ascending.
     lists: Vec<Vec<u32>>,
+    /// Each slot's tags (empty past the end).
+    sets: Vec<TagSet>,
 }
 
 /// What a tag name may not be, or `None` when it is fine.
@@ -132,6 +136,29 @@ impl Tags {
             self.list(slot, tag, on);
         }
     }
+
+    /// The tags of the object in `slot`.
+    pub fn set_of(&self, slot: u32) -> TagSet {
+        self.sets.get(slot as usize).copied().unwrap_or_default()
+    }
+
+    /// The object in `slot` now has `set`, and is in the per-tag lists if
+    /// `listed` (not a template); returns what it had.
+    pub(super) fn give(&mut self, slot: u32, set: TagSet, listed: bool) -> TagSet {
+        let old = self.set_of(slot);
+        if listed {
+            self.listed(slot, &old, false);
+            self.listed(slot, &set, true);
+        }
+        if self.sets.len() <= slot as usize {
+            if set.is_empty() {
+                return old;
+            }
+            self.sets.resize(slot as usize + 1, TagSet::default());
+        }
+        self.sets[slot as usize] = set;
+        old
+    }
 }
 
 impl Game {
@@ -142,13 +169,18 @@ impl Game {
             for name in names {
                 set.put(self.tags.intern(&name)?, true);
             }
-            let thing = self.slots[slot].thing.as_mut().expect("just built");
-            thing.tags = set;
-            if !thing.template {
-                self.tags.listed(slot as u32, &set, true);
-            }
+            let template = self.slots[slot].thing.as_ref().expect("just built").template;
+            self.tags.give(slot as u32, set, !template);
         }
         Ok(())
+    }
+
+    /// The tags of `id` (none once it is gone).
+    pub fn tag_set(&self, id: ObjectId) -> TagSet {
+        match self.get(id) {
+            Some(_) => self.tags.set_of(id.index),
+            None => TagSet::default(),
+        }
     }
 
     /// Replaces the tags of `id` (the `tags` property: names apart by spaces, or none).
@@ -162,18 +194,16 @@ impl Game {
         Ok(())
     }
 
-    fn retag(&mut self, id: ObjectId, set: TagSet) {
-        let thing = self.get_mut(id).expect("checked by the caller");
-        let (old, template) = (std::mem::replace(&mut thing.tags, set), thing.template);
-        if !template {
-            self.tags.listed(id.index, &old, false);
-            self.tags.listed(id.index, &set, true);
-        }
+    /// Gives the live object `id` the tags `set`.
+    pub(super) fn retag(&mut self, id: ObjectId, set: TagSet) {
+        let template = self.get(id).expect("checked by the caller").template;
+        self.tags.give(id.index, set, !template);
     }
 
     /// Puts tag `name` on `id` (`on`) or takes it off.
     pub fn tag(&mut self, id: ObjectId, name: &str, on: bool) -> Result<(), String> {
-        let mut set = self.get(id).ok_or("that object is gone")?.tags;
+        self.get(id).ok_or("that object is gone")?;
+        let mut set = self.tags.set_of(id.index);
         let tag = match on {
             true => self.tags.intern(name)?,
             false => match self.tags.find(name) {
@@ -188,8 +218,8 @@ impl Game {
 
     /// Whether `id` carries tag `name`.
     pub fn has_tag(&self, id: ObjectId, name: &str) -> Result<bool, String> {
-        let t = self.get(id).ok_or("that object is gone")?;
-        Ok(self.tags.find(name).is_some_and(|tag| t.tags.has(tag)))
+        self.get(id).ok_or("that object is gone")?;
+        Ok(self.tags.find(name).is_some_and(|tag| self.tags.set_of(id.index).has(tag)))
     }
 
     /// The live objects tagged `name`, in ID order, leaving out those going this step.
@@ -202,8 +232,9 @@ impl Game {
 
     /// The tag names of `id`, sorted.
     pub fn tags_of(&self, id: ObjectId) -> Result<Vec<String>, String> {
-        let t = self.get(id).ok_or("that object is gone")?;
-        let mut names: Vec<String> = t.tags.iter().map(|i| self.tags.names()[i as usize].clone()).collect();
+        self.get(id).ok_or("that object is gone")?;
+        let set = self.tags.set_of(id.index);
+        let mut names: Vec<String> = set.iter().map(|i| self.tags.names()[i as usize].clone()).collect();
         names.sort_unstable();
         Ok(names)
     }

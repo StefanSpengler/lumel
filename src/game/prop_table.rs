@@ -157,7 +157,7 @@ pub fn row(prop: ObjectValue) -> Row {
         // Names need the game's tag list: `Game::put` sets them (`tags.rs`).
         ObjectValue::Tags => Row {
             effect: Effect::None,
-            get: |t, now| Some(Value::Name(now.tags.text(&t.tags))),
+            get: |_, now| Some(Value::Name(now.tags.text(&now.tags.set_of(now.slot)))),
             set: Setter::Tags,
             blend: None,
         },

@@ -176,6 +176,27 @@ fn copies_inherit_tags_and_changed_tags_show_at_once() {
 }
 
 #[test]
+fn a_spawners_copies_get_the_templates_tags_and_a_freed_slot_none() {
+    let mut game = world(
+        "object bat\n  shape box\n  template\n  tag enemy flying\nobject cave\n  spawner 0.05 2 bat\n  at 0 0 -3\n",
+    );
+    let mut player = crate::control::Player::new(Camera::new(v(0.0, 1.0, 50.0)), 0.0, false);
+    for _ in 0..6 {
+        game.step(&mut player);
+    }
+    let bats = game.tagged("flying");
+    assert_eq!(bats.len(), 2, "two copies, both tagged");
+    assert_eq!(game.tags_of(bats[0]).unwrap(), ["enemy", "flying"]);
+    // A plain object put into a freed slot carries nothing of the old one.
+    game.destroy(bats[0]);
+    game.step(&mut player);
+    let fresh = game.spawn(game.get(game.find("cave").unwrap()).unwrap().clone());
+    assert_eq!(fresh.index, bats[0].index);
+    assert_eq!(game.tags_of(fresh).unwrap(), Vec::<String>::new());
+    assert!(!game.tagged("enemy").contains(&fresh));
+}
+
+#[test]
 fn answers_follow_moves_spawns_and_destroys_in_the_same_step() {
     let mut game = world(ROW);
     let mut player = crate::control::Player::new(Camera::new(v(0.0, 1.0, 50.0)), 0.0, false);

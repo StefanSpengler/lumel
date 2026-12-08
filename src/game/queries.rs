@@ -154,14 +154,15 @@ impl Game {
     }
 
     fn answer(&self, index: &Index, ask: &Ask, filter: &Filter) -> Answer {
-        let tags = self.tag_set(&filter.tags);
-        let without = self.tag_set(&filter.without);
+        let tags = self.tags_named(&filter.tags);
+        let without = self.tags_named(&filter.without);
         let going = self.going();
         let keeps = |slot: u32| {
             let Some(t) = self.slots[slot as usize].thing.as_ref() else { return false };
             let id = ObjectId { index: slot, generation: self.slots[slot as usize].generation };
-            (filter.tags.is_empty() || t.tags.meets(&tags))
-                && !t.tags.meets(&without)
+            let has = self.tags.set_of(slot);
+            (filter.tags.is_empty() || has.meets(&tags))
+                && !has.meets(&without)
                 && filter.solid.map_or(true, |s| s == t.solid.is_some())
                 && !filter.ignore.contains(&id)
                 && going.binary_search(&slot).is_err()
@@ -237,7 +238,7 @@ impl Game {
     }
 
     /// The tags among `names` the game knows (unknown ones carry nothing).
-    fn tag_set(&self, names: &[String]) -> TagSet {
+    fn tags_named(&self, names: &[String]) -> TagSet {
         let mut set = TagSet::default();
         for tag in names.iter().filter_map(|n| self.tags.find(n)) {
             set.put(tag, true);
@@ -246,6 +247,7 @@ impl Game {
     }
 
     /// The question index was told what changed (nothing without one).
+    #[inline]
     pub(super) fn query_changed(&mut self, slot: u32) {
         if let Some(index) = self.queries.as_mut() {
             let body = self.slots.get(slot as usize).and_then(|s| s.thing.as_ref()).is_some_and(|t| t.is_body());

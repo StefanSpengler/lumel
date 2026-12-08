@@ -82,8 +82,9 @@ pub struct Now<'a> {
     pub time: f32,
     pub parent: Option<&'a str>,
     pub body: Option<crate::physics::State>,
-    /// The game's tag names.
+    /// The game's tags, and the object's slot among them.
     pub tags: &'a super::Tags,
+    pub slot: u32,
 }
 
 impl Row {

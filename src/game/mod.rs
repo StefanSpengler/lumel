@@ -208,8 +208,8 @@ pub struct Thing {
     /// A script (its own or the scene's) has `on_touched` or `on_left`, so
     /// touching it does something.
     felt: bool,
-    /// Its tags (`tags.rs`); copies get their template's.
-    tags: TagSet,
+    // Its tags are the game's, by slot (`tags.rs`): 8 bytes more here made
+    // 1000 tweens 5% slower (each slot no longer a whole number of cache lines).
 }
 
 /// A spawner part: a copy of `template` every `every` steps while fewer than `max` of its copies are alive.
@@ -248,7 +248,6 @@ impl Thing {
             copies: 0,
             script: None,
             felt: false,
-            tags: TagSet::default(),
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -733,10 +732,6 @@ impl Game {
         if scripted {
             self.unadopted.push(id);
         }
-        let thing = self.slots[id.index as usize].thing.as_ref().expect("just put there");
-        if !thing.template {
-            self.tags.listed(id.index, &thing.tags, true);
-        }
         self.query_changed(id.index);
         if active {
             if let Err(at) = self.active.binary_search(&id.index) {
@@ -763,9 +758,8 @@ impl Game {
         let slot = &mut self.slots[id.index as usize];
         let gone = slot.thing.take().expect("checked above");
         slot.generation += 1;
-        if !gone.template {
-            self.tags.listed(id.index, &gone.tags, false);
-        }
+        // The slot's next object starts with no tags.
+        self.tags.give(id.index, TagSet::default(), !gone.template);
         self.query_changed(id.index);
         self.free.push(id.index);
         if let Ok(at) = self.active.binary_search(&id.index) {

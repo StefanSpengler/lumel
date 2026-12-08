@@ -42,12 +42,16 @@ impl Game {
         let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
         let body = self.body_state(id.index);
         let name = prop.name();
-        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags }).ok_or_else(|| match row(prop).set {
-            super::props::Setter::Body => {
-                format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
+        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags, slot: id.index }).ok_or_else(|| {
+            match row(prop).set {
+                super::props::Setter::Body => {
+                    format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
+                }
+                _ if prop == ObjectValue::Asleep => {
+                    format!("'{}' is not a physics body, so it is never asleep", t.name)
+                }
+                _ => format!("'{}' has no shape, so it has no {name}", t.name),
             }
-            _ if prop == ObjectValue::Asleep => format!("'{}' is not a physics body, so it is never asleep", t.name),
-            _ => format!("'{}' has no shape, so it has no {name}", t.name),
         })
     }
 
@@ -86,6 +90,10 @@ impl Game {
         if !(0.0..=most).contains(&seconds) {
             return Err(format!("{seconds} is not a time (use 0 to {most} seconds)"));
         }
+        // Tags need the game's tag names, and never blend (`tags.rs`).
+        if let (ObjectValue::Tags, Value::Name(words)) = (prop, &value) {
+            return self.set_tags(id, words);
+        }
         self.tween(id, prop, value, seconds, ease)
     }
 
@@ -102,9 +110,6 @@ impl Game {
     pub(super) fn put(&mut self, id: ObjectId, prop: ObjectValue, value: &Value) -> Result<(), String> {
         let time = self.rules.time;
         self.property_now(id, prop)?; // alive, and has it
-        if let (ObjectValue::Tags, Value::Name(words)) = (prop, value) {
-            return self.set_tags(id, words);
-        }
         let at = match prop {
             ObjectValue::Size => self.property_now(id, ObjectValue::At).ok().map(|v| super::prop_table::vec3(&v)),
             _ => None,
@@ -200,7 +205,9 @@ impl Game {
             (spawner.made, spawner.alive) = (0, Vec::new());
         }
         self.rules.report.push(Event::Spawned(copy.name.clone()));
+        let tags = self.tags.set_of(source.index);
         let id = self.spawn(copy);
+        self.retag(id, tags);
         self.emit(EventKind::Spawned, Some(id), cause);
         Ok(id)
     }
