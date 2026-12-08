@@ -29,10 +29,10 @@
 //! - **A pack file next to the .exe.** Two files that must travel together:
 //!   a player who copies only the .exe has a broken game. One file is the point.
 //!
-//! **No compression.** Of the bytes in the two example games measured here
-//! (playground and hub), most are fonts and already-compressed images and
-//! sounds; deflate saves little of the whole .exe (numbers in the export
-//! commit), while every download channel (zip, Steam, installers)
+//! **No compression.** Measured on the example games playground and hub
+//! (29 and 28 KB of files), deflate at its best level would save 21 KB of a
+//! 5.1 MB .exe: 0.4%. Images and sounds are mostly PNG, JPEG and QOA,
+//! already compressed, and every download channel (zip, Steam, installers)
 //! compresses anyway. Stored files are read with no decoding and no second
 //! copy in memory. The footer has a format version, so a compressed form can
 //! come later without breaking games already made.
