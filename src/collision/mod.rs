@@ -49,6 +49,8 @@ mod body;
 mod bvh;
 mod carry;
 pub mod cast;
+#[cfg(test)]
+mod cast_tests;
 mod distance;
 mod grid;
 mod push;

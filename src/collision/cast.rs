@@ -119,6 +119,15 @@ fn in_polygon(q: Vec3, polygon: &[Vec3], n: Vec3) -> bool {
     !(pos && neg)
 }
 
+/// Whether a convex polygon has an area: not a line or a point. A face
+/// thinner than a millionth of its length counts as none; its edges'
+/// cylinders then cover it to within (thickness)² / 8r.
+fn has_area(polygon: &[Vec3]) -> bool {
+    let (a, b, c) = (polygon[0], polygon[1], polygon[2]);
+    let longest = (b - a).length().max((c - b).length()).max((c - a).length());
+    (b - a).cross(c - a).length() > 1e-6 * longest * longest
+}
+
 /// A ball of radius `r` cast from outside a convex shape given by its faces
 /// (outward normal and polygon), edges and corners.
 fn rounded(
@@ -133,8 +142,8 @@ fn rounded(
     let mut best: Option<Touch> = None;
     for &(n, polygon) in faces {
         let towards = dir.dot(n);
-        if towards >= 0.0 {
-            continue;
+        if towards >= 0.0 || !has_area(polygon) {
+            continue; // facing away, or a face of no area (a flat box's side): its edges answer
         }
         let t = (r - (from - polygon[0]).dot(n)) / towards;
         if t >= 0.0 && in_polygon(from + dir * t - n * r, polygon, n) {
