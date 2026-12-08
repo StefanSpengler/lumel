@@ -205,6 +205,43 @@ fn a_game_takes_only_its_own_arguments() {
     }
 }
 
+#[test]
+fn scenes_are_found_where_the_engine_looks_for_them() {
+    let dir = TempDir::new("found");
+    // run("load-scene ...") loads a scene as load_scene does.
+    dir.write("game/start.scene", "lumel scene 1\nscript go.script\nui ui/menu.ui\nbind x scene next.scene\n");
+    dir.write("game/go.script", "function on_start()\n  run(\"load-scene room\")\nend\n");
+    dir.write("game/room.scene", "lumel scene 1\n");
+    // A bind's scene action is relative to the UI file's folder, as a button's is.
+    dir.write("game/ui/menu.ui", "lumel ui 1\nscreen pause\n");
+    dir.write("game/ui/next.scene", "lumel scene 1\n");
+    let line = export(&dir.path("game/start.scene"), &dir.path("game.exe"), &[]);
+    let wanted = r#""paths":["go.script","room.scene","start.scene","ui/menu.ui","ui/next.scene"]"#;
+    assert!(line.contains(wanted), "{line}");
+
+    // A command worked out while the game runs might load any scene.
+    dir.write("game/go.script", "function on_start()\n  run(next_command)\nend\n");
+    let err = text(&lumel(&["export", &dir.path("game/start.scene"), &dir.path("game.exe")]).stderr);
+    assert!(err.contains("go.script line 2 runs a command worked out while the game runs"), "{err}");
+    dir.write("game/go.script", "function on_start()\n  run(\"set camera fov \" .. 40)\nend\n");
+    export(&dir.path("game/start.scene"), &dir.path("game.exe"), &[]);
+
+    // The engine looks a file up by the name the scene writes, so that name must be what is packed.
+    let absolute = dir.0.join("game/go.script").canonicalize().unwrap();
+    dir.write("game/start.scene", &format!("lumel scene 1\nscript {}\n", absolute.display()));
+    let err = text(&lumel(&["export", &dir.path("game/start.scene"), &dir.path("game.exe")]).stderr);
+    assert!(err.contains("absolute: start.scene line 2 names"), "{err}");
+}
+
+#[test]
+fn a_failed_export_leaves_nothing_behind() {
+    let dir = TempDir::new("failed");
+    std::fs::create_dir_all(dir.0.join("taken.exe")).unwrap();
+    let out = lumel(&["export", "scenes/hub.scene", &dir.path("taken.exe")]);
+    assert_eq!(out.status.code(), Some(1), "a folder is in the way");
+    assert!(!dir.0.join("taken.exe.part").exists(), "the half-made file is removed");
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -249,6 +286,23 @@ mod windows {
         let info = FindResourceW(module, id as *const u16, kind as *const u16);
         assert!(!info.is_null(), "resource {id} of type {kind} is there");
         std::slice::from_raw_parts(LockResource(LoadResource(module, info)), SizeofResource(module, info) as usize)
+    }
+
+    #[test]
+    fn a_file_reached_through_a_junction_is_packed_by_the_name_the_scene_writes() {
+        let dir = TempDir::new("junction");
+        std::fs::create_dir_all(dir.0.join("game/real")).unwrap();
+        std::fs::copy("scenes/bricks.png", dir.0.join("game/real/a.png")).unwrap();
+        let made = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(dir.0.join("game").join("link"))
+            .arg(dir.0.join("game").join("real"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", text(&made.stderr));
+        dir.write("game/start.scene", "lumel scene 1\nobject a\n  shape box\n  texture link/a.png\n");
+        let line = export(&dir.path("game/start.scene"), &dir.path("game.exe"), &[]);
+        assert!(line.contains(r#""paths":["link/a.png","start.scene"]"#), "{line}");
     }
 
     #[test]

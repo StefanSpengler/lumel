@@ -18,24 +18,53 @@ pub fn load_scene(c: &mut Ctx, a: &[Value]) -> Result<Value, String> {
     c.host.load_scene(text(a, 0, "load_scene")?).map(|_| Value::Nil)
 }
 
-/// Every `load_scene(...)` call in `source`: its line, and its scene's name
-/// when written as one text (`None`: the name is worked out while the game
-/// runs). What `lumel export` follows to find a game's scenes.
-pub fn scenes_loaded(source: &str) -> Result<Vec<(usize, Option<String>)>, super::Problem> {
+/// A scene a script may load (see [`scenes_loaded`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SceneLoad {
+    /// `load_scene("NAME")` or `run("load-scene NAME")`.
+    Named(String),
+    /// `load_scene` with a name worked out while the game runs.
+    WorkedOut,
+    /// `run` with a command worked out while the game runs, which may load any scene.
+    Command,
+}
+
+/// Every place in `source` that may load a scene, with its line: each
+/// `load_scene` and each `run` whose command is `load-scene` or can't be
+/// read before the game runs (`run("set camera fov " .. n)` starts with
+/// another command, so it can't). What `lumel export` follows to find a
+/// game's scenes.
+pub fn scenes_loaded(source: &str) -> Result<Vec<(usize, SceneLoad)>, super::Problem> {
     use super::lexer::Tok;
     let tokens = super::lexer::lex(source)?;
     let mut found = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
-        if t.tok != Tok::Name("load_scene".into()) {
-            continue;
-        }
-        // Anything but `load_scene("NAME")` (a joined name, the function passed on) is worked out later.
         let next: Vec<Option<&Tok>> = (1..4).map(|k| tokens.get(i + k).map(|t| &t.tok)).collect();
-        let name = match next[..] {
-            [Some(Tok::LParen), Some(Tok::Str(name)), Some(Tok::RParen)] => Some(name.clone()),
-            _ => None,
+        let load = match (&t.tok, &next[..]) {
+            (Tok::Name(f), [Some(Tok::LParen), Some(Tok::Str(name)), Some(Tok::RParen)]) if f == "load_scene" => {
+                SceneLoad::Named(name.clone())
+            }
+            // A joined name, or the function passed on.
+            (Tok::Name(f), _) if f == "load_scene" => SceneLoad::WorkedOut,
+            (Tok::Name(f), [Some(Tok::LParen), Some(Tok::Str(line)), Some(Tok::RParen)]) if f == "run" => {
+                match crate::control::command::Command::parse_line(line) {
+                    Ok(crate::control::command::Command::LoadScene(name)) => SceneLoad::Named(name),
+                    _ => continue,
+                }
+            }
+            // Joined, it is the first word that names the command.
+            (Tok::Name(f), [Some(Tok::LParen), Some(Tok::Str(start)), _]) if f == "run" => {
+                match start.split_whitespace().next() {
+                    Some(word) if !word.eq_ignore_ascii_case("load-scene") && start.contains(char::is_whitespace) => {
+                        continue
+                    }
+                    _ => SceneLoad::Command,
+                }
+            }
+            (Tok::Name(f), _) if f == "run" => SceneLoad::Command,
+            _ => continue,
         };
-        found.push((t.line as usize, name));
+        found.push((t.line as usize, load));
     }
     Ok(found)
 }
@@ -144,8 +173,13 @@ mod tests {
     fn named_and_worked_out_scenes_are_told_apart() {
         let source = "-- load_scene(\"comment\")\nfunction on_start()\n  load_scene(\"rooms/cellar\")\n  \
                       load_scene(\"a\" .. n)\n  print(\"load_scene(x)\")\nend\nlocal f = load_scene\n";
+        use super::SceneLoad::{Command, Named, WorkedOut};
         let found = super::scenes_loaded(source).unwrap();
-        assert_eq!(found, [(3, Some("rooms/cellar".to_string())), (4, None), (7, None)]);
+        assert_eq!(found, [(3, Named("rooms/cellar".into())), (4, WorkedOut), (7, WorkedOut)]);
         assert!(super::scenes_loaded("load_scene(\"never closed").is_err());
+        let runs = "run(\"load-scene hall\")\nrun(\"set camera fov \" .. n)\nrun(\"play-track \" .. t)\n\
+                    run(c)\nrun(\"load-scene \" .. n)\nrun(\"se\" .. \"t\")\nrun(\"emit go\")\n";
+        let found = super::scenes_loaded(runs).unwrap();
+        assert_eq!(found, [(1, Named("hall".into())), (4, Command), (5, Command), (6, Command)]);
     }
 }
