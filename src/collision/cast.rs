@@ -32,8 +32,30 @@ pub fn corners(o: &Obb) -> [Vec3; 8] {
     })
 }
 
-/// The point of triangle `a b c` nearest `p` (Ericson, Real-Time Collision Detection 5.1.5).
+/// The point of segment `a`-`b` nearest `p` (`a` when it is a point).
+fn closest_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
+    let e = b - a;
+    let ee = e.dot(e);
+    if ee == 0.0 {
+        return a;
+    }
+    a + e * ((p - a).dot(e) / ee).clamp(0.0, 1.0)
+}
+
+/// The point of triangle `a b c` nearest `p` (Ericson, Real-Time Collision
+/// Detection 5.1.5). A triangle with no area (two corners the same, or all
+/// on a line, as some .obj files have) is its edges: the nearest of those,
+/// the first of equal ones (Ericson's formula would divide 0 by 0).
 pub fn closest_on_triangle(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+    if !has_area(&[a, b, c]) {
+        let mut best = closest_on_segment(p, a, b);
+        for q in [closest_on_segment(p, b, c), closest_on_segment(p, c, a)] {
+            if (q - p).dot(q - p) < (best - p).dot(best - p) {
+                best = q;
+            }
+        }
+        return best;
+    }
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -103,7 +125,9 @@ fn ray_cylinder(from: Vec3, dir: Vec3, a: Vec3, b: Vec3, r: f32) -> Option<(f32,
     if !(0.0..=1.0).contains(&s) {
         return None;
     }
-    Some((t, (from + dir * t - (a + e * s)).normalize()))
+    // A cylinder of radius 0 (a ray along a line) is met head on.
+    let n = (from + dir * t - (a + e * s)).normalize();
+    Some((t, if n == Vec3::ZERO { -dir } else { n }))
 }
 
 /// Whether `q` (on the plane of the convex `polygon`, normal `n`) is inside it, edges included.

@@ -105,6 +105,8 @@ mod physics_tests;
 mod prop_table;
 pub mod props;
 pub mod queries;
+#[cfg(test)]
+mod query_edge_tests;
 mod query_index;
 #[cfg(test)]
 mod query_tests;
