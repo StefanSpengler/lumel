@@ -42,10 +42,17 @@ impl Game {
         let parent = t.link.as_ref().and_then(|l| self.get(l.parent)).map(|p| p.name.as_str());
         let body = self.body_state(id.index);
         let name = prop.name();
-        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags, slot: id.index }).ok_or_else(|| {
+        let light = self.light_of(id.index);
+        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags, slot: id.index, light }).ok_or_else(|| {
             match row(prop).set {
                 super::props::Setter::Body => {
                     format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
+                }
+                super::props::Setter::Light(_) => {
+                    format!(
+                        "'{}' gives no light (give it a light point or light spot line), so it has no {name}",
+                        t.name
+                    )
                 }
                 _ if prop == ObjectValue::Asleep => {
                     format!("'{}' is not a physics body, so it is never asleep", t.name)
@@ -129,6 +136,11 @@ impl Game {
             }
             _ => {}
         }
+        if let super::props::Setter::Light(set) = p.set {
+            let mut part = self.light_of(id.index).cloned();
+            set(&mut part, value);
+            self.set_light(id.index, part);
+        }
         match p.effect {
             Effect::Looks => self.refresh(id.index),
             Effect::Place | Effect::Solid => {
@@ -141,6 +153,7 @@ impl Game {
             Effect::Drawn => self.dirty = true,
             Effect::None => {}
         }
+        self.sync_lights(); // a light's own numbers, or where its object is now
         Ok(())
     }
 
@@ -206,8 +219,10 @@ impl Game {
         }
         self.rules.report.push(Event::Spawned(copy.name.clone()));
         let tags = self.tags.set_of(source.index);
+        let light = self.light_of(source.index).cloned();
         let id = self.spawn(copy);
         self.retag(id, tags);
+        self.set_light(id.index, light);
         self.emit(EventKind::Spawned, Some(id), cause);
         Ok(id)
     }

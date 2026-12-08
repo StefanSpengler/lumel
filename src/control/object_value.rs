@@ -43,7 +43,18 @@ pub enum ObjectValue {
     Friction,
     Asleep,
     Tags,
+    Light,
+    Shine,
+    LightColor,
+    Brightness,
+    Range,
+    Aim,
+    Cone,
+    LightShadows,
 }
+
+/// The words `light` takes.
+pub const LIGHT_KINDS: &[&str] = &["point", "spot", "none"];
 
 /// What a property takes and means.
 struct Info {
@@ -76,7 +87,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 21] = [
+const INFO: [Info; 29] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -256,10 +267,83 @@ const INFO: [Info; 21] = [
         "its tags, sorted, or none (setting it replaces them all; tag lines and the tag built-ins add one)",
         &["tag", "group", "groups", "labels"],
     ),
+    info(
+        "light",
+        0,
+        SWITCH,
+        true,
+        "light point|spot|none",
+        "the light it gives: a point light shines all round, a spot along its aim; it moves, turns and is \
+         copied with the object (with or without a shape)",
+        &["lamp", "lights", "light-kind"],
+    ),
+    info(
+        "shine",
+        0,
+        SWITCH,
+        true,
+        "shine on|off",
+        "whether its light shines now (default on)",
+        &["lit", "enabled", "light-on", "switched"],
+    ),
+    info(
+        "light-color",
+        3,
+        &[(0.0, 1.0)],
+        true,
+        "light-color R G B",
+        "its light's color, each 0 to 1 (default 1 1 1)",
+        &["lightcolor", "light-colour", "tint-light"],
+    ),
+    info(
+        "brightness",
+        1,
+        &[(0.0, 1_000_000.0)],
+        true,
+        "brightness CANDELA",
+        "its light 1 m away, 0 to 1000000 (default 10); it falls off with the distance squared",
+        &["intensity", "power", "strength", "candela"],
+    ),
+    info(
+        "range",
+        1,
+        &[(0.0, 10_000.0)],
+        true,
+        "range METRES",
+        "how far its light reaches, 0 to 10000; it fades smoothly to nothing there (default 10)",
+        &["radius", "reach", "distance", "falloff"],
+    ),
+    info(
+        "aim",
+        3,
+        &[(-FAR, FAR)],
+        true,
+        "aim X Y Z",
+        "where a spot shines, in the object's own turn (default 0 -1 0: down)",
+        &["direction", "dir", "pointing", "target"],
+    ),
+    info(
+        "cone",
+        2,
+        &[(0.0, 90.0)],
+        true,
+        "cone INNER OUTER",
+        "a spot's full-strength cone and its edge, degrees from its aim, each 0 to 90 (default 30 45)",
+        &["angle", "spread", "beam", "spot-angle"],
+    ),
+    info(
+        "light-shadows",
+        0,
+        SWITCH,
+        true,
+        "light-shadows on|off",
+        "whether a spot's light is blocked by objects in its way (at most 8 spots; cone at most 89; default off)",
+        &["light-shadow", "spot-shadows", "casts-light-shadows"],
+    ),
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 21] = [
+    pub const ALL: [ObjectValue; 29] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -281,6 +365,14 @@ impl ObjectValue {
         ObjectValue::Friction,
         ObjectValue::Asleep,
         ObjectValue::Tags,
+        ObjectValue::Light,
+        ObjectValue::Shine,
+        ObjectValue::LightColor,
+        ObjectValue::Brightness,
+        ObjectValue::Range,
+        ObjectValue::Aim,
+        ObjectValue::Cone,
+        ObjectValue::LightShadows,
     ];
 
     fn info(self) -> &'static Info {
@@ -299,6 +391,7 @@ impl ObjectValue {
     pub fn shape(self) -> Shape {
         let i = self.info();
         match (i.count, self) {
+            (0, ObjectValue::Light) => Shape::Word(LIGHT_KINDS),
             (0, ObjectValue::Name | ObjectValue::Parent) => Shape::Name { many: false },
             (0, ObjectValue::Tags) => Shape::Name { many: true },
             (0, _) => Shape::Switch,
@@ -344,12 +437,15 @@ impl ObjectValue {
 
     /// `None` if `value` is of its kind and in its range, else what is wrong.
     pub fn check(self, value: &Value) -> Option<String> {
-        let fits = matches!(
-            (self.shape(), value),
-            (Shape::Numbers { .. }, Value::Numbers(_))
-                | (Shape::Switch, Value::Switch(_))
-                | (Shape::Name { .. }, Value::Name(_))
-        );
+        let fits = match (self.shape(), value) {
+            (Shape::Word(words), Value::Name(w)) => words.contains(&w.as_str()),
+            (shape, value) => matches!(
+                (shape, value),
+                (Shape::Numbers { .. }, Value::Numbers(_))
+                    | (Shape::Switch, Value::Switch(_))
+                    | (Shape::Name { .. }, Value::Name(_))
+            ),
+        };
         if !fits {
             return Some(format!("{} takes {}", self.name(), self.form()));
         }
@@ -384,6 +480,13 @@ impl ObjectValue {
                     *slot = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(usage)?;
                 }
                 Value::Numbers(v)
+            }
+            Shape::Word(choices) if words.len() == 1 => {
+                let word = words[0].to_ascii_lowercase();
+                if !choices.contains(&word.as_str()) {
+                    return Err(usage());
+                }
+                Value::Name(word)
             }
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("on") => Value::Switch(true),
             Shape::Switch if words.len() == 1 && words[0].eq_ignore_ascii_case("off") => Value::Switch(false),
@@ -500,11 +603,17 @@ mod tests {
             let words: Vec<&str> = match p.shape() {
                 Shape::Numbers { count, .. } => vec!["1"; count],
                 Shape::Switch => vec!["on"],
+                Shape::Word(words) => vec![words[0]],
                 _ => vec!["a", "b"],
             };
             let value = p.read(&words).unwrap();
             assert_eq!(p.text(&value), words.join(" "), "{}", p.name());
         }
+        assert_eq!(ObjectValue::Light.read(&["SPOT"]).unwrap(), Value::Name("spot".into()), "any case");
+        assert_eq!(ObjectValue::Light.read(&["torch"]).unwrap_err().0, "syntax", "only point, spot or none");
+        assert!(ObjectValue::Light.check(&Value::Name("torch".into())).is_some());
+        assert_eq!(ObjectValue::Range.read(&["-1"]).unwrap_err().0, "out_of_range", "no negative range");
+        assert_eq!(ObjectValue::Cone.read(&["10", "95"]).unwrap_err().0, "out_of_range", "a cone within 90");
         assert_eq!(ObjectValue::Size.read(&["0", "1", "1"]).unwrap_err().0, "out_of_range", "a size is above 0");
         assert_eq!(ObjectValue::Shiny.read(&["1", "0.5"]).unwrap_err().0, "out_of_range", "power from 1");
         assert!(ObjectValue::Shiny.read(&["100", "1"]).is_ok());

@@ -63,6 +63,8 @@ pub enum Setter {
     Body,
     /// `tags`: `Game::put` sets them through the game's tag names.
     Tags,
+    /// Its light part (`lights.rs`; `None`: it has none): `Game::put` sets it.
+    Light(fn(&mut Option<super::lights::LightPart>, &Value)),
 }
 
 /// How the game reads and changes one property.
@@ -85,13 +87,15 @@ pub struct Now<'a> {
     /// The game's tags, and the object's slot among them.
     pub tags: &'a super::Tags,
     pub slot: u32,
+    /// Its light part, if it gives light.
+    pub light: Option<&'a super::lights::LightPart>,
 }
 
 impl Row {
     /// Sets it on `t` at `time` (`value` already checked with [`ObjectValue::check`]).
     pub fn apply(&self, t: &mut Thing, value: &Value, time: f32) {
         match self.set {
-            Setter::ReadOnly | Setter::Body | Setter::Tags => {}
+            Setter::ReadOnly | Setter::Body | Setter::Tags | Setter::Light(_) => {}
             Setter::Object(f) => {
                 if let Some(o) = t.object.as_mut() {
                     f(o, value, time);

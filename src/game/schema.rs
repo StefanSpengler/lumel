@@ -69,6 +69,8 @@ pub fn property_of(name: &str) -> Option<ObjectValue> {
 pub fn script_name(p: ObjectValue) -> &'static str {
     match p {
         ObjectValue::SeeThrough => "see_through",
+        ObjectValue::LightColor => "light_color",
+        ObjectValue::LightShadows => "light_shadows",
         p => p.name(),
     }
 }
@@ -77,7 +79,7 @@ pub fn script_name(p: ObjectValue) -> &'static str {
 pub fn script_type(p: ObjectValue) -> Type {
     match (p, p.shape()) {
         (ObjectValue::Parent, _) => Type::Object,
-        (_, Shape::Name { .. }) => Type::Text,
+        (_, Shape::Name { .. } | Shape::Word(_)) => Type::Text,
         (_, Shape::Switch) => Type::Bool,
         (_, Shape::Numbers { count: 1, .. }) => Type::Number,
         (_, Shape::Numbers { count: 3, .. }) => Type::Vec,

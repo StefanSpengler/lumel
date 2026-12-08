@@ -386,6 +386,7 @@ impl Parser {
         found.extend(super::track::problems(scene_file));
         found.extend(super::bodies::problems(scene_file));
         found.extend(super::rules::problems(scene_file));
+        found.extend(super::lights::problems(scene_file));
         for (line, b, error) in found {
             self.report(line, b, error);
         }

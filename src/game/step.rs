@@ -274,6 +274,7 @@ impl Game {
             player.walker = Walker::default();
         }
         self.sync();
+        self.sync_lights();
         events
     }
 

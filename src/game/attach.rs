@@ -36,6 +36,15 @@ pub struct Link {
     scale: Vec3,
 }
 
+impl Link {
+    /// A point at the child's centre and a direction `aim` in the child's
+    /// turn, in the parent's frame (the parent's model matrix and turn take
+    /// them to the world): where an attached light rides (`lights.rs`).
+    pub fn in_parent(&self, aim: Vec3) -> (Vec3, Vec3) {
+        (self.at, apply(&self.turn, aim))
+    }
+}
+
 /// The turn of Euler angles `r` (Z, then X, then Y, as `Object::model_matrix`).
 fn turn(r: Vec3) -> M3 {
     let m = Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z);
@@ -151,6 +160,7 @@ impl Game {
         thing.link = Some(Box::new(link));
         self.order_links();
         self.refresh(child.index);
+        self.sync_lights(); // a light without a shape now rides its parent
         Ok(())
     }
 
@@ -159,6 +169,7 @@ impl Game {
         let thing = self.get_mut(child).ok_or("detach needs a live object")?;
         if thing.link.take().is_some() {
             self.order_links();
+            self.sync_lights();
         }
         Ok(())
     }

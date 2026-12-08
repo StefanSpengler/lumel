@@ -144,7 +144,7 @@ pub(crate) mod surface;
 pub(crate) mod target;
 
 pub use debug::View;
-pub use inspect::{Inspection, ObjectReport, PixelReport};
+pub use inspect::{Inspection, ObjectReport, PixelReport, ViewLights};
 pub use panes::Pane;
 
 use crate::camera::Camera;
@@ -436,6 +436,18 @@ impl Renderer {
             self.geometry.add_scene(scene, &models, |o| o.layers & pane.hide == 0);
         }
         let mut report = inspect::inspect(scene, camera, time, &self.geometry, shadow, (width, height), threads);
+        if !scene.lights.is_empty() {
+            let mut grid = clusters::LightGrid::default();
+            lights::place(scene, time, &mut self.lamps);
+            grid.build(&self.lamps, camera, width as f32 / height as f32);
+            report.lights = Some(inspect::ViewLights {
+                in_view: grid.lamps.len(),
+                left_out: grid.left_out,
+                full_clusters: grid.full,
+                names: scene.lights.iter().map(|l| l.name.to_string()).collect(),
+                grid,
+            });
+        }
         // Window pixels, as `Inspection::at` takes them.
         report.origin = (x, y);
         for b in report.objects.iter_mut().filter_map(|o| o.screen_box.as_mut()) {

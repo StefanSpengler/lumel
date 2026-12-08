@@ -1,7 +1,8 @@
 //! The scene doctor: finds the known ways a scene silently draws wrong (an
 //! object outside the shadow area, inside-out triangles, broken numbers, a
 //! mirroring scale, two objects in the same place, the camera inside
-//! something, things beyond the far limit, a sun below the horizon) and says
+//! something, things beyond the far limit, a sun below the horizon, a
+//! light that lights nothing or sits inside an object) and says
 //! how to fix each. Pure checks on the scene and camera; nothing is drawn.
 //! Each is a `Warning { kind, object, problem, fix }` from `check`.
 //!
@@ -184,6 +185,49 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             );
         }
     }
+    out.extend(light_warnings(scene, time));
+    out
+}
+
+/// Lights that light nothing (no range, no brightness, black), and lights
+/// inside an object other than the one they ride, whose faces all turn away
+/// from them (point lights cast no shadows, so they still light past it).
+fn light_warnings(scene: &Scene, time: f32) -> Vec<Warning> {
+    let mut out = Vec::new();
+    for l in &scene.lights {
+        let name = if l.name.is_empty() { "a light".to_string() } else { format!("light '{}'", l.name) };
+        let on = l.on.map(|i| i as usize);
+        if !(l.range > 0.0 && l.brightness > 0.0) || l.color == Vec3::ZERO {
+            out.push(Warning {
+                kind: "light_lights_nothing",
+                object: on,
+                problem: format!(
+                    "{name} has range {}, brightness {} and color {:?}, so it lights nothing",
+                    l.range, l.brightness, l.color
+                ),
+                fix: "give it a range and a brightness above 0 and a color that isn't black".into(),
+            });
+            continue;
+        }
+        let at = match on.and_then(|i| scene.objects.get(i)) {
+            Some(o) => o.model_matrix(time).transform_point(l.at),
+            None => l.at,
+        };
+        let inside = (0..scene.objects.len()).filter(|&i| Some(i) != on).find(|&i| {
+            let inner = |b: crate::math::Aabb| (b.min + Vec3::splat(0.01), b.max - Vec3::splat(0.01));
+            scene.object_bounds(i, time).map(inner).is_some_and(|(lo, hi)| {
+                lo.x < at.x && at.x < hi.x && lo.y < at.y && at.y < hi.y && lo.z < at.z && at.z < hi.z
+            })
+        });
+        if let Some(i) = inside {
+            out.push(Warning {
+                kind: "light_inside_object",
+                object: Some(i),
+                problem: format!("{name} is inside {}, so the faces around it can't catch its light", scene.label(i)),
+                fix: "move the light out of the object, or give the light to that object itself".into(),
+            });
+        }
+    }
     out
 }
 
@@ -202,6 +246,19 @@ mod tests {
         let cube = s.add_mesh(Mesh::cube(1.0));
         s.add(object(Object::new(cube, Material::matte(Vec3::ONE))));
         s
+    }
+
+    #[test]
+    fn finds_lights_that_light_nothing_or_sit_inside_an_object() {
+        use crate::scene::Light;
+        let mut s = one_cube(|o| o.scaled(2.0, 2.0, 2.0));
+        s.lights = vec![
+            Light { range: 0.0, ..Light::point(Vec3::new(5.0, 1.0, 0.0)) },
+            Light::point(Vec3::new(0.2, 0.0, 0.0)),
+            Light { on: Some(0), ..Light::point(Vec3::ZERO) }, // its own bulb: fine
+            Light::point(Vec3::new(5.0, 1.0, 0.0)),
+        ];
+        assert_eq!(kinds(&s, None), [("light_lights_nothing", None), ("light_inside_object", Some(0))]);
     }
 
     #[test]

@@ -75,6 +75,9 @@
 //!   on EVENT COMMAND   (touched, left, collected, spawned, destroyed, hit, finished...: `rules.rs`; repeatable)
 //!   script FILE.script (its own script, self = it; each copy of it gets its own)
 //!   tag NAME...   (any names, any case; repeatable; copies get them: `game::tags`)
+//!   light point|spot   shine on|off   light-color R G B   brightness CANDELA   range METRES
+//!   aim X Y Z   cone INNER OUTER   light-shadows on|off   (each the object property of the
+//!                                      same name, read by the property table: `game::lights`)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -134,7 +137,7 @@
 //! specific rule; `SceneFile::camera_setup`), `walk.rs` (walk-scene checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
-//! the file), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
+//! the file), `lights.rs` (the checks across light lines and lights), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
 //! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
@@ -177,6 +180,7 @@ pub mod camera;
 mod camera_tests;
 pub mod game_lines;
 pub mod help;
+mod lights;
 mod parse;
 #[cfg(test)]
 mod physics_tests;
@@ -212,6 +216,7 @@ pub use track::{SceneFileTrack, TrackLine, TrackRig};
 pub use views::CameraView;
 
 use crate::collision::CollideAs;
+use crate::control::command::ObjectValue;
 pub use crate::control::Mode;
 use crate::math::Vec3;
 
@@ -368,7 +373,27 @@ pub enum Property {
     Script(String),
     /// `tag NAME...`: its tags, lowercase (`game::tags`; repeatable, copies get them).
     Tag(Vec<String>),
+    /// A light line (`light point|spot`, `shine`, `light-color`, `brightness`,
+    /// `range`, `aim`, `cone`, `light-shadows`): the object property of the
+    /// same name and its value, read and checked by the property table
+    /// (`game::lights`).
+    Light {
+        prop: ObjectValue,
+        value: crate::control::command::Value,
+    },
 }
+
+/// The light lines, in their save order (after `tag`).
+pub const LIGHT_LINES: [ObjectValue; 8] = [
+    ObjectValue::Light,
+    ObjectValue::Shine,
+    ObjectValue::LightColor,
+    ObjectValue::Brightness,
+    ObjectValue::Range,
+    ObjectValue::Aim,
+    ObjectValue::Cone,
+    ObjectValue::LightShadows,
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -428,7 +453,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 34] = [
+    pub const KEYWORDS: [&'static str; 42] = [
         "shape",
         "at",
         "size",
@@ -463,6 +488,14 @@ impl Property {
         "on",
         "script",
         "tag",
+        "light",
+        "shine",
+        "light-color",
+        "brightness",
+        "range",
+        "aim",
+        "cone",
+        "light-shadows",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -500,6 +533,7 @@ impl Property {
             Property::On(_) => 31,
             Property::Script(_) => 32,
             Property::Tag(_) => 33,
+            Property::Light { prop, .. } => 34 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
         }
     }
 
@@ -647,7 +681,8 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
-    /// "broken_sound", "missing_timer"; warnings: "unused_template", "shared_template", "does_nothing",
+    /// "broken_sound", "missing_timer", "too_many_shadowed_spots"; warnings: "unused_template",
+    /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
     /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk scenes "start_inside_solid", "nothing_under_start", "collides_as_box";

@@ -83,6 +83,9 @@
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
 //! from scripts; `saving_tests.rs`), `tags.rs` (tags: names, sets, the per-tag lists),
 //! `tag_check.rs` (check and doctor: a tag used that nothing sets),
+//! `lights.rs` (objects that give light: their light parts by slot, the
+//! drawn scene's lights; `light_props.rs`: their rows of the property
+//! table; `light_tests.rs`),
 //! `queries.rs` (asking the world: rays, casts, overlaps, nearest; filters),
 //! `query_index.rs` (where questions look: still and moving trees, made at
 //! the first question; what each object answers as), `query_tests.rs`.
@@ -98,6 +101,10 @@ pub mod camera_set;
 mod camera_tests;
 pub mod cameras;
 mod carry;
+mod light_props;
+#[cfg(test)]
+mod light_tests;
+pub mod lights;
 pub mod panes;
 mod physics;
 #[cfg(test)]
@@ -438,6 +445,8 @@ pub struct Game {
     tags: Tags,
     /// Where questions look (`query_index.rs`), made at the first question.
     queries: Option<Box<query_index::Index>>,
+    /// The objects that give light, by slot (sorted), and their lights (`lights.rs`).
+    lights: Vec<(u32, lights::LightPart)>,
 }
 
 impl Game {
@@ -466,6 +475,7 @@ impl Game {
         let programs = scripts::compile_scene_scripts(scene_file, dir)?;
         let (scene, built) = scene_file.build_objects_with(dir, textures)?;
         let tag_lines = built.iter().map(|b| b.parts.iter().flat_map(Property::tag_names).collect()).collect();
+        let light_lines = built.iter().map(|b| lights::LightPart::from_lines(&b.parts)).collect();
         let things = built.into_iter().map(|Built { name, at, object, parts, solid }| Thing {
             solid,
             solid_as: solid.unwrap_or(CollideAs::Box),
@@ -475,6 +485,7 @@ impl Game {
         let listening = !scene_file.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
         let mut game = Game::new(scene, things, scene_file.start_camera());
         game.load_tags(tag_lines)?;
+        game.load_lights(light_lines);
         game.mode = scene_file.mode();
         game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
@@ -546,6 +557,7 @@ impl Game {
             run: switch::Run::default(),
             tags: Tags::default(),
             queries: None,
+            lights: Vec::new(),
         };
         game.start_physics();
         game.sync();
@@ -760,8 +772,9 @@ impl Game {
         let slot = &mut self.slots[id.index as usize];
         let gone = slot.thing.take().expect("checked above");
         slot.generation += 1;
-        // The slot's next object starts with no tags.
+        // The slot's next object starts with no tags and no light.
         self.tags.give(id.index, TagSet::default(), !gone.template);
+        self.set_light(id.index, None);
         self.query_changed(id.index);
         self.free.push(id.index);
         if let Ok(at) = self.active.binary_search(&id.index) {
@@ -793,6 +806,7 @@ impl Game {
         if let Some(body) = self.body.as_ref().filter(|b| !b.hidden) {
             self.scene.objects.push(body.object.clone());
         }
+        self.sync_lights();
     }
 
     /// The scene without what the player is meant to touch or what moves out
@@ -803,6 +817,7 @@ impl Game {
     pub fn still_scene(&self) -> Scene {
         let mut scene = self.scene.clone();
         scene.objects.clear();
+        scene.lights.clear(); // they ride the drawn scene's objects, which this scene doesn't have
         let moving = self.moved_by_rules();
         let still =
             |t: &Thing| !t.template && !t.touchable() && !moving.iter().any(|n| n.eq_ignore_ascii_case(&t.name));

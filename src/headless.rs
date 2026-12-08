@@ -297,6 +297,9 @@ pub fn inspect(
     let line = JsonLine::start().str("command", "inspect").append(describe(size, &renderer.settings, None));
     let objects = json::array(report.objects.iter().map(|o| object_json(o, scene)));
     let mut line = viewpoint(line, scene, &pane.camera, time).raw("objects", &objects);
+    if let Some(lights) = &report.lights {
+        line = line.raw("lights", &lights_json(lights));
+    }
     if let Some((x, y)) = pixel {
         line = line.raw("pixel", &pixel_json(&report, scene, x, y));
     }
@@ -612,15 +615,36 @@ fn object_json(o: &ObjectReport, scene: &Scene) -> String {
 fn pixel_json(report: &Inspection, scene: &Scene, x: usize, y: usize) -> String {
     let line = JsonLine::start().int("x", x).int("y", y);
     match report.at(x, y) {
-        Some(p) => line
-            .int("object", p.object)
-            .str("name", &scene.label(p.object))
-            .num("distance", p.distance as f64)
-            .nums("point", &xyz(p.point))
-            .bool("sunlit", p.sunlit),
+        Some(p) => {
+            let line = line
+                .int("object", p.object)
+                .str("name", &scene.label(p.object))
+                .num("distance", p.distance as f64)
+                .nums("point", &xyz(p.point))
+                .bool("sunlit", p.sunlit);
+            match report.lights {
+                None => line,
+                Some(_) => {
+                    let each = p
+                        .lights
+                        .iter()
+                        .map(|(name, k)| JsonLine::start().str("name", name).num("light", *k as f64).finish());
+                    line.raw("lights", &json::array(each))
+                }
+            }
+        }
         None => line.null("object"),
     }
     .finish()
+}
+
+/// The inspected view's lights: `{in_view, left_out, full_clusters}`.
+fn lights_json(lights: &lumel::render::ViewLights) -> String {
+    JsonLine::start()
+        .int("in_view", lights.in_view)
+        .int("left_out", lights.left_out)
+        .int("full_clusters", lights.full_clusters)
+        .finish()
 }
 
 pub fn xyz(v: Vec3) -> [f64; 3] {

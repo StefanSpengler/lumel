@@ -104,7 +104,30 @@ fn every_field_is_a_property_or_says_why_not() {
         shininess: _,    // shiny
         reflectivity: _, // reflect
     } = material;
+    // An object's light part, kept by slot (`lights.rs`).
+    let super::lights::LightPart { light, shine: _ /* shine */ } =
+        super::lights::LightPart::new(crate::scene::LightKind::Spot);
+    let crate::scene::Light {
+        name: _,       // its object's name
+        kind: _,       // light
+        color: _,      // light-color
+        brightness: _, // brightness
+        range: _,      // range
+        cone: _,       // cone
+        shadows: _,    // light-shadows
+        at: _,         // not a property: its object's at
+        aim: _,        // aim
+        on: _,         // not a property: the drawn object it rides
+    } = light;
     let listed = [
+        "light",
+        "shine",
+        "light-color",
+        "brightness",
+        "range",
+        "aim",
+        "cone",
+        "light-shadows",
         "name",
         "at",
         "collectible",
@@ -141,7 +164,10 @@ fn the_table_is_consistent() {
         // Physics values aren't drawn: frames between steps have nothing to show of them.
         let physics =
             matches!(p, ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction);
-        let drawn = p.blends() && p.settable() && !physics;
+        // Light values live in the game's light parts, not on the drawn object:
+        // they change once a step (`lights.rs`), so they have no frame blend.
+        let light = matches!(r.set, Setter::Light(_));
+        let drawn = p.blends() && p.settable() && !physics && !light;
         assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
         let named = matches!(p.shape(), Shape::Name { many: false });
         let engine_only = named || p == ObjectValue::Asleep;
@@ -158,6 +184,14 @@ fn every_settable_property_reads_back_what_was_set() {
     let mut game = world("object a\n  shape box\n  at 1 2 3\nobject b\n  shape box\n  at 9 2 3\n  body\n");
     let (a, b) = (game.find("a").unwrap(), game.find("b").unwrap());
     let samples = [
+        ("light", "spot"), // first: the light lines below need it
+        ("shine", "off"),
+        ("light-color", "0.5 0.25 1"),
+        ("brightness", "40"),
+        ("range", "7.5"),
+        ("aim", "0 -1 0.5"),
+        ("cone", "20 35"),
+        ("light-shadows", "on"),
         ("at", "4 5 6"),
         ("turn", "10 20 30"),
         ("size", "2 3 4"),

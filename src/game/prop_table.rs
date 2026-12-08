@@ -161,6 +161,7 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::Tags,
             blend: None,
         },
+        light => super::light_props::row(light),
     }
 }
 

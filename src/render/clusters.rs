@@ -183,6 +183,25 @@ impl LightGrid {
         &self.items[start as usize..(start + count) as usize]
     }
 
+    /// The lights that reach the world point `p` (ignoring which way the
+    /// surface faces and shadows): each one's place in `Scene::lights` and
+    /// its light there (its brightest color channel times the falloff and cone).
+    pub fn reaching(&self, p: Vec3) -> Vec<(u32, f32)> {
+        let mut out = Vec::new();
+        for &i in self.lights_at(p) {
+            let lamp = &self.lamps[i as usize];
+            let to = lamp.at - p;
+            let d2 = to.dot(to);
+            let l = to * (1.0 / d2.sqrt().max(1e-6));
+            let k = super::lights::falloff(d2, lamp.inv_range2)
+                * super::lights::spot(-l.dot(lamp.dir), lamp.scale, lamp.offset);
+            if k > 0.0 {
+                out.push((lamp.index, k * lamp.color.x.max(lamp.color.y).max(lamp.color.z)));
+            }
+        }
+        out
+    }
+
     /// Everything the lights of `world`'s cluster add there, in their order
     /// ([`shine`]): the light for the diffuse part and the highlight.
     pub fn shade(&self, world: Vec3, n: Vec3, v: Vec3, mat: &Material) -> (Vec3, Vec3) {

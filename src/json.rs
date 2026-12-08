@@ -80,6 +80,12 @@
 //!   `play`'s trace adds "sound CUE" to `"events"` in the step a cue starts.
 //! - With physics bodies (only then): `inspect` adds `"bodies"` (before
 //!   `"ui"`), each `{name, position (its object's), velocity, asleep}`, by slot.
+//! - With point lights or spotlights (only then): `inspect` adds `"lights"`
+//!   after `"objects"`: `{in_view (lights the view shades, at most 256),
+//!   left_out (in view past that), full_clusters (clusters past 64 lights)}`,
+//!   and `--pixel` adds `"lights"` to the pixel: each light that reaches its
+//!   point `{name, light}` (its brightest channel after falloff and cone,
+//!   ignoring which way the surface faces and shadows), in scene order.
 
 pub struct JsonLine {
     out: String,

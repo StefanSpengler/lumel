@@ -283,6 +283,10 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
                 _ => return Err(wrong(keyword)),
             }
         }
+        "light" | "shine" | "light-color" | "brightness" | "range" | "aim" | "cone" | "light-shadows" => {
+            let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a light property");
+            Property::Light { prop, value: prop.read(args)? }
+        }
         "on" => Property::On(super::rules::rule(args)?),
         "script" => Property::Script(script_file(args)?),
         "spawner" => {

@@ -303,6 +303,41 @@ pub const OBJECT: Section = Section {
              scripts and queries pick objects by them",
             "tag enemy flying",
         ),
+        line(
+            "light",
+            "light point|spot",
+            "it gives light from its centre (with a shape or without), moving and turning with it: all round, or a \
+             spot along its aim; the light lines below need it",
+            "light spot",
+        ),
+        line("shine", "shine on|off", "whether its light shines (default on)", "shine off"),
+        line("light-color", "light-color R G B", "its light's color, each 0 to 1 (default 1 1 1)", "light-color 1 0.8 0.6"),
+        line(
+            "brightness",
+            "brightness CANDELA",
+            "its light 1 m away, 0 to 1000000 (default 10); falls off with the distance squared",
+            "brightness 40",
+        ),
+        line(
+            "range",
+            "range METRES",
+            "how far its light reaches, 0 to 10000, fading smoothly to nothing there (default 10)",
+            "range 8",
+        ),
+        line("aim", "aim X Y Z", "where a spot shines, in the object's own turn (default 0 -1 0)", "aim 0 -1 0.2"),
+        line(
+            "cone",
+            "cone INNER OUTER",
+            "a spot's full-strength cone and its soft edge, degrees from its aim, 0 to 90, inner at most outer \
+             (default 30 45)",
+            "cone 25 35",
+        ),
+        line(
+            "light-shadows",
+            "light-shadows on|off",
+            "objects block a spot's light (at most 8 spots in a scene, cone at most 89; default off)",
+            "light-shadows on",
+        ),
         line("spin", "spin X Y Z", "radians a second about each axis, each within 100", "spin 0 1 0"),
         line(
             "mover",

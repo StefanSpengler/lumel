@@ -91,6 +91,10 @@ pub(super) fn from_script(p: ObjectValue, v: &Value) -> Result<GameValue, String
     match (p.shape(), v) {
         (Shape::Switch, Value::Bool(on)) => Ok(GameValue::Switch(*on)),
         (Shape::Name { .. }, Value::Str(s)) => Ok(GameValue::Name(s.to_string())),
+        (Shape::Word(words), Value::Str(s)) => match words.iter().find(|w| w.eq_ignore_ascii_case(s)) {
+            Some(w) => Ok(GameValue::Name(w.to_string())),
+            None => Err(format!("{} takes one of {}, not \"{s}\"", script_name(p), words.join(", "))),
+        },
         (Shape::Numbers { count: 1, .. }, Value::Num(x)) => Ok(GameValue::numbers(&[narrow(*x)])),
         (Shape::Numbers { count: 3, .. }, Value::Vec(v)) => Ok(GameValue::numbers(&v.map(narrow))),
         (Shape::Numbers { count, .. }, Value::List(l)) => {

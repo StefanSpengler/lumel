@@ -3,7 +3,8 @@
 //! where it sits on screen and how much of it the sun reaches. This turns
 //! "can the player see the key?" into numbers. It uses the same triangle
 //! setup and fill as the picture, so the counts match what `render` draws
-//! (before anti-aliasing).
+//! (before anti-aliasing). In a scene with point lights and spotlights it
+//! also says how many the view shades and which reach a pixel.
 
 use super::geometry::TriangleList;
 use super::parallel;
@@ -65,6 +66,21 @@ pub struct PixelReport {
     /// The world point the pixel shows.
     pub point: Vec3,
     pub sunlit: bool,
+    /// The point lights and spotlights that reach the point: name and light
+    /// there (see `LightGrid::reaching`), in scene order.
+    pub lights: Vec<(String, f32)>,
+}
+
+/// The point lights and spotlights of the inspected view (a scene with some).
+pub struct ViewLights {
+    /// Lights whose range reaches into the view (at most `MAX_VIEW_LIGHTS`).
+    pub in_view: usize,
+    /// Lights in view left out past `MAX_VIEW_LIGHTS`.
+    pub left_out: usize,
+    /// Clusters that had more than `MAX_CLUSTER_LIGHTS` lights.
+    pub full_clusters: usize,
+    pub(crate) grid: super::clusters::LightGrid,
+    pub(crate) names: Vec<String>,
 }
 
 /// The result of `Renderer::inspect`.
@@ -79,6 +95,8 @@ pub struct Inspection {
     camera: Camera,
     /// Where the inspected camera's picture starts in the window (its viewport's top-left pixel).
     pub origin: (usize, usize),
+    /// Its lights, if the scene has any.
+    pub lights: Option<ViewLights>,
 }
 
 impl Inspection {
@@ -97,7 +115,11 @@ impl Inspection {
         // Undo the depth mapping to get the distance along the view axis.
         let along_view = cam.depth_distance(self.depth[i]);
         let distance = along_view / dir.dot(cam.forward()).max(1e-6);
-        Some(PixelReport { object, distance, point: from + dir * distance, sunlit: self.ids[i] & 0xff >= SUNLIT })
+        let point = from + dir * distance;
+        let lights = self.lights.as_ref().map_or(Vec::new(), |l| {
+            l.grid.reaching(point).into_iter().map(|(i, k)| (l.names[i as usize].clone(), k)).collect()
+        });
+        Some(PixelReport { object, distance, point, sunlit: self.ids[i] & 0xff >= SUNLIT, lights })
     }
 }
 
@@ -156,7 +178,7 @@ pub(crate) fn inspect(
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
     }
-    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0) }
+    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None }
 }
 
 /// Pixels object `index` covers when its triangles are drawn with nothing else.

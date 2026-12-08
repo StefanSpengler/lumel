@@ -366,6 +366,7 @@ fn property_text(p: &Property) -> String {
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
         Property::On(rule) => rule.to_string(),
         Property::Script(path) => path.clone(),
+        Property::Light { prop, value } => prop.text(value),
     };
     format!("{keyword} {rest}")
 }
