@@ -185,4 +185,25 @@ pub trait Host {
     fn saves(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// Puts tag `name` on the object (`on`) or takes it off (`game::tags`).
+    fn tag(&mut self, _id: ObjectId, _name: &str, _on: bool) -> Result<(), String> {
+        Err("this world has no tags".into())
+    }
+    /// Whether the object carries tag `name`.
+    fn has_tag(&mut self, _id: ObjectId, _name: &str) -> Result<bool, String> {
+        Err("this world has no tags".into())
+    }
+    /// The live objects carrying tag `name`, in ID order.
+    fn tagged(&mut self, _name: &str) -> Vec<ObjectId> {
+        Vec::new()
+    }
+    /// The object's tags, sorted.
+    fn tags(&mut self, _id: ObjectId) -> Result<Vec<String>, String> {
+        Err("this world has no tags".into())
+    }
+    /// Answers a question about the world (`script::world`), and how many
+    /// objects it tested (the script pays for them).
+    fn ask(&mut self, _q: &super::world::Question, _f: &super::world::Filter) -> Result<super::world::Answer, String> {
+        Err("this world can't be asked questions".into())
+    }
 }

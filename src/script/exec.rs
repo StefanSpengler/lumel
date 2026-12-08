@@ -4,7 +4,7 @@
 //! helpers in `ops.rs`. An error saves the pc in the top frame (so the run
 //! can name its line) and returns the message.
 
-use super::builtins::{Ctx, BUILTINS};
+use super::builtins::Ctx;
 use super::code::{Op, Program};
 use super::host::Host;
 use super::ops;
@@ -251,7 +251,7 @@ impl Script {
                     fb = args_at;
                 }
                 Op::Builtin(id, base, argc) => {
-                    let b = &BUILTINS[id as usize];
+                    let b = super::builtins::get(id);
                     let (fewest, most) = b.arity();
                     if (argc as usize) < fewest || argc as usize > most {
                         fail!(format!("{} takes {fewest} to {most} values, got {argc}", b.name));

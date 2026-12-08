@@ -71,6 +71,8 @@ pub struct Compiler<'s> {
     pub values_set: Vec<String>,
     /// Keys `held` and `pressed` name as texts (lowercase).
     pub inputs: Vec<String>,
+    /// Tag names written as texts (`world_check.rs`).
+    pub tags: super::world_check::TagUse,
     too_big: bool,
 }
 
@@ -215,6 +217,8 @@ pub struct Compiled {
     pub emitted: Vec<String>,
     /// Every name it gives `set_value` as a text.
     pub values_set: Vec<String>,
+    /// Tag names it sets and uses as texts.
+    pub tags: super::world_check::TagUse,
 }
 
 /// Compiles a parsed script. `known` are events something else emits (the
@@ -232,6 +236,7 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
         emitted: known.to_vec(),
         values_set: Vec::new(),
         inputs: Vec::new(),
+        tags: Default::default(),
         too_big: false,
     };
     c.prepass(block);
@@ -254,8 +259,9 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
     let mut problems = std::mem::take(&mut c.problems);
     problems.sort_by_key(|p| p.line);
     let (emitted, values_set) = (std::mem::take(&mut c.emitted), std::mem::take(&mut c.values_set));
+    let tags = std::mem::take(&mut c.tags);
     if problems.iter().any(|p| p.error) {
-        return Compiled { program: None, problems, emitted, values_set };
+        return Compiled { program: None, problems, emitted, values_set, tags };
     }
     let mut handlers: Vec<(String, u16)> = c
         .functions
@@ -275,5 +281,5 @@ pub fn compile(file: &str, block: &Block, schema: &dyn Schema, known: &[String])
         globals: c.globals.into_iter().map(|g| g.name).collect(),
         handlers,
     };
-    Compiled { program: Some(program), problems, emitted, values_set }
+    Compiled { program: Some(program), problems, emitted, values_set, tags }
 }

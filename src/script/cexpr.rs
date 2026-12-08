@@ -5,7 +5,7 @@
 //! functions, and `set`/`get`/`emit` with a literal name check it.
 
 use super::ast::{BinOp, Expr, ExprKind, UnOp};
-use super::builtins::{self, BUILTINS};
+use super::builtins;
 use super::code::{Op, Reg};
 use super::compiler::{Compiler, NAMES};
 use super::habits;
@@ -230,7 +230,7 @@ impl Compiler<'_> {
         let mut names: Vec<String> = self.f.locals.iter().map(|l| l.name.clone()).collect();
         names.extend(self.globals.iter().map(|g| g.name.clone()));
         names.extend(self.functions.iter().map(|f| f.name.clone()));
-        names.extend(BUILTINS.iter().map(|b| b.name.to_string()));
+        names.extend(builtins::all().map(|b| b.name.to_string()));
         names.extend(NAMES.iter().map(|n| n.to_string()));
         names
     }

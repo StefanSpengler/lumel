@@ -82,6 +82,7 @@
 //! (object tracks), `switch.rs` (another scene replacing this one, what
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
 //! from scripts; `saving_tests.rs`), `tags.rs` (tags: names, sets, the per-tag lists),
+//! `tag_check.rs` (check and doctor: a tag used that nothing sets),
 //! `queries.rs` (asking the world: rays, casts, overlaps, nearest; filters),
 //! `query_index.rs` (where questions look: still and moving trees, made at
 //! the first question; what each object answers as), `query_tests.rs`.
@@ -122,6 +123,7 @@ mod step;
 pub mod switch;
 #[cfg(test)]
 mod switch_tests;
+pub mod tag_check;
 mod tags;
 pub mod target;
 #[cfg(test)]

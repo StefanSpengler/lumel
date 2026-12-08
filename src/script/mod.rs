@@ -55,7 +55,9 @@
 //! rules in `types`, habits in `habits`) → a [`Program`] (`code`: ops on
 //! registers) → [`Script`] (`vm`: loading, handlers, reload; `exec`: the
 //! loop; `ops`: the slow paths; `builtins`; `math`: deterministic sin, cos,
-//! tan, atan2, exp, log, pow and the seeded random). It is a register VM:
+//! tan, atan2, exp, log, pow and the seeded random; `world`: the tag and
+//! question built-ins, `world_check`: what the check learns from them).
+//! It is a register VM:
 //! each function has up to 250 registers on one shared stack, an op is 8
 //! bytes, and numbers never allocate. Calls are frames on a list, not Rust
 //! recursion, so deep recursion is an error, not a stack overflow; the
@@ -83,6 +85,8 @@ pub mod host;
 pub mod math;
 pub mod value;
 pub mod vm;
+pub mod world;
+pub mod world_check;
 
 mod ast;
 mod calls;
@@ -104,6 +108,7 @@ mod tests;
 pub use code::Program;
 pub use compiler::Compiled;
 pub use host::{Host, ObjectId, Schema};
+pub use types::did_you_mean;
 pub use value::Value;
 pub use vm::{RunError, Script};
 
@@ -137,8 +142,9 @@ impl std::fmt::Display for Problem {
 
 /// Every problem kind the check gives (errors and warnings), for the docs
 /// and the test that each one is produced.
-pub const KINDS: [&str; 34] = [
+pub const KINDS: [&str; 35] = [
     "never_equal",
+    "unknown_filter",
     "unknown_input",
     "command",
     "taken_value",
@@ -185,7 +191,13 @@ pub fn compile(file: &str, source: &str, schema: &dyn Schema) -> (Option<Program
 /// handlers aren't unknown); also gives back every event this script emits
 /// and every name it sets with `set_value`.
 pub fn compile_knowing(file: &str, source: &str, schema: &dyn Schema, known: &[String]) -> Compiled {
-    let failed = |p| Compiled { program: None, problems: vec![p], emitted: Vec::new(), values_set: Vec::new() };
+    let failed = |p| Compiled {
+        program: None,
+        problems: vec![p],
+        emitted: Vec::new(),
+        values_set: Vec::new(),
+        tags: Default::default(),
+    };
     let tokens = match lexer::lex(source) {
         Ok(t) => t,
         Err(p) => return failed(p),

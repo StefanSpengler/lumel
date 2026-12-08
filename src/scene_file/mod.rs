@@ -650,7 +650,8 @@ pub struct Problem {
     /// "broken_sound", "missing_timer"; warnings: "unused_template", "shared_template", "does_nothing",
     /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
-    /// and in walk scenes "start_inside_solid", "nothing_under_start", "collides_as_box".
+    /// and in walk scenes "start_inside_solid", "nothing_under_start", "collides_as_box";
+    /// from `check` and `doctor` with the scripts read, "unset_tag" (`game::tag_check`).
     pub kind: &'static str,
     pub what: String,
     pub fix: String,

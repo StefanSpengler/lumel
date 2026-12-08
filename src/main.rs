@@ -185,7 +185,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 },
                 Place::World(_) => None,
             };
-            headless::doctor(scene, &camera, cli.time, place.problems(), saves.as_deref())
+            // Also a tag the scripts use that nothing sets (`game::tag_check`).
+            let mut problems = place.problems().to_vec();
+            if let Place::SceneFile { path, scene_file, .. } = &place {
+                let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
+                problems.extend(lumel::game::tag_check::problems(scene_file, dir));
+            }
+            headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref())
         }
         Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
             unreachable!("handled above")

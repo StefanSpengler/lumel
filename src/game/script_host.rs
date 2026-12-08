@@ -11,6 +11,7 @@
 //! and the other of the event being handled.
 
 use super::props::{ObjectValue, Value as GameValue};
+use super::queries::{Ask, Filter as GameFilter};
 use super::rules::{Args, EventKind};
 use super::schema::{property_of, script_name, SCHEMA};
 use super::{Ease, Event, Game, ObjectId};
@@ -18,6 +19,7 @@ use crate::control::bind::Button;
 use crate::control::command::{Command, Shape};
 use crate::math::Vec3;
 use crate::script::host::{Host, Input, ObjectId as ScriptId, Place, Schema};
+use crate::script::world::{Answer, Filter, Hit, Question};
 use crate::script::Value;
 
 /// A game object's ID as a script holds it.
@@ -241,6 +243,50 @@ impl Host for World<'_> {
     }
     fn saves(&mut self) -> Vec<String> {
         self.game.save_slots()
+    }
+    fn tag(&mut self, id: ScriptId, name: &str, on: bool) -> Result<(), String> {
+        self.game.tag(gid(id), name, on)
+    }
+    fn has_tag(&mut self, id: ScriptId, name: &str) -> Result<bool, String> {
+        self.game.has_tag(gid(id), name)
+    }
+    fn tagged(&mut self, name: &str) -> Vec<ScriptId> {
+        self.game.tagged(name).into_iter().map(sid).collect()
+    }
+    fn tags(&mut self, id: ScriptId) -> Result<Vec<String>, String> {
+        self.game.tags_of(gid(id))
+    }
+    fn ask(&mut self, q: &Question, f: &Filter) -> Result<Answer, String> {
+        let v = |[x, y, z]: [f64; 3]| Vec3::new(x as f32, y as f32, z as f32);
+        let ask = match *q {
+            Question::Ray { from, dir, max, all: false } => Ask::Ray { from: v(from), dir: v(dir), max: max as f32 },
+            Question::Ray { from, dir, max, all: true } => Ask::RayAll { from: v(from), dir: v(dir), max: max as f32 },
+            Question::Ball { from, radius, dir, max } => {
+                Ask::Ball { from: v(from), radius: radius as f32, dir: v(dir), max: max as f32 }
+            }
+            Question::Box { from, half, dir, max } => {
+                Ask::Box { from: v(from), half: v(half), dir: v(dir), max: max as f32 }
+            }
+            Question::OverlapBall { center, radius } => Ask::OverlapBall { center: v(center), radius: radius as f32 },
+            Question::OverlapBox { center, half } => Ask::OverlapBox { center: v(center), half: v(half) },
+            Question::Nearest { point, max } => Ask::Nearest { point: v(point), max: max as f32 },
+        };
+        let filter = GameFilter {
+            tags: f.tags.clone(),
+            without: f.without.clone(),
+            solid: f.solid,
+            ignore: f.ignore.iter().map(|&o| gid(o)).collect(),
+        };
+        let answer = self.game.ask(&ask, &filter)?;
+        let w = |p: Vec3| [wide(p.x), wide(p.y), wide(p.z)];
+        let hits = answer.found.iter().map(|h| Hit {
+            object: sid(h.id),
+            point: w(h.point),
+            normal: w(h.normal),
+            distance: wide(h.distance),
+            inside: h.inside,
+        });
+        Ok(Answer { hits: hits.collect(), tested: answer.tested })
     }
 }
 

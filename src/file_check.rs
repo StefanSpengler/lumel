@@ -92,6 +92,7 @@ pub fn check(path: &str) -> Result<(), String> {
         problems.extend(scene_target_problems(&scene_file, dir));
         values.extend(scene_file.game_lines.values.iter().map(|v| v.value.name.clone()));
         problems.extend(named_value_problems(&lines, &files, &values));
+        problems.extend(lumel::game::tag_check::problems(&scene_file, dir));
         problems.sort_by_key(|p| p.line);
         ("objects", scene_file.objects.len(), problems)
     };

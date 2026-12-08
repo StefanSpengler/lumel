@@ -5,7 +5,7 @@
 //! held in a variable is checked when it runs.
 
 use super::ast::{Expr, ExprKind};
-use super::builtins::{self, BUILTINS};
+use super::builtins;
 use super::code::{Op, Reg};
 use super::compiler::Compiler;
 use super::host::Type;
@@ -72,7 +72,7 @@ impl Compiler<'_> {
     }
 
     fn builtin_call(&mut self, id: u16, args: &[Expr], dst: Reg, line: u32) -> Type {
-        let b = &BUILTINS[id as usize];
+        let b = builtins::get(id);
         let (fewest, most) = b.arity();
         if args.len() < fewest || args.len() > most {
             let count = if fewest == most {
@@ -110,6 +110,7 @@ impl Compiler<'_> {
             self.temp();
         }
         self.literal_names(b.name, args, &types);
+        super::world_check::check(self, b.name, args);
         self.line = line;
         self.emit(Op::Builtin(id, base, args.len().min(32) as u8));
         self.result(dst, base);
@@ -272,6 +273,9 @@ impl Compiler<'_> {
                 let want = self.field_type(ty, name, line, true);
                 let (v, got) = self.expr_any(value);
                 self.property_value(ty == Type::Object, name, want, got, line);
+                if name == "tags" {
+                    super::world_check::tags_written(self, value);
+                }
                 let k = self.constant(super::value::Value::text(name));
                 self.line = line;
                 self.emit(Op::SetField(r, k, v));

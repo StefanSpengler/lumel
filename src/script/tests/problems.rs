@@ -38,6 +38,7 @@ const CASES: &[(&str, &str, usize, &str, &str)] = &[
     ("local score = 1\nscroe = 2", "not_declared", 2, "scroe is not declared (did you mean score?)", "local scroe"),
     ("print(x)\nlocal x = 1", "before_local", 1, "used before its local on line 2", "above"),
     ("local len = 1", "builtin_name", 1, "len is a built-in name", "another name"),
+    ("print(raycast(vec(0, 0, 0), vec(0, 0, 1), 5,\n{tag = [\"x\"]}))", "unknown_filter", 2, "no key tag (did you mean tags?)", "without"),
     ("local f = sin", "builtin_value", 1, "can only be called", "sin(...)"),
     ("function f() end\nfunction f() end", "duplicate_function", 2, "already declared on line 1", "rename"),
     ("local f = 1\nfunction f() end", "duplicate_name", 1, "also a function (line 2)", "rename"),

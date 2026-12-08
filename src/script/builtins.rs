@@ -57,9 +57,22 @@ impl Builtin {
     }
 }
 
-/// The built-in called `name`, by index.
+/// The built-in called `name`, by index (into [`BUILTINS`] then `world::WORLD`).
 pub fn find(name: &str) -> Option<u16> {
-    BUILTINS.iter().position(|b| b.name == name).map(|i| i as u16)
+    all().position(|b| b.name == name).map(|i| i as u16)
+}
+
+/// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and questions).
+pub fn all() -> impl Iterator<Item = &'static Builtin> {
+    BUILTINS.iter().chain(super::world::WORLD.iter())
+}
+
+/// The built-in [`find`] gave.
+pub fn get(id: u16) -> &'static Builtin {
+    match BUILTINS.get(id as usize) {
+        Some(b) => b,
+        None => &super::world::WORLD[id as usize - BUILTINS.len()],
+    }
 }
 
 fn wrong(f: &str, i: usize, want: &str, got: &Value) -> String {
