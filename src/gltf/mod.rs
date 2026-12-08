@@ -96,11 +96,11 @@ pub fn is_gltf(path: &str) -> bool {
 /// Reads the model at `path` (its .bin and image files relative to it).
 pub fn load(path: &Path) -> Result<Model, String> {
     let shown = path.display();
-    let size = std::fs::metadata(path).map_err(|e| format!("can't read {shown}: {e}"))?.len();
+    let size = crate::assets::size(path).map_err(|e| format!("can't read {shown}: {e}"))?;
     if size > MAX_FILE {
         return Err(format!("{shown}: {size} bytes is more than the {MAX_FILE} a model may have"));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("can't read {shown}: {e}"))?;
+    let bytes = crate::assets::read(path).map_err(|e| format!("can't read {shown}: {e}"))?;
     read(&bytes, Some(path.parent().unwrap_or(Path::new("")))).map_err(|e| format!("{shown}: {e}"))
 }
 

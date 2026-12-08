@@ -5,6 +5,8 @@
 //!
 //! Module map:
 //! - [`math`]   vectors, matrices and boxes
+//! - [`assets`] a game's files read through one door: from the disk, or from
+//!   the pack a game made by `lumel export` carries
 //! - [`font`]   TrueType fonts: reading `.ttf` files, glyph outlines, kerning,
 //!   exact glyph coverage
 //! - [`text`]   laying out text in a font (shaping step, wrapping, alignment),
@@ -64,7 +66,8 @@
 //! (`scene_file` and `ui` do, for the `sound` line). `script` comes after `control`
 //! and imports only `help` and `control` (key names, the command parser); the
 //! world reaches it through its `Host` trait, so `game` may import it. `save` imports only `sys`, so
-//! `scene_file` and `game` may import it. Any module may import `help`.
+//! `scene_file` and `game` may import it. Any module may import `help`, and
+//! `assets` (it imports nothing): loaders read game files only through it.
 //! Tests may import anything.
 //!
 //! # Same input, same pixels
@@ -173,6 +176,7 @@
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).
 
+pub mod assets;
 pub mod audio;
 pub mod camera;
 pub mod canvas;

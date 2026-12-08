@@ -715,7 +715,7 @@ pub const VALUES: [&str; 5] = ["score", "time", "coins_left", "fps", "text_size"
 /// Reads and parses a UI file and checks the files it names (fonts, images,
 /// scenes). `Err` only if the file itself can't be read.
 pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read UI file {path}: {e}"))?;
+    let text = crate::assets::read_to_string(path).map_err(|e| format!("can't read UI file {path}: {e}"))?;
     let (file, mut problems) = parse(&text);
     if !problems.iter().any(|p| p.error) {
         problems.extend(build::file_problems(&file, dir(path)));

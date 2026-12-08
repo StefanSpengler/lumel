@@ -29,13 +29,13 @@ impl PartialEq for Font {
 impl Font {
     /// Reads the font file at `path`.
     pub fn load(name: &str, path: std::path::PathBuf) -> Font {
-        let font = std::fs::read(&path).ok().and_then(|bytes| crate::font::Font::parse(&bytes).ok());
+        let font = crate::assets::read(&path).ok().and_then(|bytes| crate::font::Font::parse(&bytes).ok());
         Font { name: name.to_string(), path, font }
     }
 
     /// Why the file can't be used, or `None` if it can.
     pub fn problem(path: &std::path::Path) -> Option<String> {
-        match std::fs::read(path) {
+        match crate::assets::read(path) {
             Ok(bytes) if bytes.is_empty() => Some("is empty".into()),
             Ok(bytes) => crate::font::Font::parse(&bytes).err().map(|e| format!("is not a usable font: {e}")),
             Err(e) => Some(format!("can't be read ({e})")),

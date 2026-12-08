@@ -99,7 +99,7 @@ pub fn compile_scene_scripts(
         }
         let full = dir.join(path);
         let source =
-            std::fs::read_to_string(&full).map_err(|e| format!("can't read script {}: {e}", full.display()))?;
+            crate::assets::read_to_string(&full).map_err(|e| format!("can't read script {}: {e}", full.display()))?;
         let program = compile(path, &source)?;
         out.push((path.to_string(), full, program));
     }

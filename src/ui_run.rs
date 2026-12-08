@@ -98,7 +98,7 @@ impl Session {
     /// The sounds of the scene running now and of the UI (a new game: see [`GameSound::load`]).
     pub fn load_sound(&mut self) {
         let scene_file = self.scene.as_ref().and_then(|path| {
-            let text = std::fs::read_to_string(path).ok()?;
+            let text = lumel::assets::read_to_string(path).ok()?;
             Some((lumel::scene_file::parse(&text).0, Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf()))
         });
         self.sound.load(scene_file.as_ref().map(|(s, dir)| (s, dir.as_path())), &self.ui);

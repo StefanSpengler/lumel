@@ -54,7 +54,7 @@ pub fn save(path: &str, width: usize, height: usize, pixels: &[u32]) -> Result<(
 
 /// Reads a PNG file.
 pub fn load(path: &str) -> Result<Image, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("can't read {path}: {e}"))?;
+    let bytes = crate::assets::read(path).map_err(|e| format!("can't read {path}: {e}"))?;
     decode(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 

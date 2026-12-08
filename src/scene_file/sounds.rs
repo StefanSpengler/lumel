@@ -53,7 +53,7 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &std::path::Path) -> Vec<Pro
     let mut out = Vec::new();
     for cue in &scene_file.sounds {
         for file in &cue.value.files {
-            let (kind, what) = match std::fs::read(dir.join(file)) {
+            let (kind, what) = match crate::assets::read(dir.join(file)) {
                 Err(_) => ("missing_sound", format!("the sound file {file} is not there")),
                 Ok(bytes) => match crate::audio::load_shared(&bytes) {
                     Ok(_) => continue,

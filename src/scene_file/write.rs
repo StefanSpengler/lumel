@@ -138,7 +138,7 @@ impl SceneFile {
                 Property::Shape(Shape::Model(path)) => Some(path.as_str()),
                 _ => None,
             },
-            |hash, path| file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref()),
+            |hash, path| file_bytes(hash, crate::assets::read(dir.join(path)).ok().as_deref()),
         );
         hash = self.hash_files(
             hash,
@@ -158,13 +158,13 @@ sound {path}
                 )
                 .as_bytes(),
             );
-            hash = file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref());
+            hash = file_bytes(hash, crate::assets::read(dir.join(path)).ok().as_deref());
         }
         // Scripts change what happens, so a recording knows them too (none: the hash is as before).
         let scripts: std::collections::BTreeSet<&str> = self.script_paths().collect();
         for path in scripts {
             hash = fnv1a_more(hash, format!("\nscript {path}\n").as_bytes());
-            hash = file_bytes(hash, std::fs::read(dir.join(path)).ok().as_deref());
+            hash = file_bytes(hash, crate::assets::read(dir.join(path)).ok().as_deref());
         }
         hash
     }

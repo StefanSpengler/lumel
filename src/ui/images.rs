@@ -106,7 +106,7 @@ impl Images {
 
 /// A PNG file as (width, height, straight RGBA).
 pub fn read_png(path: &std::path::Path) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::assets::read(path).ok()?;
     let rgba = crate::png::decode_rgba_within(&bytes, WIDTH as usize).ok()?;
     Some((rgba.width as u32, rgba.height as u32, rgba.pixels))
 }

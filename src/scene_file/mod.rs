@@ -742,14 +742,14 @@ pub fn read(path: &str) -> Result<(SceneFile, Vec<Problem>), String> {
 /// file read once: build the world from them with [`SceneFile::build_objects_with`].
 pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFileTextures), String> {
     refuse_old_ending(path)?;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
+    let text = crate::assets::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
     let (scene_file, mut problems) = parse(&text);
     let mut images = SceneFileTextures::default();
     if !problems.iter().any(|p| p.error) {
         let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
         images = SceneFileTextures::load(&scene_file, dir);
         problems.extend(textures::problems(&scene_file, &images));
-        for ui in scene_file.ui.iter().filter(|u| !dir.join(&u.value).is_file()) {
+        for ui in scene_file.ui.iter().filter(|u| !crate::assets::is_file(dir.join(&u.value))) {
             problems.push(Problem {
                 line: ui.line,
                 kind: "missing_ui",

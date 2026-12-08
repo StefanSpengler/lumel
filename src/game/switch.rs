@@ -294,7 +294,7 @@ pub fn scene_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
     let file = if name.ends_with(".scene") { name.to_string() } else { format!("{name}.scene") };
     let path = tidy(&dir.join(&file));
-    if path.is_file() {
+    if crate::assets::is_file(&path) {
         Ok(path)
     } else {
         Err(format!("there is no scene '{name}' (looked for {})", path.display()))

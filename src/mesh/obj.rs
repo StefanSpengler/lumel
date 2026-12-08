@@ -9,7 +9,7 @@ use crate::math::Vec3;
 
 impl Mesh {
     pub fn load_obj(path: &str) -> Result<Mesh, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {path}: {e}"))?;
+        let text = crate::assets::read_to_string(path).map_err(|e| format!("can't read {path}: {e}"))?;
         Mesh::from_obj(&text).map_err(|e| format!("{path}: {e}"))
     }
 

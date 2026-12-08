@@ -39,7 +39,7 @@ pub fn image_reads() -> usize {
 /// Reads one image file, counted in [`image_reads`].
 pub(super) fn read_image(file: &Path) -> std::io::Result<Vec<u8>> {
     READS.with(|n| n.set(n.get() + 1));
-    std::fs::read(file)
+    crate::assets::read(file)
 }
 
 /// Every image a scene uses, imported, and what each object wears.

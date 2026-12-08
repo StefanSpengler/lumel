@@ -237,7 +237,7 @@ impl Ui {
                         .filter(|f| is_svg(f))
                         .and_then(|f| {
                             let full = dir.join(&f);
-                            let text = std::fs::read_to_string(&full).ok()?;
+                            let text = crate::assets::read_to_string(&full).ok()?;
                             let icon = super::svg::read(&text).ok()?;
                             Some((full.to_string_lossy().into_owned(), std::sync::Arc::new(icon)))
                         }),
@@ -364,7 +364,7 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
     let mut out = Vec::new();
     for cue in &file.sounds {
         for path in &cue.value.files {
-            let (kind, what) = match std::fs::read(dir.join(path)) {
+            let (kind, what) = match crate::assets::read(dir.join(path)) {
                 Err(_) => ("missing_sound", format!("the sound file {path} is not there")),
                 Ok(bytes) => match crate::audio::load_shared(&bytes) {
                     Ok(_) => continue,
@@ -389,7 +389,7 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
     for e in &file.elements {
         for p in &e.props {
             match &p.value {
-                Prop::File(path) if !dir.join(path).is_file() => out.push(Problem {
+                Prop::File(path) if !crate::assets::is_file(dir.join(path)) => out.push(Problem {
                     line: p.line,
                     kind: "missing_image",
                     what: format!("the image {path} is not there, so '{}' draws as its color", e.path),
@@ -397,7 +397,7 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
                     error: false,
                 }),
                 Prop::File(path) if is_svg(path) => {
-                    let text = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+                    let text = crate::assets::read_to_string(dir.join(path)).unwrap_or_default();
                     if let Err((line, why)) = super::svg::read(&text) {
                         out.push(Problem {
                             line: p.line,
@@ -421,14 +421,17 @@ pub(super) fn file_problems(file: &UiFile, dir: &Path) -> Vec<Problem> {
                     fix: "save it as a .png at most 2048 pixels on a side".into(),
                     error: false,
                 }),
-                Prop::Press(Action::Scene(path)) | Prop::Back(Action::Scene(path)) if !dir.join(path).is_file() => out
-                    .push(Problem {
+                Prop::Press(Action::Scene(path)) | Prop::Back(Action::Scene(path))
+                    if !crate::assets::is_file(dir.join(path)) =>
+                {
+                    out.push(Problem {
                         line: p.line,
                         kind: "missing_scene",
                         what: format!("the scene {path} is not there"),
                         fix: "put the scene file there (relative to this UI file) or fix the path".into(),
                         error: true,
-                    }),
+                    })
+                }
                 _ => {}
             }
         }
@@ -450,7 +453,7 @@ pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::s
     let mut sounds = std::collections::BTreeSet::new();
     for path in paths {
         let full = dir.join(path);
-        let bytes = std::fs::read(&full).ok();
+        let bytes = crate::assets::read(&full).ok();
         hash = fnv1a_more(hash, format!("\nui {path}\n").as_bytes());
         hash = fnv1a_more(hash, bytes.as_deref().unwrap_or(b"missing"));
         let text = bytes.and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
@@ -473,16 +476,16 @@ pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::s
     }
     for (name, file) in fonts {
         hash = fnv1a_more(hash, format!("\nfont {name}\n").as_bytes());
-        hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
+        hash = fnv1a_more(hash, crate::assets::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     for (name, file) in sounds {
         hash = fnv1a_more(hash, format!("\nsound {name}\n").as_bytes());
-        hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
+        hash = fnv1a_more(hash, crate::assets::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     // The scene files a `scene FILE` action switches to (their own files, not what they name).
     for (name, file) in scenes {
         hash = fnv1a_more(hash, format!("\nscene {name}\n").as_bytes());
-        hash = fnv1a_more(hash, std::fs::read(&file).ok().as_deref().unwrap_or(b"missing"));
+        hash = fnv1a_more(hash, crate::assets::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     hash
 }

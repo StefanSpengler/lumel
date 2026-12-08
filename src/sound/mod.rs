@@ -282,7 +282,7 @@ impl GameSound {
 
     /// The sound in a file, or why it won't read.
     fn decode(path: &Path) -> Result<Sound, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let bytes = crate::assets::read(path).map_err(|e| e.to_string())?;
         crate::audio::load_shared(&bytes)
     }
 

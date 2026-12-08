@@ -65,7 +65,7 @@ impl PartialEq for Font {
 impl Font {
     /// Reads a font file from disk.
     pub fn load(path: &str) -> Result<Font, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("can't read font {path}: {e}"))?;
+        let bytes = crate::assets::read(path).map_err(|e| format!("can't read font {path}: {e}"))?;
         Font::parse(&bytes).map_err(|e| format!("{path}: {e}"))
     }
 

@@ -9,7 +9,6 @@
 use super::fields::{list, needed_index, needed_uint, string, uint};
 use super::json::Json;
 use std::borrow::Cow;
-use std::io::Read;
 use std::path::Path;
 
 /// The largest buffer or external image read, in bytes.
@@ -121,9 +120,7 @@ pub fn uri_bytes(uri: &str, dir: Option<&Path>, path: &str, limit: u64) -> Resul
         dir.ok_or(format!("{path}.uri: '{uri}' is a separate file, which a .glb read from memory can't reach"))?;
     let file = dir.join(&name);
     let cant = |e: std::io::Error| format!("{path}.uri: can't read {}: {e}", file.display());
-    let mut out = Vec::new();
-    std::fs::File::open(&file).map_err(cant)?.take(limit.min(MAX_BUFFER)).read_to_end(&mut out).map_err(cant)?;
-    Ok(out)
+    crate::assets::read_at_most(&file, limit.min(MAX_BUFFER)).map_err(cant)
 }
 
 /// RFC 3986 percent-decoding of a URI path (`%20` is a space).
