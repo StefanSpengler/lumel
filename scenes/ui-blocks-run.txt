@@ -11,7 +11,8 @@ expect hidden menu
 expect value picked "2"
 
 # A row of the list sets the value its press line names.
-click sheet/media/list/row@3
+click sheet/media/g4/list/row@3
+press release
 wait 1
 expect value picked "3"
 
@@ -19,12 +20,12 @@ expect value picked "3"
 mouse 960 630
 wheel -1
 wait 1
-click sheet/media/list/row@6
+click sheet/media/g4/list/row@6
 wait 1
 expect value picked "6"
 
 # The text field: select all, type over it, delete a word, undo, Enter.
-click sheet/acts/name
+click sheet/acts/b4/name
 press release
 wait 1
 edit select-all
@@ -40,7 +41,7 @@ wait 1
 expect value player "Grace Hopper"
 
 # A click on the pad runs its on click line.
-click sheet/acts/pad
+click sheet/acts/b5/pad
 wait 1
 expect visible menu
 press escape
@@ -48,19 +49,19 @@ wait 1
 expect hidden menu
 
 # Down on the pad, then moved with the button held: on drag hides the popup again.
-mouse 1312 646
+mouse 1308 623
 wait 1
 press click
 wait 1
 expect visible menu
-mouse 1372 658
+mouse 1368 635
 wait 1
 expect hidden menu
 press release
 wait 1
 
 # A right-click opens it; its own button closes it.
-mouse 1312 646
+mouse 1308 623
 wait 1
 press right-click
 wait 1
