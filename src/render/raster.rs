@@ -8,10 +8,13 @@
 //! goes to exactly one of them. So no pixel is drawn twice or left as a hole.
 //! Wide triangles only visit the columns inside them on each row (`edges`).
 //! Textured triangles also need each pixel's screen derivatives (`textured`).
+//! Shadow maps keep slimmer triangles and fill depth only (`depth`).
 
+mod depth;
 mod edges;
 mod textured;
 
+pub use depth::{fill_depth, DepthTriangle};
 pub use edges::EdgeFn;
 pub use textured::{blend_textured, fill_textured, TexLane};
 
@@ -69,7 +72,9 @@ pub fn fill<P>(band: &mut Band<P>, t: &ScreenTriangle, mut shade: impl FnMut(&Fr
 }
 
 /// Like [`fill`] into a depth-only band (a shadow map), writing only the
-/// texels a shadow of `cells` of 9 covers (`translucent::covers`).
+/// texels a shadow of `cells` of 9 covers (`translucent::covers`). Shadow
+/// maps use [`fill_depth`]; this is what its test checks it against.
+#[cfg(test)]
 pub fn fill_cells<P>(band: &mut Band<P>, t: &ScreenTriangle, cells: u8) -> usize {
     let (rows, keep) = ((band.y0, band.y1, band.width), Some(cells));
     walk(band.depth, rows, t, Pass { frags: false, write_depth: true, keep }, |_, _| {})
@@ -172,7 +177,8 @@ fn walk(
         let row = (py - band_y0) * width;
         let rows = [e0.row_part(fy), e1.row_part(fy), e2.row_part(fy)];
         // Narrow triangles just test every pixel of the box; finding the span costs more there.
-        let (x_start, x_end) = if t.x1 - t.x0 > NARROW { row_span(t, &rows, fy) } else { (t.x0, t.x1) };
+        let (x_start, x_end) =
+            if t.x1 - t.x0 > NARROW { row_span((t.x0, t.x1), &t.edges, &rows, fy) } else { (t.x0, t.x1) };
         for px in x_start..x_end {
             // Each edge is evaluated directly (not stepped along the row), so no error builds up.
             let fx = px as f32 + 0.5;

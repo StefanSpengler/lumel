@@ -16,7 +16,6 @@ use super::parallel::{self, rows_per_band};
 use super::raster;
 use super::target::split_bands;
 use crate::math::{floor, Mat4, Vec3, Vec4};
-use crate::scene::SHADOW_CELLS;
 
 /// Texels a widened filter reads along each side, at most.
 const WIDE_TAPS: usize = (BOX + MAX_WIDEN) as usize + 1;
@@ -35,11 +34,13 @@ pub struct ShadowMap {
 impl ShadowMap {
     pub fn new(size: usize) -> Self {
         assert!(size > 0, "shadow map size must be positive");
+        let mut geometry = TriangleList::default();
+        geometry.depth_only = true;
         Self {
             size,
             depth: vec![f32::INFINITY; size * size],
             light_vp: Mat4::IDENTITY,
-            geometry: TriangleList::default(),
+            geometry,
             dirty: vec![(0, 0); size],
         }
     }
@@ -63,7 +64,7 @@ impl ShadowMap {
         let (size, rows) = (self.size, rows_per_band(self.size, threads));
         self.geometry.sort(size, rows);
         let geometry = &self.geometry;
-        let bands = split_bands(size, size, None, &mut self.depth, threads);
+        let bands = split_bands::<u32>(size, size, None, &mut self.depth, threads);
         let dirty = self.dirty.chunks_mut(rows);
         parallel::run_each(bands.into_iter().zip(dirty).collect(), threads, |(mut band, dirty)| {
             // Only the columns the last build drew into need clearing; the rest is still empty.
@@ -71,14 +72,11 @@ impl ShadowMap {
                 row[span.0..span.1].fill(f32::INFINITY);
                 *span = (size, 0);
             }
-            for (_, t, _) in geometry.in_band(band.y0) {
-                let drawn = match cells(t.object) {
-                    SHADOW_CELLS => raster::fill(&mut band, t, |_| 0),
-                    some => raster::fill_cells(&mut band, t, some),
-                };
-                if drawn > 0 {
-                    for span in &mut dirty[t.y0.max(band.y0) - band.y0..t.y1.min(band.y1) - band.y0] {
-                        *span = (span.0.min(t.x0), span.1.max(t.x1));
+            for t in geometry.in_band_depth(band.y0) {
+                if raster::fill_depth(&mut band, t, cells(t.object as usize)) > 0 {
+                    let (x0, x1, y0, y1) = (t.x0 as usize, t.x1 as usize, t.y0 as usize, t.y1 as usize);
+                    for span in &mut dirty[y0.max(band.y0) - band.y0..y1.min(band.y1) - band.y0] {
+                        *span = (span.0.min(x0), span.1.max(x1));
                     }
                 }
             }

@@ -22,9 +22,9 @@ mod tests;
 pub use setup::{setup_triangle, ClipVertex, Cull};
 
 use super::parallel;
-use super::raster::ScreenTriangle;
+use super::raster::{DepthTriangle, ScreenTriangle};
 use super::target::Bins;
-use crate::math::{Mat4, Vec4};
+use crate::math::{Mat4, Vec3, Vec4};
 use crate::mesh::Mesh;
 use crate::scene::{Object, Scene};
 use std::ops::Range;
@@ -41,6 +41,7 @@ struct Setup {
     size: (usize, usize),
     cull: Cull,
     with_uvs: bool,
+    depth_only: bool,
 }
 
 /// One run of the pass's triangles in draw order, made by one task.
@@ -49,9 +50,13 @@ struct Part {
     triangles: Vec<ScreenTriangle>,
     /// As `TriangleList::uvs` describes, for this part's triangles.
     uvs: Vec<[[f32; 2]; 3]>,
+    /// Its triangles instead of `triangles` when only depth is drawn.
+    depth: Vec<DepthTriangle>,
     bins: Bins,
     /// Reused per mesh to avoid allocating every frame.
     scratch: Vec<ClipVertex>,
+    /// The one or two triangles one setup made, on their way into `depth`.
+    held: Vec<ScreenTriangle>,
     /// The list index of its first triangle.
     first: usize,
 }
@@ -63,6 +68,11 @@ pub struct TriangleList {
     /// whose object shows an image, then there is one per triangle (zeros
     /// for the rest), in the order of `ScreenTriangle::v`.
     pub with_uvs: bool,
+    /// Only depth is drawn (shadow maps): the vertex stage works out clip
+    /// positions only, and triangles are kept as slim [`DepthTriangle`]s
+    /// ([`TriangleList::in_band_depth`]). Depth and coverage come out the
+    /// same bits either way.
+    pub depth_only: bool,
     /// Threads [`TriangleList::add_where`] and [`TriangleList::sort`] use.
     pub threads: usize,
     view_proj: Mat4,
@@ -76,7 +86,8 @@ pub struct TriangleList {
 impl Default for TriangleList {
     fn default() -> Self {
         let (view_proj, size, cull) = (Mat4::IDENTITY, (0, 0), Cull::Back);
-        TriangleList { with_uvs: false, threads: 1, view_proj, size, cull, parts: Vec::new(), used: 0 }
+        let parts = Vec::new();
+        TriangleList { with_uvs: false, depth_only: false, threads: 1, view_proj, size, cull, parts, used: 0 }
     }
 }
 
@@ -98,7 +109,8 @@ impl TriangleList {
 
     fn setup(&self) -> Setup {
         debug_assert!(self.used > 0 && self.size.0 > 0 && self.size.1 > 0, "call begin() before adding meshes");
-        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs: self.with_uvs }
+        let (with_uvs, depth_only) = (self.with_uvs, self.depth_only);
+        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs, depth_only }
     }
 
     /// Adds object `index` of `scene` placed by `model`, with its UVs if it shows an image by them.
@@ -144,16 +156,16 @@ impl TriangleList {
                 part.add_object(&setup, scene, &models[i], i);
             }
         });
-        let mut first = self.parts[from - 1].first + self.parts[from - 1].triangles.len();
+        let mut first = self.parts[from - 1].first + self.parts[from - 1].len();
         for part in &mut self.parts[from..self.used] {
             part.first = first;
-            first += part.triangles.len();
+            first += part.len();
         }
     }
 
     /// How many triangles the list holds.
     pub fn len(&self) -> usize {
-        self.parts[..self.used].last().map_or(0, |p| p.first + p.triangles.len())
+        self.parts[..self.used].last().map_or(0, |p| p.first + p.len())
     }
 
     /// Every triangle, in draw order.
@@ -164,7 +176,15 @@ impl TriangleList {
     /// Sorts the triangles into bands of `rows` rows of an image `height` rows tall.
     pub fn sort(&mut self, height: usize, rows: usize) {
         let parts: Vec<&mut Part> = self.parts[..self.used].iter_mut().collect();
-        parallel::run_each(parts, self.threads.max(1), |p| p.bins.sort(&p.triangles, height, rows));
+        parallel::run_each(parts, self.threads.max(1), |p| match p.depth.is_empty() {
+            true => p.bins.sort(&p.triangles, height, rows),
+            false => p.bins.sort(&p.depth, height, rows),
+        });
+    }
+
+    /// [`TriangleList::in_band`] for a depth-only list.
+    pub fn in_band_depth(&self, y0: usize) -> impl Iterator<Item = &DepthTriangle> {
+        self.parts[..self.used].iter().flat_map(move |p| p.bins.of_row(y0).iter().map(move |&i| &p.depth[i as usize]))
     }
 
     /// The triangles that may reach the band starting at row `y0`, in draw
@@ -172,7 +192,10 @@ impl TriangleList {
     /// corner UVs if its part keeps any.
     pub fn in_band(&self, y0: usize) -> impl Iterator<Item = (usize, &ScreenTriangle, Option<&[[f32; 2]; 3]>)> {
         self.parts[..self.used].iter().flat_map(move |p| {
-            p.bins.of_row(y0).iter().map(move |&i| (p.first + i as usize, &p.triangles[i as usize], p.uvs.get(i as usize)))
+            p.bins
+                .of_row(y0)
+                .iter()
+                .map(move |&i| (p.first + i as usize, &p.triangles[i as usize], p.uvs.get(i as usize)))
         })
     }
 }
@@ -183,7 +206,8 @@ impl TriangleList {
 fn runs(picked: &[usize], count: impl Fn(usize) -> usize, threads: usize) -> Vec<Range<usize>> {
     let total: usize = picked.iter().map(|&i| count(i)).sum();
     if threads == 1 || total < 2 * MIN_RUN {
-        return vec![0..picked.len()];
+        let all = 0..picked.len();
+        return vec![all];
     }
     let goal = total.div_ceil(threads * RUNS_PER_THREAD).max(MIN_RUN);
     let (mut runs, mut start, mut sum) = (Vec::new(), 0, 0);
@@ -205,7 +229,12 @@ impl Part {
     fn clear(&mut self, first: usize) {
         self.triangles.clear();
         self.uvs.clear();
+        self.depth.clear();
         self.first = first;
+    }
+
+    fn len(&self) -> usize {
+        self.triangles.len() + self.depth.len()
     }
 
     fn add_object(&mut self, setup: &Setup, scene: &Scene, model: &Mat4, index: usize) {
@@ -229,6 +258,15 @@ impl Part {
 
     fn add_mesh(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize) {
         self.fill_scratch(setup, mesh, model);
+        if setup.depth_only {
+            for t in &mesh.triangles {
+                let corners = t.map(|i| self.scratch[i as usize]);
+                setup_triangle(&corners, setup.size, setup.cull, object, &mut self.held);
+                self.depth.extend(self.held.iter().map(DepthTriangle::from));
+                self.held.clear();
+            }
+            return;
+        }
         for t in &mesh.triangles {
             let corners = t.map(|i| self.scratch[i as usize]);
             setup_triangle(&corners, setup.size, setup.cull, object, &mut self.triangles);
@@ -240,8 +278,14 @@ impl Part {
 
     fn fill_scratch(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4) {
         let mvp = setup.view_proj * *model;
-        let normal_matrix = model.normal_matrix();
         self.scratch.clear();
+        if setup.depth_only {
+            let (world, normal) = (Vec3::ZERO, Vec3::ZERO);
+            let clip = |v: &crate::mesh::Vertex| ClipVertex { clip: mvp.transform(Vec4::point(v.pos)), world, normal };
+            self.scratch.extend(mesh.vertices.iter().map(clip));
+            return;
+        }
+        let normal_matrix = model.normal_matrix();
         self.scratch.extend(mesh.vertices.iter().map(|v| ClipVertex {
             clip: mvp.transform(Vec4::point(v.pos)),
             world: model.transform_point(v.pos),

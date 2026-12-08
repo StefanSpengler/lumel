@@ -4,7 +4,7 @@
 //! single buffer), so no locks are needed.
 
 use super::parallel::rows_per_band;
-use super::raster::ScreenTriangle;
+use super::raster::{DepthTriangle, ScreenTriangle};
 
 pub struct Framebuffer {
     pub width: usize,
@@ -88,9 +88,26 @@ pub struct Bins {
     lists: Vec<Vec<u32>>,
 }
 
+/// A triangle's rows `y0..y1` (setup only makes them inside the image).
+pub trait Rows {
+    fn rows(&self) -> (usize, usize);
+}
+
+impl Rows for ScreenTriangle {
+    fn rows(&self) -> (usize, usize) {
+        (self.y0, self.y1)
+    }
+}
+
+impl Rows for DepthTriangle {
+    fn rows(&self) -> (usize, usize) {
+        (self.y0 as usize, self.y1 as usize)
+    }
+}
+
 impl Bins {
     /// Sorts `triangles` into bands of `rows_per_band` rows for an image `height` rows tall.
-    pub fn sort(&mut self, triangles: &[ScreenTriangle], height: usize, rows_per_band: usize) {
+    pub fn sort(&mut self, triangles: &[impl Rows], height: usize, rows_per_band: usize) {
         let bands = height.div_ceil(rows_per_band);
         self.rows_per_band = rows_per_band;
         self.lists.resize_with(bands, Vec::new);
@@ -98,8 +115,8 @@ impl Bins {
             list.clear();
         }
         for (index, t) in triangles.iter().enumerate() {
-            // Setup only makes triangles with rows y0..y1 inside the image.
-            for list in &mut self.lists[t.y0 / rows_per_band..=(t.y1 - 1) / rows_per_band] {
+            let (y0, y1) = t.rows();
+            for list in &mut self.lists[y0 / rows_per_band..=(y1 - 1) / rows_per_band] {
                 list.push(index as u32);
             }
         }

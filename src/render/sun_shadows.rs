@@ -35,7 +35,14 @@ impl Default for SunShadows {
 impl SunShadows {
     /// Draws every zone of `camera`'s view (a picture `aspect` wide) of
     /// `scene` at `time`; `models` holds each object's model matrix then, in `scene.objects` order.
-    pub fn build(&mut self, scene: &Scene, models: &[Mat4], (camera, aspect): (&Camera, f32), time: f32, threads: usize) {
+    pub fn build(
+        &mut self,
+        scene: &Scene,
+        models: &[Mat4],
+        (camera, aspect): (&Camera, f32),
+        time: f32,
+        threads: usize,
+    ) {
         self.draw(scene, models, (camera, aspect), time, threads, Zones::casts);
     }
 

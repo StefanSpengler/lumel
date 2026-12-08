@@ -1,7 +1,7 @@
 //! The inside test for a triangle's edges ([`EdgeFn`]) and, from it, the
 //! exact run of columns of one row that lies inside a triangle ([`row_span`]).
 
-use super::{ScreenTriangle, ScreenVertex};
+use super::ScreenVertex;
 
 /// The inside test for one edge of a triangle. Both triangles that share the
 /// edge store the same start point and direction (whichever endpoint sorts
@@ -62,8 +62,9 @@ impl EdgeFn {
 /// Triangles at most this many pixels wide skip [`row_span`].
 pub(super) const NARROW: usize = 8;
 
-/// The columns of one row inside all three edges of `t`, as `start..end`
-/// (empty if none), given each edge's [`EdgeFn::row_part`] for that row.
+/// The columns of one row inside all three `edges` of a triangle whose box
+/// spans columns `x0..x1`, as `start..end` (empty if none), given each
+/// edge's [`EdgeFn::row_part`] for that row.
 ///
 /// Exact, not an estimate: along a row the raw edge value can only fall as
 /// x grows (`dy` is never negative, and rounding never reverses the order of
@@ -72,9 +73,9 @@ pub(super) const NARROW: usize = 8;
 /// Each run's end is guessed from the edge's line and then corrected by
 /// stepping with the exact per-pixel test, which usually takes one or two steps.
 #[inline]
-pub(super) fn row_span(t: &ScreenTriangle, rows: &[f32; 3], py: f32) -> (usize, usize) {
-    let (mut start, mut end) = (t.x0, t.x1);
-    for (e, &row) in t.edges.iter().zip(rows) {
+pub(super) fn row_span((x0, x1): (usize, usize), edges: &[EdgeFn; 3], rows: &[f32; 3], py: f32) -> (usize, usize) {
+    let (mut start, mut end) = (x0, x1);
+    for (e, &row) in edges.iter().zip(rows) {
         let inside = |px: usize| e.inside(e.raw(row, px as f32 + 0.5));
         if e.dy == 0.0 {
             // A horizontal edge: the same answer for the whole row.

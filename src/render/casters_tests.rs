@@ -55,7 +55,15 @@ fn cameras() -> Vec<Camera> {
 
 /// A point anywhere in `camera`'s view out to `distance`, a third of them on its edges.
 fn point_in_view(camera: &Camera, aspect: f32, distance: f32, rand: &mut impl FnMut() -> f32) -> Vec3 {
-    let edge = |r: f32, k: f32| if k < 0.15 { -1.0 } else if k < 0.3 { 1.0 } else { r * 2.0 - 1.0 };
+    let edge = |r: f32, k: f32| {
+        if k < 0.15 {
+            -1.0
+        } else if k < 0.3 {
+            1.0
+        } else {
+            r * 2.0 - 1.0
+        }
+    };
     let (nx, ny) = (edge(rand(), rand()), edge(rand(), rand()));
     let depth = camera.near + (distance - camera.near) * rand();
     let (w, h) = match camera.projection {
@@ -120,8 +128,7 @@ fn without_the_padding_culling_would_change_lookups() {
 #[test]
 fn a_caster_is_kept_only_while_its_shadow_can_fall_in_view() {
     // The camera at the origin looks down -z; the sun is straight overhead.
-    let mut env = crate::scene::Environment::default();
-    env.sun_dir = Vec3::UP;
+    let env = crate::scene::Environment { sun_dir: Vec3::UP, ..Default::default() };
     let zones = Zones::plan(&env, &Camera::new(Vec3::ZERO), 1.0);
     let last = zones.count - 1;
     let keeps = |at: Vec3| (0..zones.count).any(|i| zones.casts(i, at, 1.0));
@@ -135,7 +142,9 @@ fn a_caster_is_kept_only_while_its_shadow_can_fall_in_view() {
 fn the_sphere_holds_the_object_however_it_turns() {
     let mut scene = Scene::default();
     let cube = scene.add_mesh(Mesh::cube(2.0));
-    scene.add(Object::new(cube, Material::matte(Vec3::ONE)).at(1.0, 2.0, 3.0).scaled(1.0, 3.0, -2.0).spinning(1.0, 2.0, 0.5));
+    scene.add(
+        Object::new(cube, Material::matte(Vec3::ONE)).at(1.0, 2.0, 3.0).scaled(1.0, 3.0, -2.0).spinning(1.0, 2.0, 0.5),
+    );
     scene.add(Object::new(cube, Material::matte(Vec3::ONE)).no_shadow());
     let (center, radius) = sphere(&scene, 0, 0.7).expect("it casts");
     assert_eq!(center, Vec3::new(1.0, 2.0, 3.0));

@@ -146,6 +146,41 @@ fn runs_on_any_thread_count_make_the_same_triangles_in_the_same_order() {
 }
 
 #[test]
+fn depth_only_makes_the_same_depth_and_coverage_without_world_or_normal() {
+    let mut scene = Scene::default();
+    let ball = scene.add_mesh(Mesh::uv_sphere(1.0, 12, 24));
+    for k in 0..30 {
+        let o = Object::new(ball, crate::scene::Material::matte(Vec3::ONE)).at(k as f32 - 15.0, 0.5, -6.0 - k as f32);
+        scene.add(o.scaled(1.0, 2.0, 0.5).spinning(0.4, 1.0, 0.0));
+    }
+    let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(1.3)).collect();
+    let camera = Camera::new(Vec3::new(0.0, 3.0, 5.0));
+    let make = |depth_only: bool| {
+        let mut list = TriangleList { depth_only, threads: 3, ..TriangleList::default() };
+        list.begin(camera.projection(1.5) * camera.view(), 240, 160, Cull::Off);
+        list.add_where(&scene, &models, |_| true);
+        list.sort(160, 10);
+        list
+    };
+    let (full, slim) = (make(false), make(true));
+    // What a depth fill reads, band by band in draw order (floats print so they read back to the same bits).
+    let read = |t: &DepthTriangle| format!("{t:?}");
+    let bands = |list: &TriangleList, slim: bool| {
+        let mut out = Vec::new();
+        for y0 in (0..160).step_by(10) {
+            match slim {
+                true => out.extend(list.in_band_depth(y0).map(read)),
+                false => out.extend(list.in_band(y0).map(|(_, t, _)| read(&DepthTriangle::from(t)))),
+            }
+        }
+        out
+    };
+    let (a, b) = (bands(&full, false), bands(&slim, true));
+    assert!(a.len() > 1000 && a == b, "{} triangles", a.len());
+    assert_eq!((slim.len(), slim.iter().count()), (full.len(), 0), "kept slim only");
+}
+
+#[test]
 fn runs_cover_the_order_once_with_whole_objects() {
     let picked: Vec<usize> = (0..50).collect();
     let count = |i: usize| 1000 + i * 37;
@@ -156,5 +191,6 @@ fn runs_cover_the_order_once_with_whole_objects() {
         assert!(r.windows(2).all(|p| p[0].end == p[1].start && p[0].start < p[0].end));
         assert_eq!(r.len() == 1, threads == 1, "{threads} threads: {} runs", r.len());
     }
-    assert_eq!(runs(&[0, 1], |_| 10, 16), [0..2], "too little work to split");
+    let all = 0..2;
+    assert_eq!(runs(&[0, 1], |_| 10, 16), vec![all], "too little work to split");
 }
