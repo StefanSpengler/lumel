@@ -6,7 +6,7 @@
 # fire, so the flames show sorted through it.
 # Try: lumel play scenes/particles-run.txt --film film.png
 lumel scene 1
-start 13 1.6 13 0 0
+start 0 3.2 10 look 0 1.6 0
 sun-angle 200 12
 sun-color 1 0.62 0.4
 sun-brightness 0.7
@@ -18,9 +18,7 @@ timer strike 1.5 repeat
 on timer strike set object anvil particles burst
 
 camera view
-  mode fixed
-  at 0 3.2 10
-  look 0 1.6 0
+  mode first-person
   fov 50
 
 object campfire
