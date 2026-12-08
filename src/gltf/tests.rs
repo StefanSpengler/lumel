@@ -1,0 +1,286 @@
+//! Models written in code (`writer.rs`) read back: a textured cube from a
+//! .glb and a .gltf, a node tree with turns and sizes, several materials,
+//! interleaved and normalized data, missing normals, sparse accessors,
+//! strips and fans, mirroring, both sides, and the errors that name where.
+
+use super::writer::{cube, f32_bytes, Writer};
+use super::*;
+use crate::math::Vec3;
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() < 1e-5
+}
+
+/// One triangle facing +Z, as a primitive with `material`.
+fn triangle(w: &mut Writer, material: Option<usize>) -> String {
+    let pos = w.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], "VEC3");
+    let material = material.map_or(String::new(), |m| format!(r#","material":{m}"#));
+    format!(r#"{{"attributes":{{"POSITION":{pos}}}{material}}}"#)
+}
+
+/// A textured cube: positions, normals, UVs, u16 indices, a PNG in the buffer.
+pub fn textured_cube() -> Writer {
+    let mut w = Writer::default();
+    let (p, n, uv, idx) = cube();
+    let (p, n, uv, idx) = (w.floats(&p, "VEC3"), w.floats(&n, "VEC3"), w.floats(&uv, "VEC2"), w.indices(&idx));
+    let texels: Vec<[u8; 4]> =
+        (0..16).map(|i| if (i % 4 + i / 4) % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+    let texture = w.png_texture(&crate::png::encode_rgba(4, 4, &texels));
+    let material = w.material(&format!(
+        r#""pbrMetallicRoughness":{{"baseColorTexture":{{"index":{texture}}},"metallicFactor":0}}"#
+    ));
+    let prim = format!(
+        r#"{{"attributes":{{"POSITION":{p},"NORMAL":{n},"TEXCOORD_0":{uv}}},"indices":{idx},"material":{material}}}"#
+    );
+    let mesh = w.mesh(&[prim]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    w
+}
+
+#[test]
+fn a_textured_cube_reads_the_same_from_glb_and_gltf() {
+    let w = textured_cube();
+    let (a, b) = (read(&w.glb(), None).unwrap(), read(&w.gltf_embedded(), None).unwrap());
+    for model in [&a, &b] {
+        assert_eq!(model.parts.len(), 1);
+        let mesh = &model.parts[0].mesh;
+        assert_eq!((mesh.vertices.len(), mesh.triangles.len(), mesh.uvs.len()), (24, 12, 24));
+        assert!(mesh.inward_triangles().is_empty(), "faces stay counter-clockwise from outside");
+        let b = mesh.bounds().unwrap();
+        assert!(close(b.min, Vec3::splat(-0.5)) && close(b.max, Vec3::splat(0.5)), "real size: 1 m, not refitted");
+        let look = model.looks[model.parts[0].look];
+        assert_eq!(look.image, Some((0, 0)));
+        assert_eq!(model.images[0].texture.as_ref().unwrap().mips[0].texels[0], [255, 0, 0, 255]);
+        assert!(model.notes.is_empty(), "{:?}", model.notes);
+    }
+    assert_eq!(a.parts[0].mesh.vertices, b.parts[0].mesh.vertices);
+}
+
+#[test]
+fn node_trees_place_turn_and_size_their_meshes() {
+    let mut w = Writer::default();
+    let tri = triangle(&mut w, None);
+    let mesh = w.mesh(&[tri]);
+    // Child: moved 1 along x, inside a parent turned 90 degrees about y and doubled.
+    let child = w.node(&format!(r#""mesh":{mesh},"translation":[1,0,0]"#));
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let parent = w.node(&format!(r#""children":[{child}],"rotation":[0,{h},0,{h}],"scale":[2,2,2]"#));
+    // The same mesh again under a column-major matrix moving it 5 up.
+    let moved = w.node(&format!(r#""mesh":{mesh},"matrix":[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,5,0,1]"#));
+    w.roots = vec![parent, moved];
+    let model = read(&w.glb(), None).unwrap();
+    let v = &model.parts[0].mesh.vertices;
+    assert_eq!(v.len(), 6, "two instances of three corners");
+    // (0,0,0) -> moved to (1,0,0), doubled to (2,0,0), turned +90 about y: x goes to -z.
+    assert!(close(v[0].pos, Vec3::new(0.0, 0.0, -2.0)), "{:?}", v[0].pos);
+    assert!(close(v[1].pos, Vec3::new(0.0, 0.0, -4.0)), "{:?}", v[1].pos);
+    assert!(close(v[0].normal, Vec3::new(1.0, 0.0, 0.0)), "the +z face turned to +x: {:?}", v[0].normal);
+    assert!(close(v[5].pos, Vec3::new(0.0, 6.0, 0.0)), "{:?}", v[5].pos);
+}
+
+#[test]
+fn materials_become_parts_and_map_to_lumel_highlights() {
+    let mut w = Writer::default();
+    let red =
+        w.material(r#""pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0,"roughnessFactor":0.2}"#);
+    let blue =
+        w.material(r#""pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1],"roughnessFactor":1},"doubleSided":true"#);
+    let prims = [
+        triangle(&mut w, Some(red)),
+        triangle(&mut w, Some(blue)),
+        triangle(&mut w, Some(red)),
+        triangle(&mut w, None),
+    ];
+    let mesh = w.mesh(&prims);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    let model = read(&w.glb(), None).unwrap();
+    let looks: Vec<usize> = model.parts.iter().map(|p| p.look).collect();
+    assert_eq!(looks, [0, 1, 2], "red, blue, then the default material; red's two primitives share a part");
+    assert_eq!(model.parts[0].mesh.triangles.len(), 2);
+    assert_eq!(model.parts[1].mesh.triangles.len(), 2, "double-sided: a back copy");
+    assert!(model.parts[1].mesh.inward_triangles().is_empty(), "the back copy's normals face its way");
+    assert_eq!(model.looks[2], looks::DEFAULT_LOOK);
+    let (strength, power, mirror) = model.looks[0].highlight();
+    assert!((power - 1248.0).abs() < 1.0 && (strength - 0.04 * 1256.0 / 8.0).abs() < 1e-3, "{strength} {power}");
+    assert!(mirror > 0.0 && mirror < 0.04, "smooth plastic mirrors the sky a little: {mirror}");
+    let rough_metal = Look { metallic: 1.0, roughness: 1.0, ..looks::DEFAULT_LOOK }.highlight();
+    assert_eq!((rough_metal.1, rough_metal.2), (1.0, 0.0), "a rough metal has a broad highlight and no mirror");
+}
+
+#[test]
+fn interleaved_views_and_normalized_uvs_read_right() {
+    let mut w = Writer::default();
+    // Position (12 bytes), normal (12), UV as two normalized u16 (4) and padding (4): stride 32.
+    let mut bytes = Vec::new();
+    for (p, uv) in [([0.0f32, 0.0, 0.0], [0u16, 65535]), ([1.0, 0.0, 0.0], [65535, 65535]), ([0.0, 1.0, 0.0], [0, 0])] {
+        bytes.extend(f32_bytes(&p));
+        bytes.extend(f32_bytes(&[0.0, 0.0, 1.0]));
+        bytes.extend(uv.iter().flat_map(|v| v.to_le_bytes()));
+        bytes.extend([0; 4]);
+    }
+    let view = w.view(&bytes, Some(32));
+    let pos = w.accessor(&format!(r#""bufferView":{view},"componentType":5126,"count":3,"type":"VEC3""#));
+    let nrm =
+        w.accessor(&format!(r#""bufferView":{view},"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3""#));
+    let uv = w.accessor(&format!(
+        r#""bufferView":{view},"byteOffset":24,"componentType":5123,"normalized":true,"count":3,"type":"VEC2""#
+    ));
+    let png = crate::png::encode_rgba(1, 1, &[[9, 9, 9, 255]]);
+    let texture = w.png_texture(&png);
+    let material = w.material(&format!(r#""pbrMetallicRoughness":{{"baseColorTexture":{{"index":{texture}}}}}"#));
+    let mesh = w.mesh(&[format!(
+        r#"{{"attributes":{{"POSITION":{pos},"NORMAL":{nrm},"TEXCOORD_0":{uv}}},"material":{material}}}"#
+    )]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    let mesh = &read(&w.glb(), None).unwrap().parts[0].mesh;
+    assert_eq!(mesh.uvs, [[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]);
+    assert!(
+        close(mesh.vertices[1].pos, Vec3::new(1.0, 0.0, 0.0))
+            && close(mesh.vertices[2].normal, Vec3::new(0.0, 0.0, 1.0))
+    );
+}
+
+#[test]
+fn missing_normals_become_flat_ones() {
+    let mut w = Writer::default();
+    let tri = triangle(&mut w, None);
+    let mesh = w.mesh(&[tri]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    let model = read(&w.glb(), None).unwrap();
+    assert_eq!(model.flat_normals, 1);
+    assert!(model.parts[0].mesh.vertices.iter().all(|v| close(v.normal, Vec3::new(0.0, 0.0, 1.0))));
+}
+
+#[test]
+fn sparse_accessors_replace_their_listed_elements() {
+    let mut w = Writer::default();
+    let base = w.view(&f32_bytes(&[0.0, 0.0, 0.0, 9.0, 9.0, 9.0, 0.0, 1.0, 0.0]), None);
+    let which = w.view(&1u16.to_le_bytes(), None);
+    let values = w.view(&f32_bytes(&[1.0, 0.0, 0.0]), None);
+    let sparse = format!(
+        r#""bufferView":{base},"componentType":5126,"count":3,"type":"VEC3","sparse":{{"count":1,"indices":{{"bufferView":{which},"componentType":5123}},"values":{{"bufferView":{values}}}}}"#
+    );
+    let pos = w.accessor(&sparse);
+    let mesh = w.mesh(&[format!(r#"{{"attributes":{{"POSITION":{pos}}}}}"#)]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    let mesh = &read(&w.glb(), None).unwrap().parts[0].mesh;
+    assert!(close(mesh.vertices[1].pos, Vec3::new(1.0, 0.0, 0.0)), "{:?}", mesh.vertices[1].pos);
+}
+
+#[test]
+fn strips_fans_and_mirrors_keep_faces_outward() {
+    for mode in [5, 6] {
+        let mut w = Writer::default();
+        let pos = w.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0], "VEC3");
+        let corners: Vec<u16> = if mode == 5 { vec![0, 1, 2, 3] } else { vec![0, 1, 3, 2] };
+        let idx = w.indices(&corners);
+        let mesh = w.mesh(&[format!(r#"{{"attributes":{{"POSITION":{pos}}},"indices":{idx},"mode":{mode}}}"#)]);
+        w.roots = vec![w.node(&format!(r#""mesh":{mesh},"scale":[-1,1,1]"#))];
+        let mesh = &read(&w.glb(), None).unwrap().parts[0].mesh;
+        assert_eq!(mesh.triangles.len(), 2, "mode {mode}");
+        for t in &mesh.triangles {
+            let p = t.map(|i| mesh.vertices[i as usize].pos);
+            let facing = (p[1] - p[0]).cross(p[2] - p[0]);
+            assert!(facing.z > 0.0, "mode {mode}: mirrored in x, still facing +z (winding reversed)");
+        }
+    }
+}
+
+#[test]
+fn notes_say_what_was_read_past() {
+    let mut w = textured_cube();
+    w.materials[0] = r#"{"normalTexture":{"index":0},"emissiveFactor":[1,0,0],"alphaMode":"BLEND"}"#.into();
+    w.samplers.push(r#"{"wrapS":33071}"#.into());
+    w.textures[0] = r#"{"source":0,"sampler":0}"#.into();
+    w.extra.push(r#""animations":[{"channels":[],"samplers":[]}],"extensionsUsed":["KHR_materials_clearcoat"]"#.into());
+    let notes = read(&w.glb(), None).unwrap().notes;
+    for wanted in ["normal maps", "emissive light", "see-through", "extension KHR_materials_clearcoat", "animations"] {
+        assert!(notes.iter().any(|n| n.contains(wanted)), "{wanted} in {notes:?}");
+    }
+    let mut w = textured_cube();
+    w.materials[0] = r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}"#.into();
+    w.samplers.push(r#"{"wrapS":33071}"#.into());
+    w.textures[0] = r#"{"source":0,"sampler":0}"#.into();
+    assert!(read(&w.glb(), None).unwrap().notes[0].contains("samplers"));
+}
+
+#[test]
+fn errors_name_the_json_path() {
+    let cases: [(&str, &str, &str); 7] = [
+        (
+            "accessors",
+            r#"{"bufferView":0,"componentType":5126,"count":99,"type":"VEC3"}"#,
+            "accessors[0]: 99 elements from byte 0 don't fit",
+        ),
+        (
+            "accessors",
+            r#"{"bufferView":0,"componentType":5125,"normalized":true,"count":1,"type":"VEC3"}"#,
+            "normalized: can't be true",
+        ),
+        (
+            "accessors",
+            r#"{"bufferView":0,"componentType":5126,"count":1,"type":"MAT4"}"#,
+            "type: is MAT4, here it must be VEC3",
+        ),
+        ("accessors", r#"{"bufferView":0,"componentType":5126,"count":0,"type":"VEC3"}"#, "count: 0 must be from 1"),
+        (
+            "meshes",
+            r#"{"primitives":[{"attributes":{"POSITION":0},"mode":1}]}"#,
+            "primitives[0].mode: 1 draws points or lines",
+        ),
+        (
+            "meshes",
+            r#"{"primitives":[{"attributes":{"POSITION":0},"indices":0}]}"#,
+            "type: is VEC3, here it must be SCALAR",
+        ),
+        ("nodes", r#"{"mesh":0,"rotation":[0,0,0,2]}"#, "rotation: must be a unit quaternion"),
+    ];
+    for (list, item, wanted) in cases {
+        let mut w = Writer::default();
+        let tri = triangle(&mut w, None);
+        let mesh = w.mesh(&[tri]);
+        w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+        match list {
+            "accessors" => w.accessors[0] = item.into(),
+            "meshes" => w.meshes[0] = item.into(),
+            _ => w.nodes[0] = item.into(),
+        }
+        let err = read(&w.glb(), None).unwrap_err();
+        assert!(err.contains(wanted), "{err} (wanted {wanted})");
+    }
+}
+
+#[test]
+fn node_graphs_must_be_trees() {
+    for (nodes, wanted) in [
+        (r#"{"children":[1]},{"children":[0]}"#, "node 0 is a child of another node"),
+        (r#"{"children":[0]}"#, "already has a parent or is this node"),
+        (r#"{"children":[1,1]},{}"#, "node 1 is listed twice"),
+        (r#"{"children":[1]},{}"#, "node 1 is a child of another node"),
+    ] {
+        let json =
+            format!(r#"{{"asset":{{"version":"2.0"}},"nodes":[{nodes}],"scene":0,"scenes":[{{"nodes":[0,1]}}]}}"#);
+        let json = if nodes.contains("[0]}") && !nodes.contains("},{") { json.replace("[0,1]", "[0]") } else { json };
+        let err = read(json.as_bytes(), None).unwrap_err();
+        assert!(err.contains(wanted), "{err} (wanted {wanted})");
+    }
+    let required = r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]}"#;
+    assert!(read(required.as_bytes(), None).unwrap_err().contains("needs KHR_draco_mesh_compression"));
+    assert!(read(br#"{"asset":{"version":"1.0"}}"#, None).unwrap_err().contains("only glTF 2"));
+    assert!(read(br#"{"asset":{"version":"2.0"}}"#, None).unwrap_err().contains("nothing to draw"));
+}
+
+#[test]
+fn a_model_far_past_the_triangle_cap_is_refused_before_it_is_built() {
+    // 2000 nodes each showing a mesh of 3000 triangles is 6 million: over the cap.
+    let mut w = Writer::default();
+    let pos = w.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], "VEC3");
+    let idx = w.view(&vec![0u8; 9000 * 2], None);
+    let idx = w.accessor(&format!(r#""bufferView":{idx},"componentType":5123,"count":9000,"type":"SCALAR""#));
+    let mesh = w.mesh(&[format!(r#"{{"attributes":{{"POSITION":{pos}}},"indices":{idx}}}"#)]);
+    w.roots = (0..2000).map(|_| w.node(&format!(r#""mesh":{mesh}"#))).collect();
+    let started = std::time::Instant::now();
+    let err = read(&w.glb(), None).unwrap_err();
+    assert!(err.contains("has 6000000 triangles, more than the 4000000"), "{err}");
+    assert!(started.elapsed().as_secs_f32() < 5.0);
+}

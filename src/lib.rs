@@ -12,6 +12,9 @@
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
+//! - [`gltf`]   glTF 2.0 models (.gltf, .glb) read by hand: meshes per material,
+//!   node transforms baked in, looks and images
+//! - [`jpeg`]   reading JPEG pictures (baseline), for glTF images
 //! - [`scene`]  what to draw: objects, materials, textures, sun, sky and fog settings
 //! - [`collision`] what solid objects collide as, and the player capsule's
 //!   questions: overlap, sweep, push-out, and finding what is near
@@ -52,11 +55,11 @@
 //! # Imports
 //!
 //! A module may only import modules that come before it in this chain:
-//! `math`, `mesh`, `texture`, `scene`, `collision`, `camera`, `font`, `text`,
+//! `math`, `mesh`, `texture`, `gltf`, `scene`, `collision`, `camera`, `font`, `text`,
 //! `canvas`, `render`, `doctor`, `framing`, `control`, `scene_file`, `game`, `ui`,
-//! `sound`, `demo`, `gpu`, then the binary files. `png`, `compare`, `font`,
+//! `sound`, `demo`, `gpu`, then the binary files. `png`, `jpeg`, `compare`, `font`,
 //! `sys` and `help` import nothing from the crate, except that `texture` also
-//! imports `png`; `text` imports only `font`. `audio` imports only `math`
+//! imports `png` and `gltf` imports `jpeg`; `text` imports only `font`. `audio` imports only `math`
 //! and `help` (and `sys` for its device), so any module may import it
 //! (`scene_file` and `ui` do, for the `sound` line). `script` comes after `control`
 //! and imports only `help` and `control` (key names, the command parser); the
@@ -173,9 +176,11 @@ pub mod doctor;
 pub mod font;
 pub mod framing;
 pub mod game;
+pub mod gltf;
 #[cfg(windows)]
 pub mod gpu;
 pub mod help;
+pub mod jpeg;
 pub mod math;
 pub mod mesh;
 pub mod physics;
