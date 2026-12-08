@@ -18,6 +18,28 @@ pub fn load_scene(c: &mut Ctx, a: &[Value]) -> Result<Value, String> {
     c.host.load_scene(text(a, 0, "load_scene")?).map(|_| Value::Nil)
 }
 
+/// Every `load_scene(...)` call in `source`: its line, and its scene's name
+/// when written as one text (`None`: the name is worked out while the game
+/// runs). What `lumel export` follows to find a game's scenes.
+pub fn scenes_loaded(source: &str) -> Result<Vec<(usize, Option<String>)>, super::Problem> {
+    use super::lexer::Tok;
+    let tokens = super::lexer::lex(source)?;
+    let mut found = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if t.tok != Tok::Name("load_scene".into()) {
+            continue;
+        }
+        // Anything but `load_scene("NAME")` (a joined name, the function passed on) is worked out later.
+        let next: Vec<Option<&Tok>> = (1..4).map(|k| tokens.get(i + k).map(|t| &t.tok)).collect();
+        let name = match next[..] {
+            [Some(Tok::LParen), Some(Tok::Str(name)), Some(Tok::RParen)] => Some(name.clone()),
+            _ => None,
+        };
+        found.push((t.line as usize, name));
+    }
+    Ok(found)
+}
+
 pub fn restart_scene(c: &mut Ctx, _: &[Value]) -> Result<Value, String> {
     c.host.restart_scene().map(|_| Value::Nil)
 }
@@ -115,3 +137,15 @@ pub const HELP: Section = Section {
         line("saves", "saves() -> LIST", "every slot with a save, sorted", "print(saves())"),
     ],
 };
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn named_and_worked_out_scenes_are_told_apart() {
+        let source = "-- load_scene(\"comment\")\nfunction on_start()\n  load_scene(\"rooms/cellar\")\n  \
+                      load_scene(\"a\" .. n)\n  print(\"load_scene(x)\")\nend\nlocal f = load_scene\n";
+        let found = super::scenes_loaded(source).unwrap();
+        assert_eq!(found, [(3, Some("rooms/cellar".to_string())), (4, None), (7, None)]);
+        assert!(super::scenes_loaded("load_scene(\"never closed").is_err());
+    }
+}

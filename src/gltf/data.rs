@@ -104,6 +104,23 @@ pub fn load<'a>(root: &Json, bin: Option<&'a [u8]>, dir: Option<&Path>) -> Resul
     Ok(Data { buffers, views })
 }
 
+/// The separate files a model's buffers and images name (decoded, relative
+/// to the model), in the order the file lists them; `data:` URIs are inside it.
+pub fn files(root: &Json) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for kind in ["buffers", "images"] {
+        for (i, item) in list(root, kind)?.iter().enumerate() {
+            let path = format!("{kind}[{i}]");
+            let Some(uri) = string(item, "uri", &path)?.filter(|u| !u.starts_with("data:")) else { continue };
+            let name = percent_decoded(uri).ok_or(format!("{path}.uri: bad %-escape in '{uri}'"))?;
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The bytes a URI names: a `data:` URI's base64, or the first `limit`
 /// bytes of a file relative to `dir`.
 pub fn uri_bytes(uri: &str, dir: Option<&Path>, path: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -170,6 +187,16 @@ pub fn base64(text: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::super::json::parse;
     use super::*;
+
+    #[test]
+    fn a_models_separate_files_are_listed_once() {
+        let root = parse(
+            br#"{"buffers":[{"byteLength":4,"uri":"a%20b.bin"},{"byteLength":4,"uri":"data:,;base64,AAAA"}],
+                "images":[{"uri":"tex/c.png"},{"uri":"a%20b.bin"},{"bufferView":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(files(&root).unwrap(), ["a b.bin", "tex/c.png"]);
+    }
 
     #[test]
     fn base64_and_percent_escapes_decode() {

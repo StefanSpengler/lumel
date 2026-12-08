@@ -108,6 +108,7 @@ mod tests;
 pub use code::Program;
 pub use compiler::Compiled;
 pub use host::{Host, ObjectId, Schema};
+pub use saving::scenes_loaded;
 pub use types::did_you_mean;
 pub use value::Value;
 pub use vm::{RunError, Script};

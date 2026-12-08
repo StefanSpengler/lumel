@@ -104,6 +104,13 @@ pub fn load(path: &Path) -> Result<Model, String> {
     read(&bytes, Some(path.parent().unwrap_or(Path::new("")))).map_err(|e| format!("{shown}: {e}"))
 }
 
+/// The separate files (.bin, images) the .gltf or .glb in `bytes` reads,
+/// relative to it, as its URIs name them (percent-decoded).
+pub fn files(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let text = if glb::is_glb(bytes) { glb::split(bytes)?.0 } else { bytes };
+    data::files(&json::parse(text)?)
+}
+
 /// Reads a model from the bytes of a .gltf or .glb file; `dir` is where its
 /// other files are (`None`: everything must be inside the bytes).
 pub fn read(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
