@@ -12,6 +12,9 @@
 //! font NAME FILE.ttf                  a font, relative to this file (before the first screen)
 //! sound NAME FILE.wav... [OPTIONS]    a sound cue, as in scene files (before the first screen);
 //!                                     a file's sound names are its own
+//! import FILE.ui                      use that file's fonts and styles too (before the first screen)
+//! style NAME                          a named set of lines (before the first screen); `use NAME`
+//!   LINE...                           puts them on an element, its own lines winning (`styles.rs`)
 //!
 //! screen NAME                         a screen: placed on the picture, shown or hidden as a whole
 //!   anchor POINT [X Y]                top-left top top-right left center right bottom-left bottom
@@ -54,6 +57,9 @@
 //!   scroll on|off   scrollbar R G B [A]   a screen or panel scrolls its children, cut to it
 //!   repeat LIST [N]                   a panel's children once per item of a script list ({item}, {index}, row@K)
 //!   edit NAME                         a button is a one-line text field for the value NAME
+//!   use STYLE                         a style's lines (several: the first named wins a clash)
+//!   hidden on|off                     not shown and takes no room (`hidden {flag}` switches it)
+//!   view on                           a panel the game's picture draws into (`view.rs`)
 //!   any number or on/off line may say {NAME}: a script's value, read each frame (`live.rs`)
 //! ```
 //!
@@ -165,10 +171,12 @@ pub mod shape;
 #[cfg(test)]
 mod sound_tests;
 mod state;
+pub mod styles;
 pub mod svg;
 #[cfg(test)]
 mod tests;
 pub mod text_adapter;
+pub mod view;
 mod write;
 
 pub use build::{across, scene_fingerprint, Ui};
@@ -194,6 +202,10 @@ pub struct UiFile {
     pub fonts: Vec<Placed<FontLine>>,
     /// The `sound` lines: cues this file's buttons and actions play.
     pub sounds: Vec<Placed<crate::audio::CueLine>>,
+    /// The `import FILE.ui` lines: files whose fonts and styles this one uses (`styles.rs`).
+    pub imports: Vec<Placed<String>>,
+    /// The `style NAME` blocks, each an element-like list of lines (its path is its name).
+    pub styles: Vec<Element>,
     /// Every element, screens included, in file order.
     pub elements: Vec<Element>,
     /// Comments after the last line.
@@ -509,20 +521,29 @@ pub enum Prop {
     Repeat(String, u16),
     /// A button is a text field editing the named value NAME (`field.rs`).
     Edit(String),
+    /// The lines of the style NAME go on this element (its own lines win; `styles.rs`).
+    Use(String),
+    /// Not shown, and takes no room (a live line may switch it).
+    Hidden(bool),
+    /// The game's picture (every camera of the frame) draws into this element's box (`view.rs`).
+    View(bool),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 64] = [
+    pub const KEYWORDS: [&'static str; 67] = [
+        "use",
         "anchor",
         "pin",
         "repeat",
         "edit",
+        "view",
         "width",
         "height",
         "min-width",
         "min-height",
         "show-width",
+        "hidden",
         "scale",
         "input",
         "pause",
@@ -647,12 +668,15 @@ impl Prop {
             Prop::Pin(..) => "pin",
             Prop::Repeat(..) => "repeat",
             Prop::Edit(_) => "edit",
+            Prop::Use(_) => "use",
+            Prop::Hidden(_) => "hidden",
+            Prop::View(_) => "view",
         }
     }
 
     /// Lines an element may have several of.
     pub fn repeats(&self) -> bool {
-        matches!(self, Prop::Press(_) | Prop::Back(_) | Prop::Stop(..) | Prop::On(..))
+        matches!(self, Prop::Press(_) | Prop::Back(_) | Prop::Stop(..) | Prop::On(..) | Prop::Use(_))
     }
 
     /// Whether this line and `other` can't both be in one element: the same
@@ -705,6 +729,8 @@ impl Prop {
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
             Prop::Repeat(..) => &[Panel],
             Prop::Edit(_) => &[Button],
+            Prop::Use(_) | Prop::Hidden(_) => &Kind::ALL,
+            Prop::View(_) => &[Panel],
         }
     }
 }
@@ -716,7 +742,10 @@ pub const VALUES: [&str; 5] = ["score", "time", "coins_left", "fps", "text_size"
 /// scenes). `Err` only if the file itself can't be read.
 pub fn read(path: &str) -> Result<(UiFile, Vec<Problem>), String> {
     let text = crate::assets::read_to_string(path).map_err(|e| format!("can't read UI file {path}: {e}"))?;
-    let (file, mut problems) = parse(&text);
+    let (mut file, mut problems) = parse(&text);
+    if !file.imports.is_empty() && !problems.iter().any(|p| p.error) {
+        problems.extend(styles::import(&mut file, dir(path)));
+    }
     if !problems.iter().any(|p| p.error) {
         problems.extend(build::file_problems(&file, dir(path)));
         problems.sort_by_key(|p| p.line);

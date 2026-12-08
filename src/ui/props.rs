@@ -28,6 +28,9 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "scale" => "scale height, scale width, scale fixed or scale dpi",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
+        "use" => "use STYLE (a style block's name)",
+        "hidden" => "hidden on or hidden off (or hidden {NAME})",
+        "view" => "view on or view off",
         "edit" => "edit NAME (a value name: letters, digits and _)",
         "repeat" => "repeat LIST or repeat LIST N (a list value's name; N rows at most, 1 to 500, default 50)",
         "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
@@ -192,6 +195,9 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
             }
             Prop::Edit(name.to_string())
         }
+        "use" => Prop::Use(name(args, keyword)?),
+        "hidden" => Prop::Hidden(on_off()?),
+        "view" => Prop::View(on_off()?),
         "scroll" => Prop::Scroll(on_off()?),
         "scrollbar" => Prop::Scrollbar(color(args, keyword)?),
         "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),

@@ -318,7 +318,8 @@ impl Pass<'_> {
     /// repeat's row, whether its list has that many items now.
     fn shown(&self, i: usize) -> bool {
         let node = self.nodes[i];
-        node.show_width.map_or(true, |[lo, hi]| (lo..=hi).contains(&self.picture_width))
+        !node.hidden
+            && node.show_width.map_or(true, |[lo, hi]| (lo..=hi).contains(&self.picture_width))
             && node.row.as_ref().map_or(true, |(list, k)| super::repeat::count(self.values, list) >= *k)
     }
 

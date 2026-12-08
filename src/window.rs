@@ -464,7 +464,9 @@ pub fn run(
             Some(pane) => lumel::ui::pins(&session.ui, &game, &pane.camera, width as f32 / height.max(1) as f32),
             None => Default::default(),
         };
-        let ui = session.frame((width, height), &Values { fps: fps_now, pins, ..Values::of(&game) });
+        let values = Values { fps: fps_now, pins, ..Values::of(&game) };
+        let ui = session.frame((width, height), &values);
+        let panes = session.fit(panes, (width, height), &values);
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;

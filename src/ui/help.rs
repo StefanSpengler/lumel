@@ -28,6 +28,19 @@ pub const FILE: Section = Section {
             "a sound cue as in scene files, before the first screen; a file's cue names are its own",
             "sound click click.wav bus ui",
         ),
+        line(
+            "import",
+            "import FILE.ui",
+            "before the first screen: that file's fonts and styles are this file's too (a theme in one file)",
+            "import theme.ui",
+        ),
+        line(
+            "style",
+            "style NAME",
+            "before the first screen: a named block of element lines (colors, type, corners, states...) that \
+             elements take with use NAME",
+            "style heading",
+        ),
         line("screen", "screen NAME", "a screen: placed on the picture, shown or hidden as a whole", "screen options"),
         line("panel", "panel SCREEN/.../NAME", "a box that lays out its children", "panel menu/box"),
         line("text", "text SCREEN/.../NAME", "a line of text", "text menu/heading"),
@@ -302,6 +315,26 @@ pub const ELEMENT: Section = Section {
             "repeat crates 20",
         ),
         line(
+            "use",
+            "use STYLE",
+            "any element: the lines of the style block STYLE (this file's or an imported one's) go on it; its own \
+             lines win, and of several use lines the first wins; lines its kind doesn't take are left off",
+            "use heading",
+        ),
+        line(
+            "hidden",
+            "hidden on|off",
+            "any element: not drawn and takes no room; `hidden {flag}` follows a value (0 or off shows it)",
+            "hidden {paused}",
+        ),
+        line(
+            "view",
+            "view on|off",
+            "panel: the game's picture (the live camera and every shown one, in their viewports) draws into this \
+             panel's box instead of the whole picture; the first view shown wins",
+            "view on",
+        ),
+        line(
             "scroll",
             "scroll on|off",
             "screen, panel: its children scroll along its layout, cut to it; the wheel, a drag and the focus move \
@@ -471,7 +504,7 @@ mod tests {
         for l in FILE.lines {
             let text = match l.key {
                 "lumel" => l.example.to_string(),
-                "font" | "sound" => format!("lumel ui 1\n{}\nscreen menu\n", l.example),
+                "font" | "sound" | "import" | "style" => format!("lumel ui 1\n{}\nscreen menu\n", l.example),
                 _ => format!("{HEAD}{}\n", l.example),
             };
             assert!(errors(&text).is_empty(), "{text}: {:?}", errors(&text));
@@ -483,7 +516,9 @@ mod tests {
                 errors(&format!("{HEAD}{} {path}\n{example}\n", kind.name())).is_empty()
             })
         };
-        for l in ELEMENT.lines.iter().chain(VALUES.lines) {
+        let styled = format!("lumel ui 1\nstyle heading\n  size 16\nscreen menu\n  panel menu/p\n    use heading\n");
+        assert!(errors(&styled).is_empty(), "{styled}");
+        for l in ELEMENT.lines.iter().chain(VALUES.lines).filter(|l| l.key != "use") {
             // A gradient and its stops only read together.
             let example = match l.key {
                 "gradient" => format!("{}\nstop 0 0 0 0\nstop 1 1 1 1", l.example),

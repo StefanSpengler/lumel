@@ -112,6 +112,10 @@ pub struct Node {
     pub row: Option<(String, usize)>,
     /// A text field's value name (`edit`).
     pub edit: Option<String>,
+    /// `hidden on`: not shown, no room taken (live lines may switch it).
+    pub hidden: bool,
+    /// `view on`: the game's picture draws into its box (`view.rs`).
+    pub view: bool,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -145,7 +149,8 @@ impl Ui {
     pub fn build(files: &[(String, UiFile)]) -> Ui {
         let mut ui = Ui { files: files.iter().map(|(p, _)| p.clone()).collect(), ..Ui::default() };
         for (number, (path, file)) in files.iter().enumerate() {
-            let file = &*super::repeat::expand(file);
+            let styled = super::styles::expanded(file);
+            let file = &*super::repeat::expand(&styled);
             let dir = super::dir(path).to_path_buf();
             ui.sounds.extend(file.sounds.iter().map(|c| (number, c.value.clone())));
             let first_font = ui.fonts.len();
@@ -277,6 +282,8 @@ impl Ui {
                     repeat: e.get(|p| if let Prop::Repeat(n, k) = p { Some((n.clone(), *k)) } else { None }),
                     row: super::repeat::row_of(up.and_then(|n| n.repeat.as_ref()), &e.path),
                     edit: e.get(|p| if let Prop::Edit(n) = p { Some(n.clone()) } else { None }),
+                    hidden: e.get(|p| if let Prop::Hidden(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    view: e.get(|p| if let Prop::View(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,

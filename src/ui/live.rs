@@ -92,7 +92,8 @@ impl Event {
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 32] = [
+const STATEFUL: [&str; 33] = [
+    "hidden",
     "width",
     "height",
     "min-width",
@@ -289,6 +290,7 @@ pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
         Prop::Ellipsis(on) => node.ellipsis = *on,
         Prop::Selected(on) => node.selected = *on,
         Prop::Disabled(on) => node.disabled = *on,
+        Prop::Hidden(on) => node.hidden = *on,
         Prop::Live(k, args) => {
             if let Some(p) = resolve(k, args, values) {
                 apply(node, &p, values);

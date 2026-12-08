@@ -113,7 +113,8 @@ impl Parser {
         }
         match keyword.as_str() {
             "lumel" => Err(bad("syntax", "the 'lumel ui' header can only be the first line", "remove it")),
-            "font" if self.file.elements.is_empty() => {
+            // Inside a style block, `font NAME` (one word) is the style's font line.
+            "font" if self.file.elements.is_empty() && (self.file.styles.is_empty() || args.len() > 1) => {
                 let [name, path @ ..] = args else {
                     return Err(bad("syntax", "this font line doesn't read", "write it as font NAME FILE.ttf"));
                 };
@@ -127,6 +128,50 @@ impl Parser {
             "sound" if self.file.elements.is_empty() => {
                 let value = crate::audio::read_cue(args)?;
                 self.file.sounds.push(Placed { line, notes, value });
+                Ok(())
+            }
+            "import" if self.file.elements.is_empty() => {
+                if args.is_empty() {
+                    return Err(bad("syntax", "this import line doesn't read", "write it as import FILE.ui"));
+                }
+                self.file.imports.push(Placed { line, notes, value: args.join(" ") });
+                Ok(())
+            }
+            "style" if self.file.elements.is_empty() => {
+                let [name] = args else {
+                    return Err(bad(
+                        "syntax",
+                        "a style needs one name with no spaces",
+                        "write it like 'style heading'",
+                    ));
+                };
+                if name.contains('/') {
+                    return Err(bad("syntax", "a style's name has no '/'", "write it like 'style heading'"));
+                }
+                if let Some(first) = self.file.styles.iter().find(|s| s.path == *name) {
+                    let what = format!("two styles are called '{name}' (the other is on line {})", first.line);
+                    return Err(bad("duplicate_name", what, "rename one"));
+                }
+                let style = Element { kind: Kind::Panel, path: name.to_string(), line, notes, props: Vec::new() };
+                self.file.styles.push(style);
+                Ok(())
+            }
+            "import" | "style" => {
+                let what = format!("'{keyword}' lines go above the first screen");
+                Err(bad("syntax", what, "move it up, next to the font lines"))
+            }
+            _ if self.file.elements.is_empty() && !self.file.styles.is_empty() => {
+                let value = property(&keyword, args, quoted)?;
+                if matches!(value, Prop::Use(_)) {
+                    return Err(bad("syntax", "a style can't use another style", "copy the lines it needs"));
+                }
+                let style = self.file.styles.last_mut().expect("checked above");
+                if let Some(first) = style.props.iter().find(|p| p.value.clashes(&value)) {
+                    let what =
+                        format!("{keyword} is set twice in style '{}' (first on line {})", style.path, first.line);
+                    return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
+                }
+                style.props.push(Placed { line, notes, value });
                 Ok(())
             }
             _ => {
@@ -195,7 +240,9 @@ impl Parser {
             self.report(1, b, true);
         }
         self.file.tail = std::mem::take(&mut self.pending);
-        let found = checks(&self.file);
+        // With imports, fonts and styles are only known once those are read (`styles::import`).
+        let whole = self.file.imports.is_empty();
+        let found = checks(&super::styles::expanded(&self.file), whole);
         for (line, b, error) in found {
             self.report(line, b, error);
         }
@@ -204,9 +251,22 @@ impl Parser {
     }
 }
 
-/// Names, fonts, neighbours and screens named by actions, inside one file.
-fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
+/// The checks that need every font and style: after a file's imports are read in.
+pub(super) fn whole_checks(file: &UiFile) -> Vec<Problem> {
+    let found = checks(&super::styles::expanded(file), true);
+    let font_or_style = |b: &Bad| matches!(b.0, "unknown_font" | "no_font" | "unknown_style");
+    let found = found.into_iter().filter(|(_, b, _)| font_or_style(b));
+    found.map(|(line, (kind, what, fix), error)| Problem { line, kind, what, fix, error }).collect()
+}
+
+/// Names, fonts, styles, neighbours and screens named by actions, inside
+/// one file (with its styles' lines put on its elements); `whole`: every
+/// font and style is known (else those are checked after the imports).
+fn checks(file: &UiFile, whole: bool) -> Vec<(usize, Bad, bool)> {
     let mut found = sound_checks(file);
+    if whole {
+        found.extend(super::styles::unknown(file));
+    }
     for (i, font) in file.fonts.iter().enumerate() {
         if let Some(first) = file.fonts[..i].iter().find(|f| f.value.name == font.value.name) {
             let what = format!("two fonts are called '{}' (the other is on line {})", font.value.name, first.line);
@@ -222,7 +282,7 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
         }
         for p in &e.props {
             match &p.value {
-                Prop::Font(name) if !file.fonts.iter().any(|f| &f.value.name == name) => {
+                Prop::Font(name) if whole && !file.fonts.iter().any(|f| &f.value.name == name) => {
                     let names: Vec<&str> = file.fonts.iter().map(|f| f.value.name.as_str()).collect();
                     let fix = match names.is_empty() {
                         true => "declare it at the top: font NAME FILE.ttf".to_string(),
@@ -299,7 +359,7 @@ fn checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
             _ => {}
         }
         let labelled = e.get(|p| if let Prop::Label(l) = p { Some(l.clone()) } else { None }).is_some();
-        if e.kind.says() && labelled && font_of(file, e).is_none() {
+        if whole && e.kind.says() && labelled && font_of(file, e).is_none() {
             let what = format!("'{}' has a label but no font: none is set on it or above it", e.path);
             let fix = "add 'font NAME' to it or to its screen (fonts are declared at the top)";
             found.push((e.line, bad("no_font", what, fix), true));

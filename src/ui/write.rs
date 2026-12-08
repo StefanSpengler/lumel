@@ -11,11 +11,23 @@ impl UiFile {
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         line(&mut out, "", &format!("lumel ui {VERSION}"), &self.header);
+        for import in &self.imports {
+            line(&mut out, "", &format!("import {}", import.value), &import.notes);
+        }
         for font in &self.fonts {
             line(&mut out, "", &format!("font {} {}", font.value.name, font.value.path), &font.notes);
         }
         for cue in &self.sounds {
             line(&mut out, "", &format!("sound {}", cue.value.text()), &cue.notes);
+        }
+        for style in &self.styles {
+            out.push('\n');
+            line(&mut out, "", &format!("style {}", style.path), &style.notes);
+            let mut props: Vec<_> = style.props.iter().collect();
+            props.sort_by_key(|p| p.value.rank());
+            for p in props {
+                line(&mut out, "  ", &prop_text(&p.value), &p.notes);
+            }
         }
         for e in &self.elements {
             if e.kind == Kind::Screen {
@@ -110,8 +122,9 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Pin(name, [x, y, z]) => format!("{name} {x} {y} {z}"),
         Prop::Repeat(name, n) if *n == super::repeat::DEFAULT => name.clone(),
         Prop::Repeat(name, n) => format!("{name} {n}"),
-        Prop::Scroll(true) => "on".into(),
-        Prop::Scroll(false) => "off".into(),
+        Prop::Scroll(true) | Prop::Hidden(true) | Prop::View(true) => "on".into(),
+        Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) => "off".into(),
+        Prop::Use(name) => name.clone(),
         Prop::Font(name)
         | Prop::Neighbour(_, name)
         | Prop::File(name)

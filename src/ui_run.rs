@@ -13,7 +13,7 @@ use lumel::control::expect::Expect;
 use lumel::control::{Input, Player, Walker, MAX_PITCH};
 use lumel::demo::World;
 use lumel::game::{switch, Game};
-use lumel::render::RenderSettings;
+use lumel::render::{Pane, RenderSettings};
 use lumel::scene_file::{Mouse, SceneFile};
 use lumel::sound::GameSound;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
@@ -239,6 +239,15 @@ impl Session {
         }
         let laid = ui::layout(&self.ui, &self.state, size, values);
         ui::frame(&self.ui, &self.state, &laid)
+    }
+
+    /// `panes` fitted into the UI's `view on` panel, if one shows (`ui::view`).
+    pub fn fit(&self, panes: Vec<Pane>, size: (usize, usize), values: &Values) -> Vec<Pane> {
+        if !self.ui.nodes.iter().any(|n| n.view) {
+            return panes;
+        }
+        let laid = ui::layout(&self.ui, &self.state, size, values);
+        ui::view::fit(&panes, ui::view::view_box(&self.ui, &laid), size)
     }
 
     /// Shows exactly the screens `names`, in order (bottom first), instead of
