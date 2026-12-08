@@ -43,7 +43,9 @@ fn pack_reads_and_start_times() {
     let entry = pack.find(Path::new("big.bin")).unwrap();
     let from_pack = median_ms(9, || assert_eq!(pack.read(entry).unwrap().len(), bytes.len()));
     let from_disk = median_ms(9, || assert_eq!(std::fs::read(&big).unwrap().len(), bytes.len()));
-    let crc = median_ms(9, || drop(pack::crc32(&bytes)));
+    let crc = median_ms(9, || {
+        std::hint::black_box(pack::crc32(std::hint::black_box(&bytes)));
+    });
     let mb = bytes.len() as f64 / (1 << 20) as f64;
     println!(
         "64 MiB file: pack {from_pack:.1} ms ({:.0} MB/s, CRC-32 alone {crc:.1} ms), disk {from_disk:.1} ms ({:.0} MB/s), median of 9",
