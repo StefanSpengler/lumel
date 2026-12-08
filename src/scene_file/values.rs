@@ -294,7 +294,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             Property::Light { prop, value: prop.read(args)? }
         }
         // `particles` and `particle-...`: read and checked by the property table.
-        k if crate::control::command::ObjectValue::from_name(k).is_some_and(|p| p.is_particle()) => {
+        k if crate::control::command::ObjectValue::from_name(k).is_some_and(|p| p.is_particle() && p.settable()) => {
             let prop = crate::control::command::ObjectValue::from_name(k).expect("matched above");
             Property::Particle { prop, value: prop.read(args)? }
         }

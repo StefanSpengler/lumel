@@ -47,6 +47,10 @@ fn particle_lines_make_swarms_that_flow_and_wait_for_bursts() {
     steps(&mut game, 1);
     assert_eq!(count(&game, "sparks"), 20);
     assert_eq!(game.property(sparks, ObjectValue::Particles).unwrap(), Value::Name("off".into()), "still off");
+    let live = game.property(sparks, ObjectValue::ParticleCount).unwrap();
+    assert_eq!(live, Value::numbers(&[20.0]), "the count reads the live particles");
+    let err = game.set_property(sparks, ObjectValue::ParticleCount, Value::numbers(&[3.0]), 0.0, Ease::Linear);
+    assert!(err.unwrap_err().contains("read-only"));
     let none = game.property(game.find("chimney").unwrap(), ObjectValue::ParticleColorEnd).unwrap();
     assert_eq!(none, Value::numbers(&[1.0, 1.0, 1.0]), "the end colour follows the start colour");
 }

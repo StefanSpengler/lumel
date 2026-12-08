@@ -46,7 +46,7 @@ impl Game {
         let particles = self.particles_of(id.index);
         let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles };
         (row(prop).get)(t, &now).ok_or_else(|| match row(prop).set {
-            super::props::Setter::Particles(_) => {
+            _ if prop.is_particle() => {
                 format!("'{}' gives no particles (give it a particles on line), so it has no {name}", t.name)
             }
             super::props::Setter::Body => {

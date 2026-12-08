@@ -78,6 +78,7 @@ pub enum ObjectValue {
     ParticleSeed,
     ParticleStretch,
     ParticleSoft,
+    ParticleCount,
 }
 
 mod particle_value;
@@ -402,7 +403,7 @@ const INFO: [Info; 32] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 55] = [
+    pub const ALL: [ObjectValue; 56] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -458,6 +459,7 @@ impl ObjectValue {
         ObjectValue::ParticleSeed,
         ObjectValue::ParticleStretch,
         ObjectValue::ParticleSoft,
+        ObjectValue::ParticleCount,
     ];
 
     fn info(self) -> &'static Info {

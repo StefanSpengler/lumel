@@ -1074,8 +1074,10 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
     let rules = &stdout[stdout.find(r#""rules":"#).expect("a rules key")..];
     assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
     assert!(
-        // An object without a light lists `light none` and none of the other light properties.
-        rules.contains(r#""parent":"none","tags":"none","light":"none"}"#) && !rules.contains(r#""name":"lantern""#),
+        // An object without a light lists `light none` and none of the other light properties
+        // (and likewise `particles none`).
+        rules.contains(r#""parent":"none","tags":"none","light":"none","particles":"none"}"#)
+            && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
     );
     assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");

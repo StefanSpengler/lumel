@@ -187,6 +187,7 @@ fn every_field_is_a_property_or_says_why_not() {
     table.sort_unstable();
     let mut listed = listed.to_vec();
     listed.extend(particle_names);
+    listed.push("particle-count"); // not a field: how many particles its swarm holds
     listed.sort_unstable();
     assert_eq!(table, listed, "the table and the fields above name the same properties");
 }
@@ -222,8 +223,9 @@ fn the_table_is_consistent() {
         let drawn = p.blends() && p.settable() && !physics && !light;
         assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
         let named = matches!(p.shape(), Shape::Name { many: false });
-        let engine_only = named || p == ObjectValue::Asleep;
-        assert_eq!(p.settable(), !engine_only, "{}: only names and asleep are read-only (tags are settable)", p.name());
+        // What the engine keeps up to date: names, a body's sleep, a swarm's live count.
+        let engine_only = named || p == ObjectValue::Asleep || p == ObjectValue::ParticleCount;
+        assert_eq!(p.settable(), !engine_only, "{}: only names, asleep and counts are read-only", p.name());
         assert_eq!(matches!(r.set, Setter::ReadOnly), !p.settable(), "{}", p.name());
         if let Setter::Object(_) = r.set {
             assert!(p.blends() || p == ObjectValue::Shadow, "{}", p.name());

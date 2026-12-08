@@ -113,6 +113,12 @@ pub fn row(prop: ObjectValue) -> Row {
         P::ParticleSeed => field!(|e| Value::numbers(&[e.seed as f32]), |e, v| e.seed = whole(v)),
         P::ParticleStretch => field!(|e| Value::numbers(&[e.stretch]), |e, v| e.stretch = first(v)),
         P::ParticleSoft => field!(|e| Value::numbers(&[e.soft]), |e, v| e.soft = first(v)),
+        P::ParticleCount => Row {
+            effect: Effect::None,
+            get: |_, now| now.particles.map(|s| Value::numbers(&[s.particles.len() as f32])),
+            set: Setter::ReadOnly,
+            blend: None,
+        },
         other => unreachable!("{} is not a particle property", other.name()),
     }
 }

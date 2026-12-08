@@ -8,7 +8,8 @@ use super::{info, Info, ObjectValue, FAR, SWITCH};
 /// The words `particles` takes: `burst` fires one burst and leaves it on or off.
 pub const PARTICLE_WORDS: &[&str] = &["on", "off", "burst", "none"];
 
-/// The particle properties, in the order of [`ObjectValue::ALL`] (after the light ones).
+/// The particle properties a scene file's lines set, in the order of
+/// [`ObjectValue::ALL`] (after the light ones); `particle-count`, read-only, follows them.
 pub const PARTICLE_PROPERTIES: [ObjectValue; 23] = [
     ObjectValue::Particles,
     ObjectValue::ParticleRate,
@@ -64,6 +65,9 @@ const SCRIPT_NAMES: [&str; 23] = [
 
 /// A particle property's name as scripts write it (`particle_rate`).
 pub fn script_name(p: ObjectValue) -> Option<&'static str> {
+    if p == ObjectValue::ParticleCount {
+        return Some("particle_count");
+    }
     PARTICLE_PROPERTIES.iter().position(|q| *q == p).map(|i| SCRIPT_NAMES[i])
 }
 
@@ -79,7 +83,7 @@ pub fn words(p: ObjectValue) -> Option<&'static [&'static str]> {
 
 const COUNT: (f32, f32) = (0.0, crate::particles::MAX_COUNT as f32);
 
-pub(super) const INFO: [Info; 23] = [
+pub(super) const INFO: [Info; 24] = [
     info(
         "particles",
         0,
@@ -302,6 +306,15 @@ pub(super) const INFO: [Info; 23] = [
          (default 0.3)",
         &["soft-particles", "particle-softness", "depth-fade"],
     ),
+    info(
+        "particle-count",
+        1,
+        &[COUNT],
+        false,
+        "particle-count",
+        "how many of its particles are alive now (read-only: rates, bursts and lives change it)",
+        &["particles-alive", "alive", "live-particles"],
+    ),
 ];
 
 #[cfg(test)]
@@ -310,8 +323,11 @@ mod tests {
 
     #[test]
     fn the_particle_rows_line_up_with_the_list_and_script_names() {
-        let first = ObjectValue::ALL.len() - PARTICLE_PROPERTIES.len();
-        assert_eq!(&ObjectValue::ALL[first..], &PARTICLE_PROPERTIES, "the particle properties come last");
+        let first = ObjectValue::ALL.len() - PARTICLE_PROPERTIES.len() - 1;
+        let lines = &ObjectValue::ALL[first..first + PARTICLE_PROPERTIES.len()];
+        assert_eq!(lines, &PARTICLE_PROPERTIES, "the particle properties come last");
+        assert_eq!(ObjectValue::ALL.last(), Some(&ObjectValue::ParticleCount), "then the read-only count");
+        assert!(!ObjectValue::ParticleCount.settable() && PARTICLE_PROPERTIES.iter().all(|p| p.settable()));
         for (i, p) in ObjectValue::ALL.into_iter().enumerate() {
             assert_eq!(p as usize, i, "ALL is in declaration order");
             assert_eq!(p.is_particle(), i >= first);
