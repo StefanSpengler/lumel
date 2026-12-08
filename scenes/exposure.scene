@@ -1,0 +1,155 @@
+# A bright yard and a dark room, to show a camera's film lines. The eyes
+# camera has auto exposure on: walking from the sunlit yard through the
+# door, the room is black at first and brightens as the exposure adapts
+# (adapt-up), as eyes do. Three cameras along the top show the yard a stop
+# down (exposure -1, no auto exposure) through each tone curve: aces rolls
+# the hot highlights off, neutral keeps the colors' hues, none clips them flat.
+# Low ambient light keeps the room dark; a warm lamp lights it a little.
+# Try: lumel play scenes/exposure-run.txt --film film.png
+lumel scene 1
+start 0 1.6 10 0 -4
+player walk
+sun-angle 160 45
+sun-brightness 3
+ambient-brightness 0.05
+
+camera eyes
+  mode first-person
+  priority 1
+  auto-exposure on
+  exposure-min -4
+  exposure-max 6
+  adapt-up 1.5
+  adapt-down 3
+
+camera aces
+  mode fixed
+  at 0 2.4 12
+  look 0 1 0
+  viewport 0.01 0.02 0.32 0.3
+  show on
+  exposure -1
+  tonemap aces
+
+camera neutral
+  mode fixed
+  at 0 2.4 12
+  look 0 1 0
+  viewport 0.34 0.02 0.32 0.3
+  show on
+  exposure -1
+  tonemap neutral
+
+camera none
+  mode fixed
+  at 0 2.4 12
+  look 0 1 0
+  viewport 0.67 0.02 0.32 0.3
+  show on
+  exposure -1
+  tonemap none
+
+# The yard: bright, saturated things in the sun.
+object white block
+  shape box
+  at -5 1 0
+  size 1.6 2 1.6
+  color 0.95 0.95 0.93
+
+object red ball
+  shape ball
+  at -3 0.6 2.5
+  size 0.6
+  color 1 0.08 0.04
+
+object blue ball
+  shape ball
+  at -6.5 0.6 2.5
+  size 0.6
+  color 0.1 0.25 1
+
+object green crate
+  shape box
+  at 5 0.6 1
+  size 1.2
+  turn 0 25 0
+  color 0.2 0.9 0.15
+
+object chrome ball
+  shape ball
+  at 3 0.8 3.5
+  size 0.8
+  color 0.9 0.9 0.92
+  shiny 1 80
+  reflect 0.5
+
+# The room: walls and a roof the sun can't get through, a door in front.
+object front left
+  shape box
+  at -2.4 1.75 -4
+  size 3.2 3.5 0.3
+  color 0.8 0.74 0.66
+
+object front right
+  shape box
+  at 2.4 1.75 -4
+  size 3.2 3.5 0.3
+  color 0.8 0.74 0.66
+
+object lintel
+  shape box
+  at 0 3 -4
+  size 1.6 1 0.3
+  color 0.8 0.74 0.66
+
+object back wall
+  shape box
+  at 0 1.75 -12
+  size 8 3.5 0.3
+  color 0.8 0.74 0.66
+
+object left wall
+  shape box
+  at -4 1.75 -8
+  size 0.3 3.5 8
+  color 0.8 0.74 0.66
+
+object right wall
+  shape box
+  at 4 1.75 -8
+  size 0.3 3.5 8
+  color 0.8 0.74 0.66
+
+object roof
+  shape box
+  at 0 3.65 -8
+  size 8.6 0.3 8.6
+  color 0.5 0.45 0.4
+
+object table
+  shape box
+  at 1.8 0.4 -9.5
+  size 1.4 0.8 0.9
+  color 0.5 0.33 0.2
+
+object vase
+  shape ball
+  at 1.6 1.05 -9.5
+  size 0.25 0.35 0.25
+  color 0.2 0.45 0.8
+  shiny 0.6 40
+  solid box
+
+object lamp
+  at -1.5 2.6 -9
+  light point
+  light-color 1 0.7 0.45
+  brightness 1.5
+  range 7
+
+# Big objects that cover a lot draw last.
+object ground
+  shape box
+  at 0 -0.25 0
+  size 24 0.5 24
+  checker 0.5 0.48 0.4 0.42 0.4 0.33 2

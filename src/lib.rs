@@ -161,6 +161,10 @@
 //! - `sun.scene`: an open yard whose scene track moves the sun across the
 //!   sky (long shadows low, short at noon) and a timer dims sun and sky with
 //!   `set scene`; `sun-run.txt` expects each at exact times (`tests/cli.rs` pins it).
+//! - `exposure.scene`: a sunlit yard and a dark room; the live camera's auto
+//!   exposure adapts walking in, three shown cameras put the yard through each
+//!   tone curve; `exposure-run.txt` walks in, adds a stop, switches the curve
+//!   (`tests/exposure_cli.rs` pins it and its film).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).
