@@ -172,8 +172,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let rules = game.has_rules().then(|| headless::rules_json(&game, cli.time));
             let scene = game.scene();
             let bodies = headless::bodies_json(&game);
+            let props = headless::scene_props_json(&game);
             let more = (live, views, rules, tree);
-            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies))
+            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies, props))
         }
         Command::Doctor => {
             // Where the window keeps this game's saves (looked up, nothing made).

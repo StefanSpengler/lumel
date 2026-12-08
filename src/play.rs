@@ -449,6 +449,12 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
             };
             differs.then(|| format!("{} of '{name}' is {}", prop.name(), prop.text(&now)))
         }
+        Expect::SceneValue { prop, value, tolerance } => {
+            let now = game.scene_property(*prop);
+            let most = tolerance.unwrap_or(lumel::control::expect::OBJECT_TOLERANCE);
+            let close = lumel::game::camera_set::close(&now, value, most);
+            (!close).then(|| format!("the scene's {} is {}", prop.name(), prop.text(&now)))
+        }
         // `ui_run::differs` answers these.
         Expect::Focus(_) | Expect::Visible(_) | Expect::Hidden(_) | Expect::Text(..) => {
             Some("it is about the UI, which play checks elsewhere".into())

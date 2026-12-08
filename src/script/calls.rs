@@ -116,6 +116,10 @@ impl Compiler<'_> {
         self.result(dst, base);
         match (b.name, args.get(1).map(|a| &a.kind)) {
             ("get", Some(ExprKind::Str(p))) => self.schema.property(p).map_or(Type::Any, |p| p.ty),
+            ("get_scene", _) => match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Str(p)) => self.schema.scene_property(p).map_or(Type::Any, |p| p.ty),
+                _ => Type::Any,
+            },
             _ => b.ret,
         }
     }
@@ -128,7 +132,18 @@ impl Compiler<'_> {
         }
     }
 
-    /// Checks property, ease and event names written as texts in `get`, `set` and `emit`.
+    /// An error unless `ease` is an ease's name.
+    fn ease_name(&mut self, ease: &str, line: u32) {
+        let eases: Vec<String> = self.schema.eases().iter().map(|s| s.to_string()).collect();
+        if !eases.iter().any(|e| e == ease) {
+            let hint = did_you_mean(ease, eases.iter().map(String::as_str));
+            let (what, fix) = (format!("no ease called {ease}{hint}"), format!("eases: {}", eases.join(", ")));
+            self.error(line, "unknown_ease", what, fix);
+        }
+    }
+
+    /// Checks property, ease and event names written as texts in `get`,
+    /// `set`, `get_scene`, `set_scene` and `emit`.
     fn literal_names(&mut self, name: &str, args: &[Expr], types: &[Type]) {
         let text = |i: usize| match args.get(i).map(|a| &a.kind) {
             Some(ExprKind::Str(s)) => Some((s.clone(), args[i].line)),
@@ -155,15 +170,31 @@ impl Compiler<'_> {
                     }
                 }
                 if let Some((ease, line)) = text(4) {
-                    let eases: Vec<String> = self.schema.eases().iter().map(|s| s.to_string()).collect();
-                    if !eases.contains(&ease) {
-                        let hint = did_you_mean(&ease, eases.iter().map(String::as_str));
-                        self.error(
-                            line,
-                            "unknown_ease",
-                            format!("no ease called {ease}{hint}"),
-                            format!("eases: {}", eases.join(", ")),
-                        );
+                    self.ease_name(&ease, line);
+                }
+            }
+            "get_scene" | "set_scene" => {
+                if let Some((ease, line)) = text(3) {
+                    self.ease_name(&ease, line);
+                }
+                let Some((p, line)) = text(0) else { return };
+                let Some(want) = self.schema.scene_property(&p).map(|p| p.ty) else {
+                    let props = self.schema.scene_properties();
+                    let hint = did_you_mean(&p, props.iter().map(String::as_str));
+                    let what = format!("the scene has no property {p}{hint}");
+                    self.error(line, "unknown_property", what, format!("scene properties: {}", props.join(", ")));
+                    return;
+                };
+                if name == "set_scene" {
+                    if let Some(&got) = types.get(1) {
+                        self.property_value(true, &p, want, got, line);
+                    }
+                    if let (Type::Bool, Some(ExprKind::Num(s))) = (want, args.get(2).map(|a| &a.kind)) {
+                        if *s != 0.0 {
+                            let what =
+                                format!("{p} is on or off, so it changes at once and can't blend over {s} seconds");
+                            self.error(line, "type", what, format!("drop the seconds: set_scene(\"{p}\", value)"));
+                        }
                     }
                 }
             }

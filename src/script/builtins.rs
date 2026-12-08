@@ -151,7 +151,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 57] = [
+pub const BUILTINS: [Builtin; 59] = [
     Builtin {
         name: "print",
         params: "*",
@@ -194,6 +194,21 @@ pub const BUILTINS: [Builtin; 57] = [
             }
             let ease = if a.len() > 4 { text(a, 4, "set")?.to_string() } else { "linear".to_string() };
             c.host.set(obj(a, 0, "set")?, text(a, 1, "set")?, &a[2], seconds, &ease)?;
+            Ok(Value::Nil)
+        },
+    },
+    Builtin { name: "get_scene", params: "s", ret: Type::Any, run: |c, a| c.host.get_scene(text(a, 0, "get_scene")?) },
+    Builtin {
+        name: "set_scene",
+        params: "san?s?",
+        ret: Nil,
+        run: |c, a| {
+            let seconds = if a.len() > 2 { num(a, 2, "set_scene")? } else { 0.0 };
+            if !(0.0..=3600.0).contains(&seconds) {
+                return Err(format!("set_scene takes 0 to 3600 seconds, got {seconds}"));
+            }
+            let ease = if a.len() > 3 { text(a, 3, "set_scene")?.to_string() } else { "linear".to_string() };
+            c.host.set_scene(text(a, 0, "set_scene")?, &a[1], seconds, &ease)?;
             Ok(Value::Nil)
         },
     },

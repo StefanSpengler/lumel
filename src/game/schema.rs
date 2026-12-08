@@ -1,6 +1,7 @@
 //! The names a script may use, from the game's own tables, so there is one
 //! list: object properties are [`ObjectValue`] (the table `set object`,
-//! `inspect` and `expect object` read), events are [`EVENTS`] (what the
+//! `inspect` and `expect object` read), the scene's own properties
+//! (`get_scene`, `set_scene`) are [`SceneValue`], events are [`EVENTS`] (what the
 //! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
 //! are `bind` lines' [`Button`] names. `lumel check` and `lumel help script`
 //! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
@@ -10,7 +11,7 @@
 //! `-` (`obj.see_through`), since a field name can't hold a dash.
 
 use crate::control::bind::Button;
-use crate::control::command::{Command, Ease, ObjectValue, Shape};
+use crate::control::command::{Command, Ease, ObjectValue, SceneValue, Shape};
 use crate::script::host::{Param, Property, Schema, Type};
 
 /// Every event the world sends a handler, and what it hands over, in help
@@ -87,12 +88,33 @@ pub fn script_type(p: ObjectValue) -> Type {
     }
 }
 
+/// The scene property a script name means (`sun_angle`, or as the file writes it), exact case.
+pub fn scene_property_of(name: &str) -> Option<SceneValue> {
+    SceneValue::ALL.into_iter().find(|p| p.name() == name || p.script_name() == name)
+}
+
+/// The script type a scene property's values have.
+pub fn scene_script_type(p: SceneValue) -> Type {
+    match p.count() {
+        0 => Type::Bool,
+        1 => Type::Number,
+        3 => Type::Vec,
+        _ => Type::List,
+    }
+}
+
 impl Schema for WorldSchema {
     fn property(&self, name: &str) -> Option<Property> {
         property_of(name).map(|p| Property { ty: script_type(p), writable: p.settable() })
     }
     fn properties(&self) -> Vec<&str> {
         ObjectValue::ALL.iter().map(|&p| script_name(p)).collect()
+    }
+    fn scene_property(&self, name: &str) -> Option<Property> {
+        scene_property_of(name).map(|p| Property { ty: scene_script_type(p), writable: true })
+    }
+    fn scene_properties(&self) -> Vec<String> {
+        SceneValue::ALL.iter().map(|p| p.script_name()).collect()
     }
     fn event(&self, name: &str) -> Option<Vec<Param<'_>>> {
         let (_, params) = EVENTS.iter().find(|e| e.0 == name)?;
@@ -169,5 +191,13 @@ mod tests {
         assert_eq!(script_type(ObjectValue::Shiny), Type::List);
         assert_eq!(script_type(ObjectValue::Velocity), Type::Vec);
         assert_eq!(script_type(ObjectValue::Asleep), Type::Bool);
+        for p in SceneValue::ALL {
+            let got = SCHEMA.scene_property(&p.script_name()).unwrap();
+            assert_eq!((got.ty, got.writable), (scene_script_type(p), true));
+            assert_eq!(scene_property_of(p.name()), Some(p), "the file's word too");
+        }
+        assert_eq!(scene_script_type(SceneValue::SunAngle), Type::List);
+        assert_eq!(scene_script_type(SceneValue::SunColor), Type::Vec);
+        assert_eq!(SCHEMA.scene_property("SUN"), None, "exact case");
     }
 }

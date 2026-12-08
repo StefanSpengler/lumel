@@ -36,6 +36,9 @@
 //! expect value NAME "TEXT"  a script's named value (set_value) shows as TEXT now
 //! expect scene NAME     the running scene is NAME (as `scene()` names it: from the
 //!                       game's folder, no .scene)
+//! expect scene PROPERTY VALUE [TOLERANCE]   the scene's own property (`scene_value`:
+//!                       sun-angle, ambient-color...) is VALUE now, numbers within
+//!                       TOLERANCE (0.001)
 //! expect tagged TAG COUNT   COUNT live objects carry the tag TAG now
 //! ```
 
@@ -79,6 +82,13 @@ pub enum Expect {
     Value(String, String),
     /// The running scene has this name.
     Scene(String),
+    /// The scene's property has the value, each number within the tolerance
+    /// if one is given (else [`OBJECT_TOLERANCE`]).
+    SceneValue {
+        prop: super::scene_value::SceneValue,
+        value: super::command::Value,
+        tolerance: Option<f32>,
+    },
     /// This many live objects carry the tag now (`game::tags`).
     Tagged(String, usize),
 }
@@ -128,6 +138,13 @@ impl std::fmt::Display for Expect {
             Expect::NoErrors => write!(f, "expect no-errors"),
             Expect::Value(name, text) => write!(f, "expect value {name} \"{text}\""),
             Expect::Scene(name) => write!(f, "expect scene {name}"),
+            Expect::SceneValue { prop, value, tolerance } => {
+                write!(f, "expect scene {} {}", prop.name(), prop.text(value))?;
+                match tolerance {
+                    Some(t) => write!(f, " {t}"),
+                    None => Ok(()),
+                }
+            }
             Expect::Tagged(tag, n) => write!(f, "expect tagged {tag} {n}"),
         }
     }
@@ -140,7 +157,7 @@ impl Expect {
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
                      camera-distance MIN MAX, target-visible, sound CUE [within N], silent, \
                      object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors, value NAME \"TEXT\", \
-                     scene NAME or tagged TAG COUNT";
+                     scene NAME, scene PROPERTY VALUE [TOLERANCE] or tagged TAG COUNT";
         let quoted = |what: &str, words: &[&str]| {
             let text = words.join(" ");
             let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
@@ -199,6 +216,11 @@ impl Expect {
             ("log", text) if !text.is_empty() => Expect::Log(quoted("log", text)?),
             ("no-errors", []) => Expect::NoErrors,
             ("value", [name, text @ ..]) if !text.is_empty() => Expect::Value(name.to_string(), quoted("value", text)?),
+            ("scene", [prop, rest @ ..])
+                if !rest.is_empty() && super::scene_value::SceneValue::from_name(prop).is_some() =>
+            {
+                scene_value(prop, rest)?
+            }
             ("scene", name) if !name.is_empty() => Expect::Scene(name.join(" ")),
             ("tagged", [tag, n]) => {
                 let n = n.parse().map_err(|_| format!("expect tagged TAG COUNT needs a whole number, got '{n}'"))?;
@@ -207,6 +229,25 @@ impl Expect {
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })
     }
+}
+
+/// The words after `expect scene PROPERTY`: its value, then maybe a tolerance.
+fn scene_value(prop: &str, rest: &[&str]) -> Result<Expect, String> {
+    let form = "expect scene PROPERTY VALUE [TOLERANCE]";
+    let prop = super::scene_value::SceneValue::from_name(prop).expect("the caller found it");
+    let count = prop.count().max(1);
+    let tolerance = match rest.len().checked_sub(count) {
+        Some(0) => None,
+        Some(1) if prop.blends() => {
+            let t = rest[count].parse::<f32>().ok().filter(|t| t.is_finite() && *t >= 0.0);
+            Some(
+                t.ok_or_else(|| format!("{form}: the tolerance must be a number of 0 or more, got '{}'", rest[count]))?,
+            )
+        }
+        _ => return Err(format!("{form}: {} takes {}", prop.name(), prop.form())),
+    };
+    let value = prop.read(&rest[..count]).map_err(|(_, what, fix)| format!("{form}: {what} ({fix})"))?;
+    Ok(Expect::SceneValue { prop, value, tolerance })
 }
 
 /// The words after `expect object`: `NAME PROP VALUE [TOLERANCE]`; the name
@@ -281,6 +322,10 @@ mod tests {
             "expect tagged enemy 3",
             "expect object crate tags enemy loot",
             "expect object crate tags none",
+            "expect scene sun-angle 90 20",
+            "expect scene sun-brightness 0.2 0.05",
+            "expect scene sun off",
+            "expect scene ambient-color 0.1 0.1 0.3",
         ] {
             let words: Vec<&str> = text.split_whitespace().skip(1).collect();
             assert_eq!(Expect::parse(&words).unwrap().to_string(), text);
@@ -305,6 +350,10 @@ mod tests {
             (&["object", "door", "at", "1", "2", "3", "-1"], "tolerance"),
             (&["object", "door", "parent"], "parent"),
             (&["tagged", "enemy", "many"], "whole number"),
+            (&["scene", "sun-angle", "90"], "sun-angle TURN HEIGHT"),
+            (&["scene", "sun-color", "2", "0", "0"], "out of range"),
+            (&["scene", "sun", "off", "1"], "sun on|off"),
+            (&["scene", "fog-density", "0.1", "-1"], "tolerance"),
         ] {
             assert!(Expect::parse(bad).unwrap_err().contains(wanted), "{bad:?}");
         }

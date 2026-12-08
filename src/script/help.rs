@@ -99,6 +99,18 @@ pub const BUILTIN_HELP: Section = Section {
             "set(self, \"at\", vec(0, 2, 0), 1.5, \"out\")",
         ),
         line(
+            "get_scene",
+            "get_scene(PROPERTY) -> VALUE",
+            "a property of the scene itself: the sun, ambient light, sky and fog (listed below)",
+            "print(get_scene(\"sun_angle\"))",
+        ),
+        line(
+            "set_scene",
+            "set_scene(PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "sets a scene property, blended over SECONDS (0 to 3600) with EASE, as set scene does",
+            "set_scene(\"sun_brightness\", 0.2, 3, \"out\")",
+        ),
+        line(
             "spawn",
             "spawn(TEMPLATE, VEC|OBJECT) -> OBJECT",
             "a copy of the template object, at a point or at an object",
@@ -234,6 +246,11 @@ Object properties (obj.NAME reads one, obj.NAME = V sets it now, set(obj, \"NAME
 blends it; the scene file's words, with _ for - ; lists hold 2 numbers; eases: linear, in, out, in-out)
 ";
 
+const SCENE_PROPERTY_NOTES: &str = "
+Scene properties (get_scene(\"NAME\") reads one, set_scene(\"NAME\", V, SECONDS, EASE) sets it; the scene
+file's words, with _ for - ; sun_angle is a list [TURN, HEIGHT])
+";
+
 /// The whole `lumel help script` text, with the habits and the events.
 pub fn text() -> String {
     let sections = [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::saving::HELP, &super::world_check::HELP];
@@ -251,6 +268,11 @@ pub fn text() -> String {
         let ty = crate::game::schema::script_type(p).name();
         let ro = if p.settable() { "" } else { " (read-only)" };
         out.push_str(&format!("  {name:12} {ty:7} {}{ro}\n", p.meaning()));
+    }
+    out.push_str(SCENE_PROPERTY_NOTES);
+    for p in crate::control::command::SceneValue::ALL {
+        let ty = crate::game::schema::scene_script_type(p).name();
+        out.push_str(&format!("  {:18} {ty:7} {}\n", p.script_name(), p.meaning()));
     }
     out.push_str("\nHabits from other languages (check names the fix)\n");
     for (written, fix) in HABITS {
@@ -298,5 +320,8 @@ mod tests {
         let text = text();
         assert!(text.contains("on_touched(object object, other object)") && text.contains("pairs"), "{text}");
         assert!(text.contains("see_through") && text.contains("velocity") && text.contains("on_hit("), "{text}");
+        for p in crate::control::command::SceneValue::ALL {
+            assert!(text.contains(&format!("  {:18} ", p.script_name())), "{}", p.script_name());
+        }
     }
 }

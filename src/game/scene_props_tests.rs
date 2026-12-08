@@ -115,6 +115,39 @@ fn add_scene_keeps_inside_the_range_and_bad_values_say_so() {
 }
 
 #[test]
+fn a_script_reads_and_sets_the_scene_and_the_check_knows_the_names() {
+    let dir = std::env::temp_dir().join("lumel-scene-props-script");
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = "function on_start()\n  local a = get_scene(\"sun_angle\")\n  print(a[1], a[2], get_scene(\"sun\"))\n\
+                  set_scene(\"sun_angle\", [90, 20])\n  set_scene(\"ambient_brightness\", 0, 1, \"out\")\n\
+                  set_scene(\"sun-shadows\", false)\nend\n";
+    std::fs::write(dir.join("sky.script"), script).unwrap();
+    let (scene_file, problems) = crate::scene_file::parse("lumel scene 1\nsun-angle 10 30\nscript sky.script\n");
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let mut game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    steps(&mut game, 61);
+    assert!(game.script_lines().errors.is_empty(), "{:?}", game.script_lines().errors);
+    assert_eq!(game.script_lines().log, ["10 30 true"]);
+    assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[90.0, 20.0]));
+    assert_eq!(number(&game, SceneValue::AmbientBrightness), 0.0, "blended to 0 over 1 s");
+    assert_eq!(game.scene().env.ambient, Vec3::ZERO);
+    assert!(!game.scene().env.sun_shadows);
+    let schema = &crate::game::schema::SCHEMA;
+    for (source, wanted) in [
+        ("set_scene(\"sun_brightnes\", 1)", "did you mean sun_brightness"),
+        ("set_scene(\"sun_color\", 1)", "sun_color takes a vec"),
+        ("set_scene(\"sun\", true, 2)", "can't blend"),
+        ("set_scene(\"fog_density\", 0, 1, \"bouncy\")", "no ease called bouncy"),
+        ("local x = get_scene(\"sky\")", "the scene has no property sky"),
+    ] {
+        let problems = crate::script::check(&format!("function f()\n{source}\nend\n"), schema);
+        assert!(problems.iter().any(|p| p.error && p.what.contains(wanted)), "{source}: {problems:?}");
+    }
+    let bad = crate::script::check("function f()\nset_scene(\"sun_color\", vec(1, 0.5, 0), 2, \"in\")\nend\n", schema);
+    assert!(bad.iter().all(|p| !p.error), "{bad:?}");
+}
+
+#[test]
 fn a_scene_track_moves_the_sun_at_exact_steps() {
     let mut game =
         world("track day\n  scene\n  key 0 sun-angle 0 10\n  key 2 sun-angle 90 50\n  key 2 sun-brightness 0.5\n");

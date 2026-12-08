@@ -290,7 +290,7 @@ pub fn inspect(
     time: f32,
     pixel: Option<(usize, usize)>,
     (live, views, rules, ui): (Option<String>, Option<String>, Option<String>, Option<String>),
-    (sound, bodies): (Option<String>, Option<String>),
+    (sound, bodies, scene_props): (Option<String>, Option<String>, Option<String>),
 ) {
     let report = renderer.inspect_pane(scene, pane, time);
     let size = (renderer.width(), renderer.height());
@@ -311,6 +311,9 @@ pub fn inspect(
     }
     if let Some(bodies) = bodies {
         line = line.raw("bodies", &bodies);
+    }
+    if let Some(props) = scene_props {
+        line = line.raw("scene_properties", &props);
     }
     if let Some(rules) = rules {
         line = line.raw("rules", &rules);
@@ -337,6 +340,16 @@ pub fn bodies_json(game: &Game) -> Option<String> {
             .finish()
     };
     (!bodies.is_empty()).then(|| json::array(bodies.iter().map(one)))
+}
+
+/// The scene's own properties (sun, ambient, sky, fog) as a JSON object of
+/// texts as scene lines write them, once a line, command, script or track set one.
+pub fn scene_props_json(game: &Game) -> Option<String> {
+    use lumel::control::command::SceneValue;
+    game.scene_props()?;
+    let line =
+        SceneValue::ALL.iter().fold(JsonLine::start(), |line, &p| line.str(p.name(), &p.text(&game.scene_property(p))));
+    Some(line.finish())
 }
 
 /// A world with rules as a JSON object: every live object's properties (as

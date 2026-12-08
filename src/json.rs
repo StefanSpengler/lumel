@@ -80,6 +80,9 @@
 //!   `play`'s trace adds "sound CUE" to `"events"` in the step a cue starts.
 //! - With physics bodies (only then): `inspect` adds `"bodies"` (before
 //!   `"ui"`), each `{name, position (its object's), velocity, asleep}`, by slot.
+//! - With scene property lines (only then: `sun-angle`, `ambient-color`...):
+//!   `inspect` adds `"scene_properties"` (after `"bodies"`), every scene
+//!   property as the text its line writes (`{"sun":"on","sun-angle":"30 20",...}`).
 //! - With point lights or spotlights (only then): `inspect` adds `"lights"`
 //!   after `"objects"`: `{in_view (lights the view shades, at most 256),
 //!   left_out (in view past that), full_clusters (clusters past 64 lights)}`,

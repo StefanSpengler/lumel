@@ -16,7 +16,7 @@ use super::rules::{Args, EventKind};
 use super::schema::{property_of, script_name, SCHEMA};
 use super::{Ease, Event, Game, ObjectId};
 use crate::control::bind::Button;
-use crate::control::command::{Command, Shape};
+use crate::control::command::{Command, SceneValue, Shape};
 use crate::math::Vec3;
 use crate::script::host::{Host, Input, ObjectId as ScriptId, Place, Schema};
 use crate::script::world::{Answer, Filter, Hit, Question};
@@ -72,10 +72,15 @@ fn wide(x: f32) -> f64 {
 
 /// A property's value as a script holds it.
 pub(super) fn to_script(p: ObjectValue, v: &GameValue) -> Value {
+    value_to_script(p.count(), v)
+}
+
+/// A value of `count` numbers (or a switch or a name) as a script holds it.
+fn value_to_script(count: usize, v: &GameValue) -> Value {
     match v {
         GameValue::Switch(on) => Value::Bool(*on),
         GameValue::Name(n) => Value::text(n),
-        GameValue::Numbers(n) => match p.count() {
+        GameValue::Numbers(n) => match count {
             1 => Value::Num(wide(n[0])),
             3 => Value::Vec([wide(n[0]), wide(n[1]), wide(n[2])]),
             count => Value::list(n[..count].iter().map(|&x| Value::Num(wide(x))).collect()),
@@ -85,34 +90,46 @@ pub(super) fn to_script(p: ObjectValue, v: &GameValue) -> Value {
 
 /// A script's value for property `p`, or what is wrong with it.
 pub(super) fn from_script(p: ObjectValue, v: &Value) -> Result<GameValue, String> {
-    let ty = super::schema::script_type(p);
-    let wrong = || format!("{} takes a {}, not a {}", script_name(p), ty.name(), v.ty().name());
+    value_from_script(script_name(p), p.shape(), super::schema::script_type(p), v)
+}
+
+/// A script's value for the property a script calls `name`, of `shape` and script type `ty`.
+fn value_from_script(name: &str, shape: Shape, ty: crate::script::host::Type, v: &Value) -> Result<GameValue, String> {
+    let wrong = || format!("{name} takes a {}, not a {}", ty.name(), v.ty().name());
     let narrow = |x: f64| x as f32;
-    match (p.shape(), v) {
+    match (shape, v) {
         (Shape::Switch, Value::Bool(on)) => Ok(GameValue::Switch(*on)),
         (Shape::Name { .. }, Value::Str(s)) => Ok(GameValue::Name(s.to_string())),
         (Shape::Word(words), Value::Str(s)) => match words.iter().find(|w| w.eq_ignore_ascii_case(s)) {
             Some(w) => Ok(GameValue::Name(w.to_string())),
-            None => Err(format!("{} takes one of {}, not \"{s}\"", script_name(p), words.join(", "))),
+            None => Err(format!("{name} takes one of {}, not \"{s}\"", words.join(", "))),
         },
         (Shape::Numbers { count: 1, .. }, Value::Num(x)) => Ok(GameValue::numbers(&[narrow(*x)])),
         (Shape::Numbers { count: 3, .. }, Value::Vec(v)) => Ok(GameValue::numbers(&v.map(narrow))),
         (Shape::Numbers { count, .. }, Value::List(l)) => {
             let items = l.0.borrow();
             if items.len() != count {
-                return Err(format!("{} takes a list of {count} numbers, got {}", script_name(p), items.len()));
+                return Err(format!("{name} takes a list of {count} numbers, got {}", items.len()));
             }
             let mut n = Vec::with_capacity(count);
             for item in items.iter() {
                 match item {
                     Value::Num(x) => n.push(narrow(*x)),
-                    _ => return Err(format!("{} takes a list of {count} numbers", script_name(p))),
+                    _ => return Err(format!("{name} takes a list of {count} numbers")),
                 }
             }
             Ok(GameValue::numbers(&n))
         }
         _ => Err(wrong()),
     }
+}
+
+/// The scene property a script names (`sun_angle`), or the message listing them all.
+fn scene_prop(name: &str) -> Result<SceneValue, String> {
+    super::schema::scene_property_of(name).ok_or_else(|| {
+        let names: Vec<String> = SceneValue::ALL.iter().map(|p| p.script_name()).collect();
+        format!("the scene has no property {name} (properties: {})", names.join(", "))
+    })
 }
 
 fn unknown(name: &str) -> String {
@@ -153,6 +170,17 @@ impl Host for World<'_> {
             Ease::from_name(ease).ok_or_else(|| format!("no ease called {ease} (eases: linear, in, out, in-out)"))?;
         let v = from_script(p, value)?;
         self.game.set_property(gid(id), p, v, seconds as f32, e)
+    }
+    fn get_scene(&mut self, property: &str) -> Result<Value, String> {
+        let p = scene_prop(property)?;
+        Ok(value_to_script(p.count(), &self.game.scene_property(p)))
+    }
+    fn set_scene(&mut self, property: &str, value: &Value, seconds: f64, ease: &str) -> Result<(), String> {
+        let p = scene_prop(property)?;
+        let e =
+            Ease::from_name(ease).ok_or_else(|| format!("no ease called {ease} (eases: linear, in, out, in-out)"))?;
+        let v = value_from_script(&p.script_name(), p.shape(), super::schema::scene_script_type(p), value)?;
+        self.game.set_scene(p, v, seconds as f32, e)
     }
     fn spawn(&mut self, template: &str, at: Place) -> Result<ScriptId, String> {
         let source =

@@ -110,6 +110,14 @@ pub trait Schema {
     fn taken_values(&self) -> Vec<&str> {
         Vec::new()
     }
+    /// A property of the scene itself (`get_scene`, `set_scene`) by name, exact case.
+    fn scene_property(&self, _name: &str) -> Option<Property> {
+        None
+    }
+    /// Every scene property name, in table order.
+    fn scene_properties(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The world as a running script sees it. Every call that can fail returns
@@ -125,6 +133,14 @@ pub trait Host {
     fn get(&mut self, id: ObjectId, property: &str) -> Result<Value, String>;
     /// Sets a property, blended over `seconds` (0: at once) with `ease`.
     fn set(&mut self, id: ObjectId, property: &str, value: &Value, seconds: f64, ease: &str) -> Result<(), String>;
+    /// A property of the scene itself now (`sun_angle`, `ambient_color`...).
+    fn get_scene(&mut self, _property: &str) -> Result<Value, String> {
+        Err("this world has no scene properties".into())
+    }
+    /// Sets a property of the scene itself, blended over `seconds` (0: at once) with `ease`.
+    fn set_scene(&mut self, _property: &str, _value: &Value, _seconds: f64, _ease: &str) -> Result<(), String> {
+        Err("this world has no scene properties".into())
+    }
     /// A copy of the template called `template`.
     fn spawn(&mut self, template: &str, at: Place) -> Result<ObjectId, String>;
     /// Removes the object (at the end of the step, as the world decides).
