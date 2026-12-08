@@ -206,6 +206,10 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
     let unknown = |what: String| bad("unknown_action", what, format!("use {}", usage("press")));
     let Some((word, rest)) = args.split_first() else { return Err(unknown("an action is missing".into())) };
     let word = word.to_ascii_lowercase();
+    // The old name, refused before the match (so not an action the help lists).
+    if word == "level" {
+        return Err(bad("syntax", "levels are now scenes: this action is scene FILE", "write it as scene FILE.scene"));
+    }
     let screen = |make: fn(String) -> Action| match rest {
         [s] if !s.contains('/') => Ok(make(s.to_string())),
         _ => Err(bad("syntax", format!("{word} needs one screen name"), format!("write it as {word} SCREEN"))),
@@ -228,10 +232,6 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         "quit" => alone(Action::Quit),
         "scene" if !rest.is_empty() => Ok(Action::Scene(rest.join(" "))),
         "scene" => Err(bad("syntax", "scene needs a scene file", "write it as scene FILE.scene")),
-        // The old name, refused (so not an action the help lists).
-        old if old == "level" => {
-            Err(bad("syntax", "levels are now scenes: this action is scene FILE", "write it as scene FILE.scene"))
-        }
         "text-size" => {
             let [n] = rest else {
                 return Err(bad("syntax", "text-size needs a percent", "write it as text-size 150, +25 or -25"));

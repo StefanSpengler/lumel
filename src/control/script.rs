@@ -160,6 +160,10 @@ impl Script {
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
             }
+            // The old name, refused before the match (so not a line the help lists).
+            if command == "level" {
+                return Err(at("levels are now scenes: write the line as scene FILE.scene".into()));
+            }
             let one = |what: &str| match args {
                 [value] => Ok(*value),
                 _ => Err(at(format!("{command} needs {what}"))),
@@ -180,10 +184,6 @@ impl Script {
                         }
                         _ => return Err(at("world needs 'demo', 'stress N' or 'textured N'".into())),
                     })
-                }
-                // The old name, refused (so not a line the help lists).
-                old if old == "level" => {
-                    return Err(at("levels are now scenes: write the line as scene FILE.scene".into()))
                 }
                 // The path is the rest of the line: it may have spaces (single ones; runs become one).
                 "scene" if args.is_empty() => return Err(at("scene needs the scene file's path".into())),

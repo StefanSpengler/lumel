@@ -269,6 +269,10 @@ impl Binding {
         let Some((word, words)) = rest.split_first() else {
             return Err(wrong("syntax", "bind needs an action after the input", usage));
         };
+        if word.eq_ignore_ascii_case("level") {
+            let fix = "write bind INPUT scene FILE.scene";
+            return Err(wrong("syntax", "levels are now scenes: this action is scene FILE", fix));
+        }
         let action = match word.to_ascii_lowercase().as_str() {
             k if super::command::KEYWORDS.contains(&k) => BindAction::Command(Command::parse(k, words)?),
             "camera" => match words {
@@ -370,6 +374,11 @@ mod tests {
             assert_eq!(k, kind, "{line}: {what}");
             assert!(!fix.is_empty());
         }
+        let (_, what, fix) = Binding::parse(&["n", "level", "next.scene"]).unwrap_err();
+        assert_eq!(
+            (what.as_str(), fix.as_str()),
+            ("levels are now scenes: this action is scene FILE", "write bind INPUT scene FILE.scene")
+        );
     }
 
     #[test]
