@@ -744,6 +744,32 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
 }
 
 #[test]
+fn the_glass_run_fades_a_ball_by_a_track_and_inspect_sees_through_the_glass() {
+    let out = lumel(&["check", "scenes/glass.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "glass.scene checks clean");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("glass{run}.jsonl"));
+        let out = lumel(&["play", "scenes/glass-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(r#""expects":12,"expects_failed":0"#), "{stdout}");
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the glass run twice gives the same trace");
+    // The tank floor, seen through the water and the green pane, nearest first.
+    let out = lumel(&["inspect", "--scene", "scenes/glass.scene", "--pixel", "160,92", "--size", "320x180"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let through = r#""name":"tank floor","#;
+    assert!(stdout.contains(through), "{stdout}");
+    assert!(
+        stdout.contains(r#""through":[{"object":13,"name":"water"},{"object":6,"name":"green pane"}]"#),
+        "{stdout}"
+    );
+    assert!(stdout.contains(r#""name":"green pane","#) && stdout.contains(r#""opacity":0.50"#), "{stdout}");
+}
+
+#[test]
 fn the_sun_run_moves_the_sun_by_a_track_and_dims_it_by_set_scene_the_same_twice() {
     let out = lumel(&["check", "scenes/sun.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "sun.scene checks clean");

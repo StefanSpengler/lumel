@@ -165,6 +165,10 @@
 //!   exposure adapts walking in, three shown cameras put the yard through each
 //!   tone curve; `exposure-run.txt` walks in, adds a stop, switches the curve
 //!   (`tests/exposure_cli.rs` pins it and its film).
+//! - `glass.scene`: see-through panes of three opacities one behind the other
+//!   in a tank of water drawn after them (`order`), balls with lighter or no
+//!   shadows, a ball a track fades; `glass-run.txt` expects the fade and
+//!   changes the rest by `set` and `add` (`tests/cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

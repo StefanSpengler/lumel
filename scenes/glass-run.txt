@@ -1,0 +1,30 @@
+# Watches glass.scene: the fade track takes the red ball's opacity down and
+# back up, its shadow following; then set and add change the others.
+# Try: lumel play scenes/glass-run.txt --film film.png
+scene glass.scene
+wait 1
+expect object red ball opacity 1 0.01
+expect object frosted ball shadow-opacity 0.8
+expect object water order 1
+# At 2 s the track's middle key: nearly gone, and so is its shadow.
+wait 119
+expect object red ball opacity 0.05
+expect object red ball shadow-opacity 0.05
+# At 4 s it is back.
+wait 120
+expect object red ball opacity 1
+# The frosted ball clears over a second; its own shadow-opacity stays.
+set object frosted ball opacity 0.1 1
+wait 60
+expect object frosted ball opacity 0.1
+expect object frosted ball shadow-opacity 0.8
+# The clear ball goes solid at once, and its shadow-opacity 0 still casts none.
+set object clear ball opacity 1
+wait 1
+expect object clear ball opacity 1
+expect object clear ball shadow-opacity 0
+# The water moves later still among the see-through objects.
+add object water order 2
+wait 1
+expect object water order 3
+expect no-errors
