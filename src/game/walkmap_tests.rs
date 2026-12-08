@@ -57,6 +57,8 @@ fn avoided_and_dear_tags_from_the_scene_and_the_question() {
     assert!(route.reached, "across, paying for it");
     let route = game.route(FROM, Vec3::new(-5.0, 0.0, -10.0), &["lava".into()]).unwrap();
     assert!(!route.reached, "the question's own avoid");
+    // Regions don't know a question's avoid, so this search can't be skipped: it is capped lower.
+    assert!(route.looked <= crate::nav::MAX_NODES / 4, "no hitch: {} cells", route.looked);
 }
 
 #[test]

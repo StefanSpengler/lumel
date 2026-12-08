@@ -24,6 +24,8 @@ struct Note {
 pub(super) struct Scratch {
     search: u32,
     notes: Vec<Vec<Note>>,
+    /// Whether the last search left out a cell its avoid named.
+    avoided: bool,
 }
 
 /// A route: its points (the first where the walker starts, the last where it
@@ -133,6 +135,7 @@ impl WalkMap {
         cap: usize,
     ) -> (Vec<u32>, bool, usize) {
         let s = &mut self.scratch;
+        s.avoided = false;
         s.search = s.search.wrapping_add(1);
         if s.search == 0 {
             s.notes.iter_mut().for_each(Vec::clear);
@@ -169,6 +172,7 @@ impl WalkMap {
             self.neighbours(n, &mut around);
             for &(m, step) in &around {
                 if avoid(self.cell(m).owner) {
+                    self.scratch.avoided = true;
                     continue;
                 }
                 let cost = note.cost + step * self.cell(m).cost as u32;
@@ -222,7 +226,13 @@ impl WalkMap {
         let target = goal.or_else(|| self.closest_where(to, &|n| !avoid(self.cell(n).owner) && region_of(n) == region));
         self.regions = regions;
         let (path, reached, looked) = match (target, near_goal) {
-            (Some(t), _) => self.search(start, t, avoid),
+            // Regions don't know `avoid`: a goal it cuts off looks reachable. So a
+            // search first gets a quarter of the cap, and the rest only if it
+            // avoided nothing (it was just long).
+            (Some(t), _) => match self.search_within(start, t, avoid, MAX_NODES / 4) {
+                (_, false, looked) if looked >= MAX_NODES / 4 && !self.scratch.avoided => self.search(start, t, avoid),
+                found => found,
+            },
             (None, Some(g)) => self.search_within(start, g, avoid, MAX_NODES / 16),
             (None, None) => (vec![start], false, 1),
         };

@@ -224,6 +224,26 @@ fn regions_split_and_join_where_a_rebuild_touched_as_a_fresh_build_has_them() {
 }
 
 #[test]
+fn a_goal_cut_off_only_by_the_questions_avoid_is_searched_within_a_lower_cap() {
+    // A 70 m floor (78k cells) with a strip across it that the question avoids.
+    let world = Boxes {
+        shapes: vec![
+            (0, block(Vec3::new(-35.0, -1.0, -35.0), Vec3::new(35.0, 0.0, 35.0))),
+            (1, block(Vec3::new(-1.0, -0.5, -35.0), Vec3::new(1.0, 0.01, 35.0))),
+        ],
+        costs: vec![],
+    };
+    let area = Aabb::new(Vec3::new(-35.0, -1.0, -35.0), Vec3::new(35.0, 5.0, 35.0));
+    let mut map = WalkMap::build(Settings::default(), area, &world).unwrap();
+    let strip: &dyn Fn(u32) -> bool = &|slot| slot == 1;
+    let (from, to) = (Vec3::new(-20.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0));
+    let route = map.route(from, to, strip);
+    assert!(!route.reached && route.looked <= MAX_NODES / 4, "{} cells", route.looked);
+    assert!(route.points.iter().all(|p| p.x < -1.0), "never on the strip");
+    assert!(map.route(from, to, NONE).reached, "without the avoid it crosses");
+}
+
+#[test]
 fn the_same_question_gives_the_same_answer() {
     let mut map = wall_with_gap(-3.0, 3.0).map();
     let ask = |m: &mut WalkMap| {

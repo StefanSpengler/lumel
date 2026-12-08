@@ -34,7 +34,9 @@
 //! goal (a partial route). A goal no route reaches (another *region*:
 //! cells not connected) is replaced by the nearest cell of the start's
 //! region before searching, so asking for an unreachable place costs no
-//! more than a near one. The cell path is then straightened: a point is
+//! more than a near one. Regions don't know a question's own avoid, so a
+//! goal only that cuts off gets a search of a quarter of the cap (the full
+//! cap only if nothing was avoided). The cell path is then straightened: a point is
 //! dropped while the straight line past it crosses only connected cells no
 //! dearer than the ones it replaces (`smooth.rs`).
 //!

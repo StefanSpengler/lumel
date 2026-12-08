@@ -64,7 +64,8 @@ function on_step()
   end
   if at_point > len(way) then
     self.walk = vec(0, 0, 0)
-    if not has_tag(self, "hunter") then
+    -- No points: off the map; stand and ask again in half a second.
+    if len(way) > 0 and not has_tag(self, "hunter") then
       print(self.name .. " reached post " .. post)
       post = post % len(posts[self.name]) + 1
       plan()

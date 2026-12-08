@@ -451,8 +451,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             },
             "--route" => {
                 let v = value("--route")?;
-                let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-                let [ax, ay, az, bx, by, bz] = n[..] else {
+                let n: Vec<f32> = v.split(',').map(|s| s.trim().parse().unwrap_or(f32::NAN)).collect();
+                let Some([ax, ay, az, bx, by, bz]) =
+                    n[..].try_into().ok().filter(|n: &[f32; 6]| n.iter().all(|x| x.is_finite()))
+                else {
                     return Err(format!("--route needs six numbers X,Y,Z,X,Y,Z (from, to), got '{v}'"));
                 };
                 cli.route = Some((Vec3::new(ax, ay, az), Vec3::new(bx, by, bz)));
@@ -740,6 +742,7 @@ mod tests {
         assert_eq!(cli.route, Some((Vec3::new(1.0, 0.0, 2.0), Vec3::new(-3.0, 0.0, 4.5))));
         assert!(!parse_str("shot out.png --view depth").unwrap().walkmap);
         assert!(parse_str("shot out.png --route 1,2,3").unwrap_err().contains("six numbers"));
+        assert!(parse_str("shot out.png --route 1,x,2,3,4,5,6").unwrap_err().contains("six numbers"));
         assert!(parse_str("shot out.png --view nope").unwrap_err().contains("walkmap"));
     }
 

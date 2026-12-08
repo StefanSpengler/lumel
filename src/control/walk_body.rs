@@ -139,7 +139,10 @@ impl WalkBody {
     /// Below the fall limit it stays where it is.
     pub fn step(&mut self, part: &WalkerPart, centre: Vec3, ground: &dyn Ground, times: (f32, f32)) -> (Vec3, Stepped) {
         let here = part.capsule(centre);
-        if here != self.body.capsule {
+        let was = self.body.capsule;
+        // A millimetre is rounding (the centre goes through the object's place and back), not a move.
+        let near = |p: Vec3, q: Vec3| (p - q).length() < 1e-3;
+        if !(near(here.a, was.a) && near(here.b, was.b) && here.radius == was.radius) {
             // Put somewhere else since the last step (or resized): it starts there, afresh.
             (self.body.capsule, self.body.safe, self.body.standing_on) = (here, here, None);
         }
@@ -243,6 +246,22 @@ mod tests {
         let (c, b) = walk(&world, &low, start, Vec3::new(2.0, 0.0, 0.0), 60);
         // Its round bottom rests on the step's edge 0.2 up: sqrt(0.35^2 - 0.15^2) = 0.316 short of the face.
         assert!((c.x - (1.5 - 0.316)).abs() < 0.01 && b.blocked, "its own step is too low: {c:?}");
+    }
+
+    #[test]
+    fn walking_on_from_where_the_last_step_left_it_stays_grounded() {
+        // The centre a step hands back is the next step's start; rounding must not read as a teleport.
+        let world = World::new(&[]);
+        let part = WalkerPart { height: 1.73, radius: 0.31, ..WalkerPart::default() };
+        let (mut c, mut b) = walk(&world, &part, Vec3::new(0.123, 3.0, 0.456), Vec3::ZERO, 120);
+        b.wanted = Vec3::new(2.3, 0.0, -1.7);
+        let mut off = 0;
+        for i in 0..600 {
+            let t = i as f32 * STEP;
+            c = b.step(&part, c, &world, (t, t + STEP)).0;
+            off += !b.grounded() as u32;
+        }
+        assert_eq!(off, 0, "grounded every step: {c:?}");
     }
 
     #[test]
