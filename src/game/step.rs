@@ -148,6 +148,10 @@ impl Game {
         self.refill_scripts();
         self.begin_rules(time);
         self.advance_tweens();
+        let tracks = self.tracks_playing();
+        if tracks {
+            self.play_tracks();
+        }
         let mut changed = Vec::new();
         for &index in &self.active {
             let slot = &mut self.slots[index as usize];
@@ -227,7 +231,7 @@ impl Game {
         }
         // Without rules, nothing more to do unless a command destroyed, attached or started a blend.
         let r = &self.rules;
-        let ruled = r.listening || !r.doomed.is_empty() || !r.linked.is_empty() || !r.tweens.is_empty();
+        let ruled = r.listening || !r.doomed.is_empty() || !r.linked.is_empty() || !r.tweens.is_empty() || tracks;
         if ruled {
             self.drain();
             self.remove_doomed(Vec::new(), player);

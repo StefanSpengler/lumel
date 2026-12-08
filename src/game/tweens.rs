@@ -104,10 +104,11 @@ impl Game {
     /// frame's animation time. Only the drawn scene changes; nothing happens
     /// without tweens or attached objects.
     pub fn blend_frame(&mut self, blend: f32, time: f32) {
-        if self.rules.tweens.is_empty() && self.rules.linked.is_empty() || self.dirty {
+        if self.rules.tweens.is_empty() && self.rules.linked.is_empty() && self.rules.tracks.is_empty() || self.dirty {
             return;
         }
         let blend = blend.clamp(0.0, 1.0);
+        self.blend_tracks(blend, time);
         for t in &self.rules.tweens {
             let Some(look) = row(t.prop).blend else { continue };
             let Some(&i) = self.drawn.get(t.id.index as usize) else { continue };

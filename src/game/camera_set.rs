@@ -113,7 +113,9 @@ impl Cameras {
             }
             for c in 0..track.curves.len() {
                 let curve = &self.setup.tracks[t].curves[c];
-                let (prop, v) = (curve.prop, curve.at(seconds));
+                // An object's track (`moves`) has no camera, so it never gets here.
+                let crate::level::track::TrackProp::Camera(prop) = curve.prop else { continue };
+                let v = curve.at(seconds);
                 self.put(rig, prop, &Value::Numbers(v));
             }
         }

@@ -169,6 +169,8 @@ pub(super) struct Rules {
     pub(super) wants_hits: bool,
     /// The level has `on hit` lines.
     pub(super) hit_lines: bool,
+    /// The level's object tracks (`tracks.rs`).
+    pub(super) tracks: Vec<super::tracks::ObjectTrack>,
 }
 
 impl Rules {
@@ -345,6 +347,11 @@ impl Game {
     pub fn run_in(&mut self, command: &Command, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<(), String> {
         let time = self.rules.time;
         match command {
+            Command::PlayTrack(name) | Command::StopTrack(name)
+                if self.run_object_track(name, matches!(command, Command::PlayTrack(_))) =>
+            {
+                Ok(())
+            }
             Command::Set { .. } | Command::Add { .. } | Command::PlayTrack(_) | Command::StopTrack(_) => {
                 let steps = self.steps;
                 match self.cameras.as_mut() {

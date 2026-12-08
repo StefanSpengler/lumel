@@ -52,6 +52,19 @@ fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
 }
 
 #[test]
+fn an_object_track_reads_its_keys_as_the_objects_and_saves_back() {
+    let text = "lumel level 1\n\ntrack bob\n  moves lift\n  loop\n  key 0 at 0 1 0\n  key 2 at 0 3 0 smooth\n  \
+                key 0 color 1 0 0\n  key 2 color 0 0 1\n\nobject lift\n  shape box\n";
+    let (level, problems) = parse(text);
+    assert_eq!(problems, []);
+    assert_eq!(level.to_text(), text);
+    let rig = level.tracks[0].rig();
+    assert_eq!((rig.object.as_deref(), rig.camera.as_str(), rig.curves.len()), (Some("lift"), "", 2));
+    assert_eq!(rig.curves[1].prop, track::TrackProp::Object(crate::control::command::ObjectValue::Color));
+    assert!(level.camera_setup().is_none(), "an object track needs no camera");
+}
+
+#[test]
 fn the_fingerprint_sees_tracks_but_not_their_comments() {
     let dir = std::path::Path::new(".");
     let base = parse(LEVEL).0.fingerprint(dir);
@@ -79,6 +92,13 @@ fn every_track_and_command_problem_names_its_line_kind_and_fix() {
         ("object a\n  shape box\n  set camera c target ghost\n", 6, "missing_object"),
         ("object a\n  shape box\n  set camera c fov 400\n", 6, "out_of_range"),
         ("object a\n  shape box\n  set camera c zoom 2\n", 6, "unknown_property"),
+        ("track t\n  moves nobody\n  key 0 at 0 0 0\nobject a\n  shape box\n", 5, "missing_object"),
+        ("track t\n  key 0 at 0 0 0\n  moves a\nobject a\n  shape box\n", 6, "syntax"),
+        ("track t\n  moves a\n  key 0 fov 50\nobject a\n  shape box\n", 6, "unknown_property"),
+        ("track t\n  moves a\n  key 0 name b\nobject a\n  shape box\n", 6, "unknown_property"),
+        ("track t\n  moves a\n  key 0 color 2 0 0\nobject a\n  shape box\n", 6, "out_of_range"),
+        ("track t\n  camera c\n  moves a\n  key 0 at 0 0 0\nobject a\n  shape box\n", 6, "duplicate_property"),
+        ("track t\n  key 0 color 1 0 0\nobject a\n  shape box\n", 5, "unknown_property"),
     ] {
         let problems = parse(&format!("{head}{text}")).1;
         let p = problems.iter().find(|p| (p.kind, p.line) == (kind, line));

@@ -96,6 +96,7 @@ mod step;
 pub mod target;
 #[cfg(test)]
 mod tests;
+mod tracks;
 mod tweens;
 pub mod view;
 
@@ -414,6 +415,7 @@ impl Game {
         game.rules = rules::Rules::new(&timers, rules, listening);
         let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::level::When::Hit));
         (game.rules.hit_lines, game.rules.wants_hits) = (hit_lines, hit_lines);
+        game.rules.tracks = tracks::object_tracks(&level.tracks);
         if let Some(setup) = level.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }

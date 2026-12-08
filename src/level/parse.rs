@@ -78,12 +78,17 @@ impl Parser {
         // A track's own lines; anything else ends the track (so camera blocks go above tracks).
         if self.in_track && super::track::KEYWORDS.contains(&keyword.as_str()) {
             let track = self.level.tracks.last_mut().expect("in_track is set by a track line");
-            let value = super::track::track_line(&keyword, args)?;
+            let object = track.lines.iter().any(|l| matches!(l.value, super::track::TrackLine::Moves(_)));
+            let value = super::track::track_line(&keyword, args, object)?;
             let once = !matches!(value, super::track::TrackLine::Key(_));
             if let Some(first) = track.lines.iter().find(|l| once && l.value.rank() == value.rank()) {
-                let (name, k) = (&track.name, value.keyword());
-                let what = format!("{k} is already in track '{name}' (on line {})", first.line);
-                return Err(bad("duplicate_property", what, format!("keep one {k} line")));
+                let (name, k) = (&track.name, first.value.keyword());
+                let what = format!("track '{name}' already has a {k} line (line {})", first.line);
+                let fix = match value.rank() {
+                    0 => "keep one camera or moves line: a track moves one camera or one object".to_string(),
+                    _ => format!("keep one {k} line"),
+                };
+                return Err(bad("duplicate_property", what, fix));
             }
             track.lines.push(Placed { line, notes, value });
             return Ok(());

@@ -366,7 +366,14 @@ pub const OBJECT: Section = Section {
 pub const TRACK: Section = Section {
     title: "Track lines (inside track NAME; keys are linear unless smooth, each property's in time order)",
     lines: &[
-        line("camera", "camera NAME", "required: the camera it moves", "camera follow"),
+        line("camera", "camera NAME", "the camera it moves (a track has this or a moves line)", "camera follow"),
+        line(
+            "moves",
+            "moves NAME",
+            "the object it moves instead (above the keys; they take the object's number properties: at, turn, \
+             color...)",
+            "moves lift",
+        ),
         line("loop", "loop", "start again at the end (else it plays once and stops)", "loop"),
         line("playing", "playing", "plays from the level's start (else play-track starts it)", "playing"),
         line(
@@ -563,6 +570,9 @@ mod tests {
             t if t == FILE.title && example.starts_with("object") => format!("{head}{tracks}{example}\n{objects}"),
             t if t == FILE.title => format!("{head}{example}\n{tail}"),
             t if t == CAMERA.title => format!("{head}camera other\n{mode}{example}\n{tail}"),
+            t if t == TRACK.title && example.starts_with("moves") => {
+                format!("{head}track other\n{example}\nkey 0 at 0 1 0\n{tail}object lift\nshape box\n")
+            }
             t if t == TRACK.title => {
                 let camera = if example.starts_with("camera") { "" } else { "camera follow\n" };
                 let key = if example.starts_with("key") { "" } else { "key 0 fov 60\n" };
