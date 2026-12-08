@@ -1,6 +1,7 @@
 # Every UI building block on one screen (ui-blocks.ui): shapes, images,
-# icons, text, states, live values, mouse events and a popup layer.
-# scripts/ui-blocks.script fills the bar and picks a tab. A run: ui-blocks-run.txt.
+# icons, text, a list of the scene's objects, a text field, states, live
+# values, mouse events, a popup layer and a tag pinned to the crate.
+# scripts/ui-blocks.script fills the values. A run: ui-blocks-run.txt.
 lumel scene 1
 start 0 1.6 8 0 -8
 ui ui-blocks.ui
@@ -11,3 +12,32 @@ object floor
   size 16 1 16
   color 0.3 0.45 0.32
   script scripts/ui-blocks.script
+
+object crate
+  shape box
+  at -5.2 0.5 1
+  color 0.55 0.42 0.28
+
+object barrel
+  shape ball
+  at 5.2 0.5 1
+  size 1 1 1
+  color 0.42 0.44 0.48
+
+object lamp post
+  shape box
+  at -6 1.5 -4
+  size 0.3 3 0.3
+  color 0.3 0.3 0.32
+
+object pillar
+  shape box
+  at 6 1.5 -4
+  size 0.8 3 0.8
+  color 0.6 0.6 0.58
+
+object back wall
+  shape box
+  at 0 2 -8
+  size 16 4 0.5
+  color 0.36 0.37 0.4

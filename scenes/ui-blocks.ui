@@ -1,5 +1,5 @@
 # Every UI building block on one screen, each with the line that makes it.
-# ui-blocks-run.txt clicks, drags and right-clicks through the behaviour column.
+# ui-blocks-run.txt clicks, drags, types and scrolls through it.
 lumel ui 1
 font body fonts/SourceSans3-Regular.ttf
 font bold fonts/SourceSans3-Semibold.ttf
@@ -7,11 +7,12 @@ font mono fonts/JetBrainsMono-Regular.ttf
 
 screen sheet
   anchor center
+  scale fixed
   input ui
   shown
   layout row
-  gap 24
-  padding 24
+  padding 16
+  gap 16
   color 0.086 0.09 0.098
   radius 8
   font body
@@ -19,7 +20,7 @@ screen sheet
   text-color 0.929 0.929 0.922
 
   panel sheet/shapes
-    width 520
+    width 336
     padding 16
     gap 12
     color 0.118 0.122 0.133
@@ -34,10 +35,10 @@ screen sheet
       layout row
       gap 16
       panel sheet/shapes/r1/p1
-        width 152
-        gap 8
+        width 144
+        gap 6
         panel sheet/shapes/r1/p1/s1
-          height 64
+          height 48
           color 0.188 0.196 0.212
           radius 8
         text sheet/shapes/r1/p1/c1
@@ -47,10 +48,10 @@ screen sheet
           text-color 0.561 0.573 0.596
           label "radius 8"
       panel sheet/shapes/r1/p2
-        width 152
-        gap 8
+        width 144
+        gap 6
         panel sheet/shapes/r1/p2/s2
-          height 64
+          height 48
           color 0.188 0.196 0.212
           radius 0 20 0 20
         text sheet/shapes/r1/p2/c2
@@ -59,29 +60,29 @@ screen sheet
           size 12
           text-color 0.561 0.573 0.596
           label "radius 0 20 0 20"
-      panel sheet/shapes/r1/p3
-        width 152
-        gap 8
-        panel sheet/shapes/r1/p3/s3
-          height 64
+    panel sheet/shapes/r2
+      layout row
+      gap 16
+      panel sheet/shapes/r2/p3
+        width 144
+        gap 6
+        panel sheet/shapes/r2/p3/s3
+          height 48
           color 0.153 0.161 0.173
           border 1 0.271 0.282 0.302
           border-left 3 0.929 0.929 0.922
           radius 4
-        text sheet/shapes/r1/p3/c3
+        text sheet/shapes/r2/p3/c3
           height 16
           font mono
           size 12
           text-color 0.561 0.573 0.596
           label "border-left 3"
-    panel sheet/shapes/r2
-      layout row
-      gap 16
       panel sheet/shapes/r2/p4
-        width 152
-        gap 8
+        width 144
+        gap 6
         panel sheet/shapes/r2/p4/s4
-          height 64
+          height 48
           color 0.188 0.196 0.212
           radius 8
           shadow 0 2 8 0 0 0 0 0.35
@@ -91,89 +92,91 @@ screen sheet
           size 12
           text-color 0.561 0.573 0.596
           label "shadow 0 2 8 0"
-      panel sheet/shapes/r2/p5
-        width 152
-        gap 8
-        panel sheet/shapes/r2/p5/s5
-          height 64
+    panel sheet/shapes/r3
+      layout row
+      gap 16
+      panel sheet/shapes/r3/p5
+        width 144
+        gap 6
+        panel sheet/shapes/r3/p5/s5
+          height 48
           color 0.153 0.161 0.173
           radius 8
           inner-shadow 0 2 6 0 0 0 0 0.5
-        text sheet/shapes/r2/p5/c5
+        text sheet/shapes/r3/p5/c5
           height 16
           font mono
           size 12
           text-color 0.561 0.573 0.596
-          label "inner-shadow 0 2 6 0"
-      panel sheet/shapes/r2/p6
-        width 152
-        gap 8
-        panel sheet/shapes/r2/p6/s6
-          height 64
+          label "inner-shadow 0 2 6"
+      panel sheet/shapes/r3/p6
+        width 144
+        gap 6
+        panel sheet/shapes/r3/p6/s6
+          height 48
           radius 8
           gradient 90
           stop 0 0.188 0.196 0.212
           stop 1 0.561 0.573 0.596
-        text sheet/shapes/r2/p6/c6
+        text sheet/shapes/r3/p6/c6
           height 16
           font mono
           size 12
           text-color 0.561 0.573 0.596
           label "gradient 90"
-    panel sheet/shapes/r3
+    panel sheet/shapes/r4
       layout row
       gap 16
-      panel sheet/shapes/r3/p7
-        width 152
-        gap 8
-        panel sheet/shapes/r3/p7/s7
-          height 64
-          padding 12
+      panel sheet/shapes/r4/p7
+        width 144
+        gap 6
+        panel sheet/shapes/r4/p7/s7
+          height 48
+          padding 0 12
           color 0.188 0.196 0.212
           radius 8
           opacity 0.5
-          text sheet/shapes/r3/p7/s7/faded
+          text sheet/shapes/r4/p7/s7/faded
+            height 48
             label "Faded as one"
-        text sheet/shapes/r3/p7/c7
+        text sheet/shapes/r4/p7/c7
           height 16
           font mono
           size 12
           text-color 0.561 0.573 0.596
           label "opacity 0.5"
-      panel sheet/shapes/r3/p8
-        width 152
-        gap 8
-        panel sheet/shapes/r3/p8/s8
-          height 64
+      panel sheet/shapes/r4/p8
+        width 144
+        gap 6
+        panel sheet/shapes/r4/p8/s8
+          height 48
           radius 16
           clip on
-          image sheet/shapes/r3/p8/s8/bricks
-            height 64
+          image sheet/shapes/r4/p8/s8/bricks
+            height 48
             file bricks.png
             fit cover
-        text sheet/shapes/r3/p8/c8
+        text sheet/shapes/r4/p8/c8
           height 16
           font mono
           size 12
           text-color 0.561 0.573 0.596
           label "radius 16, clip on"
-      panel sheet/shapes/r3/p9
-        width 152
-        gap 8
-        image sheet/shapes/r3/p9/s9
-          height 64
-          file tiles.png
-          slice 8
-          radius 4
-        text sheet/shapes/r3/p9/c9
-          height 16
-          font mono
-          size 12
-          text-color 0.561 0.573 0.596
-          label "slice 8"
+    panel sheet/shapes/p9
+      gap 6
+      image sheet/shapes/p9/s9
+        height 48
+        file frame9.png
+        slice 8
+      text sheet/shapes/p9/c9
+        height 16
+        font mono
+        size 12
+        text-color 0.561 0.573 0.596
+        label "slice 8: a 24 px frame, corners kept"
 
   panel sheet/media
-    width 520
+    width 336
     padding 16
     gap 12
     color 0.118 0.122 0.133
@@ -183,7 +186,7 @@ screen sheet
       height 22
       font bold
       size 16
-      label "Icons and text"
+      label "Text, icons, lists"
     panel sheet/media/icons
       layout row
       gap 16
@@ -229,29 +232,6 @@ screen sheet
       size 12
       text-color 0.561 0.573 0.596
       label "file icons/play.svg, tint"
-    panel sheet/media/big
-      layout row
-      gap 16
-      image sheet/media/big/b1
-        width 48
-        height 48
-        file icons/search.svg
-        tint 0.929 0.929 0.922
-      image sheet/media/big/b2
-        width 48
-        height 48
-        file icons/box.svg
-        tint 0.929 0.929 0.922
-      text sheet/media/big/glyphs
-        height 48
-        size 32
-        label "{U+2192} {U+00D7} {U+00B0}"
-    text sheet/media/c11
-      height 16
-      font mono
-      size 12
-      text-color 0.561 0.573 0.596
-      label "48 px icons, glyphs by code point"
     panel sheet/media/rule
       height 1
       color 0.204 0.212 0.227
@@ -262,28 +242,49 @@ screen sheet
       max-lines 3
       ellipsis on
       text-color 0.725 0.733 0.749
-      label "Text wraps at the width of its column, each line set by align. A line height of 20 keeps the rows even, and past three lines the rest is cut with an ellipsis so the panel never grows, however much more text a script puts in the label later on, and however narrow the window gets."
+      label "Text wraps at the width of its column. A line height of 20 keeps the rows even, and past three lines the rest is cut with an ellipsis, so the panel never grows however much text a script puts in the label."
     text sheet/media/c12
       height 16
       font mono
       size 12
       text-color 0.561 0.573 0.596
       label "wrap on, line-height 20, max-lines 3"
-    text sheet/media/spaced
-      height 18
-      letter-spacing 2
-      font bold
-      size 12
-      text-color 0.725 0.733 0.749
-      label "Letter spacing 2"
     text sheet/media/cut
       height 18
-      width 488
+      width 304
       ellipsis on
-      label "One line that is far too long for its width ends in an ellipsis instead of running past the edge of its panel"
+      label "One line too long for its width ends in an ellipsis instead of running past the edge"
+    panel sheet/media/rule2
+      height 1
+      color 0.204 0.212 0.227
+    panel sheet/media/list
+      height 120
+      scroll on
+      color 0.153 0.161 0.173
+      radius 4
+      clip on
+      repeat things 40
+      button sheet/media/list/row
+        height 24
+        padding 0 8
+        align start
+        color 0 0 0 0
+        focus-color 0.173 0.18 0.192
+        text-color 0.725 0.733 0.749
+        press set value picked {index}
+        selected {picked} = {index}
+        selected color 0.204 0.212 0.227
+        selected text-color 0.929 0.929 0.922
+        label "{index}  {item}"
+    text sheet/media/c18
+      height 16
+      font mono
+      size 12
+      text-color 0.561 0.573 0.596
+      label "repeat things, scroll on: objects()"
 
   panel sheet/acts
-    width 520
+    width 336
     padding 16
     gap 12
     color 0.118 0.122 0.133
@@ -324,7 +325,7 @@ screen sheet
       font mono
       size 12
       text-color 0.561 0.573 0.596
-      label "selected {tab_lit}, selected border-bottom 2"
+      label "selected: the script value tab_lit"
     panel sheet/acts/buttons
       layout row
       gap 8
@@ -369,7 +370,7 @@ screen sheet
       font mono
       size 12
       text-color 0.561 0.573 0.596
-      label "hover, pressed, focused; Export: disabled on"
+      label "hover, pressed, focused, disabled"
     panel sheet/acts/track
       height 8
       color 0.153 0.161 0.173
@@ -385,10 +386,25 @@ screen sheet
       font mono
       size 12
       text-color 0.561 0.573 0.596
-      label "width {fill}: a script's value"
+      label "width: the script value fill"
+    button sheet/acts/name
+      height 32
+      padding 0 10
+      color 0.153 0.161 0.173
+      focus-color 0.153 0.161 0.173
+      border 1 0.271 0.282 0.302
+      radius 4
+      focused border 1 0.929 0.929 0.922
+      edit player
+    text sheet/acts/c19
+      height 16
+      font mono
+      size 12
+      text-color 0.561 0.573 0.596
+      label "edit player"
     panel sheet/acts/pad
-      height 64
-      padding 12
+      height 48
+      padding 0 12
       color 0.153 0.161 0.173
       border 1 0.271 0.282 0.302
       radius 4
@@ -398,6 +414,7 @@ screen sheet
       on drag hide menu
       on right-click show menu
       text sheet/acts/pad/hint
+        height 48
         text-color 0.725 0.733 0.749
         label "Click, drag or right-click here"
     text sheet/acts/c16
@@ -414,18 +431,14 @@ screen sheet
       radius 4
       text sheet/acts/wide/only
         height 32
+        font mono
+        size 12
         text-color 0.725 0.733 0.749
-        label "Only at 1280 px wide and more"
-    text sheet/acts/c17
-      show-width 1280
-      height 16
-      font mono
-      size 12
-      text-color 0.561 0.573 0.596
-      label "show-width 1280"
+        label "show-width 1280: 1280 px and wider"
 
 screen menu
-  anchor center 404 135
+  anchor center 352 172
+  scale fixed
   layer 10
   input ui
   back hide menu
@@ -455,3 +468,20 @@ screen menu
     align start
     press hide menu
     label "Close this menu"
+
+screen tag
+  anchor bottom
+  pin crate 0 0.7 0
+  scale fixed
+  layer -1
+  shown
+  padding 4 8
+  color 0.118 0.122 0.133
+  border 1 0.271 0.282 0.302
+  radius 4
+  font mono
+  size 12
+  text-color 0.929 0.929 0.922
+  text tag/name
+    height 16
+    label "pin crate"

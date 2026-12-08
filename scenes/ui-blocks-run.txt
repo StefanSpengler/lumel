@@ -1,5 +1,5 @@
-# The behaviour column of ui-blocks.ui: a click and a right-click open the
-# popup (layer 10), a drag closes it, Escape and its own button close it.
+# ui-blocks.ui at work: the list picks and scrolls, the text field edits,
+# and a click, drag and right-click on the pad open and close the popup (layer 10).
 scene ui-blocks.scene
 mode walk
 
@@ -8,6 +8,36 @@ ui-size 1920 1080
 wait 1
 expect visible sheet
 expect hidden menu
+expect value picked "2"
+
+# A row of the list sets the value its press line names.
+click sheet/media/list/row@3
+wait 1
+expect value picked "3"
+
+# Row 6 is below the list's edge until the wheel scrolls it in.
+mouse 960 630
+wheel -1
+wait 1
+click sheet/media/list/row@6
+wait 1
+expect value picked "6"
+
+# The text field: select all, type over it, delete a word, undo, Enter.
+click sheet/acts/name
+press release
+wait 1
+edit select-all
+type "Grace Hopper"
+wait 1
+expect value player "Grace Hopper"
+edit ctrl+backspace
+wait 1
+expect value player "Grace "
+edit undo
+edit enter
+wait 1
+expect value player "Grace Hopper"
 
 # A click on the pad runs its on click line.
 click sheet/acts/pad
@@ -18,19 +48,19 @@ wait 1
 expect hidden menu
 
 # Down on the pad, then moved with the button held: on drag hides the popup again.
-mouse 1400 600
+mouse 1312 646
 wait 1
 press click
 wait 1
 expect visible menu
-mouse 1460 612
+mouse 1372 658
 wait 1
 expect hidden menu
 press release
 wait 1
 
 # A right-click opens it; its own button closes it.
-mouse 1400 600
+mouse 1312 646
 wait 1
 press right-click
 wait 1

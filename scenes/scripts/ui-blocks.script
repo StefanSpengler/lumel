@@ -1,8 +1,16 @@
--- The values ui-blocks.ui shows: the bar fills 480 px over 4 seconds, then
--- starts again, and the selected tab moves from Lit to Shadow after a second.
+-- The values ui-blocks.ui shows: the bar fills 304 px over 2.5 seconds, then
+-- starts again, the selected tab moves from Lit to Shadow after a second,
+-- the list shows the scene's objects and the text field starts with a name.
+
+set_value("things", objects())
+set_value("player", "Ada Lovelace")
+set_value("picked", 2)
+set_value("fill", 200)
+set_value("tab_lit", 1)
+set_value("tab_shadow", 0)
 
 function on_step()
-  set_value("fill", step() % 241 * 2)
+  set_value("fill", step() % 153 * 2)
   if step() < 60 then
     set_value("tab_lit", 1)
     set_value("tab_shadow", 0)
