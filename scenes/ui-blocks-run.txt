@@ -1,6 +1,7 @@
 # The behaviour column of ui-blocks.ui: a click and a right-click open the
 # popup (layer 10), a drag closes it, Escape and its own button close it.
 scene ui-blocks.scene
+mode walk
 
 # The mouse lines below are pixels of a 1920x1080 window.
 ui-size 1920 1080
