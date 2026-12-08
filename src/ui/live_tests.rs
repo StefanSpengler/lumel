@@ -277,6 +277,20 @@ fn a_button_on_a_pinned_screen_takes_clicks_where_it_is_drawn() {
 }
 
 #[test]
+fn an_empty_field_shows_its_hint_in_its_hint_color() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \
+        font f\nbutton s/a\n  width 100\n  height 30\n  text-color 1 1 1\n  edit who\n  label \"Name\"\nbutton s/b\n  width 100\n  height 30\n  text-color 1 1 1\n  \
+        hint-color 0.6 0.6 0.6\n  edit who\n  label \"Name\"\n";
+    let ui = ui(text);
+    let mut state = UiState::start(&ui);
+    state.focus[0] = None;
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[("who", "")]));
+    let colour = |p: &str| laid[ui.find(p).unwrap()].node.as_ref().unwrap().text_color.unwrap();
+    assert_eq!(colour("s/a"), [1.0, 1.0, 1.0, crate::ui::live::PLACEHOLDER], "fainter by default");
+    assert_eq!(colour("s/b"), [0.6, 0.6, 0.6, 1.0]);
+}
+
+#[test]
 fn two_quick_clicks_on_one_element_are_a_double_click() {
     let text = "lumel ui 1\nscreen s\n  anchor top-left\n  input ui\n  shown\n  scale fixed\n  layout row\n\
         panel s/a\n  width 100\n  height 50\n  on double-click show tip\npanel s/b\n  width 100\n  height 50\n  \

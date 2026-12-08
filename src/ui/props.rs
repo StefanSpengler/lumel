@@ -50,7 +50,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "padding" => "padding N, padding V H or padding T R B L",
         "align" => "align start, center, end or stretch",
         "grow" => "grow N (0 or more)",
-        "color" | "focus-color" | "text-color" => "R G B or R G B A (each 0 to 1)",
+        "color" | "focus-color" | "hint-color" | "text-color" => "R G B or R G B A (each 0 to 1)",
         "font" => "font NAME (a font line's name)",
         "size" => "size PX (above 0, at most 1000)",
         "label" => "label \"TEXT\" (values like {score} allowed)",
@@ -240,6 +240,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "grow" => Prop::Grow(number(one()?).and_then(|v| limit(v, (0.0..=1000.0).contains(&v), "grow", "0 to 1000"))?),
         "color" => Prop::Color(color(args, keyword)?),
         "focus-color" => Prop::FocusColor(color(args, keyword)?),
+        "hint-color" => Prop::HintColor(color(args, keyword)?),
         "text-color" => Prop::TextColor(color(args, keyword)?),
         "font" => Prop::Font(name(args, keyword)?),
         "size" => Prop::Size(

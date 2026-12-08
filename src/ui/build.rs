@@ -70,6 +70,8 @@ pub struct Node {
     pub grow: f32,
     pub color: Option<[f32; 4]>,
     pub focus_color: Option<[f32; 4]>,
+    /// A field's hint colour (`hint-color`).
+    pub hint_color: Option<[f32; 4]>,
     pub text_color: Option<[f32; 4]>,
     /// Index into [`Ui::fonts`].
     pub font: Option<usize>,
@@ -222,6 +224,7 @@ impl Ui {
                     grow: get(&|p| if let Prop::Grow(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
                     color: e.get(|p| if let Prop::Color(c) = p { Some(*c) } else { None }),
                     focus_color: e.get(|p| if let Prop::FocusColor(c) = p { Some(*c) } else { None }),
+                    hint_color: e.get(|p| if let Prop::HintColor(c) = p { Some(*c) } else { None }),
                     text_color: e
                         .get(|p| if let Prop::TextColor(c) = p { Some(*c) } else { None })
                         .or(up.and_then(|n| n.text_color)),

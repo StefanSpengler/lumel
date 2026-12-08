@@ -134,6 +134,12 @@ pub const ELEMENT: Section = Section {
         line("color", "color R G B [A]", "any element: its fill, each 0 to 1", "color 0.1 0.1 0.2 0.8"),
         line("focus-color", "focus-color R G B [A]", "button: its fill while focused", "focus-color 0.3 0.3 0.6"),
         line(
+            "hint-color",
+            "hint-color R G B [A]",
+            "button: a text field's hint (its label while empty) in this colour (default: its text colour, fainter)",
+            "hint-color 0.61 0.61 0.61",
+        ),
+        line(
             "text-color",
             "text-color R G B [A]",
             "screen, panel, text, button: the text's color (children inherit it)",

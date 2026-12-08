@@ -476,6 +476,8 @@ pub enum Prop {
     Grow(f32),
     Color([f32; 4]),
     FocusColor([f32; 4]),
+    /// A text field's hint (its label while empty): this colour instead of a fainter text colour.
+    HintColor([f32; 4]),
     TextColor([f32; 4]),
     Font(String),
     Size(f32),
@@ -547,7 +549,7 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 70] = [
+    pub const KEYWORDS: [&'static str; 71] = [
         "use",
         "anchor",
         "pin",
@@ -590,6 +592,7 @@ impl Prop {
         "scroll",
         "scrollbar",
         "focus-color",
+        "hint-color",
         "text-color",
         "font",
         "size",
@@ -649,6 +652,7 @@ impl Prop {
             Prop::Grow(_) => "grow",
             Prop::Color(_) => "color",
             Prop::FocusColor(_) => "focus-color",
+            Prop::HintColor(_) => "hint-color",
             Prop::TextColor(_) => "text-color",
             Prop::Font(_) => "font",
             Prop::Size(_) => "size",
@@ -728,9 +732,12 @@ impl Prop {
             | Prop::Grow(_)
             | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
             Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
-            Prop::FocusColor(_) | Prop::Press(_) | Prop::Neighbour(..) | Prop::PressSound(_) | Prop::FocusSound(_) => {
-                &[Button]
-            }
+            Prop::FocusColor(_)
+            | Prop::HintColor(_)
+            | Prop::Press(_)
+            | Prop::Neighbour(..)
+            | Prop::PressSound(_)
+            | Prop::FocusSound(_) => &[Button],
             Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],
             Prop::Label(_) => &[Text, Button],
             Prop::File(_) | Prop::Fit(_) | Prop::Tint(_) | Prop::Slice(_) => &[Image],

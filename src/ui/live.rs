@@ -98,7 +98,7 @@ impl Event {
 }
 
 /// The lines a state may hold: looks, sizes and text.
-const STATEFUL: [&str; 37] = [
+const STATEFUL: [&str; 38] = [
     "hidden",
     "file",
     "window",
@@ -113,6 +113,7 @@ const STATEFUL: [&str; 37] = [
     "grow",
     "color",
     "focus-color",
+    "hint-color",
     "text-color",
     "size",
     "label",
@@ -308,6 +309,7 @@ pub(super) fn apply(node: &mut Node, p: &Prop, values: &Values) {
         Prop::Layout(d) => node.layout = *d,
         Prop::Color(c) => node.color = Some(*c),
         Prop::FocusColor(c) => node.focus_color = Some(*c),
+        Prop::HintColor(c) => node.hint_color = Some(*c),
         Prop::TextColor(c) => node.text_color = Some(*c),
         Prop::Size(v) => node.size = *v,
         Prop::Label(l) => node.label = Some(super::props::characters(l)),
@@ -420,8 +422,10 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
                 let editing = state.fields.iter().any(|(n, _)| *n == i);
                 if text.is_empty() && !editing && field.label.is_some() {
                     // An empty field shows its label as a hint, fainter.
-                    if let Some(c) = &mut field.text_color {
-                        c[3] *= PLACEHOLDER;
+                    match (field.hint_color, &mut field.text_color) {
+                        (Some(h), c) => *c = Some(h),
+                        (None, Some(c)) => c[3] *= PLACEHOLDER,
+                        (None, None) => {}
                     }
                 } else {
                     field.label = Some(text);
