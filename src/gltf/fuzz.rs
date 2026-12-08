@@ -68,7 +68,8 @@ fn sample_models() -> Vec<Vec<u8>> {
     let mesh = sparse.mesh(&[format!(r#"{{"attributes":{{"POSITION":{pos}}},"mode":5}}"#)]);
     let child = sparse.node(&format!(r#""mesh":{mesh},"rotation":[0,0.6,0,0.8]"#));
     sparse.roots = vec![sparse.node(&format!(r#""children":[{child}],"scale":[1,-2,1]"#))];
-    vec![cube.glb(), cube.gltf_embedded(), sparse.glb()]
+    // The figure: a skin, inverse binds and clips (LINEAR and CUBICSPLINE).
+    vec![cube.glb(), cube.gltf_embedded(), sparse.glb(), super::figure::figure()]
 }
 
 #[test]
