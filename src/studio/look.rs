@@ -133,26 +133,35 @@ pub fn pick(s: &mut Studio, ctrl: bool) {
     if over_a_control(s) {
         return;
     }
-    let (Some([x, y]), Some(rect)) = (s.state.pointer, view_rect(s)) else { return };
-    let [x0, y0, x1, y1] = rect;
-    let ndc_x = ((x as f32 + 0.5 - x0 as f32) / (x1 - x0).max(1) as f32) * 2.0 - 1.0;
-    let ndc_y = 1.0 - ((y as f32 + 0.5 - y0 as f32) / (y1 - y0).max(1) as f32) * 2.0;
-    let (from, dir) = view_camera(s).ray(aspect(rect), ndc_x, ndc_y);
-    let names: Vec<String> = s.doc.file.objects.iter().map(|o| o.name.clone()).collect();
-    let mut best: Option<(f32, String)> = None;
-    for name in names {
-        let Some(b) = bounds(s, &name) else { continue };
-        if let Some(t) = hit(from, dir, &b) {
-            if !best.as_ref().is_some_and(|(d, _)| t >= *d) {
-                best = Some((t, name));
-            }
-        }
-    }
+    let Some((_, best)) = under_mouse(s) else { return };
     match best {
-        Some((_, name)) => s.select(&name, ctrl, false),
+        Some(name) => s.select(&name, ctrl, false),
         None if !ctrl => s.selected.clear(),
         None => {}
     }
+}
+
+/// The ray under the mouse in the view (from, direction) and the nearest object it hits;
+/// `None` when the mouse is not over the view.
+pub fn under_mouse(s: &Studio) -> Option<((Vec3, Vec3), Option<String>)> {
+    let (Some([x, y]), Some(rect)) = (s.state.pointer, view_rect(s)) else { return None };
+    let [x0, y0, x1, y1] = rect;
+    if !((x0..x1).contains(&(x as i32)) && (y0..y1).contains(&(y as i32))) {
+        return None;
+    }
+    let ndc_x = ((x as f32 + 0.5 - x0 as f32) / (x1 - x0).max(1) as f32) * 2.0 - 1.0;
+    let ndc_y = 1.0 - ((y as f32 + 0.5 - y0 as f32) / (y1 - y0).max(1) as f32) * 2.0;
+    let (from, dir) = view_camera(s).ray(aspect(rect), ndc_x, ndc_y);
+    let mut best: Option<(f32, String)> = None;
+    for o in &s.doc.file.objects {
+        let Some(b) = bounds(s, &o.name) else { continue };
+        if let Some(t) = hit(from, dir, &b) {
+            if !best.as_ref().is_some_and(|(d, _)| t >= *d) {
+                best = Some((t, o.name.clone()));
+            }
+        }
+    }
+    Some(((from, dir), best.map(|(_, n)| n)))
 }
 
 /// The mouse is on something drawn over the view (a floating bar, a button): a click there isn't a pick.

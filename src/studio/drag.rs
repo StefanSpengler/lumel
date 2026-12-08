@@ -27,6 +27,8 @@ impl Studio {
             } else if edge("right_edge") {
                 Some(Drag::Edge("right", right))
             } else if edge("out_edge") {
+                // Dragging the edge of folded panels opens them again.
+                self.prefs.bottom_folded = false;
                 Some(Drag::Edge("output", self.prefs.output_height))
             } else {
                 scrub_of(path).and_then(|(k, i)| {

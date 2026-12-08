@@ -20,6 +20,7 @@
 //! | `snap_step move|turn|size N` | a tool's snap step |
 //! | `clear_output 1`    | empty the output panel |
 //! | `tab PANEL K`       | show the Kth tab of the place PANEL sits in (dragging a tab moves the panel: `panes.rs`) |
+//! | `folder K` `folder_fold K` `file K` `file_open K` `kind K` `unkind K` `files_view grid\|list` `bottom_fold 1` | the Files panel, `files_act.rs` |
 //!
 //! Enter in the find field runs a command when the text is one: `Reset layout`.
 
@@ -157,6 +158,12 @@ impl Studio {
                 Request::Text { name, text } => {
                     if name == "find" || name == "scene_filter" {
                         self.filter = text.clone();
+                        // The top find box finds files too.
+                        if name == "find" {
+                            self.files_search(text);
+                        }
+                    } else if name == "files_search" {
+                        self.files_search(text);
                     } else {
                         self.keep_typed(name, text);
                     }
@@ -171,6 +178,7 @@ impl Studio {
                 (Some("submit"), Some(path)) => {
                     if path == FIND && self.command(&self.filter.clone()) {
                         self.filter.clear();
+                        self.files_search("");
                         self.set_pub("find", "");
                     }
                     self.commit(path);
@@ -182,12 +190,13 @@ impl Studio {
                 (Some("drag"), Some(path)) => {
                     let n: Vec<f32> = words.filter_map(|w| w.parse().ok()).collect();
                     if let [dx, dy] = n[..] {
-                        if !self.drag_tab(path, dx, dy) {
+                        if !self.drag_file(path, dx, dy) && !self.drag_tab(path, dx, dy) {
                             self.dragged(path, dx, dy);
                         }
                     }
                 }
                 (Some("drop"), _) => {
+                    self.drop_file();
                     self.drop_tab();
                     self.dropped()
                 }
@@ -204,6 +213,9 @@ impl Studio {
     }
 
     fn button(&mut self, name: &str, arg: &str, input: &Input) {
+        if self.files_button(name, arg) {
+            return;
+        }
         let k = arg.parse::<usize>().ok().filter(|&k| k >= 1).map(|k| k - 1);
         // A tree row on screen is a row of the whole tree from its first row in sight.
         let tree_row = k.map(|k| k + self.tree_first);

@@ -37,6 +37,19 @@ screen pane_output
       image pane_output/head/clear/clearicon
         use icon
         file icons/clear.svg
+    panel pane_output/head/fold
+      use tool
+      hidden {output_place} != bottom
+      on click set value bottom_fold 1
+      tip "Fold the panels under the view"
+      image pane_output/head/fold/down
+        use icon
+        hidden {bottom_folded} = 1
+        file icons/chevron-down.svg
+      image pane_output/head/fold/up
+        use icon
+        hidden {bottom_folded} = 0
+        file icons/chevron-up.svg
   panel pane_output/outlist
     grow 1
     scroll on

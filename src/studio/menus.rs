@@ -6,7 +6,7 @@ use super::input::Input;
 use super::Studio;
 
 /// Screens of the `.ui` that are menus: a click outside one closes it, and so does Escape.
-pub const MENUS: [&str; 3] = ["views", "playmenu", "snapmenu"];
+pub const MENUS: [&str; 4] = ["views", "playmenu", "snapmenu", "kindmenu"];
 
 impl Studio {
     /// A menu opened by this click sits under what was clicked: `menu_x`, `menu_y` (UI pixels).

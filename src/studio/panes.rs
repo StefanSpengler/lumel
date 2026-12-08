@@ -21,6 +21,8 @@ const EDGE: f32 = 0.25;
 /// The `.ui` boxes the places' panels sit over.
 const BOXES: [&str; 3] = ["studio/main/left", "studio/main/right", "studio/main/centre/bottom"];
 const VIEW: &str = "studio/main/centre/view";
+/// A panel's head (its tab strip) in UI pixels: all a folded panel under the view shows.
+pub const HEAD: f32 = 48.0;
 
 /// A panel being dragged by its tab, and where it would land now.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,6 +165,7 @@ pub fn publish(s: &mut Studio) {
             s.set_pub(&format!("{panel}_on"), if shown { "1" } else { "0" });
             s.set_list(&format!("{panel}_tabs"), titles.clone());
             s.set_pub(&format!("{panel}_me"), format!("{}", k + 1));
+            s.set_pub(&format!("{panel}_place"), PLACES[p]);
             if let (true, Some([x0, y0, x1, y1])) = (shown, rect) {
                 s.set_pub(&format!("{panel}_x"), format!("{x0}"));
                 s.set_pub(&format!("{panel}_y"), format!("{y0}"));

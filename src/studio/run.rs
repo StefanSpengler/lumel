@@ -14,6 +14,8 @@
 //! pick "LABEL" [ctrl|shift]   a click on the Scene tree's row showing LABEL (an object, Environment...)
 //! drag PATH DX DY [ctrl]      the left button drags from PATH's middle by DX DY pixels
 //! drag PATH onto TARGET       the same, to TARGET's middle (a tab onto another panel)
+//! drag PATH to X Y            the same, to a pixel (a file tile into the view)
+//! double-click X Y|PATH       two clicks in a row (a scene tile opens it)
 //! drag-handle PART DX DY [ctrl]  the same from a handle: x y z, plane-x.., ring-x.., scale-x.., scale-all
 //! drag-at X Y DX DY [ctrl]    the same from a pixel
 //! view X Y Z YAW PITCH        the view camera there (degrees)
@@ -137,7 +139,7 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
             }
             "wait" => (0..num(1)?).for_each(|_| step(&mut s, Input::default())),
             "mouse" => step(&mut s, Input { pointer: Some([num(1)? as i16, num(2)? as i16]), ..Input::default() }),
-            "click" | "pick" => {
+            "click" | "pick" | "double-click" => {
                 let (point, mods) = match w.get(1).and_then(|v| v.parse::<i16>().ok()) {
                     _ if w[0] == "pick" => {
                         let name = w.get(1).map_or("", |n| n);
@@ -156,6 +158,10 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                 step(&mut s, Input { pointer: Some(point), ctrl, shift, ..Input::default() });
                 step(&mut s, Input { click: true, ctrl, shift, ..Input::default() });
                 step(&mut s, Input { release: true, ..Input::default() });
+                if w[0] == "double-click" {
+                    step(&mut s, Input { click: true, ..Input::default() });
+                    step(&mut s, Input { release: true, ..Input::default() });
+                }
             }
             "drag" | "drag-handle" | "drag-at" => {
                 let (from, rest) = match w[0].as_str() {
@@ -173,6 +179,10 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                     (Some("onto"), Some(target)) => {
                         let to = middle(&s, target).ok_or_else(|| at(format!("no UI element '{target}' on screen")))?;
                         ((to[0] - from[0]) as i32, (to[1] - from[1]) as i32)
+                    }
+                    // drag PATH to X Y: to that pixel (a file into the view).
+                    (Some("to"), _) => {
+                        ((num(rest + 1)? as i32 - from[0] as i32), (num(rest + 2)? as i32 - from[1] as i32))
                     }
                     _ => (num(rest)?, num(rest + 1)?),
                 };

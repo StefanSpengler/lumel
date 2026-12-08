@@ -1,0 +1,64 @@
+studio ../lights.scene
+# The Files panel: kinds, search, grid or list, dragging a model into the
+# view and a picture onto an object, and opening a scene by double-click.
+wait 2
+expect value files_view "grid"
+expect visible pane_files/body/main/tiles/tile@1
+click pane_files/head/view/aslist
+expect value files_view "list"
+expect visible pane_files/body/main/lines/line@1
+click pane_files/head/view/asgrid
+
+# Kind menu: Models (models/ is under the scene's folder: finding looks deeper).
+click pane_files/head/kindpick
+expect visible kindmenu/kinds/kind@2
+click kindmenu/kinds/kind@2
+expect text pane_files/head/chips/chip@1/word "Models"
+expect text pane_files/body/main/tiles/tile@1/tname "crate.gltf"
+expect text pane_files/body/main/tiles/tile@2/tname "gizmo.glb"
+wait 4
+expect visible pane_files/body/main/tiles/tile@1/thumb/pic
+
+# A model dragged into the view lands on the ground there, selected, one undo step.
+drag pane_files/body/main/tiles/tile@1 to 700 600
+expect selected "crate"
+expect line "crate" shape "model models/crate.gltf"
+key ctrl+z
+expect selected none
+expect line "crate" shape ""
+
+# A picture dropped on an object goes on it.
+click pane_files/head/chips/chip@1
+click pane_files/head/kindpick
+click kindmenu/kinds/kind@3
+expect text pane_files/head/chips/chip@1/word "Pictures"
+expect text pane_files/body/main/tiles/tile@1/tname "bricks.png"
+wait 4
+expect text pane_files/body/main/tiles/tile@1/tmeta "64 × 64"
+pick "table"
+key f
+drag pane_files/body/main/tiles/tile@1 to 932 430
+expect line "table" texture "bricks.png"
+expect selected "table"
+expect unsaved
+
+# Double-click a scene: unsaved edits warn first, a second double-click opens it.
+click pane_files/head/chips/chip@1
+click pane_files/head/kindpick
+click kindmenu/kinds/kind@1
+click pane_files/head/search/field
+type "hub"
+expect text pane_files/body/main/tiles/tile@1/tname "hub.scene"
+double-click pane_files/body/main/tiles/tile@1
+expect output "Unsaved edits"
+expect value scene_name "lights.scene"
+double-click pane_files/body/main/tiles/tile@1
+expect value scene_name "hub.scene"
+expect saved
+
+# The panels under the view fold to their tabs and open again.
+click pane_files/head/drawer
+expect value bottom_folded "1"
+expect value out_h "48"
+click pane_files/head/drawer
+expect value out_h "296"

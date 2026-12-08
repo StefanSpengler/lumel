@@ -182,6 +182,69 @@ style row-mark
   tint 0.584 0.584 0.584
   selected tint 0.937 0.937 0.937
 
+# A filter that is on (a file kind): its name and a cross that takes it off.
+style filter-chip
+  height 28
+  padding 0 8 0 12
+  gap 8
+  layout row
+  align center
+  color 0.141 0.141 0.141
+  radius 8
+  hover color 0.188 0.188 0.188
+  font body
+  size 12
+  text-color 0.937 0.937 0.937
+
+# Two or three choices side by side (grid or list): the chosen one raised.
+style seg
+  layout row
+  padding 2
+  gap 2
+  radius 8
+  color 0.141 0.141 0.141
+
+style seg-item
+  width 28
+  height 24
+  layout row
+  align center
+  padding 0 6
+  radius 4
+  hover color 0.188 0.188 0.188
+  selected color 0.231 0.231 0.231
+
+# A file tile: its preview on the canvas colour, the name in file words, its size quiet.
+style tile
+  min-width 112
+  grow 1
+  gap 8
+  padding 0 0 4 0
+  radius 8
+  hover color 0.125 0.125 0.125
+  selected color 0.188 0.188 0.188
+
+style tile-thumb
+  height 84
+  layout row
+  align center
+  radius 8
+  color 0.043 0.043 0.043
+
+style tile-name
+  font mono
+  size 12
+  padding 0 4
+  ellipsis on
+  text-color 0.937 0.937 0.937
+
+style tile-meta
+  font mono
+  size 12
+  padding 0 4
+  ellipsis on
+  text-color 0.525 0.525 0.525
+
 # A field: the box a value sits in.
 style field
   height 28

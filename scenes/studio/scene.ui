@@ -129,3 +129,10 @@ screen pane_scene
         selected {rows_sel.{index}} = 1
         hidden {rows_ends.{index}} != mark
         file {rows_mark.{index}}
+  # Rows still below the window: a list that goes on never looks finished.
+  text pane_scene/below
+    use row-meta
+    height 28
+    padding 0 16 4 16
+    hidden {rows_below} = 0
+    label "{rows_below} more below"

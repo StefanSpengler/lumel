@@ -1,0 +1,269 @@
+# The Files panel: the open scene's folder as a folder tree beside tiles
+# with real previews (pictures from the files, models drawn by Lumel), a
+# search box, kind filters and a grid or list. Double-click a scene to open
+# it; drag a model into the view to add it, a picture onto an object to put
+# it on. Placed like every panel (scene.ui says how); the values:
+# src/studio/files_act.rs.
+lumel ui 1
+import tokens.ui
+
+screen pane_files
+  anchor top-left {files_x} {files_y}
+  scale dpi
+  layer 1
+  input ui
+  shown
+  width {files_w}
+  height {files_h}
+  hidden {files_on} = 0
+  use pane
+  panel pane_files/head
+    use pane-head
+    panel pane_files/head/tabs
+      use tabs
+      repeat files_tabs 8
+      text pane_files/head/tabs/tab
+        use tab
+        selected {files_me} = {index}
+        on click set value tab files {index}
+        on drag set value tab_drag 1
+        on drop set value tab_drop 1
+        tip "Drag to move the panel; drop on another panel to join its tabs"
+        label "{item}"
+    panel pane_files/head/search
+      use field
+      width 240
+      padding 0 12
+      gap 8
+      tip "Search file names"
+      image pane_files/head/search/lens
+        use icon
+        tint 0.612 0.612 0.612
+        file icons/search.svg
+      button pane_files/head/search/field
+        use entry
+        font body
+        size 14
+        edit files_search
+        label "Search files"
+    panel pane_files/head/chips
+      layout row
+      gap 8
+      repeat files_chips 8
+      panel pane_files/head/chips/chip
+        use filter-chip
+        on click set value unkind {index}
+        tip "Stop filtering to this kind"
+        text pane_files/head/chips/chip/word
+          label "{item}"
+        image pane_files/head/chips/chip/x
+          width 12
+          height 12
+          tint 0.584 0.584 0.584
+          file icons/x.svg
+    panel pane_files/head/kindpick
+      use field
+      color 0.141 0.141 0.141
+      padding 0 8 0 12
+      on click toggle kindmenu
+      tip "Show only some kinds of file"
+      text pane_files/head/kindpick/kindword
+        font body
+        size 14
+        label "Kind"
+      image pane_files/head/kindpick/kindmore
+        use icon
+        file icons/chevron-down.svg
+    panel pane_files/head/view
+      use seg
+      panel pane_files/head/view/asgrid
+        use seg-item
+        selected {files_view} = grid
+        on click set value files_view grid
+        tip "Tiles"
+        image pane_files/head/view/asgrid/gridicon
+          use row-icon
+          selected {files_view} = grid
+          file icons/grid.svg
+      panel pane_files/head/view/aslist
+        use seg-item
+        selected {files_view} = list
+        on click set value files_view list
+        tip "List"
+        image pane_files/head/view/aslist/listicon
+          use row-icon
+          selected {files_view} = list
+          file icons/list.svg
+    panel pane_files/head/drawer
+      use tool
+      hidden {files_place} != bottom
+      on click set value bottom_fold 1
+      tip "Fold the panels under the view"
+      image pane_files/head/drawer/down
+        use icon
+        hidden {bottom_folded} = 1
+        file icons/chevron-down.svg
+      image pane_files/head/drawer/up
+        use icon
+        hidden {bottom_folded} = 0
+        file icons/chevron-up.svg
+  panel pane_files/body
+    layout row
+    grow 1
+    panel pane_files/body/side
+      width 208
+      border-right 1 0.208 0.208 0.208
+      panel pane_files/body/side/dirs
+        grow 1
+        scroll on
+        scrollbar 0.937 0.937 0.937 0.2
+        padding 0 8 8 8
+        repeat dirs 32
+        window {dirs_total} 32
+        panel pane_files/body/side/dirs/dir
+          use row
+          padding 0 10 0 {dirs_indent.{index}}
+          selected {dirs_sel.{index}} = 1
+          on click set value folder {index}
+          panel pane_files/body/side/dirs/dir/fold
+            width 16
+            height 16
+            on click set value folder_fold {index}
+            image pane_files/body/side/dirs/dir/fold/open
+              use chevron
+              hidden {dirs_fold.{index}} != open
+              file icons/chevron-down.svg
+            image pane_files/body/side/dirs/dir/fold/shut
+              use chevron
+              hidden {dirs_fold.{index}} != closed
+              file icons/chevron-right.svg
+          image pane_files/body/side/dirs/dir/dicon
+            use row-icon
+            selected {dirs_sel.{index}} = 1
+            file icons/folder.svg
+          text pane_files/body/side/dirs/dir/dname
+            use body
+            width 1
+            grow 1
+            ellipsis on
+            label "{item}"
+          text pane_files/body/side/dirs/dir/count
+            use row-meta
+            font mono
+            selected {dirs_sel.{index}} = 1
+            label "{dirs_count.{index}}"
+      text pane_files/body/side/below
+        use row-meta
+        height 28
+        padding 0 16 4 16
+        hidden {dirs_below} = 0
+        label "{dirs_below} more below"
+    panel pane_files/body/main
+      grow 1
+      width 1
+      scroll on
+      scrollbar 0.937 0.937 0.937 0.2
+      padding 0 16 16 16
+      gap 12
+      panel pane_files/body/main/tiles
+        layout wrap
+        gap 8
+        hidden {files_view} != grid
+        repeat files 120
+        panel pane_files/body/main/tiles/tile
+          use tile
+          selected {files_sel.{index}} = 1
+          on click set value file {index}
+          on double-click set value file_open {index}
+          on drag set value file_drag 1
+          on drop set value file_drop 1
+          panel pane_files/body/main/tiles/tile/thumb
+            use tile-thumb
+            panel pane_files/body/main/tiles/tile/thumb/l
+              grow 1
+            image pane_files/body/main/tiles/tile/thumb/pic
+              width 64
+              height 64
+              fit contain
+              hidden {files_has_pic.{index}} = 0
+              file {files_pic.{index}}
+            image pane_files/body/main/tiles/tile/thumb/kicon
+              width 32
+              height 32
+              tint 0.584 0.584 0.584
+              hidden {files_has_pic.{index}} = 1
+              file {files_icon.{index}}
+            panel pane_files/body/main/tiles/tile/thumb/r
+              grow 1
+          text pane_files/body/main/tiles/tile/tname
+            use tile-name
+            label "{item}"
+          text pane_files/body/main/tiles/tile/tmeta
+            use tile-meta
+            label "{files_meta.{index}}"
+      panel pane_files/body/main/lines
+        hidden {files_view} != list
+        repeat files 120
+        panel pane_files/body/main/lines/line
+          use row
+          radius 8
+          selected {files_sel.{index}} = 1
+          on click set value file {index}
+          on double-click set value file_open {index}
+          on drag set value file_drag 1
+          on drop set value file_drop 1
+          image pane_files/body/main/lines/line/licon
+            use row-icon
+            selected {files_sel.{index}} = 1
+            file {files_icon.{index}}
+          text pane_files/body/main/lines/line/lname
+            use mono
+            width 1
+            grow 1
+            ellipsis on
+            label "{item}"
+          text pane_files/body/main/lines/line/lmeta
+            use row-meta
+            font mono
+            selected {files_sel.{index}} = 1
+            label "{files_meta.{index}}"
+      text pane_files/body/main/rest
+        use row-meta
+        hidden {files_more_on} = 0
+        label "{files_more}"
+
+# Which kinds of file the panel shows (none chosen: every kind).
+screen kindmenu
+  anchor top-left {menu_x} {menu_y}
+  scale dpi
+  layer 50
+  input ui
+  use menu
+  panel kindmenu/kinds
+    gap 2
+    repeat kinds_all 8
+    button kindmenu/kinds/kind
+      use menu-item
+      selected {kinds_on.{index}} = 1
+      on click set value kind {index}
+      label "{item}"
+
+# The file being dragged, under the mouse.
+screen filedrag
+  anchor top-left {drag_x} {drag_y}
+  scale dpi
+  layer 45
+  shown
+  hidden {file_drag_on} = 0
+  layout row
+  height 28
+  padding 0 10
+  align center
+  radius 8
+  color 0.122 0.122 0.122
+  border 1 0.208 0.208 0.208
+  text filedrag/name
+    font mono
+    size 12
+    text-color 0.937 0.937 0.937
+    label "{drag_name}"

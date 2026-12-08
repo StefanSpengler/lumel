@@ -31,6 +31,8 @@ pub mod dock;
 pub mod drag;
 pub mod draw;
 pub mod expect;
+pub mod files;
+pub mod files_act;
 pub mod grid;
 pub mod handle_drag;
 pub mod handle_marks;
@@ -47,6 +49,7 @@ pub mod rows;
 pub mod run;
 pub mod scene_props;
 pub mod scene_rows;
+pub mod thumbs;
 pub mod tree_act;
 pub mod typing;
 #[cfg(windows)]
@@ -140,6 +143,8 @@ pub struct Studio {
     flying: bool,
     /// The file's version when closing warned about unsaved edits.
     close_warned: Option<u64>,
+    /// The Files panel: the scene folder's files, the filters, previews.
+    pub files: files_act::FilesPane,
     pub size: (usize, usize),
 }
 
@@ -157,6 +162,7 @@ impl Studio {
         let empty = lumel::scene_file::parse("lumel scene 1\n").0;
         let store = Game::from_scene_file(&empty, Path::new(".")).map_err(|e| format!("studio values: {e}"))?;
         let camera = prefs.view(doc.file.start_camera());
+        let files = files_act::FilesPane::new(&doc.dir, ui_file);
         let mut studio = Studio {
             doc,
             game,
@@ -189,6 +195,7 @@ impl Studio {
             tab_drag: None,
             flying: false,
             close_warned: None,
+            files,
             size,
         };
         let name = studio.doc.path.clone();
@@ -261,6 +268,7 @@ impl Studio {
         self.drag_handle(input);
         look::fly(self, input, typing);
         self.step_game(input, typing);
+        self.files_step();
         self.publish();
     }
 

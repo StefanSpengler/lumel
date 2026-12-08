@@ -52,6 +52,8 @@ pub struct Prefs {
     pub objects_width: f32,
     pub props_width: f32,
     pub output_height: f32,
+    /// The panels under the view are folded to their tab strip (the view gets the height).
+    pub bottom_folded: bool,
     pub play_in: PlayIn,
     /// Snapping for the handles: on or off, and each tool's step.
     pub snap: Snap,
@@ -67,6 +69,7 @@ impl Default for Prefs {
             objects_width: OBJECTS[0],
             props_width: PROPS[0],
             output_height: OUTPUT[0],
+            bottom_folded: false,
             play_in: PlayIn::View,
             snap: Snap::default(),
             dock: Dock::default(),
@@ -101,6 +104,7 @@ impl Prefs {
                 "objects-width" => p.objects_width = clamp(num(rest), OBJECTS),
                 "props-width" => p.props_width = clamp(num(rest), PROPS),
                 "output-height" => p.output_height = clamp(num(rest), OUTPUT),
+                "bottom-folded" => p.bottom_folded = rest == "on",
                 "play-in" => p.play_in = PlayIn::from_name(rest).unwrap_or(PlayIn::View),
                 "snap" => p.snap.on = rest == "on",
                 "snap-move" => p.snap.moves = clamp(num(rest), SNAP_MOVE),
@@ -132,6 +136,9 @@ impl Prefs {
         out += &format!("objects-width {}\n", self.objects_width);
         out += &format!("props-width {}\n", self.props_width);
         out += &format!("output-height {}\n", self.output_height);
+        if self.bottom_folded {
+            out += "bottom-folded on\n";
+        }
         out += &format!("play-in {}\n", self.play_in.name());
         out += &format!("snap {}\n", if self.snap.on { "on" } else { "off" });
         out += &format!("snap-move {}\n", self.snap.moves);
@@ -175,6 +182,7 @@ mod tests {
             objects_width: 300.0,
             props_width: 400.0,
             output_height: 200.0,
+            bottom_folded: true,
             play_in: PlayIn::Window,
             snap: Snap { on: true, moves: 0.5, turns: 5.0, sizes: 0.25 },
             dock: {
@@ -186,6 +194,7 @@ mod tests {
         let back = Prefs::read(&p.text());
         assert_eq!((&back.dock, back.snap, back.play_in), (&p.dock, p.snap, p.play_in));
         assert_eq!(back.text(), p.text());
+        assert!(back.bottom_folded);
         let odd = Prefs::read("objects-width 9000\nprops-width wide\nplay-in moon\ncamera 1 2\nsnap-move -4\n");
         assert_eq!(odd.objects_width, OBJECTS[2], "kept within its range");
         assert_eq!((odd.props_width, odd.play_in, odd.camera), (PROPS[0], PlayIn::View, None));

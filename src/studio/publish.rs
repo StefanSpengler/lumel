@@ -24,7 +24,8 @@
 //! - output: list `out` with `out_kind`, newest first; `out_count` ("2 errors"), `out_errors` (1 or 0)
 //! - view: `view_mode`; the marks over it (`marks.rs`)
 //! - menus: `menu_x`, `menu_y`, under the last button clicked
-//! - layout: `left_w`, `right_w`, `out_h`
+//! - layout: `left_w`, `right_w`, `out_h`, `bottom_folded` (1: the panels under the view show only their tabs)
+//! - Files panel: `files_act.rs`
 
 use super::rows::{self, RowKind};
 use super::scene_rows;
@@ -100,6 +101,7 @@ impl Studio {
     /// Every value but the marks over the view (those need a layout).
     pub fn publish_values(&mut self) {
         self.publish_tree();
+        self.publish_files();
         // (Comparing the selection, not cloning it, when nothing changed: Ctrl+A on thousands.)
         let same = self
             .published
@@ -147,7 +149,10 @@ impl Studio {
         let (left, right) = self.side_widths();
         self.set_pub("left_w", format!("{left}"));
         self.set_pub("right_w", format!("{right}"));
-        self.set_pub("out_h", format!("{}", self.prefs.output_height));
+        // Folded, the panels under the view keep only their tab strip.
+        let out_h = if self.prefs.bottom_folded { super::panes::HEAD } else { self.prefs.output_height };
+        self.set_pub("out_h", format!("{out_h}"));
+        self.set_pub("bottom_folded", if self.prefs.bottom_folded { "1" } else { "0" });
     }
 
     /// The side panels' widths now: as set, or narrower (down to their least) so the view keeps

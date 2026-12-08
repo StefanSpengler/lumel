@@ -91,15 +91,33 @@ impl Studio {
 
     /// Adds `object N` (a 1 m box) on the ground in front of the view, selected, as one undo step.
     pub(super) fn add_object(&mut self) {
+        let c = &self.camera;
+        let ahead = c.position + c.forward() * AHEAD;
+        let name = self.free_name("object", true);
+        self.place(&name, "shape box", [ahead.x, 0.5, ahead.z]);
+    }
+
+    /// `base`, or `base 2`, `base 3`... (`numbered`: `base 1` first), whichever no object has.
+    pub(super) fn free_name(&self, base: &str, numbered: bool) -> String {
+        let taken = |n: &str| self.doc.file.objects.iter().any(|o| o.name == n);
+        if !numbered && !taken(base) {
+            return base.to_string();
+        }
+        let from = if numbered { 1 } else { 2 };
+        (from..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_default()
+    }
+
+    /// Adds object `name` with line `shape` at `at`, selected, as one undo step.
+    pub(super) fn place(&mut self, name: &str, shape: &str, at: [f32; 3]) {
         if self.playing.is_some() {
             return;
         }
-        let taken = |n: &str| self.doc.file.objects.iter().any(|o| o.name == n);
-        let name = (1..).map(|k| format!("object {k}")).find(|n| !taken(n)).unwrap_or_default();
-        let c = &self.camera;
-        let ahead = c.position + c.forward() * AHEAD;
-        let at = format!("{:.2} 0.5 {:.2}", ahead.x, ahead.z).replace(".00", "");
-        let lines = ["shape box".to_string(), format!("at {at}")];
+        let num = |v: f32| {
+            let t = format!("{:.2}", v + 0.0);
+            t.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        let lines = [shape.to_string(), format!("at {} {} {}", num(at[0]), num(at[1]), num(at[2]))];
+        let name = name.to_string();
         match self.doc.add_object(&name, &lines) {
             Ok(()) => {
                 self.rebuild();

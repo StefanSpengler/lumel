@@ -109,10 +109,11 @@ expect value left_w "344"
 drag studio/main/centre/out_edge 0 -60
 expect value out_h "356"
 
-# Panels move by their tabs: Output onto Properties joins its tabs, the
-# bottom gives its room back, a tab click switches, Reset layout undoes it.
-drag pane_output/head/tabs/tab@1 onto pane_properties
-expect value bottom_on "0"
+# Panels move by their tabs: Output (behind Files) onto Properties joins its
+# tabs, a tab click switches, Reset layout undoes it.
+drag pane_files/head/tabs/tab@2 onto pane_properties
+expect value bottom_on "1"
+expect value files_on "1"
 expect value output_on "1"
 expect value properties_on "0"
 expect value drop_on "0"
@@ -126,7 +127,8 @@ key ctrl+f
 type "reset layout"
 edit enter
 expect value bottom_on "1"
-expect value output_on "1"
+expect value files_on "1"
+expect value output_on "0"
 expect value properties_on "1"
 expect output "Layout reset"
 expect value count "18"
