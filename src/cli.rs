@@ -43,10 +43,13 @@ usage:
                                    line; exit code 1 if any is an error (also FILE.ui, FILE.script)
   lumel format SCENE.scene        rewrite a scene file in the fixed order, one JSON line
                                    (also FILE.ui)
+  lumel export SCENE.scene OUT.exe  one .exe that plays the game on any Windows 10 or 11 PC,
+                                   nothing else needed; one JSON line (lumel help export)
   lumel help                      show this text
   lumel help scene|ui|play        every line a scene file, UI file or play script can have:
                                    its words, ranges and meaning
   lumel help script               the game-rules language: keywords, built-ins, events
+  lumel help export               what export packs and refuses, and how the game runs
 
 options:
   --size WxH          image size (default 1280x720)
@@ -98,6 +101,9 @@ options:
   --text-width PX     wrap lines to this width (default: no wrapping)
   --text-align NAME   left (default), center or right
   --text-color RRGGBB its color in hex (default ffffff)
+  --name NAME         export only: the game's title (default: the scene's game line)
+  --icon FILE.png     export only: the game's icon, a square PNG of at least 16x16
+  --version X.Y.Z     export only: the game's version, 1 to 4 numbers
 
 window controls:
   W A S D  move    Space / Q  up / down (walking: Space jumps)    Shift  faster
@@ -132,14 +138,16 @@ pub enum Command {
     },
     /// Render a run's sound offline (the scene goes in `Cli::scene_file`).
     Listen,
+    /// Make one .exe that plays a game (`lumel help export`).
+    Export(crate::export::Options),
     /// The usage text, or with a topic (one of [`HELP_TOPICS`]) that file format's lines.
     Help {
         topic: Option<String>,
     },
 }
 
-/// The file formats `lumel help TOPIC` describes.
-pub const HELP_TOPICS: [&str; 4] = ["scene", "ui", "play", "script"];
+/// The file formats `lumel help TOPIC` describes, and `export`.
+pub const HELP_TOPICS: [&str; 5] = ["scene", "ui", "play", "script", "export"];
 
 /// What `lumel help` prints: the usage, or every line of one file format,
 /// from the tables next to each parser.
@@ -149,6 +157,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("ui") => lumel::ui::help::text(),
         Some("play") => lumel::control::help::text(),
         Some("script") => lumel::script::help::text(),
+        Some("export") => crate::export::HELP.to_string(),
         _ => USAGE.to_string(),
     }
 }
@@ -314,6 +323,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut cli = Cli::default();
     let (mut stress, mut textured, mut objects) = (false, false, None);
     let (mut text, mut font, mut text_options) = (None, None, false);
+    // export's --name, --icon and --version.
+    let mut export: (Option<String>, Option<String>, Option<String>) = (None, None, None);
     let mut shot_text = ShotText {
         text: String::new(),
         font: String::new(),
@@ -342,6 +353,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.command = Command::Listen;
                 cli.scene_file = Some(value("listen")?);
             }
+            "export" if no_command_yet => {
+                let (scene, out) = (value("export")?, value("export")?);
+                cli.command =
+                    Command::Export(crate::export::Options { scene, out, name: None, icon: None, version: None });
+            }
+            "--name" => export.0 = Some(value("--name")?),
+            "--icon" => export.1 = Some(value("--icon")?),
+            "--version" => export.2 = Some(value("--version")?),
             "--script" => cli.script = Some(value("--script")?),
             "--mute" => cli.mute = true,
             "--help" | "-h" => return Ok(Cli { command: Command::Help { topic: None }, ..Cli::default() }),
@@ -475,6 +494,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             other => return Err(format!("unknown argument '{other}'")),
         }
+    }
+    if let Command::Export(o) = &cli.command {
+        if cli != (Cli { command: cli.command.clone(), ..Cli::default() }) || text.is_some() || font.is_some() {
+            return Err("export takes a scene, the .exe to write, and only --name, --icon and --version".into());
+        }
+        if !o.scene.to_ascii_lowercase().ends_with(".scene") || !o.out.to_ascii_lowercase().ends_with(".exe") {
+            return Err(format!("export needs SCENE.scene OUT.exe, got '{}' '{}'", o.scene, o.out));
+        }
+        if let Some(v) = &export.2 {
+            crate::export::version::numbers(v)?;
+        }
+        let (name, icon, version) = export;
+        cli.command = Command::Export(crate::export::Options { name, icon, version, ..o.clone() });
+    } else if export != (None, None, None) {
+        return Err("--name, --icon and --version only work with export".into());
     }
     match (text, font) {
         (Some(text), Some(font)) => cli.text = Some(ShotText { text, font, ..shot_text }),
@@ -689,9 +723,35 @@ mod tests {
             let text = help_text(Some(topic));
             assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
         }
-        assert!(parse_str("help sky").unwrap_err().contains("help needs scene, ui, play, script, got 'sky'"));
+        assert!(parse_str("help sky").unwrap_err().contains("help needs scene, ui, play, script, export, got 'sky'"));
         assert!(parse_str("help scene ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
+    }
+
+    #[test]
+    fn export_takes_a_scene_an_exe_and_its_three_options_in_any_order() {
+        let cli = parse_str("--icon i.png export a.scene b.exe --version 1.2 --name Game").unwrap();
+        let options = crate::export::Options {
+            scene: "a.scene".into(),
+            out: "b.exe".into(),
+            name: Some("Game".into()),
+            icon: Some("i.png".into()),
+            version: Some("1.2".into()),
+        };
+        assert_eq!(cli.command, Command::Export(options));
+        for (args, wanted) in [
+            ("export a.scene", "export needs a value"),
+            ("export a.scene b.zip", "SCENE.scene OUT.exe"),
+            ("export a.txt b.exe", "SCENE.scene OUT.exe"),
+            ("export a.scene b.exe --version 1.2.3.4.5", "1 to 4 numbers"),
+            ("export a.scene b.exe --gpu", "only --name, --icon and --version"),
+            ("export a.scene b.exe --scene c.scene", "only --name, --icon and --version"),
+            ("play x.txt --icon i.png", "only work with export"),
+            ("--version", "--version needs a value"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
     }
 
     #[test]

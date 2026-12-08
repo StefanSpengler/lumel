@@ -3,9 +3,12 @@
 //! print exactly one JSON line on stdout, so scripts and other tools can read
 //! the result. This file picks the command and what it runs in (a built-in
 //! world or a scene file: [`Place`]) and the start camera. Exit codes: 0 = ok,
-//! 1 = runtime error (e.g. unreadable file), 2 = bad arguments.
+//! 1 = runtime error (e.g. unreadable file), 2 = bad arguments. A program
+//! made by `lumel export` finds its pack first and runs its game instead
+//! (`export::game`).
 
 mod cli;
+mod export;
 mod file_check;
 mod headless;
 mod json;
@@ -62,6 +65,14 @@ impl From<String> for Failure {
 }
 
 fn main() {
+    // A game made by `lumel export` plays its game instead (a damaged one says so).
+    if let Ok(me) = std::env::current_exe() {
+        match lumel::assets::find(&me) {
+            Ok(None) => {}
+            Ok(Some(pack)) => export::game::main(lumel::assets::mount(pack)),
+            Err(e) => export::game::fail(&me.file_stem().unwrap_or_default().to_string_lossy(), &e, 1),
+        }
+    }
     let cli = match cli::parse_os(std::env::args_os().skip(1)) {
         Ok(cli) => cli,
         Err(e) => {
@@ -95,6 +106,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         Command::Check { path } => return Ok(file_check::check(path)?),
         Command::Format { path } => return Ok(file_check::format(path)?),
+        Command::Export(options) => return Ok(export::export(options)?),
         _ => {}
     }
     // A script names the world or scene it was recorded in; play replays it there.
@@ -196,7 +208,11 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             }
             headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref())
         }
-        Command::Help { .. } | Command::Diff { .. } | Command::Check { .. } | Command::Format { .. } => {
+        Command::Help { .. }
+        | Command::Diff { .. }
+        | Command::Check { .. }
+        | Command::Format { .. }
+        | Command::Export(_) => {
             unreachable!("handled above")
         }
     }
@@ -217,7 +233,7 @@ fn script_path(cli: &Cli) -> Option<&str> {
 fn session(cli: &Cli, place: &Place, script: Option<&Script>) -> Result<ui_run::Session, Failure> {
     let mut extra = Vec::new();
     if let (Some(script), Some(path)) = (script, script_path(cli)) {
-        let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+        let dir = files_of_script(path);
         extra.extend(script.ui.iter().map(|u| dir.join(u).to_string_lossy().into_owned()));
     }
     extra.extend(cli.ui.iter().cloned());
@@ -313,9 +329,22 @@ impl Place {
     }
 }
 
-/// The game name of the scene at `path` (its `game` line, else its folder's name).
+/// The game name of the scene at `path` (its `game` line, else its folder's
+/// name; in an exported game, the name its folder gave, so saves stay put).
 pub fn game_name(path: &str, scene_file: &SceneFile) -> String {
+    if let Some(pack) = lumel::assets::mounted() {
+        return pack.meta.game.clone();
+    }
     lumel::save::folder::game_name(scene_file.game_lines.game.as_ref().map(|g| g.value.as_str()), Path::new(path))
+}
+
+/// The folder a play script's file names are relative to: its own, or in
+/// an exported game the game's (a run file sits beside its scene).
+fn files_of_script(script_path: &str) -> &Path {
+    match lumel::assets::mounted() {
+        Some(_) => Path::new(""),
+        None => Path::new(script_path).parent().unwrap_or(Path::new("")),
+    }
 }
 
 /// The start of a run in the scene at `path`: its file and where its saves go (`Cli::saves_place`).
@@ -343,7 +372,7 @@ fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli,
     }
     let Some(scene) = &script.scene else { return Ok(cli.clone()) };
     // Relative to the script's folder, as the window writes it next to its recording.
-    let path = Path::new(script_path).parent().unwrap_or(Path::new("")).join(scene).to_string_lossy().into_owned();
+    let path = files_of_script(script_path).join(scene).to_string_lossy().into_owned();
     if cli.scene_given {
         return Err(mismatch(format!("--scene {}", cli.world.name()), format!("the scene {path}")));
     }

@@ -98,6 +98,9 @@ extern "system" {
     pub fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
     pub fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
     pub fn LoadCursorW(instance: *mut c_void, name: *const u16) -> *mut c_void;
+    /// `name` may be a resource ID (`MAKEINTRESOURCE`: the number as a pointer); null if there is none.
+    pub fn LoadIconW(instance: *mut c_void, name: *const u16) -> *mut c_void;
+    pub fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, style: u32) -> i32;
     pub fn SetCapture(hwnd: Hwnd) -> Hwnd;
     pub fn ReleaseCapture() -> i32;
     pub fn IsIconic(hwnd: Hwnd) -> i32;
@@ -171,6 +174,10 @@ pub const MOUSE_MOVE_ABSOLUTE: u16 = 0x01;
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    /// Null (or `INVALID_HANDLE_VALUE`) when a GUI program was started with nowhere to write.
+    pub fn GetStdHandle(which: u32) -> *mut c_void;
+    /// `ATTACH_PARENT_PROCESS`: write to the console of the program that started this one.
+    pub fn AttachConsole(process: u32) -> i32;
     pub fn GetCurrentProcess() -> *mut c_void;
     pub fn GetProcessTimes(
         process: *mut c_void,
@@ -262,6 +269,13 @@ pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;
 pub const IDC_ARROW: usize = 32512;
+/// The icon `lumel export` writes (its `RT_GROUP_ICON` ID).
+pub const GAME_ICON: usize = 1;
+pub const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+pub const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+pub const ATTACH_PARENT_PROCESS: u32 = -1i32 as u32;
+/// `MessageBoxW` style: an error icon, OK only.
+pub const MB_ICONERROR: u32 = 0x10;
 pub const PM_REMOVE: u32 = 0x1;
 /// Wake on any message.
 pub const QS_ALLINPUT: u32 = 0x04FF;

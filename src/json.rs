@@ -21,7 +21,14 @@
 //! {"command":"window","renderer":"gpu","adapter":"NVIDIA GeForce RTX 3060 Ti","width":1280,"height":720,"vsync":true,"seconds":10.00,"frames":1200,"fps":120.00,"frame_ms_median":8.33,"frame_ms_p99":8.55,"cpu_percent":2.36,"cpu_threads_busy":0.38,"input_lag_ms_median":16.58,"input_lag_ms_p99":16.64,"input_lag_frames":1198}
 //! {"command":"check","file":"my.scene","ok":false,"objects":3,"errors":1,"warnings":1,"problems":[{"line":3,"kind":"unknown_shape","error":true,"what":"unknown shape 'cone'","fix":"use box, ball, ring, grid REACH CELLS or model FILE.obj"},{"line":9,"kind":"does_nothing","error":false,"what":"'marker' has no shape and no parts, so it does nothing","fix":"give it a shape (shape box) or a part"}]}
 //! {"command":"format","file":"my.scene","changed":true,"objects":3,"warnings":0}
+//! {"command":"export","scene":"scenes/hub.scene","out":"hub.exe","name":"Lumel Rooms","game":"Lumel Rooms","version":null,"start":"hub.scene","icon":false,"files":6,"program_bytes":5103104,"pack_bytes":28088,"bytes":5131192,"ms":110.75,"paths":["fonts/strokes.ttf","hub.scene","room.scene","rooms.ui","scripts/hub.script","scripts/room.script"]}
 //! ```
+//!
+//! - `export`: `paths` are the packed files as the game names them, sorted;
+//!   `program_bytes` is the engine with the game's icon and version,
+//!   `pack_bytes` the files with their index, `bytes` the whole .exe; `game`
+//!   is the save folder's name (as from the folder). A refused game prints
+//!   no line: every problem goes to stderr, exit 1.
 //!
 //! - `on_screen` = triangles left after culling and clipping. `pixels_shaded`
 //!   above the pixel count means overdraw. `ms_*` = time per render step
