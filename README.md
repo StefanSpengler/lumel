@@ -20,9 +20,9 @@ Every pixel comes from the engine's own code: soft sun shadows, shiny and
 mirror-like surfaces that reflect the sky, distance fog, a sky with a sun
 disc, and smoothed edges.
 
-Worlds are plain text level files, one block per object: coins to collect,
+Worlds are plain text scene files, one block per object: coins to collect,
 buttons that open doors, lava that sends you back, spawners that make more.
-The window reloads a level the moment you save it (see [Levels](#levels)).
+The window reloads a scene the moment you save it (see [Scenes](#scenes)).
 
 It is also built to be checked without looking at a screen: every tool below
 answers one question as a line of JSON, so a script or an AI coding agent can
@@ -95,14 +95,14 @@ inspect, doctor and the window all take it.
 Exit codes: 0 = it worked, 1 = something failed while running (for example a
 model file that can't be read), 2 = a wrong argument.
 
-## Levels
+## Scenes
 
-A level is a plain text file that lists the objects of a world, one block
+A scene is a plain text file that lists the objects of a world, one block
 per object and one setting per line. Lines starting with `#` are comments.
 This is part of `scenes/coins.scene`:
 
 ```
-lumel level 1
+lumel scene 1
 start 0 0.6 8 0 -8          # where the camera starts: X Y Z, then turn and tilt in degrees
 
 object coin 1
@@ -140,7 +140,7 @@ Put a PNG on any object with `texture`, and choose how often it repeats with `ti
 object wall
   shape box
   size 4 2 0.5
-  texture bricks.png     # path from the level file
+  texture bricks.png     # path from the scene file
   tile 2                 # the image repeats twice per metre (or `tile U V`)
   color 1 0.9 0.9        # optional: tints the image
 ```
@@ -148,7 +148,7 @@ object wall
 Boxes, balls and floors need no setup: the image is projected onto them from
 three sides and sticks to the object when it moves or spins. Models (`.obj`)
 use their own texture coordinates. A missing or broken image draws as a
-magenta and black checker and `check` names the file, so a level never
+magenta and black checker and `check` names the file, so a scene never
 crashes on a bad image. Saving a changed image while the window runs shows it
 right away. `scenes/textured.scene` shows each case:
 
@@ -157,19 +157,20 @@ right away. `scenes/textured.scene` shows each case:
 ```
 cargo run --release -- check scenes/coins.scene     # every problem, with its line and a fix
 cargo run --release -- format my.scene              # tidy it into the standard order
-cargo run --release -- --level scenes/coins.scene   # play it in the window
+cargo run --release -- --scene scenes/coins.scene   # play it in the window
 ```
 
-`check` exits with code 1 if the level has an error. `format` keeps your
-comments. `--level` also works with `shot`, `bench`, `inspect`, `doctor` and
-`play`. While the window runs, it reloads the level every time you save the
-file, keeping the camera where it is; if the file has an error, the old
-level stays and the error shows in the window title.
+`check` exits with code 1 if the scene has an error. `format` keeps your
+comments. `--scene FILE.scene` also works with `shot`, `bench`, `inspect`,
+`doctor` and `play`; `--scene` also takes a built-in world (`demo`, `stress`,
+`textured`). While the window runs, it reloads the scene every time you save
+the file, keeping the camera where it is; if the file has an error, the old
+scene stays and the error shows in the window title.
 
 ### Cameras
 
 Without `camera` lines you see through the player's eyes. With them, the
-level picks how it is seen, all from the file:
+scene picks how it is seen, all from the file:
 
 ```
 mouse 0.25 invert-y      # degrees per mouse count; invert-y is optional
@@ -196,7 +197,7 @@ Orbit cameras slide in front of walls (a ball of `collide` radius, held
 objects marked `see-through`. Close to the camera the player's body is
 hidden (`fade-near`). Switch cameras with a part `trigger camera NAME`, a
 button `press camera NAME`, or `use-camera NAME` in a play script; look
-through one with `shot out.png --level L --camera NAME`.
+through one with `shot out.png --scene FILE.scene --camera NAME`.
 `scenes/camera.scene` has all four kinds on one walk.
 
 ### Building your own camera moves
@@ -247,7 +248,7 @@ tall that stands on things, bumps into walls and slides along them:
 Boxes, balls, grids and models are solid. Rings, collectibles and templates
 are not. `solid off` makes an object one you walk through (a pressure
 plate), and `solid box` makes a ring or model collide as its box. A line
-`player walk` near the top of a level starts it walking.
+`player walk` near the top of a scene starts it walking.
 
 `scenes/obby.scene` is a short course to try it: steps, a ramp, a gap to
 jump at a walk and a longer one that needs a run, a lift, a slanted wall to
@@ -255,7 +256,7 @@ slide along, a spinning platform, lava and a coin behind a door.
 `scenes/obby-run.txt` finishes it:
 
 ```
-cargo run --release -- --level scenes/obby.scene
+cargo run --release -- --scene scenes/obby.scene
 cargo run --release -- play scenes/obby-run.txt --film film.png
 ```
 
@@ -280,7 +281,7 @@ object crate
 ```
 
 Same input, same result: the same walk pushes the same crates the same way
-every time. `gravity X Y Z` and `push NEWTONS` near the top of a level change
+every time. `gravity X Y Z` and `push NEWTONS` near the top of a scene change
 the pull and how hard you push. While the game runs, rules and scripts can
 read and change a body's `velocity`, `mass`, `bounce` and `friction`, read
 whether it is `asleep` (resting), and get a `hit` event when two objects
@@ -288,12 +289,12 @@ start touching. `scenes/physics.scene` has a stack, a ramp and two crates.
 
 ## Rules
 
-Small reactions go right in the level file, with no code: when something
+Small reactions go right in the scene file, with no code: when something
 happens (`on EVENT`), do something (a command).
 
 ```
 timer drop 1 repeat                 # fires every second
-on start spawn lamp at platform     # level rules go above the objects
+on start spawn lamp at platform     # scene-wide rules go above the objects
 on timer drop spawn lantern at dropper
 
 object button
@@ -308,18 +309,18 @@ command), and per object `touched`, `left`, `collected`, `spawned`,
 `destroyed`, `hit` and `finished PROPERTY`. Commands: `set` and `add` any
 property, `spawn TEMPLATE [at X Y Z | at NAME]`, `destroy NAME`, `attach
 NAME to PARENT`, `detach NAME`, `start`/`stop` a mover, `play-track`,
-`emit NAME`. `lumel help level` lists every property, and
+`emit NAME`. `lumel help scene` lists every property, and
 `scenes/rules.scene` uses each kind of line.
 
 ## Scripts
 
 When a game needs more than one-line rules (counting, choosing, waiting),
-give it a script. A `script` line above the objects is the level's own; one
+give it a script. A `script` line above the objects is the scene's own; one
 inside an object belongs to that object, and `self` is that object (every
 copy of a template gets its own):
 
 ```
-script scripts/playground.script        # the level's script
+script scripts/playground.script        # the scene's script
 
 object gem
   shape ball
@@ -330,7 +331,7 @@ object gem
 ```
 -- gem.script
 function on_touched(object, other)
-  emit("gem_taken", self)               # tell the level's script
+  emit("gem_taken", self)               # tell the scene's script
   destroy(self)
 end
 
@@ -350,7 +351,7 @@ amount of work per step (`script-budget`); a script that runs over stops with
 an error naming its line, and the game carries on. Saving a script while the
 window runs reloads it.
 
-`lumel check` checks a level's scripts with their file and line, `lumel help
+`lumel check` checks a scene's scripts with their file and line, `lumel help
 script` lists the whole language, and play scripts can `expect log "TEXT"`,
 `expect value NAME "TEXT"` and `expect no-errors`. `scenes/playground.scene`
 is a small game made this way: push the crate onto the plate to open the
@@ -358,7 +359,7 @@ gate, then take the gems. `scenes/playground-run.txt` plays it through.
 
 ## Sound
 
-Sounds are set in the level and UI files too. A `sound` line names a cue and
+Sounds are set in the scene and UI files too. A `sound` line names a cue and
 its files (WAV or QOA, relative to the file), with how it plays:
 
 ```
@@ -372,7 +373,7 @@ Options: `volume V`, `pitch LO HI` (picked per play), `priority N`, `copies N`
 (at most N at once), `bus master|music|effects|ui`, `3d REF MAX` (full volume
 up to REF metres, quieter out to MAX, panned from the camera) and `loop`.
 Several files: each play picks one. `music CUE` plays from the start and
-crossfades when a level with other music loads. On an object, `sound CUE`
+crossfades when a scene with other music loads. On an object, `sound CUE`
 plays when it is collected, kills or triggers, and `emitter CUE` plays from it
 for as long as it is there. In UI files, buttons take `press-sound CUE` and
 `focus-sound CUE`, and the actions `play CUE` and `volume BUS -10` work like
@@ -476,17 +477,17 @@ with a red border where something was flagged:
 ![A filmstrip of 12 frames flying towards the red sphere and into it; the frames inside the sphere have a red border](docs/film.png)
 
 Press R in the window to record your own flight; `play recording.txt` replays
-it exactly, down to the last bit. A recording made in a level stores the
-level's fingerprint, and `play` refuses the level if it has changed since
-(comments and spacing don't count). With `--level`, the window reloads the
-level file whenever you save it, keeping the camera where it is; a file with
-an error keeps the old level and shows the error in the title.
+it exactly, down to the last bit. A recording made in a scene stores the
+scene's fingerprint, and `play` refuses the scene if it has changed since
+(comments and spacing don't count). With `--scene FILE.scene`, the window
+reloads the scene file whenever you save it, keeping the camera where it is;
+a file with an error keeps the old scene and shows the error in the title.
 
-In a level with coins, buttons and spawners, `expect` lines check the world
+In a scene with coins, buttons and spawners, `expect` lines check the world
 at that frame, and `play` exits with code 1 naming each one that failed:
 
 ```
-level coins.scene
+scene coins.scene
 hold W 120
 expect score 3
 expect gone coin 3
@@ -566,6 +567,7 @@ a PC without a graphics card.
 | `src/math/` | vectors, matrices and boxes |
 | `src/mesh/` | triangle meshes: built-in shapes and the `.obj` loader |
 | `src/scene/` | what to draw: objects, materials, sun, sky and fog |
+| `src/scene_file/` | scene files: reading, checking and saving them, and building the world from one |
 | `src/camera.rs` | where the view comes from |
 | `src/render/` | the frame steps above, one file per step, plus debug views and `inspect` |
 | `src/gpu/` | the same frame on the graphics card: passes, shaders and timing |
@@ -575,7 +577,7 @@ a PC without a graphics card.
 | `src/framing.rs` | pointing the camera at one object |
 | `src/control/` | moving the camera in fixed steps, input scripts, the motion check |
 | `src/audio/` | sound files, the mixer and the sound device |
-| `src/sound/` | a game's sounds: cues from level and UI files, played in the step |
+| `src/sound/` | a game's sounds: cues from scene and UI files, played in the step |
 | `src/png/` | saving and reading compressed pictures |
 | `src/compare.rs` | how two pictures differ |
 | `src/demo.rs` | the demo world |
