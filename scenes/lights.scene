@@ -3,10 +3,16 @@
 # on the ceiling whose aim a track sweeps, a lamp a floor plate switches on,
 # a candle whose flicker is a track of brightness keys, a beacon whose
 # color lights.script changes, and a hall light shining through a doorway
-# (it and the spot cast shadows). The run: lights-run.txt.
+# (it and the spot cast shadows). No sun reaches a closed room, little light
+# from the sky does and no haze hangs in it, so the sun is off, the ambient
+# light dim and the fog gone: the lamps light it. The run: lights-run.txt.
 lumel scene 1
 start 0 1.6 5 0 -5
 player walk
+sun off
+ambient-color 0.7 0.8 1
+ambient-brightness 0.25
+fog-density 0
 on start attach cart lamp to cart
 script scripts/lights.script
 

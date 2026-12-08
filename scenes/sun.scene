@@ -1,0 +1,81 @@
+# An open yard where one track moves the sun across the sky in 12 seconds:
+# it rises low and warm on the right, so shadows reach far across the yard,
+# stands high and white ahead at 6 s, its shadows falling towards you, and
+# sets low on the left. The light from the sky follows it. Every change is a
+# scene property keyed in the track; a timer then darkens the sun and the
+# sky with set scene.
+# Try: lumel play scenes/sun-run.txt --film film.png
+lumel scene 1
+start 0 1.6 11 0 -6
+player walk
+sun-angle 90 6
+sun-color 1 0.6 0.35
+sun-brightness 1
+ambient-brightness 0.6
+timer dusk 13
+on timer dusk set scene sun-brightness 0 2 in-out
+on timer dusk set scene ambient-brightness 0.15 2 in-out
+on timer dusk set scene sky-color 0.01 0.02 0.08 2 in-out
+on timer dusk set scene horizon-color 0.2 0.16 0.24 2 in-out
+
+track day
+  scene
+  playing
+  key 0 sun-angle 90 6
+  key 6 sun-angle 0 55
+  key 12 sun-angle -90 6
+  key 0 sun-color 1 0.6 0.35
+  key 6 sun-color 1 0.93 0.82 smooth
+  key 12 sun-color 1 0.55 0.3 smooth
+  key 0 sun-brightness 1
+  key 6 sun-brightness 1.6 smooth
+  key 12 sun-brightness 0.9 smooth
+  key 0 ambient-brightness 0.6
+  key 6 ambient-brightness 1 smooth
+  key 12 ambient-brightness 0.5 smooth
+
+object pillar left
+  shape box
+  at -4 2 -2
+  size 0.8 4 0.8
+  color 0.75 0.7 0.62
+
+object pillar right
+  shape box
+  at 4 2 -2
+  size 0.8 4 0.8
+  color 0.75 0.7 0.62
+
+object arch
+  shape box
+  at 0 4.3 -2
+  size 8.8 0.6 0.8
+  color 0.75 0.7 0.62
+
+object crate
+  shape box
+  at -1.5 0.6 3
+  size 1.2
+  turn 0 20 0
+  color 0.6 0.42 0.25
+
+object ball
+  shape ball
+  at 2 0.8 2
+  size 0.8
+  color 0.85 0.85 0.9
+  shiny 1 60
+  reflect 0.25
+
+object post
+  shape box
+  at 0 1.25 6
+  size 0.3 2.5 0.3
+  color 0.4 0.4 0.42
+
+# Big objects that cover a lot draw last.
+object ground
+  shape box
+  at 0 -0.25 0
+  size 24 0.5 24
+  checker 0.42 0.46 0.33 0.34 0.38 0.27 2

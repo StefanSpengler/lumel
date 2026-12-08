@@ -153,7 +153,11 @@
 //! - `lights.scene` with `scripts/lights.script`: a closed room lit by light
 //!   lines only (a lamp attached to a sliding cart, a spot whose aim a track
 //!   sweeps, a lamp a plate switches, a candle flickering by a track of
-//!   brightness keys, a beacon the script recolors); `lights-run.txt` (pinned).
+//!   brightness keys, a beacon the script recolors), its sun off and its
+//!   ambient light dim; `lights-run.txt` (pinned).
+//! - `sun.scene`: an open yard whose scene track moves the sun across the
+//!   sky (long shadows low, short at noon) and a timer dims sun and sky with
+//!   `set scene`; `sun-run.txt` expects each at exact times (`tests/cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

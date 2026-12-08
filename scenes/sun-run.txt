@@ -1,0 +1,26 @@
+# Stands in sun.scene while its day track moves the sun, then the dusk
+# timer dims it, checking the scene's properties at exact times.
+# Try: lumel play scenes/sun-run.txt --film film.png
+scene sun.scene
+mode walk
+wait 1
+expect scene sun on
+expect scene sun-shadows on
+# Halfway through the day the sun stands high ahead.
+wait 359
+expect scene sun-angle 0 55
+expect scene sun-brightness 1.6
+expect scene sun-color 1 0.93 0.82
+expect scene ambient-brightness 1
+# The track ends on its last keys: low on the left.
+wait 360
+expect scene sun-angle -90 6
+expect scene sun-brightness 0.9
+# At 13 s the dusk timer starts blending the sun and the sky down over 2 s.
+wait 120
+expect scene sun-brightness 0.45 0.01
+wait 60
+expect scene sun-brightness 0
+expect scene ambient-brightness 0.15
+expect scene horizon-color 0.2 0.16 0.24
+expect scene fog-density 0.009

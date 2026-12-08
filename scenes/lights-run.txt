@@ -4,6 +4,11 @@
 scene lights.scene
 mode walk
 wait 1
+# Its lamps light the room: no sun, a dim cool light from the sky, no fog.
+expect scene sun off
+expect scene ambient-color 0.7 0.8 1
+expect scene ambient-brightness 0.25
+expect scene fog-density 0
 # The start rule hung the cart's lamp on the cart; the lamp shines when the plate is touched.
 expect object cart lamp parent cart
 expect object ceiling lamp shine off

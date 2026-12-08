@@ -722,7 +722,7 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(
-            stdout.contains(r#""frames":161"#) && stdout.contains(r#""expects":10,"expects_failed":0"#),
+            stdout.contains(r#""frames":161"#) && stdout.contains(r#""expects":14,"expects_failed":0"#),
             "{stdout}"
         );
         traces.push(std::fs::read_to_string(&trace.0).unwrap());
@@ -734,11 +734,41 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     assert!(stdout.contains(r#""lights":{"in_view":5,"left_out":0,"full_clusters":0}"#), "{stdout}");
     let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70},{"name":"hall light","light":1.05}]"#;
     assert!(stdout.contains(reach), "the floor in the doorway's light is reached by three lights: {stdout}");
+    let props = r#""scene_properties":{"sun":"off","sun-angle":"-131.11209 40.341747","sun-color":"1 0.9 0.76","sun-brightness":"1.6","sun-shadows":"on","ambient-color":"0.7 0.8 1","ambient-brightness":"0.25","sky-color":"0.06 0.16 0.5","horizon-color":"0.45 0.56 0.74","ground-color":"0.24 0.2 0.16","fog-density":"0"}"#;
+    assert!(stdout.contains(props), "inspect lists the scene's properties, defaults too: {stdout}");
     // In front of the hall wall: the hall light is in range but the wall shadows it.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     let reach = r#""point":[-1.94,-0.00,0.03],"sunlit":false,"lights":[{"name":"cart lamp","light":0.55},{"name":"beacon","light":0.25}]"#;
     assert!(stdout.contains(reach), "the wall's shadow keeps the hall light out: {stdout}");
+}
+
+#[test]
+fn the_sun_run_moves_the_sun_by_a_track_and_dims_it_by_set_scene_the_same_twice() {
+    let out = lumel(&["check", "scenes/sun.scene"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "sun.scene checks clean");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("sun{run}.jsonl"));
+        let out = lumel(&["play", "scenes/sun-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":900"#) && stdout.contains(r#""expects":13,"expects_failed":0"#),
+            "{stdout}"
+        );
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the sun run twice gives the same trace");
+    let out = lumel(&["inspect", "--scene", "scenes/sun.scene", "--size", "320x180"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains(r#""scene_properties":{"sun":"on","sun-angle":"90 6","sun-color":"1 0.6 0.35""#),
+        "{stdout}"
+    );
+    // A scene without property lines prints what it always did.
+    let out = lumel(&["inspect", "--scene", "scenes/shapes.scene", "--size", "320x180"]);
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("scene_properties"));
 }
 
 #[test]
