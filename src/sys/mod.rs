@@ -25,7 +25,8 @@
 //! `context.rs`: Context: draw calls, state binding, map, queries), `dxgi.rs`
 //! (adapter_name, SwapChain: window output, present, resize, back buffer),
 //! `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
-//! checks it matches build.rs).
+//! checks it matches build.rs), `files.rs` (a file moved over another with
+//! write-through, for saves; the Saved Games folder).
 
 #[macro_use]
 pub mod com;
@@ -34,5 +35,6 @@ pub mod audio_watch;
 pub mod compiler;
 pub mod d3d11;
 pub mod dxgi;
+pub mod files;
 pub mod wasapi;
 pub mod win32;
