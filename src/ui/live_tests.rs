@@ -403,4 +403,9 @@ fn rows_read_other_lists_and_hide_by_comparison() {
     assert!(selected("s/list/row@1/size") && !selected("s/list/row@2/size"));
     let swatch = laid[ui.find("s/swatch").unwrap()].node.as_ref().and_then(|n| n.color);
     assert_eq!(swatch, Some([1.0, 0.5, 0.0, 1.0]), "a value of three words is a color");
+    // Row 3 is past the list's end: none of it is worked out, and it doesn't show.
+    let now = super::nodes(&ui, &state, &values(&named));
+    assert!(now[ui.find("s/list/row@3/size").unwrap()].is_none() && now[ui.find("s/list/row@3").unwrap()].is_none());
+    assert!(now[ui.find("s/list/row@2/size").unwrap()].is_some());
+    assert!(!laid[ui.find("s/list/row@3/name").unwrap()].visible);
 }

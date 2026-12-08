@@ -390,9 +390,16 @@ pub const PLACEHOLDER: f32 = 0.6;
 /// Every node as it is now, `None` for one that is exactly as written (most:
 /// a UI without these lines costs nothing more).
 pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
+    // A repeat's rows past the end of its list don't show: their lines aren't worked out.
+    let mut unused = vec![false; ui.nodes.len()];
     (0..ui.nodes.len())
         .map(|i| {
             let node = &ui.nodes[i];
+            let past = node.row.as_ref().is_some_and(|(list, k)| super::repeat::count(values, list) < *k);
+            unused[i] = past || node.parent.is_some_and(|p| unused[p]);
+            if unused[i] {
+                return None;
+            }
             let mut now = moves(node).then(|| shown(ui, state, i, values));
             if node.edit.is_some() {
                 // A field shows its value, or what is being typed into it.
