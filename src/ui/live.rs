@@ -164,7 +164,8 @@ fn sample(keyword: &str, args: &[String], word: &str) -> Result<Prop, Bad> {
     let args: Vec<String> = args.iter().map(|a| a.replace("{index}", "1")).collect();
     let filled = fill(&args.iter().map(String::as_str).collect::<Vec<_>>(), &|_| Some(word.into()));
     let filled = filled.ok_or_else(|| wrong_value(keyword))?;
-    super::props::property(keyword, &filled.iter().map(String::as_str).collect::<Vec<_>>(), None)
+    let words: Vec<&str> = filled.iter().flat_map(|w| w.split_whitespace()).collect();
+    super::props::property(keyword, &words, None)
 }
 
 fn wrong_value(keyword: &str) -> Bad {
@@ -177,7 +178,10 @@ fn wrong_value(keyword: &str) -> Bad {
 
 /// A live line read as written now (1, then `on`, for each value).
 pub(super) fn sample_of(keyword: &str, args: &[String]) -> Result<Prop, Bad> {
-    sample(keyword, args, "1").or_else(|e| sample(keyword, args, "on").map_err(|_| e))
+    // A color's value is three words (`color {tint}`).
+    sample(keyword, args, "1")
+        .or_else(|e| sample(keyword, args, "on").map_err(|_| e))
+        .or_else(|e| sample(keyword, args, "1 1 1").map_err(|_| e))
 }
 
 /// The dynamic lines, read before any other: `None` when `keyword` is not one.
@@ -262,7 +266,9 @@ fn resolve(keyword: &str, args: &[String], values: &Values) -> Option<Prop> {
     let read = |words: &[String]| {
         super::props::property(keyword, &words.iter().map(String::as_str).collect::<Vec<_>>(), None).ok()
     };
-    read(&words).or_else(|| {
+    // A value of several words stands for them all (`color {tint}` with tint "1 0.5 0").
+    let split = || -> Vec<String> { words.iter().flat_map(|w| w.split_whitespace()).map(String::from).collect() };
+    read(&words).or_else(|| words.iter().any(|w| w.contains(' ')).then(|| read(&split())).flatten()).or_else(|| {
         // A number standing for on (not 0) or off, as scripts set flags.
         let flags: Vec<String> = words
             .iter()

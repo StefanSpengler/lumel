@@ -380,7 +380,7 @@ fn rows_read_other_lists_and_hide_by_comparison() {
         panel s/list\n  repeat names 3\n  panel s/list/row\n    layout row\n    text s/list/row/name\n      \
         label \"{item} {kinds.{index}}\"\n    panel s/list/row/box\n      width 4\n      height 4\n      \
         hidden {kinds.{index}} != box\n    button s/list/row/size\n      edit size_{index}\n      \
-        selected {pick} != {index}\n";
+        selected {pick} != {index}\npanel s/swatch\n  width 4\n  height 4\n  color {tint}\n";
     let ui = ui(text);
     let named = [
         ("names", "2"),
@@ -390,6 +390,7 @@ fn rows_read_other_lists_and_hide_by_comparison() {
         ("kinds.1", "box"),
         ("kinds.2", "light"),
         ("pick", "2"),
+        ("tint", "1 0.5 0"),
     ];
     let state = UiState::start(&ui);
     let laid = layout(&ui, &state, (1920, 1080), &values(&named));
@@ -400,4 +401,6 @@ fn rows_read_other_lists_and_hide_by_comparison() {
     assert_eq!(ui.nodes[ui.find("s/list/row@2/size").unwrap()].edit.as_deref(), Some("size_2"));
     let selected = |p: &str| laid[ui.find(p).unwrap()].node.as_ref().is_some_and(|n| n.selected);
     assert!(selected("s/list/row@1/size") && !selected("s/list/row@2/size"));
+    let swatch = laid[ui.find("s/swatch").unwrap()].node.as_ref().and_then(|n| n.color);
+    assert_eq!(swatch, Some([1.0, 0.5, 0.0, 1.0]), "a value of three words is a color");
 }
