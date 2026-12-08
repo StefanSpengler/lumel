@@ -282,7 +282,8 @@ mod tests {
 
     #[test]
     fn every_example_checks_without_an_error() {
-        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::super::saving::HELP, &super::super::world_check::HELP] {
+        for section in [&KEYWORDS, &NAMES, &BUILTIN_HELP, &super::super::saving::HELP, &super::super::world_check::HELP]
+        {
             for l in section.lines {
                 assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);
                 let source = if l.key == "function" {

@@ -410,6 +410,65 @@ window save into a throwaway folder unless given `--saves`.
 `scenes/hub.scene` and `scenes/room.scene` use all of it, and
 `scenes/hub-run.txt` plays it through.
 
+## Tags
+
+A tag is a name an object carries, so scripts can treat a group alike
+without listing names. `tag` lines go on objects and templates (copies get
+the template's tags), and scripts change them while the game runs:
+
+```
+object coin
+  shape ball
+  template
+  tag coin pickup                     # every spawned coin is a coin and a pickup
+```
+
+```
+for c in tagged("coin") do set(c, "color", vec(1, 0.8, 0)) end   -- ID order
+if has_tag(hit.object, "target") then
+  untag(hit.object, "target")
+  tag(hit.object, "found")
+end
+```
+
+Also `first_tagged(NAME)` and `tags(object)`. `tags` is an object property
+like any other: `set object crate tags enemy loot`, `expect object crate tags
+enemy loot`, and `inspect` lists it. A play script counts them with `expect
+tagged found 3`. A game can use up to 256 tag names. `lumel check` warns
+about a tag a script asks for that nothing ever sets, and suggests the
+closest one.
+
+## Asking the world questions
+
+Scripts ask what is where. Every question looks at the world as it is right
+now, including what moved, spawned or was destroyed earlier in the same step:
+
+```
+local hit = raycast(self.at, vec(0, 0, -1), 20, {ignore = [self], without = ["glass"]})
+if hit != nil then print(hit.object.name .. " at " .. hit.distance) end
+
+local near = overlap_sphere(find("sweeper").at, 2.5, {tags = ["coin"]})
+local closest = nearest(self.at, 30, {tags = ["coin"]})
+```
+
+| Question | Answers |
+|---|---|
+| `raycast(from, dir, max)` | the first hit, or nil |
+| `raycast_all(from, dir, max)` | every hit, nearest first |
+| `spherecast(from, radius, dir, max)`, `boxcast(from, half, dir, max)` | the first thing a moving ball or box meets |
+| `overlap_sphere(center, radius)`, `overlap_box(center, half)` | everything inside, in ID order |
+| `nearest(point, max)` | the closest object, or nil |
+
+A hit has `object`, `point`, `normal`, `distance` and `inside` (the question
+started inside it: distance 0). Every question takes an optional filter as
+its last value: `tags` (carries at least one), `without` (carries none), `solid`
+(true or false) and `ignore` (a list of objects). Ties go to the lower ID, so
+the same run gives the same answers every time. Objects are tested by their
+real shape, turned and sized; meshes by their triangles. Each object tested
+counts toward the script budget. `scenes/queries.scene` is a turret that
+finds targets with a ray and a sweeper that counts coins near it;
+`scenes/queries-run.txt` plays it through.
+
 ## Sound
 
 Sounds are set in the scene and UI files too. A `sound` line names a cue and
