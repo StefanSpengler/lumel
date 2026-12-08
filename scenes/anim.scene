@@ -1,0 +1,44 @@
+# Clips on skinned figures (models/figure.gltf: idle, walk and wave). The
+# walker strides from the start and holds a rod in its right hand (its
+# script attaches the rod to the hand bone). At 1 s the script blends in the
+# wave over half a second: the wave moves the right arm only, so it layers
+# on the walk. At 3 s it crossfades the walk into the idle. The figure on
+# the right breathes (idle) and turns slowly; nothing is engine code.
+# Try: lumel play scenes/anim-run.txt --film film.png
+lumel scene 1
+start 0 1.2 5.5 look 0 1 0
+sun-angle 215 38
+timer wave 1
+timer rest 3
+
+camera view
+  mode fixed
+  at 0.4 1.5 4.2
+  look 0 0.95 0
+  fov 42
+
+object walker
+  shape model models/figure.gltf
+  at -0.7 0 0
+  turn 0 25 0
+  script scripts/walker.script
+  clip walk
+  clip wave weight 0
+
+object rod
+  shape box
+  size 0.035 0.7 0.035
+  color 0.75 0.62 0.3
+  shiny 2 60
+  solid off
+
+object idler
+  shape model models/figure.gltf
+  at 0.8 0 -0.4
+  turn 0 -20 0
+  spin 0 0.15 0
+  clip idle
+
+object floor
+  shape grid 6 12
+  checker 0.42 0.44 0.46 0.36 0.38 0.4 0.5

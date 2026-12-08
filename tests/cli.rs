@@ -715,6 +715,30 @@ fn the_queries_run_finds_every_visible_target_and_counts_coins_the_same_twice() 
 }
 
 #[test]
+fn the_anim_run_blends_its_clips_and_rides_the_hand_the_same_twice() {
+    for file in
+        ["scenes/anim.scene", "scenes/scripts/walker.script", "scenes/anim-crowd.scene", "scenes/scripts/crowd.script"]
+    {
+        let out = lumel(&["check", file]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "{file} checks clean");
+    }
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("anim{run}.jsonl"));
+        let out = lumel(&["play", "scenes/anim-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":211"#)
+                && stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":10,"expects_failed":0"#),
+            "{stdout}"
+        );
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the anim run twice gives the same trace");
+}
+
+#[test]
 fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     let out = lumel(&["check", "scenes/lights.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "lights.scene checks clean");
@@ -867,7 +891,8 @@ fn a_broken_gltf_model_is_an_error_naming_where_and_ignored_parts_are_listed() {
     let out = lumel(&["check", &scene]);
     assert!(out.status.success(), "notes are warnings: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let ignores = "model tri.gltf has things Lumel draws without: extension KHR_materials_clearcoat; animations";
+    // Animations are read now (an empty one is no note).
+    let ignores = "model tri.gltf has things Lumel draws without: extension KHR_materials_clearcoat\"";
     assert!(stdout.contains(ignores) && stdout.contains(r#""kind":"model_flat_normals""#), "{stdout}");
 }
 

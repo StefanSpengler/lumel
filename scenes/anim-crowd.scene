@@ -1,0 +1,17 @@
+# A hundred skinned figures, each posing its own copy of the meshes every
+# step: the bench for skinned animation (lumel bench scenes/anim-crowd.scene,
+# and with --gpu). The script copies the first figure into a 10 x 10 grid and
+# starts each one at its own place in the walk, so no two share a pose.
+lumel scene 1
+start 0 4 9 look 0 0.8 -5
+script scripts/crowd.script
+
+object figure
+  shape model models/figure.gltf
+  at -5.4 0 0
+  clip walk
+
+object floor
+  shape grid 14 14
+  at 0 0 -5.4
+  checker 0.42 0.44 0.46 0.36 0.38 0.4 0.5

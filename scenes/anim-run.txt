@@ -1,0 +1,23 @@
+# Watches anim.scene: the walk plays from the start, the wave blends in at
+# 1 s, the walk crossfades into the idle at 3 s, and the rod rides the hand.
+# The walker's script keeps the weights in values from its on_step, which
+# runs early in a step: they show the clips as the step before left them.
+# Try: lumel play scenes/anim-run.txt --film film.png
+scene anim.scene
+wait 1
+expect value clips "3"
+expect value walk "1"
+expect value wave "0"
+expect object rod parent walker
+# Half way through the wave's half-second blend (in-out: half the weight).
+wait 75
+expect value wave "0.5"
+# Blended in; the walk still full.
+wait 15
+expect value wave "1"
+expect value walk "1"
+# At 3.5 s the crossfade is done: the idle has taken over from the walk.
+wait 120
+expect value walk "0"
+expect value idle "1"
+expect no-errors

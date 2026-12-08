@@ -1,0 +1,26 @@
+-- The walker in anim.scene: a rod in its right hand, a wave blended in at
+-- 1 s, then the walk crossfaded into the idle at 3 s. Weights are kept as
+-- named values so a play script can expect them.
+
+function on_start()
+  local rod = find("rod")
+  -- The rod's middle at the hand, then it rides the hand bone from there.
+  rod.at = bone(self, "hand.R") - vec(0, 0.12, 0)
+  attach(rod, self, "hand.R")
+  set_value("clips", len(clips(self)))
+end
+
+function on_timer(name)
+  if name == "wave" then
+    set_clip(self, "wave", "weight", 1, 0.5, "in-out")
+  elseif name == "rest" then
+    set_clip(self, "walk", "weight", 0, 0.5, "in-out")
+    set_clip(self, "idle", "weight", 1, 0.5, "in-out")
+  end
+end
+
+function on_step()
+  set_value("walk", get_clip(self, "walk", "weight"))
+  set_value("wave", get_clip(self, "wave", "weight"))
+  set_value("idle", get_clip(self, "idle", "weight"))
+end

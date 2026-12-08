@@ -1,0 +1,9 @@
+-- anim-crowd.scene: 99 copies of the figure in a grid, 1.2 m apart, each a
+-- different time into the walk.
+
+function on_start()
+  for i = 1, 99 do
+    local copy = spawn("figure", vec(-5.4 + (i % 10) * 1.2, 0, -(i - i % 10) / 10 * 1.2))
+    set_clip(copy, "walk", "time", i * 0.137 % 1)
+  end
+end

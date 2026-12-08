@@ -402,6 +402,37 @@ fn a_body_turning_in_place_turns_on_the_card() {
 }
 
 #[test]
+fn skinned_figures_match_the_cpu_shadows_too_and_bend_on_the_card() {
+    use lumel::control::{Input, Player};
+    use lumel::game::{advance, Game};
+    // anim.scene: a walker with a rod on its hand bone and a breathing idler.
+    let (scene_file, _) = lumel::scene_file::read("scenes/anim.scene").unwrap();
+    let mut game = Game::from_scene_file(&scene_file, std::path::Path::new("scenes")).unwrap();
+    let camera = Camera::new(Vec3::new(0.4, 1.5, 4.2)).looking_at(Vec3::new(0.0, 0.95, 0.0));
+    let mut player = Player::new(camera, 0.0, false);
+    for view in [View::Lit, View::Shadow] {
+        // The same renderer each time: the posed vertices must reach the card every step.
+        let mut gpu = open(settings(view, false), false);
+        let mut pictures = Vec::new();
+        // Three frames: the first uploads, the second makes the vertices writable, the third rewrites them.
+        for steps in [15, 20, 25] {
+            for _ in 0..steps {
+                advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+            }
+            let mut cpu = Renderer::with_settings(W, H, settings(view, false));
+            cpu.render(game.scene(), &camera, player.time());
+            gpu.render(game.scene(), &camera, player.time()).unwrap();
+            let card = gpu.pixels().unwrap();
+            let d = compare(cpu.pixels(), &card, W, 3);
+            let (most, mean) = allowed(false);
+            assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{view:?} after {steps}: {d:?}");
+            pictures.push(card);
+        }
+        assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2], "{view:?}: the figures moved");
+    }
+}
+
+#[test]
 fn sliding_objects_match_the_cpu_and_move_on_the_card() {
     // Movers going back and forth, spinning too, seen while they move (culling picks their slid places).
     let text = "lumel scene 1\nstart 0 2 7 look 0 1 0\nobject lift\n  shape box\n  at -2 0.5 0\n  mover -2 3 0 1.5\n  \
