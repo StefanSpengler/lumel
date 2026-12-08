@@ -2,6 +2,7 @@
 # back up, its shadow following; then set and add change the others.
 # Try: lumel play scenes/glass-run.txt --film film.png
 scene glass.scene
+mode walk
 wait 1
 expect object red ball opacity 1 0.01
 expect object frosted ball shadow-opacity 0.8
