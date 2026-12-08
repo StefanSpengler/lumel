@@ -348,7 +348,7 @@ mod tests {
             let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.0)).collect();
             let mut sun = SunShadows::default();
             let camera = Camera::new(Vec3::new(0.0, 2.0, 4.0)).looking_at(Vec3::new(0.0, 0.0, -1.0));
-            sun.build(&scene, &models, (&camera, 1.0), 3);
+            sun.build(&scene, &models, (&camera, 1.0), 0.0, 3);
             assert_eq!(sun.zones().cascades[0].widen > 0.0, softness > 0.0, "{:?}", sun.zones().cascades[0]);
             // Every spot under the middle of the roof, at many sub-texel offsets, is as dark.
             for i in 0..40 {

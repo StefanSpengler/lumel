@@ -1,8 +1,8 @@
 //! Culling: telling which objects can't show up in a pass. Each object is
 //! wrapped in a sphere, and the sphere is tested against the six planes of
 //! the pass's view volume (the camera's for the scene; the sun's zones cull
-//! with `cascades::Zones::touches`). Only objects wholly outside are skipped, and the card would
-//! clip all of their triangles away anyway, so culling never changes the picture.
+//! with `cascades::Zones::casts`, as the CPU does). Only objects that can't
+//! change a pixel are skipped, so culling never changes the picture.
 
 use crate::math::{Mat4, Vec3};
 

@@ -344,6 +344,8 @@ pub struct Scene {
     meshes: Vec<Mesh>,
     /// The box around each mesh, worked out once when it is added.
     mesh_bounds: Vec<Option<Aabb>>,
+    /// The farthest vertex of each mesh from its own origin, worked out once when it is added.
+    mesh_radius: Vec<f32>,
     /// Whether each mesh is closed, once something asked ([`Scene::mesh_closed`]).
     closed: Vec<std::sync::OnceLock<bool>>,
     /// What each mesh is: plain, a model's carrier, or one of its parts (`model.rs`).
@@ -379,6 +381,7 @@ impl Default for Scene {
             meshes_id: next_meshes_id(),
             meshes: Vec::new(),
             mesh_bounds: Vec::new(),
+            mesh_radius: Vec::new(),
             closed: Vec::new(),
             roles: Vec::new(),
             has_models: false,
@@ -397,10 +400,16 @@ impl Scene {
         self.meshes_id
     }
 
+    /// The farthest vertex of mesh `id` from the mesh's own origin.
+    pub fn mesh_radius(&self, id: MeshId) -> f32 {
+        self.mesh_radius[id.index()]
+    }
+
     /// Stores a mesh; use the returned handle in [`Object::new`].
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
         self.meshes_id = next_meshes_id();
         self.mesh_bounds.push(mesh.bounds());
+        self.mesh_radius.push(mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max));
         self.roles.push(model::Role::Plain);
         self.closed.push(std::sync::OnceLock::new());
         self.meshes.push(mesh);

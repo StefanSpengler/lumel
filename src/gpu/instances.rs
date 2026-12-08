@@ -1,6 +1,6 @@
 //! What each pass draws this frame. Culling picks the objects that can show
 //! up in the scene pass and in each sun zone's shadow pass
-//! (`cascades::Zones::touches`); those are grouped by mesh
+//! (`cascades::Zones::casts`, the CPU's own test and sphere); those are grouped by mesh
 //! (one instanced draw per mesh and pass; in the scene pass a mesh shown
 //! both plain and with images is two, as those take other shaders) and their
 //! [`Instance`] data goes into one buffer, written with one map per frame.
@@ -23,6 +23,7 @@ use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
 use crate::math::Vec3;
 use crate::render::cascades::{Zones, MAX_CASCADES};
+use crate::render::casters;
 use crate::render::translucent::Translucent;
 use crate::scene::{Layers, Object, Pattern, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
@@ -291,7 +292,9 @@ impl Instances {
             let cells = object.shadow_cells();
             let (object_index, batch) = (i as u32, single(m));
             if let Some(zones) = views.sun.filter(|_| cells > 0) {
-                for z in (0..zones.count).filter(|&z| !views.cull || zones.touches(z, position, radius)) {
+                // The CPU's sphere and test, so both draw the same casters into each zone.
+                let (center, reach) = casters::sphere(scene, i, time).unwrap_or((position, radius));
+                for z in (0..zones.count).filter(|&z| !views.cull || zones.casts(z, center, reach)) {
                     match cells {
                         SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
                         _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),

@@ -154,6 +154,7 @@
 //! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod cascades;
+pub(crate) mod casters;
 pub(crate) mod clusters;
 pub(crate) mod debug;
 pub mod film;
@@ -504,7 +505,7 @@ impl Renderer {
         let [x, y, width, height] = area.unwrap_or([0, 0, 1, 1]);
         let camera = &pane.camera;
         let shadow = if self.sun_shadows(scene) {
-            self.sun.build(scene, &models, (camera, width as f32 / height as f32), threads);
+            self.sun.build(scene, &models, (camera, width as f32 / height as f32), time, threads);
             Some(&self.sun)
         } else {
             None

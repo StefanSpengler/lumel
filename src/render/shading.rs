@@ -196,7 +196,7 @@ mod tests {
         let models: Vec<_> = scene.objects.iter().map(|o| o.model_matrix(1.0)).collect();
         let mut map = SunShadows::default();
         let eye = Vec3::new(0.5, 3.2, 9.5);
-        map.build(&scene, &models, (&Camera::new(eye).looking_at(Vec3::ZERO), 16.0 / 9.0), 4);
+        map.build(&scene, &models, (&Camera::new(eye).looking_at(Vec3::ZERO), 16.0 / 9.0), 1.0, 4);
         let mut seed = 5u32;
         let mut rand = move |lo: f32, hi: f32| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

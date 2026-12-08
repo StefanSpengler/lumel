@@ -24,6 +24,7 @@
 //! `shadow-softness` metres in every zone (at least 3 and at most 6 of its
 //! texels); the normal offset and depth bias grow with the filter's width in metres.
 
+use super::casters::{self, Slice};
 use crate::camera::{Camera, Projection};
 use crate::math::{Mat4, Vec3};
 use crate::scene::Environment;
@@ -82,6 +83,10 @@ pub struct Zones {
     pub size: usize,
     /// World to the sun's view: x and y across, z towards the sun (no move).
     pub sun_view: Mat4,
+    /// Unit direction towards the sun.
+    pub sun: Vec3,
+    /// Per zone, the part of the view that reads it (`casters`).
+    pub slices: [Slice; MAX_CASCADES],
 }
 
 const EMPTY: Cascade = Cascade {
@@ -111,6 +116,7 @@ impl Zones {
         let (eye, forward) = (camera.position, camera.forward());
         let lens = Lens::of(camera, aspect);
         let mut cascades = [EMPTY; MAX_CASCADES];
+        let mut slices = [casters::EVERYWHERE; MAX_CASCADES];
         let mut start = near;
         for (i, c) in cascades.iter_mut().take(count).enumerate() {
             let end = splits[i + 1];
@@ -118,10 +124,20 @@ impl Zones {
             let (depth, sphere) = lens.sphere(start, end);
             *c = fit(env, sun_view, eye + forward * depth, sphere, size);
             (c.blend_from, c.end) = (blend_from, end);
+            // The first zone is read from the eye on (nothing nearer than `near` shows anyway).
+            let from = if i == 0 { 0.0 } else { start };
+            slices[i] = Slice::new(camera, aspect, (from, end), env.sun_dir, c);
             start = blend_from;
         }
         let fade_from = distance * (1.0 - env.shadow_fade.clamp(0.0, 1.0));
-        Zones { cascades, count, eye, forward, fade_from, distance, size, sun_view }
+        Zones { cascades, count, eye, forward, fade_from, distance, size, sun_view, sun: env.sun_dir, slices }
+    }
+
+    /// Whether a caster inside the sphere (`center`, `radius`) goes into
+    /// zone `i`'s map: it reaches the map and can shade a point the camera
+    /// sees in the zone (`casters`). Both renderers draw exactly these.
+    pub fn casts(&self, i: usize, center: Vec3, radius: f32) -> bool {
+        self.touches(i, center, radius) && self.slices[i].reaches(self.sun, center, radius)
     }
 
     /// A world point's depth along the camera's view.
@@ -157,8 +173,8 @@ impl Zones {
         }
     }
 
-    /// Whether a sphere (centre, radius) can cast into zone `i`'s map: the
-    /// card's culling and the CPU's skip the rest (they would be clipped away).
+    /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all;
+    /// the rest would be clipped away ([`Zones::casts`] also needs this).
     pub fn touches(&self, i: usize, center: Vec3, radius: f32) -> bool {
         let c = &self.cascades[i];
         let q = self.sun_view.transform_point(center);

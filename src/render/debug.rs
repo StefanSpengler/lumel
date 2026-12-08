@@ -194,7 +194,7 @@ mod tests {
         let scene = crate::scene::Scene::default();
         let mut sun = SunShadows::default();
         let camera = crate::camera::Camera::new(Vec3::ZERO);
-        sun.build(&scene, &[], (&camera, 16.0 / 9.0), 1);
+        sun.build(&scene, &[], (&camera, 16.0 / 9.0), 0.0, 1);
         let env = Environment::default();
         let zoned = ShadeContext { shadow: Some(&sun), eye: Vec3::ZERO, ..ctx(&env) };
         let at = |z: f32| Fragment { world: Vec3::new(0.0, 0.0, -z), normal: env.sun_dir };

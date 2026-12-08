@@ -3,12 +3,13 @@
 //! a point's zone, blends into the next one in its band and fades out at
 //! the distance (the module doc of `cascades` says why each step is stable).
 //!
-//! A zone draws only the casters whose bounding sphere can reach its map
-//! (`Zones::touches`); the rest would be clipped away anyway, so this only
+//! A zone draws only the casters that can shade a point the camera sees in
+//! it (`Zones::casts`, `casters`), which changes no lookup, so this only
 //! saves time. Maps are kept between frames and made again only when
 //! `shadow-resolution` changes.
 
 use super::cascades::Zones;
+use super::casters::sphere;
 use super::lanes::{Vec3x4, F4};
 use super::shadow::ShadowMap;
 use crate::camera::Camera;
@@ -33,8 +34,22 @@ impl Default for SunShadows {
 
 impl SunShadows {
     /// Draws every zone of `camera`'s view (a picture `aspect` wide) of
-    /// `scene`; `models` holds each object's model matrix, in `scene.objects` order.
-    pub fn build(&mut self, scene: &Scene, models: &[Mat4], (camera, aspect): (&Camera, f32), threads: usize) {
+    /// `scene` at `time`; `models` holds each object's model matrix then, in `scene.objects` order.
+    pub fn build(&mut self, scene: &Scene, models: &[Mat4], (camera, aspect): (&Camera, f32), time: f32, threads: usize) {
+        self.draw(scene, models, (camera, aspect), time, threads, Zones::casts);
+    }
+
+    /// [`SunShadows::build`], each zone drawing the casters `keeps` (zones,
+    /// zone, sphere centre, radius) accepts.
+    pub(super) fn draw(
+        &mut self,
+        scene: &Scene,
+        models: &[Mat4],
+        (camera, aspect): (&Camera, f32),
+        time: f32,
+        threads: usize,
+        keeps: impl Fn(&Zones, usize, Vec3, f32) -> bool,
+    ) {
         self.zones = Zones::plan(&scene.env, camera, aspect);
         let (count, size) = (self.zones.count, self.zones.size);
         if self.maps.first().is_some_and(|m| m.size() != size) {
@@ -44,15 +59,10 @@ impl SunShadows {
             self.maps.push(ShadowMap::new(size));
         }
         self.spheres.clear();
-        self.spheres.extend(scene.objects.iter().enumerate().map(|(i, o)| {
-            match scene.placed_bounds(i, &models[i]).filter(|_| o.shadow_cells() > 0) {
-                Some(b) => (b.center(), b.radius()),
-                None => (Vec3::ZERO, -1.0),
-            }
-        }));
+        self.spheres.extend((0..scene.objects.len()).map(|i| sphere(scene, i, time).unwrap_or((Vec3::ZERO, -1.0))));
         let (zones, spheres) = (&self.zones, &self.spheres);
         for (i, map) in self.maps.iter_mut().take(count).enumerate() {
-            let reaches = |o: usize| spheres[o].1 >= 0.0 && zones.touches(i, spheres[o].0, spheres[o].1);
+            let reaches = |o: usize| spheres[o].1 >= 0.0 && keeps(zones, i, spheres[o].0, spheres[o].1);
             let add = |g: &mut super::geometry::TriangleList| g.add_where(scene, models, reaches);
             map.draw(zones.cascades[i].light_vp, threads, add, |o| scene.objects[o].shadow_cells());
         }
@@ -61,6 +71,12 @@ impl SunShadows {
     /// The zones last drawn.
     pub fn zones(&self) -> &Zones {
         &self.zones
+    }
+
+    /// Every texel of every zone's map, as bits.
+    #[cfg(test)]
+    pub(super) fn map_bits(&self) -> Vec<Vec<u32>> {
+        self.maps.iter().take(self.zones.count).map(|m| m.depth_bits()).collect()
     }
 
     /// Zone `i`'s lookup at `world` with unit normal `n`: 0 shadowed to 1 lit.
@@ -128,7 +144,7 @@ mod tests {
         scene.env.sun_dir = Vec3::new(0.0, 1.0, 0.2).normalize();
         let mut sun = SunShadows::default();
         assert_eq!(sun.sample(Vec3::ZERO, Vec3::UP), 1.0, "nothing drawn yet: lit");
-        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 3);
+        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 3);
         // The shadow falls just beyond each box (the sun is a little behind the camera).
         for d in [2.0, 8.0, 20.0, 45.0, 80.0] {
             let under = sun.sample(Vec3::new(0.0, 0.0, -d - 0.5), Vec3::UP);
@@ -139,7 +155,7 @@ mod tests {
         let far = sun.sample(Vec3::new(0.0, 0.0, -140.5), Vec3::UP);
         assert!(far > 0.15 && far < 0.9, "{far}");
         scene.env.shadow_distance = 60.0;
-        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 3);
+        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 3);
         assert_eq!(sun.sample(Vec3::new(0.0, 0.0, -80.5), Vec3::UP), 1.0, "past the distance");
     }
 
@@ -157,8 +173,8 @@ mod tests {
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.4)).collect();
         let bits = |threads| {
             let mut sun = SunShadows::default();
-            sun.build(&scene, &models, (&camera, 16.0 / 9.0), threads);
-            sun.maps.iter().map(|m| m.depth_bits()).collect::<Vec<_>>()
+            sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.4, threads);
+            sun.map_bits()
         };
         let one = bits(1);
         let drawn = one.iter().flatten().filter(|&&d| d != f32::INFINITY.to_bits()).count();
@@ -192,7 +208,7 @@ mod tests {
             let s = step as f32;
             let mut camera = Camera::new(Vec3::new(s * 0.0137, 3.0 + s * 0.0071, 4.0 - s * 0.0213));
             camera.rotate(s * 0.0029, -0.3 + s * 0.0011);
-            sun.build(&scene, &models, (&camera, 16.0 / 9.0), 2);
+            sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 2);
             let z = sun.zones();
             for (p, seen) in points.iter().zip(&mut first) {
                 let depth = z.depth(*p);
@@ -216,7 +232,7 @@ mod tests {
         let (mut scene, models, camera) = row_of_boxes();
         scene.env.shadow_softness = 0.15; // the near zones widen their filter
         let mut sun = SunShadows::default();
-        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 2);
+        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 2);
         let mut seed = 7u32;
         let mut rand = move |lo: f32, hi: f32| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
