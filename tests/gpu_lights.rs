@@ -22,7 +22,7 @@ const TIME: f32 = 1.0;
 fn dusk() -> Scene {
     let mut scene = World::Demo.build(None);
     scene.env.sun_color = scene.env.sun_color * 0.08;
-    scene.env.ambient = 0.12;
+    scene.env.ambient = Vec3::splat(0.12);
     scene
 }
 

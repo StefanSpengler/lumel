@@ -64,7 +64,7 @@ impl Renderer {
         let (mut on_screen, mut pixels_shaded) = (0, 0);
         for pane in panes {
             let Some(area) = pane.viewport.pixels(width, height) else { continue };
-            let shadow = self.settings.shadows.then_some(&self.shadow);
+            let shadow = self.sun_shadows(scene).then_some(&self.shadow);
             let work = Work {
                 geometry: &mut self.geometry,
                 bins: &mut self.bins,

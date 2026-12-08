@@ -78,7 +78,7 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     if mat.reflectivity > 0.0 {
         let grazing = (1.0 - n.dot(v).max(0.0)).powi(5);
         let fresnel = mat.reflectivity + (1.0 - mat.reflectivity) * grazing;
-        color = color * (1.0 - fresnel) + sky::sky_color(env, (-v).reflect(n)) * fresnel;
+        color = color * (1.0 - fresnel) + sky::sky_color(env, (-v).reflect(n)) * env.sky_reflect * fresnel;
     }
 
     // Distance fog fades into the sky behind the surface.
@@ -111,7 +111,7 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
 
     let ambient =
         Vec3x4::splat(env.ground_bounce).lerp(Vec3x4::splat(env.sky_ambient()), n.y * F4::splat(0.5) + F4::splat(0.5));
-    let fill = ambient * F4::splat(env.ambient);
+    let fill = ambient * Vec3x4::splat(env.ambient);
     let sun_color = Vec3x4::splat(env.sun_color);
     let diffuse = albedo * (fill + sun_color * (n_dot_l * sun));
 
@@ -134,7 +134,7 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
         // Vec3::reflect: d - n * (2 * d.dot(n)), with d = -v.
         let d = -v;
         let mirrored = d - n * (F4::splat(2.0) * d.dot(n));
-        color = color * (one - fresnel) + sky::sky_color4(env, mirrored) * fresnel;
+        color = color * (one - fresnel) + sky::sky_color4(env, mirrored) * Vec3x4::splat(env.sky_reflect) * fresnel;
     }
 
     let fog = F4::splat(1.0) - (-dist * F4::splat(env.fog_density)).map(f32::exp);

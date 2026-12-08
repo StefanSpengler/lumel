@@ -345,7 +345,7 @@ impl GpuRenderer {
         let camera = &pane.camera;
         let [x, y, w, h] = area.map(|v| v as u32);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
-        let shadow = self.settings.shadows.then(|| {
+        let shadow = (self.settings.shadows && scene.env.sun_shadows).then(|| {
             let (light_vp, bias) = sun_projection(&scene.env);
             ShadowSetup { light_vp, bias, size: self.shadow.size as usize }
         });

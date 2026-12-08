@@ -18,7 +18,7 @@ pub struct FrameConstants {
     pub eye: [f32; 3],
     pub shadow_bias: f32,
     pub sun_dir: [f32; 3],
-    pub ambient: f32,
+    pub sun_pad: f32,
     pub sun_color: [f32; 3],
     pub fog_density: f32,
     pub zenith: [f32; 3],
@@ -41,6 +41,10 @@ pub struct FrameConstants {
     pub depth_row: [f32; 4],
     /// The view's clusters: near, slice scale, how many lights (0: none), unused.
     pub clusters: [f32; 4],
+    /// The fill light per channel (`Environment::ambient`), then unused.
+    pub ambient: [f32; 4],
+    /// What mirrored sky is times (`Environment::sky_reflect`), then unused.
+    pub sky_reflect: [f32; 4],
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`
@@ -103,7 +107,7 @@ impl FrameConstants {
             eye: v3(f.camera.position),
             shadow_bias: f.shadow.map_or(0.0, |s| s.bias),
             sun_dir: v3(env.sun_dir),
-            ambient: env.ambient,
+            sun_pad: 0.0,
             sun_color: v3(env.sun_color),
             fog_density: env.fog_density,
             zenith: v3(env.zenith),
@@ -122,6 +126,8 @@ impl FrameConstants {
             pad: [0.0; 2],
             depth_row: f.lights.map_or([0.0; 4], |g| g.depth_row),
             clusters: f.lights.map_or([1.0, 1.0, 0.0, 0.0], |g| [g.near, g.slice_scale, g.lamps.len() as f32, 0.0]),
+            ambient: [env.ambient.x, env.ambient.y, env.ambient.z, 0.0],
+            sky_reflect: [env.sky_reflect.x, env.sky_reflect.y, env.sky_reflect.z, 0.0],
         }
     }
 }

@@ -291,7 +291,7 @@ impl Renderer {
         // 1. Model matrices.
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
         // 2. Shadows.
-        if self.settings.shadows {
+        if self.sun_shadows(scene) {
             self.shadow.build(scene, &models, self.settings.threads.max(1));
         }
         // Point lights and spotlights (none in most scenes: nothing to do),
@@ -301,6 +301,11 @@ impl Renderer {
             self.spots.update(scene, time, &models, &mut self.lamps, self.settings.threads.max(1));
         }
         models
+    }
+
+    /// Whether the sun's shadow map is drawn: shadows on, and the scene's sun casting them.
+    pub(crate) fn sun_shadows(&self, scene: &Scene) -> bool {
+        self.settings.shadows && scene.env.sun_shadows
     }
 }
 
@@ -433,7 +438,7 @@ impl Renderer {
     pub fn inspect_pane(&mut self, scene: &Scene, pane: &Pane, time: f32) -> Inspection {
         let threads = self.settings.threads.max(1);
         let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
-        let shadow = if self.settings.shadows {
+        let shadow = if self.sun_shadows(scene) {
             self.shadow.build(scene, &models, threads);
             Some(&self.shadow)
         } else {

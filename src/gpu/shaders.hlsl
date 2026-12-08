@@ -11,7 +11,7 @@ cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
     row_major float4x4 light_vp;
     float3 eye;            float shadow_bias;
-    float3 sun_dir;        float ambient;
+    float3 sun_dir;        float sun_pad;
     float3 sun_color;      float fog_density;
     float3 zenith;         float shadows_on;
     float3 horizon;        float view_mode;
@@ -22,6 +22,8 @@ cbuffer Frame : register(b0) {
     float2 origin;         float2 frame_pad; // the viewport's top-left pixel; width and height are its size
     float4 depth_row;      // lights: a world point's depth along the view is dot(depth_row, (p, 1))
     float cluster_near;    float slice_scale;  float light_count;  float cluster_pad;
+    float3 ambient;        float ambient_pad;  // the fill light per channel
+    float3 sky_reflect;    float reflect_pad;  // what mirrored sky is times
 };
 
 // shading.rs's to_eye: the camera position, or for an orthographic camera
@@ -382,7 +384,7 @@ float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
         float g = 1.0 - max(dot(n, v), 0.0);
         float grazing = g * g * g * g * g;
         float fresnel = m.reflectivity + (1.0 - m.reflectivity) * grazing;
-        color = color * (1.0 - fresnel) + sky_color(reflect(-v, n)) * fresnel;
+        color = color * (1.0 - fresnel) + sky_color(reflect(-v, n)) * sky_reflect * fresnel;
     }
 
     float fog = 1.0 - exp(-dist * fog_density);

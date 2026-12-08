@@ -35,7 +35,9 @@ mod environment;
 mod light;
 mod material;
 
-pub use environment::{Environment, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE};
+pub use environment::{
+    Environment, AMBIENT_FILL, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE, SUN_BRIGHTNESS, SUN_COLOR,
+};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use material::{Checker, Material, Pattern, TextureUse};
 
