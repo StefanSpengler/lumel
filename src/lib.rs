@@ -14,6 +14,7 @@
 //! - [`canvas`] 2D drawing on finished pictures: lines, labels, pasting
 //! - [`mesh`]   triangle meshes: built-in shapes and the .obj loader
 //! - [`texture`] images on surfaces: a texture and its mip levels, importing a PNG as one
+//! - [`particles`] particle emitters' settings and their live particles, stepped in the fixed step
 //! - [`gltf`]   glTF 2.0 models (.gltf, .glb) read by hand: meshes per material,
 //!   node transforms baked in, looks and images
 //! - [`jpeg`]   reading JPEG pictures (baseline), for glTF images
@@ -57,7 +58,7 @@
 //! # Imports
 //!
 //! A module may only import modules that come before it in this chain:
-//! `math`, `mesh`, `texture`, `gltf`, `scene`, `collision`, `camera`, `font`, `text`,
+//! `math`, `mesh`, `texture`, `particles`, `gltf`, `scene`, `collision`, `camera`, `font`, `text`,
 //! `canvas`, `render`, `doctor`, `framing`, `control`, `scene_file`, `game`, `ui`,
 //! `sound`, `demo`, `gpu`, then the binary files. `png`, `jpeg`, `compare`, `font`,
 //! `sys` and `help` import nothing from the crate, except that `texture` also
@@ -198,6 +199,7 @@ pub mod help;
 pub mod jpeg;
 pub mod math;
 pub mod mesh;
+pub mod particles;
 pub mod physics;
 pub mod png;
 pub mod render;
