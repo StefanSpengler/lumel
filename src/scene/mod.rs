@@ -260,7 +260,12 @@ impl Object {
     /// shadow, 9 a full one, anything between a lighter one
     /// (`render::translucent::covers`).
     pub fn shadow_cells(&self) -> u8 {
-        (self.shadow_amount().clamp(0.0, 1.0) * SHADOW_CELLS as f32).round() as u8
+        match self.shadow_amount() {
+            // Full and no shadows (nearly every object) without rounding.
+            a if a >= 1.0 => SHADOW_CELLS,
+            a if a > 0.0 => (a * SHADOW_CELLS as f32).round() as u8,
+            _ => 0,
+        }
     }
 
     pub fn named(mut self, name: &str) -> Self {
