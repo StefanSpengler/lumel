@@ -156,6 +156,8 @@ impl Game {
             fell.push(Event::Fell);
         }
         let time = player.time();
+        let feet = if player.mode == Mode::Walk { crate::collision::EYE_HEIGHT } else { 0.0 };
+        self.player_at = player.camera.position - crate::math::Vec3::new(0.0, feet, 0.0);
         // Rules (`rules.rs`): start, timers and tweens come first.
         let ride = self.rider(player);
         self.refill_scripts();

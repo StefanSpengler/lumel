@@ -1,0 +1,22 @@
+-- The rules of scenes/patrol.scene: after 1.5 s (90 steps) the door
+-- slides into the west gap (a blocker: the walk map is made again where
+-- it went). Each step it counts the steps any walker's centre was inside
+-- a wall, for the run file to check stays 0.
+
+local steps = 0
+local inside = 0
+set_value("inside", inside)
+
+function on_step()
+  steps = steps + 1
+  if steps == 90 then
+    set(find("door"), "at", vec(-8, 1.25, 0), 0.5)
+    print("door closing")
+  end
+  for npc in tagged("npc") do
+    if len(overlap_sphere(npc.at, 0.2, {tags = ["wall"]})) > 0 then
+      inside = inside + 1
+      set_value("inside", inside)
+    end
+  end
+end

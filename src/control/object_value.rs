@@ -420,7 +420,7 @@ const INFO: [Info; 36] = [
         SWITCH,
         false,
         "grounded",
-        "on while a walker stands on something (read-only)",
+        "on while a walker stands on something",
         &["on-ground", "onground", "standing", "landed"],
     ),
     info(
@@ -429,7 +429,7 @@ const INFO: [Info; 36] = [
         SWITCH,
         false,
         "ground",
-        "the object a walker stands on, or none (read-only)",
+        "the object a walker stands on, or none",
         &["standing-on", "floor", "below"],
     ),
     info(
@@ -438,7 +438,7 @@ const INFO: [Info; 36] = [
         SWITCH,
         false,
         "blocked",
-        "on when a walker moved less than half as far as its walk wanted in the last step (read-only)",
+        "on when a walker moved less than half as far as its walk wanted in the last step",
         &["stuck", "stopped", "hit-wall"],
     ),
 ];

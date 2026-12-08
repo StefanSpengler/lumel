@@ -146,6 +146,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         // A picture at --time shows its clips there, as spinners and movers are.
         game.pose_clips_at(cli.time);
     }
+    if cli.walkmap {
+        game.show_walkmap(cli.route).map_err(|e| format!("--view walkmap: {e}"))?;
+    }
     let settings = RenderSettings {
         shadows: cli.shadows,
         antialias: cli.antialias,

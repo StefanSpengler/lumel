@@ -1,0 +1,23 @@
+# Stands still in patrol.scene while the walkers find their way. The
+# hunter heads for the west gap (the nearer one), the door closes it at
+# 1.5 s, and it goes round by the east gap instead. 900 frames.
+# Try: lumel play scenes/patrol-run.txt --film film.png
+scene patrol.scene
+mode walk
+wait 120
+expect log "door closing"
+expect object door at -8 1.25 0 0.01
+# Guards reach each post in turn; the hunter comes round the east end of the wall.
+wait 280
+expect log "guard west reached post 1"
+expect log "guard east reached post 1"
+expect log "hunter came through at x 7"
+wait 200
+expect log "hunter reached the player"
+expect near hunter 2.4
+wait 300
+expect log "guard west reached post 3"
+expect log "guard east reached post 3"
+# No walker's centre was ever inside a wall, the door or a pillar.
+expect value inside "0"
+expect no-errors

@@ -459,6 +459,8 @@ pub struct Game {
     drawn: Vec<u32>,
     /// The velocity the walking player wanted in its last step (it pushes bodies with it).
     wanted: crate::math::Vec3,
+    /// Where the player's feet were when this step began (flying: its eyes); `player_at()` in scripts.
+    player_at: crate::math::Vec3,
     /// Events, rules, timers, tweens and attachments (`rules.rs`).
     rules: rules::Rules,
     /// The scene's scripts (`scripts.rs`; `None`: it has none).
@@ -608,6 +610,7 @@ impl Game {
             physics: None,
             drawn: Vec::new(),
             wanted: crate::math::Vec3::ZERO,
+            player_at: crate::math::Vec3::ZERO,
             rules: rules::Rules::default(),
             scripts: None,
             lines: ScriptLines::default(),
@@ -876,6 +879,9 @@ impl Game {
                 // A model's parts are drawn right after it (`scene::model`).
                 self.drawn[slot] = self.scene.add(object) as u32;
             }
+        }
+        if let Some(w) = &self.walkmap {
+            self.scene.objects.extend(w.drawing.iter().cloned());
         }
         if let Some(body) = self.body.as_ref().filter(|b| !b.hidden) {
             self.scene.objects.push(body.object.clone());

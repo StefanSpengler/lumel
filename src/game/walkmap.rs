@@ -32,6 +32,8 @@ pub(super) struct Walkmap {
     cost: Vec<(String, u8)>,
     /// The blockers and the box each had when the map last saw it, by slot.
     blockers: Vec<(u32, Aabb)>,
+    /// What `show_walkmap` drew, added to the drawn scene after the objects.
+    pub(super) drawing: Vec<Object>,
 }
 
 /// The world's solids as the map sees them.
@@ -75,7 +77,13 @@ impl Game {
             area = Some(area.map_or(b, |a| Aabb::new(a.min.min(b.min), a.max.max(b.max))));
         }
         let area = area.unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO));
-        let mut w = Walkmap { map: empty(ask.settings), avoid: ask.avoid, cost: ask.cost, blockers: Vec::new() };
+        let mut w = Walkmap {
+            map: empty(ask.settings),
+            avoid: ask.avoid,
+            cost: ask.cost,
+            blockers: Vec::new(),
+            drawing: Vec::new(),
+        };
         let source = self.map_source(&w);
         w.map = WalkMap::build(ask.settings, area, &source).map_err(|e| format!("walkmap: {e}"))?;
         w.blockers = self.blockers_now();
@@ -140,15 +148,16 @@ impl Game {
 
     /// Draws the walk map's cells over the scene (plain ground green-blue,
     /// dearer ground amber) and, if `route` asks, the route between its two
-    /// points (orange): objects added to the drawn scene, so any renderer
-    /// draws them. Returns the route.
+    /// points (orange): objects kept with the map and added to the drawn
+    /// scene after the world's own every time it is made again, so any
+    /// renderer draws them, in every later frame too. Returns the route.
     pub fn show_walkmap(&mut self, route: Option<(Vec3, Vec3)>) -> Result<Option<Route>, String> {
         let found = match route {
             Some((a, b)) => Some(self.route(a, b, &[])?),
             None => None,
         };
         let map = &self.walkmap_mut()?.map;
-        let half = map.settings.cell * 0.45;
+        let half = map.settings.cell * 0.5;
         let (mut plain, mut dear) = (Mesh::default(), Mesh::default());
         for (_, p, cost) in map.cells() {
             let mesh = if cost > 1 { &mut dear } else { &mut plain };
@@ -156,10 +165,11 @@ impl Game {
         }
         let mut path = Mesh::default();
         for pair in found.iter().flat_map(|r| r.points.windows(2)) {
-            ribbon(&mut path, pair[0] + Vec3::new(0.0, 0.08, 0.0), pair[1] + Vec3::new(0.0, 0.08, 0.0), 0.1);
+            ribbon(&mut path, pair[0] + Vec3::new(0.0, 0.08, 0.0), pair[1] + Vec3::new(0.0, 0.08, 0.0), 0.15);
         }
         let colors =
             [(plain, Vec3::new(0.1, 0.75, 0.6)), (dear, Vec3::new(0.95, 0.65, 0.1)), (path, Vec3::new(1.0, 0.3, 0.05))];
+        let mut drawing = Vec::new();
         for (mesh, color) in colors {
             if mesh.triangles.is_empty() {
                 continue;
@@ -168,8 +178,11 @@ impl Game {
             let mut o = Object::new(id, Material::matte(color));
             o.casts_shadow = false;
             o.name = "walkmap".into();
-            self.scene.add(o);
+            drawing.push(o);
         }
+        self.walkmap_mut()?.drawing = drawing;
+        self.dirty = true;
+        self.sync();
         Ok(found)
     }
 }

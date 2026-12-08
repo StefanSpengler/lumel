@@ -1,5 +1,6 @@
 //! The built-ins that ask the scene's walk map (`walkmap` lines; `nav`
-//! answers): `route`, `reachable` and `closest_walkable`. [`ROUTES`] is
+//! answers): `route`, `reachable` and `closest_walkable`, and `player_at`
+//! (where the player is, a place to route to). [`ROUTES`] is
 //! their table, after `world::WORLD` in `builtins::all`; the game answers
 //! through [`Host::walkmap`](super::host::Host::walkmap). Points are on the
 //! ground (a column's centre on its floor); a walker's centre may be given
@@ -31,6 +32,8 @@ pub enum WalkQuestion {
     Closest {
         point: [f64; 3],
     },
+    /// Where the player is (works without a walk map).
+    Player,
 }
 
 /// The walk map's answer.
@@ -39,6 +42,7 @@ pub enum WalkAnswer {
     Route { points: Vec<[f64; 3]>, looked: usize },
     Reachable(bool),
     Closest(Option<[f64; 3]>),
+    Player([f64; 3]),
 }
 
 fn vec(f: &str, a: &[Value], i: usize) -> Result<[f64; 3], String> {
@@ -76,7 +80,7 @@ fn ask(c: &mut Ctx, f: &str, q: WalkQuestion) -> Result<WalkAnswer, String> {
 }
 
 /// The walk map built-ins, in help order.
-pub const ROUTES: [Builtin; 3] = [
+pub const ROUTES: [Builtin; 4] = [
     Builtin {
         name: "route",
         params: "vvm?",
@@ -116,6 +120,15 @@ pub const ROUTES: [Builtin; 3] = [
             }
         },
     },
+    Builtin {
+        name: "player_at",
+        params: "",
+        ret: Type::Vec,
+        run: |c, _| match ask(c, "player_at", WalkQuestion::Player)? {
+            WalkAnswer::Player(p) => Ok(Value::Vec(p)),
+            _ => Err("player_at: the world answered another question".into()),
+        },
+    },
 ];
 
 pub const HELP: crate::help::Section = crate::help::Section {
@@ -139,6 +152,12 @@ pub const HELP: crate::help::Section = crate::help::Section {
             "closest_walkable(POINT) -> VEC",
             "the walkable place nearest the point (within 8 m), or nil",
             "print(closest_walkable(vec(3, 5, 0)))",
+        ),
+        crate::help::line(
+            "player_at",
+            "player_at() -> VEC",
+            "where the player's feet are this step (flying: its eyes), a point to route to; works without a walk map",
+            "local way = route(self.at, player_at())",
         ),
     ],
 };

@@ -161,6 +161,10 @@
 //!   `queries.script`: tags and questions only (a spinning turret's ray finds
 //!   and retags targets, a wall hides one; a sliding sweeper counts the
 //!   tagged coins near it and names the nearest); `queries-run.txt` (pinned).
+//! - `patrol.scene` with `scripts/npc.script` and `patrol.script`: walkers
+//!   on a walk map (guards walk their posts, a hunter routes to the player
+//!   and goes round a door that closes one gap); `patrol-run.txt`
+//!   (`tests/patrol_cli.rs` pins it and the `--view walkmap` shot).
 //! - `lights.scene` with `scripts/lights.script`: a closed room lit by light
 //!   lines only (a lamp attached to a sliding cart, a spot whose aim a track
 //!   sweeps, a lamp a plate switches, a candle flickering by a track of

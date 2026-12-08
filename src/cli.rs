@@ -90,7 +90,8 @@ options:
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
   --no-aa             turn anti-aliasing off
-  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects, cascades
+  --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects, cascades,
+                      walkmap (the scene's walk map drawn over it; --route X,Y,Z,X,Y,Z adds a route)
   --boxes             draw every object's box with its index number on top
   --gpu               shot and bench: draw on the graphics card (the window always does)
   --cpu               window: draw on the processor instead of the graphics card
@@ -239,6 +240,10 @@ pub struct Cli {
     pub saves: Option<String>,
     /// `shot` and `bench`: draw the studio editing this scene file (`--edit`).
     pub edit: Option<String>,
+    /// `--view walkmap`: draw the scene's walk map over the picture.
+    pub walkmap: bool,
+    /// `--route X,Y,Z,X,Y,Z`: with `--view walkmap`, the route drawn on it.
+    pub route: Option<(Vec3, Vec3)>,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -300,6 +305,8 @@ impl Default for Cli {
             text: None,
             saves: None,
             edit: None,
+            walkmap: false,
+            route: None,
         }
     }
 }
@@ -433,11 +440,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--no-shadows" => cli.shadows = false,
             "--no-aa" => cli.antialias = false,
-            "--view" => {
-                let name = value("--view")?;
-                let names: Vec<&str> = View::ALL.iter().map(|v| v.name()).collect();
-                cli.view =
-                    View::from_name(&name).ok_or(format!("--view needs one of {}, got '{name}'", names.join(", ")))?;
+            // `walkmap` draws the scene's walk map over the lit picture (`game::walkmap`).
+            "--view" => match value("--view")? {
+                name if name.eq_ignore_ascii_case("walkmap") => cli.walkmap = true,
+                name => {
+                    let names: Vec<&str> = View::ALL.iter().map(|v| v.name()).chain(["walkmap"]).collect();
+                    cli.view = View::from_name(&name)
+                        .ok_or(format!("--view needs one of {}, got '{name}'", names.join(", ")))?;
+                }
+            },
+            "--route" => {
+                let v = value("--route")?;
+                let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                let [ax, ay, az, bx, by, bz] = n[..] else {
+                    return Err(format!("--route needs six numbers X,Y,Z,X,Y,Z (from, to), got '{v}'"));
+                };
+                cli.route = Some((Vec3::new(ax, ay, az), Vec3::new(bx, by, bz)));
             }
             "--boxes" => cli.boxes = true,
             "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
@@ -713,6 +731,16 @@ mod tests {
         assert_eq!(cli.look, Some(Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(cli.time, 2.5);
         assert!(!cli.antialias && cli.shadows);
+    }
+
+    #[test]
+    fn the_walkmap_view_and_a_route() {
+        let cli = parse_str("shot out.png --view walkmap --route 1,0,2,-3,0,4.5").unwrap();
+        assert!(cli.walkmap && cli.view == View::default());
+        assert_eq!(cli.route, Some((Vec3::new(1.0, 0.0, 2.0), Vec3::new(-3.0, 0.0, 4.5))));
+        assert!(!parse_str("shot out.png --view depth").unwrap().walkmap);
+        assert!(parse_str("shot out.png --route 1,2,3").unwrap_err().contains("six numbers"));
+        assert!(parse_str("shot out.png --view nope").unwrap_err().contains("walkmap"));
     }
 
     #[test]

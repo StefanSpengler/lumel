@@ -1,0 +1,75 @@
+-- The walkers of scenes/patrol.scene. Each follows a route from the walk
+-- map, point by point, at its own speed. Guards walk their posts in turn;
+-- the hunter (tag hunter) goes after the player and stops 1.5 m short.
+-- The route is asked again every half second, so a door that moved is
+-- gone round from then on.
+
+local posts = {
+  ["guard west"] = [vec(-11, 0, 12), vec(-6, 0, 9), vec(-11, 0, 4)],
+  ["guard east"] = [vec(12, 0, -12), vec(5, 0, -12), vec(5, 0, -5)],
+}
+local way = []
+local at_point = 1
+local post = 1
+local since = 0
+local side = 0
+local caught = false
+
+function flat(v)
+  return vec(v.x, 0, v.z)
+end
+
+function goal()
+  if has_tag(self, "hunter") then
+    return player_at()
+  end
+  return posts[self.name][post]
+end
+
+function plan()
+  way = route(self.at, goal())
+  at_point = 2
+  since = 0
+end
+
+function on_start()
+  side = self.at.z
+  plan()
+end
+
+function on_step()
+  since = since + 1
+  if since >= 30 then
+    plan()
+  end
+  -- Note which gap the walker came through when it crosses the wall's line.
+  if (self.at.z < 0) != (side < 0) then
+    print(self.name .. " came through at x " .. round(self.at.x))
+  end
+  side = self.at.z
+  local speed = 2.5
+  if has_tag(self, "hunter") then
+    speed = 3.5
+    if length(flat(player_at() - self.at)) < 1.5 then
+      self.walk = vec(0, 0, 0)
+      if not caught then
+        caught = true
+        print("hunter reached the player")
+      end
+      return
+    end
+  end
+  while at_point <= len(way) and length(flat(way[at_point] - self.at)) < 0.25 do
+    at_point = at_point + 1
+  end
+  if at_point > len(way) then
+    self.walk = vec(0, 0, 0)
+    if not has_tag(self, "hunter") then
+      print(self.name .. " reached post " .. post)
+      post = post % len(posts[self.name]) + 1
+      plan()
+    end
+    return
+  end
+  self.walk = normalize(flat(way[at_point] - self.at)) * speed
+end

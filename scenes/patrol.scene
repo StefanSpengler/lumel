@@ -1,0 +1,101 @@
+# Walkers that find their own way, from building blocks only. A wall
+# splits the yard with a gap at each end; pillars stand in the south half.
+# Two guards walk their posts and a hunter goes after the player, each by
+# asking route() for the way (scripts/npc.script). After 1.5 s the scene's
+# script slides the door into the west gap (it is a blocker, so the walk
+# map is made again there) and the hunter goes round by the east gap.
+# A pinned run: patrol-run.txt; the map itself: shot --view walkmap.
+lumel scene 1
+start 0 1.6 -10 0 0
+player walk
+walkmap
+script scripts/patrol.script
+
+# Watches the whole yard from above its south edge.
+camera yard
+  mode fixed
+  at 0 21 23
+  look 0 0 1
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 30 1 30
+  checker 0.42 0.47 0.4 0.33 0.38 0.32 1
+
+object wall west
+  shape box
+  at -12 1.25 0
+  size 6 2.5 0.4
+  color 0.3 0.32 0.38
+  tag wall
+
+object wall middle
+  shape box
+  at 0 1.25 0
+  size 14 2.5 0.4
+  color 0.3 0.32 0.38
+  tag wall
+
+object wall east
+  shape box
+  at 12 1.25 0
+  size 6 2.5 0.4
+  color 0.3 0.32 0.38
+  tag wall
+
+# Parked against the wall; the scene's script slides it into the west gap.
+object door
+  shape box
+  at -8 1.25 2.4
+  size 2 2.5 0.4
+  color 0.55 0.3 0.2
+  tag wall blocker
+
+object pillar a
+  shape box
+  at -4 1.25 6
+  size 1.2 2.5 1.2
+  color 0.3 0.32 0.38
+  tag wall
+
+object pillar b
+  shape box
+  at 3 1.25 8
+  size 1.2 2.5 1.2
+  color 0.3 0.32 0.38
+  tag wall
+
+object pillar c
+  shape box
+  at -1 1.25 11
+  size 1.2 2.5 1.2
+  color 0.3 0.32 0.38
+  tag wall
+
+object guard west
+  shape box
+  at -11 0.9 4
+  size 0.7 1.8 0.7
+  color 0.2 0.45 0.8
+  walker
+  tag npc
+  script scripts/npc.script
+
+object guard east
+  shape box
+  at 5 0.9 -5
+  size 0.7 1.8 0.7
+  color 0.2 0.45 0.8
+  walker
+  tag npc
+  script scripts/npc.script
+
+object hunter
+  shape box
+  at -4 0.9 12
+  size 0.7 1.8 0.7
+  color 0.8 0.2 0.15
+  walker
+  tag npc hunter
+  script scripts/npc.script

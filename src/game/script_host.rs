@@ -366,6 +366,7 @@ impl Host for World<'_> {
             }
             WalkQuestion::Reachable { from, to } => WalkAnswer::Reachable(self.game.reachable(v(*from), v(*to))?),
             WalkQuestion::Closest { point } => WalkAnswer::Closest(self.game.closest_walkable(v(*point))?.map(w)),
+            WalkQuestion::Player => WalkAnswer::Player(w(self.game.player_at)),
         })
     }
 }

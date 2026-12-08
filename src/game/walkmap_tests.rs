@@ -83,7 +83,7 @@ fn a_moved_blocker_is_routed_round_from_the_next_step_and_walkers_and_bodies_are
 }
 
 #[test]
-fn scripts_ask_route_reachable_and_closest_walkable() {
+fn scripts_ask_route_reachable_closest_walkable_and_player_at() {
     let dir = std::env::temp_dir().join("lumel-walkmap-script-test");
     std::fs::create_dir_all(&dir).unwrap();
     let script = "function on_start()\n\
@@ -93,6 +93,7 @@ fn scripts_ask_route_reachable_and_closest_walkable() {
                   set_value(\"ok\", reachable(vec(-12, 0, -10), vec(10, 0, -10)))\n\
                   set_value(\"x\", closest_walkable(vec(0.1, 0.5, -3)).x)\n\
                   set_value(\"off\", len(route(vec(500, 0, 0), vec(0, 0, 0))))\n\
+                  set_value(\"pz\", player_at().z + player_at().y)\n\
                   end\n";
     std::fs::write(dir.join("ask.script"), script).unwrap();
     let text = "lumel scene 1\nstart 0 1 50 0 0\nwalkmap\nscript ask.script\n\
@@ -112,6 +113,7 @@ fn scripts_ask_route_reachable_and_closest_walkable() {
     assert!(matches!(game.value("ok"), Some(crate::script::Value::Bool(true))));
     assert!(num("x") > 0.5, "{}", num("x"));
     assert_eq!(num("off"), 0.0, "off the map: no points");
+    assert_eq!(num("pz"), 51.0, "the flying player's eyes, at 0 1 50");
     let check = crate::script::check(script, &crate::script::host::SCHEMA);
     assert!(check.iter().all(|p| !p.error), "{check:?}");
 }
@@ -124,4 +126,11 @@ fn the_debug_drawing_adds_the_cells_and_the_route() {
     assert!(route.reached);
     let added: Vec<_> = game.scene().objects[before..].iter().map(|o| o.material.color).collect();
     assert_eq!(added.len(), 3, "plain cells, dear cells, the route");
+    // The drawn scene is made again when something changes: the drawing stays in it.
+    let door = game.find("door").unwrap();
+    game.destroy(door);
+    let mut p = Player::new(Camera::new(Vec3::new(0.0, 1.0, 50.0)), 0.0, false);
+    advance(&mut p, &mut game, &Input::default(), &mut RenderSettings::default());
+    let shown = game.scene().objects.iter().filter(|o| &*o.name == "walkmap").count();
+    assert_eq!(shown, 3, "still drawn after the scene was made again");
 }
