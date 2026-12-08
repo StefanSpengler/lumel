@@ -66,7 +66,7 @@ screen sheet
           height 64
           color 0.153 0.161 0.173
           border 1 0.271 0.282 0.302
-          border-left 3 0.914 0.663 0.31
+          border-left 3 0.929 0.929 0.922
           radius 4
         text sheet/shapes/r1/p3/c3
           height 16
@@ -112,8 +112,8 @@ screen sheet
           height 64
           radius 8
           gradient 90
-          stop 0 0.118 0.122 0.133
-          stop 1 0.914 0.663 0.31
+          stop 0 0.188 0.196 0.212
+          stop 1 0.561 0.573 0.596
         text sheet/shapes/r2/p6/c6
           height 16
           font mono
@@ -222,7 +222,7 @@ screen sheet
         width 16
         height 16
         file icons/check.svg
-        tint 0.914 0.663 0.31
+        tint 0.725 0.733 0.749
     text sheet/media/c10
       height 16
       font mono
@@ -299,6 +299,7 @@ screen sheet
       height 32
       button sheet/acts/tabs/lit
         padding 0 12
+        radius 4
         color 0 0 0 0
         focus-color 0.173 0.18 0.192
         text-color 0.725 0.733 0.749
@@ -309,6 +310,7 @@ screen sheet
         label "Lit"
       button sheet/acts/tabs/shade
         padding 0 12
+        radius 4
         color 0 0 0 0
         focus-color 0.173 0.18 0.192
         text-color 0.725 0.733 0.749
@@ -329,15 +331,15 @@ screen sheet
       button sheet/acts/buttons/go
         height 32
         padding 0 16
-        color 0.914 0.663 0.31
-        focus-color 0.914 0.663 0.31
-        text-color 0.118 0.122 0.133
+        color 0.153 0.161 0.173
+        focus-color 0.153 0.161 0.173
+        border 1 0.271 0.282 0.302
         radius 4
-        hover color 0.941 0.722 0.392
-        pressed color 0.851 0.604 0.251
+        hover color 0.173 0.18 0.192
+        pressed color 0.227 0.235 0.251
         focused border 2 0.929 0.929 0.922
         transition 0.12
-        font bold
+        press resume
         label "Play"
       button sheet/acts/buttons/next
         height 32
@@ -346,11 +348,12 @@ screen sheet
         focus-color 0.153 0.161 0.173
         border 1 0.271 0.282 0.302
         radius 4
-        hover border 1 0.353 0.369 0.392
+        hover color 0.173 0.18 0.192
         pressed color 0.227 0.235 0.251
         focused border 2 0.929 0.929 0.922
         transition 0.12
-        label "Step"
+        press pause
+        label "Pause"
       button sheet/acts/buttons/export
         height 32
         padding 0 16
@@ -366,7 +369,7 @@ screen sheet
       font mono
       size 12
       text-color 0.561 0.573 0.596
-      label "hover, pressed, focused, disabled, transition 0.12"
+      label "hover, pressed, focused; Export: disabled on"
     panel sheet/acts/track
       height 8
       color 0.153 0.161 0.173
@@ -414,6 +417,7 @@ screen sheet
         text-color 0.725 0.733 0.749
         label "Only at 1280 px wide and more"
     text sheet/acts/c17
+      show-width 1280
       height 16
       font mono
       size 12
@@ -421,7 +425,7 @@ screen sheet
       label "show-width 1280"
 
 screen menu
-  anchor top-left 1180 640
+  anchor center 404 135
   layer 10
   input ui
   back hide menu
