@@ -133,10 +133,12 @@ impl WalkMap {
             cols,
             tiles_x,
             tiles: vec![empty; tiles],
-            regions: None,
+            regions: super::regions::Regions::new(tiles),
             scratch: Default::default(),
         };
         map.rebuild_columns((0, 0), (cols.0, cols.1), source);
+        // Now, not at the first question: flooding a whole map is the slow part.
+        map.fresh_regions();
         Ok(map)
     }
 
@@ -174,6 +176,7 @@ impl WalkMap {
                 let r = Vec3::new(s.radius + s.cell, 0.0, s.radius + s.cell);
                 source.near(&Aabb::new(lo - r, hi + r), &mut shapes);
                 let tile = (tz * self.tiles_x + tx) as usize;
+                self.regions.touch((tx, tz), self.tiles_x);
                 let mut columns: Vec<Vec<Cell>> = Vec::with_capacity((TILE * TILE) as usize);
                 for local in 0..TILE * TILE {
                     let (x, z) = (tx * TILE + local % TILE, tz * TILE + local / TILE);
@@ -198,6 +201,5 @@ impl WalkMap {
                 t.starts[(TILE * TILE) as usize] = t.cells.len() as u16;
             }
         }
-        self.regions = None;
     }
 }

@@ -26,7 +26,9 @@
 //!
 //! A* over the cells with whole-number costs (10 a straight step, 14 a
 //! diagonal one, each times the cost of the cell stepped onto), the octile
-//! distance as the estimate, and ties broken by node id: the same question
+//! distance weighted by 1.5 as the estimate (a route costs at most 1.5
+//! times the cheapest, in practice about the same, and a long one looks at
+//! tens of times fewer cells), and ties broken by node id: the same question
 //! gives the same answer on any machine. The search stops after
 //! [`MAX_NODES`] cells and returns the way to the cell it got nearest the
 //! goal (a partial route). A goal no route reaches (another *region*:
@@ -38,10 +40,12 @@
 //!
 //! Files: `mod.rs` (Settings, Cell, WalkMap: columns, tiles, lookups),
 //! `build.rs` (the columns' cells from solid shapes; [`Source`]),
-//! `route.rs` (regions, the nearest cell to a point, A*), `smooth.rs`
+//! `regions.rs` (which cells connect, updated tile by tile), `route.rs`
+//! (the nearest cell to a point, A*), `smooth.rs`
 //! (line of sight over cells, straightening), `tests.rs`.
 
 mod build;
+mod regions;
 mod route;
 mod smooth;
 #[cfg(test)]
@@ -119,8 +123,8 @@ pub struct WalkMap {
     /// Tiles along x.
     tiles_x: u32,
     tiles: Vec<Tile>,
-    /// Each cell's region by node id, `None` until a question needs them.
-    regions: Option<Vec<Vec<u32>>>,
+    /// Which cells connect (`regions.rs`), made again where a rebuild touched when a question needs them.
+    regions: regions::Regions,
     scratch: route::Scratch,
 }
 

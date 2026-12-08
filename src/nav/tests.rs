@@ -194,6 +194,35 @@ fn a_rebuild_redoes_only_the_area_and_routes_follow_it() {
     assert!(route.reached && route.points.iter().any(|p| p.z.abs() > 4.0), "{:?}", route.points);
 }
 
+/// Whether `a` and `b` split the cells into the same regions (numbers aside).
+fn same_regions(a: &mut WalkMap, b: &mut WalkMap) -> bool {
+    let nodes: Vec<u32> = a.cells().map(|(n, _, _)| n).collect();
+    let (mut ab, mut ba) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    nodes.iter().all(|&n| {
+        let (ra, rb) = (a.region(n), b.region(n));
+        *ab.entry(ra).or_insert(rb) == rb && *ba.entry(rb).or_insert(ra) == ra
+    })
+}
+
+#[test]
+fn regions_split_and_join_where_a_rebuild_touched_as_a_fresh_build_has_them() {
+    let open = wall_with_gap(-1.0, 1.0);
+    let mut map = open.map();
+    let (west, east) = (Vec3::new(-5.0, 0.0, 7.0), Vec3::new(5.0, 0.0, -7.0));
+    assert!(map.reachable(west, east));
+    // Close the gap: the floor splits into two regions.
+    let closed = wall_with_gap(-1.0, 1.0).with(Vec3::new(-0.2, 0.0, -1.5), Vec3::new(0.2, 3.0, 1.5));
+    map.rebuild(&closed.shapes[3].1.bounds(), &closed);
+    assert!(!map.reachable(west, east), "closed");
+    assert!(same_regions(&mut map, &mut closed.map()), "as built afresh");
+    let route = map.route(west, east, NONE);
+    assert!(!route.reached && route.looked < 300, "the nearest reachable cell, found at once: {}", route.looked);
+    // Open it again.
+    map.rebuild(&closed.shapes[3].1.bounds(), &open);
+    assert!(map.reachable(west, east), "open again");
+    assert!(same_regions(&mut map, &mut open.map()), "as built afresh");
+}
+
 #[test]
 fn the_same_question_gives_the_same_answer() {
     let mut map = wall_with_gap(-3.0, 3.0).map();

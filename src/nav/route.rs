@@ -1,6 +1,6 @@
-//! Route questions on the walk map: regions (which cells connect at all),
-//! the cell nearest a point, and A* with whole-number costs and a cap (the
-//! module doc says how). Everything breaks ties by node id.
+//! Route questions on the walk map: the cell nearest a point, and A* with
+//! whole-number costs, a weighted estimate and a cap (the module doc says
+//! how). Everything breaks ties by node id.
 
 use super::{WalkMap, MAX_NODES, MAX_SNAP};
 use crate::math::Vec3;
@@ -60,40 +60,10 @@ impl WalkMap {
         }
     }
 
-    /// Each cell's region (cells that connect share one), worked out once
-    /// after a build or rebuild, by flooding from each cell in node order.
-    pub(super) fn regions(&mut self) -> &Vec<Vec<u32>> {
-        if self.regions.is_none() {
-            let mut regions: Vec<Vec<u32>> = self.tiles.iter().map(|t| vec![u32::MAX; t.cells.len()]).collect();
-            let (mut next, mut queue, mut around) = (0u32, Vec::new(), Vec::new());
-            for t in 0..self.tiles.len() {
-                for i in 0..self.tiles[t].cells.len() {
-                    if regions[t][i] != u32::MAX {
-                        continue;
-                    }
-                    regions[t][i] = next;
-                    queue.push(t as u32 * 4096 + i as u32);
-                    while let Some(n) = queue.pop() {
-                        self.neighbours(n, &mut around);
-                        for &(m, _) in around.iter() {
-                            let r = &mut regions[(m / 4096) as usize][(m % 4096) as usize];
-                            if *r == u32::MAX {
-                                *r = next;
-                                queue.push(m);
-                            }
-                        }
-                    }
-                    next += 1;
-                }
-            }
-            self.regions = Some(regions);
-        }
-        self.regions.as_ref().expect("made above")
-    }
-
-    /// The region of `node`.
+    /// The region of `node`: cells that connect share one (`regions.rs`).
     pub fn region(&mut self, node: u32) -> u32 {
-        self.regions()[(node / 4096) as usize][(node % 4096) as usize]
+        self.fresh_regions();
+        self.regions.of(node)
     }
 
     /// The cell nearest `p` (a point on the ground, or up to `height` above
@@ -180,7 +150,7 @@ impl WalkMap {
         };
         let mut open = BinaryHeap::new();
         self.note(start, Note { search, cost: 0, from: u32::MAX, done: false });
-        open.push(Reverse((guess(self, start), start)));
+        open.push(Reverse((3 * guess(self, start), start)));
         let (mut best, mut best_guess, mut looked, mut around) = (start, u32::MAX, 0usize, Vec::new());
         while let Some(Reverse((_, n))) = open.pop() {
             let note = self.read(n);
@@ -207,7 +177,7 @@ impl WalkMap {
                     continue;
                 }
                 self.note(m, Note { search, cost, from: n, done: false });
-                open.push(Reverse((cost + guess(self, m), m)));
+                open.push(Reverse((2 * cost + 3 * guess(self, m), m)));
             }
         }
         let mut path = vec![best];
@@ -243,14 +213,14 @@ impl WalkMap {
     pub fn route(&mut self, from: Vec3, to: Vec3, avoid: &dyn Fn(u32) -> bool) -> Route {
         let Some(start) = self.closest_where(from, &|n| !avoid(self.cell(n).owner)) else { return Route::default() };
         let region = self.region(start);
-        let regions = self.regions.take().expect("worked out above");
-        let region_of = |n: u32| regions[(n / 4096) as usize][(n % 4096) as usize];
+        let regions = std::mem::take(&mut self.regions);
+        let region_of = |n: u32| regions.of(n);
         let near_goal = self.closest_where(to, &|n| !avoid(self.cell(n).owner));
         let goal = near_goal.filter(|&g| region_of(g) == region);
         // Unreachable: the nearest cell of the start's region instead; if none is
         // within reach of the goal, the way a shorter search gets towards it.
         let target = goal.or_else(|| self.closest_where(to, &|n| !avoid(self.cell(n).owner) && region_of(n) == region));
-        self.regions = Some(regions);
+        self.regions = regions;
         let (path, reached, looked) = match (target, near_goal) {
             (Some(t), _) => self.search(start, t, avoid),
             (None, Some(g)) => self.search_within(start, g, avoid, MAX_NODES / 16),
