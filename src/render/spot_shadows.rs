@@ -38,7 +38,7 @@ pub struct Tile {
     pub light_vp: Mat4,
     /// A texel's width in world units, per unit of distance from the spot.
     pub texel: f32,
-    /// The objects drawn into it (indices into `scene.objects`, in draw order).
+    /// The objects drawn into it (indices into `scene.objects`, in scene order).
     pub casters: Vec<usize>,
     /// Everything the tile's picture depends on; drawn again when it changes.
     pub key: Vec<u32>,
@@ -85,7 +85,8 @@ fn plan_tile(scene: &Scene, time: f32, lamp: &Lamp, on: Option<u32>, outer: f32,
     let id = scene.meshes_id();
     tile.key.extend([id as u32, (id >> 32) as u32]);
     let range2 = lamp.range * lamp.range;
-    for i in scene.draw_order() {
+    // Depth only: the order casters are drawn in changes nothing, so no draw-order list.
+    for i in 0..scene.objects.len() {
         let o = &scene.objects[i];
         let Some(b) = scene.object_bounds(i, time).filter(|_| o.casts_shadow) else { continue };
         let gap = b.closest_point(lamp.at) - lamp.at;

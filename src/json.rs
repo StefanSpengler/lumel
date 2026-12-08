@@ -84,8 +84,8 @@
 //!   after `"objects"`: `{in_view (lights the view shades, at most 256),
 //!   left_out (in view past that), full_clusters (clusters past 64 lights)}`,
 //!   and `--pixel` adds `"lights"` to the pixel: each light that reaches its
-//!   point `{name, light}` (its brightest channel after falloff and cone,
-//!   ignoring which way the surface faces and shadows), in scene order.
+//!   point `{name, light}` (its brightest channel after falloff, cone and a
+//!   shadowed spot's shadow, ignoring which way the surface faces), in scene order.
 
 pub struct JsonLine {
     out: String,
