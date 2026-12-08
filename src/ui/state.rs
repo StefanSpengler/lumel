@@ -288,6 +288,18 @@ impl UiState {
     }
 }
 
+/// The values a step lays `ui` out with on a `size` picture: the game's, and
+/// where pinned screens' objects are as the step's camera sees them, so the
+/// mouse hits a pinned screen where it is drawn.
+pub fn step_values(ui: &Ui, game: &Game, player: &Player, size: (usize, usize)) -> Values {
+    let mut values = Values::of(game);
+    if ui.nodes.iter().any(|n| n.pin.is_some()) {
+        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        values.pins = super::pins(ui, game, &game.view(player), aspect);
+    }
+    values
+}
+
 impl Values {
     /// The values of `game` now (`fps` is the window's to fill in).
     pub fn of(game: &Game) -> Values {
@@ -352,7 +364,7 @@ pub fn advance(
             left = left.release(key);
         }
     }
-    let values = Values::of(game);
+    let values = step_values(ui, game, player, state.size);
     keys(ui, state, input, &values, &mut out);
     for event in super::field::step(ui, state, input, &typed, &values, &mut out) {
         let Some(f) = state.focused(ui) else { break };
@@ -451,10 +463,13 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         if !input.is_ui_pressed(key) {
             continue;
         }
+        // Only to a button that shows (a repeat's rows past its list's end don't).
+        let rects = laid(state);
         let to = match state.focus[s] {
-            None => ui.buttons(s).next(),
-            Some(from) => ui.neighbour(from, side).or_else(|| nearest(ui, &laid(state), s, from, side)),
-        };
+            None => ui.buttons(s).find(|&b| rects[b].visible),
+            Some(from) => ui.neighbour(from, side).or_else(|| nearest(ui, &rects, s, from, side)),
+        }
+        .filter(|&to| rects[to].visible);
         if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
             state.focus[s] = Some(to);
             focused(ui, to, out);
@@ -464,7 +479,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {
-        if let Some(b) = state.focus[s] {
+        if let Some(b) = state.focus[s].filter(|&b| laid(state)[b].visible) {
             press(ui, state, b, out, values);
         }
     }
@@ -487,7 +502,8 @@ fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> 
         };
         (along > 0).then_some(along + 2 * across)
     };
-    ui.buttons(s).filter(|&b| b != from).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
+    let shows = |b: &usize| *b != from && laid[*b].visible;
+    ui.buttons(s).filter(shows).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
 }
 
 /// Says focus came to button `b`, and plays its focus sound.

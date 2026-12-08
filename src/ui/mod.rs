@@ -167,7 +167,7 @@ pub use draw::{blend, draw_frame, on_picture, paint, Frame, Part, Quad, Text};
 pub use emit::frame;
 pub use layout::{layout, pins, Laid, Values};
 pub use parse::parse;
-pub use state::{advance, Request, Stepped, UiState};
+pub use state::{advance, step_values, Request, Stepped, UiState};
 
 pub use crate::scene_file::{Notes, Placed, Problem};
 

@@ -204,6 +204,48 @@ fn a_repeat_draws_one_row_per_list_item_and_a_click_selects_one() {
 }
 
 #[test]
+fn hidden_repeat_rows_take_no_focus_and_no_press() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \
+        font f\n  scale fixed\npanel s/list\n  repeat crates 4\nbutton s/list/row\n  width 100\n  height 20\n  \
+        label \"{item}\"\n  press set value picked {index}\n";
+    let ui = ui(text);
+    let row = |k: usize| ui.find(&format!("s/list/row@{k}")).unwrap();
+    let mut w = world();
+    let items = ["a", "b"].map(crate::script::Value::text).to_vec();
+    w.0.set_value("crates", crate::script::Value::list(items)).unwrap();
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    assert_eq!(state.focused(&ui), Some(row(1)));
+    // Up from row 1 has nothing visible above: the hidden rows 3 and 4 are not there.
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Up));
+    assert_eq!(state.focused(&ui), Some(row(1)));
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Down));
+    assert_eq!(state.focused(&ui), Some(row(2)));
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Down));
+    assert_eq!(state.focused(&ui), Some(row(2)), "row 3 is hidden");
+    // An empty list: the focus starts on a hidden row, and Enter presses nothing.
+    w.0.set_value("crates", crate::script::Value::list(vec![])).unwrap();
+    let s = step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Accept));
+    assert!(s.ui.iter().all(|l| !l.starts_with("pressed")) && s.requests.is_empty(), "{:?}", s.ui);
+}
+
+#[test]
+fn a_button_on_a_pinned_screen_takes_clicks_where_it_is_drawn() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen tag\n  anchor bottom\n  pin crate 0 1 0\n  \
+        input ui\n  shown\n  font f\n  scale fixed\nbutton tag/b\n  width 100\n  height 20\n  label \"x\"\n  \
+        press set value hit 1\n";
+    let ui = ui(text);
+    let scene = crate::scene_file::parse("lumel scene 1\nstart 0 1 8 0 0\nobject crate\n  shape box\n  at 0 0 0\n").0;
+    let game = Game::from_scene_file(&scene, std::path::Path::new(".")).unwrap();
+    let mut w = (game, Player::new(scene.start_camera(), 0.0, false));
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    // Drawn at [910, 520, 1010, 540] (the pin test above): a click in its middle presses it.
+    let s = step(&ui, &mut state, &mut w, at(960, 530).press_ui(UiKey::Click));
+    assert!(s.ui.contains(&"pressed tag/b".to_string()), "{:?}", s.ui);
+}
+
+#[test]
 fn a_text_field_takes_a_click_typing_and_enter_and_sets_its_value() {
     use crate::ui::field::Edit;
     let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \

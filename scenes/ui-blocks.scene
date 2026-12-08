@@ -21,7 +21,7 @@ object crate
 object barrel
   shape ball
   at 5.2 0.5 1
-  size 1 1 1
+  size 1
   color 0.42 0.44 0.48
 
 object lamp post
