@@ -1142,3 +1142,53 @@ float4 ps_ui_shape(ShapeVertex i) : SV_Target {
     }
     return float4(float3(c.rgb) / 255.0, (float)((c.a * cov + 2048) >> 12) / 255.0);
 }
+
+// ---- gpu/particles.rs: particles, one sprite an instance (render/particles.rs) ----
+// The CPU worked out each sprite (place in the view's pixels, depth, light,
+// opacity); the card draws its shape: the round dot, the soft fade against
+// the opaque depth (read here, so no depth test), blended ONE / INV_SRC_ALPHA.
+
+cbuffer ParticleLens : register(b6) {
+    float lens_ortho; float lens_m22; float lens_m23; float lens_pad;
+};
+Texture2D<float> scene_depth : register(t26);
+
+struct SpriteIn {
+    float2 corner : CORNER;  // per vertex: -1 or 1 across and along
+    float4 place : PLACE;    // centre x, y in the view's pixels, depth, metres along the view
+    float4 axes : AXES;      // half its shape across (xy) and along (zw), in pixels
+    float4 color : COLOR;    // premultiplied light; a: how much of what is behind it hides
+    float4 soft : SOFT;      // x: 1 / particle-soft
+};
+
+struct SpriteOut {
+    float4 pos : SV_Position;
+    float2 st : ST;
+    nointerpolation float4 color : COLOR;
+    nointerpolation float2 far_soft : FARSOFT;
+};
+
+SpriteOut vs_particle(SpriteIn i) {
+    float2 p = i.place.xy + i.corner.x * i.axes.xy + i.corner.y * i.axes.zw;
+    SpriteOut o;
+    o.pos = float4(p.x / width * 2.0 - 1.0, 1.0 - p.y / height * 2.0, i.place.z, 1.0);
+    o.st = i.corner;
+    o.color = i.color;
+    o.far_soft = float2(i.place.w, i.soft.x);
+    return o;
+}
+
+// render::particles::Lens::distance.
+float lens_distance(float d) {
+    float ndc = d * 2.0 - 1.0;
+    return lens_ortho > 0.5 ? (lens_m23 - ndc) / lens_m22 : lens_m23 / (ndc + lens_m22);
+}
+
+float4 ps_particle(SpriteOut i) : SV_Target {
+    float r2 = i.st.x * i.st.x + i.st.y * i.st.y;
+    if (r2 >= 1.0) discard;
+    float dot_ = (1.0 - r2) * (1.0 - r2);
+    float d = scene_depth.Load(int3(i.pos.xy, 0));
+    float fade = d >= 1.0 ? 1.0 : saturate((lens_distance(d) - i.far_soft.x) * i.far_soft.y);
+    return i.color * (dot_ * fade);
+}

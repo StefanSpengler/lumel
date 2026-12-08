@@ -19,6 +19,9 @@ pub struct SceneTargets {
     pub color_target: RenderView,
     pub color_view: ShaderView,
     pub depth: DepthView,
+    /// The depth as a texture, for the particles' soft fade (`particles.rs`;
+    /// bound only while `depth` is not).
+    pub depth_texture: ShaderView,
 }
 
 impl SceneTargets {
@@ -26,7 +29,16 @@ impl SceneTargets {
         let both = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
         let light = device.texture2d(&texture(width, height, FORMAT_R16G16B16A16_FLOAT, both), None)?;
         let color = device.texture2d(&texture(width, height, FORMAT_R8G8B8A8_UNORM, both), None)?;
-        let depth_texture = device.texture2d(&texture(width, height, FORMAT_D32_FLOAT, BIND_DEPTH_STENCIL), None)?;
+        let depth_bind = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
+        let depth_texture = device.texture2d(&texture(width, height, FORMAT_R32_TYPELESS, depth_bind), None)?;
+        let dsv = DepthViewDesc {
+            format: FORMAT_D32_FLOAT,
+            view_dimension: DSV_DIMENSION_TEXTURE2D,
+            flags: 0,
+            union: [0; 3],
+        };
+        let srv =
+            ShaderViewDesc { format: FORMAT_R32_FLOAT, view_dimension: SRV_DIMENSION_TEXTURE2D, union: [0, 1, 0, 0] };
         Ok(SceneTargets {
             width,
             height,
@@ -34,7 +46,8 @@ impl SceneTargets {
             light_view: device.shader_view(&light.0, None)?,
             color_target: device.render_view(&color.0)?,
             color_view: device.shader_view(&color.0, None)?,
-            depth: device.depth_view(&depth_texture.0, None)?,
+            depth: device.depth_view(&depth_texture.0, Some(&dsv))?,
+            depth_texture: device.shader_view(&depth_texture.0, Some(&srv))?,
             light,
         })
     }

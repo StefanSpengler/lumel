@@ -22,6 +22,9 @@
 //! blender may fuse or reorder the two products, so the two renderers can be
 //! one float16 step apart there (`tests/gpu.rs` measures it).
 //!
+//! Particles (`particles`) draw in this pass too: each swarm between the
+//! see-through objects by the same keys, its sprites over the light.
+//!
 //! Limits, on purpose (research report 2026-12-08: no order-independent
 //! transparency): see-through objects that cross each other, or a big one
 //! around a small one, can sort wrong for part of the picture, and a small
@@ -96,20 +99,26 @@ pub(crate) struct TranslucentPass {
     list: TriangleList,
     /// Per triangle: it faces away (an inside, drawn first, its normal turned round).
     inside: Vec<bool>,
+    /// Per triangle: its object's place in `order`.
+    rank: Vec<u32>,
     order: Vec<Translucent>,
+    /// The view's particles, drawn between the see-through objects by their rank (`particles`).
+    particles: super::particles::Prepared,
 }
 
 impl Default for TranslucentPass {
     fn default() -> Self {
         let mut list = TriangleList::default();
         list.with_uvs = true;
-        TranslucentPass { list, inside: Vec::new(), order: Vec::new() }
+        let particles = Default::default();
+        TranslucentPass { list, inside: Vec::new(), rank: Vec::new(), order: Vec::new(), particles }
     }
 }
 
 impl TranslucentPass {
     /// Lists the see-through triangles `camera` sees through `view_proj` on a
-    /// `size` picture split into bands of `rows`; false when there are none.
+    /// `size` picture split into bands of `rows`, and the particles it sees
+    /// between them; false when there are neither.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -124,10 +133,14 @@ impl TranslucentPass {
         order(scene, camera, time, hide, &mut self.order);
         self.list.begin(view_proj, width, height, Cull::Back);
         self.inside.clear();
+        self.rank.clear();
+        self.particles.prepare(scene, camera, (width, height), time, hide);
+        self.particles.rank(&self.order);
         if self.order.is_empty() {
-            return false;
+            self.list.sort(height, rows); // no triangles, but bands to look them up in
+            return !self.particles.is_empty();
         }
-        for t in &self.order {
+        for (rank, t) in self.order.iter().enumerate() {
             if scene.mesh_closed(scene.objects[t.index].mesh) {
                 self.list.set_cull(Cull::Front);
                 self.list.add_object(scene, &models[t.index], t.index);
@@ -136,6 +149,7 @@ impl TranslucentPass {
             self.list.set_cull(Cull::Back);
             self.list.add_object(scene, &models[t.index], t.index);
             self.inside.resize(self.list.len(), false);
+            self.rank.resize(self.list.len(), rank as u32);
         }
         self.list.sort(height, rows);
         true
@@ -146,7 +160,9 @@ impl TranslucentPass {
         self.list.len()
     }
 
-    /// Blends `band`'s see-through triangles over its light, in order; how many pixels it shaded.
+    /// Blends `band`'s see-through triangles over its light, in order, each
+    /// object's after the particles that draw before it, then the rest of
+    /// the particles; how many pixels it shaded.
     pub fn draw(
         &self,
         band: &mut Band<u64>,
@@ -154,8 +170,9 @@ impl TranslucentPass {
         ctx: &ShadeContext,
         surfaces: &[Option<surface::Surface>],
     ) -> usize {
-        let mut shaded = 0;
+        let (mut shaded, mut next) = (0, 0);
         for (k, t, uvs) in self.list.in_band(band.y0) {
+            shaded += super::particles::draw_until(band, &self.particles, &mut next, self.rank[k] as usize);
             let inside = self.inside[k];
             let object = &scene.objects[t.object];
             let (material, a) = (&object.material, object.opacity);
@@ -189,7 +206,7 @@ impl TranslucentPass {
                 }
             };
         }
-        shaded
+        shaded + super::particles::draw_until(band, &self.particles, &mut next, usize::MAX)
     }
 }
 

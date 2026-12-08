@@ -10,7 +10,8 @@
 //!    RGBA16F light target (a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
-//!    then the see-through objects, one draw per object and side, blended over the light
+//!    then the see-through objects, one draw per object and side, blended over the light,
+//!    with the particles between them (`particles.rs`)
 //! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`)
 //! 5. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 6. overlay: the boxes and labels, if on
@@ -103,6 +104,8 @@
 //!   (t2..t17, at most 16), each image's (group, layer), the sizes (b1), the
 //!   trilinear wrap sampler (s0)
 //! - `overlay.rs`: the boxes overlay as quads (same lines and labels as `render/overlay.rs`)
+//! - `particles.rs`: GpuParticles: the CPU's sprites of a pane as instances,
+//!   drawn between the see-through objects with the scene's depth read at t26
 //! - `text.rs`: GpuText: text::quads drawn by ps_text_zero/add (coverage
 //!   target) and ps_text (blend over a copy of the picture); R8_UINT atlases,
 //!   uploaded again by version
@@ -135,6 +138,7 @@ mod instances;
 mod lights;
 mod meshes;
 mod overlay;
+mod particles;
 mod pipeline;
 mod spot_shadows;
 mod sun_shadows;
@@ -206,6 +210,10 @@ pub struct GpuRenderer {
     tone: tone::GpuTone,
     /// The pane's see-through objects in drawing order (`render::translucent::order`), kept.
     see_order: Vec<crate::render::translucent::Translucent>,
+    /// The pane's particles as the CPU works them out (`render::particles`), kept.
+    sprites: crate::render::particles::Prepared,
+    /// Made the first time a pane has particles (`particles.rs`).
+    particles: Option<particles::GpuParticles>,
 }
 
 impl GpuRenderer {
@@ -266,6 +274,8 @@ impl GpuRenderer {
             spots: None,
             tone: tone::GpuTone::new(&device)?,
             see_order: Vec::new(),
+            sprites: Default::default(),
+            particles: None,
             pipe,
             adapter,
             software,
@@ -409,6 +419,7 @@ impl GpuRenderer {
             View::Lit => crate::render::translucent::order(scene, camera, time, pane.hide, &mut self.see_order),
             _ => self.see_order.clear(),
         }
+        self.prepare_particles(scene, (camera, pane.hide), (w as usize, h as usize), time)?;
         let views = Views {
             camera: &Frustum::new(&view_proj),
             sun: zones.as_ref(),
@@ -726,18 +737,29 @@ impl GpuRenderer {
     /// each closed one's inside, then its outside, blended, depth tested
     /// and not written. The scene pass's targets, views and samplers are still bound.
     fn draw_see_through(&self) -> Result<(), String> {
-        if self.instances.see.is_empty() {
+        if self.instances.see.is_empty() && self.sprites.is_empty() {
             return Ok(());
         }
         let (ctx, see) = (&self.ctx, &self.pipe.see);
-        ctx.input_layout(Some(&self.pipe.scene_layout));
-        if let Some(buffer) = self.instances.buffer() {
-            ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
-        }
-        ctx.depth_state(&see.depth_test);
-        ctx.blend_state(Some(&see.over));
-        ctx.ps_constant_buffers(pipeline::DRAW_SLOT, &[&see.draw]);
+        let bind = || {
+            ctx.input_layout(Some(&self.pipe.scene_layout));
+            if let Some(buffer) = self.instances.buffer() {
+                ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
+            }
+            ctx.depth_state(&see.depth_test);
+            ctx.blend_state(Some(&see.over));
+            ctx.ps_constant_buffers(pipeline::DRAW_SLOT, &[&see.draw]);
+        };
+        bind();
+        // Particles go between the objects by their rank: the object's place in `see_order`.
+        let (mut next, mut rank) = (0, 0);
         for d in &self.instances.see {
+            while self.see_order.get(rank).is_some_and(|t| t.index as u32 != d.object) {
+                rank += 1;
+            }
+            if self.particles_until(&mut next, rank) {
+                bind();
+            }
             let (vs, ps) = match d.batch.textured {
                 true => (&self.pipe.vs_textured, &see.ps_textured),
                 false => (&self.pipe.vs_scene, &see.ps_lit),
@@ -752,6 +774,7 @@ impl GpuRenderer {
             ctx.rasterizer_state(&self.pipe.cull_back);
             self.draw_batch(&d.batch);
         }
+        self.particles_until(&mut next, usize::MAX);
         ctx.blend_state(None);
         Ok(())
     }

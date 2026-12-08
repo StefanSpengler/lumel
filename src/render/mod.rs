@@ -25,7 +25,8 @@
 //!    swaps shading for `debug::color`. Then `sky::fill_background` paints
 //!    the pixels nothing covered, four at a time (black in a debug view).
 //!    Then, lit, the see-through objects (opacity below 1), sorted far to
-//!    near, blended over the light (`translucent`; listed with the geometry in step 3).
+//!    near, blended over the light (`translucent`; listed with the geometry in step 3),
+//!    with the particles between them by the same keys (`particles`).
 //! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
 //!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), the
 //!    white balance and exposure matrix (`film`), the curve. A debug view's
@@ -84,6 +85,9 @@
 //! - `translucent.rs`: see-through objects: order (the sort), TranslucentPass
 //!   (their triangles, insides first, blended per band), the 3x3 shadow
 //!   pattern for lighter shadows (PATTERN, covers)
+//! - `particles.rs`: the particles of a view as Sprites (both renderers'
+//!   shared part: place, curves, light, fog, shape, order among the
+//!   see-through objects); `particles/draw.rs`: the CPU's pixels of them
 //! - `film.rs`: Film (exposure, Curve, white balance, tint, Auto), its matrix
 //!   (Kelvin to the locus, Bradford); public
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
@@ -173,6 +177,7 @@ pub mod meter;
 pub(crate) mod overlay;
 pub(crate) mod panes;
 pub(crate) mod parallel;
+pub mod particles;
 pub(crate) mod post;
 pub(crate) mod raster;
 pub(crate) mod sample;

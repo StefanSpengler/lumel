@@ -1,0 +1,107 @@
+//! Particles on the CPU: the order among see-through objects (ranks and
+//! pixels), soft edges against geometry, and particles the view can't use
+//! (behind the camera, huge, zero-sized, hidden) left out or kept in bounds.
+
+use super::*;
+use crate::mesh::Mesh;
+use crate::particles::{Emitter, Particle};
+use crate::render::{RenderSettings, Renderer};
+use crate::scene::{Material, Object};
+
+const W: usize = 96;
+const H: usize = 64;
+
+/// One white particle `size` across at `at`, adding (`blend` 1) or covering (0) light.
+fn swarm(at: Vec3, size: f32, blend: f32) -> Swarm {
+    let emitter = Emitter { size: [size; 4], opacity: [1.0; 4], blend, soft: 0.0, ..Emitter::default() };
+    let mut s = Swarm::new("dot", emitter);
+    s.particles.push(Particle { at, age: 0.0, velocity: Vec3::ZERO, life: 10.0 });
+    s
+}
+
+fn glass(scene: &mut Scene, z: f32) {
+    let cube = scene.add_mesh(Mesh::cube(1.0));
+    let mut pane = Object::new(cube, Material::matte(Vec3::new(1.0, 0.0, 0.0))).at(0.0, 0.0, z).scaled(4.0, 4.0, 0.1);
+    pane.opacity = 0.8;
+    scene.add(pane);
+}
+
+fn middle_light(scene: &Scene) -> [f32; 3] {
+    let mut r = Renderer::with_settings(W, H, RenderSettings { antialias: false, ..RenderSettings::default() });
+    r.render(scene, &Camera::new(Vec3::ZERO), 0.0);
+    crate::render::half::unpack(r.light()[H / 2 * W + W / 2])
+}
+
+#[test]
+fn a_swarm_behind_a_pane_draws_before_it_and_one_in_front_after() {
+    let mut scene = Scene::default();
+    scene.env.fog_density = 0.0;
+    glass(&mut scene, -5.0);
+    scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -8.0), 1.0, 1.0), swarm(Vec3::new(0.0, 0.0, -2.0), 1.0, 1.0)];
+    let camera = Camera::new(Vec3::ZERO);
+    let mut p = Prepared::default();
+    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    let mut see = Vec::new();
+    crate::render::translucent::order(&scene, &camera, 0.0, 0, &mut see);
+    p.rank(&see);
+    let ranks: Vec<(usize, usize)> = p.groups.iter().map(|g| (g.swarm, g.rank)).collect();
+    assert_eq!(ranks, [(0, 0), (1, 1)], "behind: before the pane; in front: after it");
+    // The pane takes 80% of what is behind it, so the far dot shows much dimmer.
+    let only = |i: usize| {
+        let mut one = scene.clone();
+        one.particles = vec![scene.particles[i].clone()];
+        middle_light(&one)
+    };
+    let (far, near) = (only(0), only(1));
+    assert!(far[1] < near[1] * 0.5, "far {far:?} near {near:?}");
+    // A higher order on the pane puts it after both, whatever the distances.
+    scene.objects[0].order = 1.0;
+    crate::render::translucent::order(&scene, &camera, 0.0, 0, &mut see);
+    p.rank(&see);
+    assert!(p.groups.iter().all(|g| g.rank == 0));
+}
+
+#[test]
+fn a_soft_particle_fades_where_it_meets_a_wall_and_a_hard_one_cuts() {
+    let mut scene = Scene::default();
+    scene.env.fog_density = 0.0;
+    let cube = scene.add_mesh(Mesh::cube(1.0));
+    scene.add(Object::new(cube, Material::matte(Vec3::splat(0.1))).at(0.0, 0.0, -6.0).scaled(10.0, 10.0, 1.0));
+    let wall = middle_light(&scene);
+    // 0.2 m in front of the wall's face (at z -5.5).
+    let mut dot = swarm(Vec3::new(0.0, 0.0, -5.3), 1.0, 1.0);
+    scene.particles = vec![dot.clone()];
+    let hard = middle_light(&scene)[0] - wall[0];
+    dot.emitter.soft = 1.0;
+    scene.particles = vec![dot];
+    let soft = middle_light(&scene)[0] - wall[0];
+    assert!(hard > 0.5, "a hard cut shows it whole: {hard}");
+    assert!(soft > 0.05 && soft < hard * 0.4, "0.2 of 1 m soft: about a fifth: {soft} of {hard}");
+}
+
+#[test]
+fn particles_the_view_cant_use_are_left_out_or_kept_in_bounds() {
+    let mut scene = Scene::default();
+    let camera = Camera::new(Vec3::ZERO);
+    let mut hidden = swarm(Vec3::new(0.0, 0.0, -4.0), 1.0, 0.0);
+    hidden.hidden = true;
+    scene.particles = vec![
+        swarm(Vec3::new(0.0, 0.0, 4.0), 1.0, 0.0),   // behind the camera
+        swarm(Vec3::new(0.0, 0.0, -0.01), 1.0, 0.0), // inside the near plane
+        swarm(Vec3::new(0.0, 0.0, -4.0), 0.0, 0.0),  // no size
+        swarm(Vec3::new(90.0, 0.0, -4.0), 1.0, 0.0), // off to the side
+        hidden,
+    ];
+    let mut p = Prepared::default();
+    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    assert!(p.is_empty(), "{:?}", p.groups);
+    // A huge one just past the near plane covers the view, its shape capped.
+    scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -0.2), 9_000.0, 0.0)];
+    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    let s = p.sprites[0];
+    assert!(s.across[0] <= MOST_PIXELS && s.along[1] <= MOST_PIXELS && s.distance > 0.0, "{s:?}");
+    assert!(s.color.iter().all(|c| c.is_finite()));
+    let mut r = Renderer::with_settings(W, H, RenderSettings::default());
+    r.render(&scene, &camera, 0.0);
+    assert!(r.light().iter().all(|&l| crate::render::half::unpack(l).iter().all(|c| c.is_finite())));
+}
