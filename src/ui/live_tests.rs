@@ -168,6 +168,30 @@ fn a_scroll_panel_scrolls_by_wheel_drag_and_focus_and_cuts_its_children() {
     assert!(s.ui.iter().all(|l| !l.starts_with("pressed")), "{:?}", s.ui);
 }
 
+#[test]
+fn a_pinned_screen_sits_on_its_object_and_hides_behind_the_camera() {
+    let ui = ui("lumel ui 1\nscreen tag\n  anchor bottom\n  width 100\n  height 20\n  pin crate 0 1 0\n  shown\n");
+    let scene = |yaw: &str| {
+        crate::scene_file::parse(&format!(
+            "lumel scene 1\nstart 0 1 8 {yaw} 0\nobject crate\n  shape box\n  at 0 0 0\n"
+        ))
+        .0
+    };
+    let state = UiState::start(&ui);
+    let laid_from = |yaw: &str| {
+        let s = scene(yaw);
+        let game = Game::from_scene_file(&s, std::path::Path::new(".")).unwrap();
+        let pins = crate::ui::pins(&ui, &game, &s.start_camera(), 16.0 / 9.0);
+        layout(&ui, &state, (1920, 1080), &Values { pins, ..Values::default() })
+    };
+    // 1 m above the crate is level with the camera: the picture's middle; anchor bottom sits on it.
+    let laid = laid_from("0");
+    assert!(laid[0].visible);
+    assert_eq!(laid[0].rect, [910, 520, 1010, 540]);
+    let behind = laid_from("180");
+    assert!(!behind[0].visible, "the camera looks away: hidden");
+}
+
 fn focus_of(ui: &Ui, state: &UiState) -> String {
     state.focused(ui).map_or("none".into(), |f| ui.nodes[f].path.clone())
 }

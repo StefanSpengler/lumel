@@ -158,7 +158,7 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
         let stats = renderer.render_panes(game.scene(), &panes, time);
         // The UI is laid out and drawn every frame, as the window does.
         if !session.ui.is_empty() {
-            draw_ui(renderer, &session.frame(size, &Values::of(game)), &mut glyphs);
+            draw_ui(renderer, &session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs);
         }
         triangles = stats.triangles;
         total += stats.ms;
@@ -196,7 +196,7 @@ pub fn bench_gpu(
         let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
         triangles = gpu.render_panes(game.scene(), &panes, time)?.triangles;
         if !session.ui.is_empty() {
-            gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
+            gpu.draw_ui(&session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs)?;
         }
     }
     gpu.finish()?;
@@ -481,6 +481,13 @@ pub fn views_json(cameras: &Cameras, (w, h): (usize, usize)) -> String {
         Some(view_keys(JsonLine::start().str("name", name).ints("pixels", &area), rig).finish())
     });
     json::array(items)
+}
+
+/// The UI's values for a frame of `panes` on a `size` picture, its pins seen by the first pane's camera.
+fn ui_values(game: &Game, session: &Session, panes: &[Pane], size: (usize, usize)) -> Values {
+    let aspect = size.0 as f32 / size.1.max(1) as f32;
+    let pins = panes.first().map(|p| lumel::ui::pins(&session.ui, game, &p.camera, aspect)).unwrap_or_default();
+    Values { pins, ..Values::of(game) }
 }
 
 /// Draws the UI over the renderer's finished picture.

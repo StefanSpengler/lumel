@@ -267,7 +267,7 @@ impl Values {
     pub fn of(game: &Game) -> Values {
         let coins_left = game.things().filter(|(_, t)| t.collectible && !t.template).count();
         let named = std::rc::Rc::new(game.value_texts());
-        Values { score: game.score(), steps: game.steps(), coins_left, fps: 0, named }
+        Values { score: game.score(), steps: game.steps(), coins_left, fps: 0, named, pins: Default::default() }
     }
 }
 

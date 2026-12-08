@@ -406,7 +406,11 @@ pub fn run(
         // The live view, plus every camera shown in a corner (`show on`), in draw order.
         let panes = game.panes(&player, shown, blend);
         let scene = game.scene();
-        let ui = session.frame((width, height), &Values { fps: fps_now, ..Values::of(&game) });
+        let pins = match panes.first() {
+            Some(pane) => lumel::ui::pins(&session.ui, &game, &pane.camera, width as f32 / height.max(1) as f32),
+            None => Default::default(),
+        };
+        let ui = session.frame((width, height), &Values { fps: fps_now, pins, ..Values::of(&game) });
         let triangles = match &mut cpu {
             Some(r) => {
                 r.settings = settings;

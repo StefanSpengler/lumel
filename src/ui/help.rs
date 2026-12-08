@@ -277,6 +277,13 @@ pub const ELEMENT: Section = Section {
             "on right-click show menu",
         ),
         line(
+            "pin",
+            "pin OBJECT [X Y Z]",
+            "screen: its anchor point sits where the scene object OBJECT (moved X Y Z metres) is on the picture; \
+             hidden while it is behind the camera or gone",
+            "pin crate 0 1.2 0",
+        ),
+        line(
             "scroll",
             "scroll on|off",
             "screen, panel: its children scroll along its layout, cut to it; the wheel, a drag and the focus move \

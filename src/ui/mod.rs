@@ -163,7 +163,7 @@ mod write;
 pub use build::{across, scene_fingerprint, Ui};
 pub use draw::{blend, draw_frame, on_picture, paint, Frame, Part, Quad, Text};
 pub use emit::frame;
-pub use layout::{layout, Laid, Values};
+pub use layout::{layout, pins, Laid, Values};
 pub use parse::parse;
 pub use state::{advance, Request, Stepped, UiState};
 
@@ -486,12 +486,16 @@ pub enum Prop {
     Scroll(bool),
     /// The scroll bar's color.
     Scrollbar([f32; 4]),
+    /// A screen's anchor point sits where this scene object (moved by X Y Z
+    /// metres) is on the picture; hidden while it is behind the camera.
+    Pin(String, [f32; 3]),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 61] = [
+    pub const KEYWORDS: [&'static str; 62] = [
         "anchor",
+        "pin",
         "width",
         "height",
         "min-width",
@@ -618,6 +622,7 @@ impl Prop {
             Prop::Layer(_) => "layer",
             Prop::Scroll(_) => "scroll",
             Prop::Scrollbar(_) => "scrollbar",
+            Prop::Pin(..) => "pin",
         }
     }
 
@@ -672,7 +677,7 @@ impl Prop {
             Prop::When(_, p) => p.kinds(),
             Prop::Live(keyword, args) => live::sample_of(keyword, args).map_or(&Kind::ALL, |p| p.kinds()),
             Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
-            Prop::Layer(_) => &[Screen],
+            Prop::Layer(_) | Prop::Pin(..) => &[Screen],
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
         }
     }

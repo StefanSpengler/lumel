@@ -105,6 +105,8 @@ pub(super) fn prop_text(p: &Prop) -> String {
         }
         .into(),
         Prop::Color(c) | Prop::FocusColor(c) | Prop::TextColor(c) | Prop::Scrollbar(c) => color(c),
+        Prop::Pin(name, [0.0, 0.0, 0.0]) => name.clone(),
+        Prop::Pin(name, [x, y, z]) => format!("{name} {x} {y} {z}"),
         Prop::Scroll(true) => "on".into(),
         Prop::Scroll(false) => "off".into(),
         Prop::Font(name)

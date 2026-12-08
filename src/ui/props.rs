@@ -28,6 +28,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "scale" => "scale height, scale width or scale fixed",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
+        "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
         "scrollbar" => "scrollbar R G B [A] (each 0 to 1)",
         "input" => "input ui, input game or input both",
         "pause" => "pause on or pause off",
@@ -156,6 +157,15 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         }
         "min-width" => Prop::MinWidth(pixels(one()?, "a min-width")?),
         "min-height" => Prop::MinHeight(pixels(one()?, "a min-height")?),
+        "pin" => match args {
+            [name] => Prop::Pin(name.to_string(), [0.0; 3]),
+            [name, x, y, z] => {
+                let m =
+                    |s: &str| number(s).and_then(|v| limit(v, v.abs() <= MAX_PIXELS, "a pin offset", "within 100000"));
+                Prop::Pin(name.to_string(), [m(x)?, m(y)?, m(z)?])
+            }
+            _ => return Err(wrong(keyword)),
+        },
         "scroll" => Prop::Scroll(on_off()?),
         "scrollbar" => Prop::Scrollbar(color(args, keyword)?),
         "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),

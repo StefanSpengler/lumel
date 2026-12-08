@@ -28,6 +28,32 @@ pub struct Values {
     pub fps: u32,
     /// Values scripts set (`set_value`), as text, sorted by name: `{NAME}`.
     pub named: std::rc::Rc<Vec<(String, String)>>,
+    /// Where each `pin`ned screen's object is on the picture (node, x and y
+    /// from 0 to 1), `None` behind the camera or gone ([`pins`]).
+    pub pins: std::rc::Rc<Vec<(usize, Option<[f32; 2]>)>>,
+}
+
+/// Where the objects of `ui`'s `pin` lines are on a picture of `aspect`
+/// (width over height) seen by `camera`: put in [`Values::pins`] before laying out.
+pub fn pins(
+    ui: &Ui,
+    game: &crate::game::Game,
+    camera: &crate::camera::Camera,
+    aspect: f32,
+) -> std::rc::Rc<Vec<(usize, Option<[f32; 2]>)>> {
+    let (view, projection) = (camera.view(), camera.projection(aspect));
+    let out = ui.screens.iter().filter_map(|&root| {
+        let (name, offset) = ui.nodes[root].pin.as_ref()?;
+        let at = game.things().find(|(_, t)| &t.name == name && !t.template).map(|(_, t)| t.at)?;
+        let seen =
+            view.transform(crate::math::Vec4::point(at + crate::math::Vec3::new(offset[0], offset[1], offset[2])));
+        // In front of the camera's near plane, else hidden.
+        let clip = projection.transform(seen);
+        let place = (-seen.z >= camera.near && clip.w > 0.0)
+            .then(|| [(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0]);
+        Some((root, place))
+    });
+    std::rc::Rc::new(out.collect())
 }
 
 /// Where one element landed on the picture.
@@ -84,9 +110,15 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         bw = pw.map_or(bw, |p| (canvas.0 * p / 100.0).max(nodes[root].min[0]));
         bh = ph.map_or(bh, |p| (canvas.1 * p / 100.0).max(nodes[root].min[1]));
         let (ax, ay) = screen.anchor.0.fraction();
-        let x = canvas.0 * ax + screen.anchor.1 - bw * ax;
-        let y = canvas.1 * ay + screen.anchor.2 - bh * ay;
-        let visible = state.stack.contains(&s);
+        // A pinned screen's anchor point sits on its object (hidden when there is none to see).
+        let pinned = screen.pin.as_ref().map(|_| values.pins.iter().find(|p| p.0 == root).and_then(|p| p.1));
+        let (px, py) = match pinned {
+            Some(Some([fx, fy])) => (canvas.0 * fx, canvas.1 * fy),
+            _ => (canvas.0 * ax, canvas.1 * ay),
+        };
+        let x = px + screen.anchor.1 - bw * ax;
+        let y = py + screen.anchor.2 - bh * ay;
+        let visible = state.stack.contains(&s) && !matches!(pinned, Some(None));
         for (i, laid) in out.iter_mut().enumerate() {
             if ui.nodes[i].screen == s {
                 laid.visible = visible;
@@ -568,7 +600,7 @@ mod tests {
     #[test]
     fn values_fill_in() {
         let named = std::rc::Rc::new(vec![("crates".to_string(), "2".to_string())]);
-        let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144, named };
+        let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144, named, ..Values::default() };
         assert_eq!(fill("{score} {time} {coins_left} {fps} {text_size}", &v, 150), "7 1:15 3 144 150%");
         assert_eq!(fill("{crates}/{doors}", &v, 100), "2/{doors}", "a value no script set yet stays as written");
         // A value's text with braces in it is shown as it is, never filled in again.

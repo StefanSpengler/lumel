@@ -104,6 +104,8 @@ pub struct Node {
     /// `scroll on` and the scroll bar's color.
     pub scroll: bool,
     pub scrollbar: [f32; 4],
+    /// A screen's `pin`: the scene object and the offset in metres.
+    pub pin: Option<(String, [f32; 3])>,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -264,6 +266,7 @@ impl Ui {
                         .filter_map(|p| if let Prop::On(ev, a) = &p.value { Some((*ev, a.clone())) } else { None })
                         .collect(),
                     layer: get(&|p| if let Prop::Layer(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
+                    pin: e.get(|p| if let Prop::Pin(n, o) = p { Some((n.clone(), *o)) } else { None }),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,

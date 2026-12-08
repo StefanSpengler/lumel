@@ -138,7 +138,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         return Ok(run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())?);
     }
     let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
-    let values = lumel::ui::Values::of(&game);
+    let aspect = cli.width as f32 / cli.height.max(1) as f32;
+    let pins = lumel::ui::pins(&session.ui, &game, &camera, aspect);
+    let values = lumel::ui::Values { pins, ..lumel::ui::Values::of(&game) };
     let scene = game.scene();
     match &cli.command {
         Command::Window => window::run(game, renderer, camera, cli, place.into_textures(), session)?,
@@ -390,7 +392,9 @@ fn run_gpu(
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
     match &cli.command {
         Command::Shot { path } => {
-            let ui = session.frame((cli.width, cli.height), &lumel::ui::Values::of(game));
+            let aspect = cli.width as f32 / cli.height.max(1) as f32;
+            let pins = lumel::ui::pins(&session.ui, game, &camera, aspect);
+            let ui = session.frame((cli.width, cli.height), &lumel::ui::Values { pins, ..lumel::ui::Values::of(game) });
             headless::shot_gpu(game.scene(), &mut gpu, (&camera, panes), cli.time, path, &ui, caption)
         }
         _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
