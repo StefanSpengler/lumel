@@ -5,7 +5,7 @@
 //! `aim`, `cone`, `light-shadows`) are rows of the one property table, so
 //! `set`, tweens, tracks, scripts, `inspect` and `expect` all reach them.
 //!
-//! After every step (and every change between steps) [`Game::sync_lights`]
+//! After every step (and every change between steps) `Game::sync_lights`
 //! writes the drawn scene's lights: each shining light of a live, non-template
 //! object, in slot order. A light rides the drawn object it belongs to (or
 //! the drawn object it is attached to), so the renderers move and turn it
