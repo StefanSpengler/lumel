@@ -67,7 +67,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             repeat: lparam & (1 << 30) != 0,
             // As of this message: Windows keeps the keys' state message by message.
             shift: GetKeyState(vk::SHIFT as i32) < 0,
-            ctrl: GetKeyState(vk::CONTROL as i32) < 0,
+            // AltGr (typing ą, ż, @ on many layouts) holds Ctrl and Alt: that is no Ctrl shortcut.
+            ctrl: GetKeyState(vk::CONTROL as i32) < 0 && GetKeyState(vk::MENU as i32) >= 0,
         }),
         WM_KEYUP | WM_SYSKEYUP => {
             Some(Event::Key { code: wparam as u32, down: false, repeat: false, shift: false, ctrl: false })

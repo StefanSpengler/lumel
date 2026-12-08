@@ -688,7 +688,7 @@ fn field_typing(
                     char::from_u32(unit as u32).filter(|c| !c.is_control()).map(String::from).unwrap_or_default()
                 }
             };
-            Some(text)
+            Some(plain(&text))
         }
         Event::Key { code, down: true, shift, ctrl, .. } => {
             let letter = |c: u8| ctrl && code == vk::letter(c);
@@ -697,7 +697,7 @@ fn field_typing(
                     // A paste is typed text: one line, its control characters as spaces.
                     let text = clipboard().unwrap_or_default();
                     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-                    return Some(text.trim_end().to_string());
+                    return Some(plain(text.trim_end()));
                 }
                 vk::LEFT => Edit::Left.code(shift, ctrl),
                 vk::RIGHT => Edit::Right.code(shift, ctrl),
@@ -722,6 +722,11 @@ fn field_typing(
         }
         _ => None,
     }
+}
+
+/// Typed text without the characters edit keys travel as (they would act as keys, not text).
+fn plain(text: &str) -> String {
+    text.chars().filter(|&c| lumel::ui::field::Edit::decode(c).is_none()).collect()
 }
 
 /// A screen's DPI within what scripts accept (an old Windows answers 0).
@@ -1100,7 +1105,8 @@ mod tests {
         use lumel::ui::field::Edit;
         let key = |code, shift, ctrl| Event::Key { code, down: true, repeat: false, shift, ctrl };
         let mut high = None;
-        let mut typing = |e: Event| field_typing(&e, || Some("two\r\nlines\n".into()), &mut high);
+        let mut typing = |e: Event| field_typing(&e, || Some("two\r\nlines\u{F710}\n".into()), &mut high);
+        assert_eq!(typing(Event::Char { unit: 0xF710 }), Some(String::new()), "an edit key's character is no text");
         assert_eq!(typing(Event::Char { unit: 'é' as u16 }), Some("é".into()));
         // A character past U+FFFF arrives as two units.
         assert_eq!(typing(Event::Char { unit: 0xD83D }), Some(String::new()));

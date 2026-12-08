@@ -187,6 +187,7 @@ extern "system" {
     pub fn GlobalLock(memory: *mut c_void) -> *mut c_void;
     pub fn GlobalUnlock(memory: *mut c_void) -> i32;
     pub fn GlobalFree(memory: *mut c_void) -> *mut c_void;
+    pub fn GlobalSize(memory: *mut c_void) -> usize;
 }
 
 /// The clipboard's text format (UTF-16 with a closing NUL), and movable global memory for it.
@@ -207,8 +208,10 @@ pub unsafe fn clipboard_text(owner: Hwnd) -> Option<String> {
         if !memory.is_null() {
             let at = GlobalLock(memory) as *const u16;
             if !at.is_null() {
+                // Up to the closing NUL, never past the block (another program may have left it out).
+                let most = GlobalSize(memory) / 2;
                 let mut n = 0;
-                while *at.add(n) != 0 {
+                while n < most && *at.add(n) != 0 {
                     n += 1;
                 }
                 text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(at, n)));
@@ -301,6 +304,8 @@ pub mod vk {
     pub const RETURN: u32 = 0x0D;
     pub const SHIFT: u32 = 0x10;
     pub const CONTROL: u32 = 0x11;
+    /// Alt.
+    pub const MENU: u32 = 0x12;
     pub const ESCAPE: u32 = 0x1B;
     pub const SPACE: u32 = 0x20;
     pub const END: u32 = 0x23;
