@@ -271,11 +271,11 @@ fn add(bodies: &mut Bodies, slot: u32, t: &mut Thing) {
 }
 
 /// The still and moving solids as the bodies see them, at this step's time.
-struct Around<'a> {
-    game: &'a Game,
-    time: f32,
-    since: f32,
-    movers: &'a [u32],
+pub(super) struct Around<'a> {
+    pub(super) game: &'a Game,
+    pub(super) time: f32,
+    pub(super) since: f32,
+    pub(super) movers: &'a [u32],
 }
 
 impl Around<'_> {
@@ -290,7 +290,9 @@ impl Statics for Around<'_> {
     }
 
     fn shape(&self, slot: u32) -> Option<Shape> {
-        self.thing(slot)?.shape(self.time)
+        // A removed solid's slot stays in the tree; a body that took it
+        // since is not a solid to the bodies (nor to itself).
+        self.thing(slot).filter(|t| !t.is_body())?.shape(self.time)
     }
 
     fn surface(&self, slot: u32) -> (f32, f32) {
@@ -301,7 +303,10 @@ impl Statics for Around<'_> {
     fn velocity(&self, slot: u32, point: Vec3) -> Vec3 {
         match self.thing(slot).and_then(|t| t.object.as_ref()) {
             // Where the point was a step ago, carried back.
-            Some(o) if o.moves() => carry(o, point, self.time, self.since).moved * (-1.0 / (self.time - self.since)),
+            Some(o) if o.moves() => {
+                let seconds = (self.time - self.since).max(f32::MIN_POSITIVE);
+                carry(o, point, self.time, self.since).moved * (-1.0 / seconds)
+            }
             _ => Vec3::ZERO,
         }
     }

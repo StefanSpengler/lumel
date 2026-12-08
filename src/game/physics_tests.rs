@@ -150,6 +150,38 @@ fn a_spawned_copy_of_a_body_falls_and_a_removed_floor_wakes_what_slept_on_it() {
 }
 
 #[test]
+fn a_copy_in_a_removed_solids_slot_does_not_hit_itself() {
+    // The player touches the button at once, so the door goes before the
+    // first copy, which then takes the door's slot, inside where the door was.
+    let lines = format!(
+        "{FLOOR}object door\n  shape box\n  at 0 3 0\n  size 6\n\
+         object box template\n  shape box\n  size 0.5\n  body\n  template\n\
+         object dropper\n  at 0 4 0\n  spawner 0.5 1 box template\n\
+         object button\n  shape box\n  at 0 1 8\n  size 1\n  trigger remove door\n"
+    );
+    let mut game = world("start 0 1 20 0 0", &lines);
+    let door = game.find("door").unwrap();
+    let mut p = player(&game, false);
+    steps(&mut game, &mut p, &Input::default(), 1);
+    p.camera.position = Vec3::new(0.0, 1.0, 8.0);
+    steps(&mut game, &mut p, &Input::default(), 150);
+    assert!(game.find("door").is_none(), "the button removed the door");
+    let copy = game.bodies().into_iter().find(|b| b.1 == "box template #1").unwrap();
+    assert_eq!(copy.0.index, door.index, "the copy reused the door's slot");
+    assert!((copy.2.y - 0.25).abs() < 0.02 && copy.2.x.abs() < 0.01, "fell straight down: {:?}", copy.2);
+}
+
+#[test]
+fn a_moving_solid_has_a_velocity_even_when_two_steps_read_the_same_time() {
+    let lines = format!("{FLOOR}object platform\n  shape box\n  at 0 0.25 0\n  size 4 0.5 4\n  mover 6 0.25 0 3\n");
+    let game = world("start 0 1 10 0 0", &format!("{lines}object crate\n  shape box\n  at 0 1 0\n  body\n"));
+    let platform = game.find("platform").unwrap().index;
+    let around = physics::Around { game: &game, time: 1.0, since: 1.0, movers: &[] };
+    let v = crate::physics::Statics::velocity(&around, platform, Vec3::new(0.0, 0.5, 0.0));
+    assert!(v.x.is_finite() && v.y.is_finite() && v.z.is_finite(), "{v:?}");
+}
+
+#[test]
 fn a_world_without_bodies_has_no_physics() {
     let mut game = world("start 0 1 10 0 0", FLOOR);
     let mut p = player(&game, false);
