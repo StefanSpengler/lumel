@@ -557,7 +557,7 @@ fn toggle_recording(
         None => {
             if let Some(watch) = watch.as_deref_mut() {
                 // (`fresh` also brings the fingerprint up to date with the models.)
-                // Part of the same run (its saves), but as play starts it: no carried values.
+                // As play starts it: no carried values and no saves, so the replay matches.
                 match watch.fresh(game.carry_fresh()) {
                     Ok(fresh) => *game = fresh,
                     Err(e) => {

@@ -81,7 +81,7 @@
 //! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
 //! (object tracks), `switch.rs` (another scene replacing this one, what
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
-//! from scripts).
+//! from scripts; `saving_tests.rs`).
 
 mod api;
 mod attach;
@@ -104,6 +104,8 @@ pub mod props;
 mod rule_tests;
 mod rules;
 mod saving;
+#[cfg(test)]
+mod saving_tests;
 pub mod schema;
 mod script_host;
 #[cfg(test)]

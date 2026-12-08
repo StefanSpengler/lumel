@@ -310,6 +310,16 @@ impl Game {
         self.rules.fired_text = std::mem::take(&mut self.rules.said);
     }
 
+    /// [`Game::end_rules`] for a drain after the step (a switch's `leaving`):
+    /// its events join the step's instead of replacing them.
+    pub(super) fn end_more_rules(&mut self) {
+        let (mut fired, mut text) = (std::mem::take(&mut self.rules.fired), std::mem::take(&mut self.rules.fired_text));
+        self.end_rules();
+        fired.append(&mut self.rules.fired);
+        text.append(&mut self.rules.fired_text);
+        (self.rules.fired, self.rules.fired_text) = (fired, text);
+    }
+
     /// The last step's events as text, named while their objects were there
     /// ("touched door", "timer drop", "finished at door", "event open").
     pub fn event_lines(&self) -> &[String] {

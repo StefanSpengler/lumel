@@ -176,9 +176,10 @@ impl Session {
                 // The window and play treat it as the restart it is: the player is at a new start.
                 stepped.requests.push(Request::Scene(switched.path));
             }
-            Some(Err(e)) => {
-                eprintln!("error: {e}");
-                stepped.events.push(lumel::game::Event::Error(e));
+            Some(Err(failed)) => {
+                eprintln!("error: {}", failed.error);
+                stepped.events.extend(failed.events);
+                stepped.events.push(lumel::game::Event::Error(failed.error));
             }
             None => {}
         }

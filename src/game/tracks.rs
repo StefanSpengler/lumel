@@ -58,6 +58,16 @@ impl Game {
         }
     }
 
+    /// A scene that begins at world step `born` (after a switch): its `playing` tracks start there, not at 0.
+    pub(super) fn tracks_begin_at(&mut self, born: u64) {
+        for t in &mut self.rules.tracks {
+            t.start = t.start.map(|s| s + born);
+        }
+        if let Some(cameras) = &mut self.cameras {
+            cameras.moves.begin_at(born);
+        }
+    }
+
     /// Whether an object track plays now.
     pub(super) fn tracks_playing(&self) -> bool {
         self.rules.tracks.iter().any(|t| t.start.is_some())

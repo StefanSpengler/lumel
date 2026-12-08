@@ -82,7 +82,7 @@ impl Game {
             return Err(format!("save '{slot}' is from the game '{}', not '{}'", save.game, self.run.game));
         }
         let root = self.run.root.clone().unwrap_or_default();
-        if let Err(e) = super::switch::scene_path(&root, &save.scene) {
+        if let Err(e) = super::switch::saved_scene_path(&root, &save.scene) {
             return Err(format!("save '{slot}' was made in scene '{}', which is not there any more: {e}", save.scene));
         }
         self.request(Request::Load(slot.to_string(), Box::new(save)));

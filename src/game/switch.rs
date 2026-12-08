@@ -83,6 +83,12 @@ pub struct Switched {
     pub events: Vec<Event>,
 }
 
+/// A switch that couldn't be made: why, and what `leaving` did before it failed.
+pub struct Failed {
+    pub error: String,
+    pub events: Vec<Event>,
+}
+
 /// A scene's name: `path` relative to `root`, `/` between folders, no `.scene`.
 fn name_of(root: Option<&Path>, path: &Path) -> String {
     let rel = root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path);
@@ -109,6 +115,11 @@ impl Game {
 
     /// Asks for a switch at the end of the step (the last request wins).
     pub fn request(&mut self, request: Request) {
+        // A UI's `scene ../hub.scene` names the same scene as `hub`.
+        let request = match request {
+            Request::Path(path) => Request::Path(tidy(&path)),
+            other => other,
+        };
         self.run.pending = Some(request);
     }
 
@@ -135,25 +146,28 @@ impl Game {
 
     /// Carries out the switch the step asked for, if any (see the module doc).
     /// `Some(Err)`: the new scene can't be used; this game goes on.
-    pub fn switch(&mut self) -> Option<Result<Switched, String>> {
+    pub fn switch(&mut self) -> Option<Result<Switched, Failed>> {
         let request = self.run.pending.take()?;
-        let done = self.switch_to(request);
-        if let Err(e) = &done {
-            // `expect no-errors` sees it; this scene goes on.
-            self.keep_error(e.clone());
-        }
-        Some(done)
+        let mut events = Vec::new();
+        Some(match self.switch_to(request, &mut events) {
+            Ok(path) => Ok(Switched { path, events }),
+            Err(error) => {
+                // `expect no-errors` sees it; this scene goes on.
+                self.keep_error(error.clone());
+                Err(Failed { error, events })
+            }
+        })
     }
 
-    fn switch_to(&mut self, request: Request) -> Result<Switched, String> {
-        let mut events = Vec::new();
+    fn switch_to(&mut self, request: Request, events: &mut Vec<Event>) -> Result<PathBuf, String> {
         let path = self.switch_target(&request)?;
         // Read before `leaving`: a scene with errors leaves this one untouched.
         let mut read = Some(read_scene(&path)?);
         let (from, to) = (self.scene_name(), name_of(self.run.root.as_deref(), &path));
         self.emit(EventKind::Leaving(to.clone()), None, None);
         self.drain();
-        self.end_rules();
+        // Kept even if the switch fails below: what `leaving` did happened.
+        self.end_more_rules();
         events.append(&mut self.rules.report);
         // A `leaving` handler may ask again: the last request wins, without a second `leaving`.
         let (request, path) = match self.run.pending.take() {
@@ -173,7 +187,7 @@ impl Game {
         *self = next;
         events.push(Event::Scene(format!("{from} -> {to}")));
         events.extend(loaded.map(Event::Save));
-        Ok(Switched { path, events })
+        Ok(path)
     }
 
     /// The scene file a request names.
@@ -183,7 +197,7 @@ impl Game {
             Request::Restart => self.run.file.clone().ok_or("this world is not from a scene file".into()),
             Request::Load(slot, save) => {
                 let root = self.run.root.as_deref().unwrap_or(Path::new(""));
-                scene_path(root, &save.scene)
+                saved_scene_path(root, &save.scene)
                     .map_err(|e| format!("save '{slot}' was made in scene '{}': {e}", save.scene))
             }
         }
@@ -259,6 +273,17 @@ fn read_scene(path: &Path) -> Result<(SceneFile, SceneFileTextures), String> {
         Some(errors) => Err(errors),
         None => Ok((scene_file, textures)),
     }
+}
+
+/// The scene file a save's `scene` line names in the game's folder `root`.
+/// A save file can be edited, so only a name inside the folder counts: no
+/// drive, no leading `/`, no `..` above it.
+pub(super) fn saved_scene_path(root: &Path, name: &str) -> Result<PathBuf, String> {
+    let inside = tidy(Path::new(name.trim())).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !inside {
+        return Err("a save's scene must be inside the game's folder".into());
+    }
+    scene_path(root, name)
 }
 
 /// The scene file `name` means in `dir`: `.scene` added if left off; an error if it isn't there.

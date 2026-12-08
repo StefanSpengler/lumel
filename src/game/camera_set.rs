@@ -46,6 +46,13 @@ impl Moves {
     pub(super) fn new(setup: &CameraSetup) -> Moves {
         Moves { ramps: Vec::new(), playing: setup.tracks.iter().map(|t| t.playing.then_some(0)).collect() }
     }
+
+    /// A scene that begins at world step `born`: its playing tracks start there.
+    pub(super) fn begin_at(&mut self, born: u64) {
+        for start in self.playing.iter_mut().flatten() {
+            *start += born;
+        }
+    }
 }
 
 impl Cameras {

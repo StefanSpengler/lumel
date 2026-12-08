@@ -39,7 +39,7 @@ impl Carry {
 
 impl Game {
     /// What a live reload of the running scene keeps: the run (root, saves,
-    /// name, keep values, printed lines), not the step count.
+    /// name, keep values, switch count), not the step count or printed lines.
     pub fn carry_for_reload(&self) -> Carry {
         let values = self.values.iter().filter(|(n, _)| self.run.kept.contains(n)).cloned().collect();
         let (root, file, saves) = (self.run.root.clone(), self.run.file.clone(), self.run.saves.clone());
@@ -48,11 +48,12 @@ impl Game {
         Carry { root, file, saves, game, kept, values, loads: self.run.loads, save_version, ..Carry::default() }
     }
 
-    /// The run without its state: the files and saves only, as a fresh start
-    /// of the running scene has them (a recording starts from it).
+    /// The running scene as `play` starts it: its files and the game's name,
+    /// and no saves (a throwaway folder once one is made), so a recording
+    /// started from it replays the same with `play`.
     pub fn carry_fresh(&self) -> Carry {
-        let (root, file, saves) = (self.run.root.clone(), self.run.file.clone(), self.run.saves.clone());
-        Carry { root, file, saves, game: self.run.game.clone(), ..Carry::default() }
+        let (root, file) = (self.run.root.clone(), self.run.file.clone());
+        Carry { root, file, game: self.run.game.clone(), ..Carry::default() }
     }
 
     /// Takes over `carry` as the scene `scene_file` starts (before its scripts load).
@@ -61,6 +62,7 @@ impl Game {
         for clock in &mut self.rules.clocks {
             clock.next = clock.next.map(|n| n + carry.steps);
         }
+        self.tracks_begin_at(carry.steps);
         let lines = &scene_file.game_lines;
         for v in &lines.values {
             // Checked when the file was read.

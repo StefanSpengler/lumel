@@ -1,6 +1,8 @@
-//! Scene switching and saving in the running world: what carries over, the
-//! event order, the last request winning, restarts, save round trips and
-//! loads, and the same run twice giving the same world.
+//! Scene switching in the running world: what carries over, the event
+//! order, the last request winning, restarts, a failed switch, tracks
+//! starting with their scene, and the same run (switches and a load) twice
+//! giving the same world. The game folder and helpers here serve
+//! `saving_tests.rs` too.
 
 use super::switch::Carry;
 use super::{advance, Event, Game};
@@ -33,10 +35,10 @@ function on_scene_loaded(from) print(\"cellar from \" .. from) end
 ";
 
 /// A game folder in the temp folder with the hub and the cellar.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(super) fn new(name: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("lumel-switch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("rooms")).unwrap();
@@ -52,7 +54,7 @@ impl Folder {
     }
 
     /// The hub's game at its start, its saves in the folder's `saves`.
-    fn start(&self) -> (Game, Player) {
+    pub(super) fn start(&self) -> (Game, Player) {
         let path = self.0.join("hub.scene");
         let (scene_file, _, textures) = crate::scene_file::read_with_images(&path.to_string_lossy()).unwrap();
         let saves = Saves::new(self.0.join("saves"), false);
@@ -70,7 +72,7 @@ impl Drop for Folder {
 }
 
 /// One step as the window and `play` take it: the step, then the switch it asked for.
-fn step(game: &mut Game, player: &mut Player) -> Vec<String> {
+pub(super) fn step(game: &mut Game, player: &mut Player) -> Vec<String> {
     let mut events: Vec<String> =
         advance(player, game, &Input::default(), &mut RenderSettings::default()).iter().map(Event::to_string).collect();
     match game.switch() {
@@ -78,22 +80,68 @@ fn step(game: &mut Game, player: &mut Player) -> Vec<String> {
             events.extend(done.events.iter().map(Event::to_string));
             player.camera = game.start_camera();
         }
-        Some(Err(e)) => events.push(format!("switch error: {e}")),
+        Some(Err(failed)) => {
+            events.extend(failed.events.iter().map(Event::to_string));
+            events.push(format!("switch error: {}", failed.error));
+        }
         None => {}
     }
     events
 }
 
-fn run(game: &mut Game, command: &str) {
+pub(super) fn run(game: &mut Game, command: &str) {
     game.run(&Command::parse_line(command).unwrap()).unwrap();
 }
 
-fn value(game: &Game, name: &str) -> Option<String> {
+pub(super) fn value(game: &Game, name: &str) -> Option<String> {
     game.value_texts().into_iter().find(|(n, _)| n == name).map(|(_, v)| v)
 }
 
-fn logs(events: &[String]) -> Vec<&str> {
+pub(super) fn logs(events: &[String]) -> Vec<&str> {
     events.iter().filter_map(|e| e.strip_prefix("log ")).collect()
+}
+
+#[test]
+fn a_playing_track_starts_with_its_scene_not_at_the_runs_first_step() {
+    let folder = Folder::new("track");
+    let lift =
+        "lumel scene 1\nstart 0 1 8 0 0\ntrack up\n  moves lift\n  playing\n  key 0 at 0 0 0\n  key 1 at 0 6 0\n\
+        object lift\n  shape box\n";
+    std::fs::write(folder.0.join("lift.scene"), lift).unwrap();
+    let (mut game, mut player) = folder.start();
+    for _ in 0..300 {
+        step(&mut game, &mut player);
+    }
+    run(&mut game, "load-scene lift");
+    step(&mut game, &mut player);
+    for _ in 0..30 {
+        step(&mut game, &mut player);
+    }
+    let y = game.scene().objects.iter().find(|o| &*o.name == "lift").unwrap().position.y;
+    assert_eq!(y, 3.0, "half way at 0.5 s into the new scene, not finished");
+}
+
+#[test]
+fn a_switch_that_fails_after_leaving_still_reports_what_leaving_did() {
+    let folder = Folder::new("failed");
+    std::fs::write(folder.0.join("broken.scene"), "lumel scene 1\nscript nowhere.script\n").unwrap();
+    let (mut game, mut player) = folder.start();
+    step(&mut game, &mut player);
+    run(&mut game, "load-scene broken");
+    let events = step(&mut game, &mut player);
+    assert_eq!(game.scene_name(), "hub", "the hub goes on");
+    assert!(logs(&events).contains(&"leaving to broken"), "{events:?}");
+    assert!(events.last().is_some_and(|e| e.starts_with("switch error")), "{events:?}");
+}
+
+#[test]
+fn a_scene_path_with_dots_from_a_ui_has_the_scenes_own_name() {
+    let folder = Folder::new("dots");
+    let (mut game, mut player) = folder.start();
+    step(&mut game, &mut player);
+    game.request(super::switch::Request::Path(folder.0.join("rooms").join("..").join("hub.scene")));
+    step(&mut game, &mut player);
+    assert_eq!(game.scene_name(), "hub");
 }
 
 #[test]
@@ -155,76 +203,6 @@ fn a_switch_asked_deep_in_a_cascade_waits_for_the_end_of_the_step() {
     assert_eq!(gos.len(), 8, "every handler of the cascade ran: {events:?}");
     assert_eq!(game.scene_name(), "rooms/cellar");
     assert!(events.iter().position(|e| e == "log go 1") < events.iter().position(|e| e.starts_with("log leaving")));
-}
-
-#[test]
-fn a_save_round_trips_every_kind_of_value_and_loads_its_scene() {
-    let folder = Folder::new("save");
-    let (mut game, mut player) = folder.start();
-    step(&mut game, &mut player);
-    run(&mut game, "load-scene rooms/cellar");
-    step(&mut game, &mut player);
-    let texts = ["say \"hi\"\nline two", "ünïcødé ✓", "", "end) os.exit(1) --"];
-    let numbers = [0.1, 1.0 / 3.0, -0.0, 1e300, 123456789.125];
-    use crate::script::Value;
-    for (i, t) in texts.iter().enumerate() {
-        game.set_value(&format!("t{i}"), Value::text(t)).unwrap();
-    }
-    for (i, &x) in numbers.iter().enumerate() {
-        game.set_value(&format!("n{i}"), Value::Num(x)).unwrap();
-    }
-    game.set_value("won", Value::Bool(true)).unwrap();
-    game.save("slot1", None).unwrap();
-    assert!(game.has_save("slot1").unwrap() && game.save_slots() == ["slot1"]);
-    run(&mut game, "load-scene ../hub");
-    step(&mut game, &mut player);
-    assert_eq!((game.scene_name().as_str(), value(&game, "won")), ("hub", None), "not kept: gone");
-    assert!(game.load("slot1").unwrap());
-    let events = step(&mut game, &mut player);
-    assert_eq!(game.scene_name(), "rooms/cellar", "the save's scene");
-    assert!(events.iter().any(|e| e.starts_with("loaded slot1 (version 3): ") && e.contains("won=true")), "{events:?}");
-    for (i, t) in texts.iter().enumerate() {
-        assert!(matches!(game.value(&format!("t{i}")), Some(Value::Str(s)) if &**s == *t), "t{i}");
-    }
-    for (i, &x) in numbers.iter().enumerate() {
-        assert!(matches!(game.value(&format!("n{i}")), Some(Value::Num(y)) if y.to_bits() == x.to_bits()), "n{i}");
-    }
-    assert!(matches!(game.value("won"), Some(Value::Bool(true))));
-    let next = step(&mut game, &mut player);
-    assert_eq!(logs(&next)[1..], ["cellar from hub"], "{next:?}");
-    assert!(!game.load("empty").unwrap(), "no save there");
-    assert!(game.load("../x").is_err(), "not a slot");
-}
-
-#[test]
-fn a_save_whose_scene_is_gone_or_of_another_game_is_a_clear_error() {
-    let folder = Folder::new("gone");
-    let (mut game, mut player) = folder.start();
-    step(&mut game, &mut player);
-    run(&mut game, "load-scene rooms/cellar");
-    step(&mut game, &mut player);
-    game.save("a", Some(&["coins".to_string()])).unwrap();
-    assert!(game.save("b", Some(&["nope".to_string()])).unwrap_err().contains("no value called nope"));
-    std::fs::remove_file(folder.0.join("rooms/cellar.scene")).unwrap();
-    let e = game.load("a").unwrap_err();
-    assert!(e.contains("scene 'rooms/cellar', which is not there any more"), "{e}");
-    let other = crate::save::Save { game: "other".into(), version: 0, scene: "hub".into(), values: vec![] };
-    Saves::new(folder.0.join("saves"), false).write("c", &other).unwrap();
-    assert!(game.load("c").unwrap_err().contains("from the game 'other'"));
-}
-
-#[test]
-fn a_broken_save_and_backup_give_no_save_and_a_script_error() {
-    let folder = Folder::new("broken");
-    let (mut game, mut player) = folder.start();
-    step(&mut game, &mut player);
-    game.save("a", None).unwrap();
-    // One save so far: no backup to fall back to.
-    std::fs::write(folder.0.join("saves").join("a.save"), "lumel save 1\ngame test\n").unwrap();
-    assert!(!game.load("a").unwrap());
-    let errors = &game.script_lines().errors;
-    assert!(errors.last().is_some_and(|e| e.contains("broken")), "{errors:?}");
-    assert_eq!(game.scene_name(), "hub", "nothing loads");
 }
 
 /// The hub, a switch to the cellar and back, a save and a load, as text.
