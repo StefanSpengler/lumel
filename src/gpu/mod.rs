@@ -180,6 +180,8 @@ pub struct GpuRenderer {
     scene_targets: SceneTargets,
     /// The sun's zones, made the first time they are drawn (`sun_shadows.rs`).
     sun: Option<sun_shadows::GpuSunShadows>,
+    /// What each zone's slice was drawn as, for zones that keep it (`render::zone_keep`).
+    kept: crate::render::zone_keep::Kept,
     output: Option<Output>,
     meshes: Meshes,
     instances: Instances,
@@ -248,6 +250,7 @@ impl GpuRenderer {
             settings,
             scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
             sun: None,
+            kept: Default::default(),
             output: Some(output(&device)?),
             timer: Timer::new(&device)?,
             meshes: Meshes::default(),
@@ -350,6 +353,9 @@ impl GpuRenderer {
         self.tone.keep(panes.len());
         for (i, (index, pane, area)) in panes.iter().enumerate().filter_map(|(k, p)| Some((k, p, area(p)?))).enumerate()
         {
+            if panes.len() > 1 {
+                self.kept.forget(); // each camera has zones of its own: none are kept
+            }
             self.draw_pane(scene, (pane, index), area, time, (i == 0, i + 1 == drawn))?;
         }
         if drawn == 0 {
@@ -383,14 +389,18 @@ impl GpuRenderer {
         let camera = &pane.camera;
         let [x, y, w, h] = area.map(|v| v as u32);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
-        // The sun's zones follow this pane's camera: the CPU's plan, as it is.
-        let zones = (self.settings.shadows && scene.env.sun_shadows)
+        // The sun's zones follow this pane's camera: the CPU's plan, as it is,
+        // and the same zones kept from earlier steps (`render::zone_keep`).
+        let mut zones = (self.settings.shadows && scene.env.sun_shadows)
             .then(|| Zones::plan(&scene.env, camera, w as f32 / h as f32));
-        if let Some(z) = &zones {
+        let mut redraw = [true; crate::render::cascades::MAX_CASCADES];
+        if let Some(z) = &mut zones {
             if !matches!(&self.sun, Some(s) if s.size as usize == z.size) {
                 self.sun = None; // the old array goes before the new one is made
                 self.sun = Some(sun_shadows::GpuSunShadows::new(&self.device, z.size as u32)?);
+                self.kept.forget();
             }
+            redraw = self.kept.plan(z, scene.env.step);
         }
         // The spot tiles are drawn once a frame, in the first pane.
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
@@ -447,12 +457,12 @@ impl GpuRenderer {
         // frame's constants go back after).
         if let (Some(z), Some(sun)) = (&zones, &self.sun) {
             sun.update(ctx, z)?;
-            ctx.viewport(sun.size, sun.size);
             ctx.rasterizer_state(&self.pipe.cull_none);
             ctx.depth_state(&self.pipe.depth_write);
             ctx.vs_shader(&self.pipe.vs_shadow);
             ctx.ps_shader(None);
-            for (i, c) in z.cascades[..z.count].iter().enumerate() {
+            for (i, c) in z.cascades[..z.count].iter().enumerate().filter(|(i, _)| redraw[*i]) {
+                ctx.viewport(c.size as u32, c.size as u32);
                 let constants = FrameConstants { light_vp: constants::flat(&c.light_vp), ..frame };
                 ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
                 ctx.render_targets(&[], Some(sun.slice(i)));

@@ -1,6 +1,7 @@
 //! The scene's own properties, beside the objects' [`ObjectValue`] and the
 //! cameras' [`CameraValue`] and in the same shape: the sun and how far and
-//! finely its shadows reach, the light from the surroundings (ambient), the
+//! finely its shadows reach (and, per zone, the opt-in trades of detail for
+//! speed: map size, smallest caster, refresh steps), the light from the surroundings (ambient), the
 //! sky's colors and the fog. This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
@@ -35,6 +36,9 @@ pub enum SceneValue {
     ShadowFade,
     ShadowSoftness,
     ShadowResolution,
+    ShadowZoneScale,
+    ShadowMinCaster,
+    ShadowZoneRefresh,
     AmbientColor,
     AmbientBrightness,
     SkyColor,
@@ -53,13 +57,14 @@ struct Info {
 }
 
 const COLOR: &[(f32, f32)] = &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)];
+const ZONES_SHARE: &[(f32, f32)] = &[(0.125, 1.0), (0.125, 1.0), (0.125, 1.0), (0.125, 1.0)];
 const SWITCH: &[(f32, f32)] = &[];
 
 const fn info(name: &'static str, ranges: &'static [(f32, f32)], form: &'static str, meaning: &'static str) -> Info {
     Info { name, ranges, form, meaning }
 }
 
-const INFO: [Info; 17] = [
+const INFO: [Info; 20] = [
     info(
         "sun",
         SWITCH,
@@ -118,6 +123,28 @@ const INFO: [Info; 17] = [
         "texels along each side of each zone's shadow map; rounded to a whole number (default 2048)",
     ),
     info(
+        "shadow-zone-scale",
+        ZONES_SHARE,
+        "shadow-zone-scale A B C D",
+        "each zone's map side as a share of shadow-resolution, nearest zone first, 0.125 to 1: a smaller far map \
+         draws faster and its shadows are coarser (default 1 1 1 1)",
+    ),
+    info(
+        "shadow-min-caster",
+        &[(0.0, 64.0), (0.0, 64.0), (0.0, 64.0), (0.0, 64.0)],
+        "shadow-min-caster A B C D",
+        "per zone, nearest first, the smallest object that casts into it, in that zone's texels across: smaller \
+         ones cast no shadow there, which saves time in big worlds (default 0 0 0 0: every object)",
+    ),
+    info(
+        "shadow-zone-refresh",
+        &[(1.0, 60.0), (1.0, 60.0), (1.0, 60.0), (1.0, 60.0)],
+        "shadow-zone-refresh A B C D",
+        "per zone, nearest first, every how many world steps its map is drawn again, on step numbers that are a \
+         multiple of it; between, shadows in it stay where they were (up to that many steps late); rounded to a \
+         whole number (default 1 1 1 1: every frame)",
+    ),
+    info(
         "ambient-color",
         COLOR,
         "ambient-color R G B",
@@ -154,7 +181,7 @@ const INFO: [Info; 17] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 17] = [
+    pub const ALL: [SceneValue; 20] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -166,6 +193,9 @@ impl SceneValue {
         SceneValue::ShadowFade,
         SceneValue::ShadowSoftness,
         SceneValue::ShadowResolution,
+        SceneValue::ShadowZoneScale,
+        SceneValue::ShadowMinCaster,
+        SceneValue::ShadowZoneRefresh,
         SceneValue::AmbientColor,
         SceneValue::AmbientBrightness,
         SceneValue::SkyColor,

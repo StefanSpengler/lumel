@@ -19,8 +19,14 @@
 //! The planes test is conservative (it may keep a caster near a corner),
 //! never the other way, so culling changes no pixel; `casters_tests.rs`
 //! checks that over many cameras, suns and casters.
+//!
+//! Two opt-in scene properties change this, and pixels with it: a zone
+//! with `shadow-min-caster` leaves out casters smaller across than that
+//! many of its texels, and a zone that keeps its map for later steps
+//! (`shadow-zone-refresh`, `zone_keep`) culls only against its map, as the
+//! map then serves views the camera has not reached yet.
 
-use super::cascades::{Cascade, BOX};
+use super::cascades::{Cascade, Zones, BOX};
 use crate::camera::{Camera, Projection};
 use crate::math::Vec3;
 use crate::scene::Scene;
@@ -92,6 +98,30 @@ impl Slice {
         let distance = |p: &[f32; 4], q: Vec3| p[0] * q.x + p[1] * q.y + p[2] * q.z + p[3];
         // Distance along a plane's normal changes linearly along the capsule's axis.
         self.planes.iter().all(|p| distance(p, center).max(distance(p, bottom)) >= -r)
+    }
+}
+
+impl Zones {
+    /// Whether a caster inside the sphere (`center`, `radius`) goes into
+    /// zone `i`'s map: it reaches the map, can shade a point the camera sees
+    /// in the zone, and is at least the zone's smallest caster across
+    /// (`shadow-min-caster`). Both renderers draw exactly these.
+    pub fn casts(&self, i: usize, center: Vec3, radius: f32) -> bool {
+        2.0 * radius >= self.cascades[i].min_caster
+            && self.touches(i, center, radius)
+            && self.slices[i].reaches(self.sun, center, radius)
+    }
+
+    /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all;
+    /// the rest would be clipped away.
+    pub fn touches(&self, i: usize, center: Vec3, radius: f32) -> bool {
+        let c = &self.cascades[i];
+        let q = self.sun_view.transform_point(center);
+        let reach = c.radius + radius * 1.001 + 1e-3;
+        (q.x - c.center[0]).abs() <= reach
+            && (q.y - c.center[1]).abs() <= reach
+            && q.z >= c.low - radius - 1e-3
+            && q.z <= c.high + radius + 1e-3
     }
 }
 

@@ -71,6 +71,9 @@ impl Renderer {
             // The sun's zones follow this camera.
             let shadow = if sun {
                 let clock = Instant::now();
+                if panes.len() > 1 {
+                    self.sun.forget(); // each camera has zones of its own: none are kept
+                }
                 let aspect = area[2] as f32 / area[3] as f32;
                 self.sun.build(scene, &models, (&camera, aspect), time, self.settings.threads.max(1));
                 ms.shadow += clock.elapsed().as_secs_f32() * 1000.0;

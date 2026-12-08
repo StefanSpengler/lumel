@@ -130,8 +130,8 @@ float3 sky_color(float3 dir) {
 cbuffer Sun : register(b5) {
     row_major float4x4 zone_vp[4];
     float4 zone[4];        // where it ends, where the next blends in, normal offset, depth bias
-    float4 zone_widen[4];  // x: texels its 3-texel box filter is widened by
-    float4 zone_fade;      // where the fade starts, the distance, how many zones, the map size
+    float4 zone_widen[4];  // x: texels its 3-texel box filter is widened by, y: texels along its map's side
+    float4 zone_fade;      // where the fade starts, the distance, how many zones, the array's size
 };
 
 // cascades.rs's Zones::pick: the zone at view depth `depth` and how much of
@@ -165,7 +165,7 @@ float kernel_below(float x, float widen) {
 
 // Zone z's lookup (ShadowMap::sample, or sample_wide when its filter is widened).
 float zone_lit(uint z, float3 world, float3 n) {
-    float size = zone_fade.w;
+    float size = zone_widen[z].y;
     float4 p = mul(zone_vp[z], float4(world + n * zone[z].z, 1.0));
     float u = (p.x + 1.0) * 0.5 * size;
     float v = (1.0 - p.y) * 0.5 * size;

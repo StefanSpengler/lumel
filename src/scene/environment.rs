@@ -51,6 +51,16 @@ pub struct Environment {
     pub shadow_softness: f32,
     /// Texels along each side of each zone's shadow map.
     pub shadow_resolution: usize,
+    /// Per zone, its map's side as a share of `shadow_resolution` (1: all of it).
+    pub shadow_zone_scale: [f32; 4],
+    /// Per zone, the smallest caster it draws, in its own texels across (0: every caster).
+    pub shadow_min_caster: [f32; 4],
+    /// Per zone, how many world steps it keeps its map before drawing it
+    /// again (1: every frame); it draws on steps that are a multiple of it.
+    pub shadow_zone_refresh: [u32; 4],
+    /// The world step this frame shows (the game sets it each step); zones
+    /// that keep their map go by it, never by the clock.
+    pub step: u64,
 }
 
 impl Default for Environment {
@@ -72,6 +82,10 @@ impl Default for Environment {
             shadow_fade: 0.1,
             shadow_softness: 0.05,
             shadow_resolution: 2048,
+            shadow_zone_scale: [1.0; 4],
+            shadow_min_caster: [0.0; 4],
+            shadow_zone_refresh: [1; 4],
+            step: 0,
         }
     }
 }

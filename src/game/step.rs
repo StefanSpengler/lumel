@@ -144,6 +144,7 @@ impl Game {
             self.begin(player);
         }
         self.steps += 1;
+        self.scene.env.step = self.steps;
         let mut fell = Vec::new();
         // A walking body that fell out of the world starts again.
         if player.mode == Mode::Walk && Capsule::body(player.camera.position).bounds().min.y < FALL_LIMIT {

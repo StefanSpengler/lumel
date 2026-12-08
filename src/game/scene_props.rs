@@ -84,6 +84,9 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::ShadowFade => n(env.shadow_fade),
         SceneValue::ShadowSoftness => n(env.shadow_softness),
         SceneValue::ShadowResolution => n(env.shadow_resolution as f32),
+        SceneValue::ShadowZoneScale => Value::numbers(&env.shadow_zone_scale),
+        SceneValue::ShadowMinCaster => Value::numbers(&env.shadow_min_caster),
+        SceneValue::ShadowZoneRefresh => Value::numbers(&env.shadow_zone_refresh.map(|n| n as f32)),
         SceneValue::AmbientColor => color(Vec3::ONE),
         SceneValue::AmbientBrightness => n(1.0),
         SceneValue::SkyColor => color(env.zenith),
@@ -110,6 +113,13 @@ impl SceneProps {
         match self.get(p) {
             Value::Numbers([x, ..]) => *x,
             _ => 0.0,
+        }
+    }
+
+    fn four(&self, p: SceneValue) -> [f32; 4] {
+        match self.get(p) {
+            Value::Numbers(n) => *n,
+            _ => [0.0; 4],
         }
     }
 
@@ -144,6 +154,9 @@ impl SceneProps {
             ShadowFade => env.shadow_fade = self.number(p),
             ShadowSoftness => env.shadow_softness = self.number(p),
             ShadowResolution => env.shadow_resolution = self.number(p).round() as usize,
+            ShadowZoneScale => env.shadow_zone_scale = self.four(p),
+            ShadowMinCaster => env.shadow_min_caster = self.four(p),
+            ShadowZoneRefresh => env.shadow_zone_refresh = self.four(p).map(|n| n.round() as u32),
             SkyColor => env.zenith = self.vec(SkyColor),
             HorizonColor => env.horizon = self.vec(HorizonColor),
             GroundColor => env.ground_bounce = self.vec(GroundColor),

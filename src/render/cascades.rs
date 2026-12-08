@@ -65,6 +65,12 @@ pub struct Cascade {
     pub radius: f32,
     pub low: f32,
     pub high: f32,
+    /// Texels along each side of its map (`shadow-resolution` times its `shadow-zone-scale`).
+    pub size: usize,
+    /// The smallest caster it draws, in metres across (`shadow-min-caster`; 0: all).
+    pub min_caster: f32,
+    /// Its map is drawn again every this many world steps (`shadow-zone-refresh`; 1: every frame).
+    pub refresh: u32,
 }
 
 /// Every zone of one camera's view.
@@ -79,7 +85,7 @@ pub struct Zones {
     /// Shadows fade out from `fade_from` and are gone at `distance` (view depths).
     pub fade_from: f32,
     pub distance: f32,
-    /// Texels along each side of each map.
+    /// Texels along each side of the largest map.
     pub size: usize,
     /// World to the sun's view: x and y across, z towards the sun (no move).
     pub sun_view: Mat4,
@@ -101,13 +107,16 @@ const EMPTY: Cascade = Cascade {
     radius: 0.0,
     low: 0.0,
     high: 0.0,
+    size: 0,
+    min_caster: 0.0,
+    refresh: 1,
 };
 
 impl Zones {
     /// The zones of `camera`'s view of a picture `aspect` wide (width / height) under `env`'s sun.
     pub fn plan(env: &Environment, camera: &Camera, aspect: f32) -> Zones {
         let count = env.shadow_cascades.clamp(1, MAX_CASCADES);
-        let size = env.shadow_resolution.max(16);
+        let base = env.shadow_resolution.max(16);
         let near = camera.near.max(0.01);
         let distance = env.shadow_distance.min(camera.far).max(near * 1.01);
         let splits = splits(near, distance, count, env.shadow_split.clamp(0.0, 1.0));
@@ -122,22 +131,23 @@ impl Zones {
             let end = splits[i + 1];
             let blend_from = if i + 1 < count { end - BAND * (end - splits[i]) } else { end };
             let (depth, sphere) = lens.sphere(start, end);
+            let scale = env.shadow_zone_scale[i].clamp(0.0, 1.0);
+            let size = if scale < 1.0 { ((base as f32 * scale).round() as usize).max(16) } else { base };
             *c = fit(env, sun_view, eye + forward * depth, sphere, size);
-            (c.blend_from, c.end) = (blend_from, end);
+            (c.blend_from, c.end, c.size) = (blend_from, end, size);
+            c.min_caster = env.shadow_min_caster[i].max(0.0) * c.texel;
+            c.refresh = env.shadow_zone_refresh[i].max(1);
             // The first zone is read from the eye on (nothing nearer than `near` shows anyway).
+            // A map kept for later steps serves other views, so it keeps every caster that reaches it.
             let from = if i == 0 { 0.0 } else { start };
-            slices[i] = Slice::new(camera, aspect, (from, end), env.sun_dir, c);
+            if c.refresh == 1 {
+                slices[i] = Slice::new(camera, aspect, (from, end), env.sun_dir, c);
+            }
             start = blend_from;
         }
         let fade_from = distance * (1.0 - env.shadow_fade.clamp(0.0, 1.0));
+        let size = cascades[..count].iter().map(|c| c.size).max().unwrap_or(base);
         Zones { cascades, count, eye, forward, fade_from, distance, size, sun_view, sun: env.sun_dir, slices }
-    }
-
-    /// Whether a caster inside the sphere (`center`, `radius`) goes into
-    /// zone `i`'s map: it reaches the map and can shade a point the camera
-    /// sees in the zone (`casters`). Both renderers draw exactly these.
-    pub fn casts(&self, i: usize, center: Vec3, radius: f32) -> bool {
-        self.touches(i, center, radius) && self.slices[i].reaches(self.sun, center, radius)
     }
 
     /// A world point's depth along the camera's view.
@@ -171,18 +181,6 @@ impl Zones {
         } else {
             lit
         }
-    }
-
-    /// Whether a sphere (centre, radius) reaches into zone `i`'s map at all;
-    /// the rest would be clipped away ([`Zones::casts`] also needs this).
-    pub fn touches(&self, i: usize, center: Vec3, radius: f32) -> bool {
-        let c = &self.cascades[i];
-        let q = self.sun_view.transform_point(center);
-        let reach = c.radius + radius * 1.001 + 1e-3;
-        (q.x - c.center[0]).abs() <= reach
-            && (q.y - c.center[1]).abs() <= reach
-            && q.z >= c.low - radius - 1e-3
-            && q.z <= c.high + radius + 1e-3
     }
 }
 
@@ -276,6 +274,7 @@ fn fit(env: &Environment, sun_view: Mat4, center: Vec3, sphere: f32, size: usize
         radius,
         low,
         high,
+        ..EMPTY
     }
 }
 

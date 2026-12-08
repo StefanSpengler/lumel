@@ -82,6 +82,21 @@ fn the_sun_angle_is_where_a_camera_with_that_yaw_and_pitch_looks() {
 }
 
 #[test]
+fn zone_lines_set_each_zone_and_the_step_follows_the_world() {
+    let mut game =
+        world("shadow-zone-scale 1 0.5 0.25 0.125\nshadow-min-caster 0 1 2 3.5\nshadow-zone-refresh 1 2 2.6 60\n");
+    let env = game.scene().env;
+    assert_eq!(env.shadow_zone_scale, [1.0, 0.5, 0.25, 0.125]);
+    assert_eq!(env.shadow_min_caster, [0.0, 1.0, 2.0, 3.5]);
+    assert_eq!(env.shadow_zone_refresh, [1, 2, 3, 60], "whole steps");
+    // They blend like the other shadow lines, and the environment carries the world's step.
+    run(&mut game, "set scene shadow-zone-scale 1 1 1 1 1");
+    steps(&mut game, 30);
+    assert_eq!(game.scene().env.shadow_zone_scale, [1.0, 0.75, 0.625, 0.5625], "half way at 0.5 s");
+    assert_eq!(game.scene().env.step, 30);
+}
+
+#[test]
 fn shadow_lines_set_the_zones_and_whole_number_ones_round() {
     let mut game = world(
         "shadow-distance 80\nshadow-cascades 2.6\nshadow-split 1\nshadow-fade 0\nshadow-softness 0.2\n\

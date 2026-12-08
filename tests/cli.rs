@@ -737,7 +737,7 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     assert!(stdout.contains(r#""lights":{"in_view":5,"left_out":0,"full_clusters":0}"#), "{stdout}");
     let reach = r#""lights":[{"name":"cart lamp","light":0.09},{"name":"beacon","light":0.70},{"name":"hall light","light":1.05}]"#;
     assert!(stdout.contains(reach), "the floor in the doorway's light is reached by three lights: {stdout}");
-    let props = r#""scene_properties":{"sun":"off","sun-angle":"-131.11209 40.341747","sun-color":"1 0.9 0.76","sun-brightness":"1.6","sun-shadows":"on","shadow-distance":"150","shadow-cascades":"4","shadow-split":"0.5","shadow-fade":"0.1","shadow-softness":"0.05","shadow-resolution":"2048","ambient-color":"0.7 0.8 1","ambient-brightness":"0.25","sky-color":"0.06 0.16 0.5","horizon-color":"0.45 0.56 0.74","ground-color":"0.24 0.2 0.16","fog-density":"0"}"#;
+    let props = r#""scene_properties":{"sun":"off","sun-angle":"-131.11209 40.341747","sun-color":"1 0.9 0.76","sun-brightness":"1.6","sun-shadows":"on","shadow-distance":"150","shadow-cascades":"4","shadow-split":"0.5","shadow-fade":"0.1","shadow-softness":"0.05","shadow-resolution":"2048","shadow-zone-scale":"1 1 1 1","shadow-min-caster":"0 0 0 0","shadow-zone-refresh":"1 1 1 1","ambient-color":"0.7 0.8 1","ambient-brightness":"0.25","sky-color":"0.06 0.16 0.5","horizon-color":"0.45 0.56 0.74","ground-color":"0.24 0.2 0.16","fog-density":"0"}"#;
     assert!(stdout.contains(props), "inspect lists the scene's properties, defaults too: {stdout}");
     // In front of the hall wall: the hall light is in range but the wall shadows it.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);

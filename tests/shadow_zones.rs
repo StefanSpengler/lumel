@@ -1,0 +1,97 @@
+//! The opt-in shadow zone settings (`shadow-zone-scale`, `shadow-min-caster`,
+//! `shadow-zone-refresh`): the card draws them as the CPU does frame after
+//! frame, a run of steps gives the same pixels every time, and each one
+//! changes the picture only when it is set.
+
+use lumel::demo::World;
+use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::Scene;
+
+const W: usize = 320;
+const H: usize = 180;
+const STRESS: World = World::Stress { objects: 1_500 };
+
+fn settings() -> RenderSettings {
+    RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false }
+}
+
+/// The stress world with every zone setting on.
+fn tuned() -> Scene {
+    let mut scene = STRESS.build(None);
+    scene.env.shadow_zone_scale = [1.0, 0.75, 0.5, 0.25];
+    scene.env.shadow_min_caster = [0.0, 1.0, 2.0, 4.0];
+    scene.env.shadow_zone_refresh = [1, 2, 3, 4];
+    scene
+}
+
+/// Steps 1 to 9, the camera creeping round the orbit and the world moving
+/// with the step: the pictures, each after its step.
+fn run(scene: &mut Scene, mut draw: impl FnMut(&Scene, f32) -> Vec<u32>) -> Vec<Vec<u32>> {
+    (1..10u64)
+        .map(|step| {
+            scene.env.step = step;
+            draw(scene, step as f32 / 60.0)
+        })
+        .collect()
+}
+
+fn cpu_run(scene: &mut Scene) -> Vec<Vec<u32>> {
+    let mut r = Renderer::with_settings(W, H, settings());
+    run(scene, |scene, time| {
+        r.render(scene, &STRESS.orbit_camera(2.0 + time * 0.05), time);
+        r.pixels().to_vec()
+    })
+}
+
+#[test]
+fn a_run_of_steps_gives_the_same_pixels_every_time_and_each_setting_shows() {
+    let first = cpu_run(&mut tuned());
+    assert!(first == cpu_run(&mut tuned()), "the same steps, other pixels");
+    let plain = cpu_run(&mut STRESS.build(None));
+    for (k, scene) in [0, 1, 2].map(|k| {
+        let mut scene = STRESS.build(None);
+        match k {
+            0 => scene.env.shadow_zone_scale = [0.25; 4],
+            1 => scene.env.shadow_min_caster = [16.0; 4],
+            _ => scene.env.shadow_zone_refresh = [4; 4],
+        }
+        (k, scene)
+    }) {
+        let mut scene = scene;
+        let pictures = cpu_run(&mut scene);
+        // Refresh keeps the first frame's maps on later steps; the others change every frame.
+        let changed = pictures.iter().zip(&plain).filter(|(a, b)| a != b).count();
+        assert!(changed > 0, "setting {k} changed no picture");
+        if k == 2 {
+            assert!(pictures[0] == plain[0], "step 1 draws every zone");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_card_draws_the_zone_settings_as_the_cpu_does_step_after_step() {
+    use lumel::compare::compare;
+    use lumel::gpu::{GpuOptions, GpuRenderer};
+    let cpu = cpu_run(&mut tuned());
+    for software in [false, true] {
+        let mut gpu = GpuRenderer::headless(W, H, settings(), GpuOptions { software, debug: false }).expect("a device");
+        let card = run(&mut tuned(), |scene, time| {
+            gpu.render(scene, &STRESS.orbit_camera(2.0 + time * 0.05), time).expect("the frame draws");
+            gpu.pixels().expect("the pixels read back")
+        });
+        for (step, (a, b)) in cpu.iter().zip(&card).enumerate() {
+            let d = compare(a, b, W, 3);
+            let share = d.different as f64 / (W * H) as f64;
+            // The same bounds as tests/gpu.rs: edges the two round differently.
+            assert!(
+                share <= 0.005 && d.mean <= 0.5,
+                "{} step {}: {} differ, mean {}",
+                gpu.adapter(),
+                step + 1,
+                d.different,
+                d.mean
+            );
+        }
+    }
+}

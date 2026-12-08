@@ -5,13 +5,15 @@
 //!
 //! A zone draws only the casters that can shade a point the camera sees in
 //! it (`Zones::casts`, `casters`), which changes no lookup, so this only
-//! saves time. Maps are kept between frames and made again only when
-//! `shadow-resolution` changes.
+//! saves time. Maps are kept between frames and made again only when a
+//! zone's size changes; a zone with `shadow-zone-refresh` above 1 keeps
+//! its drawn map for later steps (`zone_keep`).
 
 use super::cascades::Zones;
 use super::casters::sphere;
 use super::lanes::{Vec3x4, F4};
 use super::shadow::ShadowMap;
+use super::zone_keep::Kept;
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
 use crate::scene::Scene;
@@ -22,13 +24,16 @@ pub struct SunShadows {
     /// Per object, its bounding sphere this frame (centre, radius), or a
     /// negative radius when it casts no shadow.
     spheres: Vec<(Vec3, f32)>,
+    /// What each zone's map was drawn as, for zones that keep it (`zone_keep`).
+    kept: Kept,
 }
 
 impl Default for SunShadows {
     fn default() -> Self {
         let none = Zones::plan(&Default::default(), &Camera::new(Vec3::ZERO), 1.0);
         // Nothing is drawn yet: every point is past the distance, so lit.
-        SunShadows { maps: Vec::new(), zones: Zones { distance: f32::NEG_INFINITY, ..none }, spheres: Vec::new() }
+        let zones = Zones { distance: f32::NEG_INFINITY, ..none };
+        SunShadows { maps: Vec::new(), zones, spheres: Vec::new(), kept: Kept::default() }
     }
 }
 
@@ -57,18 +62,23 @@ impl SunShadows {
         threads: usize,
         keeps: impl Fn(&Zones, usize, Vec3, f32) -> bool,
     ) {
-        self.zones = Zones::plan(&scene.env, camera, aspect);
-        let (count, size) = (self.zones.count, self.zones.size);
-        if self.maps.first().is_some_and(|m| m.size() != size) {
-            self.maps.clear();
+        let mut zones = Zones::plan(&scene.env, camera, aspect);
+        let count = zones.count;
+        self.maps.truncate(count);
+        for (i, c) in zones.cascades[..count].iter().enumerate() {
+            if !matches!(self.maps.get(i), Some(m) if m.size() == c.size) {
+                // A new map holds nothing: no zone is kept from before it.
+                self.kept.forget();
+                self.maps.truncate(i);
+                self.maps.push(ShadowMap::new(c.size));
+            }
         }
-        while self.maps.len() < count {
-            self.maps.push(ShadowMap::new(size));
-        }
+        let redraw = self.kept.plan(&mut zones, scene.env.step);
+        self.zones = zones;
         self.spheres.clear();
         self.spheres.extend((0..scene.objects.len()).map(|i| sphere(scene, i, time).unwrap_or((Vec3::ZERO, -1.0))));
         let (zones, spheres) = (&self.zones, &self.spheres);
-        for (i, map) in self.maps.iter_mut().take(count).enumerate() {
+        for (i, map) in self.maps.iter_mut().enumerate().filter(|(i, _)| redraw[*i]) {
             let reaches = |o: usize| spheres[o].1 >= 0.0 && keeps(zones, i, spheres[o].0, spheres[o].1);
             let add = |g: &mut super::geometry::TriangleList| g.add_where(scene, models, reaches);
             map.draw(zones.cascades[i].light_vp, threads, add, |o| scene.objects[o].shadow_cells());
@@ -78,6 +88,12 @@ impl SunShadows {
     /// The zones last drawn.
     pub fn zones(&self) -> &Zones {
         &self.zones
+    }
+
+    /// Forgets the maps kept for later steps: the next build draws every
+    /// zone (another camera's zones are about to be drawn).
+    pub fn forget(&mut self) {
+        self.kept.forget();
     }
 
     /// Every texel of every zone's map, as bits.

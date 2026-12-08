@@ -83,6 +83,29 @@ fn picking_blends_into_the_next_zone_and_fades_at_the_distance() {
 }
 
 #[test]
+fn each_zone_takes_its_share_of_the_resolution_its_smallest_caster_and_its_refresh() {
+    let plain = zones(&Camera::new(Vec3::ZERO));
+    assert!(plain.cascades.iter().all(|c| c.size == 2048 && c.min_caster == 0.0 && c.refresh == 1));
+    let env = Environment {
+        shadow_zone_scale: [1.0, 0.5, 0.3, 0.125],
+        shadow_min_caster: [0.0, 2.0, 0.0, 4.0],
+        shadow_zone_refresh: [1, 1, 1, 3],
+        ..Environment::default()
+    };
+    let z = Zones::plan(&env, &Camera::new(Vec3::ZERO), 16.0 / 9.0);
+    assert_eq!((z.cascades.map(|c| c.size), z.size), ([2048, 1024, 614, 256], 2048));
+    let c = z.cascades[1];
+    assert!((c.min_caster - 2.0 * c.texel).abs() < 1e-6 && c.texel > plain.cascades[1].texel * 1.9);
+    // Straight ahead in zone 1: a caster narrower than two of its texels casts nothing there.
+    let p = Vec3::new(0.0, 0.0, -(z.cascades[0].end + c.blend_from) * 0.5);
+    assert!(z.casts(1, p, c.texel * 1.01) && !z.casts(1, p, c.texel * 0.99));
+    assert!(plain.casts(1, p, c.texel * 0.01), "without the setting it casts");
+    // A zone that keeps its map for later steps culls only against its map.
+    assert_eq!(z.slices[3], crate::render::casters::EVERYWHERE);
+    assert_ne!(z.slices[2], crate::render::casters::EVERYWHERE);
+}
+
+#[test]
 fn softness_stays_in_metres_until_a_zone_reaches_its_limits() {
     let env = Environment { shadow_softness: 0.2, ..Environment::default() };
     let z = Zones::plan(&env, &Camera::new(Vec3::ZERO), 16.0 / 9.0);

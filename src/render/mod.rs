@@ -9,10 +9,11 @@
 //!    shadowed spots whose view changed, and per camera `clusters` lists
 //!    which of them each part of its view shades (`shading` adds them up)
 //! 3. per camera, if shadows are on, the sun's zones (`cascades` plans
-//!    them, `sun_shadows` draws them): each zone's view becomes a
-//!    `TriangleList`, filled depth-only into its `shadow` map, one band per
-//!    task. Then `geometry`: the camera's `TriangleList`. Clipping, culling and
-//!    projection happen once here, not per band
+//!    them, `casters` picks what each draws, `sun_shadows` draws them):
+//!    each zone's view becomes a depth-only `TriangleList`, filled into its
+//!    `shadow` map, one band per task. Then `geometry`: the camera's
+//!    `TriangleList`. Clipping, culling and projection happen once here, not
+//!    per band, in runs on every thread joined in draw order
 //! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
 //!    (`parallel`, `target`): clear depth, `raster::fill_quads` every
 //!    triangle of that band with `surface::albedo4` and `shading::shade4`,
@@ -93,6 +94,11 @@
 //!   `cascades_tests.rs`
 //! - `sun_shadows.rs`: SunShadows: a map per zone, the lookup that picks,
 //!   blends and fades (four lanes)
+//! - `casters.rs`: which casters each zone draws (Zones::casts: its slice of
+//!   the view, padded; shadow-min-caster), the caster sphere both renderers
+//!   use; `casters_tests.rs`: culled against unculled, every lookup
+//! - `zone_keep.rs`: Kept: zones that keep their map for later steps
+//!   (shadow-zone-refresh), by step number
 //! - `shadow.rs`: ShadowMap: depth from a light, soft lookup (four lanes),
 //!   the widened lookup; clears only the columns the last build drew into;
 //!   `shadow_tests.rs`
@@ -179,6 +185,7 @@ pub(crate) mod surface;
 pub(crate) mod target;
 pub(crate) mod tone;
 pub(crate) mod translucent;
+pub(crate) mod zone_keep;
 
 pub use debug::View;
 pub use film::{Auto, Curve, Film};
@@ -505,6 +512,7 @@ impl Renderer {
         let [x, y, width, height] = area.unwrap_or([0, 0, 1, 1]);
         let camera = &pane.camera;
         let shadow = if self.sun_shadows(scene) {
+            self.sun.forget(); // the report reads this pane's zones as drawn now
             self.sun.build(scene, &models, (camera, width as f32 / height as f32), time, threads);
             Some(&self.sun)
         } else {

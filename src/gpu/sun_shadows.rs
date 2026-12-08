@@ -1,12 +1,16 @@
 //! The sun's shadow zones on the card: one depth texture array with a
-//! slice per zone (`render::cascades::MAX_CASCADES`), made again when
-//! `shadow-resolution` changes, and the `Sun` constant buffer (b5) with
-//! each zone's matrix and numbers exactly as `cascades::Zones::plan` worked
-//! them out. The scene shaders read the slices at t0 (`shadow_lit` in
-//! `shaders.hlsl`, the CPU's `render::sun_shadows`).
+//! slice per zone (`render::cascades::MAX_CASCADES`), as big as the largest
+//! zone's map and made again when that changes, and the `Sun` constant
+//! buffer (b5) with each zone's matrix and numbers exactly as
+//! `cascades::Zones::plan` worked them out. A zone with a smaller map
+//! (`shadow-zone-scale`) draws into the top-left corner of its slice and
+//! lookups stay inside it. The scene shaders read the slices at t0
+//! (`shadow_lit` in `shaders.hlsl`, the CPU's `render::sun_shadows`).
 //!
 //! Each pane plans its own zones (they follow its camera), so each pane
-//! draws the slices again before its scene pass.
+//! draws the slices again before its scene pass; with one pane, a zone with
+//! `shadow-zone-refresh` above 1 keeps its slice between frames as the CPU
+//! keeps its map (`render::zone_keep`).
 
 use super::constants::{bytes_of, flat};
 use crate::render::cascades::{Zones, MAX_CASCADES};
@@ -23,9 +27,9 @@ struct SunConstants {
     /// Per zone: where it ends, where the next starts blending in, the
     /// normal offset and the depth bias.
     zone: [[f32; 4]; MAX_CASCADES],
-    /// Per zone: texels its filter is widened by, then unused.
+    /// Per zone: texels its filter is widened by, texels along its map's side, then unused.
     widen: [[f32; 4]; MAX_CASCADES],
-    /// Where the fade starts, the distance, how many zones, the map size.
+    /// Where the fade starts, the distance, how many zones, the array's size.
     fade: [f32; 4],
 }
 
@@ -35,7 +39,7 @@ impl SunConstants {
         SunConstants {
             light_vp: std::array::from_fn(|i| flat(&c[i].light_vp)),
             zone: std::array::from_fn(|i| [c[i].end, c[i].blend_from, c[i].normal_offset, c[i].bias]),
-            widen: std::array::from_fn(|i| [c[i].widen, 0.0, 0.0, 0.0]),
+            widen: std::array::from_fn(|i| [c[i].widen, c[i].size as f32, 0.0, 0.0]),
             fade: [z.fade_from, z.distance, z.count as f32, z.size as f32],
         }
     }
