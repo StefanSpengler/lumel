@@ -49,7 +49,7 @@ fn each_zone_holds_its_whole_slice_and_the_band_before_it() {
 }
 
 #[test]
-fn moving_the_camera_moves_each_map_by_whole_texels_and_turning_keeps_its_size() {
+fn moving_the_camera_moves_each_map_by_whole_blocks_and_turning_keeps_its_size() {
     let base = zones(&Camera::new(Vec3::new(0.0, 2.0, 0.0)));
     for step in 1..40 {
         let mut camera = Camera::new(Vec3::new(step as f32 * 0.173, 2.0, step as f32 * -0.091));
@@ -58,8 +58,8 @@ fn moving_the_camera_moves_each_map_by_whole_texels_and_turning_keeps_its_size()
         for (a, b) in base.cascades.iter().zip(&z.cascades) {
             assert_eq!(a.radius, b.radius, "the size depends only on the lens");
             for k in 0..2 {
-                let texels = (b.center[k] - a.center[k]) / a.texel;
-                assert!((texels - texels.round()).abs() < 1e-3, "moved {texels} texels");
+                let blocks = (b.center[k] - a.center[k]) / (a.texel * BOX);
+                assert!((blocks - blocks.round()).abs() < 1e-3, "moved {blocks} 3x3 blocks");
             }
         }
     }

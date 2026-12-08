@@ -10,8 +10,9 @@
 //!   (`shadow-split` blends even and logarithmic), never on what is in view.
 //! - Each zone covers the bounding sphere of its slice, whose size depends
 //!   only on the lens, so a turn changes nothing about a zone's scale.
-//! - The sphere's centre is snapped to whole texels of the sun's fixed grid:
-//!   moving the camera shifts a map by whole texels, never by a fraction.
+//! - The sphere's centre is snapped to whole 3x3 blocks of texels of the
+//!   sun's fixed grid: moving the camera shifts a map by whole texels, never
+//!   by a fraction, and lighter shadows' 3x3 pattern stays on the world.
 //!
 //! Lookups (`sun_shadows`, `shadow_lit` in `shaders.hlsl`): a point's
 //! depth along the camera's view picks its zone ([`Zones::pick`]); in the
@@ -232,16 +233,18 @@ fn widen(softness: f32, texel: f32) -> f32 {
 /// The zone holding the sphere at `center` (world) with `sphere` radius.
 fn fit(env: &Environment, sun_view: Mat4, center: Vec3, sphere: f32, size: usize) -> Cascade {
     let res = size as f32;
-    // Room for the filter, the normal offset and the snap (up to a texel each way).
+    // Room for the filter, the normal offset and the snap (up to 1.5 texels each way).
     let rough = 2.0 * sphere / res;
     let width = (BOX + widen(env.shadow_softness, rough)) * rough;
-    let radius = sphere + width * (0.5 + NORMAL_OFFSET) + 2.0 * rough;
+    let radius = sphere + width * (0.5 + NORMAL_OFFSET) + 3.0 * rough;
     let texel = 2.0 * radius / res;
     let widen = widen(env.shadow_softness, texel);
     let width = (BOX + widen) * texel;
-    // Snapped to the sun's texel grid, which never moves.
-    let q = sun_view.transform_point(center);
-    let (x, y) = ((q.x / texel).round() * texel, (q.y / texel).round() * texel);
+    // Snapped to the sun's grid of whole 3x3 blocks, which never moves: by
+    // whole texels so edges don't crawl, by whole blocks so a lighter
+    // shadow's pattern (`translucent::covers`, by map texel) stays on the world.
+    let (q, block) = (sun_view.transform_point(center), BOX * texel);
+    let (x, y) = ((q.x / block).round() * block, (q.y / block).round() * block);
     // Casters up to the shadow distance towards the sun still reach it.
     let (low, high) = (q.z - radius, q.z + radius + env.shadow_distance);
     let projection = Mat4::orthographic(x - radius, x + radius, y - radius, y + radius, -high, -low);

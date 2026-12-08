@@ -17,7 +17,9 @@ const H: usize = 180;
 const TIME: f32 = 1.0;
 
 /// Scene lines put above the demo world's objects, each a look both renderers must agree on.
-const LOOKS: [&str; 4] = [
+const LOOKS: [&str; 5] = [
+    // Softer edges: the near zones widen their filter (`zone_lit`'s second half).
+    "shadow-softness 0.3\nshadow-split 0.8\n",
     "sun-angle 70 9\nsun-color 1 0.6 0.35\nsun-brightness 1.2\nambient-brightness 0.6\n",
     "sun-angle -30 25\nsun-brightness 0.15\nambient-color 0.4 0.5 1\nambient-brightness 0.3\nsky-color 0.1 0.05 0.2\n\
      horizon-color 0.6 0.4 0.3\nground-color 0.05 0.1 0.05\nfog-density 0.04\n",

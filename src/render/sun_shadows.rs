@@ -146,9 +146,17 @@ mod tests {
     #[test]
     fn a_shadow_on_still_ground_stays_put_while_the_camera_moves_and_turns() {
         // Points along the edges of the near boxes' shadows: a map that moved
-        // by part of a texel would change how much of each is lit (shimmer).
+        // by part of a texel would change how much of each is lit (shimmer),
+        // and so would a lighter shadow's 3x3 pattern sliding against the world.
+        for opacity in [1.0, 0.5, 1.0 / 3.0] {
+            stays_put(opacity);
+        }
+    }
+
+    fn stays_put(opacity: f32) {
         let (mut scene, models, _) = row_of_boxes();
         scene.env.sun_dir = Vec3::new(0.3, 1.0, 0.2).normalize();
+        scene.objects.iter_mut().for_each(|o| o.shadow_opacity = opacity);
         let points: Vec<Vec3> = (0..1000)
             .map(|k| Vec3::new(-1.6 + (k % 40) as f32 * 0.0801, 0.0, -2.3 - (k / 40) as f32 * 0.131))
             .collect();
@@ -167,7 +175,7 @@ mod tests {
                 let lit = sun.sample(*p, Vec3::UP);
                 match seen {
                     Some((was_zone, was)) if *was_zone == zone => {
-                        assert!((lit - *was).abs() < 1e-3, "step {step}: {p:?} went {was} -> {lit}");
+                        assert!((lit - *was).abs() < 1e-3, "{opacity}, step {step}: {p:?} went {was} -> {lit}");
                         compared += 1;
                     }
                     _ => *seen = Some((zone, lit)),
