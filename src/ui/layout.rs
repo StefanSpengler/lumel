@@ -285,9 +285,12 @@ impl Pass<'_> {
         (w, ph.or(node.height).unwrap_or(padded.1).max(node.min[1]))
     }
 
-    /// Whether `i` shows at this picture width (`show-width`).
+    /// Whether `i` shows at this picture width (`show-width`), and as a
+    /// repeat's row, whether its list has that many items now.
     fn shown(&self, i: usize) -> bool {
-        self.nodes[i].show_width.map_or(true, |[lo, hi]| (lo..=hi).contains(&self.picture_width))
+        let node = self.nodes[i];
+        node.show_width.map_or(true, |[lo, hi]| (lo..=hi).contains(&self.picture_width))
+            && node.row.as_ref().map_or(true, |(list, k)| super::repeat::count(self.values, list) >= *k)
     }
 
     /// The children of `i` that show.

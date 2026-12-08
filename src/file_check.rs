@@ -240,12 +240,26 @@ fn named_value_problems(
 ) -> Vec<Problem> {
     let mut found = Vec::new();
     for (line, (_, file)) in lines.iter().zip(files) {
+        // Rows of a `repeat` read `{item}` and `{index}`.
+        let repeats: Vec<String> = file
+            .elements
+            .iter()
+            .filter(|e| e.props.iter().any(|p| matches!(p.value, ui::Prop::Repeat(..))))
+            .map(|e| format!("{}/", e.path))
+            .collect();
         for element in &file.elements {
+            let in_row = repeats.iter().any(|r| element.path.starts_with(r));
             for prop in &element.props {
                 let ui::Prop::Label(text) = &prop.value else { continue };
                 for name in text.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(n, _)| n)) {
-                    // `{U+HEX}` is a character, not a value (the UI file's own check reads it).
-                    if ui::VALUES.contains(&name) || name.starts_with("U+") || set.iter().any(|s| s == name) {
+                    // `{U+HEX}` is a character, not a value (the UI file's own check reads it);
+                    // `{LIST.K}` is an item of the list value LIST.
+                    let list = name.split_once('.').map_or(name, |(list, _)| list);
+                    if ui::VALUES.contains(&name)
+                        || name.starts_with("U+")
+                        || set.iter().any(|s| s == list)
+                        || (in_row && (name == "item" || name == "index"))
+                    {
                         continue;
                     }
                     let what = format!("{{{name}}} is not a UI value and no script of this scene sets it");
@@ -289,5 +303,19 @@ mod tests {
         let names: Vec<&str> = problems.iter().map(|p| p.what.as_str()).collect();
         assert_eq!(names.len(), 1, "only {{crates}}: {names:?}");
         assert!(names[0].contains("{crates}"));
+    }
+
+    #[test]
+    fn a_repeat_row_reads_its_item_and_index_and_a_list_its_items() {
+        let text =
+            "lumel ui 1\nscreen s\npanel s/list\n  repeat crates\ntext s/list/name\n  label \"{index} {item}\"\n\
+                    text s/first\n  label \"{crates.1} {item}\"\n";
+        let (file, problems) = ui::parse(text);
+        assert!(problems.iter().all(|p| p.kind == "no_font"), "{problems:?}");
+        let line = scene_file::Placed { line: 3, notes: Default::default(), value: "t.ui".to_string() };
+        let problems = named_value_problems(&[&line], &[("t.ui".into(), file)], &["crates".to_string()]);
+        let names: Vec<&str> = problems.iter().map(|p| p.what.as_str()).collect();
+        assert_eq!(names.len(), 1, "only {{item}} outside a row: {names:?}");
+        assert!(names[0].contains("{item}"));
     }
 }

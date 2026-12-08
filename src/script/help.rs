@@ -145,7 +145,9 @@ pub const BUILTIN_HELP: Section = Section {
         line(
             "set_value",
             "set_value(NAME, VALUE)",
-            "a named game value (number, text or bool): UI labels show it as {NAME}; it outlives a reload",
+            "a named game value (number, text, bool, or a list of those and objects, copied as it is now): UI labels \
+             show it as {NAME} (a list: its count, items as {NAME.1}..., a UI repeat draws one row each); it \
+             outlives a reload",
             "set_value(\"coins\", 3)",
         ),
         line("value", "value(NAME) -> VALUE", "a named game value, or nil if never set", "print(value(\"coins\"))"),

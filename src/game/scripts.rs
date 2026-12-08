@@ -33,7 +33,7 @@
 
 use super::rules::{EventKind, WorldEvent};
 use super::schema::SCHEMA;
-use super::script_host::{sid, World};
+use super::script_host::{gid, sid, World};
 use super::{Event, Game, ObjectId};
 use crate::script::Schema;
 use crate::script::{Program, Script, Value};
@@ -44,6 +44,8 @@ use std::rc::Rc;
 pub const DEFAULT_BUDGET: u64 = 200_000;
 /// Log lines and errors the game keeps (the oldest go first).
 pub const KEPT_LINES: usize = 1000;
+/// The most items a list value holds (a UI `repeat` shows at most this many).
+pub const MAX_LIST: usize = 500;
 
 /// One script file of the scene.
 struct File {
@@ -344,9 +346,25 @@ impl Game {
         if !ok {
             return Err(format!("'{name}' is not a value name (letters, digits and _, at most 64)"));
         }
-        if !matches!(value, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {
-            return Err(format!("a value is a number, text or bool, not a {}", value.ty().name()));
-        }
+        let flat = |v: &Value| matches!(v, Value::Num(_) | Value::Str(_) | Value::Bool(_));
+        // A list is copied as it is now: changing the script's list later doesn't change the value.
+        let value = match value {
+            Value::List(list) => {
+                let items = list.0.borrow();
+                if items.len() > MAX_LIST {
+                    return Err(format!("a list value holds at most {MAX_LIST} items, not {}", items.len()));
+                }
+                if let Some(bad) = items.iter().find(|v| !flat(v) && !matches!(v, Value::Obj(_))) {
+                    return Err(format!(
+                        "a list value holds numbers, texts, bools and objects, not a {}",
+                        bad.ty().name()
+                    ));
+                }
+                Value::list(items.clone())
+            }
+            v if flat(&v) => v,
+            v => return Err(format!("a value is a number, text, bool or list, not a {}", v.ty().name())),
+        };
         match self.values.binary_search_by(|v| v.0.as_str().cmp(name)) {
             Ok(i) => self.values[i].1 = value,
             Err(_) if self.values.len() >= 1000 => return Err("a game keeps at most 1000 named values".into()),
@@ -362,14 +380,27 @@ impl Game {
     }
 
     /// Every named value as UI labels show it (numbers as `print` writes
-    /// them), sorted by name.
+    /// them, objects by name), by name; a list as its item count, then
+    /// `NAME.1`, `NAME.2`... for its items (what a UI `repeat` reads).
     pub fn value_texts(&self) -> Vec<(String, String)> {
         let show = |v: &Value| {
             let mut out = String::new();
-            crate::script::value::show(v, &mut |_| String::new(), &[], &mut out);
+            let mut name = |id| self.get(gid(id)).map_or(String::new(), |t| t.name.clone());
+            crate::script::value::show(v, &mut name, &[], &mut out);
             out
         };
-        self.values.iter().map(|(n, v)| (n.clone(), show(v))).collect()
+        let mut out = Vec::with_capacity(self.values.len());
+        for (n, v) in &self.values {
+            match v {
+                Value::List(list) => {
+                    let items = list.0.borrow();
+                    out.push((n.clone(), items.len().to_string()));
+                    out.extend(items.iter().enumerate().map(|(k, item)| (format!("{n}.{}", k + 1), show(item))));
+                }
+                v => out.push((n.clone(), show(v))),
+            }
+        }
+        out
     }
 
     /// What the scripts printed and every script or rule error so far.

@@ -169,6 +169,18 @@ pub(super) fn prop(keyword: &str, args: &[&str], quoted: Option<&str>) -> Option
     let state = State::ALL.into_iter().find(|s| s.name() == keyword);
     let on_off = |w: &str| w.eq_ignore_ascii_case("on") || w.eq_ignore_ascii_case("off");
     Some(match (state, keyword, args) {
+        // `selected {picked} = 3`: on while the two read the same (as numbers if both are).
+        (Some(State::Selected | State::Disabled), _, [a, "=", b]) => {
+            if a.contains('{') || b.contains('{') {
+                live(keyword, args)
+            } else {
+                let same = match (a.parse::<f64>(), b.parse::<f64>()) {
+                    (Ok(x), Ok(y)) => x == y,
+                    _ => a == b,
+                };
+                Ok(if keyword == "selected" { Prop::Selected(same) } else { Prop::Disabled(same) })
+            }
+        }
         (Some(State::Selected | State::Disabled), _, [w]) if on_off(w) || w.starts_with('{') => {
             if w.starts_with('{') {
                 live(keyword, args)

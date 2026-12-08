@@ -106,6 +106,10 @@ pub struct Node {
     pub scrollbar: [f32; 4],
     /// A screen's `pin`: the scene object and the offset in metres.
     pub pin: Option<(String, [f32; 3])>,
+    /// A panel's `repeat`: the list value and how many rows; a row's first
+    /// element: the list and its number from 1 (`repeat.rs`).
+    pub repeat: Option<(String, u16)>,
+    pub row: Option<(String, usize)>,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -139,6 +143,7 @@ impl Ui {
     pub fn build(files: &[(String, UiFile)]) -> Ui {
         let mut ui = Ui { files: files.iter().map(|(p, _)| p.clone()).collect(), ..Ui::default() };
         for (number, (path, file)) in files.iter().enumerate() {
+            let file = &*super::repeat::expand(file);
             let dir = super::dir(path).to_path_buf();
             ui.sounds.extend(file.sounds.iter().map(|c| (number, c.value.clone())));
             let first_font = ui.fonts.len();
@@ -267,6 +272,8 @@ impl Ui {
                         .collect(),
                     layer: get(&|p| if let Prop::Layer(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
                     pin: e.get(|p| if let Prop::Pin(n, o) = p { Some((n.clone(), *o)) } else { None }),
+                    repeat: e.get(|p| if let Prop::Repeat(n, k) = p { Some((n.clone(), *k)) } else { None }),
+                    row: super::repeat::row_of(up.and_then(|n| n.repeat.as_ref()), &e.path),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,

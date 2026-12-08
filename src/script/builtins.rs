@@ -261,10 +261,10 @@ pub const BUILTINS: [Builtin; 59] = [
         params: "sa",
         ret: Nil,
         run: |c, a| match &a[1] {
-            Value::Num(_) | Value::Str(_) | Value::Bool(_) => {
+            Value::Num(_) | Value::Str(_) | Value::Bool(_) | Value::List(_) => {
                 c.host.set_value(text(a, 0, "set_value")?, &a[1]).map(|_| Value::Nil)
             }
-            other => Err(wrong("set_value", 1, "a number, text or bool", other)),
+            other => Err(wrong("set_value", 1, "a number, text, bool or list", other)),
         },
     },
     Builtin { name: "value", params: "s", ret: Type::Any, run: |c, a| Ok(c.host.value(text(a, 0, "value")?)) },

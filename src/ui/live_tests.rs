@@ -5,7 +5,7 @@ use super::*;
 use crate::control::{Input, Player, UiKey};
 use crate::game::Game;
 use crate::render::RenderSettings;
-use crate::ui::{advance, layout, parse, Stepped};
+use crate::ui::{advance, layout, parse, Request, Stepped};
 
 const CARD: &str = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  \
     shown\n  font f\npanel s/card\n  width 200\n  \
@@ -166,6 +166,41 @@ fn a_scroll_panel_scrolls_by_wheel_drag_and_focus_and_cuts_its_children() {
     assert!(frame.bounds().is_some_and(|b| b[3] <= 100), "{:?}", frame.bounds());
     let s = step(&ui, &mut state, &mut w, at(50, 150).press_ui(UiKey::Click));
     assert!(s.ui.iter().all(|l| !l.starts_with("pressed")), "{:?}", s.ui);
+}
+
+#[test]
+fn a_repeat_draws_one_row_per_list_item_and_a_click_selects_one() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  \
+        font f\n  scale fixed\npanel s/list\n  repeat crates 4\n  gap 2\nbutton s/list/row\n  width 100\n  \
+        height 20\n  label \"{index} {item}\"\n  press set value picked {index}\n  selected {picked} = {index}\n  \
+        selected color 1 0 0\n";
+    let ui = ui(text);
+    let rows: Vec<usize> = (1..=4).map(|k| ui.find(&format!("s/list/row@{k}")).unwrap()).collect();
+    assert!(ui.find("s/list/row@5").is_none() && ui.find("s/list/row").is_none(), "4 rows made, the template none");
+    let mut w = world();
+    let items = ["crate", "barrel"].map(crate::script::Value::text).to_vec();
+    w.0.set_value("crates", crate::script::Value::list(items)).unwrap();
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    let laid = layout(&ui, &state, state.size, &Values::of(&w.0));
+    assert_eq!((laid[rows[0]].rect, laid[rows[1]].rect), ([0, 0, 100, 20], [0, 22, 100, 42]));
+    assert_eq!(laid[rows[1]].text.as_deref(), Some("2 barrel"));
+    assert!(!laid[rows[2]].visible && !laid[rows[3]].visible, "two items: rows 3 and 4 hidden");
+    // A click on row 2 sets the value its press line names, and row 2 is the selected one.
+    let s = step(&ui, &mut state, &mut w, at(50, 32).press_ui(UiKey::Click));
+    let set = s.requests.iter().find_map(|r| match r {
+        Request::Command(c) => Some(c.clone()),
+        _ => None,
+    });
+    w.0.run(&set.expect("a set value request")).unwrap();
+    assert_eq!(w.0.value("picked").map(|v| format!("{v:?}")), Some("Num(2.0)".into()));
+    let now = nodes(&ui, &state, &Values::of(&w.0));
+    let red = Some([1.0, 0.0, 0.0, 1.0]);
+    assert_eq!((now[rows[0]].as_ref().and_then(|n| n.color), now[rows[1]].as_ref().and_then(|n| n.color)), (None, red));
+    // A third item shows a third row.
+    let items = ["crate", "barrel", "lamp"].map(crate::script::Value::text).to_vec();
+    w.0.set_value("crates", crate::script::Value::list(items)).unwrap();
+    assert!(layout(&ui, &state, state.size, &Values::of(&w.0))[rows[2]].visible);
 }
 
 #[test]

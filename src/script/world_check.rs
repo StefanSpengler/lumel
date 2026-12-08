@@ -93,6 +93,12 @@ pub const HELP: Section = Section {
             "for e in tagged(\"enemy\") do print(e.name) end",
         ),
         line(
+            "objects",
+            "objects() -> LIST",
+            "every live object of the scene, in ID order (templates and objects going this step left out)",
+            "set_value(\"all\", objects())",
+        ),
+        line(
             "first_tagged",
             "first_tagged(TAG) -> OBJECT",
             "the first of tagged(TAG), or nil",

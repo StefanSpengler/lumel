@@ -150,6 +150,7 @@ pub mod live;
 pub mod look;
 mod parse;
 mod props;
+mod repeat;
 pub mod shape;
 #[cfg(test)]
 mod sound_tests;
@@ -493,13 +494,17 @@ pub enum Prop {
     /// A screen's anchor point sits where this scene object (moved by X Y Z
     /// metres) is on the picture; hidden while it is behind the camera.
     Pin(String, [f32; 3]),
+    /// A panel's children are drawn once per item of the list value NAME,
+    /// at most N times (`repeat.rs`).
+    Repeat(String, u16),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 62] = [
+    pub const KEYWORDS: [&'static str; 63] = [
         "anchor",
         "pin",
+        "repeat",
         "width",
         "height",
         "min-width",
@@ -627,6 +632,7 @@ impl Prop {
             Prop::Scroll(_) => "scroll",
             Prop::Scrollbar(_) => "scrollbar",
             Prop::Pin(..) => "pin",
+            Prop::Repeat(..) => "repeat",
         }
     }
 
@@ -683,6 +689,7 @@ impl Prop {
             Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
             Prop::Layer(_) | Prop::Pin(..) => &[Screen],
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
+            Prop::Repeat(..) => &[Panel],
         }
     }
 }

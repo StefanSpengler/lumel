@@ -177,7 +177,7 @@ fn objects(ids: impl Iterator<Item = ObjectId>) -> Value {
 use Type::{Any, Bool, List as L, Nil, Object as O};
 
 /// The world built-ins, in help order.
-pub const WORLD: [Builtin; 13] = [
+pub const WORLD: [Builtin; 14] = [
     Builtin {
         name: "tag",
         params: "os",
@@ -202,6 +202,16 @@ pub const WORLD: [Builtin; 13] = [
         ret: L,
         run: |c, a| {
             let ids = c.host.tagged(&text("tagged", a, 0)?);
+            c.extra += ids.len() as u64 / 8;
+            Ok(objects(ids.into_iter()))
+        },
+    },
+    Builtin {
+        name: "objects",
+        params: "",
+        ret: L,
+        run: |c, _| {
+            let ids = c.host.objects();
             c.extra += ids.len() as u64 / 8;
             Ok(objects(ids.into_iter()))
         },

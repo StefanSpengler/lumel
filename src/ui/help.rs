@@ -238,9 +238,9 @@ pub const ELEMENT: Section = Section {
         ),
         line(
             "selected",
-            "selected on|off | selected LINE",
-            "any element: whether it is selected (a live {NAME} may set it); or a look, size or text line that \
-             holds while it is",
+            "selected on|off | selected A = B | selected LINE",
+            "any element: whether it is selected (a live {NAME} may set it; A = B: while the two read the same, \
+             as in selected {picked} = {index}); or a look, size or text line that holds while it is",
             "selected color 0.2 0.4 0.9",
         ),
         line(
@@ -283,6 +283,14 @@ pub const ELEMENT: Section = Section {
             "screen: its anchor point sits where the scene object OBJECT (moved X Y Z metres) is on the picture; \
              hidden while it is behind the camera or gone",
             "pin crate 0 1.2 0",
+        ),
+        line(
+            "repeat",
+            "repeat LIST [N]",
+            "panel: its children are drawn once per item of the script's list value LIST (set_value), N at most \
+             (1 to 500, default 50); in their lines {item} is the item and {index} its number from 1; row K's \
+             paths end in @K (list/row@2)",
+            "repeat crates 20",
         ),
         line(
             "scroll",

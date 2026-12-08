@@ -277,6 +277,31 @@ fn scripts_set_values_the_ui_shows_and_read_keys_they_name() {
 }
 
 #[test]
+fn a_list_value_is_a_copy_shown_as_its_count_and_items_and_objects_lists_the_scene() {
+    let scene = "script scene.script\nobject crate\n  shape box\n  tag loot\nobject lamp\n  shape box\n";
+    let s = "local l = objects()\nset_value(\"all\", l)\npush(l, 7)\n\
+        set_value(\"loot\", tagged(\"loot\"))\nset_value(\"mixed\", [1.5, \"x\", true])\n";
+    let game = world("lists", scene, &[("scene.script", s)]);
+    let texts = game.value_texts();
+    let want = [
+        ("all", "2"),
+        ("all.1", "crate"),
+        ("all.2", "lamp"),
+        ("loot", "1"),
+        ("loot.1", "crate"),
+        ("mixed", "3"),
+        ("mixed.1", "1.5"),
+        ("mixed.2", "x"),
+        ("mixed.3", "true"),
+    ];
+    let want: Vec<(String, String)> = want.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    assert_eq!(texts, want, "the push after set_value changed the script's list, not the value");
+    let mut game = game;
+    let nested = crate::script::Value::list(vec![crate::script::Value::list(vec![])]);
+    assert!(game.set_value("bad", nested).unwrap_err().contains("not a list"));
+}
+
+#[test]
 fn a_reload_starts_the_scripts_over_and_keeps_the_world() {
     let scene = "script scene.script\nobject a\n  shape box\n";
     let first = "local n = 0\nfunction on_step() n = n + 1 set_value(\"n\", n) end\n";

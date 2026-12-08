@@ -285,6 +285,11 @@ impl Host for World<'_> {
     fn tagged(&mut self, name: &str) -> Vec<ScriptId> {
         self.game.tagged(name).into_iter().map(sid).collect()
     }
+    fn objects(&mut self) -> Vec<ScriptId> {
+        let going = self.game.going();
+        let live = self.game.things().filter(|(id, t)| !t.template && going.binary_search(&id.index).is_err());
+        live.map(|(id, _)| sid(id)).collect()
+    }
     fn tags(&mut self, id: ScriptId) -> Result<Vec<String>, String> {
         self.game.tags_of(gid(id))
     }

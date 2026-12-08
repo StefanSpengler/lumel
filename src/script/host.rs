@@ -213,6 +213,10 @@ pub trait Host {
     fn tagged(&mut self, _name: &str) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// Every live object of the scene (templates left out), in ID order.
+    fn objects(&mut self) -> Vec<ObjectId> {
+        Vec::new()
+    }
     /// The object's tags, sorted.
     fn tags(&mut self, _id: ObjectId) -> Result<Vec<String>, String> {
         Err("this world has no tags".into())

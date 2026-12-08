@@ -28,6 +28,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "scale" => "scale height, scale width, scale fixed or scale dpi",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
+        "repeat" => "repeat LIST or repeat LIST N (a list value's name; N rows at most, 1 to 500, default 50)",
         "pin" => "pin OBJECT or pin OBJECT X Y Z (a scene object's name, metres above it)",
         "scrollbar" => "scrollbar R G B [A] (each 0 to 1)",
         "input" => "input ui, input game or input both",
@@ -166,6 +167,22 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
             }
             _ => return Err(wrong(keyword)),
         },
+        "repeat" => {
+            let value_name = |n: &str| {
+                let ok = !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                ok.then(|| n.to_string()).ok_or_else(|| wrong(keyword))
+            };
+            let most = |s: &str| {
+                s.parse::<u16>().ok().filter(|n| (1..=super::repeat::MOST).contains(n)).ok_or_else(|| {
+                    bad("out_of_range", format!("repeat {s} is out of range"), "repeat at most 1 to 500 times")
+                })
+            };
+            match args {
+                [name] => Prop::Repeat(value_name(name)?, super::repeat::DEFAULT),
+                [name, n] => Prop::Repeat(value_name(name)?, most(n)?),
+                _ => return Err(wrong(keyword)),
+            }
+        }
         "scroll" => Prop::Scroll(on_off()?),
         "scrollbar" => Prop::Scrollbar(color(args, keyword)?),
         "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),
@@ -206,7 +223,8 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
 }
 
 /// A label's text: every `{value}` must be one of [`VALUES`] or a name a
-/// script may set (`set_value`: letters, digits and `_`).
+/// script may set (`set_value`: letters, digits and `_`), or a list's item
+/// (`NAME.K`).
 fn label(text: &str) -> Result<String, Bad> {
     let mut rest = text;
     while let Some(open) = rest.find('{') {
@@ -214,7 +232,11 @@ fn label(text: &str) -> Result<String, Bad> {
             return Err(bad("syntax", format!("'{{' in \"{text}\" is never closed"), "close it with '}'"));
         };
         let value = &rest[open + 1..open + close];
-        let named = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let named = match value.split_once('.') {
+            Some((list, k)) => word(list) && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()),
+            None => word(value),
+        };
         if let Some(hex) = value.strip_prefix("U+") {
             if code_point(hex).is_none() {
                 let what = format!("'{{{value}}}' in \"{text}\" is not a character");
