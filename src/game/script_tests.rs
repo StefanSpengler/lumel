@@ -133,6 +133,37 @@ fn an_on_touched_handler_alone_makes_objects_and_copies_touchable() {
 }
 
 #[test]
+fn an_emit_named_like_an_engine_event_never_runs_that_events_handlers() {
+    // A rule's `emit start` runs `on event start` lines, not scripts' on_start;
+    // a script can't emit an engine event's name at all.
+    let level = "on start emit start\nscript level.script\nobject a\n  shape box\n  script a.script\n";
+    let level_script = "function on_start()\n  print(\"start\")\n  local name = \"touched\"\n  emit(name, self)\nend\n";
+    let a = "function on_touched(object, other)\n  print(\"touched\")\nend\n";
+    let mut game = world("engine-emit", level, &[("level.script", level_script), ("a.script", a)]);
+    let mut p = player();
+    let events = run(&mut game, &mut p, &Input::default(), 2);
+    assert_eq!(logs(&events), ["start"], "{events:?}");
+    let errors = &game.script_lines().errors;
+    assert!(errors.len() == 1 && errors[0].contains("touched is the engine's own event"), "{errors:?}");
+}
+
+#[test]
+fn a_copy_whose_spawned_event_was_dropped_still_gets_its_script() {
+    // Each copy's on_spawned spawns the next: past the depth limit the
+    // spawned event is dropped, and that copy is adopted at the next step.
+    let level = "script level.script\nobject seed\n  shape box\n  template\n  script seed.script\n";
+    let level_script = "function on_start() spawn(\"seed\", vec(0, 0, 0)) end\n";
+    let seed = "print(\"alive \" .. self.name)\nfunction on_spawned() spawn(\"seed\", vec(0, 0, 0)) end\n";
+    let mut game = world("dropped-spawn", level, &[("level.script", level_script), ("seed.script", seed)]);
+    let mut p = player();
+    let events = run(&mut game, &mut p, &Input::default(), 3);
+    let copies = game.things().filter(|(_, t)| t.name.starts_with("seed #")).count();
+    let alive = logs(&events).iter().filter(|l| l.starts_with("alive seed #")).count();
+    assert!(copies > 1 && alive == copies, "{copies} copies, {alive} with a script: {events:?}");
+    assert!(events.iter().any(|e| e.contains("deep")), "the depth limit was reached: {events:?}");
+}
+
+#[test]
 fn running_over_the_budget_stops_that_handler_with_its_line_and_the_game_goes_on() {
     let level = "script-budget 5000\nscript level.script\nobject a\n  shape box\n  script a.script\n";
     let level_script = "function on_step()\n  if step() == 2 then\n    while true do end\n  end\nend\n";

@@ -32,8 +32,10 @@
 //! object properties and `set_value` values stay.
 
 use super::rules::{EventKind, WorldEvent};
+use super::schema::SCHEMA;
 use super::script_host::{sid, World};
 use super::{Event, Game, ObjectId};
+use crate::script::Schema;
 use crate::script::{Program, Script, Value};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -185,6 +187,9 @@ impl Scripts {
     /// Runs every handler `event` wakes, in the order of the module doc.
     fn heard(&mut self, game: &mut Game, event: &WorldEvent) {
         let name = event.kind.name();
+        if matches!(event.kind, EventKind::Custom(_)) && SCHEMA.event(name).is_some() {
+            return; // a rule's `emit start`: on_start is for the engine's start only
+        }
         let args = arguments(event);
         match event.about {
             Some(id) => {
@@ -293,9 +298,13 @@ impl Game {
 
     /// The step begins: the scripts' budget is full again.
     pub(super) fn refill_scripts(&mut self) {
-        if let Some(s) = self.scripts.as_mut() {
-            (s.left, s.out) = (s.budget, false);
+        let Some(mut s) = self.scripts.take() else { return };
+        (s.left, s.out) = (s.budget, false);
+        // Copies whose `spawned` event was dropped (too many or too deep).
+        for id in std::mem::take(&mut self.unadopted) {
+            s.adopt(self, id);
         }
+        self.scripts = Some(s);
     }
 
     /// Runs the scripts' handlers for `event` (from the drain, `rules.rs`).

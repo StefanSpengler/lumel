@@ -195,6 +195,9 @@ impl Host for World<'_> {
         if event.is_empty() || event.contains(char::is_whitespace) {
             return Err(format!("'{event}' is not an event name (one word)"));
         }
+        if SCHEMA.event(event).is_some() {
+            return Err(format!("{event} is the engine's own event; only the engine sends it"));
+        }
         self.game.emit_with(EventKind::Custom(event.to_string()), None, self.me, Args(args.to_vec()));
         Ok(())
     }

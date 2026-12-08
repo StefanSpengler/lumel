@@ -404,6 +404,10 @@ pub struct Game {
     keys_held: u64,
     keys_down: u64,
     keys_step: u64,
+    /// Copies with a script made since the step began: each gets its instance
+    /// when its `spawned` event is heard, or, if that event was dropped (too
+    /// many or too deep), when the next step begins.
+    unadopted: Vec<ObjectId>,
 }
 
 impl Game {
@@ -490,6 +494,7 @@ impl Game {
             keys_held: 0,
             keys_down: 0,
             keys_step: 0,
+            unadopted: Vec::new(),
         };
         game.start_physics();
         game.sync();
@@ -663,6 +668,7 @@ impl Game {
         self.names.insert(thing.name.to_ascii_lowercase());
         let active = thing.active();
         let reach = thing.reach();
+        let scripted = thing.script.is_some(); // only scripts' load sets it
         let id = match self.free.pop() {
             Some(index) => {
                 let slot = &mut self.slots[index as usize];
@@ -674,6 +680,9 @@ impl Game {
                 ObjectId { index: self.slots.len() as u32 - 1, generation: 0 }
             }
         };
+        if scripted {
+            self.unadopted.push(id);
+        }
         if active {
             if let Err(at) = self.active.binary_search(&id.index) {
                 self.active.insert(at, id.index);
