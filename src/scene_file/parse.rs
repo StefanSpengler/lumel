@@ -231,6 +231,9 @@ impl Parser {
                 self.scene_file.script_budget =
                     Some(Placed { line, notes, value: super::values::script_budget(args)? });
             }
+            "game" | "save-version" | "value" => {
+                super::game_lines::read(&mut self.scene_file, &keyword, args, line, notes)?;
+            }
             "camera" => {
                 before_objects(&self.scene_file, "camera")?;
                 let [name] = args else {

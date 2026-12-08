@@ -98,6 +98,27 @@ pub const FILE: Section = Section {
             "script-budget 500000",
         ),
         line(
+            "game",
+            "game NAME",
+            "the game this scene is part of: its saves go in Saved Games\\Lumel\\NAME (default: the scene's folder \
+             name); the first scene's line decides",
+            "game Coin Hunt",
+        ),
+        line(
+            "save-version",
+            "save-version N",
+            "the version saves written in this scene get (whole number, default 0); on_save_loaded hands a loaded \
+             file's, so a script can upgrade an old save",
+            "save-version 2",
+        ),
+        line(
+            "value",
+            "value NAME START [keep]",
+            "a named game value at the start (number, \"text\" or true/false; UI labels show {NAME}); keep: it \
+             carries over to every scene loaded after this one, and through restarts",
+            "value coins 0 keep",
+        ),
+        line(
             "camera",
             "camera NAME",
             "starts a camera block (one-word name); the live camera is the highest priority, ties the first",
@@ -480,6 +501,19 @@ pub const COMMANDS: Section = Section {
             "emit NAME",
             "sends the event NAME to every on event NAME line and script on_NAME (one word)",
             "emit open",
+        ),
+        line(
+            "load-scene",
+            "load-scene NAME",
+            "at the end of the step, the scene NAME (relative to this scene's folder, .scene may be left off) \
+             replaces this one; only keep values carry over (the last request in a step wins)",
+            "load-scene rooms/cellar",
+        ),
+        line(
+            "restart-scene",
+            "restart-scene",
+            "at the end of the step, this scene starts again from its file; only keep values carry over",
+            "restart-scene",
         ),
     ],
 };

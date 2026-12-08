@@ -29,6 +29,8 @@
 //!                                      events are in `rules.rs`, the commands in `control::command`)
 //! script FILE.script                   the scene's own script (before the first object; `lumel help script`)
 //! script-budget INSTRUCTIONS           what all scripts may run in one step (default 200000)
+//! game NAME   save-version N   value NAME START [keep]   the game the scene is part of, its
+//!                                      saves and named values (`game_lines.rs`; before the first object)
 //!
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
@@ -131,7 +133,7 @@
 //! specific rule; `SceneFile::camera_setup`), `walk.rs` (walk-scene checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
-//! the file), `track.rs` (track blocks: camera or object keys, their
+//! the file), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
 //! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
@@ -172,6 +174,7 @@ mod build;
 pub mod camera;
 #[cfg(test)]
 mod camera_tests;
+pub mod game_lines;
 pub mod help;
 mod parse;
 #[cfg(test)]
@@ -248,6 +251,8 @@ pub struct SceneFile {
     pub script: Option<Placed<String>>,
     /// The `script-budget` line: instructions all scripts may use in one step.
     pub script_budget: Option<Placed<u64>>,
+    /// The `game`, `save-version` and `value` lines (`game_lines.rs`).
+    pub game_lines: game_lines::GameLines,
     /// The `track` blocks: keyframes that move cameras.
     pub tracks: Vec<SceneFileTrack>,
     pub objects: Vec<SceneFileObject>,

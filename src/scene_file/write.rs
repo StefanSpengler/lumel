@@ -1,6 +1,6 @@
 //! Writing scene files in one fixed order: the header, the start, the player,
 //! gravity, push, the UI files, the mouse, the blends, the cursor, the binds, the timers, the
-//! scene's `on` lines, its `script` and `script-budget`, the cameras (each in file order, its lines in
+//! scene's `on` lines, its `script` and `script-budget`, `game`, `save-version` and the `value`s, the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -63,6 +63,9 @@ impl SceneFile {
         }
         if let Some(budget) = &self.script_budget {
             write_line(&mut out, "", &format!("script-budget {}", budget.value), &budget.notes);
+        }
+        for (text, notes) in self.game_lines.text() {
+            write_line(&mut out, "", &text, notes);
         }
         for camera in &self.cameras {
             out.push('\n');
@@ -227,6 +230,7 @@ sound {path}
         if let Some(budget) = &mut bare.script_budget {
             budget.notes = Notes::default();
         }
+        bare.game_lines.bare();
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();
             for p in &mut camera.properties {
