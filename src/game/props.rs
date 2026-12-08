@@ -65,6 +65,8 @@ pub enum Setter {
     Tags,
     /// Its light part (`lights.rs`; `None`: it has none): `Game::put` sets it.
     Light(fn(&mut Option<super::lights::LightPart>, &Value)),
+    /// Its particle part (`particles.rs`; `None`: it has none): `Game::put` sets it.
+    Particles(fn(&mut Option<crate::particles::Swarm>, &Value)),
 }
 
 /// How the game reads and changes one property.
@@ -89,13 +91,15 @@ pub struct Now<'a> {
     pub slot: u32,
     /// Its light part, if it gives light.
     pub light: Option<&'a super::lights::LightPart>,
+    /// Its particle part, if it gives particles.
+    pub particles: Option<&'a crate::particles::Swarm>,
 }
 
 impl Row {
     /// Sets it on `t` at `time` (`value` already checked with [`ObjectValue::check`]).
     pub fn apply(&self, t: &mut Thing, value: &Value, time: f32) {
         match self.set {
-            Setter::ReadOnly | Setter::Body | Setter::Tags | Setter::Light(_) => {}
+            Setter::ReadOnly | Setter::Body | Setter::Tags | Setter::Light(_) | Setter::Particles(_) => {}
             Setter::Object(f) => {
                 if let Some(o) = t.object.as_mut() {
                     f(o, value, time);

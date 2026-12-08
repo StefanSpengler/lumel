@@ -73,7 +73,7 @@ pub fn script_name(p: ObjectValue) -> &'static str {
         ObjectValue::LightColor => "light_color",
         ObjectValue::LightShadows => "light_shadows",
         ObjectValue::ShadowOpacity => "shadow_opacity",
-        p => p.name(),
+        p => crate::control::object_value::particle_script_name(p).unwrap_or(p.name()),
     }
 }
 

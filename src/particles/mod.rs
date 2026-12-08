@@ -223,8 +223,6 @@ pub struct Swarm {
     pub order: f32,
     /// Not drawn (its object is hidden or a template); it still steps.
     pub hidden: bool,
-    /// The random numbers' key (its name and `seed`; [`random::key`]).
-    pub key: u64,
     /// Particles made so far: the next one's number.
     pub born: u64,
     /// The part of a particle the rate owes from earlier steps.
@@ -237,7 +235,6 @@ pub struct Swarm {
 impl Swarm {
     /// No particles yet; a burst waits if the emitter starts on.
     pub fn new(name: &str, emitter: Emitter) -> Swarm {
-        let key = random::key(name, emitter.seed);
         let bursts = if emitter.on { emitter.burst } else { 0 };
         Swarm {
             name: name.into(),
@@ -248,7 +245,6 @@ impl Swarm {
             layers: 0,
             order: 0.0,
             hidden: false,
-            key,
             born: 0,
             carry: 0.0,
             bursts,

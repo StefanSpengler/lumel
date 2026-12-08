@@ -182,6 +182,7 @@ pub fn row(prop: ObjectValue) -> Row {
             set: Setter::Tags,
             blend: None,
         },
+        p if p.is_particle() => super::particle_props::row(p),
         light => super::light_props::row(light),
     }
 }

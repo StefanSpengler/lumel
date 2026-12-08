@@ -363,6 +363,10 @@ pub struct Scene {
     /// Point lights and spotlights, added to the sun and sky (`light.rs`).
     /// Empty in most scenes, which then cost nothing more to draw.
     pub lights: Vec<Light>,
+    /// Particle emitters and their live particles (`crate::particles`),
+    /// drawn after the opaque objects, sorted among the see-through ones.
+    /// Empty in most scenes, which then cost nothing more to draw.
+    pub particles: Vec<crate::particles::Swarm>,
     /// The names of the layer bits in [`Object::layers`] (bit `i` is
     /// `layers[i]`), for reports; drawing reads only the bits.
     pub layers: Vec<String>,
@@ -389,6 +393,7 @@ impl Default for Scene {
             textures: Vec::new(),
             env: Environment::default(),
             lights: Vec::new(),
+            particles: Vec::new(),
             layers: Vec::new(),
         }
     }

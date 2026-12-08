@@ -23,7 +23,8 @@
 //!    bodies move (`physics.rs`, the walking player pushing) and send `hit`
 //!    when something wants it (a drain and removals again), then attached
 //!    objects follow their parents and a rider is carried, then a queued
-//!    kill sends the player to the start;
+//!    kill sends the player to the start; last, particles step where their
+//!    objects now are (`particles.rs`);
 //! 8. (after) the cameras place the view (`cameras`), while paused too.
 //!
 //! An object removed this step still had its touch counted. Triggering a
@@ -278,6 +279,7 @@ impl Game {
         self.sync();
         self.scene.follow_all_parts(); // models' parts go where the step put them
         self.sync_lights();
+        self.step_particles(time);
         events
     }
 

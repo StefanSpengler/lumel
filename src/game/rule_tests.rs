@@ -122,6 +122,33 @@ fn every_field_is_a_property_or_says_why_not() {
         aim: _,        // aim
         on: _,         // not a property: the drawn object it rides
     } = light;
+    // An object's particle part, kept by slot (`particles.rs`).
+    let crate::particles::Emitter {
+        on: _,         // particles
+        rate: _,       // particle-rate
+        burst: _,      // particle-burst
+        life: _,       // particle-life
+        speed: _,      // particle-speed
+        direction: _,  // particle-direction
+        spread: _,     // particle-spread
+        gravity: _,    // particle-gravity
+        drag: _,       // particle-drag
+        size: _,       // particle-size
+        color: _,      // particle-color
+        color_end: _,  // particle-color-end
+        brightness: _, // particle-brightness
+        lit: _,        // particle-lit
+        opacity: _,    // particle-opacity
+        blend: _,      // particle-blend
+        area: _,       // particle-area
+        area_shape: _, // particle-area-shape
+        space: _,      // particle-space
+        max: _,        // particle-max
+        seed: _,       // particle-seed
+        stretch: _,    // particle-stretch
+        soft: _,       // particle-soft
+    } = crate::particles::Emitter::default();
+    let particle_names = crate::control::object_value::PARTICLE_PROPERTIES.map(|p| p.name());
     let listed = [
         "light",
         "shine",
@@ -159,6 +186,7 @@ fn every_field_is_a_property_or_says_why_not() {
     let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
     let mut listed = listed.to_vec();
+    listed.extend(particle_names);
     listed.sort_unstable();
     assert_eq!(table, listed, "the table and the fields above name the same properties");
 }
@@ -190,7 +218,7 @@ fn the_table_is_consistent() {
             matches!(p, ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction);
         // Light values live in the game's light parts, not on the drawn object:
         // they change once a step (`lights.rs`), so they have no frame blend.
-        let light = matches!(r.set, Setter::Light(_));
+        let light = matches!(r.set, Setter::Light(_) | Setter::Particles(_));
         let drawn = p.blends() && p.settable() && !physics && !light;
         assert_eq!(r.blend.is_some(), drawn, "{}: drawn number properties blend", p.name());
         let named = matches!(p.shape(), Shape::Name { many: false });
@@ -237,6 +265,29 @@ fn every_settable_property_reads_back_what_was_set() {
         ("bounce", "0.5"),
         ("friction", "1.5"),
         ("tags", "enemy loot"),
+        ("particles", "off"), // first of the particle lines: they need it
+        ("particle-rate", "25"),
+        ("particle-burst", "12"),
+        ("particle-life", "0.5 2"),
+        ("particle-speed", "1 3"),
+        ("particle-direction", "0 0 1"),
+        ("particle-spread", "30"),
+        ("particle-gravity", "0 -9.8 0"),
+        ("particle-drag", "0.5"),
+        ("particle-size", "0.1 0.4 0.6 1"),
+        ("particle-color", "1 0.5 0.25"),
+        ("particle-color-end", "0.25 0.25 0.25"),
+        ("particle-brightness", "4"),
+        ("particle-lit", "0.75"),
+        ("particle-opacity", "0 1 0.5 0"),
+        ("particle-blend", "1"),
+        ("particle-area", "2 0 2"),
+        ("particle-area-shape", "ball"),
+        ("particle-space", "local"),
+        ("particle-max", "500"),
+        ("particle-seed", "7"),
+        ("particle-stretch", "0.05"),
+        ("particle-soft", "0.5"),
     ];
     for (name, text) in samples {
         let p = prop(name);

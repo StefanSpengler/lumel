@@ -43,22 +43,22 @@ impl Game {
         let body = self.body_state(id.index);
         let name = prop.name();
         let light = self.light_of(id.index);
-        (row(prop).get)(t, &Now { time, parent, body, tags: &self.tags, slot: id.index, light }).ok_or_else(|| {
-            match row(prop).set {
-                super::props::Setter::Body => {
-                    format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
-                }
-                super::props::Setter::Light(_) => {
-                    format!(
-                        "'{}' gives no light (give it a light point or light spot line), so it has no {name}",
-                        t.name
-                    )
-                }
-                _ if prop == ObjectValue::Asleep => {
-                    format!("'{}' is not a physics body, so it is never asleep", t.name)
-                }
-                _ => format!("'{}' has no shape, so it has no {name}", t.name),
+        let particles = self.particles_of(id.index);
+        let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles };
+        (row(prop).get)(t, &now).ok_or_else(|| match row(prop).set {
+            super::props::Setter::Particles(_) => {
+                format!("'{}' gives no particles (give it a particles on line), so it has no {name}", t.name)
             }
+            super::props::Setter::Body => {
+                format!("'{}' is not a physics body (give it a body line), so it has no {name}", t.name)
+            }
+            super::props::Setter::Light(_) => {
+                format!("'{}' gives no light (give it a light point or light spot line), so it has no {name}", t.name)
+            }
+            _ if prop == ObjectValue::Asleep => {
+                format!("'{}' is not a physics body, so it is never asleep", t.name)
+            }
+            _ => format!("'{}' has no shape, so it has no {name}", t.name),
         })
     }
 
@@ -140,6 +140,9 @@ impl Game {
             let mut part = self.light_of(id.index).cloned();
             set(&mut part, value);
             self.set_light(id.index, part);
+        }
+        if let super::props::Setter::Particles(set) = p.set {
+            self.change_particles(id.index, set, value);
         }
         match p.effect {
             Effect::Looks => self.refresh(id.index),
@@ -225,6 +228,7 @@ impl Game {
         let id = self.spawn(copy);
         self.retag(id, tags);
         self.set_light(id.index, light);
+        self.copy_particles(source.index, id.index);
         self.emit(EventKind::Spawned, Some(id), cause);
         Ok(id)
     }

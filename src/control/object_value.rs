@@ -54,7 +54,34 @@ pub enum ObjectValue {
     Aim,
     Cone,
     LightShadows,
+    // The particle properties: their rows are in `particle_value.rs`.
+    Particles,
+    ParticleRate,
+    ParticleBurst,
+    ParticleLife,
+    ParticleSpeed,
+    ParticleDirection,
+    ParticleSpread,
+    ParticleGravity,
+    ParticleDrag,
+    ParticleSize,
+    ParticleColor,
+    ParticleColorEnd,
+    ParticleBrightness,
+    ParticleLit,
+    ParticleOpacity,
+    ParticleBlend,
+    ParticleArea,
+    ParticleAreaShape,
+    ParticleSpace,
+    ParticleMax,
+    ParticleSeed,
+    ParticleStretch,
+    ParticleSoft,
 }
+
+mod particle_value;
+pub use particle_value::{script_name as particle_script_name, PARTICLE_PROPERTIES, PARTICLE_WORDS};
 
 /// The words `light` takes.
 pub const LIGHT_KINDS: &[&str] = &["point", "spot", "none"];
@@ -375,7 +402,7 @@ const INFO: [Info; 32] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 32] = [
+    pub const ALL: [ObjectValue; 55] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -408,10 +435,39 @@ impl ObjectValue {
         ObjectValue::Aim,
         ObjectValue::Cone,
         ObjectValue::LightShadows,
+        ObjectValue::Particles,
+        ObjectValue::ParticleRate,
+        ObjectValue::ParticleBurst,
+        ObjectValue::ParticleLife,
+        ObjectValue::ParticleSpeed,
+        ObjectValue::ParticleDirection,
+        ObjectValue::ParticleSpread,
+        ObjectValue::ParticleGravity,
+        ObjectValue::ParticleDrag,
+        ObjectValue::ParticleSize,
+        ObjectValue::ParticleColor,
+        ObjectValue::ParticleColorEnd,
+        ObjectValue::ParticleBrightness,
+        ObjectValue::ParticleLit,
+        ObjectValue::ParticleOpacity,
+        ObjectValue::ParticleBlend,
+        ObjectValue::ParticleArea,
+        ObjectValue::ParticleAreaShape,
+        ObjectValue::ParticleSpace,
+        ObjectValue::ParticleMax,
+        ObjectValue::ParticleSeed,
+        ObjectValue::ParticleStretch,
+        ObjectValue::ParticleSoft,
     ];
 
     fn info(self) -> &'static Info {
-        &INFO[self as usize]
+        let i = self as usize;
+        INFO.get(i).unwrap_or_else(|| &particle_value::INFO[i - INFO.len()])
+    }
+
+    /// One of the particle properties (`particles` and `particle-...`).
+    pub fn is_particle(self) -> bool {
+        self >= ObjectValue::Particles
     }
 
     pub fn name(self) -> &'static str {
@@ -427,6 +483,7 @@ impl ObjectValue {
         let i = self.info();
         match (i.count, self) {
             (0, ObjectValue::Light) => Shape::Word(LIGHT_KINDS),
+            (0, p) if particle_value::words(p).is_some() => Shape::Word(particle_value::words(p).unwrap_or(&[])),
             (0, ObjectValue::Name | ObjectValue::Parent) => Shape::Name { many: false },
             (0, ObjectValue::Tags) => Shape::Name { many: true },
             (0, _) => Shape::Switch,

@@ -666,8 +666,20 @@ pub const SHAPES: Section = Section {
 /// The whole `lumel help scene` text.
 pub fn text() -> String {
     let (props, scene, camera) = (properties(), scene_properties(), camera());
-    let sections =
-        [&FILE, &camera, &TRACK, &OBJECT, &EVENTS, &COMMANDS, &scene, &props, &SHAPES, &crate::audio::CUE_HELP];
+    let particles = super::particles::help();
+    let sections = [
+        &FILE,
+        &camera,
+        &TRACK,
+        &OBJECT,
+        &particles,
+        &EVENTS,
+        &COMMANDS,
+        &scene,
+        &props,
+        &SHAPES,
+        &crate::audio::CUE_HELP,
+    ];
     crate::help::text("Scene files (.scene)", NOTES, &sections)
 }
 
@@ -705,7 +717,8 @@ mod tests {
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
         let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
-        same_words("object keywords", &keys(&OBJECT), &saved);
+        let object_lines = [keys(&OBJECT), keys(&super::super::particles::help())].concat();
+        same_words("object keywords", &object_lines, &saved);
         let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&camera()), &saved);
         same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
@@ -762,7 +775,8 @@ mod tests {
 
     #[test]
     fn every_example_reads_without_an_error() {
-        for section in [&FILE, &camera(), &TRACK, &OBJECT, &EVENTS, &COMMANDS, &SHAPES] {
+        let particles = super::super::particles::help();
+        for section in [&FILE, &camera(), &TRACK, &OBJECT, &particles, &EVENTS, &COMMANDS, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

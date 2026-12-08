@@ -58,7 +58,7 @@ impl Swarm {
         let pull = e.gravity * dt;
         self.particles.retain_mut(|p| {
             p.age += dt;
-            if !(p.age < p.life) {
+            if p.age >= p.life {
                 return false;
             }
             p.velocity = (p.velocity + pull) * damp;
@@ -76,20 +76,21 @@ impl Swarm {
         let room = e.max.min(MAX_COUNT).saturating_sub(self.particles.len() as u32);
         let bursts = bursts.min(room);
         let flow = flow.min(room - bursts);
+        let key = random::key(&self.name, e.seed);
         for k in 0..bursts + flow {
             // Bursts are born at the step's end; the flow spread over the step.
             let age = if k < bursts { 0.0 } else { dt * (1.0 - ((k - bursts) as f32 + 0.5) / flow as f32) };
-            self.emit(age);
+            self.emit(key, age);
         }
     }
 
     /// Makes the next particle, `age` seconds old, and moves it that far.
-    fn emit(&mut self, age: f32) {
+    fn emit(&mut self, key: u64, age: f32) {
         let (e, n) = (&self.emitter, self.born);
         self.born += 1;
-        let r = |c: u32| random::unit(self.key, n, c);
+        let r = |c: u32| random::unit(key, n, c);
         let life = e.life[0] + (e.life[1] - e.life[0]) * r(0);
-        if !(age < life) {
+        if age >= life {
             return; // it would already be gone (a life of 0)
         }
         let speed = e.speed[0] + (e.speed[1] - e.speed[0]) * r(1);
@@ -147,7 +148,7 @@ mod tests {
     #[test]
     fn the_same_emitter_gives_the_same_particles() {
         let e = Emitter { rate: 500.0, spread: 40.0, speed: [1.0, 3.0], area: Vec3::ONE, ..Emitter::default() };
-        assert_eq!(run(e.clone(), 90), run(e, 90));
+        assert_eq!(run(e, 90), run(e, 90));
     }
 
     #[test]
@@ -159,7 +160,7 @@ mod tests {
             gravity: Vec3::new(0.0, -10.0, 0.0),
             ..Emitter::default()
         };
-        let s = run(Emitter { life: [10.0, 10.0], ..e.clone() }, 61);
+        let s = run(Emitter { life: [10.0, 10.0], ..e }, 61);
         let p = s.particles[0];
         assert!((p.velocity.y + 10.0).abs() < 1e-4, "one second of gravity: {:?}", p.velocity);
         assert!((p.at.y + 5.0).abs() < 0.1, "about half g t^2: {:?}", p.at);
@@ -203,7 +204,7 @@ mod tests {
     #[test]
     fn world_particles_stay_behind_and_local_ones_ride() {
         let e = Emitter { rate: 0.0, burst: 1, speed: [0.0, 0.0], life: [9.0, 9.0], ..Emitter::default() };
-        let mut world = Swarm::new("w", e.clone());
+        let mut world = Swarm::new("w", e);
         world.step(Mat4::translation(Vec3::new(5.0, 0.0, 0.0)), DT, DT);
         let moved = Mat4::translation(Vec3::new(9.0, 0.0, 0.0));
         assert_eq!(place(&world, &moved, &world.particles[0], 0.0).0, Vec3::new(5.0, 0.0, 0.0));

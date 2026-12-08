@@ -86,6 +86,13 @@
 //!   light point|spot   shine on|off   light-color R G B   brightness CANDELA   range METRES
 //!   aim X Y Z   cone INNER OUTER   light-shadows on|off   (each the object property of the
 //!                                      same name, read by the property table: `game::lights`)
+//!   particles on|off|burst|none   particle-rate N   particle-burst N   particle-life MIN MAX
+//!   particle-speed MIN MAX   particle-direction X Y Z   particle-spread DEGREES
+//!   particle-gravity X Y Z   particle-drag N   particle-size A B C D   particle-color R G B
+//!   particle-color-end R G B   particle-brightness N   particle-lit N   particle-opacity A B C D
+//!   particle-blend N   particle-area X Y Z   particle-area-shape box|ball
+//!   particle-space world|local   particle-max N   particle-seed N   particle-stretch SECONDS
+//!   particle-soft METRES               (each the object property of the same name: `game::particles`)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -147,7 +154,8 @@
 //! specific rule; `SceneFile::camera_setup`), `walk.rs` (walk-scene checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
-//! the file), `lights.rs` (the checks across light lines and lights), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
+//! the file), `lights.rs` (the checks across light lines and lights),
+//! `particles.rs` (the particle lines' help table and their checks), `game_lines.rs` (game, save-version and value lines), `track.rs` (track blocks: camera or object keys, their
 //! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `scene_line_tests.rs` (the sun, ambient, sky and fog lines and scene tracks),
@@ -194,6 +202,7 @@ pub mod help;
 mod lights;
 pub mod models;
 mod parse;
+pub mod particles;
 #[cfg(test)]
 mod physics_tests;
 mod rig;
@@ -405,6 +414,13 @@ pub enum Property {
         prop: ObjectValue,
         value: crate::control::command::Value,
     },
+    /// A particle line (`particles on|off|burst|none` and `particle-...`):
+    /// the object property of the same name and its value, read and checked
+    /// by the property table (`game::particles`).
+    Particle {
+        prop: ObjectValue,
+        value: crate::control::command::Value,
+    },
 }
 
 /// The look lines the property table reads, in their save order (after `shadow`).
@@ -480,7 +496,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 45] = [
+    pub const KEYWORDS: [&'static str; 68] = [
         "shape",
         "at",
         "size",
@@ -526,6 +542,30 @@ impl Property {
         "aim",
         "cone",
         "light-shadows",
+        // The particle lines, in `PARTICLE_PROPERTIES` order.
+        "particles",
+        "particle-rate",
+        "particle-burst",
+        "particle-life",
+        "particle-speed",
+        "particle-direction",
+        "particle-spread",
+        "particle-gravity",
+        "particle-drag",
+        "particle-size",
+        "particle-color",
+        "particle-color-end",
+        "particle-brightness",
+        "particle-lit",
+        "particle-opacity",
+        "particle-blend",
+        "particle-area",
+        "particle-area-shape",
+        "particle-space",
+        "particle-max",
+        "particle-seed",
+        "particle-stretch",
+        "particle-soft",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -565,6 +605,9 @@ impl Property {
             Property::Script(_) => 35,
             Property::Tag(_) => 36,
             Property::Light { prop, .. } => 37 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Particle { prop, .. } => {
+                45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
+            }
         }
     }
 
@@ -715,6 +758,7 @@ pub struct Problem {
     /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model"; warnings: "unused_template",
     /// "model_ignores", "model_image", "model_flat_normals", "model_heavy",
     /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
+    /// "unused_particle_line", "many_particles",
     /// "unused_camera_line", "unused_sound", "unused_bind", "unused_timer",
     /// "missing_texture", "too_many_texture_sizes", "unused_tile",
     /// and in walk scenes "start_inside_solid", "nothing_under_start", "collides_as_box";
