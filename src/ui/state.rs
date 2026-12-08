@@ -53,6 +53,8 @@ pub struct UiState {
     pub steps: u64,
     /// Transitions under way (`live.rs`).
     pub blends: Vec<super::live::Blend>,
+    /// How far each scrolled element is scrolled, in whole 1920x1080 pixels (node, pixels).
+    pub scroll: Vec<(usize, i32)>,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -111,6 +113,7 @@ impl UiState {
             down: None,
             steps: 0,
             blends: Vec::new(),
+            scroll: Vec::new(),
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -346,7 +349,7 @@ pub fn advance(
 /// The UI's part of a step: the mouse, Escape, the arrows, Enter.
 fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut Stepped) {
     let laid = |state: &UiState| layout(ui, state, state.size, values);
-    if input.pointer.is_some() || input.ui != 0 || state.down.is_some() {
+    if input.pointer.is_some() || input.ui != 0 || input.wheel != 0 || state.down.is_some() {
         let rects = laid(state);
         let mut events = Vec::new();
         super::live::mouse(ui, state, input, &rects, &mut events);
@@ -365,9 +368,20 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
     }
     if let (Some(at), Some(s)) = (input.pointer, state.input_screen(ui)) {
         let rects = laid(state);
+        let hit = |i: usize| {
+            let [x0, y0, x1, y1] = rects[i].rect;
+            rects[i].visible && (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+        };
+        // Inside the button and inside everything that cuts it (scrolled out of view: not hit).
         let inside = |b: &usize| {
-            let [x0, y0, x1, y1] = rects[*b].rect;
-            (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+            let mut up = ui.nodes[*b].parent;
+            while let Some(p) = up {
+                if (ui.nodes[p].scroll || ui.nodes[p].look.clip) && !hit(p) {
+                    return false;
+                }
+                up = ui.nodes[p].parent;
+            }
+            hit(*b)
         };
         if let Some(b) = ui.buttons(s).find(inside) {
             if state.focus[s] != Some(b) {
@@ -404,6 +418,9 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
         if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
             state.focus[s] = Some(to);
             focused(ui, to, out);
+            // Keys move the focus out of a scrolled list's view: scroll it in.
+            let rects = laid(state);
+            super::live::reveal(ui, state, &rects, to);
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {

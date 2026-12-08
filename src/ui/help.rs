@@ -277,6 +277,14 @@ pub const ELEMENT: Section = Section {
             "on right-click show menu",
         ),
         line(
+            "scroll",
+            "scroll on|off",
+            "screen, panel: its children scroll along its layout, cut to it; the wheel, a drag and the focus move \
+             them (give it a height or grow, or it is as big as nothing)",
+            "scroll on",
+        ),
+        line("scrollbar", "scrollbar R G B [A]", "screen, panel: the scroll bar's color (default 1 1 1 0.3)", "scrollbar 1 1 1 0.4"),
+        line(
             "layer",
             "layer N",
             "screen: -100 to 100 (default 0); higher layers draw above and get the mouse and keys first (popups, \

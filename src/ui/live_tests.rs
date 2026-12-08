@@ -129,6 +129,50 @@ fn a_transition_blends_in_ui_steps_and_turns_back_from_where_it_got_to() {
 }
 
 #[test]
+fn a_scroll_panel_scrolls_by_wheel_drag_and_focus_and_cuts_its_children() {
+    let rows: String = (1..=5).map(|k| format!("button s/list/b{k}\n  height 40\n  label \"{k}\"\n")).collect();
+    let ui = ui(&format!(
+        "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nscreen s\n  anchor top-left\n  input ui\n  shown\n  font f\n\
+         panel s/list\n  width 200\n  height 100\n  scroll on\n{rows}"
+    ));
+    let list = ui.find("s/list").unwrap();
+    let mut state = UiState::start(&ui);
+    let mut w = world();
+    let laid = |state: &UiState| layout(&ui, state, (1920, 1080), &values(&[]));
+    assert_eq!(
+        (laid(&state)[list].scroll_max, laid(&state)[list].rect),
+        (100.0, [0, 0, 200, 100]),
+        "200 of rows in 100"
+    );
+    let mut wheel = at(50, 50);
+    wheel.wheel = -1;
+    step(&ui, &mut state, &mut w, wheel);
+    assert_eq!(laid(&state)[list].scrolled, 48.0, "one notch down");
+    for _ in 0..5 {
+        step(&ui, &mut state, &mut w, wheel);
+    }
+    assert_eq!(laid(&state)[list].scrolled, 100.0, "never past the end");
+    // A drag up by 30 px from where the button went down scrolls back 30.
+    step(&ui, &mut state, &mut w, at(50, 50).press_ui(UiKey::Click));
+    step(&ui, &mut state, &mut w, at(50, 80));
+    assert_eq!(laid(&state)[list].scrolled, 70.0);
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Release));
+    // The focus moved by keys to the first row scrolls it into view.
+    state.focus[0] = Some(ui.find("s/list/b2").unwrap());
+    step(&ui, &mut state, &mut w, Input::default().press_ui(UiKey::Up));
+    assert_eq!((focus_of(&ui, &state), laid(&state)[list].scrolled), ("s/list/b1".to_string(), 0.0));
+    // Rows scrolled out of view are cut from the picture and not hit.
+    let frame = crate::ui::frame(&ui, &state, &laid(&state));
+    assert!(frame.bounds().is_some_and(|b| b[3] <= 100), "{:?}", frame.bounds());
+    let s = step(&ui, &mut state, &mut w, at(50, 150).press_ui(UiKey::Click));
+    assert!(s.ui.iter().all(|l| !l.starts_with("pressed")), "{:?}", s.ui);
+}
+
+fn focus_of(ui: &Ui, state: &UiState) -> String {
+    state.focused(ui).map_or("none".into(), |f| ui.nodes[f].path.clone())
+}
+
+#[test]
 fn a_state_can_set_a_percent_size() {
     let ui = ui("lumel ui 1\nscreen s\n  anchor top-left\n  width 400\n  height 100\n  layout row\n  shown\n\
         panel s/p\n  width 100\n  hover width 50%\n");

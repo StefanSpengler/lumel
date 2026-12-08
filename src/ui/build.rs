@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 /// Text size when nothing sets one, in pixels at 1920x1080.
 pub const DEFAULT_SIZE: f32 = 32.0;
+/// A scroll bar's color when `scrollbar` sets none: light, see-through.
+pub const SCROLLBAR: [f32; 4] = [1.0, 1.0, 1.0, 0.3];
 /// A button's padding when it sets none: top, right, bottom, left.
 pub const BUTTON_PADDING: [f32; 4] = [12.0, 24.0, 12.0, 24.0];
 
@@ -99,6 +101,9 @@ pub struct Node {
     pub transition: Option<(f32, crate::control::object_value::Ease)>,
     pub on: Vec<(super::live::Event, Action)>,
     pub layer: f32,
+    /// `scroll on` and the scroll bar's color.
+    pub scroll: bool,
+    pub scrollbar: [f32; 4],
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -259,6 +264,8 @@ impl Ui {
                         .filter_map(|p| if let Prop::On(ev, a) = &p.value { Some((*ev, a.clone())) } else { None })
                         .collect(),
                     layer: get(&|p| if let Prop::Layer(v) = p { Some(*v) } else { None }).unwrap_or(0.0),
+                    scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,
                     dir: dir.clone(),
                 };

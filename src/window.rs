@@ -286,7 +286,8 @@ pub fn run(
                     }
                 }
                 Event::Wheel { delta } => {
-                    if game.binds(BindInput::Wheel) {
+                    // A scene that binds the wheel, or a menu (its scrolling lists), gets it.
+                    if game.binds(BindInput::Wheel) || session.state.input_screen(&session.ui).is_some() {
                         // Whole notches go to the step; a part of one waits for the rest.
                         wheel_left += delta;
                         let notches = wheel_left / WHEEL_DELTA;

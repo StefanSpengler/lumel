@@ -90,12 +90,14 @@ impl<'a> Emit<'a> {
         }
         let look = &node.look;
         let fade = look.opacity < 1.0;
-        if !fade && !look.clip {
+        // A scrolling element cuts its children too.
+        let clips = look.clip || node.scroll;
+        if !fade && !clips {
             return self.own(i, clip, out);
         }
         let mut group = Frame::default();
         self.own(i, clip, &mut group);
-        let inner_clip = match look.clip {
+        let inner_clip = match clips {
             true => match cut(at.rect, clip) {
                 Some(c) => Some(c),
                 None => Some([0, 0, 0, 0]),
@@ -109,7 +111,10 @@ impl<'a> Emit<'a> {
             }
         }
         let rounded = look.radius.iter().any(|&r| r > 0.0);
-        match (look.clip && rounded, inner_clip.filter(|c| c[0] < c[2])) {
+        if let Some(bar) = self.scrollbar(i).filter(|_| node.scroll) {
+            kids.shape(bar);
+        }
+        match (clips && rounded, inner_clip.filter(|c| c[0] < c[2])) {
             (true, Some(area)) if !kids.is_empty() => {
                 let a = RoundBox::from_px(at.rect.map(|v| v as f32), look.radius.map(|r| r * at.scale));
                 let restore =
@@ -130,6 +135,29 @@ impl<'a> Emit<'a> {
         out.parts.push(Part::Save(area));
         out.append(group);
         out.parts.push(Part::Restore(restore));
+    }
+
+    /// The scroll bar of scrolling element `i`, when its children don't fit:
+    /// 4 pixels (at 1920x1080) inside its far edge, as long as the part seen.
+    fn scrollbar(&self, i: usize) -> Option<Shape> {
+        let (node, at) = (self.node(i), &self.laid[i]);
+        if at.scroll_max <= 0.0 {
+            return None;
+        }
+        let f = at.scale;
+        let [x0, y0, x1, y1] = at.rect.map(|v| v as f32);
+        let column = node.layout == super::Direction::Column;
+        let view = if column { y1 - y0 } else { x1 - x0 } / f;
+        let thumb = (view * view / (view + at.scroll_max)).max(16.0);
+        let start = at.scrolled / at.scroll_max * (view - thumb);
+        let (w, inset) = (4.0 * f, 2.0 * f);
+        let r = match column {
+            true => [x1 - inset - w, y0 + start * f, x1 - inset, y0 + (start + thumb) * f],
+            false => [x0 + start * f, y1 - inset - w, x0 + (start + thumb) * f, y1 - inset],
+        };
+        let area = [r[0].floor() as i32, r[1].floor() as i32, r[2].ceil() as i32, r[3].ceil() as i32];
+        let paint = Paint::Solid(rgba8(node.scrollbar));
+        Some(Shape::new(ShapeKind::Fill, area, RoundBox::from_px(r, [w / 2.0; 4]), paint))
     }
 
     /// The element's own drawing: shadow, fill, inner shadow, border, text.

@@ -42,6 +42,10 @@ pub struct Laid {
     pub text_at: (i32, i32),
     /// How its text is laid out: wrap width, line alignment, spacing.
     pub text_look: text_adapter::Look,
+    /// How far a `scroll on` element's children can scroll, in 1920x1080
+    /// pixels (0 when they fit), and how far they are scrolled now.
+    pub scroll_max: f32,
+    pub scrolled: f32,
     /// The element as it is now, if its states, live values or a transition
     /// changed it from its lines (`ui::live`).
     pub node: Option<std::sync::Arc<Node>>,
@@ -230,6 +234,8 @@ impl Pass<'_> {
                     false => sizes.iter().map(|s| s.0).sum::<f32>(),
                 };
                 let max = sizes.iter().map(|s| s.1).fold(0.0, f32::max);
+                // A scrolling one doesn't grow with its children along its layout.
+                let (sum, gaps) = if node.scroll { (0.0, 0.0) } else { (sum, gaps) };
                 match node.layout {
                     Direction::Column => (max, sum + gaps),
                     Direction::Row => (sum + gaps, max),
@@ -321,6 +327,14 @@ impl Pass<'_> {
         let spare = (main_len - gaps - sizes.iter().zip(&kids).map(counted).sum::<f32>()).max(0.0);
         let mains = self.split(node, &kids, &sizes, spare, grow);
         let mut at = if column { inner[1] } else { inner[0] };
+        if node.scroll {
+            let content = mains.iter().sum::<f32>() + gaps;
+            let max = (content - main_len).max(0.0);
+            let wanted = self.state.scroll.iter().find(|s| s.0 == i).map_or(0.0, |s| s.1 as f32);
+            out[i].scroll_max = max;
+            out[i].scrolled = wanted.clamp(0.0, max);
+            at -= out[i].scrolled;
+        }
         for ((&c, &(_, cross)), &main) in kids.iter().zip(&sizes).zip(&mains) {
             let child = &self.nodes[c];
             let fixed_cross = if column { child.width } else { child.height }.or(child.percent[cross_axis]);

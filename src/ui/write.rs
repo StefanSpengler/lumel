@@ -104,7 +104,9 @@ pub(super) fn prop_text(p: &Prop) -> String {
             Align::Stretch => "stretch",
         }
         .into(),
-        Prop::Color(c) | Prop::FocusColor(c) | Prop::TextColor(c) => color(c),
+        Prop::Color(c) | Prop::FocusColor(c) | Prop::TextColor(c) | Prop::Scrollbar(c) => color(c),
+        Prop::Scroll(true) => "on".into(),
+        Prop::Scroll(false) => "off".into(),
         Prop::Font(name)
         | Prop::Neighbour(_, name)
         | Prop::File(name)

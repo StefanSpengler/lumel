@@ -482,11 +482,15 @@ pub enum Prop {
     On(live::Event, Action),
     /// A screen's layer: higher ones draw above and get the mouse and keys first.
     Layer(f32),
+    /// Its children scroll along its layout (clipped to it); the wheel and a drag move them.
+    Scroll(bool),
+    /// The scroll bar's color.
+    Scrollbar([f32; 4]),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 59] = [
+    pub const KEYWORDS: [&'static str; 61] = [
         "anchor",
         "width",
         "height",
@@ -518,6 +522,8 @@ impl Prop {
         "inner-shadow",
         "opacity",
         "clip",
+        "scroll",
+        "scrollbar",
         "focus-color",
         "text-color",
         "font",
@@ -610,6 +616,8 @@ impl Prop {
             Prop::Transition(..) => "transition",
             Prop::On(..) => "on",
             Prop::Layer(_) => "layer",
+            Prop::Scroll(_) => "scroll",
+            Prop::Scrollbar(_) => "scrollbar",
         }
     }
 
@@ -665,6 +673,7 @@ impl Prop {
             Prop::Live(keyword, args) => live::sample_of(keyword, args).map_or(&Kind::ALL, |p| p.kinds()),
             Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
             Prop::Layer(_) => &[Screen],
+            Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
         }
     }
 }

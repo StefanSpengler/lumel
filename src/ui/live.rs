@@ -497,10 +497,16 @@ pub(super) fn mouse(
     out: &mut Vec<(usize, Event, String)>,
 ) {
     use crate::control::UiKey;
+    let before = state.pointer;
     if let Some(at) = input.pointer {
         state.pointer = Some(at);
     }
     let under = state.pointer.and_then(|at| top_under(ui, state, laid, at));
+    if input.wheel != 0 {
+        if let Some(u) = under {
+            scroll_by(ui, state, laid, u, -(input.wheel as f32) * WHEEL_PIXELS, None);
+        }
+    }
     if under != state.under {
         let chain = |from: Option<usize>| {
             let mut v = Vec::new();
@@ -558,8 +564,14 @@ pub(super) fn mouse(
     // The mouse moved this step with the button down: a drag (once it left where it went down).
     if let Some(at) = input.pointer.filter(|&at| at != from || dragged) {
         state.down = Some((n, from, true));
-        if let Some(k) = on_drag(Event::Drag) {
-            out.push((k, Event::Drag, distance(at)));
+        match on_drag(Event::Drag) {
+            Some(k) => out.push((k, Event::Drag, distance(at))),
+            // No drag line: the drag scrolls what holds it, following the mouse.
+            None => {
+                let last = before.unwrap_or(from);
+                let moved = [at[0] as f32 - last[0] as f32, at[1] as f32 - last[1] as f32];
+                scroll_by(ui, state, laid, n, 0.0, Some(moved));
+            }
         }
     }
     if input.is_ui_pressed(UiKey::Release) {
@@ -567,6 +579,66 @@ pub(super) fn mouse(
             out.push((k, Event::Drop, distance(at)));
         }
         state.down = None;
+    }
+}
+
+/// 1920x1080 pixels one wheel notch scrolls.
+pub const WHEEL_PIXELS: f32 = 48.0;
+
+/// The first scrolling element holding `n` (or `n`) that can scroll.
+fn scroller(ui: &Ui, laid: &[super::Laid], n: usize) -> Option<usize> {
+    let mut at = Some(n);
+    while let Some(k) = at {
+        if ui.nodes[k].scroll && laid[k].scroll_max > 0.0 {
+            return Some(k);
+        }
+        at = ui.nodes[k].parent;
+    }
+    None
+}
+
+/// Scrolls what holds `n` by `pixels` (1920x1080), or against a drag of
+/// `moved` picture pixels along its layout, kept within its range.
+fn scroll_by(ui: &Ui, state: &mut UiState, laid: &[super::Laid], n: usize, pixels: f32, moved: Option<[f32; 2]>) {
+    let Some(k) = scroller(ui, laid, n) else { return };
+    let column = ui.nodes[k].layout == super::Direction::Column;
+    let by = match moved {
+        Some(m) => -(if column { m[1] } else { m[0] }) / laid[k].scale,
+        None => pixels,
+    };
+    set_scroll(state, k, laid[k].scrolled + by, laid[k].scroll_max);
+}
+
+/// Sets how far `k` is scrolled, kept from 0 to `max`.
+pub(super) fn set_scroll(state: &mut UiState, k: usize, to: f32, max: f32) {
+    let to = to.clamp(0.0, max).round() as i32;
+    match state.scroll.iter_mut().find(|s| s.0 == k) {
+        Some(s) => s.1 = to,
+        None => state.scroll.push((k, to)),
+    }
+}
+
+/// Scrolls every element holding `n` so that `n` is in view.
+pub(super) fn reveal(ui: &Ui, state: &mut UiState, laid: &[super::Laid], n: usize) {
+    let mut at = ui.nodes[n].parent;
+    while let Some(k) = at {
+        if ui.nodes[k].scroll && laid[k].scroll_max > 0.0 {
+            let column = ui.nodes[k].layout == super::Direction::Column;
+            let (a, b) = if column { (1, 3) } else { (0, 2) };
+            let (view, item) = (laid[k].rect, laid[n].rect);
+            let f = laid[k].scale;
+            let by = if item[a] < view[a] {
+                (item[a] - view[a]) as f32 / f
+            } else if item[b] > view[b] {
+                ((item[b] - view[b]) as f32 / f).min((item[a] - view[a]) as f32 / f)
+            } else {
+                0.0
+            };
+            if by != 0.0 {
+                set_scroll(state, k, laid[k].scrolled + by, laid[k].scroll_max);
+            }
+        }
+        at = ui.nodes[k].parent;
     }
 }
 
