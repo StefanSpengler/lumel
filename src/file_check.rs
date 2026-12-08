@@ -244,7 +244,8 @@ fn named_value_problems(
             for prop in &element.props {
                 let ui::Prop::Label(text) = &prop.value else { continue };
                 for name in text.split('{').skip(1).filter_map(|s| s.split_once('}').map(|(n, _)| n)) {
-                    if ui::VALUES.contains(&name) || set.iter().any(|s| s == name) {
+                    // `{U+HEX}` is a character, not a value (the UI file's own check reads it).
+                    if ui::VALUES.contains(&name) || name.starts_with("U+") || set.iter().any(|s| s == name) {
                         continue;
                     }
                     let what = format!("{{{name}}} is not a UI value and no script of this scene sets it");
@@ -274,4 +275,19 @@ fn problem_json(p: &Problem) -> String {
         .str("what", &p.what)
         .str("fix", &p.fix)
         .finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_character_by_code_point_is_not_a_missing_value() {
+        let (file, _) = ui::parse("lumel ui 1\nscreen s\n  font f\ntext s/t\n  label \"{U+2192} {crates} {score}\"\n");
+        let line = scene_file::Placed { line: 3, notes: Default::default(), value: "t.ui".to_string() };
+        let problems = named_value_problems(&[&line], &[("t.ui".into(), file)], &[]);
+        let names: Vec<&str> = problems.iter().map(|p| p.what.as_str()).collect();
+        assert_eq!(names.len(), 1, "only {{crates}}: {names:?}");
+        assert!(names[0].contains("{crates}"));
+    }
 }
