@@ -3,7 +3,7 @@
 //! frame blended between the last two steps so motion stays smooth at any
 //! frame rate. R records the steps to a script that `play` replays exactly.
 //! A scene file given with `--scene FILE.scene` reloads when it changes (`live`).
-//! Every key is also listed in `cli::USAGE` and README.md; keep the three in step.
+//! Every key is also listed in `cli::USAGE` and docs/guide.md; keep the three in step.
 //!
 //! The game loop: handle the window's messages, run as many fixed 60 Hz
 //! steps as real time asks for, draw one frame (on the graphics card, or on

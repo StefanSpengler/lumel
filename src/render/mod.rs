@@ -118,7 +118,7 @@
 //! 4. A key for it: a `Toggle` variant in `control` (with its key name and
 //!    its flip in `Player::advance`), the key in `TOGGLES` in `src/window.rs`,
 //!    and its state in the window title.
-//! 5. `README.md`: the key table. `tests/render.rs`: `all_on`.
+//! 5. `docs/guide.md`: the key table. `tests/render.rs`: `all_on`.
 //!
 //! # When it looks wrong
 //!

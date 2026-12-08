@@ -1,6 +1,6 @@
 //! Runs the real binary the way a script would. The key lists below are the
-//! JSON output that `shot` and `bench` promise (see README.md); change them
-//! only on purpose, together with the README.
+//! JSON output that `shot` and `bench` promise (see `src/json.rs` and
+//! docs/guide.md); change them only on purpose, together with those.
 
 use std::process::Command;
 
