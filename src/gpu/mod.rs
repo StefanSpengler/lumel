@@ -44,6 +44,8 @@
 //!    CPU (`render::shadow::sun_projection`).
 //! 2. scene: every object in view with `vs_scene` and `ps_lit` (the same
 //!    lighting as `shading::shade`, 16 shadow samples like `ShadowMap`) or `ps_debug`.
+//!    Point lights and spotlights: the CPU lists them per cluster of the
+//!    view (`lights.rs`), and `ps_lit` loops its pixel's cluster's list.
 //! 3. sky: one screen-sized triangle at the far plane (`ps_sky`), drawn only
 //!    where depth is still empty; skipped in debug views (they stay black).
 //! 4. post: `ps_fxaa` (a port of `post::fxaa`) or `ps_copy` into the output:
@@ -69,6 +71,8 @@
 //!   layouts, fixed states, buffers
 //! - `cull.rs`: Frustum (sphere against view-volume planes), object_radius
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
+//! - `lights.rs`: ViewLights: the frame's point lights and spotlights, each
+//!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
 //! - `targets.rs`: SceneTargets (color + depth), ShadowTarget, Output (window
 //!   or offscreen), read back
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
@@ -103,6 +107,7 @@
 mod constants;
 mod cull;
 mod instances;
+mod lights;
 mod meshes;
 mod overlay;
 mod pipeline;
@@ -158,6 +163,8 @@ pub struct GpuRenderer {
     text: Option<text::GpuText>,
     adapter: String,
     software: bool,
+    /// Point lights and spotlights: where they are and each view's lists (`lights.rs`).
+    lights: lights::ViewLights,
 }
 
 impl GpuRenderer {
@@ -212,6 +219,7 @@ impl GpuRenderer {
             ui: None,
             upload: None,
             text: None,
+            lights: lights::ViewLights::default(),
             pipe,
             adapter,
             software,
@@ -293,6 +301,7 @@ impl GpuRenderer {
             let output = self.output.as_ref().expect("an output exists outside resize");
             self.ctx.clear_target(output.view(), [0.0, 0.0, 0.0, 1.0]);
         }
+        self.lights.place(scene, time);
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
         for (i, (pane, area)) in panes.iter().filter_map(|p| Some((p, area(p)?))).enumerate() {
@@ -338,6 +347,7 @@ impl GpuRenderer {
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
         let view = self.settings.view;
+        let lights = self.lights.view(&self.device, &self.ctx, camera, w as f32 / h as f32)?;
         let inputs = FrameInputs {
             env: &scene.env,
             camera,
@@ -346,6 +356,7 @@ impl GpuRenderer {
             view,
             size: (w as usize, h as usize),
             origin: (x as usize, y as usize),
+            lights,
         };
         self.ctx.write_buffer(&self.pipe.frame, bytes_of(&FrameConstants::new(&inputs)))?;
         if first {

@@ -25,6 +25,7 @@ pub const FORMAT_R32_TYPELESS: u32 = 39;
 pub const FORMAT_D32_FLOAT: u32 = 40;
 pub const FORMAT_R32_FLOAT: u32 = 41;
 pub const FORMAT_R32_UINT: u32 = 42;
+pub const FORMAT_R32G32_UINT: u32 = 17;
 pub const FORMAT_R32G32_SINT: u32 = 18;
 pub const FORMAT_R8_UINT: u32 = 62;
 
@@ -70,6 +71,8 @@ pub const ADDRESS_WRAP: u32 = 1;
 pub const ADDRESS_CLAMP: u32 = 3;
 pub const COMPARISON_NEVER: u32 = 1;
 
+/// A typed buffer: the union holds (first element, element count).
+pub const SRV_DIMENSION_BUFFER: u32 = 1;
 pub const SRV_DIMENSION_TEXTURE2D: u32 = 4;
 /// The union then holds (most detailed mip, mip levels, first layer, layers).
 pub const SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;

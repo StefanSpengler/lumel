@@ -1,12 +1,14 @@
 //! Lighting for visible pixels. Pure function of its inputs:
 //! sky and ground fill light, sun light (with shadow), the sun's highlight,
-//! a sky reflection that grows at grazing angles, then distance fog.
+//! the point lights and spotlights of the pixel's cluster (`lights`,
+//! `clusters`), a sky reflection that grows at grazing angles, then distance fog.
 //! Returns linear HDR color; `color` makes it displayable.
 //!
 //! The renderer runs [`shade4`], four pixels at once. `shade` (tests only)
 //! is the same math for one pixel, written plainly; tests hold `shade4` to
 //! it bit for bit, so change both together.
 
+use super::clusters::LightGrid;
 use super::lanes::{Vec3x4, F4};
 #[cfg(test)]
 use super::raster::Fragment;
@@ -23,6 +25,8 @@ pub struct ShadeContext<'a> {
     pub eye: Vec3,
     /// `None` when shadows are off.
     pub shadow: Option<&'a ShadowMap>,
+    /// The view's point lights and spotlights; `None` when the scene has none.
+    pub lights: Option<&'a LightGrid>,
     /// An orthographic camera's unit forward (`Camera::parallel`): every
     /// pixel then looks along it from the camera's plane, so the way to the
     /// eye is `eye - world` cut down to its part along `forward`.
@@ -54,14 +58,21 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
 
     // Fill light: sky color from above, bounced ground color from below.
     let fill = env.ground_bounce.lerp(env.sky_ambient(), n.y * 0.5 + 0.5) * env.ambient;
-    let diffuse = mat.albedo_at(frag.world) * (fill + env.sun_color * (n_dot_l * sun));
+    let albedo = mat.albedo_at(frag.world);
+    let diffuse = albedo * (fill + env.sun_color * (n_dot_l * sun));
 
     // Sun highlight (Blinn-Phong).
     let half = (env.sun_dir + v).normalize();
     let highlight = env.sun_color * (n.dot(half).max(0.0).powf(mat.shininess) * mat.specular * sun);
 
-    // Sky reflection, stronger at grazing angles (Schlick's Fresnel).
+    // Point lights and spotlights, in their cluster's order.
     let mut color = diffuse + highlight;
+    if let Some(grid) = ctx.lights {
+        let (light, shine) = grid.shade(frag.world, n, v, mat);
+        color = color + albedo * light + shine;
+    }
+
+    // Sky reflection, stronger at grazing angles (Schlick's Fresnel).
     if mat.reflectivity > 0.0 {
         let grazing = (1.0 - n.dot(v).max(0.0)).powi(5);
         let fresnel = mat.reflectivity + (1.0 - mat.reflectivity) * grazing;
@@ -106,6 +117,12 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
     let spot = n.dot(half).max(F4::splat(0.0)).map(|x| x.powf(mat.shininess));
     let highlight = sun_color * (spot * F4::splat(mat.specular) * sun);
     let mut color = diffuse + highlight;
+    if let Some(grid) = ctx.lights {
+        // Each pixel its own cluster's lights, one at a time (as `shade`).
+        let each = std::array::from_fn(|k| grid.shade(world.lane(k), n.lane(k), v.lane(k), mat));
+        let (light, shine) = (Vec3x4::new(each.map(|e| e.0)), Vec3x4::new(each.map(|e| e.1)));
+        color = color + albedo * light + shine;
+    }
 
     if mat.reflectivity > 0.0 {
         let one = F4::splat(1.0);
@@ -124,7 +141,10 @@ pub fn shade4(ctx: &ShadeContext, mat: &Material, world: Vec3x4, normal: Vec3x4,
 
 #[cfg(test)]
 mod tests {
+    use super::super::lights;
     use super::*;
+    use crate::camera::Camera;
+    use crate::scene::{Light, Scene};
 
     fn brightness(c: Vec3) -> f32 {
         c.x + c.y + c.z
@@ -137,7 +157,7 @@ mod tests {
     #[test]
     fn surface_facing_the_sun_is_brighter_than_one_facing_away() {
         let env = Environment { fog_density: 0.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 5.0, 5.0), shadow: None, parallel: None };
+        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 5.0, 5.0), shadow: None, parallel: None, lights: None };
         let mat = Material::matte(Vec3::splat(0.5));
         let lit = shade(&ctx, &mat, &Fragment { world: Vec3::ZERO, normal: env.sun_dir });
         let dark = shade(&ctx, &mat, &Fragment { world: Vec3::ZERO, normal: -env.sun_dir });
@@ -148,7 +168,8 @@ mod tests {
     #[test]
     fn fog_turns_far_surfaces_into_sky() {
         let env = Environment { fog_density: 1.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 100.0), shadow: None, parallel: None };
+        let ctx =
+            ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 100.0), shadow: None, parallel: None, lights: None };
         let c = shade(&ctx, &Material::matte(Vec3::ZERO), &frag_at_origin());
         let sky = sky::haze_color(&env, Vec3::new(0.0, 0.0, -1.0));
         assert!((c - sky).length() < 1e-3, "{c:?} vs {sky:?}");
@@ -159,8 +180,8 @@ mod tests {
         // A camera far off to the side but looking down -z from z = 2: only 2 m of fog.
         let env = Environment { fog_density: 0.2, ..Default::default() };
         let parallel = Some(Vec3::new(0.0, 0.0, -1.0));
-        let side = ShadeContext { env: &env, eye: Vec3::new(40.0, 0.0, 2.0), shadow: None, parallel };
-        let near = ShadeContext { env: &env, eye: Vec3::new(0.0, 0.0, 2.0), shadow: None, parallel: None };
+        let side = ShadeContext { env: &env, eye: Vec3::new(40.0, 0.0, 2.0), shadow: None, parallel, lights: None };
+        let near = ShadeContext { parallel: None, eye: Vec3::new(0.0, 0.0, 2.0), ..side };
         let mat = Material::matte(Vec3::splat(0.5));
         assert_eq!(side.eye_offset(Vec3::ZERO), Vec3::new(0.0, 0.0, 2.0));
         let (a, b) = (shade(&side, &mat, &frag_at_origin()), shade(&near, &mat, &frag_at_origin()));
@@ -181,8 +202,21 @@ mod tests {
         };
         let mut compared = 0;
         let down = Some(Vec3::new(0.1, -0.9, -0.3).normalize());
-        for (shadow, parallel) in [(Some(&map), None), (None, None), (Some(&map), down)] {
-            let ctx = ShadeContext { env: &scene.env, eye: Vec3::new(0.5, 3.2, 9.5), shadow, parallel };
+        // Point lights and spots all over the random points' box.
+        let eye = Vec3::new(0.5, 3.2, 9.5);
+        let mut lit = scene.clone();
+        for i in 0..40 {
+            let at = Vec3::new(rand(-15.0, 15.0), rand(0.0, 4.0), rand(-15.0, 15.0));
+            let mut l = if i % 2 == 0 { Light::point(at) } else { Light::spot(at, Vec3::new(0.2, -1.0, 0.1)) };
+            (l.range, l.color) = (rand(2.0, 12.0), Vec3::new(1.0, rand(0.2, 1.0), 0.5));
+            lit.lights.push(l);
+        }
+        let mut grid = LightGrid::default();
+        grid.build(&lights::placed(&lit, 1.0), &Camera::new(eye).looking_at(Vec3::ZERO), 16.0 / 9.0);
+        let cases =
+            [(Some(&map), None, None), (None, None, None), (Some(&map), down, None), (Some(&map), None, Some(&grid))];
+        for (shadow, parallel, lights) in cases {
+            let ctx = ShadeContext { env: &scene.env, eye, shadow, parallel, lights };
             // Every material of the demo, including the checkered floor and the mirrors.
             for object in &scene.objects {
                 for _ in 0..60 {
@@ -207,13 +241,30 @@ mod tests {
                 }
             }
         }
-        assert!(compared > 4000);
+        assert!(compared > 5000);
+    }
+
+    #[test]
+    fn a_light_brightens_what_it_reaches_and_nothing_else() {
+        let mut scene = Scene::default();
+        scene.env.fog_density = 0.0;
+        scene.lights.push(Light { range: 5.0, ..Light::point(Vec3::new(0.0, 2.0, 0.0)) });
+        let eye = Vec3::new(0.0, 5.0, 8.0);
+        let mut grid = LightGrid::default();
+        grid.build(&lights::placed(&scene, 0.0), &Camera::new(eye).looking_at(Vec3::ZERO), 1.0);
+        let dark = ShadeContext { env: &scene.env, eye, shadow: None, parallel: None, lights: None };
+        let lit = ShadeContext { lights: Some(&grid), ..dark };
+        let mat = Material::matte(Vec3::splat(0.5));
+        let under = frag_at_origin();
+        assert!(brightness(shade(&lit, &mat, &under)) > brightness(shade(&dark, &mat, &under)) + 1.0);
+        let far = Fragment { world: Vec3::new(6.0, 0.0, 0.0), normal: Vec3::UP };
+        assert_eq!(shade(&lit, &mat, &far), shade(&dark, &mat, &far), "out of range: not one bit changes");
     }
 
     #[test]
     fn mirror_shows_the_sky() {
         let env = Environment { fog_density: 0.0, ..Default::default() };
-        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 1.0, 0.0), shadow: None, parallel: None };
+        let ctx = ShadeContext { env: &env, eye: Vec3::new(0.0, 1.0, 0.0), shadow: None, parallel: None, lights: None };
         let mirror = Material::matte(Vec3::ZERO).reflective(1.0);
         let c = shade(&ctx, &mirror, &frag_at_origin());
         let straight_up = sky::sky_color(&env, Vec3::UP);

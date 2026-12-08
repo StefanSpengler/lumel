@@ -7,7 +7,8 @@
 //! with its name, MeshId, object_bounds, label, find), `material.rs`
 //! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
 //! Missing; Checker), `environment.rs` (sun, sky, fog, the shadow box:
-//! shadow_view, in_shadow_box).
+//! shadow_view, in_shadow_box), `light.rs` (Light: point lights and
+//! spotlights, placed in the world or on a drawn object; the caps).
 //!
 //! Something that casts no shadow is outside the shadow box (`doctor` says
 //! `outside_shadow_area`): see `shadow_center`, `shadow_radius`,
@@ -31,9 +32,11 @@
 //!    must still pass.
 
 mod environment;
+mod light;
 mod material;
 
 pub use environment::{Environment, SHADOW_DEPTH_RANGE, SHADOW_LIGHT_DISTANCE};
+pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use material::{Checker, Material, Pattern, TextureUse};
 
 use crate::math::{Aabb, Mat4, Vec3};
@@ -266,6 +269,9 @@ pub struct Scene {
     /// scene copies no texels; renderers notice a different list by its pointers.
     pub textures: Vec<Arc<Texture>>,
     pub env: Environment,
+    /// Point lights and spotlights, added to the sun and sky (`light.rs`).
+    /// Empty in most scenes, which then cost nothing more to draw.
+    pub lights: Vec<Light>,
     /// The names of the layer bits in [`Object::layers`] (bit `i` is
     /// `layers[i]`), for reports; drawing reads only the bits.
     pub layers: Vec<String>,
@@ -287,6 +293,7 @@ impl Default for Scene {
             objects: Vec::new(),
             textures: Vec::new(),
             env: Environment::default(),
+            lights: Vec::new(),
             layers: Vec::new(),
         }
     }

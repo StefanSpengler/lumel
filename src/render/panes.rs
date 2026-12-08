@@ -65,7 +65,14 @@ impl Renderer {
         for pane in panes {
             let Some(area) = pane.viewport.pixels(width, height) else { continue };
             let shadow = self.settings.shadows.then_some(&self.shadow);
-            let work = Work { geometry: &mut self.geometry, bins: &mut self.bins, shadow, settings: self.settings };
+            let work = Work {
+                geometry: &mut self.geometry,
+                bins: &mut self.bins,
+                shadow,
+                settings: self.settings,
+                lamps: &self.lamps,
+                grid: &mut self.grid,
+            };
             let what = (&pane.camera, pane.hide);
             let (seen, shaded) = if area == full {
                 let target = Target { frame: &mut self.frame, output: &mut self.output };

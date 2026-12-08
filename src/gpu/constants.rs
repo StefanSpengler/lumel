@@ -5,6 +5,7 @@
 
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
+use crate::render::clusters::LightGrid;
 use crate::render::debug::object_color;
 use crate::render::View;
 use crate::scene::{Environment, Object, Pattern};
@@ -36,6 +37,10 @@ pub struct FrameConstants {
     /// The camera's viewport's top-left pixel in the window (`width` and `height` are its size).
     pub origin: [f32; 2],
     pub pad: [f32; 2],
+    /// A world point's depth along the view (`LightGrid::depth_row`).
+    pub depth_row: [f32; 4],
+    /// The view's clusters: near, slice scale, how many lights (0: none), unused.
+    pub clusters: [f32; 4],
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`
@@ -83,6 +88,8 @@ pub struct FrameInputs<'a> {
     /// The camera's picture: its size, and its top-left pixel in the window.
     pub size: (usize, usize),
     pub origin: (usize, usize),
+    /// The view's point lights and spotlights, if the scene has any.
+    pub lights: Option<&'a LightGrid>,
 }
 
 impl FrameConstants {
@@ -113,6 +120,8 @@ impl FrameConstants {
             parallel: if f.camera.parallel().is_some() { 1.0 } else { 0.0 },
             origin: [f.origin.0 as f32, f.origin.1 as f32],
             pad: [0.0; 2],
+            depth_row: f.lights.map_or([0.0; 4], |g| g.depth_row),
+            clusters: f.lights.map_or([1.0, 1.0, 0.0, 0.0], |g| [g.near, g.slice_scale, g.lamps.len() as f32, 0.0]),
         }
     }
 }
@@ -209,8 +218,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 10 rows of 16 bytes; Instance is 9 float4s.
-        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 10 * 16);
+        // shaders.hlsl: Frame is 2 matrices + 12 rows of 16 bytes; Instance is 9 float4s.
+        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 12 * 16);
         assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
     }
 

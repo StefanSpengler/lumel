@@ -1,0 +1,86 @@
+//! Point lights and spotlights in the draw list: what each shines like and
+//! where it is. A light is placed in the frame of a drawn object (it moves,
+//! turns and scales with it at the frame's time) or in the world. The
+//! renderers work out where each one is per frame (`render::lights`).
+//!
+//! Brightness is the light at 1 m (candela-like): how bright a surface 1 m
+//! away facing it gets, so narrowing a spot's cone doesn't make it brighter.
+//! It falls off with the square of the distance and fades smoothly to 0 at
+//! `range` (no hard edge).
+
+use crate::math::Vec3;
+
+/// The most lights one camera's view shades: the first ones in scene order
+/// (see `render::clusters`, "When there are too many").
+pub const MAX_VIEW_LIGHTS: usize = 256;
+/// The most lights one cluster (a piece of the view) shades, the first in scene order.
+pub const MAX_CLUSTER_LIGHTS: usize = 64;
+/// The most spotlights that cast shadows at once, the first in scene order.
+pub const MAX_SHADOWED_SPOTS: usize = 8;
+/// The widest a shadowed spot's cone may be, in degrees from its aim
+/// (its shadow is drawn through one picture, which can't see 180 degrees).
+pub const MAX_SHADOW_CONE: f32 = 89.0;
+
+/// How a light shines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightKind {
+    /// The same all round.
+    Point,
+    /// Along its aim, inside its cone.
+    Spot,
+}
+
+impl LightKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            LightKind::Point => "point",
+            LightKind::Spot => "spot",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Light {
+    /// What reports call it (the object's name).
+    pub name: Box<str>,
+    pub kind: LightKind,
+    /// Linear RGB, 0 to 1.
+    pub color: Vec3,
+    /// The light at 1 m (candela-like).
+    pub brightness: f32,
+    /// Metres; it fades to nothing there.
+    pub range: f32,
+    /// A spot's full-strength cone and its edge, degrees from its aim (inner, outer).
+    pub cone: [f32; 2],
+    /// A spot casts shadows (`render::spot_shadows`).
+    pub shadows: bool,
+    /// Where it is, in `on`'s frame (or the world's).
+    pub at: Vec3,
+    /// Where a spot points, in the same frame (any length).
+    pub aim: Vec3,
+    /// The drawn object (index in `Scene::objects`) it moves with, if any.
+    pub on: Option<u32>,
+}
+
+impl Light {
+    /// A white point light at `at` in the world: brightness 10, range 10.
+    pub fn point(at: Vec3) -> Light {
+        Light {
+            name: "".into(),
+            kind: LightKind::Point,
+            color: Vec3::ONE,
+            brightness: 10.0,
+            range: 10.0,
+            cone: [30.0, 45.0],
+            shadows: false,
+            at,
+            aim: Vec3::new(0.0, -1.0, 0.0),
+            on: None,
+        }
+    }
+
+    /// A white spot at `at` shining along `aim` with the default cone (30, 45).
+    pub fn spot(at: Vec3, aim: Vec3) -> Light {
+        Light { kind: LightKind::Spot, aim, ..Light::point(at) }
+    }
+}

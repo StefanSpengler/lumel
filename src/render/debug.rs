@@ -131,7 +131,7 @@ mod tests {
     use crate::scene::Environment;
 
     fn ctx(env: &Environment) -> ShadeContext<'_> {
-        ShadeContext { env, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None, parallel: None }
+        ShadeContext { env, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None, parallel: None, lights: None }
     }
 
     #[test]

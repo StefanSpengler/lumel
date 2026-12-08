@@ -20,6 +20,8 @@ cbuffer Frame : register(b0) {
     float3 ray_right;      float height;
     float3 ray_up;         float parallel;   // 1: orthographic, every pixel looks along ray_forward
     float2 origin;         float2 frame_pad; // the viewport's top-left pixel; width and height are its size
+    float4 depth_row;      // lights: a world point's depth along the view is dot(depth_row, (p, 1))
+    float cluster_near;    float slice_scale;  float light_count;  float cluster_pad;
 };
 
 // shading.rs's to_eye: the camera position, or for an orthographic camera
@@ -246,6 +248,57 @@ float3 surface_albedo(float3 world, float3 c, float3 n, float3 dx, float3 dy, Ma
     return m.albedo * rgb;
 }
 
+// ---- lights.rs and clusters.rs: point lights and spotlights, by cluster ----
+// lamps: 4 float4 each (gpu/lights.rs): place and 1/range², aim and cone
+// scale, color times brightness and cone offset, shadow tile.
+
+Buffer<float4> lamps : register(t21);
+Buffer<uint2> clusters : register(t22);
+Buffer<uint> cluster_items : register(t23);
+
+static const uint TILES_X = 16;
+static const uint TILES_Y = 9;
+static const uint SLICES = 24;
+
+uint tile_of(float ndc, uint tiles) {
+    return (uint)clamp(floor((ndc * 0.5 + 0.5) * tiles), 0.0, tiles - 1.0);
+}
+
+uint cluster_of(float3 p) {
+    float4 q = float4(p, 1.0);
+    float x = dot(view_proj[0], q), y = dot(view_proj[1], q), w = dot(view_proj[3], q);
+    uint tx = tile_of(x / w, TILES_X), ty = tile_of(-(y / w), TILES_Y);
+    float s = floor(log(max(dot(depth_row, q), cluster_near) / cluster_near) * slice_scale);
+    uint slice = (uint)clamp(s, 0.0, SLICES - 1.0);
+    return (slice * TILES_Y + ty) * TILES_X + tx;
+}
+
+// What lamp i adds: light for the diffuse part, and the highlight.
+void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 light, inout float3 highlight) {
+    float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2];
+    float3 to = a.xyz - world;
+    float d2 = dot(to, to);
+    float x = d2 * a.w;
+    if (x >= 1.0) {
+        return;
+    }
+    float3 l = to * (1.0 / max(sqrt(d2), 1e-6));
+    float n_dot_l = dot(n, l);
+    if (n_dot_l <= 0.0) {
+        return;
+    }
+    float w = saturate(1.0 - x * x);
+    float cone = saturate(-dot(l, b.xyz) * b.w + c.w);
+    float k = w * w / max(d2, 1e-4) * (cone * cone);
+    if (k <= 0.0) {
+        return;
+    }
+    float3 e = c.xyz * k;
+    float3 h = normalize(l + v);
+    highlight += e * (pow(max(dot(n, h), 0.0), m.shininess) * m.specular);
+    light += e * n_dot_l;
+}
+
 // ---- shading.rs ----
 
 float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
@@ -265,6 +318,14 @@ float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), m.shininess) * m.specular * sun);
 
     float3 color = diffuse + highlight;
+    if (light_count > 0.5) {
+        float3 light = 0.0, shine_sum = 0.0;
+        uint2 cell = clusters[cluster_of(world)];
+        [loop] for (uint j = 0; j < cell.y; j++) {
+            shine(cluster_items[cell.x + j], world, n, v, m, light, shine_sum);
+        }
+        color = color + albedo * light + shine_sum;
+    }
     if (m.reflectivity > 0.0) {
         float g = 1.0 - max(dot(n, v), 0.0);
         float grazing = g * g * g * g * g;

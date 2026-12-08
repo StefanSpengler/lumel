@@ -5,7 +5,10 @@
 //! its own module):
 //! 1. the model matrix of every object at `time`
 //! 2. `shadow`: if shadows are on, the sun's view becomes a `TriangleList`,
-//!    filled depth-only into the shadow map, one band per task
+//!    filled depth-only into the shadow map, one band per task; then
+//!    `lights::place` puts the point lights and spotlights where they are
+//!    (only in a scene that has some), and per camera `clusters` lists
+//!    which of them each part of its view shades (`shading` adds them up)
 //! 3. `geometry`: the camera's `TriangleList`. Clipping, culling and
 //!    projection happen once here, not per band
 //! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
@@ -58,6 +61,11 @@
 //! - `lanes.rs`: F4, Mask4: four f32 lanes, SSE2 on x86_64 (scalar fallback
 //!   elsewhere), every op the same bits as the one-pixel code; `lanes/vec3.rs`: Vec3x4
 //! - `shading.rs`: lighting: shade4 (four pixels, pure), shade (one pixel, test-only reference)
+//! - `lights.rs`: point lights and spotlights: Lamp (one placed for the
+//!   frame), place, falloff, cone, shine (what one adds to one pixel)
+//! - `clusters.rs`: LightGrid: the lights each cluster of a view shades
+//!   (16x9 tiles, 24 depth slices), the caps and what is left out past them;
+//!   `clusters_tests.rs`
 //! - `color.rs`: encode4 / encode: HDR -> tone map -> 8-bit sRGB pixel
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
 //! - `shadow.rs`: ShadowMap: build from the sun, soft lookup (four lanes);
@@ -116,11 +124,13 @@
 //!   `outside_shadow_area`; see `scene::environment`).
 //! - A shape is invisible: see the `mesh` module.
 
+pub(crate) mod clusters;
 pub(crate) mod color;
 pub(crate) mod debug;
 pub(crate) mod geometry;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
+pub(crate) mod lights;
 pub(crate) mod overlay;
 pub(crate) mod panes;
 pub(crate) mod parallel;
@@ -216,6 +226,10 @@ pub struct Renderer {
     bins: Bins,
     /// A pane smaller than the window draws here first (`panes`).
     panes: Vec<panes::PaneTarget>,
+    /// This frame's point lights and spotlights, where they are (`lights`).
+    lamps: Vec<lights::Lamp>,
+    /// Which of them each part of the view shades (`clusters`), per camera.
+    grid: clusters::LightGrid,
 }
 
 impl Renderer {
@@ -234,6 +248,8 @@ impl Renderer {
             geometry,
             bins: Bins::default(),
             panes: Vec::new(),
+            lamps: Vec::new(),
+            grid: clusters::LightGrid::default(),
         }
     }
 
@@ -270,6 +286,8 @@ impl Renderer {
         if self.settings.shadows {
             self.shadow.build(scene, &models, self.settings.threads.max(1));
         }
+        // Point lights and spotlights (none in most scenes: nothing to do).
+        lights::place(scene, time, &mut self.lamps);
         models
     }
 }
@@ -286,6 +304,9 @@ pub(crate) struct Work<'a> {
     bins: &'a mut Bins,
     shadow: Option<&'a ShadowMap>,
     settings: RenderSettings,
+    /// The frame's lights, and the grid that lists them per cluster of this view.
+    lamps: &'a [lights::Lamp],
+    grid: &'a mut clusters::LightGrid,
 }
 
 /// Steps 3 to 6 for one camera into `target`, the objects in its hidden
@@ -300,7 +321,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, bins, shadow, settings } = work;
+    let Work { geometry, bins, shadow, settings, lamps, grid } = work;
     let Target { frame, output } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -319,7 +340,13 @@ fn draw_view(
         ms.geometry += lap();
 
         // 4. Raster, shading and sky, one band of rows per task.
-        let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel() };
+        let lights = if lamps.is_empty() {
+            None
+        } else {
+            grid.build(lamps, camera, aspect);
+            Some(&*grid)
+        };
+        let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel(), lights };
         let rays = camera.ray_basis(aspect);
         let triangles = &geometry.triangles;
         bins.sort(triangles, height, parallel::rows_per_band(height, threads));
