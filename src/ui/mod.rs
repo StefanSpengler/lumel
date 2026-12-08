@@ -50,6 +50,10 @@
 //!   hover|pressed|focused|selected|disabled LINE   a line that holds while the state does
 //!   selected on|off   disabled on|off   transition SECONDS [EASE]   on EVENT ACTION
 //!   width N%   height N%   show-width MIN [MAX]   scale fixed   layer N (screens)
+//!   pin OBJECT [X Y Z]                a screen's anchor follows a scene object (hidden behind the camera)
+//!   scroll on|off   scrollbar R G B [A]   a screen or panel scrolls its children, cut to it
+//!   repeat LIST [N]                   a panel's children once per item of a script list ({item}, {index}, row@K)
+//!   edit NAME                         a button is a one-line text field for the value NAME
 //!   any number or on/off line may say {NAME}: a script's value, read each frame (`live.rs`)
 //! ```
 //!
@@ -96,7 +100,11 @@
 //! (Quad, blend: the 8-bit rectangle rule, paint, Frame: Parts, runs of
 //! panels, text and shapes, saves and restores; draw_frame on the CPU),
 //! `emit.rs` (frame: each element's shadow, fill, inner shadow, border,
-//! text, then children; opacity and clip groups), `look.rs` (the look and
+//! text, then children; opacity and clip groups; a field's selection and
+//! caret), `field.rs` (text fields: caret, selection, words, undo, the edit
+//! keys as private-use chars, copy/cut/paste requests), `repeat.rs` (rows
+//! built at load time, a fixed pool; `{item}`/`{index}` filled per row),
+//! `look.rs` (the look and
 //! text-style lines: Look, reading and writing them), `shape.rs` (rounded
 //! boxes, rings, blurred shadows, gradients, images and restores in
 //! whole-number maths the card repeats; why each method), `images.rs` (the
@@ -126,7 +134,8 @@
 //!    --scene my.scene --show SCREEN` (and `--gpu`) for each screen and look;
 //!    `inspect --scene my.scene --show SCREEN` for exact rectangles.
 //! 4. A play script with `press down`, `press enter`, `click PATH`,
-//!    `ui-size W H` (the window was resized; recordings write it),
+//!    `ui-size W H` (the window was resized; recordings write it), `ui-dpi N`,
+//!    `type "TEXT"` and `edit [ctrl+][shift+]KEY` (a focused text field),
 //!    `expect focus PATH`, `expect visible NAME`, `expect text PATH "TEXT"`
 //!    proves it works.
 //!
