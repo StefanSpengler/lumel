@@ -38,7 +38,8 @@ fn drawn(game: &Game, name: &str) -> Vec<Vec3> {
 
 #[test]
 fn a_copy_of_a_posed_object_never_shares_its_meshes() {
-    let mut game = world_in("live-copy", &format!("{FIGURE}  clip walk\nobject still\n  shape model figure.gltf\n"), &[]);
+    let mut game =
+        world_in("live-copy", &format!("{FIGURE}  clip walk\nobject still\n  shape model figure.gltf\n"), &[]);
     steps(&mut game, 10);
     let hero = game.find("hero").unwrap();
     game.set_clip(hero, "walk", ClipValue::Weight, 0.0, 0.0, Ease::Linear).unwrap();

@@ -122,9 +122,11 @@ impl Pose {
     /// `child`'s place relative to this pose.
     fn link(&self, parent: ObjectId, child: &Pose) -> Link {
         let back = transposed(&self.turn);
-        let at =
-            apply(&back, child.at - self.at) * Vec3::new(1.0 / self.scale.x, 1.0 / self.scale.y, 1.0 / self.scale.z);
-        let scale = child.scale * Vec3::new(1.0 / self.scale.x, 1.0 / self.scale.y, 1.0 / self.scale.z);
+        // An axis scaled to nothing (a bone keyed to scale 0) can't be undone: that axis is kept as is.
+        let undo = |s: f32| if s != 0.0 { 1.0 / s } else { 1.0 };
+        let inverse = Vec3::new(undo(self.scale.x), undo(self.scale.y), undo(self.scale.z));
+        let at = apply(&back, child.at - self.at) * inverse;
+        let scale = child.scale * inverse;
         Link { parent, at, turn: mul(&back, &child.turn), scale, bone: None }
     }
 
@@ -310,4 +312,15 @@ impl Game {
         let yaw = (now.rotation.y - was.rotation.y) + (now.spin.y - was.spin.y) * time;
         player.camera.yaw += yaw;
     }
+}
+
+#[test]
+fn a_bone_scaled_to_nothing_on_one_axis_still_links_to_finite_numbers() {
+    let mut m = Mat4::IDENTITY;
+    (m.m[0][1], m.m[1][1], m.m[2][1]) = (0.0, 0.0, 0.0); // its y squashed flat (a hidden part)
+    let parent = ObjectId { index: 0, generation: 0 };
+    let frame = Pose { at: Vec3::ZERO, turn: turn(Vec3::ZERO), scale: Vec3::ONE }.child(&bone_link(parent, &m));
+    let rod = Pose { at: Vec3::new(0.2, 0.5, 0.1), turn: turn(Vec3::ZERO), scale: Vec3::ONE };
+    let link = frame.link(parent, &rod);
+    assert!([link.at, link.scale].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite()), "{link:?}");
 }
