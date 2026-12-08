@@ -5,10 +5,11 @@
 # Greys (neutral, no tint): canvas #0B0B0B, panel #191919, raised #202020,
 # floating #1F1F1F, chip #242424, field #303030, line #353535, hairline
 # #151515, button #3B3B3B (hover #404040). Text #EFEFEF, muted #959595,
-# quiet #868686, captions in fields #A0A0A0. The main action is #EBEBEB
-# with #191919 text. Measured contrast (WCAG 2): text 15.29:1 on a panel,
-# muted 5.87:1 on a panel and 5.18:1 on a chip (never on a field: 4.41),
-# quiet 4.83:1 on a panel (only on panels), field captions 5.05:1 on a field.
+# quiet #868686, hints and captions in fields #9C9C9C. The main action is
+# #EBEBEB with #191919 text. Measured contrast (WCAG 2): text 15.29:1 on a
+# panel, muted 5.87:1 on a panel and 5.18:1 on a chip (never on a field:
+# 4.41), quiet 4.83:1 on a panel (only on panels), field hints and captions
+# #9C9C9C 4.8:1 on a field.
 # Sizes: rows 32, fields and buttons 28, corners 8 on controls and 12 on
 # panels and floating bars, 8 between panels. Nothing animates.
 lumel ui 1
@@ -149,6 +150,38 @@ style row
   selected color 0.188 0.188 0.188
   selected border-left 2 0.937 0.937 0.937
 
+# A tree row's parts: its fold chevron (quiet), its icon (muted, the text's
+# colour when selected; `blank` keeps the slot so labels line up), the quiet
+# words at its end, a colour part's swatch, and the mark of what drives an
+# object. The marks sit on the same centre line as the panel head's buttons.
+style chevron
+  width 16
+  height 16
+  tint 0.525 0.525 0.525
+
+style row-icon
+  width 16
+  height 16
+  tint 0.584 0.584 0.584
+  selected tint 0.937 0.937 0.937
+
+style row-meta
+  font body
+  size 12
+  text-color 0.525 0.525 0.525
+  selected text-color 0.937 0.937 0.937
+
+style part-swatch
+  width 12
+  height 12
+  radius 4
+
+style row-mark
+  width 12
+  height 12
+  tint 0.584 0.584 0.584
+  selected tint 0.937 0.937 0.937
+
 # A field: the box a value sits in.
 style field
   height 28
@@ -172,13 +205,14 @@ style entry
   font mono
   size 13
   text-color 0.937 0.937 0.937
+  hint-color 0.612 0.612 0.612
   ellipsis on
 
 # A field's caption (X, Y, Z): drag it to change the number.
 style caption
   font mono
   size 12
-  text-color 0.627 0.627 0.627
+  text-color 0.612 0.612 0.612
 
 # A small tag for a count or a state.
 style chip

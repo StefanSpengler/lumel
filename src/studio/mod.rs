@@ -1,7 +1,7 @@
 //! The studio: Lumel's editor, drawn by Lumel's own UI from `.ui` files
 //! (`scenes/studio/`), around a live view of the scene being edited. This
 //! module is only the editor's glue: which scene is open (`doc`), what the
-//! panels list (`rows`), handing that to the UI as named values
+//! panels list (`scene_rows`, `scene_props`, `rows`), handing that to the UI as named values
 //! (`publish`), doing what the UI asks (`act`, `drag`, `menus`, `typing`),
 //! the view camera and picking (`look`), the marks drawn over the view
 //! (`marks`), the move, rotate and scale handles (`handles`, `handle_drag`,
@@ -45,6 +45,9 @@ pub mod prefs;
 pub mod publish;
 pub mod rows;
 pub mod run;
+pub mod scene_props;
+pub mod scene_rows;
+pub mod tree_act;
 pub mod typing;
 #[cfg(windows)]
 pub mod window;
@@ -113,8 +116,10 @@ pub struct Studio {
     pub frame_ms: f32,
     /// What was last handed to the UI, to hand over only what changed.
     published: publish::Seen,
-    /// The rows on screen now.
-    pub tree: Vec<rows::TreeRow>,
+    /// The Scene tree's rows (all of them; the window shows some).
+    pub tree: Vec<scene_rows::SceneRow>,
+    /// The Scene tree's selected row when it is not an object (`env`, `track sweep`...).
+    pub setting: Option<String>,
     /// The tree's first row in sight: row K on screen is `tree[tree_first + K - 1]`.
     pub tree_first: usize,
     pub props: Vec<rows::PropRow>,
@@ -172,6 +177,7 @@ impl Studio {
             frame_ms: 0.0,
             published: publish::Seen::default(),
             tree: Vec::new(),
+            setting: None,
             tree_first: 0,
             props: Vec::new(),
             typed: Vec::new(),

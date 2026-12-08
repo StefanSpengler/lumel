@@ -7,22 +7,27 @@
 //! - top bar: `scene_dir`, `scene_name`, `unsaved` (1 or 0), `mode` (edit or
 //!   play), `playing`, `paused`, `takeover` (1: the game has the whole
 //!   window), `play_in` (view or window), `frame_ms`, `play_time`
-//! - tree: list `rows` (names: the rows in sight, from the `rows_first` the
-//!   UI's window sets) with `rows_kind` (icon word), `rows_indent` (pixels),
-//!   `rows_sel` (1 or 0), `rows_fold` (open, closed, none); `tree_total` (every
-//!   row); `count` ("19", or "3 of 19" while the find field filters)
+//! - Scene tree (`scene_rows.rs`): list `rows` (labels of the rows in sight,
+//!   from the `rows_first` the UI's window sets) with `rows_icon` and
+//!   `rows_mark` (icon files), `rows_indent` (pixels), `rows_sel` (1 or 0),
+//!   `rows_fold` (open, closed, none), `rows_mono` (1: a file word),
+//!   `rows_value` (a part's value), `rows_meta` (quiet words at the end),
+//!   `rows_swatch` (a colour), `rows_ends` (which of mark, swatch, meta or
+//!   none ends the row); `tree_total` (every row); `count` ("19", or "3 of
+//!   19" while finding)
 //! - properties: list `p` (labels) with `p_kind` (head, fields, toggle,
 //!   fixed), `p_tip` (the file word), `p_unit`, `p_on`, `p_f2` and `p_f3` (the
 //!   row has a 2nd, 3rd field: 1 or 0), `p_ax1`..`p_ax3` (captions),
 //!   `p_rgb` (a colour row's colour, else empty) with `p_sw` (1: it has one), and per row K the fields'
 //!   texts `v1_K`, `v2_K`, `v3_K`; `sel_name`, `sel_kind`, `sel_kind_text`,
-//!   `sel_count`, `nothing` (1: none selected), `one`, `many` (1: several)
+//!   `sel_count`, `nothing` (1: none selected), `one` (an object or a setting row), `many` (1: several)
 //! - output: list `out` with `out_kind`, newest first; `out_count` ("2 errors"), `out_errors` (1 or 0)
 //! - view: `view_mode`; the marks over it (`marks.rs`)
 //! - menus: `menu_x`, `menu_y`, under the last button clicked
 //! - layout: `left_w`, `right_w`, `out_h`
 
 use super::rows::{self, RowKind};
+use super::scene_rows;
 use super::Studio;
 use lumel::script::Value;
 
@@ -39,9 +44,10 @@ const STORE_LIST: usize = 500;
 /// What the lists were last made from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
-    lists: Option<(u64, Vec<String>)>,
-    /// What the whole tree was last worked out from: the file's version, the find text, the folds.
-    tree: Option<(u64, String, Vec<String>)>,
+    lists: Option<(u64, Vec<String>, Option<String>)>,
+    /// What the whole tree was last worked out from: the file's version, the find text, the folds,
+    /// the object whose parts show.
+    tree: Option<(u64, String, Vec<String>, Option<String>)>,
     output: usize,
     props: usize,
     /// Each list as last handed over, so an unchanged one isn't handed over again.
@@ -95,10 +101,14 @@ impl Studio {
     pub fn publish_values(&mut self) {
         self.publish_tree();
         // (Comparing the selection, not cloning it, when nothing changed: Ctrl+A on thousands.)
-        let same = self.published.lists.as_ref().is_some_and(|(v, s)| *v == self.doc.version() && *s == self.selected);
+        let same = self
+            .published
+            .lists
+            .as_ref()
+            .is_some_and(|(v, s, k)| *v == self.doc.version() && *s == self.selected && *k == self.setting);
         if !same {
             self.publish_props();
-            self.published.lists = Some((self.doc.version(), self.selected.clone()));
+            self.published.lists = Some((self.doc.version(), self.selected.clone(), self.setting.clone()));
         }
         if self.published.output != self.output.len() {
             // Newest first, so the last line is always in sight.
@@ -157,14 +167,21 @@ impl Studio {
     /// The tree: every row worked out again only when the file, the find text or
     /// the folds change; the rows in sight (the `.ui`'s window sets `rows_first`) each step.
     fn publish_tree(&mut self) {
-        let key = (self.doc.version(), self.filter.clone(), self.folded.clone());
+        let open = match &self.selected[..] {
+            [one] => Some(one.clone()),
+            _ => None,
+        };
+        let key = (self.doc.version(), self.filter.clone(), self.folded.clone(), open.clone());
         if self.published.tree.as_ref() != Some(&key) {
-            self.tree = rows::tree(&self.doc.file, &self.filter, &self.folded);
+            let name = std::path::Path::new(&self.doc.path).file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = name.unwrap_or_default();
+            self.tree = scene_rows::tree(&self.doc.file, &name, &self.filter, &self.folded, open.as_deref());
             self.published.tree = Some(key);
             let total = self.doc.file.objects.len();
+            let objects = self.tree.iter().filter(|r| r.key.starts_with("object ")).count();
             let count = match self.filter.trim().is_empty() {
                 true => format!("{total}"),
-                false => format!("{} of {total}", self.tree.len()),
+                false => format!("{objects} of {total}"),
             };
             self.set_pub("count", count);
             self.set_pub("tree_total", format!("{}", self.tree.len()));
@@ -176,13 +193,28 @@ impl Studio {
         self.tree_first = first.min(self.tree.len());
         let end = (self.tree_first + TREE_ROWS).min(self.tree.len());
         let rows = self.tree[self.tree_first..end].to_vec();
-        self.set_list("rows", rows.iter().map(|r| r.name.clone()));
-        self.set_list("rows_kind", rows.iter().map(|r| r.kind.to_string()));
-        self.set_list("rows_indent", rows.iter().map(|r| format!("{}", 8 + 24 * r.depth)));
-        let sel = |n: &str| if self.selected.iter().any(|s| s == n) { "1" } else { "0" };
-        let flags: Vec<String> = rows.iter().map(|r| sel(&r.name).to_string()).collect();
+        self.set_list("rows", rows.iter().map(|r| r.label.clone()));
+        self.set_list("rows_icon", rows.iter().map(|r| format!("icons/{}.svg", r.icon)));
+        self.set_list("rows_indent", rows.iter().map(|r| format!("{}", 8 + 16 * r.depth)));
+        let sel = |r: &scene_rows::SceneRow| match r.key.strip_prefix("object ") {
+            Some(name) => self.selected.iter().any(|s| s == name),
+            None => self.setting.as_deref() == Some(r.key.as_str()),
+        };
+        let flags: Vec<String> = rows.iter().map(|r| if sel(r) { "1" } else { "0" }.to_string()).collect();
         self.set_list("rows_sel", flags);
         self.set_list("rows_fold", rows.iter().map(|r| r.fold.to_string()));
+        self.set_list("rows_mono", rows.iter().map(|r| if r.mono { "1" } else { "0" }.to_string()));
+        self.set_list("rows_value", rows.iter().map(|r| r.value.clone()));
+        self.set_list("rows_meta", rows.iter().map(|r| r.meta.clone()));
+        self.set_list("rows_swatch", rows.iter().map(|r| r.swatch.clone()));
+        self.set_list("rows_mark", rows.iter().map(|r| format!("icons/mark-{}.svg", r.mark)));
+        let end = |r: &scene_rows::SceneRow| match () {
+            _ if !r.mark.is_empty() => "mark",
+            _ if !r.swatch.is_empty() => "swatch",
+            _ if !r.meta.is_empty() => "meta",
+            _ => "none",
+        };
+        self.set_list("rows_ends", rows.iter().map(|r| end(r).to_string()));
     }
 
     fn publish_props(&mut self) {
@@ -191,7 +223,15 @@ impl Studio {
             _ => None,
         };
         let object = object.as_ref();
-        self.props = object.map(rows::props).unwrap_or_default();
+        // A setting row of the Scene tree (Environment, a track...) shows the scene's own lines.
+        let setting = match (object, &self.setting) {
+            (None, Some(key)) if self.selected.is_empty() => super::scene_props::rows(&self.doc.file, key),
+            _ => None,
+        };
+        self.props = match (&setting, object) {
+            (Some((_, _, rows)), _) => rows.clone(),
+            (None, o) => o.map(rows::props).unwrap_or_default(),
+        };
         if self.props.len() > PROP_ROWS {
             // The panel's last row says how many lines it leaves out.
             let left = self.props.len() - (PROP_ROWS - 1);
@@ -199,13 +239,19 @@ impl Studio {
             self.props.push(rows::more(left));
         }
         let kind = object.map_or("", rows::kind);
-        self.set_pub("sel_name", object.map_or(String::new(), |o| o.name.clone()));
+        let (name, kind_text) = match (&setting, object) {
+            (Some((title, kind, _)), _) => (title.clone(), *kind),
+            (None, Some(o)) => (o.name.clone(), rows::kind_text(kind)),
+            (None, None) => (String::new(), ""),
+        };
+        let one = object.is_some() || setting.is_some();
+        self.set_pub("sel_name", name);
         self.set_pub("sel_kind", kind);
-        self.set_pub("sel_kind_text", if object.is_some() { rows::kind_text(kind) } else { "" });
+        self.set_pub("sel_kind_text", kind_text);
         self.set_pub("sel_count", format!("{}", self.selected.len()));
-        self.set_pub("nothing", if self.selected.is_empty() { "1" } else { "0" });
+        self.set_pub("nothing", if self.selected.is_empty() && !one { "1" } else { "0" });
         self.set_pub("many", if self.selected.len() > 1 { "1" } else { "0" });
-        self.set_pub("one", if object.is_some() { "1" } else { "0" });
+        self.set_pub("one", if one { "1" } else { "0" });
         let props = self.props.clone();
         let word = |k: RowKind| match k {
             RowKind::Head => "head",

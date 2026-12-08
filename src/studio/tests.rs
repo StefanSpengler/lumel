@@ -42,11 +42,11 @@ fn a_scene_bigger_than_the_lists_opens_and_selects_all() {
     keys(&mut s, vec![Key::SelectAll]);
     keys(&mut s, vec![]);
     assert_eq!(s.selected.len(), 5001);
-    assert_eq!(s.tree.len(), 5001, "every object is in the tree");
+    assert_eq!(s.tree.len(), 5005, "every object is in the tree, under the scene, Environment, Player and Objects");
     assert!(matches!(s.store.value("count"), Some(lumel::script::Value::Str(c)) if **c == *"5001"));
     assert!(s.output.iter().all(|l| l.kind != "error"), "{:?}", s.output);
     // The wheel scrolls the tree to its end; the last row on screen is the last object.
-    let list = super::run::middle(&s, "pane_objects/list").expect("the tree shows");
+    let list = super::run::middle(&s, "pane_scene/list").expect("the tree shows");
     s.step(&Input { pointer: Some(list), ..Input::default() });
     for _ in 0..40 {
         s.step(&Input { wheel: -100, ..Input::default() });
@@ -148,4 +148,23 @@ fn images_follow_undo_and_tile_edits() {
     assert_eq!(image(&s, brick).1, [3.0, 3.0], "a tile edit shows");
     keys(&mut s, vec![Key::Undo]);
     assert_eq!(image(&s, brick).1, [1.0, 1.0]);
+}
+
+#[test]
+fn a_part_row_puts_the_keys_in_its_field_and_the_plus_adds_one_undoable_object() {
+    let mut s = open("scenes/lights.scene");
+    s.select("plate", false, false);
+    keys(&mut s, vec![]);
+    let solid =
+        s.tree.iter().position(|r| r.key.starts_with("part plate") && r.label == "solid").expect("plate's parts show");
+    s.pick_row(solid, false, false);
+    let focused = s.state.focused(&s.ui).map(|f| s.ui.nodes[f].path.clone());
+    let row = s.props.iter().position(|r| r.keyword == "solid").unwrap() + 1;
+    assert_eq!(focused, Some(format!("pane_properties/plist/prow@{row}/fields/f1/v1")));
+    let before = s.doc.file.objects.len();
+    s.add_object();
+    assert_eq!((s.doc.file.objects.len(), s.selected.clone()), (before + 1, vec!["object 1".to_string()]));
+    keys(&mut s, vec![Key::Escape]);
+    keys(&mut s, vec![Key::Undo]);
+    assert_eq!(s.doc.file.objects.len(), before, "one undo takes it back");
 }

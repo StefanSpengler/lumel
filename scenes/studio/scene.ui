@@ -1,0 +1,131 @@
+# The Scene panel: the open scene file as a tree, in its own words (the
+# scene, Environment, Player, its script and rules, Tracks, then Objects;
+# the selected object opens into its parts). Every row is in one scrolling
+# window, so a scene of thousands of objects lists them all.
+#
+# A panel is any screen named pane_NAME: the studio places it
+# (src/studio/panes.rs) with {NAME_x} {NAME_y} {NAME_w} {NAME_h}, shows it
+# with {NAME_on}, and fills its tab strip with the titles of the panels
+# sharing its place ({NAME_tabs}). The rows' values: src/studio/publish.rs.
+lumel ui 1
+import tokens.ui
+
+screen pane_scene
+  anchor top-left {scene_x} {scene_y}
+  scale dpi
+  layer 1
+  input ui
+  shown
+  width {scene_w}
+  height {scene_h}
+  hidden {scene_on} = 0
+  use pane
+  panel pane_scene/head
+    use pane-head
+    panel pane_scene/head/tabs
+      use tabs
+      repeat scene_tabs 8
+      text pane_scene/head/tabs/tab
+        use tab
+        selected {scene_me} = {index}
+        on click set value tab scene {index}
+        on drag set value tab_drag 1
+        on drop set value tab_drop 1
+        tip "Drag to move the panel; drop on another panel to join its tabs"
+        label "{item}"
+    panel pane_scene/head/add
+      use tool
+      width 32
+      height 32
+      padding 0 8
+      disabled {playing} = 1
+      on click set value add_object 1
+      tip "Add an object in front of the view"
+      image pane_scene/head/add/plusicon
+        use icon
+        file icons/plus.svg
+  panel pane_scene/filter
+    padding 0 8
+    panel pane_scene/filter/box
+      use field
+      height 32
+      padding 0 12
+      gap 8
+      tip "Filter the scene by name"
+      image pane_scene/filter/box/lens
+        use icon
+        tint 0.612 0.612 0.612
+        file icons/search.svg
+      button pane_scene/filter/box/field
+        use entry
+        font body
+        size 14
+        edit scene_filter
+        label "Filter scene"
+  panel pane_scene/list
+    grow 1
+    scroll on
+    scrollbar 0.937 0.937 0.937 0.2
+    padding 8 8 8 8
+    repeat rows 48
+    window {tree_total} 32
+    panel pane_scene/list/row
+      use row
+      padding 0 10 0 {rows_indent.{index}}
+      selected {rows_sel.{index}} = 1
+      on click set value pick {index}
+      panel pane_scene/list/row/fold
+        width 16
+        height 16
+        on click set value fold {index}
+        image pane_scene/list/row/fold/open
+          use chevron
+          hidden {rows_fold.{index}} != open
+          file icons/chevron-down.svg
+        image pane_scene/list/row/fold/shut
+          use chevron
+          hidden {rows_fold.{index}} != closed
+          file icons/chevron-right.svg
+      image pane_scene/list/row/icon
+        use row-icon
+        selected {rows_sel.{index}} = 1
+        file {rows_icon.{index}}
+      text pane_scene/list/row/name
+        use body
+        width 1
+        grow 1
+        ellipsis on
+        hidden {rows_mono.{index}} = 1
+        label "{item}"
+      panel pane_scene/list/row/file
+        layout row
+        width 1
+        grow 1
+        gap 8
+        align center
+        hidden {rows_mono.{index}} = 0
+        text pane_scene/list/row/file/word
+          use mono
+          ellipsis on
+          label "{item}"
+        text pane_scene/list/row/file/value
+          use mono
+          width 1
+          grow 1
+          ellipsis on
+          text-color 0.937 0.937 0.937
+          label "{rows_value.{index}}"
+      text pane_scene/list/row/meta
+        use row-meta
+        selected {rows_sel.{index}} = 1
+        hidden {rows_ends.{index}} != meta
+        label "{rows_meta.{index}}"
+      panel pane_scene/list/row/swatch
+        use part-swatch
+        color {rows_swatch.{index}}
+        hidden {rows_ends.{index}} != swatch
+      image pane_scene/list/row/mark
+        use row-mark
+        selected {rows_sel.{index}} = 1
+        hidden {rows_ends.{index}} != mark
+        file {rows_mark.{index}}

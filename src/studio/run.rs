@@ -11,6 +11,7 @@
 //! wait N                      N steps with nothing done
 //! mouse X Y                   the mouse moves there
 //! click X Y|PATH [ctrl|shift] a click at a pixel or the middle of a UI element
+//! pick "LABEL" [ctrl|shift]   a click on the Scene tree's row showing LABEL (an object, Environment...)
 //! drag PATH DX DY [ctrl]      the left button drags from PATH's middle by DX DY pixels
 //! drag PATH onto TARGET       the same, to TARGET's middle (a tab onto another panel)
 //! drag-handle PART DX DY [ctrl]  the same from a handle: x y z, plane-x.., ring-x.., scale-x.., scale-all
@@ -136,8 +137,14 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
             }
             "wait" => (0..num(1)?).for_each(|_| step(&mut s, Input::default())),
             "mouse" => step(&mut s, Input { pointer: Some([num(1)? as i16, num(2)? as i16]), ..Input::default() }),
-            "click" => {
+            "click" | "pick" => {
                 let (point, mods) = match w.get(1).and_then(|v| v.parse::<i16>().ok()) {
+                    _ if w[0] == "pick" => {
+                        let name = w.get(1).map_or("", |n| n);
+                        let path =
+                            tree_row(&s, name).ok_or_else(|| at(format!("no row '{name}' in the Scene tree")))?;
+                        (middle(&s, &path).ok_or_else(|| at(format!("the row '{name}' is not in sight")))?, w.get(2))
+                    }
                     Some(x) => ([x, num(2)? as i16], w.get(3)),
                     None => (
                         middle(&s, w.get(1).map_or("", |p| p))
@@ -243,6 +250,13 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
     let line = line.int("expects", expects).int("failed", failed.len()).strs("shots", &shots);
     println!("{}", line.finish());
     Ok(failed.is_empty())
+}
+
+/// The path of the Scene tree's row on screen that shows `label` (an object's name, `Environment`...).
+fn tree_row(s: &Studio, label: &str) -> Option<String> {
+    let k = s.tree.iter().position(|r| r.label == label)?;
+    let on_screen = k.checked_sub(s.tree_first)? + 1;
+    Some(format!("pane_scene/list/row@{on_screen}"))
 }
 
 /// The middle of UI element `path` now, in picture pixels.

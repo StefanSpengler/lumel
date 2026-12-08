@@ -7,15 +7,15 @@ size 1920 1080
 wait 2
 
 # Pick in Objects, add one with Ctrl, Escape clears; pick in the view.
-click pane_objects/list/row@4
+pick "table"
 expect selected "table"
 expect text pane_properties/one/selname "table"
-click pane_objects/list/row@7 ctrl
+pick "plate" ctrl
 expect selected "table" "plate"
 expect visible pane_properties/many
 key escape
 expect selected none
-click 920 640
+click 920 551
 expect selected "plate"
 
 # Type a number: Enter puts it in the scene; undo and redo it.
@@ -68,10 +68,10 @@ click studio/top/mid/modes/where
 click playmenu/window
 expect value play_in "window"
 key f5
-expect hidden pane_objects
+expect hidden pane_scene
 expect hidden pane_properties
 key shift+f5
-expect visible pane_objects
+expect visible pane_scene
 click studio/top/mid/modes/where
 click playmenu/view
 expect value play_in "view"
@@ -80,16 +80,34 @@ expect value play_in "view"
 key ctrl+f
 type "wall"
 expect value count "6 of 18"
-expect text pane_objects/list/row@1/rowname "hall wall west"
+expect text pane_scene/list/row@1/name "hall wall west"
 edit select-all
 edit backspace
 expect value count "18"
 
+# The Scene tree: the selected object opens into its parts; a setting row
+# (Environment) shows the scene's own lines in Properties; groups fold.
+pick "plate"
+pick "solid"
+expect selected "plate"
+pick "Environment"
+expect selected none
+expect value sel_name "Environment"
+expect value tree_total "27"
+pick "Tracks"
+expect value sel_name "Tracks"
+click pane_scene/list/row@6/fold
+pick "Objects"
+expect value tree_total "7"
+pick "Objects"
+click pane_scene/list/row@6/fold
+expect value tree_total "27"
+
 # Panels resize by their edges.
 drag studio/main/left_edge 40 0
-expect value left_w "320"
+expect value left_w "344"
 drag studio/main/centre/out_edge 0 -60
-expect value out_h "228"
+expect value out_h "356"
 
 # Panels move by their tabs: Output onto Properties joins its tabs, the
 # bottom gives its room back, a tab click switches, Reset layout undoes it.
@@ -114,7 +132,7 @@ expect output "Layout reset"
 expect value count "18"
 
 # Fly the view (right mouse and W), then F frames the selection.
-click pane_objects/list/row@4
+pick "table"
 hold w 30
 expect value cam "0 1.4 2.5"
 key f

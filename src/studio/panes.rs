@@ -58,7 +58,7 @@ impl Studio {
         self.say("info", "Layout reset".into());
     }
 
-    /// A click on tab `arg` ("objects 2": the 2nd tab of the strip on the Objects panel).
+    /// A click on tab `arg` ("scene 2": the 2nd tab of the strip on the Scene panel).
     pub(super) fn click_tab(&mut self, arg: &str) {
         let Some((panel, k)) = arg.split_once(' ') else { return };
         let (Some((place, _)), Ok(k)) = (self.prefs.dock.find(panel), k.trim().parse::<usize>()) else { return };
@@ -138,7 +138,7 @@ impl Studio {
     }
 }
 
-/// The panel and tab (from 0) of a tab's path: `pane_objects/head/tabs/tab@2` is ("objects", 1).
+/// The panel and tab (from 0) of a tab's path: `pane_scene/head/tabs/tab@2` is ("scene", 1).
 fn tab_of(path: &str) -> Option<(String, usize)> {
     let (screen, rest) = path.split_once('/')?;
     let k = rest.strip_prefix("head/tabs/tab@")?.parse::<usize>().ok()?;
@@ -188,21 +188,21 @@ mod tests {
 
     #[test]
     fn tabs_name_their_panel_and_titles_read_plainly() {
-        assert_eq!(tab_of("pane_objects/head/tabs/tab@2"), Some(("objects".to_string(), 1)));
-        assert_eq!(tab_of("pane_objects/list/row@2"), None);
+        assert_eq!(tab_of("pane_scene/head/tabs/tab@2"), Some(("scene".to_string(), 1)));
+        assert_eq!(tab_of("pane_scene/list/row@2"), None);
         assert_eq!(tab_of("studio/head/tabs/tab@1"), None);
         assert_eq!((title("assets"), title("scene_settings")), ("Assets".to_string(), "Scene settings".to_string()));
     }
 
     #[test]
     fn a_new_panel_file_is_found_and_docks_on_the_right() {
-        let text = "lumel ui 1\nscreen studio\n  shown\nscreen pane_objects\n  shown\nscreen pane_agents\n  shown\n";
+        let text = "lumel ui 1\nscreen studio\n  shown\nscreen pane_scene\n  shown\nscreen pane_agents\n  shown\n";
         let (file, problems) = lumel::ui::parse(text);
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
         let ui = lumel::ui::Ui::build(&[("t.ui".to_string(), file)]);
-        assert_eq!(panels(&ui), ["objects", "agents"]);
+        assert_eq!(panels(&ui), ["scene", "agents"]);
         let dock = Dock::default().fitted(&panels(&ui));
         assert_eq!(dock.find("agents").map(|(p, _)| PLACES[p]), Some("right"));
-        assert_eq!(dock.find("objects").map(|(p, _)| PLACES[p]), Some("left"));
+        assert_eq!(dock.find("scene").map(|(p, _)| PLACES[p]), Some("left"));
     }
 }

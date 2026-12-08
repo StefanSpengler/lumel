@@ -1,7 +1,7 @@
 //! Where the studio's panels sit: three places around the view (left,
 //! right, and bottom under the view), each holding its panels as tabs with
-//! one shown. A panel is a `.ui` screen named `pane_NAME` (Objects,
-//! Properties, Output, Assets...); a new screen of that name is a new panel,
+//! one shown. A panel is a `.ui` screen named `pane_NAME` (Scene, Files,
+//! Properties, Output...); a new screen of that name is a new panel,
 //! placed on the right until it is moved (so a future Agents panel needs
 //! nothing here). The layout is the person's own: kept in their settings
 //! (`prefs.rs`), never in a scene.
@@ -15,7 +15,7 @@
 pub const PLACES: [&str; 3] = ["left", "right", "bottom"];
 
 /// The panels as the studio first shows them (and after Reset layout).
-pub const DEFAULT: [&[&str]; 3] = [&["objects", "assets"], &["properties"], &["output"]];
+pub const DEFAULT: [&[&str]; 3] = [&["scene"], &["properties"], &["files", "output"]];
 
 /// Which panels each place holds, in tab order, and which tab each shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,7 +85,7 @@ impl Dock {
         self
     }
 
-    /// The settings' lines: `dock left objects assets` and `dock-shown left 0`.
+    /// The settings' lines: `dock bottom files output` and `dock-shown left 0`.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for (p, place) in PLACES.iter().enumerate() {
@@ -119,15 +119,17 @@ mod tests {
     #[test]
     fn panels_move_between_places_as_tabs() {
         let mut d = Dock::default();
-        assert_eq!(d.shown_in(0), Some("objects"));
+        assert_eq!((d.shown_in(0), d.shown_in(2)), (Some("scene"), Some("files")));
         d.put("output", 0);
-        assert_eq!((d.places[0].len(), d.shown_in(0), d.shown_in(2)), (3, Some("output"), None));
-        d.show(0, 1);
-        assert_eq!(d.shown_in(0), Some("assets"));
-        d.put("objects", 1);
-        assert_eq!((d.shown_in(0), d.shown_in(1)), (Some("assets"), Some("objects")), "the shown tab stays shown");
-        d.show(0, 9);
-        assert_eq!(d.shown_in(0), Some("assets"), "no such tab: nothing changes");
+        assert_eq!((d.places[0].len(), d.shown_in(0), d.shown_in(2)), (2, Some("output"), Some("files")));
+        d.show(0, 0);
+        assert_eq!(d.shown_in(0), Some("scene"));
+        d.put("output", 1);
+        assert_eq!((d.shown_in(0), d.shown_in(1)), (Some("scene"), Some("output")), "the shown tab stays shown");
+        d.put("scene", 2);
+        assert_eq!((d.shown_in(0), d.shown_in(2)), (None, Some("scene")), "an empty place shows nothing");
+        d.show(2, 9);
+        assert_eq!(d.shown_in(2), Some("scene"), "no such tab: nothing changes");
     }
 
     #[test]
@@ -141,13 +143,13 @@ mod tests {
         }
         assert_eq!(back, d);
         // Unknown and repeated panels go, missing ones come back, a new one (agents) lands right.
-        let odd = Dock { places: [panels(&["moon", "objects", "objects"]), vec![], vec![]], shown: [7, 0, 0] };
-        let fitted = odd.fitted(&panels(&["objects", "properties", "output", "assets", "agents"]));
-        assert_eq!(fitted.places[0], panels(&["objects", "assets"]));
+        let odd = Dock { places: [panels(&["moon", "output", "output"]), vec![], vec![]], shown: [7, 0, 0] };
+        let fitted = odd.fitted(&panels(&["scene", "properties", "output", "files", "agents"]));
+        assert_eq!(fitted.places[0], panels(&["output", "scene"]));
         assert_eq!(fitted.places[1], panels(&["properties", "agents"]));
-        assert_eq!(fitted.places[2], panels(&["output"]));
+        assert_eq!(fitted.places[2], panels(&["files"]));
         assert_eq!(fitted.shown[0], 1);
-        assert!(!back.read_line("dock", "middle objects"), "no such place");
+        assert!(!back.read_line("dock", "middle scene"), "no such place");
         // A panel named in two places (a hand-edited file) shows in the first only.
         let twice = Dock { places: [panels(&["properties"]), panels(&["properties"]), vec![]], shown: [0; 3] };
         let fitted = twice.fitted(&panels(&["properties", "output"]));

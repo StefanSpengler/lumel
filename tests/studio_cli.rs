@@ -35,7 +35,7 @@ fn a_save_writes_the_edit_where_it_was_told() {
     let before = std::fs::read_to_string("scenes/lights.scene").unwrap();
     let run = temp("save-run.txt");
     let text = format!(
-        "studio {}\nsave-as saved.scene\nwait 2\nclick 920 640\nexpect selected \"plate\"\n\
+        "studio {}\nsave-as saved.scene\nwait 2\nclick 920 551\nexpect selected \"plate\"\n\
          click pane_properties/plist/prow@2/fields/f2/v2\nedit select-all\ntype \"0.5\"\nedit enter\n\
          expect unsaved\nkey ctrl+s\nexpect saved\nexpect file \"at 0 0.5 0\"\nexpect output \"Saved\"\n",
         scene()
@@ -53,9 +53,9 @@ fn typed_text_goes_to_the_object_it_was_typed_for() {
     // Typed into the table's Position Y, then a click on the plate's row without Enter.
     let run = temp("typed-run.txt");
     let text = format!(
-        "studio {}\nwait 2\nclick pane_objects/list/row@4\nexpect selected \"table\"\n\
+        "studio {}\nwait 2\npick \"table\"\nexpect selected \"table\"\n\
          click pane_properties/plist/prow@2/fields/f2/v2\nedit select-all\ntype \"2.5\"\n\
-         click pane_objects/list/row@7\nwait 2\nexpect selected \"plate\"\n\
+         pick \"plate\"\nwait 2\nexpect selected \"plate\"\n\
          expect line \"table\" at \"4 2.5 3\"\nexpect line \"plate\" at \"0 0.05 0\"\n",
         scene()
     );

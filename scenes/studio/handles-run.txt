@@ -6,20 +6,20 @@ size 1920 1080
 wait 2
 # From the room's corner, looking at the table across x and z.
 view -3 3.2 -4 135 -16
-click pane_objects/list/row@4
+pick "table"
 expect selected "table"
 expect value tool "move"
 
 # Move along x (it runs right to left here), along y, then in the x-z plane.
 drag-handle x 60 0
-expect line "table" at "2.872 0.4 3"
+expect line "table" at "2.672 0.4 3"
 key ctrl+z
 expect line "table" at "4 0.4 3"
 drag-handle y 0 -40
-expect line "table" at "4 0.96 3"
+expect line "table" at "4 1.054 3"
 key ctrl+z
 drag-handle plane-y 30 20
-expect line "table" at "3.007 0.4 2.57"
+expect line "table" at "2.833 0.4 2.491"
 key ctrl+z
 expect line "table" at "4 0.4 3"
 

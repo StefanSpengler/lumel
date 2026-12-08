@@ -5,8 +5,9 @@
 //!
 //! | NAME ARG            | does |
 //! |---|---|
-//! | `pick K`            | select tree row K (Ctrl adds or removes it, Shift adds the run from the last pick) |
-//! | `fold K`            | fold or open row K's children |
+//! | `pick K`            | tree row K: select it (Ctrl adds or removes, Shift adds the run), `tree_act.rs` |
+//! | `fold K`            | fold or open row K |
+//! | `add_object 1`      | a new box in front of the view |
 //! | `mode edit|play`    | Stop / Play |
 //! | `pause` `step`      | pause or resume; one step while paused |
 //! | `toggle K`          | flip property row K (on/off) |
@@ -154,7 +155,7 @@ impl Studio {
         for request in &stepped.requests {
             match request {
                 Request::Text { name, text } => {
-                    if name == "find" {
+                    if name == "find" || name == "scene_filter" {
                         self.filter = text.clone();
                     } else {
                         self.keep_typed(name, text);
@@ -208,15 +209,8 @@ impl Studio {
         let tree_row = k.map(|k| k + self.tree_first);
         match (name, k) {
             ("pick", Some(_)) => self.pick_row(tree_row.unwrap_or(0), input.ctrl, input.shift),
-            ("fold", Some(_)) => {
-                if let Some(row) = tree_row.and_then(|k| self.tree.get(k)) {
-                    let name = row.name.clone();
-                    match self.folded.iter().position(|f| *f == name) {
-                        Some(i) => _ = self.folded.remove(i),
-                        None => self.folded.push(name),
-                    }
-                }
-            }
+            ("fold", Some(_)) => self.fold_row(tree_row.unwrap_or(0)),
+            ("add_object", _) => self.add_object(),
             ("toggle", Some(k)) => {
                 if let Some(row) = self.props.get(k).cloned() {
                     let flipped = if row.fields.first().is_some_and(|f| f.1 == "on") { "off" } else { "on" };
@@ -257,30 +251,6 @@ impl Studio {
     fn hide(&mut self, screen: &str) {
         if let Some(s) = self.ui.screen(screen) {
             self.state.stack.retain(|&x| x != s);
-        }
-    }
-
-    /// Selects tree row `k`: alone, toggled in (ctrl), or the run from the last pick (shift).
-    fn pick_row(&mut self, k: usize, ctrl: bool, shift: bool) {
-        let Some(name) = self.tree.get(k).map(|r| r.name.clone()) else { return };
-        self.select(&name, ctrl, shift);
-    }
-
-    pub fn select(&mut self, name: &str, ctrl: bool, shift: bool) {
-        let last = self.selected.last().and_then(|l| self.tree.iter().position(|r| &r.name == l));
-        let here = self.tree.iter().position(|r| r.name == name);
-        match (ctrl, shift, last, here) {
-            (_, true, Some(a), Some(b)) => {
-                let had: std::collections::HashSet<String> = self.selected.iter().cloned().collect();
-                let run = self.tree[a.min(b)..=a.max(b)].iter().filter(|r| !had.contains(&r.name));
-                let names: Vec<String> = run.map(|r| r.name.clone()).collect();
-                self.selected.extend(names);
-            }
-            (true, _, _, _) => match self.selected.iter().position(|s| s == name) {
-                Some(i) => _ = self.selected.remove(i),
-                None => self.selected.push(name.to_string()),
-            },
-            _ => self.selected = vec![name.to_string()],
         }
     }
 }
