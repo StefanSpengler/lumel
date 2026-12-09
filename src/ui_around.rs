@@ -1,7 +1,8 @@
 //! The session's side of what scripts see and ask of the game around the
 //! world (`game::outside`): before a step it tells the game what the UI
-//! shows, what plays and the player settings ([`Session::tell`]); after it,
-//! it carries out the scripts' asks the way the UI's own actions run
+//! shows, what plays and the player settings ([`Session::tell`]); after it
+//! (and before the tell, for what a scene asked as it loaded, a switched-to
+//! one's too), it carries out the scripts' asks the way the UI's own actions run
 //! ([`Session::carry_out`]: UI actions through `ui::run_action`, cues,
 //! music and bus blends through [`GameSound`](lumel::sound::GameSound),
 //! settings into the UI state, the mouse and the renderer's settings), and
