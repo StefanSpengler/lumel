@@ -330,7 +330,8 @@ void cs_aerial(uint3 id : SV_DispatchThreadID) {
             float t1 = d0 + (d1 - d0) * ((s + 1.0) / n);
             float t = t0 + (t1 - t0) * SKY_SEGMENT;
             float dt = t1 - t0;
-            float rt = min(max(sqrt(r * r + t * t + 2.0 * r * t * mu), sky_bottom), sky_top);
+            float rt = max(sqrt(r * r + t * t + 2.0 * r * t * mu), sky_bottom);
+            if (rt >= sky_top) continue;  // above the atmosphere: no air
             float mu_t = min(max((r * mu_s + t * nu) / rt, -1.0), 1.0);
             float h = rt - sky_bottom;
             float dr = exp(-h / sky_rayleigh_height);

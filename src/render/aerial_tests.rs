@@ -72,6 +72,23 @@ fn a_surface_is_seen_through_the_air_between() {
 }
 
 #[test]
+fn above_a_thin_atmosphere_there_is_no_air() {
+    // 5 km of atmosphere: a ray 30 degrees up leaves it 10 km out; past that nothing changes.
+    let a = Atmosphere { height: 5.0, ..earth() };
+    let sky = sky_at(30.0, a);
+    let up = dir(150.0, 30.0);
+    let (at_15, at_30) = (apply(&sky, Vec3::ZERO, up, 15_000.0), apply(&sky, Vec3::ZERO, up, 30_000.0));
+    assert!((at_15 - at_30).length() < 1e-3 * at_30.length(), "{at_15:?} {at_30:?}");
+    let table = sky.aerial.as_ref().unwrap();
+    let s = table.sample(0.5, 0.2, 1.0);
+    assert!(s[3] > 0.5, "mostly clear up there: {s:?}");
+    // And it is about the whole sky that way, which crosses the same air (the
+    // sky's march takes 30 steps for all of it, this one 62: 2% apart).
+    let haze = sky.haze(up);
+    assert!((at_30.z - haze.z).abs() < 0.05 * haze.z, "{at_30:?} {haze:?}");
+}
+
+#[test]
 fn the_table_is_built_with_the_view_and_only_while_a_scale_uses_it() {
     let mut env = env_at(20.0, earth());
     let mut light = SkyLight::NONE;
@@ -90,6 +107,17 @@ fn the_table_is_built_with_the_view_and_only_while_a_scale_uses_it() {
     env.atmosphere.aerial_scale = 0.0;
     light.update_drawn(&env, 4);
     assert!(light.physical.as_ref().unwrap().aerial.is_none(), "aerial-scale 0: no table");
+    env.atmosphere.aerial_scale = 3.0;
+    light.update_drawn(&env, 4);
+    light.update_drawn(&env, 4);
+    assert_eq!(light.builds.aerial, 3, "above 0 again: built once");
+    // The gradient and back keeps it (the parked sky).
+    env.atmosphere.physical = false;
+    light.update_drawn(&env, 4);
+    env.atmosphere.physical = true;
+    light.update_drawn(&env, 4);
+    assert!(light.physical.as_ref().unwrap().aerial.is_some());
+    assert_eq!(light.builds.aerial, 3, "the gradient and back: none");
     // The card's sky light builds none (it marches its own).
     env.atmosphere.aerial_scale = 1.0;
     let mut card = SkyLight::NONE;

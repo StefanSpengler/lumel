@@ -21,8 +21,8 @@ pub(super) const ROWS: [Info; 15] = [
         "sky-model gradient|physical",
         "gradient: the sky is sky-color, horizon-color and ground-color; physical: the sky is the sun's light \
          scattered by the air below (true sunrise, sunset and twilight colors, a sun disc the air dims and \
-         reddens), and it lights surfaces, fog and reflections; sunlight then crosses the same air (default \
-         gradient)",
+         reddens), and it lights surfaces, fog and reflections; sunlight then crosses the same air, so a \
+         sun-color the scene sets none of is white (default gradient)",
     ),
     info("planet-radius", &[(100.0, 100000.0)], "planet-radius KM", "the planet's radius in km (default 6360)"),
     info(

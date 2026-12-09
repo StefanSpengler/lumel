@@ -159,7 +159,12 @@ const INFO: [Info; 26] = [
          HEIGHT degrees above the horizon (90 overhead; below 0 it lights from underneath); its shadows follow it; \
          add goes round past 360 (default about -131.1 40.3)",
     ),
-    info("sun-color", COLOR, "sun-color R G B", "the sun's light color, each 0 to 1 (default 1 0.9 0.76)"),
+    info(
+        "sun-color",
+        COLOR,
+        "sun-color R G B",
+        "the sun's light color, each 0 to 1 (default 1 0.9 0.76; under sky-model physical 1 1 1, the air colors it)",
+    ),
     info("sun-brightness", &[(0.0, 100.0)], "sun-brightness N", "how strong sunlight is, 0 to 100 (default 1.6)"),
     info("sun-shadows", SWITCH, "sun-shadows on|off", "whether the sun casts shadows (default on)"),
     info(

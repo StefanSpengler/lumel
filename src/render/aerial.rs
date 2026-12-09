@@ -114,7 +114,7 @@ pub fn build_aerial(
 /// `nu` to the sun), the light gathered and the mean transmittance at each
 /// slice, the air sampled `size.3` times between two slices (where the
 /// sky's march samples them, [`SEGMENT`] into each step); below the ground
-/// and above the top the air is taken as at them.
+/// the air is taken as at it, above the atmosphere's top there is none.
 fn column(
     a: &Atmosphere,
     tables: &Tables,
@@ -128,7 +128,7 @@ fn column(
     let (mut light, mut through) = (Vec3::ZERO, Vec3::ONE);
     let (last, n) = ((size.2 - 1) as f32, size.3 as f32);
     out[0] = [0.0, 0.0, 0.0, 1.0];
-    for k in 1..size.2 {
+    for (k, texel) in out.iter_mut().enumerate().skip(1) {
         let (a0, a1) = ((k - 1) as f32 / last, k as f32 / last);
         let (d0, d1) = (a0 * a0 * AERIAL_FAR, a1 * a1 * AERIAL_FAR);
         for s in 0..size.3 {
@@ -136,7 +136,10 @@ fn column(
             let t1 = d0 + (d1 - d0) * ((s as f32 + 1.0) / n);
             let t = t0 + (t1 - t0) * SEGMENT;
             let dt = t1 - t0;
-            let rt = (r * r + t * t + 2.0 * r * t * mu).sqrt().max(bottom).min(top);
+            let rt = (r * r + t * t + 2.0 * r * t * mu).sqrt().max(bottom);
+            if rt >= top {
+                continue; // above the atmosphere: no air
+            }
             let mu_t = ((r * mu_s + t * nu) / rt).clamp(-1.0, 1.0);
             let m = Medium::at(a, rt - bottom);
             let ext = m.extinction.max(Vec3::splat(1e-7));
@@ -148,7 +151,7 @@ fn column(
             light += through * source * share;
             through = through * step_t;
         }
-        out[k] = [light.x, light.y, light.z, (through.x + through.y + through.z) * (1.0 / 3.0)];
+        *texel = [light.x, light.y, light.z, (through.x + through.y + through.z) * (1.0 / 3.0)];
     }
 }
 
