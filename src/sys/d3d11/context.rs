@@ -292,6 +292,36 @@ impl Context {
 
     /// Replaces subresource 0 of a `USAGE_DEFAULT` texture of 4-byte pixels;
     /// `row_pitch` is bytes per row of `bytes`.
+    /// Writes `bytes` into a default-usage `buffer` from byte `offset` on
+    /// (`UpdateSubresource` with a box): only that part goes up.
+    pub fn update_buffer_range(&self, buffer: &Buffer, offset: usize, bytes: &[u8]) -> Result<(), String> {
+        let mut desc: BufferDesc = unsafe { std::mem::zeroed() };
+        // ID3D11Buffer::GetDesc (slot 10).
+        unsafe { com_call!(buffer.0, 10, fn(*mut BufferDesc) -> (), &mut desc) };
+        let end = offset + bytes.len();
+        if bytes.is_empty() || end > desc.byte_width as usize || desc.usage != USAGE_DEFAULT {
+            return Err(format!(
+                "update_buffer_range: bytes {offset}..{end} don't fit a {}-byte buffer",
+                desc.byte_width
+            ));
+        }
+        let area = TexelBox { left: offset as u32, top: 0, front: 0, right: end as u32, bottom: 1, back: 1 };
+        unsafe {
+            com_call!(
+                self.0,
+                48,
+                fn(*mut c_void, u32, *const TexelBox, *const c_void, u32, u32) -> (),
+                buffer.0.as_raw(),
+                0,
+                &area,
+                bytes.as_ptr().cast(),
+                0,
+                0
+            )
+        }
+        Ok(())
+    }
+
     pub fn update_texture(&self, texture: &Texture2d, bytes: &[u8], row_pitch: u32) -> Result<(), String> {
         let mut desc: Texture2dDesc = unsafe { std::mem::zeroed() };
         // ID3D11Texture2D::GetDesc (slot 10).

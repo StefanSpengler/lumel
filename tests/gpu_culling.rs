@@ -72,7 +72,8 @@ fn check(software: bool) {
 
 /// Objects and a new mesh spawned into a drawn world, then objects removed
 /// from its middle, draw as a fresh renderer draws them (what the renderer
-/// keeps per object follows the spawns), in a big world and a small one.
+/// keeps per object follows the spawns, and its material table and spinner
+/// list grow on the card), in a big world and a small one.
 #[test]
 fn spawned_and_removed_objects_draw_like_a_fresh_renderer() {
     use lumel::mesh::Mesh;
@@ -86,7 +87,9 @@ fn spawned_and_removed_objects_draw_like_a_fresh_renderer() {
         for k in 0..300 {
             let (x, z) = ((k % 20) as f32 - 10.0, (k / 20) as f32 - 7.0);
             let material = Material::matte(Vec3::new(0.2 + (k % 5) as f32 * 0.15, 0.6, 0.3));
-            scene.add(Object::new(ball, material).at(x * 1.3, 0.6, z * 1.3));
+            // Every other one spins: the card's spinner list grows too.
+            let spin = (k % 2) as f32 * 0.7;
+            scene.add(Object::new(ball, material).at(x * 1.3, 0.6, z * 1.3).spinning(0.0, spin, 0.0));
         }
         let removed = scene.objects.len() / 3;
         for step in ["spawned", "removed"] {

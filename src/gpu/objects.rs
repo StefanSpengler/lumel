@@ -182,13 +182,18 @@ impl Objects {
         if fresh {
             // Objects came or went: each number keeps what it held, and is
             // compared below like any other (a spawn sends only the new rows).
+            for (i, p) in self.placed.iter().enumerate().skip(count) {
+                if p.spun {
+                    self.spin.stop(i);
+                }
+            }
             self.rows.resize(count, Row::default());
             self.placed.resize(count, NOT_PLACED);
+            self.spin.resize(count);
             self.patches.reserve(count.saturating_sub(self.patches.capacity()));
         }
         self.patches.clear();
         self.reshaped = fresh;
-        let mut spinners_changed = fresh;
         for (i, object) in scene.objects.iter().enumerate() {
             let image = match object.material.pattern {
                 Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
@@ -218,7 +223,12 @@ impl Objects {
             // A spinner that stops: the card holds the angle it last turned
             // it to, not `rows[i]`, so its row goes up whatever it compares to.
             let stopped = placed.spun && !spun;
-            spinners_changed |= spun != placed.spun || spun;
+            // The card's list follows: this spinner's entry (new or changed), or none.
+            if spun {
+                self.spin.spin(i, object);
+            } else if stopped {
+                self.spin.stop(i);
+            }
             placed.spun = spun;
             // The usual still object: the same placement and look, so the same row.
             if !place(placed, object, time) && placed.look == Some(look) && !stopped {
@@ -243,10 +253,6 @@ impl Objects {
             self.store = None;
             self.store = Some(store(device, &self.rows, count.max(1).next_power_of_two().max(1024))?);
             self.patches.clear();
-        }
-        if spinners_changed {
-            let spun = self.placed.iter().enumerate().filter(|(_, p)| p.spun).map(|(i, _)| i);
-            self.spin.list(scene, spun);
         }
         if !self.patches.is_empty() {
             self.scatter(device, ctx)?;
@@ -321,6 +327,12 @@ fn store(device: &Device, rows: &[Row], capacity: usize) -> Result<Store, String
     };
     let write = device.unordered_view(&buffer.0, &uav)?;
     Ok(Store { _buffer: buffer, view, write, capacity })
+}
+
+/// An empty store's rows for `capacity` objects, as `cs_spin` writes them (for tests).
+#[cfg(test)]
+pub fn test_rows(device: &Device, capacity: usize) -> UnorderedView {
+    store(device, &[], capacity).expect("the store is made").write
 }
 
 fn buffer_view(device: &Device, buffer: &Buffer, format: u32, count: usize) -> Result<ShaderView, String> {
