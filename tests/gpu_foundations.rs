@@ -149,9 +149,12 @@ fn motion(
     frames_motion(&frames, pixels).pop().expect("two frames")
 }
 
+/// The motion at some pixels, CPU then card.
+type Motions = (Vec<[f32; 2]>, Vec<[f32; 2]>);
+
 /// Draws each of `frames` (a scene and its panes) in turn on both renderers
 /// and returns, after each, the motion at each of `pixels`, CPU then card.
-fn frames_motion(frames: &[(Scene, Vec<Pane>)], pixels: &[(usize, usize)]) -> Vec<(Vec<[f32; 2]>, Vec<[f32; 2]>)> {
+fn frames_motion(frames: &[(Scene, Vec<Pane>)], pixels: &[(usize, usize)]) -> Vec<Motions> {
     let mut cpu = Renderer::with_settings(W, H, settings(View::Motion));
     let mut card = gpu(View::Motion);
     let read = |p: &[u32]| pixels.iter().map(|&(x, y)| motion_of(p[y * W + x])).collect();
