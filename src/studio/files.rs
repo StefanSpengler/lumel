@@ -111,8 +111,9 @@ impl Project {
                 (!name.starts_with('.')).then(|| (meta.is_dir(), name, e.path(), meta.len(), changed))
             })
             .collect();
-        // Folders first, then files, each by name (the same order on every PC).
-        all.sort_by_key(|a| (!a.0, a.1.to_lowercase()));
+        // Its own files first, then its folders, each by name (the same order on
+        // every PC): a big folder (a build's target/) can't use up MOST before them.
+        all.sort_by_key(|a| (a.0, a.1.to_lowercase()));
         for (is_dir, name, full, bytes, changed) in all {
             if self.folders.len() + self.files.len() >= MOST {
                 return;
@@ -202,6 +203,21 @@ mod tests {
             (size_text(896), size_text(3168), size_text(5 << 20)),
             ("896 B".into(), "3.1 KB".into(), "5.0 MB".into())
         );
+    }
+
+    #[test]
+    fn a_folder_too_big_to_list_still_leaves_the_files_beside_it() {
+        let dir = std::env::temp_dir().join(format!("lumel_files_big_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("aaa")).unwrap();
+        for i in 0..MOST {
+            std::fs::write(dir.join("aaa").join(format!("{i}.txt")), "").unwrap();
+        }
+        std::fs::write(dir.join("zzz.scene"), "").unwrap();
+        let p = Project::scan(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(p.files.iter().any(|f| f.path == "zzz.scene"), "the root's file is listed");
+        assert_eq!(p.folders.len() + p.files.len(), MOST, "and the list still stops at MOST");
     }
 
     #[test]
