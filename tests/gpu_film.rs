@@ -1,7 +1,9 @@
 //! A camera's film on the graphics card against the CPU reference: exposure,
 //! each tone curve, white balance and auto exposure (snapping on the first
-//! frame, then adapting frame by frame) give the same picture within the
-//! few levels tests/gpu.rs allows, on the card and on WARP.
+//! frame, then adapting frame by frame), bloom, the grade, dithering and the
+//! lens give the same picture within the few levels tests/gpu.rs allows, on
+//! the card and on WARP. `film_step_costs` (ignored: a measurement) times
+//! each step's tone pass on both at 1080p.
 
 #![cfg(windows)]
 
@@ -368,4 +370,57 @@ fn the_debug_layer_reports_nothing_with_auto_exposure() {
     }
     gpu.pixels().unwrap();
     assert_eq!(gpu.debug_messages(), Vec::<String>::new());
+}
+
+/// The tone pass's time (post: tone map and FXAA) at 1080p for each new
+/// film step alone, on the card and the CPU, the films taking turns: median
+/// and spread of 9 rounds. `cargo test --release --test gpu_film
+/// film_step_costs -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn film_step_costs() {
+    let (w, h) = (1920, 1080);
+    let off = Film { bloom: 0.0, ..Film::default() };
+    let films = [
+        ("nothing new", off),
+        ("bloom 0.04", Film::default()),
+        ("grade", Film { grade: graded(), ..off }),
+        ("dither 1.5", Film { dither: 1.5, ..off }),
+        ("vignette and grain", Film { lens: Lens { vignette: 0.3, grain: 0.1, ..Lens::default() }, ..off }),
+        ("whole lens", Film { lens: everything(), ..off }),
+    ];
+    let scene = World::Demo.build(None);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let settings = RenderSettings { threads, ..settings() };
+    let mut gpu = GpuRenderer::headless(w, h, settings, GpuOptions::default()).expect("a device opens");
+    let mut cpu = Renderer::with_settings(w, h, settings);
+    let (mut card, mut processor) = (vec![Vec::new(); films.len()], vec![Vec::new(); films.len()]);
+    for _ in 0..9 {
+        for (k, (_, film)) in films.iter().enumerate() {
+            for i in 0..40 {
+                gpu.render(&scene, &camera(*film), 1.0 + i as f32 / 60.0).expect("the frame draws");
+            }
+            gpu.finish().expect("the card finishes");
+            gpu.take_average_times();
+            for i in 0..40 {
+                gpu.render(&scene, &camera(*film), 1.0 + i as f32 / 60.0).expect("the frame draws");
+            }
+            gpu.finish().expect("the card finishes");
+            card[k].push(gpu.take_average_times().expect("times").post);
+            let mut post = Vec::new();
+            for i in 0..3 {
+                post.push(cpu.render(&scene, &camera(*film), 1.0 + i as f32 / 60.0).ms.post);
+            }
+            processor[k].push(post.iter().sum::<f32>() / 3.0);
+        }
+    }
+    let stats = |v: &mut Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        (v[v.len() / 2], v[0], v[v.len() - 1])
+    };
+    for (k, (name, _)) in films.iter().enumerate() {
+        let (cm, c0, c1) = stats(&mut card[k]);
+        let (pm, p0, p1) = stats(&mut processor[k]);
+        println!("{name}: card {cm:.3} ms [{c0:.3}-{c1:.3}], cpu {pm:.2} ms [{p0:.2}-{p1:.2}]");
+    }
 }
