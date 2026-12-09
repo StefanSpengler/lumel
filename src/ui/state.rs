@@ -544,14 +544,25 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             Some(from) => ui.neighbour(from, side).or_else(|| nearest(ui, &rects, s, from, side)),
         }
         .filter(|&to| rects[to].visible);
+        // At a window's first (or last) pool row there is no row that way: the list scrolls a
+        // row instead, and the same row then shows the item before (or after).
+        if let Some(from) = state.focus[s].filter(|&f| window_end(ui, &rects, f, side).is_some()) {
+            let (list, by) = window_end(ui, &rects, from, side).expect("just checked");
+            let max = rects[list].scroll_max;
+            super::live::set_scroll(state, list, rects[list].scrolled + by, max);
+            let rects = laid(state);
+            super::live::reveal(ui, state, &rects, from);
+            focused(ui, from, out);
+            continue;
+        }
         if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
-            state.focus[s] = Some(to);
-            focused(ui, to, out);
             // Keys move the focus out of a scrolled list's view: scroll it in.
             let rects = laid(state);
             super::live::reveal(ui, state, &rects, to);
             // A window's rows show other items once it scrolls: the focus stays on the item.
-            state.focus[s] = Some(follow_window(ui, &rects, &laid(state), to));
+            let to = follow_window(ui, &rects, &laid(state), to);
+            state.focus[s] = Some(to);
+            focused(ui, to, out);
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {
@@ -593,6 +604,26 @@ fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> 
     };
     let shows = |b: &usize| *b != from && laid[*b].visible;
     ui.buttons(s).filter(shows).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
+}
+
+/// When `from` is a `window` list's first pool row and `side` is up (or its last and down) with
+/// more items that way: the list and how far it scrolls (one row, in its pixels).
+fn window_end(ui: &Ui, laid: &[super::Laid], from: usize, side: Side) -> Option<(usize, f32)> {
+    let (_, k) = ui.nodes[from].row.as_ref()?;
+    let mut at = ui.nodes[from].parent;
+    while let Some(p) = at {
+        if let Some([_, row]) = ui.nodes[p].window {
+            let pool = ui.nodes[p].repeat.as_ref().map_or(0, |r| r.1 as usize);
+            let (scrolled, max) = (laid[p].scrolled, laid[p].scroll_max);
+            return match side {
+                Side::Up if *k == 1 && scrolled >= row => Some((p, -row)),
+                Side::Down if *k == pool && scrolled + row <= max => Some((p, row)),
+                _ => None,
+            };
+        }
+        at = ui.nodes[p].parent;
+    }
+    None
 }
 
 /// Row `to` of a `window` list (or what is in it) after the list scrolled from `before` to

@@ -188,9 +188,20 @@ fn the_arrows_keep_the_focus_on_its_item_while_a_window_scrolls() {
     step(&ui, &mut state, &mut w, Input::default());
     assert_eq!(item(&state, &w), 1, "the first row has the focus when the screen shows");
     for k in 2..=12 {
-        step(&ui, &mut state, &mut w, down);
+        let said = step(&ui, &mut state, &mut w, down).ui;
+        let row = &ui.nodes[state.focus[0].unwrap()].path;
+        assert_eq!(said, [format!("focus {row}")], "the step names the row the focus is on");
         step(&ui, &mut state, &mut w, Input::default());
         assert_eq!(item(&state, &w), k, "one item further each time");
+    }
+    // And back up past the top of the pool: the list scrolls back a row at a time.
+    let up = Input::default().press_ui(UiKey::Up);
+    for k in (1..=11).rev() {
+        let said = step(&ui, &mut state, &mut w, up).ui;
+        let row = &ui.nodes[state.focus[0].unwrap()].path;
+        assert_eq!(said, [format!("focus {row}")], "the step names the row the focus is on");
+        step(&ui, &mut state, &mut w, Input::default());
+        assert_eq!(item(&state, &w), k, "one item back each time");
     }
 }
 
