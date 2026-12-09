@@ -23,7 +23,7 @@ fn busy() -> ui::Frame {
     let font = lumel::font::Font::parse(&bytes).unwrap();
     let mut frame = ui::Frame::default();
     for i in 0..400 {
-        let (x, y) = ((i % 20) as i32 * 32, (i / 20) as i32 * 18);
+        let (x, y) = ((i % 20) * 32, (i / 20) * 18);
         let rgba = [(i * 7 % 256) as u8, 60, 90, 200];
         frame.parts.push(Part::Panels(vec![Quad { x0: x, y0: y, x1: x + 30, y1: y + 16, rgba }]));
         let layout = Arc::new(text::layout(&font, 11.0 + (i % 3) as f32, &format!("{i}"), None, text::Align::Left));
