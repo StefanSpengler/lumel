@@ -52,6 +52,7 @@
 //! - `ui.rs`: what goes over the output (boxes, marks, UI rectangles) and those passes' pipelines
 //! - `ui_shapes.rs`: the UI's shapes and groups; `text.rs`: text and its glyph atlases
 //! - `views.rs`: a processor's picture shown in the output, the light read back
+//! - `outputs.rs`: each pixel's normal, roughness and motion, and the views that show them
 //! - `timer.rs`: pass times from timestamps
 //! - `accel.rs`: ray tracing acceleration structures (one per mesh, one over the scene)
 //! - `accel_card.rs`: a traced frame's top level, its instances placed on the card from the rows
@@ -76,6 +77,7 @@ mod frames;
 mod images;
 mod meshes;
 mod objects;
+mod outputs;
 mod passes;
 mod pipelines;
 pub mod probe;
@@ -197,6 +199,8 @@ pub struct D3d12Renderer {
     frame_open: Option<bool>,
     /// The UI's and text's passes and what they keep (`ui.rs`, `ui_shapes.rs`, `text.rs`).
     ui: ui::Ui,
+    /// Each pixel's normal, roughness and motion, for the views that show them (`outputs.rs`).
+    outputs: outputs::Outputs,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
     rays: Option<ray_shadows::RayShadows>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
@@ -257,6 +261,7 @@ impl D3d12Renderer {
             traced: false,
             frame_open: None,
             ui: Default::default(),
+            outputs: Default::default(),
             rays: None,
             force_rays: false,
             cull: true,

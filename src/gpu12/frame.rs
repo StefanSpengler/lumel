@@ -45,14 +45,13 @@ pub struct PaneInstances {
 impl D3d12Renderer {
     /// Draws one frame through every pane in order, as `GpuRenderer::render_panes`.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
-        if crate::gpu::gbuffer::wanted(self.settings.view) {
-            return Err(format!("--d3d12 doesn't draw the {:?} view yet", self.settings.view));
-        }
         self.close_frame()?;
         self.frames.begin(&self.device)?;
         self.list_state();
         self.ring.begin(self.frames.slot);
         self.descriptors.begin(self.frames.slot);
+        let outputs = crate::gpu::gbuffer::wanted(self.settings.view);
+        self.meshes.keep_before = outputs;
         let another_scene = self.meshes.sync(&self.device, &mut self.frames, scene)?;
         if another_scene {
             self.instances = Instances::default();
@@ -79,6 +78,7 @@ impl D3d12Renderer {
             self.frames.list.clear_target(output.1, [0.0, 0.0, 0.0, 1.0]);
         }
         self.lights.place(scene, time, self.settings.shadows);
+        self.outputs.motion.begin(scene, time, outputs);
         let area = |p: &Pane| p.viewport.pixels(w, h);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
         self.meter_keep(panes.len());
@@ -95,6 +95,7 @@ impl D3d12Renderer {
             }
             (1..4).for_each(|m| self.timer.mark(&self.frames, m));
         }
+        self.outputs.motion.end(outputs);
         self.traced = traced;
         // The post time stays open for the UI and text drawn over it (`close_frame`).
         self.frame_open = Some(true);
@@ -253,7 +254,7 @@ impl D3d12Renderer {
             spots: &spots,
             see: &self.see_order,
             lit: view == View::Lit,
-            outputs: false,
+            outputs: crate::gpu::gbuffer::wanted(view),
         };
         let plan = self.instances.plan(scene, &self.meshes, &self.images.slots, time, &views);
         // Every object's row on the card first: the numbers below point at them.
@@ -351,7 +352,10 @@ impl D3d12Renderer {
         self.binds.srv(&self.descriptors, MASK_SLOT, mask_view);
         self.flush()?;
         let mut current = None;
-        for i in 0..self.instances.scene.len() {
+        // The normals, roughness and motion views draw the scene with its outputs instead (`outputs.rs`).
+        let outputs = crate::gpu::gbuffer::wanted(view);
+        let batches = if outputs { 0 } else { self.instances.scene.len() };
+        for i in 0..batches {
             let b = self.instances.scene[i];
             let pso = match (lit, b.textured, prepass) {
                 (false, _, false) if b.cutout => Pso::DebugCut,
@@ -370,6 +374,9 @@ impl D3d12Renderer {
                 current = Some(pso);
             }
             self.draw_batch(&pane_instances, &b);
+        }
+        if outputs {
+            self.draw_outputs(&pane_instances, (index, view_proj), [x, y, w, h])?;
         }
         if last {
             self.timer.mark(&self.frames, 2);
@@ -399,6 +406,8 @@ impl D3d12Renderer {
             let film = camera.film;
             let lens = crate::render::lens::View::of(&film.lens, (w as usize, h as usize), camera.fov_y, time);
             self.tone_map(&film, lens.as_ref(), (index, time), [x, y, w, h], frame_at)?;
+        } else if outputs {
+            self.show_outputs([x, y, w, h])?;
         }
         // 5. FXAA or a copy into the output.
         let fxaa = self.settings.antialias && lit && camera.film.antialiasing == crate::render::taa::Method::Fxaa;

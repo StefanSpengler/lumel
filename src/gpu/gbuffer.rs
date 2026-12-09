@@ -185,9 +185,25 @@ impl Motion {
         }
     }
 
+    /// The placements the frame before of `objects` (the scene pass's instances, in
+    /// order), as the bytes of the per-instance stream (three float4 rows each).
+    pub(crate) fn before_bytes(&mut self, objects: &[u32]) -> &[u8] {
+        self.bytes.clear();
+        for &object in objects {
+            let rows = self.before.get(object as usize).copied().unwrap_or_default();
+            self.bytes.extend(rows.iter().flatten().flat_map(|f| f.to_le_bytes()));
+        }
+        &self.bytes
+    }
+
+    /// The last frame was drawn with outputs and this one follows it (posed meshes move).
+    pub(crate) fn continued(&self) -> bool {
+        self.continued
+    }
+
     /// Pane `index`'s camera the frame before (its own now in the first
     /// frame), and remembers `now` for the next.
-    fn camera(&mut self, index: usize, now: Mat4) -> Mat4 {
+    pub(crate) fn camera(&mut self, index: usize, now: Mat4) -> Mat4 {
         if self.cameras.len() <= index {
             self.cameras.resize(index + 1, None);
         }
@@ -219,11 +235,7 @@ impl GpuRenderer {
         let before = motion.camera(pane.index, pane.view_proj);
         // The placements the frame before, in the scene pass's instance order.
         let count = self.instances.scene_objects.len();
-        motion.bytes.clear();
-        for &object in &self.instances.scene_objects {
-            let rows = motion.before.get(object as usize).copied().unwrap_or_default();
-            motion.bytes.extend(rows.iter().flatten().flat_map(|f| f.to_le_bytes()));
-        }
+        motion.before_bytes(&self.instances.scene_objects);
         if count > 0 {
             if !matches!(&motion.buffer, Some((_, capacity)) if *capacity >= count) {
                 let capacity = count.max(motion.now.len()).next_power_of_two().max(1024);
