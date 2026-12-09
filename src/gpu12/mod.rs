@@ -73,7 +73,7 @@ mod card;
 mod culling;
 mod cutout;
 mod descriptors;
-mod dof;
+pub(crate) mod dof;
 mod fog;
 mod frame;
 mod frames;

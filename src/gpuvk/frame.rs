@@ -54,9 +54,11 @@ impl VulkanRenderer {
             return Err("--vulkan doesn't draw --boxes yet".into());
         }
         self.begin_frame()?;
-        if self.meshes.sync(&mut self.gpu, scene)? {
+        let another_scene = self.meshes.sync(&mut self.gpu, scene)?;
+        if another_scene {
             self.instances = Instances::default();
         }
+        self.taa.iter_mut().for_each(|p| p.begin_frame(another_scene));
         let traced = self.traces(scene);
         self.traced = traced;
         if traced {
@@ -186,13 +188,22 @@ impl VulkanRenderer {
         time: f32,
         (first, last): (bool, bool),
     ) -> Result<(), String> {
-        let camera =
+        let base =
             &crate::camera::Camera { film: crate::render::meter::film_of(&pane.camera.film, index), ..pane.camera };
         let [x, y, w, h] = area.map(|v| v as u32);
         let aspect = w as f32 / h as f32;
+        // A temporal camera draws jittered (`taa.rs`); its sun zones come from the camera as it is.
+        let temporal = self.settings.antialias
+            && self.settings.view == Shown::Lit
+            && base.film.antialiasing == crate::render::taa::Method::Taa;
+        let taa_plan = match temporal {
+            true => Some(self.taa_plan(index, base, (w as usize, h as usize))?),
+            false => None,
+        };
+        let seen = taa_plan.map(|p| crate::render::taa::jittered(base, p.jitter, (w as usize, h as usize)));
+        let camera = seen.as_ref().unwrap_or(base);
         let view_proj = camera.projection(aspect) * camera.view();
-        let mut zones =
-            (self.settings.shadows && scene.env.sun_shadows).then(|| Zones::plan(&scene.env, camera, aspect));
+        let mut zones = (self.settings.shadows && scene.env.sun_shadows).then(|| Zones::plan(&scene.env, base, aspect));
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
         let view = self.settings.view;
         match view {
@@ -347,6 +358,14 @@ impl VulkanRenderer {
         if last {
             self.timer.mark(&mut self.gpu, 3)?;
         }
+        // 3b. Temporal anti-aliasing: the light into the history and back (`taa.rs`).
+        if let Some(plan) = &taa_plan {
+            self.taa_resolve(index, plan, [x, y, w, h])?;
+        }
+        // 3c. Depth of field (`dof.rs`).
+        if let Some(plan) = crate::render::dof::Plan::of(camera, (w as usize, h as usize)).filter(|_| lit) {
+            self.dof(&plan, [x, y, w, h])?;
+        }
         // 4. Tone map (auto exposure's meter and the bloom's levels first).
         if lit {
             let film = camera.film;
@@ -354,7 +373,7 @@ impl VulkanRenderer {
             self.tone_map(&film, lens.as_ref(), (index, time), [x, y, w, h], frame_at)?;
         }
         // 5. FXAA or a copy into the output.
-        let fxaa = self.settings.antialias && lit;
+        let fxaa = self.settings.antialias && lit && camera.film.antialiasing == crate::render::taa::Method::Fxaa;
         self.post(if fxaa { Pso::Fxaa } else { Pso::Copy }, [x, y, w, h])
     }
 

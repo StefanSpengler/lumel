@@ -31,7 +31,13 @@ pub struct Targets {
     pub ao: Option<(Target, Target)>,
 }
 
-fn image(gpu: &mut Gpu, s: &mut States, (w, h): (u32, u32), format: u32, usage: u32) -> Result<Target, String> {
+pub(super) fn image(
+    gpu: &mut Gpu,
+    s: &mut States,
+    (w, h): (u32, u32),
+    format: u32,
+    usage: u32,
+) -> Result<Target, String> {
     let depth = format == DEPTH_FORMAT;
     let info = ImageCreateInfo::new_2d(format, (w, h), 1, usage);
     let aspect = if depth { ASPECT_DEPTH } else { ASPECT_COLOR };

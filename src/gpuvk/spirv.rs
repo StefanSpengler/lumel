@@ -27,8 +27,20 @@ const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/vk_spirv.
 const EMBEDDED_FLAGS: &[&str] = include!(concat!(env!("OUT_DIR"), "/vk_spirv_flags.rs"));
 const SCENE_SOURCE: &str = include_str!("../gpu/shaders.hlsl");
 const RAYS_SOURCE: &str = include_str!("../gpu12/ray_shadows.hlsl");
+const TAA_SOURCE: &str = include_str!("../gpu/taa.hlsl");
+const DOF_SOURCE: &str = include_str!("../gpu/dof.hlsl");
 /// Entry points that come from the ray query file (shader model 6.5).
 const RAY_ENTRIES: [&str; 1] = ["cs_ray_shadow"];
+
+/// The source file `entry` is in.
+fn source_of(entry: &str) -> &'static str {
+    match entry {
+        _ if RAY_ENTRIES.contains(&entry) => RAYS_SOURCE,
+        "ps_taa_resolve" | "ps_taa_sharpen" => TAA_SOURCE,
+        _ if entry.starts_with("ps_dof_") => DOF_SOURCE,
+        _ => SCENE_SOURCE,
+    }
+}
 
 pub const B_SHIFT: u32 = 0;
 pub const S_SHIFT: u32 = 16;
@@ -104,6 +116,8 @@ fn folder() -> Result<(PathBuf, Option<PathBuf>), String> {
     let size = std::fs::metadata(&dxc).map(|m| m.len()).unwrap_or(0);
     let mut key = fnv(0xcbf2_9ce4_8422_2325, SCENE_SOURCE.as_bytes());
     key = fnv(key, RAYS_SOURCE.as_bytes());
+    key = fnv(key, TAA_SOURCE.as_bytes());
+    key = fnv(key, DOF_SOURCE.as_bytes());
     key = fnv(key, FLAGS.join(" ").as_bytes());
     key = fnv(key, dxc.to_string_lossy().as_bytes());
     key = fnv(key, &size.to_le_bytes());
@@ -112,7 +126,7 @@ fn folder() -> Result<(PathBuf, Option<PathBuf>), String> {
 
 /// Compiles `entry` with `dxc` into `out`.
 fn compile(dxc: &Path, entry: &str, out: &Path) -> Result<(), String> {
-    let source_text = if RAY_ENTRIES.contains(&entry) { RAYS_SOURCE } else { SCENE_SOURCE };
+    let source_text = source_of(entry);
     let dir = out.parent().expect("a file in a folder");
     std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
     // Each process writes its own files, then renames them in: parallel test runs never see half a file.

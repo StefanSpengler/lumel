@@ -57,9 +57,20 @@ pub enum Pso {
     DebugCut,
     /// The same after the prepass (the `ao` and `contact` views).
     DebugCutEqual,
+    /// Temporal anti-aliasing (`taa.rs`): the light into a history target, then back.
+    TaaResolve,
+    TaaSharpen,
+    /// Depth of field (`dof.rs`): half resolution, tiles, the gather into two layers, blended back.
+    DofFocus,
+    DofSetup,
+    DofTiles,
+    DofGather,
+    DofCombine,
 }
 
-pub const PSO_COUNT: usize = Pso::DebugCutEqual as usize + 1;
+pub const PSO_COUNT: usize = Pso::DofCombine as usize + 1;
+/// Depth of field's focus distance, metres: one texel.
+pub const FOCUS_FORMAT: u32 = FORMAT_R32_SFLOAT;
 pub const LIGHT_FORMAT: u32 = FORMAT_R16G16B16A16_FLOAT;
 pub const COLOR_FORMAT: u32 = FORMAT_R8G8B8A8_UNORM;
 pub const MASK_FORMAT: u32 = FORMAT_R8_UNORM;
@@ -99,6 +110,8 @@ enum Blend {
     Premultiplied,
     /// `dst * src`: contact shadows into the mask.
     Multiply,
+    /// `src + dst * a`: depth of field's layers over the light it keeps.
+    Keep,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -162,11 +175,29 @@ fn fixed(p: Pso) -> Fixed {
         }
         Pso::DebugCut => f("vs_textured", Some("ps_debug_cut"), scene, back, Depth::Write, Blend::None, color),
         Pso::DebugCutEqual => f("vs_textured", Some("ps_debug_cut"), scene, back, Depth::Equal, Blend::None, color),
+        Pso::TaaResolve => f("vs_full", Some("ps_taa_resolve"), Layout::None, none, Depth::Off, Blend::None, light),
+        Pso::TaaSharpen => f("vs_full", Some("ps_taa_sharpen"), Layout::None, none, Depth::Off, Blend::None, light),
+        Pso::DofFocus => {
+            let focus = Some(FOCUS_FORMAT);
+            f("vs_full", Some("ps_dof_focus"), Layout::None, none, Depth::Off, Blend::None, focus)
+        }
+        Pso::DofSetup => f("vs_full", Some("ps_dof_setup"), Layout::None, none, Depth::Off, Blend::None, light),
+        Pso::DofTiles => f("vs_full", Some("ps_dof_tiles"), Layout::None, none, Depth::Off, Blend::None, light),
+        // Two targets of the light's format (`graphics`).
+        Pso::DofGather => f("vs_full", Some("ps_dof_gather"), Layout::None, none, Depth::Off, Blend::None, light),
+        Pso::DofCombine => f("vs_full", Some("ps_dof_combine"), Layout::None, none, Depth::Off, Blend::Keep, light),
     }
 }
 
 /// Every shader entry point the passes use (compiled together up front: `spirv::prepare`).
-pub const ENTRIES: [&str; 42] = [
+pub const ENTRIES: [&str; 49] = [
+    "ps_taa_resolve",
+    "ps_taa_sharpen",
+    "ps_dof_focus",
+    "ps_dof_setup",
+    "ps_dof_tiles",
+    "ps_dof_gather",
+    "ps_dof_combine",
     "vs_sun_shadow_cut",
     "vs_shadow_cut",
     "ps_shadow_cut",
@@ -378,7 +409,9 @@ impl Pipelines {
             Some(ps) => Some(d.shader_module(&ps.words).inspect_err(|_| d.destroy(Kind::ShaderModule, vs_module))?),
             None => None,
         };
-        let made = graphics(gpu, &f, (&vs, vs_module, ps_module), layout);
+        // Depth of field's gather writes its far and near layers at once.
+        let targets = if p == Pso::DofGather { 2 } else { f.target.is_some() as u32 };
+        let made = graphics(gpu, &f, targets, (&vs, vs_module, ps_module), layout);
         d.destroy(Kind::ShaderModule, vs_module);
         if let Some(m) = ps_module {
             d.destroy(Kind::ShaderModule, m);
@@ -433,6 +466,7 @@ fn streams(layout: Layout) -> Streams {
 fn graphics(
     gpu: &Gpu,
     f: &Fixed,
+    targets: u32,
     (vs, vs_module, ps_module): (&Reflected, Handle, Option<Handle>),
     layout: Handle,
 ) -> Result<Handle, String> {
@@ -536,8 +570,10 @@ fn graphics(
         Blend::Over => (BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
         Blend::Premultiplied => (BLEND_ONE, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
         Blend::Multiply => (BLEND_ZERO, BLEND_SRC_COLOR, BLEND_ZERO, BLEND_ONE),
+        Blend::Keep => (BLEND_ONE, BLEND_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
     };
-    let attachment = PipelineColorBlendAttachmentState {
+    // One state per target (the gather's two are alike).
+    let attachments = [(); 2].map(|_| PipelineColorBlendAttachmentState {
         enable: (f.blend != Blend::None) as u32,
         src_color,
         dst_color,
@@ -546,15 +582,15 @@ fn graphics(
         dst_alpha,
         alpha_op: BLEND_OP_ADD,
         write_mask: COLOR_WRITE_ALL,
-    };
+    });
     let color_blend = PipelineColorBlendStateCreateInfo {
         s_type: ST_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         next: std::ptr::null(),
         flags: 0,
         logic_op_enable: FALSE,
         logic_op: 0,
-        attachment_count: f.target.is_some() as u32,
-        attachments: &attachment,
+        attachment_count: targets,
+        attachments: attachments.as_ptr(),
         constants: [0.0; 4],
     };
     let dynamic_states = [DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR, DYNAMIC_VERTEX_INPUT_BINDING_STRIDE];
@@ -565,13 +601,13 @@ fn graphics(
         count: if bindings.is_empty() { 2 } else { 3 },
         states: dynamic_states.as_ptr(),
     };
-    let target = f.target.unwrap_or(FORMAT_UNDEFINED);
+    let target = [f.target.unwrap_or(FORMAT_UNDEFINED); 2];
     let rendering = PipelineRenderingCreateInfo {
         s_type: ST_PIPELINE_RENDERING_CREATE_INFO,
         next: std::ptr::null(),
         view_mask: 0,
-        color_count: f.target.is_some() as u32,
-        color_formats: &target,
+        color_count: targets,
+        color_formats: target.as_ptr(),
         depth_format: if f.depth == Depth::Off { FORMAT_UNDEFINED } else { DEPTH_FORMAT },
         stencil_format: FORMAT_UNDEFINED,
     };

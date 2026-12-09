@@ -34,7 +34,8 @@ const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 7] = [
+const CYCLES: [(&str, usize, bool); 8] = [
+    ("temporal and lens", 50, true),
     ("cutouts", 50, true),
     ("device", 50, false),
     ("swap chain", 50, true),
@@ -205,6 +206,29 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 big = !big;
                 r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
                 r.render(&cut, &camera, TIME).unwrap();
+                r.finish().unwrap();
+            })
+        }
+        // Temporal anti-aliasing and depth of field on, off, and the size changed under them
+        // (the histories and half-resolution targets start again).
+        "temporal and lens" => {
+            let mut taa = World::Demo.default_camera();
+            taa.film.antialiasing = crate::render::taa::Method::Taa;
+            let mut lens = World::Demo.default_camera();
+            lens.fov_y = 20f32.to_radians();
+            (lens.film.dof.on, lens.film.dof.focus_distance, lens.film.dof.max_blur) = (true, 3.0, 0.05);
+            let plain = World::Demo.default_camera();
+            let made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
+            let mut big = false;
+            growth(rounds, &mut Some(made), |r| {
+                let r = r.as_mut().unwrap();
+                for camera in [&taa, &taa, &lens, &plain, &taa] {
+                    r.render(&demo, camera, TIME).unwrap();
+                }
+                big = !big;
+                r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
+                r.render(&demo, &taa, TIME).unwrap();
+                r.render(&demo, &lens, TIME).unwrap();
                 r.finish().unwrap();
             })
         }

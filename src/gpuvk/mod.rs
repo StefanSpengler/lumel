@@ -24,7 +24,8 @@
 //! - `states.rs`: the resource table, each resource's last use, barriers from the declarations
 //! - `pipelines.rs`: every pass's pipeline, set layouts from reflection
 //! - `spirv.rs`, `reflect.rs`: compiling the shaders with dxc (cached), reading their bindings
-//! - `shadows.rs`, `sky.rs`, `passes.rs`, `bloom.rs`, `ao.rs`: the passes, as `gpu12`'s
+//! - `shadows.rs`, `sky.rs`, `passes.rs`, `bloom.rs`, `ao.rs`, `cutout.rs`, `taa.rs`, `dof.rs`: the
+//!   passes, as `gpu12`'s (`ray_cutout.rs`: the traced shadow's alpha test)
 //! - `objects.rs`, `culling.rs`, `buffers.rs`: object rows, culling on the card, typed buffers
 //! - `meshes.rs`, `images.rs`, `tables.rs`, `targets.rs`: what the passes read and draw into
 //! - `accel.rs`, `ray_shadows.rs`: acceleration structures, the traced sun shadow
@@ -48,6 +49,7 @@ mod buffers;
 pub mod context;
 mod culling;
 mod cutout;
+mod dof;
 mod frame;
 pub mod frames;
 mod images;
@@ -61,6 +63,8 @@ mod passes;
 mod pictures;
 #[cfg(test)]
 mod pictures_cutout;
+#[cfg(test)]
+mod pictures_lens;
 #[cfg(test)]
 mod pictures_screen;
 mod pipelines;
@@ -77,6 +81,7 @@ mod sky;
 pub mod spirv;
 mod states;
 pub mod swapchain;
+mod taa;
 mod tables;
 mod targets;
 #[cfg(test)]
@@ -151,6 +156,10 @@ pub struct VulkanRenderer {
     accel: Option<accel::Accel>,
     /// What the traced shadow alpha-tests cutouts with (`ray_cutout.rs`).
     cuts: ray_cutout::RayCuts,
+    /// Per pane: the temporal history and its targets (`taa.rs`).
+    taa: Vec<taa::PaneTaa>,
+    /// Depth of field's half-resolution targets (`dof.rs`).
+    dof: Option<dof::DofTargets>,
     last_rays: Option<RayConstants>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
     force_rays: bool,
@@ -221,6 +230,8 @@ impl VulkanRenderer {
             timer,
             accel: None,
             cuts: Default::default(),
+            taa: Vec::new(),
+            dof: None,
             last_rays: None,
             force_rays: false,
             traced: false,
@@ -452,6 +463,12 @@ impl Drop for VulkanRenderer {
         if let Some(b) = self.cuts.buffer.take() {
             b.release(&mut self.states, &mut self.gpu);
         }
+        for pane in &mut self.taa {
+            pane.release(&mut self.states, &mut self.gpu);
+        }
+        if let Some(d) = self.dof.take() {
+            d.release(&mut self.states, &mut self.gpu);
+        }
         self.meshes.release(&mut self.gpu);
         self.images.release(&mut self.gpu);
         if let Some(t) = self.tables.take() {
@@ -510,7 +527,7 @@ impl crate::gpu12::WindowCard for VulkanRenderer {
 
 impl crate::gpu12::Card for VulkanRenderer {
     fn draws_depth_of_field(&self) -> bool {
-        false
+        true
     }
     fn draws_fog(&self) -> bool {
         false

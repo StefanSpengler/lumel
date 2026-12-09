@@ -101,6 +101,34 @@ impl VulkanRenderer {
         Ok(())
     }
 
+    /// Draws into two color targets of one size at once, cleared first (no depth).
+    pub(super) fn targets_pair(&mut self, a: Attach, b: Attach) -> Result<(), String> {
+        let cmd = self.cmd()?;
+        self.end_rendering();
+        let size = self.size_of(a.id);
+        let attach = |t: Attach| {
+            RenderingAttachmentInfo::new(t.view, LAYOUT_COLOR_ATTACHMENT, LOAD_CLEAR, t.clear.unwrap_or_default())
+        };
+        let colors = [attach(a), attach(b)];
+        let info = RenderingInfo {
+            s_type: ST_RENDERING_INFO,
+            next: std::ptr::null(),
+            flags: 0,
+            area: Rect2d { x: 0, y: 0, width: size.0, height: size.1 },
+            layer_count: 1,
+            view_mask: 0,
+            color_count: 2,
+            colors: colors.as_ptr(),
+            depth: std::ptr::null(),
+            stencil: std::ptr::null(),
+        };
+        // SAFETY: both targets are in the color attachment layout (their pass declared them).
+        unsafe { (self.gpu.device.fns.vkCmdBeginRendering)(cmd, &info) };
+        // A layout no single-target key has, so the next `targets` call begins its own instance.
+        self.rec.rendering = Some((a.view, b.view, 0));
+        Ok(())
+    }
+
     fn size_of(&self, id: ResourceId) -> (u32, u32) {
         self.states.image(id).size
     }

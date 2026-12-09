@@ -114,6 +114,18 @@ fn card_times_of_what_vulkan_took_over() {
         o.material.finish_mut().cutout = 0.0;
     }
     cases.push(("cutouts", cut, cut_cam, whole, cut_cam));
+    let demo = World::Demo.build(None);
+    let plain = World::Demo.default_camera();
+    let mut taa = plain;
+    taa.film.antialiasing = crate::render::taa::Method::Taa;
+    cases.push(("temporal", demo.clone(), taa, demo.clone(), plain));
+    let mut lens = plain;
+    lens.fov_y = 20f32.to_radians();
+    let d = &mut lens.film.dof;
+    (d.on, d.f_stop, d.focus_distance, d.max_blur) = (true, 1.4, 3.0, 0.05);
+    let mut sharp = lens;
+    sharp.film.dof.on = false;
+    cases.push(("depth of field", demo.clone(), lens, demo, sharp));
     for (name, scene, camera, base_scene, base_camera) in cases {
         let Some((mut vk, mut d12)) = pair(settings(View::Lit), (W, H)) else { return };
         for (what, scene, camera) in [("off", &base_scene, &base_camera), ("on", &scene, &camera)] {

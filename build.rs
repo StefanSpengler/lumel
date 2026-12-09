@@ -149,7 +149,14 @@ const SPIRV_FLAGS: [&str; 21] = [
     "140",
     "0",
 ];
-const SPIRV_ENTRIES: [&str; 42] = [
+const SPIRV_ENTRIES: [&str; 49] = [
+    "ps_taa_resolve",
+    "ps_taa_sharpen",
+    "ps_dof_focus",
+    "ps_dof_setup",
+    "ps_dof_tiles",
+    "ps_dof_gather",
+    "ps_dof_combine",
     "vs_sun_shadow_cut",
     "vs_shadow_cut",
     "ps_shadow_cut",
@@ -232,6 +239,8 @@ fn spirv(out: &std::path::Path) {
 fn spirv_one(dxc: &std::path::Path, entry: &str, out: &std::path::Path) -> bool {
     let (source, model) = match entry {
         "cs_ray_shadow" => (DXIL_SOURCE, "6_5"),
+        "ps_taa_resolve" | "ps_taa_sharpen" => ("src/gpu/taa.hlsl", "6_0"),
+        _ if entry.starts_with("ps_dof_") => ("src/gpu/dof.hlsl", "6_0"),
         _ => (SOURCE, "6_0"),
     };
     let run = std::process::Command::new(dxc)

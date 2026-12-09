@@ -17,14 +17,14 @@ use super::D3d12Renderer;
 use crate::render::dof::{half_size, tile_size, Plan, MAX_SAMPLES};
 
 /// The constant buffer slot of [`DofConstants`].
-const SLOT: u32 = 11;
+pub(crate) const SLOT: u32 = 11;
 /// The register the focus distance's texel is read from (`focus_now`).
-const FOCUS_SLOT: usize = 7;
+pub(crate) const FOCUS_SLOT: usize = 7;
 
 /// `cbuffer Dof` in `gpu/dof.hlsl`, byte for byte.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DofConstants {
+pub(crate) struct DofConstants {
     taps: [[f32; 4]; MAX_SAMPLES],
     origin: [f32; 2],
     size: [f32; 2],
@@ -44,7 +44,7 @@ struct DofConstants {
 }
 
 impl DofConstants {
-    fn new(plan: &Plan, [x, y, w, h]: [u32; 4]) -> Self {
+    pub(crate) fn new(plan: &Plan, [x, y, w, h]: [u32; 4]) -> Self {
         let mut taps = [[0.0; 4]; MAX_SAMPLES];
         for (t, s) in taps.iter_mut().zip(&plan.samples) {
             *t = [s[0], s[1], s[2], 0.0];
