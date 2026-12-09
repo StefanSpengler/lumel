@@ -12,6 +12,7 @@ use crate::ui::Frame;
 
 pub trait Card {
     fn settings(&self) -> &RenderSettings;
+    fn set_settings(&mut self, settings: RenderSettings);
     fn width(&self) -> usize;
     fn height(&self) -> usize;
     fn adapter(&self) -> &str;
@@ -49,6 +50,9 @@ macro_rules! card {
             }
             fn settings(&self) -> &RenderSettings {
                 &self.settings
+            }
+            fn set_settings(&mut self, settings: RenderSettings) {
+                self.settings = settings;
             }
             fn width(&self) -> usize {
                 <$t>::width(self)
@@ -96,10 +100,25 @@ macro_rules! card {
 card!(GpuRenderer, false);
 card!(D3d12Renderer, true);
 
-/// What the window needs besides [`Card`]: settings changed by keys, the
-/// swap chain's pacing and presenting, resizing, and what the title says.
+/// A renderer whose frames stay on the card: Direct3D 12 with `d3d12`, else 11 (`software`: on WARP).
+pub fn headless(
+    d3d12: bool,
+    (width, height): (usize, usize),
+    settings: RenderSettings,
+    software: bool,
+) -> Result<Box<dyn Card>, String> {
+    Ok(match d3d12 {
+        true => Box::new(D3d12Renderer::headless(width, height, settings, software)?),
+        false => {
+            let options = crate::gpu::GpuOptions { software, debug: false };
+            Box::new(GpuRenderer::headless(width, height, settings, options)?)
+        }
+    })
+}
+
+/// What the window needs besides [`Card`]: the swap chain's pacing and
+/// presenting, resizing, and what the title says.
 pub trait WindowCard: Card {
-    fn set_settings(&mut self, settings: RenderSettings);
     fn wait_for_window(&self);
     fn present(&mut self, vsync: bool) -> Result<bool, String>;
     fn present_count(&self) -> Option<u32>;
@@ -125,9 +144,6 @@ pub trait WindowCard: Card {
 
 macro_rules! window_card {
     ($t:ty) => {
-        fn set_settings(&mut self, settings: RenderSettings) {
-            self.settings = settings;
-        }
         fn wait_for_window(&self) {
             <$t>::wait_for_window(self)
         }

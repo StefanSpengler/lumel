@@ -221,14 +221,17 @@ pub fn run(
     // The motion check's still world, from each frame a scene (re)started at.
     let still = game.still_scene();
     let mut segments = vec![(0, solid_in(&game, &still), still)];
-    let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
-    let mut failures = Vec::new();
-    let mut frames = Vec::with_capacity(script.steps.len() + 1);
-    // Each frame's time: the step, and with --gpu the frame drawn on the card.
+    // Each frame's time: the step, and with --gpu the frame drawn on the card (the film too).
     let card = match cli.backend() {
-        crate::cli::Backend::Gpu { software } if listen.is_none() => Some(software),
+        crate::cli::Backend::Gpu { software } if listen.is_none() => Some((software, cli.d3d12)),
         _ => None,
     };
+    let mut film = match &cli.film {
+        Some(_) => Some(Film::new(script.steps.len() + 1, (cli.width, cli.height), settings, card)?),
+        None => None,
+    };
+    let mut failures = Vec::new();
+    let mut frames = Vec::with_capacity(script.steps.len() + 1);
     let mut timed = RunFrames::new(card, (cli.width, cli.height), settings, (cli.times.as_deref(), cli.card_alone))?;
     let mut drawn: Result<(), String> = Ok(());
     // `always` lines and the world's own check say only the first step they break at.
@@ -263,7 +266,10 @@ pub fn run(
             if let Some(film) = &mut film {
                 let ui = ui.frame((cli.width / 4, cli.height / 4), &values);
                 let panes = || game.panes(player, game.view(player), 1.0);
-                film.shoot(frame, (game.scene(), panes), player, *settings, &ui);
+                let shot = film.shoot(frame, (game.scene(), panes), player, *settings, &ui);
+                if drawn.is_ok() {
+                    drawn = shot;
+                }
             }
             // The cues this step started (the steps so far are 0..frame).
             let started = ui.sound.started.iter().rev().take_while(|(s, _)| *s + 1 == frame as u64);
@@ -628,18 +634,44 @@ fn film_frames(count: usize) -> Vec<usize> {
 
 /// A filmstrip shot while the run goes (the world changes, so each frame is
 /// drawn when it happens): the chosen frames, each a quarter of the size.
+/// Drawn on the processor, or with `--gpu` on the card (`--d3d12` too).
 struct Film {
     picks: Vec<usize>,
     renderer: Renderer,
+    #[cfg(windows)]
+    card: Option<Box<dyn lumel::gpu12::Card>>,
     /// Each chosen frame's pixels, in order.
     shots: Vec<Vec<u32>>,
     glyphs: lumel::text::Glyphs,
 }
 
 impl Film {
-    fn new(frames: usize, size: (usize, usize), settings: RenderSettings) -> Film {
-        let renderer = Renderer::with_settings(size.0 / 4, size.1 / 4, settings);
-        Film { picks: film_frames(frames), renderer, shots: Vec::new(), glyphs: Default::default() }
+    /// `card`: draw on the graphics card (software: on WARP; d3d12: through Direct3D 12).
+    fn new(
+        frames: usize,
+        size: (usize, usize),
+        settings: RenderSettings,
+        card: Option<(bool, bool)>,
+    ) -> Result<Film, String> {
+        let (w, h) = (size.0 / 4, size.1 / 4);
+        let renderer = Renderer::with_settings(w, h, settings);
+        #[cfg(windows)]
+        let card = match card {
+            Some((software, d3d12)) => {
+                Some(lumel::gpu12::headless_card(d3d12, (w.max(1), h.max(1)), settings, software)?)
+            }
+            None => None,
+        };
+        #[cfg(not(windows))]
+        let _ = card;
+        Ok(Film {
+            picks: film_frames(frames),
+            renderer,
+            #[cfg(windows)]
+            card,
+            shots: Vec::new(),
+            glyphs: Default::default(),
+        })
     }
 
     /// Draws `frame` if it is one of the picks from `view` (the live camera's,
@@ -651,13 +683,23 @@ impl Film {
         player: &Player,
         settings: RenderSettings,
         ui: &lumel::ui::Frame,
-    ) {
-        if self.picks.contains(&frame) {
-            self.renderer.settings = settings;
-            self.renderer.render_panes(scene, &panes(), player.time());
-            crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
-            self.shots.push(self.renderer.pixels().to_vec());
+    ) -> Result<(), String> {
+        if !self.picks.contains(&frame) {
+            return Ok(());
         }
+        #[cfg(windows)]
+        if let Some(card) = &mut self.card {
+            card.set_settings(settings);
+            card.render_panes(scene, &panes(), player.time())?;
+            card.draw_ui(ui, &mut self.glyphs)?;
+            self.shots.push(card.pixels()?);
+            return Ok(());
+        }
+        self.renderer.settings = settings;
+        self.renderer.render_panes(scene, &panes(), player.time());
+        crate::headless::draw_ui(&mut self.renderer, ui, &mut self.glyphs);
+        self.shots.push(self.renderer.pixels().to_vec());
+        Ok(())
     }
 
     /// Saves the strip, each frame labelled with its number, with a red

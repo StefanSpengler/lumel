@@ -113,10 +113,10 @@ options:
                       walkmap (the scene's walk map drawn over it; --route X,Y,Z,X,Y,Z adds a route)
   --boxes             draw every object's box with its index number on top
   --gpu               shot and bench: draw on the graphics card (the window always does);
-                      play: also draw every frame on the card, to time whole frames
+                      play: also draw every frame on the card, to time whole frames (and --film)
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
-  --d3d12             window, shot, bench and soak: draw on the graphics card through Direct3D 12
+  --d3d12             window, shot, bench, soak and play: draw on the graphics card through Direct3D 12
                       instead of 11 (implies --gpu)
   --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
                       whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
@@ -692,10 +692,15 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         return Err("--gpu and --software only work with shot, bench, soak, play and the window".into());
     }
     if cli.d3d12
-        && (!matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak)
-            || cli.edit.is_some())
+        && (!matches!(
+            cli.command,
+            Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak | Command::Play { .. }
+        ) || cli.edit.is_some())
     {
-        return Err("--d3d12 and --ray-shadows only work with shot, bench, soak and the window for now".into());
+        return Err("--d3d12 and --ray-shadows only work with shot, bench, soak, play and the window for now".into());
+    }
+    if cli.ray_shadows && matches!(cli.command, Command::Play { .. }) {
+        return Err("--ray-shadows only works with shot, bench, soak and the window; play takes --d3d12".into());
     }
     if cli.vulkan
         && (!matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak)
@@ -986,7 +991,12 @@ mod tests {
         // The window too.
         let cli = parse_str("--ray-shadows --scene scenes/showcase.scene").unwrap();
         assert_eq!((cli.command, cli.d3d12, cli.ray_shadows), (Command::Window, true, true));
-        for args in ["inspect --d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--d3d12 --cpu", "play x --d3d12"] {
+        // play draws its timed frames and its film on Direct3D 12 (no ray traced shadows there).
+        let cli = parse_str("play x --d3d12").unwrap();
+        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: false }));
+        for args in
+            ["inspect --d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--d3d12 --cpu", "play x --ray-shadows"]
+        {
             assert!(parse_str(args).is_err(), "{args}");
         }
     }

@@ -101,7 +101,7 @@ mod ui_shapes;
 pub mod usage;
 mod views;
 
-pub use card::{depth_of_field_warning, Card, WindowCard};
+pub use card::{depth_of_field_warning, headless as headless_card, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
