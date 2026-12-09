@@ -12,6 +12,26 @@ fn num(line: &str, key: &str) -> f64 {
 }
 
 #[test]
+#[cfg(windows)]
+fn bench_draws_through_the_scene_cameras_film() {
+    // Direct3D 11 says when a camera's film asks for depth of field: only if bench uses that film.
+    let dir = std::env::temp_dir().join(format!("lumel-taa-cli-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let scene = dir.join("dof.scene");
+    let text = "lumel scene 1\nstart 0 1.6 6 look 0 1 0\ncamera eyes\n  mode first-person\n  depth-of-field on\n\
+                object box\n  shape box\n  at 0 0.5 0\n";
+    std::fs::write(&scene, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
+        .args(["bench", "--scene", scene.to_str().unwrap(), "--size", "160x90", "--frames", "3", "--gpu", "--software"])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("draws no depth of field"), "bench left out the scene camera's film: {err}");
+}
+
+#[test]
 fn a_temporal_shot_times_its_own_frame_not_the_warm_up() {
     let dir = std::env::temp_dir().join(format!("lumel-taa-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

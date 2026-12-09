@@ -198,6 +198,17 @@ impl Stepper {
     }
 }
 
+/// The bench's live camera at `time`: the world's orbit camera, through the
+/// film of the scene's live camera (exposure, anti-aliasing, depth of
+/// field...), so a scene is benched with the film it is seen through.
+fn bench_view(game: &Game, place: &Place, player: &Player, time: f32) -> Camera {
+    let mut camera = place.orbit_camera(time);
+    if game.cameras().is_some() {
+        camera.film = game.view(player).film;
+    }
+    camera
+}
+
 /// Renders `frames` frames with the world's orbit camera, stepping the
 /// world before each, and prints the average speed and the per-frame times
 /// (every frame's also to `times`, a file, if given).
@@ -219,7 +230,7 @@ pub fn bench(
         busy.lap();
         let time = stepper.step(game, place, i);
         let drawing = Instant::now();
-        let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
+        let panes = game.panes(&stepper.player, bench_view(game, place, &stepper.player, time), 1.0);
         let stats = renderer.render_panes(game.scene(), &panes, time);
         // The UI is laid out and drawn every frame, as the window does.
         if !session.ui.is_empty() {
@@ -260,7 +271,7 @@ pub fn bench_gpu(
     let size = (gpu.width(), gpu.height());
     // One frame first so mesh uploads and shader warm-up aren't timed.
     let mut stepper = Stepper::new(place);
-    let first = game.panes(&stepper.player, place.orbit_camera(0.0), 1.0);
+    let first = game.panes(&stepper.player, bench_view(game, place, &stepper.player, 0.0), 1.0);
     if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, &first) {
         eprintln!("{w}");
     }
@@ -291,7 +302,7 @@ pub fn bench_gpu(
         busy.lap();
         let time = stepper.step(game, place, i);
         let drawing = Instant::now();
-        let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
+        let panes = game.panes(&stepper.player, bench_view(game, place, &stepper.player, time), 1.0);
         triangles = gpu.render_panes(game.scene(), &panes, time)?.triangles;
         if !session.ui.is_empty() {
             gpu.draw_ui(&session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs)?;
