@@ -541,7 +541,13 @@ impl Game {
             Command::StartTimer { name, seconds, repeat } => {
                 let known = self.rules.clocks.iter().any(|c| c.name.eq_ignore_ascii_case(name));
                 if !known && self.rules.clocks.len() >= MAX_TIMERS {
-                    return Err(format!("a scene keeps at most {MAX_TIMERS} timers"));
+                    // A stopped timer's place is free (it reads as not running either way).
+                    match self.rules.clocks.iter().position(|c| c.next.is_none()) {
+                        Some(i) => {
+                            self.rules.clocks.remove(i);
+                        }
+                        None => return Err(format!("a scene keeps at most {MAX_TIMERS} running timers")),
+                    }
                 }
                 let every = (seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64;
                 self.rules.start_timer(name, every, *repeat, self.steps);

@@ -58,6 +58,21 @@ fn timers_start_stop_and_say_how_long_is_left_from_scripts_and_commands() {
 }
 
 #[test]
+fn stopped_and_fired_timers_free_their_place_for_new_names() {
+    let mut game = world("timer-places", "", "");
+    let start = |game: &mut Game, name: String| game.run(&Command::StartTimer { name, seconds: 1.0, repeat: false });
+    for i in 0..crate::game::rules::MAX_TIMERS {
+        start(&mut game, format!("t{i}")).unwrap();
+    }
+    let full = start(&mut game, "one more".into()).unwrap_err();
+    assert!(full.contains("at most 1000 running timers"), "{full}");
+    game.run(&Command::StopTimer("t7".into())).unwrap();
+    start(&mut game, "one more".into()).unwrap();
+    assert_eq!((game.timer_left("one more"), game.timer_left("t7")), (Some(1.0), None));
+    assert!(game.timer_left("t8").is_some(), "running timers keep their place");
+}
+
+#[test]
 fn tracks_play_stop_say_when_they_play_and_when_they_end() {
     let lines = "track up\n  moves lift\n  key 0 at 0 1 0\n  key 0.1 at 0 3 0\nobject lift\n  shape box\n";
     let s = "function on_start() play_track(\"up\") print(track_playing(\"up\")) end\n\
