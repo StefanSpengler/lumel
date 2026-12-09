@@ -138,6 +138,8 @@ pub struct Window {
     hwnd: Hwnd,
     /// The cursor is hidden and kept inside the window (a scene's `cursor locked`).
     locked: std::cell::Cell<bool>,
+    /// While fullscreen: where the framed window was, to go back to.
+    framed: std::cell::Cell<Option<Rect>>,
 }
 
 impl Window {
@@ -193,7 +195,7 @@ impl Window {
                 target: hwnd,
             };
             RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RawInputDevice>() as u32);
-            Ok(Window { hwnd, locked: std::cell::Cell::new(false) })
+            Ok(Window { hwnd, locked: std::cell::Cell::new(false), framed: std::cell::Cell::new(None) })
         }
     }
 
@@ -223,6 +225,50 @@ impl Window {
 
     pub fn hwnd(&self) -> Hwnd {
         self.hwnd
+    }
+
+    /// Covers the whole screen it is most on, borderless (`true`), or goes
+    /// back to its frame where it was. Its size changes come as `Resized`.
+    pub fn set_fullscreen(&self, on: bool) {
+        if on == self.framed.get().is_some() {
+            return;
+        }
+        // SAFETY: `hwnd` is this window, open until it drops; the rects are ours.
+        unsafe {
+            let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
+            if on {
+                let mut was = Rect::default();
+                GetWindowRect(self.hwnd, &mut was);
+                let mut screen =
+                    MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, ..MonitorInfo::default() };
+                if GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut screen) == 0 {
+                    return;
+                }
+                self.framed.set(Some(was));
+                SetWindowLongPtrW(self.hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as isize);
+                let m = screen.monitor;
+                SetWindowPos(self.hwnd, null_mut(), m.left, m.top, m.right - m.left, m.bottom - m.top, flags);
+            } else if let Some(r) = self.framed.take() {
+                SetWindowLongPtrW(self.hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as isize);
+                SetWindowPos(self.hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+            }
+        }
+    }
+
+    /// Makes the drawing area `width` by `height` pixels (fullscreen: the size it comes back to).
+    pub fn set_size(&self, width: usize, height: usize) {
+        let mut rect = Rect { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+        // SAFETY: as above.
+        unsafe {
+            AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0);
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            match self.framed.get() {
+                Some(r) => self.framed.set(Some(Rect { right: r.left + w, bottom: r.top + h, ..r })),
+                None => {
+                    SetWindowPos(self.hwnd, null_mut(), 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
     }
 
     /// The drawing area's size in pixels.

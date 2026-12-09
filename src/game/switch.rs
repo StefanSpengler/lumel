@@ -238,6 +238,7 @@ impl Game {
             values,
             lines: self.lines.clone(),
             arrival: Some((from, version)),
+            options: self.options(),
         };
         let dir = path.parent().unwrap_or(Path::new(""));
         let built = Game::from_scene_file_carrying(&scene_file, dir, &textures, carry);

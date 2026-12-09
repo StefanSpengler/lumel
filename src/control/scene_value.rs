@@ -69,20 +69,37 @@ pub enum SceneValue {
     PlayerEyeHeight,
     PlayerFallLimit,
     PlayerColor,
+    WindowSize,
+    Fullscreen,
+    Vsync,
+    Antialias,
+    KeyForward,
+    KeyBack,
+    KeyLeft,
+    KeyRight,
+    KeyJump,
+    KeyDown,
+    KeyRun,
+    KeyTurnLeft,
+    KeyTurnRight,
+    KeyLookUp,
+    KeyLookDown,
 }
 
 /// What a property takes and means.
 pub(super) struct Info {
     name: &'static str,
-    /// Each number's range; none for a switch.
+    /// Each number's range; none for a switch or a word.
     ranges: &'static [(f32, f32)],
+    /// The words it takes instead of numbers (a key: a button's name or none).
+    words: Option<&'static [&'static str]>,
     form: &'static str,
     meaning: &'static str,
 }
 
 pub(super) const COLOR: &[(f32, f32)] = &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)];
 const ZONES_SHARE: &[(f32, f32)] = &[(0.125, 1.0), (0.125, 1.0), (0.125, 1.0), (0.125, 1.0)];
-const SWITCH: &[(f32, f32)] = &[];
+pub(super) const SWITCH: &[(f32, f32)] = &[];
 
 pub(super) const fn info(
     name: &'static str,
@@ -90,10 +107,21 @@ pub(super) const fn info(
     form: &'static str,
     meaning: &'static str,
 ) -> Info {
-    Info { name, ranges, form, meaning }
+    Info { name, ranges, words: None, form, meaning }
 }
 
-/// The rows before the player's (those are in `player_value.rs`).
+/// A row that takes one of `words`.
+pub(super) const fn word_info(
+    name: &'static str,
+    words: &'static [&'static str],
+    form: &'static str,
+    meaning: &'static str,
+) -> Info {
+    Info { name, ranges: &[], words: Some(words), form, meaning }
+}
+
+/// The rows before the player's (those are in `player_value.rs`, then the
+/// window's and the keys' in `options_value.rs`).
 const INFO: [Info; 21] = [
     info(
         "sun",
@@ -220,7 +248,7 @@ const INFO: [Info; 21] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 43] = [
+    pub const ALL: [SceneValue; 58] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -264,11 +292,36 @@ impl SceneValue {
         SceneValue::PlayerEyeHeight,
         SceneValue::PlayerFallLimit,
         SceneValue::PlayerColor,
+        SceneValue::WindowSize,
+        SceneValue::Fullscreen,
+        SceneValue::Vsync,
+        SceneValue::Antialias,
+        SceneValue::KeyForward,
+        SceneValue::KeyBack,
+        SceneValue::KeyLeft,
+        SceneValue::KeyRight,
+        SceneValue::KeyJump,
+        SceneValue::KeyDown,
+        SceneValue::KeyRun,
+        SceneValue::KeyTurnLeft,
+        SceneValue::KeyTurnRight,
+        SceneValue::KeyLookUp,
+        SceneValue::KeyLookDown,
     ];
 
     fn info(self) -> &'static Info {
         let i = self as usize;
-        INFO.get(i).unwrap_or_else(|| &super::player_value::ROWS[i - INFO.len()])
+        let player = &super::player_value::ROWS;
+        let options = &super::options_value::ROWS;
+        INFO.get(i).or_else(|| player.get(i - INFO.len())).unwrap_or_else(|| &options[i - INFO.len() - player.len()])
+    }
+
+    /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).
+    ///
+    /// [`Key::Space`]: super::Key::Space
+    pub fn key_move(self) -> Option<super::Key> {
+        let i = (self as usize).checked_sub(SceneValue::KeyForward as usize)?;
+        super::bind::MOVES.get(i).map(|m| m.1)
     }
 
     pub fn name(self) -> &'static str {
@@ -292,6 +345,9 @@ impl SceneValue {
     /// The values it takes (the widest range of its numbers).
     pub fn shape(self) -> Shape {
         let r = self.info().ranges;
+        if let Some(words) = self.info().words {
+            return Shape::Word(words);
+        }
         match r.len() {
             0 => Shape::Switch,
             count => Shape::Numbers {
@@ -337,6 +393,16 @@ impl SceneValue {
     pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
         let usage = || ("syntax", format!("{} needs other values", self.name()), format!("write {}", self.form()));
         let ranges = self.info().ranges;
+        if let Some(list) = self.info().words {
+            let [w] = words else { return Err(usage()) };
+            return match list.iter().find(|n| n.eq_ignore_ascii_case(w)) {
+                Some(n) => Ok(Value::Name(n.to_string())),
+                None => {
+                    let what = format!("{} can't be '{w}'", self.name());
+                    Err(("syntax", what, "use a key (a to z, 0 to 9, f1, space, shift, mouse-left...) or none".into()))
+                }
+            };
+        }
         if ranges.is_empty() {
             return match words {
                 [w] if w.eq_ignore_ascii_case("on") => Ok(Value::Switch(true)),
@@ -362,6 +428,11 @@ impl SceneValue {
     /// `None` if `value` is of its kind and in its range, else what is wrong.
     pub fn check(self, value: &Value) -> Option<String> {
         let ranges = self.info().ranges;
+        match (value, self.info().words) {
+            (Value::Name(n), Some(list)) if list.contains(&n.as_str()) => return None,
+            (_, Some(_)) => return Some(format!("{} takes {}", self.name(), self.form())),
+            _ => {}
+        }
         match value {
             Value::Switch(_) if ranges.is_empty() => None,
             Value::Numbers(n) if !ranges.is_empty() => {
@@ -399,6 +470,7 @@ mod tests {
             assert!(!p.meaning().is_empty() && !p.script_name().contains('-'));
             // The middle of each number's range.
             let words: Vec<String> = match p.count() {
+                0 if p.key_move().is_some() => vec!["mouse-left".into()],
                 0 => vec!["off".into()],
                 _ => p.info().ranges.iter().map(|(lo, hi)| format!("{}", (lo + hi) * 0.5)).collect(),
             };

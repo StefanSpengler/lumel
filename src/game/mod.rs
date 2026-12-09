@@ -509,6 +509,8 @@ pub struct Game {
     player_asks: Vec<crate::control::command::Command>,
     /// One of them moved the player somewhere else in this step (a teleport, not motion).
     player_sent: bool,
+    /// The player went back to the start ("killed", "fell"): `respawned` goes out at the next rules.
+    respawned: Option<&'static str>,
     /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
     anims: anim::Anims,
     /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
@@ -602,6 +604,12 @@ impl Game {
         game.mode = scene_file.mode();
         game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
+        // `key-jump e` lines: the bindings are the keys' truth.
+        for (p, v) in scene_file.scene_values() {
+            if let (Some(key), crate::control::command::Value::Name(button)) = (p.key_move(), &v) {
+                game.set_move_button(key, button);
+            }
+        }
         game.set_physics(scene_file.gravity(), scene_file.push());
         let timers: Vec<_> = scene_file.timers.iter().map(|t| t.value.clone()).collect();
         let rules = scene_file.rules.iter().map(|r| r.value.clone()).collect();
@@ -680,6 +688,7 @@ impl Game {
             scene_props: scene_props::SceneProps::default(),
             player_asks: Vec::new(),
             player_sent: false,
+            respawned: None,
             anims,
             walkers: None,
             walkmap: None,

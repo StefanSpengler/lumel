@@ -101,14 +101,16 @@ pub const BUILTIN_HELP: Section = Section {
         line(
             "get_scene",
             "get_scene(PROPERTY) -> VALUE",
-            "a property of the scene itself: the sun, ambient light, sky and fog (listed below)",
+            "a property of the scene itself: the sun, ambient light, sky and fog, how the player moves and looks \
+             (player_*), the window (window_size, fullscreen, vsync, antialias) and the button of each move \
+             (key_jump...: a button's name or \"none\"); listed below",
             "print(get_scene(\"sun_angle\"))",
         ),
         line(
             "set_scene",
             "set_scene(PROPERTY, VALUE[, SECONDS[, EASE]])",
             "sets a scene property, blended over SECONDS (0 to 3600) with EASE, as set scene does",
-            "set_scene(\"sun_brightness\", 0.2, 3, \"out\")",
+            "set_scene(\"player_jump_height\", 3)",
         ),
         line(
             "spawn",

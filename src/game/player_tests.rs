@@ -100,6 +100,53 @@ fn moves_follow_their_buttons_and_an_options_screen_can_remap_them() {
 }
 
 #[test]
+fn scripts_read_and_set_the_player_the_window_and_the_keys_and_hear_respawns() {
+    let dir = std::env::temp_dir().join("lumel-player-tests-script");
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = "function on_start()\n\
+        print(get_scene(\"player_jump_height\"), get_scene(\"key_jump\"), get_scene(\"fullscreen\"))\n\
+        set_scene(\"player_jump_height\", 3)\n\
+        set_scene(\"player_walk_speed\", 7, 0.5, \"in-out\")\n\
+        set_scene(\"key_jump\", \"e\")\n\
+        set_scene(\"fullscreen\", true)\n\
+        set_scene(\"window_size\", [800, 600])\n\
+        set_scene(\"antialias\", false)\n\
+        print(get_scene(\"key_jump\"), get_scene(\"fullscreen\"), get_scene(\"window_size\")[1])\n\
+        run(\"set player start 0 1.601 3 0 0\")\n\
+        end\n\
+        function on_respawned(why) print(\"respawned \" .. why) end\n";
+    std::fs::write(dir.join("player.script"), script).unwrap();
+    let text = "lumel scene 1\nstart 0 1.601 0 0 0\nplayer walk\nplayer-fall-limit -5\nscript player.script\n\
+                object floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n";
+    let (scene_file, problems) = crate::scene_file::parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let mut game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
+    player.set_mode(game.mode());
+    let mut settings = RenderSettings::default();
+    let mut log = Vec::new();
+    let mut steps = |game: &mut Game, player: &mut Player, n: usize| {
+        for _ in 0..n {
+            let events = advance(player, game, &Input::default(), &mut settings);
+            log.extend(events.iter().map(|e| e.to_string()).filter(|e| e.starts_with("log ")));
+        }
+        settings.antialias
+    };
+    let antialias = steps(&mut game, &mut player, 2);
+    use crate::control::command::{SceneValue, Value};
+    assert_eq!(game.scene_property(SceneValue::PlayerJumpHeight), Value::numbers(&[3.0]));
+    assert_eq!(game.scene_property(SceneValue::Fullscreen), Value::Switch(true));
+    assert_eq!(game.scene_property(SceneValue::KeyJump), Value::Name("e".into()));
+    let e = crate::control::bind::Button::from_name("e").unwrap().bit();
+    assert_eq!(game.held_moves(e), [Key::Space], "the script remapped jump to E");
+    assert!(!antialias, "the renderer took antialias off from the next step");
+    run(&mut game, "set player at 30 1.601 0");
+    steps(&mut game, &mut player, 120);
+    assert!((player.camera.position.z - 3.0).abs() < 1e-3, "back at the script's checkpoint: {:?}", player.camera);
+    assert_eq!(log, ["log 1.5 space false", "log e true 800", "log respawned fell"]);
+}
+
+#[test]
 fn set_player_teleports_launches_turns_and_moves_the_checkpoint() {
     let (mut game, mut player) = world("player-fall-limit -5");
     step(&mut game, &mut player, Input::default());

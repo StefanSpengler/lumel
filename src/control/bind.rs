@@ -110,6 +110,18 @@ const NAMES: [&str; 64] = [
     "mouse-5",
 ];
 
+/// Every button's name and `none`: what a `key-*` scene property takes.
+pub const KEY_WORDS: [&str; 65] = {
+    let mut words = [""; 65];
+    let mut i = 0;
+    while i < 64 {
+        words[i] = NAMES[i];
+        i += 1;
+    }
+    words[64] = "none";
+    words
+};
+
 /// Windows virtual-key codes of the keyboard buttons, in bit order (mouse buttons have none).
 const VIRTUAL_KEYS: [u32; 59] = {
     let mut codes = [0u32; 59];

@@ -129,7 +129,12 @@ pub fn run(
     // tools: no debug keys, recording, screenshots, live reload or stats.
     let shipped = lumel::assets::mounted().map(|pack| pack.meta.name.as_str());
     let dev = shipped.is_none();
-    let window = Window::open(shipped.unwrap_or("lumel"), cli.width, cli.height)?;
+    // The scene's window-size, fullscreen, vsync and antialias; the command line's flags win.
+    let mut seen = WindowOptions::of(&game);
+    let size = if cli.size_given { (cli.width, cli.height) } else { seen.size };
+    let window = Window::open(shipped.unwrap_or("lumel"), size.0, size.1)?;
+    window.set_fullscreen(seen.fullscreen);
+    let mut vsync = cli.vsync && seen.vsync;
     let (mut width, mut height) = window.size();
     session.state.size = (width.max(1), height.max(1));
     session.state.dpi = clamp_dpi(window.dpi());
@@ -139,6 +144,7 @@ pub fn run(
     // The UI's glyphs, each baked once for the whole run.
     let mut glyphs = lumel::text::Glyphs::default();
     let mut settings = cpu.settings;
+    settings.antialias &= game.take_antialias().unwrap_or(true);
     let software = matches!(cli.backend(), Backend::Gpu { software: true });
     let options = GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
     // SAFETY: `window` outlives `gpu`: both live until this function returns, and `gpu` is declared later, so it drops first.
@@ -425,6 +431,15 @@ pub fn run(
             follow_scene(&mut watch, &session);
         }
 
+        // An options screen or a script changed the window: its size comes back as `Resized`.
+        let wanted = WindowOptions::of(&game);
+        if wanted != seen {
+            if wanted.size != seen.size {
+                window.set_size(wanted.size.0, wanted.size.1);
+            }
+            window.set_fullscreen(wanted.fullscreen);
+            (vsync, seen) = (wanted.vsync, wanted);
+        }
         let blend = lag / STEP;
         let pending_turn =
             if session.state.takes_turns(&session.ui) { [0.0; 2] } else { pending.turn.map(milli_degrees_to_radians) };
@@ -483,7 +498,7 @@ pub fn run(
             // swap chain only throttles a frame queue that someone waits on.
             gpu.wait_for_window();
         }
-        visible = gpu.present(cli.vsync)?;
+        visible = gpu.present(vsync)?;
         waited = false;
         if cli.seconds.is_some() {
             // Asking Windows when frames were shown costs processor time; only for the report.
@@ -534,9 +549,29 @@ pub fn run(
     }
     if cli.seconds.is_some() {
         let renderer = if cpu.is_some() { "cpu" } else { "gpu" };
-        println!("{}", report.finish(renderer, gpu.adapter(), (width, height), cli.vsync));
+        println!("{}", report.finish(renderer, gpu.adapter(), (width, height), vsync));
     }
     Ok(())
+}
+
+/// The scene's window properties (`window-size`, `fullscreen`, `vsync`) as the window uses them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WindowOptions {
+    size: (usize, usize),
+    fullscreen: bool,
+    vsync: bool,
+}
+
+impl WindowOptions {
+    fn of(game: &Game) -> WindowOptions {
+        use lumel::control::command::{SceneValue, Value};
+        let on = |p: SceneValue| game.scene_property(p) == Value::Switch(true);
+        let size = match game.scene_property(SceneValue::WindowSize) {
+            Value::Numbers([w, h, ..]) => (w.round() as usize, h.round() as usize),
+            _ => (1280, 720),
+        };
+        WindowOptions { size, fullscreen: on(SceneValue::Fullscreen), vsync: on(SceneValue::Vsync) }
+    }
 }
 
 /// One fixed step of the window: the player and the world move exactly as in

@@ -17,7 +17,7 @@ use crate::script::host::{Param, Property, Schema, Type};
 /// Every event the world sends a handler, and what it hands over, in help
 /// order. Object events hand the object they are about first, then the one
 /// that caused them (nil when the player did, or nothing did).
-pub const EVENTS: [(&str, &[(&str, Type)]); 13] = [
+pub const EVENTS: [(&str, &[(&str, Type)]); 14] = [
     ("start", &[]),
     ("step", &[]),
     ("timer", &[("name", Type::Text)]),
@@ -32,12 +32,13 @@ pub const EVENTS: [(&str, &[(&str, Type)]); 13] = [
     ("leaving", &[("to", Type::Text)]),
     ("scene_loaded", &[("from", Type::Text)]),
     ("save_loaded", &[("version", Type::Number)]),
+    ("respawned", &[("why", Type::Text)]),
 ];
 
 const OBJ: Type = Type::Object;
 
 /// What each event means, for `lumel help script` (same order as [`EVENTS`]).
-pub const EVENT_MEANINGS: [&str; 13] = [
+pub const EVENT_MEANINGS: [&str; 14] = [
     "the scene began (its first step)",
     "every step, 60 a second, before timers (only sent when a script handles it)",
     "a scene timer fired",
@@ -51,6 +52,8 @@ pub const EVENT_MEANINGS: [&str; 13] = [
     "this scene is about to go: the scene `to` replaces it at the end of this step (save here)",
     "this scene was loaded by a switch from the scene `from` (after start)",
     "a save of this version was loaded (after scene_loaded; upgrade old values here)",
+    "the player went back to its start (set player start moves it): why is \"killed\" (sent in the step after \
+     the kill) or \"fell\" (below player-fall-limit)",
 ];
 
 /// The game's names, for the static check.
@@ -99,6 +102,7 @@ pub fn scene_property_of(name: &str) -> Option<SceneValue> {
 /// The script type a scene property's values have.
 pub fn scene_script_type(p: SceneValue) -> Type {
     match p.count() {
+        0 if matches!(p.shape(), Shape::Word(_)) => Type::Text,
         0 => Type::Bool,
         1 => Type::Number,
         3 => Type::Vec,
@@ -161,6 +165,7 @@ mod tests {
             EventKind::Leaving("a".into()),
             EventKind::SceneLoaded("b".into()),
             EventKind::SaveLoaded(2),
+            EventKind::Respawned("fell".into()),
         ];
         let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
         assert_eq!(names, SCHEMA.events());

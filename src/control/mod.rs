@@ -71,6 +71,7 @@ pub mod help;
 pub mod motion;
 mod object_command;
 pub mod object_value;
+mod options_value;
 mod player_command;
 mod player_value;
 mod record;

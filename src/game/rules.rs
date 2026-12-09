@@ -82,6 +82,8 @@ pub enum EventKind {
     SceneLoaded(String),
     /// A save of this version was loaded (after `scene_loaded`).
     SaveLoaded(u32),
+    /// The player went back to its start: "killed" or "fell" (`player.rs`).
+    Respawned(String),
 }
 
 impl EventKind {
@@ -101,6 +103,7 @@ impl EventKind {
             EventKind::Leaving(_) => "leaving",
             EventKind::SceneLoaded(_) => "scene_loaded",
             EventKind::SaveLoaded(_) => "save_loaded",
+            EventKind::Respawned(_) => "respawned",
             EventKind::Custom(name) => name,
         }
     }
@@ -516,6 +519,7 @@ impl Game {
             EventKind::Leaving(to) => return format!("leaving to {to}"),
             EventKind::SceneLoaded(from) => return format!("scene_loaded from {from}"),
             EventKind::SaveLoaded(v) => return format!("save_loaded version {v}"),
+            EventKind::Respawned(why) => return format!("respawned {why}"),
             EventKind::Touched => "touched",
             EventKind::Left => "left",
             EventKind::Collected => "collected",

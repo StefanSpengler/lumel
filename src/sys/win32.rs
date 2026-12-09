@@ -121,7 +121,37 @@ extern "system" {
     /// Keeps the cursor inside `rect` (screen pixels); null frees it.
     pub fn ClipCursor(rect: *const Rect) -> i32;
     pub fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
+    pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+    pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    /// The whole window's place on the screen, frame included.
+    pub fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    pub fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+    pub fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> *mut c_void;
+    pub fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
 }
+
+/// `MONITORINFO`: a screen's whole area and the part not under the taskbar.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MonitorInfo {
+    pub size: u32,
+    pub monitor: Rect,
+    pub work: Rect,
+    pub flags: u32,
+}
+
+/// `GetWindowLongPtrW`'s index of the window's style.
+pub const GWL_STYLE: i32 = -16;
+/// A window with no frame (fullscreen).
+pub const WS_POPUP: u32 = 0x8000_0000;
+pub const SWP_NOMOVE: u32 = 0x0002;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_NOACTIVATE: u32 = 0x0010;
+/// The frame changed with the style: Windows works out the drawing area again.
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const SWP_NOOWNERZORDER: u32 = 0x0200;
+/// `MonitorFromWindow`: the screen the window is most on.
+pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
 
 /// `RAWINPUTDEVICE`: which device's raw input a window wants.
 #[repr(C)]

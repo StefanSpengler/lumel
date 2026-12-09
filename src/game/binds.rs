@@ -92,6 +92,29 @@ impl Game {
         keys
     }
 
+    /// The button that makes move `key` now (a `key-*` scene property): the
+    /// first `move` line's, else its default button if nothing binds that, else `none`.
+    pub fn move_button(&self, key: Key) -> &'static str {
+        let line = self.binds.list.iter().find_map(|b| match (b.input, &b.action) {
+            (BindInput::Button(button), BindAction::Move(k)) if *k == key => Some(button.name()),
+            _ => None,
+        });
+        let default = default_button(key);
+        line.or_else(|| (!self.binds(BindInput::Button(default))).then(|| default.name())).unwrap_or("none")
+    }
+
+    /// Makes `button` (a button's name, or `none`) the one button that makes move `key`.
+    pub(super) fn set_move_button(&mut self, key: Key, button: &str) {
+        self.unbind(Unbind::Move(key));
+        if let Some(b) = Button::from_name(button) {
+            self.binds.list.push(Binding {
+                input: BindInput::Button(b),
+                release: false,
+                action: BindAction::Move(key),
+            });
+        }
+    }
+
     /// Takes bindings away (`unbind`): an input's lines, or every way to make a move.
     pub(super) fn unbind(&mut self, what: Unbind) {
         match what {

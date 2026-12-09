@@ -5,6 +5,7 @@
 
 use super::rules::EventKind;
 use super::{Game, ScriptLines};
+use crate::control::command::{SceneValue, Value as GameValue};
 use crate::save::Saves;
 use crate::script::Value;
 use std::collections::BTreeSet;
@@ -26,6 +27,9 @@ pub struct Carry {
     pub(super) values: Vec<(String, Value)>,
     pub(super) lines: ScriptLines,
     pub(super) arrival: Option<(String, Option<u32>)>,
+    /// The window's scene properties and the moved keys (`options_value.rs`):
+    /// a scene without lines of its own keeps the run's.
+    pub(super) options: Vec<(SceneValue, GameValue)>,
 }
 
 impl Carry {
@@ -45,7 +49,28 @@ impl Game {
         let (root, file, saves) = (self.run.root.clone(), self.run.file.clone(), self.run.saves.clone());
         let (game, kept) = (self.run.game.clone(), self.run.kept.clone());
         let save_version = self.run.save_version;
-        Carry { root, file, saves, game, kept, values, loads: self.run.loads, save_version, ..Carry::default() }
+        let options = self.options();
+        Carry {
+            root,
+            file,
+            saves,
+            game,
+            kept,
+            values,
+            loads: self.run.loads,
+            save_version,
+            options,
+            ..Carry::default()
+        }
+    }
+
+    /// What carries of the window and the keys: the window's properties, and
+    /// each key moved from its default (a scene's own bindings stay its own).
+    pub(super) fn options(&self) -> Vec<(SceneValue, GameValue)> {
+        let window = [SceneValue::WindowSize, SceneValue::Fullscreen, SceneValue::Vsync, SceneValue::Antialias];
+        let keys = SceneValue::ALL.into_iter().filter(|p| p.key_move().is_some());
+        let moved = keys.filter(|&p| self.scene_property(p) != super::scene_props::default_value(p));
+        window.into_iter().chain(moved).map(|p| (p, self.scene_property(p))).collect()
     }
 
     /// The running scene as `play` starts it: its files and the game's name,
@@ -78,6 +103,13 @@ impl Game {
         // A scene's line sets it for the rest of the run; a scene without one keeps the run's.
         self.run.save_version = lines.save_version.as_ref().map_or(carry.save_version, |v| v.value);
         (self.lines, self.run.arrival) = (carry.lines, carry.arrival);
+        let own: Vec<SceneValue> = scene_file.scene_values().into_iter().map(|(p, _)| p).collect();
+        for (p, value) in carry.options.into_iter().filter(|(p, _)| !own.contains(p)) {
+            // Unchanged it leaves the scene's bits alone; read in range when it was set.
+            if self.scene_property(p) != value {
+                let _ = self.set_scene(p, value, 0.0, crate::control::command::Ease::Linear);
+            }
+        }
     }
 
     /// `scene_loaded` and `save_loaded`, right after the first step's `start`.

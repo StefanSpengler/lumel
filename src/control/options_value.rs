@@ -1,0 +1,47 @@
+//! The rows of the scene's property table an options screen changes: the
+//! window (its size, fullscreen, vsync, anti-aliasing) and which button
+//! makes each move (`key-forward`...). As scene properties, a scene's lines
+//! set them, `set scene` (a UI button's command) and scripts' `get_scene`
+//! and `set_scene` read and change them while the game runs, with no code
+//! of their own.
+//!
+//! The window's are read by the window each frame (`src/window.rs`):
+//! `--size`, `--no-vsync` and `--no-aa` on the command line win over the
+//! scene's lines. A `key-*` property is the bindings seen one way: it reads
+//! as the first button that makes the move now (`none` if none does), and
+//! setting it takes the move from every button and gives it to that one
+//! (`unbind move MOVE`, then `bind KEY move MOVE`; `game::binds`). A scene
+//! loaded later keeps the run's window and keys unless it has lines of its own.
+
+use super::bind::KEY_WORDS;
+use super::scene_value::{info, word_info, Info, SWITCH};
+
+/// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the player's.
+pub(super) const ROWS: [Info; 15] = [
+    info(
+        "window-size",
+        &[(64.0, 16384.0), (64.0, 16384.0)],
+        "window-size W H",
+        "the window's drawing area in pixels, whole numbers; fullscreen covers the screen instead and comes back \
+         to this (default 1280 720)",
+    ),
+    info("fullscreen", SWITCH, "fullscreen on|off", "the window covers the whole screen, borderless (default off)"),
+    info(
+        "vsync",
+        SWITCH,
+        "vsync on|off",
+        "frames wait for the monitor, so none tear; off draws as fast as it can (default on)",
+    ),
+    info("antialias", SWITCH, "antialias on|off", "edges are smoothed (default on)"),
+    word_info("key-forward", &KEY_WORDS, "key-forward KEY|none", "the button that walks forward (default w)"),
+    word_info("key-back", &KEY_WORDS, "key-back KEY|none", "the button that walks back (default s)"),
+    word_info("key-left", &KEY_WORDS, "key-left KEY|none", "the button that steps left (default a)"),
+    word_info("key-right", &KEY_WORDS, "key-right KEY|none", "the button that steps right (default d)"),
+    word_info("key-jump", &KEY_WORDS, "key-jump KEY|none", "the button that jumps, or rises flying (default space)"),
+    word_info("key-down", &KEY_WORDS, "key-down KEY|none", "the button that sinks while flying (default q)"),
+    word_info("key-run", &KEY_WORDS, "key-run KEY|none", "the button held to run, or fly fast (default shift)"),
+    word_info("key-turn-left", &KEY_WORDS, "key-turn-left KEY|none", "the button that turns left (default left)"),
+    word_info("key-turn-right", &KEY_WORDS, "key-turn-right KEY|none", "the button that turns right (default right)"),
+    word_info("key-look-up", &KEY_WORDS, "key-look-up KEY|none", "the button that looks up (default up)"),
+    word_info("key-look-down", &KEY_WORDS, "key-look-down KEY|none", "the button that looks down (default down)"),
+];

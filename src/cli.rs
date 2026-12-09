@@ -204,6 +204,8 @@ pub struct Cli {
     pub scene_given: bool,
     pub width: usize,
     pub height: usize,
+    /// `--size` was given (the window then opens at it, whatever the scene's `window-size` says).
+    pub size_given: bool,
     pub camera: Option<Vec3>,
     /// `--camera NAME`: a scene's camera to look through.
     pub camera_name: Option<String>,
@@ -287,6 +289,7 @@ impl Default for Cli {
             scene_given: false,
             width: 1280,
             height: 720,
+            size_given: false,
             camera: None,
             camera_name: None,
             look: None,
@@ -400,7 +403,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--script" => cli.script = Some(value("--script")?),
             "--mute" => cli.mute = true,
             "--help" | "-h" => return Ok(Cli { command: Command::Help { topic: None }, ..Cli::default() }),
-            "--size" => (cli.width, cli.height) = parse_size(&value("--size")?)?,
+            "--size" => {
+                (cli.width, cli.height) = parse_size(&value("--size")?)?;
+                cli.size_given = true;
+            }
             // A position has commas; anything else names one of the scene's cameras.
             "--camera" => match value("--camera")? {
                 v if v.contains(',') => cli.camera = Some(parse_vec3(&v)?),

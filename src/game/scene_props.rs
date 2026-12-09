@@ -35,6 +35,8 @@ pub struct SceneProps {
     pub feel: WalkSettings,
     /// `player-color`.
     pub player_color: Vec3,
+    /// `antialias` was set since the renderer last took it (`step::advance` hands it over).
+    pub antialias_set: bool,
 }
 
 /// One property on its way from `from` to `to`.
@@ -51,7 +53,8 @@ struct Ramp {
 impl Default for SceneProps {
     fn default() -> Self {
         let (feel, player_color) = (WalkSettings::default(), super::body::COLOR);
-        SceneProps { values: SceneValue::ALL.map(default_value), ramps: Vec::new(), used: false, feel, player_color }
+        let values = SceneValue::ALL.map(default_value);
+        SceneProps { values, ramps: Vec::new(), used: false, feel, player_color, antialias_set: false }
     }
 }
 
@@ -122,6 +125,23 @@ pub fn default_value(p: SceneValue) -> Value {
         | SceneValue::PlayerEyeHeight
         | SceneValue::PlayerFallLimit
         | SceneValue::PlayerColor => super::player::default_value(p),
+        SceneValue::WindowSize => Value::numbers(&[1280.0, 720.0]),
+        SceneValue::Fullscreen => Value::Switch(false),
+        SceneValue::Vsync | SceneValue::Antialias => Value::Switch(true),
+        SceneValue::KeyForward
+        | SceneValue::KeyBack
+        | SceneValue::KeyLeft
+        | SceneValue::KeyRight
+        | SceneValue::KeyJump
+        | SceneValue::KeyDown
+        | SceneValue::KeyRun
+        | SceneValue::KeyTurnLeft
+        | SceneValue::KeyTurnRight
+        | SceneValue::KeyLookUp
+        | SceneValue::KeyLookDown => {
+            let key = p.key_move().expect("a key row");
+            Value::Name(crate::control::bind::default_button(key).name().to_string())
+        }
     }
 }
 
@@ -197,6 +217,12 @@ impl SceneProps {
             | PlayerCoyoteTime | PlayerJumpBuffer | PlayerStepUp | PlayerSlopeLimit | PlayerFlySpeed
             | PlayerFlyFastSpeed | PlayerKeyTurnSpeed | PlayerHeight | PlayerRadius | PlayerEyeHeight
             | PlayerFallLimit => super::player::put(p, self.number(p), &mut self.feel),
+            // The window reads these itself; the next step hands anti-aliasing to the renderer.
+            WindowSize | Fullscreen | Vsync => {}
+            Antialias => self.antialias_set = true,
+            // The bindings are the keys' truth (`Game::set_scene` changes them).
+            KeyForward | KeyBack | KeyLeft | KeyRight | KeyJump | KeyDown | KeyRun | KeyTurnLeft | KeyTurnRight
+            | KeyLookUp | KeyLookDown => {}
         }
     }
 }
@@ -220,7 +246,16 @@ fn numbers(v: &Value) -> Numbers {
 impl Game {
     /// The scene's property `p` now, in file units.
     pub fn scene_property(&self, p: SceneValue) -> Value {
-        self.scene_props.get(p).clone()
+        match p.key_move() {
+            Some(key) => Value::Name(self.move_button(key).to_string()),
+            None => self.scene_props.get(p).clone(),
+        }
+    }
+
+    /// `antialias` if it was set since the last call (`step::advance` hands it to the renderer).
+    pub fn take_antialias(&mut self) -> Option<bool> {
+        let set = std::mem::take(&mut self.scene_props.antialias_set);
+        set.then(|| self.scene_props.get(SceneValue::Antialias) == &Value::Switch(true))
     }
 
     /// The scene's properties, for `inspect` (`None` while nothing set any).
@@ -236,6 +271,11 @@ impl Game {
         }
         if !p.blends() && ease != Ease::Linear {
             return Err(format!("{} is on or off, so it takes no ease", p.name()));
+        }
+        if let (Some(key), Value::Name(button)) = (p.key_move(), &value) {
+            self.set_move_button(key, button);
+            self.scene_props.used = true;
+            return Ok(());
         }
         self.scene_props.ramps.retain(|r| r.prop != p);
         let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;

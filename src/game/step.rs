@@ -116,6 +116,9 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     // Without a UI (`ui::advance` takes them first when there is one), UI actions do nothing.
     game.take_ui_actions();
     game.drive_player(player);
+    if let Some(on) = game.take_antialias() {
+        settings.antialias = on; // a scene's `antialias` line, or set from a menu or a script
+    }
     let walked = player.advance_on(input, settings, game);
     game.touched = walked.touched;
     game.wanted = walked.wanted;
@@ -156,6 +159,7 @@ impl Game {
             player.camera = self.start;
             player.walker = Walker::default();
             fell.push(Event::Fell);
+            self.respawned = Some("fell");
         }
         let time = player.time();
         let feet = if player.mode == Mode::Walk { player.feel.eye_height } else { 0.0 };
@@ -164,6 +168,9 @@ impl Game {
         let ride = self.rider(player);
         self.refill_scripts();
         self.begin_rules(time);
+        if let Some(why) = self.respawned.take() {
+            self.emit(EventKind::Respawned(why.into()), None, None);
+        }
         self.advance_tweens();
         self.advance_scene_ramps();
         let tracks = self.tracks_playing();
@@ -283,6 +290,7 @@ impl Game {
             player.camera = self.start;
             // A walking body starts again too, standing still.
             player.walker = Walker::default();
+            self.respawned = Some("killed");
         }
         if !self.player_asks.is_empty() {
             self.answer_player(player); // a rule's or a script's `set player`, in this step
