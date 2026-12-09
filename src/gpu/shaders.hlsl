@@ -525,18 +525,18 @@ float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
     }
     float3 base = clamp(floor(g), 0.0, counts - 2.0);
     float3 t = saturate(g - base);
-    float3 sum[9] = { (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0 };
+    // Each probe's light at n right away (one color kept, not 27 numbers): the same sum, regrouped.
+    float x = n.x, y = n.y, z = n.z;
+    float poly[9] = { 1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y };
+    float3 sum = 0.0;
     float total = 0.0;
     [loop] for (uint corner = 0; corner < 8; corner++) {
         float3 off = float3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
         float3 cell = base + off;
         uint index = (uint)cell.x + (uint)counts.x * ((uint)cell.y + (uint)counts.y * (uint)cell.z);
         uint at = 4 + index * 7;
-        float4 q[7];
-        [unroll] for (uint j = 0; j < 7; j++) {
-            q[j] = bounce_light[at + j];
-        }
-        if (q[6].w <= 0.0) {
+        float4 q6 = bounce_light[at + 6];
+        if (q6.w <= 0.0) {
             continue;
         }
         float3 pos = origin + step * cell;
@@ -558,23 +558,24 @@ float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
             w *= w * w * 25.0;
         }
         w *= trilinear;
-        float f[28] = { q[0].x, q[0].y, q[0].z, q[0].w, q[1].x, q[1].y, q[1].z, q[1].w, q[2].x, q[2].y,
-                        q[2].z, q[2].w, q[3].x, q[3].y, q[3].z, q[3].w, q[4].x, q[4].y, q[4].z, q[4].w,
-                        q[5].x, q[5].y, q[5].z, q[5].w, q[6].x, q[6].y, q[6].z, q[6].w };
-        [unroll] for (uint c = 0; c < 9; c++) {
-            sum[c] += float3(f[3 * c], f[3 * c + 1], f[3 * c + 2]) * w;
-        }
+        float4 q0 = bounce_light[at], q1 = bounce_light[at + 1], q2 = bounce_light[at + 2];
+        float4 q3 = bounce_light[at + 3], q4 = bounce_light[at + 4], q5 = bounce_light[at + 5];
+        float3 e = q0.xyz * poly[0];
+        e += float3(q0.w, q1.xy) * poly[1];
+        e += float3(q1.zw, q2.x) * poly[2];
+        e += q2.yzw * poly[3];
+        e += q3.xyz * poly[4];
+        e += float3(q3.w, q4.xy) * poly[5];
+        e += float3(q4.zw, q5.x) * poly[6];
+        e += q5.yzw * poly[7];
+        e += q6.xyz * poly[8];
+        sum += e * w;
         total += w;
     }
     if (total <= 0.0) {
         return sky;
     }
-    float inv = 1.0 / total;
-    float x = n.x, y = n.y, z = n.z;
-    float3 e = sum[0] * inv + sum[1] * inv * y + sum[2] * inv * z + sum[3] * inv * x + sum[4] * inv * (x * y)
-        + sum[5] * inv * (y * z) + sum[6] * inv * (3.0 * z * z - 1.0) + sum[7] * inv * (x * z)
-        + sum[8] * inv * (x * x - y * y);
-    return lerp(sky, max(e, 0.0), keep);
+    return lerp(sky, max(sum * (1.0 / total), 0.0), keep);
 }
 
 // ---- cascades.rs, sun_shadows.rs, shadow.rs: the sun's zones ----

@@ -125,17 +125,11 @@ pub struct Volume {
     pub depth: Vec<[[f32; 2]; OCT * OCT]>,
 }
 
-/// Harmonics evaluated at the unit `n`, never below zero (`SkyLight::irradiance4`'s sum).
-pub fn irradiance(sh: &[f32], n: Vec3) -> Vec3 {
+/// The nine polynomials of the unit `n` a probe's harmonics are summed with
+/// (`SkyLight::irradiance4`'s, in its order).
+fn polynomials(n: Vec3) -> [f32; 9] {
     let (x, y, z) = (n.x, n.y, n.z);
-    let poly = [1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y];
-    let mut e = [0.0f32; 3];
-    for (k, p) in poly.iter().enumerate() {
-        for (c, e) in e.iter_mut().enumerate() {
-            *e += sh[3 * k + c] * p;
-        }
-    }
-    Vec3::new(e[0].max(0.0), e[1].max(0.0), e[2].max(0.0))
+    [1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y]
 }
 
 /// Float4s before the first probe in the card's copy (`gpu/bounce.rs`).
@@ -198,7 +192,10 @@ impl Volume {
         }
         let base: [usize; 3] = std::array::from_fn(|k| g[k].floor().clamp(0.0, (l.counts[k] - 2) as f32) as usize);
         let t: [f32; 3] = std::array::from_fn(|k| (g[k] - base[k] as f32).clamp(0.0, 1.0));
-        let mut sum = [0.0f32; 27];
+        // Each probe's light at `n` right away: one color kept, not 27 numbers (the card's
+        // registers), the same sum regrouped.
+        let poly = polynomials(n);
+        let mut sum = Vec3::ZERO;
         let mut total = 0.0f32;
         for corner in 0..8 {
             let off = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
@@ -229,19 +226,17 @@ impl Volume {
                 w *= w * w * 25.0;
             }
             w *= trilinear;
-            for (s, c) in sum.iter_mut().zip(&probe[..27]) {
-                *s += c * w;
+            let mut e = Vec3::ZERO;
+            for (k, p) in poly.iter().enumerate() {
+                e += Vec3::new(probe[3 * k], probe[3 * k + 1], probe[3 * k + 2]) * *p;
             }
+            sum += e * w;
             total += w;
         }
         if total <= 0.0 {
             return None;
         }
-        let inv = 1.0 / total;
-        for s in &mut sum {
-            *s *= inv;
-        }
-        Some((irradiance(&sum, n), keep))
+        Some(((sum * (1.0 / total)).max(Vec3::ZERO), keep))
     }
 }
 
