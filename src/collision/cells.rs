@@ -5,7 +5,7 @@
 //! buckets it leaves and enters. Boxes far apart may share a bucket; every
 //! candidate is tested against the query's box exactly, so the answer is
 //! the same set the full list gives (callers sort it). A box covering more
-//! than [`SIDE`] cells along x or z (or not finite) goes in a list every
+//! than [`SIDE`] cells along x or z (or inside out, or not finite) goes in a list every
 //! query tests, and a query covering more than [`MOST`] buckets tests
 //! everything. No hashing: where a box goes is plain arithmetic.
 
@@ -27,12 +27,15 @@ pub(super) struct Cells {
     wide: Vec<(u32, Aabb)>,
 }
 
-/// The cells a box covers along x and z, `None` when wider than the table or not finite.
+/// The cells a box covers along x and z, `None` when wider than the table,
+/// inside out (min past max) or not finite. Cells are saturated to the
+/// `i64` range, so a huge box can't overflow the width.
 fn span(b: &Aabb) -> Option<[i64; 4]> {
     let finite = [b.min.x, b.min.z, b.max.x, b.max.z].iter().all(|v| v.is_finite());
     let cell = |v: f32| (v / CELL).floor() as i64;
     let s = [cell(b.min.x), cell(b.max.x), cell(b.min.z), cell(b.max.z)];
-    (finite && s[1] - s[0] < SIDE && s[3] - s[2] < SIDE).then_some(s)
+    let fits = |lo: i64, hi: i64| hi.checked_sub(lo).is_some_and(|d| (0..SIDE).contains(&d));
+    (finite && fits(s[0], s[1]) && fits(s[2], s[3])).then_some(s)
 }
 
 fn bucket(x: i64, z: i64) -> usize {
@@ -110,6 +113,12 @@ mod tests {
                 if k == 5 {
                     b.max.x = f32::INFINITY;
                 }
+                if k == 6 {
+                    b.max.x = 4e19; // past the i64 cells: must not overflow or hang
+                }
+                if k == 7 {
+                    (b.min.z, b.max.z) = (b.max.z, b.min.z - 1.0); // inside out, still meets some areas
+                }
                 if (k + step) % 3 == 0 || step == 0 {
                     let before = all.iter().position(|(s, _)| *s == k);
                     cells.put(k, before.map(|i| &all[i].1), b);
@@ -133,5 +142,7 @@ mod tests {
         }
         let huge = Aabb::new(Vec3::splat(-500.0), Vec3::splat(500.0));
         assert!(!cells.near(&huge, &mut Vec::new()), "a wide question tests everything instead");
+        let past = Aabb::new(Vec3::splat(-1.0), Vec3::new(4e19, 1.0, 1.0));
+        assert!(!cells.near(&past, &mut Vec::new()), "so does one past the i64 cells");
     }
 }

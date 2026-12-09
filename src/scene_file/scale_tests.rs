@@ -14,7 +14,7 @@ fn file(n: usize) -> String {
     text
 }
 
-/// The fastest of three reads of `text`, in seconds.
+/// The fastest of five reads of `text`, in seconds (a busy machine slows some, rarely all).
 fn best(text: &str) -> f64 {
     let read = || {
         let t = std::time::Instant::now();
@@ -22,7 +22,7 @@ fn best(text: &str) -> f64 {
         assert!(problems.iter().all(|p| !p.error), "{:?}", problems.first());
         t.elapsed().as_secs_f64()
     };
-    (0..3).map(|_| read()).fold(f64::MAX, f64::min)
+    (0..5).map(|_| read()).fold(f64::MAX, f64::min)
 }
 
 #[test]
