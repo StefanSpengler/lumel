@@ -6,14 +6,15 @@
 //!
 //! - `cpu`: processor work (a fixed amount, so a slower or shared core takes longer);
 //! - `sleep`: the frame's thread sleeps;
-//! - `file`: a blocking read, answered 8 ms later (a pipe, a real kernel I/O wait);
+//! - `file`: a blocking read, answered 8 ms later (a socket on this PC: a
+//!   real kernel I/O wait, like a file read that goes to the disk);
 //! - `lock`: a lock another thread holds for 8 ms;
 //! - `stall`: the processor waits for the card to finish 8 ms of drawing;
 //! - `card`: 8 ms more drawing on the card, no wait on the processor.
 //!
 //! Unset, it costs one look at an empty list per frame.
 
-use std::io::{Read, Write};
+use std::net::UdpSocket;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -63,12 +64,14 @@ pub fn plant(frame: usize, card: &mut impl lumel::gpu12::Card) -> Result<(), Str
             }
             "sleep" => std::thread::sleep(HITCH),
             "file" => {
-                let (mut reader, mut writer) = std::io::pipe().map_err(|e| e.to_string())?;
+                let at = |e: std::io::Error| format!("planted read: {e}");
+                let reader = UdpSocket::bind("127.0.0.1:0").map_err(at)?;
+                let to = reader.local_addr().map_err(at)?;
                 let answer = std::thread::spawn(move || {
                     busy_for(HITCH);
-                    writer.write_all(&[1]).ok();
+                    UdpSocket::bind("127.0.0.1:0").and_then(|s| s.send_to(&[1], to)).ok();
                 });
-                reader.read_exact(&mut [0]).map_err(|e| e.to_string())?;
+                reader.recv(&mut [0]).map_err(at)?;
                 answer.join().ok();
             }
             "lock" => {

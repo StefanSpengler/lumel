@@ -19,9 +19,10 @@
 //! so a frame's card time (`gpu_ms`) runs from its first command on the card
 //! to its last: it can hold the card waiting for the processor to send the
 //! rest, and another program's drawing squeezed into that wait. With
-//! `--card-alone` the card finishes each frame before the next is made, the
-//! whole frame is sent before the card starts it, and `gpu_ms` is the card's
-//! own work on it (the processor's times then hold less waiting for the
+//! `--card-alone` the card finishes each frame before the next is made and
+//! starts it with nothing else of the run waiting, so `gpu_ms` is close to
+//! the card's own work on it (the driver may still send a heavy frame in
+//! parts, which only adds time; the processor's times then hold less waiting for the
 //! card, so the gate takes them only from runs as the window runs). A timed
 //! run on the card also gives its card work the scheduling priority its
 //! process has on the processor (`src/sys/card_priority.rs`). Hitches
@@ -39,6 +40,7 @@
 //! (a run file beside it, `NAME-run.txt`, is replayed too): put it in
 //! `scenes/` and `tests/frame_budget.rs` picks it up.
 
+#[cfg(windows)]
 mod hitch;
 mod run;
 

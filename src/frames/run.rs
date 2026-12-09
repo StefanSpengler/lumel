@@ -20,6 +20,7 @@ pub struct RunFrames {
     waiting: Vec<(u64, usize, Parts)>,
     /// `--card-alone`: each frame finishes on the card before the next step
     /// (`frames.rs`, "The card alone").
+    #[cfg_attr(not(windows), allow(dead_code))]
     alone: bool,
 }
 
