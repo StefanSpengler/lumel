@@ -322,8 +322,8 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a light property");
             Property::Light { prop, value: prop.read(args)? }
         }
-        "volumetric" => {
-            let prop = crate::control::command::ObjectValue::Volumetric;
+        "volumetric" | "light-shape" | "light-size" | "light-two-sided" | "light-roll" => {
+            let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a light property");
             Property::Light { prop, value: prop.read(args)? }
         }
         // `particles` and `particle-...`: read and checked by the property table.

@@ -52,6 +52,10 @@ pub enum ObjectValue {
     Cone,
     LightShadows,
     Volumetric,
+    LightShape,
+    LightSize,
+    LightTwoSided,
+    LightRoll,
     Walk,
     Grounded,
     Ground,
@@ -108,6 +112,8 @@ pub use particle_value::{script_name as particle_script_name, PARTICLE_PROPERTIE
 
 /// The words `light` takes.
 pub const LIGHT_KINDS: &[&str] = &["point", "spot", "none"];
+/// The words `light-shape` takes.
+pub const LIGHT_SHAPES: &[&str] = &["sphere", "disk", "rect", "tube"];
 
 /// What a property takes and means.
 struct Info {
@@ -140,7 +146,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 34] = [
+const INFO: [Info; 38] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -407,6 +413,45 @@ const INFO: [Info; 34] = [
         &["light-volumetric", "volume-light", "fog-strength"],
     ),
     info(
+        "light-shape",
+        0,
+        SWITCH,
+        true,
+        "light-shape sphere|disk|rect|tube",
+        "the shape a light with a size gives light from: a sphere (a ball), a disk or a rect (a panel, shining \
+         along its aim; light-two-sided on lets it shine both ways), or a tube (a strip along its sideways \
+         direction); soft, shaped highlights and shadows that soften with its size (default sphere)",
+        &["area-shape", "lamp-shape", "emitter-shape"],
+    ),
+    info(
+        "light-size",
+        2,
+        &[(0.0, 1000.0)],
+        true,
+        "light-size A B",
+        "its shape's size in metres: a sphere or disk takes its radius from A, a rect its width A and height B, \
+         a tube its length A and radius B; 0 0 (default) is a point light, exactly as before",
+        &["area-size", "lamp-size", "emitter-size", "softness"],
+    ),
+    info(
+        "light-two-sided",
+        0,
+        SWITCH,
+        true,
+        "light-two-sided on|off",
+        "a disk or rect shines out of both faces, not only along its aim (default off)",
+        &["two-sided", "both-sides", "double-sided-light"],
+    ),
+    info(
+        "light-roll",
+        1,
+        &[(-360.0, 360.0)],
+        true,
+        "light-roll DEGREES",
+        "turns a rect or tube round its aim, degrees (0: its width runs level; default 0)",
+        &["area-roll", "lamp-roll"],
+    ),
+    info(
         "walk",
         3,
         &[(-1000.0, 1000.0)],
@@ -446,7 +491,7 @@ const INFO: [Info; 34] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 72] = [
+    pub const ALL: [ObjectValue; 76] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -477,6 +522,10 @@ impl ObjectValue {
         ObjectValue::Cone,
         ObjectValue::LightShadows,
         ObjectValue::Volumetric,
+        ObjectValue::LightShape,
+        ObjectValue::LightSize,
+        ObjectValue::LightTwoSided,
+        ObjectValue::LightRoll,
         ObjectValue::Walk,
         ObjectValue::Grounded,
         ObjectValue::Ground,
@@ -561,6 +610,7 @@ impl ObjectValue {
         let i = self.info();
         match (i.count, self) {
             (0, ObjectValue::Light) => Shape::Word(LIGHT_KINDS),
+            (0, ObjectValue::LightShape) => Shape::Word(LIGHT_SHAPES),
             (0, p) if particle_value::words(p).is_some() => Shape::Word(particle_value::words(p).unwrap_or(&[])),
             (0, ObjectValue::Name | ObjectValue::Parent | ObjectValue::Ground) => Shape::Name { many: false },
             (0, p) if p == ObjectValue::Tags || takes_layers(p) => Shape::Name { many: true },

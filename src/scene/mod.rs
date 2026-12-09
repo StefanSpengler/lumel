@@ -54,7 +54,7 @@ pub use atmosphere::Atmosphere;
 pub use bounce::{Bounce, MAX_PROBES};
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use fog::{Fog, FogQuality};
-pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
+pub use light::{Light, LightKind, LightShape, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use marks::{Marks, MAX_MARKS};
 pub use material::{
     legacy_reflect, legacy_shiny, Checker, Finish, Maps, Material, Pattern, TextureUse, DEFAULT_FINISH,

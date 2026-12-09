@@ -564,7 +564,7 @@ impl MapKind {
 const FINISH_LINES: usize = crate::control::object_value::MATERIAL_PROPERTIES.len() + MapKind::ALL.len();
 
 /// The light lines, in their save order (after `tag`).
-pub const LIGHT_LINES: [ObjectValue; 9] = [
+pub const LIGHT_LINES: [ObjectValue; 13] = [
     ObjectValue::Light,
     ObjectValue::Shine,
     ObjectValue::LightColor,
@@ -574,6 +574,10 @@ pub const LIGHT_LINES: [ObjectValue; 9] = [
     ObjectValue::Cone,
     ObjectValue::LightShadows,
     ObjectValue::Volumetric,
+    ObjectValue::LightShape,
+    ObjectValue::LightSize,
+    ObjectValue::LightTwoSided,
+    ObjectValue::LightRoll,
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -634,7 +638,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 92] = [
+    pub const KEYWORDS: [&'static str; 96] = [
         "shape",
         "at",
         "size",
@@ -693,6 +697,10 @@ impl Property {
         "cone",
         "light-shadows",
         "volumetric",
+        "light-shape",
+        "light-size",
+        "light-two-sided",
+        "light-roll",
         // The particle lines, in `PARTICLE_PROPERTIES` order.
         "particles",
         "particle-rate",
@@ -778,16 +786,16 @@ impl Property {
             Property::Tag(_) => F + 35,
             Property::Light { prop, .. } => F + 36 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
             Property::Particle { prop, .. } => {
-                F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
+                F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
             }
-            Property::Clip(_) => F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Walker(_) => F + 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Visible(_) => F + 47 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Parent(_) => F + 48 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Use(_) => F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Clip(_) => F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Walker(_) => F + 50 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Visible(_) => F + 51 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Parent(_) => F + 52 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Use(_) => F + 53 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
             Property::Collide { prop, .. } => {
                 let at = COLLIDE_LINES.iter().position(|p| p == prop).unwrap_or(0);
-                F + 50 + crate::control::object_value::PARTICLE_PROPERTIES.len() + at
+                F + 54 + crate::control::object_value::PARTICLE_PROPERTIES.len() + at
             }
             Property::Override { .. } => Property::KEYWORDS.len(),
         }

@@ -73,6 +73,31 @@ pub fn row(prop: ObjectValue) -> Row {
             |_, now| now.light.map(|l| Value::numbers(&[l.light.volumetric])),
             |p, v| p.iter_mut().for_each(|p| p.light.volumetric = first(v)),
         ),
+        ObjectValue::LightShape => lit(
+            |_, now| now.light.map(|l| Value::Name(l.light.shape.name().into())),
+            |p, v| {
+                let Value::Name(word) = v else { unreachable!("the table checks a value's kind before setting it") };
+                if let Some(shape) = crate::scene::LightShape::from_name(word) {
+                    p.iter_mut().for_each(|p| p.light.shape = shape);
+                }
+            },
+        ),
+        ObjectValue::LightSize => lit(
+            |_, now| now.light.map(|l| Value::numbers(&l.light.size)),
+            |p, v| {
+                if let Value::Numbers([a, b, ..]) = v {
+                    p.iter_mut().for_each(|p| p.light.size = [*a, *b]);
+                }
+            },
+        ),
+        ObjectValue::LightTwoSided => lit(
+            |_, now| now.light.map(|l| Value::Switch(l.light.two_sided)),
+            |p, v| p.iter_mut().for_each(|p| p.light.two_sided = on(v)),
+        ),
+        ObjectValue::LightRoll => lit(
+            |_, now| now.light.map(|l| Value::numbers(&[l.light.roll])),
+            |p, v| p.iter_mut().for_each(|p| p.light.roll = first(v)),
+        ),
         other => unreachable!("{} is not a light property", other.name()),
     }
 }

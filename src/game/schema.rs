@@ -51,6 +51,10 @@ pub fn script_name(p: ObjectValue) -> &'static str {
     match p {
         ObjectValue::LightColor => "light_color",
         ObjectValue::LightShadows => "light_shadows",
+        ObjectValue::LightShape => "light_shape",
+        ObjectValue::LightSize => "light_size",
+        ObjectValue::LightTwoSided => "light_two_sided",
+        ObjectValue::LightRoll => "light_roll",
         ObjectValue::ShadowOpacity => "shadow_opacity",
         p => crate::control::object_value::particle_script_name(p)
             .or_else(|| crate::control::object_value::material_script_name(p))

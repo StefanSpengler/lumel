@@ -417,6 +417,33 @@ pub const OBJECT: Section = Section {
             "volumetric 2",
         ),
         line(
+            "light-shape",
+            "light-shape sphere|disk|rect|tube",
+            "what a light with a size gives light from: a ball, a disk or rect panel shining along its aim, or a \
+             tube; the light, its highlights on glossy surfaces and (on a spot with light-shadows) its shadows \
+             take its shape and soften with its size (default sphere)",
+            "light-shape rect",
+        ),
+        line(
+            "light-size",
+            "light-size A B",
+            "metres: sphere or disk radius A; rect width A, height B; tube length A, radius B. 0 0 (default) is \
+             a plain point or spot, drawn exactly as before; brightness stays the candela facing it",
+            "light-size 1.2 0.6",
+        ),
+        line(
+            "light-two-sided",
+            "light-two-sided on|off",
+            "a disk or rect shines from both faces (default off: only along its aim)",
+            "light-two-sided on",
+        ),
+        line(
+            "light-roll",
+            "light-roll DEGREES",
+            "turns a rect or tube round its aim (default 0: width level)",
+            "light-roll 45",
+        ),
+        line(
             "clip",
             "clip NAME [weight 0..1] [speed -100..100] [time SECONDS] [loop on|off]",
             "a clip of its glTF model as it plays from the start: how much it counts in the pose, how fast \

@@ -39,6 +39,35 @@ impl LightKind {
     }
 }
 
+/// The shape a light with a size gives light from (`render::area`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LightShape {
+    /// A ball: the same all round.
+    #[default]
+    Sphere,
+    /// A flat disk shining along the light's aim.
+    Disk,
+    /// A flat rectangle shining along the light's aim.
+    Rect,
+    /// A strip along the light's sideways direction, the same all round it.
+    Tube,
+}
+
+impl LightShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            LightShape::Sphere => "sphere",
+            LightShape::Disk => "disk",
+            LightShape::Rect => "rect",
+            LightShape::Tube => "tube",
+        }
+    }
+
+    pub fn from_name(word: &str) -> Option<LightShape> {
+        [LightShape::Sphere, LightShape::Disk, LightShape::Rect, LightShape::Tube].into_iter().find(|s| s.name() == word)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     /// What reports call it (the object's name).
@@ -62,6 +91,15 @@ pub struct Light {
     pub on: Option<u32>,
     /// How strongly it lights the fog's light volume (`render::fog_volume`), 0: not at all.
     pub volumetric: f32,
+    /// What it gives light from once it has a size.
+    pub shape: LightShape,
+    /// Metres: radius (sphere, disk), width and height (rect), length and radius (tube);
+    /// 0 0 is a point or spot, drawn exactly as without these fields.
+    pub size: [f32; 2],
+    /// A disk or rect shines out of both faces.
+    pub two_sided: bool,
+    /// Degrees a rect or tube is turned round its aim.
+    pub roll: f32,
 }
 
 impl Light {
@@ -79,6 +117,10 @@ impl Light {
             aim: Vec3::new(0.0, -1.0, 0.0),
             on: None,
             volumetric: 1.0,
+            shape: LightShape::Sphere,
+            size: [0.0; 2],
+            two_sided: false,
+            roll: 0.0,
         }
     }
 
