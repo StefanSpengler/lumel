@@ -25,9 +25,12 @@
 //! (a run file beside it, `NAME-run.txt`, is replayed too): put it in
 //! `scenes/` and `tests/frame_budget.rs` picks it up.
 
+mod hitch;
 mod run;
 
 use crate::json::JsonLine;
+#[cfg(windows)]
+pub use hitch::plant;
 #[cfg(windows)]
 pub use run::card_times;
 pub use run::{ms, RunFrames};

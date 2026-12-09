@@ -265,6 +265,7 @@ pub fn bench_gpu(
         if !session.ui.is_empty() {
             gpu.draw_ui(&session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs)?;
         }
+        crate::frames::plant(i, gpu)?;
         let parts = Parts { step: stepper.last, draw: ms(drawing), busy: busy.lap(), ..Parts::default() };
         waiting.push((gpu.frames_drawn(), i, parts));
     }
