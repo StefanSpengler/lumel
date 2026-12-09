@@ -28,8 +28,11 @@ pub struct Core {
     pub tone: tone::GpuTone,
 }
 
+/// A warm-up in flight: the thread making the parts.
+type Job = JoinHandle<Result<Core, String>>;
+
 /// A warm-up in flight and the options it was started with.
-static STARTED: Mutex<Option<(GpuOptions, JoinHandle<Result<Core, String>>)>> = Mutex::new(None);
+static STARTED: Mutex<Option<(GpuOptions, Job)>> = Mutex::new(None);
 
 /// Starts making the device and the size-independent parts on another
 /// thread. Call it once, early; a second call while one runs does nothing.
