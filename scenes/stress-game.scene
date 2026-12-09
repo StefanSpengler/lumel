@@ -10,10 +10,10 @@ start 0 1.6 26 0 -8
 player walk
 ui stress-game.ui
 script scripts/stress-game.script
-walkmap
 value clock 0
 value moving 0
 value points 0
+walkmap
 
 object ground
   shape box
@@ -65,33 +65,33 @@ object pile crate
   shape box
   size 0.5
   color 0.55 0.35 0.15
-  body
   template
+  body
 
 object walker
   shape box
   size 0.6 1.7 0.6
   color 0.2 0.35 0.6
-  walker
-  tag walking
-  script scripts/stress-walker.script
   template
+  script scripts/stress-walker.script
+  tag walking
+  walker
 
 object figure
   shape model models/figure.gltf
-  clip walk
   template
+  clip walk
 
 object lamp
   shape ball 8 16
   size 0.25
   color 1 0.9 0.7
   emissive 1 0.8 0.5
+  template
   light point
   light-color 1 0.75 0.45
   brightness 6
   range 7
-  template
 
 object spot east
   at 14 7 0
@@ -164,5 +164,5 @@ object sparks
   particle-color-end 1 0.3 0.05
   particle-brightness 4
   particle-blend 1
-  particle-stretch 0.05
   particle-max 160
+  particle-stretch 0.05
