@@ -867,8 +867,7 @@ fn noise() -> Section {
 pub fn text() -> String {
     // Made once: their lines live as long as the program, so each call would leak them again.
     static MADE: std::sync::OnceLock<(Section, Section, Section, Section)> = std::sync::OnceLock::new();
-    let &(props, scene, camera, noise) =
-        MADE.get_or_init(|| (properties(), scene_properties(), camera(), noise()));
+    let &(props, scene, camera, noise) = MADE.get_or_init(|| (properties(), scene_properties(), camera(), noise()));
     let particles = super::particles::help();
     let finish = super::finish::help();
     let contact = super::views::contact_help();
