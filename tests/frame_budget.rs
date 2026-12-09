@@ -54,7 +54,7 @@ const OVER: &[(&str, f64, &str)] = &[
     ),
     (
         "city.scene",
-        15.0,
+        11.0,
         "14,500 objects loaded: the first step touches every one (1.7-3.5 ms) and the draw after it \
          sends them all again (6-8 ms), frame 0's card time waiting through that step; the same \
          without occlusion culling (54ea171). Steady 1.2-2 ms",
