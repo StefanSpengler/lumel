@@ -30,8 +30,8 @@ impl Statics for Floor {
     fn moving(&self, _: &mut Vec<Aabb>) {}
 }
 
-/// (mean ms a step, slowest step ms) for `n` boxes.
-fn run(n: u32) -> (f64, f64) {
+/// (mean ms a step, slowest step ms, millions of cycles a step) for `n` boxes.
+fn run(n: u32) -> (f64, f64, f64) {
     let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::UP, Vec3::new(0.0, 0.0, 1.0)];
     let floor = Floor(Obb { center: Vec3::new(0.0, -0.5, 0.0), axes, half: Vec3::new(50.0, 0.5, 50.0) });
     let mut world = World::new();
@@ -44,7 +44,7 @@ fn run(n: u32) -> (f64, f64) {
         let d = Desc { form: Form::Box(Vec3::splat(0.25)), center, turn, velocity: Vec3::ZERO, spin: Vec3::ZERO, part };
         world.add(i, &d);
     }
-    let (mut total, mut worst) = (0.0f64, 0.0f64);
+    let (mut total, mut worst, start) = (0.0f64, 0.0f64, cycles());
     for _ in 0..300 {
         let t = Instant::now();
         world.step(1.0 / 60.0, &floor, None);
@@ -52,21 +52,44 @@ fn run(n: u32) -> (f64, f64) {
         total += ms;
         worst = worst.max(ms);
     }
-    (total / 300.0, worst)
+    (total / 300.0, worst, (cycles() - start) as f64 / 300.0 / 1e6)
+}
+
+/// This thread's processor cycles so far (0 off Windows): other programs
+/// running at the same time disturb them far less than the clock on the wall.
+fn cycles() -> u64 {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
+        }
+        let mut n = 0u64;
+        // SAFETY: the pseudo handle of this thread and a valid place for the count.
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
+        n
+    }
+    #[cfg(not(windows))]
+    0
 }
 
 #[test]
 #[ignore]
 fn physics_step_times() {
     for n in [500, 2000] {
-        let mut runs: Vec<(f64, f64)> = (0..5).map(|_| run(n)).collect();
+        let mut runs: Vec<(f64, f64, f64)> = (0..5).map(|_| run(n)).collect();
         runs.sort_by(|a, b| a.0.total_cmp(&b.0));
         let means: Vec<String> = runs.iter().map(|r| format!("{:.2}", r.0)).collect();
+        let mut cycles: Vec<f64> = runs.iter().map(|r| r.2).collect();
+        cycles.sort_by(f64::total_cmp);
         println!(
-            "{n} boxes: median {:.2} ms a step (runs {}), slowest step {:.2} ms",
+            "{n} boxes: median {:.2} ms a step (runs {}), slowest step {:.2} ms, {:.2} M cycles a step (from {:.2})",
             runs[2].0,
             means.join(" "),
-            runs[2].1
+            runs[2].1,
+            cycles[2],
+            cycles[0]
         );
     }
 }
