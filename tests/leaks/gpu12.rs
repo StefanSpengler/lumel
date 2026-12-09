@@ -53,10 +53,10 @@ fn lifetime(run: &Running) {
 }
 
 /// A hidden window (the built-in STATIC class, never shown) for a swap chain.
-struct Hidden(lumel::sys::win32::Hwnd);
+pub struct Hidden(pub lumel::sys::win32::Hwnd);
 
 impl Hidden {
-    fn new() -> Hidden {
+    pub fn new() -> Hidden {
         use lumel::sys::win32::{CreateWindowExW, GetModuleHandleW, WS_POPUP};
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let null = std::ptr::null_mut();

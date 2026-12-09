@@ -25,6 +25,9 @@ mod gpu;
 #[cfg(windows)]
 #[path = "leaks/gpu12.rs"]
 mod gpu12;
+#[cfg(windows)]
+#[path = "leaks/switch.rs"]
+mod switch;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering::Relaxed};
@@ -274,7 +277,7 @@ impl Check {
 
 fn gpu_checks() -> Vec<Check> {
     #[cfg(windows)]
-    return gpu::checks().into_iter().chain(gpu12::checks()).collect();
+    return gpu::checks().into_iter().chain(gpu12::checks()).chain(switch::checks()).collect();
     #[cfg(not(windows))]
     Vec::new()
 }
@@ -351,7 +354,8 @@ fn main() {
         }
     }
     #[cfg(windows)]
-    for (name, result) in gpu::held_checks().into_iter().chain(gpu12::held_checks()).filter(|(n, _)| wanted(n)) {
+    let held = gpu::held_checks().into_iter().chain(gpu12::held_checks()).chain(switch::held_checks());
+    for (name, result) in held.filter(|(n, _)| wanted(n)) {
         match result {
             Ok(line) => println!("leaks: {name:<44} ok   {line}"),
             Err(line) => {
