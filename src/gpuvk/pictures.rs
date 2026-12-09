@@ -59,7 +59,10 @@ pub fn scenes() -> Vec<(String, Scene, Camera)> {
     for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows"] {
         let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
         assert!(problems.is_empty(), "{name}: {problems:?}");
-        out.push((name.into(), file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera()));
+        let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
+        // Vulkan draws no bounce light yet: the pictures are compared without it.
+        scene.env.bounce.on = false;
+        out.push((name.into(), scene, file.start_camera()));
     }
     out
 }

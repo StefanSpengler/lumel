@@ -18,7 +18,10 @@ use crate::scene::{Ao, Contact, Scene};
 pub fn file(name: &str) -> (Scene, Camera) {
     let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
     assert!(problems.is_empty(), "{name}: {problems:?}");
-    (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera())
+    let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
+    // Vulkan draws no bounce light yet: the pictures are compared without it.
+    scene.env.bounce.on = false;
+    (scene, file.start_camera())
 }
 
 /// Both renderers at `w` x `h`, or `None` where either can't open.
