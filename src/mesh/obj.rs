@@ -28,7 +28,7 @@ impl Mesh {
         let mut corners: Vec<Corner> = Vec::new();
         // The vertex made for each corner seen, so corners that are the same
         // (same position, UV and normal) share one; triangles keep their order.
-        let mut made: HashMap<(usize, Option<usize>, Result<usize, [u32; 3]>), u32> = HashMap::new();
+        let mut made: HashMap<SameCorner, u32> = HashMap::new();
         // Some editors start the file with a byte order mark; it would hide the first line.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         for (i, line) in text.lines().enumerate() {
@@ -86,6 +86,10 @@ fn parse_uv<'a>(parts: &mut impl Iterator<Item = &'a str>, line_no: usize) -> Re
     let (u, v) = (next()?, next()?);
     Ok([u, 1.0 - v])
 }
+
+/// What makes two corners one vertex: the position index, the UV index and
+/// the normal's index (or, with none, the face's flat normal as bits).
+type SameCorner = (usize, Option<usize>, Result<usize, [u32; 3]>);
 
 /// One face corner's indices.
 #[derive(Clone, Copy)]
