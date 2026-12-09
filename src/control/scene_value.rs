@@ -2,7 +2,8 @@
 //! cameras' [`CameraValue`] and in the same shape: the sun and how far and
 //! finely its shadows reach (and, per zone, the opt-in trades of detail for
 //! speed: map size, smallest caster, refresh steps), the light from the surroundings (ambient), the
-//! sky's colors and the fog. This is the one
+//! sky's colors, the fog, and how the player moves and looks (`player-*`,
+//! their rows in `player_value.rs`). This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
 //! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
@@ -46,10 +47,32 @@ pub enum SceneValue {
     HorizonColor,
     GroundColor,
     FogDensity,
+    PlayerWalkSpeed,
+    PlayerRunSpeed,
+    PlayerJumpHeight,
+    PlayerJumpTime,
+    PlayerFallGravity,
+    PlayerJumpCut,
+    PlayerGroundAccel,
+    PlayerGroundDecel,
+    PlayerAirAccel,
+    PlayerAirDecel,
+    PlayerCoyoteTime,
+    PlayerJumpBuffer,
+    PlayerStepUp,
+    PlayerSlopeLimit,
+    PlayerFlySpeed,
+    PlayerFlyFastSpeed,
+    PlayerKeyTurnSpeed,
+    PlayerHeight,
+    PlayerRadius,
+    PlayerEyeHeight,
+    PlayerFallLimit,
+    PlayerColor,
 }
 
 /// What a property takes and means.
-struct Info {
+pub(super) struct Info {
     name: &'static str,
     /// Each number's range; none for a switch.
     ranges: &'static [(f32, f32)],
@@ -57,14 +80,20 @@ struct Info {
     meaning: &'static str,
 }
 
-const COLOR: &[(f32, f32)] = &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)];
+pub(super) const COLOR: &[(f32, f32)] = &[(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)];
 const ZONES_SHARE: &[(f32, f32)] = &[(0.125, 1.0), (0.125, 1.0), (0.125, 1.0), (0.125, 1.0)];
 const SWITCH: &[(f32, f32)] = &[];
 
-const fn info(name: &'static str, ranges: &'static [(f32, f32)], form: &'static str, meaning: &'static str) -> Info {
+pub(super) const fn info(
+    name: &'static str,
+    ranges: &'static [(f32, f32)],
+    form: &'static str,
+    meaning: &'static str,
+) -> Info {
     Info { name, ranges, form, meaning }
 }
 
+/// The rows before the player's (those are in `player_value.rs`).
 const INFO: [Info; 21] = [
     info(
         "sun",
@@ -191,7 +220,7 @@ const INFO: [Info; 21] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 21] = [
+    pub const ALL: [SceneValue; 43] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -213,10 +242,33 @@ impl SceneValue {
         SceneValue::HorizonColor,
         SceneValue::GroundColor,
         SceneValue::FogDensity,
+        SceneValue::PlayerWalkSpeed,
+        SceneValue::PlayerRunSpeed,
+        SceneValue::PlayerJumpHeight,
+        SceneValue::PlayerJumpTime,
+        SceneValue::PlayerFallGravity,
+        SceneValue::PlayerJumpCut,
+        SceneValue::PlayerGroundAccel,
+        SceneValue::PlayerGroundDecel,
+        SceneValue::PlayerAirAccel,
+        SceneValue::PlayerAirDecel,
+        SceneValue::PlayerCoyoteTime,
+        SceneValue::PlayerJumpBuffer,
+        SceneValue::PlayerStepUp,
+        SceneValue::PlayerSlopeLimit,
+        SceneValue::PlayerFlySpeed,
+        SceneValue::PlayerFlyFastSpeed,
+        SceneValue::PlayerKeyTurnSpeed,
+        SceneValue::PlayerHeight,
+        SceneValue::PlayerRadius,
+        SceneValue::PlayerEyeHeight,
+        SceneValue::PlayerFallLimit,
+        SceneValue::PlayerColor,
     ];
 
     fn info(self) -> &'static Info {
-        &INFO[self as usize]
+        let i = self as usize;
+        INFO.get(i).unwrap_or_else(|| &super::player_value::ROWS[i - INFO.len()])
     }
 
     pub fn name(self) -> &'static str {

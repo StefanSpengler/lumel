@@ -5,7 +5,6 @@
 //! it up by name only once.
 
 use super::{Game, ObjectId};
-use crate::collision::EYE_HEIGHT;
 use crate::control::Player;
 use crate::math::{Aabb, Vec3, Vec4};
 
@@ -21,7 +20,7 @@ pub struct Anchor {
 pub fn anchor(game: &Game, player: &Player, name: Option<&str>, id: &mut Option<ObjectId>, time: f32) -> Anchor {
     let eyes = player.camera;
     let Some(name) = name else {
-        return Anchor { feet: eyes.position - Vec3::new(0.0, EYE_HEIGHT, 0.0), heading: eyes.yaw };
+        return Anchor { feet: eyes.position - Vec3::new(0.0, player.feel.eye_height, 0.0), heading: eyes.yaw };
     };
     let Some((b, heading)) = placed(game, name, id, time) else { return Anchor { feet: eyes.position, heading: 0.0 } };
     Anchor { feet: Vec3::new((b.min.x + b.max.x) * 0.5, b.min.y, (b.min.z + b.max.z) * 0.5), heading }

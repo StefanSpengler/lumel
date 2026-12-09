@@ -1,8 +1,9 @@
 //! One world step, the only place the world changes. In this order:
 //! 0. (before) the scene's input bindings fire (`binds`);
-//! 1. (before) the player moves (`Player::advance_on`, a walking body
-//!    against the solid objects); a walking body that fell below the world
-//!    starts again;
+//! 1. (before) the player gets the scene's `player-*` values and any
+//!    `set player` asked for (`player.rs`), then moves (`Player::advance_on`,
+//!    a walking body against the solid objects); a walking body that fell
+//!    below `player-fall-limit` starts again;
 //! 2. rules: the scripts' budget refills, `start` (first step), `step`
 //!    (while a script handles it), due timers, then tweens move and object
 //!    tracks play (`rules.rs`, `tweens.rs`, `tracks.rs`);
@@ -24,7 +25,8 @@
 //!    bodies move (`physics.rs`, the walking player pushing) and send `hit`
 //!    when something wants it (a drain and removals again), then attached
 //!    objects follow their parents and a rider is carried, then a queued
-//!    kill sends the player to the start, then the walk map is made again
+//!    kill sends the player to the start, then the step's `set player`
+//!    commands move it (`player.rs`), then the walk map is made again
 //!    where a blocker moved (`walkmap.rs`); last, particles step where their
 //!    objects now are (`particles.rs`);
 //! 8. (after) the cameras place the view (`cameras`), while paused too.
@@ -37,7 +39,6 @@
 
 use super::rules::EventKind;
 use super::{Game, ObjectId, Thing};
-use crate::collision::{Capsule, FALL_LIMIT};
 use crate::control::{Input, Mode, Player, Walker};
 use crate::render::RenderSettings;
 use crate::scene_file::Action;
@@ -114,12 +115,13 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     game.bind_step(input, false);
     // Without a UI (`ui::advance` takes them first when there is one), UI actions do nothing.
     game.take_ui_actions();
+    game.drive_player(player);
     let walked = player.advance_on(input, settings, game);
     game.touched = walked.touched;
     game.wanted = walked.wanted;
     // The clock ran unless paused (its f32 time may not show a step at late times).
     let events = if player.paused { Vec::new() } else { game.step(player) };
-    game.step_cameras(player, events.iter().any(Event::sends_back));
+    game.step_cameras(player, events.iter().any(Event::sends_back) || game.player_sent);
     events
 }
 
@@ -150,13 +152,13 @@ impl Game {
         self.scene.env.step = self.steps;
         let mut fell = Vec::new();
         // A walking body that fell out of the world starts again.
-        if player.mode == Mode::Walk && Capsule::body(player.camera.position).bounds().min.y < FALL_LIMIT {
+        if player.mode == Mode::Walk && player.body().bounds().min.y < player.feel.fall_limit {
             player.camera = self.start;
             player.walker = Walker::default();
             fell.push(Event::Fell);
         }
         let time = player.time();
-        let feet = if player.mode == Mode::Walk { crate::collision::EYE_HEIGHT } else { 0.0 };
+        let feet = if player.mode == Mode::Walk { player.feel.eye_height } else { 0.0 };
         self.player_at = player.camera.position - crate::math::Vec3::new(0.0, feet, 0.0);
         // Rules (`rules.rs`): start, timers and tweens come first.
         let ride = self.rider(player);
@@ -281,6 +283,9 @@ impl Game {
             player.camera = self.start;
             // A walking body starts again too, standing still.
             player.walker = Walker::default();
+        }
+        if !self.player_asks.is_empty() {
+            self.answer_player(player); // a rule's or a script's `set player`, in this step
         }
         self.follow_blockers();
         self.sync();

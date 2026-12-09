@@ -402,6 +402,10 @@ impl Game {
             }
             Command::SetScene { prop, value, seconds, ease } => self.set_scene(*prop, value.clone(), *seconds, *ease),
             Command::AddScene { prop, amount } => self.add_scene(*prop, *amount),
+            Command::SetPlayer { .. } | Command::AddPlayer { .. } => {
+                self.player_asks.push(command.clone());
+                Ok(())
+            }
             Command::Spawn { template, at } => {
                 let piece = crate::scene_file::parse_piece::is_piece(template);
                 let source = if piece { None } else { Some(self.target(template, this, other)?) };

@@ -14,7 +14,7 @@
 //! with the velocity it wanted, capped by the scene's `push`.
 
 use super::{Game, ObjectId, Thing};
-use crate::collision::{carry, Capsule, Carry, CollideAs, Shape};
+use crate::collision::{carry, Carry, CollideAs, Shape};
 use crate::control::command::Value;
 use crate::control::{Mode, Player, STEP};
 use crate::math::{Aabb, Vec3};
@@ -221,7 +221,7 @@ impl Game {
         let since = bodies.last.unwrap_or(time - STEP);
         let pusher = (player.mode == Mode::Walk).then(|| {
             let velocity = Vec3::new(self.wanted.x, player.walker.motion.velocity.y, self.wanted.z);
-            Pusher { capsule: Capsule::body(player.camera.position), velocity }
+            Pusher { capsule: player.body(), velocity }
         });
         let around = Around { game: self, time, since, movers: &bodies.movers };
         bodies.world.step(STEP, &around, pusher);

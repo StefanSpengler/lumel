@@ -44,7 +44,8 @@
 //! camera's exposure, tone curve, white balance, auto exposure), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
-//! fog properties), `scene_command.rs` (`set scene`, `add scene`), `motion.rs` (the motion check: jump, snap, inside,
+//! fog properties; `player_value.rs` its `player-*` rows), `scene_command.rs`
+//! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
 //! walk, the only one, `scene_file` re-exports it; Walker: the walking body, feel
@@ -70,6 +71,8 @@ pub mod help;
 pub mod motion;
 mod object_command;
 pub mod object_value;
+mod player_command;
+mod player_value;
 mod record;
 mod scene_command;
 pub mod scene_value;
@@ -79,7 +82,7 @@ pub mod walk_body;
 pub mod walking;
 
 use crate::camera::Camera;
-use crate::collision::{Ground, NoGround, Stepped};
+use crate::collision::{Capsule, Ground, NoGround, Stepped};
 use crate::math::Vec3;
 use crate::render::RenderSettings;
 use walk::WalkSettings;
@@ -89,10 +92,11 @@ pub use walking::{Mode, Walker};
 pub const STEPS_PER_SECOND: u32 = 60;
 /// Seconds per step.
 pub const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
-/// Metres per second while flying, and with Shift held.
+/// Metres per second while flying, and with Shift held (the defaults of
+/// `player-fly-speed` and `player-fly-fast-speed`).
 pub const MOVE_SPEED: f32 = 5.0;
 pub const FAST_MOVE_SPEED: f32 = 14.0;
-/// Radians per second for the arrow keys.
+/// Radians per second for the arrow keys (the default of `player-key-turn-speed`).
 pub const TURN_SPEED: f32 = 1.8;
 /// Steepest pitch turning reaches without a camera's limits (the camera's own).
 pub const MAX_PITCH: f32 = 1.5;
@@ -327,7 +331,8 @@ pub struct Player {
     pub mode: Mode,
     /// The walking body; only used while walking.
     pub walker: Walker,
-    /// How walking feels.
+    /// How walking, flying and turning feel, and the walking body's size (the
+    /// game hands over its `player-*` values before each step).
     pub feel: WalkSettings,
     /// Lowest and highest pitch turning reaches, radians (the live camera's
     /// look limits; set when a scene's camera goes live).
@@ -360,6 +365,11 @@ impl Player {
         if mode != self.mode {
             (self.mode, self.walker) = (mode, Walker::default());
         }
+    }
+
+    /// The walking body where the camera is (its size from [`Player::feel`]).
+    pub fn body(&self) -> Capsule {
+        self.feel.body(self.camera.position)
     }
 
     /// Animation time in seconds.
@@ -397,7 +407,7 @@ impl Player {
                 }
             }
         }
-        turn_camera(&mut self.camera, input);
+        turn_camera(&mut self.camera, input, self.feel.turn_speed);
         if self.pitch_limits != [-MAX_PITCH, MAX_PITCH] {
             self.camera.pitch = self.camera.pitch.clamp(self.pitch_limits[0], self.pitch_limits[1]);
         }
@@ -408,7 +418,7 @@ impl Player {
         }
         match self.mode {
             Mode::Fly => {
-                fly(&mut self.camera, input);
+                fly(&mut self.camera, input, &self.feel);
                 self.walker.motion.jump_held = input.is_held(Key::Space);
                 Stepped::default()
             }
@@ -430,17 +440,17 @@ fn axis(input: &Input, pos: Key, neg: Key) -> f32 {
     f32::from(u8::from(input.is_held(pos))) - f32::from(u8::from(input.is_held(neg)))
 }
 
-/// Arrow keys and the mouse turn the camera, flying or walking.
-fn turn_camera(camera: &mut Camera, input: &Input) {
+/// Arrow keys (`speed` radians a second) and the mouse turn the camera, flying or walking.
+fn turn_camera(camera: &mut Camera, input: &Input, speed: f32) {
     let axis = |pos: Key, neg: Key| axis(input, pos, neg);
     camera.rotate(
-        axis(Key::Right, Key::Left) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[0]),
-        axis(Key::Up, Key::Down) * TURN_SPEED * STEP + milli_degrees_to_radians(input.turn[1]),
+        axis(Key::Right, Key::Left) * speed * STEP + milli_degrees_to_radians(input.turn[0]),
+        axis(Key::Up, Key::Down) * speed * STEP + milli_degrees_to_radians(input.turn[1]),
     );
 }
 
 /// Flying: W A S D move along the ground; Space and Q move up and down.
-fn fly(camera: &mut Camera, input: &Input) {
+fn fly(camera: &mut Camera, input: &Input, feel: &WalkSettings) {
     let axis = |pos: Key, neg: Key| axis(input, pos, neg);
     let f = camera.forward();
     let flat_forward = Vec3::new(f.x, 0.0, f.z).normalize();
@@ -448,7 +458,7 @@ fn fly(camera: &mut Camera, input: &Input) {
         + camera.right() * axis(Key::D, Key::A)
         + Vec3::UP * axis(Key::Space, Key::Q);
     if step.length() > 0.0 {
-        let speed = if input.is_held(Key::Shift) { FAST_MOVE_SPEED } else { MOVE_SPEED };
+        let speed = if input.is_held(Key::Shift) { feel.fly_fast_speed } else { feel.fly_speed };
         camera.position += step.normalize() * (speed * STEP);
     }
 }

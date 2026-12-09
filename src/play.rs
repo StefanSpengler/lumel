@@ -98,6 +98,8 @@ struct Frame {
     score: u32,
     events: Vec<String>,
     killed: bool,
+    /// The flying speed with run held in this frame's step (`player-fly-fast-speed`).
+    fly_fast: f32,
     /// What a trigger removed in this frame's step, by name.
     removed: Vec<String>,
     /// While walking: what the body did.
@@ -131,7 +133,7 @@ impl Walked {
     fn of(game: &Game, player: &Player, from: Option<Vec3>) -> Walked {
         let w = &player.walker;
         let eyes = player.camera.position;
-        let body = Capsule::body(eyes);
+        let body = player.feel.body(eyes);
         let time = player.time();
         let shape = |slot: u32| game.shape(slot, time);
         let name = |slot: u32| game.slot_name(slot).map(str::to_string);
@@ -164,7 +166,8 @@ impl Walked {
 impl Frame {
     /// This frame of a run; `last` is the frame before it, if any.
     fn of(game: &Game, player: &Player, events: &[Event], last: Option<&Frame>) -> Frame {
-        let killed = events.iter().any(Event::sends_back);
+        // A teleport (`set player at`) is no motion either.
+        let killed = events.iter().any(Event::sends_back) || game.player_sent();
         let from = last.filter(|_| !killed).map(|f| f.sample.camera.position);
         let removed = events.iter().filter_map(|e| match e {
             Event::Triggered { action: Action::Remove, target, .. } | Event::Destroyed(target) => Some(target.clone()),
@@ -175,6 +178,7 @@ impl Frame {
             score: game.score(),
             events: events.iter().map(Event::to_string).collect(),
             killed,
+            fly_fast: player.feel.fly_fast_speed,
             removed: removed.collect(),
             walk: (player.mode == Mode::Walk).then(|| Walked::of(game, player, from)),
             view: game.cameras().map(|c| (c.live().name.clone(), c.now.camera().position)),
@@ -327,7 +331,7 @@ fn motion_of(still: &Scene, solid: &[bool], frames: &[Frame]) -> Vec<Flag> {
         frames.iter().position(|f| f.removed.iter().any(|r| r.eq_ignore_ascii_case(name)))
     };
     let mut flags = motion::check_with(still, &samples, |frame| frames[frame].killed, removed);
-    flags.retain(|f| f.kind != "jump" || !walked_there(frames, f.frame));
+    flags.retain(|f| f.kind != "jump" || !(walked_there(frames, f.frame) || flew_there(frames, f.frame)));
     let walking = |from: usize, to: usize| frames[from..=to].iter().all(|f| f.walk.is_some());
     flags.retain(|f| {
         let boxed = matches!(f.kind, "inside" | "through") && f.object.is_some_and(|i| solid[i]);
@@ -376,6 +380,13 @@ fn walked_there(frames: &[Frame], frame: usize) -> bool {
     let moved = (frames[frame].sample.camera.position - frames[frame - 1].sample.camera.position).length();
     let speed = before.velocity.length().max(now.velocity.length());
     moved <= speed / STEPS_PER_SECOND as f32 * 1.01 + 0.5
+}
+
+/// A flying move into `frame` no faster than the scene's `player-fly-fast-speed`
+/// (the motion check's limit is the default speed).
+fn flew_there(frames: &[Frame], frame: usize) -> bool {
+    let moved = (frames[frame].sample.camera.position - frames[frame - 1].sample.camera.position).length();
+    frames[frame].walk.is_none() && moved <= frames[frame].fly_fast * lumel::control::STEP * 1.001 + 1e-5
 }
 
 fn inside_solid(still: &Scene, name: &str, start: usize, last: usize) -> Flag {
@@ -803,6 +814,7 @@ mod tests {
             score: 0,
             events: vec![],
             killed,
+            fly_fast: lumel::control::FAST_MOVE_SPEED,
             removed: vec![],
             walk: None,
             view: None,

@@ -576,7 +576,7 @@ fn step(
         }
     }
     let restarted = stepped.requests.iter().any(|r| matches!(r, Request::Restart | Request::Scene(_)));
-    restarted || stepped.events.iter().any(game::Event::sends_back)
+    restarted || stepped.events.iter().any(game::Event::sends_back) || game.player_sent()
 }
 
 /// Sends the last step's sound events to the device, which starts with the

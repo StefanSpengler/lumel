@@ -1,6 +1,6 @@
 //! The scene's own properties ([`SceneValue`]: sun, its shadow zones,
-//! ambient light, sky colors, fog) while the game runs: their values in file units, what each
-//! changes in the drawn [`Environment`], and their blends. A scene file's
+//! ambient light, sky colors, fog, the player's `player-*`) while the game runs: their values in file units, what each
+//! changes in the drawn [`Environment`] (the player's: [`SceneProps::feel`], `player.rs`), and their blends. A scene file's
 //! lines set them before the first frame (`SceneFile::build_objects_with`
 //! uses [`apply_lines`], so every renderer path draws them); `set scene` and
 //! `add scene` (commands, rules, binds, UI), scripts' `set_scene` and
@@ -17,6 +17,7 @@
 
 use super::Game;
 use crate::control::command::{Ease, Numbers, SceneValue, Value};
+use crate::control::walk::WalkSettings;
 use crate::control::STEPS_PER_SECOND;
 use crate::math::Vec3;
 use crate::scene::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
@@ -30,6 +31,10 @@ pub struct SceneProps {
     ramps: Vec<Ramp>,
     /// A line, command, script or track has set one (`inspect` lists them then).
     pub(super) used: bool,
+    /// The `player-*` numbers as the player uses them (handed over before each step).
+    pub feel: WalkSettings,
+    /// `player-color`.
+    pub player_color: Vec3,
 }
 
 /// One property on its way from `from` to `to`.
@@ -45,7 +50,8 @@ struct Ramp {
 
 impl Default for SceneProps {
     fn default() -> Self {
-        SceneProps { values: SceneValue::ALL.map(default_value), ramps: Vec::new(), used: false }
+        let (feel, player_color) = (WalkSettings::default(), super::body::COLOR);
+        SceneProps { values: SceneValue::ALL.map(default_value), ramps: Vec::new(), used: false, feel, player_color }
     }
 }
 
@@ -94,6 +100,28 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::HorizonColor => color(env.horizon),
         SceneValue::GroundColor => color(env.ground_bounce),
         SceneValue::FogDensity => n(env.fog_density),
+        SceneValue::PlayerWalkSpeed
+        | SceneValue::PlayerRunSpeed
+        | SceneValue::PlayerJumpHeight
+        | SceneValue::PlayerJumpTime
+        | SceneValue::PlayerFallGravity
+        | SceneValue::PlayerJumpCut
+        | SceneValue::PlayerGroundAccel
+        | SceneValue::PlayerGroundDecel
+        | SceneValue::PlayerAirAccel
+        | SceneValue::PlayerAirDecel
+        | SceneValue::PlayerCoyoteTime
+        | SceneValue::PlayerJumpBuffer
+        | SceneValue::PlayerStepUp
+        | SceneValue::PlayerSlopeLimit
+        | SceneValue::PlayerFlySpeed
+        | SceneValue::PlayerFlyFastSpeed
+        | SceneValue::PlayerKeyTurnSpeed
+        | SceneValue::PlayerHeight
+        | SceneValue::PlayerRadius
+        | SceneValue::PlayerEyeHeight
+        | SceneValue::PlayerFallLimit
+        | SceneValue::PlayerColor => super::player::default_value(p),
     }
 }
 
@@ -163,6 +191,12 @@ impl SceneProps {
             HorizonColor => env.horizon = self.vec(HorizonColor),
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
+            PlayerColor => self.player_color = self.vec(p),
+            PlayerWalkSpeed | PlayerRunSpeed | PlayerJumpHeight | PlayerJumpTime | PlayerFallGravity
+            | PlayerJumpCut | PlayerGroundAccel | PlayerGroundDecel | PlayerAirAccel | PlayerAirDecel
+            | PlayerCoyoteTime | PlayerJumpBuffer | PlayerStepUp | PlayerSlopeLimit | PlayerFlySpeed
+            | PlayerFlyFastSpeed | PlayerKeyTurnSpeed | PlayerHeight | PlayerRadius | PlayerEyeHeight
+            | PlayerFallLimit => super::player::put(p, self.number(p), &mut self.feel),
         }
     }
 }

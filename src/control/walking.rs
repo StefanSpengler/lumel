@@ -32,8 +32,9 @@
 //! A scene's `player walk` is the default mode for scripts and recordings; a
 //! script's `mode` line overrides it, so walking scripts in `scenes/` say
 //! `mode walk`. Walking, touches use the body grown by 0.05 m instead of the
-//! 0.4 m sphere, and falling below -50 m starts again (`Event::Fell`). A kill
-//! resets the walker at the start.
+//! 0.4 m sphere, and falling below `player-fall-limit` (-50 m) starts again
+//! (`Event::Fell`). A kill resets the walker at the start. The body's size and
+//! every feel number are the scene's `player-*` properties ([`WalkSettings`]).
 //!
 //! In `play`, a run that walked adds `"mode"` (the mode at the end) after
 //! `expects_failed`, and each walking frame of the trace adds `"velocity"`,
@@ -51,7 +52,7 @@
 use super::walk::{self, Motion, WalkInput, WalkSettings};
 use super::{Input, Key};
 use crate::camera::Camera;
-use crate::collision::{Body, Capsule, Ground, Settings, Stepped};
+use crate::collision::{Body, Ground, Settings, Stepped};
 use crate::math::Vec3;
 
 /// How the player moves: flying (no gravity, Space and Q go up and down) or walking.
@@ -130,10 +131,10 @@ impl Walker {
         };
         let step = walk::step(feel, &wanted, self.on_ground, self.motion);
         let mut body = Body {
-            capsule: Capsule::body(camera.position),
+            capsule: feel.body(camera.position),
             velocity: step.motion.velocity,
             standing_on: self.standing_on,
-            safe: Capsule::body(self.safe.unwrap_or(camera.position)),
+            safe: feel.body(self.safe.unwrap_or(camera.position)),
             platform_velocity: self.platform_velocity,
         };
         let start = body.capsule.a;

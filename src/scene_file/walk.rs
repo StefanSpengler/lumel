@@ -5,7 +5,7 @@
 
 use super::values::bad;
 use super::{Mode, Problem, SceneFile, SceneFileTextures};
-use crate::collision::{overlaps, sweep_all, Capsule, Shape, FALL_LIMIT};
+use crate::collision::{overlaps, sweep_all, Shape};
 use crate::math::Vec3;
 use std::path::Path;
 
@@ -32,12 +32,14 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &Path, images: &SceneFileTex
     }
     let eyes = scene_file.start_camera().position;
     let line = scene_file.start.as_ref().map_or(player.line, |s| s.line);
-    let body = Capsule::body(eyes);
+    // The body the scene's `player-*` lines make (as built: `scene.env` holds the rest).
+    let feel = crate::game::scene_props::apply_lines(&scene_file.scene_values(), &mut scene.env.clone()).feel;
+    let body = feel.body(eyes);
     if let Some(i) = solids.iter().position(|s| overlaps(&body, s)) {
         let what = format!("the player starts inside '{}'", names[i]);
         report(line, bad("start_inside_solid", what, "move the start, or make that object 'solid off'"));
     } else {
-        let fall = Vec3::new(0.0, FALL_LIMIT - body.bounds().min.y, 0.0);
+        let fall = Vec3::new(0.0, feel.fall_limit - body.bounds().min.y, 0.0);
         if fall.y < 0.0 && sweep_all(&body, fall, &solids).is_none() {
             let what = "nothing solid is under the start, so the player falls out of the world";
             report(line, bad("nothing_under_start", what, "put a floor under the start, or move the start"));

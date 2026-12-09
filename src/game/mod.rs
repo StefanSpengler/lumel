@@ -82,7 +82,9 @@
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
 //! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
 //! (object and scene tracks), `scene_props.rs` (the scene's sun, ambient
-//! light, sky and fog as properties, their blends; `scene_props_tests.rs`), `switch.rs` (another scene replacing this one, what
+//! light, sky and fog as properties, their blends; `scene_props_tests.rs`),
+//! `player.rs` (the scene's `player-*` values handed to the player, `set
+//! player`), `switch.rs` (another scene replacing this one, what
 //! carries over; `carry.rs`, `switch_tests.rs`), `saving.rs` (save and load
 //! from scripts; `saving_tests.rs`), `tags.rs` (tags: names, sets, the per-tag lists),
 //! `tag_check.rs` (check and doctor: a tag used that nothing sets),
@@ -136,6 +138,9 @@ mod physics_tests;
 #[cfg(test)]
 mod piece_tests;
 mod pieces;
+mod player;
+#[cfg(test)]
+mod player_tests;
 mod prop_table;
 pub mod props;
 pub mod queries;
@@ -189,7 +194,7 @@ pub use tags::{bad_name as bad_tag_name, TagSet, Tags, MAX_TAGS};
 pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
-use crate::collision::{boxes_meet, reach, separation, Capsule, CollideAs, Ground, Shape, Solids};
+use crate::collision::{boxes_meet, reach, separation, CollideAs, Ground, Shape, Solids};
 use crate::control::{Mode, Player};
 use crate::math::{Aabb, Vec3};
 use crate::scene::{Object, Scene};
@@ -374,7 +379,7 @@ impl Thing {
             Mode::Fly => self.touches(player.camera.position, time),
             Mode::Walk => {
                 let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
-                let body = Capsule::body(player.camera.position);
+                let body = player.body();
                 let placed = Shape::of(object, local, CollideAs::Box, time);
                 boxes_meet(&body.bounds(), &grown(placed.bounds(), BODY_TOUCH))
                     && separation(&body, &placed).gap <= BODY_TOUCH
@@ -498,8 +503,12 @@ pub struct Game {
     lights: Vec<(u32, lights::LightPart)>,
     /// Whose each of the drawn scene's particle swarms is: a slot each, sorted (`particles.rs`).
     particle_slots: Vec<u32>,
-    /// The scene's sun, ambient light, sky and fog (`scene_props.rs`).
+    /// The scene's sun, ambient light, sky, fog and `player-*` values (`scene_props.rs`).
     scene_props: scene_props::SceneProps,
+    /// `set player` and `add player` commands waiting for the player (`player.rs`).
+    player_asks: Vec<crate::control::command::Command>,
+    /// One of them moved the player somewhere else in this step (a teleport, not motion).
+    player_sent: bool,
     /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
     anims: anim::Anims,
     /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
@@ -669,6 +678,8 @@ impl Game {
             lights: Vec::new(),
             particle_slots: Vec::new(),
             scene_props: scene_props::SceneProps::default(),
+            player_asks: Vec::new(),
+            player_sent: false,
             anims,
             walkers: None,
             walkmap: None,
@@ -690,7 +701,8 @@ impl Game {
     pub fn set_cameras(&mut self, cameras: Cameras) {
         self.cameras = Some(Box::new(cameras));
         if self.body.is_none() {
-            self.body = Some(body::Body::new(&mut self.scene));
+            let props = &self.scene_props;
+            self.body = Some(body::Body::new(&mut self.scene, &props.feel, props.player_color));
         }
     }
 

@@ -14,7 +14,10 @@
 //! set object NAME PROPERTY VALUE... [SECONDS [EASE]]   EASE: linear (default), in, out, in-out
 //! add object NAME PROPERTY AMOUNT...
 //! set scene PROPERTY VALUE... [SECONDS [EASE]]   the sun, ambient light, sky and fog
-//! add scene PROPERTY AMOUNT...                 (`scene_value.rs`, `scene_command.rs`)
+//! add scene PROPERTY AMOUNT...                 (`scene_value.rs`, `scene_command.rs`; the
+//!                                              player's feel and size are `player-*` ones)
+//! set player at|turn|velocity|mode|start ...   move, turn, launch the player, walk or fly,
+//! add player at|turn|velocity AMOUNT...        its checkpoint (`player_command.rs`)
 //! set value NAME [TEXT...]                     a named value (scripts' value(NAME), UI {NAME});
 //!                                              a number if TEXT reads as one
 //! spawn TEMPLATE [at X Y Z | at NAME]          a copy, "TEMPLATE #N", now (at the template's place)
@@ -119,6 +122,16 @@ pub enum Command {
         name: String,
         text: String,
     },
+    /// The player's `prop` becomes `value` at once (`player_command.rs`).
+    SetPlayer {
+        prop: PlayerValue,
+        value: PlayerSet,
+    },
+    /// The player's `prop` goes up by these numbers (the first `prop.count()`).
+    AddPlayer {
+        prop: PlayerValue,
+        amount: [f32; 5],
+    },
 }
 
 /// Where `spawn` puts a copy.
@@ -131,6 +144,7 @@ pub enum Place {
 
 pub use super::film_value::FilmValue;
 pub use super::object_value::{Ease, ObjectValue};
+pub use super::player_command::{PlayerSet, PlayerValue};
 pub use super::scene_value::SceneValue;
 
 /// The kind of thing a `set` or `add` changes (the word after it). Only
@@ -422,6 +436,8 @@ impl Command {
             Command::LoadScene(_) => "load-scene",
             Command::RestartScene => "restart-scene",
             Command::SetValue { .. } => "set",
+            Command::SetPlayer { .. } => "set",
+            Command::AddPlayer { .. } => "add",
         }
     }
 
@@ -469,6 +485,13 @@ impl Command {
             "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("scene")) => {
                 return super::scene_command::set_or_add(&keyword, &args[1..]);
             }
+            "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("player")) => {
+                let (prop, value) = super::player_command::read(&keyword, &args[1..])?;
+                return Ok(match value {
+                    PlayerSet::Numbers(amount) if keyword == "add" => Command::AddPlayer { prop, amount },
+                    value => Command::SetPlayer { prop, value },
+                });
+            }
             "set" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("value")) => {
                 let [_, name, text @ ..] = args else {
                     return Err(wrong("syntax", "set value needs a name", "write it as set value NAME TEXT"));
@@ -507,7 +530,7 @@ impl Command {
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(thing));
         let Some(kind) = kind else {
-            let what = format!("{keyword} can change a camera, an object or the scene, not '{thing}'");
+            let what = format!("{keyword} can change a camera, an object, the scene or the player, not '{thing}'");
             return Err(wrong("syntax", what, usage));
         };
         let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
@@ -568,6 +591,11 @@ impl std::fmt::Display for Command {
             Command::SetValue { name, text } if text.is_empty() => write!(f, "set value {name}"),
             Command::SetValue { name, text } => write!(f, "set value {name} {text}"),
             Command::SetScene { .. } | Command::AddScene { .. } => super::scene_command::write(self, f),
+            Command::SetPlayer { prop, value } => write!(f, "set player {}", super::player_command::text(*prop, value)),
+            Command::AddPlayer { prop, amount } => {
+                let text = super::player_command::text(*prop, &PlayerSet::Numbers(*amount));
+                write!(f, "add player {text}")
+            }
             other => super::object_command::write(other, f),
         }
     }

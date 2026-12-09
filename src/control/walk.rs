@@ -16,19 +16,26 @@
 //!
 //! # How to tune walking
 //!
-//! Change a default in `WalkSettings::default`, keeping its one-line reason
-//! true, then fix the numbers the tests in `walk/tests.rs` work out by hand
-//! (each says how). A new behaviour: a field with its reason, its maths in
-//! [`step`] (pure, no clock), and one test that pins its edges in whole steps.
+//! A game tunes them in its files: every field is a `player-*` scene
+//! property (`control::scene_value`, `game::scene_props`), so lines, `set
+//! scene`, tracks and scripts change them; the game hands them to the
+//! [`Player`](super::Player) before each step. Change a default in
+//! `WalkSettings::default` only to change every game, keeping its one-line
+//! reason true, then fix the numbers the tests in `walk/tests.rs` work out
+//! by hand (each says how). A new behaviour: a field with its reason, its
+//! maths in [`step`] (pure, no clock), its scene property, and one test that
+//! pins its edges in whole steps.
 
-use super::STEPS_PER_SECOND;
+use super::{FAST_MOVE_SPEED, MOVE_SPEED, STEPS_PER_SECOND, TURN_SPEED};
+use crate::collision::{Capsule, BODY_HEIGHT, BODY_RADIUS, EYE_HEIGHT, FALL_LIMIT};
 use crate::math::Vec3;
 
 /// Seconds per step, as the walk maths uses it.
 const DT: f32 = 1.0 / STEPS_PER_SECOND as f32;
 
-/// The numbers that make walking feel the way it does. Lengths in metres,
-/// times in seconds, accelerations in metres per second squared.
+/// The numbers that make the player move the way it does (walking, flying,
+/// turning with keys) and its walking body's size. Lengths in metres, times
+/// in seconds, accelerations in metres per second squared.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WalkSettings {
     /// Top speed on foot.
@@ -56,6 +63,17 @@ pub struct WalkSettings {
     pub step_up: f32,
     /// The steepest walkable slope in degrees (used by move-and-slide).
     pub slope_limit: f32,
+    /// Flying speed, and with Shift held.
+    pub fly_speed: f32,
+    pub fly_fast_speed: f32,
+    /// Radians per second the arrow keys turn the view.
+    pub turn_speed: f32,
+    /// The walking body: a capsule this wide (radius) and tall, its eyes this far above its feet.
+    pub radius: f32,
+    pub height: f32,
+    pub eye_height: f32,
+    /// Below this height a walking body has fallen out of the world and starts again.
+    pub fall_limit: f32,
 }
 
 impl Default for WalkSettings {
@@ -91,11 +109,23 @@ impl Default for WalkSettings {
             step_up: 0.3,
             // 45 degrees: ramps walk, steeper slides off.
             slope_limit: 45.0,
+            fly_speed: MOVE_SPEED,
+            fly_fast_speed: FAST_MOVE_SPEED,
+            turn_speed: TURN_SPEED,
+            radius: BODY_RADIUS,
+            height: BODY_HEIGHT,
+            eye_height: EYE_HEIGHT,
+            fall_limit: FALL_LIMIT,
         }
     }
 }
 
 impl WalkSettings {
+    /// The walking body with its eyes at `eyes`.
+    pub fn body(&self, eyes: Vec3) -> Capsule {
+        Capsule::standing(eyes - Vec3::new(0.0, self.eye_height, 0.0), self.radius, self.height)
+    }
+
     /// Gravity while rising with jump held, from the jump's height and time to the top.
     pub fn gravity(&self) -> f32 {
         2.0 * self.jump_height / (self.time_to_top * self.time_to_top)

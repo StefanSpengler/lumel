@@ -98,7 +98,7 @@ impl Ground for Others<'_> {
 
 /// The walking player's body as a box lined up with the world.
 fn player_box(player: &Player) -> Shape {
-    let b = crate::collision::Capsule::body(player.camera.position).bounds();
+    let b = player.body().bounds();
     let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::UP, Vec3::new(0.0, 0.0, 1.0)];
     Shape::Box(Obb { center: b.center(), axes, half: b.size() * 0.5 })
 }

@@ -1,0 +1,109 @@
+//! The player as the scene sets it: `player-*` lines and `set scene` change
+//! the very next step, a new eye height keeps the feet, and `set player`
+//! moves, launches and turns it and moves its checkpoint.
+
+use super::*;
+use crate::control::command::Command;
+use crate::control::{Input, Key, Player};
+use crate::render::RenderSettings;
+
+/// A walk scene on a 40 m floor whose top is at 0, starting at the origin.
+fn world(lines: &str) -> (Game, Player) {
+    let text = format!(
+        "lumel scene 1\nstart 0 1.601 0 0 0\nplayer walk\n{lines}\nobject floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n"
+    );
+    let (scene_file, problems) = crate::scene_file::parse(&text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let game = Game::from_scene_file(&scene_file, Path::new(".")).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
+    player.set_mode(game.mode());
+    (game, player)
+}
+
+fn step(game: &mut Game, player: &mut Player, input: Input) -> Vec<Event> {
+    advance(player, game, &input, &mut RenderSettings::default())
+}
+
+fn run(game: &mut Game, line: &str) {
+    game.run(&Command::parse_line(line).unwrap()).unwrap();
+}
+
+/// The highest the eyes get in a second of holding jump.
+fn jump_top(game: &mut Game, player: &mut Player) -> f32 {
+    let mut top = f32::MIN;
+    for _ in 0..60 {
+        step(game, player, Input::default().hold(Key::Space));
+        top = top.max(player.camera.position.y);
+    }
+    top
+}
+
+#[test]
+fn jump_height_lines_and_set_scene_change_the_jump() {
+    let (mut game, mut player) = world("");
+    let rise = jump_top(&mut game, &mut player) - 1.601;
+    assert!((rise - 1.5).abs() < 0.01, "the default jump: {rise}");
+    let (mut game, mut player) = world("player-jump-height 3");
+    let rise = jump_top(&mut game, &mut player) - 1.601;
+    assert!((rise - 3.0).abs() < 0.01, "a 3 m jump from the line: {rise}");
+    let (mut game, mut player) = world("");
+    run(&mut game, "set scene player-jump-height 0.5");
+    let rise = jump_top(&mut game, &mut player) - 1.601;
+    assert!((rise - 0.5).abs() < 0.01, "set scene counts from the next step: {rise}");
+}
+
+#[test]
+fn walk_speed_and_fly_speed_set_how_far_a_second_goes() {
+    // (it starts in the air for a step, so both rates)
+    let (mut game, mut player) = world("player-walk-speed 10\nplayer-ground-accel 1000\nplayer-air-accel 1000");
+    for _ in 0..60 {
+        step(&mut game, &mut player, Input::default().hold(Key::W));
+    }
+    assert!(player.camera.position.z < -9.8 && player.camera.position.z > -10.01, "{:?}", player.camera.position);
+    let (mut game, mut player) = world("player-fly-speed 2");
+    player.set_mode(crate::control::Mode::Fly);
+    for _ in 0..60 {
+        step(&mut game, &mut player, Input::default().hold(Key::W));
+    }
+    assert!((player.camera.position.z + 2.0).abs() < 1e-4, "{:?}", player.camera.position);
+}
+
+#[test]
+fn a_new_eye_height_keeps_the_feet_and_sizes_the_body() {
+    let (mut game, mut player) = world("");
+    step(&mut game, &mut player, Input::default());
+    let feet = player.body().bounds().min.y;
+    run(&mut game, "set scene player-eye-height 0.8");
+    run(&mut game, "set scene player-height 1");
+    step(&mut game, &mut player, Input::default());
+    assert!((player.camera.position.y - (feet + 0.8)).abs() < 1e-3, "{:?}", player.camera.position);
+    assert!((player.body().bounds().max.y - (feet + 1.0)).abs() < 1e-3, "a 1 m body");
+}
+
+#[test]
+fn set_player_teleports_launches_turns_and_moves_the_checkpoint() {
+    let (mut game, mut player) = world("player-fall-limit -5");
+    step(&mut game, &mut player, Input::default());
+    run(&mut game, "set player at 5 1.601 5");
+    step(&mut game, &mut player, Input::default());
+    assert!(game.player_sent(), "a teleport, not motion");
+    assert!((player.camera.position - Vec3::new(5.0, 1.601, 5.0)).length() < 1e-3, "{:?}", player.camera.position);
+    step(&mut game, &mut player, Input::default());
+    assert!(!game.player_sent());
+    run(&mut game, "set player start here");
+    run(&mut game, "set player turn 90 0");
+    run(&mut game, "add player velocity 0 10 0");
+    step(&mut game, &mut player, Input::default());
+    assert!((player.camera.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    assert!(player.camera.position.y > 1.7 && !player.walker.on_ground, "launched: {:?}", player.camera.position);
+    // Off the floor's edge: it falls past -5 m and comes back at the checkpoint.
+    run(&mut game, "set player at 30 1.601 0");
+    let mut fell = false;
+    for _ in 0..120 {
+        fell |= step(&mut game, &mut player, Input::default()).contains(&Event::Fell);
+    }
+    assert!(fell && (player.camera.position.x - 5.0).abs() < 1e-3, "{:?}", player.camera.position);
+    run(&mut game, "set player mode fly");
+    step(&mut game, &mut player, Input::default());
+    assert_eq!(player.mode, crate::control::Mode::Fly);
+}

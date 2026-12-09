@@ -78,7 +78,7 @@
 use super::target::{anchor, box_of, turned};
 use super::view::{ease, Follow, Pose};
 use super::{Game, ObjectId};
-use crate::collision::{sweep, Capsule, Ground, EYE_HEIGHT};
+use crate::collision::{sweep, Capsule, Ground};
 use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
 use crate::math::Vec3;
 use crate::scene_file::{CameraMode, CameraSetup, Look, Rig};
@@ -327,7 +327,7 @@ impl Cameras {
             }
             CameraMode::Orbit | CameraMode::TopDown => {
                 let feet = match &rig.target {
-                    None => eyes.position - Vec3::new(0.0, EYE_HEIGHT, 0.0),
+                    None => eyes.position - Vec3::new(0.0, player.feel.eye_height, 0.0),
                     Some(name) => box_of(game, name, &mut st.object, time).map_or(eyes.position, |b| {
                         Vec3::new((b.min.x + b.max.x) * 0.5, b.min.y, (b.min.z + b.max.z) * 0.5)
                     }),
@@ -404,7 +404,7 @@ impl Cameras {
 
     /// Whether the view is within the live camera's `fade-near` of the player's body.
     pub(super) fn hides_body(&self, player: &Player) -> bool {
-        let body = Capsule::body(player.camera.position);
+        let body = player.body();
         let p = self.now.camera().position;
         let along = body.b - body.a;
         let t = ((p - body.a).dot(along) / along.dot(along)).clamp(0.0, 1.0);
