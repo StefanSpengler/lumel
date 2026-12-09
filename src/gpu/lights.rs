@@ -14,7 +14,7 @@ use crate::sys::d3d11::*;
 /// The first shader slot of the three buffers.
 pub const FIRST_SLOT: u32 = 21;
 /// Float4s per lamp: place and 1/range², aim and cone scale, color and
-/// cone offset, shadow tile (-1: none).
+/// cone offset, shadow tile (-1: none) and how strongly it lights the fog.
 const ROWS: usize = 4;
 
 pub struct GpuLights {
@@ -47,7 +47,7 @@ pub fn rows(l: &Lamp) -> [[f32; 4]; ROWS] {
         [l.at.x, l.at.y, l.at.z, l.inv_range2],
         [l.dir.x, l.dir.y, l.dir.z, l.scale],
         [l.color.x, l.color.y, l.color.z, l.offset],
-        [tile, 0.0, 0.0, 0.0],
+        [tile, l.volume, 0.0, 0.0],
     ]
 }
 
@@ -111,6 +111,11 @@ impl ViewLights {
         if shadows && !self.lamps.is_empty() {
             crate::render::spot_shadows::plan(scene, time, &mut self.lamps, &mut self.tiles);
         }
+    }
+
+    /// The three buffers of the view last listed, when the frame has lights (the fog's light pass reads them).
+    pub fn bound(&self) -> Option<[Option<&ShaderView>; 3]> {
+        self.gpu.as_ref().filter(|_| !self.lamps.is_empty()).map(|g| g.views())
     }
 
     /// This frame's shadowed spot tiles, in tile order.

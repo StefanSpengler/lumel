@@ -216,7 +216,9 @@ impl D3d12Renderer {
         // objects, which still sample them (particles and the sky never do). Until some are
         // drawn the maps (64 MB at the default size) aren't even made.
         let traced = self.traces(scene);
-        let need_zones = !traced || !self.see_order.is_empty();
+        // The fog's light volume reads the maps too (`fog.rs`).
+        let fog = crate::gpu::constants::fog_volume_on(&scene.env, camera, view);
+        let need_zones = !traced || !self.see_order.is_empty() || fog;
         let mut redraw = [true; MAX_CASCADES];
         match zones.as_mut() {
             Some(z) if need_zones => {
@@ -314,6 +316,18 @@ impl D3d12Renderer {
         list.graphics_constants(IMAGES_B, self.images.sizes());
         list.topology(4);
         self.bind_scene_views(sun_drawn);
+        // 2a. The fog's light volume, lit by the zones just drawn and the lamps (`fog.rs`).
+        if fog {
+            self.declare(passes::FOG, sun_drawn, masked);
+            let grid = crate::render::fog_volume::grid(&scene.env, (w as usize, h as usize));
+            let constants = super::fog::FogConstants {
+                frame: frame_at,
+                sun: self.sun.as_ref().filter(|_| sun_drawn).map(|s| s.constants),
+                spots: self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()).map(|s| s.constants),
+            };
+            let into = (&mut self.frames, &mut self.descriptors, &mut self.binds);
+            self.fog.build(&self.device, into, &self.pipes.root, (grid.0, grid.1, grid.2), constants)?;
+        }
         if prepass {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;
         }

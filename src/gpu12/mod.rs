@@ -31,6 +31,7 @@
 //! - `frame.rs`: one frame and one pane, pass by pass
 //! - `shadows.rs`: the sun's zones and the spot tiles
 //! - `sky.rs`: the physical sky's constants and tables, the sky-view and aerial marches
+//! - `fog.rs`: the fog's light volume (`gpu::fog`'s two passes, the maps read even when the sun is traced)
 //! - `passes.rs`: sky, see-through objects and particles, tone map (grade, lens), post
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
@@ -60,6 +61,7 @@ mod buffers;
 mod card;
 mod culling;
 mod descriptors;
+mod fog;
 mod frame;
 mod frames;
 mod images;
@@ -140,6 +142,8 @@ pub struct D3d12Renderer {
     images: images::Images,
     tables: tables::Tables,
     sky: sky::Sky,
+    /// The fog's light volume (`fog.rs`), made the first time a view builds one.
+    fog: fog::Fog,
     instances: Instances,
     lights: crate::gpu::lights::ViewLights,
     sun: Option<shadows::SunMaps>,
@@ -206,6 +210,7 @@ impl D3d12Renderer {
             images: Default::default(),
             tables: tables::Tables::new(&device, &mut descriptors)?,
             sky: sky::Sky::new(&device, &mut descriptors)?,
+            fog: Default::default(),
             instances: Instances::default(),
             lights: Default::default(),
             sun: None,

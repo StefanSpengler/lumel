@@ -3,7 +3,7 @@
 // anti-aliasing are the CPU renderer's, written again in HLSL:
 // src/render/shading.rs, brdf.rs, ambient.rs, materials.rs (the table's
 // layout), surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
-// spot_shadows.rs, debug.rs, tone.rs, curves.rs, meter.rs, bloom.rs and post.rs.
+// spot_shadows.rs, fog.rs, fog_volume.rs, debug.rs, tone.rs, curves.rs, meter.rs, bloom.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
 // The Frame constant buffer and the Instance rows match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
@@ -28,6 +28,11 @@ cbuffer Frame : register(b0) {
     float3 ambient;        float ambient_pad;  // the fill light per channel
     float3 sky_reflect;    float reflect_pad;  // what mirrored sky is times
     float4 sky_light[9];   // ambient.rs's SkyLight::sh: the sky's light as harmonics (xyz)
+    float3 fog_forward;    float fog_far;      // fog_volume.rs: the camera's unit forward; the volume's reach (0: none)
+    float3 fog_scatter;    float fog_g;        // fog-light times fog-albedo; fog-anisotropy
+    float3 fog_albedo;     float fog_falloff;
+    float fog_height;      float fog_noise;    float fog_noise_size;  float fog_samples;
+    float fog_cols;        float fog_rows;     float fog_slices;      float fog_pad;
 };
 
 // shading.rs's to_eye: the camera position, or for an orthographic camera
@@ -681,7 +686,7 @@ float3 surface_albedo(float3 world, float3 c, float3 n, float3 dx, float3 dy, Ma
 
 // ---- lights.rs and clusters.rs: point lights and spotlights, by cluster ----
 // lamps: 4 float4 each (gpu/lights.rs): place and 1/range², aim and cone
-// scale, color times brightness and cone offset, shadow tile.
+// scale, color times brightness and cone offset, shadow tile and fog strength.
 
 Buffer<float4> lamps : register(t21);
 Buffer<uint2> clusters : register(t22);
@@ -788,6 +793,215 @@ void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light,
     highlight += fresnel * (lit * spec);
 }
 
+// ---- fog.rs and fog_volume.rs: the fog as one medium, its light volume (gpu/fog.rs) ----
+// The volume: per column (fog_cols x fog_rows) fog_slices + 1 texels, the
+// light scattered toward the eye (rgb) and what the fog lets through (a).
+// cs_fog_light writes each slice's own light and optical depth through u7,
+// cs_fog_sum reads them (t75) and sums each column front to back into the
+// volume (u7), which the lit, see-through and sky shaders read (t74).
+
+Buffer<float4> fog_volume : register(t74);
+Buffer<float4> fog_segments : register(t75);
+RWBuffer<float4> fog_out : register(u7);
+
+static const float FOG_MAX_EXPONENT = 40.0;
+static const float FOG_NEAR2 = 0.25;
+static const float FOG_PI = 3.14159265;
+
+float fog_height_term(float y) {
+    return exp(min(-fog_falloff * (y - fog_height), FOG_MAX_EXPONENT));
+}
+
+// fog.rs's optical_depth: how much fog lies between from and to, dist apart.
+float fog_optical_depth(float3 from, float3 to, float dist) {
+    if (fog_falloff == 0.0) {
+        return dist * fog_density;
+    }
+    float x = fog_falloff * (to.y - from.y);
+    float mean = abs(x) < 1e-4 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;
+    return dist * fog_density * fog_height_term(from.y) * mean;
+}
+
+float fog_hash(int x, int y, int z) {
+    uint h = ((uint)x * 0x8da6b343u) ^ ((uint)y * 0xd8163841u) ^ ((uint)z * 0xcb1ab31fu);
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return (float)(h & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+float fog_value_noise(float3 p) {
+    float3 f = floor(p);
+    int ix = (int)f.x, iy = (int)f.y, iz = (int)f.z;
+    float3 t = p - f;
+    t = t * t * (3.0 - 2.0 * t);
+    float r00 = fog_hash(ix, iy, iz) + (fog_hash(ix + 1, iy, iz) - fog_hash(ix, iy, iz)) * t.x;
+    float r10 = fog_hash(ix, iy + 1, iz) + (fog_hash(ix + 1, iy + 1, iz) - fog_hash(ix, iy + 1, iz)) * t.x;
+    float r01 = fog_hash(ix, iy, iz + 1) + (fog_hash(ix + 1, iy, iz + 1) - fog_hash(ix, iy, iz + 1)) * t.x;
+    float r11 = fog_hash(ix, iy + 1, iz + 1) + (fog_hash(ix + 1, iy + 1, iz + 1) - fog_hash(ix, iy + 1, iz + 1)) * t.x;
+    float near = r00 + (r10 - r00) * t.y;
+    float far = r01 + (r11 - r01) * t.y;
+    return near + (far - near) * t.z;
+}
+
+float fog_noise_term(float3 p) {
+    if (fog_noise <= 0.0) {
+        return 1.0;
+    }
+    float3 q = p * (1.0 / max(fog_noise_size, 0.01));
+    float n = (2.0 * fog_value_noise(q) + fog_value_noise(q * 2.03 + 17.0)) * (1.0 / 3.0);
+    return max(1.0 + fog_noise * (2.0 * n - 1.0), 0.0);
+}
+
+float fog_density_at(float3 p) {
+    return fog_density * fog_height_term(p.y) * fog_noise_term(p);
+}
+
+float fog_phase(float g, float c) {
+    float d = max(1.0 + g * g - 2.0 * g * c, 1e-6);
+    return (1.0 - g * g) * (1.0 / (4.0 * FOG_PI)) / (d * sqrt(d));
+}
+
+// fog_volume.rs's lamps_at: the lamps' light at p in the fog, seen along dir.
+float3 fog_lamps(float3 p, float3 dir) {
+    float3 sum = 0.0;
+    if (light_count < 0.5) {
+        return sum;
+    }
+    uint2 cell = clusters[cluster_of(p)];
+    [loop] for (uint j = 0; j < cell.y; j++) {
+        uint i = cluster_items[cell.x + j];
+        float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2], e = lamps[i * 4 + 3];
+        float3 to = a.xyz - p;
+        float d2 = dot(to, to);
+        float x = d2 * a.w;
+        if (x >= 1.0 || e.y <= 0.0) {
+            continue;
+        }
+        float d = sqrt(d2);
+        float3 l = to * (1.0 / max(d, 1e-6));
+        float w = saturate(1.0 - x * x);
+        float cone = saturate(-dot(l, b.xyz) * b.w + c.w);
+        float k = w * w / max(d2, FOG_NEAR2) * (cone * cone);
+        if (k <= 0.0) {
+            continue;
+        }
+        if (e.x >= 0.0) {
+            k *= spot_lit((uint)e.x, p, l, l, d);
+        }
+        sum += c.xyz * (k * e.y * fog_phase(fog_g, dot(l, dir)));
+    }
+    return sum;
+}
+
+// FogVolume::march, one slice of one column: its own light and optical depth.
+[numthreads(8, 8, 1)]
+void cs_fog_light(uint3 id : SV_DispatchThreadID) {
+    uint cols = (uint)fog_cols, rows = (uint)fog_rows, slices = (uint)fog_slices, samples = (uint)fog_samples;
+    if (id.x >= cols || id.y >= rows) {
+        return;
+    }
+    uint k = id.z + 1;
+    float x = ((float)id.x + 0.5) / (float)cols * 2.0 - 1.0;
+    float y = -(((float)id.y + 0.5) / (float)rows * 2.0 - 1.0);
+    float3 d = ray_forward + ray_right * x + ray_up * y;
+    float len = length(d);
+    float3 dir = d * (1.0 / len);
+    float3 sun = sun_color * fog_phase(fog_g, dot(dir, sun_dir));
+    float t0 = (float)(k - 1) / (float)slices, t1 = (float)k / (float)slices;
+    float z0 = fog_far * (t0 * t0), z1 = fog_far * (t1 * t1);
+    float n = (float)samples;
+    float dz = (z1 - z0) / n;
+    float h = dz * len;
+    float3 seg = 0.0;
+    float kept = 1.0, depth = 0.0;
+    [loop] for (uint j = 0; j < samples; j++) {
+        float3 p = eye + d * (z0 + ((float)j + 0.5) * dz);
+        float sigma = fog_density_at(p);
+        float shadow = shadows_on > 0.5 ? shadow_lit(p, sun_dir) : 1.0;
+        float3 lit = sun * shadow + fog_lamps(p, dir);
+        float e = exp(-sigma * h);
+        seg = seg + lit * (kept * (1.0 - e));
+        kept *= e;
+        depth += sigma * h;
+    }
+    fog_out[(id.y * cols + id.x) * (slices + 1) + k] = float4(seg * fog_scatter, depth);
+}
+
+// FogVolume::march's sum: each column front to back.
+[numthreads(8, 8, 1)]
+void cs_fog_sum(uint3 id : SV_DispatchThreadID) {
+    uint cols = (uint)fog_cols, rows = (uint)fog_rows, slices = (uint)fog_slices;
+    if (id.x >= cols || id.y >= rows) {
+        return;
+    }
+    uint base = (id.y * cols + id.x) * (slices + 1);
+    fog_out[base] = float4(0.0, 0.0, 0.0, 1.0);
+    float3 light = 0.0;
+    float through = 1.0;
+    [loop] for (uint k = 1; k <= slices; k++) {
+        float4 s = fog_segments[base + k];
+        light = light + s.rgb * through;
+        through *= exp(-s.a);
+        fog_out[base + k] = float4(light, through);
+    }
+}
+
+// FogVolume::texel_at: the texels around (fx, fy, fz) blended by hand, along the slices first.
+float4 fog_texel(float fx, float fy, float fz) {
+    uint cols = (uint)fog_cols, rows = (uint)fog_rows, slices = (uint)fog_slices;
+    fx = clamp(fx, 0.0, fog_cols - 1.0);
+    fy = clamp(fy, 0.0, fog_rows - 1.0);
+    fz = clamp(fz, 0.0, fog_slices);
+    float x0 = floor(fx), y0 = floor(fy), z0 = floor(fz);
+    float tx = fx - x0, ty = fy - y0, tz = fz - z0;
+    uint ux = (uint)x0, uy = (uint)y0, uz = (uint)z0;
+    uint ux1 = min(ux + 1, cols - 1), uy1 = min(uy + 1, rows - 1), uz1 = min(uz + 1, slices);
+    uint d = slices + 1;
+    uint corner[4] = { uy * cols + ux, uy * cols + ux1, uy1 * cols + ux, uy1 * cols + ux1 };
+    float4 v[4];
+    [unroll] for (uint i = 0; i < 4; i++) {
+        float4 a = fog_volume[corner[i] * d + uz], b = fog_volume[corner[i] * d + uz1];
+        v[i] = a + (b - a) * tz;
+    }
+    float4 top = v[0] + (v[1] - v[0]) * tx;
+    float4 bottom = v[2] + (v[3] - v[2]) * tx;
+    return top + (bottom - top) * ty;
+}
+
+// FogVolume::sample: the light in front of world and what reaches it.
+float4 fog_sample(float3 world) {
+    float4 q = float4(world, 1.0);
+    float x = dot(view_proj[0], q), y = dot(view_proj[1], q), w = dot(view_proj[3], q);
+    w = abs(w) > 1e-6 ? w : 1e-6;
+    float fx = (x / w * 0.5 + 0.5) * fog_cols - 0.5;
+    float fy = (0.5 - y / w * 0.5) * fog_rows - 0.5;
+    float fz = sqrt(clamp(dot(world - eye, fog_forward) / fog_far, 0.0, 1.0)) * fog_slices;
+    return fog_texel(fx, fy, fz);
+}
+
+// fog.rs's sky_part: the sky's light the fog scatters looking along dir.
+float3 fog_sky_part(float3 dir) {
+    return sky_irradiance(dir) * sky_reflect * fog_albedo;
+}
+
+// fog.rs's fogged: a surface's light seen through the fog from `from`, dist away along dir.
+float3 fogged(float3 color, float3 haze, float3 from, float3 world, float dist, float3 dir) {
+    if (fog_far <= 0.0) {
+        float fog = 1.0 - exp(-fog_optical_depth(from, world, dist));
+        return lerp(color, haze, fog);
+    }
+    float4 f = fog_sample(world);
+    float depth = dot(world - eye, fog_forward);
+    float beyond = 1.0;
+    if (depth > fog_far) {
+        float3 edge = from + (world - from) * (fog_far / depth);
+        float rest = fog_optical_depth(from, world, dist) - fog_optical_depth(from, edge, dist * (fog_far / depth));
+        beyond = exp(-max(rest, 0.0));
+    }
+    return color * (f.a * beyond) + fog_sky_part(dir) * (1.0 - f.a) + haze * (f.a * (1.0 - beyond)) + f.rgb;
+}
+
 // ---- shading.rs ----
 
 // A pixel's surface (shading.rs's Surf4): what its material and maps make of it.
@@ -875,8 +1089,7 @@ float3 shade(float3 world, float3 normal, Material m, Surf s, float mask) {
     color = color + reflected * (occluded * (horizon_fade * horizon_fade)) + s.glow;
 
     color = aerial(color, -v, dist);
-    float fog = 1.0 - exp(-dist * fog_density);
-    return lerp(color, haze_color(-v), fog);
+    return fogged(color, haze_color(-v), world + to_eye, world, dist, -v);
 }
 
 // ---- surface.rs's textured4: the finish maps ----
@@ -1309,7 +1522,14 @@ float4 vs_full(uint id : SV_VertexID) : SV_Position {
 float4 ps_sky(float4 pos : SV_Position) : SV_Target {
     float ndc_x = 2.0 * (pos.x - origin.x) / width - 1.0;
     float ndc_y = 1.0 - 2.0 * (pos.y - origin.y) / height;
-    return float4(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y)) * pre_exposure, 1.0);
+    float3 dir = normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y);
+    float3 c = sky_color(dir);
+    if (fog_far > 0.0) {
+        // The fog of the whole light volume in front of the sky (sky.rs's fill_background).
+        float4 f = fog_texel((ndc_x * 0.5 + 0.5) * fog_cols - 0.5, (0.5 - ndc_y * 0.5) * fog_rows - 0.5, fog_slices);
+        c = c * f.a + fog_sky_part(dir) * (1.0 - f.a) + f.rgb;
+    }
+    return float4(c * pre_exposure, 1.0);
 }
 
 // ---- post.rs: FXAA on the 8-bit picture, channels 0..255 ----

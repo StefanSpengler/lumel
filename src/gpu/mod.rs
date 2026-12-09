@@ -12,7 +12,8 @@
 //!    frame constants; a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`).
 //!    With the prepass on, first their depth alone and the sun's shadow mask
-//!    (`shadow_mask.rs`); when a view wants them, the lit pass also writes
+//!    (`shadow_mask.rs`); before them, when the fog scatters light, its
+//!    light volume (`fog.rs`); when a view wants them, the lit pass also writes
 //!    each pixel's normal, roughness and motion (`gbuffer.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
 //!    then the see-through objects, one draw per object and side, blended over the light,
@@ -138,6 +139,8 @@
 //! - `ui_shapes.rs`: GpuShapes: the UI's rounded boxes, rings, shadows,
 //!   gradients and images (vs_ui_shape/ps_ui_shape, t28-t32), and group saves
 //!   and restores: `ui::shape`'s whole-number maths, to the bit
+//! - `fog.rs`: GpuFog: the fog's light volume (`cs_fog_light`, `cs_fog_sum`,
+//!   t74/t75, u7), built per pane after the sun's zones
 //! - `atmosphere.rs`: GpuSky: the physical sky's constants (b10), the CPU's
 //!   transmittance and multiple-scattering tables (t71, t72) and the
 //!   sky-view table cs_sky_view marches when its inputs change (t70, u2)
@@ -164,6 +167,7 @@ pub(crate) mod bloom;
 pub(crate) mod constants;
 pub(crate) mod cull;
 pub(crate) mod culling;
+pub(crate) mod fog;
 mod foundations;
 pub(crate) mod gbuffer;
 pub(crate) mod instances;
@@ -266,6 +270,8 @@ pub struct GpuRenderer {
     found: foundations::Foundations,
     /// The physical sky's constants and tables (`atmosphere.rs`).
     sky: atmosphere::GpuSky,
+    /// The fog's light volume, made the first time a view builds one (`fog.rs`).
+    fog: Option<fog::GpuFog>,
 }
 
 impl GpuRenderer {
@@ -333,6 +339,7 @@ impl GpuRenderer {
             particles: None,
             found: Default::default(),
             sky: atmosphere::GpuSky::new(&device)?,
+            fog: None,
             pipe,
             adapter,
             software,
@@ -590,7 +597,11 @@ impl GpuRenderer {
         if let Some(sun) = sun {
             self.ctx.ps_constant_buffers(sun_shadows::CONSTANTS_SLOT, &[&sun.constants]);
         }
-        // 2a. The depth prepass and the sun's shadow mask (`shadow_mask.rs`).
+        // 2a. The fog's light volume, lit by the zones just drawn and the lamps (`fog.rs`).
+        if constants::fog_volume_on(&scene.env, camera, view) {
+            self.build_fog(&scene.env, (w as usize, h as usize))?;
+        }
+        // 2b. The depth prepass and the sun's shadow mask (`shadow_mask.rs`).
         if prepass {
             self.prepass(masked, [x, y, w, h])?;
         }
