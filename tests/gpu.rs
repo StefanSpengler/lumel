@@ -259,6 +259,34 @@ fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
     assert!(missing.pixels() == cpu.pixels(), "the CPU draws it as missing");
 }
 
+#[test]
+fn finish_maps_past_the_cards_arrays_are_left_out_on_both() {
+    // The 17th size, leaning and dark, as every map of the near box: left out on both renderers.
+    let (mut scene, camera) = close_up();
+    scene.textures = (1..=16).map(|w| flat_image(w, 4, [40, 200, 40])).collect();
+    scene.textures.push(flat_image(17, 4, [218, 128, 30]));
+    let near = scene.objects.iter().position(|o| &*o.name == "near box").unwrap();
+    let plain = scene.objects[near].material.clone();
+    scene.objects[near].material = plain.clone().with(|f| {
+        (f.maps.normal, f.maps.occlusion, f.maps.metal_rough, f.maps.emissive) =
+            (Some(16), Some(16), Some(16), Some(16));
+        f.emissive = Vec3::ONE;
+    });
+    let s = settings(View::Lit, false);
+    let mut gpu = open(s, false);
+    gpu.render(&scene, &camera, TIME).unwrap();
+    let mut cpu = Renderer::with_settings(W, H, s);
+    cpu.render(&scene, &camera, TIME);
+    let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
+    let (most, mean) = allowed(false);
+    assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{d:?}");
+    // The same as without the maps (the emissive color alone glows, as with an unreadable map).
+    scene.objects[near].material = plain.with(|f| f.emissive = Vec3::ONE);
+    let mut without = Renderer::with_settings(W, H, s);
+    without.render(&scene, &camera, TIME);
+    assert!(without.pixels() == cpu.pixels(), "the CPU leaves the maps out");
+}
+
 /// A spot whose shadow a lighter caster (a see-through textured pane)
 /// makes, beside the glass scene.
 const SPOT_PANE: &str = "lumel scene 1\nobject lamp\n  at 0 4 0\n  light spot\n  light-shadows on\n  \
@@ -355,9 +383,18 @@ fn check_materials(software: bool) {
     let dir = std::path::Path::new("scenes");
     let mut scene = file.build(dir).unwrap();
     let normal = scene.objects.iter().find_map(|o| o.material.finish().maps.normal);
-    assert!(normal.is_some(), "the brick wall's normal map");
+    let bricks = scene.objects.iter().find_map(|o| match o.material.pattern {
+        Pattern::Texture(t) => Some(t.index),
+        _ => None,
+    });
+    assert!(normal.is_some() && bricks.is_some(), "the brick wall's image and normal map");
     let cube = scene.add_mesh(Mesh::from_obj(UV_CUBE).unwrap().fit(1.0));
-    let mapped = Material::matte(Vec3::new(0.8, 0.5, 0.3)).with(|f| (f.roughness, f.maps.normal) = (0.4, normal));
+    // The bricks' bytes also as its occlusion, metal/rough and emissive maps.
+    let mapped = Material::matte(Vec3::new(0.8, 0.5, 0.3)).with(|f| {
+        (f.metallic, f.roughness, f.maps.normal) = (1.0, 0.6, normal);
+        (f.maps.occlusion, f.maps.metal_rough, f.maps.emissive) = (bricks, bricks, bricks);
+        (f.emissive, f.emissive_brightness) = (Vec3::new(1.0, 0.6, 0.2), 0.5);
+    });
     scene.add(
         Object::new(cube, mapped).named("uv mapped").at(0.0, 2.0, -2.5).scaled(1.2, 1.2, 1.2).spinning(0.3, 0.7, 0.0),
     );

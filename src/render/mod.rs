@@ -593,16 +593,22 @@ impl Renderer {
 
 /// Each object's [`surface::Surface`] at `time` if it shows an image (or the
 /// missing-image checker); empty when none does, so plain scenes pay nothing.
-/// An image the card has no array for draws as missing here too ([`sample::arrays`]).
+/// An image the card has no array for draws as missing here too, and such a
+/// finish map is left out, as on the card ([`sample::arrays`]).
 fn surfaces<'a>(scene: &'a Scene, time: f32) -> Vec<Option<surface::Surface<'a>>> {
     if !scene.objects.iter().any(|o| o.material.is_textured()) {
         return Vec::new();
     }
     let (places, _) = sample::arrays(scene.textures.iter().map(|t| &**t));
+    let placed = |i: Option<u32>| i.is_some_and(|i| places.get(i as usize).is_some_and(Option::is_some));
     let surface = |o: &'a Object| {
         let mut s = surface::Surface::new(o, &scene.textures, scene.mesh(o.mesh).has_uvs(), time);
         if let Pattern::Texture(t) = o.material.pattern {
-            s.texture = s.texture.filter(|_| places.get(t.index as usize).is_some_and(Option::is_some));
+            s.texture = s.texture.filter(|_| placed(Some(t.index)));
+        }
+        let m = o.material.finish().maps;
+        for (map, index) in s.maps.iter_mut().zip([m.normal, m.occlusion, m.metal_rough, m.emissive]) {
+            *map = map.filter(|_| placed(index));
         }
         s
     };
