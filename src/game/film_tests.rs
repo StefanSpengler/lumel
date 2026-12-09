@@ -30,7 +30,7 @@ fn scene(camera: &str) -> String {
 const FILM: &str = "  exposure -1.5\n  tonemap neutral\n  white-balance 3200\n  tint -10\n  auto-exposure on\n  \
                     exposure-min 8\n  exposure-max 10\n  adapt-up 2\n  adapt-down 4\n  meter-target 0.25\n  \
                     bloom 0.2\n  bloom-radius 0.5\n  cdl-slope 1.1 1 0.9\n  contrast 1.2\n  lift 0 0 0.02\n  \
-                    shadows-tint 0.9 1 1.1\n  split-balance 20\n  saturation 1.3\n";
+                    shadows-tint 0.9 1 1.1\n  split-balance 20\n  saturation 1.3\n  dither 2\n";
 
 #[test]
 fn film_lines_reach_the_camera_the_frame_draws_with() {
@@ -53,6 +53,7 @@ fn film_lines_reach_the_camera_the_frame_draws_with() {
             saturation: 1.3,
             ..Grade::default()
         },
+        dither: 2.0,
     };
     assert_eq!(game.view(&player).film, want, "a min above the default max still goes in");
     let (plain, player) = start(&scene(""));

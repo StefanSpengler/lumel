@@ -429,7 +429,7 @@ pub const OBJECT: Section = Section {
              far, viewport, show, order, hide, exposure, tonemap, white-balance, tint, auto-exposure, \
              exposure-min, exposure-max, adapt-up, adapt-down, meter-target, bloom, bloom-radius, cdl-slope, \
              cdl-offset, cdl-power, contrast, lift, gamma, gain, shadows-tint, midtones-tint, highlights-tint, \
-             shadows-end, highlights-start, split-shadows, split-highlights, split-balance, saturation; values as \
+             shadows-end, highlights-start, split-shadows, split-highlights, split-balance, saturation, dither; values as \
              its camera line takes them); repeatable",
             "set camera follow fov 40 0.5",
         ),

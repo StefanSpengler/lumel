@@ -47,7 +47,8 @@ pub struct ToneConstants {
     glow_size: [u32; 2],
     /// 1: the grade's table (t35) is read.
     grade: u32,
-    pad2: f32,
+    /// Film::dither.
+    dither: f32,
 }
 
 impl ToneConstants {
@@ -73,7 +74,7 @@ impl ToneConstants {
             shift: meter::window_stops(film) - film.pre_stops(),
             glow_size: glow.map_or([0, 0], |(w, h)| [w, h]),
             grade: !film.grade.is_none() as u32,
-            pad2: 0.0,
+            dither: film.dither,
         }
     }
 }

@@ -87,6 +87,9 @@ pub struct Film {
     pub bloom_radius: f32,
     /// The colour grade between the matrix and the curve (`grade`); the default is none.
     pub grade: Grade,
+    /// Levels (of 255) of triangle noise added before rounding to 8 bits, 0 to 4; 0 (the default) is none.
+    /// Off by default: FXAA reads the 8-bit picture after it and would smooth some of the noise.
+    pub dither: f32,
 }
 
 /// White balance that changes nothing.
@@ -103,6 +106,7 @@ impl Default for Film {
             bloom: 0.04,
             bloom_radius: 0.75,
             grade: Grade::default(),
+            dither: 0.0,
         }
     }
 }

@@ -1254,7 +1254,7 @@ cbuffer Tone : register(b3) {
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
     float ev_min;          float ev_max;     float step_up;     float step_down;
     float log_target;      int meter_window; float tone_bloom;  int meter_shift;  // meter.rs's window_stops, and it less Film::pre_stops
-    uint2 glow_size;       uint tone_grade;  float tone_pad2;  // tone_bloom above 0: the glow (t34) of this size is mixed in; tone_grade 1: the grade's table (t35)
+    uint2 glow_size;       uint tone_grade;  float tone_dither;  // tone_bloom above 0: the glow (t34) of this size is mixed in; tone_grade 1: the grade's table (t35); tone_dither: Film::dither
 };
 
 Buffer<float> exposure_state : register(t25);
@@ -1445,6 +1445,18 @@ float3 grade_read(float3 c) {
     return o;
 }
 
+// tone.rs's ign and triangle.
+float tone_ign(int x, int y) {
+    precise float f = 0.06711056 * (float)x + 0.00583715 * (float)y;
+    f = f - floor(f);
+    precise float g = 52.9829189 * f;
+    return g - floor(g);
+}
+
+float tone_triangle(float u) {
+    return u < 0.5 ? sqrt(2.0 * u) - 1.0 : 1.0 - sqrt(2.0 - 2.0 * u);
+}
+
 float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     precise float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
     [branch] if (tone_bloom > 0.0) {
@@ -1474,7 +1486,18 @@ float4 ps_tone(float4 pos : SV_Position) : SV_Target {
         a = saturate(m);
     }
     a = saturate(a); // NaN to 0, as the CPU's table does
-    return float4(a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055, 1.0);
+    float3 s = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+    [branch] if (tone_dither > 0.0) {
+        // tone.rs's dither4: triangle noise from the pixel's place in the view,
+        // fewer levels near black and white; the target rounds to the nearest level.
+        int2 p = int2(pos.xy - origin);
+        float n = tone_triangle(tone_ign(p.x, p.y));
+        precise float3 level = s * 255.0;
+        precise float3 amp = min(min(tone_dither, level), 255.0 - level);
+        precise float3 dithered = (level + n * amp) * (1.0 / 255.0);
+        s = dithered;
+    }
+    return float4(s, 1.0);
 }
 
 // meter.rs's bin_moved: the exponent and top two mantissa bits of the

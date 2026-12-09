@@ -190,6 +190,29 @@ fn grid(columns: usize, rows: usize) -> Vec<Pane> {
 }
 
 #[test]
+fn dither_matches_the_cpu_on_both_cards() {
+    // The same noise in the same pixels: CPU and card within the usual
+    // tolerance, most pixels moved off the plain picture by a level or two.
+    let scene = World::Demo.build(None);
+    let film = |dither: f32| Film { dither, ..Film::default() };
+    let mut plain = Renderer::with_settings(W, H, settings());
+    plain.render(&scene, &camera(film(0.0)), 1.0);
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    cpu.render(&scene, &camera(film(2.0)), 1.0);
+    let moved = compare(plain.pixels(), cpu.pixels(), W, 0).different;
+    assert!(moved > W * H / 3 && compare(plain.pixels(), cpu.pixels(), W, 2).different < W * H / 50, "{moved}");
+    for software in [false, true] {
+        let mut gpu = open(software);
+        gpu.render(&scene, &camera(film(2.0)), 1.0).expect("the frame draws");
+        let card = gpu.pixels().unwrap();
+        close(cpu.pixels(), &card, &format!("{} dither 2", gpu.adapter()));
+        // The noise itself lines up: far fewer pixels differ than between dithered and plain.
+        let off = compare(cpu.pixels(), &card, W, 0).different;
+        assert!(off < moved / 4, "{}: {off} of {moved}", gpu.adapter());
+    }
+}
+
+#[test]
 fn each_pane_glows_from_its_own_corner() {
     // Bloom at full strength in a 3x2 grid over a full view: a glow read
     // from the wrong place in the window's light would move by a pane.

@@ -1,9 +1,11 @@
 //! The tone map pass. The pixel pass leaves light in the scene buffer as
 //! halves (`half`); this pass turns each pixel into a display color: the
 //! film's matrix (white balance and exposure, `film`), times 2^ev of auto
-//! exposure if on (`meter`), then the curve, then sRGB, 8 bits; with bloom
-//! on, the glow (`bloom`) is mixed into the light before all that. FXAA
-//! (`post`) reads what it writes. The card does the same in `ps_tone`.
+//! exposure if on (`meter`), the grade's table if any (`grade`), then the
+//! curve, then sRGB, 8 bits, dithered (the film's `dither`: a fixed
+//! per-pixel pattern of triangle noise, so smooth skies and dark fog don't
+//! band); with bloom on, the glow (`bloom`) is mixed into the light before
+//! all that. FXAA (`post`) reads what it writes. The card does the same in `ps_tone`.
 
 use super::bloom::{Bloom, GlowRow};
 use super::curves::{aces4, agx4, neutral4};
@@ -25,6 +27,8 @@ pub struct Look {
     pub scale: f32,
     pub grade: Option<Arc<Lut>>,
     pub curve: Curve,
+    /// Levels of noise before rounding to 8 bits (0: none).
+    pub dither: f32,
 }
 
 impl Look {
@@ -32,7 +36,7 @@ impl Look {
     /// it is on, without its grade (the renderer puts in the table: [`Luts`](super::grade::Luts)).
     pub fn new(film: &Film, ev: Option<f32>) -> Look {
         let matrix = film.matrix_after(film.pre_stops());
-        Look { matrix, scale: ev.map_or(1.0, f32::exp2), grade: None, curve: film.curve }
+        Look { matrix, scale: ev.map_or(1.0, f32::exp2), grade: None, curve: film.curve, dither: film.dither }
     }
 }
 
@@ -48,40 +52,25 @@ pub fn tone_map(
 ) {
     assert!(hdr.len() == width * height && out.len() == hdr.len(), "tone map buffers have the wrong size");
     let chunks: Vec<_> = row_chunks(out, width, rows_per_band(height, threads)).collect();
-    if let Some((bloom, strength)) = glow {
-        let keep = F4::splat(1.0 - strength);
-        let strength = F4::splat(strength);
-        parallel::run_each(chunks, threads, |(y0, out)| {
-            let mut row = GlowRow::default();
-            for (i, out) in out.chunks_exact_mut(width).enumerate() {
-                let y = y0 + i;
-                bloom.row(y, &mut row);
-                let src = &hdr[y * width..(y + 1) * width];
-                for (q, o) in out.chunks_mut(4).enumerate() {
-                    let n = o.len();
-                    let at = |k: usize| src[q * 4 + k.min(n - 1)];
-                    let light = gather(&[at(0), at(1), at(2), at(3)]);
-                    // As ps_tone: light * (1 - bloom) + glow * bloom.
-                    let mixed = light * keep + row.quad(q) * strength;
-                    o.copy_from_slice(&encode4(mixed, look)[..n]);
-                }
-            }
-        });
-        return;
-    }
     parallel::run_each(chunks, threads, |(y0, out)| {
-        let src = &hdr[y0 * width..y0 * width + out.len()];
-        let mut quads = out.chunks_exact_mut(4);
-        let mut from = src.chunks_exact(4);
-        for (o, s) in (&mut quads).zip(&mut from) {
-            o.copy_from_slice(&encode4(gather(s), look));
-        }
-        let (o, s) = (quads.into_remainder(), from.remainder());
-        if !s.is_empty() {
-            let mut four = [s[0]; 4];
-            four[..s.len()].copy_from_slice(s);
-            let pixels = encode4(gather(&four), look);
-            o.copy_from_slice(&pixels[..s.len()]);
+        let mut row = GlowRow::default();
+        for (i, out) in out.chunks_exact_mut(width).enumerate() {
+            let y = y0 + i;
+            if let Some((bloom, _)) = glow {
+                bloom.row(y, &mut row);
+            }
+            let src = &hdr[y * width..(y + 1) * width];
+            for (q, o) in out.chunks_mut(4).enumerate() {
+                let n = o.len();
+                let at = |k: usize| src[q * 4 + k.min(n - 1)];
+                let light = gather(&[at(0), at(1), at(2), at(3)]);
+                let mixed = match glow {
+                    // As ps_tone: light * (1 - bloom) + glow * bloom.
+                    Some((_, s)) => light * F4::splat(1.0 - s) + row.quad(q) * F4::splat(s),
+                    None => light,
+                };
+                o.copy_from_slice(&encode4_at(mixed, look, (q * 4, y))[..n]);
+            }
         }
     });
 }
@@ -91,8 +80,25 @@ fn gather(p: &[u64]) -> Vec3x4 {
     Vec3x4 { x: F4::new(c.map(|c| c[0])), y: F4::new(c.map(|c| c[1])), z: F4::new(c.map(|c| c[2])) }
 }
 
-/// Linear light to four `0x00RRGGBB` pixels.
+/// Linear light to four `0x00RRGGBB` pixels, not dithered.
+#[cfg(test)]
 pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
+    quantize4(curve4(c, look))
+}
+
+/// [`encode4`] for the four pixels from `(x, y)` to the right: dithered
+/// with the film's `dither` if above 0.
+pub fn encode4_at(c: Vec3x4, look: &Look, (x, y): (usize, usize)) -> [u32; 4] {
+    let c = curve4(c, look);
+    if look.dither > 0.0 {
+        dither4(c, look.dither, (x, y))
+    } else {
+        quantize4(c)
+    }
+}
+
+/// Linear light through the matrix, the scale, the grade and the curve: display light, 0 to 1.
+fn curve4(c: Vec3x4, look: &Look) -> Vec3x4 {
     let c = match &look.matrix {
         Some(m) => {
             let row = |r: &[f32; 3]| c.x * F4::splat(r[0]) + c.y * F4::splat(r[1]) + c.z * F4::splat(r[2]);
@@ -109,7 +115,7 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
         }
         None => c,
     };
-    let c = match look.curve {
+    match look.curve {
         Curve::Neutral => neutral4(c),
         Curve::Agx => agx4(c),
         Curve::Aces => Vec3x4 { x: aces4(c.x), y: aces4(c.y), z: aces4(c.z) },
@@ -117,11 +123,69 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
             let clamp = |v: F4| v.max(F4::splat(0.0)).min(F4::splat(1.0));
             Vec3x4 { x: clamp(c.x), y: clamp(c.y), z: clamp(c.z) }
         }
-    };
+    }
+}
+
+/// Display light to 8-bit sRGB, the nearest level (a table).
+fn quantize4(c: Vec3x4) -> [u32; 4] {
     let lut = srgb_lut();
     let channel = |v: F4| (v * F4::splat((LUT_SIZE - 1) as f32)).to_index().map(|i| lut[i] as u32);
     let (r, g, b) = (channel(c.x), channel(c.y), channel(c.z));
     std::array::from_fn(|i| (r[i] << 16) | (g[i] << 8) | b[i])
+}
+
+/// Interleaved gradient noise (Jimenez 2014) at pixel `(x, y)`: 0 to 1, a
+/// fixed pattern with little low-frequency content. `ps_tone` runs the same sums.
+#[allow(clippy::excessive_precision)]
+#[inline(always)]
+pub fn ign(x: usize, y: usize) -> f32 {
+    let f = 0.067_110_56f32 * x as f32 + 0.005_837_15f32 * y as f32;
+    let f = f - f.floor();
+    let g = 52.982_918_9f32 * f;
+    g - g.floor()
+}
+
+/// Even 0..1 to -1..1 spread as a triangle (its inverse distribution): the
+/// noise that hides banding without the level-dependent pumping of even noise.
+#[inline(always)]
+pub fn triangle(u: f32) -> f32 {
+    if u < 0.5 {
+        (2.0 * u).sqrt() - 1.0
+    } else {
+        1.0 - (2.0 - 2.0 * u).sqrt()
+    }
+}
+
+/// [`quantize4`] with `amount` levels of triangle noise added before
+/// rounding, fewer near black and white so they stay exact.
+fn dither4(c: Vec3x4, amount: f32, (x, y): (usize, usize)) -> [u32; 4] {
+    let table = srgb_floats();
+    let noise: [f32; 4] = std::array::from_fn(|i| triangle(ign(x + i, y)));
+    let channel = |v: F4| {
+        let u = (v * F4::splat((LUT_SIZE - 1) as f32)).to_array();
+        std::array::from_fn::<u32, 4, _>(|i| {
+            // NaN and below 0 to 0, as the table's index does.
+            let u = if u[i] > 0.0 { u[i].min((LUT_SIZE - 1) as f32) } else { 0.0 };
+            let k = (u as usize).min(LUT_SIZE - 2);
+            let s = table[k] + (table[k + 1] - table[k]) * (u - k as f32);
+            let level = s * 255.0;
+            let amp = amount.min(level).min(255.0 - level);
+            (level + noise[i] * amp + 0.5).clamp(0.0, 255.0) as u32
+        })
+    };
+    let (r, g, b) = (channel(c.x), channel(c.y), channel(c.z));
+    std::array::from_fn(|i| (r[i] << 16) | (g[i] << 8) | b[i])
+}
+
+/// sRGB of linear 0..1 at the table's steps, as floats (read between steps).
+fn srgb_floats() -> &'static [f32; LUT_SIZE] {
+    static LUT: OnceLock<[f32; LUT_SIZE]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = i as f64 / (LUT_SIZE - 1) as f64;
+            (if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }) as f32
+        })
+    })
 }
 
 /// Table from linear 0..1 to 8-bit sRGB.
@@ -241,7 +305,7 @@ mod tests {
                 let p = y * w + x;
                 let glow = Vec3x4::splat(row.quad(x / 4).lane(x % 4));
                 let mixed = gather(&[hdr[p]; 4]) * F4::splat(0.5) + glow * F4::splat(0.5);
-                assert_eq!(some[p], encode4(mixed, &look)[0], "({x}, {y})");
+                assert_eq!(some[p], encode4_at(mixed, &look, (x, y))[0], "({x}, {y})");
             }
         }
     }
@@ -259,7 +323,7 @@ mod tests {
             for curve in Curve::ALL {
                 let film = Film { exposure, curve, white_balance: 5200.0, ..Film::default() };
                 assert_ne!(film.pre_stops(), 0, "{exposure}: some pre-exposure");
-                let whole = Look { matrix: film.matrix(), scale: 1.0, grade: None, curve };
+                let whole = Look { matrix: film.matrix(), scale: 1.0, grade: None, curve, dither: 0.0 };
                 for &c in &colors {
                     let stored = gather(&[half::pack4(Vec3x4::splat(c * film.pre_scale()))[0]; 4]);
                     let plain = gather(&[half::pack4(Vec3x4::splat(c))[0]; 4]);
@@ -271,13 +335,50 @@ mod tests {
     }
 
     #[test]
+    fn dither_hides_banding_and_keeps_black_and_white() {
+        let film = |dither: f32| Look::new(&Film { dither, curve: Curve::None, bloom: 0.0, ..Film::default() }, None);
+        let level = |p: u32| (p & 0xff) as f64;
+        // A dark ramp across 256 pixels and 16 rows: each column's mean
+        // follows the light within a tenth of a level; without dither it steps.
+        let (w, h) = (256, 16);
+        let light = |x: usize| 0.002 + x as f32 * 0.00001;
+        let want = |x: usize| {
+            let v = light(x) as f64;
+            255.0 * if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+        };
+        let hdr: Vec<u64> = (0..w * h).map(|i| half::pack4(Vec3x4::splat(Vec3::splat(light(i % w))))[0]).collect();
+        let error = |look: &Look| {
+            let mut out = vec![0; w * h];
+            tone_map(&hdr, &mut out, (w, h), 2, look, None);
+            (0..w)
+                .map(|x| {
+                    let mean = (0..h).map(|y| level(out[y * w + x])).sum::<f64>() / h as f64;
+                    (mean - want(x)).abs()
+                })
+                .fold(0.0, f64::max)
+        };
+        let (plain, dithered) = (error(&film(0.0)), error(&film(1.5)));
+        assert!(plain > 0.4 && dithered < 0.25, "plain {plain}, dithered {dithered}");
+        // Black and white stay exact; dither 0 is the plain table.
+        for (c, want) in [(0.0, 0), (5.0, 255)] {
+            for x in 0..64 {
+                let p = encode4_at(Vec3x4::splat(Vec3::splat(c)), &film(4.0), (x, 3))[0];
+                assert_eq!(p, want << 16 | want << 8 | want, "{c} at {x}");
+            }
+        }
+        let c = Vec3x4::splat(Vec3::new(0.3, 0.02, 0.7));
+        assert_eq!(encode4_at(c, &film(0.0), (5, 9)), encode4(c, &film(0.0)));
+    }
+
+    #[test]
     fn tone_map_matches_one_quad_at_a_time_at_any_thread_count() {
         let (w, h) = (13, 7); // rows that don't split into fours
         let hdr: Vec<u64> = (0..w * h)
             .map(|i| half::pack4(Vec3x4::splat(Vec3::new(i as f32 * 0.03, 0.2, 1.0 / (1.0 + i as f32))))[0])
             .collect();
         let look = Look::new(&Film { exposure: 0.5, white_balance: 4000.0, ..Film::default() }, Some(-0.25));
-        let want: Vec<u32> = hdr.iter().map(|&p| encode4(gather(&[p; 4]), &look)[0]).collect();
+        let want: Vec<u32> =
+            hdr.iter().enumerate().map(|(i, &p)| encode4_at(gather(&[p; 4]), &look, (i % w, i / w))[0]).collect();
         for threads in [1, 3, 8] {
             let mut out = vec![0; w * h];
             tone_map(&hdr, &mut out, (w, h), threads, &look, None);

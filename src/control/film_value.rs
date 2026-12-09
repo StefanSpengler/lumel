@@ -48,6 +48,7 @@ pub enum FilmValue {
     SplitHighlights,
     SplitBalance,
     Saturation,
+    Dither,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -68,7 +69,7 @@ const fn n3(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 3, lo, hi }
 }
 
-const INFO: [Info; 28] = [
+const INFO: [Info; 29] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -275,10 +276,18 @@ const INFO: [Info; 28] = [
         meaning: "colour away from (above 1) or towards gray, last step of the grade, 0 to 2 (default 1)",
         example: "saturation 1.15",
     },
+    Info {
+        name: "dither",
+        shape: n(0.0, 4.0),
+        form: "dither LEVELS",
+        meaning: "noise in a fixed pattern added before rounding to 8 bits, so smooth skies and dark fog don't \
+                  band, 0 to 4 levels of 255 (default 0: off; 1.5 is a good amount); black and white stay exact",
+        example: "dither 1.5",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 28] = [
+    pub const ALL: [FilmValue; 29] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -307,6 +316,7 @@ impl FilmValue {
         FilmValue::SplitHighlights,
         FilmValue::SplitBalance,
         FilmValue::Saturation,
+        FilmValue::Dither,
     ];
 
     fn info(self) -> &'static Info {
@@ -360,6 +370,7 @@ impl FilmValue {
             SplitHighlights => rgb(g.split_highlights),
             SplitBalance => num(g.split_balance),
             Saturation => num(g.saturation),
+            Dither => num(film.dither),
             Exposure => num(film.exposure),
             Tonemap => Value::Name(film.curve.name().into()),
             WhiteBalance => num(film.white_balance),
@@ -404,6 +415,7 @@ impl FilmValue {
                     SplitHighlights => g.split_highlights = rgb,
                     SplitBalance => g.split_balance = v,
                     Saturation => g.saturation = v,
+                    Dither => film.dither = v,
                     Exposure => film.exposure = v,
                     WhiteBalance => film.white_balance = v,
                     Tint => film.tint = v,
@@ -481,6 +493,7 @@ mod tests {
             Value::numbers(&[0.5; 3]),
             Value::numbers(&[0.0]),
             Value::numbers(&[1.0]),
+            Value::numbers(&[0.0]),
         ];
         assert_eq!(got, want);
     }
