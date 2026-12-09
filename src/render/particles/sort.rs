@@ -35,7 +35,7 @@ pub fn far_first(sprites: &[Sprite], keys: &mut Vec<u64>, spare: &mut Vec<u64>) 
         for &k in keys.iter() {
             counts[(k >> shift) as usize & 0xff] += 1;
         }
-        if counts.iter().any(|&c| c == keys.len()) {
+        if counts.contains(&keys.len()) {
             continue; // every key has the same byte here: nothing moves
         }
         let mut at = 0;

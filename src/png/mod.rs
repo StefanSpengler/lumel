@@ -114,9 +114,9 @@ fn crc32(data: &[u8]) -> u32 {
     static TABLES: std::sync::OnceLock<[[u32; 256]; 8]> = std::sync::OnceLock::new();
     let t = TABLES.get_or_init(|| {
         let mut t = [[0u32; 256]; 8];
-        for n in 0..256 {
-            t[0][n] = (0..8).fold(n as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 });
-        }
+        t[0] = std::array::from_fn(|n| {
+            (0..8).fold(n as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 })
+        });
         for k in 1..8 {
             for n in 0..256 {
                 t[k][n] = t[0][(t[k - 1][n] & 0xff) as usize] ^ (t[k - 1][n] >> 8);
