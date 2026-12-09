@@ -37,6 +37,10 @@ pub trait Card {
     fn draws_bounce(&self) -> bool {
         true
     }
+    /// False on Direct3D 11, which draws area lights as the points or spots they are without a size.
+    fn draws_area_lights(&self) -> bool {
+        true
+    }
     /// The graphics API's name, for warnings about what it leaves out.
     fn api_name(&self) -> &'static str {
         "Direct3D 11"
@@ -63,11 +67,21 @@ pub fn bounce_warning(card: &(impl Card + ?Sized), scene: &crate::scene::Scene) 
         .then(|| format!("warning: {} draws no bounce light; the shade gets only the sky's light", card.api_name()))
 }
 
+/// The warning for a `scene` with lights that have a size, if `card` draws them as points;
+/// callers say it once.
+pub fn area_light_warning(card: &(impl Card + ?Sized), scene: &crate::scene::Scene) -> Option<String> {
+    let sized = scene.lights.iter().any(|l| crate::render::area::Area::of(l, crate::math::Vec3::UP).is_some());
+    (!card.draws_area_lights() && sized).then(|| format!("warning: {} draws area lights as points", card.api_name()))
+}
+
 macro_rules! card {
     ($t:ty, $dof:expr) => {
         impl Card for $t {
             fn draws_depth_of_field(&self) -> bool {
                 $dof
+            }
+            fn draws_area_lights(&self) -> bool {
+                $dof // the one card that draws no depth of field is the one that draws no area lights
             }
             fn settings(&self) -> &RenderSettings {
                 &self.settings

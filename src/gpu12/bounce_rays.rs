@@ -116,7 +116,13 @@ impl D3d12Renderer {
         card.sync_scene(device, (frames, ring, d), scene)?;
         card.outputs(device, d, frames, total)?;
         let dirs: Vec<[f32; 4]> = self.bounce.probes.directions().iter().map(|v| [v.x, v.y, v.z, 0.0]).collect();
-        let lamps: Vec<[[f32; 4]; 4]> = placed_lamps(scene, time).iter().map(crate::gpu::lights::rows).collect();
+        // Four rows a lamp (the bounce light sees an area light as the point it is at its centre).
+        let lamps: Vec<[[f32; 4]; 4]> = (placed_lamps(scene, time).iter())
+            .map(|l| {
+                let r = crate::gpu::lights::rows(l);
+                [r[0], r[1], r[2], r[3]]
+            })
+            .collect();
         for (view, rows, n) in
             [(card.dirs, super::as_bytes(&dirs), dirs.len()), (card.lamps, super::as_bytes(&lamps), lamps.len() * 4)]
         {

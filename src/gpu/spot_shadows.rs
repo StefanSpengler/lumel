@@ -92,7 +92,7 @@ impl GpuSpotShadows {
         let mut stale = Vec::new();
         for (t, tile) in tiles.iter().enumerate() {
             c.light_vp[t] = flat(&tile.light_vp);
-            c.texel[t][..3].copy_from_slice(&[tile.texel, tile.near, tile.far]);
+            c.texel[t][0] = tile.texel; // Direct3D 11 draws area lights as points: no soft shadow, no near and far
             if self.drawn[t] != tile.key {
                 self.drawn[t].clone_from(&tile.key);
                 stale.push(t);

@@ -25,6 +25,9 @@ fn cases() -> Vec<(String, String, &'static str)> {
     for path in &files {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let p = path.to_str().unwrap();
+        if name == "area.scene" {
+            continue; // Direct3D 11 draws its area lights as points: `tests/area_lights.rs` compares it with the processor
+        }
         if name.ends_with(".scene") {
             out.push((name, format!("shot {{OUT}} --scene {p} --size {SIZE}"), "shot"));
         } else if name.ends_with("-run.txt") {

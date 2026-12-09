@@ -56,7 +56,7 @@ pub fn scenes() -> Vec<(String, Scene, Camera)> {
         sky.env.sun_color = crate::math::Vec3::splat(1.6) * height.clamp(0.0, 1.0);
         out.push((format!("physical sky {height}"), sky, World::Demo.default_camera()));
     }
-    for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows", "area"] {
+    for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows"] {
         let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
         assert!(problems.is_empty(), "{name}: {problems:?}");
         let mut scene = file.build(std::path::Path::new("scenes")).unwrap();

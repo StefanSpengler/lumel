@@ -109,7 +109,7 @@ mod ui_shapes;
 pub mod usage;
 mod views;
 
-pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
+pub use card::{area_light_warning, bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};

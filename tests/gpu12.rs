@@ -57,7 +57,7 @@ fn scenes() -> Vec<(String, Scene, Camera)> {
         sky.env.sun_color = lumel::math::Vec3::splat(1.6) * height.clamp(0.0, 1.0);
         out.push((format!("physical sky {height}"), sky, World::Demo.default_camera()));
     }
-    for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows", "fog", "area"] {
+    for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows", "fog"] {
         let (file, problems) = lumel::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
         assert!(problems.is_empty(), "{name}: {problems:?}");
         out.push((name.into(), file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera()));

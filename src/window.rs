@@ -252,6 +252,7 @@ fn run_on(
     let mut said_no_fog = false;
     // Nor bounce light (Vulkan): said once too.
     let mut said_no_bounce = false;
+    let mut said_no_area = false;
     let mut cpu =
         (cli.backend() == Backend::Cpu).then(|| Renderer::with_settings(width.max(1), height.max(1), settings));
 
@@ -614,6 +615,10 @@ fn run_on(
                 if let (Some(w), false) = (lumel::gpu12::bounce_warning(&*gpu, scene), said_no_bounce) {
                     eprintln!("{w}");
                     said_no_bounce = true;
+                }
+                if let (Some(w), false) = (lumel::gpu12::area_light_warning(&*gpu, scene), said_no_area) {
+                    eprintln!("{w}");
+                    said_no_area = true;
                 }
                 let triangles = gpu.render_panes(scene, &panes, time)?.triangles;
                 if gpu.draws_ui() {

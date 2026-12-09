@@ -74,7 +74,9 @@ impl GpuLights {
             return Ok(());
         }
         self.bytes.clear();
-        self.bytes.extend(grid.lamps.iter().flat_map(|l| rows(l).into_iter().flatten().map(f32::to_bits)));
+        // Direct3D 11 draws every area light as the point or spot it is without a size.
+        let plain = |l: &Lamp| rows(&Lamp { area: None, ..*l });
+        self.bytes.extend(grid.lamps.iter().flat_map(|l| plain(l).into_iter().flatten().map(f32::to_bits)));
         write(ctx, &self.lamps.0, &self.bytes)?;
         self.bytes.clear();
         self.bytes.extend(grid.cells.iter().flatten().copied());
