@@ -215,7 +215,7 @@ impl<'a> Emit<'a> {
         let live_svg = node.live_file.as_deref().filter(|f| super::build::is_svg(f));
         let (picture, fit, slice) = match (&node.vector, live_svg) {
             (Some((key, icon)), _) => {
-                let placed = ui.images.place(&format!("{key}@{w}x{h}"), || {
+                let placed = ui.images.place_drawn(&format!("{key}@{w}x{h}"), || {
                     (w > 0 && h > 0).then(|| (w, h, super::svg::draw(icon, w, h)))
                 });
                 (placed, super::look::Fit::Stretch, [0.0; 4])
@@ -223,7 +223,7 @@ impl<'a> Emit<'a> {
             (None, Some(file)) => {
                 // A live icon: read and drawn once per file and size.
                 let full = node.file_dir.as_ref().map_or(file.into(), |d| d.join(file));
-                let placed = ui.images.place(&format!("{}@{w}x{h}", full.to_string_lossy()), || {
+                let placed = ui.images.place_drawn(&format!("{}@{w}x{h}", full.to_string_lossy()), || {
                     let text = crate::assets::read_to_string(&full).ok()?;
                     let icon = super::svg::read(&text).ok()?;
                     (w > 0 && h > 0).then(|| (w, h, super::svg::draw(&icon, w, h)))
@@ -234,7 +234,7 @@ impl<'a> Emit<'a> {
                 let live = || {
                     let file = node.live_file.as_deref().filter(|f| !f.is_empty())?;
                     let full = node.file_dir.as_ref().map_or(file.into(), |d| d.join(file));
-                    ui.images.place(&full.to_string_lossy(), || images::read_png(&full))
+                    ui.images.place_drawn(&full.to_string_lossy(), || images::read_png(&full))
                 };
                 (node.picture.or_else(live), node.look.fit, node.look.slice)
             }

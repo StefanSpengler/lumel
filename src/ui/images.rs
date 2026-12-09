@@ -22,6 +22,11 @@ fn next_version() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Rows the atlas may reach before the pictures drawn at a size (icons) are
+/// let go and drawn again as frames ask (16 MB): each new size of a window
+/// or an animated element is a new icon, so without this it grows forever.
+pub const MOST_ROWS: u32 = 2048;
+
 #[derive(Default)]
 struct Inner {
     atlas: Atlas,
@@ -30,6 +35,12 @@ struct Inner {
     placed: HashMap<String, [u32; 4]>,
     /// The atlas as frames see it, made again after a change.
     shared: Option<Arc<Atlas>>,
+    /// Keys placed by [`Images::place_drawn`]: let go when the atlas is too tall.
+    drawn: Vec<String>,
+    /// The shelf where the first drawn picture went (what stays when they go).
+    kept_shelf: (u32, u32, u32),
+    /// The atlas passed [`MOST_ROWS`]: the next frame's first drawn picture starts over.
+    start_over: bool,
 }
 
 /// Every picture the UI draws, by key (a file's path, or an icon at a size).
@@ -94,9 +105,53 @@ impl Images {
         Some(at)
     }
 
+    /// [`Images::place`] for a picture a frame draws at its size (an icon, a
+    /// live image), placed again whenever asked. Once the atlas passes
+    /// [`MOST_ROWS`], the next frame starts these over (frames hold the atlas
+    /// they were made with, so none sees a picture move under it); pictures
+    /// placed with [`Images::place`] before the first of these stay.
+    pub fn place_drawn(
+        &self,
+        key: &str,
+        make: impl FnOnce() -> Option<(u32, u32, Vec<[u8; 4]>)>,
+    ) -> Option<[u32; 4]> {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if std::mem::take(&mut inner.start_over) {
+                let inner = &mut *inner;
+                for key in inner.drawn.drain(..) {
+                    inner.placed.remove(&key);
+                }
+                inner.shelf = inner.kept_shelf;
+                let (top, tall, _) = inner.shelf;
+                let height = if top + tall == 0 { 0 } else { (top + tall).next_power_of_two().max(64) };
+                inner.atlas.height = height;
+                inner.atlas.pixels.truncate((WIDTH * height) as usize);
+                inner.atlas.pixels.shrink_to_fit();
+                inner.atlas.version = next_version();
+                inner.shared = None;
+            }
+            if inner.placed.contains_key(key) {
+                return inner.placed.get(key).copied();
+            }
+            if inner.drawn.is_empty() {
+                inner.kept_shelf = inner.shelf;
+            }
+        }
+        let at = self.place(key, make);
+        if at.is_some() {
+            // New (it wasn't placed above); one that can't be made is not kept.
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).drawn.push(key.to_string());
+        }
+        at
+    }
+
     /// The atlas as it is now.
     pub fn atlas(&self) -> Arc<Atlas> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.atlas.height > MOST_ROWS {
+            inner.start_over = true;
+        }
         if inner.shared.is_none() {
             inner.shared = Some(Arc::new(inner.atlas.clone()));
         }
@@ -177,6 +232,24 @@ pub fn maps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_at_ever_new_sizes_start_over_and_the_files_pictures_stay() {
+        let images = Images::default();
+        let file = images.place("file.png", || Some((4, 4, vec![[9, 9, 9, 255]; 16]))).unwrap();
+        // A window dragged through 400 sizes: a 100-pixel icon at each.
+        for size in 0..400u32 {
+            let side = 100 + size % 7;
+            let key = format!("icon@{size}");
+            let at = images.place_drawn(&key, || Some((side, side, vec![[255; 4]; (side * side) as usize]))).unwrap();
+            let atlas = images.atlas();
+            assert!(atlas.height <= 2 * MOST_ROWS, "{} rows at size {size}", atlas.height);
+            assert_eq!(atlas.pixels[(at[1] * WIDTH + at[0]) as usize], 0xffff_ffff, "drawn where it says");
+        }
+        assert_eq!(images.place("file.png", || None), Some(file), "the file's picture never moves");
+        assert_eq!(images.atlas().pixels[0], 0xff09_0909, "nor is it drawn over");
+        assert!(images.inner.lock().unwrap().drawn.len() < 400, "icons let go");
+    }
 
     #[test]
     fn pictures_are_placed_once_and_premultiplied() {
