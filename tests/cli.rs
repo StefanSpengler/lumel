@@ -30,7 +30,7 @@ const SHOT_KEYS: [&str; 23] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 23] = [
+const BENCH_KEYS: [&str; 27] = [
     "command",
     "frames",
     "width",
@@ -54,6 +54,10 @@ const BENCH_KEYS: [&str; 23] = [
     "scene",
     "objects",
     "ms_step",
+    "working_set_mb",
+    "peak_working_set_mb",
+    "private_mb",
+    "handles",
 ];
 
 fn lumel(args: &[&str]) -> std::process::Output {
@@ -126,6 +130,20 @@ fn bench_prints_speed_as_one_json_line() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
+}
+
+#[cfg(windows)]
+#[test]
+fn soak_runs_for_its_seconds_and_reports_memory_and_handles() {
+    let out = lumel(&["soak", "--seconds", "3", "--size", "64x36", "--scene", "scenes/shapes.scene"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with(r#"{"command":"soak","scene":"scenes/shapes.scene","seconds":"#), "{stdout}");
+    for key in ["private_mb_per_minute", "handles_per_minute", "peak_working_set_mb", r#""steady":"#] {
+        assert!(stdout.contains(key), "{key}: {stdout}");
+    }
+    let samples: usize = stdout.split(r#""samples":"#).nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+    assert!((3..=5).contains(&samples), "one a second: {stdout}");
+    assert_eq!(lumel(&["shot", "x.png", "--seconds", "3"]).status.code(), Some(2), "--seconds is not for shot");
 }
 
 #[cfg(windows)]

@@ -133,18 +133,18 @@ pub fn shot_gpu(
 
 /// Steps the world once per bench frame with a player riding the orbit
 /// camera (the clock reads `frame / 60` like the frames' times), timing the steps.
-struct Stepper {
-    player: Player,
+pub struct Stepper {
+    pub player: Player,
     ms: f64,
 }
 
 impl Stepper {
-    fn new(place: &Place) -> Self {
+    pub fn new(place: &Place) -> Self {
         Stepper { player: Player::new(place.orbit_camera(0.0), 0.0, false), ms: 0.0 }
     }
 
     /// The world's step for `frame` (none for frame 0, the start); returns the frame's time.
-    fn step(&mut self, game: &mut Game, place: &Place, frame: usize) -> f32 {
+    pub fn step(&mut self, game: &mut Game, place: &Place, frame: usize) -> f32 {
         if frame > 0 {
             self.player.camera = place.orbit_camera(frame as f32 / 60.0);
             let start = Instant::now();
@@ -281,7 +281,23 @@ fn bench_line(
         None => line.null("cpu_ms_per_frame"),
     };
     let line = line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len());
-    println!("{}", line.num("ms_step", ms_step).finish());
+    println!("{}", memory_fields(line.num("ms_step", ms_step)).finish());
+}
+
+/// This process's memory at the end of a run, in MB, and its open handles
+/// (`sys::memory`; null where they can't be read). Private bytes is what
+/// a leak grows; the working set is only what sits in RAM right now.
+pub fn memory_fields(line: JsonLine) -> JsonLine {
+    #[cfg(windows)]
+    if let Some(m) = lumel::sys::memory::now() {
+        let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
+        return line
+            .num("working_set_mb", mb(m.working_set))
+            .num("peak_working_set_mb", mb(m.peak_working_set))
+            .num("private_mb", mb(m.private_bytes))
+            .int("handles", m.handles as usize);
+    }
+    line.null("working_set_mb").null("peak_working_set_mb").null("private_mb").null("handles")
 }
 
 /// The debug layer's messages go to stderr for a person; none is the normal case.
@@ -535,7 +551,7 @@ pub fn views_json(cameras: &Cameras, (w, h): (usize, usize)) -> String {
 }
 
 /// The UI's values for a frame of `panes` on a `size` picture, its pins seen by the first pane's camera.
-fn ui_values(game: &Game, session: &Session, panes: &[Pane], size: (usize, usize)) -> Values {
+pub fn ui_values(game: &Game, session: &Session, panes: &[Pane], size: (usize, usize)) -> Values {
     let aspect = size.0 as f32 / size.1.max(1) as f32;
     let pins = panes.first().map(|p| lumel::ui::pins(&session.ui, game, &p.camera, aspect)).unwrap_or_default();
     Values { pins, ..Values::of(game) }
