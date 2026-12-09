@@ -34,7 +34,13 @@ fn on(mut scene: Scene, ao: bool, contact: bool) -> Scene {
 fn file(name: &str) -> (Scene, Camera) {
     let (file, problems) = lumel::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
     assert!(problems.is_empty(), "{name}: {problems:?}");
-    (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera())
+    let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
+    // Bounce light replaces the sky's light these tests look at, and traces on the card
+    // there: it has its own tests (`gpu12_bounce.rs`).
+    scene.env.bounce.on = false;
+    // The tests turn occlusion on themselves (`on`), from a scene without it.
+    (scene.env.ao.on, scene.env.contact.on) = (false, false);
+    (scene, file.start_camera())
 }
 
 fn cpu(scene: &Scene, camera: &Camera, view: View) -> Vec<u32> {

@@ -21,6 +21,8 @@ pub fn file(name: &str) -> (Scene, Camera) {
     let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
     // Vulkan draws no bounce light yet: the pictures are compared without it.
     scene.env.bounce.on = false;
+    // The tests turn occlusion on themselves (`on`), from a scene without it.
+    (scene.env.ao.on, scene.env.contact.on) = (false, false);
     (scene, file.start_camera())
 }
 
