@@ -7,7 +7,7 @@ use super::*;
 use crate::control::command::{Command, SceneValue, Value};
 use crate::control::{Input, Player};
 use crate::render::RenderSettings;
-use crate::scene::Environment;
+use crate::scene::{Environment, SUN_BRIGHTNESS, SUN_COLOR};
 
 fn world(lines: &str) -> Game {
     let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 50 0 0\n{lines}"));
@@ -202,6 +202,23 @@ fn a_scene_track_moves_the_sun_at_exact_steps() {
 }
 
 #[test]
+fn an_unset_sun_color_is_white_under_the_physical_sky_and_a_set_one_stays() {
+    let white = Value::numbers(&[1.0, 1.0, 1.0]);
+    let game = world("sky-model physical\nsun-brightness 2\n");
+    assert_eq!(game.scene_property(SceneValue::SunColor), white);
+    assert_eq!(game.scene().env.atmosphere.sun, Vec3::splat(2.0), "the air colors it, not the sun itself");
+    let mut game = world("sun-color 1 0.5 0.5\nsky-model physical\n");
+    assert_eq!(game.scene().env.atmosphere.sun, Vec3::new(1.0, 0.5, 0.5) * SUN_BRIGHTNESS, "a set color stays");
+    // Back to the gradient without a set color: its warm default again.
+    let mut plain = world("sky-model physical\n");
+    run(&mut plain, "set scene sky-model gradient");
+    assert_eq!(plain.scene_property(SceneValue::SunColor), default_value(SceneValue::SunColor));
+    assert_eq!(plain.scene().env.atmosphere.sun, SUN_COLOR * SUN_BRIGHTNESS);
+    run(&mut game, "set scene sky-model gradient");
+    assert_eq!(game.scene().env.atmosphere.sun, Vec3::new(1.0, 0.5, 0.5) * SUN_BRIGHTNESS);
+}
+
+#[test]
 fn the_physical_sky_is_scene_lines_and_set_scene_and_the_air_dims_the_sun() {
     let mut game = world(
         "sky-model physical\nsun-color 1 1 1\nsun-brightness 2\nsun-angle 0 30\nrayleigh-scattering 5 13 30\n\
@@ -223,6 +240,7 @@ fn the_physical_sky_is_scene_lines_and_set_scene_and_the_air_dims_the_sun() {
         (SceneValue::OzoneAbsorption, Value::numbers(&[0.5, 2.0, 0.1])),
         (SceneValue::GroundAlbedo, Value::numbers(&[0.1, 0.2, 0.3])),
         (SceneValue::SunDiscBrightness, Value::numbers(&[50.0])),
+        (SceneValue::AerialScale, Value::numbers(&[40.0])),
     ] {
         game.set_scene(p, v.clone(), 0.0, crate::control::command::Ease::Linear).unwrap();
         assert_eq!(game.scene_property(p), v, "{}", p.name());

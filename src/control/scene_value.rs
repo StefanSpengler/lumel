@@ -105,6 +105,7 @@ pub enum SceneValue {
     SunDiscSize,
     SunDiscBrightness,
     SkyBrightness,
+    AerialScale,
 }
 
 /// What a property takes and means.
@@ -303,7 +304,7 @@ const INFO: [Info; 26] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 77] = [
+    pub const ALL: [SceneValue; 78] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -381,6 +382,7 @@ impl SceneValue {
         SceneValue::SunDiscSize,
         SceneValue::SunDiscBrightness,
         SceneValue::SkyBrightness,
+        SceneValue::AerialScale,
     ];
 
     fn info(self) -> &'static Info {

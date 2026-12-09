@@ -14,7 +14,7 @@ pub const SKY_MODELS: [&str; 2] = ["gradient", "physical"];
 const RGB_PER_MM: &[(f32, f32)] = &[(0.0, 1000.0), (0.0, 1000.0), (0.0, 1000.0)];
 
 /// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the keys'.
-pub(super) const ROWS: [Info; 14] = [
+pub(super) const ROWS: [Info; 15] = [
     word_info(
         "sky-model",
         &SKY_MODELS,
@@ -101,5 +101,13 @@ pub(super) const ROWS: [Info; 14] = [
         &[(0.0, 100.0)],
         "sky-brightness N",
         "everything the physical sky sends but the disc is times this, its light on surfaces too (default 1)",
+    ),
+    info(
+        "aerial-scale",
+        &[(0.0, 10000.0)],
+        "aerial-scale N",
+        "how many metres of air each metre to a surface counts as: the physical sky's air dims what is far and \
+         lays its own light over it (aerial perspective), as far as 32 km of air; above 1 a small scene looks \
+         as hazy as a big one; 0: off (default 1)",
     ),
 ];

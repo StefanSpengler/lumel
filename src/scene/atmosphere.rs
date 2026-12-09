@@ -42,6 +42,9 @@ pub struct Atmosphere {
     pub disc_brightness: f32,
     /// Everything the sky sends (disc aside) is times this.
     pub brightness: f32,
+    /// Metres of air per metre from the eye to a surface (aerial
+    /// perspective, `render::aerial`); 0: none.
+    pub aerial_scale: f32,
     /// The sun above the atmosphere: its color times brightness, zero when
     /// off. `Environment::sun_color` is this after the air the sunlight
     /// crosses (physical sky) or this itself (gradient).
@@ -65,6 +68,7 @@ impl Default for Atmosphere {
             sun_size: 0.545,
             disc_brightness: 30.0,
             brightness: 1.0,
+            aerial_scale: 1.0,
             sun: super::SUN_COLOR * super::SUN_BRIGHTNESS,
         }
     }

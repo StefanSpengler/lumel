@@ -40,6 +40,8 @@ pub struct SceneProps {
     pub player_color: Vec3,
     /// `antialias` was set since the renderer last took it (`step::advance` hands it over).
     pub antialias_set: bool,
+    /// `sun-color` was set (else it follows `sky-model`: [`sun_color_unset`]).
+    sun_color_set: bool,
 }
 
 /// One property on its way from `from` to `to`.
@@ -57,7 +59,15 @@ impl Default for SceneProps {
     fn default() -> Self {
         let (feel, player_color) = (WalkSettings::default(), super::body::COLOR);
         let values = SceneValue::ALL.map(default_value);
-        SceneProps { values, ramps: Vec::new(), used: false, feel, player_color, antialias_set: false }
+        SceneProps {
+            values,
+            ramps: Vec::new(),
+            used: false,
+            feel,
+            player_color,
+            antialias_set: false,
+            sun_color_set: false,
+        }
     }
 }
 
@@ -166,7 +176,14 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::SunDiscSize => n(sky.sun_size),
         SceneValue::SunDiscBrightness => n(sky.disc_brightness),
         SceneValue::SkyBrightness => n(sky.brightness),
+        SceneValue::AerialScale => n(sky.aerial_scale),
     }
+}
+
+/// The sun's color when the scene sets none: the gradient's warm one, or
+/// white with the physical sky (its air colors the sun).
+fn sun_color_unset(physical: bool) -> Value {
+    color(if physical { Vec3::ONE } else { SUN_COLOR })
 }
 
 /// Sets `env.sun_color` from the sun above the air: as it is with the
@@ -215,6 +232,11 @@ impl SceneProps {
         self.values[p as usize] = value.clone();
         self.used = true;
         use SceneValue::*;
+        self.sun_color_set |= p == SunColor;
+        if p == SkyModel && !self.sun_color_set {
+            let physical = matches!(value, Value::Name(n) if n == "physical");
+            self.values[SunColor as usize] = sun_color_unset(physical);
+        }
         match p {
             Sun | SunColor | SunBrightness | SunShadows => {
                 let on = self.on(Sun);
@@ -264,10 +286,15 @@ impl SceneProps {
             | KeyLookUp | KeyLookDown => {}
             SkyModel | PlanetRadius | AtmosphereHeight | RayleighScattering | RayleighHeight | MieScattering
             | MieAbsorption | MieHeight | MieAnisotropy | OzoneAbsorption | GroundAlbedo | SunDiscSize
-            | SunDiscBrightness | SkyBrightness => {
+            | SunDiscBrightness | SkyBrightness | AerialScale => {
+                let on = self.on(Sun);
                 let a = &mut env.atmosphere;
                 match p {
-                    SkyModel => a.physical = matches!(self.get(p), Value::Name(n) if n == "physical"),
+                    SkyModel => {
+                        a.physical = matches!(self.get(p), Value::Name(n) if n == "physical");
+                        a.sun = if on { self.vec(SunColor) * self.number(SunBrightness) } else { Vec3::ZERO };
+                    }
+                    AerialScale => a.aerial_scale = self.number(p),
                     PlanetRadius => a.planet_radius = self.number(p),
                     AtmosphereHeight => a.height = self.number(p),
                     RayleighScattering => a.rayleigh = self.vec(p),

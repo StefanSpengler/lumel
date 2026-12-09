@@ -60,7 +60,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                 .into(),
             "turn the sun on (sun on, sun-brightness above 0), or use sky-model gradient for a lit night sky",
         );
-    } else if air.physical && (air.sun.x - air.sun.z).abs() > 0.25 * air.sun.x.max(air.sun.z) {
+    } else if air.physical && (air.sun.x - air.sun.z).abs() > 0.2 * air.sun.x.max(air.sun.z) {
         warn(
             "physical_sky_tinted_sun",
             None,
@@ -326,6 +326,16 @@ mod tests {
         assert_eq!(kinds(&s, None), [("physical_sky_unlit", None)]);
         s.env.atmosphere.sun = Vec3::new(1.0, 0.72, 0.5);
         assert_eq!(kinds(&s, None), [("physical_sky_tinted_sun", None)]);
+        // The gradient's warm default, set by hand under the physical sky (24% off white), is tinted too.
+        s.env.atmosphere.sun = crate::scene::SUN_COLOR * 1.6;
+        assert_eq!(kinds(&s, None), [("physical_sky_tinted_sun", None)]);
+        // A scene that only says `sky-model physical` gets a white sun: nothing to warn of.
+        let lines =
+            [(crate::control::command::SceneValue::SkyModel, crate::control::command::Value::Name("physical".into()))];
+        let mut env = crate::scene::Environment::default();
+        crate::game::scene_props::apply_lines(&lines, &mut env);
+        s.env = env;
+        assert_eq!(kinds(&s, None), []);
         s.env.atmosphere.physical = false;
         assert_eq!(kinds(&s, None), [], "the gradient's sun may have any color");
     }
