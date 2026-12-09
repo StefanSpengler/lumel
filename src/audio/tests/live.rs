@@ -157,7 +157,15 @@ fn a_muted_output_is_silent_and_keeps_pace() {
         out.send(Timed::at_step(step, 0, Event::Play(Play::new(VoiceId(0), Source::Cue(CueId(0))))));
         assert_eq!(out.commit(&bank, (step + 1) * STEP), 0);
     }
+    // Time the stop, not the thread's start-up: until it has registered for
+    // audio priority it runs at normal priority, and on a machine busy with
+    // builds that start alone could take longer than the limit.
+    let ready = Instant::now();
+    while out.stats().silent_because.is_none() && ready.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let stats = out.stats();
+    assert_eq!(stats.silent_because.as_deref(), Some("muted"), "the thread started");
     let start = Instant::now();
     drop(out);
     assert!(start.elapsed().as_millis() < 500, "stops at once");
