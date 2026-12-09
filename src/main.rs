@@ -197,7 +197,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         let view = (camera, &panes[..]);
         return Ok(run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())?);
     }
-    let mut renderer = Renderer::with_settings(cli.width, cli.height, settings);
+    // The window takes only the settings from this one (it makes its own CPU
+    // renderer, at the window's size, for --cpu): no picture-sized buffers for it.
+    let size = match &cli.command {
+        Command::Window => (1, 1),
+        _ => (cli.width, cli.height),
+    };
+    let mut renderer = Renderer::with_settings(size.0, size.1, settings);
     let aspect = cli.width as f32 / cli.height.max(1) as f32;
     let pins = lumel::ui::pins(&session.ui, &game, &camera, aspect);
     let values = lumel::ui::Values { pins, ..lumel::ui::Values::of(&game) };
