@@ -24,10 +24,14 @@
 //! create_device, Device: resources, shaders, states, debug messages;
 //! `context.rs`: Context: draw calls, state binding, map, queries), `dxgi.rs`
 //! (adapter_name, SwapChain: window output, present, resize, back buffer),
-//! `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
+//! `d3d12/` (Direct3D 12: `mod.rs` states, structs and handles, `device.rs`
+//! the device and its feature probe, `list.rs` the command list, `queue.rs`
+//! queue, fences, allocators, `pso.rs` pipeline states and root signatures,
+//! `rt.rs` acceleration structures), `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
 //! checks it matches build.rs), `files.rs` (a file moved over another with
 //! write-through, for saves; the Saved Games folder), `memory.rs` (this
-//! process's private bytes, working set and handle count; `live` in
+//! process's private bytes, working set and handle count, and its video
+//! memory on the default adapter; `live` in
 //! `com.rs` counts the COM references the engine holds).
 
 #[macro_use]
@@ -36,6 +40,7 @@ pub mod audio_thread;
 pub mod audio_watch;
 pub mod compiler;
 pub mod d3d11;
+pub mod d3d12;
 pub mod dxgi;
 pub mod files;
 pub mod memory;
