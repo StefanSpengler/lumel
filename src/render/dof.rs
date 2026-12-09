@@ -289,6 +289,26 @@ pub fn upsample(layer: impl Fn(isize, isize) -> [f32; 4], x: usize, y: usize) ->
     })
 }
 
+/// Autofocus reads the pixels this far around its point (a 5x5 square).
+pub const AUTOFOCUS_REACH: isize = 2;
+
+/// The focus distance for a `size` picture's `depth`: `focus-distance`, or
+/// with autofocus the nearest depth of the square around its point. Nearest,
+/// as a camera's closest-subject autofocus: temporal anti-aliasing moves the
+/// depth up to half a pixel each frame, and an edge within 1.5 pixels of the
+/// point stays inside the square, so the focus doesn't jump between what is
+/// in front and what is behind (a median would flip just where the edge
+/// crosses the point). A gap narrower than the square focuses on its rim.
+pub fn focus(plan: &Plan, depth: &[f32], size: (usize, usize)) -> f32 {
+    let Some([x, y]) = plan.autofocus else { return plan.focus };
+    let r = AUTOFOCUS_REACH;
+    let nearest = (-r..=r)
+        .flat_map(|dy| (-r..=r).map(move |dx| (dx, dy)))
+        .map(|(dx, dy)| load(depth, size, x as isize + dx, y as isize + dy))
+        .fold(f32::INFINITY, f32::min);
+    plan.distance(nearest)
+}
+
 /// Steps 1 to 4 on a `size` picture's `light` (halves, pre-exposed) with its `depth`.
 pub fn apply(
     light: &mut [u64],
@@ -303,10 +323,7 @@ pub fn apply(
     buf.rest.resize(hw * hh, 0);
     buf.near.resize(hw * hh, 0);
     buf.tiles.resize(tw * th, 0);
-    let focus = match plan.autofocus {
-        Some([x, y]) => plan.distance(depth[y * w + x]),
-        None => plan.focus,
-    };
+    let focus = focus(plan, depth, size);
     let coc = |x: isize, y: isize| plan.coc(plan.distance(load(depth, size, x, y)), focus);
     let src = &*light;
     let lit = |x: isize, y: isize| super::half::unpack(load(src, size, x, y));

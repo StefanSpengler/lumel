@@ -27,10 +27,6 @@ float distance_of(float d) {
     return v;
 }
 
-float the_focus() {
-    return autofocus > 0.5 ? distance_of(depth.Load(int3(int2(focus_px + origin), 0))) : focus;
-}
-
 float coc_of(float z, float f) {
     precise float p = max(f, focal * 1.001);
     precise float c = af * (z - p) / (z * (p - focal)) * scale;
@@ -43,6 +39,18 @@ int2 full_at(int2 p) {
 
 float4 half_at(Texture2D<float4> t, int2 p) {
     return t.Load(int3(clamp(p, int2(0, 0), int2(half_size) - 1), 0));
+}
+
+// render/dof.rs's focus: the nearest depth of the 5x5 pixels around the point (AUTOFOCUS_REACH).
+float the_focus() {
+    if (autofocus < 0.5) {
+        return focus;
+    }
+    float nearest = 1e30;
+    [unroll] for (int k = 0; k < 25; k++) {
+        nearest = min(nearest, depth.Load(int3(full_at(int2(focus_px) + int2(k % 5 - 2, k / 5 - 2)), 0)).x);
+    }
+    return distance_of(nearest);
 }
 
 float4 ps_dof_setup(float4 pos : SV_Position) : SV_Target {

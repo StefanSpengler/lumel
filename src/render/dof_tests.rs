@@ -61,6 +61,26 @@ fn the_aperture_has_its_blades_and_rings() {
 }
 
 #[test]
+fn autofocus_at_an_edge_holds_through_every_jitter() {
+    // A near post (2 m) on the left, a far wall (20 m) on the right; each of
+    // temporal anti-aliasing's 8 jitters moves the edge up to half a pixel
+    // across the autofocus point's pixel (the picture's centre, 48).
+    let mut c = camera(1.4, 5.0);
+    c.film.dof.autofocus = true;
+    let plan = Plan::of(&c, (W, H)).unwrap();
+    assert_eq!(plan.autofocus, Some([48, 32]));
+    let focus: Vec<f32> = (0..8)
+        .map(|n| {
+            let edge = 48.5 + super::taa::jitter(n)[0];
+            let d: Vec<f32> =
+                (0..W * H).map(|i| depth_of(&c, if ((i % W) as f32 + 0.5) < edge { 2.0 } else { 20.0 })).collect();
+            focus(&plan, &d, (W, H))
+        })
+        .collect();
+    assert!(focus.iter().all(|&f| (f - 2.0).abs() < 0.01), "the focus jumped: {focus:?}");
+}
+
+#[test]
 fn a_far_highlight_spreads_into_a_disc_of_its_blur() {
     let c = camera(0.7, 0.6);
     let plan = Plan::of(&c, (W, H)).unwrap();
