@@ -403,6 +403,10 @@ impl Session {
 /// When each of the `wanted` UI files and each font file of `ui` last changed (`None`: can't be looked at).
 fn stamps(wanted: &[String], ui: &Ui) -> Vec<Option<SystemTime>> {
     let files = wanted.iter().map(PathBuf::from).chain(ui.fonts.iter().map(|f| f.path.clone()));
+    // The pictures it read too (images by path; an icon's key at a size is no file and is left out).
+    let images = ui.images.keys().into_iter().map(PathBuf::from).filter(|p| p.is_file());
+    let vectors = ui.nodes.iter().filter_map(|n| n.vector.as_ref().map(|(path, _)| PathBuf::from(path)));
+    let files = files.chain(images).chain(vectors);
     files.map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
 }
 
@@ -514,6 +518,27 @@ mod tests {
         session.switch_ui(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(session.ui.screen("pause").is_some(), "a changed file is read again");
+    }
+
+    #[test]
+    fn a_switch_reads_the_ui_again_when_only_one_of_its_pictures_changed() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (scene, ui, png) = (dir.join("a.scene"), dir.join("hud.ui"), dir.join("logo.png"));
+        std::fs::write(&scene, "lumel scene 1\nui hud.ui\n").unwrap();
+        std::fs::write(&ui, "lumel ui 1\nscreen hud\n  shown\n  image hud/logo\n    file logo.png\n").unwrap();
+        lumel::png::save(png.to_str().unwrap(), 2, 2, &[0xff0000; 4]).unwrap();
+        let path = scene.to_str().unwrap().to_string();
+        let mut session = Session::new(&[], &[], Some(&path), World::Demo, (1280, 720)).unwrap();
+        session.switch_ui(&path).unwrap();
+        let read = session.ui.nodes.as_ptr();
+        session.switch_ui(&path).unwrap();
+        assert_eq!(session.ui.nodes.as_ptr(), read, "nothing changed: kept");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        lumel::png::save(png.to_str().unwrap(), 2, 2, &[0x00ff00; 4]).unwrap();
+        session.switch_ui(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(session.ui.nodes.as_ptr(), read, "a saved picture reads the UI again");
     }
 
     #[test]

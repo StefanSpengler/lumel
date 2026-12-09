@@ -64,6 +64,14 @@ impl std::fmt::Debug for Images {
 }
 
 impl Images {
+    /// Every key placed so far, sorted (files by their path).
+    pub fn keys(&self) -> Vec<String> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut keys: Vec<String> = inner.placed.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
     /// Where the picture `key` is in the atlas (x, y, width, height),
     /// placing what `make` gives (width, height, straight RGBA) the first time.
     pub fn place(&self, key: &str, make: impl FnOnce() -> Option<(u32, u32, Vec<[u8; 4]>)>) -> Option<[u32; 4]> {
