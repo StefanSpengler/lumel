@@ -20,7 +20,7 @@
 
 use super::instances::{group, group_order, MeshInfo, CUTOUT, KINDS, PLAIN};
 use super::objects::Objects;
-use super::occlusion::{Occlusion, Stage};
+use super::occlusion::{Occlusion, Pane, Stage};
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::sys::d3d11::*;
 
@@ -212,12 +212,7 @@ impl Culling {
         }
         let blocks = n.div_ceil(BLOCK).max(1);
         let mut c = constants(&against, n, blocks, g);
-        // Occlusion's stages (`occlusion.rs`); a probe waits for the frame's depth.
-        let occlusion = self.occlusion.pane.filter(|p| p.stage != Stage::Probe);
-        if let Some(p) = occlusion {
-            c.mode |= if p.stage == Stage::Early { 4 } else { 8 };
-            (c.occl_view_proj, c.occl_area, c.occl_size) = (p.view_proj, p.area, p.size);
-        }
+        let occlusion = with_occlusion(&mut c, self.occlusion.plan.pane);
         let constants = self.constants.as_ref().expect("made above");
         ctx.write_buffer(constants, super::constants::bytes_of(&c))?;
         // The lists are the instance stream of the last pane's draws: not while written.
@@ -250,10 +245,8 @@ impl Culling {
     /// After occlusion's late run: its totals of pass 0 and of the early
     /// pass (what showed, what was hidden) kept as the pane's counts (`occlusion.rs`).
     pub fn keep_counts(&mut self, ctx: &Context) {
-        let (Some(b), Some(pane)) = (&self.buffers, self.occlusion.pane) else { return };
-        let blocks = self.sorted.len().div_ceil(BLOCK).max(1);
-        let at = |pass: usize| ((pass * (blocks + 1) + blocks) * 4) as u32;
-        self.occlusion.keep(ctx, &b.rest[1], [at(0), at(EARLY)], pane.index);
+        let (Some(b), Some(pane)) = (&self.buffers, self.occlusion.plan.pane) else { return };
+        self.occlusion.keep(ctx, &b.rest[1], count_offsets(self.sorted.len()), pane.index);
     }
 
     /// The scene pass's drawn objects (pass 0's survivors), read back from
@@ -315,6 +308,23 @@ pub fn constants(a: &Against, n: usize, blocks: usize, g: usize) -> CullConstant
         }
     }
     c
+}
+
+/// Occlusion's stage in the constants (`occlusion.rs`: mode bit 4 early, 8 late, the
+/// pane's view, area and pyramid); a probe waits for the frame's depth. The pane, if it joins.
+pub fn with_occlusion(c: &mut CullConstants, pane: Option<Pane>) -> Option<Pane> {
+    let p = pane.filter(|p| p.stage != Stage::Probe)?;
+    c.mode |= if p.stage == Stage::Early { 4 } else { 8 };
+    (c.occl_view_proj, c.occl_area, c.occl_size) = (p.view_proj, p.area, p.size);
+    Some(p)
+}
+
+/// Byte offsets in the block sums of pass 0's and the early pass's totals
+/// (what showed, what was hidden), for `n` grouped objects.
+pub fn count_offsets(n: usize) -> [u32; 2] {
+    let blocks = n.div_ceil(BLOCK).max(1);
+    let at = |pass: usize| ((pass * (blocks + 1) + blocks) * 4) as u32;
+    [at(0), at(EARLY)]
 }
 
 /// The bytes of whole numbers, for uploading.
