@@ -2,8 +2,8 @@
 //! with Direct3D 11, so the processor only says what to draw.
 //!
 //! One frame, in order. First the CPU culls: it picks the objects each pass
-//! can see, groups them by mesh and uploads their placement and material in
-//! one buffer (`instances.rs`). Then the GPU passes, one instanced draw per
+//! can see, groups them by mesh and streams their numbers (`instances.rs`);
+//! their rows stay on the card (`objects.rs`). Then the GPU passes, one instanced draw per
 //! mesh and pass:
 //! 1. shadows: the depth of the casters in each of the sun's zones, a slice each (`sun_shadows.rs`)
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
