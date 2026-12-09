@@ -121,12 +121,9 @@ pub fn fill_background(
         let dir = dir.normalize();
         let mut sky = sky4(env, light, dir);
         if let Some(v) = fog {
-            // The fog of the whole light volume in front of the sky (`fog::fogged`).
-            let around = light.irradiance4(dir);
+            // The fog in front of the sky (`fog::sky_seen`).
             sky = Vec3x4::new(std::array::from_fn(|k| {
-                let (scattered, through) = v.far_light(queue[k].1, queue[k].2);
-                let part = super::fog::sky_part(env, around.lane(k));
-                sky.lane(k) * through + part * (1.0 - through) + scattered
+                super::fog::sky_seen(env, v, sky.lane(k), dir.lane(k), (queue[k].1, queue[k].2))
             }));
         }
         let pixels = half::pack4(sky * pre);

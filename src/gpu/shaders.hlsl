@@ -32,7 +32,7 @@ cbuffer Frame : register(b0) {
     float3 fog_scatter;    float fog_g;        // fog-light times fog-albedo; fog-anisotropy
     float3 fog_albedo;     float fog_falloff;
     float fog_height;      float fog_noise;    float fog_noise_size;  float fog_samples;
-    float fog_cols;        float fog_rows;     float fog_slices;      float fog_pad;
+    float fog_cols;        float fog_rows;     float fog_slices;      float fog_sky_far;  // the sky's distance: the camera's far plane
 };
 
 // shading.rs's to_eye: the camera position, or for an orthographic camera
@@ -983,9 +983,24 @@ float4 fog_sample(float3 world) {
     return fog_texel(fx, fy, fz);
 }
 
-// fog.rs's sky_part: the sky's light the fog scatters looking along dir.
-float3 fog_sky_part(float3 dir) {
-    return sky_irradiance(dir) * sky_reflect * fog_albedo;
+// fog.rs's ambient: the sky's light the fog scatters, the same every way one looks.
+float3 fog_ambient() {
+    float3 up = float3(0.0, 1.0, 0.0);
+    return (sky_irradiance(up) + sky_irradiance(-up)) * (0.5 * sky_reflect) * fog_albedo;
+}
+
+// fog.rs's color: the lit fog's own colour looking along unit dir.
+float3 fog_color(float3 dir) {
+    return fog_ambient() + sun_color * fog_phase(fog_g, dot(dir, sun_dir)) * fog_scatter;
+}
+
+// fog.rs's past: what the fog lets through from edge to end metres along unit dir from the eye.
+float fog_past(float3 from, float3 dir, float edge, float end) {
+    if (end <= edge) {
+        return 1.0;
+    }
+    float rest = fog_optical_depth(from, from + dir * end, end) - fog_optical_depth(from, from + dir * edge, edge);
+    return exp(-max(rest, 0.0));
 }
 
 // fog.rs's fogged: a surface's light seen through the fog from `from`, dist away along dir.
@@ -996,13 +1011,15 @@ float3 fogged(float3 color, float3 haze, float3 from, float3 world, float dist, 
     }
     float4 f = fog_sample(world);
     float depth = dot(world - eye, fog_forward);
-    float beyond = 1.0;
-    if (depth > fog_far) {
-        float3 edge = from + (world - from) * (fog_far / depth);
-        float rest = fog_optical_depth(from, world, dist) - fog_optical_depth(from, edge, dist * (fog_far / depth));
-        beyond = exp(-max(rest, 0.0));
-    }
-    return color * (f.a * beyond) + fog_sky_part(dir) * (1.0 - f.a) + haze * (f.a * (1.0 - beyond)) + f.rgb;
+    float beyond = depth > fog_far ? fog_past(from, dir, dist * (fog_far / depth), dist) : 1.0;
+    return color * (f.a * beyond) + fog_ambient() * (1.0 - f.a) + fog_color(dir) * (f.a * (1.0 - beyond)) + f.rgb;
+}
+
+// fog.rs's sky_seen: the sky's light c along unit dir through the fog, the volume's far texel f.
+float3 fog_sky_seen(float3 c, float3 dir, float4 f) {
+    float along = dot(dir, fog_forward);
+    float rest = along > 1e-4 ? fog_past(eye, dir, fog_far / along, fog_sky_far) : 0.0;
+    return c * (f.a * rest) + fog_ambient() * (1.0 - f.a) + fog_color(dir) * (f.a * (1.0 - rest)) + f.rgb;
 }
 
 // ---- shading.rs ----
@@ -1530,7 +1547,7 @@ float4 ps_sky(float4 pos : SV_Position) : SV_Target {
     if (fog_far > 0.0) {
         // The fog of the whole light volume in front of the sky (sky.rs's fill_background).
         float4 f = fog_texel((ndc_x * 0.5 + 0.5) * fog_cols - 0.5, (0.5 - ndc_y * 0.5) * fog_rows - 0.5, fog_slices);
-        c = c * f.a + fog_sky_part(dir) * (1.0 - f.a) + f.rgb;
+        c = fog_sky_seen(c, dir, f);
     }
     return float4(c * pre_exposure, 1.0);
 }

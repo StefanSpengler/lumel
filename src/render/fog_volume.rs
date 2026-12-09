@@ -49,16 +49,21 @@ pub struct FogVolume {
     pub far: f32,
     /// Light scattered (xyz) and let through (w), per column `slices + 1` texels.
     pub texels: Vec<[f32; 4]>,
+    /// The sky's light the fog scatters, per unit it hides (`fog::ambient`).
+    pub ambient: Vec3,
+    /// How far the sky is: the camera's far plane (`fog::sky_seen`).
+    pub sky_far: f32,
     eye: Vec3,
     /// The camera's unit forward: a point's depth is `(p - eye) · forward`.
     forward: Vec3,
     view_proj: Mat4,
 }
 
-/// What lights the fog: the sun's zones and the view's lamps.
+/// What lights the fog: the sun's zones, the view's lamps and the sky (`fog::ambient`).
 pub struct FogLights<'a> {
     pub sun: Option<&'a SunShadows>,
     pub lamps: Option<(&'a LightGrid, &'a SpotShadows)>,
+    pub sky: Vec3,
 }
 
 /// The columns, rows, slices and samples of a `size` picture with the scene's fog quality.
@@ -96,6 +101,7 @@ impl FogVolume {
         let (cols, rows, slices, samples) = grid(env, size);
         (self.cols, self.rows, self.slices, self.samples, self.far) = (cols, rows, slices, samples, env.fog.distance);
         (self.eye, self.forward) = (camera.position, camera.forward());
+        (self.ambient, self.sky_far) = (lights.sky, camera.far);
         self.view_proj = camera.projection(aspect) * camera.view();
         let rays = camera.ray_basis(aspect);
         let per_row = cols * (slices + 1);
@@ -150,6 +156,15 @@ impl FogVolume {
             through *= (-depth).exp();
             *texel = [light.x, light.y, light.z, through];
         }
+    }
+
+    /// Where the camera is, and its unit forward.
+    pub fn eye(&self) -> Vec3 {
+        self.eye
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        self.forward
     }
 
     /// A world point's depth along the view.

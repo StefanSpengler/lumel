@@ -11,6 +11,7 @@
 //! the new properties draw as before. The card runs the same maths
 //! (`fog_*` in `shaders.hlsl`).
 
+use super::ambient::SkyLight;
 use super::fog_volume::FogVolume;
 use crate::math::Vec3;
 use crate::scene::{Environment, Fog};
@@ -90,43 +91,72 @@ pub fn phase(g: f32, cos: f32) -> f32 {
     (1.0 - g * g) * (1.0 / (4.0 * std::f32::consts::PI)) / (d * d.sqrt())
 }
 
-/// The sky's light the fog in the light volume scatters toward the eye
-/// looking along `dir`, per unit of what it hides: the sky around that way
-/// (its harmonics: smooth, no sun disc, no sharp horizon) times the mirrored
-/// sky's strength and the fog's colour. Unlike the haze it carries no sun
-/// glow; the sun comes in shadowed, through the volume. (The hook for
-/// bounce light: probes' irradiance can stand in for the sky's here.)
-pub fn sky_part(env: &Environment, irradiance: Vec3) -> Vec3 {
-    irradiance * env.sky_reflect * env.fog.albedo
+/// The sky's light the lit fog scatters toward the eye, per unit of what it
+/// hides: the sky's light from all around (the mean of its irradiance from
+/// above and from below, so the same whichever way one looks: fog hides
+/// ground and treetops at one distance alike) times the mirrored sky's
+/// strength and the fog's colour. The sun comes in on its own, shadowed,
+/// through the volume. (The hook for bounce light: probes' irradiance can
+/// stand in for the sky's here.) The card: `fog_ambient`.
+pub fn ambient(env: &Environment, sky: &SkyLight) -> Vec3 {
+    let both = sky.irradiance4(super::lanes::Vec3x4::new([Vec3::UP, -Vec3::UP, Vec3::UP, Vec3::UP]));
+    (both.lane(0) + both.lane(1)) * 0.5 * env.sky_reflect * env.fog.albedo
+}
+
+/// The lit fog's own colour looking along unit `dir`, what it fades to
+/// where nothing shadows it: the sky's light ([`ambient`]) and the sun's
+/// scattered toward the eye. The volume's light comes to this over a long
+/// unshadowed stretch, so surfaces past its reach fade into the same.
+pub fn color(env: &Environment, v: &FogVolume, dir: Vec3) -> Vec3 {
+    let fog = &env.fog;
+    v.ambient + env.sun_color * (phase(fog.anisotropy, dir.dot(env.sun_dir)) * fog.light) * fog.albedo
+}
+
+/// What the fog lets through from `edge` metres along unit `dir` from the
+/// eye (the volume's reach) on to `end`, in closed form; 1 if `end` is nearer.
+fn past(env: &Environment, eye: Vec3, dir: Vec3, edge: f32, end: f32) -> f32 {
+    if end <= edge {
+        return 1.0;
+    }
+    let rest = optical_depth(env, eye, eye + dir * end, end) - optical_depth(env, eye, eye + dir * edge, edge);
+    (-rest.max(0.0)).exp()
 }
 
 /// A surface's light `color` at `world`, `dist` from where its pixel looks
 /// from (`eye`), seen through the fog. Without the light volume: faded
-/// into `haze` by the medium (the old fog when it has no height). With it
-/// (and its `sky`, [`sky_part`] that way): out to the volume's reach the
-/// fog hides it behind the sky's light and the sun's and lamps' scattered
-/// toward the eye; past it, the rest of the way fades into the haze.
+/// into `haze` by the medium (the old fog when it has no height). With it:
+/// out to the volume's reach the fog hides it behind the sky's light
+/// ([`ambient`]) and the sun's and lamps' scattered toward the eye; past
+/// it, the rest of the way fades into the fog's own [`color`].
 pub fn fogged(
     env: &Environment,
-    volume: Option<(&FogVolume, Vec3)>,
+    volume: Option<&FogVolume>,
     (color, haze): (Vec3, Vec3),
     eye: Vec3,
     world: Vec3,
     dist: f32,
 ) -> Vec3 {
-    let Some((v, sky)) = volume else {
+    let Some(v) = volume else {
         let fog = 1.0 - (-optical_depth(env, eye, world, dist)).exp();
         return color.lerp(haze, fog);
     };
     let (light, through) = v.sample(world);
+    let dir = (world - eye) * (1.0 / dist.max(1e-6));
     let depth = v.depth(world);
-    // Past the volume's reach, the rest of the way in closed form.
-    let beyond = if depth > v.far {
-        let edge = eye + (world - eye) * (v.far / depth);
-        let rest = optical_depth(env, eye, world, dist) - optical_depth(env, eye, edge, dist * (v.far / depth));
-        (-rest.max(0.0)).exp()
-    } else {
-        1.0
-    };
-    color * (through * beyond) + sky * (1.0 - through) + haze * (through * (1.0 - beyond)) + light
+    let beyond = if depth > v.far { past(env, eye, dir, dist * (v.far / depth), dist) } else { 1.0 };
+    color * (through * beyond)
+        + v.ambient * (1.0 - through)
+        + self::color(env, v, dir) * (through * (1.0 - beyond))
+        + light
+}
+
+/// The sky's light `sky` seen along unit `dir` through the lit fog (NDC
+/// `x`, `y`): behind the whole volume, then the rest of the way to the
+/// camera's far plane in closed form, fading into the fog's [`color`]. So
+/// level rays, which never leave the fog, end in it, as the ground below does.
+pub fn sky_seen(env: &Environment, v: &FogVolume, sky: Vec3, dir: Vec3, (x, y): (f32, f32)) -> Vec3 {
+    let (light, through) = v.far_light(x, y);
+    let along = dir.dot(v.forward());
+    let rest = if along > 1e-4 { past(env, v.eye(), dir, v.far / along, v.sky_far) } else { 0.0 };
+    sky * (through * rest) + v.ambient * (1.0 - through) + color(env, v, dir) * (through * (1.0 - rest)) + light
 }

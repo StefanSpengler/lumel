@@ -193,12 +193,10 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     if ctx.fog.is_some() || env.fog.falloff != 0.0 {
         // The fog's height or its light volume (`fog`), one pixel at a time.
         let haze = sky::haze4(env, ctx.sky, -v);
-        let around = ctx.fog.map(|_| ctx.sky.irradiance4(-v));
         let d = dist.to_array();
         return Vec3x4::new(std::array::from_fn(|k| {
             let (w, e) = (world.lane(k), world.lane(k) + to_eye.lane(k));
-            let lit = ctx.fog.zip(around).map(|(f, a)| (f, super::fog::sky_part(env, a.lane(k))));
-            super::fog::fogged(env, lit, (color.lane(k), haze.lane(k)), e, w, d[k])
+            super::fog::fogged(env, ctx.fog, (color.lane(k), haze.lane(k)), e, w, d[k])
         }));
     }
     let fog = one - (-dist * F4::splat(env.fog_density)).map(f32::exp);
@@ -262,8 +260,7 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
         None => color,
     };
     let haze = sky::haze4(env, ctx.sky, one(-v)).lane(0);
-    let lit = ctx.fog.map(|f| (f, super::fog::sky_part(env, ctx.sky.irradiance(-v))));
-    super::fog::fogged(env, lit, (color, haze), frag.world + to_eye, frag.world, dist)
+    super::fog::fogged(env, ctx.fog, (color, haze), frag.world + to_eye, frag.world, dist)
 }
 
 #[cfg(test)]

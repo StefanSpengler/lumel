@@ -549,7 +549,7 @@ fn draw_view(
             Some((&*grid, spots))
         };
         // 4a. The fog's light volume, lit by the sun's zones and the lamps (`fog_volume`).
-        let fog_lights = fog_volume::FogLights { sun: shadow, lamps: lights };
+        let fog_lights = fog_volume::FogLights { sun: shadow, lamps: lights, sky: fog::ambient(&scene.env, sky) };
         let fog = (lit && fog.build(&scene.env, camera, (width, height), fog_lights, threads)).then_some(&*fog);
         let ctx = ShadeContext {
             env: &scene.env,

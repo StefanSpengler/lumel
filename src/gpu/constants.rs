@@ -69,7 +69,7 @@ pub fn fog_rows(env: &Environment, camera: &Camera, size: (usize, usize), volume
         [s.x, s.y, s.z, fog.anisotropy],
         [a.x, a.y, a.z, fog.falloff],
         [fog.height, fog.noise, fog.noise_size, samples as f32],
-        [cols as f32, rows as f32, slices as f32, 0.0],
+        [cols as f32, rows as f32, slices as f32, camera.far],
     ]
 }
 

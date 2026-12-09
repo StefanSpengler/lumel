@@ -19,8 +19,13 @@ fn camera() -> Camera {
 }
 
 fn built(env: &Environment, threads: usize) -> FogVolume {
+    built_under(env, Vec3::ZERO, threads)
+}
+
+/// The volume with the sky's light `sky` (`fog::ambient`).
+fn built_under(env: &Environment, sky: Vec3, threads: usize) -> FogVolume {
     let mut v = FogVolume::default();
-    assert!(v.build(env, &camera(), (64, 36), FogLights { sun: None, lamps: None }, threads));
+    assert!(v.build(env, &camera(), (64, 36), FogLights { sun: None, lamps: None, sky }, threads));
     v
 }
 
@@ -121,25 +126,31 @@ fn a_lit_uniform_fog_lets_through_and_scatters_what_the_closed_form_says() {
 
 #[test]
 fn past_the_volume_the_rest_fades_in_closed_form() {
-    let env = lit_env();
+    let mut env = lit_env();
+    env.sun_color = Vec3::ZERO;
     let v = built(&env, 2);
     let cam = camera();
-    // A white surface, black haze and sky: what is left is what the fog lets through.
-    let (color, haze) = (Vec3::ONE, Vec3::ZERO);
+    // A white surface in a black fog: what is left is what the fog lets through.
+    let (color, haze) = (Vec3::ONE, Vec3::new(0.3, 0.6, 0.9));
     for dist in [20.0f32, 39.0, 41.0, 200.0] {
         let world = cam.position + cam.forward() * dist;
-        let seen = fogged(&env, Some((&v, Vec3::ZERO)), (color, haze), cam.position, world, dist);
-        let (light, _) = v.sample(world);
-        let through = (seen - light).x;
+        let through = fogged(&env, Some(&v), (color, haze), cam.position, world, dist).x;
         let expect = (-0.05 * dist).exp();
         assert!((through - expect).abs() < 0.01, "{dist} m: {through} against {expect}");
     }
-    // Inside the reach the hidden part is the sky's light; past it, the haze takes over.
-    let world = cam.position + cam.forward() * 200.0;
-    let (sky, haze) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-    let seen = fogged(&env, Some((&v, sky)), (Vec3::ZERO, haze), cam.position, world, 200.0) - v.sample(world).0;
-    let edge = (-0.05f32 * 40.0).exp();
-    assert!((seen.x - (1.0 - edge)).abs() < 0.01 && (seen.y - edge).abs() < 0.01, "{seen:?}");
+    // Lit by the sky and the sun: a black surface far past the reach is the
+    // fog's own colour, as one just inside is the sky's light and the sun's
+    // scattered so far; nothing jumps at the reach.
+    env.sun_color = Vec3::new(0.0, 4.0, 0.0);
+    let v = built_under(&env, Vec3::new(0.5, 0.0, 0.0), 2);
+    let seen = |dist: f32| {
+        let world = cam.position + cam.forward() * dist;
+        fogged(&env, Some(&v), (Vec3::ZERO, haze), cam.position, world, dist)
+    };
+    let own = super::fog::color(&env, &v, cam.forward());
+    assert!((seen(400.0) - own).length() < 0.01 * own.length(), "{:?} against {own:?}", seen(400.0));
+    let (inside, past) = (seen(39.9), seen(40.1));
+    assert!((inside - past).length() < 0.01 * own.length(), "{inside:?} then {past:?}");
 }
 
 #[test]
@@ -178,7 +189,7 @@ fn slices_are_fine_near_and_end_at_the_reach() {
 #[test]
 fn no_light_or_an_orthographic_camera_builds_nothing() {
     let mut v = FogVolume::default();
-    let lights = || FogLights { sun: None, lamps: None };
+    let lights = || FogLights { sun: None, lamps: None, sky: Vec3::ZERO };
     assert!(!v.build(&Environment::default(), &camera(), (64, 36), lights(), 1));
     let flat = Camera { projection: crate::camera::Projection::Orthographic, ..camera() };
     assert!(!v.build(&lit_env(), &flat, (64, 36), lights(), 1));
