@@ -136,9 +136,9 @@ Buffer<float4> sky_transmittance : register(t71);
 Buffer<float4> sky_multi : register(t72);
 RWBuffer<float4> sky_view_out : register(u2);
 
-static const uint SKY_VIEW_W = 192;
-static const uint SKY_VIEW_H = 109;
-static const uint SKY_VIEW_STEPS = 20;
+static const uint SKY_VIEW_W = 128;
+static const uint SKY_VIEW_H = 73;
+static const uint SKY_VIEW_STEPS = 30;
 static const uint SKY_TRANS_W = 256;
 static const uint SKY_TRANS_H = 64;
 static const uint SKY_MULTI = 32;

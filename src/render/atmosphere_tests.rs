@@ -193,6 +193,51 @@ fn the_sky_lights_a_ground_a_fifth_as_much_as_the_sun_at_forty_degrees() {
 }
 
 #[test]
+#[ignore = "prints how far smaller sky-view tables are from a fine one; run with --ignored --nocapture"]
+fn view_size_study() {
+    let a = earth();
+    let tables = Tables::build(&a, 16);
+    for sun_height in [1.0f32, 8.0, 40.0] {
+        let mu = dir(0.0, sun_height).y;
+        let fine = build_view(&a, &tables, mu, (384, 217, 40), 16);
+        // 8-bit levels after exposure (brightest sky near 0.8) and x / (1 + x), over a 720 x 360 panorama
+        // of the upper sky plus 10 degrees below the horizon.
+        let level = |c: Vec3| {
+            [c.x, c.y, c.z].map(|v| {
+                let v = v * 4.0;
+                (255.0 * (v / (1.0 + v)).powf(1.0 / 2.2)).round()
+            })
+        };
+        let sky = |lut: &Lut, d: Vec3| {
+            let (u, v) = view_uv(d, dir(0.0, sun_height));
+            lut.sample(u, v)
+        };
+        for size in
+            [(192, 109, 20), (128, 73, 20), (96, 55, 20), (192, 109, 12), (192, 109, 30), (128, 73, 30), (128, 73, 24)]
+        {
+            let lut = build_view(&a, &tables, mu, size, 16);
+            let (mut worst, mut sum, mut off, mut n) = (0.0f32, 0.0f32, 0, 0);
+            for j in 0..360 {
+                for i in 0..720 {
+                    let d = dir(i as f32 * 0.5, 90.0 - j as f32 * (100.0 / 360.0));
+                    let (p, q) = (level(sky(&fine, d)), level(sky(&lut, d)));
+                    let m = (0..3).map(|k| (p[k] - q[k]).abs()).fold(0.0, f32::max);
+                    worst = worst.max(m);
+                    sum += m;
+                    off += (m > 1.0) as usize;
+                    n += 1;
+                }
+            }
+            println!(
+                "sun {sun_height:>4}: {size:?}: worst {worst} levels, mean {:.3}, {:.2}% of directions off by more than 1",
+                sum / n as f32,
+                100.0 * off as f32 / n as f32
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "prints how long the tables take; run with --ignored --nocapture"]
 fn table_build_times() {
     let a = earth();
@@ -213,7 +258,7 @@ fn table_build_times() {
         time(&|| drop(Tables::build(&a, 1))),
         time(&|| drop(Tables::build(&a, threads)))
     );
-    for size in [VIEW, AMBIENT_VIEW, (64, 65, 20), (96, 55, 20), (192, 109, 12)] {
+    for size in [VIEW, AMBIENT_VIEW, (192, 109, 20)] {
         println!(
             "view {size:?}: 1 thread {:.2} ms, {threads} threads {:.2} ms",
             time(&|| drop(build_view(&a, &tables, sun, size, 1))),

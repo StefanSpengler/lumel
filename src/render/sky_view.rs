@@ -33,7 +33,12 @@ use crate::scene::Atmosphere;
 use std::f32::consts::FRAC_PI_2;
 
 /// The drawn table: (azimuth, elevation) texels, and steps per ray (crowded near the eye).
-pub const VIEW: (usize, usize, usize) = (192, 109, 20);
+/// Chosen by `view_size_study` against 384x217 at 40 steps, in 8-bit levels
+/// after exposure: 128x73 at 30 steps is never off by more than 2 and almost
+/// never by more than 1 (0.02%), for two thirds of the work of 192x109 at 20
+/// steps (worst 2, 2.7% off by more than 1); the steps matter more than the
+/// texels, and 96x55 loses the sun's glow (worst 12).
+pub const VIEW: (usize, usize, usize) = (128, 73, 30);
 /// The table the sky's light is projected from: the light is smooth, so small and coarse.
 pub const AMBIENT_VIEW: (usize, usize, usize) = (32, 17, 10);
 /// The disc's soft edge, radians (0.1 degrees: about a pixel at a 60 degree view on 720 rows).
