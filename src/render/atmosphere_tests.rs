@@ -164,10 +164,18 @@ fn tables_are_built_again_only_when_their_inputs_change() {
     light.update(&env);
     assert_eq!((light.builds.tables, light.builds.ambient, light.builds.view), (2, 12, 11));
     assert!(light.physical.as_ref().unwrap().view.is_none());
-    // Back to the gradient and to the physical sky again.
+    // Back to the gradient and to the physical sky again: the same air builds nothing.
+    let physical_sh = light.sh;
     env.atmosphere.physical = false;
     light.update(&env);
     assert!(light.physical.is_none() && light.sh == SkyLight::of(&env).sh);
+    env.atmosphere.physical = true;
+    light.update(&env);
+    assert_eq!((light.builds.tables, light.builds.ambient, light.builds.view), (2, 12, 11));
+    assert_eq!(light.sh, physical_sh);
+    env.atmosphere.physical = false;
+    light.update(&env);
+    assert_eq!(light.sh, SkyLight::of(&env).sh, "and the gradient's light again");
 }
 
 #[test]

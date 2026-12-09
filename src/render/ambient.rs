@@ -56,6 +56,8 @@ pub struct SkyLight {
     unit_sh: [Vec3; 9],
     /// How many times each physical table was built.
     pub builds: Builds,
+    /// The physical sky's tables while the gradient is drawn, so switching back costs nothing.
+    parked: Option<PhysicalSky>,
 }
 
 /// Counts of table builds (tests hold the rebuild rules to them).
@@ -75,6 +77,7 @@ impl SkyLight {
         physical: None,
         unit_sh: [Vec3::ZERO; 9],
         builds: Builds { tables: 0, ambient: 0, view: 0 },
+        parked: None,
     };
 }
 
@@ -124,7 +127,8 @@ impl SkyLight {
             return self.update_physical(env, threads, false);
         }
         let k = key(env);
-        if self.physical.take().is_some() || !same(&k, &self.key) {
+        let left = self.physical.take().map(|p| self.parked = Some(p)).is_some();
+        if left || !same(&k, &self.key) {
             self.sh = project(GRID, |d| sky::haze_color4(env, d));
             self.key = k;
         }
@@ -142,7 +146,7 @@ impl SkyLight {
     fn update_physical(&mut self, env: &Environment, threads: usize, drawn: bool) {
         let a = env.atmosphere;
         self.key = [f32::NAN; 15];
-        let old = self.physical.take();
+        let old = self.physical.take().or_else(|| self.parked.take());
         let tables = match &old {
             Some(p) if same(&p.tables.key, &a.medium_key()) => p.tables.clone(),
             _ => {
