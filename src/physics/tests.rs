@@ -238,7 +238,7 @@ fn many_pairs_make_the_same_contacts_on_one_thread_or_many() {
     run(&mut world, &solids, 30);
     let boxes: Vec<(crate::math::Aabb, bool)> = world.bodies.iter().map(|b| (b.bounds(), true)).collect();
     let mut pairs = Vec::new();
-    super::broad::pairs(&boxes, &mut Vec::new(), &mut Vec::new(), &mut pairs);
+    super::broad::pairs(&boxes, &mut Default::default(), &mut pairs);
     assert!(pairs.len() > 2000, "{} pairs", pairs.len());
     let found = |threads: usize| {
         let mut out = Vec::new();

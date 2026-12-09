@@ -1,7 +1,7 @@
 //! One world step, in this order:
 //! 1. wake: sleeping bodies that a moving solid or a moving player reaches;
 //!    with nothing awake the step ends here (a world asleep costs nothing);
-//! 2. find contacts: pairs of bodies (sort and sweep, at least one awake;
+//! 2. find contacts: pairs of bodies (a grid or sort and sweep, `broad.rs`; at least one awake;
 //!    many pairs are tested on every core, each on its own, kept in pair
 //!    order) and each awake body against the solids near it, only pairs
 //!    whose layers and masks meet (`collision::Filter`), each box grown by
@@ -24,8 +24,7 @@ use crate::math::{Aabb, Vec3};
 pub(super) struct Scratch {
     boxes: Vec<(Aabb, bool)>,
     margins: Vec<f32>,
-    order: Vec<u32>,
-    open: Vec<u32>,
+    broad: broad::Scratch,
     pairs: Vec<(u32, u32)>,
     slots: Vec<u32>,
     movers: Vec<Aabb>,
@@ -68,7 +67,7 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
         s.margins.push(margin);
         s.boxes.push((grown(b.bounds(), margin), b.awake));
     }
-    broad::pairs(&s.boxes, &mut s.order, &mut s.open, &mut s.pairs);
+    broad::pairs(&s.boxes, &mut s.broad, &mut s.pairs);
     let old = std::mem::take(&mut w.contacts);
     let mut new = Vec::with_capacity(old.len() + 8);
     let threads = crate::render::parallel::default_threads().min(w.threads);
