@@ -154,8 +154,42 @@ fn with_the_sun_traced_the_fog_draws_only_a_small_map_of_its_own() {
     );
     let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.0, -10.0));
     d12.render(&fogged, &camera, 1.0).unwrap();
-    // The scene asks for 4096-texel zones; the fog alone needs one of 1024 (`gpu12::fog::shadow_env`).
+    // The scene asks for 4096-texel zones; the fog alone needs one of 1024 (`gpu12::fog::shadow_zones`).
     assert_eq!(d12.sun_map_size(), Some(1024));
+}
+
+#[test]
+fn glass_coming_and_going_with_the_sun_traced_never_remakes_the_sun_maps() {
+    let s = RenderSettings { shadows: true, antialias: false, threads: 4, view: View::Lit, boxes: false };
+    let Ok(mut d12) = D3d12Renderer::headless(320, 180, s, false) else { return };
+    if d12.set_ray_traced_shadows(true).is_err() {
+        return;
+    }
+    // A pane of glass that fades in and out: while it shows, the see-through objects read the
+    // scene's own zones; while it doesn't, only the fog reads them (its small ones).
+    let world = |opacity: f32| {
+        ground(&format!(
+            "fog-density 0.05\nfog-light 1\n\
+             object glass\n  shape box\n  at 0 1.5 -8\n  size 2 2 0.1\n  opacity {opacity}\n"
+        ))
+    };
+    let (shown, gone) = (world(0.4), world(0.0));
+    let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.5, -8.0));
+    d12.render(&shown, &camera, 1.0).unwrap();
+    let made = d12.sun_maps_made();
+    for k in 0..8 {
+        d12.render(if k % 2 == 0 { &gone } else { &shown }, &camera, 1.0).unwrap();
+    }
+    assert_eq!(d12.sun_maps_made(), made, "glass coming and going: the maps stay");
+    // The fog's small zone drawn into the bigger maps shadows as it does in its own.
+    d12.render(&gone, &camera, 1.0).unwrap();
+    let kept = d12.pixels().unwrap();
+    let mut fresh = D3d12Renderer::headless(320, 180, s, false).unwrap();
+    fresh.set_ray_traced_shadows(true).unwrap();
+    fresh.render(&gone, &camera, 1.0).unwrap();
+    assert_eq!(fresh.sun_map_size(), Some(1024));
+    let off = lumel::compare::compare(&kept, &fresh.pixels().unwrap(), 320, 1);
+    assert_eq!(off.different, 0, "in the scene's maps the fog looks as in its own ({} pixels off)", off.different);
 }
 
 #[test]

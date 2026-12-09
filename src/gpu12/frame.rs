@@ -220,8 +220,9 @@ impl D3d12Renderer {
         let fog = crate::gpu::constants::fog_volume_on(&scene.env, camera, view);
         let need_zones = !traced || !self.see_order.is_empty() || (fog && scene.env.fog.lit());
         if traced && self.see_order.is_empty() && need_zones {
-            // Only the fog reads them: its own few small zones (`fog::shadow_env`).
-            zones = zones.map(|_| Zones::plan(&super::fog::shadow_env(&scene.env), camera, aspect));
+            // Only the fog reads them: its own few small zones (`fog::shadow_zones`).
+            let held = self.sun.as_ref().map(|s| s.size as usize);
+            zones = zones.map(|_| super::fog::shadow_zones(&scene.env, camera, aspect, held));
         }
         let mut redraw = [true; MAX_CASCADES];
         match zones.as_mut() {
@@ -232,6 +233,7 @@ impl D3d12Renderer {
                     }
                     let (device, states, d) = (&self.device, &mut self.states, &mut self.descriptors);
                     self.sun = Some(super::shadows::SunMaps::new(device, states, d, z.size as u32)?);
+                    self.sun_maps_made += 1;
                     self.kept.forget();
                 }
                 redraw = self.kept.plan(z, scene.env.step);

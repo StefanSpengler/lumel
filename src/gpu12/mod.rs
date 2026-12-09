@@ -144,6 +144,8 @@ pub struct D3d12Renderer {
     sky: sky::Sky,
     /// The fog's light volume (`fog.rs`), made the first time a view builds one.
     fog: fog::Fog,
+    /// How many times the sun's zone maps were made (a leak and churn check).
+    sun_maps_made: u32,
     instances: Instances,
     lights: crate::gpu::lights::ViewLights,
     sun: Option<shadows::SunMaps>,
@@ -211,6 +213,7 @@ impl D3d12Renderer {
             tables: tables::Tables::new(&device, &mut descriptors)?,
             sky: sky::Sky::new(&device, &mut descriptors)?,
             fog: Default::default(),
+            sun_maps_made: 0,
             instances: Instances::default(),
             lights: Default::default(),
             sun: None,
@@ -417,6 +420,11 @@ impl D3d12Renderer {
     /// The side of the sun's zone maps, in texels, once made.
     pub fn sun_map_size(&self) -> Option<usize> {
         self.sun.as_ref().map(|s| s.size as usize)
+    }
+
+    /// How many times the sun's zone maps have been made so far.
+    pub fn sun_maps_made(&self) -> u32 {
+        self.sun_maps_made
     }
 
     /// How many texels each of the fog volume's two buffers holds (0: none on the card).
