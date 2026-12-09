@@ -11,12 +11,13 @@
 //! file looks the same; after that only a change makes it try again, so a
 //! broken file is not decoded twice a second. Imports are keyed on the
 //! file's bytes: a reload whose bytes didn't change keeps the texture it had.
+//! Files are read on the calling thread; the images that need importing
+//! are imported on all cores at once (`look_all`).
 //!
 //! Each file is read once per load: the `check` warnings, the world and the
 //! fingerprint all use the same [`SceneFileTextures`] ([`image_reads`] counts).
 
 use super::values::bad;
-use super::write::fnv1a;
 use super::{MapKind, Problem, Property, SceneFile};
 use crate::render::sample::{arrays, MAX_ARRAYS};
 use crate::texture::import::{import_as, Kind};
@@ -72,8 +73,8 @@ pub struct SceneFileImage {
     stamp: Option<(SystemTime, u64)>,
     /// Read again on the next look even if the stamp is the same (the last read failed).
     retry: bool,
-    /// The hash of the bytes `texture` was made from.
-    hash: u64,
+    /// The bytes `texture` was made from (shared with `bytes`, not a copy).
+    made_from: Option<Arc<[u8]>>,
     /// The file's bytes as last read (`None` if it couldn't be read), for the fingerprint.
     bytes: Option<Arc<[u8]>>,
 }
@@ -112,14 +113,12 @@ impl SceneFileTextures {
                     error: None,
                     stamp: None,
                     retry: true,
-                    hash: 0,
+                    made_from: None,
                     bytes: None,
                 },
             })
             .collect();
-        for image in &mut images {
-            image.look(dir);
-        }
+        look_all(&mut images, dir);
         let objects = scene_file
             .objects
             .iter()
@@ -160,10 +159,7 @@ impl SceneFileTextures {
     /// Reads again the images whose files changed (see the module notes).
     /// Returns whether any texture changed.
     pub fn refresh(&mut self, dir: &Path) -> bool {
-        let mut changed = false;
-        for image in &mut self.images {
-            changed |= image.look(dir);
-        }
+        let changed = look_all(&mut self.images, dir);
         if changed {
             self.version += 1;
         }
@@ -171,33 +167,60 @@ impl SceneFileTextures {
     }
 }
 
+/// Looks at every image's file (see [`SceneFileImage::read`]) on this
+/// thread, then imports the changed ones on all cores at once (an image's
+/// texture never depends on which thread made it). Whether any texture changed.
+fn look_all(images: &mut [SceneFileImage], dir: &Path) -> bool {
+    let jobs: Vec<(usize, Kind, Arc<[u8]>, bool)> = images
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(i, image)| image.read(dir).map(|(bytes, retried)| (i, image.kind, bytes, retried)))
+        .collect();
+    let threads = crate::render::parallel::default_threads();
+    let done = crate::render::parallel::run_each(jobs, threads, |(i, kind, bytes, retried)| {
+        let imported = import_as(kind, &bytes);
+        (i, bytes, retried, imported)
+    });
+    let mut changed = false;
+    for (i, bytes, retried, imported) in done {
+        changed |= images[i].imported(bytes, retried, imported);
+    }
+    changed
+}
+
 impl SceneFileImage {
-    /// Reads the file if it changed or a retry is due; whether the texture changed.
-    fn look(&mut self, dir: &Path) -> bool {
+    /// Reads the file if it changed or a retry is due, and returns its bytes
+    /// (and whether this is the extra try) when they need importing.
+    fn read(&mut self, dir: &Path) -> Option<(Arc<[u8]>, bool)> {
         let file = dir.join(&self.path);
         let stamp = std::fs::metadata(&file).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         // The same stamp means this read is the one extra try after a failure.
         let retried = stamp == self.stamp;
         if retried && !self.retry {
-            return false;
+            return None;
         }
         (self.stamp, self.retry) = (stamp, false);
         let bytes: Arc<[u8]> = match read_image(&file) {
             Ok(bytes) => bytes.into(),
             Err(e) => {
                 self.bytes = None;
-                return self.failed(format!("can't read it: {e}"), retried);
+                self.failed(format!("can't read it: {e}"), retried);
+                return None;
             }
         };
         self.bytes = Some(bytes.clone());
-        let hash = fnv1a(&bytes);
-        if self.texture.is_some() && hash == self.hash {
+        if self.texture.is_some() && self.made_from.as_deref() == Some(&bytes[..]) {
             self.error = None;
-            return false;
+            return None;
         }
-        match import_as(self.kind, &bytes) {
+        Some((bytes, retried))
+    }
+
+    /// Takes the import of `bytes`; whether the texture changed.
+    fn imported(&mut self, bytes: Arc<[u8]>, retried: bool, imported: Result<Texture, String>) -> bool {
+        match imported {
             Ok(texture) => {
-                (self.texture, self.error, self.hash) = (Some(texture), None, hash);
+                (self.texture, self.error, self.made_from) = (Some(texture), None, Some(bytes));
                 true
             }
             Err(e) => self.failed(e, retried),
