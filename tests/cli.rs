@@ -138,7 +138,8 @@ fn soak_runs_for_its_seconds_and_reports_memory_and_handles() {
     let out = lumel(&["soak", "--seconds", "3", "--size", "64x36", "--scene", "scenes/shapes.scene"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.starts_with(r#"{"command":"soak","scene":"scenes/shapes.scene","seconds":"#), "{stdout}");
-    for key in ["private_mb_per_minute", "handles_per_minute", "peak_working_set_mb", r#""steady":"#] {
+    assert!(stdout.contains(r#""steady":null"#), "3 seconds is too short to judge: {stdout}");
+    for key in ["private_mb_per_minute", "handles_per_minute", "peak_working_set_mb"] {
         assert!(stdout.contains(key), "{key}: {stdout}");
     }
     let samples: usize = stdout.split(r#""samples":"#).nth(1).unwrap().split(',').next().unwrap().parse().unwrap();

@@ -110,11 +110,7 @@ impl Images {
     /// [`MOST_ROWS`], the next frame starts these over (frames hold the atlas
     /// they were made with, so none sees a picture move under it); pictures
     /// placed with [`Images::place`] before the first of these stay.
-    pub fn place_drawn(
-        &self,
-        key: &str,
-        make: impl FnOnce() -> Option<(u32, u32, Vec<[u8; 4]>)>,
-    ) -> Option<[u32; 4]> {
+    pub fn place_drawn(&self, key: &str, make: impl FnOnce() -> Option<(u32, u32, Vec<[u8; 4]>)>) -> Option<[u32; 4]> {
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if std::mem::take(&mut inner.start_over) {

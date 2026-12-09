@@ -103,7 +103,11 @@ pub fn run(
     let line = num(line, "handles_end", last.map(|s| s.2));
     let line = line.num("handles_per_minute", handles);
     let line = num(line, "working_set_mb_start", first.map(|s| s.3));
-    let line = memory_fields(line).bool("steady", steady);
+    // Too few samples to judge (under about 6 seconds): null, not a pass.
+    let line = match late.len() < 3 {
+        true => memory_fields(line).null("steady"),
+        false => memory_fields(line).bool("steady", steady),
+    };
     println!("{}", line.finish());
     Ok(steady)
 }
