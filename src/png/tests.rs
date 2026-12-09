@@ -7,6 +7,10 @@ use super::decode::to_8bit;
 use super::*;
 
 mod broken;
+mod old_decode;
+mod old_inflate;
+mod same;
+mod speed;
 
 /// A picture with smooth parts, hard edges and noise.
 fn test_picture(width: usize, height: usize) -> Vec<u32> {

@@ -67,37 +67,84 @@ fn average(a: u8, b: u8) -> u8 {
 }
 
 /// Undoes [`filter`]: `data` holds rows of 1 + `stride` bytes.
+#[cfg(test)]
 pub fn unfilter(data: &[u8], stride: usize, bpp: usize) -> Result<Vec<u8>, String> {
     let rows = data.len() / (stride + 1);
     let mut out = vec![0u8; stride * rows];
     for y in 0..rows {
         let kind = data[y * (stride + 1)];
-        let src = &data[y * (stride + 1) + 1..][..stride];
-        let (done, rest) = out.split_at_mut(y * stride);
-        let above = if y == 0 { None } else { Some(&done[(y - 1) * stride..]) };
-        let row = &mut rest[..stride];
-        for x in 0..stride {
-            let a = if x >= bpp { row[x - bpp] } else { 0 };
-            let b = above.map_or(0, |r| r[x]);
-            let c = if x >= bpp { above.map_or(0, |r| r[x - bpp]) } else { 0 };
-            row[x] = src[x].wrapping_add(match kind {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((a as u16 + b as u16) / 2) as u8,
-                4 => paeth(a, b, c),
-                _ => return Err(format!("row {y} has an unknown filter {kind}")),
-            });
+        if kind > 4 {
+            return Err(format!("row {y} has an unknown filter {kind}"));
         }
+        let (done, rest) = out.split_at_mut(y * stride);
+        let above = if y == 0 { vec![0; stride] } else { done[(y - 1) * stride..].to_vec() };
+        rest[..stride].copy_from_slice(&data[y * (stride + 1) + 1..][..stride]);
+        unfilter_row(kind, &mut rest[..stride], &above, bpp);
     }
     Ok(out)
+}
+
+/// Undoes filter `kind` (0 to 4) on one `row` in place, given the row
+/// `above` it already undone (zeros for the first row). Each filter has its
+/// own loop, over whole pixels of `bpp` bytes, so the bytes of a pixel are
+/// worked on side by side.
+pub fn unfilter_row(kind: u8, row: &mut [u8], above: &[u8], bpp: usize) {
+    match bpp {
+        1 => unfilter_pixels::<1>(kind, row, above),
+        2 => unfilter_pixels::<2>(kind, row, above),
+        3 => unfilter_pixels::<3>(kind, row, above),
+        4 => unfilter_pixels::<4>(kind, row, above),
+        6 => unfilter_pixels::<6>(kind, row, above),
+        _ => unfilter_pixels::<8>(kind, row, above),
+    }
+}
+
+/// [`unfilter_row`] for pixels of `B` bytes (rows are whole pixels).
+fn unfilter_pixels<const B: usize>(kind: u8, row: &mut [u8], above: &[u8]) {
+    let pixels = row.chunks_exact_mut(B).zip(above.chunks_exact(B));
+    // Left (a) and above-left (c) start as zeros before the first pixel.
+    let (mut a, mut c) = ([0u8; B], [0u8; B]);
+    match kind {
+        1 => {
+            for (px, _) in pixels {
+                for k in 0..B {
+                    px[k] = px[k].wrapping_add(a[k]);
+                }
+                a.copy_from_slice(px);
+            }
+        }
+        2 => {
+            for (r, &b) in row.iter_mut().zip(above) {
+                *r = r.wrapping_add(b);
+            }
+        }
+        3 => {
+            for (px, up) in pixels {
+                for k in 0..B {
+                    px[k] = px[k].wrapping_add(((a[k] as u16 + up[k] as u16) / 2) as u8);
+                }
+                a.copy_from_slice(px);
+            }
+        }
+        4 => {
+            for (px, up) in pixels {
+                for k in 0..B {
+                    px[k] = px[k].wrapping_add(paeth(a[k], up[k], c[k]));
+                }
+                a.copy_from_slice(px);
+                c.copy_from_slice(up);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The neighbour (left, above or above-left) closest to left + above - above-left.
 #[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = a as i16 + b as i16 - c as i16;
-    let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
+    let (a16, b16, c16) = (a as i16, b as i16, c as i16);
+    // |p - a|, |p - b| and |p - c| for p = a + b - c.
+    let (pa, pb, pc) = ((b16 - c16).abs(), (a16 - c16).abs(), (a16 + b16 - 2 * c16).abs());
     // Selects, not branches: the same pick, with no jumps to mispredict.
     let b_or_c = if pb <= pc { b } else { c };
     if pa <= pb && pa <= pc {

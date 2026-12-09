@@ -17,6 +17,7 @@
 //!   compared with the full-depth sample, before any rounding.
 
 use super::{adler32, crc32, filter, inflate, MAX_PIXELS, MAX_SIDE, SIGNATURE};
+use std::borrow::Cow;
 
 /// A picture as 8-bit RGBA, straight (not premultiplied) alpha, row by row from the top-left.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +66,7 @@ struct Chunks<'a> {
     header: Header,
     palette: Option<&'a [u8]>,
     transparency: Option<&'a [u8]>,
-    zlib: Vec<u8>,
+    zlib: Cow<'a, [u8]>,
 }
 
 /// Reads PNG file bytes as 8-bit RGBA.
@@ -100,7 +101,7 @@ pub fn decode_rgba_within(bytes: &[u8], max_side: usize) -> Result<Rgba, String>
     {
         return Err("the picture data is not zlib deflate data".into());
     }
-    let raw = inflate::inflate(&zlib[2..zlib.len() - 4], expected)?;
+    let mut raw = inflate::inflate(&zlib[2..zlib.len() - 4], expected)?;
     if raw.len() != expected {
         let (w, ht) = (h.width, h.height);
         return Err(format!("the picture data has {} bytes, a {w}x{ht} picture needs {expected}", raw.len()));
@@ -113,14 +114,28 @@ pub fn decode_rgba_within(bytes: &[u8], max_side: usize) -> Result<Rgba, String>
     let mut at = 0;
     let mut samples = Vec::new();
     for (x0, y0, dx, dy, w, ht) in passes {
-        let size = (h.stride(w) + 1) * ht;
-        let rows = filter::unfilter(&raw[at..at + size], h.stride(w), h.filter_step())?;
-        at += size;
-        for (row, bytes) in rows.chunks(h.stride(w)).enumerate() {
-            unpack(bytes, h.depth, w * h.channels(), &mut samples);
-            let y = y0 + row * dy;
+        let stride = h.stride(w);
+        let pass = &mut raw[at..at + (stride + 1) * ht];
+        at += pass.len();
+        // A pass's filters are all checked before any of its pixels is read.
+        if let Some((y, row)) = pass.chunks(stride + 1).enumerate().find(|(_, row)| row[0] > 4) {
+            return Err(format!("row {y} has an unknown filter {}", row[0]));
+        }
+        let zeros = vec![0u8; stride];
+        for y in 0..ht {
+            // Undone in place: the row above (already undone) ends where this row's filter byte is.
+            let (done, rest) = pass.split_at_mut(y * (stride + 1));
+            let above = if y == 0 { &zeros[..] } else { &done[done.len() - stride..] };
+            let (kind, row) = rest[..stride + 1].split_first_mut().expect("a row has its filter byte");
+            filter::unfilter_row(*kind, row, above, h.filter_step());
+            let row = &*row;
+            let start = (y0 + y * dy) * h.width + x0;
+            if dx == 1 && h.depth == 8 && colors.row(row, &mut pixels[start..start + w])? {
+                continue;
+            }
+            unpack(row, h.depth, w * h.channels(), &mut samples);
             for (i, pixel) in samples.chunks(h.channels()).enumerate() {
-                pixels[y * h.width + x0 + i * dx] = colors.rgba(pixel)?;
+                pixels[start + i * dx] = colors.rgba(pixel)?;
             }
         }
     }
@@ -129,7 +144,7 @@ pub fn decode_rgba_within(bytes: &[u8], max_side: usize) -> Result<Rgba, String>
 
 fn read_chunks(bytes: &[u8], max_side: usize) -> Result<Chunks<'_>, String> {
     let rest = bytes.strip_prefix(SIGNATURE).ok_or("not a PNG file")?;
-    let (mut header, mut palette, mut transparency, mut zlib, mut idat) = (None, None, None, Vec::new(), false);
+    let (mut header, mut palette, mut transparency, mut zlib, mut idat) = (None, None, None, Cow::default(), false);
     let mut pos = 0;
     loop {
         let field = |at: usize, len: usize| rest.get(at..at + len).ok_or("the file ends in the middle of a chunk");
@@ -151,10 +166,12 @@ fn read_chunks(bytes: &[u8], max_side: usize) -> Result<Chunks<'_>, String> {
             b"IHDR" => header = Some(read_header(data, max_side)?),
             b"PLTE" => palette = Some(data),
             b"tRNS" => transparency = Some(data),
-            b"IDAT" => {
-                zlib.extend_from_slice(data);
+            // One IDAT is read where it lies; more are joined.
+            b"IDAT" if !idat => {
+                zlib = Cow::Borrowed(data);
                 idat = true;
             }
+            b"IDAT" => zlib.to_mut().extend_from_slice(data),
             b"IEND" => break,
             // Bit 5 of the first letter: lowercase means a reader may skip it (gAMA, iCCP, text...).
             _ if kind[0] & 0x20 == 0 => return Err(format!("the file needs a {name} chunk this reader doesn't know")),
@@ -254,6 +271,34 @@ impl Colors {
             _ => {} // tRNS beside a picture with alpha is not allowed; ignored like other extras
         }
         Ok(Colors { color, depth, palette, key })
+    }
+
+    /// A whole row of 8-bit samples as RGBA into `out`, in one tight loop
+    /// per kind of picture; false (and nothing written) for a kind without one.
+    fn row(&self, bytes: &[u8], out: &mut [[u8; 4]]) -> Result<bool, String> {
+        match (self.color, self.key) {
+            (6, _) => out.iter_mut().zip(bytes.chunks_exact(4)).for_each(|(p, s)| *p = [s[0], s[1], s[2], s[3]]),
+            (2, None) => out.iter_mut().zip(bytes.chunks_exact(3)).for_each(|(p, s)| *p = [s[0], s[1], s[2], 255]),
+            (2, Some(k)) if k.iter().all(|&v| v < 256) => {
+                let k = k.map(|v| v as u8);
+                for (p, s) in out.iter_mut().zip(bytes.chunks_exact(3)) {
+                    *p = [s[0], s[1], s[2], if [s[0], s[1], s[2]] == k { 0 } else { 255 }];
+                }
+            }
+            (0, None) => out.iter_mut().zip(bytes).for_each(|(p, &v)| *p = [v, v, v, 255]),
+            (4, _) => out.iter_mut().zip(bytes.chunks_exact(2)).for_each(|(p, s)| *p = [s[0], s[0], s[0], s[1]]),
+            (3, _) => {
+                let (palette, count) = (&self.palette, self.palette.len());
+                for (p, &i) in out.iter_mut().zip(bytes) {
+                    if i as usize >= count {
+                        return Err(format!("a pixel uses palette color {i}, but the palette has {count}"));
+                    }
+                    *p = palette[i as usize];
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// One pixel's samples (at full depth) as RGBA.

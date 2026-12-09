@@ -108,19 +108,56 @@ fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
+/// CRC-32 (the PNG chunk checksum), 8 bytes a step ("slicing by 8"):
+/// `tables[k][n]` is the CRC of byte `n` followed by `k` zero bytes.
 fn crc32(data: &[u8]) -> u32 {
-    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        std::array::from_fn(|n| (0..8).fold(n as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }))
+    static TABLES: std::sync::OnceLock<[[u32; 256]; 8]> = std::sync::OnceLock::new();
+    let t = TABLES.get_or_init(|| {
+        let mut t = [[0u32; 256]; 8];
+        for n in 0..256 {
+            t[0][n] = (0..8).fold(n as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 });
+        }
+        for k in 1..8 {
+            for n in 0..256 {
+                t[k][n] = t[0][(t[k - 1][n] & 0xff) as usize] ^ (t[k - 1][n] >> 8);
+            }
+        }
+        t
     });
-    !data.iter().fold(0xffff_ffffu32, |c, &b| table[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8))
+    let mut c = 0xffff_ffffu32;
+    let mut words = data.chunks_exact(8);
+    for w in &mut words {
+        let lo = c ^ u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        c = t[7][(lo & 0xff) as usize]
+            ^ t[6][(lo >> 8 & 0xff) as usize]
+            ^ t[5][(lo >> 16 & 0xff) as usize]
+            ^ t[4][(lo >> 24) as usize]
+            ^ t[3][w[4] as usize]
+            ^ t[2][w[5] as usize]
+            ^ t[1][w[6] as usize]
+            ^ t[0][w[7] as usize];
+    }
+    !words.remainder().iter().fold(c, |c, &b| t[0][((c ^ b as u32) & 0xff) as usize] ^ (c >> 8))
 }
 
+/// Adler-32 (the zlib checksum), 16 bytes a step: over a step `a` grows by
+/// the bytes' sum and `b` by 16 times the old `a` plus each byte times how
+/// many sums it is in, the same numbers as byte by byte.
 fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     // 5552 is the largest run that cannot overflow before taking the remainder.
     for chunk in data.chunks(5552) {
-        for &x in chunk {
+        let mut steps = chunk.chunks_exact(16);
+        for step in &mut steps {
+            let (mut sum, mut weighted) = (0u32, 0u32);
+            for (i, &x) in step.iter().enumerate() {
+                sum += x as u32;
+                weighted += (16 - i as u32) * x as u32;
+            }
+            b += 16 * a + weighted;
+            a += sum;
+        }
+        for &x in steps.remainder() {
             a += x as u32;
             b += a;
         }
