@@ -1,11 +1,15 @@
 //! Wavefront .obj loader: reads positions (`v`), normals (`vn`), texture
 //! coordinates (`vt`) and faces (`f`). Faces with more than three corners
 //! are split into triangles; corners without a normal get the face's flat
-//! normal. The mesh keeps UVs only if every corner has one (.obj's `v` points
-//! up the image, the mesh's down, so it is flipped). Other lines are ignored.
+//! normal. Corners with the same position, UV and normal share one vertex
+//! (triangles keep their order and corners, so the pixels are the same as
+//! one vertex per corner). The mesh keeps UVs only if every corner has one
+//! (.obj's `v` points up the image, the mesh's down, so it is flipped).
+//! Other lines are ignored.
 
 use super::{Mesh, Vertex};
 use crate::math::Vec3;
+use std::collections::HashMap;
 
 impl Mesh {
     pub fn load_obj(path: &str) -> Result<Mesh, String> {
@@ -22,6 +26,9 @@ impl Mesh {
         let mut mesh = Mesh::default();
         // One face's corners, kept from face to face.
         let mut corners: Vec<Corner> = Vec::new();
+        // The vertex made for each corner seen, so corners that are the same
+        // (same position, UV and normal) share one; triangles keep their order.
+        let mut made: HashMap<(usize, Option<usize>, Result<usize, [u32; 3]>), u32> = HashMap::new();
         // Some editors start the file with a byte order mark; it would hide the first line.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         for (i, line) in text.lines().enumerate() {
@@ -43,15 +50,19 @@ impl Mesh {
                         let tri = [corners[0], corners[k], corners[k + 1]];
                         let p = tri.map(|c| positions[c.pos]);
                         let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
-                        let base = mesh.vertices.len() as u32;
-                        for (c, pos) in tri.into_iter().zip(p) {
-                            mesh.vertices.push(Vertex { pos, normal: c.normal.map_or(flat, |ni| normals[ni]) });
-                            corner_uvs = corner_uvs.and_then(|mut all| {
-                                all.push(uvs[c.uv?]);
-                                Some(all)
+                        let mut triangle = [0u32; 3];
+                        for ((c, pos), index) in tri.into_iter().zip(p).zip(&mut triangle) {
+                            let normal = c.normal.ok_or([flat.x, flat.y, flat.z].map(f32::to_bits));
+                            *index = *made.entry((c.pos, c.uv, normal)).or_insert_with(|| {
+                                mesh.vertices.push(Vertex { pos, normal: c.normal.map_or(flat, |ni| normals[ni]) });
+                                corner_uvs = corner_uvs.take().and_then(|mut all| {
+                                    all.push(uvs[c.uv?]);
+                                    Some(all)
+                                });
+                                mesh.vertices.len() as u32 - 1
                             });
                         }
-                        mesh.triangles.push([base, base + 1, base + 2]);
+                        mesh.triangles.push(triangle);
                     }
                 }
                 _ => {}
@@ -148,7 +159,7 @@ mod tests {
         let mesh = Mesh::from_obj(some).unwrap();
         assert!(!mesh.has_uvs() && mesh.uvs.is_empty(), "the second face has none");
         let quad = Mesh::from_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nf 1/1 2/2 3/1 4/2\n").unwrap();
-        assert_eq!((quad.vertices.len(), quad.uvs.len()), (6, 6), "one UV per corner of both triangles");
+        assert_eq!((quad.vertices.len(), quad.uvs.len()), (4, 4), "one UV per vertex, the shared corners once");
         assert!(Mesh::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/2 2 3\n").is_err(), "UV index out of range");
         assert!(Mesh::from_obj("vt 0 x\n").is_err(), "bad UV number");
     }
@@ -162,6 +173,80 @@ mod tests {
         for bad in ["nan", "inf", "1e40"] {
             assert!(Mesh::from_obj(&format!("v 0 {bad} 0\n")).is_err(), "{bad} is not a usable number");
         }
+    }
+
+    /// The loader as it was, one vertex per corner: the oracle.
+    fn one_vertex_per_corner(text: &str) -> Mesh {
+        let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut corner_uvs, mut mesh) = (Some(Vec::new()), Mesh::default());
+        for (i, line) in text.lines().enumerate() {
+            let mut parts = line.split_whitespace();
+            match parts.next() {
+                Some("v") => positions.push(parse_vec3(&mut parts, i).unwrap()),
+                Some("vn") => normals.push(parse_vec3(&mut parts, i).unwrap().normalize()),
+                Some("vt") => uvs.push(parse_uv(&mut parts, i).unwrap()),
+                Some("f") => {
+                    let counts = (positions.len(), uvs.len(), normals.len());
+                    let corners: Vec<Corner> = parts.map(|c| parse_corner(c, counts, i).unwrap()).collect();
+                    for k in 1..corners.len() - 1 {
+                        let tri = [corners[0], corners[k], corners[k + 1]];
+                        let p = tri.map(|c| positions[c.pos]);
+                        let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+                        let base = mesh.vertices.len() as u32;
+                        for (c, pos) in tri.into_iter().zip(p) {
+                            mesh.vertices.push(Vertex { pos, normal: c.normal.map_or(flat, |ni| normals[ni]) });
+                            corner_uvs = corner_uvs.and_then(|mut all: Vec<[f32; 2]>| {
+                                all.push(uvs[c.uv?]);
+                                Some(all)
+                            });
+                        }
+                        mesh.triangles.push([base, base + 1, base + 2]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        mesh.uvs = corner_uvs.unwrap_or_default();
+        mesh
+    }
+
+    /// Every triangle's corners, in order, as bits.
+    fn corners(m: &Mesh) -> Vec<[u32; 8]> {
+        let bits = |v: f32| v.to_bits();
+        let uv = |i: usize| if m.uvs.is_empty() { [0, 0] } else { m.uvs[i].map(bits) };
+        (m.triangles.iter().flatten())
+            .map(|&i| {
+                let (v, [u, w]) = (m.vertices[i as usize], uv(i as usize));
+                [v.pos.x, v.pos.y, v.pos.z, v.normal.x, v.normal.y, v.normal.z]
+                    .map(bits)
+                    .into_iter()
+                    .chain([u, w])
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shared_corners_give_every_triangle_the_same_corners_as_before() {
+        let urn = std::fs::read_to_string("scenes/showcase/urn.obj").unwrap();
+        let cases = [
+            urn.as_str(),
+            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1\n",
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nf 1/1 2/1 3/1\nf 2 4 3\nf 1/1 2/1 3/1\n",
+            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nf 1/1 2/2 3/1 4/2\n",
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvn 0 0 1\nf 1 2 3\nf 1 3 4\nf 1//1 2//1 3//1\n",
+        ];
+        for text in cases {
+            let (new, old) = (Mesh::from_obj(text).unwrap(), one_vertex_per_corner(text));
+            assert_eq!(corners(&new), corners(&old));
+            assert_eq!(new.uvs.is_empty(), old.uvs.is_empty());
+            assert!(new.vertices.len() <= old.vertices.len());
+        }
+        let (new, old) = (Mesh::from_obj(&urn).unwrap(), one_vertex_per_corner(&urn));
+        println!("urn.obj: {} vertices, was {}", new.vertices.len(), old.vertices.len());
+        assert!(new.vertices.len() * 4 < old.vertices.len(), "a smooth mesh shares most corners");
     }
 
     #[test]
