@@ -349,6 +349,14 @@ pub trait Schema {
     fn ui_action(&self, _words: &str) -> Result<(), (String, String)> {
         Ok(())
     }
+    /// A camera property (`get_camera`, `set_camera`) by name, exact case.
+    fn camera_property(&self, _name: &str) -> Option<Property> {
+        None
+    }
+    /// Every camera property name, in table order.
+    fn camera_properties(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The world as a running script sees it. Every call that can fail returns
@@ -371,6 +379,22 @@ pub trait Host {
     /// Sets a property of the scene itself, blended over `seconds` (0: at once) with `ease`.
     fn set_scene(&mut self, _property: &str, _value: &Value, _seconds: f64, _ease: &str) -> Result<(), String> {
         Err("this world has no scene properties".into())
+    }
+    /// A property of the scene's camera `camera` now (in a blend: the blended value).
+    fn get_camera(&mut self, _camera: &str, _property: &str) -> Result<Value, String> {
+        Err("this world has no cameras".into())
+    }
+    /// Sets a property of the camera `camera`, blended over `seconds` (0: at once) with
+    /// `ease` (`smooth`, the camera's own, or one of the eases).
+    fn set_camera(
+        &mut self,
+        _camera: &str,
+        _property: &str,
+        _value: &Value,
+        _seconds: f64,
+        _ease: &str,
+    ) -> Result<(), String> {
+        Err("this world has no cameras".into())
     }
     /// A copy of the template called `template`.
     fn spawn(&mut self, template: &str, at: Place) -> Result<ObjectId, String>;

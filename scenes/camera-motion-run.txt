@@ -1,0 +1,23 @@
+# Runs camera-motion.scene: the chase camera keeps up with the cart (lead,
+# lag-max), a quick turn shows the view trailing it (smooth-turn), and the
+# same properties are set from the run as any command would.
+# tests/cli.rs pins it: 0 problems, every expect holds, the same twice.
+scene camera-motion.scene
+mode walk
+expect camera chase
+expect camera chase smooth 0.1 0.5 0.2
+expect camera chase smooth-lead 1
+wait 60
+turn 60 0 6
+wait 30
+set camera chase smooth-turn 0.5 1 linear
+wait 30
+# Linear from 0.15 to 0.5: half way is 0.325.
+expect camera chase smooth-turn 0.325
+wait 30
+expect camera chase smooth-turn 0.5
+turn -60 0 6
+wait 60
+set camera chase smooth 0.3
+wait 60
+expect camera chase smooth 0.3 0.3 0.3

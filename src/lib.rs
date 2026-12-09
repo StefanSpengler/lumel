@@ -147,6 +147,9 @@
 //!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).
 //! - `camera.scene` (every camera mode on one walk: shoulder, tunnel pull-in, a
 //!   room's fixed camera, a top-down plaza) and `camera-run.txt` (pinned).
+//! - `camera-motion.scene`: the camera building blocks on a fast cart
+//!   (per-axis smoothing, lead, lag-max, rotation lag, and the blocks each
+//!   round adds); `camera-motion-run.txt` sets and expects them (pinned).
 //! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that
 //!   `check` passes (`tests/script_cli.rs`) and that run in the fake world
 //!   (`script` tests).

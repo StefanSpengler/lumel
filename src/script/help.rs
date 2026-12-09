@@ -115,6 +115,20 @@ pub const BUILTIN_HELP: Section = Section {
             "set_scene(\"player_jump_height\", 3)",
         ),
         line(
+            "get_camera",
+            "get_camera(CAMERA, PROPERTY) -> VALUE",
+            "a property of the scene's camera CAMERA now: any camera line's value (lumel help scene), its words \
+             with _ for -; one number is a number, three a vec, more a list, on/off a bool, a name a text",
+            "print(get_camera(\"follow\", \"fov\"))",
+        ),
+        line(
+            "set_camera",
+            "set_camera(CAMERA, PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "sets a camera property, as set camera does, blended over SECONDS (0 to 600) with EASE (smooth, the \
+             default, linear, in, out, in-out)",
+            "set_camera(\"follow\", \"fov\", 40, 0.5, \"out\")",
+        ),
+        line(
             "spawn",
             "spawn(TEMPLATE|FILE.piece, VEC|OBJECT) -> OBJECT",
             "a copy of the template object, at a point or at an object; a .piece file (relative to the scene, \

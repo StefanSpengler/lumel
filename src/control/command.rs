@@ -68,6 +68,8 @@ pub enum Command {
         prop: CameraValue,
         value: Value,
         seconds: f32,
+        /// How the blend moves; `None`: the camera's own gentle start and end (smoothstep).
+        ease: Option<Ease>,
     },
     /// A number property goes up by `amount` (times the binding's scale).
     Add {
@@ -163,6 +165,7 @@ pub enum Place {
 pub use super::film_value::FilmValue;
 pub use super::object_value::{Ease, ObjectValue};
 pub use super::player_command::{PlayerSet, PlayerValue};
+pub use super::rig_value::RigValue;
 pub use super::scene_value::SceneValue;
 
 /// The kind of thing a `set` or `add` changes (the word after it). Only
@@ -231,6 +234,8 @@ pub enum CameraValue {
     Hide,
     /// Exposure, tone curve, white balance and auto exposure (`film_value.rs`).
     Film(FilmValue),
+    /// How it moves, frames, shakes and sees (`rig_value.rs`).
+    Rig(RigValue),
 }
 
 /// What kind of value a property takes.
@@ -279,78 +284,91 @@ pub const MAX_TIMER: f32 = 3600.0;
 /// Longest blend a `set` takes, in seconds.
 pub const MAX_SECONDS: f32 = 600.0;
 
+/// The camera properties before the rig's own list ([`RigValue::ALL`] follows them in [`CameraValue::ALL`]).
+const FIRST: [CameraValue; 65] = [
+    CameraValue::Fov,
+    CameraValue::Distance,
+    CameraValue::Offset,
+    CameraValue::Rotate,
+    CameraValue::At,
+    CameraValue::Look,
+    CameraValue::Smooth,
+    CameraValue::Collide,
+    CameraValue::EaseOut,
+    CameraValue::Hold,
+    CameraValue::FadeNear,
+    CameraValue::Target,
+    CameraValue::LookAt,
+    CameraValue::TurnWith,
+    CameraValue::Projection,
+    CameraValue::OrthoSize,
+    CameraValue::Near,
+    CameraValue::Far,
+    CameraValue::Viewport,
+    CameraValue::Show,
+    CameraValue::Order,
+    CameraValue::Hide,
+    CameraValue::Film(FilmValue::Exposure),
+    CameraValue::Film(FilmValue::Tonemap),
+    CameraValue::Film(FilmValue::WhiteBalance),
+    CameraValue::Film(FilmValue::Tint),
+    CameraValue::Film(FilmValue::AutoExposure),
+    CameraValue::Film(FilmValue::ExposureMin),
+    CameraValue::Film(FilmValue::ExposureMax),
+    CameraValue::Film(FilmValue::AdaptUp),
+    CameraValue::Film(FilmValue::AdaptDown),
+    CameraValue::Film(FilmValue::MeterTarget),
+    CameraValue::Film(FilmValue::Bloom),
+    CameraValue::Film(FilmValue::BloomRadius),
+    CameraValue::Film(FilmValue::CdlSlope),
+    CameraValue::Film(FilmValue::CdlOffset),
+    CameraValue::Film(FilmValue::CdlPower),
+    CameraValue::Film(FilmValue::Contrast),
+    CameraValue::Film(FilmValue::Lift),
+    CameraValue::Film(FilmValue::Gamma),
+    CameraValue::Film(FilmValue::Gain),
+    CameraValue::Film(FilmValue::ShadowsTint),
+    CameraValue::Film(FilmValue::MidtonesTint),
+    CameraValue::Film(FilmValue::HighlightsTint),
+    CameraValue::Film(FilmValue::ShadowsEnd),
+    CameraValue::Film(FilmValue::HighlightsStart),
+    CameraValue::Film(FilmValue::SplitShadows),
+    CameraValue::Film(FilmValue::SplitHighlights),
+    CameraValue::Film(FilmValue::SplitBalance),
+    CameraValue::Film(FilmValue::Saturation),
+    CameraValue::Film(FilmValue::Dither),
+    CameraValue::Film(FilmValue::Vignette),
+    CameraValue::Film(FilmValue::VignetteSmoothness),
+    CameraValue::Film(FilmValue::VignetteRoundness),
+    CameraValue::Film(FilmValue::VignetteCenter),
+    CameraValue::Film(FilmValue::NaturalVignette),
+    CameraValue::Film(FilmValue::ChromaticAberration),
+    CameraValue::Film(FilmValue::Grain),
+    CameraValue::Film(FilmValue::GrainResponse),
+    CameraValue::Film(FilmValue::GrainSize),
+    CameraValue::Film(FilmValue::Distortion),
+    CameraValue::Film(FilmValue::DistortionTangential),
+    CameraValue::Film(FilmValue::DistortionScale),
+    CameraValue::Film(FilmValue::Panini),
+    CameraValue::Film(FilmValue::PaniniSqueeze),
+];
+
 impl CameraValue {
-    pub const ALL: [CameraValue; 65] = [
-        CameraValue::Fov,
-        CameraValue::Distance,
-        CameraValue::Offset,
-        CameraValue::Rotate,
-        CameraValue::At,
-        CameraValue::Look,
-        CameraValue::Smooth,
-        CameraValue::Collide,
-        CameraValue::EaseOut,
-        CameraValue::Hold,
-        CameraValue::FadeNear,
-        CameraValue::Target,
-        CameraValue::LookAt,
-        CameraValue::TurnWith,
-        CameraValue::Projection,
-        CameraValue::OrthoSize,
-        CameraValue::Near,
-        CameraValue::Far,
-        CameraValue::Viewport,
-        CameraValue::Show,
-        CameraValue::Order,
-        CameraValue::Hide,
-        CameraValue::Film(FilmValue::Exposure),
-        CameraValue::Film(FilmValue::Tonemap),
-        CameraValue::Film(FilmValue::WhiteBalance),
-        CameraValue::Film(FilmValue::Tint),
-        CameraValue::Film(FilmValue::AutoExposure),
-        CameraValue::Film(FilmValue::ExposureMin),
-        CameraValue::Film(FilmValue::ExposureMax),
-        CameraValue::Film(FilmValue::AdaptUp),
-        CameraValue::Film(FilmValue::AdaptDown),
-        CameraValue::Film(FilmValue::MeterTarget),
-        CameraValue::Film(FilmValue::Bloom),
-        CameraValue::Film(FilmValue::BloomRadius),
-        CameraValue::Film(FilmValue::CdlSlope),
-        CameraValue::Film(FilmValue::CdlOffset),
-        CameraValue::Film(FilmValue::CdlPower),
-        CameraValue::Film(FilmValue::Contrast),
-        CameraValue::Film(FilmValue::Lift),
-        CameraValue::Film(FilmValue::Gamma),
-        CameraValue::Film(FilmValue::Gain),
-        CameraValue::Film(FilmValue::ShadowsTint),
-        CameraValue::Film(FilmValue::MidtonesTint),
-        CameraValue::Film(FilmValue::HighlightsTint),
-        CameraValue::Film(FilmValue::ShadowsEnd),
-        CameraValue::Film(FilmValue::HighlightsStart),
-        CameraValue::Film(FilmValue::SplitShadows),
-        CameraValue::Film(FilmValue::SplitHighlights),
-        CameraValue::Film(FilmValue::SplitBalance),
-        CameraValue::Film(FilmValue::Saturation),
-        CameraValue::Film(FilmValue::Dither),
-        CameraValue::Film(FilmValue::Vignette),
-        CameraValue::Film(FilmValue::VignetteSmoothness),
-        CameraValue::Film(FilmValue::VignetteRoundness),
-        CameraValue::Film(FilmValue::VignetteCenter),
-        CameraValue::Film(FilmValue::NaturalVignette),
-        CameraValue::Film(FilmValue::ChromaticAberration),
-        CameraValue::Film(FilmValue::Grain),
-        CameraValue::Film(FilmValue::GrainResponse),
-        CameraValue::Film(FilmValue::GrainSize),
-        CameraValue::Film(FilmValue::Distortion),
-        CameraValue::Film(FilmValue::DistortionTangential),
-        CameraValue::Film(FilmValue::DistortionScale),
-        CameraValue::Film(FilmValue::Panini),
-        CameraValue::Film(FilmValue::PaniniSqueeze),
-    ];
+    pub const ALL: [CameraValue; FIRST.len() + RigValue::ALL.len()] = {
+        let mut all = [CameraValue::Fov; FIRST.len() + RigValue::ALL.len()];
+        let mut i = 0;
+        while i < all.len() {
+            all[i] = if i < FIRST.len() { FIRST[i] } else { CameraValue::Rig(RigValue::ALL[i - FIRST.len()]) };
+            i += 1;
+        }
+        all
+    };
 
     pub fn name(self) -> &'static str {
-        if let CameraValue::Film(f) = self {
-            return f.name();
+        match self {
+            CameraValue::Film(f) => return f.name(),
+            CameraValue::Rig(r) => return r.name(),
+            _ => {}
         }
         let index = CameraValue::ALL.iter().position(|&p| p == self).expect("every property is in ALL");
         [
@@ -393,7 +411,9 @@ impl CameraValue {
             Offset => n(3, -100.0, 100.0),
             Rotate => n(3, -360.0, 360.0),
             At | Look => n(3, -100_000.0, 100_000.0),
-            Smooth | Collide => n(1, 0.0, 10.0),
+            // Right, up and back half-lives; one number sets all three ([`CameraValue::one_for_all`]).
+            Smooth => n(3, 0.0, 10.0),
+            Collide => n(1, 0.0, 10.0),
             EaseOut | Hold => n(1, 0.0, 60.0),
             FadeNear => n(1, 0.0, 100.0),
             Target | LookAt => Shape::Name { many: false },
@@ -405,6 +425,32 @@ impl CameraValue {
             Order => n(1, -1_000_000.0, 1_000_000.0),
             Hide => Shape::Name { many: true },
             Film(f) => f.shape(),
+            Rig(r) => r.shape(),
+        }
+    }
+
+    /// Whether one number stands for all of its numbers (`smooth 0.3` is
+    /// `smooth 0.3 0.3 0.3`, and is written back as one).
+    pub fn one_for_all(self) -> bool {
+        self == CameraValue::Smooth
+    }
+
+    /// How its value is written, for messages.
+    fn form(self) -> String {
+        if let CameraValue::Rig(r) = self {
+            return r.form().to_string();
+        }
+        match self.shape() {
+            Shape::Numbers { count: 1, lo, hi } => format!("{} N (from {lo} to {hi})", self.name()),
+            Shape::Numbers { count: 3, lo, hi } if self.one_for_all() => {
+                format!("{} N or {} X Y Z (each from {lo} to {hi})", self.name(), self.name())
+            }
+            Shape::Numbers { count: 3, lo, hi } => format!("{} X Y Z (each from {lo} to {hi})", self.name()),
+            Shape::Numbers { lo, hi, .. } => format!("{} X Y WIDTH HEIGHT (each from {lo} to {hi})", self.name()),
+            Shape::Name { many: false } => format!("{} NAME", self.name()),
+            Shape::Name { many: true } => format!("{} NAME...", self.name()),
+            Shape::Word(words) => format!("{} {}", self.name(), words.join(" or ")),
+            Shape::Switch => format!("{} on or {} off", self.name(), self.name()),
         }
     }
 
@@ -419,6 +465,9 @@ impl CameraValue {
     /// The text of its values, as `set` writes them.
     pub fn text(self, value: &Value) -> String {
         match value {
+            Value::Numbers(v) if self.one_for_all() && v[..self.count()].iter().all(|n| *n == v[0]) => {
+                format!("{}", v[0])
+            }
             Value::Numbers(v) => v[..self.count()].iter().map(|n| format!("{n}")).collect::<Vec<_>>().join(" "),
             Value::Name(name) => name.clone(),
             Value::Switch(on) => (if *on { "on" } else { "off" }).into(),
@@ -433,23 +482,16 @@ impl CameraValue {
     /// Reads its value from `words`; numbers checked against its range only if `ranged`
     /// (an amount to add may be anything; the sum is kept in range).
     pub fn read_checked(self, words: &[&str], ranged: bool) -> Result<Value, Wrong> {
-        let usage = || match self.shape() {
-            Shape::Numbers { count: 1, lo, hi } => format!("{} N (from {lo} to {hi})", self.name()),
-            Shape::Numbers { count: 3, lo, hi } => format!("{} X Y Z (each from {lo} to {hi})", self.name()),
-            Shape::Numbers { lo, hi, .. } => format!("{} X Y WIDTH HEIGHT (each from {lo} to {hi})", self.name()),
-            Shape::Name { many: false } => format!("{} NAME", self.name()),
-            Shape::Name { many: true } => format!("{} NAME...", self.name()),
-            Shape::Word(words) => format!("{} {}", self.name(), words.join(" or ")),
-            Shape::Switch => format!("{} on or {} off", self.name(), self.name()),
-        };
-        let bad = || wrong("syntax", format!("{} needs other values", self.name()), format!("write {}", usage()));
+        let bad = || wrong("syntax", format!("{} needs other values", self.name()), format!("write {}", self.form()));
         match self.shape() {
             Shape::Numbers { count, lo, hi } => {
-                if words.len() != count {
+                let one = self.one_for_all() && words.len() == 1;
+                if words.len() != count && !one {
                     return Err(bad());
                 }
                 let mut v = [0.0; 4];
-                for (slot, w) in v.iter_mut().zip(words) {
+                let words: Vec<&str> = if one { vec![words[0]; count] } else { words.to_vec() };
+                for (slot, w) in v.iter_mut().zip(&words) {
                     let n = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(bad)?;
                     if ranged && !(lo..=hi).contains(&n) {
                         let what = format!("{} {w} is out of range", self.name());
@@ -632,9 +674,17 @@ impl Command {
             };
             return Ok(Command::Add { kind, name, prop, amount });
         }
+        // A number property may end with SECONDS and then an EASE word.
+        let (rest, ease) = match rest {
+            [v @ .., s, e] if prop.count() > 0 && s.parse::<f32>().is_ok() && Ease::from_name(e).is_some() => {
+                (&rest[..v.len() + 1], Ease::from_name(e))
+            }
+            _ => (rest, None),
+        };
         let count = prop.count();
+        let given = if prop.one_for_all() && matches!(rest.len(), 1 | 2) { 1 } else { count };
         let (value, seconds) = match rest.len() {
-            n if count > 0 && n == count + 1 => (&rest[..count], Some(rest[count])),
+            n if count > 0 && n == given + 1 => (&rest[..given], Some(rest[given])),
             _ => (rest, None),
         };
         let value = prop.read(value)?;
@@ -644,7 +694,11 @@ impl Command {
                 wrong("out_of_range", format!("'{s}' is not a blend time"), format!("use 0 to {MAX_SECONDS} seconds"))
             })?,
         };
-        Ok(Command::Set { kind, name, prop, value, seconds })
+        if ease.is_some() && seconds == 0.0 {
+            let what = format!("'{}' eases a blend, but this set has no SECONDS", ease.map_or("", |e| e.name()));
+            return Err(wrong("syntax", what, "write SECONDS before the ease, or drop the ease"));
+        }
+        Ok(Command::Set { kind, name, prop, value, seconds, ease })
     }
 
     /// Reads a whole line ("set camera follow fov 40 0.5").
@@ -660,10 +714,13 @@ impl Command {
 impl std::fmt::Display for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Command::Set { kind, name, prop, value, seconds } => {
+            Command::Set { kind, name, prop, value, seconds, ease } => {
                 write!(f, "set {} {name} {} {}", kind.name(), prop.name(), prop.text(value))?;
                 if *seconds != 0.0 {
                     write!(f, " {seconds}")?;
+                }
+                if let Some(e) = ease.filter(|_| *seconds != 0.0) {
+                    write!(f, " {}", e.name())?;
                 }
                 Ok(())
             }
@@ -744,9 +801,22 @@ mod tests {
                 name: "f".into(),
                 prop: CameraValue::Fov,
                 value: Value::numbers(&[40.0]),
-                seconds: 0.5
+                seconds: 0.5,
+                ease: None
             }
         );
+        for line in [
+            "set camera follow fov 40 0.5 in-out",
+            "set camera follow smooth 0.3",
+            "set camera follow smooth 0.3 0.5",
+            "set camera follow smooth 0.1 0.8 0.2 0.5 out",
+            "add camera follow smooth 0.1",
+        ] {
+            let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            assert_eq!(c.to_string(), line);
+        }
+        let one = Command::parse_line("set camera f smooth 0.3 0.5").unwrap();
+        assert!(matches!(one, Command::Set { value: Value::Numbers([0.3, 0.3, 0.3, 0.0]), seconds: 0.5, .. }));
         assert_eq!(Command::parse_line("set camera c look-at statue").unwrap().object(), Some("statue"));
         assert_eq!(Command::parse_line("set camera c target player").unwrap().object(), None);
         assert_eq!(Command::parse_line("set camera c hide roof").unwrap().object(), None, "a layer, not an object");
@@ -762,6 +832,9 @@ mod tests {
             ("set camera c zoom 2", "unknown_property"),
             ("set camera c fov 200", "out_of_range"),
             ("set camera c fov 40 -1", "out_of_range"),
+            ("set camera c fov 40 0 in", "syntax"),
+            ("set camera c smooth 11", "out_of_range"),
+            ("set camera c smooth 1 2 3 4 5", "syntax"),
             ("set camera c fov x", "syntax"),
             ("set camera c offset 1 2", "syntax"),
             ("set camera c turn-with maybe", "syntax"),

@@ -17,7 +17,7 @@
 use super::cameras::Cameras;
 use super::view::ease;
 use crate::camera::{Projection as Lens, Viewport as Area};
-use crate::control::command::{CameraValue, Command, Numbers, Shape, Value};
+use crate::control::command::{CameraValue, Command, Ease, Numbers, Shape, Value};
 use crate::control::STEPS_PER_SECOND;
 use crate::math::Vec3;
 use crate::scene_file::{CameraMode, CameraSetup, Rig};
@@ -39,6 +39,8 @@ struct Ramp {
     to: Numbers,
     start: u64,
     steps: u64,
+    /// How it moves; `None`: smoothstep, the camera's own.
+    ease: Option<Ease>,
 }
 
 impl Moves {
@@ -70,15 +72,15 @@ impl Cameras {
             return Err(format!("'{command}' is not about a camera"));
         };
         let rig = self.setup.find(name).ok_or_else(|| format!("there is no camera called '{name}' in this scene"))?;
-        let (prop, to, seconds) = match command {
-            Command::Set { prop, value, seconds, .. } => (*prop, value.clone(), *seconds),
+        let (prop, to, seconds, curve) = match command {
+            Command::Set { prop, value, seconds, ease, .. } => (*prop, value.clone(), *seconds, *ease),
             Command::Add { prop, amount, .. } => {
                 let mut v = numbers(&get(&self.setup.rigs[rig], *prop));
                 let Shape::Numbers { lo, hi, .. } = prop.shape() else { return Ok(()) };
                 for (n, a) in v.iter_mut().zip(amount) {
                     *n = (*n + a).clamp(lo, hi);
                 }
-                (*prop, Value::Numbers(v), 0.0)
+                (*prop, Value::Numbers(v), 0.0, None)
             }
             _ => return Err(format!("'{command}' is not about a camera")),
         };
@@ -88,7 +90,7 @@ impl Cameras {
         match &to {
             Value::Numbers(to) if steps > 0 => {
                 let from = numbers(&get(&self.setup.rigs[rig], prop));
-                self.moves.ramps.push(Ramp { rig, prop, from, to: *to, start: now, steps });
+                self.moves.ramps.push(Ramp { rig, prop, from, to: *to, start: now, steps, ease: curve });
             }
             _ => self.put(rig, prop, &to),
         }
@@ -100,7 +102,8 @@ impl Cameras {
         let mut ramps = std::mem::take(&mut self.moves.ramps);
         for r in &ramps {
             let done = now.saturating_sub(r.start).min(r.steps);
-            let t = ease(done as f32 / r.steps as f32);
+            let u = done as f32 / r.steps as f32;
+            let t = r.ease.map_or_else(|| ease(u), |e| e.apply(u));
             let v = if done == r.steps { r.to } else { std::array::from_fn(|i| r.from[i] + (r.to[i] - r.from[i]) * t) };
             self.put(r.rig, r.prop, &Value::Numbers(v));
         }
@@ -154,7 +157,8 @@ impl Cameras {
             (Rotate, _) => rig.rotate = Vec3::new(degrees(v[0]), degrees(v[1]), degrees(v[2])),
             (At, _) => rig.at = point,
             (Look, _) => rig.look = crate::scene_file::Look::Point(point),
-            (Smooth, _) => rig.smooth = v[0],
+            (Smooth, _) => rig.smooth = point,
+            (Rig(r), value) => r.put(rig, value),
             (Collide, _) => rig.collide = v[0],
             (EaseOut, _) => rig.ease_out = v[0],
             (Hold, _) => rig.hold = v[0],
@@ -213,7 +217,7 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
             crate::scene_file::Look::Point(p) => v(*p),
             _ => v(Vec3::ZERO),
         },
-        Smooth => n(rig.smooth),
+        Smooth => v(rig.smooth),
         Collide => n(rig.collide),
         EaseOut => n(rig.ease_out),
         Hold => n(rig.hold),
@@ -233,6 +237,7 @@ pub fn get(rig: &Rig, prop: CameraValue) -> Value {
         Order => n(rig.order as f32),
         Hide => Value::Name(rig.hide.join(" ")),
         Film(f) => f.get(&rig.film),
+        Rig(r) => r.get(rig),
     }
 }
 

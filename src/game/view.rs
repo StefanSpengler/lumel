@@ -118,11 +118,56 @@ pub fn ease(t: f32) -> f32 {
 pub struct Follow {
     pub at: Vec3,
     pub velocity: Vec3,
+    /// The goal of the step before, for its speed ([`Follow::toward_axes`]'s lead).
+    pub goal: Vec3,
 }
 
 impl Follow {
     pub fn new(at: Vec3) -> Follow {
-        Follow { at, velocity: Vec3::ZERO }
+        Follow { at, velocity: Vec3::ZERO, goal: at }
+    }
+
+    /// Moves `dt` seconds towards `goal` with a half-life per axis: right,
+    /// up and back of a view turned by `yaw`. `lead` (0 to 1) aims ahead by
+    /// the goal's speed since the step before (Holden's spring with a goal
+    /// velocity: its centre is `goal + lead * 2 * speed / y`), so at 1 a goal
+    /// moving at an even speed is not trailed. Equal half-lives and no lead
+    /// take [`Follow::toward`] exactly.
+    pub fn toward_axes(&mut self, goal: Vec3, halves: Vec3, yaw: f32, lead: f32, dt: f32) {
+        let speed = (goal - self.goal) * (1.0 / dt);
+        self.goal = goal;
+        if halves.x == halves.y && halves.y == halves.z && lead == 0.0 {
+            self.toward(goal, halves.x, dt);
+            return;
+        }
+        let (s, c) = yaw.sin_cos();
+        let axes = [(Vec3::new(c, 0.0, s), halves.x), (Vec3::UP, halves.y), (Vec3::new(-s, 0.0, c), halves.z)];
+        let (mut at, mut velocity) = (Vec3::ZERO, Vec3::ZERO);
+        for (axis, half_life) in axes {
+            let (x, v, g) = (self.at.dot(axis), self.velocity.dot(axis), goal.dot(axis));
+            let (x, v) = if half_life <= 0.0 {
+                (g, 0.0)
+            } else {
+                let y = 2.0 * std::f32::consts::LN_2 / half_life;
+                let centre = g + lead * 2.0 * speed.dot(axis) / y;
+                let j0 = x - centre;
+                let j1 = v + j0 * y;
+                let decay = (-y * dt).exp();
+                ((j0 + j1 * dt) * decay + centre, (v - j1 * (y * dt)) * decay)
+            };
+            at += axis * x;
+            velocity += axis * v;
+        }
+        (self.at, self.velocity) = (at, velocity);
+    }
+
+    /// Keeps it within `most` metres of its goal (0: anywhere).
+    pub fn within(&mut self, most: f32) {
+        let trail = self.at - self.goal;
+        let length = trail.length();
+        if most > 0.0 && length > most {
+            self.at = self.goal + trail * (most / length);
+        }
     }
 
     /// Moves `dt` seconds towards `goal`. A half-life of 0 jumps there.
@@ -201,5 +246,42 @@ mod tests {
         let mut f = Follow::new(Vec3::ZERO);
         f.toward(goal, 0.0, 1.0 / 60.0);
         assert_eq!(f.at, goal, "a half-life of 0 follows exactly");
+    }
+
+    #[test]
+    fn each_axis_follows_at_its_own_half_life_turned_with_the_view() {
+        let dt = 1.0 / 60.0;
+        // Facing +x (yaw 90 degrees): the view's right is +z, its back is -x.
+        let yaw = std::f32::consts::FRAC_PI_2;
+        let mut f = Follow::new(Vec3::ZERO);
+        f.toward_axes(Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.0, 0.5, 0.0), yaw, 0.0, dt);
+        assert!((f.at.z - 2.0).abs() < 1e-5 && (f.at.x - 2.0).abs() < 1e-5, "right and back at once: {:?}", f.at);
+        assert!(f.at.y < 0.1, "up trails: {:?}", f.at);
+        // Equal half-lives and no lead are the plain follow, bit for bit.
+        let (mut a, mut b) = (Follow::new(Vec3::ZERO), Follow::new(Vec3::ZERO));
+        for i in 0..30 {
+            let goal = Vec3::new(i as f32 * 0.1, 0.3, -1.0);
+            a.toward(goal, 0.2, dt);
+            b.toward_axes(goal, Vec3::new(0.2, 0.2, 0.2), 1.0, 0.0, dt);
+            assert_eq!((a.at, a.velocity), (b.at, b.velocity));
+        }
+    }
+
+    #[test]
+    fn a_lead_of_one_stops_trailing_a_goal_at_an_even_speed_and_lag_max_caps_the_trail() {
+        let dt = 1.0 / 60.0;
+        let trail = |lead: f32, most: f32| {
+            let mut f = Follow::new(Vec3::ZERO);
+            for i in 1..=300 {
+                f.toward_axes(Vec3::new(i as f32 * 0.1, 0.0, 0.0), Vec3::new(0.3, 0.3, 0.3), 0.0, lead, dt);
+                f.within(most);
+            }
+            f.goal.x - f.at.x
+        };
+        let (none, full, half) = (trail(0.0, 0.0), trail(1.0, 0.0), trail(0.5, 0.0));
+        assert!(none > 2.0, "6 m/s with a 0.3 s half-life trails: {none}");
+        assert!(full.abs() < 0.11, "one step at most: {full}");
+        assert!(half > full && half < none, "{none} {half} {full}");
+        assert!((trail(0.0, 0.5) - 0.5).abs() < 1e-4, "kept within 0.5 m");
     }
 }

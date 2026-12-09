@@ -16,7 +16,7 @@ use super::rules::{Args, EventKind};
 use super::schema::{property_of, script_name, SCHEMA};
 use super::{Ease, Event, Game, ObjectId};
 use crate::control::bind::Button;
-use crate::control::command::{Command, SceneValue, Shape};
+use crate::control::command::{CameraValue, Command, SceneValue, Shape};
 use crate::math::Vec3;
 use crate::script::host::{Ask as ScriptAsk, Host, Input, ObjectId as ScriptId, Place, Query, Schema};
 use crate::script::routes::{WalkAnswer, WalkQuestion};
@@ -133,6 +133,18 @@ fn scene_prop(name: &str) -> Result<SceneValue, String> {
     })
 }
 
+/// The camera property a script names (`smooth_turn`), or the message listing them all.
+fn camera_prop(name: &str) -> Result<CameraValue, String> {
+    super::schema::camera_property_of(name).ok_or_else(|| {
+        let names = SCHEMA.camera_properties();
+        let hint = match crate::scene_file::CameraProp::closest(&name.replace('_', "-")) {
+            Some(k) => format!(" (did you mean {}?)", k.replace('-', "_")),
+            None => String::new(),
+        };
+        format!("cameras have no property {name}{hint} (properties: {})", names.join(", "))
+    })
+}
+
 fn unknown(name: &str) -> String {
     let names = SCHEMA.properties().join(", ");
     format!("objects have no property {name} (properties: {names})")
@@ -185,6 +197,45 @@ impl Host for World<'_> {
             Ease::from_name(ease).ok_or_else(|| format!("no ease called {ease} (eases: linear, in, out, in-out)"))?;
         let v = value_from_script(&p.script_name(), p.shape(), super::schema::scene_script_type(p), value)?;
         self.game.set_scene(p, v, seconds as f32, e)
+    }
+    fn get_camera(&mut self, camera: &str, property: &str) -> Result<Value, String> {
+        let p = camera_prop(property)?;
+        let cameras = self.game.cameras().ok_or("this scene has no cameras")?;
+        let v =
+            cameras.value(camera, p).ok_or_else(|| format!("there is no camera called '{camera}' in this scene"))?;
+        Ok(value_to_script(p.count(), &v))
+    }
+    fn set_camera(
+        &mut self,
+        camera: &str,
+        property: &str,
+        value: &Value,
+        seconds: f64,
+        ease: &str,
+    ) -> Result<(), String> {
+        let p = camera_prop(property)?;
+        let ease = match ease {
+            "smooth" => None,
+            e => Some(Ease::from_name(e).ok_or_else(|| {
+                format!("no ease called {e} (eases: smooth, the camera's own, linear, in, out, in-out)")
+            })?),
+        };
+        let name = super::schema::camera_script_name(p);
+        let ty = super::schema::camera_script_type(p);
+        // One number for all three of a property that takes that (smooth).
+        let v = match (p.one_for_all(), value) {
+            (true, Value::Num(x)) => GameValue::numbers(&[*x as f32; 3]),
+            _ => value_from_script(&name, p.shape(), ty, value)?,
+        };
+        // The same checks as a set camera line: its range, a blend only for numbers.
+        let text = p.text(&v);
+        p.read(&text.split_whitespace().collect::<Vec<_>>()).map_err(|(_, what, fix)| format!("{what}: {fix}"))?;
+        if seconds > 0.0 && p.count() == 0 {
+            return Err(format!("{name} changes at once and can't blend over {seconds} seconds"));
+        }
+        let kind = crate::control::command::Kind::Camera;
+        let command = Command::Set { kind, name: camera.to_string(), prop: p, value: v, seconds: seconds as f32, ease };
+        self.game.run_in(&command, None, None)
     }
     fn spawn(&mut self, template: &str, at: Place) -> Result<ScriptId, String> {
         let piece = crate::scene_file::parse_piece::is_piece(template);

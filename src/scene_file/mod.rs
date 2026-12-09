@@ -177,7 +177,8 @@
 //! values; which lines a mode uses; the checks across cameras: names,
 //! triggers, blends), `rig.rs` (Rig: a camera with every default decided,
 //! one line each with its reason; CameraSetup: blend_seconds, the most
-//! specific rule; `SceneFile::camera_setup`), `walk.rs` (walk-scene checks: start
+//! specific rule; `SceneFile::camera_setup`), `tuning.rs` (Tuning: a camera's
+//! building blocks with their defaults), `walk.rs` (walk-scene checks: start
 //! inside a solid, nothing under it, models colliding as their box),
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
 //! the file), `lights.rs` (the checks across light lines and lights),
@@ -263,6 +264,7 @@ mod textures;
 pub mod track;
 #[cfg(test)]
 mod track_tests;
+pub mod tuning;
 mod values;
 pub mod views;
 #[cfg(test)]
@@ -279,6 +281,7 @@ pub use rig::{CameraSetup, Look, Rig};
 pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
 pub use textures::{image_reads, SceneFileImage, SceneFileTextures, Surface};
 pub use track::{SceneFileTrack, TrackLine, TrackRig};
+pub use tuning::Tuning;
 pub use views::CameraView;
 pub use write::property_text;
 

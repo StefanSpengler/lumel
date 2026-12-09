@@ -9,7 +9,7 @@ use super::values::{bad, degrees, limit, number, Bad, MAX_DISTANCE};
 use super::write::{degrees as degrees_text, number as number_text};
 use super::{Notes, Placed};
 use crate::camera::{Projection, Viewport};
-use crate::control::command::{CameraValue, FilmValue, Value};
+use crate::control::command::{CameraValue, FilmValue, RigValue, Value};
 use crate::math::Vec3;
 
 /// One `camera NAME` block.
@@ -75,7 +75,8 @@ pub enum CameraProp {
     },
     /// Vertical field of view, radians.
     Fov(f32),
-    Smooth(f32),
+    /// Half-lives of following the target: right, up, back (one number written: all three).
+    Smooth(Vec3),
     Collide(f32),
     EaseOut(f32),
     Hold(f32),
@@ -97,6 +98,8 @@ pub enum CameraProp {
     Hide(Vec<String>),
     /// Exposure, tone curve, white balance, auto exposure or bloom, as written (`control::film_value`).
     Film(FilmValue, Value),
+    /// A building block of how it moves, frames, shakes and sees, as written (`control::rig_value`).
+    Rig(RigValue, Value),
 }
 
 /// Steepest pitch a camera may have, in radians (the camera's own limit).
@@ -210,11 +213,35 @@ impl CameraProp {
             Order(_) => 25,
             Hide(_) => 26,
             Film(f, _) => 27 + f.index(),
+            Rig(r, _) => CameraProp::KEYWORDS.len() + r.index(),
         }
     }
 
     pub fn keyword(&self) -> &'static str {
-        CameraProp::KEYWORDS[self.rank()]
+        match self {
+            CameraProp::Rig(r, _) => r.name(),
+            _ => CameraProp::KEYWORDS[self.rank()],
+        }
+    }
+
+    /// Every keyword a camera block reads: [`CameraProp::KEYWORDS`], then the building blocks'.
+    pub fn every_keyword() -> impl Iterator<Item = &'static str> {
+        CameraProp::KEYWORDS.into_iter().chain(RigValue::ALL.into_iter().map(RigValue::name))
+    }
+
+    /// The keyword most like `word` (a typo or two away, or a word people
+    /// use for it, such as `zoom` for fov); `None` if nothing is close.
+    pub fn closest(word: &str) -> Option<&'static str> {
+        let word = word.to_ascii_lowercase();
+        let also: &[(&str, &str)] =
+            &[("zoom", "fov"), ("damping", "smooth"), ("lag", "smooth"), ("follow", "target"), ("clip", "near")];
+        let words = CameraProp::every_keyword()
+            .map(|k| (k, k))
+            .chain(also.iter().copied())
+            .chain(RigValue::ALL.into_iter().flat_map(|r| r.also().iter().map(move |a| (*a, r.name()))));
+        let (best, cost) =
+            words.map(|(w, k)| (k, crate::control::object_value::edits(&word, w))).min_by_key(|c| c.1)?;
+        (cost <= 2.min(word.len().saturating_sub(1))).then_some(best)
     }
 
     /// The object this line names, if any (`player` is the player, not an object).
@@ -231,6 +258,9 @@ impl CameraProp {
         let k = self.keyword();
         if super::views::KEYWORDS.contains(&k) || matches!(self, CameraProp::Film(..)) {
             return true; // how and where it draws, and its film: every mode
+        }
+        if let CameraProp::Rig(r, _) = self {
+            return r.used_by(mode);
         }
         match mode {
             CameraMode::FirstPerson => {
@@ -251,9 +281,9 @@ impl CameraProp {
             At(p) | Look(p) | Offset(p) => v(*p),
             Rotate(r) => format!("{} {} {}", degrees_text(r.x), degrees_text(r.y), degrees_text(r.z)),
             TurnWith(on) => (if *on { "on" } else { "off" }).to_string(),
-            Distance(n) | Height(n) | Shoulder(n) | Smooth(n) | Collide(n) | EaseOut(n) | Hold(n) | FadeNear(n) => {
-                number_text(*n)
-            }
+            Distance(n) | Height(n) | Shoulder(n) | Collide(n) | EaseOut(n) | Hold(n) | FadeNear(n) => number_text(*n),
+            Smooth(s) if s.x == s.y && s.y == s.z => number_text(s.x),
+            Smooth(s) => v(*s),
             Pitch { start, min, max } => {
                 let start = start.map(|s| format!("{} ", degrees_text(s))).unwrap_or_default();
                 format!("{start}{} {}", degrees_text(*min), degrees_text(*max))
@@ -266,6 +296,7 @@ impl CameraProp {
             Show(on) => (if *on { "on" } else { "off" }).to_string(),
             Hide(names) => names.join(" "),
             Film(f, value) => CameraValue::Film(*f).text(value),
+            Rig(r, value) => r.text(value),
         };
         format!("{} {rest}", self.keyword())
     }
@@ -369,7 +400,10 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
             }
             CameraProp::Fov(fov)
         }
-        "smooth" => CameraProp::Smooth(within(0.0, 10.0)?),
+        "smooth" => {
+            let Value::Numbers(v) = CameraValue::Smooth.read(args)? else { return Err(wrong(keyword)) };
+            CameraProp::Smooth(Vec3::new(v[0], v[1], v[2]))
+        }
         "collide" => CameraProp::Collide(within(0.0, 10.0)?),
         "ease-out" => CameraProp::EaseOut(within(0.0, 60.0)?),
         "hold" => CameraProp::Hold(within(0.0, 60.0)?),
@@ -416,9 +450,18 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
             let f = FilmValue::from_name(film).expect("matched above");
             CameraProp::Film(f, CameraValue::Film(f).read(args)?)
         }
+        block if RigValue::from_name(block).is_some() => {
+            let r = RigValue::from_name(block).expect("matched above");
+            CameraProp::Rig(r, r.read_line(args)?)
+        }
         other => {
             let what = format!("unknown camera line '{other}'");
-            return Err(bad("unknown_property", what, format!("use one of: {}", CameraProp::KEYWORDS.join(", "))));
+            let every = CameraProp::every_keyword().collect::<Vec<_>>().join(", ");
+            let fix = match CameraProp::closest(other) {
+                Some(k) => format!("did you mean {k}? (lines: {every})"),
+                None => format!("use one of: {every}"),
+            };
+            return Err(bad("unknown_property", what, fix));
         }
     })
 }

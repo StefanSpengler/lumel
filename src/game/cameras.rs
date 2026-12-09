@@ -45,8 +45,12 @@
 //! - **Walls**: a ball of `collide` radius swept from the pivot to the wanted
 //!   spot (`collision::sweep` against `Solids`, skipping `see-through`
 //!   objects and the target itself): in at once, held `hold` s, out at full
-//!   length per `ease-out` s. `smooth` is a critically damped follow of the
-//!   pivot (half-life).
+//!   length per `ease-out` s.
+//! - **Following**: `smooth` is a critically damped follow of the pivot, a
+//!   half-life per axis of the view (right, up, back); `smooth-lead` aims it
+//!   ahead by the goal's speed (Holden's goal velocity), `lag-max` caps the
+//!   trail, `smooth-turn` makes yaw and pitch trail where they should face
+//!   (`view::Follow`; the building blocks' list: `control/rig_value.rs`).
 //! - **Body**: the player's body (`body.rs`, a ball stretched to the walking
 //!   capsule, the scene's last object, never solid) is hidden while the view
 //!   is within `fade-near` of it: hiding is exact on both renderers, a fade
@@ -76,7 +80,7 @@
 //!    `expect camera-distance`, `expect target-visible` proves the switches.
 
 use super::target::{anchor, box_of, turned};
-use super::view::{ease, Follow, Pose};
+use super::view::{ease, short_turn, Follow, Pose};
 use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground};
 use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
@@ -126,6 +130,8 @@ pub(super) struct RigState {
     pub(super) object: Option<ObjectId>,
     /// The object a camera riding on its target looks at, found once.
     pub(super) looked: Option<ObjectId>,
+    /// Its yaw (x) and pitch (y) trailing where it should face, while `smooth-turn` is on.
+    turn: Option<Follow>,
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -175,8 +181,15 @@ fn steps(seconds: f32) -> u32 {
 
 impl Cameras {
     pub fn new(setup: CameraSetup) -> Cameras {
-        let fresh =
-            RigState { follow: Follow::new(Vec3::ZERO), reach: 0.0, hold: 0, fresh: true, object: None, looked: None };
+        let fresh = RigState {
+            follow: Follow::new(Vec3::ZERO),
+            reach: 0.0,
+            hold: 0,
+            fresh: true,
+            object: None,
+            looked: None,
+            turn: None,
+        };
         let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
             states: vec![fresh; setup.rigs.len()],
@@ -214,7 +227,8 @@ impl Cameras {
     /// Whether the mouse turns the view right now (the live camera follows
     /// turns and no switch is blending): frames may then show turns not yet stepped.
     pub fn turns_with_mouse(&self) -> bool {
-        self.live().mode.follows_turns() && self.blend.is_none()
+        // A view that trails its turn (smooth-turn) shows the stepped poses blended instead.
+        self.live().mode.follows_turns() && self.blend.is_none() && self.live().tune.smooth_turn == 0.0
     }
 
     /// The first view: the camera asked for, else the highest priority (the
@@ -310,11 +324,13 @@ impl Cameras {
         let (rig, st) = (&self.setup.rigs[i], &mut self.states[i]);
         let time = player.time();
         let eyes = player.camera;
-        let follow = |goal: Vec3, st: &mut RigState| {
+        // The axes of a per-axis smooth turn with the view: the player's yaw, or a riding camera's heading.
+        let follow = |goal: Vec3, yaw: f32, st: &mut RigState| {
             if st.fresh {
                 st.follow = Follow::new(goal);
             } else {
-                st.follow.toward(goal, rig.smooth, STEP);
+                st.follow.toward_axes(goal, rig.smooth, yaw, rig.tune.lead, STEP);
+                st.follow.within(rig.tune.lag_max);
             }
             st.follow.at
         };
@@ -332,19 +348,19 @@ impl Cameras {
                         Vec3::new((b.min.x + b.max.x) * 0.5, b.min.y, (b.min.z + b.max.z) * 0.5)
                     }),
                 };
-                let pivot = follow(feet + Vec3::new(0.0, rig.height, 0.0), st);
                 let pitch = if rig.mode == CameraMode::TopDown { rig.pitch_limits[0] } else { eyes.pitch };
                 let yaw = match (&rig.target, rig.turn_with) {
                     (Some(name), true) => eyes.yaw + anchor(game, player, Some(name), &mut st.object, time).heading,
                     _ => eyes.yaw,
                 };
+                let pivot = follow(feet + Vec3::new(0.0, rig.height, 0.0), yaw, st);
                 let (distance, shoulder, back) = (rig.distance, rig.shoulder, rig.back);
                 Pose { distance, shoulder, back, ..Pose::at(pivot, yaw, pitch, rig.fov) }
             }
             CameraMode::Fixed if rig.rides => {
                 let a = anchor(game, player, rig.target.as_deref(), &mut st.object, time);
                 let heading = if rig.turn_with { a.heading } else { 0.0 };
-                let at = follow(a.feet + turned(heading, offset), st);
+                let at = follow(a.feet + turned(heading, offset), heading, st);
                 match &rig.look {
                     Look::Ahead => Pose::at(at, heading, 0.0, rig.fov),
                     Look::Point(p) => Pose::looking(at, *p, rig.fov),
@@ -361,9 +377,14 @@ impl Cameras {
                     Look::Object(name) => box_of(game, name, &mut st.object, time).map_or(rig.at, |b| b.center()),
                     Look::Ahead => rig.at + Vec3::new(0.0, 0.0, -1.0),
                 };
-                Pose::looking(rig.at, follow(look, st), rig.fov)
+                Pose::looking(rig.at, follow(look, 0.0, st), rig.fov)
             }
         };
+        if rig.tune.smooth_turn > 0.0 && rig.mode.follows_turns() {
+            wanted = turn_lag(st, wanted, rig.tune.smooth_turn);
+        } else {
+            st.turn = None;
+        }
         wanted.rotate = rig.rotate;
         let pose = pull_in(st, rig, wanted, game, time);
         st.fresh = false;
@@ -410,6 +431,19 @@ impl Cameras {
         let t = ((p - body.a).dot(along) / along.dot(along)).clamp(0.0, 1.0);
         (p - (body.a + along * t)).length() - body.radius < self.live().fade_near
     }
+}
+
+/// `wanted` with its yaw and pitch trailing where they should be by a
+/// critically damped follow of `half_life` (`smooth-turn`); the yaw takes the
+/// short way round. Starts where it should be when the camera starts afresh.
+fn turn_lag(st: &mut RigState, wanted: Pose, half_life: f32) -> Pose {
+    let goal = |from: f32| Vec3::new(from + short_turn(from, wanted.yaw), wanted.pitch, 0.0);
+    match &mut st.turn {
+        Some(turn) if !st.fresh => turn.toward(goal(turn.at.x), half_life, STEP),
+        _ => st.turn = Some(Follow::new(Vec3::new(wanted.yaw, wanted.pitch, 0.0))),
+    }
+    let at = st.turn.map_or(Vec3::ZERO, |t| t.at);
+    Pose { yaw: at.x, pitch: at.y, ..wanted }
 }
 
 /// Pulls `wanted` in for walls (see the module doc), keeping the state in `st`.

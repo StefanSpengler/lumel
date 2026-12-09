@@ -41,7 +41,8 @@
 //! StartSettings, split_comment), `record.rs` (writing them), `expect.rs`
 //! (expect lines), `command.rs` (the commands bindings, UI actions, play
 //! scripts and scene rules run; CameraValue), `film_value.rs` (FilmValue: a
-//! camera's exposure, tone curve, white balance, auto exposure), `object_value.rs` (ObjectValue:
+//! camera's exposure, tone curve, white balance, auto exposure), `rig_value.rs` (RigValue: how a
+//! camera moves, frames, shakes and sees), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
 //! fog properties; `player_value.rs` its `player-*` rows, `options_value.rs`
@@ -76,6 +77,7 @@ mod options_value;
 mod player_command;
 mod player_value;
 mod record;
+pub mod rig_value;
 mod scene_command;
 pub mod scene_value;
 pub mod script;

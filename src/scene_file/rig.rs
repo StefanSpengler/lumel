@@ -4,7 +4,7 @@
 
 use super::camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
 use super::views::{view, CameraView, KEYWORDS as VIEW_KEYWORDS};
-use super::SceneFile;
+use super::{SceneFile, Tuning};
 use crate::camera::{Camera, Projection, Viewport};
 use crate::control::command::FilmValue;
 use crate::math::Vec3;
@@ -75,8 +75,9 @@ pub struct Rig {
     pub pitch_limits: [f32; 2],
     /// Vertical field of view; wider pictures see more to the sides (Hor+).
     pub fov: f32,
-    /// Half-life of following its target; 0 follows exactly.
-    pub smooth: f32,
+    /// Half-lives of following its target to its right, up and back (turned
+    /// with the view's yaw); 0 follows exactly.
+    pub smooth: Vec3,
     /// Radius of the sphere swept for walls; 0 never pulls in.
     pub collide: f32,
     pub ease_out: f32,
@@ -99,6 +100,8 @@ pub struct Rig {
     pub hide_bits: Layers,
     /// Exposure, tone curve, white balance, auto exposure (defaults: `Film::default`).
     pub film: Film,
+    /// How it moves, frames, shakes and sees (defaults and reasons in `tuning`).
+    pub tune: Tuning,
 }
 
 impl Rig {
@@ -177,9 +180,12 @@ impl SceneFile {
             || self.cameras.iter().flat_map(|c| &c.properties).any(|p| VIEW_KEYWORDS.contains(&p.value.keyword()));
         let tracks = self.tracks.iter().map(|t| t.rig()).collect();
         let new_lines = |c: &SceneFileCamera| {
-            c.properties
-                .iter()
-                .any(|p| matches!(p.value, CameraProp::Offset(_) | CameraProp::Rotate(_) | CameraProp::TurnWith(_)))
+            c.properties.iter().any(|p| {
+                matches!(
+                    p.value,
+                    CameraProp::Offset(_) | CameraProp::Rotate(_) | CameraProp::TurnWith(_) | CameraProp::Rig(..)
+                )
+            })
         };
         let commands =
             self.objects.iter().flat_map(|o| &o.properties).any(|p| matches!(p.value, super::Property::Do(_)));
@@ -202,7 +208,6 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
             | CameraProp::Height(n)
             | CameraProp::Shoulder(n)
             | CameraProp::Fov(n)
-            | CameraProp::Smooth(n)
             | CameraProp::Collide(n)
             | CameraProp::EaseOut(n)
             | CameraProp::Hold(n)
@@ -244,7 +249,7 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         _ if follows => Vec3::new(num("shoulder", 0.0), num("height", HEIGHT), 0.0),
         _ => Vec3::ZERO,
     };
-    Rig {
+    let mut rig = Rig {
         name: c.name.clone(),
         mode,
         target,
@@ -266,7 +271,10 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         pitch,
         pitch_limits: limits,
         fov: num("fov", FOV),
-        smooth: num("smooth", 0.0),
+        smooth: match get("smooth") {
+            Some(CameraProp::Smooth(s)) => *s,
+            _ => Vec3::ZERO,
+        },
         collide: num("collide", if follows { COLLIDE } else { 0.0 }),
         ease_out: num("ease-out", EASE_OUT),
         hold: num("hold", HOLD),
@@ -285,7 +293,15 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         hide: v.hide,
         hide_bits: v.hide_bits,
         film: film(c),
+        tune: Tuning::default(),
+    };
+    // The building blocks' lines, in file order on top of the defaults.
+    for p in &c.properties {
+        if let CameraProp::Rig(r, value) = &p.value {
+            r.put(&mut rig, value);
+        }
     }
+    rig
 }
 
 /// A camera block's film lines on top of the defaults, in file order.

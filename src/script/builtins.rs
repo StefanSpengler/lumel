@@ -195,7 +195,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 60] = [
+pub const BUILTINS: [Builtin; 62] = [
     Builtin {
         name: "print",
         params: "*",
@@ -245,6 +245,26 @@ pub const BUILTINS: [Builtin; 60] = [
         run: |c, a| {
             let (seconds, ease) = seconds_ease(a, 2, "set_scene")?;
             c.host.set_scene(text(a, 0, "set_scene")?, &a[1], seconds, &ease)?;
+            Ok(Value::Nil)
+        },
+    },
+    Builtin {
+        name: "get_camera",
+        params: "ss",
+        ret: Type::Any,
+        run: |c, a| c.host.get_camera(text(a, 0, "get_camera")?, text(a, 1, "get_camera")?),
+    },
+    Builtin {
+        name: "set_camera",
+        params: "ssan?s?",
+        ret: Nil,
+        run: |c, a| {
+            let seconds = if a.len() > 3 { num(a, 3, "set_camera")? } else { 0.0 };
+            if !(0.0..=600.0).contains(&seconds) {
+                return Err(format!("set_camera takes 0 to 600 seconds, got {seconds}"));
+            }
+            let ease = if a.len() > 4 { text(a, 4, "set_camera")?.to_string() } else { "smooth".to_string() };
+            c.host.set_camera(text(a, 0, "set_camera")?, text(a, 1, "set_camera")?, &a[2], seconds, &ease)?;
             Ok(Value::Nil)
         },
     },

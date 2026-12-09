@@ -119,6 +119,8 @@ mod binds;
 mod body;
 #[cfg(test)]
 mod camera_block_tests;
+#[cfg(test)]
+mod camera_motion_tests;
 pub mod camera_set;
 #[cfg(test)]
 mod camera_tests;

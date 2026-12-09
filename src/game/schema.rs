@@ -1,7 +1,8 @@
 //! The names a script may use, from the game's own tables, so there is one
 //! list: object properties are [`ObjectValue`] (the table `set object`,
 //! `inspect` and `expect object` read), the scene's own properties
-//! (`get_scene`, `set_scene`) are [`SceneValue`], events are [`EVENTS`] (what the
+//! (`get_scene`, `set_scene`) are [`SceneValue`], cameras' (`get_camera`,
+//! `set_camera`) are [`CameraValue`], events are [`EVENTS`] (what the
 //! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
 //! are `bind` lines' [`Button`] names, player settings are [`SETTINGS`] and
 //! sound buses `audio::Bus`'s names. `lumel check` and `lumel help script`
@@ -12,7 +13,7 @@
 //! `-` (`obj.see_through`), since a field name can't hold a dash.
 
 use crate::control::bind::Button;
-use crate::control::command::{Command, Ease, ObjectValue, SceneValue, Shape};
+use crate::control::command::{CameraValue, Command, Ease, ObjectValue, SceneValue, Shape};
 use crate::script::host::{Param, Property, Schema, Type};
 
 /// Every event the world sends a handler, and what it hands over, in help
@@ -138,6 +139,27 @@ pub fn scene_script_type(p: SceneValue) -> Type {
     }
 }
 
+/// The camera property a script name means (`smooth_turn`, or as the file writes it), exact case.
+pub fn camera_property_of(name: &str) -> Option<CameraValue> {
+    CameraValue::ALL.into_iter().find(|p| p.name() == name || camera_script_name(*p) == name)
+}
+
+/// A camera property's name as a script writes it (no dashes).
+pub fn camera_script_name(p: CameraValue) -> String {
+    p.name().replace('-', "_")
+}
+
+/// The script type a camera property's values have.
+pub fn camera_script_type(p: CameraValue) -> Type {
+    match p.shape() {
+        Shape::Name { .. } | Shape::Word(_) => Type::Text,
+        Shape::Switch => Type::Bool,
+        Shape::Numbers { count: 1, .. } => Type::Number,
+        Shape::Numbers { count: 3, .. } => Type::Vec,
+        Shape::Numbers { .. } => Type::List,
+    }
+}
+
 impl Schema for WorldSchema {
     fn property(&self, name: &str) -> Option<Property> {
         property_of(name).map(|p| Property { ty: script_type(p), writable: p.settable() })
@@ -150,6 +172,12 @@ impl Schema for WorldSchema {
     }
     fn scene_properties(&self) -> Vec<String> {
         SceneValue::ALL.iter().map(|p| p.script_name()).collect()
+    }
+    fn camera_property(&self, name: &str) -> Option<Property> {
+        camera_property_of(name).map(|p| Property { ty: camera_script_type(p), writable: true })
+    }
+    fn camera_properties(&self) -> Vec<String> {
+        CameraValue::ALL.iter().map(|&p| camera_script_name(p)).collect()
     }
     fn event(&self, name: &str) -> Option<Vec<Param<'_>>> {
         let (_, params) = EVENTS.iter().find(|e| e.0 == name)?;
@@ -260,5 +288,13 @@ mod tests {
         assert_eq!(scene_script_type(SceneValue::SunAngle), Type::List);
         assert_eq!(scene_script_type(SceneValue::SunColor), Type::Vec);
         assert_eq!(SCHEMA.scene_property("SUN"), None, "exact case");
+        for p in CameraValue::ALL {
+            let name = camera_script_name(p);
+            assert!(!name.contains('-'), "{name}");
+            assert_eq!(SCHEMA.camera_property(&name).map(|g| g.ty), Some(camera_script_type(p)), "{name}");
+            assert_eq!(camera_property_of(p.name()), Some(p), "the file's word too");
+        }
+        assert_eq!(camera_script_type(CameraValue::Smooth), Type::Vec);
+        assert_eq!(camera_script_type(CameraValue::Viewport), Type::List);
     }
 }

@@ -203,9 +203,10 @@ pub const CAMERA: Section = Section {
         line("fov", "fov DEGREES", "vertical field of view, 1 to 170 (default 60)", "fov 70"),
         line(
             "smooth",
-            "smooth HALF-LIFE",
-            "seconds the pivot takes to close half the gap, 0 to 10 (default 0: exact)",
-            "smooth 0.1",
+            "smooth HALF-LIFE | smooth RIGHT UP BACK",
+            "seconds the pivot takes to close half the gap, 0 to 10 (default 0: exact); three numbers give the \
+             view's right, up and back axes their own (a slow UP keeps jumps off the screen)",
+            "smooth 0.1 0.4 0.1",
         ),
         line(
             "collide",
@@ -432,8 +433,9 @@ pub const OBJECT: Section = Section {
              shadows-end, highlights-start, split-shadows, split-highlights, split-balance, saturation, dither, \
              vignette, vignette-smoothness, vignette-roundness, vignette-center, natural-vignette, \
              chromatic-aberration, grain, grain-response, grain-size, distortion, distortion-tangential, \
-             distortion-scale, panini, panini-squeeze; values as \
-             its camera line takes them); repeatable",
+             distortion-scale, panini, panini-squeeze, and every building-block line after the film lines; \
+             values as its camera line takes them; a number set may end SECONDS EASE, EASE linear, in, out or \
+             in-out, else smooth); repeatable",
             "set camera follow fov 40 0.5",
         ),
         line(
@@ -734,14 +736,19 @@ pub const COMMANDS: Section = Section {
     ],
 };
 
-/// The camera block's lines: [`CAMERA`], then its film lines from the one list (`control::film_value`).
+/// The camera block's lines: [`CAMERA`], then its film lines and its
+/// building blocks from their lists (`control::film_value`, `control::rig_value`).
 fn camera() -> Section {
-    use crate::control::command::FilmValue;
+    use crate::control::command::{FilmValue, RigValue};
     let film = FilmValue::ALL.iter().map(|p| {
         let (form, meaning, example) = p.help();
         line(p.name(), form, meaning, example)
     });
-    let lines: Vec<crate::help::Line> = CAMERA.lines.iter().copied().chain(film).collect();
+    let blocks = RigValue::ALL.iter().map(|p| {
+        let (form, meaning, example) = p.help();
+        line(p.name(), form, meaning, example)
+    });
+    let lines: Vec<crate::help::Line> = CAMERA.lines.iter().copied().chain(film).chain(blocks).collect();
     Section { title: CAMERA.title, lines: Box::leak(lines.into_boxed_slice()) }
 }
 
@@ -848,12 +855,21 @@ mod tests {
         // Film lines are read from their list (`FilmValue::from_name`), not by literal arms.
         let mut read = arms(include_str!("camera.rs"), "camera_prop");
         read.extend(crate::control::command::FilmValue::ALL.iter().map(|p| p.name().to_string()));
+        // So are the building blocks (`RigValue::from_name`).
+        let blocks: Vec<String> = crate::control::command::RigValue::ALL.iter().map(|p| p.name().to_string()).collect();
+        read.extend(blocks.iter().cloned());
         same_words("camera lines", &keys(&camera()), &read);
         same_words("track lines", &keys(&TRACK), &arms(include_str!("track.rs"), "track_line"));
         let set = OBJECT.lines.iter().find(|l| l.key == "set").unwrap();
         for p in crate::control::command::CameraValue::ALL {
-            assert!(set.meaning.split([' ', '(', ',', ';']).any(|w| w == p.name()), "set lists {}", p.name());
+            // The building blocks are listed once, as camera lines; the set line points there.
+            let listed = match p {
+                crate::control::command::CameraValue::Rig(_) => keys(&camera()).contains(&p.name()),
+                _ => set.meaning.split([' ', '(', ',', ';']).any(|w| w == p.name()),
+            };
+            assert!(listed, "set lists {}", p.name());
         }
+        assert!(set.meaning.contains("every building-block line"), "the set line points to the building blocks");
         let saved: Vec<String> = crate::scene_file::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("track keywords", &keys(&TRACK), &saved);
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
@@ -867,7 +883,7 @@ mod tests {
         ]
         .concat();
         same_words("object keywords", &object_lines, &saved);
-        let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        let saved: Vec<String> = crate::scene_file::CameraProp::every_keyword().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&camera()), &saved);
         same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
         let commands: Vec<String> = crate::control::command::KEYWORDS.iter().map(|k| k.to_string()).collect();

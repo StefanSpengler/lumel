@@ -122,6 +122,7 @@ impl Compiler<'_> {
                 Some(ExprKind::Str(p)) => self.schema.scene_property(p).map_or(Type::Any, |p| p.ty),
                 _ => Type::Any,
             },
+            ("get_camera", Some(ExprKind::Str(p))) => self.schema.camera_property(p).map_or(Type::Any, |p| p.ty),
             _ => b.ret,
         }
     }
@@ -196,6 +197,37 @@ impl Compiler<'_> {
                             let what =
                                 format!("{p} is on or off, so it changes at once and can't blend over {s} seconds");
                             self.error(line, "type", what, format!("drop the seconds: set_scene(\"{p}\", value)"));
+                        }
+                    }
+                }
+            }
+            "get_camera" | "set_camera" => {
+                // `smooth` is the camera's own blend (smoothstep), and its default.
+                if let Some((ease, line)) = text(4).filter(|(e, _)| e != "smooth") {
+                    self.ease_name(&ease, line);
+                }
+                let Some((p, line)) = text(1) else { return };
+                let Some(want) = self.schema.camera_property(&p).map(|p| p.ty) else {
+                    let props = self.schema.camera_properties();
+                    let hint = did_you_mean(&p, props.iter().map(String::as_str));
+                    let what = format!("cameras have no property {p}{hint}");
+                    self.error(line, "unknown_property", what, format!("camera properties: {}", props.join(", ")));
+                    return;
+                };
+                if name == "set_camera" {
+                    // One number sets all of a vec that takes one for all (smooth).
+                    if let Some(&got) = types.get(2).filter(|&&t| !(p == "smooth" && t == Type::Number)) {
+                        self.property_value(true, &p, want, got, line);
+                    }
+                    let blends = matches!(want, Type::Number | Type::Vec | Type::List | Type::Any);
+                    if let (false, Some(ExprKind::Num(s))) = (blends, args.get(3).map(|a| &a.kind)) {
+                        if *s != 0.0 {
+                            let what = format!(
+                                "{p} is a {}, so it changes at once and can't blend over {s} seconds",
+                                want.name()
+                            );
+                            let fix = format!("drop the seconds: set_camera(camera, \"{p}\", value)");
+                            self.error(line, "type", what, fix);
                         }
                     }
                 }
