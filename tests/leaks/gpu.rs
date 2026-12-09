@@ -4,7 +4,7 @@
 //! engine holds ([`lumel::sys::com::live`]) must come back to where they were.
 //! On the card if there is one, else on WARP; skipped with a note if neither works.
 
-use super::cycles::{game, Running};
+use super::cycles::{game, reshape_area_lights, Running};
 use super::Check;
 use lumel::control::command::{Ease, SceneValue};
 use lumel::gpu::{GpuOptions, GpuRenderer};
@@ -73,8 +73,22 @@ pub fn checks() -> Vec<Check> {
     let mut gpu = renderer(320, 180).expect("checked above");
     let mut switching = renderer(320, 180).expect("checked above");
     let (mut sky, mut sky_gpu) = (Running::new(game("scenes/demo.scene")), renderer(320, 180).expect("checked above"));
+    let (mut lit, mut lit_gpu) = (Running::new(game("scenes/area.scene")), renderer(320, 180).expect("checked above"));
+    let (plain, mut lit_step) = (Running::new(game("scenes/demo.scene")), 0usize);
     let checks = vec![
         Check::new("gpu renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
+        Check::new("gpu area lights: shapes and sizes changed, resized, scene switched", move || {
+            // Eight frames a round: every shape and size on the lamps, two sizes of picture, then a
+            // world without lights between (the soft shadow's tile and the lamp rows stay or go).
+            for k in 0..8 {
+                lit_step += 1;
+                reshape_area_lights(&mut lit, lit_step);
+                let size = [(320, 180), (400, 240)][k % 2];
+                lit_gpu.resize(size.0, size.1).unwrap();
+                frame(&mut lit_gpu, if k % 4 == 3 { &plain } else { &lit }, None);
+            }
+            lit_gpu.finish().unwrap();
+        }),
         Check::new("gpu frames with UI (running)", move || {
             for _ in 0..10 {
                 running.steps(1);

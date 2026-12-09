@@ -21,9 +21,9 @@ use crate::math::{Vec3, Vec4};
 
 /// Taps in the blocker search and in the filter.
 pub const SEARCH_TAPS: u32 = 16;
-pub const FILTER_TAPS: u32 = 24;
+pub const FILTER_TAPS: u32 = 32;
 /// The widest the search and the filter go, in texels.
-pub const MAX_RADIUS: f32 = 24.0;
+pub const MAX_RADIUS: f32 = 40.0;
 /// The narrowest filter, in texels.
 pub const MIN_RADIUS: f32 = 1.0;
 /// The golden angle, which spreads a spiral's taps evenly.
@@ -105,3 +105,7 @@ fn hash_at(world: Vec3) -> f32 {
     let q = |v: f32| (v * GRAIN).floor() as i32;
     hash(q(world.x), q(world.y), q(world.z))
 }
+
+#[cfg(test)]
+#[path = "spot_soft_tests.rs"]
+mod tests;

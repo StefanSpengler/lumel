@@ -59,6 +59,28 @@ impl Running {
     }
 }
 
+/// One round of reshaping the area lights of `scenes/area.scene` (step `k`): every shape,
+/// sizes from none to wide, two-sided on and off, turned.
+pub fn reshape_area_lights(run: &mut Running, k: usize) {
+    use lumel::control::command::{Ease, ObjectValue, Value};
+    let shapes = ["rect", "disk", "tube", "sphere"];
+    let sizes = [[3.2, 1.4], [0.0, 0.0], [0.5, 0.5], [6.0, 3.0]];
+    for (light, shift) in [("panel", 0), ("tube", 1), ("bulb", 2)] {
+        let id = run.game.find(light).expect("an area light");
+        let shape = Value::Name(shapes[(k + shift) % 4].into());
+        let rows = [
+            (ObjectValue::LightShape, shape),
+            (ObjectValue::LightSize, Value::numbers(&sizes[(k + shift) % 4])),
+            (ObjectValue::LightTwoSided, Value::Switch(k % 2 == 0)),
+            (ObjectValue::LightRoll, Value::numbers(&[(k % 12) as f32 * 30.0])),
+        ];
+        for (prop, value) in rows {
+            run.game.set_property(id, prop, value, 0.0, Ease::Linear).unwrap();
+        }
+    }
+    run.steps(1);
+}
+
 /// A folder of files for the cycles that need their own scenes.
 fn folder() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lumel-leaks-{}", std::process::id()));

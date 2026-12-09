@@ -11,7 +11,7 @@
 //! what the renderer holds on the card ([`D3d12Renderer::usage`]) must stay put.
 //! On the card if Direct3D 12 opens there, else on WARP; skipped with a note.
 
-use super::cycles::{game, Running};
+use super::cycles::{game, reshape_area_lights, Running};
 use super::Check;
 use lumel::control::command::{Ease, SceneValue};
 use lumel::demo::World;
@@ -192,8 +192,22 @@ pub fn checks() -> Vec<Check> {
     let bouncing = Running::new(game("scenes/showcase.scene"));
     let (mut lit, bounce_camera) = (bouncing.game.scene().clone(), bouncing.game.view(&bouncing.player));
     let mut bounce = renderer(320, 180).expect("checked above");
+    let (mut panels, mut panel_gpu) = (Running::new(game("scenes/area.scene")), traced(320, 180));
+    let (plain_world, mut panel_step) = (Running::new(game("scenes/demo.scene")), 0usize);
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
+        Check::new("gpu12 area lights: shapes and sizes changed, resized, scene switched", move || {
+            // Eight frames a round: every shape and size on the lamps, two sizes of picture, and a
+            // world without lights between.
+            for k in 0..8 {
+                panel_step += 1;
+                reshape_area_lights(&mut panels, panel_step);
+                let size = [(320, 180), (400, 240)][k % 2];
+                panel_gpu.resize(size.0, size.1).unwrap();
+                frame(&mut panel_gpu, if k % 4 == 3 { &plain_world } else { &panels });
+            }
+            panel_gpu.finish().unwrap();
+        }),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
             .rounds(2, 10),
         Check::new("gpu12 frames: card culling, spinners, resizes", move || {

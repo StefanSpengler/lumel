@@ -944,8 +944,8 @@ static const float AREA_DISK_RADIUS = 1.0540188;
 static const float SOFT_GOLDEN = 2.3999633;
 static const float SOFT_GRAIN = 512.0;
 static const uint SOFT_SEARCH_TAPS = 16;
-static const uint SOFT_FILTER_TAPS = 24;
-static const float SOFT_MAX_RADIUS = 24.0;
+static const uint SOFT_FILTER_TAPS = 32;
+static const float SOFT_MAX_RADIUS = 40.0;
 static const float SOFT_MIN_RADIUS = 1.0;
 
 struct LtcFit {
