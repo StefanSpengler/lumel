@@ -154,8 +154,9 @@ pub struct Instances {
     pub scene_objects: Vec<u32>,
     /// Culling on the card, for big worlds (`culling.rs`, [`Instances::prepare_on_card`]).
     pub culling: Culling,
-    /// The last frame culled on the card, so its groups are up to date.
-    carded: bool,
+    /// The card's groups still match every object's look (a frame culled on
+    /// the CPU keeps them unless a look changed).
+    grouped: bool,
 }
 
 impl Instances {
@@ -181,7 +182,6 @@ impl Instances {
         if on_card && scene.objects.len() >= culling::FROM {
             return self.prepare_on_card(device, ctx, (scene, meshes, images), time, views);
         }
-        self.carded = false;
         self.pick(scene, meshes, time, views);
         let singles = self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len();
         let total = self.scene_picked.objects.len()
@@ -206,6 +206,7 @@ impl Instances {
         }
         // Every object's row on the card first: the numbers below point at them.
         self.objects.sync(device, ctx, (scene, meshes, images), time)?;
+        self.grouped &= !self.objects.reshaped;
         if total == 0 {
             return Ok(());
         }

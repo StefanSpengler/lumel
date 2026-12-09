@@ -26,10 +26,10 @@ impl Instances {
         views: Views,
     ) -> Result<(), String> {
         self.objects.sync(device, ctx, (scene, meshes, images), time)?;
-        if self.objects.reshaped || !self.carded {
+        if self.objects.reshaped || !self.grouped {
             self.culling.group(scene, meshes, &self.objects);
         }
-        self.carded = true;
+        self.grouped = true;
         self.triangles = self.culling.triangles;
         self.scene_objects.clear();
         self.see.clear();
