@@ -220,7 +220,8 @@ impl VulkanRenderer {
             gpu,
         };
         // From here a failure drops `r`, which hands back what was made.
-        let zeros = images::upload_buffer(&mut r.gpu, &[0; ring::CONSTANT_RANGE as usize], crate::sys::vulkan::BUFFER_UNIFORM)?;
+        let zeros =
+            images::upload_buffer(&mut r.gpu, &[0; ring::CONSTANT_RANGE as usize], crate::sys::vulkan::BUFFER_UNIFORM)?;
         r.binds.zeros = zeros.handle;
         r.zeros = Some(zeros);
         r.targets = Some(Targets::new(&mut r.gpu, &mut r.states, (width as u32, height as u32))?);

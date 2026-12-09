@@ -76,6 +76,7 @@ const MOST_MEAN: f64 = 0.02;
 
 #[test]
 fn vulkan_draws_what_direct3d_11_and_12_draw() {
+    let _apart = super::tests::apart(true);
     let mut bad = Vec::new();
     for (name, scene, camera) in scenes() {
         let views: &[View] = match name.as_str() {

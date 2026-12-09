@@ -9,6 +9,25 @@ use super::ring::Ring;
 use super::*;
 use crate::sys::vulkan::*;
 
+/// Keeps tests that draw with Direct3D 12 apart from the other Vulkan tests: Direct3D 12
+/// drawing on one thread while another makes or destroys a Vulkan device hangs both inside
+/// the driver (NVIDIA 576.02; Direct3D 11 beside Vulkan doesn't). The game runs one renderer
+/// at a time, so only tests running side by side meet it. A test that uses both APIs passes
+/// `alone`; the rest share. Hold the guard for the whole test: dropping a device counts too.
+pub(super) struct Apart {
+    _shared: Option<std::sync::RwLockReadGuard<'static, ()>>,
+    _alone: Option<std::sync::RwLockWriteGuard<'static, ()>>,
+}
+
+pub(super) fn apart(alone: bool) -> Apart {
+    static LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    // A failed test poisons the lock; the next one still only needs it held.
+    match alone {
+        true => Apart { _shared: None, _alone: Some(LOCK.write().unwrap_or_else(|e| e.into_inner())) },
+        false => Apart { _shared: Some(LOCK.read().unwrap_or_else(|e| e.into_inner())), _alone: None },
+    }
+}
+
 /// A device, or `None` (and a note) where Vulkan can't open here.
 pub(super) fn open() -> Option<Gpu> {
     match Gpu::new(GpuOptions { validation: true }) {
@@ -30,6 +49,7 @@ pub(super) fn clean(gpu: &Gpu) {
 
 #[test]
 fn ring_bytes_go_to_video_memory_and_back() {
+    let _apart = apart(false);
     let Some(mut gpu) = open() else { return };
     let mut ring = Ring::new(&mut gpu).unwrap();
     let n = 100_000usize; // bigger than a frame's part: the ring grows on the way
@@ -74,6 +94,7 @@ fn ring_bytes_go_to_video_memory_and_back() {
 #[test]
 fn limits_read_as_the_spec_bounds_them() {
     // A field out of place in PhysicalDeviceLimits shows as a number outside its spec range.
+    let _apart = apart(false);
     let Some(gpu) = open() else { return };
     let l = &gpu.limits;
     let pow2_upto = |v: u64, max: u64| v.is_power_of_two() && v <= max;
@@ -93,6 +114,7 @@ fn limits_read_as_the_spec_bounds_them() {
 fn a_hidden_window_shows_frames_and_follows_its_size() {
     use super::pictures::{settings, TIME};
     use crate::render::View;
+    let _apart = apart(false);
     let Some(mut r) = super::pictures::open(settings(View::Lit)) else { return };
     let window = super::swapchain::Window::hidden(320, 180).unwrap();
     let mut chain = super::swapchain::Swapchain::new(&mut r.gpu, (window.instance, window.hwnd)).unwrap();
@@ -118,12 +140,14 @@ fn a_hidden_window_shows_frames_and_follows_its_size() {
 fn a_window_renderer_runs_as_the_window_loop_drives_it() {
     use crate::gpu12::WindowCard;
     use crate::render::{Pane, View};
+    let _apart = apart(false);
     if super::pictures::open(super::pictures::settings(View::Lit)).is_none() {
         return;
     }
     let window = super::swapchain::Window::hidden(320, 180).unwrap();
     // SAFETY: the window outlives the renderer (dropped after it, below).
-    let mut r = unsafe { VulkanRenderer::for_window(window.hwnd, 320, 180, super::pictures::settings(View::Lit)) }.unwrap();
+    let mut r =
+        unsafe { VulkanRenderer::for_window(window.hwnd, 320, 180, super::pictures::settings(View::Lit)) }.unwrap();
     let world = crate::demo::World::Demo;
     let scene = world.build(None);
     let mut shown = 0;
@@ -144,6 +168,7 @@ fn a_window_renderer_runs_as_the_window_loop_drives_it() {
 
 #[test]
 fn frames_in_flight_keep_the_card_busy_without_waiting_each_frame() {
+    let _apart = apart(false);
     let Some(mut gpu) = open() else { return };
     for _ in 0..20 {
         gpu.begin().unwrap();

@@ -32,6 +32,7 @@ fn mask_of(gpu: &mut VulkanRenderer, scene: &Scene, world: World) -> (Vec<u8>, V
 
 #[test]
 fn vulkan_traces_what_the_cpu_traces() {
+    let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
     for world in [World::Demo, World::Stress { objects: 600 }] {
         let scene = world.build(None);
@@ -50,6 +51,7 @@ fn vulkan_traces_what_the_cpu_traces() {
 
 #[test]
 fn vulkan_traces_what_direct3d_12_traces() {
+    let _apart = super::tests::apart(true);
     let Some(mut vk) = open() else { return };
     let Ok(mut d12) = D3d12Renderer::headless(W, H, settings(View::Lit), false) else { return };
     if d12.set_ray_traced_shadows(true).is_err() {
@@ -73,6 +75,7 @@ fn vulkan_traces_what_direct3d_12_traces() {
 
 #[test]
 fn objects_that_cast_no_shadow_block_no_ray() {
+    let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
     let world = World::Demo;
     let mut scene = world.build(None);
@@ -91,6 +94,7 @@ fn the_first_traced_frame_draws_like_any_later_one() {
     // grows around it: everything it draws from must still be alive after that wait.
     let world = World::Stress { objects: 1_500 };
     let scene = world.build(None);
+    let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
     gpu.render(&scene, &world.default_camera(), TIME).unwrap();
     let first = gpu.pixels().unwrap();
@@ -103,6 +107,7 @@ fn the_first_traced_frame_draws_like_any_later_one() {
 
 #[test]
 fn tracing_grows_nothing_and_turns_off_cleanly() {
+    let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
     let world = World::Stress { objects: 1_500 };
     let scene = world.build(None);
@@ -125,6 +130,7 @@ fn tracing_grows_nothing_and_turns_off_cleanly() {
 
 #[test]
 fn a_build_reports_its_structures() {
+    let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
     let world = World::Stress { objects: 600 };
     let scene = world.build(None);

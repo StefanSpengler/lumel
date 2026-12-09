@@ -204,6 +204,7 @@ fn vulkan_cycles_leave_nothing_behind() {
         return run(&name, rounds, judge);
     }
     // Skip where Vulkan can't open (a failure with LUMEL_EXPECT_GPU): the renderer says why.
+    let _apart = super::tests::apart(false);
     if super::pictures::open(settings(View::Lit)).is_none() {
         return;
     }

@@ -204,6 +204,7 @@ mod tests {
 
     #[test]
     fn probe_reads_a_real_card_or_says_why_not() {
+        let _apart = super::super::tests::apart(false);
         let p = match probe() {
             Ok(p) => p,
             Err(e) => {

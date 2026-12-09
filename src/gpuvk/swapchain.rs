@@ -158,7 +158,8 @@ impl Swapchain {
         let fns = gpu.instance.surface.as_ref().expect("checked by new");
         let pd = gpu.device.physical;
         // SAFETY: the count-then-fill protocol on a live surface.
-        let modes = enumerate(0u32, |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(pd, self.surface, n, p) })?;
+        let modes =
+            enumerate(0u32, |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(pd, self.surface, n, p) })?;
         Ok([PRESENT_IMMEDIATE, PRESENT_MAILBOX].into_iter().find(|m| modes.contains(m)).unwrap_or(PRESENT_FIFO))
     }
 
@@ -277,7 +278,12 @@ impl VulkanRenderer {
     ///
     /// # Safety
     /// `hwnd` is a live window that outlives the renderer.
-    pub unsafe fn for_window(hwnd: Hwnd, width: usize, height: usize, settings: crate::render::RenderSettings) -> Result<Self, String> {
+    pub unsafe fn for_window(
+        hwnd: Hwnd,
+        width: usize,
+        height: usize,
+        settings: crate::render::RenderSettings,
+    ) -> Result<Self, String> {
         let mut r = VulkanRenderer::headless(width.max(1), height.max(1), settings)?;
         let instance = GetModuleHandleW(std::ptr::null());
         r.window = Some(Swapchain::new(&mut r.gpu, (instance, hwnd))?);
