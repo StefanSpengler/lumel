@@ -75,6 +75,10 @@ fn check(software: bool) {
             // 2192 px at sun 45, 8528 px at sun 5, open); the card matches exactly, and WARP's sky
             // alone is checked bit for bit with shadows off below.
             n if software && n.starts_with("physical sky") => &[],
+            // The same WARP shadow texels, carried through every column of the fog's light
+            // volume (measured 2880 px, max 12, at sun-shadows on; 0 with them off): the card
+            // matches exactly, and WARP's fog is checked bit for bit with shadows off below.
+            "fog" if software => &[],
             _ => &[View::Lit],
         };
         for &view in views {
@@ -139,7 +143,7 @@ fn without_shadows_warp_draws_the_same_bits_on_both() {
     let s = RenderSettings { shadows: false, ..settings(View::Lit) };
     let Some(mut d12) = open12(s, true) else { return };
     let mut d11 = open11(s, true);
-    let physical = scenes().into_iter().filter(|s| s.0.starts_with("physical sky"));
+    let physical = scenes().into_iter().filter(|s| s.0.starts_with("physical sky") || s.0 == "fog");
     let worlds =
         [World::Demo, World::Textured { objects: 600 }].map(|w| (w.name().into(), w.build(None), w.default_camera()));
     for (name, scene, camera) in worlds.into_iter().chain(physical) {
