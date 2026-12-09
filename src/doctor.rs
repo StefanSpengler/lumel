@@ -2,6 +2,7 @@
 //! (inside-out triangles, broken numbers, a
 //! mirroring scale, two objects in the same place, the camera inside
 //! something, things beyond the far limit, a sun below the horizon, a
+//! physical sky with no sun or a tinted one, a
 //! light that lights nothing or sits inside an object) and says
 //! how to fix each. Pure checks on the scene and camera; nothing is drawn.
 //! Each is a `Warning { kind, object, problem, fix }` from `check`.
@@ -48,6 +49,24 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             None,
             "the sun is at or below the horizon, so nothing gets direct sunlight".into(),
             "give env.sun_dir a positive y",
+        );
+    }
+    let air = &env.atmosphere;
+    if air.physical && air.sun.x.max(air.sun.y).max(air.sun.z) <= 0.0 {
+        warn(
+            "physical_sky_unlit",
+            None,
+            "the sky is physical but the sun is off or has no brightness, and the sun is its only light: it is black"
+                .into(),
+            "turn the sun on (sun on, sun-brightness above 0), or use sky-model gradient for a lit night sky",
+        );
+    } else if air.physical && (air.sun.x - air.sun.z).abs() > 0.25 * air.sun.x.max(air.sun.z) {
+        warn(
+            "physical_sky_tinted_sun",
+            None,
+            "the sky is physical and sun-color is tinted: the air already reddens a low sun, so it is tinted twice"
+                .into(),
+            "set sun-color 1 1 1 and let the air color the sun",
         );
     }
     if !(env.fog_density.is_finite() && env.fog_density >= 0.0)
@@ -295,5 +314,19 @@ mod tests {
         assert_eq!(kinds(&s, None), [("sun_below_horizon", None)]);
         s.env.sun_dir = Vec3::new(0.0, 2.0, 0.0);
         assert_eq!(kinds(&s, None), [("sun_not_normalized", None)]);
+    }
+
+    #[test]
+    fn finds_a_physical_sky_without_a_sun_or_with_a_tinted_one() {
+        let mut s = one_cube(|o| o);
+        s.env.atmosphere.physical = true;
+        s.env.atmosphere.sun = Vec3::splat(1.6);
+        assert_eq!(kinds(&s, None), []);
+        s.env.atmosphere.sun = Vec3::ZERO;
+        assert_eq!(kinds(&s, None), [("physical_sky_unlit", None)]);
+        s.env.atmosphere.sun = Vec3::new(1.0, 0.72, 0.5);
+        assert_eq!(kinds(&s, None), [("physical_sky_tinted_sun", None)]);
+        s.env.atmosphere.physical = false;
+        assert_eq!(kinds(&s, None), [], "the gradient's sun may have any color");
     }
 }
