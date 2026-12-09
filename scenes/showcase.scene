@@ -17,9 +17,6 @@ sun-color 1 1 1
 shadow-distance 40
 fog-density 0.004
 sky-model physical
-ao on
-ao-resolution 2
-contact-shadows on
 bounce-light on
 bounce-light-center 0 2.5 0.5
 bounce-light-size 17 5 16
