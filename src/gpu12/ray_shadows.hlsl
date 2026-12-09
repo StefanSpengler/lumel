@@ -41,3 +41,30 @@ void cs_ray_shadow(uint3 id : SV_DispatchThreadID) {
     q.Proceed();
     mask[px] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
 }
+
+// The top level's instance descriptions (D3D12_RAYTRACING_INSTANCE_DESC, 64
+// bytes), one per object, from the object rows on the card (gpu12/accel_card.rs):
+// the transform is the row's first three float4s (the model matrix's top rows);
+// the rest (the bottom level's address, the ID and the mask) comes per object
+// from the processor. A zero address leaves the instance inactive.
+Buffer<float4> object_rows : register(t96);
+Buffer<uint4> instance_parts : register(t97);  // blas low, blas high, id | mask << 24, 0
+RWBuffer<uint4> instance_descs : register(u1);
+cbuffer RayInstances : register(b11) {
+    uint instance_count;
+    uint row_float4s;
+    uint2 instances_pad;
+};
+
+[numthreads(64, 1, 1)]
+void cs_ray_instances(uint3 id : SV_DispatchThreadID) {
+    uint i = id.x;
+    if (i >= instance_count) return;
+    uint r = i * row_float4s;
+    uint4 part = instance_parts[i];
+    instance_descs[i * 4 + 0] = asuint(object_rows[r + 0]);
+    instance_descs[i * 4 + 1] = asuint(object_rows[r + 1]);
+    instance_descs[i * 4 + 2] = asuint(object_rows[r + 2]);
+    // ID and mask; hit group 0 and no flags; the bottom level's address.
+    instance_descs[i * 4 + 3] = uint4(part.z, 0, part.x, part.y);
+}

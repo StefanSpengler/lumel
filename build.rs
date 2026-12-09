@@ -89,7 +89,7 @@ fn main() {
 /// `OUT_DIR/<entry>.dxil`, which `src/gpu12/ray_shadows.rs` embeds. Without
 /// dxc the file is empty and those passes are off (`lumel gpu` says so).
 const DXIL_SOURCE: &str = "src/gpu12/ray_shadows.hlsl";
-const DXIL_ENTRIES: [(&str, &str); 1] = [("cs_ray_shadow", "cs_6_5")];
+const DXIL_ENTRIES: [(&str, &str); 2] = [("cs_ray_shadow", "cs_6_5"), ("cs_ray_instances", "cs_6_5")];
 
 fn dxil(out: &std::path::Path) {
     println!("cargo:rerun-if-changed={DXIL_SOURCE}");

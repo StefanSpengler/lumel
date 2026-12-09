@@ -178,25 +178,34 @@ impl D3d12Renderer {
             // New shapes: the batches the next frame draws are planned anew.
             self.instances = crate::gpu::instances::Instances::default();
         }
-        self.structures(scene, time, (refit, true))
+        self.structures(scene, time, refit)
     }
 
-    /// Records this frame's structure builds on the open list (meshes already synced):
-    /// with `measure`, waits for the card and reads the build times.
-    pub(super) fn structures(
-        &mut self,
-        scene: &Scene,
-        time: f32,
-        (refit, measure): (bool, bool),
-    ) -> Result<AccelTimes, String> {
-        if self.accel.is_none() {
-            self.accel = Some(Accel::new(&self.device)?);
-        }
-        let mut accel = self.accel.take().expect("made above");
+    /// Records both levels' builds on the open list (meshes already synced), the
+    /// instances placed on the CPU at `time`; waits for the card and reads the build times.
+    fn structures(&mut self, scene: &Scene, time: f32, refit: bool) -> Result<AccelTimes, String> {
+        let mut accel = self.accel_made()?;
         let into = (&mut self.frames, &mut self.ring, &self.meshes);
-        let result = accel.build(&self.device, into, scene, (time, refit, measure));
+        let result = accel.build(&self.device, into, scene, (time, refit));
         self.accel = Some(accel);
         result
+    }
+
+    /// Records this frame's bottom-level builds (meshes already synced); the top
+    /// level follows once the object rows are on the card (`accel_card.rs`).
+    pub(super) fn bottom_structures(&mut self, scene: &Scene) -> Result<(), String> {
+        let mut accel = self.accel_made()?;
+        let result = accel.bottom(&self.device, (&mut self.frames, &self.meshes), scene);
+        self.accel = Some(accel);
+        result.map(|_| ())
+    }
+
+    /// The structures, taken out to build into (put back by the caller).
+    fn accel_made(&mut self) -> Result<Accel, String> {
+        match self.accel.take() {
+            Some(a) => Ok(a),
+            None => Accel::new(&self.device),
+        }
     }
 }
 
@@ -206,8 +215,31 @@ impl Accel {
         device: &Device,
         (frames, ring, meshes): (&mut Frames, &mut Ring, &Meshes),
         scene: &Scene,
-        (time, refit, measure): (f32, bool, bool),
+        (time, refit): (f32, bool),
     ) -> Result<AccelTimes, String> {
+        let built = self.bottom(device, (frames, meshes), scene)?;
+        // One instance per drawn object, its ID the object's index.
+        self.instances.clear();
+        for (index, o) in scene.objects.iter().enumerate() {
+            let Some(blas) = self.blas.get(o.mesh.index()).and_then(Option::as_ref) else { continue };
+            let rows = placement(o, time);
+            let mask = casts_traced_shadow(o) as u8 * SHADOW_RAYS;
+            let blas = blas.buffer.address();
+            self.instances.push(InstanceDesc::new([rows[0], rows[1], rows[2]], index as u32, mask, blas));
+        }
+        let n = self.instances.len();
+        let written = ring.write(device, frames, super::as_bytes(&self.instances), 16)?;
+        self.top(device, frames, (written.address, n), (refit, true), built)
+    }
+
+    /// The bottom level of `scene`: a structure for every mesh missing one (or whose
+    /// mesh changed), compacted if still. Says how many were built and compacted.
+    pub(super) fn bottom(
+        &mut self,
+        device: &Device,
+        (frames, meshes): (&mut Frames, &Meshes),
+        scene: &Scene,
+    ) -> Result<(usize, usize), String> {
         let list4 = List4::of(&frames.list)?;
         // A structure is kept while its mesh's revision is the same: revisions are unique
         // across scenes, so a pose rebuilds only the posed mesh and a scene switch the rest.
@@ -308,23 +340,32 @@ impl Accel {
             self.built = None;
         }
         frames.list.end_query(&self.timer.0, QUERY_TIMESTAMP, 1);
-        // 2. Top level: one instance per drawn object, its ID the object's index.
-        self.instances.clear();
-        for (index, o) in scene.objects.iter().enumerate() {
-            let Some(blas) = self.blas.get(o.mesh.index()).and_then(Option::as_ref) else { continue };
-            let rows = placement(o, time);
-            let mask = casts_traced_shadow(o) as u8 * SHADOW_RAYS;
-            let blas = blas.buffer.address();
-            self.instances.push(InstanceDesc::new([rows[0], rows[1], rows[2]], index as u32, mask, blas));
-        }
-        let n = self.instances.len();
-        let written = ring.write(device, frames, super::as_bytes(&self.instances), 16)?;
+        Ok((blas_count, compacted))
+    }
+
+    /// The bottom-level structure of mesh `index`, by address (0: none, the instance is inactive).
+    pub(super) fn blas_address(&self, index: usize) -> u64 {
+        self.blas.get(index).and_then(Option::as_ref).map_or(0, |b| b.buffer.address())
+    }
+
+    /// The top level over the `n` instance descriptions at `descs` (built, or with
+    /// `refit` updated in place when the count is the same); with `measure`, waits for
+    /// the card and reads both levels' build times.
+    pub(super) fn top(
+        &mut self,
+        device: &Device,
+        frames: &mut Frames,
+        (descs, n): (u64, usize),
+        (refit, measure): (bool, bool),
+        (blas_count, compacted): (usize, usize),
+    ) -> Result<AccelTimes, String> {
+        let list4 = List4::of(&frames.list)?;
         let update = refit && self.built == Some(n);
         // Fast build: the top level takes 186 bytes an object instead of 346 (9.3 MB instead of
         // 17.3 at 50k objects, so a 16 MiB buffer instead of 32); the traced shadow pass measured
         // no slower (median 1.12 ms against 1.38 at 50k, ranges overlapping).
         let flags = rt::PREFER_FAST_BUILD | rt::ALLOW_UPDATE | if update { rt::PERFORM_UPDATE } else { 0 };
-        let inputs = Inputs { kind: rt::TOP_LEVEL, flags, count: n as u32, layout: 0, descs: written.address };
+        let inputs = Inputs { kind: rt::TOP_LEVEL, flags, count: n as u32, layout: 0, descs };
         let pre = rt::prebuild(&self.device5, &inputs);
         let scratch_bytes = if update { pre.update_scratch_bytes } else { pre.scratch_bytes };
         let scratch = self.scratch.at_least(device, frames, scratch_bytes.max(1), STATE_UNORDERED_ACCESS)?;

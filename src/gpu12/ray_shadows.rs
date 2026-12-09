@@ -39,7 +39,7 @@ pub const REACH: f32 = 10_000.0;
 
 /// True when this build carries the ray traced shadow shader (dxc was found at build time).
 pub fn compiled() -> bool {
-    !DXIL.is_empty()
+    !DXIL.is_empty() && super::accel_card::compiled()
 }
 
 /// `cbuffer RayShadow`.

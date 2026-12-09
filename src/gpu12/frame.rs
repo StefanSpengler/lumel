@@ -61,11 +61,11 @@ impl D3d12Renderer {
         let traced = self.traces(scene);
         if traced {
             self.rays_made()?;
-            // The structures the sun's rays go through, timed with the shadows: refit when only
-            // placements moved. Before any ring write or retire of this frame: a first build
-            // waits for its compacted sizes (releasing what was retired) and opens the list again.
+            // The meshes' structures the sun's rays go through, timed with the shadows (the top
+            // level follows the rows in the first pane). Before any ring write or retire of this
+            // frame: a first build waits for its compacted sizes and opens the list again.
             self.timer.begin(&self.frames);
-            self.structures(scene, time, (true, false))?;
+            self.bottom_structures(scene)?;
             self.list_state();
         }
         self.images.sync(&self.device, &mut self.frames, &mut self.descriptors, scene)?;
@@ -248,6 +248,10 @@ impl D3d12Renderer {
         let plan = self.instances.plan(scene, &self.meshes, &self.images.slots, time, &views);
         // Every object's row on the card first: the numbers below point at them.
         self.sync_objects(time)?;
+        if traced && first {
+            // The top level from the rows just made current: refit when only placements moved.
+            self.top_from_rows(scene)?;
+        }
         let instances = &mut self.instances;
         let written = match plan {
             Plan::Cpu(total) => {

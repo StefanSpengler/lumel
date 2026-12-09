@@ -46,12 +46,14 @@
 //! - `targets.rs`: light, colors, depth, mask, output; reading pixels back
 //! - `timer.rs`: pass times from timestamps
 //! - `accel.rs`: ray tracing acceleration structures (one per mesh, one over the scene)
+//! - `accel_card.rs`: a traced frame's top level, its instances placed on the card from the rows
 //! - `ray_shadows.rs` (+ `.hlsl`, built by dxc): the sun's shadow traced into the mask
 //! - `ray_reference.rs`: the same rays traced on the CPU, to check the card's
 //! - `probe.rs`: `lumel gpu`: binding tier, shader model, ray tracing tier
 //! - `card.rs`: Card: the calls `shot` and `bench` make, on either renderer
 
 pub mod accel;
+mod accel_card;
 mod bloom;
 mod buffers;
 mod card;
@@ -147,6 +149,8 @@ pub struct D3d12Renderer {
     /// Views remade every pane on the ring (lights' lists, sprites): fixed slots.
     pane_views: [crate::sys::d3d12::CpuHandle; 3],
     accel: Option<accel::Accel>,
+    /// The top level's instance descriptions, placed on the card (`accel_card.rs`).
+    card_instances: Option<accel_card::CardInstances>,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
     rays: Option<ray_shadows::RayShadows>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
@@ -199,6 +203,7 @@ impl D3d12Renderer {
             timer: timer::Timer::new(&device, &frames)?,
             pane_views,
             accel: None,
+            card_instances: None,
             rays: None,
             force_rays: false,
             cull: true,
