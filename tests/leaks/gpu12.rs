@@ -114,6 +114,8 @@ pub fn checks() -> Vec<Check> {
     let mut busy = traced(320, 180);
     let mut switching = traced(320, 180);
     let mut toggled = renderer(320, 180).expect("checked above");
+    let mut temporal = renderer(320, 180).expect("checked above");
+    let temporal_world = World::Demo.build(None);
     let demo = World::Demo.build(None);
     let mut step = 0usize;
     let mut screened = renderer(320, 180).expect("checked above");
@@ -178,6 +180,19 @@ pub fn checks() -> Vec<Check> {
             cutting.finish().unwrap();
         })
         .rounds(2, 8),
+        Check::new("gpu12 temporal anti-aliasing on, off, resized", move || {
+            // Its history targets are made again at each size and kept while it is off.
+            round += 1;
+            let size = [(320, 180), (400, 240)][round % 2];
+            temporal.resize(size.0, size.1).unwrap();
+            let mut camera = World::Demo.default_camera();
+            for on in [true, true, true, false] {
+                camera.film.antialiasing =
+                    if on { lumel::render::taa::Method::Taa } else { lumel::render::taa::Method::Fxaa };
+                temporal.render(&temporal_world, &camera, 1.0).unwrap();
+            }
+            temporal.finish().unwrap();
+        }),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }
