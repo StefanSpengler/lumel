@@ -1,0 +1,289 @@
+# A stone cottage at golden hour, for judging light and shadow. A big leafy
+# tree stands in front of the cottage's left corner; the low sun behind it
+# throws its leaves' shadows across the front wall, the door and the slate
+# roof (each leaf is cut to its true outline, so ray traced shadows show
+# real leaf shapes). One scene track takes the sun down from golden hour
+# into dusk and back, as a calm loop of 80 seconds; as it sinks the windows
+# glow, lamps inside throw their light out through each opening onto the
+# grass, and the lantern on the step is lit (cottage/lights.script turns
+# them by the sun's height). Cameras: eyes (the default view), porch (the
+# dappled front wall up close), garden (from beside the tree, into the sun)
+# and back (the cottage's shaded side against the evening sky). Everything
+# is in the layer scenery, so the fixed cameras can hide the player's body
+# (which stands in default) and show only the place.
+# Models and textures: cottage/CREDITS.md.
+lumel scene 1
+start 5 1.6 12 look -1.5 2.2 2
+sun-angle -146 11
+fog-density 0.002
+sky-model physical
+aerial-scale 3
+script cottage/lights.script
+
+camera eyes
+  mode first-person
+  fov 50
+  auto-exposure on
+  exposure-min -4
+  exposure-max 4.5
+  bloom 0.05
+  saturation 0.92
+
+camera porch
+  mode fixed
+  at 1.8 1.5 7.2
+  look -1.2 1.5 2.7
+  fov 55
+  hide default
+  auto-exposure on
+  exposure-min -4
+  exposure-max 4.5
+  bloom 0.05
+  saturation 0.92
+
+camera garden
+  mode fixed
+  at -11 1.4 12
+  look -2 2.6 2
+  fov 50
+  hide default
+  auto-exposure on
+  exposure-min -4
+  exposure-max 4.5
+  bloom 0.05
+  saturation 0.92
+
+camera back
+  mode fixed
+  at 9 1.7 -9
+  look 0 2.2 0
+  fov 50
+  hide default
+  auto-exposure on
+  exposure-min -4
+  exposure-max 4.5
+  bloom 0.05
+  saturation 0.92
+
+# The evening: golden hour sinks into dusk, holds, and rises back.
+track evening
+  scene
+  loop
+  playing
+  key 0 sun-angle -146 11
+  key 20 sun-angle -151 6 in-out
+  key 35 sun-angle -155 2 in-out
+  key 47 sun-angle -158 -1.5 in-out
+  key 57 sun-angle -160 -3.5 in-out
+  key 67 sun-angle -160 -3.5
+  key 80 sun-angle -146 11 in-out
+
+object cottage
+  shape model cottage/stone-cottage.glb
+  at 0 0 0
+  layer scenery
+
+object tree
+  shape model cottage/tree.glb
+  at -5 0 6.5
+  layer scenery
+
+object bench
+  shape model cottage/garden-bench.glb
+  at -4.3 0 8.6
+  turn 0 -30 0
+  color 0.8 0.8 0.8
+  layer scenery
+
+object lantern
+  shape model cottage/lantern.glb
+  at 0.55 0.12 2.93
+  turn 0 20 0
+  layer scenery
+
+object candle
+  shape ball
+  at 0.55 0.33 2.93
+  size 0.018
+  color 1 0.8 0.5
+  emissive 1 0.62 0.3
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object lantern light
+  at 0.55 0.36 2.93
+  layer scenery
+  light point
+  shine off
+  light-color 1 0.6 0.3
+  brightness 0
+  range 5
+
+object glass front left
+  shape box
+  at -2.3 1.45 2.53
+  size 1 1.2 0.02
+  color 0.05 0.06 0.07
+  roughness 0.05
+  emissive 1 0.64 0.32
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object glass front right
+  shape box
+  at 2.3 1.45 2.53
+  size 1 1.2 0.02
+  color 0.05 0.06 0.07
+  roughness 0.05
+  emissive 1 0.64 0.32
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object glass back left
+  shape box
+  at 1.8 1.45 -2.53
+  size 1 1.2 0.02
+  color 0.05 0.06 0.07
+  roughness 0.05
+  emissive 1 0.64 0.32
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object glass back right
+  shape box
+  at -1.8 1.45 -2.53
+  size 1 1.2 0.02
+  color 0.05 0.06 0.07
+  roughness 0.05
+  emissive 1 0.64 0.32
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object glass side
+  shape box
+  at -3.83 1.4 0
+  size 0.02 1.1 0.9
+  color 0.05 0.06 0.07
+  roughness 0.05
+  emissive 1 0.64 0.32
+  emissive-brightness 0
+  shadow off
+  layer scenery
+
+object lamp front left
+  at -2.3 1.95 1.3
+  layer scenery
+  light spot
+  shine off
+  light-color 1 0.62 0.32
+  brightness 0
+  range 10
+  aim 0 -0.35 1
+  cone 35 65
+  light-shadows on
+
+object lamp front right
+  at 2.3 1.95 1.3
+  layer scenery
+  light spot
+  shine off
+  light-color 1 0.62 0.32
+  brightness 0
+  range 10
+  aim 0 -0.35 1
+  cone 35 65
+  light-shadows on
+
+object lamp back left
+  at 1.8 1.95 -1.3
+  layer scenery
+  light spot
+  shine off
+  light-color 1 0.62 0.32
+  brightness 0
+  range 10
+  aim 0 -0.35 -1
+  cone 35 65
+  light-shadows on
+
+object lamp back right
+  at -1.8 1.95 -1.3
+  layer scenery
+  light spot
+  shine off
+  light-color 1 0.62 0.32
+  brightness 0
+  range 10
+  aim 0 -0.35 -1
+  cone 35 65
+  light-shadows on
+
+object lamp side
+  at -2.6 1.9 0
+  layer scenery
+  light spot
+  shine off
+  light-color 1 0.62 0.32
+  brightness 0
+  range 10
+  aim -1 -0.35 0
+  cone 35 65
+  light-shadows on
+
+object far tree 1
+  shape model cottage/tree-far.glb
+  at -26 0 -30
+  size 1.3
+  turn 0 40 0
+  layer scenery
+
+object far tree 2
+  shape model cottage/tree-far.glb
+  at -14 0 -42
+  size 1.1
+  turn 0 160 0
+  layer scenery
+
+object far tree 3
+  shape model cottage/tree-far.glb
+  at 9 0 -36
+  size 1.4
+  turn 0 250 0
+  layer scenery
+
+object far tree 4
+  shape model cottage/tree-far.glb
+  at 24 0 -24
+  size 1.2
+  turn 0 100 0
+  layer scenery
+
+object far tree 5
+  shape model cottage/tree-far.glb
+  at 30 0 -8
+  size 1.25
+  turn 0 300 0
+  layer scenery
+
+object far tree 6
+  shape model cottage/tree-far.glb
+  at -36 0 -6
+  size 1.15
+  turn 0 200 0
+  layer scenery
+
+object path
+  shape model cottage/path.glb
+  at 0 0 0
+  shadow off
+  layer scenery
+
+object ground
+  shape model cottage/ground.glb
+  at 0 0 0
+  layer scenery

@@ -1,0 +1,27 @@
+-- The cottage's lights follow the sun like someone at home would: as the
+-- sun sinks below each room's own height the window glows warm and the lamp
+-- inside throws its light out through the opening, one room after another;
+-- the lantern on the step comes on last. When the sun climbs back they go
+-- out in the same order. Each entry: the glass, the lamp behind it, how
+-- bright the lamp gets, how bright the glass glows, and the sun height in
+-- degrees where it starts to come on (full four degrees lower).
+
+local rooms = []
+
+function on_start()
+  for spec in [["glass side", "lamp side", 6, 0.3, 5], ["glass front left", "lamp front left", 7, 0.35, 4], ["glass front right", "lamp front right", 7, 0.35, 3], ["glass back left", "lamp back left", 6, 0.3, 2.5], ["glass back right", "lamp back right", 6, 0.3, 2], ["candle", "lantern light", 0.8, 6, 1]] do
+    push(rooms, {glass = find(spec[1]), lamp = find(spec[2]), light = spec[3], glow = spec[4], dusk = spec[5]})
+  end
+end
+
+-- Off at the room's own sun height, full four degrees lower, eased.
+function on_step()
+  local height = get_scene("sun_angle")[2]
+  for room in rooms do
+    local u = clamp((room.dusk - height) / 4, 0, 1)
+    u = u * u * (3 - 2 * u)
+    room.lamp.shine = u > 0
+    room.lamp.brightness = room.light * u
+    room.glass.emissive_brightness = room.glow * u
+  end
+end
