@@ -60,8 +60,7 @@ impl VulkanRenderer {
         let depth = self.targets_ref().depth;
         self.targets(None, Some(Attach { id: depth.id, view: depth.view, clear: Some([1.0, 0.0, 0.0, 0.0]) }), false)?;
         self.viewport(x, y, w, h)?;
-        self.pso(Pso::Prepass)?;
-        self.draw_scene(instances)?;
+        self.draw_depth(super::cutout::DepthList::Scene, (Pso::Prepass, Pso::PrepassCut), instances)?;
         if !mask {
             return Ok(());
         }

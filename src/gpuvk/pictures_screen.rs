@@ -108,6 +108,12 @@ fn card_times_of_what_vulkan_took_over() {
     let (showcase, cam) = file("showcase");
     let mut cases: Vec<(&str, Scene, Camera, Scene, Camera)> = Vec::new();
     cases.push(("ao and contact", on(showcase.clone(), true, true), cam, showcase, cam));
+    let (cut, cut_cam) = file("cutout");
+    let mut whole = cut.clone();
+    for o in &mut whole.objects {
+        o.material.finish_mut().cutout = 0.0;
+    }
+    cases.push(("cutouts", cut, cut_cam, whole, cut_cam));
     for (name, scene, camera, base_scene, base_camera) in cases {
         let Some((mut vk, mut d12)) = pair(settings(View::Lit), (W, H)) else { return };
         for (what, scene, camera) in [("off", &base_scene, &base_camera), ("on", &scene, &camera)] {

@@ -85,7 +85,7 @@ mod outputs;
 mod passes;
 mod pipelines;
 pub mod probe;
-mod ray_cutout;
+pub mod ray_cutout;
 pub mod ray_reference;
 pub mod ray_shadows;
 mod ring;

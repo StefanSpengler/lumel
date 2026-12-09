@@ -34,7 +34,8 @@ const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 6] = [
+const CYCLES: [(&str, usize, bool); 7] = [
+    ("cutouts", 50, true),
     ("device", 50, false),
     ("swap chain", 50, true),
     ("structures", 50, true),
@@ -182,6 +183,28 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 big = !big;
                 r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
                 r.render(&shadowed, &camera, TIME).unwrap();
+                r.finish().unwrap();
+            })
+        }
+        // Cutouts drawn and traced, whole again, and the size changed under them.
+        "cutouts" => {
+            let (mut cut, _) = super::pictures_screen::file("cutout");
+            let camera = super::pictures_screen::file("cutout").1;
+            let mut whole = cut.clone();
+            for o in &mut whole.objects {
+                o.material.finish_mut().cutout = 0.0;
+            }
+            cut.env.sun_shadow_rays = true;
+            whole.env.sun_shadow_rays = true;
+            let mut big = false;
+            growth(rounds, &mut Some(traced()), |r| {
+                let r = r.as_mut().unwrap();
+                for scene in [&cut, &whole, &cut] {
+                    r.render(scene, &camera, TIME).unwrap();
+                }
+                big = !big;
+                r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
+                r.render(&cut, &camera, TIME).unwrap();
                 r.finish().unwrap();
             })
         }

@@ -47,6 +47,7 @@ mod bloom;
 mod buffers;
 pub mod context;
 mod culling;
+mod cutout;
 mod frame;
 pub mod frames;
 mod images;
@@ -59,9 +60,12 @@ mod passes;
 #[cfg(test)]
 mod pictures;
 #[cfg(test)]
+mod pictures_cutout;
+#[cfg(test)]
 mod pictures_screen;
 mod pipelines;
 pub mod probe;
+mod ray_cutout;
 mod ray_shadows;
 #[cfg(test)]
 mod rays;
@@ -145,6 +149,8 @@ pub struct VulkanRenderer {
     sprites: crate::render::particles::Prepared,
     timer: timer::Timer,
     accel: Option<accel::Accel>,
+    /// What the traced shadow alpha-tests cutouts with (`ray_cutout.rs`).
+    cuts: ray_cutout::RayCuts,
     last_rays: Option<RayConstants>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
     force_rays: bool,
@@ -214,6 +220,7 @@ impl VulkanRenderer {
             sprites: Default::default(),
             timer,
             accel: None,
+            cuts: Default::default(),
             last_rays: None,
             force_rays: false,
             traced: false,
@@ -441,6 +448,9 @@ impl Drop for VulkanRenderer {
         }
         if let Some(mut a) = self.accel.take() {
             a.release(&mut self.gpu);
+        }
+        if let Some(b) = self.cuts.buffer.take() {
+            b.release(&mut self.states, &mut self.gpu);
         }
         self.meshes.release(&mut self.gpu);
         self.images.release(&mut self.gpu);

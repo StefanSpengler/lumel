@@ -6,6 +6,7 @@
 
 use super::binds::Constants;
 use super::context::Gpu;
+use super::cutout::DepthList;
 use super::frame::{PaneInstances, DRAW_B, FRAME_B, GRID_B};
 use super::pipelines::{Pso, DEPTH_FORMAT};
 use super::record::Attach;
@@ -123,11 +124,7 @@ impl VulkanRenderer {
             self.binds.cbv(GRID_B, Some(Constants::ring(grid_at)));
             self.targets(None, Some(Attach { id, view: slices[i], clear: Some([1.0, 0.0, 0.0, 0.0]) }), false)?;
             self.viewport(0, 0, c.size as u32, c.size as u32)?;
-            self.pso(Pso::SunZone)?;
-            for k in 0..self.instances.shadow[i].len() {
-                let b = self.instances.shadow[i][k];
-                self.draw_batch(instances, &b)?;
-            }
+            self.draw_depth(DepthList::Zone(i), (Pso::SunZone, Pso::SunZoneCut), instances)?;
             self.draw_cells(Pso::SunCells, Some(i), instances)?;
         }
         Ok(())
@@ -170,11 +167,7 @@ impl VulkanRenderer {
             self.binds.cbv(FRAME_B, Some(Constants::ring(at)));
             self.targets(None, Some(Attach { id, view: slices[t], clear: Some([1.0, 0.0, 0.0, 0.0]) }), false)?;
             self.viewport(0, 0, size, size)?;
-            self.pso(Pso::SpotTile)?;
-            for k in 0..self.instances.spot.len() {
-                let b = self.instances.spot[k];
-                self.draw_batch(instances, &b)?;
-            }
+            self.draw_depth(DepthList::Spots, (Pso::SpotTile, Pso::SpotTileCut), instances)?;
             self.draw_cells(Pso::SpotCells, None, instances)?;
         }
         Ok(())

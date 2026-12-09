@@ -20,6 +20,7 @@ use super::pipelines::VERTEX_STRIDE;
 use super::ring::Ring;
 use crate::gpu::constants::placement;
 use crate::gpu12::accel::{casts_traced_shadow, AccelTimes, SHADOW_RAYS};
+use crate::gpu12::ray_cutout::CutPlan;
 use crate::scene::Scene;
 use crate::sys::vulkan::*;
 
@@ -179,8 +180,10 @@ impl super::VulkanRenderer {
         if self.accel.is_none() {
             self.accel = Some(Accel::new(&self.gpu)?);
         }
+        self.sync_ray_cuts(scene)?;
         let mut accel = self.accel.take().expect("made above");
-        let result = accel.build(&mut self.gpu, (&mut self.ring, &self.meshes), scene, (time, refit, measure));
+        let result =
+            accel.build(&mut self.gpu, (&mut self.ring, &self.meshes, &self.cuts.plan), scene, (time, refit, measure));
         self.accel = Some(accel);
         result
     }
@@ -250,7 +253,7 @@ impl Accel {
     pub fn build(
         &mut self,
         gpu: &mut Gpu,
-        (ring, meshes): (&mut Ring, &Meshes),
+        (ring, meshes, cuts): (&mut Ring, &Meshes, &CutPlan),
         scene: &Scene,
         (time, refit, measure): (f32, bool, bool),
     ) -> Result<AccelTimes, String> {
@@ -332,19 +335,31 @@ impl Accel {
         }
         self.stamp(gpu, 1)?;
         // 2. Top level: one instance per drawn object, its custom index the object's index.
-        self.instances.clear();
+        // Written over last frame's list, saying whether a flag or mask moved: an update may
+        // change only the placements, so then the top level is built anew.
+        let mut moved = false;
+        let mut n = 0;
         for (index, o) in scene.objects.iter().enumerate() {
             let Some(blas) = self.blas.get(o.mesh.index()).and_then(Option::as_ref) else { continue };
             let rows = placement(o, time);
             let mask = casts_traced_shadow(o) as u8 * SHADOW_RAYS;
-            self.instances.push(AccelerationStructureInstance::new(
-                [rows[0], rows[1], rows[2]],
-                index as u32,
-                mask,
-                blas.s.address,
-            ));
+            let mut instance =
+                AccelerationStructureInstance::new([rows[0], rows[1], rows[2]], index as u32, mask, blas.s.address);
+            instance.offset_and_flags = cuts.word(o);
+            match self.instances.get_mut(n) {
+                Some(slot) => {
+                    moved |= (slot.index_and_mask, slot.offset_and_flags)
+                        != (instance.index_and_mask, instance.offset_and_flags);
+                    *slot = instance;
+                }
+                None => self.instances.push(instance),
+            }
+            n += 1;
         }
-        let n = self.instances.len();
+        self.instances.truncate(n);
+        if moved {
+            self.built = None;
+        }
         let written = ring.write(gpu, super::as_bytes(&self.instances), 16)?;
         let update = refit && self.built == Some(n) && self.tlas.is_some();
         let geometry = AccelerationStructureGeometry::instances(written.address);

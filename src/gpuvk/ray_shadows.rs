@@ -67,8 +67,12 @@ impl VulkanRenderer {
         self.binds.srv(STRUCTURE_SLOT, View::Structure(tlas));
         self.binds.srv(DEPTH_SLOT, View::Image(depth, LAYOUT_DEPTH_READ_ONLY));
         self.binds.uav(MASK_SLOT, View::Image(mask.view, LAYOUT_GENERAL));
+        // A cutout's alpha test: the corners (the images, material table and object rows are bound already).
+        let corners = self.binds.srv_of(super::ray_cutout::SLOT);
+        self.binds.srv(super::ray_cutout::SLOT, self.cuts.buffer.map_or(View::None, |b| View::Texel(b.view)));
         self.compute("cs_ray_shadow")?;
         self.dispatch(area[2].div_ceil(8), area[3].div_ceil(8), 1)?;
+        self.binds.srv(super::ray_cutout::SLOT, corners);
         self.binds.uav(MASK_SLOT, View::None);
         self.binds.srv(STRUCTURE_SLOT, kept.0);
         self.binds.srv(DEPTH_SLOT, kept.1);

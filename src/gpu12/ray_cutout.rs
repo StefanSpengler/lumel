@@ -21,14 +21,65 @@ pub const SLOT: u32 = 98;
 /// D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE, in an instance's top byte.
 const NON_OPAQUE: u32 = 0x8 << 24;
 
+/// Which meshes the cutouts wear and where each one's triangles start in the corners
+/// buffer: the processor's half, the same for every backend (`gpuvk::ray_cutout` too).
 #[derive(Default)]
-pub struct RayCuts {
+pub struct CutPlan {
     /// Each cut mesh and its revision, in the order placed.
     key: Vec<(usize, [u64; 2])>,
     /// The list the next frame works out into (kept for its capacity).
     next: Vec<(usize, [u64; 2])>,
     /// By mesh index: its first triangle in the buffer (unused for a mesh not cut).
     first: Vec<u32>,
+}
+
+impl CutPlan {
+    /// An instance's hit group contribution and flags: its mesh's first triangle and
+    /// non-opaque for a cutout, 0 (opaque) for everything else.
+    pub fn word(&self, o: &Object) -> u32 {
+        match traced_cut(o) {
+            true => self.first[o.mesh.index()] | NON_OPAQUE,
+            false => 0,
+        }
+    }
+
+    /// Works out `scene`'s cut meshes (they and their revisions): the corners of every
+    /// triangle to send when they changed since the last call (none at all: an empty list),
+    /// `None` when the buffer made from them still holds.
+    pub fn update(&mut self, scene: &Scene) -> Option<Vec<[f32; 4]>> {
+        let revisions = scene.revisions();
+        // Worked out into a kept list, so a frame whose cutouts didn't change allocates nothing.
+        let mut key = std::mem::take(&mut self.next);
+        key.clear();
+        for o in scene.objects.iter().filter(|o| traced_cut(o)) {
+            let m = o.mesh.index();
+            if !key.iter().any(|k| k.0 == m) {
+                // A UV-mapped cutout reads only its UVs, which a pose never moves: its
+                // shape's revision alone, so an animated one isn't sent again each frame.
+                // One placed by its sides reads the posed positions and normals.
+                let [shape, vertices] = revisions[m];
+                key.push((m, [shape, if scene.meshes()[m].has_uvs() { shape } else { vertices }]));
+            }
+        }
+        if key == self.key {
+            self.next = key;
+            return None;
+        }
+        self.first.clear();
+        self.first.resize(scene.meshes().len(), 0);
+        let mut data = Vec::new();
+        for &(m, _) in &key {
+            self.first[m] = (data.len() / 6) as u32;
+            corners(&scene.meshes()[m], &mut data);
+        }
+        self.next = std::mem::replace(&mut self.key, key);
+        Some(data)
+    }
+}
+
+#[derive(Default)]
+pub struct RayCuts {
+    plan: CutPlan,
     buffer: Option<Typed>,
     /// Times the buffer was made and sent (a check counts them).
     made: usize,
@@ -50,17 +101,13 @@ impl D3d12Renderer {
 }
 
 /// True when `o`'s traced shadow is alpha-tested.
-fn traced_cut(o: &Object) -> bool {
+pub fn traced_cut(o: &Object) -> bool {
     o.material.cutout().is_some() && super::accel::casts_traced_shadow(o)
 }
 
-/// An instance's hit group contribution and flags: its mesh's first triangle and
-/// non-opaque for a cutout, 0 (opaque) for everything else.
+/// An instance's hit group contribution and flags (`CutPlan::word`).
 pub fn instance_word(cuts: &RayCuts, o: &Object) -> u32 {
-    match traced_cut(o) {
-        true => cuts.first[o.mesh.index()] | NON_OPAQUE,
-        false => 0,
-    }
+    cuts.plan.word(o)
 }
 
 /// Six float4s for each triangle of `mesh`: (position, U), (normal, V) per corner.
@@ -79,32 +126,9 @@ impl D3d12Renderer {
     /// Makes the corners buffer again if `scene`'s cut meshes changed (they and their
     /// revisions), on the open list; leaves it ready for the trace to read.
     pub(super) fn sync_ray_cuts(&mut self, scene: &Scene, cuts: &mut RayCuts) -> Result<(), String> {
-        let revisions = scene.revisions();
-        // Worked out into a kept list, so a frame whose cutouts didn't change allocates nothing.
-        let mut key = std::mem::take(&mut cuts.next);
-        key.clear();
-        for o in scene.objects.iter().filter(|o| traced_cut(o)) {
-            let m = o.mesh.index();
-            if !key.iter().any(|k| k.0 == m) {
-                // A UV-mapped cutout reads only its UVs, which a pose never moves: its
-                // shape's revision alone, so an animated one isn't sent again each frame.
-                // One placed by its sides reads the posed positions and normals.
-                let [shape, vertices] = revisions[m];
-                key.push((m, [shape, if scene.meshes()[m].has_uvs() { shape } else { vertices }]));
-            }
-        }
-        if key == cuts.key {
-            cuts.next = key;
-        } else {
+        if let Some(data) = cuts.plan.update(scene) {
             if let Some(old) = cuts.buffer.take() {
                 old.release(&mut self.states, &mut self.descriptors, &mut self.frames);
-            }
-            cuts.first.clear();
-            cuts.first.resize(scene.meshes().len(), 0);
-            let mut data = Vec::new();
-            for &(m, _) in &key {
-                cuts.first[m] = (data.len() / 6) as u32;
-                corners(&scene.meshes()[m], &mut data);
             }
             if !data.is_empty() {
                 let shape = Shape {
@@ -114,16 +138,16 @@ impl D3d12Renderer {
                     read: true,
                     write: false,
                 };
-                let fresh =
-                    Typed::new(&self.device, (&mut self.states, &mut self.descriptors), shape, STATE_COPY_DEST)?;
+                // Failing here forgets the plan, so the next frame works it out and sends again.
+                let made = Typed::new(&self.device, (&mut self.states, &mut self.descriptors), shape, STATE_COPY_DEST);
+                let fresh = made.inspect_err(|_| cuts.plan = CutPlan::default())?;
                 let bytes = super::as_bytes(&data);
-                let staging = upload_buffer(&self.device, bytes)?;
+                let staging = upload_buffer(&self.device, bytes).inspect_err(|_| cuts.plan = CutPlan::default())?;
                 self.frames.list.copy_buffer(self.states.get(fresh.id), 0, &staging, 0, bytes.len() as u64);
                 self.frames.retire(staging.0);
                 cuts.buffer = Some(fresh);
                 cuts.made += 1;
             }
-            cuts.next = std::mem::replace(&mut cuts.key, key);
         }
         if let Some(b) = &cuts.buffer {
             self.states.need(&self.frames.list, &[(b.id, Use::ShaderRead)]);
