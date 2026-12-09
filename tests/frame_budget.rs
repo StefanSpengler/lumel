@@ -8,13 +8,16 @@
 //! card the budget is for) and a release build: elsewhere the numbers mean
 //! nothing.
 //!
-//! Robust on a busy PC: a frame's processor part is the main thread's own
-//! cycles (time other programs took doesn't count), and a case over budget
-//! runs again, up to [`ATTEMPTS`] times. The same input draws the same
-//! frames, so each frame keeps its fastest attempt: another program
-//! sharing the card slows a random frame once, a real hitch slows the same
-//! frame every time. A run's first frame (loading the world) is left out;
-//! a scene switch or restart later in a run counts.
+//! Robust on a busy PC: a case over budget runs again, up to [`ATTEMPTS`]
+//! times. The same input draws the same frames, so each frame keeps its
+//! fastest attempt: another program taking the processor or the card slows
+//! a random frame once, a real hitch slows the same frame every time. Wall
+//! time counts, waiting included (a file read or a stall on the card is a
+//! hitch too); the main thread's own time (`busy_ms` in the times file)
+//! says, beside it, when a slow frame was pushed aside. A hitch that lands
+//! on a different frame every run can slip through. A run's first frame
+//! (loading the world) is left out; a scene switch or restart later in a
+//! run counts.
 //!
 //! A heavier case: add a scene (and its `NAME-run.txt`) to `scenes/`. A case
 //! that is over budget today and owned by another piece of work goes in
@@ -54,7 +57,7 @@ const OVER: &[(&str, f64, &str)] = &[
 /// One frame's processor and card parts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Frame {
-    /// The processor's own time for step and draw (cycles; the wall clock without them).
+    /// The processor's step and draw, wall time.
     cpu: f64,
     gpu: f64,
     load: bool,
@@ -74,8 +77,7 @@ fn read_times(path: &Path) -> Vec<(usize, Frame)> {
         .map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             let num = |s: &str| s.parse::<f64>().ok();
-            let wall = num(f[1]).unwrap() + num(f[2]).unwrap();
-            let cpu = num(f[4]).unwrap_or(wall).min(wall);
+            let cpu = num(f[1]).unwrap() + num(f[2]).unwrap();
             (f[0].parse().unwrap(), Frame { cpu, gpu: num(f[3]).unwrap_or(0.0), load: f[5] == "1" })
         })
         .collect()
@@ -84,7 +86,9 @@ fn read_times(path: &Path) -> Vec<(usize, Frame)> {
 /// Each frame's fastest attempt (attempts are lists of the same frames).
 fn fastest(attempts: &[Vec<(usize, Frame)>]) -> Vec<(usize, Frame)> {
     let mut best: Vec<(usize, Frame)> = attempts[0].clone();
+    assert!(!best.is_empty(), "no frames were timed");
     for attempt in &attempts[1..] {
+        assert_eq!(attempt.len(), best.len(), "attempts timed different numbers of frames");
         for (b, (n, f)) in best.iter_mut().zip(attempt) {
             assert_eq!(b.0, *n, "attempts drew different frames");
             if f.ms() < b.1.ms() {

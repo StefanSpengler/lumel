@@ -220,9 +220,12 @@ pub fn bench(
     each.write(times)
 }
 
-/// `bench` on the graphics card: frames go out as fast as the card takes
-/// them (no window, no vsync); `ms_per_frame` is wall time over all of them
-/// once the card has finished, the `ms_*` times are averages measured on the card.
+/// `bench` on the graphics card: no window, no vsync, and at most one frame
+/// in flight while the next is made, as the window runs (before 2026-12-09
+/// up to eight were, a few percent faster on light scenes: compare
+/// `ms_per_frame` only with builds since); `ms_per_frame` is wall time over
+/// all of them once the card has finished, the `ms_*` times are averages
+/// measured on the card. The card's frame time leaves out the UI's drawing.
 #[cfg(windows)]
 pub fn bench_gpu(
     game: &mut Game,
@@ -250,7 +253,9 @@ pub fn bench_gpu(
     for i in 0..frames {
         // At most one frame in flight while this one is made, as the window
         // runs: the processor's times then hold no waiting for the card.
-        gpu.wait_for_frame(gpu.frames_drawn().saturating_sub(1))?;
+        let through = gpu.frames_drawn().saturating_sub(1);
+        gpu.wait_for_frame(through)?;
+        card_times(gpu, &mut waiting, &mut each, through);
         busy.lap();
         let time = stepper.step(game, place, i);
         let drawing = Instant::now();
@@ -261,11 +266,10 @@ pub fn bench_gpu(
         }
         let parts = Parts { step: stepper.last, draw: ms(drawing), busy: busy.lap(), ..Parts::default() };
         waiting.push((gpu.frames_drawn(), i, parts));
-        card_times(gpu, &mut waiting, &mut each);
     }
     gpu.finish()?;
     let spent = clock.per_frame(frames);
-    card_times(gpu, &mut waiting, &mut each);
+    card_times(gpu, &mut waiting, &mut each, u64::MAX);
     report_debug_messages(gpu);
     let size = (gpu.width(), gpu.height());
     let passes = gpu.take_average_times().unwrap_or_default();

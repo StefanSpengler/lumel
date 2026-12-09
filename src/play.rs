@@ -208,6 +208,7 @@ pub fn run(
     if cli.frames_given {
         // The first N steps only (the frame budget times long runs this way).
         script.steps.truncate(cli.frames);
+        script.expects.retain(|e| e.step <= cli.frames);
     }
     let mut player = start_player(&script, &game, camera, cli.time);
     session.sound.follow(listen.is_some());

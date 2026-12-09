@@ -78,9 +78,10 @@ impl RunFrames {
             gpu.draw_ui(&ui, glyphs)?;
             let parts = Parts { step, draw: ms(drawing), gpu: None, busy: self.busy.lap(), load };
             self.waiting.push((gpu.frames_drawn(), frame, parts));
-            card_times(gpu, &mut self.waiting, &mut self.times);
             // At most one frame in flight, as the window runs; not counted in any frame.
-            gpu.wait_for_frame(gpu.frames_drawn().saturating_sub(1))?;
+            let through = gpu.frames_drawn().saturating_sub(1);
+            gpu.wait_for_frame(through)?;
+            card_times(gpu, &mut self.waiting, &mut self.times, through);
             return Ok(());
         }
         let _ = (game, player, settings, ui);
@@ -93,7 +94,7 @@ impl RunFrames {
         #[cfg(windows)]
         if let Some((gpu, _)) = &mut self.gpu {
             gpu.finish()?;
-            card_times(gpu, &mut self.waiting, &mut self.times);
+            card_times(gpu, &mut self.waiting, &mut self.times, u64::MAX);
         }
         Ok(&self.times)
     }
@@ -112,12 +113,19 @@ pub fn ms(since: Instant) -> f64 {
 }
 
 /// Joins the card's finished frames to the processor's parts of the same
-/// frames in `waiting`, and counts each whole frame in `each`. A frame
-/// whose card times were lost (the card's clock jumped) counts without them.
+/// frames in `waiting`, and counts each whole frame in `each`, once. Every
+/// frame up to number `through` is known finished (waited for): one whose
+/// card times were lost (the card's clock jumped) counts without them, so
+/// no frame is left waiting forever.
 #[cfg(windows)]
-pub fn card_times(gpu: &mut lumel::gpu::GpuRenderer, waiting: &mut Vec<(u64, usize, Parts)>, each: &mut FrameTimes) {
+pub fn card_times(
+    gpu: &mut lumel::gpu::GpuRenderer,
+    waiting: &mut Vec<(u64, usize, Parts)>,
+    each: &mut FrameTimes,
+    through: u64,
+) {
     let done = gpu.take_frame_times();
-    let Some(&(newest, _)) = done.last() else { return };
+    let newest = done.last().map_or(through, |&(n, _)| n.max(through));
     waiting.retain(|&(number, frame, parts)| {
         if number > newest {
             return true;
