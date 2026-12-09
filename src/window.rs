@@ -204,6 +204,16 @@ fn switch_to(seen: &WindowOptions, wanted: &WindowOptions, kind: Kind, cpu: bool
     (wanted.renderer != seen.renderer && wanted.renderer != kind && !cpu).then_some(wanted.renderer)
 }
 
+/// Said once when the renderer drawing has no UI yet, whether it came from
+/// `--d3d12` or the scene's `renderer`.
+fn no_ui_warning(kind: Kind) -> String {
+    let api = match kind {
+        Kind::D3d11 => "Direct3D 11",
+        Kind::D3d12 => "Direct3D 12",
+    };
+    format!("{api} doesn't draw UI yet; the window shows the world without it")
+}
+
 /// Puts `kind` in the scene's `renderer`, so a script reads what draws and setting the old one again retries.
 fn say_renderer(game: &mut Game, kind: Kind) {
     use lumel::control::command::{Ease, SceneValue, Value};
@@ -588,7 +598,7 @@ fn run_on(
                 if gpu.draws_ui() {
                     gpu.draw_ui(&ui, &mut glyphs)?;
                 } else if !ui.parts.is_empty() && !said_no_ui {
-                    eprintln!("warning: --d3d12 doesn't draw UI yet; the window shows the world without it");
+                    eprintln!("warning: {}", no_ui_warning(kind));
                     said_no_ui = true;
                 }
                 triangles
@@ -1310,6 +1320,13 @@ mod tests {
         let mut plain = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
         assert_eq!(first_renderer(&mut plain, false), Kind::D3d11);
         assert!(plain.scene_props().is_none(), "the property was left as the file has it");
+    }
+
+    #[test]
+    fn the_no_ui_warning_names_direct3d_12_not_the_flag() {
+        // D3D12 may come from the scene's `renderer`, not only `--d3d12`.
+        let said = no_ui_warning(Kind::D3d12);
+        assert_eq!(said, "Direct3D 12 doesn't draw UI yet; the window shows the world without it");
     }
 
     #[test]
