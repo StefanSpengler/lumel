@@ -412,6 +412,16 @@ impl D3d12Renderer {
         Ok(())
     }
 
+    /// A new frame: the next allocator once the card is done with it, and its parts of the
+    /// upload ring and the shader-visible heap (what that frame wrote there is free again).
+    fn begin_frame(&mut self) -> Result<(), String> {
+        self.frames.begin(&self.device)?;
+        self.list_state();
+        self.ring.begin(self.frames.slot);
+        self.descriptors.begin(self.frames.slot);
+        Ok(())
+    }
+
     fn list_state(&mut self) {
         self.list_roots();
         self.binds.reset(&self.descriptors);

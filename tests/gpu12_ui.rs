@@ -41,16 +41,36 @@ fn draw(gpu: &mut dyn Card, frame: &ui::Frame) -> Vec<u32> {
     gpu.pixels().unwrap()
 }
 
+/// Direct3D 12 on the graphics card, or `None` (said) where there is none.
+fn card() -> Option<D3d12Renderer> {
+    match D3d12Renderer::headless(W, H, RenderSettings::default(), false) {
+        Ok(gpu) if !gpu.software() => Some(gpu),
+        _ => {
+            eprintln!("skipped: no graphics card with Direct3D 12 here");
+            None
+        }
+    }
+}
+
+#[test]
+fn a_thousand_processor_pictures_shown_hold_the_card_steady() {
+    // The `--cpu` window: each frame a picture from the processor, shown and presented.
+    let Some(mut gpu) = card() else { return };
+    let picture: Vec<u32> = (0..W * H).map(|i| (i as u32).wrapping_mul(2_654_435_761) >> 8).collect();
+    let mut show = |gpu: &mut D3d12Renderer| {
+        gpu.show_pixels(&picture, W, H).unwrap();
+        gpu.present(false).unwrap();
+    };
+    (0..10).for_each(|_| show(&mut gpu));
+    let warm = gpu.usage();
+    (0..1000).for_each(|_| show(&mut gpu));
+    assert_eq!(gpu.usage(), warm, "what the card holds after 1,000 more pictures");
+    assert_eq!(gpu.pixels().unwrap(), picture, "the last picture is shown as it is");
+}
+
 #[test]
 fn hundreds_of_text_blocks_between_panels_draw_as_on_direct3d_11() {
-    let Ok(mut d12) = D3d12Renderer::headless(W, H, RenderSettings::default(), false) else {
-        eprintln!("skipped: no Direct3D 12 here");
-        return;
-    };
-    if d12.software() {
-        eprintln!("skipped: no graphics card with Direct3D 12 here");
-        return;
-    }
+    let Some(mut d12) = card() else { return };
     let mut d11 = GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions::default()).unwrap();
     let frame = busy();
     let (a, b) = (draw(&mut d11, &frame), draw(&mut d12, &frame));

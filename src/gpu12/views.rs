@@ -27,7 +27,8 @@ impl D3d12Renderer {
     pub fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
         assert_eq!(pixels.len(), width * height, "picture has the wrong size");
         self.close_frame()?;
-        self.ready()?;
+        // A frame of its own, as `render_panes` begins one: the window shows one each time.
+        self.begin_frame()?;
         let size = (width as u32, height as u32);
         if !matches!(&self.ui.shown, Some(s) if s.size == size) {
             self.release_shown();

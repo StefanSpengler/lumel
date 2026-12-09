@@ -46,10 +46,7 @@ impl D3d12Renderer {
     /// Draws one frame through every pane in order, as `GpuRenderer::render_panes`.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         self.close_frame()?;
-        self.frames.begin(&self.device)?;
-        self.list_state();
-        self.ring.begin(self.frames.slot);
-        self.descriptors.begin(self.frames.slot);
+        self.begin_frame()?;
         let outputs = crate::gpu::gbuffer::wanted(self.settings.view);
         self.meshes.keep_before = outputs;
         let another_scene = self.meshes.sync(&self.device, &mut self.frames, scene)?;
