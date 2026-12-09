@@ -45,7 +45,7 @@ pub use material::{
     legacy_reflect, legacy_shiny, Checker, Finish, Maps, Material, Pattern, TextureUse, DEFAULT_FINISH,
 };
 pub use model::dressed;
-pub use rigged::Rigged;
+pub use rigged::{Pose, Rigged};
 
 use crate::math::{Aabb, Mat4, Vec3};
 use crate::mesh::Mesh;

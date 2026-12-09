@@ -17,6 +17,9 @@ use crate::gltf::{Rig, Skin};
 use crate::mesh::{Mesh, Vertex};
 use std::sync::Arc;
 
+/// What moves one mesh's vertices in [`Scene::pose_meshes`].
+pub type Pose<'a> = &'a (dyn Fn(&mut [Vertex]) + Sync);
+
 /// A moving model: its rig and its parts' skins, in the carrier's part order.
 #[derive(Clone, Debug)]
 pub struct Rigged {
@@ -78,7 +81,7 @@ impl Scene {
     /// each `(id, pose)` moves its own mesh's vertices, then the boxes,
     /// reaches and revisions are set in the order given, as one call each
     /// would. A mesh listed twice is posed in turn, as one call each.
-    pub fn pose_meshes(&mut self, jobs: &[(MeshId, &(dyn Fn(&mut [Vertex]) + Sync))]) {
+    pub fn pose_meshes(&mut self, jobs: &[(MeshId, Pose)]) {
         let mut job_of = vec![usize::MAX; self.meshes.len()];
         for (k, (id, _)) in jobs.iter().enumerate() {
             if job_of[id.index()] != usize::MAX {
@@ -139,8 +142,7 @@ mod tests {
         }
         let (mut many, _) = make();
         let poses: Vec<_> = (0..ids.len()).rev().map(pose).collect();
-        let jobs: Vec<(MeshId, &(dyn Fn(&mut [crate::mesh::Vertex]) + Sync))> =
-            ids.iter().rev().zip(&poses).map(|(&id, p)| (id, p as _)).collect();
+        let jobs: Vec<(MeshId, Pose)> = ids.iter().rev().zip(&poses).map(|(&id, p)| (id, p as _)).collect();
         many.pose_meshes(&jobs);
         for &id in &ids {
             let bits = |s: &Scene| s.mesh(id).vertices.iter().map(|v| v.pos.x.to_bits()).collect::<Vec<_>>();
@@ -151,8 +153,7 @@ mod tests {
         // Revisions go in the order given: the last job's mesh is the newest.
         assert_eq!(many.mesh_revision(ids[0])[1], many.meshes_id());
         // A mesh listed twice is posed twice, in turn.
-        let twice: Vec<(MeshId, &(dyn Fn(&mut [crate::mesh::Vertex]) + Sync))> =
-            vec![(ids[1], &poses[0]), (ids[1], &poses[1])];
+        let twice: Vec<(MeshId, Pose)> = vec![(ids[1], &poses[0]), (ids[1], &poses[1])];
         let before = many.mesh(ids[1]).vertices[0].pos;
         many.pose_meshes(&twice);
         assert_ne!(many.mesh(ids[1]).vertices[0].pos, before);
