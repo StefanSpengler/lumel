@@ -137,6 +137,8 @@ impl VulkanRenderer {
             Target::Colors => Some(targets.colors.id),
             Target::Meter => self.meter.as_ref().map(|m| m.state.id),
             Target::Output => Some(targets.output.id),
+            // Vulkan draws no ambient occlusion yet.
+            Target::AoRaw | Target::Ao => None,
         }
     }
 

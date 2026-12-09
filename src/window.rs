@@ -599,7 +599,7 @@ fn run_on(
             }
             None => {
                 gpu.set_settings(settings);
-                if let (Some(w), false) = (lumel::gpu12::depth_of_field_warning(&gpu, &panes), said_no_dof) {
+                if let (Some(w), false) = (lumel::gpu12::depth_of_field_warning(&*gpu, &panes), said_no_dof) {
                     eprintln!("{w}");
                     said_no_dof = true;
                 }

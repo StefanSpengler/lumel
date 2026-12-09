@@ -501,6 +501,12 @@ impl crate::gpu12::WindowCard for VulkanRenderer {
 }
 
 impl crate::gpu12::Card for VulkanRenderer {
+    fn draws_depth_of_field(&self) -> bool {
+        false
+    }
+    fn api_name(&self) -> &'static str {
+        "Vulkan"
+    }
     fn settings(&self) -> &RenderSettings {
         &self.settings
     }
