@@ -91,6 +91,11 @@ fn every_view_matches_the_cpu_on_warp() {
     check(true);
 }
 
+/// A cube whose six faces each show the whole image once, by its UVs.
+const UV_CUBE: &str = "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nv -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\n\
+    vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n\
+    f 1/1 2/2 3/3 4/4\nf 6/1 5/2 8/3 7/4\nf 5/1 1/2 4/3 8/4\nf 2/1 6/2 7/3 3/4\nf 4/1 3/2 7/3 8/4\nf 5/1 6/2 2/3 1/4\n";
+
 /// A close look at images: a textured box filling much of the view (each
 /// texel several pixels wide), a model placed by its UVs, a ball whose image
 /// is missing, all spinning, in front of the textured world's distant objects.
@@ -99,11 +104,7 @@ fn close_up() -> (Scene, Camera) {
     let floor = scene.objects.pop().expect("the floor is last");
     let cube = scene.add_mesh(Mesh::cube(1.0));
     let ball = scene.add_mesh(Mesh::uv_sphere(1.0, 16, 32));
-    // A cube whose six faces each show the whole image once.
-    let faces = "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nv -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\n\
-        vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n\
-        f 1/1 2/2 3/3 4/4\nf 6/1 5/2 8/3 7/4\nf 5/1 1/2 4/3 8/4\nf 2/1 6/2 7/3 3/4\nf 4/1 3/2 7/3 8/4\nf 5/1 6/2 2/3 1/4\n";
-    let model = scene.add_mesh(Mesh::from_obj(faces).unwrap().fit(1.0));
+    let model = scene.add_mesh(Mesh::from_obj(UV_CUBE).unwrap().fit(1.0));
     assert!(scene.mesh(model).has_uvs());
     let bricks = Material::matte(Vec3::ONE).textured(0, [1.0, 1.0]);
     scene.add(
@@ -341,6 +342,50 @@ fn textured_views_match_the_cpu_on_the_graphics_card() {
 #[test]
 fn textured_views_match_the_cpu_on_warp() {
     check_textured(true);
+}
+
+/// The finish lines: `scenes/materials.scene` from its start (metal and
+/// plastic over the whole roughness range, gold, copper, a glowing sign, a
+/// point light), close to its brick wall, whose normal map bends the light
+/// (projected), and close to a spinning UV cube wearing the same map (its
+/// tangents from the UVs).
+fn check_materials(software: bool) {
+    let (file, problems) = lumel::scene_file::read("scenes/materials.scene").unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let dir = std::path::Path::new("scenes");
+    let mut scene = file.build(dir).unwrap();
+    let normal = scene.objects.iter().find_map(|o| o.material.finish().maps.normal);
+    assert!(normal.is_some(), "the brick wall's normal map");
+    let cube = scene.add_mesh(Mesh::from_obj(UV_CUBE).unwrap().fit(1.0));
+    let mapped = Material::matte(Vec3::new(0.8, 0.5, 0.3)).with(|f| (f.roughness, f.maps.normal) = (0.4, normal));
+    scene.add(
+        Object::new(cube, mapped).named("uv mapped").at(0.0, 2.0, -2.5).scaled(1.2, 1.2, 1.2).spinning(0.3, 0.7, 0.0),
+    );
+    let wall = Camera::new(Vec3::new(2.5, 2.2, -2.2)).looking_at(Vec3::new(0.0, 1.8, -4.3));
+    let uv = Camera::new(Vec3::new(0.8, 2.6, -0.3)).looking_at(Vec3::new(0.0, 2.0, -2.5));
+    for (name, camera) in [("materials", file.start_camera()), ("brick wall", wall), ("uv mapped", uv)] {
+        let s = settings(View::Lit, false);
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        let mut gpu = open(s, software);
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
+        let share = d.different as f64 / (W * H) as f64;
+        let what = format!("{} {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
+        eprintln!("{what}");
+        let (most, mean) = allowed(false);
+        assert!(share <= most && d.mean <= mean, "{what}");
+    }
+}
+
+#[test]
+fn finish_lines_and_maps_match_the_cpu_on_the_graphics_card() {
+    check_materials(false);
+}
+
+#[test]
+fn finish_lines_and_maps_match_the_cpu_on_warp() {
+    check_materials(true);
 }
 
 #[test]
