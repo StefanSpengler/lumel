@@ -167,7 +167,7 @@ pub const HELP: Section = Section {
         line(
             "bind",
             "bind(KEY, ACTION)",
-            "adds a bind line while the game runs: a command, camera NAME or a UI action (bind lines' words)",
+            "adds a bind line while the game runs: a command, camera NAME or a UI action (bind lines' words); the same one twice stays one",
             "bind(\"m\", \"toggle map\")",
         ),
         line("unbind", "unbind(KEY)", "takes every binding of KEY away (bind lines' too)", "unbind(\"m\")"),

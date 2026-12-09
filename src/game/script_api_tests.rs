@@ -147,6 +147,13 @@ fn keys_named_while_running_released_watched_and_bound_while_running() {
     out.extend(run(&mut game, &mut p, &lift(e.bit()), 1));
     out.extend(run(&mut game, &mut p, &press(o.bit()), 1));
     assert_eq!(out, ["q down", "w held", "e up", "w held", "opened", "w held"]);
+    // A reloaded script's top level binds again: still one binding.
+    let s = "bind(\"o\", \"emit opened\")\nfunction on_opened() print(\"opened\") end\n";
+    let mut game = world("rebind", "", s);
+    let full = game.script_files()[0].1.to_path_buf();
+    game.reload_script(&full, s).unwrap();
+    run(&mut game, &mut p, &Input::default(), 1);
+    assert_eq!(run(&mut game, &mut p, &press(o.bit()), 1), ["opened"]);
     let mut game = world("unbind", "bind o emit opened\n", "function on_start() unbind(\"o\") end\n");
     run(&mut game, &mut p, &Input::default(), 1);
     assert!(!game.binds(BindInput::Button(o)), "unbind takes a bind line's binding away too");
