@@ -21,3 +21,12 @@ wait 60
 set camera chase smooth 0.3
 wait 60
 expect camera chase smooth 0.3 0.3 0.3
+# The pole camera: the cart left of centre, the view turning only as it leaves the dead zone.
+use-camera watch
+wait 90
+expect camera watch
+expect camera watch screen -0.3 0
+expect target-visible
+set camera watch screen 0.3 0 1 in-out
+wait 90
+expect camera watch screen 0.3 0

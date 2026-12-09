@@ -132,6 +132,8 @@ pub(super) struct RigState {
     pub(super) looked: Option<ObjectId>,
     /// Its yaw (x) and pitch (y) trailing where it should face, while `smooth-turn` is on.
     turn: Option<Follow>,
+    /// The composed view's yaw and pitch (`compose.rs`), while it composes.
+    aim: Option<[f32; 2]>,
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -189,6 +191,7 @@ impl Cameras {
             object: None,
             looked: None,
             turn: None,
+            aim: None,
         };
         let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
@@ -386,7 +389,10 @@ impl Cameras {
             st.turn = None;
         }
         wanted.rotate = rig.rotate;
-        let pose = pull_in(st, rig, wanted, game, time);
+        let mut pose = pull_in(st, rig, wanted, game, time);
+        if super::compose::composes(&rig.tune) && rig.mode != CameraMode::FirstPerson {
+            pose = super::compose::frame(&mut st.aim, st.fresh, pose, rig);
+        }
         st.fresh = false;
         pose
     }

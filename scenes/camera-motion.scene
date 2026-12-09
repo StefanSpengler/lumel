@@ -3,6 +3,9 @@
 # chase: smooth on each axis of the view (slow up, quick sideways), lead
 # so it keeps up with the cart, at most 2 m behind, and a view that turns
 # after the player's turn (rotation lag).
+# watch: a camera on a pole keeping the cart on the left third of the
+# picture; the view only turns once the cart leaves the dead zone, and
+# eases back into it.
 # A run with expect lines: camera-motion-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -10
@@ -20,6 +23,16 @@ camera chase
   smooth-turn 0.15
   lag-max 2
   smooth-lead 1
+
+camera watch
+  mode fixed
+  at -14 6 8
+  look-at cart
+  smooth-turn 0.3
+  screen -0.3 0
+  dead-zone 0.3 0.2
+  soft-zone 0.7 0.5
+  look-offset 0 0.6 0
 
 object floor
   shape box

@@ -20,6 +20,7 @@
 //! [`Tuning`]: crate::scene_file::Tuning
 
 use super::command::{CameraValue, Shape, Value, Wrong};
+use crate::math::Vec3;
 use crate::scene_file::{CameraMode, Rig};
 
 /// One of a camera's building blocks.
@@ -28,6 +29,10 @@ pub enum RigValue {
     SmoothTurn,
     LagMax,
     SmoothLead,
+    Screen,
+    DeadZone,
+    SoftZone,
+    LookOffset,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -45,7 +50,7 @@ const fn n(count: usize, lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count, lo, hi }
 }
 
-const INFO: [Info; 3] = [
+const INFO: [Info; RigValue::ALL.len()] = [
     Info {
         name: "smooth-turn",
         shape: n(1, 0.0, 10.0),
@@ -72,10 +77,54 @@ const INFO: [Info; 3] = [
         example: "smooth-lead 1",
         also: &["lead", "goal-velocity", "predict"],
     },
+    Info {
+        name: "screen",
+        shape: n(2, -0.5, 0.5),
+        form: "screen X Y",
+        meaning: "where on the picture the view keeps its look point (plus look-offset), in picture heights from \
+                  the centre, -0.5 to 0.5 each, +X right, +Y up (default 0 0: the centre)",
+        example: "screen -0.15 0.05",
+        also: &["screen-position", "composition", "framing", "tracked-object-offset"],
+    },
+    Info {
+        name: "dead-zone",
+        shape: n(2, 0.0, 1.0),
+        form: "dead-zone W H",
+        meaning: "a box around the screen point, in picture heights, 0 to 1 each, the look point moves in without \
+                  the view turning (default 0 0)",
+        example: "dead-zone 0.2 0.1",
+        also: &["deadzone", "dead-band"],
+    },
+    Info {
+        name: "soft-zone",
+        shape: n(2, 0.0, 1.0),
+        form: "soft-zone W H",
+        meaning: "a box around the screen point, in picture heights, 0 to 1 each, the look point never leaves; \
+                  between it and the dead zone the view turns back with the smooth-turn half-life (default 1 1)",
+        example: "soft-zone 0.6 0.4",
+        also: &["softzone", "hard-limits"],
+    },
+    Info {
+        name: "look-offset",
+        shape: n(3, -100.0, 100.0),
+        form: "look-offset RIGHT UP BACK",
+        meaning: "metres from the look point (an orbit's pivot, a fixed camera's look point) to what the view \
+                  frames, along the view's right, up and back, each within 100 (default 0 0 0)",
+        example: "look-offset 0 0.4 0",
+        also: &["aim-offset", "target-offset"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 3] = [RigValue::SmoothTurn, RigValue::LagMax, RigValue::SmoothLead];
+    pub const ALL: [RigValue; 7] = [
+        RigValue::SmoothTurn,
+        RigValue::LagMax,
+        RigValue::SmoothLead,
+        RigValue::Screen,
+        RigValue::DeadZone,
+        RigValue::SoftZone,
+        RigValue::LookOffset,
+    ];
 
     fn info(self) -> &'static Info {
         &INFO[self as usize]
@@ -116,8 +165,12 @@ impl RigValue {
 
     /// Whether a camera of `mode` uses its line (`check` warns about the rest).
     pub fn used_by(self, mode: CameraMode) -> bool {
-        let _ = mode;
-        true
+        use RigValue::*;
+        match self {
+            // First person looks from its own look point: there is nothing to place on the picture.
+            Screen | DeadZone | SoftZone | LookOffset => mode != CameraMode::FirstPerson,
+            _ => true,
+        }
     }
 
     /// Reads its camera line's words (a scene file's line).
@@ -134,11 +187,16 @@ impl RigValue {
     pub fn get(self, rig: &Rig) -> Value {
         let t = &rig.tune;
         let num = |v: f32| Value::numbers(&[v]);
+        let v3 = |v: Vec3| Value::numbers(&[v.x, v.y, v.z]);
         use RigValue::*;
         match self {
             SmoothTurn => num(t.smooth_turn),
             LagMax => num(t.lag_max),
             SmoothLead => num(t.lead),
+            Screen => Value::numbers(&t.screen),
+            DeadZone => Value::numbers(&t.dead_zone),
+            SoftZone => Value::numbers(&t.soft_zone),
+            LookOffset => v3(t.look_offset),
         }
     }
 
@@ -148,10 +206,15 @@ impl RigValue {
         let t = &mut rig.tune;
         use RigValue::*;
         if let Value::Numbers(v) = value {
+            let two = [v[0], v[1]];
             match self {
                 SmoothTurn => t.smooth_turn = v[0],
                 LagMax => t.lag_max = v[0],
                 SmoothLead => t.lead = v[0],
+                Screen => t.screen = two,
+                DeadZone => t.dead_zone = two,
+                SoftZone => t.soft_zone = two,
+                LookOffset => t.look_offset = Vec3::new(v[0], v[1], v[2]),
             }
         }
     }
