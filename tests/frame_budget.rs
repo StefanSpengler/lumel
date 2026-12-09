@@ -8,8 +8,12 @@
 //! card the budget is for) and a release build: elsewhere the numbers mean
 //! nothing.
 //!
-//! Robust on a busy PC: a case over budget runs again, up to [`ATTEMPTS`]
-//! times. The same input draws the same frames, so each frame keeps its
+//! Every case runs in one `lumel batch` process (a process per case spent
+//! most of its time loading the card's driver), so a case is timed with the
+//! driver warm from the cases before it, as in a game that has been
+//! running: a first-ever draw's extra cost in a fresh process can be
+//! smaller here (bench or play alone shows it). Robust on a busy PC: the
+//! cases over budget run again, up to [`ATTEMPTS`] times. The same input draws the same frames, so each frame keeps its
 //! fastest attempt: another program taking the processor or the card slows
 //! a random frame once, a real hitch slows the same frame every time. Wall
 //! time counts, waiting included (a file read or a stall on the card is a
@@ -31,7 +35,9 @@ const BUDGET_MS: f64 = 4.2;
 /// Runs of a case over budget before it fails.
 const ATTEMPTS: usize = 3;
 /// Steps of a run file timed (the first ten seconds), so the check takes seconds.
-const RUN_FRAMES: &str = "600";
+const RUN_FRAMES: usize = 600;
+/// Frames of a scene's orbit timed (bench's default).
+const BENCH_FRAMES: usize = 120;
 /// Cases over budget today: (case, its limit in ms for p99 and worst, why and who owns it).
 const OVER: &[(&str, f64, &str)] = &[
     (
@@ -45,6 +51,13 @@ const OVER: &[(&str, f64, &str)] = &[
         15.0,
         "148 physics crates settling: step 51 takes 12 ms against 1.2 ms around it (src/physics: \
          perf/speed-2); the start's 1,000 spawns and first draw 10-20 ms",
+    ),
+    (
+        "hub-run.txt",
+        10.0,
+        "a save flushed to the disk in the step (src/save: write's sync_all and write-through renames, \
+         frame 163; the load at 195 waits too): 2.3 ms of the thread's own time, 4-60 ms on a busy \
+         disk, once 4.5 s",
     ),
     (
         "hitches-run.txt",
@@ -83,12 +96,14 @@ fn read_times(path: &Path) -> Vec<(usize, Frame)> {
         .collect()
 }
 
-/// Each frame's fastest attempt (attempts are lists of the same frames).
+/// Each frame's fastest attempt. The first attempt times every frame; a
+/// later one the same frames up to the last that was over (a run replays
+/// from its start, so it can't time a frame alone).
 fn fastest(attempts: &[Vec<(usize, Frame)>]) -> Vec<(usize, Frame)> {
     let mut best: Vec<(usize, Frame)> = attempts[0].clone();
     assert!(!best.is_empty(), "no frames were timed");
     for attempt in &attempts[1..] {
-        assert_eq!(attempt.len(), best.len(), "attempts timed different numbers of frames");
+        assert!(!attempt.is_empty() && attempt.len() <= best.len(), "a retry timed no frames or more frames");
         for (b, (n, f)) in best.iter_mut().zip(attempt) {
             assert_eq!(b.0, *n, "attempts drew different frames");
             if f.ms() < b.1.ms() {
@@ -117,24 +132,57 @@ fn limit(case: &str) -> f64 {
     OVER.iter().find(|(c, _, _)| *c == case).map_or(BUDGET_MS, |o| o.1)
 }
 
-/// Runs a case up to [`ATTEMPTS`] times until its fastest frames are under
-/// its limit; returns (p99, worst, worst frame, attempts made).
-fn measure(case: &str, args: &[&str], run: bool, scratch: &Path) -> (f64, f64, usize, usize) {
-    let mut attempts = Vec::new();
-    loop {
-        let file = scratch.join(format!("{}-{}.txt", case.replace(['/', '\\', '.'], "_"), attempts.len()));
-        let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
-            .args(args)
-            .args(["--gpu", "--size", "1920x1080", "--times", file.to_str().unwrap()])
-            .output()
-            .expect("lumel runs");
-        assert!(out.status.success(), "{case}: {}", String::from_utf8_lossy(&out.stderr));
-        attempts.push(read_times(&file));
-        std::fs::remove_file(&file).ok();
-        let (p99, worst, at) = judge(&fastest(&attempts), run);
-        if worst <= limit(case) || attempts.len() == ATTEMPTS {
-            return (p99, worst, at, attempts.len());
+/// One case: its name, the command that times it (without `--frames`),
+/// its frames (bench) or steps (a run), and whether it is a run.
+struct Case {
+    name: String,
+    command: String,
+    frames: usize,
+    run: bool,
+    attempts: Vec<Vec<(usize, Frame)>>,
+}
+
+impl Case {
+    fn judged(&self) -> (f64, f64, usize) {
+        judge(&fastest(&self.attempts), self.run)
+    }
+
+    fn over(&self) -> bool {
+        let (p99, worst, _) = self.judged();
+        p99.max(worst) > limit(&self.name)
+    }
+
+    /// `--frames` for the next attempt: all of them first, then up to the
+    /// last frame over the limit (a run's frame N is drawn after step N).
+    fn frames_next(&self) -> usize {
+        if self.attempts.is_empty() {
+            return self.frames;
         }
+        let last = fastest(&self.attempts).iter().rev().find(|(_, f)| f.ms() > limit(&self.name)).map_or(0, |l| l.0);
+        if self.run {
+            last.max(1)
+        } else {
+            last + 1
+        }
+    }
+}
+
+/// Times every case once more, all in one `lumel batch` (one process, so
+/// the card's driver loads once), each writing its own times file.
+fn time_once(cases: &mut [&mut Case], scratch: &Path) {
+    let file = |i: usize| scratch.join(format!("{i}.txt"));
+    let mut lines = String::new();
+    for (i, case) in cases.iter().enumerate() {
+        let times = file(i);
+        let (command, frames, times) = (&case.command, case.frames_next(), times.to_str().unwrap());
+        lines += &format!("{command} --frames {frames} --gpu --size 1920x1080 --times \"{times}\"\n");
+    }
+    let list = scratch.join("batch.txt");
+    std::fs::write(&list, lines).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lumel")).args(["batch", list.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "lumel batch: {}", String::from_utf8_lossy(&out.stderr));
+    for (i, case) in cases.iter_mut().enumerate() {
+        case.attempts.push(read_times(&file(i)));
     }
 }
 
@@ -153,30 +201,42 @@ fn every_scene_and_run_stays_under_the_frame_budget() {
     let scratch = scratch();
     let mut files: Vec<PathBuf> = std::fs::read_dir("scenes").unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
-    let mut report = Vec::new();
-    let mut over = Vec::new();
-    let started = std::time::Instant::now();
+    let mut cases = Vec::new();
     for path in &files {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let p = path.to_str().unwrap();
-        let (args, run): (Vec<&str>, bool) = if let Some(stem) = name.strip_suffix(".scene") {
+        let (command, frames, run) = if let Some(stem) = name.strip_suffix(".scene") {
             if files.iter().any(|f| f.file_name().is_some_and(|n| n.to_string_lossy() == format!("{stem}-run.txt"))) {
                 continue; // its run draws it, moving through it
             }
-            (vec!["bench", "--frames", "120", "--scene", p], false)
+            (format!("bench --scene {p}"), BENCH_FRAMES, false)
         } else if name.ends_with("-run.txt") {
-            (vec!["play", p, "--frames", RUN_FRAMES], true)
+            (format!("play {p}"), RUN_FRAMES, true)
         } else {
             continue;
         };
-        let (p99, worst, at, tries) = measure(&name, &args, run, &scratch);
-        let line = format!("{name}: p99 {p99:.2} ms, worst {worst:.2} ms (frame {at}), {tries} run(s)");
-        if p99 > limit(&name) || worst > limit(&name) {
-            over.push(format!("{line}, over {:.2} ms", limit(&name)));
+        cases.push(Case { name, command, frames, run, attempts: Vec::new() });
+    }
+    let started = std::time::Instant::now();
+    // Every case once, then again only those over their limit.
+    for _ in 0..ATTEMPTS {
+        let mut again: Vec<&mut Case> = cases.iter_mut().filter(|c| c.attempts.is_empty() || c.over()).collect();
+        if again.is_empty() {
+            break;
+        }
+        time_once(&mut again, &scratch);
+    }
+    std::fs::remove_dir_all(&scratch).ok();
+    let mut report = Vec::new();
+    let mut over = Vec::new();
+    for case in &cases {
+        let ((p99, worst, at), name) = (case.judged(), &case.name);
+        let line = format!("{name}: p99 {p99:.2} ms, worst {worst:.2} ms (frame {at}), {} run(s)", case.attempts.len());
+        if case.over() {
+            over.push(format!("{line}, over {:.2} ms", limit(name)));
         }
         report.push(line);
     }
-    std::fs::remove_dir_all(&scratch).ok();
     eprintln!("{}\n{} cases in {:.1} s", report.join("\n"), report.len(), started.elapsed().as_secs_f64());
     assert!(
         over.is_empty(),
@@ -203,7 +263,8 @@ mod judging {
         stall[60] = 10.0;
         // Another program took the card in one attempt only, at a random frame.
         quiet[30] = 40.0;
-        let shared = [frames(&quiet), frames(&vec![1.0; 120])];
+        // The retry times frames up to 30 only.
+        let shared = [frames(&quiet), frames(&[1.0; 31])];
         assert_eq!(judge(&fastest(&shared), false).1, 1.0);
         let stalled = [frames(&stall), frames(&stall), frames(&stall)];
         let (_, worst, at) = judge(&fastest(&stalled), false);
