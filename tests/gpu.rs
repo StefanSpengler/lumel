@@ -484,6 +484,29 @@ fn a_body_turning_in_place_turns_on_the_card() {
 }
 
 #[test]
+fn a_spinner_that_stops_shows_where_it_stopped() {
+    // The card turns spinners itself; first drawn at time 0 its row once
+    // matched a cube that never spun, so stopping it must still send its row.
+    let scene = |spin: f32| {
+        let mut s = Scene::default();
+        let cube = s.add_mesh(Mesh::cube(1.0));
+        let o = Object::new(cube, Material::matte(Vec3::new(0.8, 0.3, 0.2))).at(0.0, 1.0, 0.0).scaled(2.0, 2.0, 2.0);
+        s.add(o.spinning(0.0, spin, 0.0));
+        s
+    };
+    let camera = Camera::new(Vec3::new(0.0, 3.0, 7.0)).looking_at(Vec3::ZERO);
+    let mut stopped = open(settings(View::Lit, false), false);
+    let mut spinning = scene(1.0);
+    stopped.render(&spinning, &camera, 0.0).unwrap();
+    stopped.render(&spinning, &camera, 1.0).unwrap();
+    spinning.objects[0].spin = Vec3::ZERO;
+    stopped.render(&spinning, &camera, 2.0).unwrap();
+    let mut still = open(settings(View::Lit, false), false);
+    still.render(&scene(0.0), &camera, 2.0).unwrap();
+    assert!(stopped.pixels().unwrap() == still.pixels().unwrap(), "the stopped cube kept its last turn");
+}
+
+#[test]
 fn skinned_figures_match_the_cpu_shadows_too_and_bend_on_the_card() {
     use lumel::control::{Input, Player};
     use lumel::game::{advance, Game};
@@ -658,6 +681,41 @@ fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
         let made = counting::allocations() - before;
         assert_eq!(made, 0, "{} {view:?} prepass {prepass}: allocations in 60 frames", world.name());
     }
+}
+
+#[test]
+fn a_big_world_culled_on_the_card_regroups_only_when_its_groups_change() {
+    use lumel::render::Pane;
+    use lumel::scene::Light;
+    // A color animated each frame changes a row, not the card's groups, so
+    // the frame allocates nothing (listing the groups again would).
+    let mut scene = STRESS.build(None);
+    let mut gpu = open(settings(View::Lit, false), false);
+    gpu.render(&scene, &STRESS.orbit_camera(0.0), 0.0).unwrap();
+    let before = counting::allocations();
+    for i in 1..=30 {
+        let time = i as f32 / 2.0;
+        scene.objects[3].material.color = Vec3::new(time / 15.0, 0.5, 0.2);
+        gpu.render(&scene, &STRESS.orbit_camera(time), time).unwrap();
+    }
+    assert_eq!(counting::allocations() - before, 0, "a color changing: allocations in 30 frames");
+    // A shadowed spot culls the first pane on the CPU (whose spot frames
+    // allocate on their own), the second on the card: no more than one pane.
+    let spot = Light::spot(Vec3::new(0.0, 6.0, 0.0), Vec3::new(0.0, -1.0, -0.2));
+    scene.lights.push(Light { brightness: 30.0, range: 12.0, cone: [20.0, 30.0], shadows: true, ..spot });
+    let panes = |time: f32| [Pane::full(STRESS.orbit_camera(time)), Pane::full(STRESS.orbit_camera(time + 9.0))];
+    let made = |count: usize| {
+        let mut gpu = open(settings(View::Lit, false), false);
+        gpu.render_panes(&scene, &panes(0.0)[..count], 0.0).unwrap();
+        let before = counting::allocations();
+        for i in 1..=30 {
+            let time = i as f32 / 2.0;
+            gpu.render_panes(&scene, &panes(time)[..count], time).unwrap();
+        }
+        counting::allocations() - before
+    };
+    let (one, two) = (made(1), made(2));
+    assert_eq!(two, one, "the pane culled on the card after one culled on the CPU allocates");
 }
 
 #[test]

@@ -77,6 +77,13 @@ impl Look {
     pub fn alone(&self) -> bool {
         self.cells > 0 && (self.see_through || self.cells != SHADOW_CELLS)
     }
+
+    /// What decides its place in the card's groups (`culling.rs`): its
+    /// mesh, images, whether it is in the groups and whether its shadow is
+    /// drawn alone. A new color or pattern changes its row, not the groups.
+    pub fn group(&self) -> (usize, bool, bool, bool) {
+        (self.mesh.0, self.textured, self.plain(), self.alone())
+    }
 }
 
 /// An object's placement as last worked out, and what it was worked out
@@ -194,7 +201,8 @@ impl Objects {
                 pattern: object.material.pattern,
                 image,
                 uv: mesh.is_some_and(|m| m.has_uvs()),
-                mesh: (m, mesh.map_or(f32::NAN, |m| m.radius), scene.mesh_radius(object.mesh)),
+                // A mesh without triangles is never drawn: any radius does (not NaN, which never matches).
+                mesh: (m, mesh.map_or(0.0, |m| m.radius), scene.mesh_radius(object.mesh)),
                 layers: object.layers,
                 cells: object.shadow_cells(),
                 see_through: object.translucent(),
@@ -207,13 +215,16 @@ impl Objects {
             if spun && placed.spun && placed.look == Some(look) && placed.kept(object) {
                 continue;
             }
+            // A spinner that stops: the card holds the angle it last turned
+            // it to, not `rows[i]`, so its row goes up whatever it compares to.
+            let stopped = placed.spun && !spun;
             spinners_changed |= spun != placed.spun || spun;
             placed.spun = spun;
             // The usual still object: the same placement and look, so the same row.
-            if !place(placed, object, time) && placed.look == Some(look) {
+            if !place(placed, object, time) && placed.look == Some(look) && !stopped {
                 continue;
             }
-            self.reshaped |= placed.look != Some(look);
+            self.reshaped |= placed.look.map(|l| l.group()) != Some(look.group());
             placed.look = Some(look);
             let instance = Instance::new(object, i, &placed.rows, image, look.uv);
             let position = placed.position;
@@ -222,7 +233,7 @@ impl Objects {
                 [reach, (look.cells == SHADOW_CELLS) as u8 as f32, look.layers as f32, look.see_through as u8 as f32];
             let radius = super::cull::object_radius(look.mesh.1, object.scale);
             let row = Row { instance, cull: [[position.x, position.y, position.z, radius], flags] };
-            if bytes_of(&row) != bytes_of(&self.rows[i]) {
+            if stopped || bytes_of(&row) != bytes_of(&self.rows[i]) {
                 self.rows[i] = row;
                 self.patches.push(Patch { object: [i as u32, 0, 0, 0], row });
             }
