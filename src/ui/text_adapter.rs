@@ -127,18 +127,31 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
     (w as i32, h as i32)
 }
 
-/// A cached block's key: font id, pixel size bits, text, look.
-type Key = (u64, u32, String, LookKey);
+/// The texts laid out for one (font id, pixel size bits, look), by text: a
+/// text is looked up as a `&str`, so a hit makes no `String`.
+type Texts = HashMap<(u64, u32, LookKey), HashMap<Box<str>, (Arc<Layout>, Ink)>>;
+
+/// Two generations of layouts: a miss in `now` that `before` has moves
+/// over; when `now` holds [`Blocks::MOST`] it becomes `before` (the older
+/// one is dropped). Texts still shown each frame survive, ones gone stale
+/// (an old `{time}`) are dropped, and it never holds more than twice MOST.
+#[derive(Default)]
+struct Generations {
+    now: Texts,
+    now_count: usize,
+    before: Texts,
+}
 
 /// Laid-out text by font (its id: the file's bytes), pixel size (its bits),
 /// text and [`Look`] (wrap width, alignment, spacing). A layout depends on nothing
 /// else, so a hit is exactly what laying out again would give. A new font
-/// file is a new id; a new text size is a new `px`. Holds at most
-/// [`Blocks::MOST`] (then starts again empty), so changing values like
-/// `{time}` don't pile up. Each [`super::Ui`] has its own, empty after a reload.
+/// file is a new id; a new text size is a new `px`. Holds at most twice
+/// [`Blocks::MOST`] (see `Generations`), so changing values like `{time}`
+/// don't pile up while texts in use stay. Each [`super::Ui`] has its own,
+/// empty after a reload.
 #[derive(Default)]
 pub struct Blocks {
-    map: Mutex<HashMap<Key, (Arc<Layout>, Ink)>>,
+    map: Mutex<Generations>,
     made: AtomicU64,
 }
 
@@ -146,22 +159,25 @@ impl Blocks {
     pub const MOST: usize = 1024;
 
     fn get(&self, key: (u64, u32, &str, LookKey), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
-        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        let full = (key.0, key.1, key.2.to_string(), key.3);
-        if let Some(found) = map.get(&full) {
+        let mut cache = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let outer = (key.0, key.1, key.3);
+        if let Some(found) = cache.now.get(&outer).and_then(|t| t.get(key.2)) {
             return found.clone();
         }
-        if map.len() >= Self::MOST {
-            map.clear();
+        let kept = cache.before.get_mut(&outer).and_then(|t| t.remove(key.2));
+        let value = kept.unwrap_or_else(|| {
+            self.made.fetch_add(1, Ordering::Relaxed);
+            let layout = make();
+            let ink = ink(&layout);
+            (Arc::new(layout), ink)
+        });
+        if cache.now_count >= Self::MOST {
+            cache.before = std::mem::take(&mut cache.now);
+            cache.now_count = 0;
         }
-        self.made.fetch_add(1, Ordering::Relaxed);
-        map.entry(full)
-            .or_insert_with(|| {
-                let layout = make();
-                let ink = ink(&layout);
-                (Arc::new(layout), ink)
-            })
-            .clone()
+        cache.now_count += 1;
+        cache.now.entry(outer).or_default().insert(key.2.into(), value.clone());
+        value
     }
 
     /// How many layouts were made (not found) so far.
@@ -273,10 +289,17 @@ mod tests {
         block(&b, Some(&f), 32.0, "Score: 2");
         block(&b, None, 32.0, "Score: 1");
         assert_eq!(b.made(), 4, "another size, text or font is another layout");
-        for i in 0..Blocks::MOST + 5 {
+        let count = |b: &Blocks| {
+            let g = b.map.lock().unwrap();
+            [&g.now, &g.before].iter().flat_map(|t| t.values()).map(HashMap::len).sum::<usize>()
+        };
+        for i in 0..Blocks::MOST * 5 + 5 {
             block(&b, Some(&f), 10.0, &i.to_string());
+            // A text shown every frame among ever-new ones is never laid out again.
+            block(&b, Some(&f), 32.0, "Score: 1");
         }
-        assert!(b.map.lock().unwrap().len() <= Blocks::MOST, "it never grows past MOST");
+        assert!(count(&b) <= 2 * Blocks::MOST, "it never grows past twice MOST: {}", count(&b));
+        assert_eq!(b.made(), 4 + Blocks::MOST as u64 * 5 + 5, "the text in use stayed");
     }
 
     #[test]
