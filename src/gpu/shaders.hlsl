@@ -632,11 +632,17 @@ bool zone_pick(float depth, out uint i, out float t) {
         return false;
     }
     uint count = (uint)zone_fade.z;
-    [loop] while (i + 1 < count && depth >= zone[i].x) {
-        i++;
+    // Unrolled, each zone's numbers read by a constant index: as a loop over
+    // `zone[i]`, WARP's Direct3D 12 picked a farther zone (the card didn't).
+    float4 at = zone[0];
+    [unroll] for (uint k = 0; k < 3; k++) {
+        if (i == k && k + 1 < count && depth >= zone[k].x) {
+            i = k + 1;
+            at = zone[k + 1];
+        }
     }
-    if (i + 1 < count && depth > zone[i].y) {
-        t = (depth - zone[i].y) / (zone[i].x - zone[i].y);
+    if (i + 1 < count && depth > at.y) {
+        t = (depth - at.y) / (at.x - at.y);
     }
     return true;
 }
