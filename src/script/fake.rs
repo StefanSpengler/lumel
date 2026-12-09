@@ -5,7 +5,7 @@
 //! with `> `), which golden tests compare. Used by the tests here and in
 //! `tests/`, and by the speed test.
 
-use super::host::{Host, Input, ObjectId, Place, Schema, SCHEMA};
+use super::host::{Ask, Host, Input, ObjectId, Place, Query, Schema, SCHEMA};
 use super::value::Value;
 
 pub struct Thing {
@@ -21,8 +21,14 @@ pub struct FakeWorld {
     pub seed: u64,
     pub held: Vec<String>,
     pub pressed: Vec<String>,
+    pub released: Vec<String>,
     pub log: Vec<String>,
     pub values: Vec<(String, Value)>,
+    /// What `act` changed that `query` reads back: shown screens, music, score, timers.
+    pub shown: Vec<String>,
+    pub music: String,
+    pub score: f64,
+    pub timers: Vec<(String, f64)>,
 }
 
 impl FakeWorld {
@@ -153,8 +159,76 @@ impl Host for FakeWorld {
         if !SCHEMA.inputs().iter().any(|k| k.eq_ignore_ascii_case(key)) {
             return Err(format!("no key or button called {key}"));
         }
-        let list = if how == Input::Held { &self.held } else { &self.pressed };
+        let list = match how {
+            Input::Held => &self.held,
+            Input::Pressed => &self.pressed,
+            Input::Released => &self.released,
+        };
         Ok(list.iter().any(|k| k.eq_ignore_ascii_case(key)))
+    }
+    fn act(&mut self, ask: Ask) -> Result<(), String> {
+        let line = match ask {
+            Ask::Sound { cue, at: None } => format!("sound {cue}"),
+            Ask::Sound { cue, at: Some(at) } => format!("sound {cue} at {}", self.show(&Value::Vec(at))),
+            Ask::StopSound(cue) => format!("stop-sound {cue}"),
+            Ask::Music(cue) => {
+                self.music = cue.to_string();
+                format!("music {cue}")
+            }
+            Ask::Volume { bus, percent, seconds, ease } => format!("volume {bus} {percent} {seconds} {ease}"),
+            Ask::Ui(words) => {
+                if let Some((verb, screen)) = words.split_once(' ') {
+                    let was = self.shown.iter().any(|s| s == screen);
+                    self.shown.retain(|s| s != screen);
+                    if verb == "show" || verb == "toggle" && !was {
+                        self.shown.push(screen.to_string());
+                    }
+                }
+                format!("ui {words}")
+            }
+            Ask::Focus(path) => format!("focus {path}"),
+            Ask::Timer { name, seconds, repeat } => {
+                self.timers.retain(|t| t.0 != name);
+                self.timers.push((name.to_string(), seconds));
+                format!("start-timer {name} {seconds}{}", if repeat { " repeat" } else { "" })
+            }
+            Ask::StopTimer(name) => {
+                self.timers.retain(|t| t.0 != name);
+                format!("stop-timer {name}")
+            }
+            Ask::Track { name, play } => format!("{}-track {name}", if play { "play" } else { "stop" }),
+            Ask::Score(n) => {
+                self.score = n;
+                format!("score {n}")
+            }
+            Ask::Keep(name) => format!("keep {name}"),
+            Ask::Setting { name, value } => {
+                if SCHEMA.setting(name).is_none() {
+                    return Err(format!("there is no setting called {name}"));
+                }
+                format!("setting {name} {}", self.show(value))
+            }
+            Ask::Quit => "quit".to_string(),
+            Ask::Bind { key, action } => format!("bind {key} {action}"),
+            Ask::Watch(key) => format!("watch {key}"),
+        };
+        self.log.push(format!("> {}", line.trim_end()));
+        Ok(())
+    }
+    fn query(&mut self, q: Query) -> Result<Value, String> {
+        Ok(match q {
+            Query::Shown(screen) => Value::Bool(self.shown.iter().any(|s| s == screen)),
+            Query::Focus => Value::Nil,
+            Query::Music => Value::text(&self.music),
+            Query::Volume(_) => Value::Num(100.0),
+            Query::TimerLeft(name) => self.timers.iter().find(|t| t.0 == name).map_or(Value::Nil, |t| Value::Num(t.1)),
+            Query::TrackPlaying(_) => Value::Bool(false),
+            Query::Score => Value::Num(self.score),
+            Query::Setting(name) => match SCHEMA.setting(name) {
+                Some(_) => Value::Num(100.0),
+                None => return Err(format!("there is no setting called {name}")),
+            },
+        })
     }
     fn run(&mut self, command: &str) -> Result<(), String> {
         SCHEMA.command(command).map_err(|(what, fix)| format!("{what} ({fix})"))?;

@@ -30,6 +30,9 @@
 //! emit EVENT                                   sends EVENT to every `on event EVENT` line
 //! load-scene NAME   restart-scene              another scene (or this one again) replaces this
 //!                                              one at the end of the step (`game::switch`)
+//! start-timer NAME SECONDS [repeat]            timer NAME sends `timer NAME` in SECONDS (every
+//!                                              SECONDS with repeat); one so called starts again
+//! stop-timer NAME                              it stops
 //! ```
 //!
 //! THING is `camera` or `object`; the form is "set PROPERTY of THING" so
@@ -138,6 +141,15 @@ pub enum Command {
     Bind(Box<super::bind::Binding>),
     /// Bindings go (`unbind KEY`, `unbind move MOVE`).
     Unbind(super::bind::Unbind),
+    /// Timer `name` fires in `seconds` (and every `seconds` after if `repeat`), sending `timer NAME`;
+    /// one of that name (a scene's too) starts again.
+    StartTimer {
+        name: String,
+        seconds: f32,
+        repeat: bool,
+    },
+    /// Timer `name` stops.
+    StopTimer(String),
 }
 
 /// Where `spawn` puts a copy.
@@ -240,7 +252,7 @@ pub enum Shape {
 }
 
 /// The keywords that start a command.
-pub const KEYWORDS: [&str; 16] = [
+pub const KEYWORDS: [&str; 18] = [
     "set",
     "add",
     "play-track",
@@ -257,7 +269,12 @@ pub const KEYWORDS: [&str; 16] = [
     "restart-scene",
     "bind",
     "unbind",
+    "start-timer",
+    "stop-timer",
 ];
+
+/// Longest a `start-timer` waits, in seconds.
+pub const MAX_TIMER: f32 = 3600.0;
 
 /// Longest blend a `set` takes, in seconds.
 pub const MAX_SECONDS: f32 = 600.0;
@@ -448,6 +465,8 @@ impl Command {
             Command::AddPlayer { .. } => "add",
             Command::Bind(_) => "bind",
             Command::Unbind(_) => "unbind",
+            Command::StartTimer { .. } => "start-timer",
+            Command::StopTimer(_) => "stop-timer",
         }
     }
 
@@ -528,6 +547,28 @@ impl Command {
             "restart-scene" => {
                 return Err(wrong("syntax", "restart-scene takes nothing after it", "write it as restart-scene"))
             }
+            "start-timer" => {
+                let form = "write it as start-timer NAME SECONDS [repeat]";
+                let (name, seconds, repeat) = match args {
+                    [name, seconds] => (name, seconds, false),
+                    [name, seconds, r] if r.eq_ignore_ascii_case("repeat") => (name, seconds, true),
+                    _ => return Err(wrong("syntax", "start-timer needs a name and seconds", form)),
+                };
+                let seconds = seconds
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|s| s.is_finite())
+                    .ok_or_else(|| wrong("syntax", format!("'{seconds}' is not a number of seconds"), form))?;
+                if !(seconds > 0.0 && seconds <= MAX_TIMER) {
+                    let what = format!("start-timer {seconds} is out of range");
+                    return Err(wrong("out_of_range", what, format!("use above 0, up to {MAX_TIMER} seconds")));
+                }
+                return Ok(Command::StartTimer { name: name.to_string(), seconds, repeat });
+            }
+            "stop-timer" => match args {
+                [name] => return Ok(Command::StopTimer(name.to_string())),
+                _ => return Err(wrong("syntax", "stop-timer needs one timer name", "write it as stop-timer NAME")),
+            },
             other => {
                 let what = format!("'{other}' is not a command");
                 return Err(wrong("syntax", what, format!("start with one of: {}", KEYWORDS.join(", "))));
@@ -602,6 +643,10 @@ impl std::fmt::Display for Command {
             Command::RestartScene => write!(f, "restart-scene"),
             Command::SetValue { name, text } if text.is_empty() => write!(f, "set value {name}"),
             Command::SetValue { name, text } => write!(f, "set value {name} {text}"),
+            Command::StartTimer { name, seconds, repeat } => {
+                write!(f, "start-timer {name} {seconds}{}", if *repeat { " repeat" } else { "" })
+            }
+            Command::StopTimer(name) => write!(f, "stop-timer {name}"),
             Command::SetScene { .. } | Command::AddScene { .. } => super::scene_command::write(self, f),
             Command::SetPlayer { prop, value } => write!(f, "set player {}", super::player_command::text(*prop, value)),
             Command::AddPlayer { prop, amount } => {
@@ -651,6 +696,9 @@ mod tests {
             "bind mouse-left set scene fog-density 0.1",
             "unbind space",
             "unbind move jump",
+            "start-timer wave 30 repeat",
+            "start-timer fuse 2.5",
+            "stop-timer wave",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);
@@ -696,6 +744,13 @@ mod tests {
             ("restart-scene now", "syntax"),
             ("set value", "syntax"),
             ("set value a.b 1", "syntax"),
+            ("start-timer wave", "syntax"),
+            ("start-timer wave soon", "syntax"),
+            ("start-timer wave 0", "out_of_range"),
+            ("start-timer wave 4000", "out_of_range"),
+            ("start-timer wave 3 again", "syntax"),
+            ("stop-timer", "syntax"),
+            ("stop-timer a b", "syntax"),
         ] {
             let (k, what, fix) = Command::parse_line(line).unwrap_err();
             assert_eq!(k, kind, "{line}: {what}");

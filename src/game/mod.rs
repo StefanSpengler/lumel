@@ -134,6 +134,7 @@ mod light_props;
 mod light_tests;
 pub mod lights;
 mod material_props;
+pub mod outside;
 pub mod panes;
 mod particle_props;
 #[cfg(test)]
@@ -166,6 +167,9 @@ pub mod scene_props;
 #[cfg(test)]
 mod scene_props_tests;
 pub mod schema;
+#[cfg(test)]
+mod script_api_tests;
+mod script_asks;
 mod script_host;
 #[cfg(test)]
 mod script_tests;
@@ -558,6 +562,8 @@ pub struct Game {
     walkmap: Option<Box<walkmap::Walkmap>>,
     /// The pieces it can spawn by file (`pieces.rs`).
     pieces: pieces::Kinds,
+    /// The game around the world as scripts see it, and what they asked of it (`outside.rs`).
+    around: outside::Around,
 }
 
 impl Game {
@@ -734,6 +740,7 @@ impl Game {
             walkers: None,
             walkmap: None,
             pieces: pieces::Kinds::default(),
+            around: Default::default(),
         };
         game.start_physics();
         game.sync();

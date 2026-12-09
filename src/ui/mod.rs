@@ -190,7 +190,7 @@ pub use emit::frame;
 pub use layout::{first_row, layout, pins, Laid, Values};
 pub use parse::parse;
 pub use repeat::window_firsts;
-pub use state::{advance, step_values, Request, Stepped, UiState};
+pub use state::{advance, focus_path, run_action, step_values, Request, Stepped, UiState};
 
 pub use crate::scene_file::{Notes, Placed, Problem};
 

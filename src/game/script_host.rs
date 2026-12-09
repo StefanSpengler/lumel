@@ -18,7 +18,7 @@ use super::{Ease, Event, Game, ObjectId};
 use crate::control::bind::Button;
 use crate::control::command::{Command, SceneValue, Shape};
 use crate::math::Vec3;
-use crate::script::host::{Host, Input, ObjectId as ScriptId, Place, Schema};
+use crate::script::host::{Ask as ScriptAsk, Host, Input, ObjectId as ScriptId, Place, Query, Schema};
 use crate::script::routes::{WalkAnswer, WalkQuestion};
 use crate::script::world::{Answer, Filter, Hit, Question};
 use crate::script::Value;
@@ -262,7 +262,15 @@ impl Host for World<'_> {
     }
     fn input(&mut self, key: &str, how: Input) -> Result<bool, String> {
         let b = Button::from_name(key).ok_or_else(|| format!("no key or button called {key}"))?;
-        Ok(self.game.key(b, how == Input::Pressed))
+        // A name worked out while running: heard from now on.
+        self.game.listen_key(b);
+        Ok(self.game.key(b, how))
+    }
+    fn act(&mut self, ask: ScriptAsk) -> Result<(), String> {
+        self.game.script_act(ask)
+    }
+    fn query(&mut self, q: Query) -> Result<Value, String> {
+        self.game.script_query(q)
     }
     fn run(&mut self, command: &str) -> Result<(), String> {
         let c = Command::parse_line(command).map_err(|(_, what, fix)| format!("{what} ({fix})"))?;
@@ -289,7 +297,10 @@ impl Host for World<'_> {
         self.game.set_value(name, value.clone())
     }
     fn value(&mut self, name: &str) -> Value {
-        self.game.value(name).cloned().unwrap_or_default()
+        match self.game.value(name) {
+            Some(v) => v.clone(),
+            None => self.game.own_value(name).unwrap_or_default(),
+        }
     }
     fn load_scene(&mut self, name: &str) -> Result<(), String> {
         self.game.ask_scene(name)

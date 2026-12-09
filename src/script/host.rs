@@ -86,6 +86,85 @@ pub enum Input {
     Held,
     /// Went down in this step.
     Pressed,
+    /// Went up in this step.
+    Released,
+}
+
+/// Something a script asks of the game around the world (`script::game_api`,
+/// `script::input_api`): sound, the UI, timers, tracks, the score, settings, keys.
+/// Each mirrors a command word or a UI action, which does the same.
+#[derive(Clone, Debug)]
+pub enum Ask<'a> {
+    /// Plays cue `cue` once (at a point: heard from there).
+    Sound {
+        cue: &'a str,
+        at: Option<[f64; 3]>,
+    },
+    /// Stops every voice of `cue` a script started.
+    StopSound(&'a str),
+    /// The scene's music becomes `cue` (crossfaded; "" for none).
+    Music(&'a str),
+    /// Bus `bus`'s volume goes to `percent` over `seconds` with `ease`.
+    Volume {
+        bus: &'a str,
+        percent: f64,
+        seconds: f64,
+        ease: &'a str,
+    },
+    /// A UI action, as a UI file's `on` line writes it (`show pause`, `text-size +25`).
+    Ui(&'a str),
+    /// The focus goes to the UI button `path` (its screen must be shown).
+    Focus(&'a str),
+    /// Timer `name` fires in `seconds` (again every `seconds` if `repeat`), sending `timer`.
+    Timer {
+        name: &'a str,
+        seconds: f64,
+        repeat: bool,
+    },
+    StopTimer(&'a str),
+    /// The track `name` starts from its beginning (`play`) or stops where it is.
+    Track {
+        name: &'a str,
+        play: bool,
+    },
+    /// The world's score becomes this whole number.
+    Score(f64),
+    /// The named value `name` carries over to every scene loaded after this one.
+    Keep(&'a str),
+    /// A player setting (`text_size`, `shadows`...) becomes `value`.
+    Setting {
+        name: &'a str,
+        value: &'a Value,
+    },
+    /// The game ends (as the UI's `quit`).
+    Quit,
+    /// Key `key` runs `action` (a `bind` line's action); an empty action takes its bindings away.
+    Bind {
+        key: &'a str,
+        action: &'a str,
+    },
+    /// The script hears `key` and its default job stays (W still walks).
+    Watch(&'a str),
+}
+
+/// Something a script asks about the game around the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Query<'a> {
+    /// Whether UI screen `name` is shown.
+    Shown(&'a str),
+    /// The focused UI button's path (nil: none).
+    Focus,
+    /// The music's cue ("" for none).
+    Music,
+    /// A bus's volume in percent.
+    Volume(&'a str),
+    /// Seconds until timer `name` fires next (nil: it isn't running).
+    TimerLeft(&'a str),
+    /// Whether track `name` plays now.
+    TrackPlaying(&'a str),
+    Score,
+    /// A player setting's value now.
+    Setting(&'a str),
 }
 
 /// The names a script may use, for the static check (`lumel check`).
@@ -117,6 +196,22 @@ pub trait Schema {
     /// Every scene property name, in table order.
     fn scene_properties(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// A player setting (`get_setting`, `set_setting`) by name, exact case.
+    fn setting(&self, _name: &str) -> Option<Property> {
+        None
+    }
+    /// Every setting name, in table order.
+    fn settings(&self) -> Vec<&str> {
+        Vec::new()
+    }
+    /// The sound buses `get_volume` and `set_volume` take.
+    fn buses(&self) -> Vec<&str> {
+        Vec::new()
+    }
+    /// Whether a UI action (`ui("show pause")`) reads; `Err((what, fix))` when it doesn't.
+    fn ui_action(&self, _words: &str) -> Result<(), (String, String)> {
+        Ok(())
     }
 }
 
@@ -261,5 +356,13 @@ pub trait Host {
     /// Answers a question about the scene's walk map (`script::routes`).
     fn walkmap(&mut self, _q: &super::routes::WalkQuestion) -> Result<super::routes::WalkAnswer, String> {
         Err("this world has no walk map".into())
+    }
+    /// Does what a script asks of the game around the world ([`Ask`]).
+    fn act(&mut self, _ask: Ask) -> Result<(), String> {
+        Err("this world has no game around it (sound, UI, timers, settings)".into())
+    }
+    /// Answers a question about the game around the world ([`Query`]).
+    fn query(&mut self, _q: Query) -> Result<Value, String> {
+        Err("this world has no game around it (sound, UI, timers, settings)".into())
     }
 }

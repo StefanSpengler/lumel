@@ -673,6 +673,34 @@ fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped, values: &Val
     }
 }
 
+/// Runs a UI action from outside any screen (a script's), as a `bind`
+/// line's runs: from the top shown screen (the first if none is). Actions
+/// that need a screen of their own (back, scene, play) fail without one.
+pub fn run_action(ui: &Ui, state: &mut UiState, action: &Action, out: &mut Stepped) -> Result<(), String> {
+    let from = state.stack.last().copied().or((!ui.screens.is_empty()).then_some(0));
+    if from.is_none() && matches!(action, Action::Back | Action::Scene(_) | Action::Play(_)) {
+        return Err("this game has no UI screens to run it from".into());
+    }
+    // Without screens no action reads `from`.
+    run(ui, state, action, from.unwrap_or(0), out);
+    Ok(())
+}
+
+/// Moves the focus to the button `path` on its screen, which must be shown (a script's `focus(PATH)`).
+pub fn focus_path(ui: &Ui, state: &mut UiState, path: &str, out: &mut Stepped) -> Result<(), String> {
+    let b = ui.find(path).filter(|&b| ui.buttons(ui.nodes[b].screen).any(|x| x == b));
+    let b = b.ok_or_else(|| format!("the UI has no button '{path}'"))?;
+    let s = ui.nodes[b].screen;
+    if !state.stack.contains(&s) {
+        return Err(format!("'{path}' is on a screen that isn't shown"));
+    }
+    if state.focus[s] != Some(b) {
+        state.focus[s] = Some(b);
+        focused(ui, b, out);
+    }
+    Ok(())
+}
+
 /// Runs `action`, which came from screen `from`.
 fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Stepped) {
     let shown = |state: &UiState, s: usize| state.stack.contains(&s);

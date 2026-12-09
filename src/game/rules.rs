@@ -50,6 +50,8 @@ use crate::scene_file::{Rule, Timer, When};
 pub const MAX_DEPTH: u8 = 10;
 /// Most events one step may have.
 pub const MAX_EVENTS: usize = 10_000;
+/// Most timers a scene keeps (its own and those commands and scripts start).
+pub const MAX_TIMERS: usize = 1000;
 /// A slot that is not drawn (in `Game::drawn`).
 pub(super) const NOT_DRAWN: u32 = u32::MAX;
 
@@ -84,6 +86,27 @@ pub enum EventKind {
     SaveLoaded(u32),
     /// The player went back to its start: "killed" or "fell" (`player.rs`).
     Respawned(String),
+    /// The track named played to its end (an object's, the scene's or a camera's).
+    TrackFinished(String),
+    /// The clip named, not looping, reached its end on the object.
+    ClipFinished(String),
+    /// A blend of this scene property ended.
+    SceneFinished(crate::control::command::SceneValue),
+    /// The UI did something (`args`: what, the element's path, its value).
+    Ui,
+    /// A text field changed the named value it edits (`args`: name, value, path).
+    ValueChanged,
+}
+
+/// The engine events only a script handler hears, sent only while one
+/// handles them (so scenes without such handlers keep the events they had).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Wants {
+    pub track_finished: bool,
+    pub clip_finished: bool,
+    pub scene_finished: bool,
+    pub ui: bool,
+    pub value_changed: bool,
 }
 
 impl EventKind {
@@ -104,6 +127,11 @@ impl EventKind {
             EventKind::SceneLoaded(_) => "scene_loaded",
             EventKind::SaveLoaded(_) => "save_loaded",
             EventKind::Respawned(_) => "respawned",
+            EventKind::TrackFinished(_) => "track_finished",
+            EventKind::ClipFinished(_) => "clip_finished",
+            EventKind::SceneFinished(_) => "scene_finished",
+            EventKind::Ui => "ui",
+            EventKind::ValueChanged => "value_changed",
             EventKind::Custom(name) => name,
         }
     }
@@ -192,6 +220,8 @@ pub(super) struct Rules {
     pub(super) wants_step: bool,
     /// Something handles `hit` (an `on hit` line or a script): the step sends them.
     pub(super) wants_hits: bool,
+    /// Which script-only engine events a handler hears ([`Wants`]).
+    pub(super) wants: Wants,
     /// The scene has `on hit` lines.
     pub(super) hit_lines: bool,
     /// The scene's object tracks (`tracks.rs`).
@@ -206,6 +236,35 @@ impl Rules {
 
     pub(super) fn set_depth(&mut self, depth: u8) {
         self.depth = depth;
+    }
+
+    /// Starts timer `name` again from now (step `now`): it fires every
+    /// `every` steps (once unless `repeat`). A timer of that name, the
+    /// scene's too, is replaced; a new one goes after the others.
+    pub(super) fn start_timer(&mut self, name: &str, every: u64, repeat: bool, now: u64) {
+        let every = every.max(1);
+        let clock = Clock { name: name.to_string(), every, repeat, next: Some(now + every) };
+        match self.clocks.iter_mut().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            Some(c) => *c = clock,
+            None => self.clocks.push(clock),
+        }
+    }
+
+    /// Stops timer `name` (a one-shot that fired is stopped already); false if there is none so called.
+    pub(super) fn stop_timer(&mut self, name: &str) -> bool {
+        match self.clocks.iter_mut().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            Some(c) => {
+                c.next = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Steps until timer `name` fires next from step `now` (`None`: not running).
+    pub(super) fn timer_left(&self, name: &str, now: u64) -> Option<u64> {
+        let c = self.clocks.iter().find(|c| c.name.eq_ignore_ascii_case(name))?;
+        c.next.map(|n| n.saturating_sub(now))
     }
 
     pub(super) fn new(timers: &[Timer], scene: Vec<Rule>, listening: bool) -> Rules {
@@ -412,6 +471,9 @@ impl Game {
             Command::Bind(b) => {
                 // The same line again (a script binding every step) adds nothing.
                 if !self.binds.list.contains(b) {
+                    if self.binds.list.len() >= super::binds::MAX_BINDINGS {
+                        return Err(format!("a scene keeps at most {} bindings", super::binds::MAX_BINDINGS));
+                    }
                     self.binds.list.push((**b).clone());
                 }
                 Ok(())
@@ -476,7 +538,26 @@ impl Game {
                 };
                 self.set_value(name, value)
             }
+            Command::StartTimer { name, seconds, repeat } => {
+                let known = self.rules.clocks.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+                if !known && self.rules.clocks.len() >= MAX_TIMERS {
+                    return Err(format!("a scene keeps at most {MAX_TIMERS} timers"));
+                }
+                let every = (seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64;
+                self.rules.start_timer(name, every, *repeat, self.steps);
+                Ok(())
+            }
+            Command::StopTimer(name) => {
+                self.rules.stop_timer(name);
+                Ok(())
+            }
         }
+    }
+
+    /// Seconds until timer `name` fires next (`None`: it isn't running).
+    pub fn timer_left(&self, name: &str) -> Option<f64> {
+        let steps = self.rules.timer_left(name, self.steps)?;
+        Some(steps as f64 / crate::control::STEPS_PER_SECOND as f64)
     }
 
     /// The names of objects commands may move, hide or remove (for `play`'s
@@ -523,6 +604,17 @@ impl Game {
             EventKind::SceneLoaded(from) => return format!("scene_loaded from {from}"),
             EventKind::SaveLoaded(v) => return format!("save_loaded version {v}"),
             EventKind::Respawned(why) => return format!("respawned {why}"),
+            EventKind::TrackFinished(t) => return format!("track_finished {t}"),
+            EventKind::ClipFinished(c) => return format!("clip_finished {c} {}", name(e.about)),
+            EventKind::SceneFinished(p) => return format!("scene_finished {}", p.name()),
+            EventKind::Ui | EventKind::ValueChanged => {
+                let mut out = e.kind.name().to_string();
+                for v in &e.args.0 {
+                    out.push(' ');
+                    crate::script::value::show(v, &mut |_| String::new(), &[], &mut out);
+                }
+                return out;
+            }
             EventKind::Touched => "touched",
             EventKind::Left => "left",
             EventKind::Collected => "collected",

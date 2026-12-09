@@ -126,7 +126,20 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     game.wanted = walked.wanted;
     // The clock ran unless paused (its f32 time may not show a step at late times).
     let events = if player.paused { Vec::new() } else { game.step(player) };
+    // A camera track that ends here is heard at the next step's start (only while a script listens).
+    let ends = game.rules.wants.track_finished && game.cameras.is_some();
+    let before: Vec<String> = match (ends, &game.cameras) {
+        (true, Some(c)) => c.tracks_playing().into_iter().map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
     game.step_cameras(player, events.iter().any(Event::sends_back) || game.player_sent);
+    if let (false, Some(c)) = (before.is_empty(), &game.cameras) {
+        let after = c.tracks_playing();
+        let ended: Vec<String> = before.into_iter().filter(|t| !after.contains(&t.as_str())).collect();
+        for name in ended {
+            game.emit(EventKind::TrackFinished(name), None, None);
+        }
+    }
     events
 }
 
@@ -155,6 +168,7 @@ impl Game {
         }
         self.steps += 1;
         self.scene.env.step = self.steps;
+        self.clear_asks();
         let mut fell = Vec::new();
         // A walking body that fell out of the world starts again.
         if player.mode == Mode::Walk && player.body().bounds().min.y < player.feel.fall_limit {

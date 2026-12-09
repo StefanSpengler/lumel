@@ -217,15 +217,54 @@ impl Compiler<'_> {
                     }
                 }
             }
-            "held" | "pressed" => {
-                if let Some((key, line)) = text(0) {
+            "held" | "pressed" | "released" | "axis" | "watch" | "bind" | "unbind" => {
+                let at: &[usize] = if name == "axis" { &[0, 1] } else { &[0] };
+                for &i in at {
+                    let Some((key, line)) = text(i) else { continue };
                     let keys: Vec<String> = self.schema.inputs().iter().map(|s| s.to_string()).collect();
-                    if keys.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
-                        self.inputs.push(key.to_ascii_lowercase());
-                    } else {
+                    if !keys.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
                         let hint = did_you_mean(&key, keys.iter().map(String::as_str));
                         let fix = "keys as bind lines name them: a to z, 0 to 9, space, shift, mouse-left... (lumel help scene)";
                         self.error(line, "unknown_input", format!("no key or button called {key}{hint}"), fix);
+                    } else if !matches!(name, "watch" | "bind" | "unbind") {
+                        // Read keys are listened to as a bind line's are (watch keeps the default job).
+                        self.inputs.push(key.to_ascii_lowercase());
+                    }
+                }
+            }
+            "get_setting" | "set_setting" => {
+                let Some((setting, line)) = text(0) else { return };
+                match self.schema.setting(&setting) {
+                    Some(want) if name == "set_setting" => {
+                        if let Some(&got) = types.get(1) {
+                            self.property_value(true, &setting, want.ty, got, line);
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        let all = self.schema.settings();
+                        let hint = did_you_mean(&setting, all.iter().copied());
+                        let what = format!("there is no setting called {setting}{hint}");
+                        self.error(line, "unknown_property", what, format!("settings: {}", all.join(", ")));
+                    }
+                }
+            }
+            "get_volume" | "set_volume" => {
+                if let Some((ease, line)) = text(3) {
+                    self.ease_name(&ease, line);
+                }
+                let Some((bus, line)) = text(0) else { return };
+                let buses = self.schema.buses();
+                if !buses.contains(&bus.as_str()) {
+                    let hint = did_you_mean(&bus, buses.iter().copied());
+                    let what = format!("there is no sound bus called {bus}{hint}");
+                    self.error(line, "unknown_property", what, format!("buses: {}", buses.join(", ")));
+                }
+            }
+            "ui" => {
+                if let Some((action, line)) = text(0) {
+                    if let Err((what, fix)) = self.schema.ui_action(&action) {
+                        self.error(line, "command", format!("ui(\"{action}\"): {what}"), fix);
                     }
                 }
             }

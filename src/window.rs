@@ -106,6 +106,11 @@ fn bound_key(game: &Game, code: u32) -> Option<Button> {
     Button::from_virtual_key(code).filter(|&b| game.binds(BindInput::Button(b)))
 }
 
+/// The key with this code, if scripts hear it while it keeps its job (`watch`).
+fn heard_key(game: &Game, code: u32) -> Option<Button> {
+    Button::from_virtual_key(code).filter(|&b| game.hears(b))
+}
+
 /// Puts a mouse move's counts on the axes the scene binds into `input`;
 /// what is left turns the view.
 fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32) {
@@ -236,7 +241,8 @@ pub fn run(
                     focused = true;
                     // A key the scene binds does only what its bind lines say.
                     let bound = bound_key(&game, code);
-                    if let Some(b) = bound {
+                    // A key scripts `watch` is heard too, and still does its job.
+                    if let Some(b) = bound.or_else(|| heard_key(&game, code)) {
                         pending.bound_down |= b.bit();
                         bound_held |= b.bit();
                     }
@@ -261,7 +267,7 @@ pub fn run(
                 }
                 Event::Key { code, down, .. } => {
                     if !down {
-                        // Bound when pressed, so its release fires (a binding taken away meanwhile too).
+                        // Bound or heard when pressed, so its release fires (a binding taken away meanwhile too).
                         if let Some(b) = Button::from_virtual_key(code).filter(|b| bound_held & b.bit() != 0) {
                             pending.bound_up |= b.bit();
                             bound_held &= !b.bit();
@@ -309,6 +315,10 @@ pub fn run(
                         bound_button(&mut pending, &mut bound_held, b, down);
                         continue;
                     }
+                    if game.hears(b) {
+                        // Heard by scripts (`watch`), and it still drags the view.
+                        bound_button(&mut pending, &mut bound_held, b, down);
+                    }
                     let bit = if right { 2 } else { 1 };
                     buttons = if down { buttons | bit } else { buttons & !bit };
                     if buttons == 0 {
@@ -317,7 +327,7 @@ pub fn run(
                 }
                 Event::OtherButton { button, down } => {
                     let b = [Button::MOUSE_MIDDLE, Button::MOUSE_4, Button::MOUSE_5][(button - 2).min(2) as usize];
-                    if game.binds(BindInput::Button(b)) || (!down && bound_held & b.bit() != 0) {
+                    if game.binds(BindInput::Button(b)) || game.hears(b) || (!down && bound_held & b.bit() != 0) {
                         bound_button(&mut pending, &mut bound_held, b, down);
                     }
                 }

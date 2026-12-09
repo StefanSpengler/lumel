@@ -718,6 +718,14 @@ pub const COMMANDS: Section = Section {
              one included",
             "unbind move jump",
         ),
+        line(
+            "start-timer",
+            "start-timer NAME SECONDS [repeat]",
+            "timer NAME sends timer NAME in SECONDS (0 to 3600; every SECONDS with repeat); a timer so \
+             called, the scene's too, starts again",
+            "start-timer wave 30 repeat",
+        ),
+        line("stop-timer", "stop-timer NAME", "timer NAME stops", "stop-timer wave"),
     ],
 };
 

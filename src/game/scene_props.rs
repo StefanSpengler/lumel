@@ -327,6 +327,12 @@ impl Game {
             };
             self.scene_props.put(r.prop, &Value::Numbers(v), &mut self.scene.env);
         }
+        if self.rules.wants.scene_finished {
+            let now = self.steps;
+            for r in ramps.iter().filter(|r| now == r.start + r.steps) {
+                self.emit(super::rules::EventKind::SceneFinished(r.prop), None, None);
+            }
+        }
         self.scene_props.ramps = ramps.into_iter().filter(|r| self.steps < r.start + r.steps).collect();
     }
 }

@@ -156,6 +156,10 @@ pub struct GameSound {
     mixer: Option<Mixer>,
     /// Every mixed frame, stereo, when recording (`listen`).
     pub recording: Option<Vec<f32>>,
+    /// Voices scripts started (`play_sound`), newest last, so `stop_sound` can stop them.
+    script_voices: Vec<(VoiceId, CueId)>,
+    /// Bus volumes blending to a script's `set_volume` over steps.
+    bus_fades: Vec<step::BusFade>,
 }
 
 impl GameSound {

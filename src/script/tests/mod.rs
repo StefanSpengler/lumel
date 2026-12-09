@@ -8,6 +8,7 @@ use super::*;
 use std::rc::Rc;
 
 mod fuzz;
+mod game_api;
 mod golden;
 mod problems;
 mod runtime;

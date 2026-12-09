@@ -17,7 +17,7 @@ use crate::script::host::{Param, Property, Schema, Type};
 /// Every event the world sends a handler, and what it hands over, in help
 /// order. Object events hand the object they are about first, then the one
 /// that caused them (nil when the player did, or nothing did).
-pub const EVENTS: [(&str, &[(&str, Type)]); 14] = [
+pub const EVENTS: [(&str, &[(&str, Type)]); 19] = [
     ("start", &[]),
     ("step", &[]),
     ("timer", &[("name", Type::Text)]),
@@ -33,12 +33,31 @@ pub const EVENTS: [(&str, &[(&str, Type)]); 14] = [
     ("scene_loaded", &[("from", Type::Text)]),
     ("save_loaded", &[("version", Type::Number)]),
     ("respawned", &[("why", Type::Text)]),
+    ("track_finished", &[("track", Type::Text)]),
+    ("clip_finished", &[("object", OBJ), ("clip", Type::Text)]),
+    ("scene_finished", &[("property", Type::Text)]),
+    ("ui", &[("what", Type::Text), ("path", Type::Text), ("data", Type::Any)]),
+    ("value_changed", &[("name", Type::Text), ("text", Type::Text), ("path", Type::Text)]),
+];
+
+/// The player settings `get_setting` and `set_setting` take: name, script
+/// type and meaning, in help order. Whoever steps the game keeps them
+/// (`ui_run::Session`: the UI's text size and scale, the mouse, the
+/// renderer's settings); the game sees them through `outside.rs`.
+pub const SETTINGS: [(&str, Type, &str); 7] = [
+    ("text_size", Type::Number, "the UI's text size in percent, 100 to 200 (the UI action text-size)"),
+    ("ui_scale", Type::Number, "every UI screen's size in percent, 50 to 300 (ui-scale)"),
+    ("sensitivity", Type::Number, "degrees the view turns per mouse count, above 0 up to 100 (sensitivity)"),
+    ("invert_y", Type::Bool, "the mouse's up and down swapped (invert-y)"),
+    ("shadows", Type::Bool, "shadows drawn"),
+    ("antialias", Type::Bool, "edges smoothed"),
+    ("cursor", Type::Text, "locked (hidden, every move turns the view) or free (the scene's cursor line)"),
 ];
 
 const OBJ: Type = Type::Object;
 
 /// What each event means, for `lumel help script` (same order as [`EVENTS`]).
-pub const EVENT_MEANINGS: [&str; 14] = [
+pub const EVENT_MEANINGS: [&str; 19] = [
     "the scene began (its first step)",
     "every step, 60 a second, before timers (only sent when a script handles it)",
     "a scene timer fired",
@@ -54,6 +73,12 @@ pub const EVENT_MEANINGS: [&str; 14] = [
     "a save of this version was loaded (after scene_loaded; upgrade old values here)",
     "the player went back to its start (set player start moves it): why is \"killed\" (sent in the step after \
      the kill) or \"fell\" (below player-fall-limit)",
+    "a track (an object's, the scene's or a camera's) played to its end (a camera's: next step)",
+    "a clip that doesn't loop reached its end (heard at the next step's start)",
+    "a blend of a scene property (set_scene with seconds) ended",
+    "the UI did something: what is pressed, click, right-click, enter, leave, drag, drop, change, submit, \
+     show, hide or focus; path the element (or screen); data a field's text, a drag's vec(dx, dy, 0), else nil",
+    "a text field changed the named value it edits (heard at the next step's start)",
 ];
 
 /// The game's names, for the static check.
@@ -143,6 +168,19 @@ impl Schema for WorldSchema {
     fn command(&self, line: &str) -> Result<(), (String, String)> {
         Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
     }
+    fn setting(&self, name: &str) -> Option<Property> {
+        SETTINGS.iter().find(|s| s.0 == name).map(|s| Property { ty: s.1, writable: true })
+    }
+    fn settings(&self) -> Vec<&str> {
+        SETTINGS.iter().map(|s| s.0).collect()
+    }
+    fn buses(&self) -> Vec<&str> {
+        crate::audio::Bus::ALL.iter().map(|b| b.name()).collect()
+    }
+    fn ui_action(&self, words: &str) -> Result<(), (String, String)> {
+        let words: Vec<&str> = words.split_whitespace().collect();
+        crate::ui::read_action(&words).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +205,11 @@ mod tests {
             EventKind::SceneLoaded("b".into()),
             EventKind::SaveLoaded(2),
             EventKind::Respawned("fell".into()),
+            EventKind::TrackFinished("t".into()),
+            EventKind::ClipFinished("walk".into()),
+            EventKind::SceneFinished(SceneValue::SunAngle),
+            EventKind::Ui,
+            EventKind::ValueChanged,
         ];
         let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
         assert_eq!(names, SCHEMA.events());

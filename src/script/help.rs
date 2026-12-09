@@ -274,6 +274,8 @@ pub fn text() -> String {
         &super::world_check::HELP,
         &super::clips::HELP,
         &super::routes::HELP,
+        &super::game_api::HELP,
+        &super::input_api::HELP,
     ];
     let mut out = crate::help::text("Scripts (.script)", NOTES, &sections);
     out.push_str(EVENT_NOTES);
@@ -323,6 +325,10 @@ mod tests {
         same_words("clip built-ins", &keys(&super::super::clips::HELP), &clips);
         let routes: Vec<String> = super::super::routes::ROUTES.iter().map(|b| b.name.to_string()).collect();
         same_words("route built-ins", &keys(&super::super::routes::HELP), &routes);
+        let game: Vec<String> = super::super::game_api::GAME.iter().map(|b| b.name.to_string()).collect();
+        same_words("game built-ins", &keys(&super::super::game_api::HELP), &game);
+        let input: Vec<String> = super::super::input_api::INPUT.iter().map(|b| b.name.to_string()).collect();
+        same_words("key and chance built-ins", &keys(&super::super::input_api::HELP), &input);
         let names: Vec<String> = super::super::compiler::NAMES.iter().map(|n| n.to_string()).collect();
         same_words("names", &keys(&NAMES), &names);
     }
@@ -337,6 +343,8 @@ mod tests {
             &super::super::world_check::HELP,
             &super::super::clips::HELP,
             &super::super::routes::HELP,
+            &super::super::game_api::HELP,
+            &super::super::input_api::HELP,
         ] {
             for l in section.lines {
                 assert!(l.example.contains(l.key), "{}: the example shows {}", l.example, l.key);

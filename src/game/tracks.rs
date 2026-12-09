@@ -11,6 +11,8 @@
 //! the in-between values (`Game::blend_frame`). An object that is gone
 //! stops its track. A `scene` track plays the same way into the scene's
 //! own properties (`scene_props.rs`; at steps only, and without `finished`).
+//! Any track that ends (not a stopped one) sends `track_finished(NAME)` while
+//! a script handles it; a camera track's end is heard at the next step's start.
 
 use super::props::{row, Value};
 use super::rules::EventKind;
@@ -59,6 +61,20 @@ impl Game {
         }
     }
 
+    /// Whether the object or scene track `name` plays now (`None`: the scene has no such track).
+    pub(super) fn object_track_playing(&self, name: &str) -> Option<bool> {
+        self.rules.tracks.iter().find(|t| t.rig.name.eq_ignore_ascii_case(name)).map(|t| t.start.is_some())
+    }
+
+    /// A track played to its end: `track_finished` for the scripts that hear it.
+    fn track_ended(&mut self, i: usize) {
+        self.rules.tracks[i].start = None;
+        if self.rules.wants.track_finished {
+            let name = self.rules.tracks[i].rig.name.clone();
+            self.emit(EventKind::TrackFinished(name), None, None);
+        }
+    }
+
     /// A scene that begins at world step `born` (after a switch): its `playing` tracks start there, not at 0.
     pub(super) fn tracks_begin_at(&mut self, born: u64) {
         for t in &mut self.rules.tracks {
@@ -94,7 +110,7 @@ impl Game {
                     self.put_scene(p, &Value::Numbers(v));
                 }
                 if ended {
-                    self.rules.tracks[i].start = None;
+                    self.track_ended(i);
                 }
                 continue;
             }
@@ -119,7 +135,7 @@ impl Game {
                 }
             }
             if ended {
-                self.rules.tracks[i].start = None;
+                self.track_ended(i);
             }
         }
     }

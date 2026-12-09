@@ -78,12 +78,28 @@ impl Game {
             return;
         }
         let step = self.steps;
+        let wants = self.rules.wants.clip_finished;
+        let mut ended = Vec::new();
         for slot in 0..self.slots.len() {
+            let generation = self.slots[slot].generation;
             let Some(t) = self.slots[slot].thing.as_mut().filter(|t| !t.template) else { continue };
             let Some(a) = t.anim.as_deref_mut() else { continue };
             if let Some(rigged) = self.scene.rig_of(a.source) {
+                let before: Vec<f32> = if wants { a.player.clips.iter().map(|c| c.time).collect() } else { Vec::new() };
                 a.player.advance(&rigged.rig, step, crate::control::STEP);
+                // A clip that doesn't loop and just reached its end (backwards: its start).
+                for (i, &was) in before.iter().enumerate() {
+                    let (c, length) = (&a.player.clips[i], rigged.rig.clips[i].length);
+                    let end = if c.speed < 0.0 { 0.0 } else { length };
+                    if !c.looping && c.weight > 0.0 && c.speed != 0.0 && was != end && c.time == end {
+                        let id = ObjectId { index: slot as u32, generation };
+                        ended.push((id, rigged.rig.clips[i].name.clone()));
+                    }
+                }
             }
+        }
+        for (id, clip) in ended {
+            self.emit(super::rules::EventKind::ClipFinished(clip), Some(id), None);
         }
         self.pose_all();
     }

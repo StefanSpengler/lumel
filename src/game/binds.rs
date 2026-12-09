@@ -21,11 +21,19 @@ pub struct Binds {
     pub cursor: Cursor,
     /// UI actions fired and not yet taken by the UI, as their words.
     asked: Vec<Vec<String>>,
+    /// Buttons scripts hear while their default job stays (`watch`): the
+    /// window reports them as bound ones but still does what they do.
+    pub(super) seen: u64,
+    /// Read buttons that went up in the step `keys_step` (`released`).
+    up: u64,
 }
+
+/// Most bindings a scene keeps (its `bind` lines and those scripts add).
+pub const MAX_BINDINGS: usize = 256;
 
 impl Binds {
     pub fn new(list: Vec<Binding>, cursor: Cursor) -> Binds {
-        Binds { list, cursor, asked: Vec::new() }
+        Binds { list, cursor, ..Binds::default() }
     }
 }
 
@@ -33,12 +41,14 @@ impl Game {
     /// Fires the bindings `input` triggers (see the module doc); only the
     /// UI's with `ui_only` (a menu has the keys: a key may still close it).
     pub fn bind_step(&mut self, input: &Input, ui_only: bool) {
-        if self.keys_read != 0 {
+        let heard = self.keys_read | self.binds.seen;
+        if heard != 0 {
             // What scripts read with `held` and `pressed`: a menu that has the keys lets only releases through.
-            let down = if ui_only { 0 } else { input.bound_down & self.keys_read };
+            let down = if ui_only { 0 } else { input.bound_down & heard };
             if down != 0 || input.bound_up != 0 {
                 self.keys_held = (self.keys_held | down) & !input.bound_up;
                 (self.keys_down, self.keys_step) = (down, self.steps + 1);
+                self.binds.up = input.bound_up & heard;
             }
         }
         if self.binds.list.is_empty() || *input == input.without_bound() {
@@ -144,11 +154,33 @@ impl Game {
     /// Whether button `b` is held now, or (`pressed`) went down in this
     /// step: what scripts' `held` and `pressed` ask. Only buttons a script
     /// names as a text (`held("e")`) are watched, as a `bind` line's are.
-    pub fn key(&self, b: crate::control::bind::Button, pressed: bool) -> bool {
-        match pressed {
-            true => self.keys_step == self.steps && self.keys_down & b.bit() != 0,
-            false => self.keys_held & b.bit() != 0,
+    pub fn key(&self, b: Button, how: crate::script::host::Input) -> bool {
+        use crate::script::host::Input as How;
+        match how {
+            How::Pressed => self.keys_step == self.steps && self.keys_down & b.bit() != 0,
+            How::Released => self.keys_step == self.steps && self.binds.up & b.bit() != 0,
+            How::Held => self.keys_held & b.bit() != 0,
         }
+    }
+
+    /// Listens to button `b` from now on, as a key a script names as a
+    /// text is from the start (a name worked out while running).
+    pub(super) fn listen_key(&mut self, b: Button) {
+        if (self.keys_read | self.binds.seen) & b.bit() == 0 {
+            self.keys_read |= b.bit();
+        }
+    }
+
+    /// The scripts hear button `b` and it keeps its default job (`watch`).
+    pub(super) fn watch_key(&mut self, b: Button) {
+        self.binds.seen |= b.bit();
+        self.keys_read &= !b.bit();
+    }
+
+    /// Whether scripts hear button `b` while it keeps its default job: the
+    /// window then reports it as it does bound buttons, and does its job too.
+    pub fn hears(&self, b: Button) -> bool {
+        self.binds.seen & b.bit() != 0
     }
 
     /// The scene's `cursor` line (free when it has none).

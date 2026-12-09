@@ -63,53 +63,73 @@ pub fn find(name: &str) -> Option<u16> {
 }
 
 /// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and
-/// questions), then the clips' and bones' (`clips.rs`), then the walk map's (`routes.rs`).
+/// questions), then the clips' and bones' (`clips.rs`), then the walk map's (`routes.rs`), then
+/// the game around the world's (`game_api.rs`: sound, UI, timers, settings; `input_api.rs`: keys, chance).
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
     BUILTINS
         .iter()
         .chain(super::world::WORLD.iter())
         .chain(super::clips::CLIPS.iter())
         .chain(super::routes::ROUTES.iter())
+        .chain(super::game_api::GAME.iter())
+        .chain(super::input_api::INPUT.iter())
 }
 
 /// The built-in [`find`] gave.
 pub fn get(id: u16) -> &'static Builtin {
     let (id, world) = (id as usize, BUILTINS.len() + super::world::WORLD.len());
     let clips = world + super::clips::CLIPS.len();
+    let routes = clips + super::routes::ROUTES.len();
+    let game = routes + super::game_api::GAME.len();
     match id {
         _ if id < BUILTINS.len() => &BUILTINS[id],
         _ if id < world => &super::world::WORLD[id - BUILTINS.len()],
         _ if id < clips => &super::clips::CLIPS[id - world],
-        _ => &super::routes::ROUTES[id - clips],
+        _ if id < routes => &super::routes::ROUTES[id - clips],
+        _ if id < game => &super::game_api::GAME[id - routes],
+        _ => &super::input_api::INPUT[id - game],
     }
 }
 
-fn wrong(f: &str, i: usize, want: &str, got: &Value) -> String {
+/// The longest blend a built-in takes, in seconds (`set`, `set_scene`, `set_volume`; `set_clip` too).
+pub const MAX_SECONDS: f64 = 3600.0;
+
+/// The optional SECONDS and EASE at positions `i` and `i + 1` (0 and linear when left off).
+pub(super) fn seconds_ease(a: &[Value], i: usize, f: &str) -> Result<(f64, String), String> {
+    let seconds = if a.len() > i { num(a, i, f)? } else { 0.0 };
+    if !(0.0..=MAX_SECONDS).contains(&seconds) {
+        return Err(format!("{f} takes 0 to {MAX_SECONDS} seconds, got {seconds}"));
+    }
+    let ease = if a.len() > i + 1 { text(a, i + 1, f)?.to_string() } else { "linear".to_string() };
+    Ok((seconds, ease))
+}
+
+pub(super) fn wrong(f: &str, i: usize, want: &str, got: &Value) -> String {
     format!("{f} needs {want} as value {}, got {}", i + 1, got.ty().name())
 }
 
-fn num(a: &[Value], i: usize, f: &str) -> Result<f64, String> {
+pub(super) fn num(a: &[Value], i: usize, f: &str) -> Result<f64, String> {
     match a.get(i) {
         Some(Value::Num(n)) => Ok(*n),
         other => Err(wrong(f, i, "a number", other.unwrap_or(&Value::Nil))),
     }
 }
 
-fn text<'v>(a: &'v [Value], i: usize, f: &str) -> Result<&'v Rc<str>, String> {
+pub(super) fn text<'v>(a: &'v [Value], i: usize, f: &str) -> Result<&'v Rc<str>, String> {
     match a.get(i) {
         Some(Value::Str(s)) => Ok(s),
         other => Err(wrong(f, i, "a text", other.unwrap_or(&Value::Nil))),
     }
 }
 
-fn vec3(a: &[Value], i: usize, f: &str) -> Result<[f64; 3], String> {
+pub(super) fn vec3(a: &[Value], i: usize, f: &str) -> Result<[f64; 3], String> {
     match a.get(i) {
         Some(Value::Vec(v)) => Ok(*v),
         other => Err(wrong(f, i, "a vec", other.unwrap_or(&Value::Nil))),
     }
 }
 
-fn obj(a: &[Value], i: usize, f: &str) -> Result<super::host::ObjectId, String> {
+pub(super) fn obj(a: &[Value], i: usize, f: &str) -> Result<super::host::ObjectId, String> {
     match a.get(i) {
         Some(Value::Obj(o)) => Ok(*o),
         Some(Value::Nil) => Err(format!("{f} got nil, not an object (find returns nil when no object has the name)")),
@@ -117,7 +137,7 @@ fn obj(a: &[Value], i: usize, f: &str) -> Result<super::host::ObjectId, String> 
     }
 }
 
-fn list<'v>(a: &'v [Value], i: usize, f: &str) -> Result<&'v Rc<super::value::List>, String> {
+pub(super) fn list<'v>(a: &'v [Value], i: usize, f: &str) -> Result<&'v Rc<super::value::List>, String> {
     match a.get(i) {
         Some(Value::List(l)) => Ok(l),
         other => Err(wrong(f, i, "a list", other.unwrap_or(&Value::Nil))),
@@ -197,11 +217,7 @@ pub const BUILTINS: [Builtin; 60] = [
         params: "osan?s?",
         ret: Nil,
         run: |c, a| {
-            let seconds = if a.len() > 3 { num(a, 3, "set")? } else { 0.0 };
-            if !(0.0..=3600.0).contains(&seconds) {
-                return Err(format!("set takes 0 to 3600 seconds, got {seconds}"));
-            }
-            let ease = if a.len() > 4 { text(a, 4, "set")?.to_string() } else { "linear".to_string() };
+            let (seconds, ease) = seconds_ease(a, 3, "set")?;
             c.host.set(obj(a, 0, "set")?, text(a, 1, "set")?, &a[2], seconds, &ease)?;
             Ok(Value::Nil)
         },
@@ -212,11 +228,7 @@ pub const BUILTINS: [Builtin; 60] = [
         params: "san?s?",
         ret: Nil,
         run: |c, a| {
-            let seconds = if a.len() > 2 { num(a, 2, "set_scene")? } else { 0.0 };
-            if !(0.0..=3600.0).contains(&seconds) {
-                return Err(format!("set_scene takes 0 to 3600 seconds, got {seconds}"));
-            }
-            let ease = if a.len() > 3 { text(a, 3, "set_scene")?.to_string() } else { "linear".to_string() };
+            let (seconds, ease) = seconds_ease(a, 2, "set_scene")?;
             c.host.set_scene(text(a, 0, "set_scene")?, &a[1], seconds, &ease)?;
             Ok(Value::Nil)
         },

@@ -5,7 +5,9 @@
 //! switch the step asked for (`game::switch`: the new scene's UI and sounds
 //! start, the player goes to its start; the step's report says so),
 //! what `inspect` prints of it, and the UI `expect` lines of `play`. The
-//! session also runs the game's sound ([`GameSound`]) with its steps.
+//! session also runs the game's sound ([`GameSound`]) with its steps, and
+//! (`ui_around.rs`) tells scripts what the UI shows, what plays and the
+//! settings, carries out what they ask of those, and hands them the UI's events.
 //! (binary only)
 
 use crate::json::{self, JsonLine};
@@ -19,6 +21,9 @@ use lumel::sound::GameSound;
 use lumel::ui::{self, Frame, Laid, Request, Stepped, Ui, UiState, Values};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+#[path = "ui_around.rs"]
+mod around;
 
 /// The UI files of a scene (its `ui` lines, found from the scene file's folder), then `extra`.
 pub fn paths(scene_file: Option<(&str, &SceneFile)>, extra: &[String]) -> Vec<String> {
@@ -138,7 +143,16 @@ impl Session {
         input: &Input,
         settings: &mut RenderSettings,
     ) -> Stepped {
+        // What scripts see of the UI, sound and settings; what they asked as their scene loaded.
+        self.tell(game, settings);
+        let mut early = Stepped::default();
+        self.carry_out(game, settings, &mut early);
         let mut stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
+        self.carry_out(game, settings, &mut stepped);
+        early.events.append(&mut stepped.events);
+        early.ui.append(&mut stepped.ui);
+        early.requests.append(&mut stepped.requests);
+        let mut stepped = early;
         self.sound.react(&stepped, game);
         for request in &stepped.requests {
             let done = match request {
@@ -192,6 +206,12 @@ impl Session {
                 }
                 to_start(player, game);
                 self.load_sound();
+                // The new scene's scripts asked as they loaded.
+                self.tell(game, settings);
+                let mut asked = Stepped::default();
+                self.carry_out(game, settings, &mut asked);
+                stepped.events.append(&mut asked.events);
+                stepped.ui.append(&mut asked.ui);
                 // The window and play treat it as the restart it is: the player is at a new start.
                 stepped.requests.push(Request::Scene(switched.path));
             }
@@ -201,6 +221,10 @@ impl Session {
                 stepped.events.push(lumel::game::Event::Error(failed.error));
             }
             None => {}
+        }
+        // (Not into a scene that just replaced the one whose UI did it.)
+        if !stepped.requests.iter().any(|r| matches!(r, Request::Scene(_))) {
+            self.report_ui(game, &stepped);
         }
         // Heard from the camera that is seen: a scene's live camera, or the player's eyes.
         self.sound.end_step(game, &game.view(player));

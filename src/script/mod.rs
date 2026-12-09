@@ -66,7 +66,9 @@
 //! and calls (each is a level the compiler recurses into) for the same reason, and
 //! nested lists drop without recursion (`value`). `fake` is a test world.
 //! `saving` holds the scene and save built-ins and their help lines;
-//! `clips` the animation built-ins (clips, bones) and theirs.
+//! `clips` the animation built-ins (clips, bones) and theirs; `game_api`
+//! the game around the world's (sound, UI, timers, tracks, score, settings;
+//! one [`host::Ask`] or [`host::Query`] each) and `input_api` keys and chance.
 //!
 //! # How to add a built-in
 //!
@@ -83,8 +85,10 @@ pub mod builtins;
 pub mod clips;
 pub mod code;
 pub mod fake;
+pub mod game_api;
 pub mod help;
 pub mod host;
+pub mod input_api;
 pub mod math;
 pub mod routes;
 pub mod value;

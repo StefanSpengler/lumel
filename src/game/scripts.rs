@@ -125,6 +125,22 @@ impl Scripts {
         self.files.iter().any(|f| f.program.handler(event).is_some())
     }
 
+    /// Which script-only engine events some file handles.
+    fn wants(&self) -> super::rules::Wants {
+        super::rules::Wants {
+            track_finished: self.handles("track_finished"),
+            clip_finished: self.handles("clip_finished"),
+            scene_finished: self.handles("scene_finished"),
+            ui: self.handles("ui"),
+            value_changed: self.handles("value_changed"),
+        }
+    }
+
+    /// The buttons the files name as texts in `held`, `pressed`, `released` and `axis`.
+    fn keys_read(&self) -> u64 {
+        self.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b)
+    }
+
     /// Runs `on_EVENT` of instance `at` (the scene's, or object `at`) if it
     /// has one, against what is left of the step's budget.
     fn call(&mut self, game: &mut Game, at: Option<usize>, event: &str, args: &[Value], other: Option<ObjectId>) {
@@ -239,7 +255,10 @@ fn arguments(event: &WorldEvent) -> Vec<Value> {
         | EventKind::SceneLoaded(name)
         | EventKind::Respawned(name) => vec![Value::text(name)],
         EventKind::SaveLoaded(version) => vec![Value::Num(*version as f64)],
-        EventKind::Custom(_) => event.args.0.clone(),
+        EventKind::Custom(_) | EventKind::Ui | EventKind::ValueChanged => event.args.0.clone(),
+        EventKind::TrackFinished(name) => vec![Value::text(name)],
+        EventKind::ClipFinished(clip) => vec![obj(event.about), Value::text(clip)],
+        EventKind::SceneFinished(p) => vec![Value::text(&p.script_name())],
         EventKind::Finished(p) => vec![obj(event.about), Value::text(super::schema::script_name(*p))],
         EventKind::Hit(impulse) => vec![obj(event.about), obj(event.other), Value::Num(*impulse as f64)],
         EventKind::Touched | EventKind::Left | EventKind::Collected | EventKind::Spawned | EventKind::Destroyed => {
@@ -276,8 +295,8 @@ impl Game {
         self.rules.listening = true;
         self.rules.wants_step = s.handles("step");
         self.rules.wants_hits |= s.handles("hit");
-        self.keys_read =
-            s.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b);
+        self.rules.wants = s.wants();
+        self.keys_read = s.keys_read();
         if let Some(file) = scene_script {
             let instance = s.start(self, None, file, budget);
             s.scene = Some(instance);
@@ -444,9 +463,10 @@ impl Game {
         })();
         self.rules.wants_step = s.handles("step");
         self.rules.wants_hits = s.handles("hit") || self.rules.hit_lines;
+        self.rules.wants = s.wants();
         self.mark_felt(&s.files, s.scene.as_ref().map(|i| i.file));
-        self.keys_read =
-            s.files.iter().flat_map(|f| &f.program.inputs).filter_map(|k| key_bit(k)).fold(0, |a, b| a | b);
+        // Keys the scripts hear but leave their jobs to (`watch`) stay unstolen.
+        self.keys_read = s.keys_read() & !self.binds.seen;
         self.scripts = Some(s);
         result
     }
