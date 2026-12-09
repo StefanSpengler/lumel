@@ -82,6 +82,33 @@ fn save(name: &str, pixels: &[u32]) {
 const MOST_PIXELS: usize = W * H / 2000;
 pub const MOST_MEAN: f64 = 0.02;
 
+/// Area lights (`scenes/area.scene`: a shadowed rect panel, a tube and a sphere bulb): Vulkan
+/// against the processor's reference at the tolerance every card has (`tests/area_lights.rs`:
+/// at most 0.5% of pixels differ by more than 3 levels, mean at most 0.5).
+#[test]
+fn vulkan_draws_area_lights_like_the_processor() {
+    let _apart = super::tests::apart(true);
+    let (file, problems, images) = crate::scene_file::read_with_images("scenes/area.scene").unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let game = crate::game::Game::from_scene_file_with(&file, std::path::Path::new("scenes"), &images).unwrap();
+    let mut scene = game.scene().clone();
+    assert_eq!(scene.lights.len(), 3, "the panel, the tube and the bulb");
+    scene.env.bounce.on = false;
+    let camera = file.start_camera();
+    let s = settings(View::Lit);
+    let Some(mut vk) = open(s) else { return };
+    let mut cpu = crate::render::Renderer::with_settings(W, H, s);
+    cpu.render(&scene, &camera, TIME);
+    vk.render(&scene, &camera, TIME).unwrap();
+    let b = vk.pixels().unwrap();
+    save("area-vk", &b);
+    let d = compare(cpu.pixels(), &b, W, 3);
+    let share = d.different as f64 / (W * H) as f64;
+    eprintln!("area.scene: {} pixels differ from the processor, max {}, mean {:.4}", d.different, d.max, d.mean);
+    assert!(share <= 0.005 && d.mean <= 0.5, "{} pixels differ, mean {:.3}", d.different, d.mean);
+    assert_eq!(vk.debug_messages(), Vec::<String>::new());
+}
+
 #[test]
 fn vulkan_draws_what_direct3d_11_and_12_draw() {
     let _apart = super::tests::apart(true);
