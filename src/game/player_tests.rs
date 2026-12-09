@@ -136,6 +136,37 @@ fn only_keys_picked_while_it_ran_carry_to_the_next_scene_unless_it_binds_that_mo
 }
 
 #[test]
+fn scripts_read_moves_not_keys_and_how_long_the_player_rested() {
+    let dir = std::env::temp_dir().join("lumel-player-tests-action");
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = "function on_step()\n\
+        print(str(action(\"jump\")) .. \" \" .. str(action(\"forward\")) .. \" \" .. str(round(idle_time() * 60)))\n\
+        end\n";
+    std::fs::write(dir.join("a.script"), script).unwrap();
+    let text = "lumel scene 1\nstart 0 1.601 0 0 0\nplayer walk\nscript a.script\nbind e move jump\n";
+    let (scene_file, problems) = crate::scene_file::parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let mut game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut player = Player::new(scene_file.start_camera(), 0.0, false);
+    let log = |game: &mut Game, player: &mut Player, input: Input| {
+        let events = step(game, player, input);
+        events.iter().map(|e| e.to_string()).find(|e| e.starts_with("log ")).unwrap_or_default()
+    };
+    // The window turns E (bound to jump) into the jump move: the script hears jump, not E.
+    let e = crate::control::bind::Button::from_name("e").unwrap().bit();
+    let jump = game.held_moves(e);
+    let input = jump.iter().fold(Input::default(), |i, k| i.hold(*k));
+    assert_eq!(log(&mut game, &mut player, input), "log true false 0");
+    assert_eq!(log(&mut game, &mut player, Input::default()), "log false false 1");
+    assert_eq!(log(&mut game, &mut player, Input::default().hold(Key::W)), "log false true 0");
+    std::fs::write(dir.join("b.script"), "function on_step()\n  print(action(\"fly\"))\nend\n").unwrap();
+    let (other, _) = crate::scene_file::parse(&text.replace("a.script", "b.script"));
+    let mut bad = Game::from_scene_file(&other, &dir).unwrap();
+    let events = step(&mut bad, &mut player, Input::default());
+    assert!(events.iter().any(|e| e.to_string().contains("no move called fly")), "{events:?}");
+}
+
+#[test]
 fn scripts_read_and_set_the_player_the_window_and_the_keys_and_hear_respawns() {
     let dir = std::env::temp_dir().join("lumel-player-tests-script");
     std::fs::create_dir_all(&dir).unwrap();

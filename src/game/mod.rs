@@ -594,6 +594,8 @@ pub struct Game {
     turn_blend: Option<player::TurnBlend>,
     /// Steps since the player last moved or turned (`idle_time()` in scripts).
     idle_steps: u32,
+    /// The moves the player makes this step, one bit per [`Key`](crate::control::Key) (`action()`).
+    moves: u16,
     /// The player's yaw and pitch when this step began, radians (`player_turn()` in scripts).
     player_turn: [f32; 2],
     /// The player went back to the start ("killed", "fell"): `respawned` goes out at the next rules.
@@ -790,6 +792,7 @@ impl Game {
             player_sent: false,
             turn_blend: None,
             idle_steps: 0,
+            moves: 0,
             player_turn: [0.0; 2],
             respawned: None,
             feel_given: false,

@@ -1,5 +1,6 @@
 //! The built-ins for keys, the mouse and chance: `released` and `axis` (with
-//! `held` and `pressed` in `builtins.rs`), `mouse` and `mouse_ray` (the
+//! `held` and `pressed` in `builtins.rs`), `action` (a move the player makes,
+//! whatever button makes it, so a script survives rebinding), `mouse` and `mouse_ray` (the
 //! pointer, in the step's input like a key), `watch` (hear a key and keep its
 //! default job), `bind`/`unbind` (a `bind` line made while the game runs),
 //! and the seeded random numbers `seed`, `random_range`, `pick`, `shuffle`.
@@ -30,7 +31,7 @@ fn below(c: &mut Ctx, n: usize) -> usize {
 use Type::{Any, Bool, Nil, Number as N};
 
 /// The key and chance built-ins, in help order.
-pub const INPUT: [Builtin; 11] = [
+pub const INPUT: [Builtin; 12] = [
     Builtin {
         name: "released",
         params: "s",
@@ -46,6 +47,12 @@ pub const INPUT: [Builtin; 11] = [
             let high = key(c, a, 1, Input::Held, "axis")? as i32;
             Ok(Value::Num((high - low) as f64))
         },
+    },
+    Builtin {
+        name: "action",
+        params: "s",
+        ret: Bool,
+        run: |c, a| Ok(Value::Bool(c.host.action(text(a, 0, "action")?)?)),
     },
     Builtin { name: "mouse", params: "", ret: Any, run: |c, _| c.host.query(Query::Mouse) },
     Builtin { name: "mouse_ray", params: "", ret: Any, run: |c, _| c.host.query(Query::MouseRay) },
@@ -145,6 +152,13 @@ pub const HELP: Section = Section {
             "axis(NEGATIVE, POSITIVE) -> NUMBER",
             "-1 while only NEGATIVE is held, 1 while only POSITIVE is, else 0",
             "print(axis(\"left\", \"right\"))",
+        ),
+        line(
+            "action",
+            "action(MOVE) -> BOOL",
+            "whether the player makes MOVE in this step (forward, back, left, right, jump, down, run, turn-left, \
+             turn-right, look-up, look-down), whichever button the scene binds to it",
+            "if action(\"jump\") then print(\"up\") end",
         ),
         line(
             "mouse",

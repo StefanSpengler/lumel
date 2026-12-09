@@ -115,9 +115,7 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
         game.begin(player);
     }
     game.bind_step(input, false);
-    if !player.paused {
-        game.note_idle(input);
-    }
+    game.note_input(input, player.paused);
     // Without a UI (`ui::advance` takes them first when there is one), UI actions do nothing.
     game.take_ui_actions();
     game.drive_player(player);

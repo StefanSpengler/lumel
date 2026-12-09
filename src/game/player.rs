@@ -108,10 +108,19 @@ impl TurnBlend {
 }
 
 impl Game {
-    /// Counts the steps the player has neither moved nor turned (`idle_time()`).
-    pub(super) fn note_idle(&mut self, input: &crate::control::Input) {
-        let busy = input.held_keys().next().is_some() || input.turn != [0, 0];
-        self.idle_steps = if busy { 0 } else { self.idle_steps.saturating_add(1) };
+    /// Keeps the moves the player makes this step (`action()`) and, unless
+    /// paused, counts the steps it has neither moved nor turned (`idle_time()`).
+    pub(super) fn note_input(&mut self, input: &crate::control::Input, paused: bool) {
+        self.moves = input.held_keys().fold(0, |bits, k| bits | 1 << k as u16);
+        if !paused {
+            let busy = self.moves != 0 || input.turn != [0, 0];
+            self.idle_steps = if busy { 0 } else { self.idle_steps.saturating_add(1) };
+        }
+    }
+
+    /// Whether the player makes the move `key` stands for in this step (whichever button makes it).
+    pub fn making(&self, key: crate::control::Key) -> bool {
+        self.moves & 1 << key as u16 != 0
     }
 
     /// Seconds the player has neither moved nor turned, counted in whole steps.

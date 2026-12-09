@@ -371,6 +371,13 @@ impl Host for World<'_> {
         self.game.listen_key(b);
         Ok(self.game.key(b, how))
     }
+    fn action(&mut self, name: &str) -> Result<bool, String> {
+        let key = crate::control::bind::move_named(name).ok_or_else(|| {
+            let names: Vec<&str> = crate::control::bind::MOVES.iter().map(|m| m.0).collect();
+            format!("no move called {name} (moves: {})", names.join(", "))
+        })?;
+        Ok(self.game.making(key))
+    }
     fn act(&mut self, ask: ScriptAsk) -> Result<(), String> {
         self.game.script_act(ask)
     }

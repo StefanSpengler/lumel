@@ -438,6 +438,11 @@ pub trait Host {
     /// Whether a key or mouse button (named as in `bind` lines: `space`,
     /// `e`, `mouse-left`...) is held or was just pressed this step.
     fn input(&mut self, key: &str, how: Input) -> Result<bool, String>;
+    /// Whether the player makes move `name` (`forward`, `jump`...) in this
+    /// step, whichever button makes it (`action()`).
+    fn action(&mut self, _name: &str) -> Result<bool, String> {
+        Err("this world has no player to make moves".into())
+    }
     /// Runs one command line, the same lines a scene part, a UI button or a
     /// `bind` line runs (`set camera follow fov 40 0.2`, `play-track intro`).
     fn run(&mut self, command: &str) -> Result<(), String>;
