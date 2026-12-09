@@ -878,12 +878,12 @@ fn noise() -> Section {
 /// The whole `lumel help scene` text.
 pub fn text() -> String {
     // Made once: their lines live as long as the program, so each call would leak them again.
-    static MADE: std::sync::OnceLock<(Section, Section, Section, Section)> = std::sync::OnceLock::new();
-    let &(props, scene, camera, noise) = MADE.get_or_init(|| (properties(), scene_properties(), camera(), noise()));
+    static MADE: std::sync::OnceLock<(Section, Section, Section, Section, Section)> = std::sync::OnceLock::new();
+    let &(props, scene, camera, noise, events) =
+        MADE.get_or_init(|| (properties(), scene_properties(), camera(), noise(), events()));
     let particles = super::particles::help();
     let finish = super::finish::help();
     let contact = super::views::contact_help();
-    let events = events();
     let sections = [
         &FILE,
         &camera,
