@@ -192,7 +192,7 @@ fn missing_box(font: &Font, scale: f32) -> Outline {
 /// handed out) the atlases least recently drawn are dropped while there are
 /// more than [`MOST_ATLASES`] or they hold more than [`MOST_TOTAL_BYTES`]
 /// (one the draw needs again is simply baked again); an atlas that reaches
-/// [`MAX_HEIGHT`] starts again empty with only the glyphs of the draw that
+/// `MAX_HEIGHT` starts again empty with only the glyphs of the draw that
 /// filled it. One atlas holds at most 4096 x 16384 bytes. The caps count
 /// draws, not frames (a UI draws each text part on its own): a frame that
 /// shows more than [`MOST_ATLASES`] font sizes bakes some again every frame,
