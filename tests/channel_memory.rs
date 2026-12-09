@@ -99,7 +99,8 @@ fn channels_and_events_keep_the_heap_flat() {
 fn a_planted_leak_is_seen() {
     // Something kept every step (a spawned copy) grows past the slack the flat check allows.
     let mut text = String::from("lumel scene 1\nstart 0 1 50 0 0\non step emit tick\n");
-    text += "object a\n  shape box\n  on event tick spawn a\n";
+    // The spawner's copies are plain boxes: a copy of the spawner would spawn too and double every step.
+    text += "object a\n  shape box\n  on event tick spawn b\nobject b\n  shape box\n  at 0 -50 0\n";
     let (scene_file, _) = lumel::scene_file::parse(&text);
     let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
     let mut player = Player::new(Camera::new(Vec3::new(0.0, 1.0, 50.0)), 0.0, false);
