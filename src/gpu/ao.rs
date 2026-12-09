@@ -227,13 +227,14 @@ impl GpuRenderer {
             // depth is the depth target again for this, equal, then a texture for the march.
             let scene_depth = &self.scene_targets.depth;
             ctx.ps_shader_views(DEPTH_SLOT, &[None]);
+            ctx.clear_target(&raw.target, [1.0; 4]);
             ctx.render_targets(&[&raw.target], Some(scene_depth));
             ctx.depth_state(&self.found.pipe.as_ref().expect("made by the prepass").depth_equal);
             ctx.rasterizer_state(&self.pipe.cull_back);
             ctx.input_layout(Some(&self.pipe.scene_layout));
             ctx.vs_shader(&pipe.vs_casters);
             ctx.ps_shader(Some(&pipe.ps_casters));
-            self.instances.scene.iter().for_each(|b| self.draw_batch(b));
+            self.instances.unshadowed().iter().for_each(|b| self.draw_batch(b));
             ctx.render_targets(&[], None);
             ctx.ps_shader_views(DEPTH_SLOT, &[Some(&self.scene_targets.depth_texture)]);
             ctx.ps_shader_views(RAW_SLOT, &[Some(&raw.view)]);

@@ -30,6 +30,7 @@ impl Instances {
         self.grouped = true;
         self.triangles = self.culling.triangles;
         self.scene_objects.clear();
+        self.unshadowed_listed = false;
         self.see.clear();
         self.shadow_cells.iter_mut().for_each(Vec::clear);
         self.spot_cells.clear();

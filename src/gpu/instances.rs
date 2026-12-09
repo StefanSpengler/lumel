@@ -205,6 +205,8 @@ pub struct Instances {
     /// Per sun zone.
     shadow_picked: [Picked; MAX_CASCADES],
     spot_picked: Picked,
+    /// The scene pass's objects that cast no shadow (contact shadows step over them).
+    unshadowed_picked: Picked,
     /// Meshes in the order the scene first uses them, and which are in it.
     order: Vec<usize>,
     seen: Vec<bool>,
@@ -217,6 +219,11 @@ pub struct Instances {
     pub shadow: [Vec<Batch>; MAX_CASCADES],
     /// What the spot shadow tiles draw (each tile all of them).
     pub spot: Vec<Batch>,
+    /// The draws of just the scene pass's `shadow off` objects; empty when the card culls
+    /// (then [`Instances::unshadowed`] gives the whole scene's).
+    unshadowed: Vec<Batch>,
+    /// The frame was planned on the CPU, so `unshadowed` is the list.
+    unshadowed_listed: bool,
     /// The see-through objects in view, in drawing order.
     pub see: Vec<SeeDraw>,
     /// The casters with a lighter shadow, in each sun zone's map and in the spot tiles.
@@ -235,6 +242,16 @@ pub struct Instances {
 }
 
 impl Instances {
+    /// The draws that cover every `shadow off` object of the scene pass:
+    /// just those when the CPU culled the frame, else all of the pass's
+    /// (the picture they draw says which pixels show one, `gpu/ao.rs`).
+    pub fn unshadowed(&self) -> &[Batch] {
+        match self.unshadowed_listed {
+            true => &self.unshadowed,
+            false => &self.scene,
+        }
+    }
+
     /// The buffer holding this frame's instances (`None` before anything was drawn).
     pub fn buffer(&self) -> Option<&Buffer> {
         self.buffer.as_ref().map(|(b, _)| b)
@@ -282,9 +299,15 @@ impl Instances {
         let total = self.scene_picked.objects.len()
             + self.shadow_picked.iter().map(|p| p.objects.len()).sum::<usize>()
             + self.spot_picked.objects.len()
+            + self.unshadowed_picked.objects.len()
             + self.singles();
         let mut next = 0;
-        let passes = [(&mut self.scene_picked, &mut self.scene), (&mut self.spot_picked, &mut self.spot)];
+        self.unshadowed_listed = true;
+        let passes = [
+            (&mut self.scene_picked, &mut self.scene),
+            (&mut self.spot_picked, &mut self.spot),
+            (&mut self.unshadowed_picked, &mut self.unshadowed),
+        ];
         for (picked, batches) in passes.into_iter().chain(self.shadow_picked.iter_mut().zip(&mut self.shadow)) {
             batches.clear();
             for (mesh, kind) in group_order(&self.order) {
@@ -340,7 +363,8 @@ impl Instances {
         self.scene_objects.resize(self.scene_picked.objects.len(), 0);
         let mut next = (self.scene_picked.objects.len()
             + self.shadow_picked.iter().map(|p| p.objects.len()).sum::<usize>()
-            + self.spot_picked.objects.len()) as u32;
+            + self.spot_picked.objects.len()
+            + self.unshadowed_picked.objects.len()) as u32;
         let passes = [(&mut self.scene_picked, true), (&mut self.spot_picked, false)];
         let zones = self.shadow_picked.iter_mut().map(|p| (p, false));
         for (picked, pass_tells_apart) in passes.into_iter().chain(zones) {
@@ -357,6 +381,12 @@ impl Instances {
                 out[*next as usize] = i;
                 *next += 1;
             }
+        }
+        for &i in &self.unshadowed_picked.objects {
+            let object = &scene.objects[i as usize];
+            let next = &mut self.unshadowed_picked.cursor[group(object.mesh.index(), kind_of(&object.material))];
+            out[*next as usize] = i;
+            *next += 1;
         }
         // The single draws after every group: see-through objects, then the lighter shadows.
         let singles = self.see.iter_mut().map(|d| (d.object, &mut d.batch));
@@ -375,6 +405,7 @@ impl Instances {
         self.scene_picked.reset(objects, mesh_count);
         self.shadow_picked.iter_mut().for_each(|p| p.reset(objects, mesh_count));
         self.spot_picked.reset(objects, mesh_count);
+        self.unshadowed_picked.reset(objects, mesh_count);
         self.seen.clear();
         self.seen.resize(mesh_count, false);
         self.order.clear();
@@ -399,6 +430,9 @@ impl Instances {
                 && (!views.cull || views.camera.touches(position, radius))
             {
                 self.scene_picked.add(i, group(m, kind_of(&object.material)));
+                if object.shadow_cells() == 0 {
+                    self.unshadowed_picked.add(i, group(m, kind_of(&object.material)));
+                }
             }
             let cells = object.shadow_cells();
             let shadow_group = group(m, shadow_kind(&object.material));

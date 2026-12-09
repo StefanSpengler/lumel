@@ -64,9 +64,10 @@ impl D3d12Renderer {
             self.declare(passes::SCREEN_CASTERS, false, masked);
             let read_only = self.targets().depth_read_only;
             self.frames.list.render_targets(&[raw.0], Some(read_only));
+            self.frames.list.clear_target(raw.0, [1.0; 4]);
             self.flush()?;
             self.pso(Pso::Casters)?;
-            self.draw_scene(instances);
+            self.instances.unshadowed().iter().for_each(|b| self.draw_batch(instances, b));
             self.binds.srv(&self.descriptors, RAW_SLOT, Some(raw.1));
         }
         if screen.contact {
