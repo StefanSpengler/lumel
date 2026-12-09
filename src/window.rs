@@ -26,7 +26,7 @@
 //! live-reload poll is in this loop, never in the step.
 //!
 //! The renderer: the scene's `renderer` (Direct3D 11 or 12; `--d3d12` wins
-//! at the start). When it changes, after the steps and before the frame, the
+//! at the start, and the property then says d3d12). When it changes, after the steps and before the frame, the
 //! window switches (`card_switch`): the world is not touched, the old
 //! renderer keeps drawing if the new one can't start, and the property says
 //! so again. `--cpu` draws on the processor whatever it says.
@@ -159,7 +159,7 @@ pub fn run(
     session.state.size = (width.max(1), height.max(1));
     let mut settings = cpu.settings;
     settings.antialias &= game.take_antialias().unwrap_or(true);
-    let mut kind = if cli.d3d12 { Kind::D3d12 } else { seen.renderer };
+    let mut kind = first_renderer(&mut game, cli.d3d12);
     let size = (width.max(1), height.max(1));
     // SAFETY (both): `window` outlives the renderer: `run_on` drops the renderer before returning.
     let gpu = match unsafe { opener.for_window(kind, window.hwnd(), size, settings) } {
@@ -184,6 +184,24 @@ struct Start {
     seen: WindowOptions,
     settings: RenderSettings,
     gpu: (Box<dyn WindowCard>, Kind, Opener),
+}
+
+/// The renderer the window starts on: `--d3d12`'s, else the scene's
+/// `renderer`, which then names it (scripts read what draws, and the
+/// scene's own value set again is a change that switches).
+fn first_renderer(game: &mut Game, d3d12: bool) -> Kind {
+    let scene = WindowOptions::of(game).renderer;
+    let kind = if d3d12 { Kind::D3d12 } else { scene };
+    if kind != scene {
+        say_renderer(game, kind);
+    }
+    kind
+}
+
+/// The renderer to switch to now: the scene's `renderer` changed since the
+/// last frame (`seen`) to one that isn't drawing; never on the processor (`--cpu`).
+fn switch_to(seen: &WindowOptions, wanted: &WindowOptions, kind: Kind, cpu: bool) -> Option<Kind> {
+    (wanted.renderer != seen.renderer && wanted.renderer != kind && !cpu).then_some(wanted.renderer)
 }
 
 /// Puts `kind` in the scene's `renderer`, so a script reads what draws and setting the old one again retries.
@@ -512,10 +530,10 @@ fn run_on(
             }
             window.set_fullscreen(wanted.fullscreen);
             // `renderer` changed: the world runs on, only the card's side is made anew (--cpu draws on the processor).
-            if wanted.renderer != seen.renderer && wanted.renderer != kind && cpu.is_none() {
+            if let Some(to) = switch_to(&seen, &wanted, kind, cpu.is_some()) {
                 let asked = qpc_now();
                 let place = (&mut gpu, &mut kind);
-                if let Some(times) = switch_renderer(place, &window, wanted.renderer, (&opener, &mut game))? {
+                if let Some(times) = switch_renderer(place, &window, to, (&opener, &mut game))? {
                     switching = Some((asked, times));
                     said_no_ui = false;
                 }
@@ -1270,6 +1288,28 @@ mod tests {
             k = f;
         });
         assert_eq!(k, 1200);
+    }
+
+    #[test]
+    fn starting_on_d3d12_by_flag_says_so_and_the_scenes_d3d11_then_switches() {
+        use lumel::control::command::{Ease, SceneValue, Value};
+        let scene_file = lumel::scene_file::parse("lumel scene 1\nrenderer d3d11\n").0;
+        let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        // `--d3d12`: 12 draws, and the property says it, so scripts read what draws.
+        let kind = first_renderer(&mut game, true);
+        assert_eq!(kind, Kind::D3d12);
+        assert_eq!(game.scene_property(SceneValue::Renderer), Value::Name("d3d12".into()));
+        let seen = WindowOptions::of(&game);
+        // Setting the scene's own d3d11 (a bind, a script) is a change, and switches.
+        game.set_scene(SceneValue::Renderer, Value::Name("d3d11".into()), 0.0, Ease::Linear).unwrap();
+        let wanted = WindowOptions::of(&game);
+        assert_eq!(switch_to(&seen, &wanted, kind, false), Some(Kind::D3d11));
+        assert_eq!(switch_to(&seen, &wanted, kind, true), None, "--cpu never switches");
+        // Without the flag: the scene's, and nothing to say.
+        let scene_file = lumel::scene_file::parse("lumel scene 1\n").0;
+        let mut plain = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
+        assert_eq!(first_renderer(&mut plain, false), Kind::D3d11);
+        assert!(plain.scene_props().is_none(), "the property was left as the file has it");
     }
 
     #[test]
