@@ -4,5 +4,6 @@
 !/tests/pictures/*.png
 !/scenes/*.png
 !/tests/jpeg/*.png
+!/scenes/showcase/*.png
 # Copies of a scene the window saves when a reload ends a recording.
 *-rec-[0-9]*.scene

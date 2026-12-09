@@ -1,0 +1,15 @@
+Textures for showcase.scene, all CC0 (public domain) from Poly Haven,
+the 1K PNG maps: colour (sRGB), normal (OpenGL, green up) and ARM
+(red: ambient occlusion, green: roughness, blue: metal; read as data).
+
+limestone-*   Marble 01 by Rob Tuytel
+              https://polyhaven.com/a/marble_01
+sandstone-*   Sandstone Blocks 08 by Rob Tuytel
+              https://polyhaven.com/a/sandstone_blocks_08
+granite-*     Granite Tile by Charlotte Baglioni
+              https://polyhaven.com/a/granite_tile
+              (halved to 512 pixels, 8 bits a channel: it covers one plinth)
+
+License: CC0 1.0, https://polyhaven.com/license
+
+urn.obj is made for this scene: a lathed profile, 64 sides.
