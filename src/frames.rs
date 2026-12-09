@@ -13,6 +13,20 @@
 //! window lets one frame wait), so a frame takes the longer of the two
 //! ([`Parts::ms`]).
 //!
+//! # The card alone
+//!
+//! As the window runs, one frame waits on the card while the next is made,
+//! so a frame's card time (`gpu_ms`) runs from its first command on the card
+//! to its last: it can hold the card waiting for the processor to send the
+//! rest, and another program's drawing squeezed into that wait. With
+//! `--card-alone` the card finishes each frame before the next is made, the
+//! whole frame is sent before the card starts it, and `gpu_ms` is the card's
+//! own work on it (the processor's times then hold less waiting for the
+//! card, so the gate takes them only from runs as the window runs). A timed
+//! run on the card also gives its card work the scheduling priority its
+//! process has on the processor (`src/sys/card_priority.rs`). Hitches
+//! planted for testing the gate only: `src/frames/hitch.rs`.
+//!
 //! # Memory
 //!
 //! Times go into a fixed histogram (0.01 ms steps up to 100 ms, 40 KB), not

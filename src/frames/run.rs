@@ -18,16 +18,19 @@ pub struct RunFrames {
     /// Frames sent to the card whose times haven't come back.
     #[cfg(windows)]
     waiting: Vec<(u64, usize, Parts)>,
+    /// `--card-alone`: each frame finishes on the card before the next step
+    /// (`frames.rs`, "The card alone").
+    alone: bool,
 }
 
 impl RunFrames {
     /// With `gpu`, frames are drawn at `size` on the card (`Some(true)`: on
-    /// WARP); `times` keeps every frame for `--times`.
+    /// WARP); `times` keeps every frame for `--times`; `alone`: `--card-alone`.
     pub fn new(
         gpu: Option<bool>,
         size: (usize, usize),
         settings: RenderSettings,
-        times: Option<&str>,
+        (times, alone): (Option<&str>, bool),
     ) -> Result<Self, String> {
         #[cfg(windows)]
         let gpu = match gpu {
@@ -52,6 +55,7 @@ impl RunFrames {
             gpu,
             #[cfg(windows)]
             waiting: Vec::with_capacity(4),
+            alone,
         })
     }
 
@@ -80,9 +84,14 @@ impl RunFrames {
             super::plant(frame, gpu)?;
             let parts = Parts { step, draw: ms(drawing), gpu: None, busy: self.busy.lap(), load };
             self.waiting.push((gpu.frames_drawn(), frame, parts));
-            // At most one frame in flight, as the window runs; not counted in any frame.
+            // At most one frame in flight, as the window runs (none when
+            // alone: this one finished); not counted in any frame.
             let through = gpu.frames_drawn().saturating_sub(1);
-            gpu.wait_for_frame(through)?;
+            if self.alone {
+                gpu.finish()?;
+            } else {
+                gpu.wait_for_frame(through)?;
+            }
             card_times(gpu, &mut self.waiting, &mut self.times, through);
             return Ok(());
         }

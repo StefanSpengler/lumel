@@ -226,12 +226,13 @@ pub fn bench(
 /// `ms_per_frame` only with builds since); `ms_per_frame` is wall time over
 /// all of them once the card has finished, the `ms_*` times are averages
 /// measured on the card. The card's frame time leaves out the UI's drawing.
+/// `alone` (`--card-alone`): none in flight (`frames.rs`, "The card alone").
 #[cfg(windows)]
 pub fn bench_gpu(
     game: &mut Game,
     place: &Place,
     gpu: &mut impl Card,
-    (frames, times): (usize, Option<&str>),
+    (frames, times, alone): (usize, Option<&str>, bool),
     session: &Session,
 ) -> Result<(), String> {
     let size = (gpu.width(), gpu.height());
@@ -255,7 +256,11 @@ pub fn bench_gpu(
         // At most one frame in flight while this one is made, as the window
         // runs: the processor's times then hold no waiting for the card.
         let through = gpu.frames_drawn().saturating_sub(1);
-        gpu.wait_for_frame(through)?;
+        if alone {
+            gpu.finish()?;
+        } else {
+            gpu.wait_for_frame(through)?;
+        }
         card_times(gpu, &mut waiting, &mut each, through);
         busy.lap();
         let time = stepper.step(game, place, i);

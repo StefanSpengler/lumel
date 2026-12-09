@@ -229,7 +229,7 @@ pub fn run(
         crate::cli::Backend::Gpu { software } if listen.is_none() => Some(software),
         _ => None,
     };
-    let mut timed = RunFrames::new(card, (cli.width, cli.height), settings, cli.times.as_deref())?;
+    let mut timed = RunFrames::new(card, (cli.width, cli.height), settings, (cli.times.as_deref(), cli.card_alone))?;
     let mut drawn: Result<(), String> = Ok(());
     // `always` lines and the world's own check say only the first step they break at.
     let (mut broke, mut world_broke) = (vec![false; script.expects.len()], false);

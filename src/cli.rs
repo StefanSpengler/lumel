@@ -77,7 +77,9 @@ options:
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --trace FILE        play only: one JSON line per frame: the camera, the step's events, what it set
   --times FILE        bench and play: write every frame's times, one line each
-                      (frame step_ms draw_ms gpu_ms busy_ms; - where unknown)
+                      (frame step_ms draw_ms gpu_ms busy_ms load; - where unknown)
+  --card-alone        with --times and --gpu: the card finishes each frame before the next
+                      starts, so gpu_ms is the card's time on that frame alone
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --saves DIR         where save files go (window default: LUMEL_SAVES, else Saved Games\\Lumel\\GAME;
                       play, listen and the rest: a throwaway folder, removed at the end)
@@ -256,6 +258,8 @@ pub struct Cli {
     pub trace: Option<String>,
     /// File for `bench` and `play` to write every frame's times to (`frames.rs`).
     pub times: Option<String>,
+    /// `--card-alone`: with `times`, each frame alone on the card (`frames.rs`, "The card alone").
+    pub card_alone: bool,
     /// Picture file for `play`'s filmstrip.
     pub film: Option<String>,
     /// Picture file for `diff`'s red differences.
@@ -343,6 +347,7 @@ impl Default for Cli {
             frame: None,
             trace: None,
             times: None,
+            card_alone: false,
             film: None,
             out: None,
             script: None,
@@ -529,6 +534,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--frame" => cli.frame = Some(value("--frame")?),
             "--trace" => cli.trace = Some(value("--trace")?),
             "--times" => cli.times = Some(value("--times")?),
+            "--card-alone" => cli.card_alone = true,
             "--film" => cli.film = Some(value("--film")?),
             "--saves" => cli.saves = Some(value("--saves")?),
             "--out" => cli.out = Some(value("--out")?),
@@ -721,6 +727,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if !matches!(cli.command, Command::Play { .. } | Command::Bench) && cli.times.is_some() {
         return Err("--times only works with bench and play".into());
     }
+    if cli.card_alone && cli.times.is_none() {
+        return Err("--card-alone only works with --times".into());
+    }
     if cli.command == Command::Listen {
         if cli.out.is_none() {
             return Err("listen needs --out FILE.wav".into());
@@ -858,6 +867,14 @@ mod tests {
             Command::Help { topic: None },
             "help wins wherever it is"
         );
+    }
+
+    #[test]
+    fn frame_times_with_the_card_alone() {
+        let cli = parse_str("bench --gpu --times t.txt --card-alone").unwrap();
+        assert_eq!((cli.times.as_deref(), cli.card_alone), (Some("t.txt"), true));
+        assert!(!parse_str("play run.txt --times t.txt").unwrap().card_alone);
+        assert!(parse_str("bench --gpu --card-alone").unwrap_err().contains("--card-alone only works with --times"));
     }
 
     #[test]

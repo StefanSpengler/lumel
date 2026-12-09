@@ -682,7 +682,7 @@ fn gpu_command(
             })?;
             soak_result(steady)
         }
-        _ => headless::bench_gpu(game, place, gpu, (cli.frames, cli.times.as_deref()), session),
+        _ => headless::bench_gpu(game, place, gpu, (cli.frames, cli.times.as_deref(), cli.card_alone), session),
     }
 }
 
