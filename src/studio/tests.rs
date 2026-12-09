@@ -201,3 +201,20 @@ fn a_game_in_a_separate_window_takes_its_own_keys_and_stop_ends_it() {
     assert!(!s.separate() && s.playing.is_none());
     assert_eq!(s.doc.file.to_text(), before, "playing changed nothing in the file");
 }
+
+#[test]
+fn a_finish_edit_on_an_object_with_old_lines_converts_them_in_one_edit() {
+    let mut s = open("scenes/lights.scene");
+    s.doc.set("table", "shiny", "1 8", None).unwrap();
+    s.doc.set("table", "reflect", "0.2", None).unwrap();
+    let before = s.doc.file.to_text();
+    s.edit_object("table", "roughness", "0.3", None);
+    let line = |s: &Studio, k: &str| s.doc.line("table", k);
+    assert_eq!(line(&s, "roughness").as_deref(), Some("0.3"));
+    let (_, refl) = lumel::scene::legacy_shiny(1.0, 8.0);
+    let refl = refl.max(lumel::scene::legacy_reflect(0.2));
+    assert_eq!(line(&s, "reflectance"), Some(super::rows::short(refl)), "the other number keeps its look");
+    assert_eq!((line(&s, "shiny"), line(&s, "reflect")), (None, None), "the old lines go");
+    s.doc.undo();
+    assert_eq!(s.doc.file.to_text(), before, "one undo step");
+}

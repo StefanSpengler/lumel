@@ -197,6 +197,26 @@ pub fn names_file(keyword: &str) -> bool {
     keyword == "texture" || lumel::scene_file::MapKind::from_keyword(keyword).is_some()
 }
 
+/// The roughness and reflectance `o`'s old `shiny` and `reflect` lines give it, mapped as the
+/// scene loader maps them; each `None` when no old line sets it (a finish line still wins).
+pub fn legacy_finish(o: &SceneFileObject) -> (Option<f32>, Option<f32>) {
+    use lumel::scene::{legacy_reflect, legacy_shiny, DEFAULT_FINISH};
+    use lumel::scene_file::Property;
+    let shiny = o.get(|p| match *p {
+        Property::Shiny { strength, power } => Some(legacy_shiny(strength, power)),
+        _ => None,
+    });
+    let reflect = o.get(|p| if let Property::Reflect(r) = *p { Some(r) } else { None });
+    let base = shiny.map_or(DEFAULT_FINISH.reflectance, |s| s.1);
+    let reflectance = reflect.map(|r| base.max(legacy_reflect(r))).or(shiny.map(|s| s.1));
+    (shiny.map(|s| s.0), reflectance)
+}
+
+/// A number as a row shows it: two decimals at most.
+pub fn short(v: f32) -> String {
+    format!("{}", (v * 100.0).round() / 100.0)
+}
+
 /// Lines read as on/off toggles.
 const TOGGLES: [&str; 3] = ["shadow", "shine", "light-shadows"];
 
@@ -213,6 +233,7 @@ pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
         })
     };
     let is_light = matches!(kind, "spot" | "point");
+    let legacy = legacy_finish(o);
     let mut out = Vec::new();
     for (g, group) in GROUPS.iter().enumerate() {
         let mut rows = Vec::new();
@@ -233,7 +254,13 @@ pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
             if !wanted {
                 continue;
             }
-            let value = text(keyword).or(default.map(str::to_string)).unwrap_or_default();
+            // Without its own line, a finish number shows what the old lines make it.
+            let old = match keyword {
+                "roughness" => legacy.0,
+                "reflectance" => legacy.1,
+                _ => None,
+            };
+            let value = text(keyword).or(old.map(short)).or(default.map(str::to_string)).unwrap_or_default();
             let row = if TOGGLES.contains(&keyword) {
                 PropRow {
                     kind: RowKind::Toggle,
@@ -372,5 +399,19 @@ mod tests {
         let heads: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Head).map(|r| r.label.as_str()).collect();
         assert_eq!(heads, ["Place", "Shape", "Finish"]);
         assert!(names_file("emissive-map") && names_file("texture") && !names_file("emissive"));
+    }
+
+    #[test]
+    fn finish_rows_show_what_the_old_shiny_and_reflect_lines_make_them() {
+        let row = |text: &str, k: &str| {
+            let file = lumel::scene_file::parse(&format!("lumel scene 1\nobject s\n  shape box\n{text}")).0;
+            let rows = props(&file.objects[0]);
+            rows.iter().find(|r| r.keyword == k).map(|r| r.fields[0].1.clone()).unwrap()
+        };
+        let (roughness, _) = lumel::scene::legacy_shiny(1.0, 8.0);
+        assert_eq!(row("  shiny 1 8\n", "roughness"), short(roughness), "as the scene draws it");
+        assert_eq!(row("  reflect 0.5\n", "reflectance"), "1", "reflect 0.5 draws at reflectance 1");
+        assert_eq!(row("  reflect 0.5\n", "roughness"), "0.5", "reflect leaves roughness alone");
+        assert_eq!(row("  shiny 1 8\n  roughness 0.2\n", "roughness"), "0.2", "its own line wins");
     }
 }

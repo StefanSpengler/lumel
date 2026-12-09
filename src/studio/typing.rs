@@ -27,10 +27,34 @@ impl Studio {
         if self.playing.is_some() {
             return;
         }
-        match self.doc.set(object, keyword, rest, merge) {
+        let lines = self.finish_lines(object, keyword, rest);
+        match self.doc.set_many(&lines, merge) {
             Ok(()) => self.rebuild(),
             Err(e) => self.say("error", format!("{object}: {e}")),
         }
+    }
+
+    /// The lines setting `object`'s `keyword` to `rest` writes. A roughness or reflectance edit
+    /// on an object with the old `shiny`/`reflect` lines converts them in the same edit: the
+    /// other number gets its own line at what they made it, and the old lines go, so the look
+    /// changes only by the number edited.
+    fn finish_lines<'a>(&self, object: &str, keyword: &'a str, rest: &str) -> Vec<(String, &'a str, String)> {
+        let mut lines = vec![(object.to_string(), keyword, rest.to_string())];
+        let o = self.doc.file.objects.iter().find(|o| o.name == object);
+        let Some(o) = o.filter(|_| matches!(keyword, "roughness" | "reflectance")) else { return lines };
+        let has = |k: &str| o.properties.iter().any(|p| p.value.keyword() == k);
+        if !has("shiny") && !has("reflect") {
+            return lines;
+        }
+        let (roughness, reflectance) = super::rows::legacy_finish(o);
+        for (k, v) in [("roughness", roughness), ("reflectance", reflectance)] {
+            if let Some(v) = v.filter(|_| k != keyword && !has(k)) {
+                lines.push((object.to_string(), k, super::rows::short(v)));
+            }
+        }
+        lines.push((object.to_string(), "shiny", String::new()));
+        lines.push((object.to_string(), "reflect", String::new()));
+        lines
     }
 
     /// Property row `row`'s line with field `i` set to `text`.
