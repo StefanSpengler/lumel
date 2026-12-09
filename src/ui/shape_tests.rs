@@ -104,20 +104,37 @@ fn a_gradient_runs_from_its_first_stop_to_its_last_along_the_angle() {
 #[test]
 fn the_fast_inside_path_gives_the_same_pixels_as_working_each_one_out() {
     let a = bx([3.25, 4.0, 61.5, 40.75], 9.0);
-    let s = Shape::new(ShapeKind::Fill, [0, 0, 64, 44], a, Paint::Solid([200, 100, 50, 230]));
-    let mut fast = vec![0x102030; 64 * 44];
-    paint_shapes(std::slice::from_ref(&s), &Atlas::default(), &mut fast, 64, None);
-    let mut slow = vec![0x102030; 64 * 44];
-    let t = tables();
-    for y in 0..44 {
-        for x in 0..64 {
-            let (c, a) = pixel(&s, t, &Atlas::default(), x, y);
-            let p = slow[(y * 64 + x) as usize];
-            let ch = |k: usize, sh: u32| crate::ui::blend(c[k] as u8, (p >> sh & 255) as u8, a as u8) as u32;
-            slow[(y * 64 + x) as usize] = ch(0, 16) << 16 | ch(1, 8) << 8 | ch(2, 0);
+    let b = RoundBox::from_px([5.0, 6.0, 59.5, 38.75], [7.0, 3.0, 0.0, 7.0]);
+    let solid = |c| Paint::Solid(c);
+    let shapes = [
+        Shape::new(ShapeKind::Fill, [0, 0, 64, 44], a, solid([200, 100, 50, 230])),
+        Shape::new(ShapeKind::Fill, [0, 0, 64, 44], a, solid([200, 100, 50, 255])),
+        Shape { b, ..Shape::new(ShapeKind::Ring, [0, 0, 64, 44], a, solid([90, 200, 10, 255])) },
+        Shape { b: a, sigma: 40, ..Shape::new(ShapeKind::Shadow, [0, 0, 64, 44], b, solid([0, 0, 0, 120])) },
+        Shape { clip_shape: true, ..Shape::new(ShapeKind::Restore, [0, 0, 64, 44], a, solid([0; 4])) },
+        Shape::new(ShapeKind::Restore, [0, 0, 64, 44], a, solid([0; 4])),
+    ];
+    // A picture to mix back: every pixel different.
+    let saved: Vec<u32> = (0..64 * 44).map(|i| (i * 2654435761u32) & 0xffffff).collect();
+    for s in &shapes {
+        let mut fast = vec![0x102030; 64 * 44];
+        paint_shapes(std::slice::from_ref(s), &Atlas::default(), &mut fast, 64, Some(([0, 0, 64, 44], &saved)));
+        let mut slow = vec![0x102030; 64 * 44];
+        let t = tables();
+        for y in 0..44 {
+            for x in 0..64 {
+                let i = (y * 64 + x) as usize;
+                let (mut c, a) = pixel(s, t, &Atlas::default(), x, y);
+                if s.kind == ShapeKind::Restore {
+                    c = [16, 8, 0].map(|sh| (saved[i] >> sh & 255) as i32);
+                }
+                let p = slow[i];
+                let ch = |k: usize, sh: u32| crate::ui::blend(c[k] as u8, (p >> sh & 255) as u8, a as u8) as u32;
+                slow[i] = ch(0, 16) << 16 | ch(1, 8) << 8 | ch(2, 0);
+            }
         }
+        assert!(fast == slow, "{:?}", s.kind);
     }
-    assert!(fast == slow);
 }
 
 #[test]

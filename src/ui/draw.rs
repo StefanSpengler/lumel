@@ -249,11 +249,12 @@ pub fn draw_frame(frame: &Frame, pixels: &mut [u32], width: usize, height: usize
             }
             Part::Save(r) => {
                 let r = on_picture(*r, width, height);
-                let rows = (r[1]..r[3]).flat_map(|y| {
+                let mut rows = Vec::with_capacity(((r[2] - r[0]).max(0) * (r[3] - r[1]).max(0)) as usize);
+                for y in r[1]..r[3] {
                     let start = y as usize * width;
-                    pixels[start + r[0] as usize..start + r[2] as usize].iter().copied()
-                });
-                saved.push((r, rows.collect()));
+                    rows.extend_from_slice(&pixels[start + r[0] as usize..start + r[2] as usize]);
+                }
+                saved.push((r, rows));
             }
             Part::Restore(s) => {
                 let (r, under) = saved.pop().expect("every restore follows its save");

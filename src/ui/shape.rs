@@ -383,19 +383,34 @@ pub fn pixel(s: &Shape, t: &Tables, atlas: &Atlas, x: i32, y: i32) -> ([i32; 3],
     ([c[0], c[1], c[2]], (c[3] * cov + 2048) >> 12)
 }
 
-/// The pixels a one-color fill covers fully, without working out its edges:
-/// those whose middle is at least the largest radius plus a pixel inside.
-fn solid_inside(s: &Shape) -> Option<([i32; 4], [u8; 4])> {
-    let Paint::Solid(c) = s.paint else { return None };
-    if s.kind != ShapeKind::Fill {
-        return None;
-    }
-    let m = s.a.radii.into_iter().max().unwrap_or(0) + SUB;
-    let [x0, y0, x1, y1] = s.a.rect;
+/// Pixels `b` covers fully, as two bands crossing in its middle: the rows clear of its
+/// corners (the largest radius plus a pixel in) from a pixel inside each side, and the
+/// columns clear of them from a pixel inside its top and bottom. There its edge is straight.
+fn fully_inside(b: &RoundBox) -> [[i32; 4]; 2] {
+    let m = b.radii.into_iter().max().unwrap_or(0) + SUB;
+    let [x0, y0, x1, y1] = b.rect;
     // Pixel x qualifies when x*16 + 8 >= x0 + m and x*16 + 8 <= x1 - m.
-    let first = |v: i32| (v + m - 8 + SUB - 1).div_euclid(SUB);
-    let last = |v: i32| (v - m - 8).div_euclid(SUB) + 1;
-    Some(([first(x0), first(y0), last(x1), last(y1)], c))
+    let first = |v: i32, m: i32| (v + m - 8 + SUB - 1).div_euclid(SUB);
+    let last = |v: i32, m: i32| (v - m - 8).div_euclid(SUB) + 1;
+    [
+        [first(x0, SUB), first(y0, m), last(x1, SUB), last(y1, m)],
+        [first(x0, m), first(y0, SUB), last(x1, m), last(y1, SUB)],
+    ]
+}
+
+/// What shape `s` does in the middle bands of a box ([`fully_inside`]), without working
+/// out each pixel: a one-color fill puts its color there, and a ring or shadow (inside its
+/// box `b`) or a restore at full opacity (inside its clip, or anywhere without one) leaves it alone.
+fn plain_middle(s: &Shape) -> Option<([[i32; 4]; 2], Option<[u8; 4]>)> {
+    match (s.kind, &s.paint) {
+        (ShapeKind::Fill, Paint::Solid(c)) => Some((fully_inside(&s.a), Some(*c))),
+        (ShapeKind::Ring | ShapeKind::Shadow, _) => Some((fully_inside(&s.b), None)),
+        (ShapeKind::Restore, _) if s.opacity == 255 => match s.clip_shape {
+            true => Some((fully_inside(&s.a), None)),
+            false => Some(([s.area; 2], None)),
+        },
+        _ => None,
+    }
 }
 
 /// Draws `shapes` in order onto `pixels` (`0x00RRGGBB`, `width` wide); a
@@ -411,30 +426,47 @@ pub fn paint_shapes(
     let blend = super::draw::blend;
     for s in shapes {
         let [x0, y0, x1, y1] = s.area;
-        let inside = solid_inside(s);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let i = y as usize * width + x as usize;
-                let (c, a) = match inside {
-                    Some(([ix0, iy0, ix1, iy1], c)) if x >= ix0 && x < ix1 && y >= iy0 && y < iy1 => {
-                        ([c[0] as i32, c[1] as i32, c[2] as i32], c[3] as i32)
-                    }
-                    _ => pixel(s, t, atlas, x, y),
-                };
-                if a == 0 {
-                    continue;
+        let middle = plain_middle(s);
+        let put = |pixels: &mut [u32], i: usize, x: i32, y: i32, (c, a): ([i32; 3], i32)| {
+            if a == 0 {
+                return;
+            }
+            let p = pixels[i];
+            let src = match (s.kind, saved) {
+                (ShapeKind::Restore, Some((r, saved))) => {
+                    let b = saved[((y - r[1]) * (r[2] - r[0]) + x - r[0]) as usize];
+                    [(b >> 16 & 255) as i32, (b >> 8 & 255) as i32, (b & 255) as i32]
                 }
-                let p = pixels[i];
-                let src = match (s.kind, saved) {
-                    (ShapeKind::Restore, Some((r, saved))) => {
-                        let b = saved[((y - r[1]) * (r[2] - r[0]) + x - r[0]) as usize];
-                        [(b >> 16 & 255) as i32, (b >> 8 & 255) as i32, (b & 255) as i32]
+                _ => c,
+            };
+            let a = a as u8;
+            let ch = |k: usize, shift: u32| blend(src[k] as u8, (p >> shift & 255) as u8, a) as u32;
+            pixels[i] = ch(0, 16) << 16 | ch(1, 8) << 8 | ch(2, 0);
+        };
+        for y in y0..y1 {
+            // This row's plain middle columns (none when the row misses it).
+            let band = middle.and_then(|(bands, color)| {
+                let [mx0, _, mx1, _] = bands.into_iter().find(|b| y >= b[1] && y < b[3] && b[0] < b[2])?;
+                let m0 = mx0.clamp(x0, x1);
+                Some((m0, mx1.clamp(m0, x1), color))
+            });
+            let (m0, m1, color) = band.unwrap_or((x1, x1, None));
+            let row = y as usize * width;
+            for x in (x0..m0).chain(m1..x1) {
+                put(pixels, row + x as usize, x, y, pixel(s, t, atlas, x, y));
+            }
+            match color {
+                // Opaque: the blend keeps the color as it is.
+                Some(c) if c[3] == 255 => {
+                    let packed = (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+                    pixels[row + m0 as usize..row + m1 as usize].fill(packed);
+                }
+                Some(c) => {
+                    for x in m0..m1 {
+                        put(pixels, row + x as usize, x, y, ([c[0] as i32, c[1] as i32, c[2] as i32], c[3] as i32));
                     }
-                    _ => c,
-                };
-                let a = a as u8;
-                let ch = |k: usize, shift: u32| blend(src[k] as u8, (p >> shift & 255) as u8, a) as u32;
-                pixels[i] = ch(0, 16) << 16 | ch(1, 8) << 8 | ch(2, 0);
+                }
+                None => {}
             }
         }
     }
