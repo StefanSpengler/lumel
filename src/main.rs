@@ -21,6 +21,7 @@ mod mouse_look;
 mod os_window;
 mod piece_move;
 mod play;
+mod soak;
 mod studio;
 mod ui_run;
 #[cfg(windows)]
@@ -166,7 +167,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     let camera = live.as_ref().map_or(camera, |(_, pane)| pane.camera);
     let mut session = session(cli, &place, script.as_ref())?;
     let caption = cli.text.as_ref().map(headless::Caption::read).transpose()?;
-    if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench) = (cli.backend(), &cli.command) {
+    if let (Backend::Gpu { software }, Command::Shot { .. } | Command::Bench | Command::Soak) =
+        (cli.backend(), &cli.command)
+    {
         let view = (camera, &panes[..]);
         return Ok(run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())?);
     }
@@ -193,6 +196,17 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             headless::shot(scene, &mut renderer, (&camera, &panes), cli.time, path, &ui, caption.as_ref())?
         }
         Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
+        Command::Soak => {
+            let size = (cli.width, cli.height);
+            let mut glyphs = lumel::text::Glyphs::default();
+            let named = (&place, cli.scene_file.as_deref().unwrap_or(place.name()));
+            let steady = soak::run(&mut game, named, &session, size, soak_seconds(cli), |scene, panes, time, ui| {
+                renderer.render_panes(scene, panes, time);
+                headless::draw_ui(&mut renderer, ui, &mut glyphs);
+                Ok(())
+            })?;
+            soak_result(steady)?
+        }
         Command::Inspect => {
             let tree = (!session.ui.is_empty()).then(|| ui_run::tree_json(&session, (cli.width, cli.height), &values));
             // What plays once the first step starts it (music, emitters), for a scene with sounds.
@@ -486,7 +500,31 @@ fn run_gpu(
             let panes = &session.fit(panes.to_vec(), (cli.width, cli.height), &values)[..];
             headless::shot_gpu(game.scene(), &mut gpu, (&camera, panes), cli.time, path, &ui, caption)
         }
+        Command::Soak => {
+            let mut glyphs = lumel::text::Glyphs::default();
+            let size = (cli.width, cli.height);
+            let named = (place, cli.scene_file.as_deref().unwrap_or(place.name()));
+            let steady = soak::run(game, named, session, size, soak_seconds(cli), |scene, panes, time, ui| {
+                gpu.render_panes(scene, panes, time)?;
+                gpu.draw_ui(ui, &mut glyphs)?;
+                gpu.finish().map(|_| ())
+            })?;
+            soak_result(steady)
+        }
         _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
+    }
+}
+
+/// How long `soak` runs: `--seconds`, else a minute.
+fn soak_seconds(cli: &Cli) -> f32 {
+    cli.seconds.unwrap_or(60.0)
+}
+
+/// A soak whose memory or handles kept growing is a failed run (exit 1).
+fn soak_result(steady: bool) -> Result<(), String> {
+    match steady {
+        true => Ok(()),
+        false => Err("memory or handles kept growing through the second half (the JSON line has the slopes)".into()),
     }
 }
 

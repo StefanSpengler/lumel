@@ -33,6 +33,8 @@ usage:
                                    (headless: shot or bench with --edit; play runs studio run files)
   lumel shot FILE.png [options]   render one picture, print one JSON line
   lumel bench [options]           render frames, print one JSON line
+  lumel soak [options]            run the world for --seconds (default 60), sampling memory and
+                                   handles; exit code 1 if they keep growing, one JSON line
   lumel inspect [options]         what the camera sees of every object, as one JSON line
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
   lumel play SCRIPT [options]     run an input script (its format: lumel help play),
@@ -103,7 +105,7 @@ options:
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
   --no-vsync          window: don't wait for the monitor; draw as fast as possible
   --seconds N         window: close after N seconds and print one JSON line with the
-                      frame rate and processor use
+                      frame rate and processor use; soak: how long to run (default 60)
   --text TEXT         shot only: draw TEXT over the picture (\\n starts a new line);
                       needs --font (the engine has no built-in font)
   --font FILE.ttf     the TrueType font for --text
@@ -132,6 +134,8 @@ pub enum Command {
         path: String,
     },
     Bench,
+    /// Run a world for `--seconds` and watch its memory (`soak.rs`).
+    Soak,
     Inspect,
     Doctor,
     Play {
@@ -374,6 +378,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         match arg.as_str() {
             "shot" if no_command_yet => cli.command = Command::Shot { path: value("shot")? },
             "bench" if no_command_yet => cli.command = Command::Bench,
+            "soak" if no_command_yet => cli.command = Command::Soak,
             "inspect" if no_command_yet => cli.command = Command::Inspect,
             "doctor" if no_command_yet => cli.command = Command::Doctor,
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
@@ -613,9 +618,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         return Err("--objects only works with --scene stress or textured".into());
     }
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
-        && !matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. })
+        && !matches!(
+            cli.command,
+            Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. } | Command::Soak
+        )
     {
-        return Err("--gpu and --software only work with shot, bench, a studio run and the window".into());
+        return Err("--gpu and --software only work with shot, bench, soak, a studio run and the window".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
@@ -626,8 +634,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if cli.backend == Some(Backend::Cpu) && !window {
         return Err("--cpu only works with the window (everything else draws on the processor already)".into());
     }
-    if !window && (!cli.vsync || cli.seconds.is_some()) {
+    if !window && !cli.vsync {
         return Err("--no-vsync and --seconds only work with the window".into());
+    }
+    if !window && cli.command != Command::Soak && cli.seconds.is_some() {
+        return Err("--no-vsync and --seconds only work with the window (--seconds: and soak)".into());
     }
     if !cli.ui.is_empty() && (file_command || matches!(cli.command, Command::Diff { .. })) {
         return Err(format!("--ui {with_world}"));
@@ -883,7 +894,7 @@ mod tests {
         for (args, wanted) in [
             ("--cpu --gpu", "can't go with"),
             ("--software --cpu", "can't go with"),
-            ("inspect --gpu", "only work with shot, bench, a studio run and the window"),
+            ("inspect --gpu", "only work with shot, bench, soak, a studio run and the window"),
             ("shot x.png --cpu", "--cpu only works with the window"),
             ("bench --no-vsync", "only work with the window"),
             ("shot x.png --seconds 3", "only work with the window"),
