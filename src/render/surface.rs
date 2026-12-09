@@ -145,7 +145,7 @@ impl<'a> Surface<'a> {
 /// image's alpha here (read at the same level of detail as its color) is
 /// below its threshold. `shaders.hlsl`'s `cut_away` does the same.
 pub fn keeps(s: &Surface, lane: &TexLane) -> bool {
-    s.cut().is_none_or(|cut| alpha(&cut, at(s, lane)) >= cut.threshold)
+    s.cut().map_or(true, |cut| alpha(&cut, at(s, lane)) >= cut.threshold)
 }
 
 /// The cutout image's alpha at `p`: by UV, or each side's blended by the normal.
