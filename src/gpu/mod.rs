@@ -97,6 +97,7 @@
 //!   layouts, fixed states, buffers
 //! - `cull.rs`: Frustum (sphere against view-volume planes), object_radius
 //! - `culling.rs`: culling on the card for big worlds: groups, `cs_cull_*` passes, indirect draw arguments
+//! - `occlusion.rs`: occlusion culling on top of it: the early list, the depth pyramid, two phases
 //! - `instances_card.rs`: a frame culled on the card: the single draws the CPU still lists
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
 //! - `lights.rs`: ViewLights: the frame's point lights and spotlights, each
@@ -170,6 +171,7 @@ pub(crate) mod lights;
 pub(crate) mod materials;
 mod meshes;
 pub(crate) mod objects;
+pub(crate) mod occlusion;
 mod overlay;
 mod particles;
 pub(crate) mod pipeline;
@@ -186,6 +188,7 @@ mod ui;
 mod ui_shapes;
 mod warm;
 
+pub use occlusion::OcclusionCounts;
 pub use warm::{settle as settle_warm_up, warm_up};
 
 use crate::camera::Camera;
@@ -513,8 +516,10 @@ impl GpuRenderer {
             _ => self.see_order.clear(),
         }
         self.prepare_particles(scene, (camera, pane.hide), (w as usize, h as usize), time)?;
+        self.occlusion_plan(scene, (index, first), &view_proj, [x, y, w, h])?;
+        let frustum = Frustum::new(&view_proj);
         let views = Views {
-            camera: &Frustum::new(&view_proj),
+            camera: &frustum,
             sun: zones.as_ref(),
             redraw,
             cull: self.cull,
@@ -573,6 +578,9 @@ impl GpuRenderer {
         if first {
             self.timer.mark(&self.ctx, 1);
         }
+        // 1b. Occlusion: the early list's depth, its pyramid, the scene culled again (`occlusion.rs`).
+        let against = culling::Against { planes: frustum.planes(), zones: zones.as_ref(), redraw, hide: pane.hide };
+        self.occlusion_early([x, y, w, h], against)?;
 
         // 2. The scene: light for the tone map, or a debug view's colors as they are.
         // The zones' maps are read from here on: they must not stay bound as the depth target.
@@ -656,6 +664,9 @@ impl GpuRenderer {
             // 3b. See-through objects, over the sky (`render::translucent`).
             self.draw_see_through()?;
         }
+        // 3c. Occlusion's probe while it is off: what shows, and is it worth it (`occlusion.rs`).
+        let against = culling::Against { planes: frustum.planes(), zones: zones.as_ref(), redraw, hide: pane.hide };
+        self.occlusion_after(against)?;
         if last {
             self.timer.mark(&self.ctx, 3);
         }

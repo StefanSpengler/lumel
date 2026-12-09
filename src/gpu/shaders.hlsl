@@ -2502,8 +2502,15 @@ void cs_spin(uint3 id : SV_DispatchThreadID) {
 // pass's survivors are packed in that order by a prefix sum (cs_cull_mark,
 // cs_cull_blocks, cs_cull_write) and each group's draw arguments follow
 // (cs_cull_args), so the draws are DrawIndexedInstancedIndirect.
+// Pass 5 is occlusion's (gpu/occlusion.rs). With occlusion on, the mark runs
+// twice: before the sun's zones (mode bit 2: the zones, and in pass 5 the
+// early list, the scene's objects the pane showed last time, pass 0 empty)
+// and after the early list's depth and its pyramid (mode bit 3: pass 0 what
+// the pyramid doesn't hide, pass 5 what it hides, no zones). A probe runs the
+// second kind alone after the frame's depth. Bits 16-23 of cull_bits: shown
+// at the last such run, per pane.
 
-#define CULL_PASSES 5
+#define CULL_PASSES 6
 #define CULL_GROUP 256
 #define ROW_FLOAT4S 11
 
@@ -2521,6 +2528,9 @@ cbuffer Cull : register(b11) {
     uint cull_mode;            // bit 0: culling on, bit 1: a lit view; bits 16-31 hidden layers
     uint cull_zones;           // zones planned (0 without sun shadows)
     uint3 cull_pad;
+    row_major float4x4 occl_view_proj;  // occlusion: the pane's view-projection
+    float4 occl_area;          // the pane's left, top, width, height in pixels
+    uint4 occl_size;           // the pyramid's level 0 width, height, its levels, the pane
 };
 
 Buffer<uint> cull_sorted : register(t99);
@@ -2531,6 +2541,65 @@ RWBuffer<uint> cull_block_sums : register(u1);      // per pass and block, then 
 RWBuffer<uint> cull_lists : register(u2);           // per pass: the survivors' numbers, packed
 RWBuffer<uint> cull_args : register(u3);            // per pass and group: five whole numbers
 RWBuffer<uint> cull_bits : register(u4);            // per object: which passes keep it
+// Occlusion only (gpu/occlusion.rs): the depth pyramid, level by level, row
+// by row; t25 as the tone map's exposure, never bound with it.
+Buffer<float> occl_pyramid : register(t25);
+
+// The pyramid's level `level`: where it starts and its size. Level 0 is half
+// the targets' size rounded up, each level half the one below rounded up.
+uint occl_at(uint level, out uint2 size) {
+    uint at = 0;
+    size = occl_size.xy;
+    for (uint k = 0; k < level; k++) {
+        at += size.x * size.y;
+        size = (size + 1) / 2;
+    }
+    return at;
+}
+
+// True unless the box round the sphere (c, r) is wholly behind the pyramid's
+// depths over the pixels it covers: its nearest corner farther than the
+// farthest depth there. Texel j of level L covers pixels [j, j + 1) << (L + 1),
+// so up to 2 x 2 texels of the level where the box spans at most two cover it.
+bool occl_shows(float3 c, float r) {
+    float2 lo = float2(1e30, 1e30), hi = float2(-1e30, -1e30);
+    float nearest = 1.0;
+    [unroll] for (uint i = 0; i < 8; i++) {
+        float3 p = c + r * float3((i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0, (i & 4) ? 1.0 : -1.0);
+        float4 q = mul(occl_view_proj, float4(p, 1.0));
+        if (q.w <= 1e-6) {
+            return true; // reaches behind the eye
+        }
+        float3 n = q.xyz / q.w;
+        lo = min(lo, n.xy);
+        hi = max(hi, n.xy);
+        nearest = min(nearest, (n.z + 1.0) * 0.5);
+    }
+    if (nearest <= 0.0) {
+        return true;
+    }
+    float4 a = occl_area;
+    // Pixels, y down, one spare each side.
+    float x0 = max(a.x + (lo.x * 0.5 + 0.5) * a.z - 1.0, a.x);
+    float x1 = min(a.x + (hi.x * 0.5 + 0.5) * a.z + 1.0, a.x + a.z - 1.0);
+    float y0 = max(a.y + (0.5 - hi.y * 0.5) * a.w - 1.0, a.y);
+    float y1 = min(a.y + (0.5 - lo.y * 0.5) * a.w + 1.0, a.y + a.w - 1.0);
+    if (x1 < x0 || y1 < y0) {
+        return true;
+    }
+    uint2 from = uint2(x0, y0), to = uint2(x1, y1);
+    uint level = 0;
+    while (level + 1 < occl_size.z
+        && (((to.x >> (level + 1)) - (from.x >> (level + 1))) > 1 || ((to.y >> (level + 1)) - (from.y >> (level + 1))) > 1)) {
+        level++;
+    }
+    uint2 size;
+    uint at = occl_at(level, size);
+    uint2 t0 = min(from >> (level + 1), size - 1), t1 = min(to >> (level + 1), size - 1);
+    float deepest = max(max(occl_pyramid[at + t0.y * size.x + t0.x], occl_pyramid[at + t0.y * size.x + t1.x]),
+        max(occl_pyramid[at + t1.y * size.x + t0.x], occl_pyramid[at + t1.y * size.x + t1.x]));
+    return nearest <= deepest + 1e-6;
+}
 
 bool cull_touches(float3 c, float r) {
     precise float m = r + 1e-3 + r * 1e-3;
@@ -2588,17 +2657,31 @@ void cs_cull_mark(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID
         bool lit = (cull_mode & 2) != 0;
         bool alone = lit && more.w > 0.5;
         bool hidden = (layers & (cull_mode >> 16)) != 0;
+        bool early = (cull_mode & 4) != 0, late = (cull_mode & 8) != 0;
+        uint kept = cull_bits[k] & 0xFFFF0000;  // shown last frame, per pane
+        uint mine = 0x10000u << occl_size.w;
         if (!alone && !hidden && ((cull_mode & 1) == 0 || cull_touches(sphere.xyz, sphere.w))) {
             bits |= 1;
         }
-        if (more.y > 0.5) {
+        if (early) {
+            // The early list; pass 0 is listed after the pyramid.
+            bits = (bits & 1) && (kept & mine) ? 32 : 0;
+        }
+        if (late) {
+            // Pass 0 what shows, pass 5 what the pyramid hides (its total is the count).
+            if ((bits & 1) && !occl_shows(sphere.xyz, sphere.w)) {
+                bits = 32;
+            }
+            kept = (bits & 1) ? kept | mine : kept & ~mine;
+        }
+        if (more.y > 0.5 && !late) {
             for (uint z = 0; z < cull_zones; z++) {
                 if (zone_depth[z].w > 0.5 && zone_casts(z, sphere.xyz, more.x)) {
                     bits |= 2u << z;
                 }
             }
         }
-        cull_bits[k] = bits;
+        cull_bits[k] = bits | kept;
     }
     [unroll] for (uint p = 0; p < CULL_PASSES; p++) {
         cull_scan[p][t] = (bits >> p) & 1;
@@ -2694,4 +2777,79 @@ void cs_cull_args(uint3 id : SV_DispatchThreadID) {
     cull_args[i * 5 + 2] = 0;
     cull_args[i * 5 + 3] = 0;
     cull_args[i * 5 + 4] = p * cull_count + first;
+}
+
+// ---- gpu/occlusion.rs: occlusion culling's depth pyramid ----
+
+cbuffer OcclStep : register(b9) {
+    uint occl_level;        // the first level this cs_occl_hiz writes
+    uint occl_count;        // levels it writes, at most OCCL_TILE_LEVELS
+    uint2 occl_step_pad;
+    uint2 occl_level0;      // level 0's size
+    uint2 occl_targets;     // the depth's size
+};
+
+#define OCCL_TILE 16
+#define OCCL_TILE_LEVELS 5
+
+RWBuffer<float> occl_levels : register(u0);  // the pyramid while it is built (occl_pyramid after)
+
+groupshared float occl_tile[OCCL_TILE][OCCL_TILE];
+
+// Up to five levels in one go: each group's 16 x 16 texels of the first,
+// from the level below (or the depth); then 8 x 8, 4 x 4, 2 x 2 and 1 x 1
+// from those, kept in the group. A texel is the farthest depth of the 2 x 2
+// below it; one past a level's edge is the edge texel itself, left out.
+[numthreads(OCCL_TILE, OCCL_TILE, 1)]
+void cs_occl_hiz(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    uint2 size = occl_level0;
+    uint at = 0, below_at = 0;
+    uint2 below = occl_targets;
+    for (uint k = 0; k < occl_level; k++) {
+        below_at = at;
+        below = size;
+        at += size.x * size.y;
+        size = (size + 1) / 2;
+    }
+    uint2 p = id.xy * 2, last = below - 1;
+    uint2 q[4] = { min(p, last), min(p + uint2(1, 0), last), min(p + uint2(0, 1), last), min(p + 1, last) };
+    float deepest = 0.0;
+    [unroll] for (uint i = 0; i < 4; i++) {
+        float d = occl_level == 0 ? scene_depth[q[i]] : occl_levels[below_at + q[i].y * below.x + q[i].x];
+        deepest = max(deepest, d);
+    }
+    if (id.x < size.x && id.y < size.y) {
+        occl_levels[at + id.y * size.x + id.x] = deepest;
+    }
+    occl_tile[local.y][local.x] = deepest;
+    uint span = OCCL_TILE;
+    for (uint m = 1; m < occl_count; m++) {
+        GroupMemoryBarrierWithGroupSync();
+        below = size;
+        at += size.x * size.y;
+        size = (size + 1) / 2;
+        span /= 2;
+        bool mine = local.x < span && local.y < span;
+        uint2 t = local.xy * 2, from = group.xy * span * 2 + t;
+        if (mine) {
+            deepest = occl_tile[t.y][t.x];
+            if (from.x + 1 < below.x) {
+                deepest = max(deepest, occl_tile[t.y][t.x + 1]);
+            }
+            if (from.y + 1 < below.y) {
+                deepest = max(deepest, occl_tile[t.y + 1][t.x]);
+                if (from.x + 1 < below.x) {
+                    deepest = max(deepest, occl_tile[t.y + 1][t.x + 1]);
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint2 texel = group.xy * span + local.xy;
+        if (mine) {
+            occl_tile[local.y][local.x] = deepest;
+            if (texel.x < size.x && texel.y < size.y) {
+                occl_levels[at + texel.y * size.x + texel.x] = deepest;
+            }
+        }
+    }
 }

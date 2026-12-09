@@ -14,16 +14,22 @@
 //! shadows of see-through or lighter casters ([`Culling::singles`]). Debug views, the
 //! per-pixel outputs (whose motion stream follows the instances on the CPU),
 //! shadowed spots, culling off and small worlds keep the CPU's culling.
+//!
+//! Occlusion (`occlusion.rs`) adds a pass, the early list, and runs the
+//! passes a second time for the scene alone ([`Culling::occlusion`]).
 
 use super::instances::MeshInfo;
 use super::objects::Objects;
+use super::occlusion::{Occlusion, Stage};
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::sys::d3d11::*;
 
 /// Worlds with at least this many objects cull on the card.
 pub const FROM: usize = 1024;
-/// The scene pass, then one per sun zone.
-pub const PASSES: usize = 1 + MAX_CASCADES;
+/// The scene pass, one per sun zone, then occlusion's early list.
+pub const PASSES: usize = 2 + MAX_CASCADES;
+/// The early list's pass: the scene's objects the pane showed last frame (`occlusion.rs`).
+pub const EARLY: usize = 1 + MAX_CASCADES;
 /// Objects per `cs_cull_mark` group (`CULL_GROUP`).
 pub const BLOCK: usize = 256;
 /// Bytes of one group's draw arguments.
@@ -49,6 +55,10 @@ pub struct CullConstants {
     mode: u32,
     zones: u32,
     pad: [u32; 3],
+    /// Occlusion's: the pane's view-projection, area and pyramid (`occlusion.rs`).
+    occl_view_proj: [f32; 16],
+    occl_area: [f32; 4],
+    occl_size: [u32; 4],
 }
 
 /// One group: a mesh, plain or textured.
@@ -78,7 +88,8 @@ struct Buffers {
     views: [UnorderedView; 5],
     lists: Buffer,
     args: Buffer,
-    _rest: [Buffer; 3],
+    /// Prefix, block sums (occlusion reads two totals: [`Culling::keep_counts`]), bits.
+    rest: [Buffer; 3],
 }
 
 #[derive(Default)]
@@ -96,6 +107,8 @@ pub struct Culling {
     buffers: Option<Buffers>,
     shaders: Option<[ComputeShader; 4]>,
     constants: Option<Buffer>,
+    /// Occlusion culling's state; its pane, when set, joins the next [`Culling::run`].
+    pub occlusion: Occlusion,
 }
 
 impl Culling {
@@ -194,10 +207,18 @@ impl Culling {
         if self.stale {
             ctx.write_buffer(&b.sorted.0, words(&self.sorted))?;
             ctx.write_buffer(&b.table.0, words(self.table.as_flattened()))?;
+            // What each object showed last frame starts as nothing.
+            ctx.clear_unordered(&b.views[4], 0);
             self.stale = false;
         }
         let blocks = n.div_ceil(BLOCK).max(1);
-        let c = constants(&against, n, blocks, g);
+        let mut c = constants(&against, n, blocks, g);
+        // Occlusion's stages (`occlusion.rs`); a probe waits for the frame's depth.
+        let occlusion = self.occlusion.pane.filter(|p| p.stage != Stage::Probe);
+        if let Some(p) = occlusion {
+            c.mode |= if p.stage == Stage::Early { 4 } else { 8 };
+            (c.occl_view_proj, c.occl_area, c.occl_size) = (p.view_proj, p.area, p.size);
+        }
         let constants = self.constants.as_ref().expect("made above");
         ctx.write_buffer(constants, super::constants::bytes_of(&c))?;
         // The lists are the instance stream of the last pane's draws: not while written.
@@ -206,6 +227,9 @@ impl Culling {
         ctx.cs_shader_views(super::objects::SLOT, &[Some(rows)]);
         ctx.cs_shader_views(SORTED_SLOT, &[Some(&b.sorted.1), Some(&b.table.1)]);
         ctx.cs_unordered_views(FIRST_UAV, &b.views.each_ref().map(Some));
+        if let Some(pyramid) = self.occlusion.pyramid().filter(|_| occlusion.is_some()) {
+            ctx.cs_shader_views(super::occlusion::PYRAMID_SLOT, &[Some(pyramid)]);
+        }
         let [mark, sums, write, args] = self.shaders.as_ref().expect("made above");
         let groups_of = |items: usize, size: usize| items.div_ceil(size).max(1) as u32;
         for (shader, groups) in
@@ -216,9 +240,43 @@ impl Culling {
         }
         ctx.cs_unordered_views(FIRST_UAV, &[None, None, None, None, None]);
         ctx.cs_shader_views(SORTED_SLOT, &[None, None]);
+        if occlusion.is_some() {
+            ctx.cs_shader_views(super::occlusion::PYRAMID_SLOT, &[None]);
+        }
         ctx.cs_shader_views(super::objects::SLOT, &[None]);
         ctx.cs_shader(None);
         Ok(())
+    }
+
+    /// After occlusion's late run: its totals of pass 0 and of the early
+    /// pass (what showed, what was hidden) kept as the pane's counts (`occlusion.rs`).
+    pub fn keep_counts(&mut self, ctx: &Context) {
+        let (Some(b), Some(pane)) = (&self.buffers, self.occlusion.pane) else { return };
+        let blocks = self.sorted.len().div_ceil(BLOCK).max(1);
+        let at = |pass: usize| ((pass * (blocks + 1) + blocks) * 4) as u32;
+        self.occlusion.keep(ctx, &b.rest[1], [at(0), at(EARLY)], pane.index);
+    }
+
+    /// The scene pass's drawn objects (pass 0's survivors), read back from
+    /// the card; for tests and measuring. Waits for the card.
+    pub fn drawn(&self, device: &Device, ctx: &Context) -> Result<u32, String> {
+        let Some(b) = &self.buffers else { return Ok(0) };
+        let bytes = (self.groups.len() * ARGS_BYTES as usize).max(4);
+        let desc = BufferDesc {
+            byte_width: bytes as u32,
+            usage: USAGE_STAGING,
+            cpu_access_flags: CPU_ACCESS_READ,
+            ..Default::default()
+        };
+        let staging = device.buffer(&desc, None)?;
+        let area = TexelBox { left: 0, top: 0, front: 0, right: bytes as u32, bottom: 1, back: 1 };
+        ctx.copy_area(&staging.0, &b.args.0, &area);
+        let mapped = ctx.map(&staging.0, MAP_READ)?;
+        // SAFETY: the staging buffer holds `bytes` bytes and stays mapped until `unmap` below.
+        let args = unsafe { std::slice::from_raw_parts(mapped.data.cast::<u32>(), bytes / 4) };
+        let drawn = args.chunks_exact(5).map(|a| a[1]).sum();
+        ctx.unmap(&staging.0);
+        Ok(drawn)
     }
 }
 
@@ -239,6 +297,9 @@ pub fn constants(a: &Against, n: usize, blocks: usize, g: usize) -> CullConstant
         mode: 1 | 2 | (a.hide as u32) << 16,
         zones: 0,
         pad: [0; 3],
+        occl_view_proj: [0.0; 16],
+        occl_area: [0.0; 4],
+        occl_size: [0; 4],
     };
     if let Some(z) = a.zones {
         c.zones = z.count as u32;
@@ -315,7 +376,7 @@ fn buffers(device: &Device, objects: usize, groups: usize) -> Result<Buffers, St
         views,
         lists,
         args,
-        _rest: [prefix, sums, bits],
+        rest: [prefix, sums, bits],
     })
 }
 
@@ -325,9 +386,9 @@ mod tests {
 
     #[test]
     fn the_constants_match_the_shaders_cbuffer() {
-        // 6 + 3 + 1 + 4 + 4 + 24 + 4 float4s, then two uint4s.
-        assert_eq!(std::mem::size_of::<CullConstants>(), (46 + 2) * 16);
-        assert_eq!(PASSES, 5, "CULL_PASSES in shaders.hlsl");
+        // 6 + 3 + 1 + 4 + 4 + 24 + 4 float4s, then two uint4s, then occlusion's 4 + 1 + 1.
+        assert_eq!(std::mem::size_of::<CullConstants>(), (46 + 2 + 6) * 16);
+        assert_eq!(PASSES, 6, "CULL_PASSES in shaders.hlsl");
         assert_eq!(BLOCK, 256, "CULL_GROUP in shaders.hlsl");
     }
 }
