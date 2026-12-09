@@ -1,8 +1,9 @@
 //! Occlusion culling on Direct3D 12 (`src/gpu12/occlusion.rs`) only skips
 //! work, as on Direct3D 11 (`tests/occlusion.rs`): the same pixels with it on
 //! and off, frame after frame, in the city, its split views and the walled
-//! world; and it leaves out what Direct3D 11 leaves out: the same counts
-//! (drawn, shown, hidden, on) frame for frame. A PC without Direct3D 12 skips.
+//! world, and Direct3D 11's pixels within 3 levels; and it leaves out what
+//! Direct3D 11 leaves out: the same counts (drawn, shown, hidden, on) frame
+//! for frame. A PC without Direct3D 12 skips.
 
 #![cfg(windows)]
 
@@ -60,8 +61,11 @@ impl Trio {
         let (a, b, c) = (self.on.pixels().unwrap(), self.off.pixels().unwrap(), self.d11.pixels().unwrap());
         let off = a.iter().zip(&b).filter(|(x, y)| x != y).count();
         assert_eq!(off, 0, "{what}, frame {}: {off} pixels differ with occlusion on", self.frames);
-        let d11 = a.iter().zip(&c).filter(|(x, y)| x != y).count();
-        assert_eq!(d11, 0, "{what}, frame {}: {d11} pixels differ from Direct3D 11", self.frames);
+        // Against Direct3D 11 within `tests/gpu12.rs`'s 3 levels: the two
+        // drivers round a channel a level apart now and then (seen: one pixel
+        // of the split city, a6a4a7 against a6a4a8), occlusion or not.
+        let d11 = lumel::compare::compare(&a, &c, self.on.width(), 3);
+        assert_eq!(d11.different, 0, "{what}, frame {}: {d11:?} differ from Direct3D 11", self.frames);
         self.frames += 1;
         a
     }
