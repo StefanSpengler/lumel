@@ -118,7 +118,7 @@ fn every_field_is_a_property_or_says_why_not() {
         normal_scale: _,        // normal-scale
         occlusion_strength: _,  // occlusion-strength
         cutout: _,              // cutout
-        maps: _,               // not a property: the map images are chosen when the scene loads
+        maps: _,                // not a property: the map images are chosen when the scene loads
     } = *material.finish();
     // An object's light part, kept by slot (`lights.rs`).
     let super::lights::LightPart { light, shine: _ /* shine */ } =

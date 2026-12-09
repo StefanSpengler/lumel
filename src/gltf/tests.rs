@@ -272,7 +272,8 @@ fn notes_say_what_was_read_past() {
 #[test]
 fn mask_becomes_a_cutout_and_its_cutoff_must_be_a_share() {
     let base = r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}"#;
-    for (extra, want) in [("", 0.0), (r#","alphaMode":"MASK""#, 0.5), (r#","alphaMode":"MASK","alphaCutoff":0.3"#, 0.3)] {
+    for (extra, want) in [("", 0.0), (r#","alphaMode":"MASK""#, 0.5), (r#","alphaMode":"MASK","alphaCutoff":0.3"#, 0.3)]
+    {
         let mut w = textured_cube();
         w.materials[0] = format!("{base}{extra}}}");
         let model = read(&w.glb(), None).unwrap();

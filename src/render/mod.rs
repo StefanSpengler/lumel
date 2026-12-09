@@ -581,10 +581,12 @@ fn draw_view(
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
                             half::pack4(shading::shade4(&ctx, row, world, normal, &surf) * pre)
                         }),
-                        View::Normals | View::Roughness => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
-                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            gbuffer::surface_colors(view, normal, &surface::textured4(s, row, lanes, false))
-                        }),
+                        View::Normals | View::Roughness => {
+                            raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
+                                let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                                gbuffer::surface_colors(view, normal, &surface::textured4(s, row, lanes, false))
+                            })
+                        }
                         View::Motion => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
                             lanes.map(|l| gbuffer::motion_color(&cameras, (width, height), l.world, l.normal) as u64)
                         }),

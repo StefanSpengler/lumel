@@ -117,7 +117,8 @@ pub struct RayShadows {
 
 impl RayShadows {
     fn new(device: &Device) -> Result<RayShadows, String> {
-        let srv = |base_register, count, offset| DescriptorRange { kind: RANGE_SRV, count, base_register, space: 0, offset };
+        let srv =
+            |base_register, count, offset| DescriptorRange { kind: RANGE_SRV, count, base_register, space: 0, offset };
         let ranges = [
             srv(1, 1, 0),
             DescriptorRange { kind: RANGE_UAV, count: 1, base_register: 0, space: 0, offset: 1 },

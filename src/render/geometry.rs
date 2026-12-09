@@ -237,9 +237,9 @@ impl TriangleList {
     /// [`TriangleList::in_band`] for a depth-only list: each triangle, and
     /// its corners for the alpha test if its part holds a cutout caster.
     pub fn in_band_depth(&self, y0: usize) -> impl Iterator<Item = (&DepthTriangle, Option<&CutCorners>)> {
-        self.parts[..self.used].iter().flat_map(move |p| {
-            p.bins.of_row(y0).iter().map(move |&i| (&p.depth[i as usize], p.cuts.get(i as usize)))
-        })
+        self.parts[..self.used]
+            .iter()
+            .flat_map(move |p| p.bins.of_row(y0).iter().map(move |&i| (&p.depth[i as usize], p.cuts.get(i as usize))))
     }
 
     /// The triangles that may reach the band starting at row `y0`, in draw

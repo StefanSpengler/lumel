@@ -86,8 +86,15 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
         let (m, f) = (&object.material, object.material.finish());
         let numbers = [object.position, object.rotation, object.scale, object.spin, m.color, f.emissive];
         let finite = |v: &Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
-        let finish =
-            [f.metallic, f.roughness, f.reflectance, f.emissive_brightness, f.normal_scale, f.occlusion_strength, f.cutout];
+        let finish = [
+            f.metallic,
+            f.roughness,
+            f.reflectance,
+            f.emissive_brightness,
+            f.normal_scale,
+            f.occlusion_strength,
+            f.cutout,
+        ];
         if !numbers.iter().all(finite)
             || !finish.iter().all(|v| v.is_finite())
             || !mesh.vertices.iter().all(|v| finite(&v.pos) && finite(&v.normal))

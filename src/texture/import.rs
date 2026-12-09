@@ -328,8 +328,7 @@ fn encode(level: &Linear, alpha_scale: f32) -> Mip {
     let tables = tables();
     let to_srgb = |v: f32| tables.to_srgb(v);
     let alpha = |a: f32| ((a * alpha_scale).min(1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    let texels =
-        level.texels.iter().map(|t| [to_srgb(t[0]), to_srgb(t[1]), to_srgb(t[2]), alpha(t[3])]).collect();
+    let texels = level.texels.iter().map(|t| [to_srgb(t[0]), to_srgb(t[1]), to_srgb(t[2]), alpha(t[3])]).collect();
     Mip { width: level.width as u32, height: level.height as u32, texels }
 }
 
@@ -514,7 +513,11 @@ mod tests {
         assert!((goal - 0.3).abs() < 0.03, "{goal}");
         // Alpha averaged as it is (no scale): the leaves thin out level by level.
         let mut plain = Vec::new();
-        let mut level = Linear { width: 64, height: 64, texels: texels.iter().map(|t| [0.0, 0.0, 0.0, t[3] as f32 / 255.0]).collect() };
+        let mut level = Linear {
+            width: 64,
+            height: 64,
+            texels: texels.iter().map(|t| [0.0, 0.0, 0.0, t[3] as f32 / 255.0]).collect(),
+        };
         for _ in 1..=3 {
             let source = &level;
             level = shrink(level.width, level.height, |x, y| source.texels[y * source.width + x]);

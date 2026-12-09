@@ -94,7 +94,8 @@ impl D3d12Renderer {
                     read: true,
                     write: false,
                 };
-                let fresh = Typed::new(&self.device, (&mut self.states, &mut self.descriptors), shape, STATE_COPY_DEST)?;
+                let fresh =
+                    Typed::new(&self.device, (&mut self.states, &mut self.descriptors), shape, STATE_COPY_DEST)?;
                 let bytes = super::as_bytes(&data);
                 let staging = upload_buffer(&self.device, bytes)?;
                 self.frames.list.copy_buffer(self.states.get(fresh.id), 0, &staging, 0, bytes.len() as u64);
