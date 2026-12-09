@@ -1,0 +1,364 @@
+//! Leak checks, in verify: every heap block and byte this process holds is
+//! counted (this binary's own allocator, so normal builds pay nothing), and
+//! each cycle below runs a few times to warm its caches, then many more
+//! times; the heap after the last run must be no bigger than after warm-up.
+//! A cache may fill once; anything that grows with each run is a leak. The
+//! graphics card's part (`leaks/gpu.rs`) also counts the COM references the
+//! engine holds (`sys::com::held`), which must come back to where they were.
+//! `cargo test --release --test leaks` (a name after it runs only the
+//! checks whose names contain it).
+//!
+//! # How to add a cycle (every lane, for what it builds)
+//!
+//! Write a function in `leaks/cycles.rs` that does one whole round of the
+//! thing through the public API: load it and drop it, open and close it, make
+//! and destroy, or N steps of a world that keeps running across rounds (keep
+//! the world in the closure, so growth inside a long run shows). Add a
+//! [`Check`] for it to the list in `main`. Where something grows on purpose
+//! up to a bound, use `bounded` with that bound and say why in a comment.
+
+#[path = "leaks/cycles.rs"]
+mod cycles;
+#[cfg(windows)]
+#[path = "leaks/gpu.rs"]
+mod gpu;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering::Relaxed};
+
+/// The system allocator, counting live bytes and blocks, and every call.
+struct Counting;
+
+static BYTES: AtomicIsize = AtomicIsize::new(0);
+static BLOCKS: AtomicIsize = AtomicIsize::new(0);
+static CALLS: AtomicU64 = AtomicU64::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc(layout);
+        if !p.is_null() {
+            counted(layout.size() as isize, 1);
+            trace::made(p, layout.size());
+        }
+        p
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc_zeroed(layout);
+        if !p.is_null() {
+            counted(layout.size() as isize, 1);
+            trace::made(p, layout.size());
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        System.dealloc(p, layout);
+        BYTES.fetch_sub(layout.size() as isize, Relaxed);
+        BLOCKS.fetch_sub(1, Relaxed);
+        trace::freed(p);
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let q = System.realloc(p, layout, size);
+        if !q.is_null() {
+            counted(size as isize - layout.size() as isize, 0);
+            trace::freed(p);
+            trace::made(q, size);
+        }
+        q
+    }
+}
+
+fn counted(bytes: isize, blocks: isize) {
+    BYTES.fetch_add(bytes, Relaxed);
+    BLOCKS.fetch_add(blocks, Relaxed);
+    CALLS.fetch_add(1, Relaxed);
+}
+
+/// `LEAKS_TRACE=1`: where each block still alive after a check's runs was
+/// made (the release build's call stack, one line per frame of ours).
+mod trace {
+    use std::backtrace::Backtrace;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::sync::Mutex;
+
+    pub static ON: AtomicBool = AtomicBool::new(false);
+    static MADE: Mutex<Option<HashMap<usize, (usize, Backtrace)>>> = Mutex::new(None);
+
+    thread_local! {
+        /// Inside the tracer itself: its own blocks are not traced.
+        static BUSY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn quietly(f: impl FnOnce()) {
+        if ON.load(Relaxed) && !BUSY.with(|b| b.replace(true)) {
+            f();
+            BUSY.with(|b| b.set(false));
+        }
+    }
+
+    pub fn made(p: *mut u8, size: usize) {
+        quietly(|| {
+            let trace = Backtrace::force_capture();
+            MADE.lock().unwrap().get_or_insert_with(HashMap::new).insert(p as usize, (size, trace));
+        });
+    }
+
+    pub fn freed(p: *mut u8) {
+        quietly(|| {
+            if let Some(m) = MADE.lock().unwrap().as_mut() {
+                m.remove(&(p as usize));
+            }
+        });
+    }
+
+    pub fn start() {
+        *MADE.lock().unwrap() = Some(HashMap::new());
+        ON.store(true, Relaxed);
+    }
+
+    /// Stops and prints the blocks made since [`start`] that are still alive.
+    pub fn report() {
+        ON.store(false, Relaxed);
+        let Some(made) = MADE.lock().unwrap().take() else { return };
+        for (size, trace) in made.values() {
+            let text = trace.to_string();
+            let ours: Vec<&str> = text.lines().filter(|l| l.contains("lumel::") || l.contains("leaks::")).collect();
+            println!("  alive: {size} bytes from\n    {}", ours.join("\n    "));
+        }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// Live heap: (bytes, blocks).
+pub fn live() -> (isize, isize) {
+    (BYTES.load(Relaxed), BLOCKS.load(Relaxed))
+}
+
+/// Allocation calls so far (alloc, zeroed and realloc).
+pub fn calls() -> u64 {
+    CALLS.load(Relaxed)
+}
+
+/// Rounds after warm-up unless a check says (`rounds`).
+const ROUNDS: usize = 50;
+/// Heap bytes that may come between the middle round and the last: none
+/// in a block of its own (blocks may not grow at all), only a buffer that
+/// grew in place. A planted leak of one 48-byte block a round fails (`main`).
+const SLACK: isize = 256;
+/// Commit that may come and go between the middle and the last round: the
+/// Windows heap keeps freed pages a while. A planted 1 MB a round fails.
+const COMMIT_SLACK: isize = 8 << 20;
+/// Handles that may come and go: Windows' own worker threads start and end
+/// (seen: up to 8). A planted handle a round fails; checks judged on handles
+/// run at least 20 rounds, so one leaked a round shows as 10 or more.
+const HANDLE_SLACK: isize = 8;
+
+/// What the process holds at one moment: heap bytes and blocks (this
+/// binary's allocator), private bytes and kernel handles (Windows).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Held {
+    pub bytes: isize,
+    pub blocks: isize,
+    pub private: isize,
+    pub handles: isize,
+}
+
+impl Held {
+    pub fn now() -> Held {
+        let (bytes, blocks) = live();
+        #[cfg(windows)]
+        if let Some(m) = lumel::sys::memory::now() {
+            return Held { bytes, blocks, private: m.private_bytes as isize, handles: m.handles as isize };
+        }
+        Held { bytes, blocks, ..Held::default() }
+    }
+
+    fn minus(self, o: Held) -> Held {
+        Held {
+            bytes: self.bytes - o.bytes,
+            blocks: self.blocks - o.blocks,
+            private: self.private - o.private,
+            handles: self.handles - o.handles,
+        }
+    }
+}
+
+/// One leak check: `cycle` runs `warm` times, then `rounds` times more; what
+/// the process holds after the last round must be no more than after the
+/// middle one (comparing rounds far apart: a buffer that doubles makes a step
+/// now and then, and a cache that fills in the first half is let be).
+pub struct Check {
+    pub name: &'static str,
+    pub warm: usize,
+    pub rounds: usize,
+    /// Bytes a cache may still gain in the second half, by design (see `bounded`).
+    pub allow: isize,
+    /// A leak found and handed to the lane that owns the code (who, where,
+    /// the fix): reported, not failed, until fixed; then it fails until this
+    /// mark goes, so the check guards the fix from then on.
+    pub known: Option<&'static str>,
+    /// Private bytes and handles are the graphics driver's to keep (a card's
+    /// driver pools freed memory and keeps two handles per device made):
+    /// shown, not judged. On WARP they are judged (`leaks/gpu.rs`).
+    pub driver: bool,
+    pub cycle: Box<dyn FnMut()>,
+}
+
+impl Check {
+    /// 3 warm-up rounds, then [`ROUNDS`].
+    pub fn new(name: &'static str, cycle: impl FnMut() + 'static) -> Check {
+        Check { name, warm: 3, rounds: ROUNDS, allow: 0, known: None, driver: false, cycle: Box::new(cycle) }
+    }
+
+    /// See [`Check::driver`].
+    pub fn driver(self, driver: bool) -> Check {
+        Check { driver, ..self }
+    }
+
+    /// Fewer rounds for a slow cycle (a scene load takes a fifth of a second).
+    pub fn rounds(self, warm: usize, rounds: usize) -> Check {
+        Check { warm, rounds, ..self }
+    }
+
+    /// See [`Check::known`].
+    pub fn known(self, owner: &'static str) -> Check {
+        Check { known: Some(owner), ..self }
+    }
+
+    /// A cache that grows on purpose up to `bytes`, then stops: it may gain
+    /// that much in the second half, never more.
+    pub fn bounded(self, bytes: isize) -> Check {
+        Check { allow: bytes, ..self }
+    }
+
+    /// What the process gained from the middle round to the last.
+    fn growth(&mut self) -> Held {
+        // `LEAKS_ROUNDS=200`: more rounds, to see whether a growth levels off.
+        if let Some(n) = std::env::var("LEAKS_ROUNDS").ok().and_then(|n| n.parse().ok()) {
+            self.rounds = n;
+        }
+        for _ in 0..self.warm + self.rounds / 2 {
+            (self.cycle)();
+        }
+        let tracing = std::env::var_os("LEAKS_TRACE").is_some();
+        if tracing {
+            trace::start();
+        }
+        let middle = Held::now();
+        for _ in self.rounds / 2..self.rounds {
+            (self.cycle)();
+        }
+        let last = Held::now();
+        if tracing {
+            trace::report();
+        }
+        last.minus(middle)
+    }
+
+    /// Whether `g` (from [`Check::growth`]) is more than the check allows.
+    fn leaked(&self, g: Held) -> bool {
+        // A bounded cache may also hold more blocks; anything else may not.
+        let heap = g.bytes > self.allow + SLACK || (self.allow == 0 && g.blocks > 0);
+        heap || !self.driver && (g.handles > HANDLE_SLACK || g.private > self.allow + COMMIT_SLACK)
+    }
+}
+
+fn gpu_checks() -> Vec<Check> {
+    #[cfg(windows)]
+    return gpu::checks();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Leaks planted on purpose: the checks must catch each, or they can't be trusted.
+fn planted() -> Vec<Check> {
+    vec![
+        Check::new("planted: one 48-byte block a round", || {
+            Box::leak(Box::new([0u8; 48]));
+        }),
+        Check::new("planted: 1 MB a round, touched", || {
+            Box::leak(vec![1u8; 1 << 20].into_boxed_slice());
+        }),
+        #[cfg(windows)]
+        Check::new("planted: a file handle a round", || {
+            // No heap at all, only a handle: only the handle count can see it.
+            std::mem::forget(std::fs::File::open("Cargo.toml").unwrap());
+        }),
+    ]
+}
+
+fn main() {
+    let only: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
+    let wanted = |name: &str| only.is_empty() || only.iter().any(|o| name.contains(o.as_str()));
+    let mut failed = Vec::new();
+    for mut check in planted() {
+        let g = check.growth();
+        let caught = check.leaked(g);
+        println!("leaks: {:<44} {}", check.name, if caught { "caught" } else { "MISSED" });
+        if !caught {
+            failed.push(check.name);
+        }
+    }
+    // The card's checks are made after the rest ran: a driver's own threads
+    // (and their handles) start with its first device.
+    let lists: [fn() -> Vec<Check>; 2] = [cycles::checks, gpu_checks];
+    for mut check in lists.into_iter().flat_map(|list| list()).filter(|c| wanted(c.name)) {
+        let start = std::time::Instant::now();
+        let g = check.growth();
+        let leaked = check.leaked(g);
+        let verdict = match (leaked, check.known) {
+            (false, None) => "ok",
+            (true, None) => "LEAK",
+            (true, Some(_)) => "KNOWN",
+            (false, Some(_)) => "FIXED",
+        };
+        println!(
+            "leaks: {:<44} {verdict:<5} {:>+9} B {:>+5} blocks {:>+6} KB commit {:>+3} handles, rounds {}-{} ({:.1} s)",
+            check.name,
+            g.bytes,
+            g.blocks,
+            g.private / 1024,
+            g.handles,
+            check.rounds / 2,
+            check.rounds,
+            start.elapsed().as_secs_f64()
+        );
+        match (leaked, check.known) {
+            (true, Some(owner)) => println!("       owned by {owner}"),
+            (false, Some(_)) => println!("       no longer grows: remove its known(...) mark"),
+            _ => {}
+        }
+        if leaked != check.known.is_some() {
+            failed.push(check.name);
+        }
+    }
+    for (name, result) in cycles::pinned().into_iter().filter(|(n, _)| wanted(n)) {
+        match result {
+            Ok(line) => println!("leaks: {name:<44} ok   {line}"),
+            Err(line) => {
+                println!("leaks: {name:<44} FAIL {line}");
+                failed.push(name);
+            }
+        }
+    }
+    #[cfg(windows)]
+    for (name, result) in gpu::held_checks().into_iter().filter(|(n, _)| wanted(n)) {
+        match result {
+            Ok(line) => println!("leaks: {name:<44} ok   {line}"),
+            Err(line) => {
+                println!("leaks: {name:<44} FAIL {line}");
+                failed.push(name);
+            }
+        }
+    }
+    if !failed.is_empty() {
+        eprintln!("leaks: {} check(s) grew: {}", failed.len(), failed.join(", "));
+        std::process::exit(1);
+    }
+}

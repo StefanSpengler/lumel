@@ -16,3 +16,9 @@ categories = ["graphics", "rendering"]
 
 [profile.dev]
 opt-level = 1
+
+# Its own allocator counts the heap, and one main runs the checks in turn
+# with no other test threads allocating meanwhile (tests/leaks.rs).
+[[test]]
+name = "leaks"
+harness = false
