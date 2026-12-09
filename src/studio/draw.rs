@@ -1,10 +1,12 @@
 //! One studio frame: the scene drawn into the view panel's box (`view on`)
-//! by either renderer, then the studio's UI over the whole picture. The
+//! by any renderer (the processor, Direct3D 11 or 12), then the studio's UI over the whole picture. The
 //! window, `shot --edit`, run files and `bench --edit` all draw through here.
 
 use super::{look, Studio};
 #[cfg(windows)]
-use lumel::gpu::GpuRenderer;
+use lumel::gpu12::Card;
+#[cfg(windows)]
+use lumel::render::RenderSettings;
 use lumel::render::{FrameStats, Pane, Renderer};
 use lumel::text::Glyphs;
 
@@ -33,8 +35,8 @@ impl Studio {
 
     /// Draws the separate play window's picture on the graphics card.
     #[cfg(windows)]
-    pub fn draw_game_gpu(&self, gpu: &mut GpuRenderer) -> Result<FrameStats, String> {
-        gpu.settings.view = self.settings.view;
+    pub fn draw_game_gpu(&self, gpu: &mut (impl Card + ?Sized)) -> Result<FrameStats, String> {
+        gpu.set_settings(RenderSettings { view: self.settings.view, ..*gpu.settings() });
         gpu.render_panes(self.game.scene(), &self.game_panes(), self.time())
     }
 
@@ -59,8 +61,8 @@ impl Studio {
 
     /// Draws the frame on the graphics card.
     #[cfg(windows)]
-    pub fn draw_gpu(&self, gpu: &mut GpuRenderer, glyphs: &mut Glyphs) -> Result<FrameStats, String> {
-        gpu.settings.view = self.settings.view;
+    pub fn draw_gpu(&self, gpu: &mut (impl Card + ?Sized), glyphs: &mut Glyphs) -> Result<FrameStats, String> {
+        gpu.set_settings(RenderSettings { view: self.settings.view, ..*gpu.settings() });
         let stats = gpu.render_panes(self.game.scene(), &self.panes(), self.time())?;
         gpu.draw_ui(&self.ui_frame(), glyphs)?;
         Ok(stats)

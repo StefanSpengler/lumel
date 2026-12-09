@@ -43,9 +43,8 @@ pub fn shot(scene: &str, path: &str, cli: &Cli) -> Result<(), String> {
     match cli.backend() {
         #[cfg(windows)]
         Backend::Gpu { software } => {
-            let options = lumel::gpu::GpuOptions { software, debug: false };
-            let mut gpu = lumel::gpu::GpuRenderer::headless(w, h, settings(cli), options)?;
-            s.draw_gpu(&mut gpu, &mut glyphs)?;
+            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (w, h), settings(cli), software)?;
+            s.draw_gpu(&mut *gpu, &mut glyphs)?;
             gpu.finish()?;
             lumel::png::save(path, w, h, &gpu.pixels()?)?;
         }
@@ -74,16 +73,15 @@ pub fn bench(scene: &str, cli: &Cli) -> Result<(), String> {
         #[cfg(windows)]
         Backend::Gpu { software } => {
             backend = "gpu";
-            let options = lumel::gpu::GpuOptions { software, debug: false };
-            let mut gpu = lumel::gpu::GpuRenderer::headless(w, h, settings(cli), options)?;
-            s.draw_gpu(&mut gpu, &mut glyphs)?;
+            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (w, h), settings(cli), software)?;
+            s.draw_gpu(&mut *gpu, &mut glyphs)?;
             gpu.finish()?;
             (step_ms, start) = (0.0, Instant::now());
             for _ in 0..frames {
                 let t = Instant::now();
                 s.step(&Input::default());
                 step_ms += t.elapsed().as_secs_f64() * 1000.0;
-                s.draw_gpu(&mut gpu, &mut glyphs)?;
+                s.draw_gpu(&mut *gpu, &mut glyphs)?;
             }
             gpu.finish()?;
         }

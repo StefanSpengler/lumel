@@ -420,9 +420,8 @@ fn studio_run(script: &str, cli: &Cli) -> Result<(), Failure> {
     let passed = match cli.backend() {
         #[cfg(windows)]
         cli::Backend::Gpu { software } => {
-            let options = lumel::gpu::GpuOptions { software, debug: false };
-            let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
-            studio::run::run(script, studio::run::Painter::Gpu(&mut gpu))?
+            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (cli.width, cli.height), settings, software)?;
+            studio::run::run(script, studio::run::Painter::Gpu(&mut *gpu))?
         }
         _ => studio::run::run(script, studio::run::Painter::Cpu(settings))?,
     };

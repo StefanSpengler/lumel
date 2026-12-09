@@ -1,4 +1,5 @@
-//! `lumel edit`: the studio in its own window, drawn on the graphics card.
+//! `lumel edit`: the studio in its own window, drawn on the graphics card
+//! (through Direct3D 11, or 12 with `--d3d12`; its play window too).
 //! Window messages become one [`Input`] per fixed step (60 a second, the
 //! same steps a run file makes); each frame draws the studio once. With no
 //! scene named it opens the last one with its view camera and panel sizes
@@ -11,16 +12,22 @@
 use super::input::{self, Input, Key};
 use super::prefs::Prefs;
 use super::Studio;
-use crate::cli::Cli;
+use crate::cli::{Backend, Cli};
 use crate::os_window::{Event, Window};
 use lumel::control::STEP;
 use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::{D3d12Renderer, WindowCard};
+use lumel::render::RenderSettings;
 use lumel::sys::win32::vk;
 use std::time::Instant;
 
+/// Makes a window's renderer: for the window, at its size, with these settings.
+/// The window must outlive it.
+type Make<'a, G> = &'a dyn Fn(*mut std::ffi::c_void, (usize, usize), RenderSettings) -> Result<G, String>;
+
 /// The separate play window: its renderer first, so it drops before the window.
-struct GameWindow {
-    gpu: GpuRenderer,
+struct GameWindow<G> {
+    gpu: G,
     window: Window,
     /// Fly keys held, the right button down, mouse counts since the last step.
     held: u8,
@@ -28,13 +35,13 @@ struct GameWindow {
     look: [i32; 2],
 }
 
-impl GameWindow {
-    fn open(studio: &Studio, options: GpuOptions) -> Result<GameWindow, String> {
+impl<G: WindowCard> GameWindow<G> {
+    fn open(studio: &Studio, make: Make<G>) -> Result<GameWindow<G>, String> {
         let (w, h) = super::run::GAME_WINDOW;
         let window = Window::open(&format!("{} - Lumel game", studio.doc.path), w, h)?;
         let (w, h) = window.size();
-        // SAFETY: `window` outlives `gpu`: the struct drops `gpu` first.
-        let gpu = unsafe { GpuRenderer::for_window(window.hwnd(), w.max(1), h.max(1), studio.settings, options)? };
+        // `window` outlives `gpu`: the struct drops `gpu` first.
+        let gpu = make(window.hwnd(), (w.max(1), h.max(1)), studio.settings)?;
         Ok(GameWindow { gpu, window, held: 0, right: false, look: [0, 0] })
     }
 
@@ -133,14 +140,28 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
         prefs.camera = None;
     }
     let window = Window::open(&format!("{scene} - Lumel studio"), cli.width.max(1600), cli.height.max(900))?;
-    let (mut width, mut height) = window.size();
+    let (width, height) = window.size();
     let mut studio = Studio::open(&scene, super::UI_FILE, (width.max(1), height.max(1)), prefs)?;
     studio.state.dpi = window.dpi().clamp(48, 480);
-    let options = GpuOptions { software: false, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
-    // SAFETY: `window` outlives `gpu`: `gpu` is declared later, so it drops first.
-    let mut gpu =
-        unsafe { GpuRenderer::for_window(window.hwnd(), width.max(1), height.max(1), studio.settings, options)? };
-    let mut game_window: Option<GameWindow> = None;
+    let software = matches!(cli.backend(), Backend::Gpu { software: true });
+    let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
+    // SAFETY (both): `run_on` drops every renderer it makes before its window.
+    match cli.d3d12 {
+        true => run_on(window, studio, &|hwnd, (w, h), settings| unsafe {
+            D3d12Renderer::for_window(hwnd, w, h, settings, software)
+        }),
+        false => run_on(window, studio, &|hwnd, (w, h), settings| unsafe {
+            GpuRenderer::for_window(hwnd, w, h, settings, GpuOptions { software, debug })
+        }),
+    }
+}
+
+/// The studio's whole run in `window`, on renderers `make` makes (one for the window, one per play window).
+fn run_on<G: WindowCard>(window: Window, mut studio: Studio, make: Make<G>) -> Result<(), String> {
+    let (mut width, mut height) = window.size();
+    // `window` outlives `gpu`: `gpu` is declared later, so it drops first.
+    let mut gpu = make(window.hwnd(), (width.max(1), height.max(1)), studio.settings)?;
+    let mut game_window: Option<GameWindow<G>> = None;
     let mut glyphs = lumel::text::Glyphs::default();
     let mut pending = Input::default();
     let (mut held, mut right, mut high_unit) = (0u8, false, None::<u16>);
@@ -210,7 +231,7 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
         }
         // The separate play window opens with Play and closes with Stop.
         match (&mut game_window, studio.separate()) {
-            (None, true) => match GameWindow::open(&studio, options) {
+            (None, true) => match GameWindow::open(&studio, make) {
                 Ok(g) => game_window = Some(g),
                 Err(e) => {
                     studio.say("error", format!("the game's window: {e}"));

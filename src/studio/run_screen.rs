@@ -10,7 +10,7 @@ pub const GAME_WINDOW: (usize, usize) = (1280, 720);
 pub enum Painter<'a> {
     Cpu(lumel::render::RenderSettings),
     #[cfg(windows)]
-    Gpu(&'a mut lumel::gpu::GpuRenderer),
+    Gpu(&'a mut dyn lumel::gpu12::Card),
     #[cfg(not(windows))]
     None(std::marker::PhantomData<&'a ()>),
 }
@@ -55,8 +55,8 @@ pub(super) fn shoot(s: &Studio, painter: &mut Painter, file: &str, game: bool) -
         Painter::Gpu(gpu) => {
             gpu.resize(w, h)?;
             match game {
-                true => _ = s.draw_game_gpu(gpu)?,
-                false => _ = s.draw_gpu(gpu, &mut glyphs)?,
+                true => _ = s.draw_game_gpu(&mut **gpu)?,
+                false => _ = s.draw_gpu(&mut **gpu, &mut glyphs)?,
             }
             gpu.finish()?;
             lumel::png::save(file, w, h, &gpu.pixels()?)

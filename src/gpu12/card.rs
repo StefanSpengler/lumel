@@ -1,4 +1,4 @@
-//! What the headless commands (`shot`, `bench`) need from a graphics card
+//! What the headless commands (`shot`, `bench`, `play`, the studio's) need from a graphics card
 //! renderer, so the same code drives Direct3D 11 ([`GpuRenderer`]) and
 //! Direct3D 12 ([`D3d12Renderer`]). A thin list of the calls both already
 //! have, not a layer over them.
@@ -17,6 +17,7 @@ pub trait Card {
     fn height(&self) -> usize;
     fn adapter(&self) -> &str;
     fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String>;
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String>;
     fn draw_ui(&mut self, frame: &Frame, glyphs: &mut Glyphs) -> Result<(), String>;
     fn draw_text(&mut self, glyphs: &mut Glyphs, items: &[TextDraw]) -> Result<(), String>;
     fn finish(&mut self) -> Result<Option<PassTimes>, String>;
@@ -65,6 +66,9 @@ macro_rules! card {
             }
             fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
                 <$t>::render_panes(self, scene, panes, time)
+            }
+            fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+                <$t>::resize(self, width, height)
             }
             fn draw_ui(&mut self, frame: &Frame, glyphs: &mut Glyphs) -> Result<(), String> {
                 <$t>::draw_ui(self, frame, glyphs)
@@ -123,7 +127,6 @@ pub trait WindowCard: Card {
     fn present(&mut self, vsync: bool) -> Result<bool, String>;
     fn present_count(&self) -> Option<u32>;
     fn last_shown(&self) -> Option<(u32, i64)>;
-    fn resize(&mut self, width: usize, height: usize) -> Result<(), String>;
     fn times(&self) -> Option<PassTimes>;
     /// Shows a picture drawn on the processor (`--cpu`).
     fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String>;
@@ -155,9 +158,6 @@ macro_rules! window_card {
         }
         fn last_shown(&self) -> Option<(u32, i64)> {
             <$t>::last_shown(self)
-        }
-        fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
-            <$t>::resize(self, width, height)
         }
         fn times(&self) -> Option<PassTimes> {
             <$t>::times(self)
