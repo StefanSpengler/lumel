@@ -92,6 +92,29 @@ impl Context {
         unsafe { com_call!(self.0, 20, fn(u32, u32, u32, i32, u32) -> (), count, instances, 0, 0, start_instance) }
     }
 
+    /// `DrawIndexedInstanced` with its five numbers read on the card from
+    /// `args` at byte `offset` (index count, instances, first index, base vertex, first instance).
+    pub fn draw_indexed_instanced_indirect(&self, args: &Buffer, offset: u32) {
+        unsafe { com_call!(self.0, 39, fn(*mut c_void, u32) -> (), args.0.as_raw(), offset) }
+    }
+
+    /// Leaves vertex buffer `slot` empty (before the buffer is written as an unordered view).
+    pub fn unbind_vertex_buffer(&self, slot: u32) {
+        let (b, zero) = (null_mut::<c_void>(), 0u32);
+        unsafe {
+            com_call!(
+                self.0,
+                18,
+                fn(u32, u32, *const *mut c_void, *const u32, *const u32) -> (),
+                slot,
+                1,
+                &b,
+                &zero,
+                &zero
+            )
+        }
+    }
+
     pub fn draw(&self, count: u32, start: u32) {
         unsafe { com_call!(self.0, 13, fn(u32, u32) -> (), count, start) }
     }

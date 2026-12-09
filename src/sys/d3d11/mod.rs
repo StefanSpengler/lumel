@@ -56,6 +56,8 @@ pub const BIND_SHADER_RESOURCE: u32 = 0x8;
 pub const BIND_RENDER_TARGET: u32 = 0x20;
 pub const BIND_DEPTH_STENCIL: u32 = 0x40;
 pub const BIND_UNORDERED_ACCESS: u32 = 0x80;
+/// `D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS`: a buffer of indirect draw arguments.
+pub const MISC_DRAWINDIRECT_ARGS: u32 = 0x10;
 
 pub const CPU_ACCESS_WRITE: u32 = 0x10000;
 pub const CPU_ACCESS_READ: u32 = 0x20000;

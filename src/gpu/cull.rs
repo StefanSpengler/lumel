@@ -35,6 +35,11 @@ impl Frustum {
         Frustum { planes }
     }
 
+    /// The six unit planes, inside where `n . p + d >= 0` (for culling on the card).
+    pub fn planes(&self) -> &[[f32; 4]; 6] {
+        &self.planes
+    }
+
     /// False only when the sphere lies wholly outside the volume.
     pub fn touches(&self, center: Vec3, radius: f32) -> bool {
         let r = radius + MARGIN + radius * MARGIN;

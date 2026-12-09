@@ -3,8 +3,9 @@
 //!
 //! One frame, in order. First the CPU culls: it picks the objects each pass
 //! can see, groups them by mesh and streams their numbers (`instances.rs`);
-//! their rows stay on the card (`objects.rs`). Then the GPU passes, one instanced draw per
-//! mesh and pass:
+//! their rows stay on the card (`objects.rs`). Big worlds in a lit view cull
+//! on the card instead, one indirect draw per mesh and pass (`culling.rs`).
+//! Then the GPU passes, one instanced draw per mesh and pass:
 //! 1. shadows: the depth of the casters in each of the sun's zones, a slice each (`sun_shadows.rs`)
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
 //!    RGBA16F light target, pre-exposed as on the CPU (`pre_exposure` in the
@@ -95,6 +96,8 @@
 //! - `pipeline.rs`: shader bytecode embedded from build.rs (SHADERS), input
 //!   layouts, fixed states, buffers
 //! - `cull.rs`: Frustum (sphere against view-volume planes), object_radius
+//! - `culling.rs`: culling on the card for big worlds: groups, `cs_cull_*` passes, indirect draw arguments
+//! - `instances_card.rs`: a frame culled on the card: the single draws the CPU still lists
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
 //! - `lights.rs`: ViewLights: the frame's point lights and spotlights, each
 //!   view's cluster lists (`render::clusters`) uploaded as typed buffers t21-t23
@@ -158,6 +161,7 @@ mod atmosphere;
 mod bloom;
 mod constants;
 mod cull;
+mod culling;
 mod foundations;
 mod gbuffer;
 mod instances;
@@ -481,6 +485,7 @@ impl GpuRenderer {
             spots: &spots,
             see: &self.see_order,
             lit: view == View::Lit,
+            outputs: gbuffer::wanted(view),
         };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
@@ -877,7 +882,17 @@ impl GpuRenderer {
             None => self.ctx.vertex_buffer(UV_SLOT, self.meshes.no_uvs.as_ref().expect("made by sync"), 0),
         }
         self.ctx.index_buffer(&mesh.indices, FORMAT_R32_UINT);
-        self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start);
+        match (batch.indirect, self.instances.culling.lists()) {
+            // Culled on the card: its numbers and counts are in the card's lists (`culling.rs`).
+            (Some(offset), Some((lists, args))) => {
+                self.ctx.vertex_buffer(INSTANCE_SLOT, lists, INSTANCE_STRIDE);
+                self.ctx.draw_indexed_instanced_indirect(args, offset);
+                if let Some(buffer) = self.instances.buffer() {
+                    self.ctx.vertex_buffer(INSTANCE_SLOT, buffer, INSTANCE_STRIDE);
+                }
+            }
+            _ => self.ctx.draw_indexed_instanced(mesh.index_count, batch.count, batch.start),
+        }
     }
 
     /// The tone map pass over `area` (x, y, width, height): the light target

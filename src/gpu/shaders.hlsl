@@ -52,8 +52,9 @@ struct Instance {
 
 Buffer<float4> object_rows : register(t96);  // gpu/objects.rs: every object's row
 
+// Each object's row is 11 float4s: its Instance, then its culling sphere (gpu/culling.rs).
 Instance instance_of(uint id) {
-    uint r = id * 9;
+    uint r = id * 11;
     Instance o;
     o.model0 = object_rows[r];
     o.model1 = object_rows[r + 1];
@@ -2339,7 +2340,7 @@ float4 ps_show_gbuffer(float4 pos : SV_Position) : SV_Target {
 }
 
 // ---- gpu/objects.rs: changed object rows written into place ----
-// Each pair is ten uint4s: the object's number (x), then its row's nine float4s.
+// Each pair is twelve uint4s: the object's number (x), then its row's eleven float4s.
 
 Buffer<uint4> object_patches : register(t97);
 RWBuffer<float4> object_rows_out : register(u4);
@@ -2354,9 +2355,9 @@ void cs_scatter(uint3 id : SV_DispatchThreadID) {
     if (id.x >= patch_count) {
         return;
     }
-    uint from = id.x * 10;
-    uint to = object_patches[from].x * 9;
-    for (uint k = 0; k < 9; k++) {
+    uint from = id.x * 12;
+    uint to = object_patches[from].x * 11;
+    for (uint k = 0; k < 11; k++) {
         object_rows_out[to + k] = asfloat(object_patches[from + 1 + k]);
     }
 }
@@ -2381,7 +2382,7 @@ void cs_spin(uint3 id : SV_DispatchThreadID) {
     }
     uint e = id.x * 5;
     float object = spin_list[e].x;
-    uint to = (uint)object * 9;
+    uint to = (uint)object * 11;
     float3 s = spin_list[e + 3].xyz;
     float3 p = spin_list[e + 4].xyz;
     precise float3 r = spin_list[e + 1].xyz + spin_list[e + 2].xyz * spin_time;
@@ -2398,4 +2399,205 @@ void cs_spin(uint3 id : SV_DispatchThreadID) {
     object_rows_out[to + 3] = float4(t0 / s, object);
     object_rows_out[to + 4] = float4(t1 / s, 0.0);
     object_rows_out[to + 5] = float4(t2 / s, 0.0);
+}
+
+// ---- gpu/culling.rs: culling on the card ----
+// The CPU's tests (cull.rs's Frustum, render/casters.rs's Zones::casts) on
+// every object's sphere (its row's last two float4s), in the CPU's group
+// order (`cull_sorted`): pass 0 is the scene, 1 to 4 the sun's zones. Each
+// pass's survivors are packed in that order by a prefix sum (cs_cull_mark,
+// cs_cull_blocks, cs_cull_write) and each group's draw arguments follow
+// (cs_cull_args), so the draws are DrawIndexedInstancedIndirect.
+
+#define CULL_PASSES 5
+#define CULL_GROUP 256
+#define ROW_FLOAT4S 11
+
+cbuffer Cull : register(b11) {
+    float4 cull_planes[6];     // the camera's view volume
+    float4 sun_rows[3];        // world to the sun's view, rows x, y, z
+    float4 sun_toward;         // xyz: towards the sun
+    float4 zone_box[4];        // map center x, y, half size, smallest caster
+    float4 zone_depth[4];      // grid bottom, top, depth; w: 1 if drawn this frame
+    float4 zone_slice[24];     // six planes per zone (casters.rs's Slice)
+    float4 zone_reach[4];      // the slice's lowest corner, pad; z: 1 for a slice that keeps all
+    uint cull_count;           // objects in cull_sorted
+    uint cull_blocks;          // CULL_GROUP-sized blocks over them
+    uint cull_groups;          // groups in cull_groups_table
+    uint cull_mode;            // bit 0: culling on, bit 1: a lit view; bits 16-31 hidden layers
+    uint cull_zones;           // zones planned (0 without sun shadows)
+    uint3 cull_pad;
+};
+
+Buffer<uint> cull_sorted : register(t99);
+Buffer<uint4> cull_groups_table : register(t100);   // start, end, index count, 0
+// Compute shaders get eight unordered views on feature level 11.0: these share u0-u4.
+RWBuffer<uint> cull_prefix : register(u0);          // per pass and object: survivors before it in its block
+RWBuffer<uint> cull_block_sums : register(u1);      // per pass and block, then the pass's total
+RWBuffer<uint> cull_lists : register(u2);           // per pass: the survivors' numbers, packed
+RWBuffer<uint> cull_args : register(u3);            // per pass and group: five whole numbers
+RWBuffer<uint> cull_bits : register(u4);            // per object: which passes keep it
+
+bool cull_touches(float3 c, float r) {
+    precise float m = r + 1e-3 + r * 1e-3;
+    for (uint i = 0; i < 6; i++) {
+        precise float d = dot(cull_planes[i].xyz, c) + cull_planes[i].w;
+        if (d < -m) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool zone_casts(uint z, float3 c, float r) {
+    if (2.0 * r < zone_box[z].w) {
+        return false;
+    }
+    if ((cull_mode & 1) == 0) {
+        return true; // culling off still leaves out the casters too small for a zone
+    }
+    precise float3 q = float3(dot(sun_rows[0].xyz, c) + sun_rows[0].w, dot(sun_rows[1].xyz, c) + sun_rows[1].w,
+        dot(sun_rows[2].xyz, c) + sun_rows[2].w);
+    precise float reach = zone_box[z].z + r * 1.001 + 1e-3;
+    precise float pad = r * 1.001 + 1e-3 + zone_depth[z].z * 1e-6;
+    if (abs(q.x - zone_box[z].x) > reach || abs(q.y - zone_box[z].y) > reach || q.z < zone_depth[z].x - pad
+        || q.z > zone_depth[z].y + pad) {
+        return false;
+    }
+    if (zone_reach[z].z > 0.5) {
+        return true;
+    }
+    precise float rr = (r + zone_reach[z].y) * (1.0 + 1e-3) + 1e-3;
+    precise float3 bottom = c - sun_toward.xyz * max(dot(c, sun_toward.xyz) - zone_reach[z].x, 0.0);
+    for (uint i = 0; i < 6; i++) {
+        float4 p = zone_slice[z * 6 + i];
+        precise float a = dot(p.xyz, c) + p.w;
+        precise float b = dot(p.xyz, bottom) + p.w;
+        if (max(a, b) < -rr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+groupshared uint cull_scan[CULL_PASSES][CULL_GROUP];
+
+[numthreads(CULL_GROUP, 1, 1)]
+void cs_cull_mark(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    uint k = id.x, t = local.x;
+    uint bits = 0;
+    if (k < cull_count) {
+        uint r = cull_sorted[k] * ROW_FLOAT4S;
+        float4 sphere = object_rows[r + 9];
+        float4 more = object_rows[r + 10];   // reach, caster, layers, see-through
+        uint layers = (uint)more.z;
+        bool lit = (cull_mode & 2) != 0;
+        bool alone = lit && more.w > 0.5;
+        bool hidden = (layers & (cull_mode >> 16)) != 0;
+        if (!alone && !hidden && ((cull_mode & 1) == 0 || cull_touches(sphere.xyz, sphere.w))) {
+            bits |= 1;
+        }
+        if (more.y > 0.5) {
+            for (uint z = 0; z < cull_zones; z++) {
+                if (zone_depth[z].w > 0.5 && zone_casts(z, sphere.xyz, more.x)) {
+                    bits |= 2u << z;
+                }
+            }
+        }
+        cull_bits[k] = bits;
+    }
+    [unroll] for (uint p = 0; p < CULL_PASSES; p++) {
+        cull_scan[p][t] = (bits >> p) & 1;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // Hillis-Steele: after the steps each holds the sum of itself and all before it.
+    for (uint step = 1; step < CULL_GROUP; step <<= 1) {
+        uint add[CULL_PASSES];
+        [unroll] for (uint p = 0; p < CULL_PASSES; p++) {
+            add[p] = t >= step ? cull_scan[p][t - step] : 0;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [unroll] for (uint q = 0; q < CULL_PASSES; q++) {
+            cull_scan[q][t] += add[q];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    [unroll] for (uint w = 0; w < CULL_PASSES; w++) {
+        if (k < cull_count) {
+            cull_prefix[w * cull_count + k] = cull_scan[w][t] - ((bits >> w) & 1);
+        }
+        if (t == CULL_GROUP - 1) {
+            cull_block_sums[w * (cull_blocks + 1) + group.x] = cull_scan[w][t];
+        }
+    }
+}
+
+groupshared uint cull_chunks[CULL_GROUP];
+
+// One group per pass: the blocks' totals become the survivors before each block, then the pass's total.
+[numthreads(CULL_GROUP, 1, 1)]
+void cs_cull_blocks(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    uint t = local.x, base = group.x * (cull_blocks + 1);
+    uint per = (cull_blocks + CULL_GROUP - 1) / CULL_GROUP;
+    uint from = min(t * per, cull_blocks), to = min(from + per, cull_blocks);
+    uint sum = 0;
+    for (uint b = from; b < to; b++) {
+        sum += cull_block_sums[base + b];
+    }
+    cull_chunks[t] = sum;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint step = 1; step < CULL_GROUP; step <<= 1) {
+        uint add = t >= step ? cull_chunks[t - step] : 0;
+        GroupMemoryBarrierWithGroupSync();
+        cull_chunks[t] += add;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint before = cull_chunks[t] - sum;
+    for (uint c = from; c < to; c++) {
+        uint n = cull_block_sums[base + c];
+        cull_block_sums[base + c] = before;
+        before += n;
+    }
+    if (t == CULL_GROUP - 1) {
+        cull_block_sums[base + cull_blocks] = cull_chunks[t];
+    }
+}
+
+[numthreads(CULL_GROUP, 1, 1)]
+void cs_cull_write(uint3 id : SV_DispatchThreadID) {
+    uint k = id.x;
+    if (k >= cull_count) {
+        return;
+    }
+    uint bits = cull_bits[k], object = cull_sorted[k], block = k / CULL_GROUP;
+    for (uint p = 0; p < CULL_PASSES; p++) {
+        if ((bits >> p) & 1) {
+            uint at = cull_block_sums[p * (cull_blocks + 1) + block] + cull_prefix[p * cull_count + k];
+            cull_lists[p * cull_count + at] = object;
+        }
+    }
+}
+
+// Survivors of pass p before sorted place k.
+uint cull_before(uint p, uint k) {
+    if (k >= cull_count) {
+        return cull_block_sums[p * (cull_blocks + 1) + cull_blocks];
+    }
+    return cull_block_sums[p * (cull_blocks + 1) + k / CULL_GROUP] + cull_prefix[p * cull_count + k];
+}
+
+[numthreads(64, 1, 1)]
+void cs_cull_args(uint3 id : SV_DispatchThreadID) {
+    uint i = id.x;
+    if (i >= CULL_PASSES * cull_groups) {
+        return;
+    }
+    uint p = i / cull_groups;
+    uint4 g = cull_groups_table[i % cull_groups];
+    uint first = cull_before(p, g.x);
+    cull_args[i * 5] = g.z;
+    cull_args[i * 5 + 1] = cull_before(p, g.y) - first;
+    cull_args[i * 5 + 2] = 0;
+    cull_args[i * 5 + 3] = 0;
+    cull_args[i * 5 + 4] = p * cull_count + first;
 }

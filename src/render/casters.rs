@@ -99,6 +99,12 @@ impl Slice {
         Slice { planes, lowest, pad }
     }
 
+    /// Its planes, its lowest corner along the sun and its pad: what
+    /// [`Slice::reaches`] tests, for the card's copy of it (`gpu/culling.rs`).
+    pub fn parts(&self) -> (&[[f32; 4]; 6], f32, f32) {
+        (&self.planes, self.lowest, self.pad)
+    }
+
     /// Whether a caster inside the sphere (`center`, `radius`) can change a
     /// lookup of a point in the slice, the sun in unit direction `sun`.
     pub fn reaches(&self, sun: Vec3, center: Vec3, radius: f32) -> bool {

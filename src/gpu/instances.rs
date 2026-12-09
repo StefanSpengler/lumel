@@ -21,6 +21,7 @@
 
 use super::constants::Slot;
 use super::cull::{object_radius, Frustum};
+use super::culling::{self, Culling};
 use super::meshes::Meshes;
 use super::objects::Objects;
 use crate::math::Vec3;
@@ -42,6 +43,9 @@ pub struct Batch {
     /// They show images (or the missing checker): the scene pass draws them
     /// with the textured shaders. Always false in the shadow pass.
     pub textured: bool,
+    /// Culled on the card (`culling.rs`): its draw arguments' byte offset,
+    /// its instances in the card's lists (`start` and `count` unused).
+    pub indirect: Option<u32>,
 }
 
 /// One see-through object's draw (`render::translucent`): its one instance,
@@ -91,6 +95,9 @@ pub struct Views<'a> {
     pub see: &'a [Translucent],
     /// A lit view: see-through objects (even ones not drawn) stay out of the scene groups.
     pub lit: bool,
+    /// The scene pass writes the per-pixel outputs (`gbuffer.rs`), whose
+    /// motion stream needs [`Instances::scene_objects`]: culled on the CPU.
+    pub outputs: bool,
 }
 
 /// The objects one pass draws: their indices in scene order, and how many are in each [`group`].
@@ -145,6 +152,10 @@ pub struct Instances {
     /// The object each scene pass instance draws, by instance (they come
     /// first in the buffer): what the motion stream follows (`gbuffer.rs`).
     pub scene_objects: Vec<u32>,
+    /// Culling on the card, for big worlds (`culling.rs`, [`Instances::prepare_on_card`]).
+    pub culling: Culling,
+    /// The last frame culled on the card, so its groups are up to date.
+    carded: bool,
 }
 
 impl Instances {
@@ -166,6 +177,11 @@ impl Instances {
         time: f32,
         views: Views,
     ) -> Result<(), String> {
+        let on_card = views.lit && views.cull && !views.outputs && views.spots.is_empty();
+        if on_card && scene.objects.len() >= culling::FROM {
+            return self.prepare_on_card(device, ctx, (scene, meshes, images), time, views);
+        }
+        self.carded = false;
         self.pick(scene, meshes, time, views);
         let singles = self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len();
         let total = self.scene_picked.objects.len()
@@ -182,7 +198,7 @@ impl Instances {
                     let count = picked.per_group[g];
                     picked.cursor[g] = next;
                     if count > 0 {
-                        batches.push(Batch { mesh, start: next, count, textured });
+                        batches.push(Batch { mesh, start: next, count, textured, indirect: None });
                         next += count;
                     }
                 }
@@ -251,7 +267,7 @@ impl Instances {
         self.see.clear();
         self.shadow_cells.iter_mut().for_each(Vec::clear);
         self.spot_cells.clear();
-        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false };
+        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, indirect: None };
         for (i, object) in scene.objects.iter().enumerate() {
             let m = object.mesh.index();
             let Some(mesh) = &meshes.meshes[m] else { continue };
@@ -309,3 +325,6 @@ impl Instances {
         }
     }
 }
+
+#[path = "instances_card.rs"]
+mod card;

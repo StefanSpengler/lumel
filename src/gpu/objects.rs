@@ -1,12 +1,13 @@
-//! Every object's [`Instance`] row, kept on the card between frames. The
+//! Every object's [`Row`] (its [`Instance`] and its culling sphere), kept on the card between frames. The
 //! vertex shaders read an object's row by its number (`instance_of`, t96),
 //! so a pass's instance stream is only the numbers of the objects it draws
-//! (`instances.rs`), four bytes each, not the 144-byte rows.
+//! (`instances.rs`), four bytes each, not the 176-byte rows. The culling
+//! sphere is what the card culls with in big worlds (`culling.rs`).
 //!
 //! Each frame the rows are worked out again on the CPU and compared with
 //! what the card holds; only the changed ones go up, as (number, row)
 //! pairs in one small buffer that `cs_scatter` writes into place. A still
-//! scene uploads nothing; a spinning object costs one pair a frame. A row
+//! scene uploads nothing; spinning objects turn on the card (`spin.rs`). A row
 //! depends on the object's placement (kept per object until it moves,
 //! [`place`]), its material's pattern and colors, where its image is on the
 //! card and whether its mesh has UVs; the store is made again (whole, with
@@ -16,7 +17,7 @@ use super::constants::{bytes_of, placement, Instance, Slot};
 use super::meshes::Meshes;
 use super::spin;
 use crate::math::Vec3;
-use crate::scene::{Object, Pattern, Scene};
+use crate::scene::{Object, Pattern, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
 
 /// The vertex shader slot the rows are read from (`object_rows` in `shaders.hlsl`).
@@ -25,17 +26,28 @@ pub const SLOT: u32 = 96;
 const PATCH_SLOT: u32 = 97;
 const ROWS_SLOT: u32 = 4;
 const COUNT_SLOT: u32 = 12;
-/// Float4s per row: an [`Instance`].
-const ROW: usize = std::mem::size_of::<Instance>() / 16;
+/// Float4s per row (`ROW_FLOAT4S` in `shaders.hlsl`).
+const ROW: usize = std::mem::size_of::<Row>() / 16;
 /// Threads per `cs_scatter` group.
 const GROUP: u32 = 64;
+
+/// An object's row on the card: its [`Instance`], then what culling on the
+/// card tests (`culling.rs`): its sphere (centre, radius), then its shadow
+/// sphere's radius (`render::casters::sphere`), 1 if it casts a full
+/// shadow, its layers, and 1 if it is see-through.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Row {
+    pub instance: Instance,
+    pub cull: [[f32; 4]; 2],
+}
 
 /// One changed row on its way up: the object's number (in `x`), then its row.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Patch {
     object: [u32; 4],
-    row: Instance,
+    row: Row,
 }
 
 /// What an object's row takes from it besides its placement.
@@ -45,6 +57,26 @@ struct Look {
     pattern: Pattern,
     image: Slot,
     uv: bool,
+    /// Its mesh and that mesh's radius on the card and in the scene (a posed mesh's changes).
+    mesh: (usize, f32, f32),
+    layers: u16,
+    cells: u8,
+    see_through: bool,
+    textured: bool,
+}
+
+impl Look {
+    /// Draws in the scene pass's groups the card culls (`culling.rs`): it
+    /// covers what is behind it. Its shadow goes in the zones' groups too
+    /// when it casts a full one.
+    pub fn plain(&self) -> bool {
+        !self.see_through
+    }
+
+    /// Casts a shadow drawn alone, cell by cell: see-through or lighter.
+    pub fn alone(&self) -> bool {
+        self.cells > 0 && (self.see_through || self.cells != SHADOW_CELLS)
+    }
 }
 
 /// An object's placement as last worked out, and what it was worked out
@@ -95,8 +127,11 @@ struct Store {
 #[derive(Default)]
 pub struct Objects {
     /// What the card holds, per object.
-    rows: Vec<Instance>,
+    rows: Vec<Row>,
     placed: Vec<Placed>,
+    /// This frame changed the objects, or some object's mesh, layers,
+    /// shadow, see-through or textured look: the groups are to be made again.
+    pub reshaped: bool,
     /// This frame's changed rows.
     patches: Vec<Patch>,
     store: Option<Store>,
@@ -113,6 +148,18 @@ impl Objects {
         self.store.as_ref().map(|s| &s.view)
     }
 
+    /// Object `i`'s mesh and whether it shows images, if it is drawn in the
+    /// groups the card culls (see [`Look::plain`]).
+    pub fn plain(&self, i: usize) -> Option<(usize, bool)> {
+        let look = self.placed.get(i)?.look?;
+        look.plain().then_some((look.mesh.0, look.textured))
+    }
+
+    /// Whether object `i` casts a shadow drawn alone (see [`Look::alone`]).
+    pub fn alone(&self, i: usize) -> bool {
+        self.placed.get(i).and_then(|p| p.look).is_some_and(|look| look.alone())
+    }
+
     /// Brings the card's rows up to date with `scene` at `time`; `images`
     /// says where each scene image is on the card. Unbinds the rows from the
     /// vertex shaders when it writes them: bind [`Objects::view`] after.
@@ -127,21 +174,33 @@ impl Objects {
         let fresh = self.rows.len() != count;
         if fresh {
             self.rows.clear();
-            self.rows.resize(count, Instance::default());
+            self.rows.resize(count, Row::default());
             self.placed.clear();
             self.placed.resize(count, NOT_PLACED);
             self.patches.reserve(count.saturating_sub(self.patches.capacity()));
         }
         self.patches.clear();
+        self.reshaped = fresh;
         let mut spinners_changed = fresh;
         for (i, object) in scene.objects.iter().enumerate() {
             let image = match object.material.pattern {
                 Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
                 _ => None,
             };
-            let uv = meshes.meshes.get(object.mesh.index()).and_then(Option::as_ref).is_some_and(|m| m.has_uvs());
+            let m = object.mesh.index();
+            let mesh = meshes.meshes.get(m).and_then(Option::as_ref);
+            let look = Look {
+                color: object.material.color,
+                pattern: object.material.pattern,
+                image,
+                uv: mesh.is_some_and(|m| m.has_uvs()),
+                mesh: (m, mesh.map_or(f32::NAN, |m| m.radius), scene.mesh_radius(object.mesh)),
+                layers: object.layers,
+                cells: object.shadow_cells(),
+                see_through: object.translucent(),
+                textured: object.material.is_textured(),
+            };
             let placed = &mut self.placed[i];
-            let look = Look { color: object.material.color, pattern: object.material.pattern, image, uv };
             // A spinner turned on the card (`spin.rs`) that kept its look and
             // everything but the time: its row is already right.
             let spun = spin::on_card(object);
@@ -154,8 +213,15 @@ impl Objects {
             if !place(placed, object, time) && placed.look == Some(look) {
                 continue;
             }
+            self.reshaped |= placed.look != Some(look);
             placed.look = Some(look);
-            let row = Instance::new(object, i, &placed.rows, image, uv);
+            let instance = Instance::new(object, i, &placed.rows, image, look.uv);
+            let position = placed.position;
+            let reach = look.mesh.2 * object.scale.x.abs().max(object.scale.y.abs()).max(object.scale.z.abs());
+            let flags =
+                [reach, (look.cells == SHADOW_CELLS) as u8 as f32, look.layers as f32, look.see_through as u8 as f32];
+            let radius = super::cull::object_radius(look.mesh.1, object.scale);
+            let row = Row { instance, cull: [[position.x, position.y, position.z, radius], flags] };
             if bytes_of(&row) != bytes_of(&self.rows[i]) {
                 self.rows[i] = row;
                 self.patches.push(Patch { object: [i as u32, 0, 0, 0], row });
@@ -222,10 +288,10 @@ impl Objects {
 }
 
 /// A store of `capacity` rows holding `rows` first.
-fn store(device: &Device, rows: &[Instance], capacity: usize) -> Result<Store, String> {
-    let bytes = capacity * std::mem::size_of::<Instance>();
+fn store(device: &Device, rows: &[Row], capacity: usize) -> Result<Store, String> {
+    let bytes = capacity * std::mem::size_of::<Row>();
     let mut initial = vec![0u8; bytes];
-    // SAFETY: `Instance` is plain f32s; `rows` fits in `initial` (capacity >= its length).
+    // SAFETY: `Row` is plain f32s; `rows` fits in `initial` (capacity >= its length).
     let from = unsafe { std::slice::from_raw_parts(rows.as_ptr().cast::<u8>(), std::mem::size_of_val(rows)) };
     initial[..from.len()].copy_from_slice(from);
     let desc = BufferDesc {
@@ -277,10 +343,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pair_is_ten_float4s_the_number_first() {
+    fn a_pair_is_twelve_float4s_the_number_first() {
         assert_eq!(std::mem::size_of::<Patch>(), (ROW + 1) * 16);
-        assert_eq!(ROW, 9);
-        let p = Patch { object: [7, 0, 0, 0], row: Instance::default() };
+        assert_eq!(ROW, 11, "ROW_FLOAT4S in shaders.hlsl");
+        let p = Patch { object: [7, 0, 0, 0], row: Row::default() };
         assert_eq!(&bytes_of(&p)[..4], &7u32.to_le_bytes());
     }
 
