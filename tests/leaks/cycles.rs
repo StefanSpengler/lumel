@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 
 /// Scenes loaded and dropped each round: big textures, models, physics,
 /// particles, clips, scripts, UI, sound, lights, tracks.
-const SCENES: [&str; 10] = [
+const SCENES: [&str; 11] = [
     "scenes/showcase.scene",
+    "scenes/cutout.scene",
     "scenes/playground.scene",
     "scenes/physics.scene",
     "scenes/particles.scene",

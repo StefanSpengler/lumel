@@ -1,0 +1,61 @@
+# Alpha cutout: surfaces whose image's alpha says where they are. Three
+# bushes of crossed leaf cards (cutout/bush.gltf: glTF alphaMode MASK, so
+# cutout 0.5 comes from the file), a hanging panel of leaves and a
+# chain-link fence (plain boxes with `cutout 0.5`), all casting leaf- and
+# wire-shaped shadows on the ground and the wall. The fence runs off into
+# the distance, where its thin wires would thin out without the mips'
+# coverage kept (`texture::import`). Images made by code, no downloads:
+# cutout/CREDITS.md.
+# Try: lumel shot cutout.png --scene scenes/cutout.scene
+lumel scene 1
+start 0 1.7 7.5 look 0 1 0
+sun-angle -40 32
+
+object ground
+  shape box
+  at 0 -0.05 -10
+  size 40 0.1 40
+  color 0.55 0.52 0.45
+  roughness 0.9
+
+object wall
+  shape box
+  at 0 1.5 -2.6
+  size 9 3 0.3
+  color 0.8 0.78 0.72
+  roughness 0.85
+
+object bush left
+  shape model cutout/bush.gltf
+  at -2.4 0 0.2
+  size 1.2
+
+object bush middle
+  shape model cutout/bush.gltf
+  at 0 0 -1.2
+  size 1.5
+  turn 0 25 0
+
+object bush right
+  shape model cutout/bush.gltf
+  at 2.6 0 0.6
+  turn 0 70 0
+
+object leaf panel
+  shape box
+  at -0.6 2.6 1.4
+  size 2.4 0.02 1.6
+  turn 0 15 8
+  texture cutout/leaves.png
+  tile 0.6
+  roughness 0.8
+  cutout 0.5
+
+object fence
+  shape box
+  at 5.2 1 -12
+  size 0.02 2 28
+  texture cutout/fence.png
+  metallic 1
+  roughness 0.4
+  cutout 0.5

@@ -1,0 +1,124 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "lumel cutout test assets"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "bush"
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "leaves",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.8
+   },
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.5,
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "leaves.png"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 420,
+   "uri": "data:application/octet-stream;base64,ZmZmvwAAAAAAAACAZmZmPwAAAAAAAAAAZmZmPwAAwD8AAAAAZmZmvwAAwD8AAACAZmbmvgAAAABCiEe/ZmbmPgAAAABCiEc/ZmbmPgAAwD9CiEc/ZmbmvgAAwD9CiEe/ZmbmPgAAAABCiEe/ZmbmvgAAAABCiEc/ZmbmvgAAwD9CiEc/ZmbmPgAAwD9CiEe/AAAAgAAAAAAAAIA/AAAAgAAAAAAAAIA/AAAAgAAAAAAAAIA/AAAAgAAAAAAAAIA/17NdvwAAAAAAAAA/17NdvwAAAAAAAAA/17NdvwAAAAAAAAA/17NdvwAAAAAAAAA/17NdvwAAAAAAAAC/17NdvwAAAAAAAAC/17NdvwAAAAAAAAC/17NdvwAAAAAAAAC/AAAAAAAAgD8AAIA/AACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAgD8AAIA/AAAAAAAAAAAAAAAAAAABAAIAAAACAAMABAAFAAYABAAGAAcACAAJAAoACAAKAAsA"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 144
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 144,
+   "byteLength": 144
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 288,
+   "byteLength": 96
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 384,
+   "byteLength": 36
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC3",
+   "min": [
+    -0.9,
+    0,
+    -0.7794228634059949
+   ],
+   "max": [
+    0.9,
+    1.5,
+    0.7794228634059949
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 18,
+   "type": "SCALAR"
+  }
+ ]
+}

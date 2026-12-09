@@ -119,6 +119,8 @@ pub fn checks() -> Vec<Check> {
     let mut screened = renderer(320, 180).expect("checked above");
     let mut shaded = demo.clone();
     let mut round = 0usize;
+    let mut cutting = traced(320, 180);
+    let (cutouts, plain) = (Running::new(game("scenes/cutout.scene")), Running::new(game("scenes/demo.scene")));
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -166,6 +168,16 @@ pub fn checks() -> Vec<Check> {
             round += 1;
             screened.finish().unwrap();
         }),
+        Check::new("gpu12 cutouts in and out: alpha-testing pipelines, traced corners", move || {
+            // The cutout scene makes the corners buffer and the cut pipelines; the demo, with
+            // no cutout, releases the corners; back again makes them anew.
+            for run in [&cutouts, &plain, &cutouts] {
+                frame(&mut cutting, run);
+                frame(&mut cutting, run);
+            }
+            cutting.finish().unwrap();
+        })
+        .rounds(2, 8),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }
