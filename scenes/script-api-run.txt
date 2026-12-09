@@ -44,6 +44,11 @@ wait 1
 expect value dir "1"
 key-up l
 
+# The mouse: where it is, and the ray from the camera through it.
+mouse 960 540
+wait 1
+expect log "mouse at vec(960, 540, 0) points at floor"
+
 # The name field: typing changes the value it edits, Enter submits it. The
 # UI's events reach the scripts at the start of the next step.
 click map/name
@@ -70,7 +75,7 @@ wait 1
 expect log "ui pressed map/close nil"
 
 # The scene's blend ends at 0.25 s (step 16).
-wait 3
+wait 2
 expect log "scene fog_density blended"
 
 # The fuse at 0.5 s (step 31): a chime, and the music faded to half; the track ends then too.

@@ -1,5 +1,6 @@
-//! The built-ins for keys and chance: `released` and `axis` (with
-//! `held` and `pressed` in `builtins.rs`), `watch` (hear a key and keep its
+//! The built-ins for keys, the mouse and chance: `released` and `axis` (with
+//! `held` and `pressed` in `builtins.rs`), `mouse` and `mouse_ray` (the
+//! pointer, in the step's input like a key), `watch` (hear a key and keep its
 //! default job), `bind`/`unbind` (a `bind` line made while the game runs),
 //! and the seeded random numbers `seed`, `random_range`, `pick`, `shuffle`.
 //! [`INPUT`] is their table (after `game_api::GAME` in `builtins::all`),
@@ -12,7 +13,7 @@
 //! so a replay draws the same numbers; `seed(N)` starts it again from N.
 
 use super::builtins::{list, num, text, Builtin, Ctx};
-use super::host::{Ask, Input, Type};
+use super::host::{Ask, Input, Query, Type};
 use super::math;
 use super::value::Value;
 use crate::help::{line, Section};
@@ -29,7 +30,7 @@ fn below(c: &mut Ctx, n: usize) -> usize {
 use Type::{Any, Bool, Nil, Number as N};
 
 /// The key and chance built-ins, in help order.
-pub const INPUT: [Builtin; 9] = [
+pub const INPUT: [Builtin; 11] = [
     Builtin {
         name: "released",
         params: "s",
@@ -46,6 +47,8 @@ pub const INPUT: [Builtin; 9] = [
             Ok(Value::Num((high - low) as f64))
         },
     },
+    Builtin { name: "mouse", params: "", ret: Any, run: |c, _| c.host.query(Query::Mouse) },
+    Builtin { name: "mouse_ray", params: "", ret: Any, run: |c, _| c.host.query(Query::MouseRay) },
     Builtin {
         name: "watch",
         params: "s",
@@ -142,6 +145,18 @@ pub const HELP: Section = Section {
             "axis(NEGATIVE, POSITIVE) -> NUMBER",
             "-1 while only NEGATIVE is held, 1 while only POSITIVE is, else 0",
             "print(axis(\"left\", \"right\"))",
+        ),
+        line(
+            "mouse",
+            "mouse() -> VEC|nil",
+            "where the pointer is, vec(X, Y, 0) in pixels of the picture from its top left (nil until it first moves)",
+            "print(mouse())",
+        ),
+        line(
+            "mouse_ray",
+            "mouse_ray() -> MAP|nil",
+            "the ray from the seen camera through the pointer: {from = VEC, dir = VEC}, for raycast(r.from, r.dir, 100)",
+            "print(mouse_ray())",
         ),
         line(
             "watch",

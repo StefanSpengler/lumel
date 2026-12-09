@@ -77,7 +77,16 @@ function on_value_changed(name, text, path)
   print("value " .. name .. " = " .. text .. " from " .. path)
 end
 
+local pointed = false
+
 function on_step()
+  local at = mouse()
+  if at != nil and not pointed then
+    pointed = true
+    local r = mouse_ray()
+    local hit = raycast(r.from, r.dir, 100)
+    print("mouse at " .. str(at) .. " points at " .. hit.object.name)
+  end
   if pressed(toggler) then toggle("panel") end
   if released("e") then print("e let go at step " .. str(step())) end
   if pressed("q") then print("q heard") end

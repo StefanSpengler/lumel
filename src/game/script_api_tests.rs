@@ -171,6 +171,15 @@ fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
     let out = run(&mut game, &mut p, &Input::default(), 1);
     assert!(out[0].contains("the UI has no screen 'mpa' (screens: map)"), "{out:?}");
     assert!(out[1].contains("there is no sound cue called nope (the scene and its UI declare none)"), "{out:?}");
+    // The mouse: nil until the stepper says where it is; asking makes the window send it.
+    let s = "function on_step() local r = mouse_ray() print(mouse(), r and r.dir) end\n";
+    let mut game = world("mouse", "", s);
+    assert!(!game.wants_pointer());
+    assert_eq!(run(&mut game, &mut p, &Input::default(), 1), ["nil nil"]);
+    assert!(game.wants_pointer(), "asked once: the window sends the pointer from now on");
+    let ray = Some((Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 0.0, -1.0)));
+    game.set_outside(Outside { known: true, pointer: Some([10.0, 20.0]), ray, ..Outside::default() });
+    assert_eq!(run(&mut game, &mut p, &Input::default(), 1), ["vec(10, 20, 0) vec(0, 0, -1)"]);
     // A step drops what the last one left untaken (no stepper took it).
     run(&mut game, &mut p, &Input::default(), 2);
     assert!(game.take_asks().is_empty());

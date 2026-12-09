@@ -67,6 +67,10 @@ pub struct Outside {
     pub volumes: [f32; 4],
     /// Each setting's value, in `schema::SETTINGS` order (`cursor` is the game's own: unused here).
     pub settings: Vec<Value>,
+    /// Where the mouse pointer is, in pixels of the picture, and the ray from
+    /// the seen camera through it (from, unit direction); `None` until it moves.
+    pub pointer: Option<[f32; 2]>,
+    pub ray: Option<(Vec3, Vec3)>,
 }
 
 impl Default for Outside {
@@ -90,6 +94,8 @@ impl Default for Outside {
             music: String::new(),
             volumes: [100.0; 4],
             settings,
+            pointer: None,
+            ray: None,
         }
     }
 }
@@ -102,6 +108,8 @@ pub const MAX_ASKS: usize = 1000;
 pub(super) struct Around {
     pub(super) outside: Outside,
     pub(super) asks: Vec<Ask>,
+    /// A script asked where the mouse is: the window sends its moves from then on.
+    pub(super) pointer: bool,
 }
 
 impl Game {
@@ -123,6 +131,12 @@ impl Game {
     /// The step begins: asks the last step left untaken are dropped.
     pub(super) fn clear_asks(&mut self) {
         self.around.asks.clear();
+    }
+
+    /// Whether a script asked where the mouse is (`mouse`, `mouse_ray`): the
+    /// window then puts the pointer's moves into the step's input, as menus get them.
+    pub fn wants_pointer(&self) -> bool {
+        self.around.pointer
     }
 
     /// Whether the scene runs scripts (then the stepper tells it what is around it each step).

@@ -11,6 +11,7 @@
 
 use super::Session;
 use lumel::audio::Bus;
+use lumel::control::Player;
 use lumel::game::outside::{Ask, Outside};
 use lumel::game::{Event, Game};
 use lumel::render::RenderSettings;
@@ -20,12 +21,19 @@ use lumel::ui::{Request, Stepped};
 
 impl Session {
     /// Tells `game` what is around it now (before its step).
-    pub(super) fn tell(&self, game: &mut Game, settings: &RenderSettings) {
+    pub(super) fn tell(&self, game: &mut Game, settings: &RenderSettings, player: &Player) {
         if !game.has_scripts() {
             return;
         }
         let (ui, state) = (&self.ui, &self.state);
         let mouse = self.mouse(game);
+        let pointer = self.pointer.map(|[x, y]| [x as f32, y as f32]);
+        // The ray through the pointer from the camera that is seen, over the whole picture.
+        let ray = pointer.map(|[x, y]| {
+            let (w, h) = (state.size.0.max(1) as f32, state.size.1.max(1) as f32);
+            let (ndc_x, ndc_y) = ((x + 0.5) / w * 2.0 - 1.0, 1.0 - (y + 0.5) / h * 2.0);
+            game.view(player).ray(w / h, ndc_x, ndc_y)
+        });
         let outside = Outside {
             known: true,
             screens: ui.screens.iter().map(|&n| ui.nodes[n].path.clone()).collect(),
@@ -43,6 +51,8 @@ impl Session {
                 Value::Bool(settings.antialias),
                 Value::text(game.cursor().name()),
             ],
+            pointer,
+            ray,
         };
         game.set_outside(outside);
     }

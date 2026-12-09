@@ -245,6 +245,22 @@ impl Game {
                 Value::Bool(self.object_track_playing(name) == Some(true) || camera)
             }
             Query::Score => Value::Num(self.score as f64),
+            Query::Mouse | Query::MouseRay => {
+                let o = &self.around.outside;
+                let v = |p: Vec3| Value::Vec([p.x as f64, p.y as f64, p.z as f64]);
+                let answer = match q {
+                    Query::Mouse => o.pointer.map_or(Value::Nil, |[x, y]| Value::Vec([x as f64, y as f64, 0.0])),
+                    _ => o.ray.map_or(Value::Nil, |(from, dir)| {
+                        use crate::script::value::{Key, Map, MapData};
+                        let mut data = MapData::default();
+                        data.set(Key::Str("from".into()), v(from)).expect("two keys fit");
+                        data.set(Key::Str("dir".into()), v(dir)).expect("two keys fit");
+                        Value::Map(std::rc::Rc::new(Map(std::cell::RefCell::new(data))))
+                    }),
+                };
+                self.around.pointer = true;
+                answer
+            }
             Query::Setting("cursor") => Value::text(self.binds.cursor.name()),
             Query::Setting(name) => match SETTINGS.iter().position(|s| s.0 == name) {
                 Some(i) => o.settings[i].clone(),

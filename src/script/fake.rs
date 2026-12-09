@@ -223,6 +223,8 @@ impl Host for FakeWorld {
             Query::Volume(_) => Value::Num(100.0),
             Query::TimerLeft(name) => self.timers.iter().find(|t| t.0 == name).map_or(Value::Nil, |t| Value::Num(t.1)),
             Query::TrackPlaying(_) => Value::Bool(false),
+            Query::Mouse => Value::Vec([640.0, 360.0, 0.0]),
+            Query::MouseRay => Value::Nil,
             Query::Score => Value::Num(self.score),
             Query::Setting(name) => match SCHEMA.setting(name) {
                 Some(_) => Value::Num(100.0),

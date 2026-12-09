@@ -277,7 +277,9 @@ pub fn run(
                 }
                 Event::Mouse { x, y } => {
                     let at = [x.clamp(-32768, 32767) as i16, y.clamp(-32768, 32767) as i16];
-                    if session.state.input_screen(&session.ui).is_some() && mouse_at != Some(at) {
+                    // A menu, or a script that reads the mouse (`mouse`), gets where it is.
+                    let wanted = session.state.input_screen(&session.ui).is_some() || game.wants_pointer();
+                    if wanted && mouse_at != Some(at) {
                         pending.pointer = Some(at);
                     }
                     mouse_at = Some(at);

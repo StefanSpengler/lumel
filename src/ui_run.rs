@@ -63,6 +63,8 @@ pub struct Session {
     mouse: Option<Mouse>,
     /// Text a field copied or cut, for the window to put on the clipboard.
     pub copied: Option<String>,
+    /// Where the mouse pointer last was in the steps' input (for scripts' `mouse`).
+    pointer: Option<[i16; 2]>,
 }
 
 impl Session {
@@ -95,6 +97,7 @@ impl Session {
             mouse: None,
             sound,
             copied: None,
+            pointer: None,
         };
         session.load_sound();
         Ok(session)
@@ -144,7 +147,10 @@ impl Session {
         settings: &mut RenderSettings,
     ) -> Stepped {
         // What scripts see of the UI, sound and settings; what they asked as their scene loaded.
-        self.tell(game, settings);
+        if input.pointer.is_some() {
+            self.pointer = input.pointer;
+        }
+        self.tell(game, settings, player);
         let mut early = Stepped::default();
         self.carry_out(game, settings, &mut early);
         let mut stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
@@ -207,7 +213,7 @@ impl Session {
                 to_start(player, game);
                 self.load_sound();
                 // The new scene's scripts asked as they loaded.
-                self.tell(game, settings);
+                self.tell(game, settings, player);
                 let mut asked = Stepped::default();
                 self.carry_out(game, settings, &mut asked);
                 stepped.events.append(&mut asked.events);

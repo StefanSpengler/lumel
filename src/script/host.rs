@@ -168,6 +168,10 @@ pub enum Query<'a> {
     Score,
     /// A player setting's value now.
     Setting(&'a str),
+    /// Where the mouse pointer is, in pixels of the picture (nil: not known yet).
+    Mouse,
+    /// The ray from the seen camera through the pointer: a map {from, dir} (nil: not known yet).
+    MouseRay,
 }
 
 /// The names a script may use, for the static check (`lumel check`).
