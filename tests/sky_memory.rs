@@ -80,6 +80,7 @@ fn sky(k: usize) -> Scene {
     a.ozone = a.ozone * (1.0 + 0.1 * air);
     a.ground_albedo = Vec3::splat(0.1 + 0.05 * air);
     a.height = 80.0 + 10.0 * air;
+    a.aerial_scale = [1.0, 30.0, 0.0][k % 3];
     scene
 }
 
