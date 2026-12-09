@@ -77,6 +77,14 @@ pub struct Tuning {
     pub focal_length: f32,
     /// The sensor's width and height, millimetres.
     pub sensor: [f32; 2],
+    /// Seconds of the target's velocity it aims ahead by; 0 aims at the target.
+    pub lookahead: f32,
+    /// Half-life smoothing that velocity, seconds.
+    pub lookahead_smooth: f32,
+    /// The object whose box the camera stays inside.
+    pub confine: Option<String>,
+    /// Seconds the line to the camera must stay blocked before it pulls in.
+    pub occlude_time: f32,
 }
 
 /// How a group camera keeps its group at `framing-size` (`game::group`).
@@ -175,6 +183,14 @@ impl Default for Tuning {
             focal_length: 0.0,
             // Full frame 35 mm, the sensor focal lengths are usually quoted for.
             sensor: [36.0, 24.0],
+            // Off: lookahead overshoots when a target stops and shakes when it jitters, so only when asked.
+            lookahead: 0.0,
+            // Steady enough to ride out a footstep's jitter, quick enough to follow a turn.
+            lookahead_smooth: 0.3,
+            // None: the camera goes where it wants.
+            confine: None,
+            // At once: what walls always did.
+            occlude_time: 0.0,
         }
     }
 }

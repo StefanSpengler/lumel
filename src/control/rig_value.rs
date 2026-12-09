@@ -54,6 +54,10 @@ pub enum RigValue {
     LensShift,
     FocalLength,
     Sensor,
+    Lookahead,
+    LookaheadSmooth,
+    Confine,
+    OccludeTime,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -312,10 +316,46 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "sensor 24.9 18.7",
         also: &["sensor-size", "film-back", "gate"],
     },
+    Info {
+        name: "lookahead",
+        shape: n(1, 0.0, 2.0),
+        form: "lookahead SECONDS",
+        meaning: "aims ahead of a moving target (or look point) by its velocity times SECONDS, 0 to 2 (default 0: \
+                  at it)",
+        example: "lookahead 0.3",
+        also: &["look-ahead", "predict", "anticipation"],
+    },
+    Info {
+        name: "lookahead-smooth",
+        shape: n(1, 0.0, 5.0),
+        form: "lookahead-smooth SECONDS",
+        meaning: "half-life smoothing the velocity lookahead uses, 0 to 5 (default 0.3): higher steadies the aim \
+                  when the target jitters or stops",
+        example: "lookahead-smooth 0.5",
+        also: &["lookahead-smoothing", "predict-smooth"],
+    },
+    Info {
+        name: "confine",
+        shape: Shape::Name { many: false },
+        form: "confine NAME",
+        meaning: "an object whose box the camera stays inside: past a side it slides along it, still facing the \
+                  same way (give the object visible off, solid off and see-through); none ends it (default none)",
+        example: "confine yard",
+        also: &["confiner", "bounds", "bounding-box", "clamp"],
+    },
+    Info {
+        name: "occlude-time",
+        shape: n(1, 0.0, 2.0),
+        form: "occlude-time SECONDS",
+        meaning: "how long something must block the way to the camera before it pulls in, 0 to 2 (default 0: at \
+                  once): a post or passer-by crossing quickly doesn't jolt it",
+        example: "occlude-time 0.3",
+        also: &["min-occlusion", "occlusion-time", "occlusion-delay"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 26] = [
+    pub const ALL: [RigValue; 30] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -342,6 +382,10 @@ impl RigValue {
         RigValue::LensShift,
         RigValue::FocalLength,
         RigValue::Sensor,
+        RigValue::Lookahead,
+        RigValue::LookaheadSmooth,
+        RigValue::Confine,
+        RigValue::OccludeTime,
     ];
 
     fn info(self) -> &'static Info {
@@ -395,6 +439,8 @@ impl RigValue {
             Group | GroupWeights | FramingSize | FramingAdjust | DollyRange | FovRange => {
                 mode != CameraMode::FirstPerson
             }
+            // First person is at the eyes: no target to aim ahead of, no line to the camera to block.
+            Lookahead | LookaheadSmooth | OccludeTime => mode != CameraMode::FirstPerson,
             _ => true,
         }
     }
@@ -468,6 +514,10 @@ impl RigValue {
             LensShift => Value::numbers(&t.lens_shift),
             FocalLength => num(t.focal_length),
             Sensor => Value::numbers(&t.sensor),
+            Lookahead => num(t.lookahead),
+            LookaheadSmooth => num(t.lookahead_smooth),
+            Confine => Value::Name(t.confine.clone().unwrap_or_else(|| "none".into())),
+            OccludeTime => num(t.occlude_time),
         }
     }
 
@@ -489,6 +539,7 @@ impl RigValue {
                 t.framing_adjust = crate::scene_file::FramingAdjust::from_name(word).unwrap_or(t.framing_adjust);
             }
             (FovFit, Value::Name(word)) => t.fit_width = word.eq_ignore_ascii_case("horizontal"),
+            (Confine, Value::Name(word)) => t.confine = (!word.eq_ignore_ascii_case("none")).then(|| word.clone()),
             _ => {}
         }
         if let Value::Numbers(v) = value {
@@ -526,6 +577,10 @@ impl RigValue {
                 LensShift => t.lens_shift = two,
                 FocalLength => t.focal_length = v[0],
                 Sensor => t.sensor = two,
+                Lookahead => t.lookahead = v[0],
+                LookaheadSmooth => t.lookahead_smooth = v[0],
+                OccludeTime => t.occlude_time = v[0],
+                Confine => {}
             }
         }
         // A focal length sets the fov from the sensor's side the fov spans.

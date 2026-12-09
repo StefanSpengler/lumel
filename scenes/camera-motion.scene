@@ -2,7 +2,8 @@
 # yard and cameras that follow it in different ways.
 # chase: smooth on each axis of the view (slow up, quick sideways), lead
 # so it keeps up with the cart, at most 2 m behind, and a view that turns
-# after the player's turn (rotation lag).
+# after the player's turn (rotation lag); it aims a little ahead of the
+# cart (lookahead) and lets a post crossing its view pass (occlude-time).
 # watch: a camera on a pole keeping the cart on the left third of the
 # picture; the view only turns once the cart leaves the dead zone, and
 # eases back into it, swaying a little like a hand-held camera.
@@ -16,7 +17,8 @@
 # seat: rides behind the cart; the player looks at most 70 degrees either
 # way, and a second after letting go the view turns back to the front.
 # pair: keeps the cart and the statue in the picture together, moving in
-# and out between 6 and 14 m and widening the fov past that.
+# and out between 6 and 14 m and widening the fov past that, never leaving
+# the yard's box (confine).
 # Switches: a linear one in a straight line to the pole camera, and into the
 # seat swinging round level, fast at first (out, cubed).
 # A run with expect lines: camera-motion-run.txt.
@@ -59,6 +61,8 @@ camera chase
   lag-max 2
   smooth-lead 1
   fov-scale 1
+  lookahead 0.2
+  occlude-time 0.3
 
 camera watch
   mode fixed
@@ -88,6 +92,16 @@ camera pair
   framing-size 0.7
   framing-adjust dolly-fov
   dolly-range 6 14
+  confine yard
+
+# The box the pair camera stays in: nothing drawn, nothing solid.
+object yard
+  shape box
+  at 0 4 -2
+  size 24 8 24
+  solid off
+  see-through
+  visible off
 
 object floor
   shape box

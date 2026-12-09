@@ -122,6 +122,8 @@ mod binds;
 mod blend_curve;
 mod body;
 #[cfg(test)]
+mod camera_aim_tests;
+#[cfg(test)]
 mod camera_block_tests;
 #[cfg(test)]
 mod camera_frame_tests;
@@ -1060,8 +1062,11 @@ impl Game {
         scene.lights.clear(); // they ride the drawn scene's objects, which this scene doesn't have
         scene.particles.clear();
         let moving = self.moved_by_rules();
-        let still =
-            |t: &Thing| !t.template && !t.touchable() && !moving.iter().any(|n| n.eq_ignore_ascii_case(&t.name));
+        // A hidden object nothing collides with (a camera's confine box) is in nobody's way.
+        let unseen = |t: &Thing| t.hidden && t.solid.is_none();
+        let still = |t: &Thing| {
+            !t.template && !t.touchable() && !unseen(t) && !moving.iter().any(|n| n.eq_ignore_ascii_case(&t.name))
+        };
         for (_, t) in self.things().filter(|(_, t)| still(t)) {
             if let Some(object) = t.object.as_ref().filter(|o| o.slide.is_none()) {
                 let mut object = object.clone();

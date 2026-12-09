@@ -155,6 +155,12 @@ pub(super) struct RigState {
     aim: Option<[f32; 2]>,
     /// Its group's objects, found once (`group.rs`).
     members: [Option<ObjectId>; super::group::KEPT],
+    /// While `lookahead` is on: the goal at the step before and how far ahead it aims now.
+    ahead: Option<(Vec3, Vec3)>,
+    /// The object it stays inside (`confine`), found once.
+    confined: Option<ObjectId>,
+    /// Steps the way to the camera has been blocked in a row (`occlude-time`).
+    blocked: u32,
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -214,6 +220,9 @@ impl Cameras {
             turn: None,
             aim: None,
             members: [None; super::group::KEPT],
+            ahead: None,
+            confined: None,
+            blocked: 0,
         };
         let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
@@ -375,6 +384,7 @@ impl Cameras {
         let eyes = player.camera;
         // The axes of a per-axis smooth turn with the view: the player's yaw, or a riding camera's heading.
         let follow = |goal: Vec3, yaw: f32, st: &mut RigState| {
+            let goal = look_ahead(st, goal, &rig.tune);
             if st.fresh {
                 st.follow = Follow::new(goal);
             } else {
@@ -467,6 +477,11 @@ impl Cameras {
             wanted.rotate.z += roll;
         }
         let mut pose = pull_in(st, rig, wanted, game, time);
+        if let Some(name) = &rig.tune.confine {
+            if let Some(b) = box_of(game, name, &mut st.confined, time) {
+                pose = confine(pose, b.min, b.max);
+            }
+        }
         if super::compose::composes(&rig.tune) && rig.mode != CameraMode::FirstPerson {
             pose = super::compose::frame(&mut st.aim, st.fresh, pose, rig);
         }
@@ -529,6 +544,36 @@ fn turn_lag(st: &mut RigState, wanted: Pose, half_life: f32) -> Pose {
     Pose { yaw: at.x, pitch: at.y, ..wanted }
 }
 
+/// `goal` moved ahead by its velocity times `lookahead` seconds, that
+/// velocity smoothed by a `lookahead-smooth` half-life (`st.ahead` keeps
+/// the last goal and the lead). Off, the goal itself.
+fn look_ahead(st: &mut RigState, goal: Vec3, t: &crate::scene_file::Tuning) -> Vec3 {
+    if t.lookahead <= 0.0 {
+        st.ahead = None;
+        return goal;
+    }
+    let (last, lead) = match st.ahead {
+        Some(a) if !st.fresh => a,
+        _ => (goal, Vec3::ZERO),
+    };
+    let want = (goal - last) * (t.lookahead / STEP);
+    let keep = if t.lookahead_smooth > 0.0 { 0.5f32.powf(STEP / t.lookahead_smooth) } else { 0.0 };
+    let lead = want + (lead - want) * keep;
+    st.ahead = Some((goal, lead));
+    goal + lead
+}
+
+/// `pose` moved so its camera is inside the box `min`..`max`, facing the
+/// same way (the pivot moves with it): a confined camera slides along the walls.
+fn confine(pose: Pose, min: Vec3, max: Vec3) -> Pose {
+    let at = pose.camera().position;
+    let inside = at.max(min).min(max);
+    if inside == at {
+        return pose;
+    }
+    Pose { pivot: pose.pivot + (inside - at), ..pose }
+}
+
 /// Pulls `wanted` in for walls (see the module doc), keeping the state in `st`.
 fn pull_in(st: &mut RigState, rig: &Rig, wanted: Pose, game: &Game, time: f32) -> Pose {
     let offset = wanted.offset();
@@ -539,7 +584,14 @@ fn pull_in(st: &mut RigState, rig: &Rig, wanted: Pose, game: &Game, time: f32) -
     }
     // The object it follows never pulls it in (the pivot may be inside it).
     let own = st.object.map(|id| id.index);
-    let free = len * clear(game, wanted.pivot, offset, rig.collide, time, own);
+    let mut free = len * clear(game, wanted.pivot, offset, rig.collide, time, own);
+    // A block shorter than occlude-time keeps the camera where it is.
+    if rig.tune.occlude_time > 0.0 {
+        st.blocked = if free < len && !st.fresh { st.blocked.saturating_add(1) } else { 0 };
+        if st.blocked > 0 && (st.blocked as f32) * STEP < rig.tune.occlude_time {
+            free = free.max(st.reach).min(len);
+        }
+    }
     if st.fresh || free < st.reach {
         (st.reach, st.hold) = (free, steps(rig.hold));
     } else if st.hold > 0 {

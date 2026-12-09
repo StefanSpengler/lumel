@@ -249,6 +249,7 @@ impl CameraProp {
         match self {
             CameraProp::Target(name) if !name.eq_ignore_ascii_case("player") => Some(name),
             CameraProp::LookAt(name) => Some(name),
+            CameraProp::Rig(RigValue::Confine, Value::Name(name)) if !name.eq_ignore_ascii_case("none") => Some(name),
             _ => None,
         }
     }

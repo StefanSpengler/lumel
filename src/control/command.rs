@@ -605,6 +605,11 @@ impl Command {
             {
                 Some(name)
             }
+            Command::Set { prop: CameraValue::Rig(RigValue::Confine), value: Value::Name(name), .. }
+                if !name.eq_ignore_ascii_case("none") =>
+            {
+                Some(name)
+            }
             Command::Add { from: Some((name, ..)), .. } | Command::AddNoise { from: Some((name, ..)), .. } => {
                 Some(name)
             }
