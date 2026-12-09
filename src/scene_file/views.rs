@@ -49,13 +49,21 @@ impl SceneFile {
     /// contact lines (`collides-with`, `touched-by`) use. Name `i` is bit
     /// `i`; `default` is no name here (it is [`DEFAULT_LAYER`]). At most [`MAX_LAYERS`].
     pub fn layer_names(&self) -> Vec<String> {
+        let mut names = self.every_layer_name();
+        names.truncate(MAX_LAYERS);
+        names
+    }
+
+    /// [`SceneFile::layer_names`] without the limit (a scene with its pieces
+    /// placed may have more than the check of the file as written saw).
+    pub fn every_layer_name(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         let lines = || self.objects.iter().flat_map(|o| &o.properties).map(|p| &p.value);
         let layers = lines().filter_map(|p| if let Property::Layer(l) = p { Some(l.clone()) } else { None });
         let masks = lines().filter_map(mask_names);
         for n in layers.chain(masks).flatten() {
             let special = ["default", "all", "none"].iter().any(|s| s.eq_ignore_ascii_case(&n));
-            if !special && names.len() < MAX_LAYERS && !names.iter().any(|k| k.eq_ignore_ascii_case(&n)) {
+            if !special && !names.iter().any(|k| k.eq_ignore_ascii_case(&n)) {
                 names.push(n);
             }
         }
@@ -75,6 +83,19 @@ pub fn contact_help() -> crate::help::Section {
     let title = "Contact lines (inside object NAME; each the object property of the same name: set, add, tracks \
                  and scripts change them; the layers it is in are its layer lines, the property layers)";
     crate::help::Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
+
+/// Whether the walking player (in `default`, colliding with all) collides
+/// with `object` built with layers `layers`: its `collides-with` line, if
+/// any, has `default` (or `all`). `names` are the scene's layer names.
+pub fn meets_player(object: &super::SceneFileObject, layers: Layers, names: &[String]) -> bool {
+    let mask = object.properties.iter().find_map(|p| match &p.value {
+        Property::Collide { prop: crate::control::command::ObjectValue::CollidesWith, value: Value::Name(words) } => {
+            Some(mask_bits(names, &words.split_whitespace().map(String::from).collect::<Vec<_>>()))
+        }
+        _ => None,
+    });
+    layers != 0 && mask.unwrap_or(ALL_LAYERS) & DEFAULT_LAYER != 0
 }
 
 /// The layer names a contact line (`collides-with`, `touched-by`) names, as written.
@@ -161,12 +182,14 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     });
     let mask_lines = lines().filter_map(|p| mask_names(&p.value).map(|list| (p.line, list, true)));
     // The names objects are in (a mask naming another one meets nothing).
+    // Placed pieces bring their own layer lines: with them, masks aren't checked here.
+    let pieces = lines().any(|p| matches!(p.value, Property::Use(_) | Property::Override { .. }));
     let mut inside: Vec<String> = Vec::new();
     for (line, list, mask) in layer_lines.chain(mask_lines) {
         for n in list {
             if !mask {
                 inside.push(n.clone());
-            } else if unknown_layer(&inside, &n, true) {
+            } else if !pieces && unknown_layer(&inside, &n, true) {
                 let what = format!("'{n}' is a layer no object is in, so this mask never meets it");
                 let fix = "write a name from an object's layer line, default, all or none";
                 found.push((line, bad("unknown_layer", what, fix), false));

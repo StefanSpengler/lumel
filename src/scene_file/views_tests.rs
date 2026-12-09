@@ -137,3 +137,17 @@ fn the_fingerprint_sees_view_and_layer_lines() {
     let relayered = parse(&VIEWS.replace("layer plants", "layer trees")).0;
     assert_ne!(relayered.fingerprint(dir), base);
 }
+
+#[test]
+fn contact_lines_save_back_byte_for_byte_and_pieces_may_name_the_scenes_layers() {
+    let text = "lumel scene 1\n\nobject a\n  shape box\n  layer walls\n  body\n  collides-with crates walls\n  \
+        touched-by none\n  touch-reach 0.5\n  max-speed 50\n  push-out-speed 1\n\nobject b\n  shape box\n  \
+        layer crates\n";
+    let (file, problems) = parse(text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(file.to_text(), text);
+    // A piece's mask may name a layer only the scenes placing it have.
+    let piece = "lumel piece 1\n\nobject lid\n  shape box\n  collides-with crates\n";
+    let (_, problems) = crate::scene_file::parse_piece::parse_piece(piece);
+    assert!(problems.is_empty(), "{problems:?}");
+}

@@ -45,10 +45,12 @@ struct Solids<'a> {
 
 impl Game {
     /// The shape `slot` adds to the walk map now, if any: a live, solid,
-    /// still thing (no walker, body or template).
+    /// still thing (no walker, body or template) that a walker in the
+    /// layer `default` collides with (one map serves every walker; one with
+    /// its own collides-with still walks by its own mask).
     fn map_shape(&self, slot: u32) -> Option<Shape> {
         let t = self.slots.get(slot as usize)?.thing.as_ref()?;
-        if t.walker > 0 || t.is_body() || t.template {
+        if t.walker > 0 || t.is_body() || t.template || !crate::collision::Filter::DEFAULT.meets(t.filter()) {
             return None;
         }
         t.shape(self.rules.time)

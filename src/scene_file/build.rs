@@ -58,7 +58,14 @@ impl SceneFile {
         scene.textures = textures.scene_textures();
         let mut made: Vec<(&Shape, MeshId)> = Vec::new();
         let mut built = Vec::new();
-        let layer_names = self.layer_names();
+        let layer_names = self.every_layer_name();
+        if layer_names.len() > crate::scene::MAX_LAYERS {
+            let (most, extra) = (crate::scene::MAX_LAYERS, &layer_names[crate::scene::MAX_LAYERS]);
+            return Err(format!(
+                "'{extra}' is layer name {} with the pieces placed, but a scene can have {most}",
+                most + 1
+            ));
+        }
         scene.layers = layer_names.clone();
         // An object with a parent line: its place is in its parent's frame (`pieces.rs`).
         let places = super::pieces::world_places(&self.objects);

@@ -104,7 +104,8 @@
 //! other and the player; `walker_tests.rs`), `walkmap.rs` (the walk map of
 //! the world: built at load, following blockers, route questions, drawn for
 //! `--view walkmap`; `walkmap_tests.rs`), `layers.rs` (one layer set for
-//! drawing, colliding, touching and asking; masks; `layer_tests.rs`).
+//! drawing, colliding, touching and asking; masks; `layer_tests.rs`,
+//! `layer_life_tests.rs`: pushes, copies, flat counts over spawns).
 
 pub mod anim;
 #[cfg(test)]
@@ -123,6 +124,8 @@ mod carry;
 pub mod clip_values;
 #[cfg(test)]
 mod film_tests;
+#[cfg(test)]
+mod layer_life_tests;
 #[cfg(test)]
 mod layer_tests;
 pub mod layers;
@@ -338,8 +341,9 @@ impl Thing {
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
                 Property::Do(command) => thing.commands.push(command.clone()),
                 Property::Collide { prop, value: Value::Name(words) } => {
-                    // The names were checked when the scene was read; unknown ones meet nothing.
-                    let bits = layers::bits_of(&scene.layers, *prop, words).unwrap_or(0);
+                    // A name no object is in adds nothing; the others still count.
+                    let words: Vec<String> = words.split_whitespace().map(String::from).collect();
+                    let bits = crate::scene_file::views::mask_bits(&scene.layers, &words);
                     match prop {
                         ObjectValue::CollidesWith => thing.collides = bits,
                         _ => thing.touched_by = bits,

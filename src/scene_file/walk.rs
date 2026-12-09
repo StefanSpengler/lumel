@@ -22,6 +22,10 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &Path, images: &SceneFileTex
     let mut names = Vec::new();
     for (b, object) in built.iter().zip(&scene_file.objects) {
         let (Some(as_), Some(o), false) = (b.solid, &b.object, b.is_template()) else { continue };
+        // Only what the walking player collides with (its layers and mask).
+        if !super::views::meets_player(object, o.layers, &scene.layers) {
+            continue;
+        }
         let Some(local) = scene.mesh(o.mesh).bounds() else { continue };
         solids.push(Shape::of(o, local, as_, 0.0));
         names.push(&b.name);

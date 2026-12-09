@@ -47,7 +47,8 @@ pub fn parse_piece(text: &str) -> (SceneFile, Vec<Problem>) {
         // The inserted header moved every line down one.
         found.iter_mut().for_each(|p| p.line = p.line.saturating_sub(1).max(1));
     }
-    problems.extend(found);
+    // A piece's masks may name layers the scenes placing it define.
+    problems.extend(found.into_iter().filter(|p| p.kind != "unknown_layer"));
     let objects_from = lines.iter().position(|l| code(l).split_whitespace().next() == Some("object"));
     let lines_above = (first + 1..objects_from.unwrap_or(lines.len())).filter(|&i| !code(lines[i]).is_empty());
     for i in lines_above {

@@ -9,31 +9,31 @@ use super::*;
 use crate::control::{Input, Key, Player};
 use crate::render::RenderSettings;
 
-const FLOOR: &str = "object floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n";
+pub(super) const FLOOR: &str = "object floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n";
 
-fn world(start: &str, lines: &str) -> Game {
+pub(super) fn world(start: &str, lines: &str) -> Game {
     let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\n{start}\n{lines}"));
     assert!(problems.iter().all(|p| !p.error), "{problems:?}");
     Game::from_scene_file(&scene_file, Path::new(".")).unwrap()
 }
 
-fn steps(game: &mut Game, player: &mut Player, input: &Input, n: usize) {
+pub(super) fn steps(game: &mut Game, player: &mut Player, input: &Input, n: usize) {
     for _ in 0..n {
         advance(player, game, input, &mut RenderSettings::default());
     }
 }
 
-fn read(game: &Game, name: &str, p: ObjectValue) -> String {
+pub(super) fn read(game: &Game, name: &str, p: ObjectValue) -> String {
     p.text(&game.property(game.find(name).unwrap(), p).unwrap())
 }
 
-fn set(game: &mut Game, name: &str, p: ObjectValue, words: &str) -> Result<(), String> {
+pub(super) fn set(game: &mut Game, name: &str, p: ObjectValue, words: &str) -> Result<(), String> {
     let value = p.read(&words.split_whitespace().collect::<Vec<_>>()).map_err(|e| e.1)?;
     game.set_property(game.find(name).unwrap(), p, value, 0.0, Ease::Linear)
 }
 
 /// Where the body called `name` is now.
-fn body_at(game: &Game, name: &str) -> Vec3 {
+pub(super) fn body_at(game: &Game, name: &str) -> Vec3 {
     game.bodies().into_iter().find(|b| b.1 == name).unwrap().2
 }
 
