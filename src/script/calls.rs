@@ -23,7 +23,9 @@ impl Compiler<'_> {
         let argc = args.len().min(32) as u8;
         if let ExprKind::Name(name) = &callee.kind {
             let shadowed = self.local(name).is_some() || self.global(name).is_some();
-            if let (false, Some(id)) = (shadowed, builtins::find(name)) {
+            // A script's own function wins over a built-in that gives way (`builtins::reserved`).
+            let own = self.function(name).is_some();
+            if let (false, false, Some(id)) = (shadowed, own, builtins::find(name)) {
                 return self.builtin_call(id, args, dst, line);
             }
             if let (false, Some(f)) = (shadowed, self.function(name)) {

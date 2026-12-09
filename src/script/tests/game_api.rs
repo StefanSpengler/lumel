@@ -79,6 +79,21 @@ false
 }
 
 #[test]
+fn a_scripts_own_names_win_over_the_newer_builtins() {
+    // Written before these built-ins came: a local, a function and a parameter of their names.
+    let log = run("local score = 2
+function show(n) return n * 10 end
+function bump(focus) return focus + score end
+print(show(bump(1)))
+set_score(4)");
+    assert_eq!(log, "30\n> score 4", "the script's own show, and set_score still the built-in");
+    // Elsewhere the built-in is as before; the first built-ins stay reserved.
+    assert_eq!(run("function f() return 1 end\nshow(\"map\")"), "> ui show map");
+    let problems = check("local print = 1\n", &crate::script::host::SCHEMA);
+    assert!(problems.iter().any(|p| p.error && p.what == "print is a built-in name"), "{problems:?}");
+}
+
+#[test]
 fn drawing_asks_for_lines_and_labels() {
     let log = run("draw_line(vec(0, 0, 0), vec(1, 2, 3))
 draw_line(vec(0, 0, 0), vec(1, 0, 0), vec(1, 0, 0))

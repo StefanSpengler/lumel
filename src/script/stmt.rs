@@ -50,9 +50,9 @@ impl Compiler<'_> {
         }
     }
 
-    /// Whether `name` may be declared (not a built-in or a language name).
+    /// Whether `name` may be declared (not a reserved built-in or a language name).
     pub(super) fn name_free(&mut self, name: &str, line: u32) -> bool {
-        if builtins::find(name).is_some() || NAMES.contains(&name) {
+        if builtins::reserved(name) || NAMES.contains(&name) {
             self.error(line, "builtin_name", format!("{name} is a built-in name"), "pick another name");
             return false;
         }

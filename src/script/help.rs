@@ -13,6 +13,8 @@ false, numbers, \"text\", vec(x, y, z), lists [1, 2] (positions start at 1), map
 (in the order keys were added), objects and the script's functions. Not equal is !=, text joins with ..,
 % takes the floor. Conditions take true, false, nil or an object (compare numbers: if n != 0 then).
 A top-level local is the script's own global; functions go at the top level only (no closures).
+Names of the language's first built-ins (print, len, get, set...) are taken; a script's own name
+wins over a built-in from the game, keys and chance, or drawing sections, where that name is seen.
 A handler is function on_EVENT(...): the engine calls it when EVENT happens; self is the object the
 script is attached to (nil for a scene's script). A scene runs scripts with `script FILE.script`
 lines (relative to the scene): above the first object, the scene's script; inside an object block,

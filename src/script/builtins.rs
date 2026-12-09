@@ -62,6 +62,17 @@ pub fn find(name: &str) -> Option<u16> {
     all().position(|b| b.name == name).map(|i| i as u16)
 }
 
+/// Whether a script may not name its own local, global or function `name`:
+/// the built-ins up to `routes::ROUTES`. Those after them (`game_api`,
+/// `input_api`, `draw_api`) give way to a script's own name, so scripts
+/// written before they came keep working; a script that names one its own
+/// can't call that built-in where the name is seen.
+pub fn reserved(name: &str) -> bool {
+    let first_yielding =
+        BUILTINS.len() + super::world::WORLD.len() + super::clips::CLIPS.len() + super::routes::ROUTES.len();
+    find(name).is_some_and(|id| (id as usize) < first_yielding)
+}
+
 /// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and
 /// questions), then the clips' and bones' (`clips.rs`), then the walk map's (`routes.rs`), then
 /// the game around the world's (`game_api.rs`: sound, UI, timers, settings; `input_api.rs`: keys, chance;
