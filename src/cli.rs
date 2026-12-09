@@ -70,6 +70,8 @@ options:
   --time SECONDS      animation time (at the start, for the window and play) (default 1)
   --pixel X,Y         inspect only: also say what pixel X,Y shows
   --trace FILE        play only: write where the camera is at every frame, one JSON line each
+  --times FILE        bench and play: write every frame's times, one line each
+                      (frame step_ms draw_ms gpu_ms busy_ms; - where unknown)
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
   --saves DIR         where save files go (window default: LUMEL_SAVES, else Saved Games\\Lumel\\GAME;
                       play, listen and the rest: a throwaway folder, removed at the end)
@@ -91,7 +93,8 @@ options:
   --edit SCENE.scene  shot and bench: draw the studio editing this scene (--frame OBJECT
                       selects and frames it); a run file starting `studio SCENE.scene` drives it
                       with play (--gpu draws its shots on the card)
-  --frames N          frames, bench only (default 120; bench always flies the world's orbit)
+  --frames N          frames, bench only (default 120; bench always flies the world's orbit);
+                      play: stop after N steps (expects past them aren't checked)
   --threads N         worker threads, at most 1024 (default: all cores)
   --obj FILE          also show a model loaded from a .obj file
   --no-shadows        turn shadows off
@@ -100,7 +103,8 @@ options:
                       roughness, motion (since one step before; shot draws that step first),
                       walkmap (the scene's walk map drawn over it; --route X,Y,Z,X,Y,Z adds a route)
   --boxes             draw every object's box with its index number on top
-  --gpu               shot and bench: draw on the graphics card (the window always does)
+  --gpu               shot and bench: draw on the graphics card (the window always does);
+                      play: also draw every frame on the card, to time whole frames
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
   --no-vsync          window: don't wait for the monitor; draw as fast as possible
@@ -217,6 +221,8 @@ pub struct Cli {
     pub look: Option<Vec3>,
     pub time: f32,
     pub frames: usize,
+    /// `--frames` was given: `play` then stops after that many steps.
+    pub frames_given: bool,
     pub threads: Option<usize>,
     pub obj: Option<String>,
     pub shadows: bool,
@@ -229,6 +235,8 @@ pub struct Cli {
     pub frame: Option<String>,
     /// File for `play` to write the camera of every frame to.
     pub trace: Option<String>,
+    /// File for `bench` and `play` to write every frame's times to (`frames.rs`).
+    pub times: Option<String>,
     /// Picture file for `play`'s filmstrip.
     pub film: Option<String>,
     /// Picture file for `diff`'s red differences.
@@ -300,6 +308,7 @@ impl Default for Cli {
             look: None,
             time: 1.0,
             frames: 120,
+            frames_given: false,
             threads: None,
             obj: None,
             shadows: true,
@@ -309,6 +318,7 @@ impl Default for Cli {
             pixel: None,
             frame: None,
             trace: None,
+            times: None,
             film: None,
             out: None,
             script: None,
@@ -420,7 +430,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             },
             "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
             "--time" => cli.time = parse_number(&value("--time")?, "--time")?,
-            "--frames" => cli.frames = parse_count(&value("--frames")?, "--frames")?,
+            "--frames" => {
+                cli.frames = parse_count(&value("--frames")?, "--frames")?;
+                cli.frames_given = true;
+            }
             "--threads" => {
                 let n = parse_count(&value("--threads")?, "--threads")?;
                 if n > MAX_THREADS {
@@ -487,6 +500,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "--pixel" => cli.pixel = Some(parse_pixel(&value("--pixel")?)?),
             "--frame" => cli.frame = Some(value("--frame")?),
             "--trace" => cli.trace = Some(value("--trace")?),
+            "--times" => cli.times = Some(value("--times")?),
             "--film" => cli.film = Some(value("--film")?),
             "--saves" => cli.saves = Some(value("--saves")?),
             "--out" => cli.out = Some(value("--out")?),
@@ -623,7 +637,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. } | Command::Soak
         )
     {
-        return Err("--gpu and --software only work with shot, bench, soak, a studio run and the window".into());
+        return Err("--gpu and --software only work with shot, bench, soak, play and the window".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
@@ -659,6 +673,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     if !matches!(cli.command, Command::Play { .. }) && (cli.trace.is_some() || cli.film.is_some()) {
         return Err("--trace and --film only work with play".into());
+    }
+    if !matches!(cli.command, Command::Play { .. } | Command::Bench) && cli.times.is_some() {
+        return Err("--times only works with bench and play".into());
     }
     if cli.command == Command::Listen {
         if cli.out.is_none() {
@@ -894,7 +911,7 @@ mod tests {
         for (args, wanted) in [
             ("--cpu --gpu", "can't go with"),
             ("--software --cpu", "can't go with"),
-            ("inspect --gpu", "only work with shot, bench, soak, a studio run and the window"),
+            ("inspect --gpu", "only work with shot, bench, soak, play and the window"),
             ("shot x.png --cpu", "--cpu only works with the window"),
             ("bench --no-vsync", "only work with the window"),
             ("shot x.png --seconds 3", "only work with the window"),

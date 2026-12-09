@@ -30,7 +30,7 @@ const SHOT_KEYS: [&str; 23] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 28] = [
+const BENCH_KEYS: [&str; 37] = [
     "command",
     "frames",
     "width",
@@ -59,6 +59,15 @@ const BENCH_KEYS: [&str; 28] = [
     "peak_working_set_mb",
     "private_mb",
     "handles",
+    "frame_ms_p50",
+    "frame_ms_p99",
+    "frame_ms_worst",
+    "worst_frame",
+    "worst_step_ms",
+    "worst_draw_ms",
+    "worst_gpu_ms",
+    "worst_busy_ms",
+    "worst_cause",
 ];
 
 fn lumel(args: &[&str]) -> std::process::Output {
@@ -131,6 +140,30 @@ fn bench_prints_speed_as_one_json_line() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(stdout.lines().count(), 1, "exactly one line: {stdout}");
     assert_eq!(json_keys(&stdout), BENCH_KEYS);
+}
+
+#[test]
+fn bench_and_play_write_every_frames_times_when_asked() {
+    let times = TempFile::new("frame_times.txt");
+    let out = lumel(&["bench", "--frames", "5", "--size", "64x36", "--times", times.path()]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let text = std::fs::read_to_string(&times.0).unwrap();
+    assert_eq!(text.lines().next(), Some("frame step_ms draw_ms gpu_ms busy_ms load"));
+    let frames: Vec<&str> = text.lines().skip(1).map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(frames, ["0", "1", "2", "3", "4"]);
+
+    // play prints its frame times only when asked, and --frames stops it early.
+    let out = lumel(&["play", "scenes/hub-run.txt", "--frames", "40", "--times", times.path()]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""frames":40,"#) && stdout.contains(r#""frame_ms_p99":"#), "{stdout}");
+    let text = std::fs::read_to_string(&times.0).unwrap();
+    assert_eq!(text.lines().count(), 42, "a header, the start and 40 steps");
+    assert!(text.lines().nth(1).unwrap().ends_with(" 1"), "the start loads the world: {text}");
+    let out = lumel(&["play", "scenes/hub-run.txt", "--frames", "40"]);
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("frame_ms"), "the plain play line stays the same");
+    let out = lumel(&["shot", "x.png", "--times", times.path()]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--times only works with bench and play"));
 }
 
 #[cfg(windows)]

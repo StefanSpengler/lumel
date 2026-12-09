@@ -5,6 +5,7 @@
 //! filmstrip. `replay` is shared with the window's test.
 
 use crate::cli::Cli;
+use crate::frames::RunFrames;
 use crate::headless::xyz;
 use crate::json::{self, JsonLine};
 use crate::ui_run::{self, Session};
@@ -19,7 +20,7 @@ use lumel::control::{Input, Key, Mode, Player, Toggle, STEPS_PER_SECOND};
 use lumel::game::{Event, Game};
 use lumel::math::{Aabb, Vec3};
 use lumel::png;
-use lumel::render::{RenderSettings, Renderer};
+use lumel::render::{Pane, RenderSettings, Renderer};
 use lumel::scene::Scene;
 use lumel::scene_file::Action;
 use lumel::ui::{Request, Stepped, Values};
@@ -203,6 +204,11 @@ pub fn run(
     session: &mut Session,
     listen: Option<&str>,
 ) -> Result<(), String> {
+    let mut script = script;
+    if cli.frames_given {
+        // The first N steps only (the frame budget times long runs this way).
+        script.steps.truncate(cli.frames);
+    }
     let mut player = start_player(&script, &game, camera, cli.time);
     session.sound.follow(listen.is_some());
     let mut settings = settings;
@@ -213,8 +219,21 @@ pub fn run(
     let mut film = cli.film.as_ref().map(|_| Film::new(script.steps.len() + 1, (cli.width, cli.height), settings));
     let mut failures = Vec::new();
     let mut frames = Vec::with_capacity(script.steps.len() + 1);
+    // Each frame's time: the step, and with --gpu the frame drawn on the card.
+    let card = match cli.backend() {
+        crate::cli::Backend::Gpu { software } if listen.is_none() => Some(software),
+        _ => None,
+    };
+    let mut timed = RunFrames::new(card, (cli.width, cli.height), settings, cli.times.as_deref())?;
+    let mut drawn: Result<(), String> = Ok(());
     let mut look =
         |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, ui: &Session, did: &Stepped| {
+            if drawn.is_ok() {
+                let frame_ui =
+                    |panes: &[Pane], size| ui.frame(size, &crate::headless::ui_values(game, ui, panes, size));
+                let load = frame == 0 || did.requests.iter().any(|r| matches!(r, Request::Restart | Request::Scene(_)));
+                drawn = timed.frame((frame, load), (game, player, *settings), frame_ui);
+            }
             let values = Values::of(game);
             for e in script.expects.iter().filter(|e| e.step == frame) {
                 let what = ui_run::differs(&e.check, ui, &values)
@@ -245,6 +264,7 @@ pub fn run(
                 segments.push((frames.len(), solid_in(game, &still), still));
             }
             frames.push(frame);
+            timed.step_starts();
         };
     if game.cameras().is_some() {
         // The first camera may set the pitch: frame 0 shows what the first step starts from.
@@ -257,6 +277,8 @@ pub fn run(
     look(0, &game, &player, &settings, session, &Stepped::default());
     let steps = (&script.steps[..], &script.clicks[..], &script.cameras[..], &script.commands[..], &script.typed[..]);
     replay(&mut game, &mut player, &mut settings, session, steps, look)?;
+    drawn?;
+    let timed = timed.finish()?;
     let failed = || {
         Err(format!(
             "{script_path}: {} of {} expect lines failed\n{}",
@@ -307,7 +329,11 @@ pub fn run(
         .int("expects_failed", failures.len());
     // Only runs that walked say their mode, so flying runs print what they always did.
     let line = if frames.iter().any(|f| f.walk.is_some()) { line.str("mode", player.mode.name()) } else { line };
+    // Each frame's time (`frames.rs`), when asked for: the play line is the
+    // same every run otherwise (`tests/fly.rs` pins it byte for byte).
+    let line = if card.is_some() || cli.times.is_some() { timed.json(line) } else { line };
     println!("{}", line.finish());
+    timed.write(cli.times.as_deref())?;
     if failures.is_empty() {
         Ok(())
     } else {

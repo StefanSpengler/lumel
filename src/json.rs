@@ -42,6 +42,16 @@
 //!   the world once a frame). `startup_ms` = from the program's start to its
 //!   first frame finished (on the card: the warm-up frame, waited for).
 //!   `warnings` = how many `doctor` warnings the scene has (the text goes to stderr).
+//! - Per frame (`bench` last, and `play` with `--gpu` or `--times`):
+//!   `frame_ms_p50`, `frame_ms_p99`, `frame_ms_worst` = each frame's
+//!   length, the world's step included (`frames.rs`: the longer of the
+//!   processor's step + draw and the card's frame); then the worst frame:
+//!   its number, `worst_step_ms`, `worst_draw_ms`, `worst_gpu_ms` (null on
+//!   the CPU renderer), `worst_busy_ms` (the main thread's own processor
+//!   time: far under the wall time means other programs took the processor)
+//!   and `worst_cause` (`load`, `step`, `draw` or `gpu`). `--times FILE`
+//!   writes every frame. On the card, bench keeps one frame in flight, as
+//!   the window does.
 //! - The `window` line comes from `--seconds`; `cpu_percent` is the share of
 //!   the whole processor; `input_lag_ms_*` is the time from reading input to
 //!   the monitor refresh that showed the frame (from DXGI frame statistics,

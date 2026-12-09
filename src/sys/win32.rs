@@ -225,6 +225,17 @@ extern "system" {
     pub fn GlobalUnlock(memory: *mut c_void) -> i32;
     pub fn GlobalFree(memory: *mut c_void) -> *mut c_void;
     pub fn GlobalSize(memory: *mut c_void) -> usize;
+    pub fn GetCurrentThread() -> *mut c_void;
+    pub fn QueryThreadCycleTime(thread: *mut c_void, cycles: *mut u64) -> i32;
+}
+
+/// Processor cycles this thread has run so far: unlike the wall clock, time
+/// spent waiting, or pushed aside by other programs, doesn't count.
+pub fn thread_cycles() -> u64 {
+    let mut n = 0;
+    // SAFETY: the pseudo handle of this thread and a valid place for the count.
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
+    n
 }
 
 /// The clipboard's text format (UTF-16 with a closing NUL), and movable global memory for it.

@@ -1,0 +1,129 @@
+//! A run's frames (`play`): each step's time, plus with `--gpu` each frame
+//! drawn on the card at the run's size, as the window would show it; and
+//! joining the card's frame times to the processor's (`bench` too).
+
+use super::{Busy, FrameTimes, Parts};
+use lumel::control::Player;
+use lumel::game::Game;
+use lumel::render::{Pane, RenderSettings};
+use std::time::Instant;
+
+pub struct RunFrames {
+    pub times: FrameTimes,
+    busy: Busy,
+    /// When the run's own work for the last frame ended: the step runs from there.
+    ended: Option<Instant>,
+    #[cfg(windows)]
+    gpu: Option<(lumel::gpu::GpuRenderer, lumel::text::Glyphs)>,
+    /// Frames sent to the card whose times haven't come back.
+    #[cfg(windows)]
+    waiting: Vec<(u64, usize, Parts)>,
+}
+
+impl RunFrames {
+    /// With `gpu`, frames are drawn at `size` on the card (`Some(true)`: on
+    /// WARP); `times` keeps every frame for `--times`.
+    pub fn new(
+        gpu: Option<bool>,
+        size: (usize, usize),
+        settings: RenderSettings,
+        times: Option<&str>,
+    ) -> Result<Self, String> {
+        #[cfg(windows)]
+        let gpu = match gpu {
+            Some(software) => {
+                let options = lumel::gpu::GpuOptions { software, debug: false };
+                let card = lumel::gpu::GpuRenderer::headless(size.0, size.1, settings, options)?;
+                Some((card, lumel::text::Glyphs::default()))
+            }
+            None => None,
+        };
+        #[cfg(not(windows))]
+        if gpu.is_some() {
+            let _ = (size, settings);
+            return Err("drawing on the graphics card needs Windows for now; leave out --gpu".into());
+        }
+        Ok(RunFrames {
+            times: FrameTimes::keeping(times),
+            busy: Busy::start(),
+            ended: None,
+            #[cfg(windows)]
+            gpu,
+            #[cfg(windows)]
+            waiting: Vec::with_capacity(4),
+        })
+    }
+
+    /// Frame `frame` of the run: its step has just run (since
+    /// [`RunFrames::step_starts`]; none for frame 0); draws it if drawing.
+    /// `load`: this frame started a world (frame 0, a scene switch, a
+    /// restart). `ui` makes the frame's UI, only when drawing.
+    pub fn frame(
+        &mut self,
+        (frame, load): (usize, bool),
+        (game, player, settings): (&Game, &Player, RenderSettings),
+        ui: impl FnOnce(&[Pane], (usize, usize)) -> lumel::ui::Frame,
+    ) -> Result<(), String> {
+        let step = match self.ended {
+            Some(t) if frame > 0 => ms(t),
+            _ => 0.0,
+        };
+        let drawing = Instant::now();
+        #[cfg(windows)]
+        if let Some((gpu, glyphs)) = &mut self.gpu {
+            gpu.settings = settings;
+            let panes = game.panes(player, game.view(player), 1.0);
+            gpu.render_panes(game.scene(), &panes, player.time())?;
+            let ui = ui(&panes, (gpu.width(), gpu.height()));
+            gpu.draw_ui(&ui, glyphs)?;
+            let parts = Parts { step, draw: ms(drawing), gpu: None, busy: self.busy.lap(), load };
+            self.waiting.push((gpu.frames_drawn(), frame, parts));
+            card_times(gpu, &mut self.waiting, &mut self.times);
+            // At most one frame in flight, as the window runs; not counted in any frame.
+            gpu.wait_for_frame(gpu.frames_drawn().saturating_sub(1))?;
+            return Ok(());
+        }
+        let _ = (game, player, settings, ui);
+        self.times.add(frame, Parts { step, draw: ms(drawing), gpu: None, busy: self.busy.lap(), load });
+        Ok(())
+    }
+
+    /// Waits for the card's last frames and counts them.
+    pub fn finish(&mut self) -> Result<&FrameTimes, String> {
+        #[cfg(windows)]
+        if let Some((gpu, _)) = &mut self.gpu {
+            gpu.finish()?;
+            card_times(gpu, &mut self.waiting, &mut self.times);
+        }
+        Ok(&self.times)
+    }
+
+    /// Starts the next step's clock: call it once the run's own work for a
+    /// frame (expects, the trace, the filmstrip) is done.
+    pub fn step_starts(&mut self) {
+        self.ended = Some(Instant::now());
+        self.busy.lap();
+    }
+}
+
+/// Milliseconds since `since`.
+pub fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Joins the card's finished frames to the processor's parts of the same
+/// frames in `waiting`, and counts each whole frame in `each`. A frame
+/// whose card times were lost (the card's clock jumped) counts without them.
+#[cfg(windows)]
+pub fn card_times(gpu: &mut lumel::gpu::GpuRenderer, waiting: &mut Vec<(u64, usize, Parts)>, each: &mut FrameTimes) {
+    let done = gpu.take_frame_times();
+    let Some(&(newest, _)) = done.last() else { return };
+    waiting.retain(|&(number, frame, parts)| {
+        if number > newest {
+            return true;
+        }
+        let gpu = done.iter().find(|(n, _)| *n == number).map(|&(_, ms)| ms as f64);
+        each.add(frame, Parts { gpu, ..parts });
+        false
+    });
+}

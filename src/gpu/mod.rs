@@ -369,6 +369,27 @@ impl GpuRenderer {
         Ok(self.timer.last)
     }
 
+    /// How many frames have been drawn: the newest one's number.
+    pub fn frames_drawn(&self) -> u64 {
+        self.timer.begun
+    }
+
+    /// Sends every frame drawn so far to the card, as a window's present
+    /// does, then waits until it has finished frame number `frame` (and
+    /// older ones), so a timed run keeps at most one frame in flight, as the
+    /// window does. Without the send, a headless frame's commands could sit
+    /// half sent and its timestamps would count the wait.
+    pub fn wait_for_frame(&mut self, frame: u64) -> Result<(), String> {
+        self.ctx.flush();
+        self.timer.wait_for(&self.ctx, frame)
+    }
+
+    /// Each finished frame's whole time on the card since the last call:
+    /// (frame number, ms), oldest first; only the newest 64 are kept.
+    pub fn take_frame_times(&mut self) -> Vec<(u64, f32)> {
+        self.timer.take_done()
+    }
+
     /// The average pass times of every frame finished since the last call.
     pub fn take_average_times(&mut self) -> Option<PassTimes> {
         self.timer.take_average()

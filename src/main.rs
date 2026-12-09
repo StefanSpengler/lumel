@@ -10,6 +10,7 @@
 mod cli;
 mod export;
 mod file_check;
+mod frames;
 mod headless;
 mod json;
 mod listen;
@@ -143,9 +144,6 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             return Ok(studio::headless::bench(cli.edit.as_deref().unwrap_or_default(), cli)?)
         }
         Command::Play { script } if studio::run::scene_of(script).is_some() => return studio_run(script, cli),
-        Command::Play { .. } if matches!(cli.backend, Some(cli::Backend::Gpu { .. })) => {
-            return Err(Failure::Usage("--gpu with play only works for studio run files".into()))
-        }
         _ => {}
     }
     // A script names the world or scene it was recorded in; play replays it there.
@@ -225,7 +223,9 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let panes = session.fit(panes, (cli.width, cli.height), &values);
             headless::shot(scene, &mut renderer, (&camera, &panes), cli.time, path, &ui, caption.as_ref())?
         }
-        Command::Bench => headless::bench(&mut game, &place, &mut renderer, cli.frames, &session),
+        Command::Bench => {
+            headless::bench(&mut game, &place, &mut renderer, (cli.frames, cli.times.as_deref()), &session)?
+        }
         Command::Soak => {
             let size = (cli.width, cli.height);
             let mut glyphs = lumel::text::Glyphs::default();
@@ -541,7 +541,7 @@ fn run_gpu(
             })?;
             soak_result(steady)
         }
-        _ => headless::bench_gpu(game, place, &mut gpu, cli.frames, session),
+        _ => headless::bench_gpu(game, place, &mut gpu, (cli.frames, cli.times.as_deref()), session),
     }
 }
 

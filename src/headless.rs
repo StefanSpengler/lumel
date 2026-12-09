@@ -3,6 +3,9 @@
 //! notes in `json.rs`); the key order of every line is pinned by `tests/cli.rs`.
 
 use crate::cli::ShotText;
+#[cfg(windows)]
+use crate::frames::card_times;
+use crate::frames::{ms, Busy, FrameTimes, Parts};
 use crate::json::{self, JsonLine};
 use crate::ui_run::Session;
 use crate::Place;
@@ -150,42 +153,58 @@ pub fn shot_gpu(
 pub struct Stepper {
     pub player: Player,
     ms: f64,
+    /// The last step's ms (0 for frame 0).
+    last: f64,
 }
 
 impl Stepper {
     pub fn new(place: &Place) -> Self {
-        Stepper { player: Player::new(place.orbit_camera(0.0), 0.0, false), ms: 0.0 }
+        Stepper { player: Player::new(place.orbit_camera(0.0), 0.0, false), ms: 0.0, last: 0.0 }
     }
 
     /// The world's step for `frame` (none for frame 0, the start); returns the frame's time.
     pub fn step(&mut self, game: &mut Game, place: &Place, frame: usize) -> f32 {
+        self.last = 0.0;
         if frame > 0 {
             self.player.camera = place.orbit_camera(frame as f32 / 60.0);
             let start = Instant::now();
             game::advance(&mut self.player, game, &Input::default(), &mut RenderSettings::default());
-            self.ms += start.elapsed().as_secs_f64() * 1000.0;
+            self.last = start.elapsed().as_secs_f64() * 1000.0;
+            self.ms += self.last;
         }
         self.player.time()
     }
 }
 
 /// Renders `frames` frames with the world's orbit camera, stepping the
-/// world before each, and prints the average speed.
-pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: usize, session: &Session) {
+/// world before each, and prints the average speed and the per-frame times
+/// (every frame's also to `times`, a file, if given).
+pub fn bench(
+    game: &mut Game,
+    place: &Place,
+    renderer: &mut Renderer,
+    (frames, times): (usize, Option<&str>),
+    session: &Session,
+) -> Result<(), String> {
     let mut stepper = Stepper::new(place);
+    let (mut busy, mut each) = (Busy::start(), FrameTimes::keeping(times));
     let clock = Clock::start();
     let (mut triangles, mut total, mut startup) = (0, PassTimes::default(), 0.0);
     let size = (renderer.width(), renderer.height());
     // Kept across frames, as the window keeps it: each glyph is baked once.
     let mut glyphs = Glyphs::default();
     for i in 0..frames {
+        busy.lap();
         let time = stepper.step(game, place, i);
+        let drawing = Instant::now();
         let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
         let stats = renderer.render_panes(game.scene(), &panes, time);
         // The UI is laid out and drawn every frame, as the window does.
         if !session.ui.is_empty() {
             draw_ui(renderer, &session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs);
         }
+        let parts = Parts { step: stepper.last, draw: ms(drawing), busy: busy.lap(), ..Parts::default() };
+        each.add(i, parts);
         triangles = stats.triangles;
         total += stats.ms;
         if i == 0 {
@@ -195,8 +214,10 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
     let spent = clock.per_frame(frames);
     let size = (renderer.width(), renderer.height());
     let settings = describe(size, &renderer.settings, None);
-    let ms = (stepper.ms / frames as f64, startup);
-    bench_line(frames, settings, game.scene(), place, triangles, spent, total.divided(frames as f32), ms);
+    let ms_step = stepper.ms / frames as f64;
+    let line = bench_line(frames, settings, game.scene(), place, triangles, spent, total.divided(frames as f32));
+    println!("{}", each.json(memory_fields(line.num("ms_step", ms_step).num("startup_ms", startup))).finish());
+    each.write(times)
 }
 
 /// `bench` on the graphics card: frames go out as fast as the card takes
@@ -207,7 +228,7 @@ pub fn bench_gpu(
     game: &mut Game,
     place: &Place,
     gpu: &mut GpuRenderer,
-    frames: usize,
+    (frames, times): (usize, Option<&str>),
     session: &Session,
 ) -> Result<(), String> {
     let size = (gpu.width(), gpu.height());
@@ -220,25 +241,39 @@ pub fn bench_gpu(
     // From the program's start to this first frame finished on the card.
     let startup = since_start();
     gpu.take_average_times();
+    gpu.take_frame_times();
+    let (mut busy, mut each) = (Busy::start(), FrameTimes::keeping(times));
+    // Frames sent to the card whose times haven't come back: (card's frame number, bench frame, parts).
+    let mut waiting: Vec<(u64, usize, Parts)> = Vec::with_capacity(4);
     let clock = Clock::start();
     let mut triangles = 0;
     for i in 0..frames {
+        // At most one frame in flight while this one is made, as the window
+        // runs: the processor's times then hold no waiting for the card.
+        gpu.wait_for_frame(gpu.frames_drawn().saturating_sub(1))?;
+        busy.lap();
         let time = stepper.step(game, place, i);
+        let drawing = Instant::now();
         let panes = game.panes(&stepper.player, place.orbit_camera(time), 1.0);
         triangles = gpu.render_panes(game.scene(), &panes, time)?.triangles;
         if !session.ui.is_empty() {
             gpu.draw_ui(&session.frame(size, &ui_values(game, session, &panes, size)), &mut glyphs)?;
         }
+        let parts = Parts { step: stepper.last, draw: ms(drawing), busy: busy.lap(), ..Parts::default() };
+        waiting.push((gpu.frames_drawn(), i, parts));
+        card_times(gpu, &mut waiting, &mut each);
     }
     gpu.finish()?;
     let spent = clock.per_frame(frames);
+    card_times(gpu, &mut waiting, &mut each);
     report_debug_messages(gpu);
     let size = (gpu.width(), gpu.height());
-    let times = gpu.take_average_times().unwrap_or_default();
+    let passes = gpu.take_average_times().unwrap_or_default();
     let settings = describe(size, &gpu.settings, Some(gpu.adapter()));
-    let ms = (stepper.ms / frames as f64, startup);
-    bench_line(frames, settings, game.scene(), place, triangles, spent, times, ms);
-    Ok(())
+    let ms_step = stepper.ms / frames as f64;
+    let line = bench_line(frames, settings, game.scene(), place, triangles, spent, passes);
+    println!("{}", each.json(memory_fields(line.num("ms_step", ms_step).num("startup_ms", startup))).finish());
+    each.write(times)
 }
 
 /// Wall time and this process's processor time (every thread, user and
@@ -275,9 +310,10 @@ fn process_cpu_seconds() -> Option<f64> {
     return None;
 }
 
-/// `ms_step`: the world's step per frame (one thread, wall time), apart from
-/// the render times; `startup_ms`: from the program's start to its first frame done.
-#[allow(clippy::too_many_arguments)]
+/// The bench line up to `objects`; the caller adds `ms_step` (the world's
+/// step per frame, one thread, wall time, apart from the render times),
+/// `startup_ms` (from the program's start to its first frame done), the
+/// memory ([`memory_fields`]) and the per-frame keys (`frames::FrameTimes::json`).
 fn bench_line(
     frames: usize,
     settings: JsonLine,
@@ -286,8 +322,7 @@ fn bench_line(
     triangles: usize,
     spent: Spent,
     times: PassTimes,
-    (ms_step, startup_ms): (f64, f64),
-) {
+) -> JsonLine {
     let line = JsonLine::start()
         .str("command", "bench")
         .int("frames", frames)
@@ -300,8 +335,7 @@ fn bench_line(
         Some(cpu) => line.num("cpu_ms_per_frame", cpu),
         None => line.null("cpu_ms_per_frame"),
     };
-    let line = line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len());
-    println!("{}", memory_fields(line.num("ms_step", ms_step).num("startup_ms", startup_ms)).finish());
+    line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len())
 }
 
 /// This process's memory at the end of a run, in MB, and its open handles
