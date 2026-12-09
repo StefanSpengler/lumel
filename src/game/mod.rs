@@ -64,6 +64,7 @@
 //!
 //! Files: `mod.rs` (Game: slots with index+generation ObjectIds, spawn,
 //! remove, the drawn Scene; Thing: an object and its parts; summary),
+//! `names.rs` (every name ever had, copies' numbers as runs),
 //! `physics.rs` (physics bodies from objects, their poses drawn between
 //! steps, the player's push, hits; `physics_tests.rs`),
 //! `step.rs` (advance: player, then the world's step, then the cameras; the
@@ -156,6 +157,7 @@ mod light_props;
 mod light_tests;
 pub mod lights;
 mod material_props;
+mod names;
 mod noise;
 #[cfg(test)]
 mod noise_tests;
@@ -502,10 +504,9 @@ pub struct Game {
     /// The slots the step looks at (touchable things and spawners), in slot
     /// order, so a big world of plain objects costs the step nothing.
     active: Vec<u32>,
-    /// The shape of every name an object has had since the start (for
-    /// `expect gone`): lowercase, a copy's or spawned piece's number as `*`
-    /// ([`name_shape`]), so a spawner running for hours adds one, not one a copy.
-    names: std::collections::HashSet<String>,
+    /// Every name an object has had since the start (for `expect gone`), a
+    /// copy's numbers as runs so a spawner running for hours adds nothing (`names.rs`).
+    names: names::Names,
     start: Camera,
     score: u32,
     /// World steps since the start (spawner timers count these).
@@ -947,20 +948,15 @@ impl Game {
         self.things().find(|(_, t)| t.name.eq_ignore_ascii_case(name)).map(|(id, _)| id)
     }
 
-    /// Whether an object called `name` (any case) was ever in this world,
-    /// alive now or not; for a copy ("coin #12") or a spawned piece
-    /// ("door@3.panel"), whether one with that name and any number was.
+    /// Whether an object called `name` (any case) was ever in this world, alive now or not.
     pub fn ever_had(&self, name: &str) -> bool {
-        self.names.contains(&name_shape(name))
+        self.names.had(name)
     }
 
     /// Adds an object, in the last freed slot if there is one.
     pub fn spawn(&mut self, thing: Thing) -> ObjectId {
         self.dirty = true;
-        let shape = name_shape(&thing.name);
-        if !self.names.contains(&shape) {
-            self.names.insert(shape);
-        }
+        self.names.add(&thing.name);
         let active = thing.active();
         let reach = thing.reach();
         let scripted = thing.script.is_some(); // only scripts' load sets it
@@ -1097,34 +1093,5 @@ impl Game {
             out += "\n";
         }
         out
-    }
-}
-
-/// `name` lowercase, with the number after each `#` or `@` (a copy's, a
-/// spawned piece's) as `*`: "Coin #12" and "coin #3" are both "coin #*".
-fn name_shape(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        let number = c.is_ascii_digit()
-            && (out.ends_with('#') || out.ends_with('@') || out.ends_with("#*") || out.ends_with("@*"));
-        match number {
-            true if out.ends_with('*') => {}
-            true => out.push('*'),
-            false => out.push(c.to_ascii_lowercase()),
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod name_shape_tests {
-    #[test]
-    fn copies_share_one_shape_and_other_names_keep_theirs() {
-        use super::name_shape as s;
-        assert_eq!(s("Coin #12"), "coin #*");
-        assert_eq!(s("coin #3"), "coin #*");
-        assert_eq!(s("door@3.panel #10"), "door@*.panel #*");
-        assert_eq!(s("Box 2"), "box 2");
-        assert_eq!(s("a#b"), "a#b");
     }
 }
