@@ -292,7 +292,7 @@ mod tests {
         // 3 float4 rows, 4 uints, 4 floats, log_target, the meter's window,
         // bloom, the meter's shift, then the glow's size and 2 floats of padding.
         assert_eq!(std::mem::size_of::<ToneConstants>(), 112);
-        let film = Film { exposure: 1.5, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+        let film = Film { exposure: 1.5, auto: Auto { on: true, ..Auto::default() }, bloom: 0.04, ..Film::default() };
         let c = ToneConstants::new(&film, 3, SNAP, Some((640, 360)));
         // 1.5 stops: two stored with the light (pre-exposure), half a stop down
         // here; the meter's bins move the light back to window 0.
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(c.rows[0], [0.5f32.sqrt(), 0.0, 0.0, 0.0]);
         assert_eq!((c.auto_on, c.slot, c.steps), (1, 3, SNAP));
         assert_eq!((c.bloom, c.glow_size), (0.04, [640, 360]));
-        let plain = ToneConstants::new(&Film::default(), 0, 0, None);
+        let plain = ToneConstants::new(&Film { bloom: 0.04, ..Film::default() }, 0, 0, None);
         assert_eq!(plain.rows[2], [0.0, 0.0, 1.0, 0.0], "no matrix: the identity");
         assert_eq!(plain.bloom, 0.0, "no glow drawn: none mixed in");
     }
