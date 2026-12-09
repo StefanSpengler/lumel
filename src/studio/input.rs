@@ -29,10 +29,16 @@ pub enum Key {
     MoveTool,
     RotateTool,
     ScaleTool,
+    /// The arrows move the focus in the panel that has the keys; Enter acts on what has it.
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
 }
 
 impl Key {
-    pub const ALL: [Key; 13] = [
+    pub const ALL: [Key; 18] = [
         Key::Save,
         Key::Undo,
         Key::Redo,
@@ -46,6 +52,11 @@ impl Key {
         Key::MoveTool,
         Key::RotateTool,
         Key::ScaleTool,
+        Key::Up,
+        Key::Down,
+        Key::Left,
+        Key::Right,
+        Key::Enter,
     ];
 
     /// How run files write it.
@@ -64,6 +75,11 @@ impl Key {
             Key::MoveTool => "w",
             Key::RotateTool => "e",
             Key::ScaleTool => "r",
+            Key::Up => "up",
+            Key::Down => "down",
+            Key::Left => "left",
+            Key::Right => "right",
+            Key::Enter => "enter",
         }
     }
 
@@ -71,9 +87,22 @@ impl Key {
         Key::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(name))
     }
 
-    /// Only when no text field has the keys (the letter would be typed instead).
+    /// Only when no text field has the keys (the letter would be typed, or the caret moved, instead).
     pub fn plain_letter(self) -> bool {
-        matches!(self, Key::Frame | Key::MoveTool | Key::RotateTool | Key::ScaleTool)
+        matches!(self, Key::Frame | Key::MoveTool | Key::RotateTool | Key::ScaleTool) || self.ui_key().is_some()
+    }
+
+    /// The UI's key it is: the arrows and Enter go to the panels.
+    pub fn ui_key(self) -> Option<lumel::control::UiKey> {
+        use lumel::control::UiKey;
+        Some(match self {
+            Key::Up => UiKey::Up,
+            Key::Down => UiKey::Down,
+            Key::Left => UiKey::Left,
+            Key::Right => UiKey::Right,
+            Key::Enter => UiKey::Accept,
+            _ => return None,
+        })
     }
 }
 

@@ -144,8 +144,10 @@ screen pane_files
         panel pane_files/body/side/dirs/dir
           use row
           padding 0 10 0 {dirs_indent.{index}}
+          focusable on
           selected {dirs_sel.{index}} = 1
           on click set value folder {index}
+          on submit set value folder {index}
           panel pane_files/body/side/dirs/dir/fold
             width 16
             height 16
@@ -212,9 +214,11 @@ screen pane_files
         repeat files 120
         panel pane_files/body/main/tiles/tile
           use tile
+          focusable on
           selected {files_sel.{index}} = 1
           on click set value file {index}
           on double-click set value file_open {index}
+          on submit set value file_open {index}
           on drag set value file_drag 1
           on drop set value file_drop 1
           panel pane_files/body/main/tiles/tile/thumb
@@ -247,9 +251,11 @@ screen pane_files
         panel pane_files/body/main/lines/line
           use row
           radius 8
+          focusable on
           selected {files_sel.{index}} = 1
           on click set value file {index}
           on double-click set value file_open {index}
+          on submit set value file_open {index}
           on drag set value file_drag 1
           on drop set value file_drop 1
           image pane_files/body/main/lines/line/licon

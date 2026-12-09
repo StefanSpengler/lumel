@@ -18,6 +18,16 @@ expect selected none
 click 920 551
 expect selected "plate"
 
+# Keys in Objects: the arrows move the focus over the rows, Enter picks the one that has it.
+click pane_scene/list/row@2
+key down
+expect focus pane_scene/list/row@3
+expect value rows_sel.3 "0"
+key enter
+expect value rows_sel.3 "1"
+pick "plate"
+expect selected "plate"
+
 # Type a number: Enter puts it in the scene; undo and redo it.
 click pane_properties/plist/prow@2/fields/f2/v2
 edit select-all

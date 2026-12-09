@@ -19,6 +19,24 @@ expect text pane_files/body/main/tiles/tile@2/tname "gizmo.glb"
 wait 4
 expect visible pane_files/body/main/tiles/tile@1/thumb/pic
 
+# Keys: the arrows move the focus over the tiles and the folders, Enter opens what has it.
+click pane_files/body/main/tiles/tile@1
+expect focus pane_files/body/main/tiles/tile@1
+key right
+expect focus pane_files/body/main/tiles/tile@2
+key left
+expect focus pane_files/body/main/tiles/tile@1
+click pane_files/body/side/dirs/dir@1
+key down
+expect focus pane_files/body/side/dirs/dir@2
+key enter
+expect value dirs_sel.2 "1"
+key up
+key enter
+expect value dirs_sel.1 "1"
+wait 2
+expect text pane_files/body/main/tiles/tile@1/tname "crate.gltf"
+
 # A model dragged into the view lands on the ground there, selected, one undo step.
 drag pane_files/body/main/tiles/tile@1 to 700 600
 expect selected "crate"

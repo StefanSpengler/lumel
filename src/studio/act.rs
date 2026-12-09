@@ -187,7 +187,7 @@ impl Studio {
                     }
                     self.commit(path);
                     // Enter is done with the field: the studio's keys (Ctrl+Z...) work again.
-                    if let Some(f) = self.ui.find(path) {
+                    if let Some(f) = self.ui.find(path).filter(|&f| self.ui.nodes[f].edit.is_some()) {
                         self.state.focus[self.ui.nodes[f].screen] = None;
                     }
                 }

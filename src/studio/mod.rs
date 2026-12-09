@@ -304,6 +304,10 @@ impl Studio {
                 ui_input = ui_input.press_ui(key);
             }
         }
+        // A field moves its caret and submits with these keys itself (`typed`).
+        for key in input.keys.iter().filter_map(|k| k.ui_key()).filter(|_| !typing) {
+            ui_input = ui_input.press_ui(key);
+        }
         self.state.typed = if typing { input.typed.clone() } else { String::new() };
         let mut settings = RenderSettings::default();
         lumel::ui::advance(&self.ui, &mut self.state, &mut self.store_player, &mut self.store, &ui_input, &mut settings)

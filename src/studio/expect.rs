@@ -44,6 +44,12 @@ pub fn expect(s: &Studio, w: &[String]) -> Result<(), String> {
             let got = laid()[node(arg(1))?].text.clone().unwrap_or_default();
             (got == arg(2)).then_some(()).ok_or(format!("{} says '{got}'", arg(1)))
         }
+        "focus" => {
+            let n = node(arg(1))?;
+            let got = s.state.focus.get(s.ui.nodes[n].screen).copied().flatten();
+            let name = got.map_or("nothing".to_string(), |f| s.ui.nodes[f].path.clone());
+            (got == Some(n)).then_some(()).ok_or(format!("the focus is on {name}"))
+        }
         "value" => {
             let values = lumel::ui::Values::of(&s.store);
             let got = lumel::ui::field::value_text(&values, arg(1));

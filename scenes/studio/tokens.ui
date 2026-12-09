@@ -149,6 +149,8 @@ style row
   pressed color 0.157 0.157 0.157
   selected color 0.188 0.188 0.188
   selected border-left 2 0.937 0.937 0.937
+  # Where the keys are (rows that take them: `focusable on`), a ring inside the edge.
+  focused border 2 0.929 0.929 0.922
 
 # A tree row's parts: its fold chevron (quiet), its icon (muted, the text's
 # colour when selected; `blank` keeps the slot so labels line up), the quiet
@@ -223,6 +225,7 @@ style tile
   radius 8
   hover color 0.125 0.125 0.125
   selected color 0.188 0.188 0.188
+  focused border 2 0.929 0.929 0.922
 
 style tile-thumb
   height 84

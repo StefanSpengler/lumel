@@ -73,8 +73,10 @@ screen pane_scene
     panel pane_scene/list/row
       use row
       padding 0 10 0 {rows_indent.{index}}
+      focusable on
       selected {rows_sel.{index}} = 1
       on click set value pick {index}
+      on submit set value pick {index}
       panel pane_scene/list/row/fold
         width 16
         height 16

@@ -21,7 +21,8 @@
 //! view X Y Z YAW PITCH        the view camera there (degrees)
 //! right-drag X Y DX DY        the right button down at X Y, the mouse moves DX DY counts
 //! hold KEY... N               fly keys held for N steps: w a s d q e shift
-//! key NAME                    a shortcut: ctrl+s ctrl+z ctrl+y escape f f5 shift+f5 f10 ctrl+f ctrl+a
+//! key NAME                    a shortcut: ctrl+s ctrl+z ctrl+y escape f f5 shift+f5 f10 ctrl+f ctrl+a w e r,
+//!                             or a panel's key: up down left right (the focus) enter (acts on it)
 //! type "TEXT"                 typed into the focused field
 //! edit KEY                    a field's edit key: enter select-all backspace left... (lumel help play)
 //! shot FILE.png               a picture of the studio now (on the card with --gpu)
@@ -34,6 +35,7 @@
 //! expect file "TEXT"          the file Ctrl+S wrote holds TEXT
 //! expect visible PATH | expect hidden PATH | expect text PATH "TEXT"
 //! expect value NAME "TEXT"    a value the studio hands its UI (`publish.rs`)
+//! expect focus PATH           the focus of PATH's panel is on PATH
 //! expect output "TEXT"        a line of the output panel holds TEXT
 //! ```
 

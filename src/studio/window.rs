@@ -96,6 +96,11 @@ fn shortcut(code: u32, ctrl: bool, shift: bool) -> Option<Key> {
         _ if !ctrl && letter(b'W') => Key::MoveTool,
         _ if !ctrl && letter(b'E') => Key::RotateTool,
         _ if !ctrl && letter(b'R') => Key::ScaleTool,
+        vk::UP => Key::Up,
+        vk::DOWN => Key::Down,
+        vk::LEFT => Key::Left,
+        vk::RIGHT => Key::Right,
+        vk::RETURN => Key::Enter,
         _ => return None,
     })
 }
