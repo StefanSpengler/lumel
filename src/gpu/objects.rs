@@ -14,6 +14,7 @@
 
 use super::constants::{bytes_of, placement, Instance, Slot};
 use super::meshes::Meshes;
+use super::spin;
 use crate::math::Vec3;
 use crate::scene::{Object, Pattern, Scene};
 use crate::sys::d3d11::*;
@@ -37,7 +38,17 @@ struct Patch {
     row: Instance,
 }
 
-/// An object's placement as last worked out, and what it was worked out from.
+/// What an object's row takes from it besides its placement.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    color: Vec3,
+    pattern: Pattern,
+    image: Slot,
+    uv: bool,
+}
+
+/// An object's placement as last worked out, and what it was worked out
+/// from; and the look its row was last made with (`None`: not yet).
 #[derive(Clone, Copy)]
 struct Placed {
     position: Vec3,
@@ -48,6 +59,16 @@ struct Placed {
     turn: [f32; 4],
     time: f32,
     rows: [[f32; 4]; 6],
+    look: Option<Look>,
+    /// Turned on the card (`spin.rs`): its placement rows there are the card's.
+    spun: bool,
+}
+
+impl Placed {
+    /// Whether `o` is where, as turned, as big and as spinning as when last placed.
+    fn kept(&self, o: &Object) -> bool {
+        self.position == o.position && self.rotation == o.rotation && self.scale == o.scale && self.spin == o.spin
+    }
 }
 
 /// Matches no object (NaN equals nothing), so the first use works it out.
@@ -59,6 +80,8 @@ const NOT_PLACED: Placed = Placed {
     turn: [0.0; 4],
     time: 0.0,
     rows: [[0.0; 4]; 6],
+    look: None,
+    spun: false,
 };
 
 /// The rows on the card: the buffer, read as float4s and written by `cs_scatter`.
@@ -80,6 +103,8 @@ pub struct Objects {
     /// The pairs' buffer and its view, and its capacity in pairs.
     upload: Option<(Buffer, ShaderView, usize)>,
     scatter: Option<(ComputeShader, Buffer)>,
+    /// The objects turned on the card.
+    spin: spin::Spinners,
 }
 
 impl Objects {
@@ -108,13 +133,29 @@ impl Objects {
             self.patches.reserve(count.saturating_sub(self.patches.capacity()));
         }
         self.patches.clear();
+        let mut spinners_changed = fresh;
         for (i, object) in scene.objects.iter().enumerate() {
             let image = match object.material.pattern {
                 Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
                 _ => None,
             };
             let uv = meshes.meshes.get(object.mesh.index()).and_then(Option::as_ref).is_some_and(|m| m.has_uvs());
-            let row = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
+            let placed = &mut self.placed[i];
+            let look = Look { color: object.material.color, pattern: object.material.pattern, image, uv };
+            // A spinner turned on the card (`spin.rs`) that kept its look and
+            // everything but the time: its row is already right.
+            let spun = spin::on_card(object);
+            if spun && placed.spun && placed.look == Some(look) && placed.kept(object) {
+                continue;
+            }
+            spinners_changed |= spun != placed.spun || spun;
+            placed.spun = spun;
+            // The usual still object: the same placement and look, so the same row.
+            if !place(placed, object, time) && placed.look == Some(look) {
+                continue;
+            }
+            placed.look = Some(look);
+            let row = Instance::new(object, i, &placed.rows, image, uv);
             if bytes_of(&row) != bytes_of(&self.rows[i]) {
                 self.rows[i] = row;
                 self.patches.push(Patch { object: [i as u32, 0, 0, 0], row });
@@ -126,10 +167,16 @@ impl Objects {
             self.store = Some(store(device, &self.rows, count.max(1).next_power_of_two().max(1024))?);
             self.patches.clear();
         }
-        if self.patches.is_empty() {
-            return Ok(());
+        if spinners_changed {
+            let spun = self.placed.iter().enumerate().filter(|(_, p)| p.spun).map(|(i, _)| i);
+            self.spin.list(scene, spun);
         }
-        self.scatter(device, ctx)
+        if !self.patches.is_empty() {
+            self.scatter(device, ctx)?;
+        }
+        // After the scatter: the spinners' placements over whatever it wrote.
+        let store = self.store.as_ref().expect("made above");
+        self.spin.turn(device, ctx, &store.write, time)
     }
 
     /// Writes this frame's changed rows into place on the card.
@@ -204,11 +251,11 @@ fn buffer_view(device: &Device, buffer: &Buffer, format: u32, count: usize) -> R
     device.shader_view(&buffer.0, Some(&desc))
 }
 
-/// The object's placement rows at `time`, kept from the last time they were
-/// worked out if the object hasn't moved since (and, if it spins, for the
-/// same `time`). The rows depend only on where it is at `time` (slid), its
-/// turn (a slide's quaternion at `time`, for a physics body), size and spin.
-fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6] {
+/// Brings `placed.rows` to the object's placement at `time`; true if they
+/// had to be worked out again (it moved, or it spins and the time changed).
+/// The rows depend only on where it is at `time` (slid), its turn (a
+/// slide's quaternion at `time`, for a physics body), size and spin.
+fn place(placed: &mut Placed, o: &Object, time: f32) -> bool {
     let position = o.position_at(time);
     let turn = o.slide.as_ref().and_then(|s| s.turn_quat(time)).unwrap_or([0.0; 4]);
     let same = placed.position == position
@@ -219,9 +266,10 @@ fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6]
         && (o.spin == Vec3::ZERO || placed.time == time);
     if !same {
         let rows = placement(o, time);
-        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, turn, time, rows };
+        let (look, spun) = (placed.look, placed.spun);
+        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, turn, time, rows, look, spun };
     }
-    &placed.rows
+    !same
 }
 
 #[cfg(test)]
@@ -243,12 +291,16 @@ mod tests {
         let still = Object::new(cube, crate::scene::Material::matte(Vec3::ONE)).at(1.0, 2.0, 3.0);
         let spinning = still.clone().spinning(0.0, 1.0, 0.0);
         let mut placed = NOT_PLACED;
-        let a = *place(&mut placed, &still, 0.0);
-        assert_eq!(a, placement(&still, 0.0));
-        assert_eq!(*place(&mut placed, &still, 5.0), a, "a still object doesn't change with time");
+        assert!(place(&mut placed, &still, 0.0), "worked out the first time");
+        assert_eq!(placed.rows, placement(&still, 0.0));
+        assert!(!place(&mut placed, &still, 5.0), "a still object doesn't change with time");
+        let moved = still.clone().at(1.0, 2.0, 4.0);
+        assert!(place(&mut placed, &moved, 5.0));
+        assert_eq!(placed.rows, placement(&moved, 5.0));
         let mut turning = NOT_PLACED;
-        let b = *place(&mut turning, &spinning, 0.0);
-        assert_ne!(*place(&mut turning, &spinning, 1.0), b);
-        assert_eq!(*place(&mut turning, &spinning, 1.0), placement(&spinning, 1.0));
+        place(&mut turning, &spinning, 0.0);
+        assert!(place(&mut turning, &spinning, 1.0));
+        assert!(!place(&mut turning, &spinning, 1.0), "the same time twice: kept");
+        assert_eq!(turning.rows, placement(&spinning, 1.0));
     }
 }

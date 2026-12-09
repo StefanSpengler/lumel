@@ -42,8 +42,10 @@
 //!
 //! `GpuRenderer::render(scene, camera, time)`. The CPU uploads new meshes
 //! once (`meshes.rs`), fills the frame constant buffer, culls every object's
-//! sphere against the camera's and the sun's view volumes, and writes all
-//! visible instances into one buffer with one map (`instances.rs`). Each mesh
+//! sphere against the camera's and the sun's view volumes, and writes the
+//! numbers of all visible objects into one instance stream with one map
+//! (`instances.rs`); each object's row (placement, pattern) stays on the
+//! card and only changed rows go up (`objects.rs`, spinners `spin.rs`). Each mesh
 //! is then one `DrawIndexedInstanced` per pass (StartInstanceLocation picks
 //! its slice). No heap allocation per frame (a test counts them). Meshes stay
 //! on the card while `Scene::meshes_id` stays the same; another scene (a
@@ -123,6 +125,8 @@
 //!   target) and ps_text (blend over a copy of the picture); R8_UINT atlases,
 //!   uploaded again by version
 //! - `timer.rs`: GPU timestamps per pass -> PassTimes
+//! - `objects.rs`: every object's instance row kept on the card, only changed rows uploaded
+//! - `spin.rs`: spinning objects' placements worked out on the card from the time
 //! - `warm.rs`: [`warm_up`]: the device and everything not sized by the
 //!   picture, made on another thread while the program loads the scene
 //! - `ui.rs`: draw_ui: a ui::Frame's parts in order, panels as alpha-blended
@@ -165,6 +169,7 @@ mod overlay;
 mod particles;
 mod pipeline;
 mod shadow_mask;
+mod spin;
 mod spot_shadows;
 mod sun_shadows;
 mod targets;

@@ -2360,3 +2360,42 @@ void cs_scatter(uint3 id : SV_DispatchThreadID) {
         object_rows_out[to + k] = asfloat(object_patches[from + 1 + k]);
     }
 }
+
+// ---- gpu/spin.rs: spinning objects' placements from the time ----
+// constants.rs's placement: turn = rotation + spin * time, rotation_y *
+// rotation_x * rotation_z multiplied out, model = turn * scale, normals =
+// turn / scale; the angle first brought into one turn (2 pi in two parts).
+
+Buffer<float4> spin_list : register(t98);   // per spinner: number, rotation, spin, scale, position
+
+cbuffer Spin : register(b13) {
+    float spin_count;
+    float spin_time;
+    float2 spin_pad;
+};
+
+[numthreads(64, 1, 1)]
+void cs_spin(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)spin_count) {
+        return;
+    }
+    uint e = id.x * 5;
+    float object = spin_list[e].x;
+    uint to = (uint)object * 9;
+    float3 s = spin_list[e + 3].xyz;
+    float3 p = spin_list[e + 4].xyz;
+    precise float3 r = spin_list[e + 1].xyz + spin_list[e + 2].xyz * spin_time;
+    precise float3 k = round(r * 0.159154943);
+    precise float3 a = (r - k * 6.28318548) + k * 1.74845553e-7;
+    float3 sn, cs;
+    sincos(a, sn, cs);
+    precise float3 t0 = float3(cs.y * cs.z + sn.y * sn.x * sn.z, -cs.y * sn.z + sn.y * sn.x * cs.z, sn.y * cs.x);
+    precise float3 t1 = float3(cs.x * sn.z, cs.x * cs.z, -sn.x);
+    precise float3 t2 = float3(-sn.y * cs.z + cs.y * sn.x * sn.z, sn.y * sn.z + cs.y * sn.x * cs.z, cs.y * cs.x);
+    object_rows_out[to] = float4(t0 * s, p.x);
+    object_rows_out[to + 1] = float4(t1 * s, p.y);
+    object_rows_out[to + 2] = float4(t2 * s, p.z);
+    object_rows_out[to + 3] = float4(t0 / s, object);
+    object_rows_out[to + 4] = float4(t1 / s, 0.0);
+    object_rows_out[to + 5] = float4(t2 / s, 0.0);
+}
