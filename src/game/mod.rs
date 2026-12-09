@@ -184,6 +184,7 @@ mod script_host;
 #[cfg(test)]
 mod script_tests;
 mod scripts;
+mod shake;
 mod step;
 pub mod switch;
 #[cfg(test)]

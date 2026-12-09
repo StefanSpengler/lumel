@@ -54,6 +54,21 @@
 /// A problem with a command line: (kind, what, fix), like a scene file's.
 pub type Wrong = (&'static str, String, String);
 
+/// The words after an add's `from`: OBJECT INNER OUTER (metres, INNER at most OUTER).
+fn falloff(words: &[&str]) -> Result<(String, f32, f32), Wrong> {
+    let usage = || wrong("syntax", "this from doesn't read", "write from OBJECT INNER OUTER (metres)");
+    let [object @ .., inner, outer] = words else { return Err(usage()) };
+    let metres = |w: &str| w.parse::<f32>().ok().filter(|m| m.is_finite() && (0.0..=100_000.0).contains(m));
+    let (Some(inner), Some(outer)) = (metres(inner), metres(outer)) else { return Err(usage()) };
+    if object.is_empty() {
+        return Err(usage());
+    }
+    if inner > outer {
+        return Err(wrong("out_of_range", "INNER is past OUTER", "write the full-strength distance first"));
+    }
+    Ok((object.join(" "), inner, outer))
+}
+
 fn wrong(kind: &'static str, what: impl Into<String>, fix: impl Into<String>) -> Wrong {
     (kind, what.into(), fix.into())
 }
@@ -77,6 +92,9 @@ pub enum Command {
         name: String,
         prop: CameraValue,
         amount: Numbers,
+        /// `from OBJECT INNER OUTER`: the amount falls off with the camera's distance from
+        /// the object, all of it within INNER metres, none past OUTER (an impulse).
+        from: Option<(String, f32, f32)>,
     },
     PlayTrack(String),
     StopTrack(String),
@@ -569,6 +587,7 @@ impl Command {
             {
                 Some(name)
             }
+            Command::Add { from: Some((name, ..)), .. } => Some(name),
             _ => None,
         }
     }
@@ -663,16 +682,24 @@ impl Command {
         };
         let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
         let prop = CameraValue::from_name(prop).ok_or_else(|| {
-            wrong("unknown_property", format!("a camera has no property '{prop}'"), format!("use {}", names.join(", ")))
+            let fix = match crate::scene_file::CameraProp::closest(prop) {
+                Some(k) => format!("did you mean {k}? (properties: {})", names.join(", ")),
+                None => format!("use {}", names.join(", ")),
+            };
+            wrong("unknown_property", format!("a camera has no property '{prop}'"), fix)
         })?;
         let name = name.to_string();
         if keyword == "add" {
+            let (rest, from) = match rest.iter().position(|w| w.eq_ignore_ascii_case("from")) {
+                Some(at) => (&rest[..at], Some(falloff(&rest[at + 1..])?)),
+                None => (rest, None),
+            };
             // Amounts may be negative or past the range: only their sum is kept in range.
             let Value::Numbers(amount) = prop.read_checked(rest, false)? else {
                 let what = format!("add needs a number property, and {} isn't one", prop.name());
                 return Err(wrong("syntax", what, "use set for names and on/off"));
             };
-            return Ok(Command::Add { kind, name, prop, amount });
+            return Ok(Command::Add { kind, name, prop, amount, from });
         }
         // A number property may end with SECONDS and then an EASE word.
         let (rest, ease) = match rest {
@@ -724,8 +751,12 @@ impl std::fmt::Display for Command {
                 }
                 Ok(())
             }
-            Command::Add { kind, name, prop, amount } => {
-                write!(f, "add {} {name} {} {}", kind.name(), prop.name(), prop.text(&Value::Numbers(*amount)))
+            Command::Add { kind, name, prop, amount, from } => {
+                write!(f, "add {} {name} {} {}", kind.name(), prop.name(), prop.text(&Value::Numbers(*amount)))?;
+                if let Some((object, inner, outer)) = from {
+                    write!(f, " from {object} {inner} {outer}")?;
+                }
+                Ok(())
             }
             Command::PlayTrack(t) => write!(f, "play-track {t}"),
             Command::StopTrack(t) => write!(f, "stop-track {t}"),
@@ -811,6 +842,8 @@ mod tests {
             "set camera follow smooth 0.3 0.5",
             "set camera follow smooth 0.1 0.8 0.2 0.5 out",
             "add camera follow smooth 0.1",
+            "add camera follow trauma 0.6 from big barrel 2 12",
+            "set camera follow shake-angles 2 2 8",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);
@@ -834,6 +867,9 @@ mod tests {
             ("set camera c fov 40 -1", "out_of_range"),
             ("set camera c fov 40 0 in", "syntax"),
             ("set camera c smooth 11", "out_of_range"),
+            ("add camera c trauma 0.5 from barrel 12 2", "out_of_range"),
+            ("add camera c trauma 0.5 from 2 12", "syntax"),
+            ("add camera c trauma 0.5 from barrel", "syntax"),
             ("set camera c smooth 1 2 3 4 5", "syntax"),
             ("set camera c fov x", "syntax"),
             ("set camera c offset 1 2", "syntax"),

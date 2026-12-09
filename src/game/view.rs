@@ -26,12 +26,17 @@ pub struct Pose {
     /// The view turned from where the orbit faces: yaw, pitch, roll (radians).
     /// It never moves the camera, only where it looks.
     pub rotate: Vec3,
+    /// A shake's turn on top of everything: yaw, pitch, roll (radians; `shake.rs`).
+    pub shake: Vec3,
+    /// A shake's move on top of everything: right, up, back of the view (metres).
+    pub jolt: Vec3,
 }
 
 impl Pose {
     /// At `pivot` turned by `yaw` and `pitch`, nothing else.
     pub fn at(pivot: Vec3, yaw: f32, pitch: f32, fov: f32) -> Pose {
-        Pose { pivot, yaw, pitch, distance: 0.0, shoulder: 0.0, back: 0.0, fov, rotate: Vec3::ZERO }
+        let (rotate, shake, jolt) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        Pose { pivot, yaw, pitch, distance: 0.0, shoulder: 0.0, back: 0.0, fov, rotate, shake, jolt }
     }
 
     /// Looking along yaw and pitch (the same as `Camera::forward`).
@@ -64,6 +69,16 @@ impl Pose {
             camera.pitch = (camera.pitch + self.rotate.y).clamp(-crate::control::MAX_PITCH, crate::control::MAX_PITCH);
             camera.roll = self.rotate.z;
         }
+        // A shake: only when there is one, so calm poses keep their exact bits.
+        if self.jolt != Vec3::ZERO {
+            let j = self.jolt;
+            camera.position += camera.right() * j.x + camera.up() * j.y - camera.forward() * j.z;
+        }
+        if self.shake != Vec3::ZERO {
+            camera.yaw += self.shake.x;
+            camera.pitch = (camera.pitch + self.shake.y).clamp(-crate::control::MAX_PITCH, crate::control::MAX_PITCH);
+            camera.roll += self.shake.z;
+        }
         camera
     }
 
@@ -84,6 +99,8 @@ impl Pose {
             back: mix(a.back, b.back),
             fov: mix(a.fov, b.fov),
             rotate: if a.rotate == b.rotate { a.rotate } else { a.rotate.lerp(b.rotate, t) },
+            shake: if a.shake == b.shake { a.shake } else { a.shake.lerp(b.shake, t) },
+            jolt: if a.jolt == b.jolt { a.jolt } else { a.jolt.lerp(b.jolt, t) },
         }
     }
 
@@ -203,6 +220,8 @@ mod tests {
             back: 0.0,
             fov: eyes.fov_y,
             rotate: Vec3::ZERO,
+            shake: Vec3::ZERO,
+            jolt: Vec3::ZERO,
         };
         assert_eq!(pose.camera(), eyes);
     }

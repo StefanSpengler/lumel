@@ -31,7 +31,8 @@ impl Cameras {
             (0..self.setup().rigs.len()).filter(|&i| i != live && self.setup().rigs[i].show).collect();
         let old = std::mem::take(&mut self.shown);
         for index in wanted {
-            let now = self.place_rig(index, game, player);
+            let placed = self.place_rig(index, game, player);
+            let now = self.shaken(index, placed, game);
             let before = old.iter().find(|s| s.index == index && !cut).map_or(now, |s| s.now);
             self.shown.push(Shown { index, before, now });
         }

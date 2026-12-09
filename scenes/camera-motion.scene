@@ -5,7 +5,9 @@
 # after the player's turn (rotation lag).
 # watch: a camera on a pole keeping the cart on the left third of the
 # picture; the view only turns once the cart leaves the dead zone, and
-# eases back into it.
+# eases back into it, swaying a little like a hand-held camera.
+# The run shakes the chase camera with a hit from the cart (trauma that
+# falls off with distance and dies down), half as much at shake-scale 0.5.
 # A run with expect lines: camera-motion-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -10
@@ -33,6 +35,8 @@ camera watch
   dead-zone 0.3 0.2
   soft-zone 0.7 0.5
   look-offset 0 0.6 0
+  shake-frequency 1.5
+  noise-level 0.08
 
 object floor
   shape box

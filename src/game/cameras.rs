@@ -51,6 +51,10 @@
 //!   ahead by the goal's speed (Holden's goal velocity), `lag-max` caps the
 //!   trail, `smooth-turn` makes yaw and pitch trail where they should face
 //!   (`view::Follow`; the building blocks' list: `control/rig_value.rs`).
+//! - **Framing and shake**: screen composition turns the view after walls
+//!   (`compose.rs`); shake and noise go on last, after walls and blends, and
+//!   never feed back (`shake.rs`; an `add ... from OBJECT` impulse is felt by
+//!   distance there).
 //! - **Body**: the player's body (`body.rs`, a ball stretched to the walking
 //!   capsule, the scene's last object, never solid) is hidden while the view
 //!   is within `fade-near` of it: hiding is exact on both renderers, a fade
@@ -247,7 +251,8 @@ impl Cameras {
         });
         self.live = self.asked.take().unwrap_or(best);
         self.go_live(player);
-        self.now = self.place(game, player);
+        let placed = self.place(game, player);
+        self.now = self.shaken(self.live, placed, game);
         self.before = self.now;
         self.place_shown(game, player, true);
         self.begun = true;
@@ -261,6 +266,7 @@ impl Cameras {
     /// One step, after the world's. `sent_back`: the player went back to the start (a cut).
     pub(super) fn step(&mut self, game: &Game, player: &mut Player, sent_back: bool) {
         self.before = self.now;
+        self.settle_trauma();
         self.animate(game.steps());
         let mut cut = sent_back;
         if sent_back {
@@ -296,6 +302,8 @@ impl Cameras {
             }
             None => to,
         };
+        // Shake goes on last, after walls and blends, and never feeds back.
+        self.now = self.shaken(self.live, self.now, game);
         if cut {
             self.before = self.now;
         }

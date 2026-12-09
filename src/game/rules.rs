@@ -493,6 +493,8 @@ impl Game {
             }
             Command::Set { .. } | Command::Add { .. } | Command::PlayTrack(_) | Command::StopTrack(_) => {
                 let steps = self.steps;
+                // An add from an object (an impulse) is felt by distance first (`shake.rs`).
+                let command = &self.felt(command)?;
                 match self.cameras.as_mut() {
                     Some(cameras) => cameras.run(command, steps),
                     None => Err(format!("this world has no cameras, so it can't '{command}'")),

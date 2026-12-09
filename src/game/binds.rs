@@ -60,9 +60,9 @@ impl Game {
                 continue;
             }
             match self.binds.list[i].action.clone() {
-                BindAction::Command(Command::Add { kind, name, prop, amount }) => {
+                BindAction::Command(Command::Add { kind, name, prop, amount, from }) => {
                     let amount = amount.map(|a| a * n as f32);
-                    let _ = self.run(&Command::Add { kind, name, prop, amount });
+                    let _ = self.run(&Command::Add { kind, name, prop, amount, from });
                 }
                 BindAction::Command(Command::AddObject { name, prop, amount }) => {
                     let amount = amount.map(|a| a * n as f32);

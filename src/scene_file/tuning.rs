@@ -6,6 +6,16 @@
 
 use crate::math::Vec3;
 
+/// Degrees to radians through f64, as scene files read them, so a value reads back as written.
+pub fn radians(degrees: f32) -> f32 {
+    (degrees as f64).to_radians() as f32
+}
+
+/// Radians to degrees through f64 (the other way of [`radians`]).
+pub fn degrees(radians: f32) -> f32 {
+    (radians as f64).to_degrees() as f32
+}
+
 /// The building blocks of one camera. Angles in radians, times in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tuning {
@@ -23,6 +33,19 @@ pub struct Tuning {
     pub soft_zone: [f32; 2],
     /// Metres from the look point to what the view composes: right, up, back of its yaw.
     pub look_offset: Vec3,
+    /// 0 to 1: how shaken it is now; anything adds to it, it falls by `trauma_decay` a second.
+    pub trauma: f32,
+    pub trauma_decay: f32,
+    /// The shake is `trauma ^ trauma_power`.
+    pub trauma_power: f32,
+    /// The largest shake turn: yaw, pitch, roll (radians).
+    pub shake_angles: Vec3,
+    /// The largest shake move: right, up, back (metres).
+    pub shake_offset: Vec3,
+    /// How fast the shake's noise changes, a second.
+    pub shake_frequency: f32,
+    /// 0 to 1: a shake always there (hand-held), added to the trauma's.
+    pub noise_level: f32,
 }
 
 impl Default for Tuning {
@@ -42,6 +65,20 @@ impl Default for Tuning {
             soft_zone: [1.0; 2],
             // At the look point itself.
             look_offset: Vec3::ZERO,
+            // Calm: nothing shakes until a game adds trauma.
+            trauma: 0.0,
+            // A full shake dies down in one second (Eiserloh's talk: about a second reads as a hit).
+            trauma_decay: 1.0,
+            // Squared (Eiserloh, Bevy, a Godot add-on): small hits stay small, big ones grow fast.
+            trauma_power: 2.0,
+            // A few degrees, roll the most: enough to feel at full trauma without losing the aim.
+            shake_angles: Vec3::new(radians(3.0), radians(3.0), radians(5.0)),
+            // Rotation only: moving the camera can push it into walls it was kept out of.
+            shake_offset: Vec3::ZERO,
+            // A brisk shake, well under the 30 Hz a 60-step world can show without aliasing.
+            shake_frequency: 12.0,
+            // No hand-held drift unless asked for.
+            noise_level: 0.0,
         }
     }
 }

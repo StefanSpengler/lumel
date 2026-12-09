@@ -106,6 +106,8 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::GroundColor => color(env.ground_bounce),
         SceneValue::FogDensity => n(env.fog_density),
         SceneValue::DepthPrepass => Value::Switch(env.depth_prepass),
+        // Every shake shows in full unless a player turns it down.
+        SceneValue::ShakeScale => n(1.0),
         SceneValue::PlayerWalkSpeed
         | SceneValue::PlayerRunSpeed
         | SceneValue::PlayerJumpHeight
@@ -241,6 +243,8 @@ impl SceneProps {
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
+            // The cameras read it (`Cameras::step`); nothing drawn changes.
+            ShakeScale => {}
             PlayerColor => self.player_color = self.vec(p),
             PlayerWalkSpeed | PlayerRunSpeed | PlayerJumpHeight | PlayerJumpTime | PlayerFallGravity
             | PlayerJumpCut | PlayerGroundAccel | PlayerGroundDecel | PlayerAirAccel | PlayerAirDecel

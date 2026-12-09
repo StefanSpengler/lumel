@@ -48,6 +48,8 @@ pub enum SceneValue {
     GroundColor,
     FogDensity,
     DepthPrepass,
+    /// How much camera shake shows (`game::shake`); the environment doesn't use it.
+    ShakeScale,
     PlayerWalkSpeed,
     PlayerRunSpeed,
     PlayerJumpHeight,
@@ -137,7 +139,7 @@ pub(super) const fn word_info(
 
 /// The rows before the player's (those are in `player_value.rs`, then the
 /// window's and the keys' in `options_value.rs`).
-const INFO: [Info; 22] = [
+const INFO: [Info; 23] = [
     info(
         "sun",
         SWITCH,
@@ -268,10 +270,17 @@ const INFO: [Info; 22] = [
          that show: quicker with many lights or heavy surfaces, slower with many objects (each is drawn three \
          times); the same picture either way (default off)",
     ),
+    info(
+        "shake-scale",
+        &[(0.0, 1.0)],
+        "shake-scale N",
+        "how much every camera's shake shows, 0 to 1 (default 1; 0 turns all shake and noise off): the \
+         player's setting, for an options menu",
+    ),
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 73] = [
+    pub const ALL: [SceneValue; 74] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -294,6 +303,7 @@ impl SceneValue {
         SceneValue::GroundColor,
         SceneValue::FogDensity,
         SceneValue::DepthPrepass,
+        SceneValue::ShakeScale,
         SceneValue::PlayerWalkSpeed,
         SceneValue::PlayerRunSpeed,
         SceneValue::PlayerJumpHeight,

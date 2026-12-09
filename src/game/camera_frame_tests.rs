@@ -3,6 +3,7 @@
 
 use super::camera_motion_tests::{run_with, scene_text, start};
 use super::*;
+use crate::control::command::{CameraValue, Command, RigValue, Value};
 use crate::control::Input;
 
 /// Where `point` shows on `camera`'s picture, in picture heights from the centre (+x right, +y up).
@@ -51,6 +52,64 @@ fn a_dead_zone_holds_the_view_and_the_soft_zone_is_never_left() {
     let (soft, cart) = look(&format!("{zoned}  smooth-turn 1\n"), 90);
     let at = place(&soft, cart);
     assert!(at[0] > 0.31 && at[0] <= 0.4 + 0.01, "between the zones: {at:?}");
+}
+
+/// The view after `steps`, running `commands` (step, line) on their way.
+fn shaken(camera: &str, commands: &[(usize, &str)], steps: usize) -> crate::camera::Camera {
+    let (mut game, mut player) = start(&scene_text(camera));
+    for i in 0..steps {
+        for (_, line) in commands.iter().filter(|(at, _)| *at == i) {
+            game.run(&crate::control::command::Command::parse_line(line).unwrap()).unwrap();
+        }
+        run_with(&mut game, &mut player, 1, &Input::default());
+    }
+    game.view(&player)
+}
+
+#[test]
+fn trauma_shakes_the_view_on_top_and_dies_down_to_the_calm_bits() {
+    let orbit = "  mode orbit\n  collide 0\n";
+    let calm = shaken(orbit, &[], 20);
+    let hit = shaken(orbit, &[(10, "add camera c trauma 1")], 20);
+    assert_eq!(hit.position, calm.position, "rotation only by default");
+    assert!((hit.yaw - calm.yaw).abs() > 1e-4 || (hit.roll - calm.roll).abs() > 1e-4, "it shakes");
+    assert!((hit.roll - calm.roll).abs() <= 5f32.to_radians() + 1e-5, "within shake-angles");
+    assert_eq!(shaken(orbit, &[(10, "add camera c trauma 1")], 20), hit, "the same twice: no clock, no random state");
+    // A full shake decays in a second (trauma-decay 1): after it the bits are the calm ones.
+    assert_eq!(shaken(orbit, &[(10, "add camera c trauma 1")], 80), shaken(orbit, &[], 80));
+    let moved = shaken(&format!("{orbit}  shake-offset 0.2 0.2 0\n"), &[(10, "add camera c trauma 1")], 20);
+    assert!((moved.position - calm.position).length() > 1e-3, "shake-offset moves it");
+    let off = shaken(orbit, &[(0, "set scene shake-scale 0"), (10, "add camera c trauma 1")], 20);
+    assert_eq!(off, calm, "a player's shake-scale 0 turns it off");
+    let hand = shaken(&format!("{orbit}  noise-level 0.3\n"), &[], 20);
+    assert!((hand.yaw - calm.yaw).abs() > 1e-5, "noise-level shakes without trauma");
+}
+
+#[test]
+fn an_impulse_from_an_object_falls_off_with_the_cameras_distance() {
+    let (mut game, mut player) = start(&scene_text("  mode fixed\n  at 0 5 10\n  look 0 0 0\n"));
+    run_with(&mut game, &mut player, 1, &Input::default());
+    let trauma = |game: &Game| match game.cameras().unwrap().value("c", CameraValue::Rig(RigValue::Trauma)) {
+        Some(Value::Numbers(v)) => v[0],
+        other => panic!("{other:?}"),
+    };
+    // The cart is about 15.8 m from the camera.
+    for (line, want) in [
+        ("add camera c trauma 0.8 from cart 20 30", 0.8),
+        ("add camera c trauma 0.8 from cart 1 10", 0.0),
+        ("add camera c trauma 0.8 from cart 15.8 15.9", 0.8),
+    ] {
+        game.run(&Command::parse_line("set camera c trauma 0").unwrap()).unwrap();
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+        assert!((trauma(&game) - want).abs() < 0.05, "{line}: {}", trauma(&game));
+    }
+    game.run(&Command::parse_line("set camera c trauma 0").unwrap()).unwrap();
+    game.run(&Command::parse_line("add camera c trauma 0.8 from cart 10 20").unwrap()).unwrap();
+    assert!(trauma(&game) > 0.1 && trauma(&game) < 0.7, "between: {}", trauma(&game));
+    assert!(game.run(&Command::parse_line("add camera c trauma 1 from nothing 1 2").unwrap()).is_err());
+    let text = format!("{}  add camera c trauma 1 from crate 1 5\n", scene_text("  mode orbit\n"));
+    let problems = crate::scene_file::parse(&text).1;
+    assert!(problems.iter().any(|p| p.what.contains("'crate'")), "check names the missing object: {problems:?}");
 }
 
 #[test]

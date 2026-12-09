@@ -30,3 +30,15 @@ expect target-visible
 set camera watch screen 0.3 0 1 in-out
 wait 90
 expect camera watch screen 0.3 0
+# Back behind the cart; a hit from the cart shakes the chase camera, falling off with distance.
+use-camera chase
+wait 40
+add camera chase trauma 1 from cart 10 30
+wait 1
+expect camera chase trauma 0.983
+wait 30
+expect camera chase trauma 0.483
+set scene shake-scale 0.5
+add camera chase trauma 1 from cart 10 30
+wait 60
+expect camera chase trauma 0
