@@ -4,7 +4,7 @@
 //! read-only. Every mistake names what there is instead.
 
 use super::{Game, ObjectId};
-use crate::anim::{Blended, ClipState};
+use crate::anim::ClipState;
 use crate::control::command::Ease;
 
 /// A clip value by its script and scene-file name.
@@ -74,7 +74,6 @@ impl Game {
         ease: Ease,
     ) -> Result<(), String> {
         let name = self.get(id).map(|t| t.name.clone()).unwrap_or_default();
-        let now = self.steps;
         let (a, rig) = self.player_of(id)?;
         let i = Game::clip_index(&rig, clip, &name)?;
         let length = rig.clips[i].length;
@@ -90,11 +89,19 @@ impl Game {
         match which {
             ClipValue::Weight | ClipValue::Speed => {
                 let (blended, (lo, hi)) = match which {
-                    ClipValue::Weight => (Blended::Weight, (0.0, 1.0)),
-                    _ => (Blended::Speed, (-100.0, 100.0)),
+                    ClipValue::Weight => (0, (0.0, 1.0)),
+                    _ => (1, (-100.0, 100.0)),
                 };
                 range(lo, hi)?;
-                a.player.blend(i, blended, value, now, steps, ease);
+                let state = &mut a.player.clips[i];
+                let number = if blended == 0 { &mut state.weight } else { &mut state.speed };
+                let from = *number;
+                if !self.clip_ramp((id, i, blended), (from, value), seconds, ease) {
+                    // Set now: `clip_ramp` ended any blend of it first.
+                    let (a, _) = self.player_of(id)?;
+                    let state = &mut a.player.clips[i];
+                    *(if blended == 0 { &mut state.weight } else { &mut state.speed }) = value;
+                }
             }
             ClipValue::Time => {
                 range(0.0, length)?;

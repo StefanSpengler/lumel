@@ -19,9 +19,9 @@ track fade
   moves red ball
   loop
   playing
-  key 0 opacity 1 smooth
-  key 2 opacity 0.05 smooth
-  key 4 opacity 1 smooth
+  key 0 opacity 1 in-out
+  key 2 opacity 0.05 in-out
+  key 4 opacity 1 in-out
 
 object back block
   shape box

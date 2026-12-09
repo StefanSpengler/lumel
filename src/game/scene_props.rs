@@ -10,11 +10,11 @@
 //! A property a scene never sets leaves its fields of the environment
 //! exactly as [`Environment::default`] has them (no recomputing), so such
 //! scenes draw the same bits as before these properties existed. A blend
-//! works as an object's tween (`tweens.rs`): made in step S, it first moves
-//! in step S+1 and lands on its value in step S+N; a newer `set` of the
-//! same property takes over from where it is. They move at world steps
-//! only (frames between steps show the last step's value), and send no
-//! `finished` event.
+//! is a channel (`channels.rs`), as an object's is: made in step S, it first
+//! moves in step S+1 and lands on its value in step S+N; a newer `set` or a
+//! track of the same property takes over from where it is. They move at
+//! world steps only (frames between steps show the last step's value), and
+//! send `scene_finished` at their end.
 
 use super::Game;
 use crate::control::command::{Ease, Numbers, SceneValue, Value};
@@ -27,11 +27,10 @@ use crate::scene_file::Mouse;
 
 const COUNT: usize = SceneValue::ALL.len();
 
-/// The scene's properties now, and those blending.
+/// The scene's properties now.
 #[derive(Clone, Debug)]
 pub struct SceneProps {
     values: [Value; COUNT],
-    ramps: Vec<Ramp>,
     /// A line, command, script or track has set one (`inspect` lists them then).
     pub(super) used: bool,
     /// The `player-*` numbers as the player uses them (handed over before each step).
@@ -44,30 +43,11 @@ pub struct SceneProps {
     sun_color_set: bool,
 }
 
-/// One property on its way from `from` to `to`.
-#[derive(Clone, Debug)]
-struct Ramp {
-    prop: SceneValue,
-    from: Numbers,
-    to: Numbers,
-    start: u64,
-    steps: u64,
-    ease: Ease,
-}
-
 impl Default for SceneProps {
     fn default() -> Self {
         let (feel, player_color) = (WalkSettings::default(), super::body::COLOR);
         let values = SceneValue::ALL.map(default_value);
-        SceneProps {
-            values,
-            ramps: Vec::new(),
-            used: false,
-            feel,
-            player_color,
-            antialias_set: false,
-            sun_color_set: false,
-        }
+        SceneProps { values, used: false, feel, player_color, antialias_set: false, sun_color_set: false }
     }
 }
 
@@ -344,13 +324,6 @@ pub fn apply_lines(lines: &[(SceneValue, Value)], env: &mut Environment) -> Scen
     props
 }
 
-fn numbers(v: &Value) -> Numbers {
-    match v {
-        Value::Numbers(n) => *n,
-        _ => [0.0; 4],
-    }
-}
-
 impl Game {
     /// The scene's property `p` now, in file units.
     pub fn scene_property(&self, p: SceneValue) -> Value {
@@ -380,23 +353,15 @@ impl Game {
         if !p.blends() && ease != Ease::Linear {
             return Err(format!("{} is on or off, so it takes no ease", p.name()));
         }
-        if let (Some(key), Value::Name(button)) = (p.key_move(), &value) {
-            self.set_move_button(key, button);
-            self.keys_chosen.retain(|(q, _)| *q != p);
-            self.keys_chosen.push((p, value));
-            self.scene_props.used = true;
-            return Ok(());
-        }
-        self.scene_props.ramps.retain(|r| r.prop != p);
         let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;
-        match &value {
-            Value::Numbers(to) if steps > 0 => {
-                let from = numbers(self.scene_props.get(p));
-                self.scene_props.ramps.push(Ramp { prop: p, from, to: *to, start: self.steps, steps, ease });
-                self.scene_props.used = true;
-            }
-            _ if steps > 0 => return Err(format!("{} is on or off, so it can't change over time", p.name())),
-            _ => self.scene_props.put(p, &value, &mut self.scene.env),
+        if steps > 0 && !p.blends() {
+            return Err(format!("{} is on or off, so it can't change over time", p.name()));
+        }
+        let from = self.scene_props.get(p).clone();
+        if self.scene_ramp(p, from, value.clone(), seconds, ease) {
+            self.scene_props.used = true;
+        } else {
+            self.put_scene(p, &value);
         }
         Ok(())
     }
@@ -412,33 +377,16 @@ impl Game {
         self.set_scene(p, Value::Numbers(v), 0.0, Ease::Linear)
     }
 
-    /// Puts a scene track's value of `p` now (no checks: its keys were read in range).
+    /// Puts the scene's property `p` now (a channel's value, or a checked `set`).
     pub(super) fn put_scene(&mut self, p: SceneValue, value: &Value) {
-        self.scene_props.put(p, value, &mut self.scene.env);
-    }
-
-    /// Moves every blending scene property to this step (after the objects' tweens).
-    pub(super) fn advance_scene_ramps(&mut self) {
-        if self.scene_props.ramps.is_empty() {
+        self.note_change(super::channels::Target::Scene(p));
+        if let (Some(key), Value::Name(button)) = (p.key_move(), value) {
+            self.set_move_button(key, button);
+            self.keys_chosen.retain(|(q, _)| *q != p);
+            self.keys_chosen.push((p, value.clone()));
+            self.scene_props.used = true;
             return;
         }
-        let ramps = std::mem::take(&mut self.scene_props.ramps);
-        for r in &ramps {
-            let done = self.steps.saturating_sub(r.start).min(r.steps);
-            let v = if done == r.steps {
-                r.to
-            } else {
-                let t = r.ease.apply(done as f32 / r.steps as f32);
-                std::array::from_fn(|i| r.from[i] + (r.to[i] - r.from[i]) * t)
-            };
-            self.scene_props.put(r.prop, &Value::Numbers(v), &mut self.scene.env);
-        }
-        if self.rules.wants.scene_finished {
-            let now = self.steps;
-            for r in ramps.iter().filter(|r| now == r.start + r.steps) {
-                self.emit(super::rules::EventKind::SceneFinished(r.prop), None, None);
-            }
-        }
-        self.scene_props.ramps = ramps.into_iter().filter(|r| self.steps < r.start + r.steps).collect();
+        self.scene_props.put(p, value, &mut self.scene.env);
     }
 }

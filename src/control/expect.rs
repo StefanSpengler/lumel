@@ -42,7 +42,14 @@
 //! expect tagged TAG COUNT   COUNT live objects carry the tag TAG now
 //! expect noise NAME PROPERTY VALUE   the noise block's amount, scale, frequency or
 //!                       decay is VALUE now, numbers within 0.01
+//! always EXPECT...      the same check, true here and after every step from
+//!                       here to the end (`always object door at 0 0 0`); a
+//!                       failure names the first step it broke at
 //! ```
+//!
+//! Besides these, `play` checks the world itself after every step
+//! (`Game::broken`: no number that is not a number, every channel in order
+//! and alive) and fails naming the first step it broke at.
 
 /// One thing a script expects.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,11 +107,13 @@ pub enum Expect {
 /// How far a number may be from an `expect object` value without a tolerance.
 pub const OBJECT_TOLERANCE: f32 = 0.001;
 
-/// An [`Expect`] and the step it is checked at (0 = before the first frame).
+/// An [`Expect`] and the step it is checked at (0 = before the first frame);
+/// an `always` line's is checked there and after every step from then on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expectation {
     pub step: usize,
     pub check: Expect,
+    pub always: bool,
 }
 
 impl std::fmt::Display for Expect {

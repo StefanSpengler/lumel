@@ -25,14 +25,14 @@ track day
   key 6 sun-angle 0 55
   key 12 sun-angle -90 6
   key 0 sun-color 1 0.6 0.35
-  key 6 sun-color 1 0.93 0.82 smooth
-  key 12 sun-color 1 0.55 0.3 smooth
+  key 6 sun-color 1 0.93 0.82 in-out
+  key 12 sun-color 1 0.55 0.3 in-out
   key 0 sun-brightness 1
-  key 6 sun-brightness 1.6 smooth
-  key 12 sun-brightness 0.9 smooth
+  key 6 sun-brightness 1.6 in-out
+  key 12 sun-brightness 0.9 in-out
   key 0 ambient-brightness 0.6
-  key 6 ambient-brightness 1 smooth
-  key 12 ambient-brightness 0.5 smooth
+  key 6 ambient-brightness 1 in-out
+  key 12 ambient-brightness 0.5 in-out
 
 object pillar left
   shape box

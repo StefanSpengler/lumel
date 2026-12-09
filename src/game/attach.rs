@@ -393,11 +393,8 @@ impl Game {
     /// parent's drawn copy this frame moved (a tween, a track, or placed here).
     pub(super) fn place_children_drawn(&mut self, time: f32) {
         let mut moving = vec![false; self.slots.len()];
-        for t in &self.rules.tweens {
-            moving[t.id.index as usize] = true;
-        }
-        for id in self.tracked_objects() {
-            moving[id.index as usize] = true;
+        for slot in self.moving_slots() {
+            moving[slot as usize] = true;
         }
         for i in 0..self.rules.linked.len() {
             let (slot, state) = (self.rules.linked[i], self.rules.link_state[i]);
@@ -422,7 +419,7 @@ impl Game {
     /// Where the object a walking player stands on is now, if rules or
     /// attachments could move it this step (see [`Game::carry_rider`]).
     pub(super) fn rider(&self, player: &Player) -> Option<(u32, Object)> {
-        if !self.rules.listening && self.rules.tweens.is_empty() && self.rules.linked.is_empty() {
+        if !self.rules.listening && self.rules.channels.is_empty() && self.rules.linked.is_empty() {
             return None;
         }
         let slot = player.walker.standing_on.filter(|_| player.mode == crate::control::Mode::Walk)?;

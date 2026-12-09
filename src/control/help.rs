@@ -176,6 +176,13 @@ pub const FRAMES: Section = Section {
             "restart-scene",
         ),
         line("expect", "expect CHECK", "what must be true after the frames above (checks below)", "expect score 3"),
+        line(
+            "always",
+            "always CHECK",
+            "an expect that must stay true after every step from here to the end; a failure names the first step \
+             (play also checks the world itself every step: no broken numbers, every animation in order)",
+            "always score 0",
+        ),
     ],
 };
 

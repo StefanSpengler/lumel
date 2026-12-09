@@ -66,10 +66,10 @@
 //!   show on|off   order N                  (drawn every frame, live or not; higher draws on top)
 //!   hide LAYER...                          (objects in these layers aren't drawn by this camera)
 //!
-//! track NAME                          keyframes moving a camera's or an object's number
-//!   camera NAME | moves NAME          properties (before the first object; the lines are in `track`)
+//! track NAME                          keyframes moving a camera's, an object's or the scene's
+//!   camera NAME | moves NAME | scene  properties (before the first object; the lines are in `track`)
 //!   loop   playing
-//!   key SECONDS PROPERTY VALUE... [linear|smooth]
+//!   key SECONDS PROPERTY VALUE... [linear|in|out|in-out]
 //!
 //! object NAME                         starts an object; names are unique in any case
 //!   shape box | ball [RINGS SEGMENTS] | ring [THICKNESS [RINGS SIDES]] | grid REACH CELLS
@@ -290,7 +290,7 @@ pub use expand::expand;
 pub use parse::parse;
 pub use path::{Path, PathFollow, PathPoint, SceneFilePath};
 pub use rig::{CameraSetup, Look, Rig};
-pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
+pub use rules::{rule, Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
 pub use textures::{image_reads, SceneFileImage, SceneFileTextures, Surface};
 pub use track::{SceneFileTrack, TrackLine, TrackRig};
 pub use tuning::{FramingAdjust, Tuning};

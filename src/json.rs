@@ -66,7 +66,9 @@
 //! - In `play`, `score` is the world's at the end and `expects_failed`
 //!   counts failed `expect` lines (each also goes to stderr as
 //!   "step N: expect ..., but ...", and the exit code is 1); each `--trace`
-//!   line ends with `"score"` and `"events"` (that step's, as text:
+//!   line has `"score"` and `"events"`, then `"changed"` when the step set
+//!   properties ("lift at", "scene sun-angle", at most 64 then "+N more sets";
+//!   `game::timeline`) (events as text:
 //!   "collected X", "X triggered start Y", "killed by X", "spawned X"). A run
 //!   that walked adds more (the `control::walking` notes). Scenes with rules
 //!   add "rule OBJECT on EVENT: COMMAND" for each rule that ran (OBJECT is
@@ -74,8 +76,9 @@
 //!   took, and "rule error: ..." when one could not run.
 //! - With rules (only then: a scene with `on` or `timer` lines): `inspect`
 //!   adds `"rules"` (after `"live_camera"`): `{objects: [every property of
-//!   each live object, as scene text], timers: [{name, next_step}], tweens:
-//!   [{object, property, from, to, start_step, end_step, ease}]}`.
+//!   each live object, as scene text], timers: [{name, next_step}], channels:
+//!   [{moves (the object, or "scene"), property, then from, to, start_step,
+//!   end_step, ease for a blend, or track for a track's}]}`.
 //! - In a scene file, `bench` says `"scene":"scene"`, and `doctor` lists the
 //!   file's own problems first (kind as in `check`, object null, the problem
 //!   starting with "line N: "); a scene with errors stops every command with

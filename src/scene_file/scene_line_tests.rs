@@ -39,15 +39,17 @@ fn every_bad_scene_line_says_what_and_how() {
 }
 
 #[test]
-fn a_scene_track_takes_the_scenes_number_properties() {
-    let text = "lumel scene 1\ntrack dusk\n  scene\n  loop\n  key 0 sun-angle 0 30\n  key 4 sun-angle 180 -5 smooth\n";
+fn a_scene_track_takes_the_scenes_properties() {
+    let text =
+        "lumel scene 1\ntrack dusk\n  scene\n  loop\n  key 0 sun-angle 0 30\n  key 4 sun-angle 180 -5 in-out\n  \
+                key 0 sun on\n  key 3 sun off\n";
     let (scene_file, problems) = parse(text);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(scene_file.to_text(), text.replace("1\ntrack", "1\n\ntrack"));
     let rig = scene_file.tracks[0].rig();
     assert!(rig.scene && rig.object.is_none() && rig.looping && rig.length == 4.0);
     for (lines, wanted) in [
-        ("  scene\n  key 0 sun on\n", "can't move the scene's 'sun'"),
+        ("  scene\n  key 0 sun on in-out\n", "sun needs other values"),
         ("  scene\n  key 0 fov 40\n", "can't move the scene's 'fov'"),
         ("  key 0 sun-brightness 1\n  scene\n", "sun-brightness"),
         ("  scene\n  moves box\n  key 0 sun-brightness 1\n", "keep one camera, moves or scene line"),

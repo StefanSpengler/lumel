@@ -2,8 +2,8 @@
 //! list: object properties are [`ObjectValue`] (the table `set object`,
 //! `inspect` and `expect object` read), the scene's own properties
 //! (`get_scene`, `set_scene`) are [`SceneValue`], cameras' (`get_camera`,
-//! `set_camera`) are [`CameraValue`], events are [`EVENTS`] (what the
-//! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
+//! `set_camera`) are [`CameraValue`], events are the one event table
+//! [`EVENTS`] (`events.rs`, which rules read too), eases are [`Ease`] and keys
 //! are `bind` lines' [`Button`] names, player settings are [`SETTINGS`] and
 //! sound buses the four every game has (`audio::Bus::DEFAULTS`; a game's own are known when it runs). `lumel check` and `lumel help script`
 //! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
@@ -16,31 +16,7 @@ use crate::control::bind::Button;
 use crate::control::command::{CameraValue, Command, Ease, ObjectValue, SceneValue, Shape};
 use crate::script::host::{Param, Property, Schema, Type};
 
-/// Every event the world sends a handler, and what it hands over, in help
-/// order. Object events hand the object they are about first, then the one
-/// that caused them (nil when the player did, or nothing did).
-pub const EVENTS: [(&str, &[(&str, Type)]); 19] = [
-    ("start", &[]),
-    ("step", &[]),
-    ("timer", &[("name", Type::Text)]),
-    ("touched", &[("object", OBJ), ("other", OBJ)]),
-    ("left", &[("object", OBJ), ("other", OBJ)]),
-    ("collected", &[("object", OBJ), ("other", OBJ)]),
-    ("spawned", &[("object", OBJ), ("other", OBJ)]),
-    ("destroyed", &[("object", OBJ), ("other", OBJ)]),
-    ("finished", &[("object", OBJ), ("property", Type::Text)]),
-    // Not `impulse`: that is a built-in, and a handler copied from the help must check.
-    ("hit", &[("object", OBJ), ("other", OBJ), ("strength", Type::Number)]),
-    ("leaving", &[("to", Type::Text)]),
-    ("scene_loaded", &[("from", Type::Text)]),
-    ("save_loaded", &[("version", Type::Number)]),
-    ("respawned", &[("why", Type::Text)]),
-    ("track_finished", &[("track", Type::Text)]),
-    ("clip_finished", &[("object", OBJ), ("clip", Type::Text)]),
-    ("scene_finished", &[("property", Type::Text)]),
-    ("ui", &[("what", Type::Text), ("path", Type::Text), ("data", Type::Any)]),
-    ("value_changed", &[("name", Type::Text), ("text", Type::Text), ("path", Type::Text)]),
-];
+pub use super::events::EVENTS;
 
 /// The player settings `get_setting` and `set_setting` take: name, script
 /// type and meaning, in help order. Whoever steps the game keeps them
@@ -55,33 +31,6 @@ pub const SETTINGS: [(&str, Type, &str); 6] = [
     ("invert_y", Type::Bool, "the mouse's up and down swapped (invert-y)"),
     ("shadows", Type::Bool, "shadows drawn"),
     ("cursor", Type::Text, "locked (hidden, every move turns the view) or free (the scene's cursor line)"),
-];
-
-const OBJ: Type = Type::Object;
-
-/// What each event means, for `lumel help script` (same order as [`EVENTS`]).
-pub const EVENT_MEANINGS: [&str; 19] = [
-    "the scene began (its first step)",
-    "every step, 60 a second, before timers (only sent when a script handles it)",
-    "a scene timer fired",
-    "the player came into the object's box",
-    "the player left the object's box",
-    "the player collected it (it goes at the end of the step)",
-    "it was just made (other: the spawner or script that made it)",
-    "it goes at the end of this step (other: who destroyed it)",
-    "a blend or track of one of its properties ended",
-    "two objects started touching (physics; sent to both; strength: the impact's impulse, newton seconds)",
-    "this scene is about to go: the scene `to` replaces it at the end of this step (save here)",
-    "this scene was loaded by a switch from the scene `from` (after start)",
-    "a save of this version was loaded (after scene_loaded; upgrade old values here)",
-    "the player went back to its start (set player start moves it): why is \"killed\" (sent in the step after \
-     the kill) or \"fell\" (below player-fall-limit)",
-    "a track (an object's, the scene's or a camera's) played to its end (a camera's: next step)",
-    "a clip that doesn't loop reached its end (heard at the next step's start)",
-    "a blend of a scene property (set_scene with seconds) ended",
-    "the UI did something: what is pressed, click, right-click, enter, leave, drag, drop, change, submit, \
-     show, hide or focus; path the element (or screen); data a field's text, a drag's vec(dx, dy, 0), else nil",
-    "a text field changed the named value it edits (heard at the next step's start)",
 ];
 
 /// The game's names, for the static check.
@@ -179,11 +128,11 @@ impl Schema for WorldSchema {
         CameraValue::ALL.iter().map(|&p| camera_script_name(p)).collect()
     }
     fn event(&self, name: &str) -> Option<Vec<Param<'_>>> {
-        let (_, params) = EVENTS.iter().find(|e| e.0 == name)?;
-        Some(params.iter().map(|&(name, ty)| Param { name, ty }).collect())
+        let e = super::events::info(name)?;
+        Some(e.args.iter().map(|&(name, ty)| Param { name, ty }).collect())
     }
     fn events(&self) -> Vec<&str> {
-        EVENTS.iter().map(|e| e.0).collect()
+        EVENTS.iter().map(|e| e.name).collect()
     }
     fn eases(&self) -> Vec<&str> {
         Ease::ALL.iter().map(|e| e.name()).collect()
@@ -220,45 +169,22 @@ impl Schema for WorldSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::EventKind;
 
     #[test]
-    fn every_event_the_world_sends_is_in_the_list_and_back() {
-        let kinds = [
-            EventKind::Start,
-            EventKind::Step,
-            EventKind::Timer("t".into()),
-            EventKind::Touched,
-            EventKind::Left,
-            EventKind::Collected,
-            EventKind::Spawned,
-            EventKind::Destroyed,
-            EventKind::Finished(ObjectValue::At),
-            EventKind::Hit(1.0),
-            EventKind::Leaving("a".into()),
-            EventKind::SceneLoaded("b".into()),
-            EventKind::SaveLoaded(2),
-            EventKind::Respawned("fell".into()),
-            EventKind::TrackFinished("t".into()),
-            EventKind::ClipFinished("walk".into()),
-            EventKind::SceneFinished(SceneValue::SunAngle),
-            EventKind::Ui,
-            EventKind::ValueChanged,
-        ];
-        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
-        assert_eq!(names, SCHEMA.events());
-        assert_eq!(EventKind::Custom("open".into()).name(), "open");
-        for (i, (name, params)) in EVENTS.iter().enumerate() {
-            assert_eq!(SCHEMA.event(name).unwrap().len(), params.len());
-            assert!(!EVENT_MEANINGS[i].is_empty());
+    fn scripts_get_the_one_event_table() {
+        let rows: Vec<&str> = EVENTS.iter().map(|e| e.name).collect();
+        assert_eq!(rows, SCHEMA.events());
+        for e in &EVENTS {
+            assert_eq!(SCHEMA.event(e.name).unwrap().len(), e.args.len());
+            assert!(!e.meaning.is_empty());
         }
     }
 
     #[test]
     fn a_handler_written_as_the_help_names_its_values_checks() {
-        for (name, params) in EVENTS {
-            let names: Vec<&str> = params.iter().map(|p| p.0).collect();
-            let source = format!("function on_{name}({})\nend\n", names.join(", "));
+        for e in EVENTS {
+            let names: Vec<&str> = e.args.iter().map(|p| p.0).collect();
+            let source = format!("function on_{}({})\nend\n", e.name, names.join(", "));
             let errors: Vec<_> = crate::script::check(&source, &SCHEMA).into_iter().filter(|p| p.error).collect();
             assert!(errors.is_empty(), "{source}: {errors:?}");
         }

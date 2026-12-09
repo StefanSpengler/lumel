@@ -77,8 +77,7 @@ impl Game {
         if !self.anims.any {
             return;
         }
-        let step = self.steps;
-        let wants = self.rules.wants.clip_finished;
+        let wants = self.waits_for("clip_finished");
         let mut ended = Vec::new();
         for slot in 0..self.slots.len() {
             let generation = self.slots[slot].generation;
@@ -86,7 +85,7 @@ impl Game {
             let Some(a) = t.anim.as_deref_mut() else { continue };
             if let Some(rigged) = self.scene.rig_of(a.source) {
                 let before: Vec<f32> = if wants { a.player.clips.iter().map(|c| c.time).collect() } else { Vec::new() };
-                a.player.advance(&rigged.rig, step, crate::control::STEP);
+                a.player.advance(&rigged.rig, crate::control::STEP);
                 // A clip that doesn't loop and just reached its end (backwards: its start).
                 for (i, &was) in before.iter().enumerate() {
                     let (c, length) = (&a.player.clips[i], rigged.rig.clips[i].length);
@@ -145,27 +144,6 @@ impl Game {
             .collect();
         let jobs: Vec<(MeshId, crate::scene::Pose)> = poses.iter().map(|(part, pose)| (*part, pose as _)).collect();
         self.scene.pose_meshes(&jobs);
-    }
-
-    /// Poses every object with clips as its clips stand `time` seconds after
-    /// the start, without a step (`shot` and `inspect` at `--time`, as spin
-    /// and movers are functions of the time). Nothing else in the world moves.
-    pub fn pose_clips_at(&mut self, time: f32) {
-        if !self.anims.any || time <= 0.0 {
-            return;
-        }
-        for slot in 0..self.slots.len() {
-            let Some(a) = self.slots[slot].thing.as_mut().and_then(|t| t.anim.as_deref_mut()) else { continue };
-            if let Some(rigged) = self.scene.rig_of(a.source) {
-                a.player.advance(&rigged.rig.clone(), 0, time);
-            }
-            a.posed = Some(Vec::new()); // never equal to its clips: posed by the next lines
-        }
-        let steps = std::mem::replace(&mut self.steps, 0);
-        self.pose_all();
-        self.steps = steps;
-        self.sync();
-        self.scene.follow_all_parts();
     }
 
     /// Keeps a removed object's mesh copy for the next object of its model.

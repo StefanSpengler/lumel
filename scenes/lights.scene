@@ -20,9 +20,9 @@ track sweep
   moves sweeper
   loop
   playing
-  key 0 aim -0.7 -1 0 smooth
-  key 3 aim 0.7 -1 0 smooth
-  key 6 aim -0.7 -1 0 smooth
+  key 0 aim -0.7 -1 0 in-out
+  key 3 aim 0.7 -1 0 in-out
+  key 6 aim -0.7 -1 0 in-out
 
 track flicker
   moves candle

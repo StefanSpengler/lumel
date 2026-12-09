@@ -117,35 +117,15 @@ fn time_loops_or_stops_and_runs_backwards() {
     let rig = rig();
     let mut p = Player::new(&rig);
     for _ in 0..90 {
-        p.advance(&rig, 0, 1.0 / 60.0);
+        p.advance(&rig, 1.0 / 60.0);
     }
     assert!((p.clips[0].time - 0.5).abs() < 1e-4, "walk wrapped after 1.5 s: {}", p.clips[0].time);
     p.clips[0].looping = false;
     p.clips[0].speed = -1.0;
     for _ in 0..60 {
-        p.advance(&rig, 0, 1.0 / 60.0);
+        p.advance(&rig, 1.0 / 60.0);
     }
     assert_eq!(p.clips[0].time, 0.0, "stops at its start going backwards");
-}
-
-#[test]
-fn a_weight_ramp_ends_exactly_on_its_value_and_replays_bit_for_bit() {
-    let rig = rig();
-    let run = || {
-        let mut p = Player::new(&rig);
-        p.blend(0, Blended::Weight, 1.0, 0, 18, Ease::InOut);
-        let mut seen = Vec::new();
-        for step in 1..=20 {
-            p.advance(&rig, step, 1.0 / 60.0);
-            seen.push(p.clips[0].weight.to_bits());
-        }
-        (p, seen)
-    };
-    let (p, seen) = run();
-    assert_eq!(p.clips[0].weight, 1.0);
-    assert!(!p.clips[0].blending(Blended::Weight));
-    assert!(f32::from_bits(seen[8]) > 0.3 && f32::from_bits(seen[8]) < 0.7, "half way at the middle");
-    assert_eq!(seen, run().1);
 }
 
 #[test]

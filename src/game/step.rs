@@ -6,8 +6,8 @@
 //!    `layers.rs`); a walking body that fell
 //!    below `player-fall-limit` starts again;
 //! 2. rules: the scripts' budget refills, `start` (first step), `step`
-//!    (while a script handles it), due timers, then tweens move and object
-//!    tracks play (`rules.rs`, `tweens.rs`, `tracks.rs`);
+//!    (while a script handles it), due timers, then every channel moves
+//!    (blends and tracks; `rules.rs`, `channels.rs`, `tracks.rs`);
 //! 3. touches: every object whose box the player's touch sphere (walking:
 //!    the body grown by `BODY_TOUCH`; both grown by its `touch-reach`, and
 //!    only if its `touched-by` has the player's layer) entered
@@ -127,8 +127,8 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     game.wanted = walked.wanted;
     // The clock ran unless paused (its f32 time may not show a step at late times).
     let events = if player.paused { Vec::new() } else { game.step(player) };
-    // A camera track that ends here is heard at the next step's start (only while a script listens).
-    let ends = game.rules.wants.track_finished && game.cameras.is_some();
+    // A camera track that ends here is heard at the next step's start (only while a line or a script listens).
+    let ends = game.waits_for("track_finished") && game.cameras.is_some();
     let before: Vec<String> = match (ends, &game.cameras) {
         (true, Some(c)) => c.tracks_playing().into_iter().map(str::to_string).collect(),
         _ => Vec::new(),
@@ -171,6 +171,7 @@ impl Game {
         self.tell_saves();
         self.scene.env.step = self.steps;
         self.clear_asks();
+        self.clear_changes();
         // Marks last one step: the scripts draw this step's anew.
         self.scene.marks.clear();
         // The step sees and changes properties without their noise (`noise.rs`).
@@ -194,12 +195,8 @@ impl Game {
         if let Some(why) = self.respawned.take() {
             self.emit(EventKind::Respawned(why.into()), None, None);
         }
-        self.advance_tweens();
-        self.advance_scene_ramps();
-        let tracks = self.tracks_playing();
-        if tracks {
-            self.play_tracks();
-        }
+        self.advance_channels();
+        self.end_tracks();
         let mut changed = Vec::new();
         for &index in &self.active {
             let slot = &mut self.slots[index as usize];
@@ -280,7 +277,7 @@ impl Game {
         }
         // Without rules, nothing more to do unless a command destroyed, attached or started a blend.
         let r = &self.rules;
-        let ruled = r.listening || !r.doomed.is_empty() || !r.linked.is_empty() || !r.tweens.is_empty() || tracks;
+        let ruled = r.listening || !r.doomed.is_empty() || !r.linked.is_empty() || !r.channels.is_empty();
         if ruled {
             self.drain();
             self.remove_doomed(Vec::new(), player);
@@ -288,7 +285,7 @@ impl Game {
         self.step_anims(); // clips advance and pose before what rides a bone is placed
         self.step_walkers(player, time);
         self.step_physics(player, time);
-        if self.rules.wants_hits {
+        if self.waits_for("hit") {
             self.emit_hits();
             self.drain();
             self.remove_doomed(Vec::new(), player);

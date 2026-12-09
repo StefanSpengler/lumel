@@ -184,7 +184,9 @@ impl Game {
         };
         let (next, loaded) = self.next_game(&request, &path, read, from.clone())?;
         let to = next.scene_name();
+        let tracing = self.rules.tracing;
         *self = next;
+        self.trace_changes(tracing); // an agent's trace goes on in the next scene
         events.push(Event::Scene(format!("{from} -> {to}")));
         events.extend(loaded.map(Event::Save));
         Ok(path)

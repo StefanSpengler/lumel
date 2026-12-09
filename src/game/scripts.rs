@@ -134,19 +134,8 @@ impl Scripts {
     }
 
     /// Whether any file handles `event`.
-    fn handles(&self, event: &str) -> bool {
+    pub(super) fn handles(&self, event: &str) -> bool {
         self.files.iter().any(|f| f.program.handler(event).is_some())
-    }
-
-    /// Which script-only engine events some file handles.
-    fn wants(&self) -> super::rules::Wants {
-        super::rules::Wants {
-            track_finished: self.handles("track_finished"),
-            clip_finished: self.handles("clip_finished"),
-            scene_finished: self.handles("scene_finished"),
-            ui: self.handles("ui"),
-            value_changed: self.handles("value_changed"),
-        }
     }
 
     /// The buttons the files name as texts in `held`, `pressed`, `released` and `axis`.
@@ -306,9 +295,7 @@ impl Game {
         let budget = scene_file.script_budget.as_ref().map_or(DEFAULT_BUDGET, |b| b.value);
         let mut s = Scripts { files, scene: None, objects: Vec::new(), budget, left: budget, out: false };
         self.rules.listening = true;
-        self.rules.wants_step = s.handles("step");
-        self.rules.wants_hits |= s.handles("hit");
-        self.rules.wants = s.wants();
+        self.listen_for(self.rules.line_events, |e| s.handles(e));
         self.keys_read = s.keys_read();
         if let Some(file) = scene_script {
             let instance = s.start(self, None, file, budget);
@@ -474,9 +461,7 @@ impl Game {
             }
             Ok(count)
         })();
-        self.rules.wants_step = s.handles("step");
-        self.rules.wants_hits = s.handles("hit") || self.rules.hit_lines;
-        self.rules.wants = s.wants();
+        self.listen_for(self.rules.line_events, |e| s.handles(e));
         self.mark_felt(&s.files, s.scene.as_ref().map(|i| i.file));
         // Keys the scripts hear but leave their jobs to (`watch`) stay unstolen.
         self.keys_read = s.keys_read() & !self.binds.seen;

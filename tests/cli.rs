@@ -918,12 +918,13 @@ fn the_anim_run_blends_its_clips_and_rides_the_hand_the_same_twice() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(
             stdout.contains(r#""frames":211"#)
-                && stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":10,"expects_failed":0"#),
+                && stdout.contains(r#""problems":0,"flags":[],"score":0,"expects":11,"expects_failed":0"#),
             "{stdout}"
         );
         traces.push(std::fs::read_to_string(&trace.0).unwrap());
     }
     assert!(traces[0] == traces[1], "the anim run twice gives the same trace");
+    assert!(traces[0].contains(r#""changed":["walker clip "#), "the trace names the blending clip weights");
 }
 
 #[test]
@@ -1326,7 +1327,7 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
             && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
     );
-    assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"tweens":[]"#), "{rules}");
+    assert!(rules.contains(r#""timers":[{"name":"drop","next_step":60}],"channels":[]"#), "{rules}");
     let plain = lumel(&["inspect", "--size", "64x36", "--scene", "scenes/coins.scene"]);
     assert!(!String::from_utf8(plain.stdout).unwrap().contains(r#""rules":"#));
 }
@@ -1390,4 +1391,25 @@ fn the_showcase_runs_a_day_whose_lamps_follow_the_sun_the_same_twice() {
         traces.push(std::fs::read_to_string(&trace.0).unwrap());
     }
     assert!(traces[0] == traces[1], "the showcase run twice gives the same trace");
+}
+
+#[test]
+fn inspect_and_doctor_at_a_time_run_the_world_there_and_trust_animated_lights() {
+    let scene = TempFile::new("timeline.scene");
+    let text = "lumel scene 1\nstart 0 1.6 8 0 0\non start emit go\ntrack up\n  moves lift\n  playing\n  \
+                key 0 at 0 0 0\n  key 1 at 0 4 0\n  key 0 brightness 0\n  key 1 brightness 5\n\
+                object lift\n  shape box\n  light point\n  brightness 0\n  range 4\n";
+    std::fs::write(&scene.0, text).unwrap();
+    // The track has run half its second: the lift is half way up (inspect lists the world's values).
+    let out = lumel(&["inspect", "--scene", scene.path(), "--time", "0.5", "--size", "64x36"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""name":"lift","at":"0 2 0""#), "{stdout}");
+    assert!(stdout.contains(r#""moves":"lift","property":"at","track":"up""#), "its channels are listed: {stdout}");
+    // A dark light the track turns up is no problem; the same light with nothing to turn it up is.
+    let out = lumel(&["doctor", "--scene", scene.path(), "--time", "0"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains("light_lights_nothing"), "{stdout}");
+    std::fs::write(&scene.0, text.replace("  key 0 brightness 0\n  key 1 brightness 5\n", "")).unwrap();
+    let out = lumel(&["doctor", "--scene", scene.path(), "--time", "0"]);
+    assert!(String::from_utf8(out.stdout).unwrap().contains("light_lights_nothing"));
 }

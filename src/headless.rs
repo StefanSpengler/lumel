@@ -472,7 +472,7 @@ pub fn scene_props_json(game: &Game) -> Option<String> {
 
 /// A world with rules as a JSON object: every live object's properties (as
 /// scene text) at `time`, the timers with the step each fires next, and the
-/// running tweens.
+/// running channels.
 pub fn rules_json(game: &Game, time: f32) -> String {
     use lumel::control::command::ObjectValue;
     let physics = [
@@ -502,26 +502,44 @@ pub fn rules_json(game: &Game, time: f32) -> String {
         }
         .finish()
     });
-    let tweens = game.tweens().iter().map(|t| {
-        let p = t.prop;
-        JsonLine::start()
-            .str("object", game.get(t.id).map_or("?", |o| o.name.as_str()))
-            .str("property", p.name())
-            .str("from", &p.text(&t.from))
-            .str("to", &p.text(&t.to))
-            .int("start_step", t.start as usize)
-            .int("end_step", t.end() as usize)
-            .str("ease", t.ease.name())
-            .finish()
-    });
+    let channels = game.channels().iter().map(|c| channel_json(game, c));
     let line = JsonLine::start()
         .raw("objects", &json::array(objects))
         .raw("timers", &json::array(timers))
-        .raw("tweens", &json::array(tweens));
+        .raw("channels", &json::array(channels));
     match scripts_json(game) {
         Some(scripts) => line.raw("scripts", &scripts).finish(),
         None => line.finish(),
     }
+}
+
+/// One running channel: what it moves, and its ramp or its track.
+fn channel_json(game: &Game, c: &lumel::game::Channel) -> String {
+    use lumel::control::command::Value;
+    use lumel::game::{Source, Target};
+    let owner = c.owner.and_then(|id| game.get(id)).map_or("scene", |o| o.name.as_str());
+    let text = |v: &Value| match (c.target, v) {
+        (Target::Object(_, p), v) => p.text(v),
+        (Target::Scene(p), v) => p.text(v),
+        (Target::Clip(..), Value::Numbers(n)) => format!("{}", n[0]),
+        (Target::Clip(..), _) => String::new(),
+    };
+    let property = match c.target {
+        Target::Object(_, p) => p.name().to_string(),
+        Target::Scene(p) => p.name().to_string(),
+        Target::Clip(_, clip, which) => format!("clip {clip} {}", if which == 0 { "weight" } else { "speed" }),
+    };
+    let line = JsonLine::start().str("moves", owner).str("property", &property);
+    match &c.source {
+        Source::Ramp { start, steps, from, to, ease } => line
+            .str("from", &text(from))
+            .str("to", &text(to))
+            .int("start_step", *start as usize)
+            .int("end_step", (start + steps) as usize)
+            .str("ease", ease.name()),
+        Source::Track { track, .. } => line.str("track", game.track_name(*track as usize)),
+    }
+    .finish()
 }
 
 /// A world's scripts as a JSON object (`None` without scripts): its files,
@@ -655,14 +673,27 @@ pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Res
 
 /// Prints every doctor warning for the scene and camera, after the scene
 /// file's own problems (`file`, empty for a built-in world), which name their line.
-pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves: Option<&str>) {
+pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves: Option<&str>, world: World) {
     let from_file = file.iter().map(|p| Warning {
         kind: p.kind,
         object: None,
         problem: format!("line {}: {}", p.line, p.what),
         fix: p.fix.clone(),
     });
-    let warnings: Vec<Warning> = from_file.chain(doctor::check(scene, Some(camera), time)).collect();
+    // A light a track, a rule or a script may turn up is not dark for good.
+    let dark_for_now = |w: &Warning| {
+        let name = w.object.and_then(|i| scene.objects.get(i)).map(|o| &*o.name);
+        w.kind == "light_lights_nothing" && world.0.zip(name).is_some_and(|(game, name)| game.may_change_light(name))
+    };
+    let checks = doctor::check(scene, Some(camera), time).into_iter().filter(|w| !dark_for_now(w));
+    let broke = world.1.map(|(step, what)| Warning {
+        kind: "world_broke",
+        object: None,
+        problem: format!("running to {time} s, the world broke at step {step}: {what}"),
+        fix: "look at what rules and scripts set in the steps before it (play --trace lists each step's changes)"
+            .into(),
+    });
+    let warnings: Vec<Warning> = from_file.chain(checks).chain(broke).collect();
     let line = JsonLine::start()
         .str("command", "doctor")
         .num("time", time as f64)
@@ -677,6 +708,10 @@ pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves
     };
     println!("{}", line.finish());
 }
+
+/// The running world `doctor` looked at (none for a file that didn't load),
+/// and the first step it broke at running to `--time`, if it did.
+pub type World<'a> = (Option<&'a Game>, Option<(u64, String)>);
 
 /// Warnings of one kind printed to stderr before the rest are summed up in one line.
 const WARNINGS_SHOWN_PER_KIND: usize = 3;

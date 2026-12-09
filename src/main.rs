@@ -168,9 +168,19 @@ fn run(cli: &Cli) -> Result<(), Failure> {
     };
     let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
     let mut game = place.game(extra, cli)?;
-    if matches!(cli.command, Command::Shot { .. } | Command::Inspect) {
-        // A picture at --time shows its clips there, as spinners and movers are.
-        game.pose_clips_at(cli.time);
+    // One clock: a picture, inspect or doctor at --time runs the world's real
+    // steps there from the start, no input (scripts, tracks, physics, clips), then looks.
+    // (Without --time, the world as it starts; things that move by the clock alone
+    // are drawn at the default time, 1 s, as before.)
+    let mut player = Player::new(place.default_camera(), 0.0, false);
+    let mut broke = None;
+    if matches!(cli.command, Command::Shot { .. } | Command::Inspect | Command::Doctor) {
+        if let (Some(name), true) = (&cli.camera_name, game.cameras().is_some()) {
+            game.use_camera(name).map_err(|e| Failure::Usage(format!("--camera {name}: {e}")))?;
+        }
+        player.set_mode(game.mode());
+        // Without --time: the world as it starts (spinners and movers drawn at the default time).
+        broke = game.run_to(&mut player, if cli.time_given { cli.time } else { 0.0 });
     }
     if cli.walkmap {
         game.show_walkmap(cli.route).map_err(|e| format!("--view walkmap: {e}"))?;
@@ -183,7 +193,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         boxes: cli.boxes,
     };
     let camera = start_camera(cli, &place, game.scene(), settings.threads)?;
-    let (live, panes) = match scene_camera_view(cli, &mut game, camera)? {
+    let (live, panes) = match scene_camera_view(cli, &mut game, &player)? {
         Some(v) => (Some((v.report, v.live)), v.panes),
         None => (None, vec![Pane::full(camera)]),
     };
@@ -277,7 +287,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
                 problems.extend(lumel::game::tag_check::problems(scene_file, dir));
             }
-            headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref())
+            headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref(), (Some(&game), broke.take()))
         }
         Command::Help { .. }
         | Command::Edit { .. }
@@ -425,7 +435,14 @@ impl Place {
         let (scene_file, problems, textures) = lumel::scene_file::read_with_images(path)?;
         if let Some(errors) = lumel::scene_file::errors(path, &problems) {
             if cli.command == Command::Doctor {
-                headless::doctor(&Scene::default(), &scene_file.start_camera(), cli.time, &problems, None);
+                headless::doctor(
+                    &Scene::default(),
+                    &scene_file.start_camera(),
+                    cli.time,
+                    &problems,
+                    None,
+                    (None, None),
+                );
             }
             return Err(Failure::Runtime(errors));
         }
@@ -636,10 +653,11 @@ fn run_gpu(
 }
 
 /// Shot and inspect in a scene with cameras look through its live camera
-/// (or `--camera NAME`) with the world started from the start (the
-/// player's body standing there), unless `--camera X,Y,Z`, `--look` or
-/// `--frame` choose the view. The view and the live camera's report.
-fn scene_camera_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option<SceneCameraView>, Failure> {
+/// (or `--camera NAME`, chosen before the world ran) with the world run to
+/// `--time` (`player`: the body that stood at the start through it), unless
+/// `--camera X,Y,Z`, `--look` or `--frame` choose the view. The view and
+/// the live camera's report.
+fn scene_camera_view(cli: &Cli, game: &mut Game, player: &Player) -> Result<Option<SceneCameraView>, Failure> {
     let chosen = cli.camera.is_some() || cli.look.is_some() || cli.frame.is_some();
     if !matches!(cli.command, Command::Shot { .. } | Command::Inspect) || chosen || game.cameras().is_none() {
         return match &cli.camera_name {
@@ -647,17 +665,11 @@ fn scene_camera_view(cli: &Cli, game: &mut Game, start: Camera) -> Result<Option
             None => Ok(None),
         };
     }
-    if let Some(name) = &cli.camera_name {
-        game.use_camera(name).map_err(|e| Failure::Usage(format!("--camera {name}: {e}")))?;
-    }
-    let mut player = Player::new(start, cli.time, false);
-    player.set_mode(game.mode());
-    game.start(&mut player);
-    let report = game.camera_report(&player).expect("the scene has cameras");
-    let view = game.view(&player);
+    let report = game.camera_report(player).expect("the scene has cameras");
+    let view = game.view(player);
     let rig = game.cameras().expect("the scene has cameras").live();
     let live = Pane { camera: view, viewport: rig.viewport, hide: rig.hide_bits };
-    Ok(Some(SceneCameraView { report, panes: game.panes(&player, view, 1.0), live }))
+    Ok(Some(SceneCameraView { report, panes: game.panes(player, view, 1.0), live }))
 }
 
 /// What shot and inspect see through a scene's cameras ([`scene_camera_view`]).

@@ -57,7 +57,6 @@ mod tests;
 
 pub use sample::{sample, slerp};
 
-use crate::control::command::Ease;
 use crate::gltf::{ChannelPath, Rig, Trs};
 use crate::math::Mat4;
 
@@ -70,34 +69,15 @@ pub struct ClipState {
     pub speed: f32,
     /// How much it counts in the pose, 0 to 1.
     pub weight: f32,
-    /// Wraps at its ends (else stops at them).
+    /// Wraps at its ends (else stops at them). `weight` and `speed` blend
+    /// over seconds as game channels (`game::channels`), not here.
     pub looping: bool,
-    /// `weight` and `speed` on their way to a value (`set_clip ... SECONDS`).
-    ramps: [Option<Ramp>; 2],
 }
 
 impl Default for ClipState {
     fn default() -> Self {
-        ClipState { time: 0.0, speed: 1.0, weight: 0.0, looping: true, ramps: [None, None] }
+        ClipState { time: 0.0, speed: 1.0, weight: 0.0, looping: true }
     }
-}
-
-/// A number blending over whole steps, worked out from its start every time
-/// (as `game::tweens` are), so it ends exactly on its value.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Ramp {
-    from: f32,
-    to: f32,
-    start: u64,
-    steps: u64,
-    ease: Ease,
-}
-
-/// Which clip number blends over time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blended {
-    Weight = 0,
-    Speed = 1,
 }
 
 /// One object's clips and its last pose.
@@ -115,28 +95,9 @@ impl Player {
         Player { clips: vec![ClipState::default(); rig.clips.len()], globals: Vec::new() }
     }
 
-    /// Sets `which` of clip `clip` to `to` over `steps` steps from step `now` (0: at once).
-    pub fn blend(&mut self, clip: usize, which: Blended, to: f32, now: u64, steps: u64, ease: Ease) {
-        let c = &mut self.clips[clip];
-        let from = if which == Blended::Weight { c.weight } else { c.speed };
-        c.ramps[which as usize] = (steps > 0).then_some(Ramp { from, to, start: now, steps, ease });
-        if steps == 0 {
-            *c.number(which) = to;
-        }
-    }
-
-    /// One step of `dt` seconds, the `step`th: ramps move, then every clip's time.
-    pub fn advance(&mut self, rig: &Rig, step: u64, dt: f32) {
+    /// One step of `dt` seconds: every clip's time moves by its speed.
+    pub fn advance(&mut self, rig: &Rig, dt: f32) {
         for (c, clip) in self.clips.iter_mut().zip(&rig.clips) {
-            for which in [Blended::Weight, Blended::Speed] {
-                let Some(r) = c.ramps[which as usize] else { continue };
-                let done = step.saturating_sub(r.start) as f32 / r.steps as f32;
-                let t = if step >= r.start + r.steps { 1.0 } else { r.ease.apply(done) };
-                *c.number(which) = if t >= 1.0 { r.to } else { r.from + (r.to - r.from) * t };
-                if step >= r.start + r.steps {
-                    c.ramps[which as usize] = None;
-                }
-            }
             c.time += c.speed * dt;
             c.time = match (c.looping, clip.length > 0.0) {
                 (true, true) => c.time.rem_euclid(clip.length),
@@ -211,19 +172,5 @@ impl Player {
                 out
             })
             .collect()
-    }
-}
-
-impl ClipState {
-    fn number(&mut self, which: Blended) -> &mut f32 {
-        match which {
-            Blended::Weight => &mut self.weight,
-            Blended::Speed => &mut self.speed,
-        }
-    }
-
-    /// Whether `which` is on its way to a value.
-    pub fn blending(&self, which: Blended) -> bool {
-        self.ramps[which as usize].is_some()
     }
 }

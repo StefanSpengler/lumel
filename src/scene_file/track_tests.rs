@@ -20,7 +20,7 @@ track sweep
   loop
   playing
   key 0 at 0 6 12
-  key 3 at 8 4 0 smooth  # eased in
+  key 3 at 8 4 0 in-out  # eased in
   key 0 fov 70
   key 3 fov 45
 
@@ -43,7 +43,7 @@ fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
     assert_eq!(keywords, ["shape", "solid", "set", "play-track", "add", "stop-track"], "file order kept");
     let track = &scene_file.camera_setup().unwrap().tracks[0];
     assert_eq!((track.looping, track.playing, track.length, track.curves.len()), (true, true, 3.0, 2));
-    // Halfway, smooth: smoothstep(0.5) = 0.5; a third of the way: 7/27.
+    // Halfway, in-out: smoothstep(0.5) = 0.5; a third of the way: 7/27.
     assert_eq!(track.curves[0].at(1.5), [4.0, 5.0, 6.0, 0.0]);
     let third = track.curves[0].at(1.0)[0];
     assert!((third - 8.0 * 7.0 / 27.0).abs() < 1e-5, "{third}");
@@ -53,14 +53,20 @@ fn tracks_and_command_parts_read_and_save_back_byte_for_byte() {
 
 #[test]
 fn an_object_track_reads_its_keys_as_the_objects_and_saves_back() {
-    let text = "lumel scene 1\n\ntrack bob\n  moves lift\n  loop\n  key 0 at 0 1 0\n  key 2 at 0 3 0 smooth\n  \
-                key 0 color 1 0 0\n  key 2 color 0 0 1\n\nobject lift\n  shape box\n";
+    let text = "lumel scene 1\n\ntrack bob\n  moves lift\n  loop\n  key 0 at 0 1 0\n  key 2 at 0 3 0 out\n  \
+                key 0 color 1 0 0\n  key 2 color 0 0 1\n  key 0 visible on\n  key 1 visible off\n  \
+                key 0 light point\n\nobject lift\n  shape box\n";
     let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
     assert_eq!(scene_file.to_text(), text);
     let rig = scene_file.tracks[0].rig();
-    assert_eq!((rig.object.as_deref(), rig.camera.as_str(), rig.curves.len()), (Some("lift"), "", 2));
+    assert_eq!((rig.object.as_deref(), rig.camera.as_str(), rig.curves.len()), (Some("lift"), "", 4));
     assert_eq!(rig.curves[1].prop, track::TrackProp::Object(crate::control::command::ObjectValue::Color));
+    // A switch holds its key's value until the next key: no blend, no ease.
+    use crate::control::command::Value;
+    assert_eq!(rig.curves[2].value_at(0.99), Value::Switch(true));
+    assert_eq!(rig.curves[2].value_at(1.0), Value::Switch(false));
+    assert_eq!(rig.curves[3].value_at(5.0), Value::Name("point".into()));
     assert!(scene_file.camera_setup().is_none(), "an object track needs no camera");
 }
 
@@ -99,12 +105,17 @@ fn every_track_and_command_problem_names_its_line_kind_and_fix() {
         ("track t\n  moves a\n  key 0 color 2 0 0\nobject a\n  shape box\n", 6, "out_of_range"),
         ("track t\n  camera c\n  moves a\n  key 0 at 0 0 0\nobject a\n  shape box\n", 6, "duplicate_property"),
         ("track t\n  key 0 color 1 0 0\nobject a\n  shape box\n", 5, "unknown_property"),
+        // The old ease word names its replacement; a switch takes no ease.
+        ("track t\n  camera c\n  key 0 fov 50 smooth\n", 6, "syntax"),
+        ("track t\n  moves a\n  key 0 visible on in\nobject a\n  shape box\n", 6, "syntax"),
     ] {
         let problems = parse(&format!("{head}{text}")).1;
         let p = problems.iter().find(|p| (p.kind, p.line) == (kind, line));
         let p = p.unwrap_or_else(|| panic!("{text:?}: {problems:?}"));
         assert!(p.error && !p.fix.is_empty(), "{text:?}: {p:?}");
     }
+    let smooth = parse(&format!("{head}track t\n  camera c\n  key 0 fov 50 smooth\n")).1;
+    assert!(smooth.iter().any(|p| p.fix.contains("in-out")), "{smooth:?}");
     // A name of two words: one problem, whose fix joins them (the track's
     // own lines aren't reported again as lines of the camera above).
     let problems = parse(&format!("{head}track gate open\n  moves a\n  key 0 at 0 0 0\nobject a\n  shape box\n")).1;

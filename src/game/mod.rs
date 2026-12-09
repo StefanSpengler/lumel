@@ -43,7 +43,8 @@
 //! Rules (block 2-4 of the fundamentals): every object property is in one
 //! table (`props.rs`, with how to add one); `on EVENT COMMAND` lines and
 //! timers run through one event queue per step (`rules.rs`, with the event
-//! order); `set` blends with tweens (`tweens.rs`); objects are spawned,
+//! order); `set` with seconds, tracks, scene and clip blends are channels
+//! (`channels.rs`); objects are spawned,
 //! destroyed, attached and detached (`api.rs`, `attach.rs`). Code (a script
 //! host) uses the same API: [`Game::find`], [`Game::property`],
 //! [`Game::set_property`], [`Game::spawn_copy`], [`Game::spawn_piece`], [`Game::destroy`],
@@ -69,8 +70,11 @@
 //! steps, the player's push, hits; `physics_tests.rs`),
 //! `step.rs` (advance: player, then the world's step, then the cameras; the
 //! step order; Event), `props.rs` (the property table), `rules.rs` (events,
-//! the queue, timers, commands, Listener), `tweens.rs` (Ease, Tween, frames
-//! between steps), `api.rs` (properties, spawn, destroy), `attach.rs`
+//! the queue, timers, commands, Listener), `events.rs` (the one event
+//! table rules, scripts and help read), `channels.rs` (every value on its
+//! way: ramps and track curves, one per key; frames between steps),
+//! `timeline.rs` (stepping to a time, the per-step trace, every-step
+//! checks), `api.rs` (properties, spawn, destroy), `attach.rs`
 //! (attached objects, carrying a rider; a scene file's parent lines),
 //! `pieces.rs` (placed parts linked at load, spawning a piece by file;
 //! `piece_tests.rs`), `rule_tests.rs`, `cameras.rs` (Cameras: the live camera, switches,
@@ -145,11 +149,15 @@ mod camera_tests;
 mod camera_turn_tests;
 pub mod cameras;
 mod carry;
+#[cfg(test)]
+mod channel_tests;
+mod channels;
 pub mod clip_values;
 mod compose;
 mod drawn;
 #[cfg(test)]
 mod drawn_tests;
+pub mod events;
 #[cfg(test)]
 mod film_tests;
 mod group;
@@ -217,8 +225,8 @@ mod tags;
 pub mod target;
 #[cfg(test)]
 mod tests;
+mod timeline;
 mod tracks;
-mod tweens;
 pub mod view;
 mod walk_ahead;
 #[cfg(test)]
@@ -235,12 +243,12 @@ pub use walkers::WalkNow;
 
 pub use attach::{child_place, Link};
 pub use cameras::{Blocks, Cameras, Report};
+pub use channels::{Channel, Ease, Source, Target};
 pub use physics::Hit;
 pub use rules::{Args, EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
 pub use scripts::{compile_scene_scripts as compile_scripts, ScriptLines, DEFAULT_BUDGET as DEFAULT_SCRIPT_BUDGET};
 pub use step::{advance, Event};
 pub use tags::{bad_name as bad_tag_name, TagSet, Tags, MAX_TAGS};
-pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
 use crate::collision::{boxes_meet, reach, separation, CollideAs, Ground, Shape, Solids};
@@ -714,8 +722,10 @@ impl Game {
         let timers: Vec<_> = scene_file.timers.iter().map(|t| t.value.clone()).collect();
         let rules = scene_file.rules.iter().map(|r| r.value.clone()).collect();
         game.rules = rules::Rules::new(&timers, rules, listening);
-        let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::scene_file::When::Hit));
-        (game.rules.hit_lines, game.rules.wants_hits) = (hit_lines, hit_lines);
+        let object_rules = game.things().flat_map(|(_, t)| t.rules.iter());
+        let lines = scene_file.rules.iter().map(|r| &r.value).chain(object_rules);
+        let waited = lines.fold(0, |set, r| set | events::bit(r.when.name()));
+        game.listen_for(waited, |_| false);
         game.rules.tracks = tracks::object_tracks(&scene_file.tracks);
         // After the rules are made: a part's link joins their list of attached slots.
         game.load_pieces(&parents, &scene_file.pieces.spawnable);
@@ -1041,6 +1051,10 @@ impl Game {
         self.tags.give(id.index, TagSet::default(), !gone.template);
         self.set_light(id.index, None);
         self.set_particles(id.index, None);
+        // Its channels go with it (a slot's next object starts with none).
+        if !self.rules.channels.is_empty() {
+            self.rules.channels.retain(|c| c.owner != Some(id));
+        }
         self.query_changed(id.index);
         self.free.push(id.index);
         if let Ok(at) = self.active.binary_search(&id.index) {

@@ -15,10 +15,13 @@
 //! ```text
 //! -- comments start with two dashes
 //! local speed = 2                     -- a top-level local is the script's global
-//! function on_touched(other)          -- a handler: on_ + an event name
-//!   if other.name == "player" and not held("space") then
+//! function on_touched(object, other)  -- a handler: on_ + an event name, its values in order
+//!   if not held("space") then          -- other is nil here: the player touched it
 //!     set(self, "at", self.at + vec(0, speed, 0), 0.5, "out")
-//!   elseif other.name != "wall" then
+//!   end
+//! end
+//! function on_hit(object, other, strength)   -- other: the object it hit
+//!   if other.name != "wall" then
 //!     print("hit " .. other.name)
 //!   end
 //!   for i = 1, 3 do emit("ding", i) end

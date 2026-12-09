@@ -403,7 +403,7 @@ fn a_tween_is_exact_at_every_step_for_each_ease() {
         assert_eq!(fired(&game), ["finished at door"], "{ease}: finished in the step it ends");
         wait(&mut game, &mut p, 5);
         assert_eq!(at(&game, "door"), Vec3::new(0.0, 4.0, 0.0), "it stays");
-        assert!(game.rules.tweens.is_empty(), "dropped the step after it ended");
+        assert!(game.rules.channels.is_empty(), "dropped the step after it ended");
     }
 }
 
@@ -421,11 +421,11 @@ fn a_new_set_starts_from_where_it_is_and_seconds_zero_is_now() {
     game.emit_event("down", None);
     wait(&mut game, &mut p, 31);
     assert!((at(&game, "door").y - 1.55).abs() < 1e-5, "halfway from 3.1 to 0: {:?}", at(&game, "door"));
-    assert_eq!(game.rules.tweens.len(), 1, "one tween per property");
+    assert_eq!(game.rules.channels.len(), 1, "one channel per property");
     game.emit_event("snap", None);
     wait(&mut game, &mut p, 1);
     assert_eq!(at(&game, "door"), Vec3::new(5.0, 5.0, 5.0));
-    assert!(game.rules.tweens.is_empty(), "a set now ends the running tween");
+    assert!(game.rules.channels.is_empty(), "a set now ends the running channel");
     wait(&mut game, &mut p, 40);
     assert_eq!(at(&game, "door"), Vec3::new(5.0, 5.0, 5.0));
 }
@@ -732,7 +732,7 @@ fn a_scene_without_rules_records_nothing_and_steps_as_before() {
     wait(&mut game, &mut p, 1);
     let events = step_at(&mut game, &mut p, 0.0, 0.0);
     assert_eq!(events, ["collected coin"]);
-    assert!(game.events().is_empty() && game.rules.tweens.is_empty() && game.rules.linked.is_empty());
+    assert!(game.events().is_empty() && game.rules.channels.is_empty() && game.rules.linked.is_empty());
 }
 
 #[test]

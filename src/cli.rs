@@ -73,7 +73,7 @@ options:
                       it is not hidden; --camera then only hints the side. Not for bench
   --time SECONDS      animation time (at the start, for the window and play) (default 1)
   --pixel X,Y         inspect only: also say what pixel X,Y shows
-  --trace FILE        play only: write where the camera is at every frame, one JSON line each
+  --trace FILE        play only: one JSON line per frame: the camera, the step's events, what it set
   --times FILE        bench and play: write every frame's times, one line each
                       (frame step_ms draw_ms gpu_ms busy_ms; - where unknown)
   --film FILE.png     play only: save 12 frames of the run as one picture, each a quarter of --size
@@ -228,6 +228,8 @@ pub struct Cli {
     pub camera_name: Option<String>,
     pub look: Option<Vec3>,
     pub time: f32,
+    /// `--time` was given: shot, inspect and doctor run the world's steps there (`game::timeline`).
+    pub time_given: bool,
     pub frames: usize,
     /// `--frames` was given: `play` then stops after that many steps.
     pub frames_given: bool,
@@ -315,6 +317,7 @@ impl Default for Cli {
             camera_name: None,
             look: None,
             time: 1.0,
+            time_given: false,
             frames: 120,
             frames_given: false,
             threads: None,
@@ -438,7 +441,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 name => cli.camera_name = Some(name),
             },
             "--look" => cli.look = Some(parse_vec3(&value("--look")?)?),
-            "--time" => cli.time = parse_number(&value("--time")?, "--time")?,
+            "--time" => (cli.time, cli.time_given) = (parse_number(&value("--time")?, "--time")?, true),
             "--frames" => {
                 cli.frames = parse_count(&value("--frames")?, "--frames")?;
                 cli.frames_given = true;

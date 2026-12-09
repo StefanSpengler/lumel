@@ -78,11 +78,6 @@ impl Game {
         self.rules.clocks.iter().map(|c| (c.name.as_str(), c.next)).collect()
     }
 
-    /// The running tweens, in (slot, property) order.
-    pub fn tweens(&self) -> &[super::Tween] {
-        &self.rules.tweens
-    }
-
     /// Sets property `prop` of `id` to `value`, at once (`seconds` 0) or
     /// blending there over `seconds` with `ease`; checks the value's type and range.
     pub fn set_property(
@@ -131,6 +126,7 @@ impl Game {
             ObjectValue::Size => self.property_now(id, ObjectValue::At).ok().map(|v| super::prop_table::vec3(&v)),
             _ => None,
         };
+        self.note_change(super::channels::Target::Object(id.index, prop));
         let p = row(prop);
         let thing = self.get_mut(id).expect("checked above");
         p.apply(thing, value, time);

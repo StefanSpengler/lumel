@@ -45,6 +45,7 @@
 //!                               near NAME R, standing-on NAME, focus PATH, visible PATH,
 //!                               hidden PATH, text PATH "TEXT", camera NAME,
 //!                               camera-distance MIN MAX, target-visible
+//! always ...                    an expect true here and after every step to the end
 //! ```
 
 use super::expect::{Expect, Expectation};
@@ -355,12 +356,13 @@ impl Script {
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
                 "ui-state" => script.ui_state = Some(args.join(" ")),
-                "expect" => {
+                "expect" | "always" => {
                     if last_press_line.is_some() {
-                        return Err(at("expect can't come between press and its frame".into()));
+                        return Err(at(format!("{command} can't come between press and its frame")));
                     }
                     let check = Expect::parse(args).map_err(at)?;
-                    script.expects.push(Expectation { step: script.steps.len(), check });
+                    let always = command == "always";
+                    script.expects.push(Expectation { step: script.steps.len(), check, always });
                 }
                 "wait" | "hold" | "turn" => {
                     let (turns, held) = frames_line(&command, args).map_err(at)?;
@@ -388,7 +390,7 @@ impl Script {
                 other => {
                     return Err(at(format!(
                     "unknown command '{other}' (wait, hold, turn, press, mouse, click, type, edit, ui-size, ui-dpi, \
-                         use-camera, expect, \
+                         use-camera, expect, always, \
                          world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
                          ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move, \
                          load-scene, restart-scene)"

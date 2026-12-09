@@ -40,15 +40,15 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
         warn(
             "sun_not_normalized",
             None,
-            format!("env.sun_dir has length {:.3}, not 1", env.sun_dir.length()),
-            "use .normalize() on it",
+            format!("the sun's direction is broken (its length is {:.3}, not 1)", env.sun_dir.length()),
+            "set the scene's sun-angle TURN HEIGHT (degrees)",
         );
     } else if env.sun_dir.y <= 0.0 {
         warn(
             "sun_below_horizon",
             None,
             "the sun is at or below the horizon, so nothing gets direct sunlight".into(),
-            "give env.sun_dir a positive y",
+            "raise it: sun-angle TURN HEIGHT with HEIGHT above 0 (or sun off for a night scene)",
         );
     }
     let air = &env.atmosphere;
@@ -75,8 +75,8 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
         warn(
             "bad_number",
             None,
-            "env.fog_density or env.shadow_distance is negative or not a number".into(),
-            "set fog to 0 or more and the shadow distance above 0",
+            "the fog density or the shadow distance is negative or not a number".into(),
+            "set fog-density to 0 or more and shadow-distance above 0",
         );
     }
 
@@ -96,7 +96,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                 "bad_number",
                 Some(i),
                 format!("{name} has a number that is NaN or infinite"),
-                "set real numbers for its position, rotation, scale, spin, material and mesh",
+                "give it real numbers for at, turn, size, spin and its colors, and a model without broken points",
             );
             continue;
         }
@@ -108,7 +108,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                 "empty_mesh",
                 Some(i),
                 format!("{name} has no triangles, so nothing is drawn"),
-                "give it a mesh with triangles",
+                "give it a shape, or a model that has faces",
             );
             continue;
         }
@@ -119,15 +119,15 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
             warn(
                 "flat",
                 Some(i),
-                format!("{name} has scale 0 on an axis, so it is flat or invisible"),
-                "use a scale above 0 on every axis",
+                format!("{name} has size 0 on an axis, so it is flat or invisible"),
+                "give it a size above 0 on every axis",
             );
         } else if [s.x, s.y, s.z].iter().filter(|v| **v < 0.0).count() % 2 == 1 {
             warn(
                 "mirrored",
                 Some(i),
-                format!("{name} is mirrored by a negative scale, which turns it inside out"),
-                "use positive scales and rotate it instead",
+                format!("{name} is mirrored by a negative size, which turns it inside out"),
+                "give it positive sizes and turn it instead",
             );
         }
         let inward = mesh.inward_triangles().len();
@@ -137,7 +137,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                 "inward_triangles",
                 Some(i),
                 format!("{inward} of {total} triangles of {name} face inward, so they are invisible from outside"),
-                "swap two corners of each triangle that Mesh::inward_triangles lists",
+                "flip those faces outward in the modelling tool (recalculate normals) and export the model again",
             );
         }
         if part {
@@ -165,7 +165,7 @@ pub fn check(scene: &Scene, camera: Option<&Camera>, time: f32) -> Vec<Warning> 
                         "{name} is {depth:.0} m ahead, beyond the camera's far limit of {:.0} m, so it is not drawn",
                         cam.far
                     ),
-                    "move it closer or raise camera.far",
+                    "move it closer, or raise the camera's far",
                 );
             }
         }
@@ -208,7 +208,9 @@ fn light_warnings(scene: &Scene, time: f32) -> Vec<Warning> {
                     "{name} has range {}, brightness {} and color {:?}, so it lights nothing",
                     l.range, l.brightness, l.color
                 ),
-                fix: "give it a range and a brightness above 0 and a color that isn't black".into(),
+                fix: "give it range and brightness above 0 and a light-color that isn't black (doctor says nothing \
+                      when a track, a rule or a script may turn it up)"
+                    .into(),
             });
             continue;
         }
@@ -227,7 +229,7 @@ fn light_warnings(scene: &Scene, time: f32) -> Vec<Warning> {
                 kind: "light_inside_object",
                 object: Some(i),
                 problem: format!("{name} is inside {}, so the faces around it can't catch its light", scene.label(i)),
-                fix: "move the light out of the object, or give the light to that object itself".into(),
+                fix: "move the light out of the object, or put the light on that object itself".into(),
             });
         }
     }
@@ -338,5 +340,30 @@ mod tests {
         assert_eq!(kinds(&s, None), []);
         s.env.atmosphere.physical = false;
         assert_eq!(kinds(&s, None), [], "the gradient's sun may have any color");
+    }
+
+    #[test]
+    fn every_problem_and_fix_speaks_scene_words_not_code() {
+        let mut bad_sun = one_cube(|o| o.at(f32::NAN, 0.0, 0.0));
+        bad_sun.env.sun_dir = Vec3::new(0.0, 2.0, 0.0);
+        let mut low_sun = one_cube(|o| o.scaled(-1.0, 1.0, 1.0));
+        (low_sun.env.sun_dir, low_sun.env.fog_density) = (Vec3::new(0.0, -1.0, 0.0), -1.0);
+        let mut flipped = Mesh::cube(1.0);
+        flipped.triangles[0].swap(1, 2);
+        let id = low_sun.add_mesh(flipped);
+        low_sun.add(Object::new(id, Material::matte(Vec3::ONE)).at(9.0, 0.0, 0.0));
+        low_sun.lights = vec![crate::scene::Light { range: 0.0, ..crate::scene::Light::point(Vec3::ONE) }];
+        let far = Camera { far: 1.0, ..Camera::new(Vec3::new(0.0, 0.0, 50.0)) };
+        let mut seen = 0;
+        for (scene, camera) in [(&bad_sun, None), (&low_sun, Some(&far))] {
+            for w in check(scene, camera, 0.0) {
+                for text in [&w.problem, &w.fix] {
+                    let code = ["::", "env.", "()", "sun_dir", "Mesh", "camera.far", "scale"];
+                    assert!(!code.iter().any(|c| text.contains(c)), "{}: {text}", w.kind);
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen >= 7, "{seen} warnings looked at");
     }
 }

@@ -1,1 +1,1 @@
-{"command":"play","script":"scenes/anim-run.txt","frames":211,"seconds":3.52,"start":[0.00,1.20,5.50],"end":[0.00,1.20,5.50],"looking":[0.00,-0.04,-1.00],"travelled":0.00,"trace":"TRACE","film":null,"problems":0,"flags":[],"score":0,"expects":10,"expects_failed":0}
+{"command":"play","script":"scenes/anim-run.txt","frames":211,"seconds":3.52,"start":[0.00,1.20,5.50],"end":[0.00,1.20,5.50],"looking":[0.00,-0.04,-1.00],"travelled":0.00,"trace":"TRACE","film":null,"problems":0,"flags":[],"score":0,"expects":11,"expects_failed":0}

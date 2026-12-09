@@ -1,5 +1,5 @@
 //! Tracks in scene files: `track NAME` blocks of keyframes that move the
-//! number properties of a camera, an object or the scene itself over time
+//! properties of a camera, an object or the scene itself over time
 //! (the format is in the module doc of `scene_file`). This file owns one track line's values,
 //! the checks on a track (what it moves, keys in time order) and
 //! [`TrackRig`], a track ready to play: `game::camera_set` plays camera
@@ -12,22 +12,25 @@
 //!   loop                         start again at the end (else it plays once and stops)
 //!   playing                      plays from the start of the scene (else play-track starts it)
 //!   key 0 at 0 6 12              at 0 seconds, at is 0 6 12
-//!   key 3 at 8 4 0 smooth        reaching the next key: linear (default) or smooth (eased)
+//!   key 3 at 8 4 0 in-out        reaching it: an ease (linear, the default, in, out, in-out)
 //!   key 0 fov 70
 //!   key 3 fov 45
 //! ```
 //!
 //! An object track names its object with `moves NAME`, not `object NAME`:
 //! an `object` line starts an object block, and the lines after a track
-//! are where objects begin. Its keys take the object table's number
-//! properties (`at`, `turn`, `color`...), checked as `set object` checks
-//! them, so `moves` comes above its keys. A `scene` track's keys take the
-//! scene's number properties (`sun-angle`, `sun-brightness`...) the same way.
+//! are where objects begin. Its keys take any property `set object` sets
+//! (`at`, `color`, and switches and names: `shine off`, `light spot`),
+//! checked as `set object` checks them, so `moves` comes above its keys. A
+//! `scene` track's keys take the scene's properties the same way. Numbers
+//! blend into a key with its ease (the one ease list, `control::command::Ease`);
+//! a switch or a name changes when its key's time comes, and takes no ease.
+//! `smooth`, the old word, is an error naming `in-out` (the same curve).
 
 use super::values::{bad, Bad};
 use super::write::number as number_text;
 use super::{Notes, Placed};
-use crate::control::command::{CameraValue, Numbers, ObjectValue, SceneValue, Value};
+use crate::control::command::{CameraValue, Ease, Numbers, ObjectValue, SceneValue, Value};
 
 /// The lines a track block has, in their save order (`camera`, `moves` and `scene` share the first place).
 pub const KEYWORDS: [&str; 6] = ["camera", "moves", "scene", "loop", "playing", "key"];
@@ -92,13 +95,13 @@ impl TrackProp {
     }
 }
 
-/// A keyframe: at `seconds`, `prop` is `value`; `smooth` eases the way into it.
+/// A keyframe: at `seconds`, `prop` is `value`; `ease` shapes the way into it (numbers only).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     pub seconds: f32,
     pub prop: TrackProp,
-    pub value: Numbers,
-    pub smooth: bool,
+    pub value: Value,
+    pub ease: Ease,
 }
 
 impl TrackLine {
@@ -129,8 +132,8 @@ impl TrackLine {
             TrackLine::Moves(name) => format!("moves {name}"),
             TrackLine::Scene | TrackLine::Loop | TrackLine::Playing => self.keyword().into(),
             TrackLine::Key(k) => {
-                let value = k.prop.text(&Value::Numbers(k.value));
-                let ease = if k.smooth { " smooth" } else { "" };
+                let value = k.prop.text(&k.value);
+                let ease = if k.ease == Ease::Linear { String::new() } else { format!(" {}", k.ease.name()) };
                 format!("key {} {} {value}{ease}", number_text(k.seconds), k.prop.name())
             }
         }
@@ -157,7 +160,7 @@ pub(super) fn track_line(keyword: &str, args: &[&str], keys: Keys) -> Result<Tra
         "loop" => alone(TrackLine::Loop),
         "playing" => alone(TrackLine::Playing),
         "key" => {
-            let usage = "write it as key SECONDS PROPERTY VALUE... [linear|smooth]";
+            let usage = "write it as key SECONDS PROPERTY VALUE... [linear|in|out|in-out]";
             let [seconds, prop, rest @ ..] = args else {
                 return Err(bad("syntax", "this key line doesn't read", usage));
             };
@@ -165,26 +168,33 @@ pub(super) fn track_line(keyword: &str, args: &[&str], keys: Keys) -> Result<Tra
                 seconds.parse::<f32>().ok().filter(|s| (0.0..=MAX_KEY_SECONDS).contains(s)).ok_or_else(|| {
                     bad("out_of_range", format!("'{seconds}' is not a time in the track"), "use 0 to 3600 seconds")
                 })?;
-            let (rest, smooth) = match rest {
-                [v @ .., e] if e.eq_ignore_ascii_case("smooth") => (v, true),
-                [v @ .., e] if e.eq_ignore_ascii_case("linear") => (v, false),
-                v => (v, false),
+            if rest.last().is_some_and(|e| e.eq_ignore_ascii_case("smooth")) {
+                let what = "smooth is now called in-out (the same curve), one of the eases every animation takes";
+                return Err(bad("syntax", what, "write in-out (or linear, in, out)"));
+            }
+            // An ease ends a number key; a switch or a name changes at its key and takes none.
+            let eased = |blends: bool| match rest {
+                [v @ .., e] if blends => match Ease::from_name(e) {
+                    Some(ease) => (v, ease),
+                    None => (rest, Ease::Linear),
+                },
+                v => (v, Ease::Linear),
             };
-            let (prop, value) = if keys == Keys::Scene {
-                let names: Vec<&str> = SceneValue::ALL.iter().filter(|p| p.blends()).map(|p| p.name()).collect();
-                let p = SceneValue::from_name(prop).filter(|p| p.blends()).ok_or_else(|| {
+            let (prop, value, ease) = if keys == Keys::Scene {
+                let p = SceneValue::from_name(prop).ok_or_else(|| {
+                    let names: Vec<&str> = SceneValue::ALL.iter().map(|p| p.name()).collect();
                     let what = format!("a track can't move the scene's '{prop}'");
-                    bad("unknown_property", what, format!("use a number property: {}", names.join(", ")))
+                    bad("unknown_property", what, format!("use a scene property: {}", names.join(", ")))
                 })?;
-                (TrackProp::Scene(p), p.read(rest)?)
+                let (rest, ease) = eased(p.blends());
+                (TrackProp::Scene(p), p.read(rest)?, ease)
             } else if keys == Keys::Object {
-                let movable = |p: &ObjectValue| p.count() > 0 && p.settable();
-                let names: Vec<&str> = ObjectValue::ALL.iter().filter(|p| movable(p)).map(|p| p.name()).collect();
-                let p = ObjectValue::from_name(prop).filter(movable).ok_or_else(|| {
+                let p = ObjectValue::from_name(prop).filter(|p| p.settable()).ok_or_else(|| {
                     let what = format!("a track can't move an object's '{prop}'");
-                    bad("unknown_property", what, format!("use a number property: {}", names.join(", ")))
+                    bad("unknown_property", what, "use a property set object can set (lumel help scene)")
                 })?;
-                (TrackProp::Object(p), p.read(rest)?)
+                let (rest, ease) = eased(p.blends());
+                (TrackProp::Object(p), p.read(rest)?, ease)
             } else {
                 let names: Vec<&str> = CameraValue::ALL.iter().filter(|p| p.count() > 0).map(|p| p.name()).collect();
                 let p = CameraValue::from_name(prop).filter(|p| p.count() > 0).ok_or_else(|| {
@@ -195,10 +205,10 @@ pub(super) fn track_line(keyword: &str, args: &[&str], keys: Keys) -> Result<Tra
                     );
                     bad("unknown_property", what, fix)
                 })?;
-                (TrackProp::Camera(p), p.read(rest)?)
+                let (rest, ease) = eased(true);
+                (TrackProp::Camera(p), p.read(rest)?, ease)
             };
-            let Value::Numbers(value) = value else { unreachable!("number properties read numbers") };
-            Ok(TrackLine::Key(Key { seconds, prop, value, smooth }))
+            Ok(TrackLine::Key(Key { seconds, prop, value, ease }))
         }
         other => {
             let what = format!("unknown track line '{other}'");
@@ -278,8 +288,8 @@ pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> V
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
     pub prop: TrackProp,
-    /// In time order: (seconds, value, smooth into it).
-    pub keys: Vec<(f32, Numbers, bool)>,
+    /// In time order: (seconds, value, the ease into it).
+    pub keys: Vec<(f32, Value, Ease)>,
 }
 
 /// A track ready to play: its camera or object (by name), its curves, its length.
@@ -313,8 +323,8 @@ impl SceneFileTrack {
                 TrackLine::Loop => looping = true,
                 TrackLine::Playing => playing = true,
                 TrackLine::Key(k) => match curves.iter_mut().find(|c| c.prop == k.prop) {
-                    Some(c) => c.keys.push((k.seconds, k.value, k.smooth)),
-                    None => curves.push(Curve { prop: k.prop, keys: vec![(k.seconds, k.value, k.smooth)] }),
+                    Some(c) => c.keys.push((k.seconds, k.value.clone(), k.ease)),
+                    None => curves.push(Curve { prop: k.prop, keys: vec![(k.seconds, k.value.clone(), k.ease)] }),
                 },
             }
         }
@@ -324,24 +334,32 @@ impl SceneFileTrack {
 }
 
 impl Curve {
+    /// The key whose value holds `seconds` into the track (the last one at
+    /// or before it; the first before any): a switch or a name has that key's value.
+    pub fn key_at(&self, seconds: f32) -> usize {
+        self.keys.partition_point(|k| k.0 <= seconds).saturating_sub(1)
+    }
+
     /// Its value `seconds` into the track: the first key's before it, the
-    /// last one's after it, and between two keys linear or eased (smoothstep)
-    /// as the later key says.
-    pub fn at(&self, seconds: f32) -> Numbers {
-        let first = self.keys[0];
-        if seconds <= first.0 {
-            return first.1;
-        }
-        for pair in self.keys.windows(2) {
-            let ((t0, a, _), (t1, b, smooth)) = (pair[0], pair[1]);
-            if seconds < t1 {
-                let mut u = (seconds - t0) / (t1 - t0);
-                if smooth {
-                    u = u * u * (3.0 - 2.0 * u);
-                }
-                return std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u);
+    /// last one's after it, between two number keys blended with the later
+    /// key's ease, and a switch or a name the value of [`Curve::key_at`].
+    pub fn value_at(&self, seconds: f32) -> Value {
+        let i = self.key_at(seconds);
+        let (t0, a, _) = &self.keys[i];
+        match (self.keys.get(i + 1), a) {
+            (Some((t1, Value::Numbers(b), ease)), Value::Numbers(a)) if seconds > *t0 => {
+                let u = ease.apply((seconds - t0) / (t1 - t0));
+                Value::Numbers(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u))
             }
+            _ => a.clone(),
         }
-        self.keys[self.keys.len() - 1].1
+    }
+
+    /// [`Curve::value_at`] for a number curve (a camera's).
+    pub fn at(&self, seconds: f32) -> Numbers {
+        match self.value_at(seconds) {
+            Value::Numbers(n) => n,
+            _ => [0.0; 4],
+        }
     }
 }

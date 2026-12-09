@@ -604,7 +604,7 @@ pub const PIECES: Section = Section {
 
 /// The lines of a `track NAME` block.
 pub const TRACK: Section = Section {
-    title: "Track lines (inside track NAME; keys are linear unless smooth, each property's in time order)",
+    title: "Track lines (inside track NAME; each property's keys in time order)",
     lines: &[
         line(
             "camera",
@@ -615,74 +615,49 @@ pub const TRACK: Section = Section {
         line(
             "moves",
             "moves NAME",
-            "the object it moves instead (above the keys; they take the object's number properties: at, turn, \
-             color...)",
+            "the object it moves instead (above the keys; they take what set object sets: at, color, visible, \
+             light...)",
             "moves lift",
         ),
         line(
             "scene",
             "scene",
-            "it moves the scene's own number properties instead (above the keys: sun-angle, sun-brightness, \
-             ambient-color...)",
+            "it moves the scene's own properties instead (above the keys: sun-angle, sun-brightness, fog...)",
             "scene",
         ),
         line("loop", "loop", "start again at the end (else it plays once and stops)", "loop"),
         line("playing", "playing", "plays from the scene's start (else play-track starts it)", "playing"),
         line(
             "key",
-            "key SECONDS PROPERTY VALUE... [smooth]",
-            "at SECONDS (0 to 3600) PROPERTY is VALUE; any number property set can take",
-            "key 2 fov 45 smooth",
+            "key SECONDS PROPERTY VALUE... [EASE]",
+            "at SECONDS (0 to 3600) PROPERTY is VALUE; numbers blend into it with EASE (linear, in, out, in-out), \
+             a switch or a name changes at it",
+            "key 2 fov 45 in-out",
         ),
     ],
 };
 
-/// The words after `on`.
-pub const EVENTS: Section = Section {
-    title: "Events (after on; self is the object the event is about, other the one that caused it)",
-    lines: &[
-        line("start", "start", "the scene began (its first step)", "on start start door"),
-        line(
-            "touched",
-            "touched",
-            "the player entered its box (again only after leaving it)",
-            "on touched destroy door",
-        ),
-        line("left", "left", "the player left its box", "on left set object self visible on"),
-        line(
-            "collected",
-            "collected",
-            "it was collected (it is gone at the end of the step)",
-            "on collected destroy door",
-        ),
-        line(
-            "spawned",
-            "spawned",
-            "it was just made (a copy: other is its spawner or the spawn's owner)",
-            "on spawned set object self spin 0 2 0",
-        ),
-        line(
-            "destroyed",
-            "destroyed",
-            "it goes at the end of this step (collected, removed or destroyed; still there for its rules)",
-            "on destroyed spawn door at self",
-        ),
-        line(
-            "finished",
-            "finished [PROPERTY]",
-            "a tween of its PROPERTY (any, without one) ended",
-            "on finished at set object self color 0 1 0",
-        ),
-        line(
-            "hit",
-            "hit",
-            "a physics body started touching it, or it started touching something (other: that one)",
-            "on hit set object self color 1 0 0",
-        ),
-        line("timer", "timer NAME", "the scene's timer NAME fired", "on timer clock destroy door"),
-        line("event", "event NAME", "an emit NAME command (or the game's code) sent NAME", "on event open start door"),
-    ],
-};
+/// The words after `on`: the one event table's events an `on` line can
+/// wait for (`game::events`, which scripts' handlers read too), and `event NAME`.
+pub fn events() -> Section {
+    let table = crate::game::events::EVENTS.iter().filter(|e| e.line);
+    let forms = table.map(|e| {
+        let form = if e.narrow.is_empty() { e.name.to_string() } else { format!("{} {}", e.name, e.narrow) };
+        let whose = if e.about == crate::game::events::About::Object { " (in its object)" } else { "" };
+        let meaning = format!("{}{whose}", e.meaning);
+        line(e.name, Box::leak(form.into_boxed_str()), Box::leak(meaning.into_boxed_str()), e.example)
+    });
+    let own = line(
+        "event",
+        "event NAME",
+        "an emit NAME command (or a script, or the game's code) sent NAME",
+        "on event open start door",
+    );
+    let lines: Vec<crate::help::Line> = forms.chain([own]).collect();
+    let title = "Events (after on; the same events scripts handle as on_EVENT; self is the object the event is \
+                 about, other the one that caused it)";
+    Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
 
 /// Every command (`control::command`): what `on` lines, touching an object,
 /// `bind` lines, UI actions and play scripts run.
@@ -908,6 +883,7 @@ pub fn text() -> String {
     let particles = super::particles::help();
     let finish = super::finish::help();
     let contact = super::views::contact_help();
+    let events = events();
     let sections = [
         &FILE,
         &camera,
@@ -917,7 +893,7 @@ pub fn text() -> String {
         &finish,
         &particles,
         &contact,
-        &EVENTS,
+        &events,
         &COMMANDS,
         &scene,
         &props,
@@ -983,7 +959,8 @@ mod tests {
         same_words("object keywords", &object_lines, &saved);
         let saved: Vec<String> = crate::scene_file::CameraProp::every_keyword().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&camera()), &saved);
-        same_words("events", &keys(&EVENTS), &arms(include_str!("rules.rs"), "rule"));
+        // Events: the help is made from the one table, whose rows the parser
+        // is checked against (`game::events` tests); each example reads below.
         let commands: Vec<String> = crate::control::command::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("command keywords", &keys(&COMMANDS), &commands);
         let table: Vec<String> = crate::control::command::ObjectValue::ALL.iter().map(|p| p.name().into()).collect();
@@ -1057,7 +1034,7 @@ mod tests {
         let (particles, finish) = (super::super::particles::help(), super::super::finish::help());
         let (contact, noise) = (super::super::views::contact_help(), noise());
         for section in
-            [&FILE, &camera(), &noise, &TRACK, &OBJECT, &finish, &particles, &contact, &EVENTS, &COMMANDS, &SHAPES]
+            [&FILE, &camera(), &noise, &TRACK, &OBJECT, &finish, &particles, &contact, &events(), &COMMANDS, &SHAPES]
         {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);

@@ -13,7 +13,9 @@
 //!
 //! 1. `start` (the first step only), then `step` (only while a script
 //!    handles it), then due timers in file order;
-//! 2. tweens move, in (slot, property) order; those that end send `finished`;
+//! 2. channels move (`set` with seconds, tracks, scene and clip blends), in
+//!    key order; those that end send `finished` (`scene_finished` for the
+//!    scene's), then tracks that ended send `track_finished`;
 //! 3. touches, in slot order: `touched` (then `collected`) or `left`, with
 //!    the old touch parts (collect, trigger, kill) as before;
 //! 4. **drain**: each event runs, in order, the rules it wakes: an object
@@ -98,17 +100,6 @@ pub enum EventKind {
     ValueChanged,
 }
 
-/// The engine events only a script handler hears, sent only while one
-/// handles them (so scenes without such handlers keep the events they had).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Wants {
-    pub track_finished: bool,
-    pub clip_finished: bool,
-    pub scene_finished: bool,
-    pub ui: bool,
-    pub value_changed: bool,
-}
-
 impl EventKind {
     /// Its name, as `on` lines and script handlers write it (a custom event's own name).
     pub fn name(&self) -> &str {
@@ -184,7 +175,8 @@ pub(super) struct Rules {
     pub(super) clocks: Vec<Clock>,
     /// The scene's own `on` lines.
     scene: Vec<Rule>,
-    pub(super) tweens: Vec<super::tweens::Tween>,
+    /// Every value on its way, in key order (`channels.rs`).
+    pub(super) channels: Vec<super::channels::Channel>,
     /// This step's events; those before `head` have run.
     queue: Vec<WorldEvent>,
     head: usize,
@@ -216,14 +208,15 @@ pub(super) struct Rules {
     too_deep: bool,
     /// What the rules did, for the step's returned events (rules run, errors, spawns, destroys).
     pub(super) report: Vec<Event>,
-    /// Something handles `step` (a script): the step sends one each step.
-    pub(super) wants_step: bool,
-    /// Something handles `hit` (an `on hit` line or a script): the step sends them.
-    pub(super) wants_hits: bool,
-    /// Which script-only engine events a handler hears ([`Wants`]).
-    pub(super) wants: Wants,
-    /// The scene has `on hit` lines.
-    pub(super) hit_lines: bool,
+    /// The events the scene file's `on` lines wait for (`events::bit`s).
+    pub(super) line_events: u32,
+    /// The events a line or a script handler waits for: those that cost
+    /// something to watch are sent only then (`events.rs`).
+    pub(super) heard: u32,
+    /// What this step set, while tracing (`timeline.rs`), and how many more past the cap.
+    pub(super) tracing: bool,
+    pub(super) changes: Vec<super::channels::Target>,
+    pub(super) more_changes: usize,
     /// The scene's object tracks (`tracks.rs`).
     pub(super) tracks: Vec<super::tracks::ObjectTrack>,
 }
@@ -382,7 +375,7 @@ impl Game {
             self.emit(EventKind::Start, None, None);
             self.arrival_events();
         }
-        if self.rules.wants_step {
+        if self.waits_for("step") {
             self.emit(EventKind::Step, None, None);
         }
         let mut due = Vec::new();
@@ -440,8 +433,9 @@ impl Game {
 
     /// Runs the rules `event` wakes (see the module notes for whose).
     fn wake(&mut self, event: &WorldEvent) {
-        if event.kind == EventKind::Step {
-            return; // no line waits for it (scripts only)
+        let custom = matches!(event.kind, EventKind::Custom(_));
+        if !custom && self.rules.line_events & super::events::bit(event.kind.name()) == 0 {
+            return; // no line waits for it
         }
         let matches = |r: &Rule| wakes(&r.when, &event.kind);
         let mut runs: Vec<(Option<ObjectId>, Rule)> = Vec::new();
@@ -709,8 +703,17 @@ fn wakes(when: &When, kind: &EventKind) -> bool {
         | (When::Collected, EventKind::Collected)
         | (When::Spawned, EventKind::Spawned)
         | (When::Destroyed, EventKind::Destroyed)
-        | (When::Hit, EventKind::Hit(_)) => true,
+        | (When::Hit, EventKind::Hit(_))
+        | (When::Step, EventKind::Step)
+        | (When::Leaving, EventKind::Leaving(_))
+        | (When::SceneLoaded, EventKind::SceneLoaded(_))
+        | (When::SaveLoaded, EventKind::SaveLoaded(_))
+        | (When::Respawned, EventKind::Respawned(_)) => true,
         (When::Finished(p), EventKind::Finished(q)) => p.map_or(true, |p| p == *q),
+        (When::SceneFinished(p), EventKind::SceneFinished(q)) => p.map_or(true, |p| p == *q),
+        (When::TrackFinished(a), EventKind::TrackFinished(b)) | (When::ClipFinished(a), EventKind::ClipFinished(b)) => {
+            a.as_ref().map_or(true, |a| a.eq_ignore_ascii_case(b))
+        }
         (When::Timer(a), EventKind::Timer(b)) | (When::Event(a), EventKind::Custom(b)) => a.eq_ignore_ascii_case(b),
         _ => false,
     }

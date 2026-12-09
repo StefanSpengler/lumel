@@ -266,7 +266,7 @@ impl Game {
     /// The UI did something (`what` and `path` as the step reports it: `pressed menu/play`,
     /// `drag map/pin 4 -2`): `ui(what, path, data)` for the scripts that hear it, at the next drain.
     pub fn ui_event(&mut self, what: &str, path: &str, data: Value) {
-        if self.rules.wants.ui {
+        if self.waits_for("ui") {
             let args = vec![Value::text(what), Value::text(path), data];
             self.emit_with(super::rules::EventKind::Ui, None, None, super::rules::Args(args));
         }
@@ -274,7 +274,7 @@ impl Game {
 
     /// A text field `path` changed the named value `name` to `text`: `value_changed` for the scripts that hear it.
     pub fn value_changed(&mut self, name: &str, text: &str, path: &str) {
-        if self.rules.wants.value_changed {
+        if self.waits_for("value_changed") {
             let args = vec![Value::text(name), Value::text(text), Value::text(path)];
             self.emit_with(super::rules::EventKind::ValueChanged, None, None, super::rules::Args(args));
         }

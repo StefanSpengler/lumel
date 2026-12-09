@@ -8,42 +8,53 @@
 //!
 //! ```text
 //! timer NAME SECONDS [repeat]          fires SECONDS after the start (and every SECONDS with repeat)
-//! on start COMMAND                     when the scene begins (its first step)
-//! on timer NAME COMMAND                when the timer NAME fires
-//! on event NAME COMMAND                when an `emit NAME` command (or the Rust API) sends NAME
-//! (inside an object, also:)
-//! on touched|left|collected|spawned|destroyed COMMAND
-//! on hit COMMAND                       it started touching another object (physics; other: that one)
-//! on finished [PROPERTY] COMMAND       a blend of its PROPERTY (any, without one) ended
+//! on EVENT [NARROW] COMMAND            when the engine event EVENT comes (the table: `game::events`)
+//! on event NAME COMMAND                when an `emit NAME` command (or a script, or the Rust API) sends NAME
 //! ```
 //!
-//! In a command, NAME may be `self` (the object the line is in, or the copy
-//! that was just spawned) or `other` (the object that caused the event: the
-//! spawner of a spawned copy, the object whose command destroyed this one,
-//! the sender of an event).
+//! The events, what each is about, and the word that narrows one (`on
+//! timer drop`, `on finished at`, `on track_finished intro`) are the one
+//! event table scripts use too (`game::events`): an object's event goes in
+//! its block. In a command, NAME may be `self` (the object the line is in,
+//! or the copy that was just spawned) or `other` (the object that caused
+//! the event: the spawner of a spawned copy, the object whose command
+//! destroyed this one, the one it hit, the sender of an event).
 
 use super::values::{bad, Bad};
 use super::{Property, SceneFile};
-use crate::control::command::{Command, ObjectValue, KEYWORDS};
+use crate::control::command::{Command, ObjectValue, SceneValue, KEYWORDS};
+use crate::game::events::{self, About};
 
 /// Longest timer, in seconds.
 pub const MAX_SECONDS: f32 = 3600.0;
 
-/// What a rule waits for.
+/// What a rule waits for: an engine event (`game::events`), narrowed where
+/// the table says it can be, or the game's own event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum When {
     Start,
+    Step,
     Touched,
     Left,
     Collected,
     Spawned,
     Destroyed,
-    /// A blend ended (of this property only, if given).
+    /// A blend or a track ended (of this property only, if given).
     Finished(Option<ObjectValue>),
     Timer(String),
     Event(String),
     /// It started touching another object (physics): `other` is that one.
     Hit,
+    Leaving,
+    SceneLoaded,
+    SaveLoaded,
+    Respawned,
+    /// A track ended (this one only, if named).
+    TrackFinished(Option<String>),
+    /// A clip ended (this one only, if named).
+    ClipFinished(Option<String>),
+    /// A blend or a track of a scene property ended (of this one only, if given).
+    SceneFinished(Option<SceneValue>),
 }
 
 /// `on WHEN COMMAND`.
@@ -80,31 +91,56 @@ pub fn rule(args: &[&str]) -> Result<Rule, Bad> {
         [name, rest @ ..] => Ok((name.to_string(), rest)),
         [] => Err(wrong("on", &format!("on {what} NAME COMMAND"))),
     };
-    let (when, rest) = match event.to_ascii_lowercase().as_str() {
-        "start" => (When::Start, rest),
-        "touched" => (When::Touched, rest),
-        "left" => (When::Left, rest),
-        "collected" => (When::Collected, rest),
-        "spawned" => (When::Spawned, rest),
-        "destroyed" => (When::Destroyed, rest),
-        "hit" => (When::Hit, rest),
-        "finished" => match rest {
-            [p, rest @ ..] if !KEYWORDS.iter().any(|c| c.eq_ignore_ascii_case(p)) => {
+    // A narrowing word, when the next one is not a command.
+    let narrowed = match rest {
+        [w, after @ ..] if !KEYWORDS.iter().any(|c| c.eq_ignore_ascii_case(w)) => Some((*w, after)),
+        _ => None,
+    };
+    let name = event.to_ascii_lowercase();
+    let (when, rest) = match name.as_str() {
+        "event" => named("event").map(|(n, rest)| (When::Event(n), rest))?,
+        "timer" => named("timer").map(|(n, rest)| (When::Timer(n), rest))?,
+        "finished" => match narrowed {
+            Some((p, rest)) => {
                 let prop = ObjectValue::from_name(p).ok_or_else(|| {
                     bad("unknown_property", format!("objects have no property '{p}'"), ObjectValue::did_you_mean(p))
                 })?;
                 (When::Finished(Some(prop)), rest)
             }
-            rest => (When::Finished(None), rest),
+            None => (When::Finished(None), rest),
         },
-        "timer" => named("timer").map(|(n, rest)| (When::Timer(n), rest))?,
-        "event" => named("event").map(|(n, rest)| (When::Event(n), rest))?,
-        other => {
-            let what = format!("'{other}' is not an event");
-            let fix =
-                "use start, touched, left, collected, spawned, destroyed, hit, finished, timer NAME or event NAME";
-            return Err(bad("syntax", what, fix));
-        }
+        "scene_finished" => match narrowed {
+            Some((p, rest)) => {
+                let prop = SceneValue::from_name(p).ok_or_else(|| {
+                    let names: Vec<&str> = SceneValue::ALL.iter().map(|p| p.name()).collect();
+                    let what = format!("the scene has no property '{p}'");
+                    bad("unknown_property", what, format!("use one of: {}", names.join(", ")))
+                })?;
+                (When::SceneFinished(Some(prop)), rest)
+            }
+            None => (When::SceneFinished(None), rest),
+        },
+        "track_finished" => match narrowed {
+            Some((t, rest)) => (When::TrackFinished(Some(t.to_string())), rest),
+            None => (When::TrackFinished(None), rest),
+        },
+        "clip_finished" => match narrowed {
+            Some((c, rest)) => (When::ClipFinished(Some(c.to_string())), rest),
+            None => (When::ClipFinished(None), rest),
+        },
+        other => match When::plain(other) {
+            Some(when) => (when, rest),
+            None => {
+                let what = format!("'{other}' is not an event an on line can wait for");
+                let names: Vec<String> = events::EVENTS
+                    .iter()
+                    .filter(|e| e.line)
+                    .map(|e| if e.narrow.is_empty() { e.name.into() } else { format!("{} {}", e.name, e.narrow) })
+                    .collect();
+                let fix = format!("use {} or event NAME (ui and value_changed: scripts only)", names.join(", "));
+                return Err(bad("syntax", what, fix));
+            }
+        },
     };
     let Some((keyword, args)) = rest.split_first() else {
         return Err(bad(
@@ -132,17 +168,12 @@ pub fn timer(args: &[&str]) -> Result<Timer, Bad> {
 impl std::fmt::Display for When {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            When::Start => write!(f, "start"),
-            When::Touched => write!(f, "touched"),
-            When::Left => write!(f, "left"),
-            When::Collected => write!(f, "collected"),
-            When::Spawned => write!(f, "spawned"),
-            When::Destroyed => write!(f, "destroyed"),
-            When::Finished(None) => write!(f, "finished"),
             When::Finished(Some(p)) => write!(f, "finished {}", p.name()),
-            When::Timer(n) => write!(f, "timer {n}"),
-            When::Event(n) => write!(f, "event {n}"),
-            When::Hit => write!(f, "hit"),
+            When::SceneFinished(Some(p)) => write!(f, "scene_finished {}", p.name()),
+            When::TrackFinished(Some(n)) | When::ClipFinished(Some(n)) | When::Timer(n) | When::Event(n) => {
+                write!(f, "{} {n}", self.name())
+            }
+            _ => write!(f, "{}", self.name()),
         }
     }
 }
@@ -161,6 +192,50 @@ impl Timer {
 }
 
 impl When {
+    /// The event of a name the table lists that takes no narrowing word.
+    fn plain(name: &str) -> Option<When> {
+        Some(match name {
+            "start" => When::Start,
+            "step" => When::Step,
+            "touched" => When::Touched,
+            "left" => When::Left,
+            "collected" => When::Collected,
+            "spawned" => When::Spawned,
+            "destroyed" => When::Destroyed,
+            "hit" => When::Hit,
+            "leaving" => When::Leaving,
+            "scene_loaded" => When::SceneLoaded,
+            "save_loaded" => When::SaveLoaded,
+            "respawned" => When::Respawned,
+            _ => return None,
+        })
+    }
+
+    /// The event's name, as the table (`game::events`) and scripts write it
+    /// (`event` for the game's own events).
+    pub fn name(&self) -> &'static str {
+        match self {
+            When::Start => "start",
+            When::Step => "step",
+            When::Touched => "touched",
+            When::Left => "left",
+            When::Collected => "collected",
+            When::Spawned => "spawned",
+            When::Destroyed => "destroyed",
+            When::Finished(_) => "finished",
+            When::Timer(_) => "timer",
+            When::Event(_) => "event",
+            When::Hit => "hit",
+            When::Leaving => "leaving",
+            When::SceneLoaded => "scene_loaded",
+            When::SaveLoaded => "save_loaded",
+            When::Respawned => "respawned",
+            When::TrackFinished(_) => "track_finished",
+            When::ClipFinished(_) => "clip_finished",
+            When::SceneFinished(_) => "scene_finished",
+        }
+    }
+
     /// Whether it needs the player's touches watched (touched, left).
     pub fn touches(&self) -> bool {
         matches!(self, When::Touched | When::Left)
@@ -168,12 +243,12 @@ impl When {
 
     /// Whether the event can have an `other` (an object that caused it).
     fn has_other(&self) -> bool {
-        matches!(self, When::Spawned | When::Destroyed | When::Event(_) | When::Hit)
+        matches!(self, When::Event(_)) || events::info(self.name()).is_some_and(|e| e.other)
     }
 
-    /// Whether it can be about one object (so `self` means something at the scene's own lines).
+    /// Whether it is about one object (so the line goes in that object's block).
     fn about_an_object(&self) -> bool {
-        !matches!(self, When::Start | When::Timer(_) | When::Event(_))
+        events::info(self.name()).is_some_and(|e| e.about == About::Object)
     }
 }
 
@@ -281,7 +356,7 @@ impl Selves {
             Some(bad("syntax", what, "name the object, or move the line into its block"))
         } else if name.eq_ignore_ascii_case("other") && !self.other {
             let what = format!("'other' in '{command}': nothing here has another object");
-            Some(bad("syntax", what, "use other only in on spawned, on destroyed or on event NAME lines"))
+            Some(bad("syntax", what, "use other only in on spawned, destroyed, hit or event NAME lines"))
         } else {
             None
         }

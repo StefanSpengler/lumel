@@ -1,40 +1,44 @@
-//! Object tracks: `track` blocks with a `moves NAME` line (`scene_file::track`),
-//! keyframes on an object's number properties, played from the world's step
-//! count the way camera tracks are (`camera_set.rs`). Each step, right after
-//! the tweens, every playing track puts each curve's value at
-//! `(step - start) / 60` seconds into its object through the property table
-//! (as `set object` at once would; a playing track wins over a tween of the
-//! same property). A `loop` track wraps around; another ends on its last
-//! keys and sends `finished` for each property it moved. `play-track`
-//! starts one from its beginning (a `playing` line: from step 0),
-//! `stop-track` leaves its values where they are. Frames between steps show
-//! the in-between values (`Game::blend_frame`). An object that is gone
-//! stops its track. A `scene` track plays the same way into the scene's
-//! own properties (`scene_props.rs`; at steps only, and without `finished`).
-//! Any track that ends (not a stopped one) sends `track_finished(NAME)` while
-//! a script handles it; a camera track's end is heard at the next step's start.
+//! Object and scene tracks: `track` blocks with a `moves NAME` or `scene`
+//! line (`scene_file::track`), keyframes on an object's or the scene's
+//! properties, played from the world's step count. A track is a clock
+//! (start step, seconds in, speed) and its curves; while it plays, each
+//! curve is a channel (`channels.rs`) that reads the curve at the track's
+//! seconds, so tracks, `set` with seconds and scripts move values one way:
+//! one channel per property, the newest takes it over, each sends its
+//! `finished` at its end. A `loop` track wraps around; another ends on its
+//! last keys. `play-track` starts one from its beginning (a `playing` line:
+//! from step 0) and takes its properties back, `stop-track` leaves its
+//! values where they are. An object that is gone stops its track. Any track
+//! that ends (not a stopped one) sends `track_finished(NAME)`; a camera
+//! track's end is heard at the next step's start (camera tracks play in
+//! `camera_set.rs`).
 
-use super::props::{row, Value};
+use super::channels::{Channel, Source, Target};
 use super::rules::EventKind;
-use super::{Game, ObjectId};
+use super::Game;
 use crate::control::STEPS_PER_SECOND;
 use crate::scene_file::track::TrackProp;
 use crate::scene_file::TrackRig;
 
-/// One object track and the world step it started at, while it plays.
+/// One object or scene track and its clock.
 #[derive(Clone, Debug)]
 pub(super) struct ObjectTrack {
-    rig: TrackRig,
-    start: Option<u64>,
+    pub(super) rig: TrackRig,
+    /// The world step it started at, while it plays.
+    pub(super) start: Option<u64>,
     /// Seconds into it at `start` (a script's `set_track(T, "time")` moves it), and how fast it plays.
     offset: f32,
     speed: f32,
+    /// Its curves have their channels (since it last started).
+    bound: bool,
+    /// The object it moves, found when it started (an object's track).
+    owner: Option<super::ObjectId>,
 }
 
 impl ObjectTrack {
     /// Seconds into the track at world step `step` (plus `fraction` of the
     /// next), and whether it has ended there.
-    fn seconds(&self, start: u64, step: f32) -> (f32, bool) {
+    pub(super) fn seconds(&self, start: u64, step: f32) -> (f32, bool) {
         let seconds = self.offset + (step - start as f32).max(0.0) / STEPS_PER_SECOND as f32 * self.speed;
         let length = self.rig.length;
         if self.rig.looping && length > 0.0 {
@@ -48,35 +52,47 @@ impl ObjectTrack {
 /// The object tracks of `tracks` (a scene's, in file order).
 pub(super) fn object_tracks(tracks: &[crate::scene_file::SceneFileTrack]) -> Vec<ObjectTrack> {
     let rigs = tracks.iter().map(|t| t.rig()).filter(|r| r.object.is_some() || r.scene);
-    rigs.map(|rig| ObjectTrack { start: rig.playing.then_some(0), rig, offset: 0.0, speed: 1.0 }).collect()
+    let track = |rig: TrackRig| ObjectTrack {
+        start: rig.playing.then_some(0),
+        rig,
+        offset: 0.0,
+        speed: 1.0,
+        bound: false,
+        owner: None,
+    };
+    rigs.map(track).collect()
 }
 
 /// The fastest a script plays a track (`set_track(T, "speed", N)`).
 pub const MAX_TRACK_SPEED: f64 = 10.0;
 
 impl Game {
+    fn track_index(&self, name: &str) -> Option<usize> {
+        self.rules.tracks.iter().position(|t| t.rig.name.eq_ignore_ascii_case(name))
+    }
+
     /// Starts (`play`) or stops the object track `name`; false if the scene has no object track so called.
     pub(super) fn run_object_track(&mut self, name: &str, play: bool) -> bool {
         let steps = self.steps;
-        match self.rules.tracks.iter_mut().find(|t| t.rig.name.eq_ignore_ascii_case(name)) {
-            Some(t) => {
-                // Stopped, its time stays where it stopped (`get_track`); played, it starts from 0.
-                t.offset = match (play, t.start) {
-                    (false, Some(s)) => t.seconds(s, steps as f32).0,
-                    (false, None) => t.offset,
-                    (true, _) => 0.0,
-                };
-                t.start = play.then_some(steps);
-                true
-            }
-            None => false,
-        }
+        let Some(i) = self.track_index(name) else { return false };
+        self.unbind_track(i);
+        let t = &mut self.rules.tracks[i];
+        // Stopped, its time stays where it stopped (`get_track`); played, it starts from 0.
+        t.offset = match (play, t.start) {
+            (false, Some(s)) => t.seconds(s, steps as f32).0,
+            (false, None) => t.offset,
+            (true, _) => 0.0,
+        };
+        t.start = play.then_some(steps);
+        // Its properties are its from now: a later set in this step takes one back.
+        self.bind_track(i);
+        true
     }
 
     /// Object or scene track `name`'s property for `get_track` (`None`: no such track).
     pub(super) fn object_track_get(&self, name: &str, prop: &str) -> Option<crate::script::Value> {
         use crate::script::Value as V;
-        let t = self.rules.tracks.iter().find(|t| t.rig.name.eq_ignore_ascii_case(name))?;
+        let t = &self.rules.tracks[self.track_index(name)?];
         // Kept in f32: read back to a millionth, so 0.1 reads 0.1.
         let n = |x: f32| V::Num((x as f64 * 1e6).round() / 1e6);
         Some(match prop {
@@ -90,8 +106,8 @@ impl Game {
     /// Moves object or scene track `name` to `seconds` in (it must play), or sets its speed.
     pub(super) fn object_track_set(&mut self, name: &str, prop: &str, n: f64) -> Result<(), String> {
         let steps = self.steps;
-        let t = self.rules.tracks.iter_mut().find(|t| t.rig.name.eq_ignore_ascii_case(name));
-        let t = t.ok_or_else(|| format!("there is no track called '{name}' in this scene"))?;
+        let i = self.track_index(name).ok_or_else(|| format!("there is no track called '{name}' in this scene"))?;
+        let t = &mut self.rules.tracks[i];
         let now = t.start.map(|s| t.seconds(s, steps as f32).0);
         match prop {
             "time" => {
@@ -117,6 +133,11 @@ impl Game {
         Ok(())
     }
 
+    /// Object or scene track `i`'s name (its index in [`Source::Track`]).
+    pub fn track_name(&self, i: usize) -> &str {
+        self.rules.tracks.get(i).map_or("?", |t| t.rig.name.as_str())
+    }
+
     /// Every object and scene track's name, in file order.
     pub(super) fn object_track_names(&self) -> Vec<String> {
         self.rules.tracks.iter().map(|t| t.rig.name.clone()).collect()
@@ -124,17 +145,7 @@ impl Game {
 
     /// Whether the object or scene track `name` plays now (`None`: the scene has no such track).
     pub(super) fn object_track_playing(&self, name: &str) -> Option<bool> {
-        self.rules.tracks.iter().find(|t| t.rig.name.eq_ignore_ascii_case(name)).map(|t| t.start.is_some())
-    }
-
-    /// A track played to its end: `track_finished` for the scripts that hear it.
-    fn track_ended(&mut self, i: usize) {
-        let t = &mut self.rules.tracks[i];
-        (t.start, t.offset) = (None, t.rig.length);
-        if self.rules.wants.track_finished {
-            let name = self.rules.tracks[i].rig.name.clone();
-            self.emit(EventKind::TrackFinished(name), None, None);
-        }
+        self.track_index(name).map(|i| self.rules.tracks[i].start.is_some())
     }
 
     /// A scene that begins at world step `born` (after a switch): its `playing` tracks start there, not at 0.
@@ -147,90 +158,74 @@ impl Game {
         }
     }
 
-    /// Whether an object track plays now.
-    pub(super) fn tracks_playing(&self) -> bool {
-        self.rules.tracks.iter().any(|t| t.start.is_some())
-    }
-
-    /// Puts every playing track's values into its object (the step, after the tweens).
-    pub(super) fn play_tracks(&mut self) {
+    /// Gives every track that started since the last step a channel per
+    /// curve (taking those properties over); a track whose object is gone stops.
+    pub(super) fn bind_tracks(&mut self) {
         for i in 0..self.rules.tracks.len() {
-            let Some(start) = self.rules.tracks[i].start else { continue };
-            let track = &self.rules.tracks[i];
-            if track.rig.scene {
-                let (seconds, ended) = track.seconds(start, self.steps as f32);
-                let values: Vec<_> = track
-                    .rig
-                    .curves
-                    .iter()
-                    .filter_map(|c| match c.prop {
-                        TrackProp::Scene(p) => Some((p, c.at(seconds))),
-                        _ => None,
-                    })
-                    .collect();
-                for (p, v) in values {
-                    self.put_scene(p, &Value::Numbers(v));
-                }
-                if ended {
-                    self.track_ended(i);
-                }
-                continue;
+            self.bind_track(i);
+        }
+    }
+
+    /// [`Game::bind_tracks`] for track `i`.
+    fn bind_track(&mut self, i: usize) {
+        {
+            let t = &self.rules.tracks[i];
+            if t.bound || t.start.is_none() {
+                return;
             }
-            let Some(id) = track.rig.object.as_deref().and_then(|name| self.find(name)) else {
-                self.rules.tracks[i].start = None;
-                continue;
+            let owner = match &t.rig.object {
+                Some(name) => match self.find(name) {
+                    Some(id) => Some(id),
+                    None => {
+                        self.rules.tracks[i].start = None;
+                        return;
+                    }
+                },
+                None => None,
             };
-            let (seconds, ended) = track.seconds(start, self.steps as f32);
-            let values: Vec<_> = track
-                .rig
-                .curves
-                .iter()
-                .filter_map(|c| match c.prop {
-                    TrackProp::Object(p) => Some((p, c.at(seconds))),
-                    _ => None,
-                })
-                .collect();
-            for (p, v) in values {
-                // The check read the keys in range; an object that lost the property (no shape) skips it.
-                if self.put(id, p, &Value::Numbers(v)).is_ok() && ended {
-                    self.emit(EventKind::Finished(p), Some(id), None);
-                }
-            }
-            if ended {
-                self.track_ended(i);
-            }
+            (self.rules.tracks[i].bound, self.rules.tracks[i].owner) = (true, owner);
+        }
+        let owner = self.rules.tracks[i].owner;
+        for c in 0..self.rules.tracks[i].rig.curves.len() {
+            let target = match (self.rules.tracks[i].rig.curves[c].prop, owner) {
+                (TrackProp::Object(p), Some(id)) => Target::Object(id.index, p),
+                (TrackProp::Scene(p), _) => Target::Scene(p),
+                _ => continue,
+            };
+            let source = Source::Track { track: i as u16, curve: c as u16, key: u32::MAX };
+            self.put_channel(Channel { target, owner, source });
         }
     }
 
-    /// A frame `blend` of the way to the next step: playing tracks' drawn
-    /// properties at that fraction, from the last step's values.
-    /// The objects playing tracks move between steps ([`Game::blend_tracks`]).
-    pub(super) fn tracked_objects(&self) -> Vec<ObjectId> {
-        let tracks = self.rules.tracks.iter().filter(|t| t.start.is_some());
-        tracks.filter_map(|t| t.rig.object.as_deref().and_then(|name| self.find(name))).collect()
+    /// Ends track `i`'s channels (stopped or started again).
+    fn unbind_track(&mut self, i: usize) {
+        let ours = |c: &Channel| matches!(c.source, Source::Track { track, .. } if track as usize == i);
+        self.rules.channels.retain(|c| !ours(c));
+        self.rules.tracks[i].bound = false;
     }
 
-    pub(super) fn blend_tracks(&mut self, blend: f32, time: f32) {
-        if self.dirty {
-            return;
-        }
-        let mut looks = Vec::new();
-        for t in &self.rules.tracks {
+    /// After the channels moved: tracks played to their end stop and send
+    /// `track_finished` while something handles it; one whose object is gone stops.
+    pub(super) fn end_tracks(&mut self) {
+        let now = self.steps as f32;
+        for i in 0..self.rules.tracks.len() {
+            let t = &self.rules.tracks[i];
             let Some(start) = t.start else { continue };
-            let Some(id) = t.rig.object.as_deref().and_then(|name| self.find(name)) else { continue };
-            let Some(&i) = self.drawn.get(id.index as usize).filter(|&&i| i != super::rules::NOT_DRAWN) else {
+            let gone = t.owner.is_some_and(|id| self.get(id).is_none());
+            let ended = t.seconds(start, now).1;
+            if !ended && !gone {
                 continue;
-            };
-            let (seconds, _) = t.seconds(start, self.steps.saturating_sub(1) as f32 + blend);
-            for c in &t.rig.curves {
-                if let TrackProp::Object(p) = c.prop {
-                    looks.extend(row(p).blend.map(|look| (i as usize, look, Value::Numbers(c.at(seconds)))));
-                }
             }
-        }
-        for (i, look, value) in looks {
-            if let Some(o) = self.scene.objects.get_mut(i) {
-                look(o, &value, time);
+            self.unbind_track(i);
+            let t = &mut self.rules.tracks[i];
+            t.start = None;
+            if !ended {
+                continue;
+            }
+            t.offset = t.rig.length;
+            if self.waits_for("track_finished") {
+                let name = self.rules.tracks[i].rig.name.clone();
+                self.emit(EventKind::TrackFinished(name), None, None);
             }
         }
     }
@@ -301,5 +296,24 @@ mod tests {
         game.run(&Command::parse_line("stop-track bob").unwrap()).unwrap();
         steps(&mut game, &mut p, 10);
         assert_eq!(y(&game), at, "stopped where it was");
+    }
+
+    #[test]
+    fn switches_and_names_change_at_their_keys_and_a_set_takes_a_property_over() {
+        let mut game = world(
+            "track blink\n  moves lift\n  playing\n  key 0 visible on\n  key 0.5 visible off\n  key 1 visible on\n  \
+             key 0 at 0 0 0\n  key 1 at 0 6 0 in-out\nobject lift\n  shape box\n",
+        );
+        let mut p = Player::new(Camera::new(Vec3::new(0.0, 1.0, 50.0)), 0.0, false);
+        let visible = |g: &Game| g.property(g.find("lift").unwrap(), ObjectValue::Visible).unwrap();
+        steps(&mut game, &mut p, 29);
+        assert_eq!(visible(&game), Value::Switch(true));
+        steps(&mut game, &mut p, 1);
+        assert_eq!(visible(&game), Value::Switch(false), "off at its key, 0.5 s");
+        assert!((y(&game) - 3.0).abs() < 1e-5, "in-out: half way at half time: {}", y(&game));
+        game.run(&Command::parse_line("set object lift at 0 -4 0 0.5").unwrap()).unwrap();
+        steps(&mut game, &mut p, 30);
+        assert_eq!(y(&game), -4.0, "the set took at over from the track");
+        assert_eq!(visible(&game), Value::Switch(true), "the track still moves the rest");
     }
 }

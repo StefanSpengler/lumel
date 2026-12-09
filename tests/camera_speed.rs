@@ -20,7 +20,7 @@ const ORBIT: &str = "lumel scene 1\ncamera follow\n  mode orbit\n  shoulder 0.5\
 /// fov, offset and roll, and a wheel binding turned every step.
 const BLOCKS: &str = "lumel scene 1\nbind wheel add camera follow distance -0.01\n\
     camera follow\n  mode orbit\n  offset 0.5 1.6 0\n  smooth 0.05\n  collide 0.2\n\
-    track sway\n  camera follow\n  loop\n  playing\n  key 0 fov 60\n  key 1 fov 70 smooth\n  key 2 fov 60\n\
+    track sway\n  camera follow\n  loop\n  playing\n  key 0 fov 60\n  key 1 fov 70 in-out\n  key 2 fov 60\n\
     key 0 offset 0.5 1.6 0\n  key 2 offset -0.5 1.6 0\n  key 0 rotate 0 0 0\n  key 1 rotate 0 0 5\n  key 2 rotate 0 0 0\n";
 
 fn world(scene: Option<&str>) -> Game {

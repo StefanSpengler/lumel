@@ -287,6 +287,8 @@ Events: write function on_EVENT(VALUES) and the engine calls it. An object's scr
 about its own object, and every scene-wide one (start, step, timer, your own); the scene's script gets
 them all. Object events hand the object first, then who caused it (nil: the player, or nothing).
 Your own events: emit(\"door_open\", 3) calls every on_door_open(n) (and on event door_open lines).
+A scene file's on lines wait for these same events by the same names (lumel help scene), ui and
+value_changed excepted.
 Order: the scene file's on lines first, then the object's script, then the scene's script (scene-wide
 events: the scene's script, then every object's in object order). Unused values may be left off.
 Every table reads and writes in one shape: get_T(WHICH, PROPERTY), set_T(WHICH, PROPERTY, VALUE[,
@@ -337,7 +339,7 @@ pub fn text() -> String {
         let params: Vec<String> =
             SCHEMA.event(event).unwrap_or_default().iter().map(|p| format!("{} {}", p.name, p.ty.name())).collect();
         let head = format!("on_{event}({})", params.join(", "));
-        out.push_str(&format!("  {head:52}  {}\n", crate::game::schema::EVENT_MEANINGS[i]));
+        out.push_str(&format!("  {head:52}  {}\n", crate::game::events::EVENTS[i].meaning));
     }
     out.push_str(PROPERTY_NOTES);
     for p in crate::control::command::ObjectValue::ALL {

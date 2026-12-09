@@ -44,9 +44,9 @@ track flyover
   camera intro
   playing
   key 0 at -12 9 16
-  key 4 at 10 5 12 smooth
+  key 4 at 10 5 12 in-out
   key 0 fov 70
-  key 4 fov 50 smooth
+  key 4 fov 50 in-out
 
 object floor
   shape box

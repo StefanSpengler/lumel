@@ -1,8 +1,9 @@
 //! The `play` command: runs an input script through the same steps as the
-//! window (the player, then the world), checks the script's `expect` lines
-//! and the camera path (the motion check), prints one JSON line, and can
-//! write a trace (one JSON line per frame, with the world's events) and a
-//! filmstrip. `replay` is shared with the window's test.
+//! window (the player, then the world), checks the script's `expect` and
+//! `always` lines, the world itself after every step (`Game::broken`) and
+//! the camera path (the motion check), prints one JSON line, and can write
+//! a trace (one JSON line per frame, with the world's events and what the
+//! step set) and a filmstrip. `replay` is shared with the window's test.
 
 use crate::cli::Cli;
 use crate::frames::RunFrames;
@@ -98,6 +99,8 @@ struct Frame {
     sample: Sample,
     score: u32,
     events: Vec<String>,
+    /// What the step set (`Game::changes`, capped), while tracing.
+    changed: Vec<String>,
     killed: bool,
     /// The flying speed with run held in this frame's step (`player-fly-fast-speed`).
     fly_fast: f32,
@@ -180,6 +183,7 @@ impl Frame {
             sample: Sample { camera: player.camera, time: player.time() },
             score: game.score(),
             events: events.iter().map(Event::to_string).collect(),
+            changed: Vec::new(),
             killed,
             fly_fast: player.feel.fly_fast_speed,
             removed: removed.collect(),
@@ -227,6 +231,9 @@ pub fn run(
     };
     let mut timed = RunFrames::new(card, (cli.width, cli.height), settings, cli.times.as_deref())?;
     let mut drawn: Result<(), String> = Ok(());
+    // `always` lines and the world's own check say only the first step they break at.
+    let (mut broke, mut world_broke) = (vec![false; script.expects.len()], false);
+    game.trace_changes(cli.trace.is_some());
     let mut look =
         |frame: usize, game: &Game, player: &Player, settings: &RenderSettings, ui: &Session, did: &Stepped| {
             if drawn.is_ok() {
@@ -236,13 +243,22 @@ pub fn run(
                 drawn = timed.frame((frame, load), (game, player, *settings), frame_ui);
             }
             let values = Values::of(game);
-            for e in script.expects.iter().filter(|e| e.step == frame) {
+            for (i, e) in script.expects.iter().enumerate() {
+                if !(e.step == frame || e.always && frame > e.step && !broke[i]) {
+                    continue;
+                }
                 let what = ui_run::differs(&e.check, ui, &values)
                     .or_else(|| crate::listen::differs(&e.check, &ui.sound, frame))
                     .unwrap_or_else(|| differs(&e.check, game, player));
                 if let Some(what) = what {
-                    failures.push(format!("step {frame}: {}, but {what}", e.check));
+                    let always = if e.always { "always: " } else { "" };
+                    failures.push(format!("step {frame}: {always}{}, but {what}", e.check));
+                    broke[i] = true;
                 }
+            }
+            if let Some(what) = game.broken().filter(|_| !world_broke) {
+                failures.push(format!("step {frame}: the world broke: {what}"));
+                world_broke = true;
             }
             if let Some(film) = &mut film {
                 let ui = ui.frame((cli.width / 4, cli.height / 4), &values);
@@ -254,6 +270,7 @@ pub fn run(
             let mut sounds: Vec<String> = started.map(|(_, cue)| format!("sound {cue}")).collect();
             sounds.reverse();
             let mut frame = Frame::of(game, player, &did.events, frames.last());
+            frame.changed = game.changes();
             frame.events.extend(did.ui.iter().map(|e| format!("ui {e}")));
             frame.events.extend(sounds);
             // A restart or another scene sends the player to the start on purpose, like a kill.
@@ -284,7 +301,8 @@ pub fn run(
         Err(format!(
             "{script_path}: {} of {} expect lines failed\n{}",
             failures.len(),
-            script.expects.len(),
+            // The world's own check counts as a line when it failed.
+            script.expects.len().max(failures.len()),
             failures.join("\n")
         ))
     };
@@ -590,8 +608,10 @@ fn write_trace(path: &str, frames: &[Frame], steps: &[Input]) -> Result<(), Stri
         let line = match &f.view {
             Some((name, at)) => line.str("live_camera", name).nums("view", &xyz(*at)),
             None => line,
-        }
-        .finish();
+        };
+        // Steps that set properties name them; the rest stay as they were.
+        let changed: Vec<&str> = f.changed.iter().map(String::as_str).collect();
+        let line = if changed.is_empty() { line } else { line.strs("changed", &changed) }.finish();
         writeln!(out, "{line}").map_err(error)?;
     }
     out.flush().map_err(error)
@@ -849,6 +869,7 @@ mod tests {
             sample,
             score: 0,
             events: vec![],
+            changed: vec![],
             killed,
             fly_fast: lumel::control::FAST_MOVE_SPEED,
             removed: vec![],
