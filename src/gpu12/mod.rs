@@ -35,6 +35,7 @@
 //! - `passes.rs`: sky, see-through objects and particles, tone map (grade, lens), post
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
+//! - `cutout.rs`: alpha cutout: depth passes through the alpha-testing pipelines
 //! - `bloom.rs`: the glow's chain of levels, down and up
 //! - `buffers.rs`: typed buffers with a read and a write view
 //! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
@@ -61,6 +62,7 @@ mod bloom;
 mod buffers;
 mod card;
 mod culling;
+mod cutout;
 mod descriptors;
 mod frame;
 mod frames;
@@ -70,6 +72,7 @@ mod objects;
 mod passes;
 mod pipelines;
 pub mod probe;
+mod ray_cutout;
 pub mod ray_reference;
 pub mod ray_shadows;
 mod ring;

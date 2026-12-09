@@ -22,8 +22,12 @@
 //! traces the same rays on the CPU.
 //!
 //! Root signature (its own; the scene passes keep theirs): b0 the constants,
-//! t0 the top-level structure by address, then a table of t1 (the depth) and
-//! u0 (the mask).
+//! t0 the top-level structure by address, then a table of t1 (the depth),
+//! u0 (the mask) and what a cutout's alpha test reads (t2-t17 the images,
+//! t40 the material table, t96 the object rows, t98 the corners:
+//! `ray_cutout.rs`), with the scene's image sampler at s0. A cutout's
+//! instance is non-opaque, so its hits come back to the shader, which keeps
+//! them only where the image's alpha (at its full size) reaches the threshold.
 
 use super::usage::{passes, Use};
 use super::D3d12Renderer;
@@ -113,16 +117,33 @@ pub struct RayShadows {
 
 impl RayShadows {
     fn new(device: &Device) -> Result<RayShadows, String> {
+        let srv = |base_register, count, offset| DescriptorRange { kind: RANGE_SRV, count, base_register, space: 0, offset };
         let ranges = [
-            DescriptorRange { kind: RANGE_SRV, count: 1, base_register: 1, space: 0, offset: 0 },
+            srv(1, 1, 0),
             DescriptorRange { kind: RANGE_UAV, count: 1, base_register: 0, space: 0, offset: 1 },
+            // A cutout's alpha test: the image groups, the material table, the object rows, the corners.
+            srv(2, 16, 2),
+            srv(40, 1, 18),
+            srv(96, 1, 19),
+            srv(super::ray_cutout::SLOT, 1, 20),
         ];
         let params = [RootParameter::constants(0), RootParameter::resource(0), RootParameter::table(&ranges)];
+        // The scene's image sampler (`pipelines.rs`): its full size is all a shadow reads.
+        let sampler = StaticSampler {
+            filter: crate::sys::d3d11::FILTER_TRILINEAR,
+            address_u: crate::sys::d3d11::ADDRESS_WRAP,
+            address_v: crate::sys::d3d11::ADDRESS_WRAP,
+            address_w: crate::sys::d3d11::ADDRESS_WRAP,
+            max_anisotropy: 1,
+            comparison: crate::sys::d3d11::COMPARISON_NEVER,
+            max_lod: f32::MAX,
+            ..Default::default()
+        };
         let desc = RootSignatureDesc {
             parameter_count: params.len() as u32,
             parameters: params.as_ptr(),
-            sampler_count: 0,
-            samplers: std::ptr::null(),
+            sampler_count: 1,
+            samplers: &sampler,
             flags: 0,
         };
         let root = device.root_signature(&desc)?;
@@ -184,7 +205,14 @@ impl D3d12Renderer {
         self.rays.as_mut().expect("on").last = Some(constants);
         let at = self.ring.constants(&self.device, &mut self.frames, &constants)?;
         let t = self.targets();
-        let views = [t.depth.read, t.mask_write.expect("made with the mask")];
+        let d = &self.descriptors;
+        let mut views = vec![t.depth.read, t.mask_write.expect("made with the mask")];
+        let image = |g: usize| self.images.group_views(g).map_or(d.null(super::images::FIRST_SLOT + g), |v| v.0);
+        views.extend((0..16).map(image));
+        views.push(self.tables.views().0.unwrap_or(d.null(super::tables::SLOT)));
+        views.push(self.binds.bound(96));
+        let cuts = self.card_instances.as_ref().and_then(|c| c.cuts.view());
+        views.push(cuts.unwrap_or(d.null(super::ray_cutout::SLOT as usize)));
         let table = self.descriptors.table(&self.device, &views)?;
         let rays = self.rays.as_ref().expect("on");
         let list = &self.frames.list;

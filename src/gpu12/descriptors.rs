@@ -139,6 +139,11 @@ impl Descriptors {
         Ok(self.visible.gpu_at(at))
     }
 
+    /// The null view for shader register t`register`.
+    pub fn null(&self, register: usize) -> CpuHandle {
+        self.nulls[register]
+    }
+
     /// Tables used this frame so far (a test checks a frame's count stays put).
     pub fn used_this_frame(&self) -> u32 {
         self.head
@@ -165,6 +170,11 @@ impl Binds {
             self.srv[register] = v;
             self.srv_table = None;
         }
+    }
+
+    /// The view bound to t`register` now (its null view when none).
+    pub fn bound(&self, register: usize) -> CpuHandle {
+        self.srv[register]
     }
 
     pub fn uav(&mut self, d: &Descriptors, register: usize, view: Option<CpuHandle>) {

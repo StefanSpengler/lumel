@@ -4,11 +4,13 @@
 //! current), so the processor never places 50,000 objects again each frame
 //! (that loop took 1.5 ms there). What the rows don't hold, each object's
 //! bottom-level structure and whether it blocks the sun's rays, goes up only
-//! when it changes (t97, 16 bytes an object); the descriptions are written
+//! when it changes (t97, 16 bytes an object, with a cutout's non-opaque flag
+//! and corner offset: `ray_cutout.rs`); the descriptions are written
 //! through u1 and read by the build. Slots: t96 rows, t97 parts, u1, b11;
 //! all but the rows unbound after.
 
 use super::buffers::{Shape, Typed};
+use super::ray_cutout::RayCuts;
 use super::usage::Use;
 use super::D3d12Renderer;
 use crate::gpu::objects::ROW;
@@ -31,18 +33,22 @@ pub fn compiled() -> bool {
 /// The buffers and pipeline of the card's instance descriptions.
 pub struct CardInstances {
     pso: PipelineState,
-    /// Per object: its bottom level's address (low, high), its ID and mask, 0.
+    /// Per object: its bottom level's address (low, high), its ID and mask, and its
+    /// cutout word (`ray_cutout::instance_word`: 0 unless a cutout).
     parts: Vec<[u32; 4]>,
     /// What the card holds of `parts` (made again, whole, when it changes).
     sent: Vec<[u32; 4]>,
     parts_buffer: Option<(Typed, usize)>,
     descs: Option<(Typed, usize)>,
+    /// The cutouts' corners the trace alpha-tests with.
+    pub cuts: RayCuts,
 }
 
 impl CardInstances {
     pub fn new(device: &Device, root: &RootSignature) -> Result<CardInstances, String> {
         let pso = device.compute_pipeline(root, DXIL)?;
-        Ok(CardInstances { pso, parts: Vec::new(), sent: Vec::new(), parts_buffer: None, descs: None })
+        let (parts, sent, cuts) = (Vec::new(), Vec::new(), RayCuts::default());
+        Ok(CardInstances { pso, parts, sent, parts_buffer: None, descs: None, cuts })
     }
 }
 
@@ -75,14 +81,20 @@ impl D3d12Renderer {
             self.card_instances = Some(CardInstances::new(&self.device, &self.pipes.root)?);
         }
         let n = self.instances.objects.rows().len().min(scene.objects.len());
+        let mut cuts = std::mem::take(&mut self.card_instances.as_mut().expect("made above").cuts);
+        let synced = self.sync_ray_cuts(scene, &mut cuts);
+        self.card_instances.as_mut().expect("made above").cuts = cuts;
+        synced?;
         // What the rows don't hold, worked out again (cheap: no placement) and sent if it changed.
         let accel = self.accel.as_ref().expect("the bottom level was built");
         let card = self.card_instances.as_mut().expect("made above");
+        let cuts = &card.cuts;
         card.parts.clear();
         card.parts.extend(scene.objects[..n].iter().enumerate().map(|(i, o)| {
             let blas = accel.blas_address(o.mesh.index());
             let mask = super::accel::casts_traced_shadow(o) as u32 * super::accel::SHADOW_RAYS as u32;
-            [blas as u32, (blas >> 32) as u32, (i as u32 & 0x00ff_ffff) | mask << 24, 0]
+            let cut = super::ray_cutout::instance_word(cuts, o);
+            [blas as u32, (blas >> 32) as u32, (i as u32 & 0x00ff_ffff) | mask << 24, cut]
         }));
         let fresh = at_least(self, |c| &mut c.parts_buffer, n.max(1), (true, false))?;
         at_least(self, |c| &mut c.descs, n.max(1) * 4, (false, true))?;

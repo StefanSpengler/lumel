@@ -4,24 +4,34 @@
 //! any triangle hit means shadow. The scene's triangles are placed in the
 //! world once and found through a tree of object boxes (`collision::Bvh`),
 //! so a test can check the card's mask pixel by pixel. Not used to draw.
+//! A cutout's hit counts only where its image's alpha (at its full size)
+//! keeps it, as the card's non-opaque instances do (`cut_keeps`).
 
 use super::ray_shadows::RayConstants;
 use crate::collision::Bvh;
 use crate::math::{Aabb, Vec3};
+use crate::render::surface::{cuts, Cut};
 use crate::scene::Scene;
 
 /// The scene's triangles in the world at one time, and a tree over each object's box.
-pub struct TracedScene {
+pub struct TracedScene<'a> {
     triangles: Vec<[Vec3; 3]>,
     /// Each object's triangles: a range of `triangles`, by object index.
     ranges: Vec<std::ops::Range<usize>>,
     bvh: Bvh,
+    /// Each object's cutout (empty when the scene has none), and per triangle of
+    /// `triangles` its corners' image place (UV, or object-frame position times size)
+    /// and object-frame normal (set only for a cutout's).
+    cuts: Vec<Option<Cut<'a>>>,
+    corners: Vec<[(Vec3, Vec3); 3]>,
 }
 
-impl TracedScene {
+impl<'a> TracedScene<'a> {
     /// Every object of `scene` with triangles, placed at `time` (as the top-level structure has them).
-    pub fn new(scene: &Scene, time: f32) -> TracedScene {
+    pub fn new(scene: &'a Scene, time: f32) -> TracedScene<'a> {
         let (mut triangles, mut ranges, mut boxes) = (Vec::new(), Vec::new(), Vec::new());
+        let cuts = cuts(scene);
+        let mut corners = Vec::new();
         for (index, o) in scene.objects.iter().enumerate() {
             let start = triangles.len();
             if !super::accel::casts_traced_shadow(o) {
@@ -45,12 +55,29 @@ impl TracedScene {
                 }
                 triangles.push(tri);
             }
+            if let Some(cut) = cuts.get(index).copied().flatten() {
+                // As `render::geometry` gives the CPU's shadow maps: the same numbers the card reads.
+                let s = o.scale;
+                let size = Vec3::new(s.x.abs(), s.y.abs(), s.z.abs());
+                let across = Vec3::new(size.y * size.z, size.x * size.z, size.x * size.y);
+                corners.resize(start, [(Vec3::ZERO, Vec3::ZERO); 3]);
+                corners.extend(mesh.triangles.iter().map(|t| {
+                    t.map(|i| {
+                        let v = &mesh.vertices[i as usize];
+                        let at = match cut.uv {
+                            true => Vec3::new(mesh.uvs[i as usize][0], mesh.uvs[i as usize][1], 0.0),
+                            false => v.pos * size,
+                        };
+                        (at, v.normal * across)
+                    })
+                }));
+            }
             ranges.push(start..triangles.len());
             if let Some(b) = bounds {
                 boxes.push((index as u32, b));
             }
         }
-        TracedScene { triangles, ranges, bvh: Bvh::new(boxes) }
+        TracedScene { triangles, ranges, bvh: Bvh::new(boxes), cuts, corners }
     }
 
     /// True when the ray from `origin` along `dir` hits a triangle within `reach`.
@@ -60,7 +87,15 @@ impl TracedScene {
         let reaches = |b: &Aabb| !hit.get() && ray_meets_box(origin, dir, reach, b);
         self.bvh.visit(&reaches, &mut |object| {
             let range = self.ranges[object as usize].clone();
-            if !hit.get() && self.triangles[range].iter().any(|t| ray_meets_triangle(origin, dir, reach, t)) {
+            let cut = self.cuts.get(object as usize).copied().flatten();
+            let kept = |k: usize| {
+                let Some((u, v)) = ray_meets_triangle(origin, dir, reach, &self.triangles[k]) else { return false };
+                let Some(cut) = cut else { return true };
+                let c = &self.corners[k];
+                let w = [1.0 - u - v, u, v];
+                cut.keeps_at(c[0].0 * w[0] + c[1].0 * w[1] + c[2].0 * w[2], c[0].1 * w[0] + c[1].1 * w[1] + c[2].1 * w[2])
+            };
+            if !hit.get() && range.into_iter().any(kept) {
                 hit.set(true);
             }
         });
@@ -116,27 +151,28 @@ fn ray_meets_box(o: Vec3, d: Vec3, reach: f32, b: &Aabb) -> bool {
     true
 }
 
-/// Möller-Trumbore, both faces: a hit at a distance in `0..=reach`.
-fn ray_meets_triangle(o: Vec3, d: Vec3, reach: f32, t: &[Vec3; 3]) -> bool {
+/// Möller-Trumbore, both faces: a hit at a distance in `0..=reach`, as the
+/// weights of the second and third corners there.
+fn ray_meets_triangle(o: Vec3, d: Vec3, reach: f32, t: &[Vec3; 3]) -> Option<(f32, f32)> {
     let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
     let p = d.cross(e2);
     let det = e1.dot(p);
     if det.abs() < 1e-12 {
-        return false;
+        return None;
     }
     let inv = 1.0 / det;
     let s = o - t[0];
     let u = s.dot(p) * inv;
     if !(0.0..=1.0).contains(&u) {
-        return false;
+        return None;
     }
     let q = s.cross(e1);
     let v = d.dot(q) * inv;
     if v < 0.0 || u + v > 1.0 {
-        return false;
+        return None;
     }
     let along = e2.dot(q) * inv;
-    (0.0..=reach).contains(&along)
+    (0.0..=reach).contains(&along).then_some((u, v))
 }
 
 #[cfg(test)]
@@ -147,10 +183,12 @@ mod tests {
     fn a_ray_meets_what_is_in_its_way_and_nothing_else() {
         let t = [Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(0.0, 1.0, 1.0)];
         let up = Vec3::new(0.0, 1.0, 0.0);
-        assert!(ray_meets_triangle(Vec3::new(0.0, 0.0, 0.0), up, 10.0, &t));
-        assert!(!ray_meets_triangle(Vec3::new(0.0, 0.0, 0.0), up, 0.5, &t), "beyond its reach");
-        assert!(!ray_meets_triangle(Vec3::new(5.0, 0.0, 0.0), up, 10.0, &t), "beside it");
-        assert!(!ray_meets_triangle(Vec3::new(0.0, 2.0, 0.0), up, 10.0, &t), "behind the start");
+        // The point (0, 1, 0) is a quarter of the way to each of the first two corners, half to the third.
+        let (u, v) = ray_meets_triangle(Vec3::new(0.0, 0.0, 0.0), up, 10.0, &t).unwrap();
+        assert!((u - 0.25).abs() < 1e-6 && (v - 0.5).abs() < 1e-6, "{u}, {v}");
+        assert!(ray_meets_triangle(Vec3::new(0.0, 0.0, 0.0), up, 0.5, &t).is_none(), "beyond its reach");
+        assert!(ray_meets_triangle(Vec3::new(5.0, 0.0, 0.0), up, 10.0, &t).is_none(), "beside it");
+        assert!(ray_meets_triangle(Vec3::new(0.0, 2.0, 0.0), up, 10.0, &t).is_none(), "behind the start");
         let b = Aabb { min: Vec3::new(-1.0, 1.0, -1.0), max: Vec3::new(1.0, 2.0, 1.0) };
         assert!(ray_meets_box(Vec3::new(0.0, 0.0, 0.0), up, 10.0, &b));
         assert!(!ray_meets_box(Vec3::new(3.0, 0.0, 0.0), up, 10.0, &b));
