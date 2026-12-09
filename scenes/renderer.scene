@@ -1,0 +1,28 @@
+# The renderer switched while the game runs, with no restart: 1 draws
+# with Direct3D 11, 2 with Direct3D 12, F9 flips between them
+# (scripts/renderer.script). The crate keeps falling and the ring keeps
+# turning through every switch. renderer-run.txt checks each way.
+lumel scene 1
+start 0 2 8 0 -8
+renderer d3d11
+bind 1 set scene renderer d3d11
+bind 2 set scene renderer d3d12
+script scripts/renderer.script
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 12 1 12
+  color 0.55 0.57 0.6
+
+object ring
+  shape ring
+  at 0 1.5 -2
+  color 0.9 0.7 0.25
+  spin 0 1 0
+
+object crate
+  shape box
+  at -1.5 4 0
+  color 0.75 0.45 0.3
+  body

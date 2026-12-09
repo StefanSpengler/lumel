@@ -216,6 +216,9 @@
 //!   through an 80 s day, the sun keyed by a scene track, the lamps turned by
 //!   the sun's height; `showcase-run.txt` (`tests/cli.rs` pins it,
 //!   `tests/gpu.rs` matches its morning, evening and night on the card).
+//! - `renderer.scene` with `scripts/renderer.script`: the window's renderer
+//!   switched while it runs (bindings for Direct3D 11 and 12, a script's F9
+//!   flipping them; `card_switch`); `renderer-run.txt` expects each (`tests/cli.rs` pins it).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

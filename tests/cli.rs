@@ -1014,6 +1014,22 @@ fn the_far_shadows_run_reads_its_shadow_lines_and_flies_the_avenue() {
 }
 
 #[test]
+fn the_renderer_run_turns_the_renderer_property_by_binds_and_a_script() {
+    for file in ["scenes/renderer.scene", "scenes/scripts/renderer.script"] {
+        let out = lumel(&["check", file]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "{file} checks clean");
+    }
+    let out = lumel(&["play", "scenes/renderer-run.txt"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && stdout.contains(r#""expects":5,"expects_failed":0"#), "{stdout}");
+    // A wrong word names the ones it takes.
+    let bad = TempFile::new("renderer-bad.scene");
+    std::fs::write(&bad.0, "lumel scene 1\nrenderer opengl\n").unwrap();
+    let out = lumel(&["check", bad.path()]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("renderer d3d11|d3d12"));
+}
+
+#[test]
 fn the_sun_run_moves_the_sun_by_a_track_and_dims_it_by_set_scene_the_same_twice() {
     let out = lumel(&["check", "scenes/sun.scene"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "sun.scene checks clean");
