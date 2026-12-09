@@ -27,8 +27,9 @@ const LITERAL_BITS: u32 = 11;
 const DISTANCE_BITS: u32 = 8;
 
 // A table entry is a u32: bits 0-4 how many bits the entry uses up, bits
-// 5-7 its kind, bits 8-15 a small number (extra bits, or a second table's
-// bits), bits 16-31 a value (literal bytes, a base, or a second table's start).
+// 5-7 its kind, bits 8-15 a small number (extra bits, a pair's first code's
+// length, or a second table's bits), bits 16-31 a value (literal bytes, a
+// base, or a second table's start).
 const KIND: u32 = 7 << 5;
 const LITERAL: u32 = 0;
 const PAIR: u32 = 1 << 5;
@@ -256,7 +257,7 @@ fn build_literals(lengths: &[u8], table: &mut Vec<u32>) -> Result<(), String> {
         let then = single[i >> length];
         let both = length + (then & 31);
         if then & KIND == LITERAL && both <= LITERAL_BITS {
-            table[i] = PAIR | both | (first >> 16) << 16 | (then >> 16) << 24;
+            table[i] = PAIR | both | length << 8 | (first >> 16) << 16 | (then >> 16) << 24;
         }
     }
     Ok(())
@@ -299,22 +300,24 @@ fn codes(bits: &mut Bits, out: &mut Out, literals: &[u32], distances: &[u32]) ->
                 out.pos += 1;
             }
             PAIR => {
-                bits.consume(used);
-                if bits.overrun() {
-                    return Err(ENDS_EARLY.into());
-                }
-                if out.pos + 2 > out.bytes.len() {
-                    // Room for the first only: write it, as one literal would.
-                    if out.pos == out.bytes.len() {
-                        out.grow(1)?;
+                if bits.pos > bits.data.len() || out.pos + 2 > out.bytes.len() {
+                    // Near either end: one literal at a time, so running out of
+                    // bits and of room are found in the same order as one by one.
+                    let first = (entry >> 8) & 0xff;
+                    for (bits_used, byte) in [(first, entry >> 16), (used - first, entry >> 24)] {
+                        bits.consume(bits_used);
+                        if bits.overrun() {
+                            return Err(ENDS_EARLY.into());
+                        }
+                        if out.pos == out.bytes.len() {
+                            out.grow(1)?;
+                        }
+                        out.bytes[out.pos] = byte as u8;
+                        out.pos += 1;
                     }
-                    out.bytes[out.pos] = (entry >> 16) as u8;
-                    out.pos += 1;
-                    out.grow(1)?;
-                    out.bytes[out.pos] = (entry >> 24) as u8;
-                    out.pos += 1;
                     continue;
                 }
+                bits.consume(used);
                 out.bytes[out.pos] = (entry >> 16) as u8;
                 out.bytes[out.pos + 1] = (entry >> 24) as u8;
                 out.pos += 2;

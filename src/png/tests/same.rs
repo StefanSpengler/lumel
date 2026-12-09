@@ -24,6 +24,36 @@ fn same_inflate(data: &[u8], limit: usize) {
     assert_eq!(new, old, "{} bytes, limit {limit}", data.len());
 }
 
+/// Bits (first bit first) packed into bytes, the last byte padded with zeros.
+fn pack(bits: &[u8]) -> Vec<u8> {
+    let mut stream = vec![0u8; bits.len().div_ceil(8)];
+    for (i, b) in bits.iter().enumerate() {
+        stream[i / 8] |= b << (i % 8);
+    }
+    stream
+}
+
+#[test]
+fn codes_that_mean_nothing_near_the_end_fail_the_same_way() {
+    // Fixed codes: `literals` zeros, then length 3 (0000001) and distance code 30
+    // (11110, in no table) or length code 286 (11000110, out of range), then
+    // `tail` more bits: every distance between the bad code and the end.
+    let mut random = Random(0xbad_c0de);
+    for literals in 0..10 {
+        for bad in [&[0u8, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0][..], &[1, 1, 0, 0, 0, 1, 1, 0]] {
+            for tail in 0..24 {
+                let mut bits = vec![1u8, 1, 0];
+                for _ in 0..literals {
+                    bits.extend([0, 0, 1, 1, 0, 0, 0, 0]);
+                }
+                bits.extend(bad);
+                bits.extend((0..tail).map(|_| random.next(2) as u8));
+                same_inflate(&pack(&bits), 100);
+            }
+        }
+    }
+}
+
 #[test]
 fn real_files_unpack_the_same() {
     for name in ["granite-arm", "sandstone-color"] {
@@ -50,6 +80,12 @@ fn damaged_and_cut_streams_fail_the_same_way() {
             // Cut short anywhere near the front: every way of running out of bits.
             let cut = random.next(front.min(data.len()) + 1);
             same_inflate(&data[..cut], 1 << 20);
+            // Cut short where the output also reaches its limit: which comes first.
+            let full = old_inflate::inflate(&data[..cut], 1 << 20).map_or(0, |o| o.len());
+            let reached = old_inflate::inflate(&data[..cut], 1 << 20).err().map_or(full, |_| cut * 3);
+            for limit in [reached.saturating_sub(1), reached, random.next(cut * 4 + 1)] {
+                same_inflate(&data[..cut], limit);
+            }
             // Damaged near the front: broken code tables, codes that mean nothing, bad distances.
             let mut bad = data[..front.min(data.len())].to_vec();
             for _ in 0..1 + random.next(3) {
