@@ -90,7 +90,7 @@ mod targets;
 mod timer;
 pub mod usage;
 
-pub use card::{Card, WindowCard};
+pub use card::{depth_of_field_warning, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};

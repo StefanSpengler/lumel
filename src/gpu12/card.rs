@@ -25,11 +25,23 @@ pub trait Card {
     fn take_frame_times(&mut self) -> Vec<(u64, f32)>;
     fn pixels(&mut self) -> Result<Vec<u32>, String>;
     fn debug_messages(&self) -> Vec<String>;
+    /// False on Direct3D 11, which draws no depth of field (it is being retired).
+    fn draws_depth_of_field(&self) -> bool;
+}
+
+/// The warning for `panes` that ask for depth of field `card` doesn't draw;
+/// callers say it once.
+pub fn depth_of_field_warning(card: &impl Card, panes: &[Pane]) -> Option<&'static str> {
+    (!card.draws_depth_of_field() && panes.iter().any(|p| p.camera.film.dof.on))
+        .then_some("warning: Direct3D 11 draws no depth of field; the picture is sharp (--d3d12 or --cpu draw it)")
 }
 
 macro_rules! card {
-    ($t:ty) => {
+    ($t:ty, $dof:expr) => {
         impl Card for $t {
+            fn draws_depth_of_field(&self) -> bool {
+                $dof
+            }
             fn settings(&self) -> &RenderSettings {
                 &self.settings
             }
@@ -76,8 +88,8 @@ macro_rules! card {
     };
 }
 
-card!(GpuRenderer);
-card!(D3d12Renderer);
+card!(GpuRenderer, false);
+card!(D3d12Renderer, true);
 
 /// What the window needs besides [`Card`]: settings changed by keys, the
 /// swap chain's pacing and presenting, resizing, and what the title says.

@@ -444,7 +444,7 @@ const INFO: [Info; 55] = [
         shape: Shape::Switch,
         form: "depth-of-field on|off",
         meaning: "blurs what is out of focus as a real lens would, from the fov, the sensor, f-stop and focus \
-                  (default off)",
+                  (default off); drawn by --d3d12 and --cpu, not by Direct3D 11, which warns once",
         example: "depth-of-field on",
     },
     Info {

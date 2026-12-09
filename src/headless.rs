@@ -137,6 +137,9 @@ pub fn shot_gpu(
     ui: &Frame,
     caption: Option<&Caption>,
 ) -> Result<(), String> {
+    if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, panes) {
+        eprintln!("{w}");
+    }
     let start = Instant::now();
     if gpu.settings().view == View::Motion {
         gpu.render_panes(scene, panes, before(time))?;
@@ -250,7 +253,11 @@ pub fn bench_gpu(
     let size = (gpu.width(), gpu.height());
     // One frame first so mesh uploads and shader warm-up aren't timed.
     let mut stepper = Stepper::new(place);
-    gpu.render_panes(game.scene(), &game.panes(&stepper.player, place.orbit_camera(0.0), 1.0), 0.0)?;
+    let first = game.panes(&stepper.player, place.orbit_camera(0.0), 1.0);
+    if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, &first) {
+        eprintln!("{w}");
+    }
+    gpu.render_panes(game.scene(), &first, 0.0)?;
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
     gpu.finish()?;

@@ -7,8 +7,9 @@
 use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu12::D3d12Renderer;
-use lumel::render::{RenderSettings, Renderer};
+use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::{depth_of_field_warning, D3d12Renderer};
+use lumel::render::{Pane, RenderSettings, Renderer};
 
 /// A 68 mm lens (20 degrees on a 24 mm side) at f/1.4 focused at 3 m: up to
 /// about 4 pixels of blur at 180 pixels high, near and far.
@@ -57,6 +58,18 @@ fn depth_of_field_matches_the_cpu_on_direct3d_12() {
             );
         }
     }
+}
+
+#[test]
+fn direct3d_11_says_it_draws_no_depth_of_field() {
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let options = GpuOptions { software: true, debug: false };
+    let d3d11 = GpuRenderer::headless(64, 64, settings, options).expect("a device opens");
+    let d3d12 = D3d12Renderer::headless(64, 64, settings, true).expect("a device opens");
+    let (on, off) = ([Pane::full(lens(false, 0.0))], [Pane::full(World::Demo.default_camera())]);
+    assert!(depth_of_field_warning(&d3d11, &on).is_some_and(|w| w.contains("Direct3D 11")));
+    assert_eq!(depth_of_field_warning(&d3d11, &off), None, "nothing to say without it");
+    assert_eq!(depth_of_field_warning(&d3d12, &on), None, "Direct3D 12 draws it");
 }
 
 #[test]
