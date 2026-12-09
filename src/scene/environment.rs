@@ -69,6 +69,9 @@ pub struct Environment {
     /// be (Direct3D 12 with DXR 1.1: `gpu12/ray_shadows.rs`); elsewhere the
     /// shadow maps draw it, as when off.
     pub sun_shadow_rays: bool,
+    /// The graphics card leaves out objects wholly hidden behind others in
+    /// the camera's view (`gpu/occlusion.rs`); the same pixels either way.
+    pub occlusion_culling: bool,
     /// The world step this frame shows (the game sets it each step); zones
     /// that keep their map go by it, never by the clock.
     pub step: u64,
@@ -101,6 +104,7 @@ impl Default for Environment {
             shadow_cache: 64.0,
             depth_prepass: false,
             sun_shadow_rays: false,
+            occlusion_culling: true,
             step: 0,
             atmosphere: Atmosphere::default(),
         }

@@ -49,6 +49,7 @@ pub enum SceneValue {
     FogDensity,
     DepthPrepass,
     SunShadowRays,
+    OcclusionCulling,
     /// How much every noise block shows (`game::noise`); the environment doesn't use it.
     NoiseScale,
     /// How the mouse turns the view (`Game::mouse`), from the `mouse` line; nothing drawn.
@@ -145,7 +146,7 @@ pub(super) const fn word_info(
 
 /// The rows before the player's (those are in `player_value.rs`, then the
 /// window's and the keys' in `options_value.rs`).
-const INFO: [Info; 27] = [
+const INFO: [Info; 28] = [
     info(
         "sun",
         SWITCH,
@@ -290,6 +291,14 @@ const INFO: [Info; 27] = [
          see-through objects' lighter shadows still come from the maps (default off)",
     ),
     info(
+        "occlusion-culling",
+        SWITCH,
+        "occlusion-culling on|off",
+        "the graphics card leaves out objects wholly hidden behind others in the camera's view, in worlds of \
+         1,024 objects or more; it turns itself off for a view while too little is hidden to pay; shadows \
+         are unchanged; the same picture either way (default on)",
+    ),
+    info(
         "noise-scale",
         &[(0.0, 1.0)],
         "noise-scale N",
@@ -318,7 +327,7 @@ const INFO: [Info; 27] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 79] = [
+    pub const ALL: [SceneValue; 80] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -342,6 +351,7 @@ impl SceneValue {
         SceneValue::FogDensity,
         SceneValue::DepthPrepass,
         SceneValue::SunShadowRays,
+        SceneValue::OcclusionCulling,
         SceneValue::NoiseScale,
         SceneValue::MouseSensitivity,
         SceneValue::MouseInvertX,
