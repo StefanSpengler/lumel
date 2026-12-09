@@ -13,7 +13,9 @@
 //!   dropped and nothing counts twice. A side already 1 stays 1.
 //! - Color is averaged weighted by alpha, so invisible texels don't bleed
 //!   their color into the edge of a cutout; a fully clear texel takes the
-//!   plain average. Alpha is averaged as it is.
+//!   plain average. Alpha is averaged as it is, then each level's alpha is
+//!   scaled so that as much of it is at or above [`COVERAGE_AT`] as of
+//!   level 0 (`alpha_scale`): a cutout's leaves keep their fill far away.
 //! - Each level is made from the one before, kept in `f32` linear light (not
 //!   from the rounded 8-bit level), adding taps in a fixed order.
 //! - sRGB to linear uses the exact sRGB curve, computed with only `+ - * /`
@@ -57,9 +59,10 @@ pub fn from_rgba(width: u32, height: u32, texels: Vec<[u8; 4]>) -> Texture {
         let t = first.texels[y * width as usize + x];
         [table[t[0] as usize], table[t[1] as usize], table[t[2] as usize], alphas[t[3] as usize]]
     };
+    let goal = coverage(first.texels.iter().map(|t| alphas[t[3] as usize]), 1.0);
     let mut level = shrink(width as usize, height as usize, at);
     loop {
-        mips.push(encode(&level));
+        mips.push(encode(&level, alpha_scale(&level, goal)));
         if (level.width, level.height) == (1, 1) {
             return Texture { mips };
         }
@@ -282,14 +285,51 @@ fn shrink_halves(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32;
     Linear { width: half_w, height: half_h, texels }
 }
 
-fn encode(level: &Linear) -> Mip {
+/// The alpha a cutout is assumed to test against when the mips keep their
+/// coverage: glTF's default `alphaCutoff`, and what most images are made for.
+pub const COVERAGE_AT: f32 = 0.5;
+
+/// The share of `alphas`, each times `scale`, at or above [`COVERAGE_AT`].
+fn coverage(alphas: impl ExactSizeIterator<Item = f32>, scale: f32) -> f32 {
+    let n = alphas.len() as f32;
+    alphas.filter(|&a| a * scale >= COVERAGE_AT).count() as f32 / n
+}
+
+/// What a level's alpha is times so a cutout at [`COVERAGE_AT`] covers the
+/// same share of it as of level 0 (`goal`), after Castaño ("Computing
+/// alpha mipmaps", 2010): averaging thins alpha out, so without it a
+/// cutout's leaves and wires shrink and vanish in the distance. Found by
+/// halving the range 24 times (plain `f32` maths: the same bits on every
+/// PC); 1 when the level already covers its share, so an image without
+/// see-through texels keeps its alpha.
+fn alpha_scale(level: &Linear, goal: f32) -> f32 {
+    let alphas = || level.texels.iter().map(|t| t[3]);
+    if coverage(alphas(), 1.0) == goal {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0 / COVERAGE_AT * 8.0);
+    for _ in 0..24 {
+        let mid = (lo + hi) * 0.5;
+        if coverage(alphas(), mid) < goal {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    // Alphas come in steps, so coverage jumps: take the side nearer the goal.
+    match goal - coverage(alphas(), lo) < coverage(alphas(), hi) - goal {
+        true => lo,
+        false => hi,
+    }
+}
+
+/// A level as 8-bit texels: color sRGB-encoded, alpha times `alpha_scale` (at most 1).
+fn encode(level: &Linear, alpha_scale: f32) -> Mip {
     let tables = tables();
     let to_srgb = |v: f32| tables.to_srgb(v);
-    let texels = level
-        .texels
-        .iter()
-        .map(|t| [to_srgb(t[0]), to_srgb(t[1]), to_srgb(t[2]), (t[3] * 255.0 + 0.5).clamp(0.0, 255.0) as u8])
-        .collect();
+    let alpha = |a: f32| ((a * alpha_scale).min(1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    let texels =
+        level.texels.iter().map(|t| [to_srgb(t[0]), to_srgb(t[1]), to_srgb(t[2]), alpha(t[3])]).collect();
     Mip { width: level.width as u32, height: level.height as u32, texels }
 }
 
@@ -455,6 +495,43 @@ mod tests {
         assert_eq!(last, Mip { width: 1, height: 1, texels: vec![[137, 137, 137, 255]] });
     }
 
+    /// Foliage: 30% of the texels solid, scattered (a fixed hash), the rest clear.
+    pub(crate) fn foliage(n: u32) -> Vec<[u8; 4]> {
+        let solid = |i: u32| (i.wrapping_mul(2_654_435_761) >> 16) % 100 < 30;
+        (0..n * n).map(|i| [40, 120, 30, if solid(i) { 255 } else { 0 }]).collect()
+    }
+
+    fn covered(alphas: impl ExactSizeIterator<Item = f32>) -> f32 {
+        coverage(alphas, 1.0)
+    }
+
+    #[test]
+    fn mips_keep_what_a_cutout_covers() {
+        let texels = foliage(64);
+        let t = from_rgba(64, 64, texels.clone());
+        let bytes = |m: &Mip| covered(m.texels.iter().map(|t| t[3] as f32 / 255.0).collect::<Vec<_>>().into_iter());
+        let goal = bytes(&t.mips[0]);
+        assert!((goal - 0.3).abs() < 0.03, "{goal}");
+        // Alpha averaged as it is (no scale): the leaves thin out level by level.
+        let mut plain = Vec::new();
+        let mut level = Linear { width: 64, height: 64, texels: texels.iter().map(|t| [0.0, 0.0, 0.0, t[3] as f32 / 255.0]).collect() };
+        for _ in 1..=3 {
+            let source = &level;
+            level = shrink(level.width, level.height, |x, y| source.texels[y * source.width + x]);
+            plain.push(covered(level.texels.iter().map(|t| t[3]).collect::<Vec<_>>().into_iter()));
+        }
+        assert!(plain[2] < 0.05, "8x8, plain: {plain:?}");
+        // Kept: every level of 64 texels or more covers about level 0's share
+        // (a level's alphas come in steps, so its coverage does too).
+        for k in 1..=3 {
+            let c = bytes(&t.mips[k]);
+            assert!((c - goal).abs() < 0.1, "level {k}: {c} (plain {})", plain[k - 1]);
+        }
+        // An image with no see-through texels keeps alpha 255 everywhere.
+        let solid = from_rgba(16, 16, vec![[10, 20, 30, 255]; 256]);
+        assert!(solid.mips.iter().all(|m| m.texels.iter().all(|t| t[3] == 255)));
+    }
+
     #[test]
     fn the_same_bytes_give_the_same_mips_everywhere() {
         let png = png::encode_rgba(37, 21, &picture(37, 21));
@@ -465,7 +542,8 @@ mod tests {
         assert_eq!(fnv(&a), PINNED, "{:#x}", fnv(&a));
     }
 
-    const PINNED: u64 = 0x3647_dd96_d75c_2864;
+    // Moved once on purpose: the mips' alpha keeps its coverage (`alpha_scale`).
+    const PINNED: u64 = 0x775d_266f_3334_0f95;
 
     #[test]
     fn the_quick_paths_give_the_same_bits_as_the_tap_lists() {
