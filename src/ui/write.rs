@@ -128,6 +128,7 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) | Prop::Focusable(false) => "off".into(),
         Prop::Use(name) => name.clone(),
         Prop::Font(name)
+        | Prop::HintFont(name)
         | Prop::Neighbour(_, name)
         | Prop::File(name)
         | Prop::PressSound(name)

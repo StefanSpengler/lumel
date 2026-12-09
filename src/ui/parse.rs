@@ -282,7 +282,9 @@ fn checks(file: &UiFile, whole: bool) -> Vec<(usize, Bad, bool)> {
         }
         for p in &e.props {
             match &p.value {
-                Prop::Font(name) if whole && !file.fonts.iter().any(|f| &f.value.name == name) => {
+                Prop::Font(name) | Prop::HintFont(name)
+                    if whole && !file.fonts.iter().any(|f| &f.value.name == name) =>
+                {
                     let names: Vec<&str> = file.fonts.iter().map(|f| f.value.name.as_str()).collect();
                     let fix = match names.is_empty() {
                         true => "declare it at the top: font NAME FILE.ttf".to_string(),

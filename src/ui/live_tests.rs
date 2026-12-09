@@ -326,6 +326,23 @@ fn an_empty_field_shows_its_hint_in_its_hint_color() {
 }
 
 #[test]
+fn an_empty_field_shows_its_hint_with_values_filled_in_its_hint_font() {
+    let text = "lumel ui 1\nfont f scenes/fonts/strokes.ttf\nfont g scenes/fonts/strokes.ttf\nscreen s\n  \
+        anchor top-left\n  input ui\n  shown\n  font f\nbutton s/a\n  width 100\n  height 30\n  hint-font g\n  \
+        edit who\n  label \"{hint}\"\n";
+    let ui = ui(text);
+    let mut state = UiState::start(&ui);
+    state.focus[0] = None;
+    let a = ui.find("s/a").unwrap();
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[("who", ""), ("hint", "None")]));
+    let node = laid[a].node.as_ref().unwrap();
+    assert_eq!((node.label.as_deref(), node.font), (Some("None"), Some(1)), "the hint, in font g");
+    let laid = layout(&ui, &state, (1920, 1080), &values(&[("who", "x.png"), ("hint", "None")]));
+    let node = laid[a].node.as_ref().unwrap();
+    assert_eq!((node.label.as_deref(), node.font), (Some("x.png"), Some(0)), "what is typed, in its own font");
+}
+
+#[test]
 fn two_quick_clicks_on_one_element_are_a_double_click() {
     let text = "lumel ui 1\nscreen s\n  anchor top-left\n  input ui\n  shown\n  scale fixed\n  layout row\n\
         panel s/a\n  width 100\n  height 50\n  on double-click show tip\npanel s/b\n  width 100\n  height 50\n  \

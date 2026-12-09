@@ -52,7 +52,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "align" => "align start, center, end or stretch",
         "grow" => "grow N (0 or more)",
         "color" | "focus-color" | "hint-color" | "text-color" => "R G B or R G B A (each 0 to 1)",
-        "font" => "font NAME (a font line's name)",
+        "font" | "hint-font" => "font NAME (a font line's name)",
         "size" => "size PX (above 0, at most 1000)",
         "label" => "label \"TEXT\" (values like {score} allowed)",
         "file" => "file FILE.png",
@@ -245,6 +245,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "hint-color" => Prop::HintColor(color(args, keyword)?),
         "text-color" => Prop::TextColor(color(args, keyword)?),
         "font" => Prop::Font(name(args, keyword)?),
+        "hint-font" => Prop::HintFont(name(args, keyword)?),
         "size" => Prop::Size(
             number(one()?).and_then(|v| limit(v, v > 0.0 && v <= MAX_TEXT, "size", "above 0 and at most 1000"))?,
         ),

@@ -478,6 +478,8 @@ pub enum Prop {
     FocusColor([f32; 4]),
     /// A text field's hint (its label while empty): this colour instead of a fainter text colour.
     HintColor([f32; 4]),
+    /// A text field's hint in this font (a font line's name) instead of its own.
+    HintFont(String),
     TextColor([f32; 4]),
     Font(String),
     Size(f32),
@@ -551,7 +553,7 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 72] = [
+    pub const KEYWORDS: [&'static str; 73] = [
         "use",
         "anchor",
         "pin",
@@ -596,6 +598,7 @@ impl Prop {
         "focusable",
         "focus-color",
         "hint-color",
+        "hint-font",
         "text-color",
         "font",
         "size",
@@ -656,6 +659,7 @@ impl Prop {
             Prop::Color(_) => "color",
             Prop::FocusColor(_) => "focus-color",
             Prop::HintColor(_) => "hint-color",
+            Prop::HintFont(_) => "hint-font",
             Prop::TextColor(_) => "text-color",
             Prop::Font(_) => "font",
             Prop::Size(_) => "size",
@@ -738,6 +742,7 @@ impl Prop {
             Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
             Prop::FocusColor(_)
             | Prop::HintColor(_)
+            | Prop::HintFont(_)
             | Prop::Press(_)
             | Prop::Neighbour(..)
             | Prop::PressSound(_)

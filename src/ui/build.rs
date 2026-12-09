@@ -74,6 +74,8 @@ pub struct Node {
     pub focus_color: Option<[f32; 4]>,
     /// A field's hint colour (`hint-color`).
     pub hint_color: Option<[f32; 4]>,
+    /// `hint-font`: the hint's font, if not its own.
+    pub hint_font: Option<usize>,
     pub text_color: Option<[f32; 4]>,
     /// Index into [`Ui::fonts`].
     pub font: Option<usize>,
@@ -184,8 +186,11 @@ impl Ui {
                     |from: Option<&Node>, own: Option<Option<usize>>| own.flatten().or(from.and_then(|n| n.font));
                 let up = parent.map(|p| &ui.nodes[p]);
                 let font_name = e.get(|p| if let Prop::Font(f) = p { Some(f.clone()) } else { None });
-                let font = font_name
-                    .map(|name| ui.fonts[first_font..].iter().position(|f| f.name == name).map(|i| i + first_font));
+                let named =
+                    |name: String| ui.fonts[first_font..].iter().position(|f| f.name == name).map(|i| i + first_font);
+                let font = font_name.map(named);
+                let hint_font =
+                    e.get(|p| if let Prop::HintFont(f) = p { Some(f.clone()) } else { None }).and_then(named);
                 let node = Node {
                     kind: e.kind,
                     path: e.path.clone(),
@@ -229,6 +234,7 @@ impl Ui {
                     color: e.get(|p| if let Prop::Color(c) = p { Some(*c) } else { None }),
                     focus_color: e.get(|p| if let Prop::FocusColor(c) = p { Some(*c) } else { None }),
                     hint_color: e.get(|p| if let Prop::HintColor(c) = p { Some(*c) } else { None }),
+                    hint_font,
                     text_color: e
                         .get(|p| if let Prop::TextColor(c) = p { Some(*c) } else { None })
                         .or(up.and_then(|n| n.text_color)),

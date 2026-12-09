@@ -510,6 +510,9 @@ fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Arc<N
                 (None, Some(c)) => c[3] *= PLACEHOLDER,
                 (None, None) => {}
             }
+            field.font = field.hint_font.or(field.font);
+            // The hint reads values like any label (what is typed is shown as it is).
+            field.label = field.label.map(|l| super::layout::fill(&l, values, state.text_size));
         } else {
             field.label = Some(text);
         }

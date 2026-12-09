@@ -140,6 +140,12 @@ pub const ELEMENT: Section = Section {
             "hint-color 0.61 0.61 0.61",
         ),
         line(
+            "hint-font",
+            "hint-font NAME",
+            "button: a text field's hint in this font (a font line's name) while what is typed keeps its own",
+            "hint-font main",
+        ),
+        line(
             "text-color",
             "text-color R G B [A]",
             "screen, panel, text, button: the text's color (children inherit it)",
