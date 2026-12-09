@@ -1,0 +1,106 @@
+//! Tests on the card: a device opens, the upload ring's bytes reach video
+//! memory and come back, frames in flight recycle. Each skips with a line on
+//! stderr where Vulkan can't open, except with `LUMEL_EXPECT_GPU` (verify on
+//! the PC with the card), where that is a failure. The validation layer is
+//! on when installed, and any message it gives fails the test.
+
+use super::memory::Usage;
+use super::ring::Ring;
+use super::*;
+use crate::sys::vulkan::*;
+
+/// A device, or `None` (and a note) where Vulkan can't open here.
+pub(super) fn open() -> Option<Gpu> {
+    match Gpu::new(GpuOptions { validation: true }) {
+        Ok(gpu) => Some(gpu),
+        Err(e) if std::env::var_os("LUMEL_EXPECT_GPU").is_some() => {
+            panic!("LUMEL_EXPECT_GPU is set but Vulkan didn't open: {e}")
+        }
+        Err(e) => {
+            eprintln!("vulkan skipped: {e}");
+            None
+        }
+    }
+}
+
+/// No validation message, and every object of the device destroyed but what `gpu` itself holds.
+pub(super) fn clean(gpu: &Gpu) {
+    assert_eq!(gpu.messages(), Vec::<String>::new());
+}
+
+#[test]
+fn ring_bytes_go_to_video_memory_and_back() {
+    let Some(mut gpu) = open() else { return };
+    let mut ring = Ring::new(&mut gpu).unwrap();
+    let n = 100_000usize; // bigger than a frame's part: the ring grows on the way
+    let device = gpu.buffer((n * 4) as u64, BUFFER_TRANSFER_DST | BUFFER_TRANSFER_SRC, Usage::Device).unwrap();
+    let back = gpu.buffer((n * 4) as u64, BUFFER_TRANSFER_DST, Usage::Readback).unwrap();
+    for frame in 0..5u32 {
+        let cmd = gpu.begin().unwrap();
+        ring.begin(gpu.frames.slot);
+        let written = ring.write_with::<u32>(&mut gpu, n, 16, |out| {
+            out.iter_mut().enumerate().for_each(|(i, v)| *v = i as u32 * 3 + frame)
+        });
+        let written = written.unwrap();
+        let up = BufferCopy { src_offset: written.offset, dst_offset: 0, size: written.bytes };
+        let down = BufferCopy { src_offset: 0, dst_offset: 0, size: written.bytes };
+        let f = &gpu.device.fns;
+        let transfer = (STAGE2_TRANSFER, ACCESS2_TRANSFER_WRITE);
+        let read = (STAGE2_TRANSFER, ACCESS2_TRANSFER_READ);
+        unsafe { (f.vkCmdCopyBuffer)(cmd, written.buffer, device.handle, 1, &up) };
+        gpu.barrier(&[MemoryBarrier2::new(transfer, read)], &[]).unwrap();
+        let f = &gpu.device.fns;
+        unsafe { (f.vkCmdCopyBuffer)(cmd, device.handle, back.handle, 1, &down) };
+        gpu.barrier(&[MemoryBarrier2::new(transfer, (STAGE2_HOST, ACCESS2_HOST_READ))], &[]).unwrap();
+        gpu.wait_idle().unwrap();
+        let got = unsafe { std::slice::from_raw_parts(back.mapped().cast::<u32>(), n) };
+        assert!(got.iter().enumerate().all(|(i, &v)| v == i as u32 * 3 + frame), "frame {frame}");
+    }
+    assert!(ring.part() >= (n * 4) as u64, "{}", ring.part());
+    ring.release(&mut gpu);
+    gpu.free_buffer(device);
+    gpu.free_buffer(back);
+    gpu.wait_idle().unwrap();
+    assert_eq!(gpu.frames.retired(), 0);
+    let live = gpu.device.live();
+    // Only what the frames hold: three command pools, the timeline, and the kept memory blocks.
+    assert_eq!(live[Kind::CommandPool as usize], 3, "{live:?}");
+    assert_eq!(live[Kind::Semaphore as usize], 1, "{live:?}");
+    assert_eq!(live[Kind::Buffer as usize], 0, "{live:?}");
+    assert_eq!(gpu.memory.usage().pieces, 0, "{:?}", gpu.memory.usage());
+    clean(&gpu);
+}
+
+#[test]
+fn limits_read_as_the_spec_bounds_them() {
+    // A field out of place in PhysicalDeviceLimits shows as a number outside its spec range.
+    let Some(gpu) = open() else { return };
+    let l = &gpu.limits;
+    let pow2_upto = |v: u64, max: u64| v.is_power_of_two() && v <= max;
+    assert!(l.max_image_dimension[1] >= 4096, "{l:?}");
+    assert!(l.max_uniform_buffer_range >= 16384 && l.max_push_constants_size >= 128, "{l:?}");
+    assert!(l.max_bound_descriptor_sets >= 4 && l.max_compute_work_group_invocations >= 128, "{l:?}");
+    assert!(pow2_upto(l.min_uniform_buffer_offset_alignment, 256), "{l:?}");
+    assert!(pow2_upto(l.min_storage_buffer_offset_alignment, 256), "{l:?}");
+    assert!(pow2_upto(l.min_texel_buffer_offset_alignment, 256), "{l:?}");
+    assert!(pow2_upto(l.non_coherent_atom_size, 256), "{l:?}");
+    assert!(l.timestamp_period > 0.0 && l.timestamp_period < 1000.0, "{l:?}");
+    assert!(l.max_color_attachments >= 4 && l.max_viewports >= 1, "{l:?}");
+    assert!(gpu.scratch_align.is_power_of_two(), "{}", gpu.scratch_align);
+}
+
+#[test]
+fn frames_in_flight_keep_the_card_busy_without_waiting_each_frame() {
+    let Some(mut gpu) = open() else { return };
+    for _ in 0..20 {
+        gpu.begin().unwrap();
+        gpu.submit().unwrap();
+    }
+    // Twenty frames sent, the card at most FRAMES behind.
+    assert_eq!(gpu.frames.signaled(), 20);
+    let done = gpu.frames.completed(&gpu.device).unwrap();
+    assert!(done + frames::FRAMES as u64 >= 20, "{done}");
+    gpu.wait_idle().unwrap();
+    assert_eq!(gpu.frames.completed(&gpu.device).unwrap(), 20);
+    clean(&gpu);
+}

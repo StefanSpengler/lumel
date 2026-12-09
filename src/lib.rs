@@ -243,6 +243,8 @@ pub mod gltf;
 pub mod gpu;
 #[cfg(windows)]
 pub mod gpu12;
+#[cfg(windows)]
+pub mod gpuvk;
 pub mod help;
 pub mod jpeg;
 pub mod math;
