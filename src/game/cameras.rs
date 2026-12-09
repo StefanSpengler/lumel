@@ -145,6 +145,8 @@ pub(super) struct RigState {
     turn: Option<Follow>,
     /// The composed view's yaw and pitch (`compose.rs`), while it composes.
     aim: Option<[f32; 2]>,
+    /// Its group's objects, found once (`group.rs`).
+    members: [Option<ObjectId>; super::group::KEPT],
 }
 
 /// The live camera, for `inspect` and play's `expect` lines.
@@ -203,6 +205,7 @@ impl Cameras {
             looked: None,
             turn: None,
             aim: None,
+            members: [None; super::group::KEPT],
         };
         let pose = Pose::at(Vec3::ZERO, 0.0, 0.0, 1.0);
         Cameras {
@@ -373,6 +376,19 @@ impl Cameras {
             st.follow.at
         };
         let offset = Vec3::new(rig.shoulder, rig.height, rig.back);
+        let group = super::group::framed(game, &rig.tune, &mut st.members, time);
+        let t = &rig.tune;
+        // The distance and fov keeping the group at its size, from `distance` (`group.rs`).
+        let fit = |g: super::group::Framed, distance: f32| {
+            super::group::fit(
+                g.radius,
+                t.framing_size,
+                t.framing_adjust,
+                (distance, rig.fov),
+                t.dolly_range,
+                t.fov_range,
+            )
+        };
         let mut wanted = match rig.mode {
             CameraMode::FirstPerson => {
                 // Only when set, so eyes without an offset keep their exact bits.
@@ -391,9 +407,11 @@ impl Cameras {
                     (Some(name), true) => eyes.yaw + anchor(game, player, Some(name), &mut st.object, time).heading,
                     _ => eyes.yaw,
                 };
-                let pivot = follow(feet + Vec3::new(0.0, rig.height, 0.0), yaw, st);
-                let (distance, shoulder, back) = (rig.distance, rig.shoulder, rig.back);
-                Pose { distance, shoulder, back, ..Pose::at(pivot, yaw, pitch, rig.fov) }
+                // A group's centre stands in for the target's pivot.
+                let pivot = follow(group.map_or(feet + Vec3::new(0.0, rig.height, 0.0), |g| g.centre), yaw, st);
+                let (distance, fov) = group.map_or((rig.distance, rig.fov), |g| fit(g, rig.distance));
+                let (shoulder, back) = (rig.shoulder, rig.back);
+                Pose { distance, shoulder, back, ..Pose::at(pivot, yaw, pitch, fov) }
             }
             CameraMode::Fixed if rig.rides => {
                 let a = anchor(game, player, rig.target.as_deref(), &mut st.object, time);
@@ -411,12 +429,24 @@ impl Cameras {
             }
             CameraMode::Fixed => {
                 let at = ride.map_or(rig.at, |(at, _)| at);
-                let look = match &rig.look {
-                    Look::Point(p) => *p,
-                    Look::Object(name) => box_of(game, name, &mut st.object, time).map_or(at, |b| b.center()),
-                    Look::Ahead => at + Vec3::new(0.0, 0.0, -1.0),
+                let look = match (&rig.look, group) {
+                    (_, Some(g)) => g.centre,
+                    (Look::Point(p), _) => *p,
+                    (Look::Object(name), _) => box_of(game, name, &mut st.object, time).map_or(at, |b| b.center()),
+                    (Look::Ahead, _) => at + Vec3::new(0.0, 0.0, -1.0),
                 };
-                Pose::looking(at, follow(look, 0.0, st), rig.fov)
+                let seen = follow(look, 0.0, st);
+                match group {
+                    // Dollying moves it along the line to what it looks at.
+                    Some(g) => {
+                        let away = at - seen;
+                        let (distance, fov) = fit(g, away.length());
+                        let dolly = t.framing_adjust != crate::scene_file::FramingAdjust::Fov && away.length() > 0.0;
+                        let at = if dolly { seen + away * (distance / away.length()) } else { at };
+                        Pose::looking(at, seen, fov)
+                    }
+                    None => Pose::looking(at, seen, rig.fov),
+                }
             }
         };
         if rig.tune.smooth_turn > 0.0 && rig.mode.follows_turns() {

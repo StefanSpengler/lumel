@@ -70,6 +70,55 @@ pub struct Tuning {
     pub path_follow: PathFollow,
     /// Metres a second with `path_follow` speed (negative goes back).
     pub path_speed: f32,
+    /// The objects framed together, as written (`cart, post 1`); `None`: no group.
+    pub group: Option<String>,
+    /// The weights of the group's first four members (the rest weigh 1).
+    pub group_weights: [f32; 4],
+    /// The share of the picture's height the group fills.
+    pub framing_size: f32,
+    /// How the camera keeps the group at that size.
+    pub framing_adjust: FramingAdjust,
+    /// The nearest and farthest the dolly goes, metres.
+    pub dolly_range: [f32; 2],
+    /// The narrowest and widest fov framing uses (radians).
+    pub fov_range: [f32; 2],
+}
+
+/// How a group camera keeps its group at `framing-size` (`game::group`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramingAdjust {
+    /// Moves in and out along its view.
+    Dolly,
+    /// Narrows and widens its fov.
+    Fov,
+    /// Moves first, within its range; the fov makes up the rest.
+    DollyFov,
+}
+
+impl FramingAdjust {
+    pub const ALL: [FramingAdjust; 3] = [FramingAdjust::Dolly, FramingAdjust::Fov, FramingAdjust::DollyFov];
+    /// The words, in [`FramingAdjust::ALL`] order.
+    pub const WORDS: [&'static str; 3] = ["dolly", "fov", "dolly-fov"];
+
+    pub fn name(self) -> &'static str {
+        FramingAdjust::WORDS[self as usize]
+    }
+
+    pub fn from_name(word: &str) -> Option<FramingAdjust> {
+        FramingAdjust::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(word))
+    }
+}
+
+impl Tuning {
+    /// The group's member names, in order (none without a group line).
+    pub fn members(&self) -> impl Iterator<Item = &str> {
+        self.group.iter().flat_map(|g| members_of(g))
+    }
+}
+
+/// The names in a group line's text (`cart, post 1`), split by commas.
+pub fn members_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',').map(str::trim).filter(|n| !n.is_empty())
 }
 
 impl Default for Tuning {
@@ -125,6 +174,18 @@ impl Default for Tuning {
             path_follow: PathFollow::None,
             // A walking pace, for a camera told to follow at speed without a speed.
             path_speed: 1.0,
+            // No group: the camera frames its own target.
+            group: None,
+            // Every member counts the same.
+            group_weights: [1.0; 4],
+            // Cinemachine's default: room around the group without losing it.
+            framing_size: 0.8,
+            // Moving keeps perspective the same; zooming flattens it, so only when asked.
+            framing_adjust: FramingAdjust::Dolly,
+            // From close up to across a big arena.
+            dolly_range: [1.0, 100.0],
+            // A wide-angle to a long lens, past where pictures distort or flatten badly.
+            fov_range: [radians(10.0), radians(90.0)],
         }
     }
 }

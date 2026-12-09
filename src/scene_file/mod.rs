@@ -285,7 +285,7 @@ pub use rig::{CameraSetup, Look, Rig};
 pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
 pub use textures::{image_reads, SceneFileImage, SceneFileTextures, Surface};
 pub use track::{SceneFileTrack, TrackLine, TrackRig};
-pub use tuning::Tuning;
+pub use tuning::{FramingAdjust, Tuning};
 pub use views::CameraView;
 pub use write::property_text;
 

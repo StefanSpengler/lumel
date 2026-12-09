@@ -485,6 +485,16 @@ pub(super) fn path_problem(scene_file: &super::SceneFile, name: &str) -> Option<
     Some(bad("missing_path", what, fix))
 }
 
+/// The members of a `group` line (or a command's) that name no object.
+pub(super) fn group_problems(scene_file: &super::SceneFile, value: &Value) -> Vec<Bad> {
+    let Value::Name(text) = value else { return Vec::new() };
+    let named = super::tuning::members_of(text).filter(|n| !n.eq_ignore_ascii_case("none"));
+    let missing = named.filter(|n| !scene_file.knows(n));
+    let what = |n: &str| format!("group names '{n}', but no object in this file has that name");
+    let fix = "write the names of objects in this file, split by commas: group cart, post 1";
+    missing.map(|n| bad("missing_object", what(n), fix)).collect()
+}
+
 /// The checks across cameras and objects: names, modes, what each camera
 /// and trigger names, lines a mode doesn't use. (line, problem, error).
 pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> Vec<(usize, Bad, bool)> {
@@ -544,6 +554,9 @@ pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> V
                 if let Some(problem) = path_problem(scene_file, name) {
                     found.push((p.line, problem, true));
                 }
+            }
+            if let CameraProp::Rig(RigValue::Group, value) = &p.value {
+                found.extend(group_problems(scene_file, value).into_iter().map(|b| (p.line, b, true)));
             }
             if let Some(name) = p.value.names().filter(|name| !names.knows(scene_file, name)) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
@@ -638,6 +651,9 @@ pub(super) fn command_problems(
     }
     if let Command::Set { prop: CameraValue::Rig(RigValue::Path), value: Value::Name(name), .. } = command {
         found.extend(path_problem(scene_file, name).map(|b| (b, true)));
+    }
+    if let Command::Set { prop: CameraValue::Rig(RigValue::Group), value, .. } = command {
+        found.extend(group_problems(scene_file, value).into_iter().map(|b| (b, true)));
     }
     if let Command::Set { prop: CameraValue::Hide, value: Value::Name(names), .. } = command {
         let layers = scene_file.layer_names();

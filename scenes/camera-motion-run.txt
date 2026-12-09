@@ -51,3 +51,8 @@ wait 20
 expect camera seat yaw -70 70
 wait 120
 expect camera seat recenter 1 0.3
+# The pair: the cart and the statue framed together as the cart slides.
+use-camera pair
+wait 90
+expect camera pair group cart, statue
+expect target-visible

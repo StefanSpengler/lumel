@@ -50,6 +50,12 @@ pub enum RigValue {
     PathAt,
     PathFollow,
     PathSpeed,
+    Group,
+    GroupWeights,
+    FramingSize,
+    FramingAdjust,
+    DollyRange,
+    FovRange,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -276,10 +282,63 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "path-speed 4",
         also: &["dolly-speed"],
     },
+    Info {
+        name: "group",
+        shape: Shape::Name { many: false },
+        form: "group NAME, NAME...",
+        meaning: "objects the camera frames together, names split by commas: their weighted centre stands in for \
+                  its target (an orbit's pivot, a fixed camera's look point) and framing keeps them all in the \
+                  picture; none ends it (default none)",
+        example: "group cart, statue",
+        also: &["target-group", "targets", "group-framing"],
+    },
+    Info {
+        name: "group-weights",
+        shape: n(4, 0.0, 100.0),
+        form: "group-weights A B C D",
+        meaning: "how much each of the group's first four members pulls its centre, 0 to 100 each; the rest weigh \
+                  1 (default 1 1 1 1)",
+        example: "group-weights 2 1 1 1",
+        also: &["weights", "weight"],
+    },
+    Info {
+        name: "framing-size",
+        shape: n(1, 0.05, 1.0),
+        form: "framing-size 0.05..1",
+        meaning: "the share of the picture's height the group's bounding sphere fills (default 0.8)",
+        example: "framing-size 0.6",
+        also: &["group-size", "frame-size"],
+    },
+    Info {
+        name: "framing-adjust",
+        shape: Shape::Word(&crate::scene_file::FramingAdjust::WORDS),
+        form: "framing-adjust dolly|fov|dolly-fov",
+        meaning: "how it keeps the group at framing-size: dolly moves in and out along its view (default), fov \
+                  narrows and widens the fov, dolly-fov moves within dolly-range and the fov makes up the rest",
+        example: "framing-adjust dolly-fov",
+        also: &["framing-mode", "adjustment-mode"],
+    },
+    Info {
+        name: "dolly-range",
+        shape: n(2, 0.0, 10_000.0),
+        form: "dolly-range MIN MAX",
+        meaning: "the nearest and farthest, metres, a group camera's dolly puts it from the group's centre, MIN at \
+                  most MAX (default 1 100)",
+        example: "dolly-range 4 30",
+        also: &["distance-range"],
+    },
+    Info {
+        name: "fov-range",
+        shape: n(2, 1.0, 179.0),
+        form: "fov-range MIN MAX",
+        meaning: "the narrowest and widest fov, degrees, framing uses, 1 to 179, MIN at most MAX (default 10 90)",
+        example: "fov-range 30 70",
+        also: &["zoom-range"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 23] = [
+    pub const ALL: [RigValue; 29] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -303,6 +362,12 @@ impl RigValue {
         RigValue::PathAt,
         RigValue::PathFollow,
         RigValue::PathSpeed,
+        RigValue::Group,
+        RigValue::GroupWeights,
+        RigValue::FramingSize,
+        RigValue::FramingAdjust,
+        RigValue::DollyRange,
+        RigValue::FovRange,
     ];
 
     fn info(self) -> &'static Info {
@@ -352,6 +417,10 @@ impl RigValue {
             Yaw | Recenter => mode.follows_turns(),
             // Only a fixed camera stands somewhere a path can replace.
             Path | PathAt | PathFollow | PathSpeed => mode == CameraMode::Fixed,
+            // First person looks from the eyes: nothing to frame.
+            Group | GroupWeights | FramingSize | FramingAdjust | DollyRange | FovRange => {
+                mode != CameraMode::FirstPerson
+            }
             _ => true,
         }
     }
@@ -425,6 +494,12 @@ impl RigValue {
             PathAt => num(t.path_at),
             PathFollow => Value::Name(t.path_follow.name().into()),
             PathSpeed => num(t.path_speed),
+            Group => Value::Name(t.group.clone().unwrap_or_else(|| "none".into())),
+            GroupWeights => Value::numbers(&t.group_weights),
+            FramingSize => num(t.framing_size),
+            FramingAdjust => Value::Name(t.framing_adjust.name().into()),
+            DollyRange => Value::numbers(&t.dolly_range),
+            FovRange => Value::numbers(&t.fov_range.map(degrees)),
         }
     }
 
@@ -440,6 +515,10 @@ impl RigValue {
             (Path, Value::Name(word)) => t.path = (!word.eq_ignore_ascii_case("none")).then(|| word.clone()),
             (PathFollow, Value::Name(word)) => {
                 t.path_follow = crate::scene_file::PathFollow::from_name(word).unwrap_or(t.path_follow);
+            }
+            (Group, Value::Name(word)) => t.group = (!word.eq_ignore_ascii_case("none")).then(|| word.clone()),
+            (FramingAdjust, Value::Name(word)) => {
+                t.framing_adjust = crate::scene_file::FramingAdjust::from_name(word).unwrap_or(t.framing_adjust);
             }
             _ => {}
         }
@@ -474,7 +553,13 @@ impl RigValue {
                 FovScale => t.fov_scale = v[0],
                 PathAt => t.path_at = v[0],
                 PathSpeed => t.path_speed = v[0],
-                Path | PathFollow => {}
+                Path | PathFollow | Group | FramingAdjust => {}
+                GroupWeights => t.group_weights = [v[0], v[1], v[2], v[3]],
+                FramingSize => t.framing_size = v[0],
+                // A MIN above MAX stays out, as the yaw's does.
+                DollyRange if v[0] <= v[1] => t.dolly_range = two,
+                FovRange if v[0] <= v[1] => t.fov_range = [radians(v[0]), radians(v[1])],
+                DollyRange | FovRange => {}
             }
         }
     }

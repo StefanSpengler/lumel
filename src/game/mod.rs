@@ -126,6 +126,8 @@ mod camera_block_tests;
 #[cfg(test)]
 mod camera_frame_tests;
 #[cfg(test)]
+mod camera_group_tests;
+#[cfg(test)]
 mod camera_motion_tests;
 mod camera_path;
 #[cfg(test)]
@@ -141,6 +143,7 @@ pub mod clip_values;
 mod compose;
 #[cfg(test)]
 mod film_tests;
+mod group;
 #[cfg(test)]
 mod layer_life_tests;
 #[cfg(test)]
