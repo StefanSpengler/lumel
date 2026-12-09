@@ -395,3 +395,19 @@ fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
     assert!(game.take_asks().is_empty());
     let _ = Ask::Quit;
 }
+
+#[test]
+fn a_scenes_cycles_are_freed_when_it_unloads_however_few_it_made() {
+    use crate::script::value::{collect_cycles, live_lists_and_maps};
+    collect_cycles();
+    let base = live_lists_and_maps();
+    // 1,000 parent-linked nodes: fewer than a collection waits for (4,096).
+    let s = "local root = {children = []}\nfor i = 1, 1000 do\n  local node = {parent = root}\n  push(root.children, node)\nend\n";
+    let mut game = world("cycles-unload", "", s);
+    let mut p = player();
+    run(&mut game, &mut p, &Input::default(), 1);
+    assert_eq!(live_lists_and_maps(), base + 1002);
+    // The scene goes (a switch, a restart or the end), and no script runs after it.
+    drop(game);
+    assert_eq!(live_lists_and_maps(), base, "freed as the scene unloaded");
+}

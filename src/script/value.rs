@@ -434,6 +434,18 @@ pub fn live_lists_and_maps() -> usize {
     NOTES.with(|n| n.borrow().all.iter().filter(|t| t.alive()).count())
 }
 
+/// Many lists and maps may just have been let go at once (a script
+/// dropped or reloaded): the next [`collect_cycles_if_due`] collects,
+/// however few were noted since the last, so a cycle that was dropped can't
+/// wait for a count a quieter scene never reaches.
+pub fn collect_soon() {
+    // (Not while the thread ends: then nothing is left to collect for.)
+    let _ = NOTES.try_with(|n| {
+        let mut n = n.borrow_mut();
+        n.made = n.made.max(n.collect_at);
+    });
+}
+
 /// [`collect_cycles`] once enough lists and maps were made since the last.
 #[inline]
 pub fn collect_cycles_if_due() {
@@ -467,12 +479,15 @@ fn strong(v: &Value) -> usize {
 /// Safe at any point: one borrowed now is held from outside, and if any
 /// can't be read the collection stops without freeing anything.
 pub fn collect_cycles() -> usize {
-    let all: Vec<Value> = NOTES.with(|n| {
+    // (Called as a scene's scripts drop too: not once the thread's notes are gone.)
+    let Ok(all) = NOTES.try_with(|n| {
         let mut n = n.borrow_mut();
         n.all.retain(Tracked::alive);
         n.made = 0;
-        n.all.iter().filter_map(Tracked::value).collect()
-    });
+        n.all.iter().filter_map(Tracked::value).collect::<Vec<Value>>()
+    }) else {
+        return 0;
+    };
     let index: HashMap<usize, usize, BuildHasherDefault<Fnv>> =
         all.iter().enumerate().filter_map(|(i, v)| Some((address(v)?, i))).collect();
     // Who holds whom, as edges from each to the noted lists and maps in it.
@@ -534,7 +549,7 @@ pub fn collect_cycles() -> usize {
     let survivors = all.len() - count;
     drop(freed);
     drop(all);
-    NOTES.with(|n| n.borrow_mut().collect_at = survivors.max(FIRST_NOTES));
+    let _ = NOTES.try_with(|n| n.borrow_mut().collect_at = survivors.max(FIRST_NOTES));
     count
 }
 

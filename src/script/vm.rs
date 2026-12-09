@@ -103,6 +103,8 @@ impl Script {
     /// survive a reload lives in object properties (the world keeps them).
     pub fn reload(&mut self, program: Rc<Program>, host: &mut dyn Host, budget: u64) -> Result<(), RunError> {
         self.reset(program);
+        // The old globals are gone: the new top level's run ends with a collection.
+        super::value::collect_soon();
         self.start(host, budget)
     }
 
@@ -157,5 +159,13 @@ impl Script {
         // Between calls: lists and maps only a cycle holds are freed (`value::collect_cycles`).
         super::value::collect_cycles_if_due();
         out
+    }
+}
+
+impl Drop for Script {
+    /// Its globals may have held cycles: the next call anywhere collects
+    /// (a scene's scripts dropping together collect at once: `game::scripts`).
+    fn drop(&mut self) {
+        super::value::collect_soon();
     }
 }

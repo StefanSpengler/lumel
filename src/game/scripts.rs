@@ -76,6 +76,19 @@ pub(super) struct Scripts {
     out: bool,
 }
 
+impl Drop for Scripts {
+    /// The scene unloads (another scene, a restart, the game ends): its
+    /// scripts go first, then the cycles their values made are freed now,
+    /// not when a later scene happens to make enough lists to collect.
+    fn drop(&mut self) {
+        drop(self.scene.take());
+        drop(std::mem::take(&mut self.objects));
+        crate::script::value::collect_cycles();
+        // The game's other parts (queued events' values) drop after this: once more at the next call.
+        crate::script::value::collect_soon();
+    }
+}
+
 /// What the game keeps of its scripts' output, for `inspect` and `expect`.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptLines {

@@ -242,3 +242,29 @@ fn reload_keeps_the_world_and_resets_globals() {
     s.handle("touched", &[Value::Nil], &mut w, BUDGET).unwrap();
     assert!(w.text().ends_with("new"));
 }
+
+/// 1,000 nodes each holding their parent, the parent holding them: cycles,
+/// fewer than a collection waits for (4,096 noted lists and maps).
+const TREE: &str = "local root = {children = []}\nfor i = 1, 1000 do\n  local node = {parent = root}\n  push(root.children, node)\nend\n";
+
+#[test]
+fn a_dropped_or_reloaded_scripts_cycles_go_at_the_next_call_however_few() {
+    use crate::script::value::{collect_cycles, live_lists_and_maps};
+    collect_cycles();
+    let base = live_lists_and_maps();
+    let mut w = world();
+    let mut tree = Script::new(program(TREE), None);
+    tree.start(&mut w, BUDGET).unwrap();
+    assert_eq!(live_lists_and_maps(), base + 1002, "the root, its children list and 1,000 nodes");
+    // Dropped (its object went): the next call of any script collects, though it makes no lists.
+    drop(tree);
+    let mut flat = Script::new(program("function f() return 1 end"), None);
+    flat.start(&mut w, BUDGET).unwrap();
+    assert_eq!(live_lists_and_maps(), base, "freed at the next call");
+    // Reloaded: the new top level's run ends with the old globals' cycles freed.
+    let mut s = Script::new(program(TREE), None);
+    s.start(&mut w, BUDGET).unwrap();
+    assert_eq!(live_lists_and_maps(), base + 1002);
+    s.reload(program("local flat = [1, 2, 3]"), &mut w, BUDGET).unwrap();
+    assert_eq!(live_lists_and_maps(), base, "freed as the reload ends");
+}
