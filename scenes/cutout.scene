@@ -1,5 +1,5 @@
 # Alpha cutout: surfaces whose image's alpha says where they are. Three
-# bushes of crossed leaf cards (cutout/bush.gltf: glTF alphaMode MASK, so
+# bushes of crossed leaf cards (cutout/shrub.gltf: glTF alphaMode MASK, so
 # cutout 0.5 comes from the file), a hanging panel of leaves and a
 # chain-link fence (plain boxes with `cutout 0.5`), all casting leaf- and
 # wire-shaped shadows on the ground and the wall. The fence runs off into
@@ -26,18 +26,18 @@ object wall
   roughness 0.85
 
 object bush left
-  shape model cutout/bush.gltf
+  shape model cutout/shrub.gltf
   at -2.4 0 0.2
   size 1.2
 
 object bush middle
-  shape model cutout/bush.gltf
+  shape model cutout/shrub.gltf
   at 0 0 -1.2
   size 1.5
   turn 0 25 0
 
 object bush right
-  shape model cutout/bush.gltf
+  shape model cutout/shrub.gltf
   at 2.6 0 0.6
   turn 0 70 0
 
