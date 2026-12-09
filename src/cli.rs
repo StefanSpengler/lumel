@@ -121,7 +121,9 @@ options:
   --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
                       whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
                       says if this PC can)
-  --no-vsync          window: don't wait for the monitor; draw as fast as possible
+  --vulkan            window, shot, bench and soak: draw on the graphics card through Vulkan
+                      (implies --gpu; no UI yet; with --ray-shadows, Vulkan traces them)
+  --no-vsync         window: don't wait for the monitor; draw as fast as possible
   --seconds N         window: close after N seconds and print one JSON line with the
                       frame rate and processor use; soak: how long to run (default 60)
   --text TEXT         shot only: draw TEXT over the picture (\\n starts a new line);
@@ -296,6 +298,9 @@ pub struct Cli {
     pub d3d12: bool,
     /// `--ray-shadows`: trace the sun's shadow whatever the scene says (implies `--d3d12`).
     pub ray_shadows: bool,
+    /// `--vulkan`: draw on the graphics card through Vulkan (implies `--gpu`; with
+    /// `--ray-shadows`, Vulkan traces them).
+    pub vulkan: bool,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -366,6 +371,7 @@ impl Default for Cli {
             route: None,
             d3d12: false,
             ray_shadows: false,
+            vulkan: false,
         }
     }
 }
@@ -544,10 +550,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.tolerance =
                     Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
             }
-            "--gpu" | "--software" | "--cpu" | "--d3d12" | "--ray-shadows" => {
+            "--gpu" | "--software" | "--cpu" | "--d3d12" | "--ray-shadows" | "--vulkan" => {
                 if arg == "--d3d12" || arg == "--ray-shadows" {
                     cli.d3d12 = true;
                 }
+                cli.vulkan |= arg == "--vulkan";
                 cli.ray_shadows |= arg == "--ray-shadows";
                 let wanted = match arg.as_str() {
                     "--cpu" => Backend::Cpu,
@@ -689,6 +696,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             || cli.edit.is_some())
     {
         return Err("--d3d12 and --ray-shadows only work with shot, bench, soak and the window for now".into());
+    }
+    if cli.vulkan
+        && (!matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak)
+            || cli.edit.is_some()
+            || cli.backend == Some(Backend::Gpu { software: true }))
+    {
+        return Err("--vulkan only works with shot, bench, soak and the window for now, on the graphics card".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
@@ -973,6 +987,18 @@ mod tests {
         let cli = parse_str("--ray-shadows --scene scenes/showcase.scene").unwrap();
         assert_eq!((cli.command, cli.d3d12, cli.ray_shadows), (Command::Window, true, true));
         for args in ["inspect --d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--d3d12 --cpu", "play x --d3d12"] {
+            assert!(parse_str(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn vulkan() {
+        let cli = parse_str("bench --vulkan").unwrap();
+        assert_eq!((cli.vulkan, cli.d3d12, cli.backend()), (true, false, Backend::Gpu { software: false }));
+        let cli = parse_str("shot x.png --vulkan --ray-shadows").unwrap();
+        assert!(cli.vulkan && cli.ray_shadows);
+        assert!(parse_str("--vulkan").unwrap().vulkan, "the window");
+        for args in ["gpu --vulkan", "shot x.png --vulkan --software", "--vulkan --cpu", "play x --vulkan"] {
             assert!(parse_str(args).is_err(), "{args}");
         }
     }

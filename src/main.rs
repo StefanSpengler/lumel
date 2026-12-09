@@ -639,6 +639,13 @@ fn run_gpu(
     caption: Option<&headless::Caption>,
 ) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
+    if cli.vulkan {
+        let mut gpu = lumel::gpuvk::VulkanRenderer::headless(cli.width, cli.height, settings)?;
+        if cli.ray_shadows {
+            gpu.set_ray_traced_shadows(true)?;
+        }
+        return gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu);
+    }
     if cli.d3d12 {
         let mut gpu = lumel::gpu12::D3d12Renderer::headless(cli.width, cli.height, settings, software)?;
         // `--ray-shadows` traces whatever the scene says; a card without ray queries says why.
