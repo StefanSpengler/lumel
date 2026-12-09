@@ -519,7 +519,7 @@ impl GpuRenderer {
         self.occlusion_plan(scene, (index, first), &view_proj, [x, y, w, h])?;
         let frustum = Frustum::new(&view_proj);
         let views = Views {
-            camera: &frustum,
+            camera: &Frustum::new(&view_proj),
             sun: zones.as_ref(),
             redraw,
             cull: self.cull,
