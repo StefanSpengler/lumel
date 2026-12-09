@@ -124,8 +124,8 @@ fn brute(lamp: &Lamp, a: &Area, world: Vec3, n: Vec3, v: Vec3, s: &Spec) -> (f32
             let h = (l + v).normalize();
             let (noh, voh) = (n.dot(h).max(0.0), v.dot(h).max(0.0));
             let nxh = n.cross(h);
-            let spec = crate::render::brdf::d_ggx_pi(noh, nxh.dot(nxh), s.a)
-                * crate::render::brdf::v_smith(s.nov, nl, s.a2);
+            let spec =
+                crate::render::brdf::d_ggx_pi(noh, nxh.dot(nxh), s.a) * crate::render::brdf::v_smith(s.nov, nl, s.a2);
             let fresnel = s.f0.x + (1.0 - s.f0.x) * crate::render::brdf::schlick_weight(voh);
             diffuse += (share * nl) as f64;
             shiny += (share * nl * spec * fresnel) as f64;

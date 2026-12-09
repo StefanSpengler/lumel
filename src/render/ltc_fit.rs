@@ -205,7 +205,7 @@ fn fit() -> (Vec<f32>, Vec<f64>) {
             // A second go from the best, with finer steps.
             let (best, err) = minimise(&f, best, [0.05, 0.05, 0.05 + 0.05 * best[2].abs()]);
             // Judged against the same sum for no lobe at all.
-            let err = err / error(&brdf, mag, [-9.0, -9.0, 0.0], 24).min(1e12).max(1e-12);
+            let err = err / error(&brdf, mag, [-9.0, -9.0, 0.0], 24).clamp(1e-12, 1e12);
             start = best;
             if i == 0 {
                 row_start = best;

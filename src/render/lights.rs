@@ -10,7 +10,8 @@
 //! from its outer cone (0) to its inner cone (1). Only add, multiply,
 //! divide and a square root in the loop, so the two renderers agree.
 //! Diffuse light is `color * light * n·l` and the highlight is the
-//! surface model's (`brdf`), as the sun's.
+//! surface model's (`brdf`), as the sun's. A light with a size
+//! (`light-shape`, `light-size`) goes to `area` instead; size 0 never does.
 
 use super::area::Area;
 use super::brdf::{d_ggx_pi, schlick_weight, v_smith};

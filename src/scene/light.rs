@@ -64,7 +64,9 @@ impl LightShape {
     }
 
     pub fn from_name(word: &str) -> Option<LightShape> {
-        [LightShape::Sphere, LightShape::Disk, LightShape::Rect, LightShape::Tube].into_iter().find(|s| s.name() == word)
+        [LightShape::Sphere, LightShape::Disk, LightShape::Rect, LightShape::Tube]
+            .into_iter()
+            .find(|s| s.name() == word)
     }
 }
 

@@ -163,16 +163,9 @@ fn across(w: Vec3) -> (Vec3, Vec3) {
 /// looks small (under about 14 degrees across) a square, which costs half as much
 /// and shows no difference at that size.
 fn ring(c: Vec3, (e1, e2): (Vec3, Vec3), r: f32, d: f32) -> ([Vec3; DISK_CORNERS], usize) {
-    const CS: [(f32, f32); DISK_CORNERS] = [
-        (1.0, 0.0),
-        (0.707_106_8, 0.707_106_8),
-        (0.0, 1.0),
-        (-0.707_106_8, 0.707_106_8),
-        (-1.0, 0.0),
-        (-0.707_106_8, -0.707_106_8),
-        (0.0, -1.0),
-        (0.707_106_8, -0.707_106_8),
-    ];
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const CS: [(f32, f32); DISK_CORNERS] =
+        [(1.0, 0.0), (H, H), (0.0, 1.0), (-H, H), (-1.0, 0.0), (-H, -H), (0.0, -1.0), (H, -H)];
     let mut p = [Vec3::ZERO; DISK_CORNERS];
     if r * r < SMALL * d * d {
         for k in 0..4 {

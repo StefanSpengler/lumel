@@ -15,8 +15,8 @@
 //! (`spot_soft` in `shaders.hlsl`). The map has no more detail than
 //! its 512 texels: a wider light takes a wider filter, not more taps.
 
-use super::spot_shadows::{NORMAL_TEXELS, TOWARD_TEXELS};
 use super::spot_shadows::SpotShadows;
+use super::spot_shadows::{NORMAL_TEXELS, TOWARD_TEXELS};
 use crate::math::{Vec3, Vec4};
 
 /// Taps in the blocker search and in the filter.
@@ -33,7 +33,9 @@ const GRAIN: f32 = 512.0;
 
 /// A hash of three whole numbers, 0 to 1 (as `fog_hash` in `shaders.hlsl`).
 pub fn hash(x: i32, y: i32, z: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;

@@ -216,11 +216,11 @@
 //! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod aerial;
-pub(crate) mod area;
 #[cfg(test)]
 mod aerial_tests;
 pub(crate) mod ambient;
 pub(crate) mod ao;
+pub(crate) mod area;
 pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
