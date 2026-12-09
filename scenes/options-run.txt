@@ -1,0 +1,53 @@
+# Through the options screen of feel.scene: fullscreen on, jump moved to E,
+# then back to the game.
+# Try: lumel play scenes/options-run.txt --film film.png
+scene feel.scene
+mode walk
+wait 2
+expect hidden options
+expect scene fullscreen off
+expect scene key-jump space
+
+# Tab shows it and the game waits.
+key-down tab
+wait 1
+key-up tab
+wait 1
+expect visible options
+expect text options/screen "Screen: Window"
+expect text options/jump "Jump: Space"
+hold W 30
+expect at-start
+
+click options/screens/full
+wait 1
+expect scene fullscreen on
+expect text options/screen "Screen: Fullscreen"
+click options/screens/window
+wait 1
+expect scene fullscreen off
+expect text options/screen "Screen: Window"
+click options/screens/full
+wait 1
+expect scene fullscreen on
+click options/jumps/e
+wait 1
+expect scene key-jump e
+expect text options/jump "Jump: E"
+click options/jumps/space
+wait 1
+expect scene key-jump space
+expect text options/jump "Jump: Space"
+click options/jumps/e
+wait 1
+expect scene key-jump e
+
+# Back: the screen goes and the game runs again.
+click options/foot/back
+wait 1
+expect hidden options
+# Onto the spring pad, so the game is running.
+hold W 50
+expect scene player-jump-height 3
+expect scene key-jump e
+expect no-errors

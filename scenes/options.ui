@@ -1,0 +1,69 @@
+# The options screen of feel.scene (Tab shows it). The window and the jump
+# key are scene properties, so its buttons are plain set scene commands; set
+# value shows the pick. A run that uses it: options-run.txt.
+lumel ui 1
+font body fonts/strokes.ttf
+
+screen options
+  min-width 720
+  input ui
+  pause on
+  back hide options
+  padding 40 96 64 96
+  gap 20
+  color 0.09 0.1 0.14 0.95
+  font body
+  size 40
+  text options/title
+    padding 8 48 24 48
+    align center
+    size 72
+    label "Options"
+  text options/screen
+    align center
+    label "Screen: {screen_mode}"
+  panel options/screens
+    layout row
+    gap 20
+    share whole
+    button options/screens/window
+      padding 12 40
+      grow 1
+      label "Window"
+      press set scene fullscreen off
+      press set value screen_mode Window
+    button options/screens/full
+      padding 12 40
+      grow 1
+      label "Fullscreen"
+      press set scene fullscreen on
+      press set value screen_mode Fullscreen
+  text options/jump
+    padding 24 0 0 0
+    align center
+    label "Jump: {jump_key}"
+  panel options/jumps
+    layout row
+    gap 20
+    share whole
+    button options/jumps/space
+      padding 12 40
+      grow 1
+      label "Space"
+      press set scene key-jump space
+      press set value jump_key Space
+    button options/jumps/e
+      padding 12 40
+      grow 1
+      label "E"
+      press set scene key-jump e
+      press set value jump_key E
+  panel options/foot
+    padding 30 0 0 0
+    layout row
+    share whole
+    button options/foot/back
+      padding 12 40
+      grow 1
+      label "Back"
+      press hide options

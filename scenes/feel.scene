@@ -3,7 +3,8 @@
 # the spring pad's script raises the jump to 3 m and speeds the walk up.
 # On the ledge, the checkpoint moves the start; walking off the back drops
 # the player into the void, and it comes back on the ledge.
-# A run that does it all: feel-run.txt.
+# A run that does it all: feel-run.txt. Tab shows the options screen
+# (options.ui): window or fullscreen, and which key jumps (options-run.txt).
 lumel scene 1
 start 0 1.601 8 0 0
 player walk
@@ -11,6 +12,10 @@ player-walk-speed 6
 player-jump-height 1.2
 player-fall-limit -10
 player-color 0.3 0.55 0.95
+ui options.ui
+bind tab toggle options
+value screen_mode "Window"
+value jump_key "Space"
 
 object floor
   shape box
