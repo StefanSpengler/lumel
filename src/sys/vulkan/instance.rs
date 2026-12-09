@@ -17,6 +17,42 @@ pub fn live_instances() -> isize {
     INSTANCES.load(Relaxed)
 }
 
+/// Makes, once, a bare instance that is never destroyed (not counted in [`live_instances`]).
+///
+/// NVIDIA's driver (576.02) tears down its per-process state when the last instance goes,
+/// and one of its own threads then sometimes calls a null function: the process crashed
+/// inside `vkDestroyInstance` in about 1 of 4 runs of 50 devices made and dropped. With this
+/// one alive, the last instance never goes while the program runs.
+fn keep_driver_loaded(lib: &super::library::Library, app: &ApplicationInfo) {
+    static ANCHOR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    ANCHOR.get_or_init(|| {
+        let info = InstanceCreateInfo {
+            s_type: ST_INSTANCE_CREATE_INFO,
+            next: std::ptr::null(),
+            flags: 0,
+            application_info: app,
+            layer_count: 0,
+            layers: std::ptr::null(),
+            extension_count: 0,
+            extensions: std::ptr::null(),
+        };
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: `info` and `app` live to the end of the call.
+        if unsafe { (lib.create_instance)(&info, std::ptr::null(), &mut handle) } != SUCCESS {
+            return 0;
+        }
+        // The driver sets up its devices when they are first listed: do it here, on the anchor.
+        // SAFETY: a live instance; a count-only call.
+        if let Some(f) = unsafe { (lib.get_instance_proc_addr)(handle, c"vkEnumeratePhysicalDevices".as_ptr()) } {
+            let list: unsafe extern "system" fn(VkInstance, *mut u32, *mut VkPhysicalDevice) -> i32 =
+                unsafe { super::library::cast(f) };
+            let mut count = 0;
+            unsafe { list(handle, &mut count, std::ptr::null_mut()) };
+        }
+        handle as usize
+    });
+}
+
 /// Debug messages kept at most; later ones are only counted.
 const MAX_MESSAGES: usize = 256;
 
@@ -108,6 +144,7 @@ impl Instance {
             extension_count: extension_ptrs.len() as u32,
             extensions: extension_ptrs.as_ptr(),
         };
+        keep_driver_loaded(lib, &app);
         let mut handle = std::ptr::null_mut();
         // SAFETY: every pointer in `info` lives to the end of this call.
         check(unsafe { (lib.create_instance)(&info, std::ptr::null(), &mut handle) }, "vkCreateInstance")?;
