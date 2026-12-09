@@ -93,6 +93,7 @@ impl Renderer {
                 shadow,
                 settings: self.settings,
                 sky: &self.sky,
+                bounce: self.bounce.volume(),
                 rows: &self.rows,
                 lamps: &self.lamps,
                 grid: &mut self.grid,

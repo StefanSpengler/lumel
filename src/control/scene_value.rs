@@ -108,6 +108,15 @@ pub enum SceneValue {
     SunDiscBrightness,
     SkyBrightness,
     AerialScale,
+    Bounce,
+    BounceIntensity,
+    BounceCenter,
+    BounceSize,
+    BounceSpacing,
+    BounceRays,
+    BounceUpdate,
+    BounceCount,
+    BounceBias,
 }
 
 /// What a property takes and means.
@@ -327,7 +336,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 80] = [
+    pub const ALL: [SceneValue; 89] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -408,6 +417,15 @@ impl SceneValue {
         SceneValue::SunDiscBrightness,
         SceneValue::SkyBrightness,
         SceneValue::AerialScale,
+        SceneValue::Bounce,
+        SceneValue::BounceIntensity,
+        SceneValue::BounceCenter,
+        SceneValue::BounceSize,
+        SceneValue::BounceSpacing,
+        SceneValue::BounceRays,
+        SceneValue::BounceUpdate,
+        SceneValue::BounceCount,
+        SceneValue::BounceBias,
     ];
 
     fn info(self) -> &'static Info {
@@ -419,7 +437,8 @@ impl SceneValue {
         INFO.get(i)
             .or_else(|| player.get(i - INFO.len()))
             .or_else(|| options.get(after_player))
-            .unwrap_or_else(|| &sky[after_player - options.len()])
+            .or_else(|| sky.get(after_player - options.len()))
+            .unwrap_or_else(|| &super::bounce_value::ROWS[after_player - options.len() - sky.len()])
     }
 
     /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).

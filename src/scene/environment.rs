@@ -6,7 +6,7 @@
 //!
 //! Colors are linear RGB and may go above 1 (the renderer tone-maps them).
 
-use super::Atmosphere;
+use super::{Atmosphere, Bounce};
 use crate::math::Vec3;
 
 /// The default sun's color and brightness (`sun_color` is one times the other).
@@ -77,6 +77,8 @@ pub struct Environment {
     pub step: u64,
     /// The physical sky's air and sun disc (`sky-model physical` draws it).
     pub atmosphere: Atmosphere,
+    /// Bounce light: light from surfaces lighting others (`render::bounce`).
+    pub bounce: Bounce,
 }
 
 impl Default for Environment {
@@ -107,6 +109,7 @@ impl Default for Environment {
             occlusion_culling: true,
             step: 0,
             atmosphere: Atmosphere::default(),
+            bounce: Bounce::default(),
         }
     }
 }

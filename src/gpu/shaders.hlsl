@@ -474,6 +474,109 @@ float3 specular_sky(float3 n, float3 v, float a, out float3 r) {
     return lerp(haze_color(bent), sky_irradiance(bent), a);
 }
 
+// ---- render/bounce/volume.rs: bounce light's probes (gpu/bounce.rs uploads them) ----
+
+Buffer<float4> bounce_light : register(t80);  // 4 header float4s, then 7 per probe (Volume::sample's numbers)
+Buffer<float2> bounce_depth : register(t81);  // 64 per probe: mean and mean squared distance, octahedral 8x8
+
+// volume::oct_encode: y up, the lower half folded out to the corners.
+float2 bounce_oct(float3 d) {
+    float s = 1.0 / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-20);
+    float2 e = float2(d.x * s, d.z * s);
+    if (d.y < 0.0) {
+        float2 sign_e = float2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+        e = float2((1.0 - abs(e.y)) * sign_e.x, (1.0 - abs(e.x)) * sign_e.y);
+    }
+    return e;
+}
+
+// Volume::distance: probe `probe`'s map between texels along unit d.
+float2 bounce_distance(uint probe, float3 d) {
+    float2 e = bounce_oct(d);
+    float u = clamp((e.x * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
+    float v = clamp((e.y * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
+    float x0 = min(floor(u), 6.0), y0 = min(floor(v), 6.0);
+    float fx = u - x0, fy = v - y0;
+    uint at = probe * 64 + (uint)y0 * 8 + (uint)x0;
+    float2 p = bounce_depth[at], q = bounce_depth[at + 1], r = bounce_depth[at + 8], s = bounce_depth[at + 9];
+    float2 top = p + (q - p) * fx;
+    float2 bottom = r + (s - r) * fx;
+    return top + (bottom - top) * fy;
+}
+
+// The light from around at a surface (shade's fill before occlusion): the sky light `sky`, or inside
+// the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order).
+float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
+    float4 h0 = bounce_light[0];
+    if (h0.w <= 0.0) {
+        return sky;
+    }
+    float4 h1 = bounce_light[1], h2 = bounce_light[2], h3 = bounce_light[3];
+    float3 origin = h0.xyz, step = h3.xyz, counts = h2.xyz;
+    float3 biased = p + (geo * 0.3 + v * 0.7) * h1.w;
+    float3 g = (biased - origin) * h1.xyz;
+    float outside = 0.0;
+    [unroll] for (uint k = 0; k < 3; k++) {
+        outside = max(max(outside, -0.5 - g[k]), g[k] - (counts[k] - 0.5));
+    }
+    float keep = min(1.0 - outside, 1.0);
+    if (keep <= 0.0) {
+        return sky;
+    }
+    float3 base = clamp(floor(g), 0.0, counts - 2.0);
+    float3 t = saturate(g - base);
+    float3 sum[9] = { (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0, (float3)0 };
+    float total = 0.0;
+    [loop] for (uint corner = 0; corner < 8; corner++) {
+        float3 off = float3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+        float3 cell = base + off;
+        uint index = (uint)cell.x + (uint)counts.x * ((uint)cell.y + (uint)counts.y * (uint)cell.z);
+        uint at = 4 + index * 7;
+        float4 q[7];
+        [unroll] for (uint j = 0; j < 7; j++) {
+            q[j] = bounce_light[at + j];
+        }
+        if (q[6].w <= 0.0) {
+            continue;
+        }
+        float3 pos = origin + step * cell;
+        float3 tw = lerp(1.0 - t, t, off);
+        float trilinear = max(tw.x * tw.y * tw.z, 0.001);
+        float wrap = (dot(normalize(pos - p), geo) + 1.0) * 0.5;
+        float w = wrap * wrap + 0.2;
+        float3 to = pos - biased;
+        float dist = max(length(to), 1e-6);
+        float2 m = bounce_distance(index, to * (-1.0 / dist));
+        if (dist > m.x) {
+            float variance = abs(m.x * m.x - m.y);
+            float d = dist - m.x;
+            float chebyshev = variance / (variance + d * d);
+            w *= max(chebyshev * chebyshev * chebyshev, 0.05);
+        }
+        w = max(w, 1e-6);
+        if (w < 0.2) {
+            w *= w * w * 25.0;
+        }
+        w *= trilinear;
+        float f[28] = { q[0].x, q[0].y, q[0].z, q[0].w, q[1].x, q[1].y, q[1].z, q[1].w, q[2].x, q[2].y,
+                        q[2].z, q[2].w, q[3].x, q[3].y, q[3].z, q[3].w, q[4].x, q[4].y, q[4].z, q[4].w,
+                        q[5].x, q[5].y, q[5].z, q[5].w, q[6].x, q[6].y, q[6].z, q[6].w };
+        [unroll] for (uint c = 0; c < 9; c++) {
+            sum[c] += float3(f[3 * c], f[3 * c + 1], f[3 * c + 2]) * w;
+        }
+        total += w;
+    }
+    if (total <= 0.0) {
+        return sky;
+    }
+    float inv = 1.0 / total;
+    float x = n.x, y = n.y, z = n.z;
+    float3 e = sum[0] * inv + sum[1] * inv * y + sum[2] * inv * z + sum[3] * inv * x + sum[4] * inv * (x * y)
+        + sum[5] * inv * (y * z) + sum[6] * inv * (3.0 * z * z - 1.0) + sum[7] * inv * (x * z)
+        + sum[8] * inv * (x * x - y * y);
+    return lerp(sky, max(e, 0.0), keep);
+}
+
 // ---- cascades.rs, sun_shadows.rs, shadow.rs: the sun's zones ----
 
 cbuffer Sun : register(b5) {
@@ -848,7 +951,7 @@ float3 shade(float3 world, float3 normal, Material m, Surf s, float mask) {
     float spec = d_ggx_pi(noh, dot(nxh, nxh), a) * v_smith(nov, nol, a2);
     float3 fresnel = f0 + (1.0 - f0) * schlick_weight(voh);
     float3 sun_light = sun_color * (nol * sun);
-    float3 fill = sky_irradiance(n) * ambient * s.occlusion;
+    float3 fill = bounce_fill(sky_irradiance(n) * ambient, world, geo, n, v) * s.occlusion;
     float3 color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
     if (light_count > 0.5) {

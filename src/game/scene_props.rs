@@ -159,6 +159,15 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::SunDiscBrightness => n(sky.disc_brightness),
         SceneValue::SkyBrightness => n(sky.brightness),
         SceneValue::AerialScale => n(sky.aerial_scale),
+        SceneValue::Bounce => Value::Switch(env.bounce.on),
+        SceneValue::BounceIntensity => n(env.bounce.intensity),
+        SceneValue::BounceCenter => color(env.bounce.center),
+        SceneValue::BounceSize => color(env.bounce.size),
+        SceneValue::BounceSpacing => n(env.bounce.spacing),
+        SceneValue::BounceRays => n(env.bounce.rays as f32),
+        SceneValue::BounceUpdate => n(env.bounce.update as f32),
+        SceneValue::BounceCount => n(env.bounce.bounces as f32),
+        SceneValue::BounceBias => n(env.bounce.bias),
     }
 }
 
@@ -254,6 +263,15 @@ impl SceneProps {
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
             SunShadowRays => env.sun_shadow_rays = self.on(SunShadowRays),
             OcclusionCulling => env.occlusion_culling = self.on(OcclusionCulling),
+            Bounce => env.bounce.on = self.on(p),
+            BounceIntensity => env.bounce.intensity = self.number(p),
+            BounceCenter => env.bounce.center = self.vec(p),
+            BounceSize => env.bounce.size = self.vec(p),
+            BounceSpacing => env.bounce.spacing = self.number(p),
+            BounceRays => env.bounce.rays = self.number(p).round() as u32,
+            BounceUpdate => env.bounce.update = self.number(p).round() as u32,
+            BounceCount => env.bounce.bounces = self.number(p).round() as u32,
+            BounceBias => env.bounce.bias = self.number(p),
             // The cameras and the mouse read them; nothing drawn changes.
             NoiseScale | MouseSensitivity | MouseInvertX | MouseInvertY => {}
             PlayerColor => self.player_color = self.vec(p),

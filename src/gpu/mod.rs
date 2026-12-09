@@ -141,6 +141,8 @@
 //! - `atmosphere.rs`: GpuSky: the physical sky's constants (b10), the CPU's
 //!   transmittance and multiple-scattering tables (t71, t72) and the
 //!   sky-view table cs_sky_view marches when its inputs change (t70, u2)
+//! - `bounce.rs`: GpuBounce: bounce light's probes (traced on the processor,
+//!   `render::bounce`), the slice that changed uploaded (t80, t81)
 //!
 //! # When it goes wrong
 //!
@@ -161,6 +163,7 @@
 // `pub(crate)`: the Direct3D 12 renderer (`gpu12`) shares their CPU side.
 pub(crate) mod atmosphere;
 pub(crate) mod bloom;
+pub(crate) mod bounce;
 pub(crate) mod constants;
 pub(crate) mod cull;
 pub(crate) mod culling;
@@ -266,6 +269,8 @@ pub struct GpuRenderer {
     found: foundations::Foundations,
     /// The physical sky's constants and tables (`atmosphere.rs`).
     sky: atmosphere::GpuSky,
+    /// Bounce light's probes, traced on the processor and uploaded (`bounce.rs`).
+    bounce: bounce::GpuBounce,
 }
 
 impl GpuRenderer {
@@ -333,6 +338,7 @@ impl GpuRenderer {
             particles: None,
             found: Default::default(),
             sky: atmosphere::GpuSky::new(&device)?,
+            bounce: Default::default(),
             pipe,
             adapter,
             software,
@@ -443,6 +449,8 @@ impl GpuRenderer {
         self.textures.sync(&self.device, scene)?;
         self.materials.sync(&self.device, &self.ctx, scene)?;
         self.sky.sync(&self.ctx, &self.materials.sky)?;
+        let work = (scene, &self.materials.sky, time, self.settings.threads.max(1));
+        self.bounce.sync(&self.device, &self.ctx, work)?;
         let full = [0, 0, w as usize, h as usize];
         if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some(full) {
             let output = self.output.as_ref().expect("an output exists outside resize");

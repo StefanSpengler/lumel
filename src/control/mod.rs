@@ -46,7 +46,8 @@
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
 //! fog properties; `player_value.rs` its `player-*` rows, `options_value.rs`
-//! the window's and the `key-*` rows, `sky_value.rs` the physical sky's), `scene_command.rs`
+//! the window's and the `key-*` rows, `sky_value.rs` the physical sky's,
+//! `bounce_value.rs` bounce light's), `scene_command.rs`
 //! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`),
 //! `sound_command.rs` (`play-sound`, `stop-sound`, `set bus`, `add bus`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
@@ -67,6 +68,7 @@
 //! camera outside `Player::advance`, or reads the clock or frame time inside it.
 
 pub mod bind;
+mod bounce_value;
 pub mod command;
 pub mod expect;
 pub mod film_value;

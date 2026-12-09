@@ -142,6 +142,9 @@
 //! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
 //!   stores them (octahedral normal, float16 motion), the frame before (Motion, Before), their views
 //! - `composite.rs`: the composite slot, where lighting pictures join the light before the tone map
+//! - `bounce/`: bounce light: the probe volume (Probes, kept between frames;
+//!   its layout and lookup `volume.rs`), its rays (`trace.rs`) through the
+//!   scene's triangles (`world.rs`, `tree.rs`); read where the sky light is
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
 //! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
 //! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
@@ -203,6 +206,7 @@ pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
 pub mod bloom;
+pub(crate) mod bounce;
 pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
@@ -343,6 +347,8 @@ pub struct Renderer {
     translucent: translucent::TranslucentPass,
     /// The sky's light (`ambient`), worked out again when the sky changes.
     sky: ambient::SkyLight,
+    /// Bounce light's probes (`bounce`), updated each frame while on.
+    bounce: bounce::Probes,
     /// The material table, a row per object (`materials`), filled each frame.
     rows: Vec<materials::MaterialRow>,
     /// The frame before, for the motion view (`gbuffer`).
@@ -374,6 +380,7 @@ impl Renderer {
             meters: Vec::new(),
             translucent: translucent::TranslucentPass::default(),
             sky: ambient::SkyLight::default(),
+            bounce: bounce::Probes::default(),
             rows: Vec::new(),
             motion: gbuffer::Motion::default(),
             bloom: bloom::Bloom::default(),
@@ -425,6 +432,7 @@ impl Renderer {
         }
         // The sky's light and the material table, for every camera's shading.
         self.sky.update_drawn(&scene.env, self.settings.threads.max(1));
+        self.bounce.update(scene, &self.sky, time, self.settings.threads.max(1));
         materials::fill(&mut self.rows, scene.objects.iter().map(|o| &o.material));
         models
     }
@@ -450,6 +458,7 @@ pub(crate) struct Work<'a> {
     settings: RenderSettings,
     /// The sky's light and the material table (`Renderer::begin_frame` fills both).
     sky: &'a ambient::SkyLight,
+    bounce: Option<&'a bounce::Volume>,
     rows: &'a [materials::MaterialRow],
     /// The frame's lights, and the grid that lists them per cluster of this view.
     lamps: &'a [lights::Lamp],
@@ -478,8 +487,21 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom, grades } =
-        work;
+    let Work {
+        geometry,
+        shadow,
+        settings,
+        sky,
+        bounce,
+        rows: table,
+        lamps,
+        grid,
+        spots,
+        translucent,
+        before,
+        bloom,
+        grades,
+    } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -514,8 +536,15 @@ fn draw_view(
             grid.build(lamps, camera, aspect);
             Some((&*grid, spots))
         };
-        let ctx =
-            ShadeContext { env: &scene.env, sky, eye: camera.position, shadow, parallel: camera.parallel(), lights };
+        let ctx = ShadeContext {
+            env: &scene.env,
+            sky,
+            eye: camera.position,
+            shadow,
+            parallel: camera.parallel(),
+            lights,
+            bounce,
+        };
         let rays = camera.ray_basis(aspect);
         let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;

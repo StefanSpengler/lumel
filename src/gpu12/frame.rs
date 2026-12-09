@@ -72,6 +72,11 @@ impl D3d12Renderer {
         self.tables.sync(&self.device, (&mut self.frames, &mut self.ring, &mut self.descriptors), scene)?;
         let into = (&mut self.frames, &mut self.ring, &mut self.descriptors, &mut self.binds);
         self.sky.sync(&self.device, into, (&self.pipes.root, &self.tables.sky))?;
+        let into = (&mut self.frames, &mut self.ring, &mut self.descriptors);
+        let work = (scene, &self.tables.sky, time, self.settings.threads.max(1));
+        if self.bounce.sync(&self.device, into, work)? {
+            self.binds.changed();
+        }
         let (w, h) = (self.width(), self.height());
         if panes.first().and_then(|p| p.viewport.pixels(w, h)) != Some([0, 0, w, h]) {
             let output = (self.targets().output.id, self.targets().output.draw);
@@ -392,6 +397,9 @@ impl D3d12Renderer {
         let (rows, dfg) = self.tables.views();
         b.srv(d, super::tables::SLOT, rows);
         b.srv(d, super::tables::SLOT + 1, Some(dfg));
+        let [light, depth] = self.bounce.views();
+        b.srv(d, super::bounce::SLOT, light);
+        b.srv(d, super::bounce::SLOT + 1, depth);
         let list = &self.frames.list;
         if let Some(sun) = self.sun.as_ref().filter(|_| zones) {
             list.graphics_constants(SUN_B, sun.constants);

@@ -100,12 +100,13 @@ fn key(env: &Environment) -> [f32; 15] {
 }
 
 /// The nine real spherical harmonics' basis constants, in [`SkyLight::sh`] order.
-const BASIS: [f64; 9] =
+pub(crate) const BASIS: [f64; 9] =
     [0.282_095, 0.488_603, 0.488_603, 0.488_603, 1.092_548, 1.092_548, 0.315_392, 1.092_548, 0.546_274];
 /// The cosine lobe's band factors over π: 1, 2/3, 1/4.
-const BAND: [f64; 9] = [1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25];
+pub(crate) const BAND: [f64; 9] = [1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25];
 
-fn basis(d: [f64; 3]) -> [f64; 9] {
+/// The nine polynomials of a unit direction, in [`SkyLight::sh`] order (bounce light's probes use them too).
+pub(crate) fn basis(d: [f64; 3]) -> [f64; 9] {
     let [x, y, z] = d;
     [1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y]
 }
