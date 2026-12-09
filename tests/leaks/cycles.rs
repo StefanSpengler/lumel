@@ -199,6 +199,7 @@ pub fn checks() -> Vec<Check> {
         ui_resizes(),
         glyphs_resizes(),
         sound(),
+        sound_commands(),
         Check::new("pictures, models and meshes read", || {
             for png in ["scenes/tiles.png", "scenes/bricks-normal.png", "scenes/showcase/granite-color.png"] {
                 lumel::png::load(png).unwrap();
@@ -313,6 +314,45 @@ fn sound() -> Check {
                 sound.react(&ui::Stepped::default(), &run.game);
                 sound.end_step(&run.game, &run.game.view(&run.player));
             }
+        }
+    })
+}
+
+/// A running game's emitters and sound commands: each step spawns 10 copies
+/// with an `emitter` line (destroying the last step's) and runs 10
+/// `play-sound` commands, their asks carried out as the session does.
+fn sound_commands() -> Check {
+    use lumel::control::command::Command;
+    let text = "lumel scene 1\nbus machines effects\nsound chime sounds/chime.wav\nsound hum sounds/hum.wav loop\n\n\
+                object drone\n  shape ball\n  template\n  emitter hum volume 0.5 range 1 12 bus machines\n";
+    let (scene_file, problems) = lumel::scene_file::parse(text);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    let mut run = Running::new(Game::from_scene_file(&scene_file, Path::new("scenes")).unwrap());
+    let mut sound = GameSound::new();
+    sound.follow(false);
+    sound.load(Some((&scene_file, Path::new("scenes"))), &Ui::default());
+    let play = Command::parse_line("play-sound chime at 0 1 -2 pitch 1.5").unwrap();
+    let mut alive: Vec<String> = Vec::new();
+    let mut made = 0;
+    Check::new("sound emitters spawned and play-sound (no device)", move || {
+        for _ in 0..30 {
+            for name in alive.drain(..) {
+                run.game.run(&Command::Destroy(name)).unwrap();
+            }
+            for _ in 0..10 {
+                run.game.run(&Command::parse_line("spawn drone at 0 2 -4").unwrap()).unwrap();
+                made += 1;
+                alive.push(format!("drone #{made}"));
+                run.game.run(&play).unwrap();
+            }
+            for ask in run.game.take_asks() {
+                if let lumel::game::outside::Ask::Sound { handle, cue, start } = ask {
+                    sound.play_handle(handle, &cue, start).unwrap();
+                }
+            }
+            run.steps(1);
+            sound.react(&ui::Stepped::default(), &run.game);
+            sound.end_step(&run.game, &run.game.view(&run.player));
         }
     })
 }
