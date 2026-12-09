@@ -224,7 +224,18 @@ impl Frames {
     }
 
     /// Waits until the card has finished the work up to timeline value `value`.
+    ///
+    /// The first 2 ms read the timeline in a loop, yielding: NVIDIA's `vkWaitSemaphores`
+    /// (576.02) sleeps in scheduler ticks, which made a 0.3 ms frame take 8 ms in `bench`.
+    /// (A clock read, never in drawing code: it only decides how to wait.)
     pub fn wait_for(&self, device: &Device, value: u64) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_micros() < 2000 {
+            if device.semaphore_value(self.timeline)? >= value {
+                return Ok(());
+            }
+            std::thread::yield_now();
+        }
         if !device.wait_semaphore(self.timeline, value, MAX_WAIT_NS)? {
             return Err("the graphics card stopped answering (no frame finished in 60 s)".into());
         }
