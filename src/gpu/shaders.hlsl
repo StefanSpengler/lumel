@@ -932,9 +932,288 @@ float spot_lit(uint t, float3 world, float3 n, float3 l, float d) {
     return lit / 9.0;
 }
 
+// ---- area.rs, ltc.rs, spot_soft.rs: lights with a size (light-shape, light-size) ----
+// A lamp's rows 3 and 4 hold: tile, fog strength, half height, shape (1 sphere,
+// 2 disk, 3 rect, 4 tube, plus 8 two-sided; 0 a plain point or spot); sideways
+// direction and half width. The LTC table follows the split-sum table in dfg_table.
+
+static const uint LAMP_ROWS = 5;
+static const uint LTC_SIZE = 32;
+static const float AREA_PI = 3.14159265;
+static const float AREA_DISK_RADIUS = 1.0540188;
+static const float SOFT_GOLDEN = 2.3999633;
+static const float SOFT_GRAIN = 512.0;
+static const uint SOFT_SEARCH_TAPS = 16;
+static const uint SOFT_FILTER_TAPS = 24;
+static const float SOFT_MAX_RADIUS = 24.0;
+static const float SOFT_MIN_RADIUS = 1.0;
+
+struct LtcFit {
+    float a;
+    float b;
+    float d;
+    float mag;
+    float fres;
+};
+
+// ltc.rs's lookup: Load the four cells around (n·v, roughness) and blend by hand.
+LtcFit ltc_lookup(float nov, float r) {
+    float last = LTC_SIZE - 1.0;
+    float s = sqrt(1.0 - min(max(nov, 0.0), 1.0));
+    float t = sqrt(min(max((r - MIN_ROUGHNESS) / (1.0 - MIN_ROUGHNESS), 0.0), 1.0));
+    float fx = s * last, fy = t * last;
+    float x0 = min(floor(fx), last - 1.0);
+    float y0 = min(floor(fy), last - 1.0);
+    float tx = fx - x0, ty = fy - y0;
+    uint at = DFG_SIZE * DFG_SIZE + ((uint)y0 * LTC_SIZE + (uint)x0) * 3;
+    float v[6];
+    [unroll] for (uint k = 0; k < 3; k++) {
+        float2 p = dfg_table[at + k], q = dfg_table[at + 3 + k];
+        float2 e = dfg_table[at + LTC_SIZE * 3 + k], f = dfg_table[at + (LTC_SIZE + 1) * 3 + k];
+        float2 top = p + (q - p) * tx;
+        float2 bottom = e + (f - e) * tx;
+        float2 m = top + (bottom - top) * ty;
+        v[k * 2] = m.x;
+        v[k * 2 + 1] = m.y;
+    }
+    LtcFit fit;
+    fit.a = v[0];
+    fit.b = v[1];
+    fit.d = v[2];
+    fit.mag = v[3];
+    fit.fres = v[4];
+    return fit;
+}
+
+float3 ltc_across(float3 w, out float3 e2) {
+    float3 up = abs(w.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+    float3 e1 = normalize(cross(up, w));
+    e2 = cross(w, e1);
+    return e1;
+}
+
+// area.rs's edge: one edge's share of the polygon's form factor.
+float3 ltc_edge(float3 v1, float3 v2) {
+    float x = dot(v1, v2);
+    float y = abs(x);
+    float a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    float b = 3.4175940 + (4.1616724 + y) * y;
+    float v = a / b;
+    float t = x > 0.0 ? v : 0.5 / sqrt(max(1.0 - x * x, 1e-7)) - v;
+    return cross(v1, v2) * t;
+}
+
+// area.rs's above: the form factor of the part of the polygon above z = 0.
+float ltc_above(float3 p[8], uint n) {
+    float3 cut[10];
+    uint m = 0;
+    [loop] for (uint i = 0; i < n; i++) {
+        float3 a = p[i], b = p[(i + 1) % n];
+        if (a.z >= 0.0) {
+            cut[m] = a;
+            m++;
+        }
+        if ((a.z >= 0.0) != (b.z >= 0.0)) {
+            cut[m] = a + (b - a) * (a.z / (a.z - b.z));
+            m++;
+        }
+    }
+    if (m < 3) {
+        return 0.0;
+    }
+    float3 sum = 0.0;
+    float3 prev = cut[m - 1] * (1.0 / max(length(cut[m - 1]), 1e-12));
+    [loop] for (uint k = 0; k < m; k++) {
+        float3 next = cut[k] * (1.0 / max(length(cut[k]), 1e-12));
+        sum += ltc_edge(prev, next);
+        prev = next;
+    }
+    return abs(sum.z);
+}
+
+void area_ring(float3 c, float3 e1, float3 e2, float r, out float3 p[8]) {
+    static const float2 cs[8] = {
+        float2(1.0, 0.0), float2(0.7071068, 0.7071068), float2(0.0, 1.0), float2(-0.7071068, 0.7071068),
+        float2(-1.0, 0.0), float2(-0.7071068, -0.7071068), float2(0.0, -1.0), float2(0.7071068, -0.7071068)
+    };
+    [unroll] for (uint k = 0; k < 8; k++) {
+        p[k] = c + e1 * (cs[k].x * r) + e2 * (cs[k].y * r);
+    }
+}
+
+// area.rs's outline: the light's corners relative to the lit point; how many.
+uint area_outline(uint shape, float3 dir, float3 right, float2 half_size, float3 to, float d, out float3 p[8]) {
+    float3 up = cross(dir, right);
+    float hw = half_size.x, hh = half_size.y;
+    p = (float3[8])0;
+    if (shape == 3) {
+        float3 x = right * hw, y = up * hh;
+        p[0] = to - x - y;
+        p[1] = to + x - y;
+        p[2] = to + x + y;
+        p[3] = to - x + y;
+        return 4;
+    }
+    if (shape == 2) {
+        area_ring(to, right, up, hw * AREA_DISK_RADIUS, p);
+        return 8;
+    }
+    float3 w = to * (1.0 / max(d, 1e-6));
+    if (shape == 1) {
+        float3 e2;
+        float3 e1 = ltc_across(w, e2);
+        float wide = hw * (1.0 / sqrt(max(1.0 - (hw * hw) / max(d * d, 1e-6), 0.04)));
+        area_ring(to, e1, e2, min(wide, hw * 5.0) * AREA_DISK_RADIUS, p);
+        return 8;
+    }
+    float3 side = cross(right, w);
+    if (dot(side, side) < 1e-8) {
+        float3 unused;
+        side = ltc_across(w, unused);
+    }
+    side = normalize(side) * hh;
+    float3 axis = right * hw;
+    p[0] = to - axis - side;
+    p[1] = to + axis - side;
+    p[2] = to + axis + side;
+    p[3] = to - axis + side;
+    return 4;
+}
+
+// spot_soft.rs's hash.
+float soft_hash(int x, int y, int z) {
+    uint h = ((uint)x * 0x8da6b343u) ^ ((uint)y * 0xd8163841u) ^ ((uint)z * 0xcb1ab31fu);
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return (float)(h & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+float soft_depth(uint t, float depth) {
+    float n = spot_texel[t].y, f = spot_texel[t].z;
+    return n * f / (f - depth * (f - n));
+}
+
+// spot_soft.rs's lit_soft: how much of the area light with tile t reaches world.
+float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
+    float nudge = d * spot_texel[t].x;
+    float3 at = world + n * (nudge * SPOT_NORMAL_TEXELS) + l * (nudge * SPOT_TOWARD_TEXELS);
+    float4 p = mul(spot_vp[t], float4(at, 1.0));
+    if (p.w <= 0.0) {
+        return 1.0;
+    }
+    float u = (p.x / p.w + 1.0) * 0.5 * SPOT_SIZE;
+    float v = (1.0 - p.y / p.w) * 0.5 * SPOT_SIZE;
+    float depth = p.z / p.w * 0.5 + 0.5;
+    if (u < 0.0 || u >= SPOT_SIZE || v < 0.0 || v >= SPOT_SIZE || depth > 1.0) {
+        return 1.0;
+    }
+    int last = (int)SPOT_SIZE - 1;
+    int3 q = (int3)floor(world * SOFT_GRAIN);
+    float turn = 6.2831853 * soft_hash(q.x, q.y, q.z);
+    float texel = p.w * spot_texel[t].x;
+    float search = clamp(1.5 * soft / max(texel, 1e-6), SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    float sum = 0.0;
+    uint found = 0;
+    [loop] for (uint i = 0; i < SOFT_SEARCH_TAPS; i++) {
+        float r = sqrt(((float)i + 0.5) / (float)SOFT_SEARCH_TAPS);
+        float s, c;
+        sincos((float)i * SOFT_GOLDEN + turn, s, c);
+        int x = clamp((int)floor(u + c * r * search), 0, last), y = clamp((int)floor(v + s * r * search), 0, last);
+        float stored = spot_maps.Load(int4(x, y, t, 0));
+        if (depth > stored) {
+            sum += soft_depth(t, stored);
+            found++;
+        }
+    }
+    if (found == 0) {
+        return 1.0;
+    }
+    float blocker = sum / (float)found;
+    float width = soft * max(p.w - blocker, 0.0) / max(blocker * p.w * spot_texel[t].x, 1e-6);
+    float radius = clamp(width, SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    float lit = 0.0;
+    [loop] for (uint j = 0; j < SOFT_FILTER_TAPS; j++) {
+        float r = sqrt(((float)j + 0.5) / (float)SOFT_FILTER_TAPS);
+        float s, c;
+        sincos((float)j * SOFT_GOLDEN + turn, s, c);
+        int x = clamp((int)floor(u + c * r * radius), 0, last), y = clamp((int)floor(v + s * r * radius), 0, last);
+        if (depth <= spot_maps.Load(int4(x, y, t, 0))) {
+            lit += 1.0;
+        }
+    }
+    return lit / (float)SOFT_FILTER_TAPS;
+}
+
+// area.rs's shine: what an area lamp adds at world.
+void area_shine(float4 a, float4 b, float4 c, float4 e, float4 f, float3 world, float3 n, float3 v, Spec s,
+                inout float3 light, inout float3 highlight) {
+    float3 to = a.xyz - world;
+    float d2 = dot(to, to);
+    float x = d2 * a.w;
+    if (x >= 1.0) {
+        return;
+    }
+    float d = sqrt(d2);
+    float3 l = to * (1.0 / max(d, 1e-6));
+    uint code = (uint)(e.w + 0.5);
+    uint shape = code & 7;
+    bool two_sided = code >= 8;
+    if ((shape == 2 || shape == 3) && !two_sided && dot(to, b.xyz) >= 0.0) {
+        return;
+    }
+    float w = saturate(1.0 - x * x);
+    float cone = saturate(-dot(l, b.xyz) * b.w + c.w);
+    float k = w * w * (cone * cone);
+    if (k <= 0.0) {
+        return;
+    }
+    float hw = f.w, hh = e.z;
+    if (e.x >= 0.0) {
+        float soft = shape <= 2 ? hw : 0.5 * (hw + hh);
+        k *= spot_soft((uint)e.x, world, n, l, d, soft);
+        if (k <= 0.0) {
+            return;
+        }
+    }
+    float3 corners[8];
+    uint count = area_outline(shape, b.xyz, f.xyz, float2(hw, hh), to, d, corners);
+    float3 t1 = v - n * dot(v, n);
+    if (dot(t1, t1) < 1e-8) {
+        float3 unused;
+        t1 = ltc_across(n, unused);
+    }
+    t1 = normalize(t1);
+    float3 t2 = cross(n, t1);
+    float3 local[8];
+    [unroll] for (uint i = 0; i < 8; i++) {
+        local[i] = float3(dot(corners[i], t1), dot(corners[i], t2), dot(corners[i], n));
+    }
+    float diffuse = ltc_above(local, count);
+    if (diffuse <= 0.0) {
+        return;
+    }
+    LtcFit fit = ltc_lookup(s.nov, sqrt(s.a));
+    float3 turned[8];
+    [unroll] for (uint m = 0; m < 8; m++) {
+        turned[m] = float3(fit.a * local[m].x + fit.b * local[m].z, local[m].y, fit.d * local[m].z);
+    }
+    float shiny = ltc_above(turned, count);
+    float area = shape <= 2 ? AREA_PI * hw * hw : 4.0 * hw * hh;
+    float scale = k * AREA_PI * (1.0 / area);
+    light += c.xyz * (scale * diffuse);
+    float3 weight = s.f0 * fit.mag + (1.0 - s.f0) * fit.fres;
+    highlight += weight * (c.xyz * (scale * shiny));
+}
+
 // What lamp i adds: light for the diffuse part, and the highlight.
 void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light, inout float3 highlight) {
-    float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2];
+    float4 a = lamps[i * LAMP_ROWS], b = lamps[i * LAMP_ROWS + 1], c = lamps[i * LAMP_ROWS + 2];
+    float4 e = lamps[i * LAMP_ROWS + 3];
+    if (e.w > 0.5) {
+        area_shine(a, b, c, e, lamps[i * LAMP_ROWS + 4], world, n, v, s, light, highlight);
+        return;
+    }
     float3 to = a.xyz - world;
     float d2 = dot(to, to);
     float x = d2 * a.w;
@@ -953,9 +1232,8 @@ void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light,
     if (k <= 0.0) {
         return;
     }
-    float tile = lamps[i * 4 + 3].x;
-    if (tile >= 0.0) {
-        k *= spot_lit((uint)tile, world, n, l, d);
+    if (e.x >= 0.0) {
+        k *= spot_lit((uint)e.x, world, n, l, d);
         if (k <= 0.0) {
             return;
         }
@@ -1058,7 +1336,8 @@ float3 fog_lamps(float3 p, float3 dir) {
     uint2 cell = clusters[cluster_of(p)];
     [loop] for (uint j = 0; j < cell.y; j++) {
         uint i = cluster_items[cell.x + j];
-        float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2], e = lamps[i * 4 + 3];
+        float4 a = lamps[i * LAMP_ROWS], b = lamps[i * LAMP_ROWS + 1], c = lamps[i * LAMP_ROWS + 2];
+        float4 e = lamps[i * LAMP_ROWS + 3];
         float3 to = a.xyz - p;
         float d2 = dot(to, to);
         float x = d2 * a.w;

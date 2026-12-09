@@ -6,7 +6,7 @@
 //! read with `Load` and blended by hand as the CPU does.
 
 use crate::render::ambient::SkyLight;
-use crate::render::brdf::{dfg, DFG_SIZE};
+use crate::render::ltc::gpu_cells;
 use crate::render::materials::{MaterialRow, ROW_FLOAT4S};
 use crate::scene::{Material, Scene};
 use crate::sys::d3d11::*;
@@ -55,7 +55,7 @@ fn view(device: &Device, buffer: &Buffer, format: u32, count: usize) -> Result<S
 
 impl GpuMaterials {
     pub fn new(device: &Device) -> Result<Self, String> {
-        let cells: Vec<u8> = dfg().cells.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let cells: Vec<u8> = gpu_cells().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         let desc = BufferDesc {
             byte_width: cells.len() as u32,
             usage: USAGE_IMMUTABLE,
@@ -63,7 +63,7 @@ impl GpuMaterials {
             ..Default::default()
         };
         let buffer = device.buffer(&desc, Some(&cells))?;
-        let dfg_view = view(device, &buffer, FORMAT_R32G32_FLOAT, DFG_SIZE * DFG_SIZE)?;
+        let dfg_view = view(device, &buffer, FORMAT_R32G32_FLOAT, gpu_cells().len())?;
         Ok(GpuMaterials {
             rows: None,
             dfg: (buffer, dfg_view),

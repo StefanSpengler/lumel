@@ -14,8 +14,10 @@ use crate::sys::d3d11::*;
 /// The first shader slot of the three buffers.
 pub const FIRST_SLOT: u32 = 21;
 /// Float4s per lamp: place and 1/range², aim and cone scale, color and
-/// cone offset, shadow tile (-1: none) and how strongly it lights the fog.
-const ROWS: usize = 4;
+/// cone offset, shadow tile (-1: none), how strongly it lights the fog, an
+/// area light's half height and its shape (`render::area`; 0: a plain point or
+/// spot), and its sideways direction and half width.
+pub const ROWS: usize = 5;
 
 pub struct GpuLights {
     lamps: (Buffer, ShaderView),
@@ -43,11 +45,16 @@ fn typed(device: &Device, count: usize, size: usize, format: u32) -> Result<(Buf
 /// A lamp as the shaders read it.
 pub fn rows(l: &Lamp) -> [[f32; 4]; ROWS] {
     let tile = l.shadow.map_or(-1.0, f32::from);
+    // The shape's number is 1 to 4, plus 8 when two-sided (0: none).
+    let (shape, half, right) = l.area.map_or((0.0, [0.0; 2], [0.0; 3]), |a| {
+        (a.code() + if a.two_sided { 8.0 } else { 0.0 }, a.half, [a.right.x, a.right.y, a.right.z])
+    });
     [
         [l.at.x, l.at.y, l.at.z, l.inv_range2],
         [l.dir.x, l.dir.y, l.dir.z, l.scale],
         [l.color.x, l.color.y, l.color.z, l.offset],
-        [tile, l.volume, 0.0, 0.0],
+        [tile, l.volume, half[1], shape],
+        [right[0], right[1], right[2], half[0]],
     ]
 }
 

@@ -155,7 +155,7 @@ impl D3d12Renderer {
         let tiles = self.lights.tiles();
         for (t, tile) in tiles.iter().enumerate() {
             c.light_vp[t] = flat(&tile.light_vp);
-            c.texel[t][0] = tile.texel;
+            c.texel[t][..3].copy_from_slice(&[tile.texel, tile.near, tile.far]);
             if spots.drawn[t] != tile.key {
                 spots.drawn[t].clone_from(&tile.key);
                 stale[t] = true;

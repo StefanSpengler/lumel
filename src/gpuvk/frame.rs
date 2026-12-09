@@ -417,7 +417,8 @@ fn upload_lights(
     // written to (a growing ring moves later writes into a new buffer).
     let items: &[u32] = if grid.items.is_empty() { &[0] } else { &grid.items };
     let cells = super::as_bytes(&grid.cells);
-    let bytes = [grid.lamps.len().max(1) as u64 * 64, cells.len().max(8) as u64, items.len() as u64 * 4];
+    let stride = crate::gpu::lights::ROWS * 16;
+    let bytes = [(grid.lamps.len().max(1) * stride) as u64, cells.len().max(8) as u64, items.len() as u64 * 4];
     let starts =
         [0, bytes[0].next_multiple_of(align), (bytes[0].next_multiple_of(align) + bytes[1]).next_multiple_of(align)];
     let total = (starts[2] + bytes[2]) as usize;
@@ -425,7 +426,7 @@ fn upload_lights(
         out.fill(0);
         for (l, lamp) in grid.lamps.iter().enumerate() {
             let rows = crate::gpu::lights::rows(lamp);
-            out[l * 64..l * 64 + 64].copy_from_slice(super::as_bytes(&rows));
+            out[l * stride..(l + 1) * stride].copy_from_slice(super::as_bytes(&rows));
         }
         out[starts[1] as usize..][..cells.len()].copy_from_slice(cells);
         out[starts[2] as usize..][..items.len() * 4].copy_from_slice(super::as_bytes(items));

@@ -511,13 +511,14 @@ fn upload_lights(
     // point into the new buffer.
     let items: &[u32] = if grid.items.is_empty() { &[0] } else { &grid.items };
     let cells = super::as_bytes(&grid.cells);
-    let bytes = [grid.lamps.len() as u64 * 64, cells.len() as u64, items.len() as u64 * 4];
+    let stride = crate::gpu::lights::ROWS * 16;
+    let bytes = [(grid.lamps.len() * stride) as u64, cells.len() as u64, items.len() as u64 * 4];
     let starts = [0, bytes[0].next_multiple_of(16), (bytes[0].next_multiple_of(16) + bytes[1]).next_multiple_of(16)];
     let total = (starts[2] + bytes[2]) as usize;
     let written = ring.write_with::<u8>(device, frames, total, |out| {
         for (l, lamp) in grid.lamps.iter().enumerate() {
             let rows = crate::gpu::lights::rows(lamp);
-            out[l * 64..l * 64 + 64].copy_from_slice(super::as_bytes(&rows));
+            out[l * stride..(l + 1) * stride].copy_from_slice(super::as_bytes(&rows));
         }
         out[starts[1] as usize..][..cells.len()].copy_from_slice(cells);
         out[starts[2] as usize..][..items.len() * 4].copy_from_slice(super::as_bytes(items));

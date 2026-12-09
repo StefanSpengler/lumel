@@ -9,7 +9,7 @@ use super::images::upload_buffer;
 use super::memory::Usage;
 use super::ring::Ring;
 use crate::render::ambient::SkyLight;
-use crate::render::brdf::{dfg, DFG_SIZE};
+use crate::render::ltc::gpu_cells;
 use crate::render::materials::MaterialRow;
 use crate::scene::Scene;
 use crate::sys::vulkan::*;
@@ -32,9 +32,9 @@ pub const COPY: (u64, u64) = (STAGE2_TRANSFER, ACCESS2_TRANSFER_WRITE);
 
 impl Tables {
     pub fn new(gpu: &mut Gpu) -> Result<Tables, String> {
-        let cells = &dfg().cells;
+        let cells = gpu_cells();
         let buffer = upload_buffer(gpu, as_bytes(cells), BUFFER_UNIFORM_TEXEL)?;
-        let bytes = (DFG_SIZE * DFG_SIZE * 8) as u64;
+        let bytes = (cells.len() * 8) as u64;
         let view = match gpu.device.buffer_view(buffer.handle, FORMAT_R32G32_SFLOAT, 0, bytes) {
             Ok(v) => v,
             Err(e) => {

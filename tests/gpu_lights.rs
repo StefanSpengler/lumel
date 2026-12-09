@@ -74,6 +74,38 @@ pub fn shadowed_spots(on: bool) -> Scene {
     scene
 }
 
+/// One light of every shape (a sphere, a disk, a two-sided rect, a rolled tube) over the
+/// demo's floor, and a shadowed rect spot whose penumbra the soft shadow draws.
+pub fn area_lights() -> Scene {
+    use lumel::scene::LightShape::{Disk, Rect, Sphere, Tube};
+    let mut scene = dusk();
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    let lights = [
+        (Sphere, [0.4, 0.0], at(-4.0, 1.5, 0.0), Vec3::new(1.0, 0.5, 0.3)),
+        (Disk, [0.5, 0.0], at(-1.5, 2.0, 1.0), Vec3::new(0.4, 0.8, 1.0)),
+        (Rect, [1.5, 0.8], at(1.5, 2.2, 0.5), Vec3::new(1.0, 1.0, 0.8)),
+        (Tube, [1.6, 0.08], at(4.0, 1.2, 1.0), Vec3::new(0.5, 1.0, 0.5)),
+    ];
+    for (shape, size, place, color) in lights {
+        let two_sided = shape == Rect;
+        scene.lights.push(Light {
+            color,
+            brightness: 12.0,
+            range: 7.0,
+            shape,
+            size,
+            two_sided,
+            roll: if shape == Tube { 60.0 } else { 0.0 },
+            ..Light::point(place)
+        });
+    }
+    let panel = Light::spot(at(0.5, 4.5, 2.5), Vec3::new(0.0, -1.0, -0.2));
+    let size = [2.0, 1.0];
+    let panel = Light { brightness: 60.0, range: 10.0, cone: [40.0, 55.0], shadows: true, shape: Rect, size, ..panel };
+    scene.lights.push(panel);
+    scene
+}
+
 fn check(name: &str, scene: &Scene, camera: &Camera, software: bool) {
     check_frames(name, scene, camera, software, &[TIME]);
 }
@@ -126,6 +158,9 @@ fn views(software: bool) {
     // The riding spot's tile is drawn again as object 0 spins; the others are kept.
     check_frames("shadowed spots", &shadowed_spots(true), &camera, software, &[TIME, TIME, TIME + 0.7]);
     check("shadowed spots orbit", &shadowed_spots(true), &World::Demo.orbit_camera(2.0), software);
+    // Lights with a size: the shapes' light and highlights, and a soft shadow.
+    check("area lights", &area_lights(), &camera, software);
+    check("area lights orbit", &area_lights(), &World::Demo.orbit_camera(2.0), software);
     // An orthographic camera: clusters by plain depth, every pixel looking the same way.
     let mut flat = camera;
     (flat.projection, flat.ortho_size) = (lumel::camera::Projection::Orthographic, 14.0);

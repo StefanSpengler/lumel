@@ -1,0 +1,104 @@
+# Area lights: lamps with a size and a shape, each one line away from a plain
+# point or spot (light-shape, light-size, light-two-sided, light-roll). A
+# rect panel over the stage (a spot, so it casts shadows) gives a pole and a
+# floating slab soft shadows: sharp where they touch the floor, wider as they
+# rise, and its shape shows in the highlight on the glossy floor and the balls.
+# A tube lamp lights the left side and a ball lamp the right. Without the
+# size lines every lamp here is the point or spot it was, and the picture
+# is the hard-shadowed one. The sun is off; the lamps light the room.
+lumel scene 1
+start 0 2.6 8.5 look 0 0.9 -0.5
+sun off
+ambient-color 0.7 0.8 1
+ambient-brightness 0.12
+fog-density 0
+
+object floor
+  shape box
+  at 0 -0.1 0
+  size 16 0.2 12
+  color 0.1 0.1 0.11
+  roughness 0.14
+  solid box
+
+object back wall
+  shape box
+  at 0 2.5 -5.5
+  size 16 5 0.2
+  color 0.55 0.52 0.48
+  roughness 0.8
+
+object pole
+  shape box
+  at -1.3 1.1 -0.6
+  size 0.18 2.2 0.18
+  color 0.7 0.7 0.72
+  roughness 0.5
+
+object slab
+  shape box
+  at 1.4 1.4 -0.6
+  size 1.1 0.08 1.1
+  color 0.7 0.7 0.72
+  roughness 0.5
+
+object slab leg
+  shape box
+  at 1.4 0.7 -0.6
+  size 0.1 1.4 0.1
+  color 0.7 0.7 0.72
+  roughness 0.5
+
+object ball gloss
+  shape ball
+  at -3.2 0.55 1.5
+  size 0.55
+  color 0.75 0.1 0.08
+  roughness 0.12
+
+object ball satin
+  shape ball
+  at -0.2 0.55 1.8
+  size 0.55
+  color 0.75 0.1 0.08
+  roughness 0.35
+
+object ball matte
+  shape ball
+  at 2.8 0.55 1.5
+  size 0.55
+  color 0.75 0.1 0.08
+  roughness 0.8
+
+object panel
+  at 0 3.8 -0.4
+  light spot
+  brightness 70
+  range 14
+  aim 0 -1 0
+  cone 55 70
+  light-shadows on
+  light-shape rect
+  light-size 3.2 1.4
+
+object tube
+  at -5.4 1.1 0.5
+  light point
+  light-color 0.5 0.7 1
+  brightness 14
+  range 9
+  light-shape tube
+  light-size 2.4 0.05
+  light-roll 90
+
+object bulb
+  shape ball
+  at 5 1.3 1.2
+  size 0.25
+  color 1 0.8 0.5
+  light point
+  light-color 1 0.7 0.35
+  brightness 16
+  range 9
+  light-shape sphere
+  light-size 0.25 0.25

@@ -24,7 +24,7 @@ pub const CONSTANTS_SLOT: u32 = 2;
 #[derive(Clone, Copy)]
 pub(crate) struct SpotConstants {
     pub(crate) light_vp: [[f32; 16]; MAX_SHADOWED_SPOTS],
-    /// x: a texel's width per unit of distance from the spot.
+    /// x: a texel's width per unit of distance from the spot; y, z: the view's near and far planes.
     pub(crate) texel: [[f32; 4]; MAX_SHADOWED_SPOTS],
 }
 
@@ -92,7 +92,7 @@ impl GpuSpotShadows {
         let mut stale = Vec::new();
         for (t, tile) in tiles.iter().enumerate() {
             c.light_vp[t] = flat(&tile.light_vp);
-            c.texel[t][0] = tile.texel;
+            c.texel[t][..3].copy_from_slice(&[tile.texel, tile.near, tile.far]);
             if self.drawn[t] != tile.key {
                 self.drawn[t].clone_from(&tile.key);
                 stale.push(t);

@@ -13,7 +13,7 @@ use super::images::upload_buffer;
 use super::meshes::transition;
 use super::ring::Ring;
 use crate::render::ambient::SkyLight;
-use crate::render::brdf::{dfg, DFG_SIZE};
+use crate::render::ltc::gpu_cells;
 use crate::render::materials::{MaterialRow, ROW_FLOAT4S};
 use crate::scene::Scene;
 use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
@@ -33,10 +33,10 @@ pub struct Tables {
 
 impl Tables {
     pub fn new(device: &Device, d: &mut Descriptors) -> Result<Tables, String> {
-        let cells = &dfg().cells;
+        let cells = gpu_cells();
         let buffer = upload_buffer(device, as_bytes(cells))?;
         let view = d.views.take()?;
-        device.shader_view(Some(&buffer), &SrvDesc::buffer(FORMAT_R32G32_FLOAT, 0, (DFG_SIZE * DFG_SIZE) as u32), view);
+        device.shader_view(Some(&buffer), &SrvDesc::buffer(FORMAT_R32G32_FLOAT, 0, cells.len() as u32), view);
         Ok(Tables { rows: None, dfg: (buffer, view), table: Vec::new(), sky: SkyLight::NONE })
     }
 
