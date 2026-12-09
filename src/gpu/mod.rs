@@ -612,6 +612,10 @@ impl GpuRenderer {
             let overlay = crate::render::overlay::boxes(scene, &view_proj, time, w as usize, h as usize);
             self.draw_overlay(&overlay::vertices(&overlay, w as usize, h as usize))?;
         }
+        if !scene.marks.is_empty() {
+            let marks = crate::render::overlay::marks(&scene.marks, &view_proj, w as usize, h as usize);
+            self.draw_overlay(&overlay::vertices(&marks, w as usize, h as usize))?;
+        }
         // The next pane draws into the picture post just read.
         self.ctx.ps_shader_views(0, &[None, None]);
         Ok(())

@@ -211,6 +211,8 @@ impl Host for FakeWorld {
             Ask::Quit => "quit".to_string(),
             Ask::Bind { key, action } => format!("bind {key} {action}"),
             Ask::Watch(key) => format!("watch {key}"),
+            Ask::Line { from, to, color } => format!("line {from:?} {to:?} {color:?}"),
+            Ask::Label { at, text } => format!("label {at:?} {text}"),
         };
         self.log.push(format!("> {}", line.trim_end()));
         Ok(())

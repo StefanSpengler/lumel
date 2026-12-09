@@ -1,6 +1,7 @@
 //! What a script asks of the game around the world, carried out: the
 //! [`Ask`](crate::script::host::Ask)s and [`Query`]s of `script::game_api`
-//! and `script::input_api` (`script_host.rs` hands them here). Timers and
+//! and `script::input_api` (`script_host.rs` hands them here), and the
+//! lines and labels of `script::draw_api` (into the scene's marks). Timers and
 //! tracks run as their commands (`start-timer`, `play-track`) do; keys,
 //! bindings, the score, kept values and the cursor are the world's own;
 //! sound, the UI and the other settings go to the stepper (`outside.rs`),
@@ -211,6 +212,24 @@ impl Game {
                 self.watch_key(button(key)?);
                 Ok(())
             }
+            Ask::Line { from, to, color } => {
+                self.room_for_a_mark()?;
+                let rgb = color.iter().fold(0, |rgb, c| rgb << 8 | (c.clamp(0.0, 1.0) * 255.0).round() as u32);
+                self.scene.marks.lines.push((at(from), at(to), rgb));
+                Ok(())
+            }
+            Ask::Label { at: point, text } => {
+                self.room_for_a_mark()?;
+                self.scene.marks.labels.push((at(point), text.to_string()));
+                Ok(())
+            }
+        }
+    }
+
+    fn room_for_a_mark(&self) -> Result<(), String> {
+        match self.scene.marks.has_room() {
+            true => Ok(()),
+            false => Err(format!("a step draws at most {} lines and labels", crate::scene::MAX_MARKS)),
         }
     }
 

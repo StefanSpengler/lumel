@@ -1,5 +1,6 @@
 //! The game-around-the-world built-ins (`game_api.rs`) and the key and
-//! chance ones (`input_api.rs`) against the fake world: what each asks,
+//! chance ones (`input_api.rs`) and the drawing ones (`draw_api.rs`)
+//! against the fake world: what each asks,
 //! every argument mistake at run time, what the check catches, and chance
 //! that repeats from a seed.
 
@@ -78,6 +79,27 @@ false
 }
 
 #[test]
+fn drawing_asks_for_lines_and_labels() {
+    let log = run("draw_line(vec(0, 0, 0), vec(1, 2, 3))
+draw_line(vec(0, 0, 0), vec(1, 0, 0), vec(1, 0, 0))
+draw_text(vec(0, 1, 0), \"spawn\")
+draw_box(vec(0, 0, 0), vec(2, 4, 6), vec(0, 1, 0))");
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines[0], "> line [0.0, 0.0, 0.0] [1.0, 2.0, 3.0] [1.0, 1.0, 1.0]", "white when left out");
+    assert_eq!(lines[1], "> line [0.0, 0.0, 0.0] [1.0, 0.0, 0.0] [1.0, 0.0, 0.0]");
+    assert_eq!(lines[2], "> label [0.0, 1.0, 0.0] spawn");
+    let edges = &lines[3..];
+    assert_eq!(edges.len(), 12, "a box is its 12 edges");
+    assert_eq!(edges[0], "> line [-1.0, -2.0, -3.0] [1.0, -2.0, -3.0] [0.0, 1.0, 0.0]");
+    let unique: std::collections::HashSet<&&str> = edges.iter().collect();
+    assert_eq!(unique.len(), 12, "no edge twice: {edges:?}");
+    assert_eq!(
+        edges[11], "> line [-1.0, 2.0, 3.0] [1.0, 2.0, 3.0] [0.0, 1.0, 0.0]",
+        "the last edge ends at the far corner"
+    );
+}
+
+#[test]
 fn keys_read_released_and_as_an_axis() {
     let mut w = world();
     w.held = vec!["right".into()];
@@ -113,6 +135,14 @@ fn every_wrong_value_names_the_builtin_and_what_it_takes() {
         ("function f(a) print(pick(a)) end\nf([])", "pick got an empty list"),
         ("function f(a) shuffle(a) end\nf(\"abc\")", "shuffle needs a list as value 1, got text"),
         ("function f(a) print(timer_left(a)) end\nf(nil)", "timer_left needs a text as value 1, got nil"),
+        ("function f(a) draw_line(a, vec(0, 0, 0)) end\nf(1)", "draw_line needs a vec as value 1, got number"),
+        (
+            "function f(a) draw_line(vec(0, 0, 0), vec(1, 0, 0), a) end\nf(vec(2, 0, 0))",
+            "COLOR needs each part from 0 to 1",
+        ),
+        ("function f(a) draw_box(vec(0, 0, 0), a) end\nf(vec(1, -1, 1))", "draw_box needs a SIZE of 0 or more"),
+        ("function f(a) draw_text(vec(0, 0, 0), a) end\nf(5)", "draw_text needs a text as value 2, got number"),
+        ("function f(a) draw_text(a, \"x\") end\nf(nil)", "draw_text needs a vec as value 1, got nil"),
     ] {
         let error = fails(source);
         assert!(error.contains(words), "{source}: {error}");

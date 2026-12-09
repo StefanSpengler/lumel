@@ -559,6 +559,9 @@ fn draw_view(
         if settings.boxes {
             overlay::draw_boxes(&mut Canvas::new(output, width, height), scene, &view_proj, time);
         }
+        if !scene.marks.is_empty() {
+            overlay::draw_marks(&mut Canvas::new(output, width, height), &scene.marks, &view_proj);
+        }
         ms.post += lap();
         let see_triangles = if see_through { translucent.triangles() } else { 0 };
         (geometry.len() + see_triangles, pixels_per_band.iter().sum())

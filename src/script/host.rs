@@ -148,6 +148,17 @@ pub enum Ask<'a> {
     },
     /// The script hears `key` and its default job stays (W still walks).
     Watch(&'a str),
+    /// A line from `from` to `to` in `color` (0 to 1 each), drawn over the picture for this step.
+    Line {
+        from: [f64; 3],
+        to: [f64; 3],
+        color: [f64; 3],
+    },
+    /// A label with `text` at `at`, drawn over the picture for this step.
+    Label {
+        at: [f64; 3],
+        text: &'a str,
+    },
 }
 
 /// Something a script asks about the game around the world.

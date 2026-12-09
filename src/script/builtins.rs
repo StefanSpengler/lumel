@@ -64,7 +64,8 @@ pub fn find(name: &str) -> Option<u16> {
 
 /// Every built-in: [`BUILTINS`], then the world's (`world.rs`: tags and
 /// questions), then the clips' and bones' (`clips.rs`), then the walk map's (`routes.rs`), then
-/// the game around the world's (`game_api.rs`: sound, UI, timers, settings; `input_api.rs`: keys, chance).
+/// the game around the world's (`game_api.rs`: sound, UI, timers, settings; `input_api.rs`: keys, chance;
+/// `draw_api.rs`: lines and labels to see what a script does).
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
     BUILTINS
         .iter()
@@ -73,6 +74,7 @@ pub fn all() -> impl Iterator<Item = &'static Builtin> {
         .chain(super::routes::ROUTES.iter())
         .chain(super::game_api::GAME.iter())
         .chain(super::input_api::INPUT.iter())
+        .chain(super::draw_api::DRAW.iter())
 }
 
 /// The built-in [`find`] gave.
@@ -81,13 +83,15 @@ pub fn get(id: u16) -> &'static Builtin {
     let clips = world + super::clips::CLIPS.len();
     let routes = clips + super::routes::ROUTES.len();
     let game = routes + super::game_api::GAME.len();
+    let input = game + super::input_api::INPUT.len();
     match id {
         _ if id < BUILTINS.len() => &BUILTINS[id],
         _ if id < world => &super::world::WORLD[id - BUILTINS.len()],
         _ if id < clips => &super::clips::CLIPS[id - world],
         _ if id < routes => &super::routes::ROUTES[id - clips],
         _ if id < game => &super::game_api::GAME[id - routes],
-        _ => &super::input_api::INPUT[id - game],
+        _ if id < input => &super::input_api::INPUT[id - game],
+        _ => &super::draw_api::DRAW[id - input],
     }
 }
 

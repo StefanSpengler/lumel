@@ -169,6 +169,8 @@ impl Game {
         self.steps += 1;
         self.scene.env.step = self.steps;
         self.clear_asks();
+        // Marks last one step: the scripts draw this step's anew.
+        self.scene.marks.clear();
         let mut fell = Vec::new();
         // A walking body that fell out of the world starts again.
         if player.mode == Mode::Walk && player.body().bounds().min.y < player.feel.fall_limit {

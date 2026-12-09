@@ -12,7 +12,8 @@
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
 //! after it that follows it, `dressed` materials), `rigged.rs` (models that
 //! move: their rig, an object's own copy of the meshes, posed vertices and
-//! the revisions renderers that keep meshes watch).
+//! the revisions renderers that keep meshes watch), `marks.rs` (the lines
+//! and labels scripts draw for one step, over the picture).
 //!
 //! Sun shadows follow the camera: whatever lies within `shadow_distance`
 //! of it along its view casts and gets them (`render::cascades`).
@@ -35,12 +36,14 @@
 
 mod environment;
 mod light;
+mod marks;
 mod material;
 mod model;
 mod rigged;
 
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
+pub use marks::{Marks, MAX_MARKS};
 pub use material::{
     legacy_reflect, legacy_shiny, Checker, Finish, Maps, Material, Pattern, TextureUse, DEFAULT_FINISH,
 };
@@ -407,6 +410,9 @@ pub struct Scene {
     /// The names of the layer bits in [`Object::layers`] (bit `i` is
     /// `layers[i]`), for reports; drawing reads only the bits.
     pub layers: Vec<String>,
+    /// Lines and labels scripts drew this step (`marks.rs`), over the picture.
+    /// Empty in most scenes, which then cost nothing more to draw.
+    pub marks: Marks,
 }
 
 /// The next `Scene::meshes_id` (only ever counts up; never part of a picture).
@@ -434,6 +440,7 @@ impl Default for Scene {
             lights: Vec::new(),
             particles: Vec::new(),
             layers: Vec::new(),
+            marks: Marks::default(),
         }
     }
 }

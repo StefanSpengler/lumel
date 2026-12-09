@@ -68,7 +68,8 @@
 //! `saving` holds the scene and save built-ins and their help lines;
 //! `clips` the animation built-ins (clips, bones) and theirs; `game_api`
 //! the game around the world's (sound, UI, timers, tracks, score, settings;
-//! one [`host::Ask`] or [`host::Query`] each) and `input_api` keys and chance.
+//! one [`host::Ask`] or [`host::Query`] each), `input_api` keys and chance,
+//! and `draw_api` lines and labels drawn for one step.
 //!
 //! # How to add a built-in
 //!
@@ -84,6 +85,7 @@
 pub mod builtins;
 pub mod clips;
 pub mod code;
+pub mod draw_api;
 pub mod fake;
 pub mod game_api;
 pub mod help;

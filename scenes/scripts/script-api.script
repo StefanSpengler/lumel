@@ -92,4 +92,9 @@ function on_step()
   if pressed("q") then print("q heard") end
   local dir = axis("j", "l")
   if dir != 0 then set_value("dir", dir) end
+  -- Drawing to see what the script does: the lift's box, its path and its name, each step.
+  local lift = find("lift")
+  draw_box(lift.at, lift.size, vec(1, 0.8, 0.2))
+  draw_line(vec(2, 0.5, 0), vec(2, 1.5, 0), vec(0.3, 0.8, 1))
+  draw_text(lift.at + vec(0, 0.4, 0), "lift")
 end

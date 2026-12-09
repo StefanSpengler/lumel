@@ -138,6 +138,27 @@ fn keys_named_while_running_released_watched_and_bound_while_running() {
 }
 
 #[test]
+fn marks_last_the_step_they_were_drawn_in_and_have_a_cap() {
+    let s = "function on_step()\n  if step() == 1 then\n    draw_line(vec(0, 0, 0), vec(0, 2, 0), vec(1, 0.5, 0))\n\
+             draw_box(vec(0, 1, 0), vec(1, 1, 1))\n    draw_text(vec(0, 2, 0), \"top\")\n  end\nend\n";
+    let mut game = world("marks", "", s);
+    let mut p = player();
+    run(&mut game, &mut p, &Input::default(), 1);
+    let marks = &game.scene().marks;
+    assert_eq!((marks.lines.len(), marks.labels.len()), (13, 1));
+    assert_eq!(marks.lines[0], (Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), 0xff8000), "0.5 is 128 of 255");
+    assert_eq!(marks.lines[1].2, 0xffffff, "white when left out");
+    assert_eq!(marks.labels[0], (Vec3::new(0.0, 2.0, 0.0), "top".to_string()));
+    run(&mut game, &mut p, &Input::default(), 1);
+    assert!(game.scene().marks.is_empty(), "a step that draws nothing shows nothing");
+    let s = "function on_step()\n  local i = 0\n  while i <= 10000 do draw_line(vec(0, 0, 0), vec(i, 0, 0)) i = i + 1 end\nend\n";
+    let mut game = world("marks-cap", "", s);
+    let out = run(&mut game, &mut p, &Input::default(), 1);
+    assert!(out.iter().any(|l| l.contains("a step draws at most 10000 lines and labels")), "{out:?}");
+    assert_eq!(game.scene().marks.lines.len(), crate::scene::MAX_MARKS);
+}
+
+#[test]
 fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
     let s = "function on_start()\n  show(\"map\")\n  print(shown(\"map\"), shown(\"hud\"))\n\
              set_setting(\"text_size\", 150)\n  ui(\"text-size +25\")\n  print(get_setting(\"text_size\"))\n\
