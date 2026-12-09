@@ -62,7 +62,7 @@ pub struct FrameConstants {
 pub fn fog_rows(env: &Environment, camera: &Camera, size: (usize, usize), volume: bool) -> [[f32; 4]; 5] {
     let fog = &env.fog;
     let (cols, rows, slices, samples) = crate::render::fog_volume::grid(env, size);
-    let (f, s, a) = (camera.forward(), fog.albedo * fog.light, fog.albedo);
+    let (f, s, a) = (camera.forward(), crate::render::fog::scatter(fog), fog.albedo);
     let far = if volume { fog.distance } else { 0.0 };
     [
         [f.x, f.y, f.z, far],

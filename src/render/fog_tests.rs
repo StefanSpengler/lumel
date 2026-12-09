@@ -117,11 +117,32 @@ fn a_lit_uniform_fog_lets_through_and_scatters_what_the_closed_form_says() {
     assert!((through - expect_t).abs() < 0.01, "through {through}, closed {expect_t}");
     let ray = (p - cam.position).normalize();
     let sun = env.sun_color * phase(env.fog.anisotropy, ray.dot(env.sun_dir));
-    let expect = sun * (1.0 - expect_t);
+    let expect = sun * (std::f32::consts::PI * (1.0 - expect_t)); // fog::scatter
     assert!((light - expect).length() < 0.02 * expect.length() + 1e-4, "light {light:?}, closed {expect:?}");
     // In front of the camera nothing yet; the whole way for the sky.
     let (near, t0) = v.sample(cam.position + cam.forward() * 1e-4);
     assert!(near.length() < 1e-3 && t0 > 0.999, "{near:?} {t0}");
+}
+
+#[test]
+fn the_fog_is_lit_on_the_same_scale_as_surfaces() {
+    // Surfaces send back their albedo times sun_color (an irradiance over π)
+    // and times the sky's irradiance over π times the ambient fill. A thick
+    // white fog that scatters every way alike then sends back a quarter of
+    // what a white matte surface facing the sun does (E/4π against E/π),
+    // and the sky's light it scatters is the fill a white matte surface
+    // gets, from above and below alike. Scaled otherwise, far things
+    // fade toward air too bright or too dark against what stands near.
+    let mut env = lit_env();
+    (env.fog_density, env.fog.anisotropy, env.sun_color) = (2.0, 0.0, Vec3::ONE);
+    let v = built(&env, 2);
+    let (light, through) = v.sample(camera().position + camera().forward() * 39.0);
+    assert!(through < 1e-6 && (light - Vec3::splat(0.25)).length() < 0.01, "{light:?}");
+    let sky = super::ambient::SkyLight::of(&env);
+    let fill = |n: Vec3| sky.irradiance(n) * env.ambient;
+    let want = (fill(Vec3::UP) + fill(-Vec3::UP)) * 0.5;
+    let got = super::fog::ambient(&env, &sky);
+    assert!((got - want).length() < 1e-4 * want.length(), "{got:?} against {want:?}");
 }
 
 #[test]

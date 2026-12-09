@@ -94,13 +94,22 @@ pub fn phase(g: f32, cos: f32) -> f32 {
 /// The sky's light the lit fog scatters toward the eye, per unit of what it
 /// hides: the sky's light from all around (the mean of its irradiance from
 /// above and from below, so the same whichever way one looks: fog hides
-/// ground and treetops at one distance alike) times the mirrored sky's
-/// strength and the fog's colour. The sun comes in on its own, shadowed,
+/// ground and treetops at one distance alike) times the ambient fill
+/// surfaces get and the fog's colour: the same light, on the same scale,
+/// as a white matte surface's. The sun comes in on its own, shadowed,
 /// through the volume. (The hook for bounce light: probes' irradiance can
 /// stand in for the sky's here.) The card: `fog_ambient`.
 pub fn ambient(env: &Environment, sky: &SkyLight) -> Vec3 {
     let both = sky.irradiance4(super::lanes::Vec3x4::new([Vec3::UP, -Vec3::UP, Vec3::UP, Vec3::UP]));
-    (both.lane(0) + both.lane(1)) * 0.5 * env.sky_reflect * env.fog.albedo
+    (both.lane(0) + both.lane(1)) * 0.5 * env.ambient * env.fog.albedo
+}
+
+/// What the sun's and lamps' light at a point times the phase becomes
+/// toward the eye: the fog's light and albedo, times π, since lights are
+/// given as surfaces see them (a white matte surface sends back their
+/// colour: their irradiance over π) while the phase spreads irradiance.
+pub fn scatter(fog: &Fog) -> Vec3 {
+    fog.albedo * (fog.light * std::f32::consts::PI)
 }
 
 /// The lit fog's own colour looking along unit `dir`, what it fades to
@@ -108,8 +117,7 @@ pub fn ambient(env: &Environment, sky: &SkyLight) -> Vec3 {
 /// scattered toward the eye. The volume's light comes to this over a long
 /// unshadowed stretch, so surfaces past its reach fade into the same.
 pub fn color(env: &Environment, v: &FogVolume, dir: Vec3) -> Vec3 {
-    let fog = &env.fog;
-    v.ambient + env.sun_color * (phase(fog.anisotropy, dir.dot(env.sun_dir)) * fog.light) * fog.albedo
+    v.ambient + env.sun_color * phase(env.fog.anisotropy, dir.dot(env.sun_dir)) * scatter(&env.fog)
 }
 
 /// What the fog lets through from `edge` metres along unit `dir` from the

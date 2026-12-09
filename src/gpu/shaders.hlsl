@@ -29,7 +29,7 @@ cbuffer Frame : register(b0) {
     float3 sky_reflect;    float reflect_pad;  // what mirrored sky is times
     float4 sky_light[9];   // ambient.rs's SkyLight::sh: the sky's light as harmonics (xyz)
     float3 fog_forward;    float fog_far;      // fog_volume.rs: the camera's unit forward; the volume's reach (0: none)
-    float3 fog_scatter;    float fog_g;        // fog-light times fog-albedo; fog-anisotropy
+    float3 fog_scatter;    float fog_g;        // fog.rs's scatter (fog-light times fog-albedo times π); fog-anisotropy
     float3 fog_albedo;     float fog_falloff;
     float fog_height;      float fog_noise;    float fog_noise_size;  float fog_samples;
     float fog_cols;        float fog_rows;     float fog_slices;      float fog_sky_far;  // the sky's distance: the camera's far plane
@@ -994,7 +994,7 @@ float4 fog_sample(float3 world) {
 // fog.rs's ambient: the sky's light the fog scatters, the same every way one looks.
 float3 fog_ambient() {
     float3 up = float3(0.0, 1.0, 0.0);
-    return (sky_irradiance(up) + sky_irradiance(-up)) * (0.5 * sky_reflect) * fog_albedo;
+    return (sky_irradiance(up) + sky_irradiance(-up)) * (0.5 * ambient) * fog_albedo;
 }
 
 // fog.rs's color: the lit fog's own colour looking along unit dir.

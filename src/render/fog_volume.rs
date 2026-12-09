@@ -133,7 +133,7 @@ impl FogVolume {
         let dir = d * (1.0 / len);
         let fog = &env.fog;
         let sun = env.sun_color * phase(fog.anisotropy, dir.dot(env.sun_dir));
-        let tint = fog.albedo * fog.light;
+        let tint = super::fog::scatter(fog);
         // Unlit (only uneven) it lets through what it lets through, and scatters nothing.
         let lit_by = fog.lit().then_some(lights);
         let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
