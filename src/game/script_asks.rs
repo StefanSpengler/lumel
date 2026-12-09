@@ -563,11 +563,11 @@ impl Game {
                 let answer = match q {
                     Query::Mouse => o.pointer.map_or(Value::Nil, |[x, y]| Value::Vec([x as f64, y as f64, 0.0])),
                     _ => o.ray.map_or(Value::Nil, |(from, dir)| {
-                        use crate::script::value::{Key, Map, MapData};
+                        use crate::script::value::{Key, MapData};
                         let mut data = MapData::default();
                         data.set(Key::Str("from".into()), vec_value(from)).expect("two keys fit");
                         data.set(Key::Str("dir".into()), vec_value(dir)).expect("two keys fit");
-                        Value::Map(std::rc::Rc::new(Map(std::cell::RefCell::new(data))))
+                        Value::map(data)
                     }),
                 };
                 self.around.pointer = true;

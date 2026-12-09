@@ -15,8 +15,7 @@
 
 use super::builtins::{Builtin, Ctx};
 use super::host::{ObjectId, Type};
-use super::value::{Key, Map, MapData, Value};
-use std::cell::RefCell;
+use super::value::{Key, MapData, Value};
 use std::rc::Rc;
 
 /// One question, in world units (`game::queries::Ask` says what each means).
@@ -157,7 +156,7 @@ fn hit_value(h: &Hit) -> Value {
     for (k, v) in entries {
         data.set(Key::Str(Rc::from(k)), v).expect("five keys fit");
     }
-    Value::Map(Rc::new(Map(RefCell::new(data))))
+    Value::map(data)
 }
 
 /// Asks `q` with the filter at `a[at]` and charges the budget.

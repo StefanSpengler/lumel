@@ -462,6 +462,7 @@ pub const BUILTINS: [Builtin; 60] = [
                 return Err(format!("a list can hold at most {MAX_ITEMS} items"));
             }
             items.push(a[1].clone());
+            a[0].holds(&a[1]);
             Ok(Value::Nil)
         },
     },
@@ -483,6 +484,7 @@ pub const BUILTINS: [Builtin; 60] = [
             }
             c.extra += (items.len() - at) as u64 / 8;
             items.insert(at, a[2].clone());
+            a[0].holds(&a[2]);
             Ok(Value::Nil)
         },
     },

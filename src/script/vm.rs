@@ -154,6 +154,8 @@ impl Script {
         });
         self.frames.clear();
         self.stack.clear();
+        // Between calls: lists and maps only a cycle holds are freed (`value::collect_cycles`).
+        super::value::collect_cycles_if_due();
         out
     }
 }

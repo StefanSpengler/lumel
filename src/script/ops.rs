@@ -121,7 +121,7 @@ pub fn map_literal(pairs: &[Value]) -> Result<Value, String> {
             data.set(pair[0].key()?, pair[1].clone())?;
         }
     }
-    Ok(Value::Map(Rc::new(super::value::Map(std::cell::RefCell::new(data)))))
+    Ok(Value::map(data))
 }
 
 fn nil_message(what: &str) -> String {
@@ -145,6 +145,7 @@ pub fn index(a: &Value, i: &Value) -> Result<Value, String> {
 /// `a[i] = v`. A list grows by one when `i` is one past its end; a nil
 /// value removes a map's key.
 pub fn set_index(a: &Value, i: &Value, v: Value) -> Result<(), String> {
+    a.holds(&v);
     match (a, i) {
         (Value::List(l), Value::Num(n)) => {
             let mut items = l.0.borrow_mut();

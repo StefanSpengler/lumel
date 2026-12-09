@@ -5,6 +5,8 @@
 //! index with a fixed hasher, so nothing about them depends on the run.
 //! Dropping a deeply nested list or map never recurses (`Drop` below), and
 //! printing one stops at [`PRINT_DEPTH`], so no value can overflow the stack.
+//! Lists and maps that hold each other are freed by [`collect_cycles`],
+//! which scripts run between calls when due (notes at its code).
 
 use super::host::{ObjectId, Type};
 use std::cell::RefCell;
@@ -36,7 +38,7 @@ pub enum Value {
 
 /// A list: values from position 1.
 #[derive(Debug, Default)]
-pub struct List(pub RefCell<Vec<Value>>);
+pub struct List(pub RefCell<Vec<Value>>, Noted);
 
 /// A map key: the values that can be one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -70,7 +72,12 @@ const SMALL_MAP: usize = 8;
 
 /// A map in insertion order.
 #[derive(Debug, Default)]
-pub struct Map(pub RefCell<MapData>);
+pub struct Map(pub RefCell<MapData>, Noted);
+
+/// Whether a list or map is in the notes [`collect_cycles`] reads: it is
+/// once it holds a list or map (only those can be part of a cycle).
+#[derive(Debug, Default)]
+pub struct Noted(std::cell::Cell<bool>);
 
 #[derive(Debug, Default)]
 pub struct MapData {
@@ -131,8 +138,50 @@ impl Value {
         Value::Str(Rc::from(s))
     }
 
+    /// A new list (every list and map is made here, so [`collect_cycles`] can see it).
+    #[inline]
     pub fn list(items: Vec<Value>) -> Value {
-        Value::List(Rc::new(List(RefCell::new(items))))
+        let holds = items.iter().any(Value::is_container);
+        let list = Value::List(Rc::new(List(RefCell::new(items), Noted::default())));
+        if holds {
+            list.note();
+        }
+        list
+    }
+
+    /// A new map.
+    #[inline]
+    pub fn map(data: MapData) -> Value {
+        let holds = data.entries.iter().any(|(_, v)| v.is_container());
+        let map = Value::Map(Rc::new(Map(RefCell::new(data), Noted::default())));
+        if holds {
+            map.note();
+        }
+        map
+    }
+
+    #[inline]
+    fn is_container(&self) -> bool {
+        matches!(self, Value::List(_) | Value::Map(_))
+    }
+
+    /// `item` goes into this list or map: if it is a list or map, this one
+    /// could now be part of a cycle, so [`collect_cycles`] looks at it. Every
+    /// write of a value into a list or map calls this.
+    #[inline]
+    pub fn holds(&self, item: &Value) {
+        if item.is_container() {
+            self.note();
+        }
+    }
+
+    #[cold]
+    fn note(&self) {
+        match self {
+            Value::List(l) if !l.1 .0.replace(true) => track(Tracked::List(Rc::downgrade(l))),
+            Value::Map(m) if !m.1 .0.replace(true) => track(Tracked::Map(Rc::downgrade(m))),
+            _ => {}
+        }
     }
 
     pub fn ty(&self) -> Type {
@@ -313,9 +362,262 @@ impl Drop for Map {
     }
 }
 
+// Cycles. A list holding itself (`push(l, l)`), or two holding each other,
+// keep their counts above zero after the script lets go: plain counting
+// never frees them. Only a list or map that holds a list or map can be in
+// a cycle, so one is noted the first time it does ([`Value::holds`], and
+// as it is made; a weak note: it doesn't keep one alive), and lists of
+// numbers or texts cost nothing. [`collect_cycles`] finds the noted ones
+// held only by each other, by counting (as CPython's collector does): one
+// whose count is more than the times other noted ones hold it is held from
+// outside (a script's variables, the stack, the game, a list not noted), so
+// it and all it reaches stay; the rest are only a cycle's, and are emptied,
+// which frees them. It needs no list of roots, and a missed holder only
+// keeps something alive, never frees it. Scripts run it between calls once
+// as many were noted as there were live ones ([`collect_cycles_if_due`]):
+// its cost is spread over the noting.
+
+enum Tracked {
+    List(std::rc::Weak<List>),
+    Map(std::rc::Weak<Map>),
+}
+
+impl Tracked {
+    fn value(&self) -> Option<Value> {
+        match self {
+            Tracked::List(w) => w.upgrade().map(Value::List),
+            Tracked::Map(w) => w.upgrade().map(Value::Map),
+        }
+    }
+
+    fn alive(&self) -> bool {
+        match self {
+            Tracked::List(w) => w.strong_count() > 0,
+            Tracked::Map(w) => w.strong_count() > 0,
+        }
+    }
+}
+
+/// The notes of this thread's lists and maps, when to drop the notes of
+/// freed ones, and how many were made since the last collection.
+struct Notes {
+    all: Vec<Tracked>,
+    prune_at: usize,
+    made: usize,
+    collect_at: usize,
+}
+
+/// The fewest notes kept before freed ones are dropped, and new lists before a collection.
+const FIRST_NOTES: usize = 4096;
+
+thread_local! {
+    static NOTES: RefCell<Notes> = const {
+        RefCell::new(Notes { all: Vec::new(), prune_at: FIRST_NOTES, made: 0, collect_at: FIRST_NOTES })
+    };
+}
+
+fn track(t: Tracked) {
+    NOTES.with(|n| {
+        let mut n = n.borrow_mut();
+        n.all.push(t);
+        n.made += 1;
+        // Notes of freed lists go once they double, so they never outgrow the live ones much.
+        if n.all.len() >= n.prune_at {
+            n.all.retain(Tracked::alive);
+            n.prune_at = (n.all.len() * 2).max(FIRST_NOTES);
+        }
+    });
+}
+
+/// Lists and maps alive on this thread now that hold (or held) lists or maps: the ones a cycle can be made of.
+pub fn live_lists_and_maps() -> usize {
+    NOTES.with(|n| n.borrow().all.iter().filter(|t| t.alive()).count())
+}
+
+/// [`collect_cycles`] once enough lists and maps were made since the last.
+#[inline]
+pub fn collect_cycles_if_due() {
+    let due = NOTES.with(|n| {
+        let n = n.borrow();
+        n.made >= n.collect_at
+    });
+    if due {
+        collect_cycles();
+    }
+}
+
+/// The address a list or map is known by here.
+fn address(v: &Value) -> Option<usize> {
+    match v {
+        Value::List(l) => Some(Rc::as_ptr(l) as *const () as usize),
+        Value::Map(m) => Some(Rc::as_ptr(m) as *const () as usize),
+        _ => None,
+    }
+}
+
+fn strong(v: &Value) -> usize {
+    match v {
+        Value::List(l) => Rc::strong_count(l),
+        Value::Map(m) => Rc::strong_count(m),
+        _ => 0,
+    }
+}
+
+/// Frees the lists and maps only cycles hold (see the notes above); gives how many.
+/// Safe at any point: one borrowed now is held from outside, and if any
+/// can't be read the collection stops without freeing anything.
+pub fn collect_cycles() -> usize {
+    let all: Vec<Value> = NOTES.with(|n| {
+        let mut n = n.borrow_mut();
+        n.all.retain(Tracked::alive);
+        n.made = 0;
+        n.all.iter().filter_map(Tracked::value).collect()
+    });
+    let index: HashMap<usize, usize, BuildHasherDefault<Fnv>> =
+        all.iter().enumerate().filter_map(|(i, v)| Some((address(v)?, i))).collect();
+    // Who holds whom, as edges from each to the noted lists and maps in it.
+    let (mut starts, mut edges) = (Vec::with_capacity(all.len() + 1), Vec::new());
+    for v in &all {
+        starts.push(edges.len());
+        let mut add = |item: &Value| {
+            if let Some(&j) = address(item).and_then(|a| index.get(&a)) {
+                edges.push(j);
+            }
+        };
+        match v {
+            Value::List(l) => match l.0.try_borrow() {
+                Ok(items) => items.iter().for_each(&mut add),
+                Err(_) => return 0,
+            },
+            Value::Map(m) => match m.0.try_borrow() {
+                Ok(data) => data.entries.iter().for_each(|(_, v)| add(v)),
+                Err(_) => return 0,
+            },
+            _ => {}
+        }
+    }
+    starts.push(edges.len());
+    let mut held_inside = vec![0usize; all.len()];
+    for &j in &edges {
+        held_inside[j] += 1;
+    }
+    // Held from outside: more holders than the others plus `all`'s own.
+    let mut keep: Vec<bool> = all.iter().zip(&held_inside).map(|(v, &inside)| strong(v) > inside + 1).collect();
+    let mut pending: Vec<usize> = (0..all.len()).filter(|&i| keep[i]).collect();
+    while let Some(i) = pending.pop() {
+        for &j in &edges[starts[i]..starts[i + 1]] {
+            if !keep[j] {
+                keep[j] = true;
+                pending.push(j);
+            }
+        }
+    }
+    // The rest are only a cycle's: empty them (the items are dropped after every borrow ends).
+    let mut freed = Vec::new();
+    for (v, _) in all.iter().zip(&keep).filter(|(_, &k)| !k) {
+        match v {
+            Value::List(l) => {
+                if let Ok(mut items) = l.0.try_borrow_mut() {
+                    freed.append(&mut items);
+                }
+            }
+            Value::Map(m) => {
+                if let Ok(mut data) = m.0.try_borrow_mut() {
+                    freed.extend(std::mem::take(&mut data.entries).into_iter().map(|(_, v)| v));
+                    data.index.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+    let count = keep.iter().filter(|k| !**k).count();
+    let survivors = all.len() - count;
+    drop(freed);
+    drop(all);
+    NOTES.with(|n| n.borrow_mut().collect_at = survivors.max(FIRST_NOTES));
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As the `push` built-in: the list notes what it holds.
+    fn push(list: &Value, item: Value) {
+        if let Value::List(l) = list {
+            list.holds(&item);
+            l.0.borrow_mut().push(item);
+        }
+    }
+
+    #[test]
+    fn lists_and_maps_only_cycles_hold_are_freed_and_held_ones_stay() {
+        collect_cycles();
+        let base = live_lists_and_maps();
+        // A list in itself, a list and a map in each other, and a plain list a cycle holds.
+        let a = Value::list(Vec::new());
+        push(&a, a.clone());
+        let (b, mut data) = (Value::list(Vec::new()), MapData::default());
+        data.set(Key::Str("plain".into()), Value::list(vec![Value::Num(1.0)])).unwrap();
+        data.set(Key::Str("b".into()), b.clone()).unwrap();
+        let m = Value::map(data);
+        push(&b, m.clone());
+        // A cycle a variable still holds, through a map in it.
+        let kept = Value::list(Vec::new());
+        push(&kept, kept.clone());
+        let weak = match &a {
+            Value::List(l) => Rc::downgrade(l),
+            _ => unreachable!(),
+        };
+        drop((a, b, m));
+        // (The plain list holds no list or map: it is never in the notes, and goes with the map.)
+        assert_eq!(live_lists_and_maps(), base + 4, "plain counting frees none of them");
+        assert_eq!(collect_cycles(), 3);
+        assert_eq!(live_lists_and_maps(), base + 1);
+        assert!(weak.upgrade().is_none());
+        match &kept {
+            Value::List(l) => assert_eq!(l.0.borrow().len(), 1, "a held cycle keeps its items"),
+            _ => unreachable!(),
+        }
+        // Borrowed for reading now (a script mid-loop): nothing is freed, nothing breaks.
+        let lock = Value::list(Vec::new());
+        push(&lock, lock.clone());
+        let guard = match &lock {
+            Value::List(l) => l.clone(),
+            _ => unreachable!(),
+        };
+        let reading = guard.0.borrow_mut();
+        assert_eq!(collect_cycles(), 0, "a list that can't be read stops the collection");
+        drop(reading);
+        drop((guard, lock, kept));
+        assert_eq!(collect_cycles(), 2);
+        assert_eq!(live_lists_and_maps(), base);
+    }
+
+    #[test]
+    fn ten_thousand_cycles_made_and_dropped_leave_the_count_flat() {
+        collect_cycles();
+        let base = live_lists_and_maps();
+        let mut most = 0;
+        for i in 0..10_000 {
+            let a = Value::list(Vec::new());
+            push(&a, a.clone());
+            let mut data = MapData::default();
+            data.set(Key::Str("a".into()), a.clone()).unwrap();
+            let m = Value::map(data);
+            push(&a, m);
+            drop(a);
+            if i % 100 == 99 {
+                collect_cycles_if_due();
+            }
+            most = most.max(live_lists_and_maps() - base);
+        }
+        // Collections came as they were due: never more than two rounds' worth alive.
+        assert!(most <= 2 * FIRST_NOTES + 200, "{most}");
+        collect_cycles();
+        assert_eq!(live_lists_and_maps(), base);
+        assert!(NOTES.with(|n| n.borrow().all.len()) <= 2 * FIRST_NOTES, "notes of freed lists are dropped");
+    }
 
     #[test]
     fn numbers_print_short() {
