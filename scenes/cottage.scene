@@ -7,8 +7,10 @@
 # glow, lamps inside throw their light out through each opening onto the
 # grass, and the lantern on the step is lit (cottage/lights.script turns
 # them by the sun's height). Cameras: eyes (the default view), porch (the
-# dappled front wall up close), garden (from beside the tree, into the sun)
-# and back (the cottage's shaded side against the evening sky). Everything
+# dappled front wall up close), garden (from beside the tree, into the sun),
+# shafts (from the front wall past the tree's trunk toward the low sun,
+# its shadow cut into the lit fog) and back (the cottage's shaded side
+# against the evening sky). Everything
 # is in the layer scenery, so the fixed cameras can hide the player's body
 # (which stands in default) and show only the place.
 # Models and textures: cottage/CREDITS.md.
@@ -49,6 +51,18 @@ camera garden
   mode fixed
   at -11 1.4 12
   look -2 2.6 2
+  fov 50
+  hide default
+  auto-exposure on
+  exposure-min -4
+  exposure-max 4.5
+  bloom 0.05
+  saturation 0.92
+
+camera shafts
+  mode fixed
+  at -1.6 0.8 2.9
+  look -7.4 2.6 11.2
   fov 50
   hide default
   auto-exposure on
