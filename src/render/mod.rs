@@ -107,7 +107,8 @@
 //! - `atmosphere.rs`: the physical sky's air (Rayleigh, Mie, ozone), Lut,
 //!   the transmittance and multiple-scattering tables, the march;
 //!   `sky_view.rs`: the sky-view table, PhysicalSky (haze, sun disc);
-//!   `atmosphere_tests.rs`
+//!   `aerial.rs`: aerial perspective (the air between eye and surface);
+//!   `atmosphere_tests.rs`, `aerial_tests.rs`
 //! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
 //!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
 //!   `cascades_tests.rs`
@@ -194,6 +195,9 @@
 //!   camera's view; `--view cascades` shows which zone each pixel reads.
 //! - A shape is invisible: see the `mesh` module.
 
+pub(crate) mod aerial;
+#[cfg(test)]
+mod aerial_tests;
 pub(crate) mod ambient;
 pub(crate) mod atmosphere;
 #[cfg(test)]

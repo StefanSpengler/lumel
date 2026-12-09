@@ -28,6 +28,7 @@
 //! The physical sky's harmonics are divided by [`AMBIENT_FILL`], so the
 //! default `ambient-brightness 1` lights with the sky's true light.
 
+use super::aerial::{build_aerial, AERIAL};
 use super::atmosphere::Tables;
 use super::lanes::{Vec3x4, F4};
 use super::sky;
@@ -67,6 +68,7 @@ pub struct Builds {
     pub tables: u32,
     pub ambient: u32,
     pub view: u32,
+    pub aerial: u32,
 }
 
 impl SkyLight {
@@ -76,7 +78,7 @@ impl SkyLight {
         key: [f32::NAN; 15],
         physical: None,
         unit_sh: [Vec3::ZERO; 9],
-        builds: Builds { tables: 0, ambient: 0, view: 0 },
+        builds: Builds { tables: 0, ambient: 0, view: 0, aerial: 0 },
         parked: None,
     };
 }
@@ -177,6 +179,7 @@ impl SkyLight {
             tables: tables.clone(),
             ambient: ambient.clone(),
             view: None,
+            aerial: None,
             ground_sky: kept.as_ref().map_or(Vec3::ZERO, |p| p.ground_sky),
         };
         if fresh {
@@ -191,6 +194,16 @@ impl SkyLight {
             self.unit_sh = project(PHYSICAL_GRID, haze);
         }
         let ground_sky = unit.ground_sky;
+        // The aerial table goes with the drawn view (the same inputs), and only while a scale uses it.
+        let kept_aerial = kept.as_ref().and_then(|p| p.aerial.clone());
+        let aerial = match (drawn && a.aerial_scale > 0.0, kept_aerial) {
+            (false, _) => None,
+            (true, Some(t)) => Some(t),
+            (true, None) => {
+                self.builds.aerial += 1;
+                Some(Arc::new(build_aerial(&a, &tables, sun_mu, AERIAL, threads)))
+            }
+        };
         let view = match (drawn, kept.and_then(|p| p.view)) {
             (false, _) => None,
             (true, Some(v)) => Some(v),
@@ -199,7 +212,7 @@ impl SkyLight {
                 Some(Arc::new(build_view(&a, &tables, sun_mu, VIEW, threads)))
             }
         };
-        let physical = PhysicalSky { atmosphere: a, sun_dir, sun_mu, tables, ambient, view, ground_sky };
+        let physical = PhysicalSky { atmosphere: a, sun_dir, sun_mu, tables, ambient, view, aerial, ground_sky };
         let scale = physical.scale();
         self.sh = self.unit_sh.map(|c| c * scale);
         self.physical = Some(physical);

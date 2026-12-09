@@ -187,6 +187,7 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     let reflected = sky_spec * Vec3x4::splat(env.sky_reflect) * env_f * comp;
     color = color + reflected * (occluded * (horizon * horizon)) + s.glow;
 
+    let color = super::aerial::apply4(ctx.sky, color, -v, dist);
     let fog = one - (-dist * F4::splat(env.fog_density)).map(f32::exp);
     color.lerp(sky::haze4(env, ctx.sky, -v), fog)
 }
@@ -243,6 +244,10 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     let reflected = sky_spec * env.sky_reflect * env_f * comp;
     color = color + reflected * (occluded * (horizon * horizon)) + row.glow();
 
+    let color = match &ctx.sky.physical {
+        Some(p) => super::aerial::apply(p, color, -v, dist),
+        None => color,
+    };
     let fog = 1.0 - (-dist * env.fog_density).exp();
     let haze = sky::haze4(env, ctx.sky, one(-v)).lane(0);
     color.lerp(haze, fog)

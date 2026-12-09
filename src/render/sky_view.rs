@@ -112,6 +112,8 @@ pub struct PhysicalSky {
     pub ambient: std::sync::Arc<Lut>,
     /// [`VIEW`], drawn by the CPU renderer (the card marches its own).
     pub view: Option<std::sync::Arc<Lut>>,
+    /// The aerial-perspective table (`aerial.rs`), built with `view` while `aerial-scale` is above 0.
+    pub aerial: Option<std::sync::Arc<super::aerial::Aerial>>,
     /// The ground's light from the sky per unit sun (albedo times the sky's
     /// irradiance over π), added where a view ray meets the ground.
     pub ground_sky: Vec3,

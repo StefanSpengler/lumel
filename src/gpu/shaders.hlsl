@@ -147,13 +147,15 @@ cbuffer Sky : register(b10) {
     float3 sky_rayleigh; float sky_rayleigh_height;  // per km
     float3 sky_ozone;    float sky_mie_height;       // per km
     float3 sky_albedo;   float sky_mie_g;
-    float sky_mie_scattering; float sky_mie_extinction; float sky_disc_radius; float sky_pad;
+    float sky_mie_scattering; float sky_mie_extinction; float sky_disc_radius; float sky_aerial;  // aerial: km of air per metre
     float3 sky_ground;   float sky_pad2;    // the ground's light from the sky per unit sun
 };
 Buffer<float4> sky_view : register(t70);
 Buffer<float4> sky_transmittance : register(t71);
 Buffer<float4> sky_multi : register(t72);
 RWBuffer<float4> sky_view_out : register(u2);
+Buffer<float4> sky_aerial_table : register(t73);
+RWBuffer<float4> sky_aerial_out : register(u3);
 
 static const uint SKY_VIEW_W = 128;
 static const uint SKY_VIEW_H = 73;
@@ -288,6 +290,96 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
     float c = 1.0 - 2.0 * u * u;
     float nu = cos_e * c * sin_s + mu * mu_s;
     sky_view_out[id.y * SKY_VIEW_W + id.x] = sky_march(sky_eye, mu, mu_s, nu);
+}
+
+// ---- aerial.rs: the air between the eye and a surface ----
+
+static const uint SKY_AERIAL_W = 32;
+static const uint SKY_AERIAL_H = 33;
+static const uint SKY_AERIAL_D = 32;
+static const uint SKY_AERIAL_STEPS = 2;
+static const float SKY_AERIAL_FAR = 32.0;
+
+// aerial.rs's build_aerial and column: one thread per column, its slices in a row.
+[numthreads(8, 8, 1)]
+void cs_aerial(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= SKY_AERIAL_W || id.y >= SKY_AERIAL_H) return;
+    float u = id.x * (1.0 / (SKY_AERIAL_W - 1.0)), v = id.y * (1.0 / (SKY_AERIAL_H - 1.0));
+    float mu_s = min(max(sky_mu_s, -1.0), 1.0);
+    float sin_s = sqrt(max(1.0 - mu_s * mu_s, 0.0));
+    float side = 1.0 - 2.0 * v;
+    float e = side * abs(side) * SKY_HALF_PI;
+    float mu = sin(e), cos_e = cos(e);
+    float c = 1.0 - 2.0 * u * u;
+    float nu = cos_e * c * sin_s + mu * mu_s;
+    float r = sky_eye;
+    float pr = 3.0 / (16.0 * SKY_PI) * (1.0 + nu * nu);
+    float g = sky_mie_g;
+    float k_m = 3.0 / (8.0 * SKY_PI) * (1.0 - g * g) / (2.0 + g * g);
+    float dg = max(1.0 + g * g - 2.0 * g * nu, 1e-6);
+    float pm = k_m * (1.0 + nu * nu) / (dg * sqrt(dg));
+    uint base = (id.y * SKY_AERIAL_W + id.x) * SKY_AERIAL_D;
+    sky_aerial_out[base] = float4(0.0, 0.0, 0.0, 1.0);
+    float3 light = 0.0, through = 1.0;
+    float last = SKY_AERIAL_D - 1.0, n = SKY_AERIAL_STEPS;
+    for (uint k = 1; k < SKY_AERIAL_D; k++) {
+        float a0 = (k - 1.0) / last, a1 = k / last;
+        float d0 = a0 * a0 * SKY_AERIAL_FAR, d1 = a1 * a1 * SKY_AERIAL_FAR;
+        for (uint s = 0; s < SKY_AERIAL_STEPS; s++) {
+            float t0 = d0 + (d1 - d0) * (s / n);
+            float t1 = d0 + (d1 - d0) * ((s + 1.0) / n);
+            float t = t0 + (t1 - t0) * SKY_SEGMENT;
+            float dt = t1 - t0;
+            float rt = min(max(sqrt(r * r + t * t + 2.0 * r * t * mu), sky_bottom), sky_top);
+            float mu_t = min(max((r * mu_s + t * nu) / rt, -1.0), 1.0);
+            float h = rt - sky_bottom;
+            float dr = exp(-h / sky_rayleigh_height);
+            float dm = exp(-h / sky_mie_height);
+            float ozone = max(1.0 - abs(h - 25.0) * (1.0 / 15.0), 0.0);
+            float3 rayleigh = sky_rayleigh * dr;
+            float mie = sky_mie_scattering * dm;
+            float3 ext = max(rayleigh + sky_mie_extinction * dm + sky_ozone * ozone, 1e-7);
+            float3 step_t = exp(-ext * dt);
+            float3 sun = sky_shadowed(rt, mu_t) ? 0.0 : sky_sun_through(rt, mu_t);
+            float3 multi = sky_lut(sky_multi, SKY_MULTI, SKY_MULTI, mu_t * 0.5 + 0.5, (rt - sky_bottom) / (sky_top - sky_bottom));
+            float3 source = sun * (rayleigh * pr + mie * pm) + multi * (rayleigh + mie);
+            float3 share = (1.0 - step_t) * (1.0 / ext);
+            light += through * source * share;
+            through = through * step_t;
+        }
+        sky_aerial_out[base + k] = float4(light, (through.x + through.y + through.z) * (1.0 / 3.0));
+    }
+}
+
+// Aerial::sample: the eight texels around (u, v, w) blended by hand, along the slices first.
+float4 sky_aerial_sample(float u, float v, float w) {
+    float lx = SKY_AERIAL_W - 1.0, ly = SKY_AERIAL_H - 1.0, lz = SKY_AERIAL_D - 1.0;
+    float fx = min(max(u, 0.0), 1.0) * lx;
+    float fy = min(max(v, 0.0), 1.0) * ly;
+    float fz = min(max(w, 0.0), 1.0) * lz;
+    float x0 = min(floor(fx), lx - 1.0), y0 = min(floor(fy), ly - 1.0), z0 = min(floor(fz), lz - 1.0);
+    float tx = fx - x0, ty = fy - y0, tz = fz - z0;
+    uint column = (uint)y0 * SKY_AERIAL_W + (uint)x0;
+    uint at[4] = { column, column + 1, column + SKY_AERIAL_W, column + SKY_AERIAL_W + 1 };
+    float4 q[4];
+    [unroll] for (uint i = 0; i < 4; i++) {
+        float4 a = sky_aerial_table[at[i] * SKY_AERIAL_D + (uint)z0];
+        float4 b = sky_aerial_table[at[i] * SKY_AERIAL_D + (uint)z0 + 1];
+        q[i] = a + (b - a) * tz;
+    }
+    float4 top = q[0] + (q[1] - q[0]) * tx;
+    float4 bottom = q[2] + (q[3] - q[2]) * tx;
+    return top + (bottom - top) * ty;
+}
+
+// aerial.rs's apply: a surface dist metres away along dir (eye to it), seen through the air.
+float3 aerial(float3 color, float3 dir, float dist) {
+    if (sky_physical < 0.5) return color;
+    float air = dist * sky_aerial;
+    if (air <= 0.0) return color;
+    float2 uv = sky_view_uv(dir, sun_dir);
+    float4 s = sky_aerial_sample(uv.x, uv.y, sqrt(air * (1.0 / SKY_AERIAL_FAR)));
+    return color * s.w + s.xyz * sky_scale;
 }
 
 // ---- sky.rs ----
@@ -781,6 +873,7 @@ float3 shade(float3 world, float3 normal, Material m, Surf s, float mask) {
     float3 reflected = sky_spec * sky_reflect * env_f * comp;
     color = color + reflected * (occluded * (horizon_fade * horizon_fade)) + s.glow;
 
+    color = aerial(color, -v, dist);
     float fog = 1.0 - exp(-dist * fog_density);
     return lerp(color, haze_color(-v), fog);
 }
