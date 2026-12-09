@@ -161,6 +161,10 @@
 //!   `queries.script`: tags and questions only (a spinning turret's ray finds
 //!   and retags targets, a wall hides one; a sliding sweeper counts the
 //!   tagged coins near it and names the nearest); `queries-run.txt` (pinned).
+//! - `layers.scene` with `scripts/layers.script`: one layer set for colliding,
+//!   touching and asking (glass solid to crates only, a grate that holds
+//!   crates and drops the rest, a coin with a long touch reach, a ray among
+//!   crates only); `layers-run.txt` checks each (`tests/cli.rs` pins it).
 //! - `patrol.scene` with `scripts/npc.script` and `patrol.script`: walkers
 //!   on a walk map (guards walk their posts, a hunter routes to the player
 //!   and goes round a door that closes one gap); `patrol-run.txt`

@@ -1,0 +1,20 @@
+-- The rules of scenes/layers.scene: each step a ray up the hall, from the
+-- far end towards the start, names the first thing it meets, once among
+-- every layer and once among the crates only (a question's layers
+-- filter: it sees past the glass), for scenes/layers-run.txt.
+
+set_value("first", "none")
+set_value("first_crate", "none")
+
+local function first(filter)
+  local hit = raycast(vec(0, 0.3, -10), vec(0, 0, 1), 30, filter)
+  if hit == nil then
+    return "none"
+  end
+  return hit.object.name
+end
+
+function on_step()
+  set_value("first", first({}))
+  set_value("first_crate", first({layers = ["crates"]}))
+end

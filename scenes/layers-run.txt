@@ -1,0 +1,22 @@
+# Walks layers.scene: the thrown crate stops at the glass, the grate holds
+# its crate and drops the ball, the player walks through the glass and
+# takes the coin beside its path. About 4 seconds.
+# Try: lumel play scenes/layers-run.txt --film film.png --trace trace.jsonl
+scene layers.scene
+mode walk
+wait 90
+expect on-ground
+# The glass is solid to crates: the thrown one rests against it.
+expect object crate at 0 0.3 3.4 0.05
+# The grate holds crates up and lets the ball through to the floor.
+expect object grate crate at -4 1.35 -2 0.05
+expect object grate ball at -3.4 0.3 -2.6 0.05
+# The ray up the hall meets the glass first; among crates only, the crate behind it.
+expect value first "glass"
+expect value first_crate "crate"
+# The glass is not solid to the player (in default): it walks through, and
+# the coin past the glass, 0.45 m beside its path, is taken (touch-reach 1).
+hold W 150
+expect on-ground
+expect gone coin
+expect score 1

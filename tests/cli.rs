@@ -714,6 +714,21 @@ fn the_physics_run_pushes_one_crate_and_not_the_other_and_inspect_lists_bodies()
 }
 
 #[test]
+fn the_layers_run_meets_only_what_each_mask_lets_through() {
+    for file in ["scenes/layers.scene", "scenes/scripts/layers.script"] {
+        let out = lumel(&["check", file]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "{file} checks clean");
+    }
+    let out = lumel(&["play", "scenes/layers-run.txt"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    // The player walks through the glass (solid to crates only): no `through` flag, only the
+    // camera passing inside the glass's box.
+    assert!(!stdout.contains(r#""kind":"through""#), "{stdout}");
+    assert!(stdout.contains(r#""score":1,"expects":9,"expects_failed":0"#), "{stdout}");
+}
+
+#[test]
 fn the_playground_run_opens_the_gate_takes_every_gem_and_inspect_shows_the_scripts() {
     let out = lumel(&["check", "scenes/playground.scene"]);
     assert!(
@@ -1211,7 +1226,7 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
         // An object without a light lists `light none` and none of the other light properties
         // (and likewise `particles none`); every object has a finish.
         rules.contains(
-            r#""parent":"none","tags":"none","light":"none","metallic":"0","roughness":"0.1","reflectance":"0.5","emissive":"0 0 0","emissive-brightness":"1","normal-scale":"1","occlusion-strength":"1","particles":"none"}"#
+            r#""parent":"none","tags":"none","light":"none","metallic":"0","roughness":"0.1","reflectance":"0.5","emissive":"0 0 0","emissive-brightness":"1","normal-scale":"1","occlusion-strength":"1","particles":"none","layers":"default","collides-with":"all","touched-by":"all","touch-reach":"0"}"#
         )
             && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
