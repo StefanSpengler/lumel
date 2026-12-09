@@ -410,7 +410,10 @@ impl Game {
                 Ok(())
             }
             Command::Bind(b) => {
-                self.binds.list.push((**b).clone());
+                // The same line again (a script binding every step) adds nothing.
+                if !self.binds.list.contains(b) {
+                    self.binds.list.push((**b).clone());
+                }
                 Ok(())
             }
             Command::Unbind(u) => {

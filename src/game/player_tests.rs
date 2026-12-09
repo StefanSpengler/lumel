@@ -81,6 +81,18 @@ fn a_new_eye_height_keeps_the_feet_and_sizes_the_body() {
 }
 
 #[test]
+fn the_eyes_start_at_the_start_line_whatever_the_scenes_eye_height() {
+    // As a respawn puts them: the start line is where the eyes are, not the feet plus 1.6 m.
+    let (mut game, mut player) = world("player-eye-height 1");
+    step(&mut game, &mut player, Input::default());
+    assert!(player.camera.position.y > 1.55, "not shifted down by 0.6 m: {:?}", player.camera.position);
+    for _ in 0..60 {
+        step(&mut game, &mut player, Input::default());
+    }
+    assert!((player.camera.position.y - 1.0).abs() < 0.01, "standing on the floor: {:?}", player.camera.position);
+}
+
+#[test]
 fn moves_follow_their_buttons_and_an_options_screen_can_remap_them() {
     use crate::control::bind::Button;
     let bits = |names: &[&str]| names.iter().fold(0u64, |m, n| m | Button::from_name(n).unwrap().bit());
@@ -92,6 +104,9 @@ fn moves_follow_their_buttons_and_an_options_screen_can_remap_them() {
     run(&mut game, "unbind move jump");
     assert!(game.held_moves(bits(&["space", "e"])).is_empty(), "neither the default nor the old binding");
     run(&mut game, "bind f move jump");
+    let lines = game.binds.list.len();
+    run(&mut game, "bind f move jump");
+    assert_eq!(game.binds.list.len(), lines, "the same line twice binds once");
     assert_eq!(game.held_moves(bits(&["f"])), [Key::Space]);
     run(&mut game, "unbind w");
     assert_eq!(game.held_moves(bits(&["w"])), [Key::W], "unbound, W walks again");

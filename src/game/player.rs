@@ -81,19 +81,22 @@ fn radians(degrees: f32) -> f32 {
 
 impl Game {
     /// Before the player moves in a step: hands it the scene's `player-*`
-    /// numbers (a walking body whose eye height changed keeps its feet), then
-    /// does the `set player` and `add player` commands asked for since.
+    /// numbers (a walking body whose eye height changed keeps its feet; the
+    /// first time, the eyes stay at the start line, as a respawn puts them),
+    /// then does the `set player` and `add player` commands asked for since.
     pub fn drive_player(&mut self, player: &mut Player) {
         self.player_sent = false;
         let feel = self.scene_props.feel;
         if player.feel != feel {
-            if player.mode == Mode::Walk && player.feel.eye_height != feel.eye_height {
+            let walking = player.mode == Mode::Walk && self.feel_given;
+            if walking && player.feel.eye_height != feel.eye_height {
                 let up = Vec3::new(0.0, feel.eye_height - player.feel.eye_height, 0.0);
                 player.camera.position += up;
                 player.walker.safe = player.walker.safe.map(|s| s + up);
             }
             player.feel = feel;
         }
+        self.feel_given = true;
         self.answer_player(player);
     }
 

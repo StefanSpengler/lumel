@@ -511,6 +511,8 @@ pub struct Game {
     player_sent: bool,
     /// The player went back to the start ("killed", "fell"): `respawned` goes out at the next rules.
     respawned: Option<&'static str>,
+    /// The player has had this scene's feel: a new eye height from now on keeps the feet.
+    feel_given: bool,
     /// Buttons picked for moves while it ran (`set scene key-jump e`), the
     /// player's own choice that carries to the next scene (`carry.rs`).
     keys_chosen: Vec<(crate::control::command::SceneValue, crate::control::command::Value)>,
@@ -692,6 +694,7 @@ impl Game {
             player_asks: Vec::new(),
             player_sent: false,
             respawned: None,
+            feel_given: false,
             keys_chosen: Vec::new(),
             anims,
             walkers: None,
