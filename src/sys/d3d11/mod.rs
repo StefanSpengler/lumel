@@ -96,6 +96,8 @@ pub const SRV_DIMENSION_TEXTURE2D: u32 = 4;
 pub const SRV_DIMENSION_TEXTURE2DARRAY: u32 = 5;
 /// A typed buffer written by a compute shader: the union holds (first element, element count, flags).
 pub const UAV_DIMENSION_BUFFER: u32 = 1;
+/// A 2D texture written by a compute shader: the union holds the mip slice.
+pub const UAV_DIMENSION_TEXTURE2D: u32 = 4;
 pub const DSV_DIMENSION_TEXTURE2D: u32 = 3;
 /// The union then holds (mip slice, first layer, layers).
 pub const DSV_DIMENSION_TEXTURE2DARRAY: u32 = 4;

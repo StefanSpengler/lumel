@@ -1321,10 +1321,12 @@ float3 agx(float3 c) {
 
 cbuffer Bloom : register(b7) {
     int2 bloom_origin;     uint2 bloom_size;   // the source's corner in its texture, and its size
-    float bloom_radius;    float3 bloom_pad;   // up passes: the share the wider level hands on
+    float bloom_radius;    uint2 bloom_to;     float bloom_pad;  // up passes: the share the wider level hands on; the size made
 };
 Texture2D<float4> bloom_source : register(t33);
 Texture2D<float4> bloom_glow : register(t34);  // the first level, for ps_tone
+Texture2D<float4> bloom_level : register(t36); // up passes: the level's own light
+RWTexture2D<float4> bloom_out : register(u3);  // u2 is the sky's (atmosphere.rs)
 
 float3 bloom_texel(int x, int y) {
     int2 p = clamp(int2(x, y), int2(0, 0), int2(bloom_size) - 1);
@@ -1341,13 +1343,26 @@ float3 bloom_avg4(float3 a, float3 b, float3 c, float3 d) {
 }
 
 // The 13 taps: half a [1 2 1] tent over the 2x2 averages on the new grid
-// (d) plus half the box over those half a pixel off it (e).
-float4 ps_bloom_down(float4 pos : SV_Position) : SV_Target {
-    int2 c = int2(pos.xy);
+// (d) plus half the box over those half a pixel off it (e). One group: 8x8
+// new pixels from the 20x20 fine ones around them, each read once into
+// groupshared memory (a pixel shader would read each nine times).
+groupshared float3 bloom_tile[20 * 20];
+
+[numthreads(8, 8, 1)]
+void cs_bloom_down(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    int2 base = int2(group.xy) * 16 - 2;
+    for (uint i = index; i < 400; i += 64) {
+        bloom_tile[i] = bloom_texel(base.x + (int)(i % 20), base.y + (int)(i / 20));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    int2 c = int2(group.xy) * 8 + int2(local.xy);
+    if (c.x >= (int)bloom_to.x || c.y >= (int)bloom_to.y) {
+        return;
+    }
     float3 f[6][6]; // fine pixels 2c - 2 to 2c + 3, row by row
     [unroll] for (int v = 0; v < 6; v++) {
         [unroll] for (int u = 0; u < 6; u++) {
-            f[v][u] = bloom_texel(2 * c.x - 2 + u, 2 * c.y - 2 + v);
+            f[v][u] = bloom_tile[(2 * local.y + v) * 20 + 2 * local.x + u];
         }
     }
     // Each 2x2 average adds its two columns' pairs first, as bloom.rs does.
@@ -1366,7 +1381,7 @@ float4 ps_bloom_down(float4 pos : SV_Position) : SV_Target {
     precise float3 tent = ((h[0] + h[2]) + h[1] * 2.0) * (1.0 / 16.0);
     precise float3 edge = ((e00 + e10) + (e01 + e11)) * 0.125;
     precise float3 o = tent * 0.5 + edge;
-    return float4(o, 1.0);
+    bloom_out[c] = float4(o, 1.0);
 }
 
 // bloom.rs's tap4 with UP[o]: fine pixel 2j + o reads coarse j - 2 + o to j + 1 + o.
@@ -1376,25 +1391,105 @@ float3 bloom_tap4(uint o, float3 a, float3 b, float3 c, float3 d) {
     return s;
 }
 
-// A coarse level `t` (size `size`, at its texture's corner) read at fine pixel `p`:
-// each of the four columns down first, then across.
-float3 bloom_read(Texture2D<float4> t, int2 size, int2 p) {
-    int2 first = (p >> 1) - 2 + (p & 1);
+// The up passes. A group makes 8x8 fine pixels (the last pass also the ring
+// around them), which read the 10x10 coarse ones from `base` (edges
+// repeated), each read once into groupshared memory.
+groupshared float3 bloom_coarse[10 * 10];
+groupshared float3 bloom_ring[10 * 10];
+groupshared float3 bloom_columns[10 * 10];
+
+void bloom_load_coarse(uint3 group, uint index) {
+    int2 base = int2(group.xy) * 4 - 3;
+    for (uint i = index; i < 100; i += 64) {
+        int2 at = clamp(base + int2(i % 10, i / 10), int2(0, 0), int2(bloom_size) - 1);
+        bloom_coarse[i] = bloom_source.Load(int3(at, 0)).rgb;
+    }
+}
+
+// Fine pixel `p`: up * radius + level * (1 - radius), the up read with the
+// tent from the coarse tile (each of the four columns down first, then across).
+float3 bloom_mixed(uint3 group, int2 p) {
+    int2 first = (p >> 1) - 2 + (p & 1) - (int2(group.xy) * 4 - 3);
     float3 col[4];
     [unroll] for (int i = 0; i < 4; i++) {
-        int x = clamp(first.x + i, 0, size.x - 1);
         float3 r[4];
         [unroll] for (int k = 0; k < 4; k++) {
-            r[k] = t.Load(int3(x, clamp(first.y + k, 0, size.y - 1), 0)).rgb;
+            r[k] = bloom_coarse[(first.y + k) * 10 + first.x + i];
         }
         col[i] = bloom_tap4((uint)p.y & 1, r[0], r[1], r[2], r[3]);
     }
-    return bloom_tap4((uint)p.x & 1, col[0], col[1], col[2], col[3]);
+    float3 up = bloom_tap4((uint)p.x & 1, col[0], col[1], col[2], col[3]);
+    float3 level = bloom_level.Load(int3(p, 0)).rgb;
+    precise float3 o = up * bloom_radius + level * (1.0 - bloom_radius);
+    return o;
 }
 
-// Blended SRC_ALPHA / INV_SRC_ALPHA over the level: up * radius + level * (1 - radius).
-float4 ps_bloom_up(float4 pos : SV_Position) : SV_Target {
-    return float4(bloom_read(bloom_source, int2(bloom_size), int2(pos.xy)), bloom_radius);
+[numthreads(8, 8, 1)]
+void cs_bloom_up(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    bloom_load_coarse(group, index);
+    GroupMemoryBarrierWithGroupSync();
+    int2 p = int2(group.xy) * 8 + int2(local.xy);
+    if (p.x >= (int)bloom_to.x || p.y >= (int)bloom_to.y) {
+        return;
+    }
+    bloom_out[p] = float4(bloom_mixed(group, p), 1.0);
+}
+
+// The first level's up pass, then bloom.rs's blur: [1 2 1] across each row
+// of three, then down the three rows, in sixteenths (edges repeated). Then
+// ps_tone reads it with 2x2 taps, not the tent's 4x4.
+[numthreads(8, 8, 1)]
+void cs_bloom_last(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    bloom_load_coarse(group, index);
+    GroupMemoryBarrierWithGroupSync();
+    int2 corner = int2(group.xy) * 8 - 1;
+    int2 base = int2(group.xy) * 4 - 3;
+    // Each ring row's vertical taps of every coarse column once (bloom_mixed's
+    // sums in its order, without working each column out four times).
+    for (uint i = index; i < 100; i += 64) {
+        int y = clamp(corner.y + (int)(i / 10), 0, (int)bloom_to.y - 1);
+        int first = (y >> 1) - 2 + (y & 1) - base.y;
+        uint c = i % 10;
+        bloom_columns[i] = bloom_tap4((uint)y & 1, bloom_coarse[first * 10 + c], bloom_coarse[(first + 1) * 10 + c],
+            bloom_coarse[(first + 2) * 10 + c], bloom_coarse[(first + 3) * 10 + c]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint j = index; j < 100; j += 64) {
+        int2 p = clamp(corner + int2(j % 10, j / 10), int2(0, 0), int2(bloom_to) - 1);
+        uint row = (j / 10) * 10 + (uint)((p.x >> 1) - 2 + (p.x & 1) - base.x);
+        float3 up = bloom_tap4((uint)p.x & 1, bloom_columns[row], bloom_columns[row + 1], bloom_columns[row + 2],
+            bloom_columns[row + 3]);
+        float3 level = bloom_level.Load(int3(p, 0)).rgb;
+        precise float3 o = up * bloom_radius + level * (1.0 - bloom_radius);
+        bloom_ring[j] = o;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    int2 p = int2(group.xy) * 8 + int2(local.xy);
+    if (p.x >= (int)bloom_to.x || p.y >= (int)bloom_to.y) {
+        return;
+    }
+    float3 h[3];
+    [unroll] for (int k = 0; k < 3; k++) {
+        uint row = (local.y + k) * 10 + local.x;
+        precise float3 s = (bloom_ring[row] + bloom_ring[row + 2]) + bloom_ring[row + 1] * 2.0;
+        h[k] = s;
+    }
+    precise float3 o = ((h[0] + h[2]) + h[1] * 2.0) * (1.0 / 16.0);
+    bloom_out[p] = float4(o, 1.0);
+}
+
+// The blurred first level `t` (size `size`) read at fine pixel `p`: per
+// axis a quarter and three quarters of the two nearest (the tent's 1 5 7 3
+// sixteenths once blurred), each of the two columns down first, then across.
+float3 bloom_read(Texture2D<float4> t, int2 size, int2 p) {
+    int2 a = clamp((p >> 1) - 1 + (p & 1), int2(0, 0), size - 1);
+    int2 b = clamp((p >> 1) + (p & 1), int2(0, 0), size - 1);
+    float2 near = (p & 1) != 0 ? 0.75 : 0.25;
+    float2 far = 1.0 - near;
+    precise float3 left = t.Load(int3(a.x, a.y, 0)).rgb * near.y + t.Load(int3(a.x, b.y, 0)).rgb * far.y;
+    precise float3 right = t.Load(int3(b.x, a.y, 0)).rgb * near.y + t.Load(int3(b.x, b.y, 0)).rgb * far.y;
+    precise float3 o = left * near.x + right * far.x;
+    return o;
 }
 
 // ---- grade.rs: the colour grade's table, read as Lut::read does: the same

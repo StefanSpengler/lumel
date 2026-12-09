@@ -17,8 +17,11 @@
 //!    [`UP`]; down each column first, then across), as the card's blend does
 //!    it. The weights add up to 1, so each level keeps the light it had; a
 //!    higher radius gives the wide levels more.
-//! 3. The tone pass reads the first level the same way at full size and
-//!    mixes it in: `light * (1 - bloom) + glow * bloom` (`tone`). The glow
+//! 3. The first level is blurred, [1 2 1] each way ([`blur`]), and the tone
+//!    pass reads that at full size with 2x2 taps, a quarter and three
+//!    quarters per axis ([`NEAR`]): the same tent (1 5 7 3 sixteenths) for
+//!    4 reads instead of 16, edges repeated before the blur. It mixes it
+//!    in: `light * (1 - bloom) + glow * bloom` (`tone`). The glow
 //!    holds as much light as the picture (to the edges, where reads stop at
 //!    the last pixel), so the mix moves light around and adds none.
 //!
@@ -70,6 +73,8 @@ struct Level {
 #[derive(Default)]
 pub struct Bloom {
     levels: Vec<Level>,
+    /// The first level after step 2, blurred for step 3 ([`blur`]).
+    blurred: Level,
 }
 
 impl Bloom {
@@ -103,27 +108,27 @@ impl Bloom {
             let t = threads_for(fine[k].width * fine[k].height);
             up(&coarse[0], &mut fine[k], radius, t);
         }
+        blur(&self.levels[0], &mut self.blurred, threads_for(self.levels[0].width * self.levels[0].height));
     }
 
     /// Readies `row` with row `y` of the glow at full size: step 3's read
-    /// of the first level; then [`GlowRow::quad`] gives it four pixels at a time.
+    /// of the blurred first level; then [`GlowRow::quad`] gives it four pixels at a time.
     pub fn row(&self, y: usize, row: &mut GlowRow) {
-        row.columns(&self.levels[0], y);
+        row.columns(&self.blurred, y);
     }
 
     /// Step 3's read at one full-size pixel `(x, y)`: [`GlowRow::quad`]'s
     /// sums in its order (each column down, then across), for the lens
     /// (`lens`), which reads the glow where it reads the light.
     pub fn at(&self, x: usize, y: usize) -> Vec3 {
-        let l = &self.levels[0];
+        let l = &self.blurred;
         let (first_x, wx) = taps(x);
         let (first_y, wy) = taps(y);
-        let tap = |w: &[f32; 4], v: [f32; 4]| (v[0] * w[0] + v[1] * w[1]) + (v[2] * w[2] + v[3] * w[3]);
-        let row = |t: usize| (first_y + t as isize).clamp(0, l.height as isize - 1) as usize * l.width;
-        let col = |t: usize| (first_x + t as isize).clamp(0, l.width as isize - 1) as usize;
+        let row = |t: isize| (first_y + t).clamp(0, l.height as isize - 1) as usize * l.width;
+        let col = |t: isize| (first_x + t).clamp(0, l.width as isize - 1) as usize;
         let [r, g, b] = l.px.each_ref().map(|px| {
-            let columns: [f32; 4] = std::array::from_fn(|i| tap(wy, std::array::from_fn(|t| px[row(t) + col(i)])));
-            tap(wx, columns)
+            let column = |i: isize| px[row(0) + col(i)] * wy[0] + px[row(1) + col(i)] * wy[1];
+            column(0) * wx[0] + column(1) * wx[1]
         });
         Vec3::new(r, g, b)
     }
@@ -138,22 +143,118 @@ impl Bloom {
     }
 }
 
-/// One fine row's vertical taps of a coarse level, per channel, with two
-/// columns of the edge repeated on the left and four on the right, so the
-/// horizontal taps need no clamping.
+/// One fine row's vertical taps of the blurred first level, per channel,
+/// with the edge column repeated once on the left and three times on the
+/// right, so the horizontal taps need no clamping.
 #[derive(Default)]
 pub struct GlowRow {
+    columns: Rgb<Vec<f32>>,
+}
+
+impl GlowRow {
+    /// The vertical taps of `blurred` for fine row `y`.
+    fn columns(&mut self, blurred: &Level, y: usize) {
+        let (cw, ch) = (blurred.width, blurred.height);
+        let (first, w) = taps(y);
+        let at = |t: isize| (first + t).clamp(0, ch as isize - 1) as usize * cw;
+        let (top, bottom) = (at(0), at(1));
+        let (near, far) = (F4::splat(w[0]), F4::splat(w[1]));
+        for (out, px) in self.columns.iter_mut().zip(&blurred.px) {
+            out.resize(1 + cw + 3, 0.0);
+            let (a, b) = (&px[top..top + cw], &px[bottom..bottom + cw]);
+            let dst = &mut out[1..1 + cw];
+            let quads = cw / 4 * 4;
+            for i in (0..quads).step_by(4) {
+                let load = |s: &[f32]| F4::load(s[i..i + 4].try_into().expect("four"));
+                dst[i..i + 4].copy_from_slice(&(load(a) * near + load(b) * far).to_array());
+            }
+            for i in quads..cw {
+                dst[i] = a[i] * w[0] + b[i] * w[1];
+            }
+            let (l, r) = (out[1], out[cw]);
+            out[0] = l;
+            out[1 + cw..].fill(r);
+        }
+    }
+
+    /// Fine pixels `4q` to `4q + 3` of the row: the horizontal taps (lanes
+    /// past the row's end hold something, never read out).
+    #[inline(always)]
+    pub fn quad(&self, q: usize) -> Vec3x4 {
+        // Pixel 4q + k reads blurred 2q - 1 + (k + 1) / 2 and the next; padded index = blurred + 1.
+        let [r, g, b] = self.columns.each_ref().map(|c| {
+            let s = &c[2 * q..2 * q + 4];
+            let a = F4::new([s[0], s[1], s[1], s[2]]);
+            let b = F4::new([s[1], s[2], s[2], s[3]]);
+            let w = |k: usize| F4::new([NEAR[0][k], NEAR[1][k], NEAR[0][k], NEAR[1][k]]);
+            a * w(0) + b * w(1)
+        });
+        Vec3x4 { x: r, y: g, z: b }
+    }
+}
+
+/// Step 3's taps: fine pixel `2j + o` reads blurred pixels `j - 1 + o` and
+/// `j + o` with `NEAR[o]` (the tent's 1 5 7 3 sixteenths, once blurred).
+const NEAR: [[f32; 2]; 2] = [[0.25, 0.75], [0.75, 0.25]];
+
+/// The first blurred pixel fine pixel `p` reads (before clamping), and its weights.
+#[inline(always)]
+fn taps(p: usize) -> (isize, &'static [f32; 2]) {
+    ((p >> 1) as isize - 1 + (p & 1) as isize, &NEAR[p & 1])
+}
+
+/// The first level blurred for step 3: [1 2 1] across each row of three,
+/// then down the three rows, in sixteenths, edges repeated (`cs_bloom_last`).
+fn blur(level: &Level, out: &mut Level, threads: usize) {
+    let (w, h) = (level.width, level.height);
+    (out.width, out.height) = (w, h);
+    let two = F4::splat(2.0);
+    let rows = rows_per_band(h, threads);
+    for (o, px) in out.px.iter_mut().zip(&level.px) {
+        o.resize(w * h, 0.0);
+        // Each row's sums, padded with its edge repeated, so the taps need no clamping.
+        let across = |y: usize, sums: &mut Vec<f32>| {
+            let row = &px[y * w..(y + 1) * w];
+            sums.clear();
+            sums.extend((0..w).map(|x| (row[x.saturating_sub(1)] + row[(x + 1).min(w - 1)]) + row[x] * 2.0));
+        };
+        parallel::run_each(o.chunks_mut(w * rows).enumerate().collect(), threads, |(band, o)| {
+            let mut sums = [Vec::new(), Vec::new(), Vec::new()];
+            for (i, o) in o.chunks_exact_mut(w).enumerate() {
+                let y = band * rows + i;
+                for (k, s) in sums.iter_mut().enumerate() {
+                    across((y + k).saturating_sub(1).min(h - 1), s);
+                }
+                let quads = w / 4 * 4;
+                for x in (0..quads).step_by(4) {
+                    let load = |s: &[f32]| F4::load(s[x..x + 4].try_into().expect("four"));
+                    let v = ((load(&sums[0]) + load(&sums[2])) + load(&sums[1]) * two) * F4::splat(1.0 / 16.0);
+                    o[x..x + 4].copy_from_slice(&v.to_array());
+                }
+                for x in quads..w {
+                    o[x] = ((sums[0][x] + sums[2][x]) + sums[1][x] * 2.0) * (1.0 / 16.0);
+                }
+            }
+        });
+    }
+}
+
+/// One fine row's vertical taps of a coarse level for an up pass, per
+/// channel, with two columns of the edge repeated on the left and four on
+/// the right, so the horizontal taps need no clamping.
+#[derive(Default)]
+struct TentRow {
     columns: Rgb<Vec<f32>>,
 }
 
 const LEFT: usize = 2;
 const RIGHT: usize = 4;
 
-impl GlowRow {
+impl TentRow {
     /// The vertical taps of `coarse` for fine row `y`.
     fn columns(&mut self, coarse: &Level, y: usize) {
         let (cw, ch) = (coarse.width, coarse.height);
-        let (first, w) = taps(y);
+        let (first, w) = tent_taps(y);
         let at = |t: isize| (first + t).clamp(0, ch as isize - 1) as usize * cw;
         let rows = [at(0), at(1), at(2), at(3)];
         for (out, px) in self.columns.iter_mut().zip(&coarse.px) {
@@ -174,14 +275,6 @@ impl GlowRow {
             out[..LEFT].fill(l);
             out[LEFT + cw..].fill(r);
         }
-    }
-
-    /// Fine pixels `4q` to `4q + 3` of the row: the horizontal taps (lanes
-    /// past the row's end hold something, never read out).
-    #[inline(always)]
-    pub fn quad(&self, q: usize) -> Vec3x4 {
-        let [r, g, b] = self.columns.each_ref().map(|c| horizontal(c, q));
-        Vec3x4 { x: r, y: g, z: b }
     }
 }
 
@@ -204,9 +297,9 @@ fn tap4(w: &[f32; 4], a: F4, b: F4, c: F4, d: F4) -> F4 {
     (a * F4::splat(w[0]) + b * F4::splat(w[1])) + (c * F4::splat(w[2]) + d * F4::splat(w[3]))
 }
 
-/// The first coarse pixel fine pixel `p` reads (before clamping), and its weights.
+/// The first coarse pixel fine pixel `p` reads in an up pass (before clamping), and its weights.
 #[inline(always)]
-fn taps(p: usize) -> (isize, &'static [f32; 4]) {
+fn tent_taps(p: usize) -> (isize, &'static [f32; 4]) {
     ((p >> 1) as isize - 2 + (p & 1) as isize, &UP[p & 1])
 }
 
@@ -384,7 +477,7 @@ fn up(coarse: &Level, fine: &mut Level, radius: f32, threads: usize) {
     let [pr, pg, pb] = &mut fine.px;
     let bands: Vec<_> = pr.chunks_mut(fw * rows).zip(pg.chunks_mut(fw * rows)).zip(pb.chunks_mut(fw * rows)).collect();
     parallel::run_each(bands.into_iter().enumerate().collect(), threads, |(band, ((pr, pg), pb))| {
-        let mut glow = GlowRow::default();
+        let mut glow = TentRow::default();
         let mut out = [pr, pg, pb];
         for i in 0..out[0].len() / fw {
             glow.columns(coarse, band * rows + i);
@@ -420,6 +513,24 @@ mod tests {
             out.extend((0..w).map(|x| row.quad(x / 4).lane(x % 4)));
         }
         out
+    }
+
+    #[test]
+    fn the_blurred_read_is_the_tent_away_from_the_edges() {
+        let (w, h) = (61, 37);
+        let px: Vec<Vec3> = (0..w * h).map(|i| Vec3::new(((i * 7) % 17) as f32, 0.2, 0.0)).collect();
+        let mut b = Bloom::default();
+        b.build(&halves(&px), (w, h), 0.7, 2);
+        let got = glow(&b, (w, h));
+        let mut tent = TentRow::default();
+        for y in 4..h - 4 {
+            tent.columns(&b.levels[0], y);
+            for x in 4..w - 4 {
+                let want = horizontal(&tent.columns[0], x / 4).to_array()[x % 4];
+                let g = got[y * w + x].x;
+                assert!((g - want).abs() <= 1e-5 * want.abs().max(1.0), "({x}, {y}): {g} vs the tent's {want}");
+            }
+        }
     }
 
     #[test]
