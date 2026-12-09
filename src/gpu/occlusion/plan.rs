@@ -41,20 +41,24 @@ pub fn shape((w, h): (u32, u32)) -> ((u32, u32), u32, usize) {
     }
 }
 
-/// Each dispatch building the pyramid of `targets`: its `OcclStep` constants and its groups (x, y).
-pub fn steps(targets: (u32, u32)) -> Vec<(Step, (u32, u32))> {
+/// Each dispatch building the pyramid of `targets`: its `OcclStep` constants and its
+/// groups (x, y). Made as it goes: a frame that builds the pyramid allocates nothing.
+pub fn steps(targets: (u32, u32)) -> impl Iterator<Item = (Step, (u32, u32))> {
     let (level0, levels, _) = shape(targets);
-    let (mut size, mut level, mut out) = (level0, 0, Vec::new());
-    while level < levels {
+    let (mut size, mut level) = (level0, 0);
+    std::iter::from_fn(move || {
+        if level >= levels {
+            return None;
+        }
         let count = TILE_LEVELS.min(levels - level);
         let s = Step { level, count, pad: [0; 2], level0: [level0.0, level0.1], targets: [targets.0, targets.1] };
-        out.push((s, (size.0.div_ceil(TILE), size.1.div_ceil(TILE))));
+        let groups = (size.0.div_ceil(TILE), size.1.div_ceil(TILE));
         for _ in 0..count {
             size = (size.0.div_ceil(2), size.1.div_ceil(2));
         }
         level += count;
-    }
-    out
+        Some((s, groups))
+    })
 }
 
 /// What occlusion decided and keeps between frames.
@@ -153,8 +157,7 @@ mod tests {
         // Odd sizes round up, so each texel covers all the pixels below it.
         assert_eq!(shape((5, 3)).0, (3, 2));
         // 11 levels: five, five, one, each dispatch a group per 16 x 16 of its first.
-        let s = steps((1920, 1080));
-        let firsts: Vec<_> = s.iter().map(|(s, g)| (s.level, s.count, *g)).collect();
+        let firsts: Vec<_> = steps((1920, 1080)).map(|(s, g)| (s.level, s.count, g)).collect();
         assert_eq!(firsts, [(0, 5, (60, 34)), (5, 5, (2, 2)), (10, 1, (1, 1))]);
     }
 
