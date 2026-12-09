@@ -770,12 +770,14 @@ fn check_showcase(software: bool) {
     let mut player = Player::new(camera, 0.0, false);
     let s = settings(View::Lit, false);
     let mut gpu = open(s, software);
+    // Both renderers draw the same frames in turn: bounce light's probes update a slice a frame,
+    // so a renderer's light depends on the frames it drew before.
+    let mut cpu = Renderer::with_settings(W, H, s);
     let mut pictures = Vec::new();
     for (name, seconds) in [("morning", 3.0), ("evening", 47.0), ("night", 64.0)] {
         while player.time() < seconds {
             advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
         }
-        let mut cpu = Renderer::with_settings(W, H, s);
         cpu.render(game.scene(), &camera, player.time());
         gpu.render(game.scene(), &camera, player.time()).unwrap();
         let card = gpu.pixels().unwrap();
