@@ -52,9 +52,10 @@ pub fn from_rgba(width: u32, height: u32, texels: Vec<[u8; 4]>) -> Texture {
         return Texture { mips };
     }
     let first = &mips[0];
+    let alphas: [f32; 256] = std::array::from_fn(|a| a as f32 / 255.0);
     let at = |x: usize, y: usize| {
         let t = first.texels[y * width as usize + x];
-        [table[t[0] as usize], table[t[1] as usize], table[t[2] as usize], t[3] as f32 / 255.0]
+        [table[t[0] as usize], table[t[1] as usize], table[t[2] as usize], alphas[t[3] as usize]]
     };
     let mut level = shrink(width as usize, height as usize, at);
     loop {
@@ -154,8 +155,33 @@ fn chain(
 
 /// The next level down: each texel the plain area-weighted average of what it covers.
 fn average(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
-    let (across, down) = (taps(width), taps(height));
     let total = (width * height) as f32;
+    if width % 2 == 0 && height % 2 == 0 {
+        // Even sides: a 2x2 block, one weight, the same sums in the same order.
+        let (half_w, half_h) = (width / 2, height / 2);
+        let w = (half_w as u32 * half_h as u32) as f32;
+        let mut texels = Vec::with_capacity(half_w * half_h);
+        for y in 0..half_h {
+            for x in 0..half_w {
+                let mut sum = [0.0f32; 4];
+                for (tx, ty) in [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)] {
+                    let t = at(tx, ty);
+                    for c in 0..4 {
+                        sum[c] += w * t[c];
+                    }
+                }
+                texels.push(sum.map(|s| s / total));
+            }
+        }
+        return Linear { width: half_w, height: half_h, texels };
+    }
+    average_taps(width, height, at)
+}
+
+/// [`average`] through the tap lists, for any sides.
+fn average_taps(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
+    let total = (width * height) as f32;
+    let (across, down) = (taps(width), taps(height));
     let mut texels = Vec::with_capacity(across.len() * down.len());
     for row in &down {
         for column in &across {
@@ -199,6 +225,14 @@ fn taps(n: usize) -> Vec<Vec<(usize, u32)>> {
 
 /// The next level down from a `width` x `height` level read through `at`.
 fn shrink(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
+    if width % 2 == 0 && height % 2 == 0 {
+        return shrink_halves(width, height, at);
+    }
+    shrink_taps(width, height, at)
+}
+
+/// [`shrink`] through the tap lists, for any sides.
+fn shrink_taps(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
     let (across, down) = (taps(width), taps(height));
     let total = (width * height) as f32; // the weights of one new texel add up to this
     let mut texels = Vec::with_capacity(across.len() * down.len());
@@ -223,8 +257,34 @@ fn shrink(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) ->
     Linear { width: across.len(), height: down.len(), texels }
 }
 
+/// [`shrink`] for even sides, where each new texel covers a 2x2 block with
+/// one weight: the same sums in the same order, without the tap lists.
+fn shrink_halves(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
+    let (half_w, half_h) = (width / 2, height / 2);
+    let w = (half_w as u32 * half_h as u32) as f32;
+    let total = (width * height) as f32;
+    let mut texels = Vec::with_capacity(half_w * half_h);
+    for y in 0..half_h {
+        for x in 0..half_w {
+            let (mut alpha, mut weighted, mut plain) = (0.0f32, [0.0f32; 3], [0.0f32; 3]);
+            for (tx, ty) in [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)] {
+                let t = at(tx, ty);
+                alpha += w * t[3];
+                for c in 0..3 {
+                    weighted[c] += w * t[3] * t[c];
+                    plain[c] += w * t[c];
+                }
+            }
+            let color = if alpha > 0.0 { weighted.map(|c| c / alpha) } else { plain.map(|c| c / total) };
+            texels.push([color[0], color[1], color[2], alpha / total]);
+        }
+    }
+    Linear { width: half_w, height: half_h, texels }
+}
+
 fn encode(level: &Linear) -> Mip {
-    let to_srgb = |v: f32| tables().thresholds.partition_point(|&t| t <= v) as u8;
+    let tables = tables();
+    let to_srgb = |v: f32| tables.to_srgb(v);
     let texels = level
         .texels
         .iter()
@@ -239,13 +299,40 @@ struct Tables {
     /// Linear light halfway between sRGB values k and k + 1: a value at or
     /// above `thresholds[k]` encodes to k + 1 or more.
     thresholds: [f32; 255],
+    /// For values 0 to 1 by the top 16 bits of their `f32` bits (which sort
+    /// like the values): how many thresholds are at or below the smallest
+    /// value with those bits. A value then needs at most a step or two.
+    start: Vec<u8>,
+}
+
+/// One past the last `start` entry: the top 16 bits of 1.0.
+const BUCKETS: usize = (0x3f80_0000 >> 16) + 1;
+
+impl Tables {
+    /// The nearest 8-bit sRGB value of linear light `v`: how many thresholds are at or below it.
+    fn to_srgb(&self, v: f32) -> u8 {
+        let bits = v.to_bits();
+        let bucket = (bits >> 16) as usize;
+        if bucket >= BUCKETS {
+            // Above 1, negative (including -0.0) or not a number.
+            return self.thresholds.partition_point(|&t| t <= v) as u8;
+        }
+        let mut k = self.start[bucket] as usize;
+        while k < 255 && self.thresholds[k] <= v {
+            k += 1;
+        }
+        k as u8
+    }
 }
 
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
-    TABLES.get_or_init(|| Tables {
-        linear: std::array::from_fn(|k| to_linear(k as f64 / 255.0) as f32),
-        thresholds: std::array::from_fn(|k| to_linear((k as f64 + 0.5) / 255.0) as f32),
+    TABLES.get_or_init(|| {
+        let thresholds: [f32; 255] = std::array::from_fn(|k| to_linear((k as f64 + 0.5) / 255.0) as f32);
+        let start = (0..BUCKETS)
+            .map(|b| thresholds.partition_point(|&t| t <= f32::from_bits((b as u32) << 16)) as u8)
+            .collect();
+        Tables { linear: std::array::from_fn(|k| to_linear(k as f64 / 255.0) as f32), thresholds, start }
     })
 }
 
@@ -379,6 +466,31 @@ mod tests {
     }
 
     const PINNED: u64 = 0x3647_dd96_d75c_2864;
+
+    #[test]
+    fn the_quick_paths_give_the_same_bits_as_the_tap_lists() {
+        // Even sides take a 2x2 path; it must match the general one to the bit.
+        let bits = |l: &Linear| l.texels.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+        for (w, h) in [(2, 2), (8, 6), (64, 32), (130, 2)] {
+            let p = picture(w as u32, h as u32);
+            let table = &tables().linear;
+            let at = |x: usize, y: usize| {
+                let t = p[y * w + x];
+                [table[t[0] as usize], table[t[1] as usize], table[t[2] as usize], t[3] as f32 / 255.0]
+            };
+            assert_eq!(bits(&shrink(w, h, at)), bits(&shrink_taps(w, h, at)), "{w}x{h}");
+            assert_eq!(bits(&average(w, h, at)), bits(&average_taps(w, h, at)), "{w}x{h}");
+        }
+        // The sRGB encoding by buckets counts the thresholds exactly as a search does.
+        let t = tables();
+        let search = |v: f32| t.thresholds.partition_point(|&th| th <= v) as u8;
+        let mut values: Vec<f32> = t.thresholds.iter().flat_map(|&th| [th, th.next_down(), th.next_up()]).collect();
+        values.extend((0..=200_000u32).map(|i| i as f32 / 200_000.0));
+        values.extend([0.0, -0.0, -1.0, 1.0, 1.5, f32::NAN, f32::INFINITY, f32::MIN_POSITIVE, 1e-30]);
+        for v in values {
+            assert_eq!(t.to_srgb(v), search(v), "{v:e}");
+        }
+    }
 
     #[test]
     fn data_mips_are_plain_averages_of_the_bytes() {

@@ -49,6 +49,12 @@ fn showcase_load_time() {
             }
         }),
     );
+    let rgba = lumel::png::decode_rgba(&files[0].1).unwrap();
+    let (w, h) = (rgba.width as u32, rgba.height as u32);
+    for kind in [Kind::Color, Kind::Data, Kind::Normal] {
+        let what = format!("mips of one {w}x{h} as {kind:?}");
+        report(&what, median_ms(|| drop(lumel::texture::import::from_rgba_as(kind, w, h, rgba.pixels.clone()))));
+    }
     let obj = std::fs::read_to_string("scenes/showcase/urn.obj").unwrap();
     report("urn.obj", median_ms(|| drop(lumel::mesh::Mesh::from_obj(&obj).unwrap())));
     report(
