@@ -89,6 +89,10 @@ fn states_and_live_values_change_any_line() {
     assert_eq!(laid[b].rect[2] - laid[b].rect[0], 150);
     let laid = layout(&ui, &state, (1920, 1080), &values(&[("w", "oops")]));
     assert!(laid[b].rect[2] - laid[b].rect[0] != 150, "a value that doesn't read does nothing");
+    // Looks are kept between layouts only while the values they read stay the same.
+    assert_eq!(layout(&ui, &state, (1920, 1080), &v)[b].rect[2] - laid[b].rect[0], 150, "the value again");
+    assert!(!now(&state, &values(&[("pick", "0")]))[card].clone().unwrap().selected, "a changed value");
+    assert!(now(&UiState::start(&ui), &v)[card].clone().unwrap().color == Some([0.1, 0.1, 0.1, 1.0]), "states");
     // A UI without these lines changes nothing at all.
     let plain = super::super::Ui::build(&[("p.ui".into(), parse("lumel ui 1\nscreen s\n  shown\n").0)]);
     assert!(nodes(&plain, &UiState::start(&plain), &none).iter().all(Option::is_none));

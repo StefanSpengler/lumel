@@ -147,7 +147,10 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
     };
     // Each node as it is now (states, live values, transitions): `None` for the unchanged.
     let over = super::live::nodes(ui, state, values);
-    let nodes: Vec<&Node> = over.iter().zip(&ui.nodes).map(|(o, n)| o.as_ref().unwrap_or(n)).collect();
+    let nodes: Vec<&Node> = over.iter().zip(&ui.nodes).map(|(o, n)| o.as_deref().unwrap_or(n)).collect();
+    // Each node's natural size for the room last asked (a parent asks for its children's, then
+    // places each, which asks for theirs: without this the deepest are sized once per ancestor).
+    let sized = vec![std::cell::Cell::new(None); nodes.len()];
     for (s, &root) in ui.screens.iter().enumerate() {
         // As it is now: a live `anchor` line moves the screen.
         let screen = nodes[root];
@@ -159,7 +162,7 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         };
         let f = follows * state.ui_scale as f32 / 100.0;
         let text_scale = state.text_size as f32 / 100.0;
-        let pass = Pass { ui, nodes: &nodes, f, picture_width: w, text_scale, values, state };
+        let pass = Pass { ui, nodes: &nodes, f, picture_width: w, text_scale, values, state, sized: &sized };
         let canvas = (w / f, h / f);
         let (mut bw, mut bh) = pass.natural(root, None);
         let [pw, ph] = nodes[root].percent;
@@ -186,7 +189,7 @@ pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -
         }
     }
     for (laid, node) in out.iter_mut().zip(over) {
-        laid.node = node.map(std::sync::Arc::new);
+        laid.node = node;
     }
     out
 }
@@ -251,6 +254,8 @@ struct Pass<'a> {
     text_scale: f32,
     values: &'a Values,
     state: &'a UiState,
+    /// Natural sizes already worked out: (the room, as bits, and the size), per node.
+    sized: &'a [std::cell::Cell<Option<(Option<u32>, (f32, f32))>>],
 }
 
 impl Pass<'_> {
@@ -302,6 +307,18 @@ impl Pass<'_> {
     /// Width and height `i` wants, in 1920x1080 pixels; `room`: the width it
     /// can have, if its parent knows (a column's inside), for wrapping text.
     fn natural(&self, i: usize, room: Option<f32>) -> (f32, f32) {
+        let key = room.map(f32::to_bits);
+        if let Some((k, size)) = self.sized[i].get() {
+            if k == key {
+                return size;
+            }
+        }
+        let size = self.natural_now(i, room);
+        self.sized[i].set(Some((key, size)));
+        size
+    }
+
+    fn natural_now(&self, i: usize, room: Option<f32>) -> (f32, f32) {
         let node = &self.nodes[i];
         let [t, r, b, l] = node.padding;
         let room = node.width.or(room);

@@ -38,6 +38,7 @@ use super::props::{bad, Bad};
 use super::state::UiState;
 use super::{Action, Prop};
 use crate::control::object_value::Ease;
+use std::sync::{Arc, Mutex};
 
 /// A state an element can be in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,22 +371,91 @@ fn bits(ui: &Ui, state: &UiState, i: usize, base: &Node) -> u8 {
 }
 
 /// Node `i` with its live lines filled in, then the lines of the states in `bits`.
-fn with_states(ui: &Ui, i: usize, bits: u8, values: &Values) -> Node {
-    let mut node = live_only(ui, i, values);
-    for (s, p) in &ui.nodes[i].when {
-        if bits & s.bit() != 0 {
-            apply(&mut node, p, values);
+fn with_states(ui: &Ui, i: usize, bits: u8, values: &Values) -> Arc<Node> {
+    let lines = || ui.nodes[i].when.iter().filter(|(s, _)| bits & s.bit() != 0).map(|(_, p)| p);
+    let key = format!("{bits}\u{1f}{}", filled(lines(), values));
+    let base = live_only(ui, i, values);
+    let mut made = ui.looks.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(Some(m)) = made.get(i) {
+        if Arc::ptr_eq(&m.base, &base) && m.shown.as_ref().is_some_and(|s| s.0 == key) {
+            return m.shown.as_ref().unwrap().1.clone();
+        }
+    }
+    let mut node = (*base).clone();
+    for p in lines() {
+        apply(&mut node, p, values);
+    }
+    let node = Arc::new(node);
+    if let Some(Some(m)) = made.get_mut(i) {
+        if Arc::ptr_eq(&m.base, &base) {
+            m.shown = Some((key, node.clone()));
         }
     }
     node
 }
 
-fn live_only(ui: &Ui, i: usize, values: &Values) -> Node {
+/// Node `i` with its live lines filled in.
+fn live_only(ui: &Ui, i: usize, values: &Values) -> Arc<Node> {
+    let key = filled(ui.nodes[i].live.iter(), values);
+    let mut made = ui.looks.0.lock().unwrap_or_else(|e| e.into_inner());
+    if made.len() != ui.nodes.len() {
+        *made = vec![None; ui.nodes.len()];
+    }
+    if let Some(m) = made[i].as_ref().filter(|m| m.key == key) {
+        return m.base.clone();
+    }
     let mut node = ui.nodes[i].clone();
     for p in &ui.nodes[i].live {
         apply(&mut node, p, values);
     }
-    node
+    let base = Arc::new(node);
+    made[i] = Some(Made { key, base: base.clone(), shown: None });
+    base
+}
+
+/// The values the live lines among `lines` read now, in order: a line's look is a
+/// matter of these alone, so equal texts mean the same look.
+fn filled<'a>(lines: impl Iterator<Item = &'a Prop>, values: &Values) -> String {
+    let mut out = String::new();
+    for p in lines {
+        if let Prop::Live(_, args) = p {
+            for a in args {
+                if let Some(name) = a.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+                    // A missing value reads differently from any text (`\u{0}` is in no value).
+                    out.push_str(values.text(name).unwrap_or("\u{0}"));
+                }
+                out.push('\u{1f}');
+            }
+        }
+    }
+    out
+}
+
+/// One moving node as last worked out: the values its live lines read, the node
+/// with them, and the same with its states' lines (the values those read, too).
+#[derive(Clone)]
+struct Made {
+    key: String,
+    base: Arc<Node>,
+    shown: Option<(String, Arc<Node>)>,
+}
+
+/// Each node's look as last worked out, so the UI laid out several times a frame
+/// reads and applies its live lines only when the values they read change. Each
+/// [`Ui`] has its own; a copy starts empty.
+#[derive(Default)]
+pub struct Looks(Mutex<Vec<Option<Made>>>);
+
+impl Clone for Looks {
+    fn clone(&self) -> Looks {
+        Looks::default()
+    }
+}
+
+impl std::fmt::Debug for Looks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Looks")
+    }
 }
 
 /// The state bits of every moving node now (0 for the others).
@@ -403,7 +473,7 @@ pub const PLACEHOLDER: f32 = 0.6;
 
 /// Every node as it is now, `None` for one that is exactly as written (most:
 /// a UI without these lines costs nothing more).
-pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
+pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Arc<Node>>> {
     // A repeat's rows past the end of its list don't show, nor does anything inside a hidden
     // element or a screen not shown: their lines aren't worked out (layout never reaches them).
     let mut unused = vec![false; ui.nodes.len()];
@@ -418,19 +488,19 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Node>> {
                 return None;
             }
             let now = node_now(ui, state, i, values);
-            hidden[i] = now.as_ref().unwrap_or(node).hidden;
+            hidden[i] = now.as_deref().unwrap_or(node).hidden;
             now
         })
         .collect()
 }
 
 /// Node `i` with its states, live values and field text, if any of them change it.
-fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Node> {
+fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Arc<Node>> {
     let node = &ui.nodes[i];
     let mut now = moves(node).then(|| shown(ui, state, i, values));
     if node.edit.is_some() {
         // A field shows its value, or what is being typed into it.
-        let mut field = now.unwrap_or_else(|| node.clone());
+        let mut field = now.map_or_else(|| node.clone(), |n| (*n).clone());
         let text = super::field::shown_text(ui, state, i, values);
         let editing = state.fields.iter().any(|(n, _)| *n == i);
         if text.is_empty() && !editing && field.label.is_some() {
@@ -443,14 +513,14 @@ fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Node>
         } else {
             field.label = Some(text);
         }
-        now = Some(field);
+        now = Some(Arc::new(field));
     }
     now
 }
 
 /// Node `i` as it shows now: blending from its blend's frozen look to the
 /// states it blends to, or in its states.
-fn shown(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Node {
+fn shown(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Arc<Node> {
     let blend = ui.nodes[i].transition.and_then(|(seconds, ease)| {
         let b = state.blends.iter().find(|b| b.node == i)?;
         let total = (seconds * crate::control::STEPS_PER_SECOND as f32).round().max(1.0);
@@ -458,7 +528,7 @@ fn shown(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Node {
         Some((b, ease.apply(u)))
     });
     match blend {
-        Some((b, t)) if t < 1.0 => mix(&b.from.0, &with_states(ui, i, b.to, values), t),
+        Some((b, t)) if t < 1.0 => Arc::new(mix(&b.from.0, &with_states(ui, i, b.to, values), t)),
         Some((b, _)) => with_states(ui, i, b.to, values),
         None => with_states(ui, i, bits(ui, state, i, &live_only(ui, i, values)), values),
     }
@@ -493,10 +563,11 @@ pub fn step_blends(ui: &Ui, state: &mut UiState, values: &Values) {
             continue;
         }
         // Where it shows now (none yet: already in its states, nothing to blend).
-        let from = Frozen(Box::new(match at {
+        let from: Arc<Node> = match at {
             Some(_) => shown(ui, state, i, values),
             None => with_states(ui, i, bits[i], values),
-        }));
+        };
+        let from = Frozen(Box::new((*from).clone()));
         let blend = Blend { node: i, from, to: bits[i], start: state.steps };
         match at {
             Some(k) => state.blends[k] = blend,

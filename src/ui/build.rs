@@ -35,6 +35,8 @@ pub struct Ui {
     pub blocks: super::text_adapter::Blocks,
     /// Every image of the files and every icon drawn, packed in one texture (`images.rs`).
     pub images: super::images::Images,
+    /// Each moving element's look as last worked out (`live.rs`).
+    pub looks: super::live::Looks,
 }
 
 /// One element, its looks resolved.
