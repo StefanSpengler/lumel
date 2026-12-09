@@ -30,10 +30,12 @@ pub const HEAVY: usize = 200_000;
 
 /// Models read while one scene is loaded and checked, so the checks (models,
 /// clips, the walk check's build) read each file once. Shared by clones of
-/// the [`SceneFileTextures`] holding it, and emptied when the load's checks
-/// are done (`read_all`), so no model stays in memory twice.
+/// the [`SceneFileTextures`] holding it. It holds models only between
+/// [`Models::open`] and [`Models::clear`] (`read_all` around its checks);
+/// any other time (a game's build, a rebuild after a model file changed)
+/// every read goes to the file, so nothing stale or doubled is ever kept.
 #[derive(Clone, Default)]
-pub struct Models(Arc<Mutex<HashMap<PathBuf, Read>>>);
+pub struct Models(Arc<Mutex<Option<HashMap<PathBuf, Read>>>>);
 
 /// One model file as read.
 #[derive(Clone)]
@@ -61,18 +63,26 @@ impl Models {
     }
 
     fn get(&self, file: &Path, read: impl FnOnce() -> Read) -> Read {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(file.to_path_buf()).or_insert_with(read).clone()
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match held.as_mut() {
+            Some(map) => map.entry(file.to_path_buf()).or_insert_with(read).clone(),
+            None => read(),
+        }
     }
 
-    /// Forgets every model read (the load is done).
+    /// Starts holding what is read (a load's checks begin).
+    pub(super) fn open(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(HashMap::new());
+    }
+
+    /// Forgets every model read and stops holding any (the load's checks are done).
     pub(super) fn clear(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// How many model files are held.
     pub fn len(&self) -> usize {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, HashMap::len)
     }
 
     /// Whether none is held.
@@ -252,6 +262,7 @@ mod tests {
         std::fs::write(&glb, crate::gltf::tests::textured_cube().glb()).unwrap();
         std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
         let models = super::Models::default();
+        models.open();
         let (first, mesh) = (models.gltf(&glb).unwrap(), models.obj(&obj).unwrap());
         // Gone from the disk, they are still read from the first time.
         std::fs::remove_file(&glb).unwrap();
@@ -263,9 +274,15 @@ mod tests {
         // A whole load leaves nothing held.
         std::fs::write(&glb, crate::gltf::tests::textured_cube().glb()).unwrap();
         std::fs::write(dir.join("s.scene"), "lumel scene 1\nobject ship\n  shape model ship.glb\n").unwrap();
-        let (_, problems, images) = super::super::read_with_images(dir.join("s.scene").to_str().unwrap()).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let (scene_file, problems, images) =
+            super::super::read_with_images(dir.join("s.scene").to_str().unwrap()).unwrap();
         assert!(problems.iter().all(|p| !p.error), "{problems:?}");
         assert!(images.models.is_empty(), "no model stays in memory after the load");
+        // A build after the load reads the file as it is now (a model changed on disk) and keeps nothing.
+        std::fs::write(&glb, b"not a model").unwrap();
+        let built = scene_file.build_objects_with(&dir, &images);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(built.is_err(), "the changed file was read, not a kept copy");
+        assert!(images.models.is_empty());
     }
 }

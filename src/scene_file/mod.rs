@@ -1064,6 +1064,7 @@ fn read_all(path: &str) -> Result<(SceneFile, SceneFile, Vec<Problem>, SceneFile
     let mut images = SceneFileTextures::default();
     if !problems.iter().any(|p| p.error) {
         images = SceneFileTextures::load(&scene_file, dir);
+        images.models.open();
         problems.extend(textures::problems(&scene_file, &images));
         for ui in scene_file.ui.iter().filter(|u| !crate::assets::is_file(dir.join(&u.value))) {
             problems.push(Problem {

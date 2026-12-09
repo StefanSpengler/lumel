@@ -169,6 +169,28 @@ impl SceneFileTextures {
     }
 }
 
+/// Pixels imported at once at most (unless one image alone has more).
+const MOST_PIXELS_AT_ONCE: usize = 1 << 25;
+
+/// How many images import at once when the largest has `largest` pixels:
+/// an import holds about 30 bytes a pixel at its peak (file bytes, texels,
+/// level 0 in linear light), so as many as keep that near 1 GB, at least one,
+/// at most one per core.
+pub(super) fn at_once(largest: usize) -> usize {
+    (MOST_PIXELS_AT_ONCE / largest.max(1)).clamp(1, crate::render::parallel::default_threads())
+}
+
+/// The pixel count a PNG's header claims (0 if it isn't one): only to plan how many import at once.
+pub(super) fn pixels(bytes: &[u8]) -> usize {
+    match bytes.get(16..24) {
+        Some(h) if bytes.starts_with(b"\x89PNG") => {
+            let side = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize;
+            side(&h[..4]).min(4096) * side(&h[4..]).min(4096)
+        }
+        _ => 0,
+    }
+}
+
 /// Looks at every image's file (see [`SceneFileImage::read`]) on this
 /// thread, then imports the changed ones on all cores at once (an image's
 /// texture never depends on which thread made it). Whether any texture changed.
@@ -178,7 +200,7 @@ fn look_all(images: &mut [SceneFileImage], dir: &Path) -> bool {
         .enumerate()
         .filter_map(|(i, image)| image.read(dir).map(|(bytes, retried)| (i, image.kind, bytes, retried)))
         .collect();
-    let threads = crate::render::parallel::default_threads();
+    let threads = at_once(jobs.iter().map(|j| pixels(&j.2)).max().unwrap_or(0));
     let done = crate::render::parallel::run_each(jobs, threads, |(i, kind, bytes, retried)| {
         let imported = import_as(kind, &bytes);
         (i, bytes, retried, imported)

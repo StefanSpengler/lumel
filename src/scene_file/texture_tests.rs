@@ -42,6 +42,16 @@ fn image(color: [u8; 4]) -> Vec<u8> {
 }
 
 #[test]
+fn imports_at_once_are_planned_from_the_headers() {
+    // Big images import fewer at a time, so the memory they hold at once stays near 1 GB.
+    assert_eq!(textures::pixels(&encode_rgba(30, 7, &[[0; 4]; 210])), 210);
+    assert_eq!(textures::pixels(b"not a png at all, just bytes"), 0);
+    assert_eq!(textures::at_once(4096 * 4096), 2);
+    assert_eq!(textures::at_once(0), crate::render::parallel::default_threads());
+    assert!(textures::at_once(2048 * 2048) <= 8);
+}
+
+#[test]
 fn texture_and_tile_read_and_save_in_their_place() {
     let text =
         "lumel scene 1\n\nobject wall\n  tile 2 0.5  # twice across\n  roughness 0.55\n  texture bricks/red wall.png\n  \
