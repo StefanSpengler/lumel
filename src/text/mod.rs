@@ -28,7 +28,8 @@
 //!   the font lacks draws glyph 0 if it has an outline, else `MISSING` (a
 //!   hollow box).
 //! - **Draw**: [`Glyphs`] (keep one; every (font, px) atlas, each glyph baked
-//!   once) and a list of `TextDraw { layout, x, y, color: 0xRRGGBB, alpha }`,
+//!   once; call `next_frame` once a frame, as UI frames do, so sizes no longer
+//!   drawn are let go) and a list of `TextDraw { layout, x, y, color: 0xRRGGBB, alpha }`,
 //!   drawn in order over the finished picture (after post and boxes):
 //!   `Renderer::draw_text(&mut glyphs, &items)` (CPU, after `render`) or
 //!   `GpuRenderer::draw_text(&mut glyphs, &items)?` (after `render` or
@@ -70,7 +71,7 @@ mod atlas;
 mod draw;
 pub mod shape;
 
-pub use atlas::{Atlas, Entry, Glyphs, MOST_ATLASES, MOST_TOTAL_BYTES};
+pub use atlas::{Atlas, Entry, Glyphs, KEEP_FRAMES, MOST_ATLASES, MOST_TOTAL_BYTES};
 pub(crate) use draw::clip;
 pub use draw::{draw, quads, Quad, TextDraw};
 pub use shape::MISSING;

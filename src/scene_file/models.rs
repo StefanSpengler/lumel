@@ -31,7 +31,7 @@ pub const HEAVY: usize = 200_000;
 /// Models read while one scene is loaded and checked, so the checks (models,
 /// clips, the walk check's build) read each file once. Shared by clones of
 /// the [`SceneFileTextures`] holding it. It holds models only between
-/// [`Models::open`] and [`Models::clear`] (`read_all` around its checks);
+/// `Models::open` and `Models::clear` (`read_all` around its checks);
 /// any other time (a game's build, a rebuild after a model file changed)
 /// every read goes to the file, so nothing stale or doubled is ever kept.
 #[derive(Clone, Default)]

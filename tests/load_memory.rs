@@ -126,3 +126,42 @@ fn ever_new_strings_and_sizes_hold_bounded_memory() {
     println!("2200 text sizes drawn: {} atlases kept, {} KB of coverage", glyphs.atlases.len(), glyphs.bytes() / 1024);
     assert!(glyphs.atlases.len() <= text::MOST_ATLASES + 1);
 }
+
+#[test]
+fn a_window_resized_every_frame_keeps_only_the_sizes_it_still_draws() {
+    use lumel::ui::{self, Ui, UiState, Values};
+    let ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
+    let mut state = UiState::start(&ui);
+    for s in 0..ui.screens.len() {
+        state.show(&ui, s);
+    }
+    let values = Values { score: 3, steps: 600, fps: 60, ..Values::default() };
+    let mut glyphs = Glyphs::default();
+    // Each frame at a new window size, so every text at a new pixel size (one
+    // that doesn't trend bigger: bigger text may rightly take a taller atlas).
+    let frame = |i: usize, glyphs: &mut Glyphs| {
+        let size = (640 + i * 37 % 97, 360 + i * 53 % 89);
+        let frame = ui::frame(&ui, &state, &ui::layout(&ui, &state, size, &values));
+        let mut pixels = vec![0u32; size.0 * size.1];
+        ui::draw_frame(&frame, &mut pixels, size.0, size.1, glyphs);
+    };
+    // Kept atlases and layouts reach their steady count by frame 16; a hash
+    // table grows once more by frame 30. Then nothing may grow.
+    flat("ui at a new window size each frame", (30, 200), 256, |i| frame(i, &mut glyphs));
+    let after_resizing = glyphs.atlases.len();
+    // The window stops changing: soon only its own sizes are kept.
+    for _ in 0..=text::KEEP_FRAMES {
+        frame(60, &mut glyphs);
+    }
+    let (still, layouts) = (glyphs.atlases.len(), ui.blocks.held());
+    let mut alone = Glyphs::default();
+    let fresh = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
+    ui::layout(&fresh, &state, (640, 360), &values);
+    println!(
+        "atlases: {after_resizing} while resizing, {still} once still; layouts {layouts} once still (one frame: {})",
+        fresh.blocks.held()
+    );
+    frame(60, &mut alone);
+    assert_eq!(still, alone.atlases.len(), "atlases at sizes no longer drawn are let go");
+    assert_eq!(layouts, fresh.blocks.held(), "layouts at sizes no longer laid out are let go");
+}

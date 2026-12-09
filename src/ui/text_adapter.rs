@@ -129,17 +129,28 @@ pub fn measure(blocks: &Blocks, font: Option<&Font>, px: f32, text: &str) -> (i3
 
 /// The texts laid out for one (font id, pixel size bits, look), by text: a
 /// text is looked up as a `&str`, so a hit makes no `String`.
-type Texts = HashMap<(u64, u32, LookKey), HashMap<Box<str>, (Arc<Layout>, Ink)>>;
+type Texts = HashMap<(u64, u32, LookKey), Group>;
+
+#[derive(Default)]
+struct Group {
+    /// The last layout pass that looked in it.
+    pass: u64,
+    texts: HashMap<Box<str>, (Arc<Layout>, Ink)>,
+}
 
 /// Two generations of layouts: a miss in `now` that `before` has moves
 /// over; when `now` holds [`Blocks::MOST`] it becomes `before` (the older
 /// one is dropped). Texts still shown each frame survive, ones gone stale
 /// (an old `{time}`) are dropped, and it never holds more than twice MOST.
+/// A (font, size, look) no layout pass looked up for
+/// [`crate::text::KEEP_FRAMES`] passes goes whole (a window being resized
+/// makes a new size every frame).
 #[derive(Default)]
 struct Generations {
     now: Texts,
     now_count: usize,
     before: Texts,
+    passes: u64,
 }
 
 /// Laid-out text by font (its id: the file's bytes), pixel size (its bits),
@@ -160,11 +171,14 @@ impl Blocks {
 
     fn get(&self, key: (u64, u32, &str, LookKey), make: impl FnOnce() -> Layout) -> (Arc<Layout>, Ink) {
         let mut cache = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        let outer = (key.0, key.1, key.3);
-        if let Some(found) = cache.now.get(&outer).and_then(|t| t.get(key.2)) {
-            return found.clone();
+        let (outer, pass) = ((key.0, key.1, key.3), cache.passes);
+        if let Some(group) = cache.now.get_mut(&outer) {
+            group.pass = pass;
+            if let Some(found) = group.texts.get(key.2) {
+                return found.clone();
+            }
         }
-        let kept = cache.before.get_mut(&outer).and_then(|t| t.remove(key.2));
+        let kept = cache.before.get_mut(&outer).and_then(|g| g.texts.remove(key.2));
         let value = kept.unwrap_or_else(|| {
             self.made.fetch_add(1, Ordering::Relaxed);
             let layout = make();
@@ -176,13 +190,39 @@ impl Blocks {
             cache.now_count = 0;
         }
         cache.now_count += 1;
-        cache.now.entry(outer).or_default().insert(key.2.into(), value.clone());
+        let group = cache.now.entry(outer).or_default();
+        group.pass = pass;
+        group.texts.insert(key.2.into(), value.clone());
         value
+    }
+
+    /// Starts a layout pass (`ui::layout`): drops the (font, size, look)
+    /// groups no pass looked up in the last [`crate::text::KEEP_FRAMES`].
+    pub fn next_pass(&self) {
+        let mut cache = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        cache.passes += 1;
+        let passes = cache.passes;
+        let keep = |g: &Group| g.pass + crate::text::KEEP_FRAMES >= passes;
+        let mut gone = 0;
+        cache.now.retain(|_, g| {
+            if !keep(g) {
+                gone += g.texts.len();
+            }
+            keep(g)
+        });
+        cache.now_count -= gone;
+        cache.before.retain(|_, g| keep(g));
     }
 
     /// How many layouts were made (not found) so far.
     pub fn made(&self) -> u64 {
         self.made.load(Ordering::Relaxed)
+    }
+
+    /// How many layouts it holds now.
+    pub fn held(&self) -> usize {
+        let g = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        [&g.now, &g.before].iter().flat_map(|t| t.values()).map(|g| g.texts.len()).sum()
     }
 }
 
@@ -195,7 +235,7 @@ impl Clone for Blocks {
 
 impl std::fmt::Debug for Blocks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Blocks({} made)", self.made())
+        write!(f, "Blocks({} made, {} held)", self.made(), self.held())
     }
 }
 
@@ -289,10 +329,7 @@ mod tests {
         block(&b, Some(&f), 32.0, "Score: 2");
         block(&b, None, 32.0, "Score: 1");
         assert_eq!(b.made(), 4, "another size, text or font is another layout");
-        let count = |b: &Blocks| {
-            let g = b.map.lock().unwrap();
-            [&g.now, &g.before].iter().flat_map(|t| t.values()).map(HashMap::len).sum::<usize>()
-        };
+        let count = Blocks::held;
         for i in 0..Blocks::MOST * 5 + 5 {
             block(&b, Some(&f), 10.0, &i.to_string());
             // A text shown every frame among ever-new ones is never laid out again.
@@ -300,6 +337,16 @@ mod tests {
         }
         assert!(count(&b) <= 2 * Blocks::MOST, "it never grows past twice MOST: {}", count(&b));
         assert_eq!(b.made(), 4 + Blocks::MOST as u64 * 5 + 5, "the text in use stayed");
+        // Layout passes at a new size each: only the sizes still looked up stay.
+        let made = b.made();
+        for pass in 0..100 {
+            b.next_pass();
+            block(&b, Some(&f), 32.0, "Score: 1");
+            block(&b, Some(&f), 40.0 + pass as f32, "Menu");
+        }
+        assert_eq!(b.made(), made + 100, "the size in use is never laid out again");
+        let keep = crate::text::KEEP_FRAMES as usize + 1;
+        assert_eq!(count(&b), 1 + keep, "the steady text and the last sizes' texts: {}", count(&b));
     }
 
     #[test]

@@ -134,6 +134,7 @@ pub fn first_row(scrolled: f32, row: f32) -> usize {
 }
 
 pub fn layout(ui: &Ui, state: &UiState, size: (usize, usize), values: &Values) -> Vec<Laid> {
+    ui.blocks.next_pass();
     let mut out = vec![Laid::default(); ui.nodes.len()];
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     // `{tip}` and its place, when the files have `tip` lines (`tips.rs`).

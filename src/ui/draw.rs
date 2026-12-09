@@ -216,6 +216,7 @@ pub fn on_picture(r: [i32; 4], width: usize, height: usize) -> [i32; 4] {
 /// [`paint`], text by [`crate::text::draw()`], glyphs baked once into
 /// `glyphs`, shapes by [`paint_shapes`], groups by saving and restoring.
 pub fn draw_frame(frame: &Frame, pixels: &mut [u32], width: usize, height: usize, glyphs: &mut Glyphs) {
+    glyphs.next_frame();
     let mut saved: Vec<([i32; 4], Vec<u32>)> = Vec::new();
     // Cut to the picture; an image's texel maps lose the same columns and rows.
     let on = |s: &Shape| {

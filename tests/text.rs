@@ -198,6 +198,15 @@ mod gpu {
             }
         }
         assert!(glyphs.atlases.len() <= text::MOST_ATLASES + 1, "{}", glyphs.atlases.len());
+        // Counted frames (as every UI frame counts them) at one size: the
+        // cache and the card soon keep that size's atlas alone.
+        let l = text::layout(&font, 18.0, "Score 42", None, Align::Left);
+        for _ in 0..=text::KEEP_FRAMES {
+            glyphs.next_frame();
+            gpu.show_pixels(&backdrop(), W, H).unwrap();
+            gpu.draw_text(&mut glyphs, &[TextDraw::new(&l, 5, 5, 0xffffff)]).unwrap();
+        }
+        assert_eq!((glyphs.atlases.len(), gpu.text_atlases()), (1, 1));
     }
 
     #[test]

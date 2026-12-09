@@ -42,6 +42,8 @@ pub struct Atlas {
     shelf_height: u32,
     /// The last draw ([`Glyphs`]' count) that used it.
     used: u64,
+    /// The last frame ([`Glyphs::next_frame`]'s count) that used it.
+    frame: u64,
     /// A glyph didn't fit since it was last emptied.
     full: bool,
 }
@@ -76,6 +78,7 @@ impl Atlas {
             shelf_y: 0,
             shelf_height: 0,
             used: 0,
+            frame: 0,
             full: false,
         }
     }
@@ -193,13 +196,22 @@ fn missing_box(font: &Font, scale: f32) -> Outline {
 /// filled it. One atlas holds at most 4096 x 16384 bytes. The caps count
 /// draws, not frames (a UI draws each text part on its own): a frame that
 /// shows more than [`MOST_ATLASES`] font sizes bakes some again every frame,
-/// slower but the same pixels.
+/// slower but the same pixels. Where frames are counted
+/// ([`Glyphs::next_frame`], as every UI frame does), an atlas no draw used
+/// for [`KEEP_FRAMES`] frames is dropped too: a window resized every frame
+/// keeps only the sizes it still draws.
 #[derive(Clone, Debug, Default)]
 pub struct Glyphs {
     pub atlases: Vec<Atlas>,
     /// Draws started so far.
     draws: u64,
+    /// Frames started so far.
+    frames: u64,
 }
+
+/// Frames an atlas is kept without being drawn (a quarter second at 60
+/// frames a second); text shown again after that is baked again.
+pub const KEEP_FRAMES: u64 = 15;
 
 /// Most atlases kept between draws (a game's fonts times its text sizes
 /// rarely pass a dozen; an animated size makes a new one each frame).
@@ -216,7 +228,16 @@ impl Glyphs {
             self.atlases.len() - 1
         });
         self.atlases[i].used = self.draws;
+        self.atlases[i].frame = self.frames;
         i
+    }
+
+    /// Starts a frame, before its first draw: drops the atlases no draw used
+    /// in the last [`KEEP_FRAMES`] frames.
+    pub fn next_frame(&mut self) {
+        self.frames += 1;
+        let frames = self.frames;
+        self.atlases.retain(|a| a.frame + KEEP_FRAMES >= frames);
     }
 
     /// Bytes all atlases hold.
@@ -237,7 +258,7 @@ impl Glyphs {
     pub(super) fn empty_full(&mut self) -> bool {
         let mut any = false;
         for a in self.atlases.iter_mut().filter(|a| a.full && a.used == self.draws) {
-            *a = Atlas { used: self.draws, ..Atlas::new(&a.font, a.px) };
+            *a = Atlas { used: self.draws, frame: self.frames, ..Atlas::new(&a.font, a.px) };
             any = true;
         }
         any
