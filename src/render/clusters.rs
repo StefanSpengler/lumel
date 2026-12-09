@@ -25,10 +25,11 @@
 //! reports lights left out ([`LightGrid::left_out`], [`LightGrid::full`]).
 
 use super::lights::{shine, Lamp};
+use super::shading::Spec;
 use super::spot_shadows::SpotShadows;
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3, Vec4};
-use crate::scene::{Material, MAX_CLUSTER_LIGHTS, MAX_VIEW_LIGHTS};
+use crate::scene::{MAX_CLUSTER_LIGHTS, MAX_VIEW_LIGHTS};
 
 pub const TILES_X: usize = 16;
 pub const TILES_Y: usize = 9;
@@ -208,10 +209,10 @@ impl LightGrid {
     /// Everything the lights of `world`'s cluster add there, in their order
     /// ([`shine`]): the light for the diffuse part and the highlight.
     /// `spots` has the shadowed spots' tiles.
-    pub fn shade(&self, world: Vec3, n: Vec3, v: Vec3, mat: &Material, spots: &SpotShadows) -> (Vec3, Vec3) {
+    pub fn shade(&self, world: Vec3, n: Vec3, v: Vec3, spec: &Spec, spots: &SpotShadows) -> (Vec3, Vec3) {
         let (mut light, mut highlight) = (Vec3::ZERO, Vec3::ZERO);
         for &i in self.lights_at(world) {
-            if let Some((l, h)) = shine(&self.lamps[i as usize], world, n, v, mat, spots) {
+            if let Some((l, h)) = shine(&self.lamps[i as usize], world, n, v, spec, spots) {
                 (light, highlight) = (light + l, highlight + h);
             }
         }

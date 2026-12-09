@@ -73,7 +73,9 @@ pub fn script_name(p: ObjectValue) -> &'static str {
         ObjectValue::LightColor => "light_color",
         ObjectValue::LightShadows => "light_shadows",
         ObjectValue::ShadowOpacity => "shadow_opacity",
-        p => crate::control::object_value::particle_script_name(p).unwrap_or(p.name()),
+        p => crate::control::object_value::particle_script_name(p)
+            .or_else(|| crate::control::object_value::material_script_name(p))
+            .unwrap_or(p.name()),
     }
 }
 
@@ -189,7 +191,9 @@ mod tests {
         }
         assert_eq!(property_of("see-through"), Some(ObjectValue::SeeThrough));
         assert_eq!(property_of("AT"), None, "exact case, as the check says");
-        assert_eq!(script_type(ObjectValue::Shiny), Type::List);
+        assert_eq!(script_type(ObjectValue::Cone), Type::List);
+        assert_eq!(script_type(ObjectValue::Emissive), Type::Vec);
+        assert_eq!(property_of("emissive_brightness"), Some(ObjectValue::EmissiveBrightness));
         assert_eq!(script_type(ObjectValue::Velocity), Type::Vec);
         assert_eq!(script_type(ObjectValue::Asleep), Type::Bool);
         for p in SceneValue::ALL {

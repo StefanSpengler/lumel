@@ -85,6 +85,8 @@ impl Renderer {
                 geometry: &mut self.geometry,
                 shadow,
                 settings: self.settings,
+                sky: &self.sky,
+                rows: &self.rows,
                 lamps: &self.lamps,
                 grid: &mut self.grid,
                 spots: &self.spots,

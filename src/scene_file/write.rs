@@ -382,7 +382,7 @@ pub fn property_text(p: &Property) -> String {
         Property::Body => return keyword.into(),
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
         Property::On(rule) => rule.to_string(),
-        Property::Script(path) => path.clone(),
+        Property::Script(path) | Property::Map { path, .. } => path.clone(),
         Property::Light { prop, value } | Property::Look { prop, value } | Property::Particle { prop, value } => {
             prop.text(value)
         }

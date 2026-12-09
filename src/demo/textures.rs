@@ -6,7 +6,7 @@
 
 use super::{build_stress, hash};
 use crate::math::Vec3;
-use crate::scene::{Material, Scene};
+use crate::scene::Scene;
 use crate::texture::{Mip, Texture};
 use std::sync::Arc;
 
@@ -21,7 +21,8 @@ pub fn build_textured(objects: usize) -> Scene {
         let image = hash(i as u32, 9) % 4;
         let tile = if image == 1 { [2.0, 2.0] } else { [1.0, 1.0] };
         let tint = o.material.color * 0.4 + Vec3::splat(0.6);
-        o.material = Material { color: tint, ..o.material }.textured(image, tile);
+        o.material.color = tint;
+        o.material = o.material.clone().textured(image, tile);
     }
     s
 }

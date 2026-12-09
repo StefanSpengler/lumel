@@ -132,8 +132,10 @@ fn shapes_from_objects() {
     let ball_mesh = scene.add_mesh(Mesh::uv_sphere(1.0, 10, 20));
     let grid_mesh = scene.add_mesh(Mesh::grid(8.0, 4));
     let white = Material::matte(Vec3::ONE);
-    let crate_ =
-        crate::scene::Object::new(box_mesh, white).at(1.0, 2.0, 3.0).scaled(2.0, 4.0, 6.0).rotated(0.0, 0.5, 0.0);
+    let crate_ = crate::scene::Object::new(box_mesh, white.clone())
+        .at(1.0, 2.0, 3.0)
+        .scaled(2.0, 4.0, 6.0)
+        .rotated(0.0, 0.5, 0.0);
     let Shape::Box(o) = Shape::of(&crate_, scene.mesh(box_mesh).bounds().unwrap(), CollideAs::Box, 0.0) else {
         panic!()
     };
@@ -145,11 +147,11 @@ fn shapes_from_objects() {
     let shape_box = Shape::Box(o).bounds();
     assert!(close((drawn.min - shape_box.min).length(), 0.0, 1e-5));
     assert!(close((drawn.max - shape_box.max).length(), 0.0, 1e-5));
-    let ball = crate::scene::Object::new(ball_mesh, white).at(0.0, 1.0, 0.0).scaled(0.5, 0.5, 0.5);
+    let ball = crate::scene::Object::new(ball_mesh, white.clone()).at(0.0, 1.0, 0.0).scaled(0.5, 0.5, 0.5);
     let shape = Shape::of(&ball, scene.mesh(ball_mesh).bounds().unwrap(), CollideAs::Sphere, 0.0);
     let Shape::Sphere { center, radius } = shape else { panic!() };
     assert!(close(radius, 0.5, 1e-6) && close((center - Vec3::UP).length(), 0.0, 1e-6));
-    let floor = crate::scene::Object::new(grid_mesh, white);
+    let floor = crate::scene::Object::new(grid_mesh, white.clone());
     let Shape::Rect(o) = Shape::of(&floor, scene.mesh(grid_mesh).bounds().unwrap(), CollideAs::Rect, 0.0) else {
         panic!()
     };

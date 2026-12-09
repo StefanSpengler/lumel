@@ -182,7 +182,7 @@ mod tests {
             "set object door at 0 4.5 -2 1.5 in-out",
             "set object self color 1 0.5 0 0.25 out",
             "set object lamp #1 visible off",
-            "set object door shiny 2 40 0.5 in",
+            "set object door emissive 1 0.5 0 0.5 in",
             "add object lift at 0 0.25 0",
             "add object other turn 0 -15 0",
             "spawn lantern",

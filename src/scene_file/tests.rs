@@ -15,7 +15,7 @@ start 0 3.2 9.5 0 -13          # camera X Y Z, yaw and pitch in degrees
 object floor
   checker 0.5 0.48 0.45 0.11 0.12 0.14 2
   shape grid 120 48
-  reflect 0.02
+  roughness 0.7
   shadow off
 
 object coin 1
@@ -24,7 +24,8 @@ object coin 1
   at 2 1 0
   size 0.5
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   collectible
 
 object door
@@ -325,14 +326,18 @@ fn a_scene_file_builds_its_scene_and_cameras() {
         object c\n  shape ball 4 8\n\
         object m\n  shape model models/tri.obj\n";
     let (scene_file, problems) = parse(text);
-    assert_eq!(problems, []);
+    let kinds: Vec<_> = problems.iter().map(|p| (p.line, p.kind, p.error)).collect();
+    assert_eq!(kinds, [(7, "old_finish_line", false)], "the old shiny line still loads, with a warning");
     let scene = scene_file.build(&dir).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     let names: Vec<_> = scene.objects.iter().map(|o| &*o.name).collect();
     assert_eq!(names, ["a", "b", "c", "m"], "an object without a shape isn't drawn");
     assert_eq!(scene.meshes().len(), 3, "the two boxes share a mesh");
     let (a, b) = (&scene.objects[0], &scene.objects[1]);
-    assert_eq!((a.rotation.y, a.material.specular, a.material.shininess), (90f32.to_radians(), 2.0, 30.0));
+    let finish = a.material.finish();
+    assert_eq!(a.rotation.y, 90f32.to_radians());
+    assert_eq!((finish.roughness, finish.reflectance), crate::scene::legacy_shiny(2.0, 30.0), "the old line, mapped");
+    assert_eq!(finish.roughness, 0.5, "(2 / (30 + 2))^(1/4)");
     assert_eq!(a.material.checker_pattern().map(|c| c.tile), Some(0.5));
     assert_eq!(
         (b.position, b.scale, b.casts_shadow, b.material.color),

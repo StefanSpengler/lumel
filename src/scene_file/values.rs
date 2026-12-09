@@ -41,8 +41,9 @@ fn usage(keyword: &str) -> &'static str {
         "checker" => "checker R G B R G B TILE",
         "texture" => "texture FILE.png",
         "tile" => "tile N or tile U V (repeats, above 0)",
-        "shiny" => "shiny STRENGTH POWER",
-        "reflect" => "reflect AMOUNT (0 to 1)",
+        "shiny" => "shiny STRENGTH POWER (old: roughness and reflectance replace it)",
+        "reflect" => "reflect AMOUNT (0 to 1; old: reflectance or metallic replace it)",
+        "normal-map" | "occlusion-map" | "metal-rough-map" | "emissive-map" => "normal-map FILE.png",
         "shadow" => "shadow on or shadow off",
         "spin" => "spin X Y Z (radians a second)",
         "mover" => "mover X Y Z SECONDS, or mover X Y Z SECONDS waiting",
@@ -284,6 +285,18 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
                 (Some(action), false) => Property::Trigger { action, target: name.join(" ") },
                 _ => return Err(wrong(keyword)),
             }
+        }
+        k if super::MapKind::from_keyword(k).is_some() => {
+            let path = args.join(" ");
+            if path.is_empty() || !path.to_ascii_lowercase().ends_with(".png") {
+                return Err(bad("syntax", format!("{k} needs a .png file"), format!("write it as {k} FILE.png")));
+            }
+            Property::Map { kind: super::MapKind::from_keyword(k).expect("a map keyword"), path }
+        }
+        // `metallic`, `roughness`, `emissive`...: read and checked by the property table.
+        k if crate::control::command::ObjectValue::from_name(k).is_some_and(|p| p.is_material()) => {
+            let prop = crate::control::command::ObjectValue::from_name(k).expect("a material property");
+            Property::Look { prop, value: prop.read(args)? }
         }
         "opacity" | "shadow-opacity" | "order" => {
             let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a look property");

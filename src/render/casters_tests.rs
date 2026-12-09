@@ -21,9 +21,9 @@ fn world() -> Scene {
     for k in 0..900 {
         let (x, z) = ((k % 30) as f32 * 11.0 - 160.0, (k / 30) as f32 * 11.0 - 160.0);
         let height = 4.0 + (k * 7 % 13) as f32 * 3.0;
-        scene.add(Object::new(cube, white).at(x, height * 0.5, z).scaled(1.2, height, 1.2));
+        scene.add(Object::new(cube, white.clone()).at(x, height * 0.5, z).scaled(1.2, height, 1.2));
         let lift = 3.0 + (k * 5 % 11) as f32 * 2.0;
-        let mut o = Object::new(cube, white).at(x + 4.0, lift, z + 5.5).scaled(2.5, 0.6, 1.5);
+        let mut o = Object::new(cube, white.clone()).at(x + 4.0, lift, z + 5.5).scaled(2.5, 0.6, 1.5);
         if k % 4 == 0 {
             o = o.spinning(0.0, 1.3, 0.4);
         }

@@ -41,7 +41,9 @@ mod rigged;
 
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
-pub use material::{Checker, Material, Pattern, TextureUse};
+pub use material::{
+    legacy_reflect, legacy_shiny, Checker, Finish, Maps, Material, Pattern, TextureUse, DEFAULT_FINISH,
+};
 pub use model::dressed;
 pub use rigged::Rigged;
 
@@ -543,8 +545,8 @@ mod tests {
         let (unused, a, b) =
             (scene.add_mesh(Mesh::cube(1.0)), scene.add_mesh(Mesh::cube(2.0)), scene.add_mesh(Mesh::cube(3.0)));
         let (plain, image) = (Material::matte(Vec3::ONE), Material::matte(Vec3::ONE).textured(0, [1.0, 1.0]));
-        for (mesh, material) in [(b, image), (a, plain), (b, plain), (a, image), (b, image), (a, plain)] {
-            scene.objects.push(Object::new(mesh, material));
+        for (mesh, material) in [(b, &image), (a, &plain), (b, &plain), (a, &image), (b, &image), (a, &plain)] {
+            scene.objects.push(Object::new(mesh, material.clone()));
         }
         let _ = unused;
         assert_eq!(scene.draw_order(), [2, 0, 4, 1, 5, 3]);

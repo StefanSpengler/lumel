@@ -184,10 +184,13 @@ fn object_of(o: &SceneFileObject, mesh: MeshId) -> Object {
             Some((a, b, tile)) => Material::checker(a, b, tile),
             None => Material::matte(color.unwrap_or(default)),
         };
+    // The old `shiny` line, mapped onto roughness and reflectance (`scene::legacy_shiny`); the
+    // finish lines below come after it, so a file writing both gets its own numbers.
     if let Some((strength, power)) =
         o.get(|p| if let Property::Shiny { strength, power } = p { Some((*strength, *power)) } else { None })
     {
-        (material.specular, material.shininess) = (strength, power);
+        let (roughness, reflectance) = crate::scene::legacy_shiny(strength, power);
+        material = material.with(|f| (f.roughness, f.reflectance) = (roughness, reflectance));
     }
     if let Some(r) = o.get(|p| if let Property::Reflect(r) = p { Some(*r) } else { None }) {
         material = material.reflective(r);
@@ -216,7 +219,7 @@ fn object_of(o: &SceneFileObject, mesh: MeshId) -> Object {
     if o.get(|p| if let Property::Shadow(on) = p { Some(*on) } else { None }) == Some(false) {
         object = object.no_shadow();
     }
-    // Opacity, shadow-opacity and order: as the property table sets them.
+    // Opacity, shadow-opacity, order and the finish lines: as the property table sets them.
     for p in &o.properties {
         if let Property::Look { prop, value } = &p.value {
             if let crate::game::props::Setter::Object(set) = crate::game::props::row(*prop).set {

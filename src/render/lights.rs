@@ -9,12 +9,14 @@
 //! multiplies that by `saturate(cos * scale + offset)^2`, a squared ramp
 //! from its outer cone (0) to its inner cone (1). Only add, multiply,
 //! divide and a square root in the loop, so the two renderers agree.
-//! Diffuse light is `color * light * n·l` and the highlight uses the
-//! material's shiny numbers, as the sun does.
+//! Diffuse light is `color * light * n·l` and the highlight is the
+//! surface model's (`brdf`), as the sun's.
 
+use super::brdf::{d_ggx_pi, schlick_weight, v_smith};
+use super::shading::Spec;
 use super::spot_shadows::SpotShadows;
 use crate::math::{Vec3, Vec4};
-use crate::scene::{LightKind, Material, Scene};
+use crate::scene::{LightKind, Scene};
 
 /// One light where it is this frame, ready to shade with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,10 +107,11 @@ pub fn spot(cos: f32, scale: f32, offset: f32) -> f32 {
 }
 
 /// What `lamp` adds at `world` (unit normal `n`, unit `v` towards the eye):
-/// the light for the diffuse part (multiplied by the surface's color) and
-/// the highlight. `None` when it adds nothing (out of range, facing away,
+/// the light for the diffuse part (multiplied by the surface's diffuse
+/// color) and the highlight (before energy compensation, which the caller
+/// applies). `None` when it adds nothing (out of range, facing away,
 /// outside the cone or in its shadow), so the caller adds nothing.
-pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, mat: &Material, spots: &SpotShadows) -> Option<(Vec3, Vec3)> {
+pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, spec: &Spec, spots: &SpotShadows) -> Option<(Vec3, Vec3)> {
     let to = lamp.at - world;
     let d2 = to.dot(to);
     if d2 * lamp.inv_range2 >= 1.0 {
@@ -131,17 +134,22 @@ pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, mat: &Material, spots: 
     if k <= 0.0 {
         return None;
     }
-    let light = lamp.color * k;
-    let half = (l + v).normalize();
-    let highlight = light * (n.dot(half).max(0.0).powf(mat.shininess) * mat.specular);
-    Some((light * n_dot_l, highlight))
+    // The surface model (`brdf`), as the sun's in `shading::shade4`.
+    let lit = lamp.color * (k * n_dot_l);
+    let h = (l + v).normalize();
+    let noh = n.dot(h).max(0.0);
+    let voh = v.dot(h).max(0.0);
+    let nxh = n.cross(h);
+    let s = d_ggx_pi(noh, nxh.dot(nxh), spec.a) * v_smith(spec.nov, n_dot_l, spec.a2);
+    let fresnel = spec.f0 + (Vec3::ONE - spec.f0) * schlick_weight(voh);
+    Some((lit, fresnel * (lit * s)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mesh::Mesh;
-    use crate::scene::{Light, Object};
+    use crate::scene::{Light, Material, Object};
 
     #[test]
     fn falloff_is_inverse_square_near_and_zero_at_the_range() {
@@ -191,7 +199,7 @@ mod tests {
         let mut scene = Scene::default();
         scene.lights.push(Light::point(Vec3::new(0.0, 2.0, 0.0)));
         let lamp = placed(&scene, 0.0)[0];
-        let mat = Material::matte(Vec3::ONE);
+        let mat = Spec { f0: Vec3::splat(0.04), a: 0.25, a2: 0.0625, nov: 1.0 };
         let v = Vec3::UP;
         let none = SpotShadows::default();
         let (d, _) = shine(&lamp, Vec3::ZERO, Vec3::UP, v, &mat, &none).unwrap();

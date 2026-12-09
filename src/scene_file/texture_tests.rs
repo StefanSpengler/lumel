@@ -44,7 +44,7 @@ fn image(color: [u8; 4]) -> Vec<u8> {
 #[test]
 fn texture_and_tile_read_and_save_in_their_place() {
     let text =
-        "lumel scene 1\n\nobject wall\n  tile 2 0.5  # twice across\n  shiny 1 20\n  texture bricks/red wall.png\n  \
+        "lumel scene 1\n\nobject wall\n  tile 2 0.5  # twice across\n  roughness 0.55\n  texture bricks/red wall.png\n  \
                 shape box\n  color 1 0.5 0.5\n\nobject floor\n  texture grass.png\n  tile 4\n  shape grid 10 4\n";
     let (scene_file, problems) = parse(text);
     assert_eq!(problems, []);
@@ -53,8 +53,8 @@ fn texture_and_tile_read_and_save_in_their_place() {
     assert!(wall.properties.iter().any(|p| p.value == Property::Tile { u: 2.0, v: 0.5 }));
     let saved = scene_file.to_text();
     let wanted = "lumel scene 1\n\nobject wall\n  shape box\n  color 1 0.5 0.5\n  texture bricks/red wall.png\n  \
-                  tile 2 0.5  # twice across\n  shiny 1 20\n\nobject floor\n  shape grid 10 4\n  texture grass.png\n  tile 4\n";
-    assert_eq!(saved, wanted, "after color and checker, before shiny");
+                  tile 2 0.5  # twice across\n  roughness 0.55\n\nobject floor\n  shape grid 10 4\n  texture grass.png\n  tile 4\n";
+    assert_eq!(saved, wanted, "after color and checker, before the finish lines");
     assert_eq!(parse(&saved).0.to_text(), saved, "load then save gives the same bytes");
     assert!(!Property::Tile { u: 1.0, v: 1.0 }.is_part() && Property::Spin(Vec3::ZERO).is_part());
 }

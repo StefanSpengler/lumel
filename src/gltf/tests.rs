@@ -100,11 +100,35 @@ fn materials_become_parts_and_map_to_lumel_highlights() {
     assert_eq!(model.parts[1].mesh.triangles.len(), 2, "double-sided: a back copy");
     assert!(model.parts[1].mesh.inward_triangles().is_empty(), "the back copy's normals face its way");
     assert_eq!(model.looks[2], looks::DEFAULT_LOOK);
-    let (strength, power, mirror) = model.looks[0].highlight();
-    assert!((power - 1248.0).abs() < 1.0 && (strength - 0.04 * 1256.0 / 8.0).abs() < 1e-3, "{strength} {power}");
-    assert!(mirror > 0.0 && mirror < 0.04, "smooth plastic mirrors the sky a little: {mirror}");
-    let rough_metal = Look { metallic: 1.0, roughness: 1.0, ..looks::DEFAULT_LOOK }.highlight();
-    assert_eq!((rough_metal.1, rough_metal.2), (1.0, 0.0), "a rough metal has a broad highlight and no mirror");
+    let red = model.looks[0];
+    assert_eq!((red.color, red.metallic, red.roughness), ([1.0, 0.0, 0.0], 0.0, 0.2), "factors map one to one");
+    assert_eq!((red.reflectance, red.emissive, red.emissive_strength), (0.5, [0.0; 3], 1.0));
+}
+
+#[test]
+fn emissive_strength_and_ior_extensions_are_read() {
+    let mut w = Writer::default();
+    let sign = w.material(
+        r#""emissiveFactor":[1,0.5,0],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":40},"KHR_materials_ior":{"ior":1.33}}"#,
+    );
+    let tri = triangle(&mut w, Some(sign));
+    let mesh = w.mesh(&[tri]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    w.extra.push(r#""extensionsRequired":["KHR_materials_emissive_strength","KHR_materials_ior"]"#.into());
+    let model = read(&w.glb(), None).unwrap();
+    let look = model.looks[0];
+    assert_eq!((look.emissive, look.emissive_strength), ([1.0, 0.5, 0.0], 40.0));
+    // Water: F0 = (0.33 / 2.33)^2 = 0.02006, reflectance sqrt(F0 / 0.16) = 0.3541.
+    assert!((look.reflectance - 0.3541).abs() < 1e-3, "{}", look.reflectance);
+    assert!(!model.notes.iter().any(|n| n.contains("KHR_materials")), "followed, not noted: {:?}", model.notes);
+    assert_eq!(looks::reflectance_of_ior(1.5), 0.5, "glTF's default ior is Lumel's default reflectance");
+    assert_eq!((looks::reflectance_of_ior(1.0), looks::reflectance_of_ior(0.0)), (0.0, 1.0));
+    let mut w = Writer::default();
+    let hot = w.material(r#""extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":-1}}"#);
+    let tri = triangle(&mut w, Some(hot));
+    let mesh = w.mesh(&[tri]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    assert!(read(&w.glb(), None).unwrap_err().contains("emissiveStrength"));
 }
 
 #[test]
@@ -189,12 +213,12 @@ fn strips_fans_and_mirrors_keep_faces_outward() {
 #[test]
 fn notes_say_what_was_read_past() {
     let mut w = textured_cube();
-    w.materials[0] = r#"{"normalTexture":{"index":0},"emissiveFactor":[1,0,0],"alphaMode":"BLEND"}"#.into();
+    w.materials[0] = r#"{"normalTexture":{"index":0},"emissiveTexture":{"index":0},"alphaMode":"BLEND"}"#.into();
     w.samplers.push(r#"{"wrapS":33071}"#.into());
     w.textures[0] = r#"{"source":0,"sampler":0}"#.into();
     w.extra.push(r#""animations":[{"channels":[],"samplers":[]}],"extensionsUsed":["KHR_materials_clearcoat"]"#.into());
     let model = read(&w.glb(), None).unwrap();
-    for wanted in ["normal maps", "emissive light", "see-through", "extension KHR_materials_clearcoat"] {
+    for wanted in ["normal maps", "emissive textures", "see-through", "extension KHR_materials_clearcoat"] {
         assert!(model.notes.iter().any(|n| n.contains(wanted)), "{wanted} in {:?}", model.notes);
     }
     // Animations are read, not read past: the model gets a rig with its (empty) clip.

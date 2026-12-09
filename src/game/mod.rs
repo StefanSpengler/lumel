@@ -86,7 +86,8 @@
 //! `tag_check.rs` (check and doctor: a tag used that nothing sets),
 //! `lights.rs` (objects that give light: their light parts by slot, the
 //! drawn scene's lights; `light_props.rs`: their rows of the property
-//! table; `light_tests.rs`), `particles.rs` (objects that give particles:
+//! table; `light_tests.rs`), `material_props.rs` (the finish's rows of the
+//! property table: metallic, roughness, emissive...), `particles.rs` (objects that give particles:
 //! their swarms in the drawn scene by slot, stepped last; `particle_props.rs`:
 //! their rows of the property table; `particle_tests.rs`),
 //! `queries.rs` (asking the world: rays, casts, overlaps, nearest; filters),
@@ -121,6 +122,7 @@ mod light_props;
 #[cfg(test)]
 mod light_tests;
 pub mod lights;
+mod material_props;
 pub mod panes;
 mod particle_props;
 #[cfg(test)]

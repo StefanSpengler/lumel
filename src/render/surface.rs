@@ -14,8 +14,10 @@
 //!   near edges; a power of 1 would smear the three images together.
 
 use super::lanes::Vec3x4;
+use super::materials::MaterialRow;
 use super::raster::TexLane;
 use super::sample::{level_of_detail, sample, usable};
+use super::shading::Surf4;
 use crate::math::Vec3;
 use crate::scene::{Material, Object, Pattern};
 use crate::texture::Texture;
@@ -79,6 +81,15 @@ impl<'a> Surface<'a> {
         };
         Surface { material: &object.material, texture, frame: LocalFrame::of(object, time), uv }
     }
+}
+
+/// Four pixels of a textured (or missing-image, or mapped) surface: their
+/// base colors and the finish their material `row` and maps give them.
+/// `inside`: the back of a see-through object, lit as seen from inside.
+pub fn textured4(s: &Surface, row: &MaterialRow, lanes: &[TexLane; 4], inside: bool) -> Surf4 {
+    let _ = inside;
+    let albedo = Vec3x4::new(lanes.each_ref().map(|l| textured(s, l)));
+    Surf4::plain(row, albedo)
 }
 
 /// The base color of one pixel of a textured (or missing-image) surface.

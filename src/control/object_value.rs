@@ -27,8 +27,6 @@ pub enum ObjectValue {
     Turn,
     Size,
     Color,
-    Shiny,
-    Reflect,
     Shadow,
     Opacity,
     ShadowOpacity,
@@ -58,6 +56,14 @@ pub enum ObjectValue {
     Grounded,
     Ground,
     Blocked,
+    // The finish properties (`is_material`): their rows are in `material_value.rs`.
+    Metallic,
+    Roughness,
+    Reflectance,
+    Emissive,
+    EmissiveBrightness,
+    NormalScale,
+    OcclusionStrength,
     // The particle properties, last (`is_particle`): their rows are in `particle_value.rs`.
     Particles,
     ParticleRate,
@@ -85,7 +91,9 @@ pub enum ObjectValue {
     ParticleCount,
 }
 
+mod material_value;
 mod particle_value;
+pub use material_value::{script_name as material_script_name, MATERIAL_PROPERTIES};
 pub use particle_value::{script_name as particle_script_name, PARTICLE_PROPERTIES, PARTICLE_WORDS};
 
 /// The words `light` takes.
@@ -122,7 +130,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 36] = [
+const INFO: [Info; 34] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -162,24 +170,6 @@ const INFO: [Info; 36] = [
         "color R G B",
         "base color, each 0 to 1 (a checker's first color; multiplies a texture)",
         &["colour", "tint", "rgb"],
-    ),
-    info(
-        "shiny",
-        2,
-        &[(0.0, 100.0), (1.0, 10_000.0)],
-        true,
-        "shiny STRENGTH POWER",
-        "the sun's highlight: strength 0 to 100, power 1 to 10000",
-        &["specular", "shininess", "gloss"],
-    ),
-    info(
-        "reflect",
-        1,
-        &[(0.0, 1.0)],
-        true,
-        "reflect AMOUNT",
-        "how much it mirrors the sky, 0 to 1",
-        &["reflectivity", "mirror"],
     ),
     info("shadow", 0, SWITCH, true, "shadow on|off", "whether it casts a shadow", &["shadows", "casts-shadow"]),
     info(
@@ -444,14 +434,12 @@ const INFO: [Info; 36] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 60] = [
+    pub const ALL: [ObjectValue; 65] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
         ObjectValue::Size,
         ObjectValue::Color,
-        ObjectValue::Shiny,
-        ObjectValue::Reflect,
         ObjectValue::Shadow,
         ObjectValue::Opacity,
         ObjectValue::ShadowOpacity,
@@ -481,6 +469,13 @@ impl ObjectValue {
         ObjectValue::Grounded,
         ObjectValue::Ground,
         ObjectValue::Blocked,
+        ObjectValue::Metallic,
+        ObjectValue::Roughness,
+        ObjectValue::Reflectance,
+        ObjectValue::Emissive,
+        ObjectValue::EmissiveBrightness,
+        ObjectValue::NormalScale,
+        ObjectValue::OcclusionStrength,
         ObjectValue::Particles,
         ObjectValue::ParticleRate,
         ObjectValue::ParticleBurst,
@@ -509,12 +504,20 @@ impl ObjectValue {
 
     fn info(self) -> &'static Info {
         let i = self as usize;
-        INFO.get(i).unwrap_or_else(|| &particle_value::INFO[i - INFO.len()])
+        let j = i.saturating_sub(INFO.len());
+        INFO.get(i)
+            .or_else(|| material_value::INFO.get(j))
+            .unwrap_or_else(|| &particle_value::INFO[j - material_value::INFO.len()])
     }
 
     /// One of the particle properties (`particles` and `particle-...`).
     pub fn is_particle(self) -> bool {
         self >= ObjectValue::Particles
+    }
+
+    /// One of the finish properties (`metallic` to `occlusion-strength`).
+    pub fn is_material(self) -> bool {
+        (ObjectValue::Metallic..=ObjectValue::OcclusionStrength).contains(&self)
     }
 
     pub fn name(self) -> &'static str {
@@ -754,8 +757,8 @@ mod tests {
         assert_eq!(ObjectValue::Range.read(&["-1"]).unwrap_err().0, "out_of_range", "no negative range");
         assert_eq!(ObjectValue::Cone.read(&["10", "95"]).unwrap_err().0, "out_of_range", "a cone within 90");
         assert_eq!(ObjectValue::Size.read(&["0", "1", "1"]).unwrap_err().0, "out_of_range", "a size is above 0");
-        assert_eq!(ObjectValue::Shiny.read(&["1", "0.5"]).unwrap_err().0, "out_of_range", "power from 1");
-        assert!(ObjectValue::Shiny.read(&["100", "1"]).is_ok());
+        assert_eq!(ObjectValue::Roughness.read(&["1.5"]).unwrap_err().0, "out_of_range", "roughness within 1");
+        assert!(ObjectValue::EmissiveBrightness.read(&["100000"]).is_ok());
         assert_eq!(ObjectValue::Color.read(&["1", "1"]).unwrap_err().0, "syntax");
         assert!(ObjectValue::At.read_checked(&["1e9", "0", "0"], false).is_ok(), "amounts aren't ranged");
         assert_eq!(ObjectValue::closest("position"), Some(ObjectValue::At));

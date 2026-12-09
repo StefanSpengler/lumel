@@ -1100,8 +1100,10 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
     assert!(rules.contains(r#"{"name":"door","at":"0 1.5 -2","turn":"0 0 0","size":"3 3 0.3","color":"0.45 0.3 0.2""#));
     assert!(
         // An object without a light lists `light none` and none of the other light properties
-        // (and likewise `particles none`).
-        rules.contains(r#""parent":"none","tags":"none","light":"none","particles":"none"}"#)
+        // (and likewise `particles none`); every object has a finish.
+        rules.contains(
+            r#""parent":"none","tags":"none","light":"none","metallic":"0","roughness":"0.1","reflectance":"0.5","emissive":"0 0 0","emissive-brightness":"1","normal-scale":"1","occlusion-strength":"1","particles":"none"}"#
+        )
             && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
     );

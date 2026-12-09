@@ -48,7 +48,7 @@ impl Scene {
             .parts_of(carrier)
             .iter()
             .map(|&id| match &self.roles[id.index()] {
-                super::model::Role::Part(look) => (self.meshes[id.index()].clone(), *look),
+                super::model::Role::Part(look) => (self.meshes[id.index()].clone(), look.clone()),
                 _ => unreachable!("a carrier lists only parts"),
             })
             .collect();

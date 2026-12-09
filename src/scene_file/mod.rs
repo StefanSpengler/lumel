@@ -69,7 +69,14 @@
 //!         | model FILE.obj | model FILE.gltf | model FILE.glb
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
-//!   shiny STRENGTH POWER   reflect AMOUNT   shadow on|off
+//!   metallic N   roughness N   reflectance N   emissive R G B   emissive-brightness N
+//!   normal-scale N   occlusion-strength N   (the finish: each the object property of the
+//!                                      same name, read by the property table; `scene::Finish`)
+//!   normal-map FILE.png   occlusion-map FILE.png   metal-rough-map FILE.png
+//!   emissive-map FILE.png              images that vary the finish (`textures.rs`)
+//!   shiny STRENGTH POWER   reflect AMOUNT   (old highlight lines: still read, mapped onto
+//!                                      roughness and reflectance; `check` suggests the new lines)
+//!   shadow on|off
 //!   opacity AMOUNT   shadow-opacity AMOUNT   order N   (see-through objects: each the object
 //!                                      property of the same name, read by the property table)
 //!   solid off|box   see-through (cameras look through it and never pull in for it)
@@ -204,6 +211,7 @@ pub mod camera;
 #[cfg(test)]
 mod camera_tests;
 pub mod clips;
+pub mod finish;
 pub mod game_lines;
 pub mod help;
 mod lights;
@@ -357,11 +365,19 @@ pub enum Property {
         u: f32,
         v: f32,
     },
+    /// The old highlight line (`scene::legacy_shiny` maps it onto the finish).
     Shiny {
         strength: f32,
         power: f32,
     },
+    /// The old mirror line (`scene::legacy_reflect`).
     Reflect(f32),
+    /// An image that varies the finish: its kind and its path as written,
+    /// relative to the scene file (`textures.rs` loads it).
+    Map {
+        kind: MapKind,
+        path: String,
+    },
     Shadow(bool),
     /// A look line read by the property table (`opacity`, `shadow-opacity`,
     /// `order`): the object property of the same name and its value.
@@ -440,6 +456,36 @@ pub enum Property {
 /// The look lines the property table reads, in their save order (after `shadow`).
 pub const LOOK_LINES: [ObjectValue; 3] = [ObjectValue::Opacity, ObjectValue::ShadowOpacity, ObjectValue::Order];
 
+/// Which finish image a map line names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MapKind {
+    /// Tangent-space normals, +Y up (OpenGL, glTF).
+    Normal,
+    /// Red: how much sky light reaches each point.
+    Occlusion,
+    /// glTF's: green times roughness, blue times metallic.
+    MetalRough,
+    /// Times the emissive color (a color image, sRGB).
+    Emissive,
+}
+
+impl MapKind {
+    pub const ALL: [MapKind; 4] = [MapKind::Normal, MapKind::Occlusion, MapKind::MetalRough, MapKind::Emissive];
+
+    /// Its line's keyword.
+    pub fn keyword(self) -> &'static str {
+        ["normal-map", "occlusion-map", "metal-rough-map", "emissive-map"][self as usize]
+    }
+
+    pub fn from_keyword(k: &str) -> Option<MapKind> {
+        MapKind::ALL.into_iter().find(|m| m.keyword() == k)
+    }
+}
+
+/// Lines between `reflect` and `shadow`: the finish's numbers
+/// (`control::object_value::MATERIAL_PROPERTIES`), then the map lines.
+const FINISH_LINES: usize = crate::control::object_value::MATERIAL_PROPERTIES.len() + MapKind::ALL.len();
+
 /// The light lines, in their save order (after `tag`).
 pub const LIGHT_LINES: [ObjectValue; 8] = [
     ObjectValue::Light,
@@ -510,7 +556,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 70] = [
+    pub const KEYWORDS: [&'static str; 81] = [
         "shape",
         "at",
         "size",
@@ -521,6 +567,18 @@ impl Property {
         "tile",
         "shiny",
         "reflect",
+        // The finish lines, in `MATERIAL_PROPERTIES` order, then the map lines in `MapKind` order.
+        "metallic",
+        "roughness",
+        "reflectance",
+        "emissive",
+        "emissive-brightness",
+        "normal-scale",
+        "occlusion-strength",
+        "normal-map",
+        "occlusion-map",
+        "metal-rough-map",
+        "emissive-map",
         "shadow",
         "opacity",
         "shadow-opacity",
@@ -586,6 +644,9 @@ impl Property {
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
     pub fn rank(&self) -> usize {
+        // Everything after `reflect` comes after the finish lines too.
+        const F: usize = FINISH_LINES;
+        let finish = &crate::control::object_value::MATERIAL_PROPERTIES;
         match self {
             Property::Shape(_) => 0,
             Property::At(_) => 1,
@@ -597,35 +658,39 @@ impl Property {
             Property::Tile { .. } => 7,
             Property::Shiny { .. } => 8,
             Property::Reflect(_) => 9,
-            Property::Shadow(_) => 10,
-            Property::Look { prop, .. } => 11 + LOOK_LINES.iter().position(|p| p == prop).unwrap_or(0),
-            Property::Solid(_) => 14,
-            Property::SeeThrough => 15,
-            Property::Layer(_) => 16,
-            Property::Spin(_) => 17,
-            Property::Mover { .. } => 18,
-            Property::Collectible => 19,
-            Property::Kill => 20,
-            Property::Trigger { .. } => 21,
-            Property::Spawner { .. } => 22,
-            Property::Template => 23,
-            Property::Sound(_) => 24,
-            Property::Emitter(_) => 25,
-            Property::Do(_) => 26,
-            // 27 to 29 are the other command keywords (they rank as `set`).
-            Property::Body => 30,
-            Property::Mass(_) => 31,
-            Property::Bounce(_) => 32,
-            Property::Friction(_) => 33,
-            Property::On(_) => 34,
-            Property::Script(_) => 35,
-            Property::Tag(_) => 36,
-            Property::Light { prop, .. } => 37 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
-            Property::Particle { prop, .. } => {
-                45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
+            Property::Look { prop, .. } if prop.is_material() => {
+                10 + finish.iter().position(|p| p == prop).unwrap_or(0)
             }
-            Property::Clip(_) => 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Walker(_) => 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Map { kind, .. } => 10 + finish.len() + *kind as usize,
+            Property::Shadow(_) => F + 10,
+            Property::Look { prop, .. } => F + 11 + LOOK_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Solid(_) => F + 14,
+            Property::SeeThrough => F + 15,
+            Property::Layer(_) => F + 16,
+            Property::Spin(_) => F + 17,
+            Property::Mover { .. } => F + 18,
+            Property::Collectible => F + 19,
+            Property::Kill => F + 20,
+            Property::Trigger { .. } => F + 21,
+            Property::Spawner { .. } => F + 22,
+            Property::Template => F + 23,
+            Property::Sound(_) => F + 24,
+            Property::Emitter(_) => F + 25,
+            Property::Do(_) => F + 26,
+            // F + 27 to F + 29 are the other command keywords (they rank as `set`).
+            Property::Body => F + 30,
+            Property::Mass(_) => F + 31,
+            Property::Bounce(_) => F + 32,
+            Property::Friction(_) => F + 33,
+            Property::On(_) => F + 34,
+            Property::Script(_) => F + 35,
+            Property::Tag(_) => F + 36,
+            Property::Light { prop, .. } => F + 37 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Particle { prop, .. } => {
+                F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
+            }
+            Property::Clip(_) => F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Walker(_) => F + 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
         }
     }
 

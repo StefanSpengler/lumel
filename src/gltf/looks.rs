@@ -1,8 +1,11 @@
 //! Materials, textures and images (glTF 2.0 §3.8, §3.9): what each part
 //! looks like. Read: `pbrMetallicRoughness` base color factor and texture
-//! (with its `texCoord` set), metallic and roughness factors, `doubleSided`.
-//! Everything else is noted and drawn without it (normal, occlusion,
-//! emissive and metal/roughness textures, alpha modes, samplers other than
+//! (with its `texCoord` set), metallic and roughness factors, the emissive
+//! factor with `KHR_materials_emissive_strength`, `KHR_materials_ior` (as
+//! reflectance), `doubleSided`. They are Lumel's own material model (glTF
+//! Appendix B, `render::brdf`), so they map one to one. Everything else is
+//! noted and drawn without it (normal, occlusion, emissive and metal/roughness
+//! textures, alpha modes, samplers other than
 //! repeat + smooth, which Lumel always uses). Images are PNG (the `png`
 //! module) or JPEG (the `jpeg` module), found by their first bytes; one that
 //! can't be decoded is an `Err` the part shows as the missing-image checker.
@@ -20,33 +23,40 @@ pub struct Look {
     pub color: [f32; 3],
     /// The base color image: an index into `Model::images`, and its UV set.
     pub image: Option<(usize, u32)>,
+    /// Metallic and roughness factors (§3.9.2), Lumel's own meaning too.
     pub metallic: f32,
     pub roughness: f32,
+    /// Lumel's reflectance from the `KHR_materials_ior` index of refraction:
+    /// glTF's dielectric F0 is `((ior - 1) / (ior + 1))^2` and Lumel's is
+    /// `0.16 x reflectance^2`, so 1.5 (the default, F0 4%) is 0.5.
+    pub reflectance: f32,
+    /// `emissiveFactor` (linear RGB) times `KHR_materials_emissive_strength`.
+    pub emissive: [f32; 3],
+    pub emissive_strength: f32,
     /// Both sides are drawn (the part gets a back copy of every triangle).
     pub double_sided: bool,
 }
 
 /// The default material (§3.9.6): white, metallic 1, roughness 1, one-sided.
-pub const DEFAULT_LOOK: Look =
-    Look { color: [1.0; 3], image: None, metallic: 1.0, roughness: 1.0, double_sided: false };
+pub const DEFAULT_LOOK: Look = Look {
+    color: [1.0; 3],
+    image: None,
+    metallic: 1.0,
+    roughness: 1.0,
+    reflectance: 0.5,
+    emissive: [0.0; 3],
+    emissive_strength: 1.0,
+    double_sided: false,
+};
 
-impl Look {
-    /// Lumel's highlight for it: (strength, power, mirror). Roughness r gives
-    /// the Blinn-Phong power `2 / r^4 - 2` (GGX alpha = r^2), metallic blends
-    /// the head-on reflectance F0 from 0.04 to the color's brightness, the
-    /// strength is F0 scaled like a normalized Blinn-Phong lobe `(p + 8) / 8`,
-    /// and only surfaces smoother than 0.5 mirror the sky (by F0, fading out).
-    /// Lost: colored metal highlights and blurry reflections.
-    pub fn highlight(&self) -> (f32, f32, f32) {
-        let r = self.roughness.clamp(0.03, 1.0);
-        let power = (2.0 / (r * r * r * r) - 2.0).clamp(1.0, 2048.0);
-        let [red, green, blue] = self.color;
-        let brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-        let f0 = 0.04 + (brightness - 0.04) * self.metallic.clamp(0.0, 1.0);
-        let strength = (f0 * (power + 8.0) / 8.0).clamp(0.0, 100.0);
-        let smooth = (1.0 - r / 0.5).max(0.0);
-        (strength, power, (f0 * smooth * smooth).clamp(0.0, 1.0))
+/// Lumel's reflectance for index of refraction `ior` (see [`Look::reflectance`]);
+/// glTF allows 1 (no reflection) up, and 0 meaning "infinite" (F0 1).
+pub fn reflectance_of_ior(ior: f32) -> f32 {
+    if ior == 0.0 {
+        return 1.0;
     }
+    let f0 = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+    (f0 / 0.16).sqrt().min(1.0)
 }
 
 /// One image a base color texture uses: where it came from, and its texture
@@ -113,9 +123,37 @@ pub fn looks(
                 notes.add(note.into());
             }
         }
-        let glow = numbers::<3>(material, "emissiveFactor", &path)?.is_some_and(|e| e.iter().any(|&v| v > 0.0));
-        if glow || material.get("emissiveTexture").is_some() {
-            notes.add("emissive light (Lumel has no glowing materials)".into());
+        if let Some(e) = numbers::<3>(material, "emissiveFactor", &path)? {
+            if e.iter().any(|v| !(0.0..=1.0).contains(v)) {
+                return Err(format!("{path}.emissiveFactor: each must be from 0 to 1"));
+            }
+            look.emissive = [e[0] as f32, e[1] as f32, e[2] as f32];
+        }
+        if material.get("emissiveTexture").is_some() {
+            notes.add("emissive textures (the emissive factor is used)".into());
+        }
+        if let Some(ext) = object(material, "extensions", &path)? {
+            let ep = format!("{path}.extensions");
+            if let Some(s) = object(ext, "KHR_materials_emissive_strength", &ep)? {
+                let sp = format!("{ep}.KHR_materials_emissive_strength");
+                match number(s, "emissiveStrength", &sp)? {
+                    Some(n) if !(0.0..=100_000.0).contains(&n) => {
+                        return Err(format!("{sp}.emissiveStrength: {n} must be from 0 to 100000"))
+                    }
+                    Some(n) => look.emissive_strength = n as f32,
+                    None => {}
+                }
+            }
+            if let Some(i) = object(ext, "KHR_materials_ior", &ep)? {
+                let ip = format!("{ep}.KHR_materials_ior");
+                match number(i, "ior", &ip)? {
+                    Some(n) if n != 0.0 && !(1.0..=10.0).contains(&n) => {
+                        return Err(format!("{ip}.ior: {n} must be 0 or from 1 to 10"))
+                    }
+                    Some(n) => look.reflectance = reflectance_of_ior(n as f32),
+                    None => {}
+                }
+            }
         }
         match string(material, "alphaMode", &path)?.unwrap_or("OPAQUE") {
             "OPAQUE" => {}

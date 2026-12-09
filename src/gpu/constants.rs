@@ -5,6 +5,7 @@
 
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3};
+use crate::render::ambient::SkyLight;
 use crate::render::clusters::LightGrid;
 use crate::render::debug::object_color;
 use crate::render::View;
@@ -46,6 +47,8 @@ pub struct FrameConstants {
     pub ambient: [f32; 4],
     /// What mirrored sky is times (`Environment::sky_reflect`), then unused.
     pub sky_reflect: [f32; 4],
+    /// The sky's light as nine harmonics (`render::ambient::SkyLight::sh`), each then unused.
+    pub sky_light: [[f32; 4]; 9],
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`
@@ -55,7 +58,8 @@ pub struct FrameConstants {
 pub struct Instance {
     /// The top three rows of the model matrix (the fourth is always 0, 0, 0, 1).
     pub model: [[f32; 4]; 3],
-    /// The normal matrix's rows in xyz; w holds specular, shininess and reflectivity.
+    /// The normal matrix's rows in xyz; the first w is the object's number
+    /// (its row in the material table, `materials.rs`), the others 0.
     pub normal: [[f32; 4]; 3],
     /// Base color, then the pattern: the checker tile size (above 0), 0 for
     /// plain, [`MISSING`] or [`IMAGE`].
@@ -89,6 +93,8 @@ pub struct FrameInputs<'a> {
     pub origin: (usize, usize),
     /// The view's point lights and spotlights, if the scene has any.
     pub lights: Option<&'a LightGrid>,
+    /// The sky's light, up to date with `env`.
+    pub sky: &'a SkyLight,
 }
 
 impl FrameConstants {
@@ -123,6 +129,7 @@ impl FrameConstants {
             clusters: f.lights.map_or([1.0, 1.0, 0.0, 0.0], |g| [g.near, g.slice_scale, g.lamps.len() as f32, 0.0]),
             ambient: [env.ambient.x, env.ambient.y, env.ambient.z, 0.0],
             sky_reflect: [env.sky_reflect.x, env.sky_reflect.y, env.sky_reflect.z, 0.0],
+            sky_light: f.sky.sh.map(|c| [c.x, c.y, c.z, 0.0]),
         }
     }
 }
@@ -177,7 +184,8 @@ impl Instance {
         };
         Instance {
             model: [rows[0], rows[1], rows[2]],
-            normal: [with_w(rows[3], m.specular), with_w(rows[4], m.shininess), with_w(rows[5], m.reflectivity)],
+            // Below 2^24 an object's number is exact as a float.
+            normal: [with_w(rows[3], index as f32), with_w(rows[4], 0.0), with_w(rows[5], 0.0)],
             albedo: [m.color.x, m.color.y, m.color.z, pattern],
             checker,
             object_color: [channel(16), channel(8), channel(0), if uv { 1.0 } else { 0.0 }],
@@ -220,8 +228,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 14 rows of 16 bytes; Instance is 9 float4s.
-        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 14 * 16);
+        // shaders.hlsl: Frame is 2 matrices + 23 rows of 16 bytes; Instance is 9 float4s.
+        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 23 * 16);
         assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
     }
 
@@ -235,7 +243,9 @@ mod tests {
         let i = Instance::new(&object, 0, &placement(&object, 0.0), None, false);
         assert_eq!(i.model[0], [2.0, 0.0, 0.0, 1.0]);
         assert_eq!(i.model[2], [0.0, 0.0, 2.0, 3.0]);
-        assert_eq!([i.normal[0][3], i.normal[1][3], i.normal[2][3]], [0.04, 8.0, 0.25], "specular, shininess, mirror");
+        assert_eq!([i.normal[0][3], i.normal[1][3], i.normal[2][3]], [0.0, 0.0, 0.0], "object 0's row");
+        let later = Instance::new(&object, 70_000, &placement(&object, 0.0), None, false);
+        assert_eq!(later.normal[0][3], 70_000.0, "its row in the material table, exact");
         assert_eq!((i.albedo, i.checker), ([0.1, 0.2, 0.3, 2.0], [0.4, 0.5, 0.6, 0.0]));
         assert_eq!(i.object_color[3], 0.0);
         // An image: its tile, layer and group, and whether the mesh's UVs place it.

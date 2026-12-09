@@ -43,6 +43,7 @@
 
 use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
+use super::materials::MaterialRow;
 use super::shading::{self, ShadeContext};
 use super::target::Band;
 use super::{half, raster, surface};
@@ -167,6 +168,7 @@ impl TranslucentPass {
         &self,
         band: &mut Band<u64>,
         scene: &Scene,
+        rows: &[MaterialRow],
         ctx: &ShadeContext,
         surfaces: &[Option<surface::Surface>],
     ) -> usize {
@@ -175,7 +177,7 @@ impl TranslucentPass {
             shaded += super::particles::draw_until(band, &self.particles, &mut next, self.rank[k] as usize);
             let inside = self.inside[k];
             let object = &scene.objects[t.object];
-            let (material, a) = (&object.material, object.opacity);
+            let (material, row, a) = (&object.material, &rows[t.object], object.opacity);
             // Times -1 is exact: the inside's normal turned round; times 1 changes nothing.
             let turn = F4::splat(if inside { -1.0 } else { 1.0 });
             let put = |p: &mut u64, c: [f32; 3]| *p = half::blend(*p, c, a);
@@ -184,8 +186,8 @@ impl TranslucentPass {
                     band,
                     t,
                     |world, normal| {
-                        let albedo = surface::albedo4(material, world);
-                        each(shading::shade4(ctx, material, world, normal * turn, albedo))
+                        let surf = shading::Surf4::plain(row, surface::albedo4(material, world));
+                        each(shading::shade4(ctx, row, world, normal * turn, &surf))
                     },
                     put,
                 ),
@@ -196,10 +198,10 @@ impl TranslucentPass {
                         t,
                         corner_uvs,
                         |lanes| {
-                            let albedo = Vec3x4::new(lanes.each_ref().map(|l| surface::textured(s, l)));
+                            let surf = surface::textured4(s, row, lanes, inside);
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            each(shading::shade4(ctx, material, world, normal * turn, albedo))
+                            each(shading::shade4(ctx, row, world, normal * turn, &surf))
                         },
                         put,
                     )

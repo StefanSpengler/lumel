@@ -103,12 +103,20 @@ fn every_field_is_a_property_or_says_why_not() {
         order: _,          // order
     } = object.unwrap();
     let crate::scene::Material {
-        color: _,        // color
-        pattern: _,      // not a property: checker and texture are chosen when the scene loads
-        specular: _,     // shiny
-        shininess: _,    // shiny
-        reflectivity: _, // reflect
+        color: _,   // color
+        pattern: _, // not a property: checker and texture are chosen when the scene loads
+        finish: _,  // below
     } = material;
+    let crate::scene::Finish {
+        metallic: _,            // metallic
+        roughness: _,           // roughness
+        reflectance: _,         // reflectance
+        emissive: _,            // emissive
+        emissive_brightness: _, // emissive-brightness
+        normal_scale: _,        // normal-scale
+        occlusion_strength: _,  // occlusion-strength
+        maps: _,                // not a property: the map images are chosen when the scene loads
+    } = *material.finish();
     // An object's light part, kept by slot (`lights.rs`).
     let super::lights::LightPart { light, shine: _ /* shine */ } =
         super::lights::LightPart::new(crate::scene::LightKind::Spot);
@@ -176,8 +184,13 @@ fn every_field_is_a_property_or_says_why_not() {
         "shadow-opacity",
         "order",
         "color",
-        "shiny",
-        "reflect",
+        "metallic",
+        "roughness",
+        "reflectance",
+        "emissive",
+        "emissive-brightness",
+        "normal-scale",
+        "occlusion-strength",
         "mass",     // physics (and its body's)
         "bounce",   // physics
         "friction", // physics
@@ -263,8 +276,13 @@ fn every_settable_property_reads_back_what_was_set() {
         ("turn", "10 20 30"),
         ("size", "2 3 4"),
         ("color", "0.1 0.2 0.3"),
-        ("shiny", "5 60"),
-        ("reflect", "0.25"),
+        ("metallic", "1"),
+        ("roughness", "0.35"),
+        ("reflectance", "0.25"),
+        ("emissive", "1 0.5 0.25"),
+        ("emissive-brightness", "12.5"),
+        ("normal-scale", "0.75"),
+        ("occlusion-strength", "0.5"),
         ("shadow", "off"),
         ("opacity", "0.25"),
         ("shadow-opacity", "0.5"),

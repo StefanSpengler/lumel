@@ -11,10 +11,11 @@
 //!
 //! The object's material dresses every part ([`dressed`]): its color
 //! multiplies each part's color (white, the default for a model, shows the
-//! file's colors), and a pattern, a `shiny` or a `reflect` that is not the
-//! default replaces each part's own.
+//! file's colors), and a pattern or any part of the finish (metallic,
+//! roughness, emissive, a map...) that is not the default replaces each
+//! part's own.
 
-use super::{Material, MeshId, Object, Pattern, Scene};
+use super::{Material, MeshId, Object, Pattern, Scene, DEFAULT_FINISH};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Mesh, Vertex};
 
@@ -31,18 +32,34 @@ pub(super) enum Role {
 
 /// A part's material on an object whose own material is `tint` (see the module notes).
 pub fn dressed(look: &Material, tint: &Material) -> Material {
-    let plain = Material::matte(Vec3::ONE);
     let c = tint.color;
-    let mut out = *look;
+    let mut out = look.clone();
     out.color = Vec3::new(look.color.x * c.x, look.color.y * c.y, look.color.z * c.z);
     if tint.pattern != Pattern::Plain {
         out.pattern = tint.pattern;
     }
-    if (tint.specular, tint.shininess) != (plain.specular, plain.shininess) {
-        (out.specular, out.shininess) = (tint.specular, tint.shininess);
+    let Some(t) = tint.finish.as_deref() else { return out };
+    // Each part of the object's finish that is not the default replaces the part's own.
+    let (d, mut f) = (DEFAULT_FINISH, *look.finish());
+    let pick = |own: &mut f32, tint: f32, default: f32| {
+        if tint != default {
+            *own = tint;
+        }
+    };
+    pick(&mut f.metallic, t.metallic, d.metallic);
+    pick(&mut f.roughness, t.roughness, d.roughness);
+    pick(&mut f.reflectance, t.reflectance, d.reflectance);
+    pick(&mut f.emissive_brightness, t.emissive_brightness, d.emissive_brightness);
+    pick(&mut f.normal_scale, t.normal_scale, d.normal_scale);
+    pick(&mut f.occlusion_strength, t.occlusion_strength, d.occlusion_strength);
+    if t.emissive != d.emissive {
+        f.emissive = t.emissive;
     }
-    if tint.reflectivity != plain.reflectivity {
-        out.reflectivity = tint.reflectivity;
+    let m = t.maps;
+    (f.maps.normal, f.maps.occlusion) = (m.normal.or(f.maps.normal), m.occlusion.or(f.maps.occlusion));
+    (f.maps.metal_rough, f.maps.emissive) = (m.metal_rough.or(f.maps.metal_rough), m.emissive.or(f.maps.emissive));
+    if f != *look.finish() {
+        out.finish = Some(std::sync::Arc::new(f));
     }
     out
 }
@@ -160,8 +177,8 @@ mod tests {
         let mut scene = Scene::default();
         let red = Material::matte(Vec3::new(1.0, 0.0, 0.0));
         let blue = Material::shiny(Vec3::new(0.0, 0.0, 1.0), 2.0, 50.0);
-        let id =
-            scene.add_model(vec![(Mesh::cube(1.0), red), (Mesh::cube(1.0).fit(3.0), blue), (Mesh::default(), red)]);
+        let parts = vec![(Mesh::cube(1.0), red.clone()), (Mesh::cube(1.0).fit(3.0), blue), (Mesh::default(), red)];
+        let id = scene.add_model(parts);
         (scene, id)
     }
 
@@ -179,11 +196,14 @@ mod tests {
         assert!(scene.is_part(2) && scene.is_part(3) && !scene.is_part(1));
         assert_eq!((scene.owner(3), scene.owner(1), scene.owner(0)), (1, 1, 0));
         assert_eq!(scene.objects[2].material.color, Vec3::new(0.5, 0.0, 0.0), "the tint multiplies");
-        assert_eq!(scene.objects[3].material.specular, 2.0, "the part's own highlight stays");
+        let blue_roughness = scene.objects[3].material.finish().roughness;
+        assert!(blue_roughness < 0.5, "the part's own finish stays: {blue_roughness}");
         scene.objects[m].position = Vec3::new(9.0, 0.0, 0.0);
-        scene.objects[m].material.specular = 7.0;
+        scene.objects[m].material.finish_mut().metallic = 1.0;
         scene.follow_all_parts();
         assert_eq!(scene.objects[3].position, Vec3::new(9.0, 0.0, 0.0));
-        assert_eq!((scene.objects[3].material.specular, &*scene.objects[3].name), (7.0, "ship"));
+        let f = scene.objects[3].material.finish();
+        assert_eq!((f.metallic, f.roughness, &*scene.objects[3].name), (1.0, blue_roughness, "ship"));
+        assert_eq!(scene.objects[2].material.finish().metallic, 1.0, "the object's metallic dresses every part");
     }
 }

@@ -67,24 +67,7 @@ pub fn row(prop: ObjectValue) -> Row {
             |t, _| t.object.as_ref().map(|o| numbers(o.material.color)),
             |o, v, _| o.material.color = vec3(v),
         ),
-        ObjectValue::Shiny => drawn(
-            Effect::Looks,
-            |t, _| t.object.as_ref().map(|o| Value::numbers(&[o.material.specular, o.material.shininess])),
-            |o, v, _| {
-                if let Value::Numbers([s, p, ..]) = v {
-                    (o.material.specular, o.material.shininess) = (*s, *p);
-                }
-            },
-        ),
-        ObjectValue::Reflect => drawn(
-            Effect::Looks,
-            |t, _| t.object.as_ref().map(|o| Value::numbers(&[o.material.reflectivity])),
-            |o, v, _| {
-                if let Value::Numbers([r, ..]) = v {
-                    o.material.reflectivity = *r;
-                }
-            },
-        ),
+        p if p.is_material() => super::material_props::row(p),
         ObjectValue::Shadow => Row {
             effect: Effect::Looks,
             get: |t, _| t.object.as_ref().map(|o| Value::Switch(o.casts_shadow)),

@@ -243,7 +243,7 @@ fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
     let (mut scene, camera) = close_up();
     scene.textures = (1..=17).map(|w| flat_image(w, 4, [40, 200, 40])).collect();
     let near = scene.objects.iter().position(|o| &*o.name == "near box").unwrap();
-    scene.objects[near].material = scene.objects[near].material.textured(16, [1.0, 1.0]);
+    scene.objects[near].material = scene.objects[near].material.clone().textured(16, [1.0, 1.0]);
     let s = settings(View::Lit, false);
     let mut gpu = open(s, false);
     gpu.render(&scene, &camera, TIME).expect("too many sizes is not an error");

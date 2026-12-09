@@ -76,7 +76,7 @@ use json::Json;
 use std::path::Path;
 
 /// Extensions this reader follows; a file requiring any other is refused.
-const SUPPORTED: [&str; 1] = ["KHR_mesh_quantization"];
+const SUPPORTED: [&str; 3] = ["KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_ior"];
 /// The biggest .gltf or .glb file read, in bytes.
 const MAX_FILE: u64 = 1 << 30;
 

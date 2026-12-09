@@ -400,13 +400,13 @@ mod tests {
         let v = to_script(ObjectValue::At, &at);
         assert!(v.equals(&Value::Vec([0.3, 1.0, -2.5])), "{v:?}");
         assert_eq!(from_script(ObjectValue::At, &v).unwrap(), at);
-        let shiny = to_script(ObjectValue::Shiny, &GameValue::numbers(&[2.0, 32.0]));
-        assert_eq!(from_script(ObjectValue::Shiny, &shiny).unwrap(), GameValue::numbers(&[2.0, 32.0]));
+        let cone = to_script(ObjectValue::Cone, &GameValue::numbers(&[20.0, 32.0]));
+        assert_eq!(from_script(ObjectValue::Cone, &cone).unwrap(), GameValue::numbers(&[20.0, 32.0]));
         assert!(to_script(ObjectValue::Visible, &GameValue::Switch(true)).equals(&Value::Bool(true)));
         assert_eq!(from_script(ObjectValue::Mass, &Value::Num(4.0)).unwrap(), GameValue::numbers(&[4.0]));
         let wrong = from_script(ObjectValue::At, &Value::Num(1.0)).unwrap_err();
         assert_eq!(wrong, "at takes a vec, not a number");
-        let short = from_script(ObjectValue::Shiny, &Value::list(vec![Value::Num(1.0)])).unwrap_err();
+        let short = from_script(ObjectValue::Cone, &Value::list(vec![Value::Num(1.0)])).unwrap_err();
         assert!(short.contains("list of 2 numbers"), "{short}");
         let id = ObjectId { index: 7, generation: 3 };
         assert_eq!(gid(sid(id)), id);

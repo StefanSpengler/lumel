@@ -50,12 +50,16 @@ pub(super) fn add(scene: &mut Scene, path: &str, dir: &Path) -> Result<MeshId, S
     Ok(scene.add_model(parts))
 }
 
-/// A glTF look as a Lumel material (`gltf::Look::highlight` says how);
-/// its image is `first` + its index in the model's images.
+/// A glTF look as a Lumel material: the same metal/roughness model, so its
+/// factors carry over as they are; its image is `first` + its index in the
+/// model's images.
 pub fn material(look: &gltf::Look, first: u32) -> Material {
-    let (specular, shininess, reflectivity) = look.highlight();
     let [r, g, b] = look.color;
-    let m = Material { reflectivity, ..Material::shiny(Vec3::new(r, g, b), specular, shininess) };
+    let [er, eg, eb] = look.emissive;
+    let m = Material::matte(Vec3::new(r, g, b)).with(|f| {
+        (f.metallic, f.roughness, f.reflectance) = (look.metallic, look.roughness, look.reflectance);
+        (f.emissive, f.emissive_brightness) = (Vec3::new(er, eg, eb), look.emissive_strength);
+    });
     match look.image {
         Some((image, _)) => m.textured(first + image as u32, [1.0, 1.0]),
         None => m,

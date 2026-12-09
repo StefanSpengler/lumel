@@ -98,6 +98,8 @@
 //!   Output (window or offscreen), read back (pixels, light)
 //! - `tone.rs`: GpuTone: the Tone constants (b3), auto exposure's bins (u0)
 //!   and each view's ev (u1 / t25), the meter and tone map passes
+//! - `materials.rs`: GpuMaterials: every object's material row
+//!   (`render::materials`, t40) and the split-sum table (`render::brdf`, t41)
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
 //!   radius per MeshId, uploaded once
 //! - `textures.rs`: GpuTextures: one sRGB Texture2DArray per image size
@@ -136,6 +138,7 @@ mod constants;
 mod cull;
 mod instances;
 mod lights;
+mod materials;
 mod meshes;
 mod overlay;
 mod particles;
@@ -190,6 +193,8 @@ pub struct GpuRenderer {
     meshes: Meshes,
     instances: Instances,
     textures: GpuTextures,
+    /// Every object's material and the split-sum table (`materials.rs`).
+    materials: materials::GpuMaterials,
     cull: bool,
     timer: Timer,
     overlay: Option<(Buffer, usize)>,
@@ -264,6 +269,7 @@ impl GpuRenderer {
             meshes: Meshes::default(),
             instances: Instances::default(),
             textures: GpuTextures::new(&device)?,
+            materials: materials::GpuMaterials::new(&device)?,
             cull: true,
             overlay: None,
             ui: None,
@@ -352,6 +358,7 @@ impl GpuRenderer {
         }
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         self.textures.sync(&self.device, scene)?;
+        self.materials.sync(&self.device, &self.ctx, scene)?;
         let full = [0, 0, w as usize, h as usize];
         if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some(full) {
             let output = self.output.as_ref().expect("an output exists outside resize");
@@ -441,6 +448,7 @@ impl GpuRenderer {
             size: (w as usize, h as usize),
             origin: (x as usize, y as usize),
             lights,
+            sky: &self.materials.sky,
         };
         let frame = FrameConstants::new(&inputs);
         self.ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
@@ -495,6 +503,7 @@ impl GpuRenderer {
             ctx.ps_constant_buffers(spot_shadows::CONSTANTS_SLOT, &[&spots.constants]);
         }
         ctx.ps_shader_views(textures::FIRST_SLOT, &self.textures.views());
+        ctx.ps_shader_views(materials::SLOT, &self.materials.views());
         ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
         ctx.ps_samplers(0, &[&self.textures.sampler]);
         // Textured groups switch to the textured shaders and back (debug views draw all alike).

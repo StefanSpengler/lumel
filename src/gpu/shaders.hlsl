@@ -1,6 +1,7 @@
 // Lumel's graphics card shaders. The lighting, surface patterns and images,
 // sky, shadow lookup, debug colors, tone map, auto exposure and anti-aliasing
 // are the CPU renderer's, written again in HLSL: src/render/shading.rs,
+// brdf.rs, ambient.rs, materials.rs (the table's layout),
 // surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
 // spot_shadows.rs, debug.rs, tone.rs, meter.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
@@ -25,6 +26,7 @@ cbuffer Frame : register(b0) {
     float cluster_near;    float slice_scale;  float light_count;  float cluster_pad;
     float3 ambient;        float ambient_pad;  // the fill light per channel
     float3 sky_reflect;    float reflect_pad;  // what mirrored sky is times
+    float4 sky_light[9];   // ambient.rs's SkyLight::sh: the sky's light as harmonics (xyz)
 };
 
 // shading.rs's to_eye: the camera position, or for an orthographic camera
@@ -39,7 +41,7 @@ struct Instance {
     float4 model0 : MODEL0;      // the model matrix's top three rows
     float4 model1 : MODEL1;
     float4 model2 : MODEL2;
-    float4 normal0 : NORMALMAT0; // xyz: the normal matrix's rows; w: specular, shininess, reflectivity
+    float4 normal0 : NORMALMAT0; // xyz: the normal matrix's rows; normal0.w: the object's number
     float4 normal1 : NORMALMAT1;
     float4 normal2 : NORMALMAT2;
     float4 albedo : ALBEDO;      // w: the pattern: checker tile (above 0), 0 plain, MISSING or IMAGE
@@ -47,15 +49,20 @@ struct Instance {
     float4 pick : PICK;          // the objects debug view's color; w: 1 if images go by the mesh's UVs
 };
 
-// An object's surface, handed from the vertex to the pixel shader unchanged.
+// An object's surface: its pattern from the instance, its finish from its
+// row of the material table (render/materials.rs: six float4s per object).
 struct Material {
-    float3 albedo;         float specular;
+    float3 albedo;
     float3 checker_color;  float checker_tile;   // checker_tile is the pattern (see Instance)
-    float3 object_color;   float shininess;
-    float reflectivity;
+    float3 object_color;
+    float metallic;        float roughness;  float reflectance;
+    float3 glow;                                 // the light it gives off
     float2 tile;           float layer;  int group;
     bool uv;
 };
+
+Buffer<float4> materials : register(t40);
+Buffer<float2> dfg_table : register(t41);   // brdf.rs's Dfg: 32 x 32 (A, B), row by roughness
 
 Texture2DArray<float> shadow_maps : register(t0);  // a slice per sun zone
 Texture2D<float4> scene_color : register(t1);
@@ -123,6 +130,79 @@ float3 haze_color(float3 dir) {
 float3 sky_color(float3 dir) {
     float disc = saturate((dot(dir, sun_dir) - SUN_EDGE_COS) / (SUN_DISC_COS - SUN_EDGE_COS));
     return haze_color(dir) + sun_color * (disc * SUN_DISC_BRIGHTNESS);
+}
+
+// ---- brdf.rs: glTF's metal/roughness model, the same operations in the same order ----
+
+static const float MIN_ROUGHNESS = 0.045;
+static const float MIN_NOV = 1e-5;
+static const uint DFG_SIZE = 32;
+
+// What one light's highlight needs of a pixel (shading.rs's Spec).
+struct Spec {
+    float3 f0;
+    float a;
+    float a2;
+    float nov;
+};
+
+float d_ggx_pi(float noh, float nxh2, float a) {
+    float t = noh * a;
+    float k = a / (nxh2 + t * t);
+    return k * k;
+}
+
+float v_smith(float nov, float nol, float a2) {
+    float gv = nol * sqrt(nov * nov * (1.0 - a2) + a2);
+    float gl = nov * sqrt(nol * nol * (1.0 - a2) + a2);
+    return 0.5 / (gv + gl);
+}
+
+float schlick_weight(float voh) {
+    float x = max(1.0 - voh, 0.0);
+    float x2 = x * x;
+    return x2 * x2 * x;
+}
+
+float3 f0_of(float3 base, float metallic, float reflectance) {
+    return 0.16 * reflectance * reflectance * (1.0 - metallic) + base * metallic;
+}
+
+// Dfg::lookup: Load the four cells around (n·v, roughness) and blend by hand.
+float2 dfg_lookup(float nov, float r) {
+    float last = DFG_SIZE - 1.0;
+    float fx = min(max(nov, 0.0), 1.0) * last;
+    float fy = min(max(r, 0.0), 1.0) * last;
+    float x0 = min(floor(fx), last - 1.0);
+    float y0 = min(floor(fy), last - 1.0);
+    float tx = fx - x0, ty = fy - y0;
+    uint at = (uint)y0 * DFG_SIZE + (uint)x0;
+    float2 a = dfg_table[at], b = dfg_table[at + 1], c = dfg_table[at + DFG_SIZE], d = dfg_table[at + DFG_SIZE + 1];
+    float2 top = a + (b - a) * tx;
+    float2 bottom = c + (d - c) * tx;
+    return top + (bottom - top) * ty;
+}
+
+float3 energy_compensation(float3 f0, float2 dfg) {
+    return 1.0 + f0 * (1.0 / (dfg.x + dfg.y) - 1.0);
+}
+
+// ---- ambient.rs: the sky's light ----
+
+float3 sky_irradiance(float3 n) {
+    float x = n.x, y = n.y, z = n.z;
+    float3 e = sky_light[0].xyz + sky_light[1].xyz * y + sky_light[2].xyz * z + sky_light[3].xyz * x
+        + sky_light[4].xyz * (x * y) + sky_light[5].xyz * (y * z) + sky_light[6].xyz * (3.0 * z * z - 1.0)
+        + sky_light[7].xyz * (x * z) + sky_light[8].xyz * (x * x - y * y);
+    return max(e, 0.0);
+}
+
+// specular_sky4: the sky along the mirrored view bent toward n by a; r is the unbent one.
+float3 specular_sky(float3 n, float3 v, float a, out float3 r) {
+    float3 d = -v;
+    r = d - n * (2.0 * dot(d, n));
+    float3 bent = normalize(lerp(r, n, a));
+    return lerp(haze_color(bent), sky_irradiance(bent), a);
 }
 
 // ---- cascades.rs, sun_shadows.rs, shadow.rs: the sun's zones ----
@@ -400,7 +480,7 @@ float spot_lit(uint t, float3 world, float3 n, float3 l, float d) {
 }
 
 // What lamp i adds: light for the diffuse part, and the highlight.
-void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 light, inout float3 highlight) {
+void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light, inout float3 highlight) {
     float4 a = lamps[i * 4], b = lamps[i * 4 + 1], c = lamps[i * 4 + 2];
     float3 to = a.xyz - world;
     float d2 = dot(to, to);
@@ -427,45 +507,71 @@ void shine(uint i, float3 world, float3 n, float3 v, Material m, inout float3 li
             return;
         }
     }
-    float3 e = c.xyz * k;
+    // The surface model (brdf.rs), as the sun's in shade.
+    float3 lit = c.xyz * (k * n_dot_l);
     float3 h = normalize(l + v);
-    highlight += e * (pow(max(dot(n, h), 0.0), m.shininess) * m.specular);
-    light += e * n_dot_l;
+    float noh = max(dot(n, h), 0.0);
+    float voh = max(dot(v, h), 0.0);
+    float3 nxh = cross(n, h);
+    float spec = d_ggx_pi(noh, dot(nxh, nxh), s.a) * v_smith(s.nov, n_dot_l, s.a2);
+    float3 fresnel = s.f0 + (1.0 - s.f0) * schlick_weight(voh);
+    light += lit;
+    highlight += fresnel * (lit * spec);
 }
 
 // ---- shading.rs ----
 
 float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
-    float3 n = normalize(normal);
+    float3 geo = normalize(normal);
+    float3 n = geo;
     float3 to_eye = to_eye_of(world);
     float dist = max(length(to_eye), 1e-6);
-    float3 v = to_eye / dist;
+    float3 v = to_eye * (1.0 / dist);
+    float nov = max(dot(n, v), MIN_NOV);
 
-    float n_dot_l = max(dot(n, sun_dir), 0.0);
-    float sun = n_dot_l > 0.0 ? (shadows_on > 0.5 ? shadow_lit(world, n) : 1.0) : 0.0;
+    float nol = max(dot(n, sun_dir), 0.0);
+    float sun = nol > 0.0 ? (shadows_on > 0.5 ? shadow_lit(world, geo) : 1.0) : 0.0;
 
-    float3 sky_ambient = lerp(horizon, zenith, 0.5);
-    float3 fill = lerp(ground_bounce, sky_ambient, n.y * 0.5 + 0.5) * ambient;
-    float3 diffuse = albedo * (fill + sun_color * (n_dot_l * sun));
+    float r = min(max(m.roughness, MIN_ROUGHNESS), 1.0);
+    float a = r * r;
+    float a2 = a * a;
+    float3 diffuse_color = albedo * (1.0 - m.metallic);
+    float3 f0 = f0_of(albedo, m.metallic, m.reflectance);
+    float2 dfg = dfg_lookup(nov, r);
+    float3 comp = energy_compensation(f0, dfg);
 
-    float3 half_dir = normalize(sun_dir + v);
-    float3 highlight = sun_color * (pow(max(dot(n, half_dir), 0.0), m.shininess) * m.specular * sun);
+    // The sun.
+    float3 h = normalize(sun_dir + v);
+    float noh = max(dot(n, h), 0.0);
+    float voh = max(dot(v, h), 0.0);
+    float3 nxh = cross(n, h);
+    float spec = d_ggx_pi(noh, dot(nxh, nxh), a) * v_smith(nov, nol, a2);
+    float3 fresnel = f0 + (1.0 - f0) * schlick_weight(voh);
+    float3 sun_light = sun_color * (nol * sun);
+    float3 fill = sky_irradiance(n) * ambient;
+    float3 color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
-    float3 color = diffuse + highlight;
     if (light_count > 0.5) {
+        Spec s;
+        s.f0 = f0;
+        s.a = a;
+        s.a2 = a2;
+        s.nov = nov;
         float3 light = 0.0, shine_sum = 0.0;
         uint2 cell = clusters[cluster_of(world)];
         [loop] for (uint j = 0; j < cell.y; j++) {
-            shine(cluster_items[cell.x + j], world, n, v, m, light, shine_sum);
+            shine(cluster_items[cell.x + j], world, n, v, s, light, shine_sum);
         }
-        color = color + albedo * light + shine_sum;
+        color = color + diffuse_color * light + shine_sum * comp;
     }
-    if (m.reflectivity > 0.0) {
-        float g = 1.0 - max(dot(n, v), 0.0);
-        float grazing = g * g * g * g * g;
-        float fresnel = m.reflectivity + (1.0 - m.reflectivity) * grazing;
-        color = color * (1.0 - fresnel) + sky_color(reflect(-v, n)) * sky_reflect * fresnel;
-    }
+
+    // The sky's reflection, faded where the bent normal reflects below the surface.
+    float3 mirrored;
+    float3 sky_spec = specular_sky(n, v, a, mirrored);
+    float horizon_fade = min(1.0 + dot(mirrored, geo), 1.0);
+    float3 env_f = f0 * dfg.x + dfg.y;
+    float3 reflected = sky_spec * sky_reflect * env_f * comp;
+    color = color + reflected * (horizon_fade * horizon_fade) + m.glow;
 
     float fog = 1.0 - exp(-dist * fog_density);
     return lerp(color, haze_color(-v), fog);
@@ -488,9 +594,9 @@ struct SceneOut {
     float3 world : WORLD;
     float3 normal : NORMAL;
     nointerpolation float4 albedo : ALBEDO;      // w: the pattern
-    nointerpolation float4 checker : CHECKER;    // w: specular
-    nointerpolation float4 pick : PICK;          // w: shininess
-    nointerpolation float reflectivity : REFLECTIVITY;
+    nointerpolation float3 checker : CHECKER;
+    nointerpolation float3 pick : PICK;
+    nointerpolation uint object : OBJECT;        // its row in the material table
 };
 
 struct TexturedOut {
@@ -514,9 +620,9 @@ SceneOut vs_scene(SceneIn i, Instance o) {
     s.normal = float3(dot(o.normal0.xyz, i.normal), dot(o.normal1.xyz, i.normal), dot(o.normal2.xyz, i.normal));
     s.clip = to_d3d_clip(mul(view_proj, world));
     s.albedo = o.albedo;
-    s.checker = float4(o.checker.xyz, o.normal0.w);
-    s.pick = float4(o.pick.xyz, o.normal1.w);
-    s.reflectivity = o.normal2.w;
+    s.checker = o.checker.xyz;
+    s.pick = o.pick.xyz;
+    s.object = (uint)o.normal0.w;
     return s;
 }
 
@@ -555,11 +661,14 @@ Material material_of(SceneOut i) {
     Material m;
     m.albedo = i.albedo.xyz;
     m.checker_tile = i.albedo.w;
-    m.checker_color = i.checker.xyz;
-    m.specular = i.checker.w;
-    m.object_color = i.pick.xyz;
-    m.shininess = i.pick.w;
-    m.reflectivity = i.reflectivity;
+    m.checker_color = i.checker;
+    m.object_color = i.pick;
+    uint row = i.object * 6;
+    float4 r2 = materials[row + 2], r3 = materials[row + 3], r4 = materials[row + 4];
+    m.metallic = r2.z;
+    m.roughness = r2.w;
+    m.reflectance = r3.x;
+    m.glow = r4.xyz;
     m.tile = float2(1.0, 1.0);
     m.layer = 0.0;
     m.group = 0;

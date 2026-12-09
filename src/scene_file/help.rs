@@ -287,10 +287,16 @@ pub const OBJECT: Section = Section {
         line(
             "shiny",
             "shiny STRENGTH POWER",
-            "the sun's highlight: strength 0 to 100, power 1 to 10000",
+            "old, still read: roughness (2 / (POWER + 2))^(1/4) and reflectance 0.5 x sqrt(STRENGTH), at most 1; \
+             strength 0 to 100, power 1 to 10000 (check names the finish lines to write instead)",
             "shiny 0.5 32",
         ),
-        line("reflect", "reflect AMOUNT", "how much it mirrors the sky, 0 to 1", "reflect 0.3"),
+        line(
+            "reflect",
+            "reflect AMOUNT",
+            "old, still read: raises reflectance to sqrt(AMOUNT / 0.16), at most 1; 0 to 1 (a mirror is metallic 1)",
+            "reflect 0.1",
+        ),
         line("shadow", "shadow on|off", "whether it casts a shadow (default on)", "shadow off"),
         // The look lines say what the property table says (a test holds them to it).
         line(
@@ -682,8 +688,8 @@ pub const SHAPES: Section = Section {
             "model FILE.obj|.gltf|.glb",
             "a model file relative to the scene. An .obj is fitted to 1 m on its longest side. A glTF (.glb, or \
              .gltf with its .bin and images) keeps its size in metres, its origin and its materials: base color \
-             and PNG or JPEG image, metallic and roughness as the highlight, both sides; color tints it, texture, \
-             shiny and reflect replace its own; check lists what it draws without",
+             and PNG or JPEG image, metallic, roughness, emissive (with its strength), ior as reflectance, both \
+             sides; color tints it, texture and finish lines replace its own; check lists what it draws without",
             "shape model ship.glb",
         ),
     ],
@@ -693,11 +699,13 @@ pub const SHAPES: Section = Section {
 pub fn text() -> String {
     let (props, scene, camera) = (properties(), scene_properties(), camera());
     let particles = super::particles::help();
+    let finish = super::finish::help();
     let sections = [
         &FILE,
         &camera,
         &TRACK,
         &OBJECT,
+        &finish,
         &particles,
         &EVENTS,
         &COMMANDS,
@@ -743,7 +751,8 @@ mod tests {
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
         let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
-        let object_lines = [keys(&OBJECT), keys(&super::super::particles::help())].concat();
+        let object_lines =
+            [keys(&OBJECT), keys(&super::super::finish::help()), keys(&super::super::particles::help())].concat();
         same_words("object keywords", &object_lines, &saved);
         let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&camera()), &saved);
@@ -801,8 +810,8 @@ mod tests {
 
     #[test]
     fn every_example_reads_without_an_error() {
-        let particles = super::super::particles::help();
-        for section in [&FILE, &camera(), &TRACK, &OBJECT, &particles, &EVENTS, &COMMANDS, &SHAPES] {
+        let (particles, finish) = (super::super::particles::help(), super::super::finish::help());
+        for section in [&FILE, &camera(), &TRACK, &OBJECT, &finish, &particles, &EVENTS, &COMMANDS, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

@@ -175,6 +175,8 @@
 //!   camera's view; `--view cascades` shows which zone each pixel reads.
 //! - A shape is invisible: see the `mesh` module.
 
+pub(crate) mod ambient;
+pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
 pub(crate) mod clusters;
@@ -185,6 +187,7 @@ pub mod half;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
 pub(crate) mod lights;
+pub(crate) mod materials;
 pub mod meter;
 pub(crate) mod overlay;
 pub(crate) mod panes;
@@ -303,6 +306,10 @@ pub struct Renderer {
     meters: Vec<Option<meter::Meter>>,
     /// The see-through objects' triangles of the camera being drawn (`translucent`).
     translucent: translucent::TranslucentPass,
+    /// The sky's light (`ambient`), worked out again when the sky changes.
+    sky: ambient::SkyLight,
+    /// The material table, a row per object (`materials`), filled each frame.
+    rows: Vec<materials::MaterialRow>,
 }
 
 impl Renderer {
@@ -325,6 +332,8 @@ impl Renderer {
             spots: spot_shadows::SpotShadows::default(),
             meters: Vec::new(),
             translucent: translucent::TranslucentPass::default(),
+            sky: ambient::SkyLight::default(),
+            rows: Vec::new(),
         }
     }
 
@@ -369,6 +378,9 @@ impl Renderer {
         if self.settings.shadows && !self.lamps.is_empty() {
             self.spots.update(scene, time, &models, &mut self.lamps, self.settings.threads.max(1));
         }
+        // The sky's light and the material table, for every camera's shading.
+        self.sky.update(&scene.env);
+        materials::fill(&mut self.rows, scene.objects.iter().map(|o| &o.material));
         models
     }
 
@@ -391,6 +403,9 @@ pub(crate) struct Work<'a> {
     geometry: &'a mut TriangleList,
     shadow: Option<&'a SunShadows>,
     settings: RenderSettings,
+    /// The sky's light and the material table (`Renderer::begin_frame` fills both).
+    sky: &'a ambient::SkyLight,
+    rows: &'a [materials::MaterialRow],
     /// The frame's lights, and the grid that lists them per cluster of this view.
     lamps: &'a [lights::Lamp],
     grid: &'a mut clusters::LightGrid,
@@ -412,7 +427,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, lamps, grid, spots, translucent } = work;
+    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -444,7 +459,8 @@ fn draw_view(
             grid.build(lamps, camera, aspect);
             Some((&*grid, spots))
         };
-        let ctx = ShadeContext { env: &scene.env, eye: camera.position, shadow, parallel: camera.parallel(), lights };
+        let ctx =
+            ShadeContext { env: &scene.env, sky, eye: camera.position, shadow, parallel: camera.parallel(), lights };
         let rays = camera.ray_basis(aspect);
         let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;
@@ -453,19 +469,19 @@ fn draw_view(
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
             for (_, t, uvs) in geometry.in_band(band.y0) {
-                let material = &scene.objects[t.object].material;
+                let (material, row) = (&scene.objects[t.object].material, &table[t.object]);
                 shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
                     (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
-                        let albedo = surface::albedo4(material, world);
-                        half::pack4(shading::shade4(&ctx, material, world, normal, albedo))
+                        let surf = shading::Surf4::plain(row, surface::albedo4(material, world));
+                        half::pack4(shading::shade4(&ctx, row, world, normal, &surf))
                     }),
                     (View::Lit, Some(s)) => {
                         let corner_uvs = if s.uv { uvs } else { None };
                         raster::fill_textured(&mut band, t, corner_uvs, |lanes| {
-                            let albedo = Vec3x4::new(lanes.each_ref().map(|l| surface::textured(s, l)));
+                            let surf = surface::textured4(s, row, lanes, false);
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            half::pack4(shading::shade4(&ctx, material, world, normal, albedo))
+                            half::pack4(shading::shade4(&ctx, row, world, normal, &surf))
                         })
                     }
                     _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object) as u64),
@@ -476,7 +492,7 @@ fn draw_view(
                 _ => debug::fill_background(&mut band),
             }
             if see_through {
-                shaded += translucent.draw(&mut band, scene, &ctx, &surfaces);
+                shaded += translucent.draw(&mut band, scene, table, &ctx, &surfaces);
             }
             shaded
         });
