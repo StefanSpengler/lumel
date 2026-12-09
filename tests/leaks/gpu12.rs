@@ -52,6 +52,44 @@ fn lifetime(run: &Running) {
     gpu.finish().unwrap();
 }
 
+/// A hidden window (the built-in STATIC class, never shown) for a swap chain.
+struct Hidden(lumel::sys::win32::Hwnd);
+
+impl Hidden {
+    fn new() -> Hidden {
+        use lumel::sys::win32::{CreateWindowExW, GetModuleHandleW, WS_POPUP};
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let null = std::ptr::null_mut();
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let hwnd = unsafe {
+            CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_POPUP, 0, 0, 320, 180, null, null, instance, null)
+        };
+        assert!(!hwnd.is_null(), "a hidden window opens");
+        Hidden(hwnd)
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        unsafe { lumel::sys::win32::DestroyWindow(self.0) };
+    }
+}
+
+/// A window's renderer made, drawn and presented at three sizes, dropped, its window closed.
+fn windowed(run: &Running, software: bool) {
+    let window = Hidden::new();
+    // SAFETY: `window` is closed only after the renderer drops.
+    let mut gpu = unsafe { D3d12Renderer::for_window(window.0, 320, 180, settings(), software) }.unwrap();
+    let _ = gpu.set_ray_traced_shadows(true);
+    for (w, h) in [(320, 180), (400, 240), (256, 144)] {
+        gpu.resize(w, h).unwrap();
+        frame(&mut gpu, run);
+        gpu.present(false).unwrap();
+    }
+    gpu.finish().unwrap();
+    drop(gpu);
+}
+
 /// The stress world (culled on the card) with every object spinning (turned on the card).
 fn spinning() -> Scene {
     let mut scene = World::Stress { objects: 1_500 }.build(None);
@@ -71,6 +109,7 @@ pub fn checks() -> Vec<Check> {
     println!("leaks: Direct3D 12 checks on {} (traced shadows: {rays})", probe.adapter());
     drop(probe);
     let showcase = Running::new(game("scenes/showcase.scene"));
+    let window_world = Running::new(game("scenes/demo.scene"));
     let (stress, world) = (spinning(), World::Stress { objects: 1_500 });
     let mut busy = traced(320, 180);
     let mut switching = traced(320, 180);
@@ -79,6 +118,8 @@ pub fn checks() -> Vec<Check> {
     let mut step = 0usize;
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
+        Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
+            .rounds(2, 10),
         Check::new("gpu12 frames: card culling, spinners, resizes", move || {
             // The same 10 frames each round: two sizes, an orbit, the world turning.
             for k in 0..10 {
@@ -116,16 +157,17 @@ pub fn checks() -> Vec<Check> {
 /// COM references held and what one renderer holds on the card: back where
 /// they were after renderers come and go, flat while one keeps drawing.
 pub fn held_checks() -> Vec<(&'static str, Result<String, String>)> {
-    if renderer(64, 64).is_none() {
-        return Vec::new();
-    }
+    let Some(probe) = renderer(64, 64) else { return Vec::new() };
+    let software = probe.software();
+    drop(probe);
     let run = Running::new(game("scenes/showcase.scene"));
     let before = live();
     for _ in 0..5 {
         lifetime(&run);
+        windowed(&run, software);
     }
     let after = live();
-    let line = format!("{before} COM references held before 5 renderers, {after} after");
+    let line = format!("{before} COM references held before 5 renderers and 5 windows' ones, {after} after");
     let lives = ("gpu12 COM references after renderers", if after == before { Ok(line) } else { Err(line) });
     let (stress, world) = (spinning(), World::Stress { objects: 1_500 });
     let mut gpu = traced(320, 180);
