@@ -72,8 +72,13 @@ impl MeshTree {
     }
 }
 
-/// Möller-Trumbore, both faces: the distance of a hit in `(0, reach]`, and
-/// whether it is the front (counter-clockwise seen from the ray).
+/// How near a hit may be, metres: a ray starting on a surface (a probe on
+/// a wall's face) doesn't meet it, whichever way rounding goes, here and
+/// on the card (`bounce_rays.hlsl`'s `TMin`).
+pub const NEAREST: f32 = 1e-4;
+
+/// Möller-Trumbore, both faces: the distance of a hit in `(NEAREST, reach]`,
+/// and whether it is the front (counter-clockwise seen from the ray).
 #[inline(always)]
 fn meets(ray: &Ray, [a, e1, e2]: &[Vec3; 3], reach: f32) -> Option<(f32, bool)> {
     let p = ray.d.cross(*e2);
@@ -93,7 +98,7 @@ fn meets(ray: &Ray, [a, e1, e2]: &[Vec3; 3], reach: f32) -> Option<(f32, bool)> 
         return None;
     }
     let t = e2.dot(q) * inv;
-    (t > 0.0 && t <= reach).then_some((t, det > 0.0))
+    (t > NEAREST && t <= reach).then_some((t, det > 0.0))
 }
 
 /// An opaque object placed in the world.
