@@ -41,8 +41,14 @@ const EXAMPLES: [&str; 23] = [
     "particle-soft 0.5",
 ];
 
-/// The particle lines of `lumel help scene`.
+/// The particle lines of `lumel help scene`, made once (their text lives as
+/// long as the program, so making it on every call would leak it each time).
 pub fn help() -> Section {
+    static MADE: std::sync::OnceLock<Section> = std::sync::OnceLock::new();
+    *MADE.get_or_init(make_help)
+}
+
+fn make_help() -> Section {
     let lines: Vec<crate::help::Line> = PARTICLE_PROPERTIES
         .iter()
         .zip(EXAMPLES)

@@ -37,8 +37,14 @@ const MAP_MEANINGS: [&str; 4] = [
     "an image times emissive (and emissive-brightness): which parts glow, in what color",
 ];
 
-/// The finish lines of `lumel help scene`.
+/// The finish lines of `lumel help scene`, made once (their text lives as
+/// long as the program, so making it on every call would leak it each time).
 pub fn help() -> Section {
+    static MADE: std::sync::OnceLock<Section> = std::sync::OnceLock::new();
+    *MADE.get_or_init(make_help)
+}
+
+fn make_help() -> Section {
     let props =
         MATERIAL_PROPERTIES.iter().zip(EXAMPLES).map(|(p, example)| line(p.name(), p.form(), p.meaning(), example));
     let maps = MapKind::ALL.iter().zip(MAP_MEANINGS).zip(&EXAMPLES[MATERIAL_PROPERTIES.len()..]).map(
