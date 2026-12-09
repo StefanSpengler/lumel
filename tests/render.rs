@@ -103,9 +103,23 @@ fn shadows_darken_the_picture() {
 fn antialiasing_only_touches_edges() {
     let sharp = render(RenderSettings { antialias: false, ..all_on(4) });
     let smooth = render(all_on(4));
-    let changed = sharp.pixels().iter().zip(smooth.pixels()).filter(|(a, b)| a != b).count();
+    let (a, b) = (sharp.pixels(), smooth.pixels());
+    let changed = a.iter().zip(b).filter(|(a, b)| a != b).count();
     assert!(changed > 0, "some edge pixels are smoothed");
-    assert!(changed < W * H / 4, "most pixels stay the same, {changed} changed");
+    // An edge: the pixel and its four diagonal neighbours differ by at least
+    // 1/32 in brightness (FXAA's smallest edge). No pixel off one changes.
+    let luma = |p: u32| {
+        let (r, g, b) = channels(p);
+        (r as f32 * 0.299 + g as f32 * 0.587 + b as f32 * 0.114) / 255.0
+    };
+    let at =
+        |x: isize, y: isize| luma(a[y.clamp(0, H as isize - 1) as usize * W + x.clamp(0, W as isize - 1) as usize]);
+    for (i, _) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b) {
+        let (x, y) = ((i % W) as isize, (i / W) as isize);
+        let near = [at(x, y), at(x - 1, y - 1), at(x + 1, y - 1), at(x - 1, y + 1), at(x + 1, y + 1)];
+        let range = near.iter().fold(f32::MIN, |m, &v| m.max(v)) - near.iter().fold(f32::MAX, |m, &v| m.min(v));
+        assert!(range >= 1.0 / 32.0 * 0.999, "({x}, {y}) changed off an edge (brightness range {range})");
+    }
 }
 
 #[test]
