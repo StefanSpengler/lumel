@@ -17,9 +17,9 @@
 //!    [`UP`]; down each column first, then across), as the card's blend does
 //!    it. The weights add up to 1, so each level keeps the light it had; a
 //!    higher radius gives the wide levels more.
-//! 3. The first level is blurred, [1 2 1] each way ([`blur`]), and the tone
+//! 3. The first level is blurred, [1 2 1] each way (`blur`), and the tone
 //!    pass reads that at full size with 2x2 taps, a quarter and three
-//!    quarters per axis ([`NEAR`]): the same tent (1 5 7 3 sixteenths) for
+//!    quarters per axis (`NEAR`): the same tent (1 5 7 3 sixteenths) for
 //!    4 reads instead of 16, edges repeated before the blur. It mixes it
 //!    in: `light * (1 - bloom) + glow * bloom` (`tone`). The glow
 //!    holds as much light as the picture (to the edges, where reads stop at
