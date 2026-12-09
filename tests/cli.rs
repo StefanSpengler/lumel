@@ -1341,7 +1341,7 @@ fn inspect_lists_the_properties_and_timers_of_a_scene_with_rules_only() {
         // An object without a light lists `light none` and none of the other light properties
         // (and likewise `particles none`); every object has a finish.
         rules.contains(
-            r#""parent":"none","tags":"none","light":"none","metallic":"0","roughness":"0.1","reflectance":"0.5","emissive":"0 0 0","emissive-brightness":"1","normal-scale":"1","occlusion-strength":"1","particles":"none","layers":"default","collides-with":"all","touched-by":"all","touch-reach":"0"}"#
+            r#""parent":"none","tags":"none","light":"none","metallic":"0","roughness":"0.1","reflectance":"0.5","emissive":"0 0 0","emissive-brightness":"1","normal-scale":"1","occlusion-strength":"1","cutout":"0","particles":"none","layers":"default","collides-with":"all","touched-by":"all","touch-reach":"0"}"#
         )
             && !rules.contains(r#""name":"lantern""#),
         "templates are not listed"
