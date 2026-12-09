@@ -31,6 +31,10 @@ pub struct GpuMesh {
     spare: Option<(Buffer, bool)>,
     /// The frame ([`Meshes::frame`]) of its last pose.
     posed_at: u64,
+    /// Its vertices are a pose (its vertex revision moved on from its shape's),
+    /// and so were the ones before its last pose.
+    posed: bool,
+    posed_before: bool,
 }
 
 impl GpuMesh {
@@ -40,10 +44,11 @@ impl GpuMesh {
     }
 
     /// Its vertices as they were the frame before frame `frame`: the ones
-    /// before its pose if it was posed in that frame, else today's.
+    /// before its pose if it was posed in that frame, else today's. Its
+    /// first pose has no pose before it: today's, as the CPU's `gbuffer::Motion`.
     pub fn before(&self, frame: u64) -> &Buffer {
         match &self.spare {
-            Some((old, _)) if self.posed_at == frame => old,
+            Some((old, _)) if self.posed_at == frame && self.posed_before => old,
             _ => &self.vertices,
         }
     }
@@ -93,11 +98,11 @@ impl Meshes {
                 }
                 Some(_) => {
                     reshaped = true;
-                    self.meshes[i] = upload(device, mesh)?;
+                    self.meshes[i] = upload(device, mesh, revision)?;
                 }
                 None => {
                     reshaped = true;
-                    self.meshes.push(upload(device, mesh)?);
+                    self.meshes.push(upload(device, mesh, revision)?);
                     self.revisions.push(revision);
                 }
             }
@@ -122,8 +127,8 @@ fn radius(mesh: &Mesh) -> f32 {
     mesh.vertices.iter().map(|v| v.pos.length()).fold(0.0, f32::max)
 }
 
-/// One mesh on the card (`None` for an empty one).
-fn upload(device: &Device, mesh: &Mesh) -> Result<Option<GpuMesh>, String> {
+/// One mesh on the card (`None` for an empty one), at `revision` (`Scene::mesh_revision`).
+fn upload(device: &Device, mesh: &Mesh, revision: [u64; 2]) -> Result<Option<GpuMesh>, String> {
     if mesh.triangles.is_empty() {
         return Ok(None);
     }
@@ -145,6 +150,8 @@ fn upload(device: &Device, mesh: &Mesh) -> Result<Option<GpuMesh>, String> {
         dynamic: false,
         spare: None,
         posed_at: 0,
+        posed: revision[1] != revision[0],
+        posed_before: false,
     }))
 }
 
@@ -171,6 +178,7 @@ fn pose(device: &Device, ctx: &Context, m: &mut GpuMesh, mesh: &Mesh) -> Result<
     };
     m.spare = Some((std::mem::replace(&mut m.vertices, fresh), m.dynamic));
     m.dynamic = true;
+    (m.posed_before, m.posed) = (m.posed, true);
     m.radius = radius(mesh);
     Ok(())
 }

@@ -637,9 +637,17 @@ static COUNTING: counting::Counting = counting::Counting;
 
 #[test]
 fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
-    for world in [STRESS, World::Textured { objects: 1_500 }] {
-        let scene = world.build(None);
-        let mut gpu = open(settings(View::Lit, false), false);
+    let textured = World::Textured { objects: 1_500 };
+    // Lit as most frames are, with the depth prepass and shadow mask, and writing the motion.
+    for (world, view, prepass) in [
+        (STRESS, View::Lit, false),
+        (textured, View::Lit, false),
+        (STRESS, View::Lit, true),
+        (STRESS, View::Motion, false),
+    ] {
+        let mut scene = world.build(None);
+        scene.env.depth_prepass = prepass;
+        let mut gpu = open(settings(view, false), false);
         gpu.render(&scene, &world.orbit_camera(0.0), 0.0).unwrap();
         let before = counting::allocations();
         // All the way round: what is in view changes completely.
@@ -647,7 +655,8 @@ fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
             let time = i as f32 / 2.0;
             gpu.render(&scene, &world.orbit_camera(time), time).unwrap();
         }
-        assert_eq!(counting::allocations() - before, 0, "{}: allocations in 60 frames", world.name());
+        let made = counting::allocations() - before;
+        assert_eq!(made, 0, "{} {view:?} prepass {prepass}: allocations in 60 frames", world.name());
     }
 }
 

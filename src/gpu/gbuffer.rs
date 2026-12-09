@@ -19,7 +19,8 @@
 //! (slot 4, `meshes.rs`), and each pane's camera then (b7). The CPU's
 //! `render::gbuffer` works out the same numbers. Nothing here reads a clock:
 //! a frame's motion follows from the two frames' scenes and cameras alone.
-//! The first frame that wants them, and an object whose mesh changed, move by nothing.
+//! The first frame that wants them, an object whose mesh changed, and a
+//! mesh's first pose (no pose before it) move by nothing, on both renderers.
 //!
 //! The views draw the stored numbers as colors (`ps_show_gbuffer`, the CPU's
 //! `gbuffer::color`) where the tone map would go.
@@ -146,6 +147,10 @@ pub struct Motion {
     buffer: Option<(Buffer, usize)>,
     /// The bytes written into it, kept between frames.
     bytes: Vec<u8>,
+    /// The last frame was drawn with outputs, and this one follows it: only
+    /// then do posed meshes move (their vertices before the pose, `meshes.rs`).
+    tracked: bool,
+    continued: bool,
 }
 
 impl Motion {
@@ -155,8 +160,10 @@ impl Motion {
         if !on {
             self.last.clear();
             self.last_cameras.clear();
+            self.tracked = false;
             return;
         }
+        self.continued = self.tracked;
         self.now.clear();
         self.now.extend(scene.objects.iter().map(|o| {
             let rows = placement(o, time);
@@ -170,13 +177,20 @@ impl Motion {
             _ => now.0,
         }));
         self.cameras.clear();
+        // Room for every object, however many are in view, so later frames allocate nothing.
+        self.bytes.clear();
+        self.bytes.reserve(self.now.len() * BEFORE_STRIDE as usize);
     }
 
     /// Ends the frame: it becomes the frame before.
     pub fn end(&mut self, on: bool) {
         if on {
-            std::mem::swap(&mut self.last, &mut self.now);
-            std::mem::swap(&mut self.last_cameras, &mut self.cameras);
+            // Copied, not swapped: each list keeps its room, so the second frame allocates nothing either.
+            self.last.clear();
+            self.last.extend_from_slice(&self.now);
+            self.last_cameras.clear();
+            self.last_cameras.extend_from_slice(&self.cameras);
+            self.tracked = true;
         }
     }
 
@@ -221,7 +235,7 @@ impl GpuRenderer {
         }
         if count > 0 {
             if !matches!(&motion.buffer, Some((_, capacity)) if *capacity >= count) {
-                let capacity = count.next_power_of_two().max(1024);
+                let capacity = count.max(motion.now.len()).next_power_of_two().max(1024);
                 let desc = BufferDesc {
                     byte_width: capacity as u32 * BEFORE_STRIDE,
                     usage: USAGE_DYNAMIC,
@@ -270,7 +284,11 @@ impl GpuRenderer {
 
     fn draw_moved(&self, batch: &Batch) {
         let mesh = self.meshes.meshes[batch.mesh].as_ref().expect("only meshes with triangles are batched");
-        self.ctx.vertex_buffer(BEFORE_POSITION_SLOT, mesh.before(self.meshes.frame), SCENE_STRIDE);
+        let before = match self.found.motion.continued {
+            true => mesh.before(self.meshes.frame),
+            false => &mesh.vertices,
+        };
+        self.ctx.vertex_buffer(BEFORE_POSITION_SLOT, before, SCENE_STRIDE);
         self.draw_batch(batch);
     }
 
