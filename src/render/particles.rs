@@ -272,7 +272,11 @@ fn shine(
     let to_eye = camera.eye_of(at) - at;
     let dist = to_eye.length().max(1e-6);
     let fog = 1.0 - (-dist * env.fog_density).exp();
-    let haze = sky::haze4(env, sky, Vec3x4::splat(to_eye * (-1.0 / dist))).lane(0);
+    let away = to_eye * (-1.0 / dist);
+    let haze = match &sky.physical {
+        Some(p) => p.haze_coarse(away),
+        None => sky::haze4(env, sky, Vec3x4::splat(away)).lane(0),
+    };
     let hides = opacity * (1.0 - e.blend.clamp(0.0, 1.0));
     let light = color * ((1.0 - fog) * opacity) + haze * (fog * hides);
     [light.x, light.y, light.z, hides]

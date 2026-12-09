@@ -80,6 +80,28 @@ fn a_soft_particle_fades_where_it_meets_a_wall_and_a_hard_one_cuts() {
 }
 
 #[test]
+fn a_fogged_particle_under_the_physical_sky_is_the_same_color_for_both_renderers() {
+    let mut scene = Scene::default();
+    scene.env.fog_density = 0.05;
+    scene.env.atmosphere.physical = true;
+    scene.env.sun_dir = Vec3::new(0.0, 0.1, -1.0).normalize();
+    scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -20.0), 1.0, 0.0)];
+    let camera = Camera::new(Vec3::ZERO);
+    // The card's sky light has no drawn view; the CPU renderer's has.
+    let mut card = SkyLight::NONE;
+    card.update(&scene.env);
+    let mut cpu = SkyLight::NONE;
+    cpu.update_drawn(&scene.env, 2);
+    assert!(card.physical.as_ref().unwrap().view.is_none() && cpu.physical.as_ref().unwrap().view.is_some());
+    let color = |light: &SkyLight| {
+        let mut p = Prepared::default();
+        p.prepare(&scene, &camera, (W, H), 0.0, 0, light);
+        p.sprites[0].color
+    };
+    assert_eq!(color(&card), color(&cpu));
+}
+
+#[test]
 fn particles_the_view_cant_use_are_left_out_or_kept_in_bounds() {
     let mut scene = Scene::default();
     let camera = Camera::new(Vec3::ZERO);

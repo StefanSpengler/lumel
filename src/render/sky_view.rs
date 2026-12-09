@@ -133,7 +133,17 @@ impl PhysicalSky {
     /// brightness 1: the drawn view if built, else the ambient one.
     #[inline(always)]
     pub fn haze_unit(&self, dir: Vec3) -> Vec3 {
-        let lut = self.view.as_deref().unwrap_or(&self.ambient);
+        self.haze_in(self.view.as_deref().unwrap_or(&self.ambient), dir)
+    }
+
+    /// [`PhysicalSky::haze`] from the small sky-light table, the same on both
+    /// renderers (the card colours particles on the processor, where only it is built).
+    pub fn haze_coarse(&self, dir: Vec3) -> Vec3 {
+        self.haze_in(&self.ambient, dir) * self.scale()
+    }
+
+    #[inline(always)]
+    fn haze_in(&self, lut: &Lut, dir: Vec3) -> Vec3 {
         let (u, v) = view_uv(dir, self.sun_dir);
         let air = lut.sample(u, v);
         if v <= 0.5 {
