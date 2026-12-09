@@ -778,8 +778,12 @@ fn check_showcase(software: bool) {
         while player.time() < seconds {
             advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
         }
-        cpu.render(game.scene(), &camera, player.time());
-        gpu.render(game.scene(), &camera, player.time()).unwrap();
+        // Jumped there in one go: the frames a game would draw meanwhile, so bounce light
+        // follows (the showcase's 1,360 probes at 16 a frame on the processor: 85 frames).
+        for _ in 0..=1360 / 16 {
+            cpu.render(game.scene(), &camera, player.time());
+            gpu.render(game.scene(), &camera, player.time()).unwrap();
+        }
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
         let what = format!("{} showcase {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);

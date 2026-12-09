@@ -38,7 +38,7 @@ pub(super) const ROWS: [Info; 9] = [
         SIZE,
         "bounce-light-size X Y Z",
         "the probe volume's size, metres; past it the plain sky light takes over within one spacing (default 0 0 \
-         0: around every opaque object)",
+         0: around every opaque object, a spacing wider each way, laid out again only when they leave it)",
     ),
     info(
         "bounce-light-spacing",
@@ -57,9 +57,10 @@ pub(super) const ROWS: [Info; 9] = [
         &[(0.0, 32768.0)],
         "bounce-light-update N",
         "probes updated each frame after the first, in turn, so moving light and objects follow: the whole \
-         volume over count / N frames; each frame's tracing time grows with N. Where the processor traces, at \
-         most 2,048 rays' worth a frame (16 probes at 128 rays), to keep the frame in budget (default 64; 0: \
-         never again, a bake)",
+         volume over count / N frames; each frame's tracing time grows with N. After a jump in the light (the \
+         sun turned or a lamp switched at once), 8 times N until every probe is new. Where the processor \
+         traces, at most 2,048 rays' worth a frame (16 probes at 128 rays), to keep the frame in budget \
+         (default 64; 0: never again, a bake)",
     ),
     info(
         "bounce-light-count",

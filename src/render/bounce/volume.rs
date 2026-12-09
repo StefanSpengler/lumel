@@ -155,6 +155,35 @@ impl Volume {
         Volume { layout, light, depth, tiles }
     }
 
+    /// A volume of `layout` holding `old`'s numbers wherever a probe of it
+    /// sits where one of `old`'s sat (the same cell size, the grid moved by
+    /// whole cells), the rest dark; and how many were kept.
+    pub fn carried(old: &Volume, layout: Layout) -> (Volume, usize) {
+        let mut v = Volume::dark(layout);
+        let a = &old.layout;
+        let (s, t) = ([a.step.x, a.step.y, a.step.z], [layout.step.x, layout.step.y, layout.step.z]);
+        let d = layout.origin - a.origin;
+        let shift = [d.x / t[0], d.y / t[1], d.z / t[2]];
+        let same = (0..3).all(|k| (s[k] - t[k]).abs() <= 1e-4 * t[k] && (shift[k] - shift[k].round()).abs() < 1e-3);
+        if !same {
+            return (v, 0);
+        }
+        let shift = shift.map(|c| c.round() as i64);
+        let mut kept = 0;
+        for i in 0..layout.count() {
+            let cell = layout.cell(i);
+            let at: [i64; 3] = std::array::from_fn(|k| cell[k] as i64 + shift[k]);
+            if (0..3).all(|k| at[k] >= 0 && (at[k] as usize) < a.counts[k]) {
+                let j = at[0] as usize + a.counts[0] * (at[1] as usize + a.counts[1] * at[2] as usize);
+                v.light[i] = old.light[j];
+                v.depth[i] = old.depth[j];
+                v.tiles[i] = old.tiles[j].clone();
+                kept += 1;
+            }
+        }
+        (v, kept)
+    }
+
     /// Probe `i` now holds `light` and `depth`.
     pub fn set(&mut self, i: usize, light: [f32; FLOATS], depth: [[f32; 2]; OCT * OCT]) {
         self.tiles[i] = Tiles::of(&light, &depth);

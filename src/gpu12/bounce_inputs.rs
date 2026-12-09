@@ -11,6 +11,7 @@ use super::descriptors::Descriptors;
 use super::frames::Frames;
 use super::images::upload_buffer;
 use super::meshes::transition;
+use super::ring::Ring;
 use crate::render::bounce::volume::{HEADER, OCT, PROBE_FLOAT4S};
 use crate::render::bounce::{albedo, takes_part};
 use crate::scene::Scene;
@@ -120,25 +121,49 @@ impl CardRays {
         })
     }
 
-    /// Sends what changed of the meshes' normals and the objects' looks.
+    /// Sends what changed of the meshes' normals and the objects' looks: a
+    /// mesh posed again (a clip playing) only its own normals, through `ring`.
     pub fn sync_scene(
         &mut self,
         device: &Device,
-        frames: &mut Frames,
-        d: &mut Descriptors,
+        (frames, ring, d): (&mut Frames, &mut Ring, &mut Descriptors),
         scene: &Scene,
     ) -> Result<(), String> {
         let revisions = scene.revisions();
-        if self.normals.is_none() || self.normals_of != revisions {
+        let normals_of = |mesh: &crate::mesh::Mesh| -> Vec<[f32; 4]> {
+            mesh.triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| mesh.vertices[i as usize].pos);
+                    let n = (b - a).cross(c - a);
+                    [n.x, n.y, n.z, 0.0]
+                })
+                .collect()
+        };
+        // Only vertices moved (same meshes, same shapes): those meshes' normals, in place.
+        let posed = self.normals.is_some()
+            && self.normals_of.len() == revisions.len()
+            && self.normals_of.iter().zip(revisions).all(|(a, b)| a[0] == b[0]);
+        if posed && self.normals_of != revisions {
+            let to = &self.normals.as_ref().expect("checked above").resource;
+            frames.list.barriers(&[transition(to, READ, STATE_COPY_DEST)]);
+            for (i, mesh) in scene.meshes().iter().enumerate().filter(|(i, _)| self.normals_of[*i] != revisions[*i]) {
+                let normals = normals_of(mesh);
+                if normals.is_empty() {
+                    continue;
+                }
+                let written = ring.write(device, frames, super::as_bytes(&normals), 16)?;
+                let at = self.first_tri[i] as u64 * 16;
+                frames.list.copy_buffer(to, at, ring.buffer(), written.offset, written.bytes);
+            }
+            frames.list.barriers(&[transition(to, STATE_COPY_DEST, READ)]);
+            self.normals_of = revisions.to_vec();
+        } else if self.normals.is_none() || self.normals_of != revisions {
             let mut normals: Vec<[f32; 4]> = Vec::new();
             self.first_tri.clear();
             for mesh in scene.meshes() {
                 self.first_tri.push(normals.len() as u32);
-                normals.extend(mesh.triangles.iter().map(|t| {
-                    let [a, b, c] = t.map(|i| mesh.vertices[i as usize].pos);
-                    let n = (b - a).cross(c - a);
-                    [n.x, n.y, n.z, 0.0]
-                }));
+                normals.extend(normals_of(mesh));
             }
             let fresh = sent(device, frames, super::as_bytes(&normals))?;
             replace(device, d, frames, &mut self.normals, fresh, normals.len())?;

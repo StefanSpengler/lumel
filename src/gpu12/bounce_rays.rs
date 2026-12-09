@@ -113,7 +113,7 @@ impl D3d12Renderer {
         }
         let (device, frames, ring, d) = (&self.device, &mut self.frames, &mut self.ring, &mut self.descriptors);
         let card = self.bounce.card.as_mut().expect("made above");
-        card.sync_scene(device, frames, d, scene)?;
+        card.sync_scene(device, (frames, ring, d), scene)?;
         card.outputs(device, d, frames, total)?;
         let dirs: Vec<[f32; 4]> = self.bounce.probes.directions().iter().map(|v| [v.x, v.y, v.z, 0.0]).collect();
         let lamps: Vec<[[f32; 4]; 4]> = placed_lamps(scene, time).iter().map(crate::gpu::lights::rows).collect();

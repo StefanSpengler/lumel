@@ -361,6 +361,11 @@ impl GpuRenderer {
         &self.adapter
     }
 
+    /// Bounce light's probes traced so far (on the processor; tests hold the update rules to it).
+    pub fn bounce_traced(&self) -> usize {
+        self.bounce.probes.traced
+    }
+
     /// True when drawing on WARP, Windows' software rasterizer.
     pub fn software(&self) -> bool {
         self.software

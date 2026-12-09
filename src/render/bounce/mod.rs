@@ -26,17 +26,28 @@
 //! scene's own triangles, `world.rs`, `tree.rs`, on every thread), the CPU
 //! renderer's reference and the fallback for cards without ray tracing
 //! (Direct3D 11 uploads its numbers: `gpu/bounce.rs`). Both follow the
-//! same [`Plan`] and the same steps, so they draw the same light.
+//! same rules and the same steps, so the first frame is the same light;
+//! after it the card updates `bounce-light-update` probes a frame and the
+//! processor at most [`PROCESSOR_RAYS`] rays' worth, so when the light
+//! changes they differ for a while and agree again once both have
+//! updated every probe (`tests/gpu12_bounce.rs` holds them to it).
 //!
 //! # Updates
 //!
-//! The first frame (and any frame after the volume's place, size, spacing
-//! or rays changed, or another scene came) updates every probe,
-//! `bounce-light-count` times over: each pass lights the rays' ends with
-//! the pass before, so light bounces that many times. Each frame after
-//! updates the next `bounce-light-update` probes in order (0: none, a
-//! bake), in that frame's light; with `bounce-light-count` above 1 their rays' ends read
-//! the volume as it was before the frame, so light keeps bouncing.
+//! The first frame (and any frame after another scene came, or the volume
+//! was laid out again and the probes that stayed put can't be kept)
+//! updates every probe, `bounce-light-count` times over: each pass lights
+//! the rays' ends with the pass before, so light bounces that many times.
+//! Each frame after updates the next `bounce-light-update` probes in order
+//! (0: none, a bake), in that frame's light; with `bounce-light-count`
+//! above 1 their rays' ends read the volume as it was before the frame, so
+//! light keeps bouncing. Moving and posed meshes never start it again: the
+//! rays meet them where they are, and the rolling update takes them in. An
+//! auto-sized volume keeps its box while the objects stay inside it
+//! (`MARGIN`); laid out again, the processor keeps the numbers of every
+//! probe that stays where it was. After a jump in the light (the sun
+//! turned, its light, the sky's or the lamps' changed a lot at once) the
+//! slice is [`BOOST`] times bigger until every probe has been updated.
 
 pub(crate) mod atlas;
 mod trace;
@@ -51,7 +62,7 @@ pub use world::{albedo, takes_part};
 use crate::math::Vec3;
 use crate::render::ambient::SkyLight;
 use crate::render::lights;
-use crate::scene::{Bounce, Scene};
+use crate::scene::Scene;
 
 /// Probes traced per task at most (enough work to share between threads).
 const PER_TASK: usize = 8;
@@ -74,13 +85,59 @@ pub enum Plan {
     Slice { first: usize, count: usize, bounce_again: bool },
 }
 
+/// After a jump in the light (`LightKey::jumped`), the slice is this many
+/// times `bounce-light-update` until every probe has been updated once (as
+/// far as the processor's cut allows): a time-of-day jump or lamps switched
+/// on reach the whole volume in a few frames, not a few seconds (DDGI's
+/// light-change boost; its probes blend over frames, these are replaced).
+pub const BOOST: usize = 8;
+
+/// An auto-sized volume (`bounce-light-size 0 0 0`) is laid out over the
+/// objects' box widened by this many spacings each way and snapped to the
+/// spacing's grid; it is laid out again only when the box leaves it, or
+/// when it could shrink by more than `2 * MARGIN` spacings on a side.
+const MARGIN: f32 = 1.0;
+
+/// What lights the probes, to tell a jump from the slow change of a day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LightKey {
+    sun: Vec3,
+    sun_color: f32,
+    ambient: f32,
+    lamps: f32,
+}
+
+impl LightKey {
+    fn of(scene: &Scene, time: f32) -> LightKey {
+        let luma = |c: Vec3| c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722;
+        let env = &scene.env;
+        let lamps = placed_lamps(scene, time).iter().map(|l| luma(l.color)).sum();
+        LightKey { sun: env.sun_dir, sun_color: luma(env.sun_color), ambient: luma(env.ambient), lamps }
+    }
+
+    /// The sun turned more than 5 degrees, or its light, the sky's or the lamps' changed by over a quarter.
+    fn jumped(&self, to: &LightKey) -> bool {
+        let far = |a: f32, b: f32| (a - b).abs() > 0.25 * a.max(b) && a.max(b) > 0.02;
+        let turned = self.sun.normalize().dot(to.sun.normalize()) < 5f32.to_radians().cos();
+        turned || far(self.sun_color, to.sun_color) || far(self.ambient, to.ambient) || far(self.lamps, to.lamps)
+    }
+}
+
 /// The volume and what it is updated from, kept between frames.
 #[derive(Default)]
 pub struct Probes {
     world: world::World,
     volume: Option<Volume>,
-    /// The settings and scene the volume was laid out for.
-    key: Option<(Bounce, u64)>,
+    /// The scene the volume was laid out in (its first mesh's shape revision:
+    /// a scene file loaded again or another scene). Not its meshes' poses or
+    /// places: those change every step of a clip or a spinner, and the
+    /// rolling update takes them in.
+    scene: Option<u64>,
+    /// An auto-sized volume's box (`MARGIN`).
+    auto: Option<(Vec3, Vec3)>,
+    /// The light the last plan saw, and probes still to update at the boosted rate.
+    light: Option<LightKey>,
+    boost: usize,
     /// The next probe to update.
     cursor: usize,
     dirs: Vec<Vec3>,
@@ -146,43 +203,81 @@ impl Probes {
     /// volume starts with every probe dark. For the card: the slice is
     /// `bounce-light-update` probes.
     pub fn plan(&mut self, scene: &Scene, time: f32) -> Plan {
-        self.plan_within(scene, time, usize::MAX)
+        self.plan_within(scene, time, usize::MAX, false)
     }
 
-    /// [`Probes::plan`] with a slice of at most `most` probes.
-    fn plan_within(&mut self, scene: &Scene, time: f32, most: usize) -> Plan {
+    /// The box an auto-sized volume is laid out over: the objects' box at
+    /// `time` widened and snapped (`MARGIN`), or the one it has while that
+    /// still holds the objects and isn't far too big.
+    fn auto_box(&mut self, scene: &Scene, time: f32, spacing: f32) -> Option<(Vec3, Vec3)> {
+        let (lo, hi) = bounds(scene, time)?;
+        let s = spacing.max(0.05);
+        let snap =
+            |v: Vec3, f: fn(f32) -> f32, by: f32| Vec3::new(f(v.x / s + by), f(v.y / s + by), f(v.z / s + by)) * s;
+        let fresh = (snap(lo, f32::floor, -MARGIN), snap(hi, f32::ceil, MARGIN));
+        let keep = self.auto.filter(|&(a, b)| {
+            let holds = a.x <= lo.x && a.y <= lo.y && a.z <= lo.z && b.x >= hi.x && b.y >= hi.y && b.z >= hi.z;
+            let slack = 2.0 * MARGIN * s + s * 0.5;
+            let (under, over) = (fresh.0 - a, b - fresh.1);
+            holds && under.x.max(under.y).max(under.z).max(over.x).max(over.y).max(over.z) <= slack
+        });
+        self.auto = Some(keep.unwrap_or(fresh));
+        self.auto
+    }
+
+    /// [`Probes::plan`] with a slice of at most `most` probes; with `carry`
+    /// (the processor, which holds the numbers) a volume laid out again
+    /// keeps the numbers of the probes that stay where they were.
+    fn plan_within(&mut self, scene: &Scene, time: f32, most: usize, carry: bool) -> Plan {
         let b = scene.env.bounce;
         if !b.active() {
-            if self.volume.is_some() || self.key.is_some() {
+            if self.volume.is_some() || self.scene.is_some() {
                 self.restart();
             }
             return Plan::Nothing;
         }
-        let around = if b.size == Vec3::ZERO { bounds(scene, time) } else { None };
+        let around = if b.size == Vec3::ZERO { self.auto_box(scene, time, b.spacing) } else { None };
         let Some(layout) = Layout::of(&b, around) else {
             self.volume = None;
-            self.key = None;
+            self.scene = None;
             return Plan::Nothing;
         };
         if self.dirs.len() != b.rays as usize {
             self.dirs = directions(b.rays.max(1) as usize);
         }
-        // What the layout and the rays depend on: a change starts the volume again.
-        let shape = Bounce { intensity: 0.0, update: 0, bounces: 0, ..b };
-        let key = (shape, scene.meshes_id());
         let count = layout.count();
-        if self.key != Some(key) || self.volume.as_ref().map_or(true, |v| v.layout != layout) {
-            self.key = Some(key);
-            self.cursor = 0;
-            self.volume = Some(Volume::dark(layout));
+        let light = LightKey::of(scene, time);
+        if self.light.is_some_and(|l| l.jumped(&light)) {
+            self.boost = count;
+        }
+        self.light = Some(light);
+        let scene_id = scene.revisions().first().map_or(0, |r| r[0]);
+        let laid_out = self.volume.as_ref().map(|v| v.layout);
+        if self.scene != Some(scene_id) || laid_out != Some(layout) {
+            let old = self.volume.take().filter(|_| carry && self.scene == Some(scene_id) && b.update > 0);
+            let (volume, kept) = match old {
+                Some(old) => Volume::carried(&old, layout),
+                None => (Volume::dark(layout), 0),
+            };
+            self.scene = Some(scene_id);
+            self.volume = Some(volume);
             self.revision += 1;
             self.dirty = std::iter::once(0..count).collect();
-            return Plan::Full { passes: b.bounces.max(1) };
+            self.cursor %= count;
+            // Most probes kept: the rolling update traces the rest in turn. Else every probe now.
+            if kept * 2 < count {
+                self.cursor = 0;
+                self.boost = 0;
+                return Plan::Full { passes: b.bounces.max(1) };
+            }
+            self.boost = count;
         }
-        let n = (b.update as usize).min(count).min(most);
+        let boosted = if self.boost > 0 { BOOST } else { 1 };
+        let n = (b.update as usize).saturating_mul(boosted).min(count).min(most);
         if n == 0 {
             return Plan::Nothing;
         }
+        self.boost = self.boost.saturating_sub(n);
         let first = self.cursor;
         self.dirty = match first + n > count {
             true => vec![first..count, 0..first + n - count],
@@ -198,7 +293,7 @@ impl Probes {
     /// at most [`PROCESSOR_RAYS`] rays' worth of probes.
     pub fn update(&mut self, scene: &Scene, sky: &SkyLight, time: f32, threads: usize) {
         let most = (PROCESSOR_RAYS / scene.env.bounce.rays.max(1) as usize).max(1);
-        let plan = self.plan_within(scene, time, most);
+        let plan = self.plan_within(scene, time, most, true);
         if plan == Plan::Nothing {
             return;
         }
