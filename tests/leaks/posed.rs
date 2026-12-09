@@ -26,14 +26,21 @@ pub fn checks() -> Vec<Check> {
         round += 1;
         let size = [(320, 180), (400, 240)][round % 2];
         gpu.resize(size.0, size.1).unwrap();
-        // Six steps a frame: a new pose each time, a full build every few rounds.
-        for _ in 0..4 {
+        // Eight frames, each a new pose: a refit each, and a full build every 32nd pose.
+        for _ in 0..8 {
             figure.steps(6);
             frame(&mut gpu, &figure);
         }
-        frame(&mut gpu, &other);
-        figure.steps(6);
-        frame(&mut gpu, &figure);
+        if round % 10 == 0 {
+            // Every tenth round the figure's scene goes (its structures retire) and returns
+            // (made anew); rarely enough that the poses between add up to full builds.
+            frame(&mut gpu, &other);
+            frame(&mut gpu, &figure);
+        }
         gpu.finish().unwrap();
+        if round == 40 {
+            let (refits, rebuilds) = gpu.posed_builds().expect("structures were built");
+            assert!(refits > 0 && rebuilds > 0, "both paths ran: {refits} refits, {rebuilds} rebuilds");
+        }
     })]
 }
