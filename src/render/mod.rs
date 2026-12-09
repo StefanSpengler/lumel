@@ -382,7 +382,7 @@ impl Renderer {
     fn begin_frame(&mut self, scene: &Scene, time: f32) -> Vec<Mat4> {
         debug_assert!((scene.env.sun_dir.length() - 1.0).abs() < 1e-3, "Environment::sun_dir must be normalized");
         // 1. Model matrices.
-        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
+        let models = model_matrices(scene, time, self.settings.threads.max(1));
         // 2. Point lights and spotlights (none in most scenes: nothing to do),
         // and the tiles of the spots that cast shadows.
         lights::place(scene, time, &mut self.lamps);
@@ -582,7 +582,7 @@ impl Renderer {
     /// viewport, its hidden layers left out; [`Inspection::at`] takes window pixels.
     pub fn inspect_pane(&mut self, scene: &Scene, pane: &Pane, time: f32) -> Inspection {
         let threads = self.settings.threads.max(1);
-        let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(time)).collect();
+        let models = model_matrices(scene, time, threads);
         let (full_w, full_h) = (self.frame.width, self.frame.height);
         // A viewport with no whole pixel draws nothing, so it sees nothing (one empty pixel).
         let area = pane.viewport.pixels(full_w, full_h);
@@ -630,6 +630,21 @@ impl Renderer {
     }
 }
 
+/// Objects a task works out the model matrices of in [`model_matrices`].
+const MODELS_PER_TASK: usize = 2048;
+
+/// Every object's model matrix at `time`, in `scene.objects` order; a big
+/// scene's in runs on `threads` threads (each matrix the same either way).
+fn model_matrices(scene: &Scene, time: f32, threads: usize) -> Vec<Mat4> {
+    let objects = &scene.objects;
+    if threads == 1 || objects.len() < 2 * MODELS_PER_TASK {
+        return objects.iter().map(|o| o.model_matrix(time)).collect();
+    }
+    let runs: Vec<&[Object]> = objects.chunks(MODELS_PER_TASK).collect();
+    let models = parallel::run_each(runs, threads, |run| run.iter().map(|o| o.model_matrix(time)).collect::<Vec<_>>());
+    models.concat()
+}
+
 /// Each object's [`surface::Surface`] at `time` if it shows an image (or the
 /// missing-image checker); empty when none does, so plain scenes pay nothing.
 /// An image the card has no array for draws as missing here too, and such a
@@ -664,6 +679,17 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_matrices_in_runs_are_the_ones_made_one_by_one() {
+        let scene = crate::demo::build_stress(3 * MODELS_PER_TASK + 77);
+        let one: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(1.3)).collect();
+        for threads in [1, 3, 16] {
+            let bits =
+                |m: &[Mat4]| m.iter().flat_map(|m| m.m.as_flattened().iter().map(|v| v.to_bits())).collect::<Vec<_>>();
+            assert_eq!(bits(&model_matrices(&scene, 1.3, threads)), bits(&one), "{threads} threads");
+        }
+    }
 
     #[test]
     fn pass_times_add_up_and_average() {
