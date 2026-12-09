@@ -1,0 +1,299 @@
+# A dense city at street level, where most objects are hidden behind the
+# nearest towers: 8 x 8 tiles of 4 x 4 blocks (pieces/city-*), the middle
+# four left open as a square that bench's orbit drives round. About 14,500
+# objects, 6 million triangles. For occlusion culling (src/gpu/occlusion.rs).
+# Try: lumel bench --gpu --scene scenes/city.scene
+lumel scene 1
+start 0 1.7 70 look 0 1.7 0
+
+object ground
+  shape box
+  at 0 -0.5 0
+  size 660 1 660
+  checker 0.34 0.35 0.36 0.3 0.31 0.32 4
+
+object tile00
+  use pieces/city-tile.piece
+  at -280 0 -280
+
+object tile01
+  use pieces/city-tile.piece
+  at -280 0 -200
+  turn 0 90 0
+
+object tile02
+  use pieces/city-tile.piece
+  at -280 0 -120
+  turn 0 180 0
+
+object tile03
+  use pieces/city-tile.piece
+  at -280 0 -40
+  turn 0 270 0
+
+object tile04
+  use pieces/city-tile.piece
+  at -280 0 40
+
+object tile05
+  use pieces/city-tile.piece
+  at -280 0 120
+  turn 0 90 0
+
+object tile06
+  use pieces/city-tile.piece
+  at -280 0 200
+  turn 0 180 0
+
+object tile07
+  use pieces/city-tile.piece
+  at -280 0 280
+  turn 0 270 0
+
+object tile10
+  use pieces/city-tile.piece
+  at -200 0 -280
+  turn 0 270 0
+
+object tile11
+  use pieces/city-tile.piece
+  at -200 0 -200
+
+object tile12
+  use pieces/city-tile.piece
+  at -200 0 -120
+  turn 0 90 0
+
+object tile13
+  use pieces/city-tile.piece
+  at -200 0 -40
+  turn 0 180 0
+
+object tile14
+  use pieces/city-tile.piece
+  at -200 0 40
+  turn 0 270 0
+
+object tile15
+  use pieces/city-tile.piece
+  at -200 0 120
+
+object tile16
+  use pieces/city-tile.piece
+  at -200 0 200
+  turn 0 90 0
+
+object tile17
+  use pieces/city-tile.piece
+  at -200 0 280
+  turn 0 180 0
+
+object tile20
+  use pieces/city-tile.piece
+  at -120 0 -280
+  turn 0 180 0
+
+object tile21
+  use pieces/city-tile.piece
+  at -120 0 -200
+  turn 0 270 0
+
+object tile22
+  use pieces/city-tile.piece
+  at -120 0 -120
+
+object tile23
+  use pieces/city-tile.piece
+  at -120 0 -40
+  turn 0 90 0
+
+object tile24
+  use pieces/city-tile.piece
+  at -120 0 40
+  turn 0 180 0
+
+object tile25
+  use pieces/city-tile.piece
+  at -120 0 120
+  turn 0 270 0
+
+object tile26
+  use pieces/city-tile.piece
+  at -120 0 200
+
+object tile27
+  use pieces/city-tile.piece
+  at -120 0 280
+  turn 0 90 0
+
+object tile30
+  use pieces/city-tile.piece
+  at -40 0 -280
+  turn 0 90 0
+
+object tile31
+  use pieces/city-tile.piece
+  at -40 0 -200
+  turn 0 180 0
+
+object tile32
+  use pieces/city-tile.piece
+  at -40 0 -120
+  turn 0 270 0
+
+object tile35
+  use pieces/city-tile.piece
+  at -40 0 120
+  turn 0 180 0
+
+object tile36
+  use pieces/city-tile.piece
+  at -40 0 200
+  turn 0 270 0
+
+object tile37
+  use pieces/city-tile.piece
+  at -40 0 280
+
+object tile40
+  use pieces/city-tile.piece
+  at 40 0 -280
+
+object tile41
+  use pieces/city-tile.piece
+  at 40 0 -200
+  turn 0 90 0
+
+object tile42
+  use pieces/city-tile.piece
+  at 40 0 -120
+  turn 0 180 0
+
+object tile45
+  use pieces/city-tile.piece
+  at 40 0 120
+  turn 0 90 0
+
+object tile46
+  use pieces/city-tile.piece
+  at 40 0 200
+  turn 0 180 0
+
+object tile47
+  use pieces/city-tile.piece
+  at 40 0 280
+  turn 0 270 0
+
+object tile50
+  use pieces/city-tile.piece
+  at 120 0 -280
+  turn 0 270 0
+
+object tile51
+  use pieces/city-tile.piece
+  at 120 0 -200
+
+object tile52
+  use pieces/city-tile.piece
+  at 120 0 -120
+  turn 0 90 0
+
+object tile53
+  use pieces/city-tile.piece
+  at 120 0 -40
+  turn 0 180 0
+
+object tile54
+  use pieces/city-tile.piece
+  at 120 0 40
+  turn 0 270 0
+
+object tile55
+  use pieces/city-tile.piece
+  at 120 0 120
+
+object tile56
+  use pieces/city-tile.piece
+  at 120 0 200
+  turn 0 90 0
+
+object tile57
+  use pieces/city-tile.piece
+  at 120 0 280
+  turn 0 180 0
+
+object tile60
+  use pieces/city-tile.piece
+  at 200 0 -280
+  turn 0 180 0
+
+object tile61
+  use pieces/city-tile.piece
+  at 200 0 -200
+  turn 0 270 0
+
+object tile62
+  use pieces/city-tile.piece
+  at 200 0 -120
+
+object tile63
+  use pieces/city-tile.piece
+  at 200 0 -40
+  turn 0 90 0
+
+object tile64
+  use pieces/city-tile.piece
+  at 200 0 40
+  turn 0 180 0
+
+object tile65
+  use pieces/city-tile.piece
+  at 200 0 120
+  turn 0 270 0
+
+object tile66
+  use pieces/city-tile.piece
+  at 200 0 200
+
+object tile67
+  use pieces/city-tile.piece
+  at 200 0 280
+  turn 0 90 0
+
+object tile70
+  use pieces/city-tile.piece
+  at 280 0 -280
+  turn 0 90 0
+
+object tile71
+  use pieces/city-tile.piece
+  at 280 0 -200
+  turn 0 180 0
+
+object tile72
+  use pieces/city-tile.piece
+  at 280 0 -120
+  turn 0 270 0
+
+object tile73
+  use pieces/city-tile.piece
+  at 280 0 -40
+
+object tile74
+  use pieces/city-tile.piece
+  at 280 0 40
+  turn 0 90 0
+
+object tile75
+  use pieces/city-tile.piece
+  at 280 0 120
+  turn 0 180 0
+
+object tile76
+  use pieces/city-tile.piece
+  at 280 0 200
+  turn 0 270 0
+
+object tile77
+  use pieces/city-tile.piece
+  at 280 0 280

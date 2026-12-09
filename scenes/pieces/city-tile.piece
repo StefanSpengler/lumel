@@ -1,0 +1,74 @@
+lumel piece 1
+
+# 4 x 4 blocks of city.scene, 20 m apart: the root is the crossing in the
+# tile's middle; each block is a piece of its own, one per tower height,
+# placed at the tower's centre.
+object crossing
+  shape box
+  size 6 0.02 6
+  color 0.42 0.42 0.4
+  solid off
+
+object b00
+  use city-block-10.piece
+  at -30 5 -30
+
+object b01
+  use city-block-28.piece
+  at -30 14 -10
+
+object b02
+  use city-block-16.piece
+  at -30 8 10
+
+object b03
+  use city-block-34.piece
+  at -30 17 30
+
+object b10
+  use city-block-22.piece
+  at -10 11 -30
+
+object b11
+  use city-block-10.piece
+  at -10 5 -10
+
+object b12
+  use city-block-28.piece
+  at -10 14 10
+
+object b13
+  use city-block-16.piece
+  at -10 8 30
+
+object b20
+  use city-block-34.piece
+  at 10 17 -30
+
+object b21
+  use city-block-22.piece
+  at 10 11 -10
+
+object b22
+  use city-block-10.piece
+  at 10 5 10
+
+object b23
+  use city-block-28.piece
+  at 10 14 30
+
+object b30
+  use city-block-16.piece
+  at 30 8 -30
+
+object b31
+  use city-block-34.piece
+  at 30 17 -10
+
+object b32
+  use city-block-22.piece
+  at 30 11 10
+
+object b33
+  use city-block-10.piece
+  at 30 5 30

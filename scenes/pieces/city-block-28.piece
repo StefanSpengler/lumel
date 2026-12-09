@@ -1,0 +1,115 @@
+lumel piece 1
+
+# city-block-10.piece with a tower 28 m tall.
+object tower
+  shape box
+  size 12 28 12
+  color 0.55 0.53 0.5
+  roughness 0.8
+  solid off
+
+object car1
+  shape ball 12 24
+  at 8.5 -13.4 -4
+  size 0.9 0.6 2.1
+  color 0.62 0.12 0.1
+  roughness 0.35
+  solid off
+
+object car2
+  shape ball 12 24
+  at 8.5 -13.4 4
+  size 0.9 0.6 2.1
+  color 0.62 0.12 0.1
+  roughness 0.35
+  solid off
+
+object tree1
+  shape ball 20 40
+  at -8 -11.8 -3
+  size 1.6 2 1.6
+  color 0.2 0.38 0.16
+  roughness 0.9
+  solid off
+
+object tree2
+  shape ball 20 40
+  at -8 -11.8 3
+  size 1.6 2 1.6
+  color 0.2 0.38 0.16
+  roughness 0.9
+  solid off
+
+object bench1
+  shape box
+  at -4 -13.75 7
+  size 1.8 0.5 0.6
+  color 0.42 0.3 0.2
+  solid off
+
+object bench2
+  shape box
+  at 4 -13.75 7
+  size 1.8 0.5 0.6
+  color 0.42 0.3 0.2
+  solid off
+
+object crate1
+  shape box
+  at -6.6 -13.6 -6.8
+  size 0.8
+  color 0.6 0.45 0.25
+  roughness 0.7
+  solid off
+
+object crate2
+  shape box
+  at 6.6 -13.6 -6.8
+  size 0.8
+  color 0.6 0.45 0.25
+  roughness 0.7
+  solid off
+
+object crate3
+  shape box
+  at -6.6 -13.6 6.8
+  size 0.8
+  color 0.6 0.45 0.25
+  roughness 0.7
+  solid off
+
+object crate4
+  shape box
+  at 6.6 -13.6 6.8
+  size 0.8
+  color 0.6 0.45 0.25
+  roughness 0.7
+  solid off
+
+object unit1
+  shape ring 0.3 24 12
+  at -3 14.6 -3
+  size 1.2
+  color 0.7 0.72 0.74
+  solid off
+
+object unit2
+  shape ring 0.3 24 12
+  at 3 14.6 -3
+  size 1.2
+  color 0.7 0.72 0.74
+  solid off
+
+object unit3
+  shape ring 0.3 24 12
+  at -3 14.6 3
+  size 1.2
+  color 0.7 0.72 0.74
+  solid off
+
+object unit4
+  shape ring 0.3 24 12
+  at 3 14.6 3
+  size 1.2
+  color 0.7 0.72 0.74
+  solid off

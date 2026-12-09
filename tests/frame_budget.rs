@@ -53,6 +53,13 @@ const OVER: &[(&str, f64, &str)] = &[
          perf/speed-2); the start's 1,000 spawns and first draw 10-20 ms",
     ),
     (
+        "city.scene",
+        15.0,
+        "14,500 objects loaded: the first step touches every one (1.7-3.5 ms) and the draw after it \
+         sends them all again (6-8 ms), frame 0's card time waiting through that step; the same \
+         without occlusion culling (54ea171). Steady 1.2-2 ms",
+    ),
+    (
         "hitches-run.txt",
         10.0,
         "1,000 spawned in one step (frame 61): 3-3.9 ms of step (perf/speed-2) and 3.2-4.7 ms of \
