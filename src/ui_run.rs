@@ -266,15 +266,23 @@ impl Session {
 
     /// The game switched to the scene at `path` (`game::switch`): its UI
     /// (plus the extra files) starts. A broken UI file leaves none, and says why.
+    /// The same UI files as now, unchanged since they were read (a restart,
+    /// or scenes sharing a HUD), start again without being read: reading the
+    /// fonts took 20-60 ms, a hitch in the frame of the switch.
     fn switch_ui(&mut self, path: &str) -> Result<(), String> {
         self.scene = Some(path.to_string());
         let (scene_file, _) = lumel::scene_file::read(path)?;
         let wanted = paths(Some((path, &scene_file)), &self.extra);
+        let (size, taken) = (self.state.size, self.state.taken);
+        if wanted == self.wanted && self.error.is_none() && stamps(&wanted, &self.ui) == self.stamps {
+            self.state = UiState::start(&self.ui);
+            (self.state.size, self.state.taken) = (size, taken);
+            return Ok(());
+        }
         let (ui, done) = match if wanted.is_empty() { Ok(Ui::default()) } else { Ui::read(&wanted) } {
             Ok(ui) => (ui, Ok(())),
             Err(e) => (Ui::default(), Err(e)),
         };
-        let (size, taken) = (self.state.size, self.state.taken);
         self.error = done.as_ref().err().and_then(|e| e.lines().next().map(str::to_string));
         self.ui = ui;
         self.ui_info = None;
@@ -329,8 +337,10 @@ impl Session {
     /// look. The new UI keeps the shown screens, focus, pause and text size
     /// where their names still exist; a broken file keeps the old UI and puts
     /// its first error in [`Session::error`]. True when the UI changed.
+    /// A scene reload naming the same files, none changed, reads nothing:
+    /// reading the fonts again was a 20-60 ms hitch on every scene save.
     pub fn reload(&mut self, paths: Option<Vec<String>>) -> bool {
-        let asked = paths.is_some();
+        let asked = paths.as_ref().is_some_and(|p| *p != self.wanted);
         if let Some(paths) = paths {
             self.wanted = paths;
         }
@@ -481,6 +491,47 @@ mod tests {
         let reloaded = session.reload(None);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(reloaded && session.ui.screen("b").is_some() && session.error.is_none(), "fixed: b.ui runs");
+    }
+
+    #[test]
+    fn a_switch_to_the_same_unchanged_ui_starts_it_again_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (scene, ui) = (dir.join("a.scene"), dir.join("hud.ui"));
+        std::fs::write(&scene, "lumel scene 1\nui hud.ui\n").unwrap();
+        std::fs::write(&ui, "lumel ui 1\nscreen hud\n  shown\nscreen menu\n").unwrap();
+        let path = scene.to_str().unwrap().to_string();
+        let mut session = Session::new(&[], &[], Some(&path), World::Demo, (1280, 720)).unwrap();
+        session.switch_ui(&path).unwrap();
+        let read = session.ui.nodes.as_ptr();
+        let menu = session.ui.screen("menu").unwrap();
+        session.state.stack.push(menu);
+        session.switch_ui(&path).unwrap();
+        assert_eq!(session.ui.nodes.as_ptr(), read, "a restart keeps the UI as read");
+        assert!(!session.state.stack.contains(&menu), "but starts it again: only the shown screens");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&ui, "lumel ui 1\nscreen hud\n  shown\nscreen pause\n").unwrap();
+        session.switch_ui(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(session.ui.screen("pause").is_some(), "a changed file is read again");
+    }
+
+    #[test]
+    fn a_scene_reload_naming_the_same_unchanged_ui_reads_nothing() {
+        let dir = std::env::temp_dir().join(format!("lumel-ui-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ui = dir.join("hud.ui");
+        std::fs::write(&ui, "lumel ui 1\nscreen hud\n  shown\n").unwrap();
+        let paths = vec![ui.to_str().unwrap().to_string()];
+        let mut session = Session::new(&paths, &[], None, World::Demo, (1280, 720)).unwrap();
+        let read = session.ui.nodes.as_ptr();
+        assert!(!session.reload(Some(paths.clone())), "nothing changed");
+        assert_eq!(session.ui.nodes.as_ptr(), read, "and nothing was read");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&ui, "lumel ui 1\nscreen hud\n  shown\nscreen map\n").unwrap();
+        let changed = session.reload(Some(paths));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(changed && session.ui.screen("map").is_some(), "a saved file comes in");
     }
 
     #[test]
