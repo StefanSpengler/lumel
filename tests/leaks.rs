@@ -26,6 +26,9 @@ mod gpu;
 #[path = "leaks/gpu12.rs"]
 mod gpu12;
 #[cfg(windows)]
+#[path = "leaks/posed.rs"]
+mod posed;
+#[cfg(windows)]
 #[path = "leaks/switch.rs"]
 mod switch;
 
@@ -277,7 +280,7 @@ impl Check {
 
 fn gpu_checks() -> Vec<Check> {
     #[cfg(windows)]
-    return gpu::checks().into_iter().chain(gpu12::checks()).chain(switch::checks()).collect();
+    return gpu::checks().into_iter().chain(gpu12::checks()).chain(posed::checks()).chain(switch::checks()).collect();
     #[cfg(not(windows))]
     Vec::new()
 }
