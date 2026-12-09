@@ -263,7 +263,7 @@ pub const HELP: Section = Section {
         line(
             "set_setting",
             "set_setting(NAME, VALUE)",
-            "changes a player setting, as the UI's own actions do (kept across scenes)",
+            "changes a player setting, as the UI's own actions do (at this step's end)",
             "set_setting(\"invert_y\", true)",
         ),
         line("setting_names", "setting_names() -> LIST", "every player setting's name", "print(setting_names())"),

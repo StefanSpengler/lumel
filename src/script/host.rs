@@ -13,6 +13,9 @@
 //! camera ...`, `play-track`, the object commands) goes through
 //! [`Host::run`], and the check reads a literal one with the same parser.
 //! `held` and `pressed` take the key names `bind` lines use (`control::bind`).
+//! What lies around the world (sound, the UI, timers, tracks, the score,
+//! settings, bindings) is one [`Ask`] or [`Query`] through [`Host::act`] and
+//! [`Host::query`], each the twin of a command word or UI action.
 
 use super::value::Value;
 pub use crate::game::schema::{WorldSchema, SCHEMA};

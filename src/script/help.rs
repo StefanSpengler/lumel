@@ -252,11 +252,17 @@ them all. Object events hand the object first, then who caused it (nil: the play
 Your own events: emit(\"door_open\", 3) calls every on_door_open(n) (and on event door_open lines).
 Order: the scene file's on lines first, then the object's script, then the scene's script (scene-wide
 events: the scene's script, then every object's in object order). Unused values may be left off.
+Every table reads and writes in one shape: get_T(WHICH, PROPERTY), set_T(WHICH, PROPERTY, VALUE[,
+SECONDS[, EASE]]), T_names(); seconds 0 to 3600, eases: linear, in, out, in-out.
 ";
 
 const PROPERTY_NOTES: &str = "
 Object properties (obj.NAME reads one, obj.NAME = V sets it now, set(obj, \"NAME\", V, SECONDS, EASE)
-blends it; the scene file's words, with _ for - ; lists hold 2 numbers; eases: linear, in, out, in-out)
+blends it; the scene file's words, with _ for - ; a list holds as many numbers as the line takes)
+";
+
+const SETTING_NOTES: &str = "
+Settings (get_setting(\"NAME\") reads one, set_setting(\"NAME\", V) changes it, as the UI's own actions do)
 ";
 
 const SCENE_PROPERTY_NOTES: &str = "
@@ -296,6 +302,10 @@ pub fn text() -> String {
     for p in crate::control::command::SceneValue::ALL {
         let ty = crate::game::schema::scene_script_type(p).name();
         out.push_str(&format!("  {:18} {ty:7} {}\n", p.script_name(), p.meaning()));
+    }
+    out.push_str(SETTING_NOTES);
+    for (name, ty, meaning) in crate::game::schema::SETTINGS {
+        out.push_str(&format!("  {name:18} {:7} {meaning}\n", ty.name()));
     }
     out.push_str("\nHabits from other languages (check names the fix)\n");
     for (written, fix) in HABITS {

@@ -3,7 +3,8 @@
 //! `inspect` and `expect object` read), the scene's own properties
 //! (`get_scene`, `set_scene`) are [`SceneValue`], events are [`EVENTS`] (what the
 //! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
-//! are `bind` lines' [`Button`] names. `lumel check` and `lumel help script`
+//! are `bind` lines' [`Button`] names, player settings are [`SETTINGS`] and
+//! sound buses `audio::Bus`'s names. `lumel check` and `lumel help script`
 //! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
 //! between the two worlds with [`script_type`].
 //!

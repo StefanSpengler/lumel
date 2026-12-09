@@ -27,8 +27,9 @@
 //! - **Mouse events**: `on click|double-click|right-click|enter|leave|drag|drop ACTION`
 //!   runs an action (several lines run in order) on any element; the step
 //!   reports `click PATH`, `drag PATH DX DY` (pixels from where the button
-//!   went down) and so on for elements with such a line, so scripts and play
-//!   runs see them. `layer N` on a screen keeps it above lower layers
+//!   went down) and so on for elements with such a line, so play runs see
+//!   them, and scripts too: `on_ui(what, path, data)` hears each at the next
+//!   step's start (`ui_run`). `layer N` on a screen keeps it above lower layers
 //!   (popups, menus, tooltips over the HUD): drawn later and first to get
 //!   the keys and the mouse, whatever order screens were shown in.
 

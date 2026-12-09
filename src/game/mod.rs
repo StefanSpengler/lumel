@@ -80,7 +80,10 @@
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
-//! `schema.rs`, `script_tests.rs` (scripts in the running world), `tracks.rs`
+//! `schema.rs`, `script_tests.rs` (scripts in the running world),
+//! `outside.rs` (the game around the world as scripts see it: UI, sound,
+//! settings; their asks for the stepper), `script_asks.rs` (a script's asks
+//! and questions of it carried out; `script_api_tests.rs`), `tracks.rs`
 //! (object and scene tracks), `scene_props.rs` (the scene's sun, ambient
 //! light, sky and fog as properties, their blends; `scene_props_tests.rs`),
 //! `player.rs` (the scene's `player-*` values handed to the player, `set
