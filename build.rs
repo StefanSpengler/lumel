@@ -3,7 +3,9 @@
 //! bytecode goes to `OUT_DIR/<entry>.cso`, which `src/gpu/pipeline.rs`
 //! embeds. Uses the compiler that ships with Windows (`d3dcompiler_47.dll`)
 //! through a few hand-written lines, like `src/sys/compiler.rs`, with the
-//! same flags. Does nothing when building for anything but Windows.
+//! same flags. Does nothing when building for anything but Windows. The
+//! Direct3D 12 ray query shaders (shader model 6.5) go through the Windows
+//! SDK's `dxc.exe` when it is there (see [`dxil`]).
 
 /// Every entry point in `shaders.hlsl` and its shader model. Keep in step
 /// with the `shader!` uses in `src/gpu/pipeline.rs`.
@@ -79,6 +81,78 @@ fn main() {
             Err(e) => panic!("{e}"),
         }
     }
+    dxil(&out);
+}
+
+/// Shader model 6 shaders (ray queries) for Direct3D 12, compiled by the
+/// Windows SDK's `dxc.exe` (or the one `LUMEL_DXC` names) into
+/// `OUT_DIR/<entry>.dxil`, which `src/gpu12/ray_shadows.rs` embeds. Without
+/// dxc the file is empty and those passes are off (`lumel gpu` says so).
+const DXIL_SOURCE: &str = "src/gpu12/ray_shadows.hlsl";
+const DXIL_ENTRIES: [(&str, &str); 1] = [("cs_ray_shadow", "cs_6_5")];
+
+fn dxil(out: &std::path::Path) {
+    println!("cargo:rerun-if-changed={DXIL_SOURCE}");
+    println!("cargo:rerun-if-env-changed=LUMEL_DXC");
+    let dxc = find_dxc();
+    match &dxc {
+        // A new or updated compiler builds the shaders again.
+        Some(path) => println!("cargo:rerun-if-changed={}", path.display()),
+        // An SDK installed later is noticed (cargo watches the folder's files).
+        None => {
+            if let Some(bin) = sdk_bin().filter(|b| b.is_dir()) {
+                println!("cargo:rerun-if-changed={}", bin.display());
+            }
+        }
+    }
+    for (entry, target) in DXIL_ENTRIES {
+        let file = out.join(format!("{entry}.dxil"));
+        let compiled = dxc.as_ref().map(|dxc| {
+            let run = std::process::Command::new(dxc)
+                .args(["-nologo", "-O3", "-T", target, "-E", entry, "-Fo"])
+                .arg(&file)
+                .arg(DXIL_SOURCE)
+                .output()
+                .map_err(|e| format!("{} didn't run: {e}", dxc.display()))?;
+            match run.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&run.stderr).into_owned()),
+            }
+        });
+        // No dxc, or one too old for the shader model: the passes are off, the build goes on.
+        if let Some(Err(e)) = &compiled {
+            println!("cargo:warning=shader {entry} didn't compile with dxc, so it is off: {}", e.trim());
+        }
+        if !matches!(compiled, Some(Ok(()))) {
+            std::fs::write(&file, []).expect("OUT_DIR is writable");
+        }
+    }
+}
+
+/// The Windows 10/11 SDK's `bin` folder (one folder per SDK version inside).
+fn sdk_bin() -> Option<std::path::PathBuf> {
+    let kits = std::env::var_os("ProgramFiles(x86)")?;
+    Some(std::path::Path::new(&kits).join("Windows Kits").join("10").join("bin"))
+}
+
+/// `LUMEL_DXC`, else the newest Windows 10/11 SDK's x64 `dxc.exe`; none off Windows.
+fn find_dxc() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("LUMEL_DXC") {
+        // An empty value turns the SM 6 shaders off (to check a build without dxc).
+        return Some(std::path::PathBuf::from(path)).filter(|p| p.is_file());
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    let bin = sdk_bin()?;
+    let mut versions: Vec<std::path::PathBuf> = std::fs::read_dir(bin).ok()?.flatten().map(|e| e.path()).collect();
+    // Version folders ("10.0.26100.0") sort by their numbers.
+    let number = |p: &std::path::PathBuf| -> Vec<u32> {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    versions.sort_by_key(number);
+    versions.into_iter().rev().map(|v| v.join("x64").join("dxc.exe")).find(|p| p.is_file())
 }
 
 #[cfg(windows)]

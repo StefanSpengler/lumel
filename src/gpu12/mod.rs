@@ -1,0 +1,416 @@
+//! The Direct3D 12 renderer, a second full backend beside `gpu` (Direct3D
+//! 11): the same frame, the same shaders (the same DXBC from `build.rs`), the
+//! same pictures, with memory, barriers and descriptors in its own hands.
+//! Chosen with `--d3d12`; Direct3D 11 stays the default until this one
+//! matches it on every test and bench. Hardware ray tracing builds on it.
+//!
+//! It shares the CPU side with `gpu`: the plan of each pane (`gpu::instances`,
+//! through `MeshInfo`: culled on the CPU, or grouped for the card's culling),
+//! the object rows and their changes (`gpu::objects`, `gpu::spin`), the
+//! culling's sorted list and table (`gpu::culling`), the constants' layouts
+//! (`gpu::constants`, the sun's, spots', bloom's and tone's), the light grid
+//! and spot tile plan (`gpu::lights`), and every plan `render` makes (zones,
+//! kept zones, see-through order, particles, auto exposure, grade tables). It
+//! runs the same compute shaders on the same registers (scatter u4, spin u4,
+//! culling u0-u4, bloom u3, sky u5/u6, meter u0/u1). What differs is how
+//! the card is told: an upload ring instead of renamed buffers, root
+//! constant views instead of bound buffers, one descriptor heap and tables
+//! instead of slots, pipeline states made once, barriers from each pass's
+//! declaration (`usage.rs`), and frames in flight with a fence.
+//!
+//! A frame, as on Direct3D 11 (`gpu`'s notes): spot tiles, the sun's zones,
+//! the prepass and shadow mask if on, the lit pass (or a debug view), the
+//! sky, see-through objects with particles between them, auto exposure and
+//! the tone map, FXAA or a copy into the output. Not here yet: the boxes
+//! overlay, UI, text, the normals/roughness/motion views and a window; they
+//! answer with an error naming what is missing.
+//!
+//! # Files
+//!
+//! - `mod.rs`: D3d12Renderer: making it, the public calls, reading pixels
+//! - `frame.rs`: one frame and one pane, pass by pass
+//! - `shadows.rs`: the sun's zones and the spot tiles
+//! - `sky.rs`: the physical sky's constants and tables, the sky-view and aerial marches
+//! - `passes.rs`: sky, see-through objects and particles, tone map (grade, lens), post
+//! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
+//! - `culling.rs`: culling on the card into lists and indirect draw arguments
+//! - `bloom.rs`: the glow's chain of levels, down and up
+//! - `buffers.rs`: typed buffers with a read and a write view
+//! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
+//! - `states.rs`: the resource table, each resource's state, barriers from the declarations
+//! - `frames.rs`: frames in flight, the fence, the retire list (nothing released early)
+//! - `ring.rs`: the upload ring (constants, instances, lists), mapped once
+//! - `descriptors.rs`: CPU heaps with free lists, the one shader-visible heap, tables
+//! - `pipelines.rs`: the root signature and every pass's pipeline state
+//! - `meshes.rs`, `images.rs`, `tables.rs`: meshes, images, material and split-sum tables
+//! - `targets.rs`: light, colors, depth, mask, output; reading pixels back
+//! - `timer.rs`: pass times from timestamps
+//! - `accel.rs`: ray tracing acceleration structures (one per mesh, one over the scene)
+//! - `ray_shadows.rs` (+ `.hlsl`, built by dxc): the sun's shadow traced into the mask
+//! - `ray_reference.rs`: the same rays traced on the CPU, to check the card's
+//! - `probe.rs`: `lumel gpu`: binding tier, shader model, ray tracing tier
+//! - `card.rs`: Card: the calls `shot` and `bench` make, on either renderer
+
+pub mod accel;
+mod bloom;
+mod buffers;
+mod card;
+mod culling;
+mod descriptors;
+mod frame;
+mod frames;
+mod images;
+mod meshes;
+mod objects;
+mod passes;
+mod pipelines;
+pub mod probe;
+pub mod ray_reference;
+pub mod ray_shadows;
+mod ring;
+mod shadows;
+mod sky;
+mod states;
+mod tables;
+mod targets;
+mod timer;
+pub mod usage;
+
+pub use card::Card;
+
+use crate::gpu::instances::Instances;
+use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
+use crate::scene::Scene;
+use crate::sys::d3d12::{create_device, Device, Features};
+use descriptors::{Binds, Descriptors};
+use frames::Frames;
+use pipelines::Pipelines;
+use ring::Ring;
+use states::States;
+use targets::{Readback, Targets};
+use usage::Use;
+
+/// The bytes of a slice of plain values, for uploading.
+pub(crate) fn as_bytes<T: Copy>(values: &[T]) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values)) }
+}
+
+/// Counts that must stay flat once a scene has been drawn (the leak test reads them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub resources: usize,
+    pub views: usize,
+    pub targets: usize,
+    pub retired: usize,
+    pub ring_bytes: u64,
+    /// Shader-visible descriptors the last frame wrote.
+    pub tables: usize,
+    pub structures: usize,
+}
+
+pub struct D3d12Renderer {
+    pub settings: RenderSettings,
+    device: Device,
+    features: Features,
+    frames: Frames,
+    ring: Ring,
+    descriptors: Descriptors,
+    binds: Binds,
+    states: States,
+    pipes: Pipelines,
+    targets: Option<Targets>,
+    readback: Option<Readback>,
+    meshes: meshes::Meshes,
+    images: images::Images,
+    tables: tables::Tables,
+    sky: sky::Sky,
+    instances: Instances,
+    lights: crate::gpu::lights::ViewLights,
+    sun: Option<shadows::SunMaps>,
+    kept: crate::render::zone_keep::Kept,
+    spots: Option<shadows::SpotMaps>,
+    meter: Option<passes::Meter>,
+    /// Every object's row on the card and the spinners' list (`objects.rs`).
+    store: objects::Store,
+    /// Culling on the card for big worlds (`culling.rs`).
+    culled: culling::CardCulling,
+    /// The glow's levels, made the first time a film has bloom (`bloom.rs`).
+    bloom: Option<bloom::Bloom>,
+    /// Uploaded grade tables, the last used at the end (`render::grade::KEEP` of them).
+    grades: Vec<(crate::render::grade::Grade, crate::sys::d3d12::Resource, crate::sys::d3d12::CpuHandle)>,
+    /// The world step of each view's last frame with auto exposure on (as `GpuTone`).
+    meter_last: [Option<i64>; crate::gpu::tone::MAX_METERS],
+    particles: Option<passes::Particles>,
+    see_order: Vec<crate::render::translucent::Translucent>,
+    sprites: crate::render::particles::Prepared,
+    timer: timer::Timer,
+    /// Views remade every pane on the ring (lights' lists, sprites): fixed slots.
+    pane_views: [crate::sys::d3d12::CpuHandle; 3],
+    accel: Option<accel::Accel>,
+    /// The ray traced sun shadow's pipeline, made the first time a frame traces.
+    rays: Option<ray_shadows::RayShadows>,
+    /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
+    force_rays: bool,
+    cull: bool,
+    software: bool,
+}
+
+impl D3d12Renderer {
+    /// A renderer whose frames stay on the card until [`D3d12Renderer::pixels`] reads them.
+    pub fn headless(width: usize, height: usize, settings: RenderSettings, software: bool) -> Result<Self, String> {
+        assert!(width > 0 && height > 0, "the picture needs at least one pixel");
+        let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
+        let device = create_device(software, debug)
+            // No debug layer installed: draw without it.
+            .or_else(|e| if debug { create_device(software, false) } else { Err(e) })
+            // No card that does Direct3D 12: WARP does it on every Windows 10 PC.
+            .or_else(|e| if software { Err(e) } else { create_device(true, false) })?;
+        let mut frames = Frames::new(&device)?;
+        let mut descriptors = Descriptors::new(&device)?;
+        let mut states = States::default();
+        let size = (width as u32, height as u32);
+        let targets = Targets::new(&device, &mut states, &mut descriptors, &mut frames, size)?;
+        let pane_views = [descriptors.views.take()?, descriptors.views.take()?, descriptors.views.take()?];
+        let r = D3d12Renderer {
+            settings,
+            features: device.features(),
+            ring: Ring::new(&device)?,
+            binds: Binds::new(&descriptors),
+            pipes: Pipelines::new(&device)?,
+            readback: None,
+            meshes: Default::default(),
+            images: Default::default(),
+            tables: tables::Tables::new(&device, &mut descriptors)?,
+            sky: sky::Sky::new(&device, &mut descriptors)?,
+            instances: Instances::default(),
+            lights: Default::default(),
+            sun: None,
+            kept: Default::default(),
+            spots: None,
+            meter: None,
+            store: Default::default(),
+            culled: Default::default(),
+            bloom: None,
+            grades: Vec::new(),
+            meter_last: [None; crate::gpu::tone::MAX_METERS],
+            particles: None,
+            see_order: Vec::new(),
+            sprites: Default::default(),
+            timer: timer::Timer::new(&device, &frames)?,
+            pane_views,
+            accel: None,
+            rays: None,
+            force_rays: false,
+            cull: true,
+            software: device.adapter == "Microsoft Basic Render Driver",
+            targets: Some(targets),
+            descriptors,
+            states,
+            frames,
+            device,
+        };
+        Ok(r)
+    }
+
+    pub fn width(&self) -> usize {
+        self.targets().width as usize
+    }
+
+    pub fn height(&self) -> usize {
+        self.targets().height as usize
+    }
+
+    fn targets(&self) -> &Targets {
+        self.targets.as_ref().expect("targets exist outside resize")
+    }
+
+    pub fn adapter(&self) -> &str {
+        &self.device.adapter
+    }
+
+    pub fn software(&self) -> bool {
+        self.software
+    }
+
+    /// What the device supports (`lumel gpu`).
+    pub fn features(&self) -> Features {
+        self.features
+    }
+
+    pub fn set_culling(&mut self, on: bool) {
+        self.cull = on;
+    }
+
+    pub fn times(&self) -> Option<PassTimes> {
+        self.timer.last
+    }
+
+    /// Waits for the card to finish every frame; the last one's times.
+    pub fn finish(&mut self) -> Result<Option<PassTimes>, String> {
+        self.frames.wait_idle(&self.device)?;
+        self.timer.collect(&self.frames);
+        Ok(self.timer.last)
+    }
+
+    pub fn take_average_times(&mut self) -> Option<PassTimes> {
+        self.timer.take_average()
+    }
+
+    /// How many frames have been drawn: the newest one's number.
+    pub fn frames_drawn(&self) -> u64 {
+        self.timer.begun
+    }
+
+    /// Waits until the card has finished frame number `frame` (and older
+    /// ones), so a timed run keeps at most one frame in flight, as
+    /// `GpuRenderer::wait_for_frame` does. Every frame is sent when it ends.
+    pub fn wait_for_frame(&mut self, frame: u64) -> Result<(), String> {
+        if let Some(value) = self.timer.fence_of(frame) {
+            self.frames.wait_for(&self.device, value)?;
+        }
+        self.timer.collect(&self.frames);
+        Ok(())
+    }
+
+    /// Each finished frame's whole time on the card since the last call:
+    /// (frame number, ms), oldest first; only the newest 64 are kept.
+    pub fn take_frame_times(&mut self) -> Vec<(u64, f32)> {
+        self.timer.collect(&self.frames);
+        self.timer.take_done()
+    }
+
+    /// The first `bytes` of buffer `id`, copied out through a one-off readback buffer (checks, not frames). Waits.
+    fn read_buffer(&mut self, id: usage::ResourceId, bytes: u64) -> Result<Vec<u8>, String> {
+        self.ready()?;
+        if bytes == 0 {
+            return Ok(Vec::new());
+        }
+        let back = self.device.resource(
+            crate::sys::d3d12::HEAP_READBACK,
+            &crate::sys::d3d12::ResourceDesc::buffer(bytes, 0),
+            crate::sys::d3d12::STATE_COPY_DEST,
+            None,
+        )?;
+        self.states.need(&self.frames.list, &[(id, Use::CopySource)]);
+        self.frames.list.copy_buffer(&back, 0, self.states.get(id), 0, bytes);
+        self.frames.wait_idle(&self.device)?;
+        let data = back.map(true)?;
+        let mut out = vec![0u8; bytes as usize];
+        // SAFETY: the mapped readback buffer holds `bytes` bytes.
+        unsafe { std::ptr::copy_nonoverlapping(data, out.as_mut_ptr(), out.len()) };
+        back.unmap();
+        Ok(out)
+    }
+
+    pub fn debug_messages(&self) -> Vec<String> {
+        self.device.messages()
+    }
+
+    /// True when the debug layer watches this renderer (`LUMEL_GPU_DEBUG`, Graphics Tools installed).
+    pub fn debug_layer(&self) -> bool {
+        self.device.has_messages()
+    }
+
+    pub fn render(&mut self, scene: &Scene, camera: &crate::camera::Camera, time: f32) -> Result<FrameStats, String> {
+        self.render_panes(scene, &[Pane::full(*camera)], time)
+    }
+
+    /// Opens the command list if it isn't and sets what a new list forgets: the heap and the root signature.
+    fn ready(&mut self) -> Result<(), String> {
+        if !self.frames.is_open() {
+            self.frames.open(&self.device)?;
+            self.list_state();
+        }
+        Ok(())
+    }
+
+    fn list_state(&mut self) {
+        self.list_roots();
+        self.binds.reset(&self.descriptors);
+    }
+
+    /// The heap and root signatures on a list just opened (the bindings stay as they are:
+    /// each pass sets its tables and constants before it draws).
+    fn list_roots(&self) {
+        let list = &self.frames.list;
+        list.descriptor_heap(&self.descriptors.visible);
+        list.graphics_root(&self.pipes.root);
+        list.compute_root(&self.pipes.root);
+    }
+
+    /// The output's pixels, `0x00RRGGBB`, row by row from the top. Waits for the card.
+    pub fn pixels(&mut self) -> Result<Vec<u32>, String> {
+        self.ready()?;
+        let (w, h) = (self.targets().width, self.targets().height);
+        if !matches!(&self.readback, Some(r) if r.size == (w, h)) {
+            if let Some(old) = self.readback.take() {
+                self.frames.retire(old.buffer.0);
+            }
+            self.readback = Some(Readback::new(&self.device, w, h)?);
+        }
+        let output = self.targets().output.id;
+        self.states.need(&self.frames.list, &[(output, Use::CopySource)]);
+        let readback = self.readback.as_ref().expect("made above");
+        readback.record(&self.frames.list, self.states.get(output));
+        self.frames.wait_idle(&self.device)?;
+        self.readback.as_ref().expect("made above").pixels()
+    }
+
+    /// Changes the picture size.
+    pub fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        let (w, h) = (width.max(1) as u32, height.max(1) as u32);
+        if (w, h) == (self.targets().width, self.targets().height) {
+            return Ok(());
+        }
+        // The new targets first: if they can't be made, the renderer keeps drawing at the old size.
+        let fresh = Targets::new(&self.device, &mut self.states, &mut self.descriptors, &mut self.frames, (w, h))?;
+        let old = self.targets.replace(fresh).expect("targets exist outside resize");
+        old.release(&mut self.states, &mut self.descriptors, &mut self.frames);
+        Ok(())
+    }
+
+    /// Whether the sun's zones have been made (traced frames make them only for see-through objects).
+    pub fn has_sun_maps(&self) -> bool {
+        self.sun.is_some()
+    }
+
+    /// What is alive on the card's side: flat after warm-up, or something leaks.
+    pub fn usage(&self) -> Usage {
+        Usage {
+            resources: self.states.live(),
+            views: self.descriptors.views.used(),
+            targets: self.descriptors.rtvs.used() + self.descriptors.dsvs.used(),
+            retired: self.frames.retired(),
+            ring_bytes: self.ring.part(),
+            tables: self.descriptors.used_this_frame() as usize,
+            structures: self.accel.as_ref().map_or(0, accel::Accel::count),
+        }
+    }
+
+    /// Draws UI over the output: not on Direct3D 12 yet, unless there is nothing to draw.
+    pub fn draw_ui(&mut self, frame: &crate::ui::Frame, _glyphs: &mut crate::text::Glyphs) -> Result<(), String> {
+        match frame.parts.is_empty() {
+            true => Ok(()),
+            false => Err("--d3d12 doesn't draw UI yet; leave out --d3d12 for scenes with UI".into()),
+        }
+    }
+
+    /// Draws text over the output: not on Direct3D 12 yet, unless there is none.
+    pub fn draw_text(
+        &mut self,
+        _glyphs: &mut crate::text::Glyphs,
+        items: &[crate::text::TextDraw],
+    ) -> Result<(), String> {
+        match items.is_empty() {
+            true => Ok(()),
+            false => Err("--d3d12 doesn't draw text yet".into()),
+        }
+    }
+}
+
+impl Drop for D3d12Renderer {
+    fn drop(&mut self) {
+        // Nothing may be released while the card still reads it.
+        let _ = self.frames.wait_idle(&self.device);
+    }
+}

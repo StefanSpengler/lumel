@@ -1,0 +1,359 @@
+//! Ray tracing acceleration structures (DXR, built with the device and the
+//! command list alone, no shaders): one bottom-level structure (BLAS) per
+//! mesh, `PREFER_FAST_TRACE`, compacted once built if the mesh is a still
+//! shape; and one top-level structure (TLAS) over the scene's objects,
+//! built again every frame from the instance list (or refit, when only
+//! placements moved), each instance's ID the object's index, so a hit reads
+//! its row of the material table (t40) directly.
+//!
+//! Memory: build scratch is one pooled buffer, grown by doubling, shared by
+//! a batch of builds at separate 256-byte-aligned offsets; the TLAS buffer
+//! grows the same way. A replaced structure, a structure of a mesh that
+//! went, and an outgrown buffer are retired (released once the card is past
+//! them), never dropped while a frame might trace them.
+//!
+//! What a Vulkan backend would reuse: the plan here (which meshes need a
+//! build, which can compact, the instance list with object IDs, the scratch
+//! sizing) is the same for `VK_KHR_acceleration_structure`; only the calls differ.
+
+use super::frames::Frames;
+use super::meshes::Meshes;
+use super::ring::Ring;
+use super::D3d12Renderer;
+use crate::gpu::constants::placement;
+use crate::scene::Scene;
+use crate::sys::com::Com;
+use crate::sys::d3d11::{FORMAT_R32G32B32_FLOAT, FORMAT_R32_UINT};
+use crate::sys::d3d12::rt::{self, BuildDesc, Inputs, InstanceDesc, List4, TrianglesDesc};
+use crate::sys::d3d12::*;
+
+/// The state a structure's buffer lives in, and its flags.
+const AS_STATE: u32 = STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+const UAV: u32 = RESOURCE_ALLOW_UNORDERED_ACCESS;
+
+struct Blas {
+    buffer: Resource,
+    /// The mesh's (shape, vertices) revision it was built from (`Scene::revisions`, unique numbers).
+    revision: [u64; 2],
+    bytes: u64,
+}
+
+/// A buffer that grows by doubling; the old one retires.
+#[derive(Default)]
+struct Pool {
+    buffer: Option<Resource>,
+    bytes: u64,
+}
+
+impl Pool {
+    fn at_least(&mut self, device: &Device, frames: &mut Frames, bytes: u64, state: u32) -> Result<u64, String> {
+        if self.bytes < bytes {
+            let size = bytes.next_power_of_two().max(1 << 16);
+            let fresh = device.resource(HEAP_DEFAULT, &ResourceDesc::buffer(size, UAV), state, None)?;
+            if let Some(old) = self.buffer.replace(fresh) {
+                frames.retire(old.0);
+            }
+            self.bytes = size;
+        }
+        Ok(self.buffer.as_ref().expect("made above").address())
+    }
+}
+
+/// What a build of the structures cost on the card.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AccelTimes {
+    /// Bottom-level builds (and compaction copies) this call, milliseconds; 0 when none were needed.
+    pub blas_ms: f64,
+    pub tlas_ms: f64,
+    pub instances: usize,
+    /// Bottom-level structures built this call, and how many of them were compacted.
+    pub blas_count: usize,
+    pub compacted: usize,
+    /// Bytes of every bottom-level structure alive and of the top-level buffer.
+    pub bytes: u64,
+    /// Bytes the top level itself takes (its buffer is rounded up to a power of two).
+    pub tlas_bytes: u64,
+}
+
+/// The acceleration structures on the card.
+pub struct Accel {
+    device5: Com,
+    blas: Vec<Option<Blas>>,
+    tlas: Pool,
+    scratch: Pool,
+    /// The compacted sizes come back through these (8 bytes per build).
+    sizes: Pool,
+    sizes_back: Option<(Resource, u64)>,
+    timer: (QueryHeap, Resource),
+    /// The instance list (kept, so a frame allocates nothing).
+    instances: Vec<InstanceDesc>,
+    /// The last top-level build's instance count, for a refit.
+    built: Option<usize>,
+}
+
+impl Accel {
+    pub fn new(device: &Device) -> Result<Accel, String> {
+        let device5 = device.com.query(&IID_DEVICE5)?;
+        let timer = (
+            device.query_heap(QUERY_HEAP_TIMESTAMP, 4)?,
+            device.resource(HEAP_READBACK, &ResourceDesc::buffer(32, 0), STATE_COPY_DEST, None)?,
+        );
+        Ok(Accel {
+            device5,
+            blas: Vec::new(),
+            tlas: Pool::default(),
+            scratch: Pool::default(),
+            sizes: Pool::default(),
+            sizes_back: None,
+            timer,
+            instances: Vec::new(),
+            built: None,
+        })
+    }
+
+    /// Structures alive: bottom-level ones and the top-level one.
+    pub fn count(&self) -> usize {
+        self.blas.iter().flatten().count() + self.tlas.buffer.is_some() as usize
+    }
+
+    /// The top-level structure's address (for a shader view), once built.
+    pub fn tlas(&self) -> Option<u64> {
+        self.tlas.buffer.as_ref().map(Resource::address)
+    }
+}
+
+fn triangles(m: &super::meshes::GpuMesh) -> TrianglesDesc {
+    TrianglesDesc {
+        kind: 0,
+        flags: rt::GEOMETRY_OPAQUE,
+        transform: 0,
+        index_format: FORMAT_R32_UINT,
+        vertex_format: FORMAT_R32G32B32_FLOAT,
+        index_count: m.index_count,
+        vertex_count: m.vertex_count,
+        indices: m.indices.address,
+        vertices: m.vertices.address,
+        vertex_stride: super::meshes::VERTEX_STRIDE as u64,
+    }
+}
+
+/// The instance mask bit the sun's shadow rays look for (`ray_shadows.hlsl`).
+pub const SHADOW_RAYS: u8 = 1;
+
+/// True when `object` blocks the sun's rays: only objects with a full shadow. One that casts
+/// none is skipped, and so is a see-through one's lighter shadow (a hit is all or nothing);
+/// both stay in the structure, so the instance count holds still for a refit.
+pub fn casts_traced_shadow(object: &crate::scene::Object) -> bool {
+    object.shadow_cells() == crate::scene::SHADOW_CELLS
+}
+
+fn uav_barrier() -> Barrier {
+    // A UAV barrier on no resource: every structure build before finishes before any after.
+    Barrier { kind: BARRIER_UAV, flags: 0, resource: std::ptr::null_mut(), subresource: 0, before: 0, after: 0 }
+}
+
+impl D3d12Renderer {
+    /// True when the card can build ray tracing structures (DXR).
+    pub fn can_trace(&self) -> bool {
+        self.features.raytracing_tier >= 10
+    }
+
+    /// Builds what changed of `scene`'s structures at `time`: a BLAS for each
+    /// new or reposed mesh (compacting the still ones), then the TLAS, rebuilt
+    /// (or, with `refit`, updated in place when the object count is the same).
+    /// Waits for the card and returns what it cost. An error on a card without DXR.
+    pub fn build_accel(&mut self, scene: &Scene, time: f32, refit: bool) -> Result<AccelTimes, String> {
+        if !self.can_trace() {
+            return Err(format!(
+                "{} has no hardware ray tracing (DXR tier {})",
+                self.adapter(),
+                self.features.raytracing_tier
+            ));
+        }
+        self.frames.begin(&self.device)?;
+        self.list_state();
+        self.ring.begin(self.frames.slot);
+        self.descriptors.begin(self.frames.slot);
+        if self.meshes.sync(&self.device, &mut self.frames, scene)? {
+            // New shapes: the batches the next frame draws are planned anew.
+            self.instances = crate::gpu::instances::Instances::default();
+        }
+        self.structures(scene, time, (refit, true))
+    }
+
+    /// Records this frame's structure builds on the open list (meshes already synced):
+    /// with `measure`, waits for the card and reads the build times.
+    pub(super) fn structures(
+        &mut self,
+        scene: &Scene,
+        time: f32,
+        (refit, measure): (bool, bool),
+    ) -> Result<AccelTimes, String> {
+        if self.accel.is_none() {
+            self.accel = Some(Accel::new(&self.device)?);
+        }
+        let mut accel = self.accel.take().expect("made above");
+        let into = (&mut self.frames, &mut self.ring, &self.meshes);
+        let result = accel.build(&self.device, into, scene, (time, refit, measure));
+        self.accel = Some(accel);
+        result
+    }
+}
+
+impl Accel {
+    fn build(
+        &mut self,
+        device: &Device,
+        (frames, ring, meshes): (&mut Frames, &mut Ring, &Meshes),
+        scene: &Scene,
+        (time, refit, measure): (f32, bool, bool),
+    ) -> Result<AccelTimes, String> {
+        let list4 = List4::of(&frames.list)?;
+        // A structure is kept while its mesh's revision is the same: revisions are unique
+        // across scenes, so a pose rebuilds only the posed mesh and a scene switch the rest.
+        let revisions = scene.revisions();
+        for (i, b) in self.blas.iter_mut().enumerate() {
+            let current = revisions.get(i).copied().filter(|_| meshes.meshes.get(i).is_some_and(Option::is_some));
+            if b.as_ref().is_some_and(|b| Some(b.revision) != current) {
+                frames.retire(b.take().expect("checked above").buffer.0);
+            }
+        }
+        for b in self.blas.drain(meshes.meshes.len().min(self.blas.len())..).flatten() {
+            frames.retire(b.buffer.0);
+        }
+        self.blas.resize_with(meshes.meshes.len(), || None);
+        // 1. Bottom level: every mesh whose structure is missing (or went above), in one batch.
+        let mut builds: Vec<(usize, TrianglesDesc, rt::Prebuild, bool)> = Vec::new();
+        for (i, m) in meshes.meshes.iter().enumerate() {
+            let Some(m) = m else { continue };
+            if self.blas[i].is_some() {
+                continue;
+            }
+            // A posed mesh changes again soon: no compaction for it.
+            let still = revisions[i][0] == revisions[i][1];
+            let flags = rt::PREFER_FAST_TRACE | if still { rt::ALLOW_COMPACTION } else { 0 };
+            let geometry = triangles(m);
+            let inputs =
+                Inputs { kind: rt::BOTTOM_LEVEL, flags, count: 1, layout: 0, descs: &geometry as *const _ as u64 };
+            builds.push((i, geometry, rt::prebuild(&self.device5, &inputs), still));
+        }
+        let align = |b: u64| b.next_multiple_of(rt::ALIGNMENT);
+        let scratch_need: u64 = builds.iter().map(|b| align(b.2.scratch_bytes)).sum();
+        let scratch = self.scratch.at_least(device, frames, scratch_need.max(1), STATE_UNORDERED_ACCESS)?;
+        let sizes = self.sizes.at_least(device, frames, (builds.len() as u64 * 8).max(8), STATE_UNORDERED_ACCESS)?;
+        frames.list.end_query(&self.timer.0, QUERY_TIMESTAMP, 0);
+        let mut offset = 0;
+        let mut fresh: Vec<(usize, Resource, bool, u64)> = Vec::with_capacity(builds.len());
+        for (k, (i, geometry, pre, still)) in builds.iter().enumerate() {
+            let buffer =
+                device.resource(HEAP_DEFAULT, &ResourceDesc::buffer(align(pre.result_bytes), UAV), AS_STATE, None)?;
+            // Also held until the card is past this list: should a later step fail, the
+            // recorded build still has its buffer when the list is sent.
+            frames.retire(buffer.0.clone());
+            let flags = rt::PREFER_FAST_TRACE | if *still { rt::ALLOW_COMPACTION } else { 0 };
+            let inputs =
+                Inputs { kind: rt::BOTTOM_LEVEL, flags, count: 1, layout: 0, descs: geometry as *const _ as u64 };
+            let desc = BuildDesc { dest: buffer.address(), inputs, source: 0, scratch: scratch + offset };
+            list4.build(&desc, still.then_some(sizes + k as u64 * 8));
+            offset += align(pre.scratch_bytes);
+            fresh.push((*i, buffer, *still, align(pre.result_bytes)));
+        }
+        frames.list.barriers(&[uav_barrier()]);
+        // The compacted sizes, read back after the builds.
+        let compacting = fresh.iter().any(|f| f.2);
+        if compacting {
+            if self.sizes_back.as_ref().map_or(0, |b| b.1) < self.sizes.bytes {
+                let bytes = self.sizes.bytes;
+                let b = device.resource(HEAP_READBACK, &ResourceDesc::buffer(bytes, 0), STATE_COPY_DEST, None)?;
+                if let Some(old) = self.sizes_back.replace((b, bytes)) {
+                    frames.retire(old.0 .0);
+                }
+            }
+            let back = self.sizes_back.as_ref().expect("made above").0.clone();
+            let sizes_buffer = self.sizes.buffer.as_ref().expect("made above");
+            let to_copy = super::meshes::transition(sizes_buffer, STATE_UNORDERED_ACCESS, STATE_COPY_SOURCE);
+            frames.list.barriers(&[to_copy]);
+            frames.list.copy_buffer(&back, 0, sizes_buffer, 0, fresh.len() as u64 * 8);
+            let back_to_uav = super::meshes::transition(sizes_buffer, STATE_COPY_SOURCE, STATE_UNORDERED_ACCESS);
+            frames.list.barriers(&[back_to_uav]);
+            frames.wait_idle(device)?;
+            frames.open(device)?;
+            // 1b. Compaction: each still structure copied into one of its compacted size.
+            let data = back.map(true)?;
+            let mut compacted = Vec::with_capacity(fresh.len());
+            for (k, (i, buffer, still, full)) in fresh.drain(..).enumerate() {
+                if !still {
+                    compacted.push((i, buffer, false, full));
+                    continue;
+                }
+                let bytes = align(unsafe { *data.cast::<u64>().add(k) });
+                let small = device.resource(HEAP_DEFAULT, &ResourceDesc::buffer(bytes, UAV), AS_STATE, None)?;
+                frames.retire(small.0.clone());
+                list4.compact(small.address(), buffer.address());
+                frames.retire(buffer.0);
+                compacted.push((i, small, true, bytes));
+            }
+            back.unmap();
+            fresh = compacted;
+            frames.list.barriers(&[uav_barrier()]);
+        }
+        let blas_count = fresh.len();
+        let compacted = fresh.iter().filter(|f| f.2).count();
+        for (i, buffer, _, bytes) in fresh {
+            // Every slot rebuilt was emptied above.
+            self.blas[i] = Some(Blas { buffer, revision: revisions[i], bytes });
+        }
+        if blas_count > 0 {
+            // New bottom-level structures: the top level is built anew, not refit.
+            self.built = None;
+        }
+        frames.list.end_query(&self.timer.0, QUERY_TIMESTAMP, 1);
+        // 2. Top level: one instance per drawn object, its ID the object's index.
+        self.instances.clear();
+        for (index, o) in scene.objects.iter().enumerate() {
+            let Some(blas) = self.blas.get(o.mesh.index()).and_then(Option::as_ref) else { continue };
+            let rows = placement(o, time);
+            let mask = casts_traced_shadow(o) as u8 * SHADOW_RAYS;
+            let blas = blas.buffer.address();
+            self.instances.push(InstanceDesc::new([rows[0], rows[1], rows[2]], index as u32, mask, blas));
+        }
+        let n = self.instances.len();
+        let written = ring.write(device, frames, super::as_bytes(&self.instances), 16)?;
+        let update = refit && self.built == Some(n);
+        // Fast build: the top level takes 186 bytes an object instead of 346 (9.3 MB instead of
+        // 17.3 at 50k objects, so a 16 MiB buffer instead of 32); the traced shadow pass measured
+        // no slower (median 1.12 ms against 1.38 at 50k, ranges overlapping).
+        let flags = rt::PREFER_FAST_BUILD | rt::ALLOW_UPDATE | if update { rt::PERFORM_UPDATE } else { 0 };
+        let inputs = Inputs { kind: rt::TOP_LEVEL, flags, count: n as u32, layout: 0, descs: written.address };
+        let pre = rt::prebuild(&self.device5, &inputs);
+        let scratch_bytes = if update { pre.update_scratch_bytes } else { pre.scratch_bytes };
+        let scratch = self.scratch.at_least(device, frames, scratch_bytes.max(1), STATE_UNORDERED_ACCESS)?;
+        let had = self.tlas.bytes;
+        let dest = self.tlas.at_least(device, frames, pre.result_bytes.max(1), AS_STATE)?;
+        // A new buffer holds nothing to update from.
+        let update = update && self.tlas.bytes == had;
+        let inputs = Inputs { flags: flags & !(if update { 0 } else { rt::PERFORM_UPDATE }), ..inputs };
+        let source = if update { dest } else { 0 };
+        let list = &frames.list;
+        list.end_query(&self.timer.0, QUERY_TIMESTAMP, 2);
+        list4.build(&BuildDesc { dest, inputs, source, scratch }, None);
+        list.barriers(&[uav_barrier()]);
+        list.end_query(&self.timer.0, QUERY_TIMESTAMP, 3);
+        self.built = Some(n);
+        let bytes = self.blas.iter().flatten().map(|b| b.bytes).sum::<u64>() + self.tlas.bytes;
+        if !measure {
+            // In a frame: the trace after it reads the structure; nothing waits.
+            let tlas_bytes = pre.result_bytes;
+            return Ok(AccelTimes { instances: n, blas_count, compacted, bytes, tlas_bytes, ..AccelTimes::default() });
+        }
+        list.resolve_queries(&self.timer.0, QUERY_TIMESTAMP, 0, 4, &self.timer.1, 0);
+        frames.wait_idle(device)?;
+        let ticks = self.timer.1.map(true)?;
+        let t: [u64; 4] = unsafe { *ticks.cast::<[u64; 4]>() };
+        self.timer.1.unmap();
+        let frequency = frames.queue.timestamp_frequency().max(1) as f64;
+        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * 1000.0 / frequency;
+        let (blas_ms, tlas_ms) = (ms(t[0], t[1]), ms(t[2], t[3]));
+        Ok(AccelTimes { blas_ms, tlas_ms, instances: n, blas_count, compacted, bytes, tlas_bytes: pre.result_bytes })
+    }
+}

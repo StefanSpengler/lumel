@@ -1,0 +1,346 @@
+//! The Direct3D 12 renderer against Direct3D 11 and the CPU: the same
+//! scene, camera and settings must give the same picture as Direct3D 11 (no
+//! pixel more than 3 levels off) and stay within `tests/gpu.rs`'s limits of
+//! the CPU. Also: no allocation per frame, nothing alive grows over many
+//! resizes and scene switches (the debug layer: `tests/gpu12_debug.rs`). Runs on
+//! the graphics card and on WARP; a PC without Direct3D 12 skips quietly.
+
+#![cfg(windows)]
+
+use lumel::camera::Camera;
+use lumel::compare::compare;
+use lumel::demo::World;
+use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
+use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::Scene;
+
+const W: usize = 320;
+const H: usize = 180;
+const TIME: f32 = 1.0;
+const STRESS: World = World::Stress { objects: 1_500 };
+
+fn settings(view: View) -> RenderSettings {
+    RenderSettings { shadows: true, antialias: true, threads: 4, view, boxes: false }
+}
+
+/// A Direct3D 12 renderer, or `None` where Direct3D 12 can't open (the test then has nothing to check).
+fn open12(s: RenderSettings, software: bool) -> Option<D3d12Renderer> {
+    let gpu = D3d12Renderer::headless(W, H, s, software).ok()?;
+    if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
+        assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but Direct3D 12 opened on WARP");
+    }
+    Some(gpu)
+}
+
+fn open11(s: RenderSettings, software: bool) -> GpuRenderer {
+    GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).expect("a Direct3D 11 device opens")
+}
+
+/// The scenes compared: built-in worlds and scene files, each from its start camera.
+fn scenes() -> Vec<(String, Scene, Camera)> {
+    let mut out: Vec<(String, Scene, Camera)> = Vec::new();
+    for world in [World::Demo, STRESS, World::Textured { objects: 600 }] {
+        out.push((world.name().to_string(), world.build(None), world.default_camera()));
+    }
+    let mut prepass = World::Demo.build(None);
+    prepass.env.depth_prepass = true;
+    out.push(("demo prepass".into(), prepass, World::Demo.default_camera()));
+    // The physical sky (as tests/sky.rs sets it up): high sun, low sun, a sun just set.
+    for (turn, height) in [(-40.0f32, 45.0f32), (30.0, 5.0), (-10.0, -2.0)] {
+        let mut sky = World::Demo.build(None);
+        let (st, ct) = turn.to_radians().sin_cos();
+        let (sh, ch) = height.to_radians().sin_cos();
+        sky.env.sun_dir = lumel::math::Vec3::new(ch * st, sh, -ch * ct);
+        sky.env.atmosphere.physical = true;
+        sky.env.atmosphere.sun = lumel::math::Vec3::splat(1.6);
+        sky.env.sun_color = lumel::math::Vec3::splat(1.6) * height.clamp(0.0, 1.0);
+        out.push((format!("physical sky {height}"), sky, World::Demo.default_camera()));
+    }
+    for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows"] {
+        let (file, problems) = lumel::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
+        assert!(problems.is_empty(), "{name}: {problems:?}");
+        out.push((name.into(), file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera()));
+    }
+    out
+}
+
+fn check(software: bool) {
+    for (name, scene, camera) in scenes() {
+        let views: &[View] = match name.as_str() {
+            "demo" | "stress" if !software => &[View::Lit, View::Depth, View::Shadow, View::Objects, View::Cascades],
+            // WARP: the views that show the sun's shadow alone enlarge its silhouette texels (see below).
+            "demo" | "stress" => &[View::Lit, View::Depth, View::Objects],
+            // WARP's Direct3D 12 sun shadows in these scenes differ more than its edges (measured
+            // 2192 px at sun 45, 8528 px at sun 5, open); the card matches exactly, and WARP's sky
+            // alone is checked bit for bit with shadows off below.
+            n if software && n.starts_with("physical sky") => &[],
+            _ => &[View::Lit],
+        };
+        for &view in views {
+            let s = settings(view);
+            let Some(mut d12) = open12(s, software) else { return };
+            let mut d11 = open11(s, software);
+            d12.render(&scene, &camera, TIME).unwrap();
+            d11.render(&scene, &camera, TIME).unwrap();
+            let (a, b) = (d11.pixels().unwrap(), d12.pixels().unwrap());
+            let d = compare(&a, &b, W, 3);
+            let what = format!(
+                "{} {name} {view:?}: {} pixels differ from Direct3D 11, max {}",
+                d12.adapter(),
+                d.different,
+                d.max
+            );
+            eprintln!("{what}");
+            let mut cpu = Renderer::with_settings(W, H, s);
+            cpu.render(&scene, &camera, TIME);
+            let c = compare(cpu.pixels(), &b, W, 3);
+            let share = c.different as f64 / (W * H) as f64;
+            if !d12.software() {
+                // On the graphics card the same shaders give the same bits as Direct3D 11.
+                assert_eq!(d.different, 0, "{what}");
+                assert!(share <= 0.005 && c.mean <= 0.5, "{name} {view:?}: {} pixels differ from the CPU", c.different);
+            } else {
+                // WARP's Direct3D 12 rasterizer draws the sun's casters a texel apart from its
+                // Direct3D 11 one at some silhouettes (measured: up to 3.5% of pixels on stress,
+                // all on shadow edges; 0 with shadows off, see the test below). The card's own
+                // check above stays exact.
+                let mean = d.mean.max(c.mean);
+                assert!(d.different as f64 / (W * H) as f64 <= 0.04 && mean <= 0.5, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn direct3d_12_draws_what_direct3d_11_draws_on_the_graphics_card() {
+    check(false);
+}
+
+#[test]
+fn direct3d_12_draws_what_direct3d_11_draws_on_warp() {
+    check(true);
+}
+
+#[test]
+fn without_shadows_warp_draws_the_same_bits_on_both() {
+    let s = RenderSettings { shadows: false, ..settings(View::Lit) };
+    let Some(mut d12) = open12(s, true) else { return };
+    let mut d11 = open11(s, true);
+    let physical = scenes().into_iter().filter(|s| s.0.starts_with("physical sky"));
+    let worlds =
+        [World::Demo, World::Textured { objects: 600 }].map(|w| (w.name().into(), w.build(None), w.default_camera()));
+    for (name, scene, camera) in worlds.into_iter().chain(physical) {
+        d12.render(&scene, &camera, TIME).unwrap();
+        d11.render(&scene, &camera, TIME).unwrap();
+        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 0);
+        assert_eq!(d.different, 0, "{name}: {} pixels differ", d.different);
+    }
+}
+
+#[test]
+fn the_sky_view_table_is_marched_only_when_the_sun_moves() {
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let mut scene = World::Demo.build(None);
+    scene.env.atmosphere.physical = true;
+    let camera = World::Demo.default_camera();
+    for _ in 0..5 {
+        gpu.render(&scene, &camera, TIME).unwrap();
+    }
+    assert_eq!(gpu.sky_marches(), 1, "a still sun marches once");
+    scene.env.sun_dir = lumel::math::Vec3::new(0.3, 0.5, -0.8).normalize();
+    gpu.render(&scene, &camera, TIME).unwrap();
+    assert_eq!(gpu.sky_marches(), 2, "a moved sun marches again");
+}
+
+#[test]
+fn several_panes_and_a_moving_world_match_direct3d_11() {
+    use lumel::render::Pane;
+    let s = settings(View::Lit);
+    let Some(mut d12) = open12(s, false) else { return };
+    let mut d11 = open11(s, false);
+    let scene = STRESS.build(None);
+    for i in 0..12 {
+        let time = i as f32 / 3.0;
+        let (a, b) = (STRESS.orbit_camera(time), STRESS.orbit_camera(time + 5.0));
+        let mut right = Pane::full(b);
+        right.viewport = lumel::camera::Viewport { x: 0.5, y: 0.25, width: 0.5, height: 0.5 };
+        let panes = [Pane::full(a), right];
+        d12.render_panes(&scene, &panes, time).unwrap();
+        d11.render_panes(&scene, &panes, time).unwrap();
+        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
+        assert_eq!(d.different, 0, "frame {i}: {} pixels differ", d.different);
+    }
+}
+
+#[test]
+fn films_and_spinners_match_direct3d_11() {
+    use lumel::render::{Auto, Film, Grade, Lens};
+    let s = settings(View::Lit);
+    let Some(mut d12) = open12(s, false) else { return };
+    let mut d11 = open11(s, false);
+    // The film's passes: the meter, the glow's chain, the grade's table and the lens.
+    let auto = Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+    let graded = Grade { contrast: 1.25, gain: [1.1, 1.0, 0.9], saturation: 1.3, ..Grade::default() };
+    let lens =
+        Lens { vignette: 0.4, chromatic_aberration: 0.8, grain: 0.2, distortion: [-0.15, 0.03], ..Lens::default() };
+    let films = [
+        ("auto", auto),
+        ("graded", Film { grade: graded, ..Film::default() }),
+        ("lens and bloom", Film { lens, bloom: 0.2, ..auto }),
+    ];
+    let demo = World::Demo.build(None);
+    for (name, film) in films {
+        // A few frames: auto exposure adapts from the first, so every frame must agree.
+        for i in 0..3 {
+            let camera = Camera { film, ..World::Demo.default_camera() };
+            d12.render(&demo, &camera, i as f32).unwrap();
+            d11.render(&demo, &camera, i as f32).unwrap();
+            let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
+            assert_eq!(d.different, 0, "{name} frame {i}: {} pixels differ", d.different);
+        }
+    }
+    // Every object of a world big enough to cull on the card turning on the card.
+    let mut spinning = STRESS.build(None);
+    for (i, o) in spinning.objects.iter_mut().enumerate() {
+        o.spin = lumel::math::Vec3::new(0.0, 0.5 + (i % 7) as f32 * 0.1, 0.2);
+    }
+    for i in 0..6 {
+        let (camera, time) = (STRESS.orbit_camera(i as f32), i as f32 * 0.7);
+        d12.render(&spinning, &camera, time).unwrap();
+        d11.render(&spinning, &camera, time).unwrap();
+        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
+        assert_eq!(d.different, 0, "spinners frame {i}: {} pixels differ", d.different);
+    }
+}
+
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout)
+        }
+    }
+
+    pub fn allocations() -> usize {
+        ALLOCATIONS.with(|a| a.get())
+    }
+}
+
+#[global_allocator]
+static COUNTING: counting::Counting = counting::Counting;
+
+#[test]
+fn a_frame_allocates_nothing_once_the_scene_has_been_drawn() {
+    let textured = World::Textured { objects: 1_500 };
+    for (world, prepass, rays) in
+        [(STRESS, false, false), (textured, false, false), (STRESS, true, false), (STRESS, false, true)]
+    {
+        let mut scene = world.build(None);
+        scene.env.depth_prepass = prepass;
+        let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+        // The ray traced shadow (where the card and the build have it): the structures refit each frame.
+        if rays && gpu.set_ray_traced_shadows(true).is_err() {
+            continue;
+        }
+        // A few frames first: the ring and the frames in flight settle.
+        for i in 0..4 {
+            gpu.render(&scene, &world.orbit_camera(i as f32), i as f32).unwrap();
+        }
+        let before = counting::allocations();
+        for i in 1..=60 {
+            let time = i as f32 / 2.0;
+            gpu.render(&scene, &world.orbit_camera(time), time).unwrap();
+        }
+        let made = counting::allocations() - before;
+        assert_eq!(made, 0, "{} prepass {prepass} rays {rays}: allocations in 60 frames", world.name());
+    }
+}
+
+#[test]
+fn nothing_alive_grows_over_resizes_and_scene_switches() {
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let worlds = [World::Demo, STRESS, World::Textured { objects: 300 }];
+    let scenes: Vec<Scene> = worlds.iter().map(|w| w.build(None)).collect();
+    let mut after_warm_up = None;
+    for round in 0..12 {
+        for (w, scene) in worlds.iter().zip(&scenes) {
+            // Each scene anew: another meshes id, so every mesh and image uploads again.
+            let fresh = if round % 2 == 0 { scene.clone() } else { w.build(None) };
+            let size = [(W, H), (200, 120), (W, H)][round % 3];
+            gpu.resize(size.0, size.1).unwrap();
+            gpu.render(&fresh, &w.orbit_camera(round as f32), round as f32).unwrap();
+        }
+        gpu.finish().unwrap();
+        gpu.render(&scenes[0], &worlds[0].default_camera(), TIME).unwrap();
+        gpu.finish().unwrap();
+        let usage = gpu.usage();
+        match after_warm_up {
+            None if round == 2 => after_warm_up = Some(usage),
+            Some(first) => assert_eq!(usage, first, "round {round}: something grew"),
+            None => {}
+        }
+    }
+}
+
+#[test]
+fn a_big_worlds_first_frame_does_not_size_the_ring() {
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let world = World::Stress { objects: 50_000 };
+    let scene = world.build(None);
+    for i in 0..3 {
+        gpu.render(&scene, &world.orbit_camera(i as f32), i as f32).unwrap();
+    }
+    // A frame writes about 2.7 MB (its instances); the 4.8 MB material table goes in once,
+    // through its own staging buffer, so the ring stops at 4 MB a frame instead of 8.
+    let ring = gpu.usage().ring_bytes;
+    assert!(ring < 8 << 20, "{ring} bytes a frame");
+    // Changing some materials uploads only the rows between them, and draws as a fresh renderer does.
+    let camera = world.default_camera();
+    let mut scene = scene;
+    gpu.render(&scene, &camera, TIME).unwrap();
+    let before = gpu.pixels().unwrap();
+    for o in scene.objects.iter_mut().skip(20_000).step_by(97).take(60) {
+        o.material.color = lumel::math::Vec3::new(1.0, 0.1, 0.6);
+    }
+    gpu.render(&scene, &camera, TIME).unwrap();
+    assert_eq!(gpu.usage().ring_bytes, ring, "a few changed rows don't grow the ring");
+    let mut fresh = open12(settings(View::Lit), false).unwrap();
+    fresh.render(&scene, &camera, TIME).unwrap();
+    let after = gpu.pixels().unwrap();
+    assert!(after != before, "a changed material shows");
+    assert!(after == fresh.pixels().unwrap(), "the changed rows went where they belong");
+}
+
+#[test]
+fn a_resized_renderer_draws_like_a_new_one() {
+    let s = settings(View::Lit);
+    let Some(mut resized) = D3d12Renderer::headless(64, 36, s, false).ok() else { return };
+    let scene = World::Demo.build(None);
+    let camera = World::Demo.default_camera();
+    resized.render(&scene, &camera, TIME).unwrap();
+    resized.resize(W, H).unwrap();
+    resized.render(&scene, &camera, TIME).unwrap();
+    let mut fresh = open12(s, false).unwrap();
+    fresh.render(&scene, &camera, TIME).unwrap();
+    assert!(resized.pixels().unwrap() == fresh.pixels().unwrap());
+    // A size no card can make fails, and the renderer keeps drawing at the old one, leaking nothing.
+    let before = resized.usage();
+    assert!(resized.resize(1 << 20, 64).is_err());
+    assert_eq!((resized.width(), resized.height(), resized.usage()), (W, H, before));
+    resized.render(&scene, &camera, TIME).unwrap();
+    assert!(resized.pixels().unwrap() == fresh.pixels().unwrap());
+}

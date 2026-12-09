@@ -42,7 +42,9 @@
 //! - [`demo`]   the demo world used by the app and the tests
 //! - `gpu`      the graphics card renderer (Windows): the same frame as `render`,
 //!   as Direct3D 11 passes with shaders in `gpu/shaders.hlsl`
-//! - `sys`      hand-written bindings to Windows: the window, Direct3D 11, DXGI
+//! - `gpu12`    the same passes on Direct3D 12 (`--d3d12`), plus hardware ray
+//!   tracing: acceleration structures and the traced sun shadow (`sun-shadow-rays`)
+//! - `sys`     hand-written bindings to Windows: the window, Direct3D 11, DXGI
 //!   and the shader compiler (Windows)
 //! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
 //!   next to its parser
@@ -234,6 +236,8 @@ pub mod game;
 pub mod gltf;
 #[cfg(windows)]
 pub mod gpu;
+#[cfg(windows)]
+pub mod gpu12;
 pub mod help;
 pub mod jpeg;
 pub mod math;
