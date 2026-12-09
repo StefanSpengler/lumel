@@ -106,9 +106,7 @@ fn antialiasing_only_touches_edges() {
     let (a, b) = (sharp.pixels(), smooth.pixels());
     let changed = a.iter().zip(b).filter(|(a, b)| a != b).count();
     assert!(changed > 0, "some edge pixels are smoothed");
-    // The demo at this size is mostly far checkerboard, all edges: 5321
-    // pixels (26%) with the Neutral curve and bloom, 4661 before them.
-    assert!(changed < W * H * 3 / 10, "most pixels stay the same, {changed} changed");
+    assert!(changed < W * H / 4, "most pixels stay the same, {changed} changed");
     // An edge: the pixel and its four diagonal neighbours differ by at least
     // 1/32 in brightness (FXAA's smallest edge). No pixel off one changes.
     let luma = |p: u32| {
