@@ -884,9 +884,11 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
         r#""player-fall-limit":"-50","player-color":"0.95 0.5 0.2","window-size":"1280 720","fullscreen":"off""#;
     assert!(stdout.contains(after), "then the window's: {stdout}");
     assert!(
-        stdout.contains(r#""key-jump":"space","#) && stdout.contains(r#""key-look-down":"down"}"#),
-        "the keys last"
+        stdout.contains(r#""key-jump":"space","#)
+            && stdout.contains(r#""key-look-down":"down","sky-model":"gradient","#),
+        "then the keys"
     );
+    assert!(stdout.contains(r#""sky-brightness":"1"}"#), "the physical sky's last: {stdout}");
     // In front of the hall wall: the hall light is in range but the wall shadows it.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
