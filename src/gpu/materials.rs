@@ -8,7 +8,7 @@
 use crate::render::ambient::SkyLight;
 use crate::render::brdf::{dfg, DFG_SIZE};
 use crate::render::materials::{fill, MaterialRow, ROW_FLOAT4S};
-use crate::scene::Scene;
+use crate::scene::{Material, Scene};
 use crate::sys::d3d11::*;
 
 /// The shader slot of the material table; the split-sum table is the next.
@@ -22,6 +22,20 @@ pub struct GpuMaterials {
     table: Vec<MaterialRow>,
     /// The sky's light (`render::ambient`), for the frame's constants.
     pub sky: SkyLight,
+    /// Each object's material as the table was last filled from.
+    seen: Vec<Material>,
+}
+
+/// Surely the same material: equal color and pattern and the very same
+/// finish (or none on both). False may still be the same look; the table
+/// is then filled again, and compared row by row before any upload.
+fn same_material(a: &Material, b: &Material) -> bool {
+    let finish = match (&a.finish, &b.finish) {
+        (None, None) => true,
+        (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y),
+        _ => false,
+    };
+    finish && a.color == b.color && a.pattern == b.pattern
 }
 
 fn view(device: &Device, buffer: &Buffer, format: u32, count: usize) -> Result<ShaderView, String> {
@@ -40,12 +54,28 @@ impl GpuMaterials {
         };
         let buffer = device.buffer(&desc, Some(&cells))?;
         let dfg_view = view(device, &buffer, FORMAT_R32G32_FLOAT, DFG_SIZE * DFG_SIZE)?;
-        Ok(GpuMaterials { rows: None, dfg: (buffer, dfg_view), table: Vec::new(), sky: SkyLight::NONE })
+        Ok(GpuMaterials {
+            rows: None,
+            dfg: (buffer, dfg_view),
+            table: Vec::new(),
+            sky: SkyLight::NONE,
+            seen: Vec::new(),
+        })
     }
 
     /// Brings the card's table up to date with `scene`'s objects, and the sky's light with its sky.
     pub fn sync(&mut self, device: &Device, ctx: &Context, scene: &Scene) -> Result<(), String> {
         self.sky.update(&scene.env);
+        // The usual frame: every material is the one seen last time (the same
+        // finish by pointer), so no row needs working out again.
+        let same = self.seen.len() == scene.objects.len()
+            && self.rows.is_some()
+            && self.seen.iter().zip(&scene.objects).all(|(m, o)| same_material(m, &o.material));
+        if same {
+            return Ok(());
+        }
+        self.seen.clear();
+        self.seen.extend(scene.objects.iter().map(|o| o.material.clone()));
         let changed = fill(&mut self.table, scene.objects.iter().map(|o| &o.material));
         let need = self.table.len().max(1);
         let fits = matches!(&self.rows, Some((_, _, capacity)) if *capacity >= need);
@@ -75,5 +105,23 @@ impl GpuMaterials {
     /// The two views, for `ps_shader_views` at [`SLOT`].
     pub fn views(&self) -> [Option<&ShaderView>; 2] {
         [self.rows.as_ref().map(|r| &r.1), Some(&self.dfg.1)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+
+    #[test]
+    fn only_the_very_same_finish_counts_as_unchanged() {
+        let plain = Material::matte(Vec3::ONE);
+        assert!(same_material(&plain, &plain.clone()));
+        let rough = plain.clone().with(|f| f.roughness = 0.3);
+        assert!(same_material(&rough, &rough.clone()), "a clone shares its finish");
+        assert!(!same_material(&plain, &rough));
+        let again = plain.clone().with(|f| f.roughness = 0.3);
+        assert!(!same_material(&rough, &again), "an equal finish made apart is filled again (rows decide)");
+        assert!(!same_material(&plain, &Material::matte(Vec3::ZERO)));
     }
 }
