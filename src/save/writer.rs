@@ -5,7 +5,7 @@
 //! waits until one is taken); dropping the writer finishes the queued saves
 //! and joins the thread.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
@@ -16,14 +16,17 @@ pub const QUEUE: usize = 8;
 /// One save to put on the disk: its number, folder, slot and the file's text.
 type Job = (u64, PathBuf, String, String);
 
+const STOPPED: &str = "the thread that writes saves stopped";
+
 #[derive(Debug)]
 pub struct Writer {
     jobs: Option<SyncSender<Job>>,
     done: Receiver<(u64, Result<(), String>)>,
     thread: Option<JoinHandle<()>>,
-    /// Finished saves whose results haven't been taken, by number.
-    finished: HashMap<u64, Result<(), String>>,
-    /// The last save asked for, and the last one finished (they finish in order).
+    /// Finished saves whose results haven't been taken, oldest first: saves
+    /// finish and are taken in the order asked, so this never churns.
+    finished: VecDeque<(u64, Result<(), String>)>,
+    /// The last save asked for, and the last one finished.
     asked: u64,
     through: u64,
 }
@@ -40,7 +43,8 @@ impl Writer {
                 }
             })
             .map_err(|e| format!("can't start the thread that writes saves: {e}"))?;
-        Ok(Writer { jobs: Some(jobs), done, thread: Some(thread), finished: HashMap::new(), asked: 0, through: 0 })
+        let finished = VecDeque::with_capacity(super::TOLD_ROOM);
+        Ok(Writer { jobs: Some(jobs), done, thread: Some(thread), finished, asked: 0, through: 0 })
     }
 
     /// Queues `text` as `slot`'s file in `dir` (waits while [`QUEUE`] are
@@ -49,48 +53,59 @@ impl Writer {
         self.asked += 1;
         let sent = self.jobs.as_ref().map(|jobs| jobs.send((self.asked, dir, slot.to_string(), text)));
         if !matches!(sent, Some(Ok(()))) {
-            self.finished.insert(self.asked, Err("the thread that writes saves stopped".into()));
+            self.finished.push_back((self.asked, Err(STOPPED.into())));
             self.through = self.asked;
         }
         self.asked
     }
 
-    /// Waits until saves up to `id` are on the disk.
-    fn wait_through(&mut self, id: u64) {
+    /// Takes the results that came in; waits for them until save `id`'s has (if `wait`).
+    fn take_results(&mut self, id: u64, wait: bool) {
         while self.through < id {
-            match self.done.recv() {
-                Ok((done, result)) => {
-                    self.finished.insert(done, result);
+            let got = if wait { self.done.recv().ok() } else { self.done.try_recv().ok() };
+            match got {
+                Some((done, result)) => {
+                    self.finished.push_back((done, result));
                     self.through = done;
                 }
-                Err(_) => {
+                None if wait => {
                     for lost in self.through + 1..=self.asked {
-                        self.finished.insert(lost, Err("the thread that writes saves stopped".into()));
+                        self.finished.push_back((lost, Err(STOPPED.into())));
                     }
                     self.through = self.asked;
                 }
+                None => return,
             }
         }
     }
 
+    /// Takes the results that came in, without waiting (each step does, so
+    /// they wait in [`Writer`]'s own list, not in the channel's blocks).
+    pub fn take_ready(&mut self) {
+        self.take_results(self.asked, false);
+    }
+
     /// Whether save `id` has finished, without waiting.
     pub fn finished(&mut self, id: u64) -> bool {
-        while let Ok((done, result)) = self.done.try_recv() {
-            self.finished.insert(done, result);
-            self.through = done;
-        }
+        self.take_results(id, false);
         self.through >= id
     }
 
-    /// Waits until save `id` is on the disk; how it went (taken once).
+    /// Waits until save `id` is on the disk; how it went (taken once, in the order asked).
     pub fn wait(&mut self, id: u64) -> Result<(), String> {
-        self.wait_through(id);
-        self.finished.remove(&id).unwrap_or(Ok(()))
+        self.take_results(id, true);
+        while self.finished.front().is_some_and(|f| f.0 < id) {
+            self.finished.pop_front();
+        }
+        match self.finished.front() {
+            Some((done, _)) if *done == id => self.finished.pop_front().expect("looked at above").1,
+            _ => Ok(()),
+        }
     }
 
     /// Waits until every save asked for is on the disk (their results stay to be taken).
     pub fn flush(&mut self) {
-        self.wait_through(self.asked);
+        self.take_results(self.asked, true);
     }
 }
 

@@ -103,6 +103,11 @@ pub struct Saves {
 /// took up to 0.3 s on a busy PC, once 4.5 s).
 pub const TOLD_AFTER: u64 = 120;
 
+/// Saves told about at once that need no more room: those made within
+/// [`TOLD_AFTER`] steps (two every step); the lists are made this big at
+/// the first save, so a game saving often doesn't grow them as it runs.
+pub const TOLD_ROOM: usize = 256;
+
 impl Drop for Saves {
     fn drop(&mut self) {
         // The queued saves reach the disk before the folder may go.
@@ -136,6 +141,9 @@ impl Saves {
     /// [`TOLD_AFTER`]), each with how it went.
     pub fn tick(&self) -> Vec<(String, Result<(), String>)> {
         self.ticks.set(self.ticks.get() + 1);
+        if let Some(w) = self.writer.borrow_mut().as_mut() {
+            w.take_ready();
+        }
         let mut told = Vec::new();
         let mut due = self.due.borrow_mut();
         while due.front().is_some_and(|d| d.0 <= self.ticks.get()) {
@@ -170,6 +178,7 @@ impl Saves {
         let mut writer = self.writer.borrow_mut();
         if writer.is_none() {
             *writer = Some(writer::Writer::start()?);
+            self.due.borrow_mut().reserve(TOLD_ROOM);
         }
         let id = writer.as_mut().expect("started above").ask(self.dir.clone(), slot, text::write(save));
         self.due.borrow_mut().push_back((self.ticks.get() + TOLD_AFTER, id, slot.to_string()));
