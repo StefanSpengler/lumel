@@ -91,8 +91,8 @@ fn particle_costs() {
     report("prepare sprites (1280x720)", median_ms(|| prepared.prepare(&scene, &camera, (1280, 720), time, 0)));
     println!("{} sprites", prepared.sprites.len());
     let mut renderer = Renderer::new(1280, 720);
-    report("CPU frame with them", median_ms(|| drop(renderer.render(&scene, &camera, time))));
+    report("CPU frame with them", median_ms(|| _ = renderer.render(&scene, &camera, time)));
     let mut bare = scene.clone();
     bare.particles.clear();
-    report("CPU frame without", median_ms(|| drop(renderer.render(&bare, &camera, time))));
+    report("CPU frame without", median_ms(|| _ = renderer.render(&bare, &camera, time)));
 }
