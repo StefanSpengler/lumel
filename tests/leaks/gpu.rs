@@ -6,6 +6,7 @@
 
 use super::cycles::{game, Running};
 use super::Check;
+use lumel::control::command::{Ease, SceneValue};
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::{Pane, RenderSettings};
 use lumel::sys::com::live;
@@ -71,6 +72,7 @@ pub fn checks() -> Vec<Check> {
     let mut glyphs = Glyphs::default();
     let mut gpu = renderer(320, 180).expect("checked above");
     let mut switching = renderer(320, 180).expect("checked above");
+    let (mut sky, mut sky_gpu) = (Running::new(game("scenes/demo.scene")), renderer(320, 180).expect("checked above"));
     let checks = vec![
         Check::new("gpu renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu frames with UI (running)", move || {
@@ -87,6 +89,27 @@ pub fn checks() -> Vec<Check> {
                 frame(&mut switching, &run, None);
             }
             switching.finish().unwrap();
+        })
+        .rounds(2, 8),
+        Check::new("gpu physical sky and aerial perspective changed, resized", move || {
+            // The same 6 changes each round: the sun climbs, the air and aerial-scale change, the gradient once.
+            for k in 0..6 {
+                let set = |run: &mut Running, name: &str, words: &[&str]| {
+                    let p = SceneValue::ALL.into_iter().find(|p| p.name() == name).expect("a scene property");
+                    let value = p.read(words).expect("in range");
+                    run.game.set_scene(p, value, 0.0, Ease::Linear).unwrap();
+                };
+                let model = if k == 5 { "gradient" } else { "physical" };
+                set(&mut sky, "sky-model", &[model]);
+                set(&mut sky, "sun-angle", &["-40", &format!("{}", 3 + 7 * k)]);
+                set(&mut sky, "aerial-scale", &[["1", "300", "0"][k % 3]]);
+                set(&mut sky, "mie-anisotropy", &[["0.8", "0.6"][k % 2]]);
+                set(&mut sky, "rayleigh-scattering", &[["5.802", "11"][k / 3], "13.558", "33.1"]);
+                let size = [(320, 180), (400, 240)][k % 2];
+                sky_gpu.resize(size.0, size.1).unwrap();
+                frame(&mut sky_gpu, &sky, None);
+            }
+            sky_gpu.finish().unwrap();
         })
         .rounds(2, 8),
     ];
