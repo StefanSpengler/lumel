@@ -106,7 +106,7 @@ impl Project {
             })
             .collect();
         // Folders first, then files, each by name (the same order on every PC).
-        all.sort_by(|a, b| (!a.0, a.1.to_lowercase()).cmp(&(!b.0, b.1.to_lowercase())));
+        all.sort_by_key(|a| (!a.0, a.1.to_lowercase()));
         for (is_dir, name, full, bytes) in all {
             if self.folders.len() + self.files.len() >= MOST {
                 return;

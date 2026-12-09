@@ -130,6 +130,7 @@ screen pane_files
   panel pane_files/body
     layout row
     grow 1
+    hidden {files_folded} = 1
     panel pane_files/body/side
       width 208
       border-right 1 0.208 0.208 0.208

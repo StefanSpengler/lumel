@@ -166,6 +166,9 @@ pub fn publish(s: &mut Studio) {
             s.set_list(&format!("{panel}_tabs"), titles.clone());
             s.set_pub(&format!("{panel}_me"), format!("{}", k + 1));
             s.set_pub(&format!("{panel}_place"), PLACES[p]);
+            // Folded under the view: only its tab strip shows.
+            let folded = p == 2 && s.prefs.bottom_folded;
+            s.set_pub(&format!("{panel}_folded"), if folded { "1" } else { "0" });
             if let (true, Some([x0, y0, x1, y1])) = (shown, rect) {
                 s.set_pub(&format!("{panel}_x"), format!("{x0}"));
                 s.set_pub(&format!("{panel}_y"), format!("{y0}"));

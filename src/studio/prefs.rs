@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// Panel sizes: default, least and most (pixels at 100% display scale).
 pub const OBJECTS: [f32; 3] = [304.0, 200.0, 440.0];
-pub const PROPS: [f32; 3] = [360.0, 300.0, 520.0];
+pub const PROPS: [f32; 3] = [360.0, 340.0, 520.0];
 pub const OUTPUT: [f32; 3] = [296.0, 96.0, 480.0];
 /// Snap steps: default, least and most (metres, degrees, size units).
 pub const SNAP_MOVE: [f32; 3] = [0.25, 0.001, 100.0];

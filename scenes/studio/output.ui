@@ -52,6 +52,7 @@ screen pane_output
         file icons/chevron-up.svg
   panel pane_output/outlist
     grow 1
+    hidden {output_folded} = 1
     scroll on
     scrollbar 0.937 0.937 0.937 0.2
     padding 0 10 8 10

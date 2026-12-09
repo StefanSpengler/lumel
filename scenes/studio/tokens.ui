@@ -62,7 +62,7 @@ style tabs
 style tab
   height 48
   font serifbold
-  size 17
+  size 16
   text-color 0.584 0.584 0.584
   hover text-color 0.784 0.784 0.784
   selected text-color 0.937 0.937 0.937
@@ -81,19 +81,19 @@ style heading
 # The selected object's name.
 style title
   font serifbold
-  size 20
+  size 16
   text-color 0.937 0.937 0.937
 
 # The scene's name in the top bar.
 style scene-name
-  font serif
-  size 17
+  font serifbold
+  size 16
   text-color 0.937 0.937 0.937
 
-# The folder before the scene's name: the same type, muted, so they share a baseline.
+# The folder before the scene's name: the UI's type, muted (the name is the heading).
 style crumb
-  font serif
-  size 17
+  font body
+  size 14
   text-color 0.584 0.584 0.584
 
 # A live number over the view (the camera's place).

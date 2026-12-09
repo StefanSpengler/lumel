@@ -199,7 +199,7 @@ pub fn pick(segs: &[Seg], at: [f32; 2]) -> Option<Part> {
         let d = distance(s.a, s.b, at) - s.width / 2.0;
         // The centre dot wins over the axes that start under it.
         let d = if s.part == Part::ScaleAll { d - 2.0 } else { d };
-        if d <= NEAR && best.is_none_or(|(b, _)| d < b) {
+        if d <= NEAR && best.map_or(true, |(b, _)| d < b) {
             best = Some((d, s.part));
         }
     }
@@ -268,7 +268,13 @@ mod tests {
         let h = Handles { tool: Tool::Rotate, ..h };
         let segs = segments(&h, &f);
         // Seen down z, the z ring is a circle round the pivot; x and y rings are edge-on lines.
-        assert_eq!(pick(&segs, [400.0 + RING * 0.7071, 300.0 + RING * 0.7071]), Some(Part::Ring(2)));
+        assert_eq!(
+            pick(
+                &segs,
+                [400.0 + RING * std::f32::consts::FRAC_1_SQRT_2, 300.0 + RING * std::f32::consts::FRAC_1_SQRT_2]
+            ),
+            Some(Part::Ring(2))
+        );
         let h = Handles { tool: Tool::Scale, ..h };
         let segs = segments(&h, &f);
         assert_eq!(pick(&segs, [402.0, 300.0]), Some(Part::ScaleAll));

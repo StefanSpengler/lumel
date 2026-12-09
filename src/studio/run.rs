@@ -189,9 +189,7 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                         ((to[0] - from[0]) as i32, (to[1] - from[1]) as i32)
                     }
                     // drag PATH to X Y: to that pixel (a file into the view).
-                    (Some("to"), _) => {
-                        ((num(rest + 1)? as i32 - from[0] as i32), (num(rest + 2)? as i32 - from[1] as i32))
-                    }
+                    (Some("to"), _) => (num(rest + 1)? - from[0] as i32, num(rest + 2)? - from[1] as i32),
                     _ => (num(rest)?, num(rest + 1)?),
                 };
                 let ctrl = w.get(rest + 2).is_some_and(|m| m == "ctrl");
