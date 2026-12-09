@@ -153,9 +153,9 @@ cbuffer Sky : register(b10) {
 Buffer<float4> sky_view : register(t70);
 Buffer<float4> sky_transmittance : register(t71);
 Buffer<float4> sky_multi : register(t72);
-RWBuffer<float4> sky_view_out : register(u2);
+RWBuffer<float4> sky_view_out : register(u5);  // u0-u4: meter, bloom, scatter, culling
 Buffer<float4> sky_aerial_table : register(t73);
-RWBuffer<float4> sky_aerial_out : register(u4);  // u3 is bloom's
+RWBuffer<float4> sky_aerial_out : register(u6);
 
 static const uint SKY_VIEW_W = 128;
 static const uint SKY_VIEW_H = 73;

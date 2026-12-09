@@ -26,10 +26,11 @@ use std::sync::Arc;
 pub const SLOT: u32 = 70;
 /// The slot of the `Sky` constants.
 pub const CONSTANTS_SLOT: u32 = 10;
-/// The compute shader's output slot.
-const OUT_SLOT: u32 = 2;
-/// `cs_aerial`'s output slot (u3 is bloom's).
-const AERIAL_OUT_SLOT: u32 = 4;
+/// The compute shader's output slot (u0-u4 are the meter's, bloom's, the
+/// object scatter's and the card culling's).
+const OUT_SLOT: u32 = 5;
+/// `cs_aerial`'s output slot.
+const AERIAL_OUT_SLOT: u32 = 6;
 
 /// `shaders.hlsl`'s `Sky` constant buffer, byte for byte.
 #[repr(C)]
@@ -361,9 +362,9 @@ mod tests {
         assert!(hlsl_has(&format!("sky_view_out : register(u{OUT_SLOT})")));
         assert!(hlsl_has(&format!("sky_aerial_out : register(u{AERIAL_OUT_SLOT})")));
         let hlsl = include_str!("shaders.hlsl");
-        for slot in 0..8 {
+        for slot in [OUT_SLOT, AERIAL_OUT_SLOT] {
             let uses = hlsl.matches(&format!("register(u{slot})")).count();
-            assert!(uses <= 1, "u{slot} is declared {uses} times");
+            assert_eq!(uses, 1, "u{slot} is declared {uses} times");
         }
     }
 
