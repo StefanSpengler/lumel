@@ -43,7 +43,14 @@ impl GameSound {
     /// Starts `cue` (as `voice`), logging its name.
     fn start(&mut self, cue: CueId, voice: VoiceId, volume: f32, position: Option<Vec3>) {
         let name = self.cue_name(cue).unwrap_or("?").to_string();
-        self.started.push((self.step, name));
+        let step = self.step;
+        self.started.retain(|&(s, _)| s + 1 >= step);
+        match self.last_starts.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some(last) => last.1 = step,
+            None => self.last_starts.push((name.clone(), step)),
+        }
+        self.starts += 1;
+        self.started.push((step, name));
         self.push(Event::Play(Play { volume, position, ..Play::new(voice, Source::Cue(cue)) }));
     }
 

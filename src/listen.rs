@@ -32,7 +32,7 @@ pub fn finish(cli: &Cli, steps: usize, sound: &GameSound, out: &str) -> Result<(
         .str("out", out)
         .int("steps", steps)
         .append(loudness(samples))
-        .int("started", sound.started.len())
+        .int("started", sound.starts)
         .raw("voices", &voices_json(sound));
     println!("{}", line.finish());
     Ok(())
@@ -87,10 +87,10 @@ pub fn differs(expect: &Expect, sound: &GameSound, frame: usize) -> Option<Optio
     Some(match expect {
         Expect::Sound(cue, within) => {
             let from = last.saturating_sub((*within).max(1) as u64);
-            let hit = sound.started.iter().any(|(s, name)| (from..last).contains(s) && name.eq_ignore_ascii_case(cue));
+            let hit = sound.last_start(cue).is_some_and(|s| (from..last).contains(&s));
             let when = if *within <= 1 { "this step".to_string() } else { format!("in the last {within} steps") };
-            (!hit).then(|| match sound.started.iter().rev().find(|(_, n)| n.eq_ignore_ascii_case(cue)) {
-                Some((s, _)) => format!("'{cue}' did not start {when} (last at step {})", s + 1),
+            (!hit).then(|| match sound.last_start(cue) {
+                Some(s) => format!("'{cue}' did not start {when} (last at step {})", s + 1),
                 None => format!("'{cue}' did not start {when} (never so far)"),
             })
         }

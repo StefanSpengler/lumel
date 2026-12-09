@@ -153,8 +153,14 @@ pub struct GameSound {
     events: Vec<Timed>,
     /// The last finished step's events.
     finished: Vec<Timed>,
-    /// Every start so far: the step and the cue's name.
+    /// The starts of this step and the one before (the step and the cue's
+    /// name), for `play` to report each step's; older ones are let go, so a
+    /// game running for hours holds no list of every sound it played.
     pub started: Vec<(u64, String)>,
+    /// How many starts there have been so far.
+    pub starts: usize,
+    /// Each cue name started so far and the step it last started (`listen`'s expects).
+    last_starts: Vec<(String, u64)>,
     /// Mixes each step as it ends (for `play`, `inspect` and `listen`).
     mixer: Option<Mixer>,
     /// Every mixed frame, stereo, when recording (`listen`).
@@ -219,6 +225,11 @@ impl GameSound {
     /// The cue `name` of `scope`, in any case.
     pub fn cue(&self, scope: Scope, name: &str) -> Option<CueId> {
         self.defs.iter().find(|d| d.scope == scope && d.line.name.eq_ignore_ascii_case(name)).map(|d| d.id)
+    }
+
+    /// The step cue `name` (any case) last started at, if it ever did.
+    pub fn last_start(&self, name: &str) -> Option<u64> {
+        self.last_starts.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|&(_, step)| step)
     }
 
     /// The name of cue `id` (the latest declaration using it).
