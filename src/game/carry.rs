@@ -5,6 +5,7 @@
 
 use super::rules::EventKind;
 use super::{Game, ScriptLines};
+use crate::control::bind::BindAction;
 use crate::control::command::{SceneValue, Value as GameValue};
 use crate::save::Saves;
 use crate::script::Value;
@@ -65,12 +66,12 @@ impl Game {
     }
 
     /// What carries of the window and the keys: the window's properties, and
-    /// each key moved from its default (a scene's own bindings stay its own).
+    /// each key the player picked while it ran (a scene's own bindings stay its own).
     pub(super) fn options(&self) -> Vec<(SceneValue, GameValue)> {
         let window = [SceneValue::WindowSize, SceneValue::Fullscreen, SceneValue::Vsync, SceneValue::Antialias];
-        let keys = SceneValue::ALL.into_iter().filter(|p| p.key_move().is_some());
-        let moved = keys.filter(|&p| self.scene_property(p) != super::scene_props::default_value(p));
-        window.into_iter().chain(moved).map(|p| (p, self.scene_property(p))).collect()
+        let window = window.into_iter().map(|p| (p, self.scene_property(p)));
+        // Only keys picked while it ran: a key the scene's own lines or scripts took stays here.
+        window.chain(self.keys_chosen.iter().cloned()).collect()
     }
 
     /// The running scene as `play` starts it: its files and the game's name,
@@ -104,7 +105,12 @@ impl Game {
         self.run.save_version = lines.save_version.as_ref().map_or(carry.save_version, |v| v.value);
         (self.lines, self.run.arrival) = (carry.lines, carry.arrival);
         let own: Vec<SceneValue> = scene_file.scene_values().into_iter().map(|(p, _)| p).collect();
-        for (p, value) in carry.options.into_iter().filter(|(p, _)| !own.contains(p)) {
+        // A `bind KEY move MOVE` line is the scene's own say over that move too.
+        let bound = |p: SceneValue| {
+            let key = p.key_move();
+            scene_file.binds.iter().any(|b| key.is_some_and(|k| b.value.action == BindAction::Move(k)))
+        };
+        for (p, value) in carry.options.into_iter().filter(|&(p, _)| !own.contains(&p) && !bound(p)) {
             // Unchanged it leaves the scene's bits alone; read in range when it was set.
             if self.scene_property(p) != value {
                 let _ = self.set_scene(p, value, 0.0, crate::control::command::Ease::Linear);

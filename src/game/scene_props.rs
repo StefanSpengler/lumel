@@ -274,6 +274,8 @@ impl Game {
         }
         if let (Some(key), Value::Name(button)) = (p.key_move(), &value) {
             self.set_move_button(key, button);
+            self.keys_chosen.retain(|(q, _)| *q != p);
+            self.keys_chosen.push((p, value));
             self.scene_props.used = true;
             return Ok(());
         }

@@ -511,6 +511,9 @@ pub struct Game {
     player_sent: bool,
     /// The player went back to the start ("killed", "fell"): `respawned` goes out at the next rules.
     respawned: Option<&'static str>,
+    /// Buttons picked for moves while it ran (`set scene key-jump e`), the
+    /// player's own choice that carries to the next scene (`carry.rs`).
+    keys_chosen: Vec<(crate::control::command::SceneValue, crate::control::command::Value)>,
     /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
     anims: anim::Anims,
     /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
@@ -689,6 +692,7 @@ impl Game {
             player_asks: Vec::new(),
             player_sent: false,
             respawned: None,
+            keys_chosen: Vec::new(),
             anims,
             walkers: None,
             walkmap: None,

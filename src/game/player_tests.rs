@@ -100,6 +100,27 @@ fn moves_follow_their_buttons_and_an_options_screen_can_remap_them() {
 }
 
 #[test]
+fn only_keys_picked_while_it_ran_carry_to_the_next_scene_unless_it_binds_that_move() {
+    use crate::control::bind::Button;
+    let bits = |names: &[&str]| names.iter().fold(0u64, |m, n| m | Button::from_name(n).unwrap().bit());
+    let next = |lines: &str, from: &Game| {
+        let text = format!("lumel scene 1\nstart 0 1.601 0 0 0\nplayer walk\n{lines}\n");
+        let (scene_file, _) = crate::scene_file::parse(&text);
+        let textures = SceneFileTextures::default();
+        Game::from_scene_file_carrying(&scene_file, Path::new("."), &textures, from.carry_for_reload()).unwrap()
+    };
+    // Space and W have other jobs here, so they neither jump nor walk; the player moved run to E.
+    let (mut game, _) = world("bind space emit boost\nbind w emit forward-pressed");
+    run(&mut game, "set scene key-run e");
+    let carried = next("", &game);
+    assert_eq!(carried.held_moves(bits(&["space", "w", "e"])), [Key::W, Key::Space, Key::Shift], "only E moved");
+    // A scene that binds run itself keeps its own key.
+    let own = next("bind r move run", &game);
+    assert_eq!(own.held_moves(bits(&["e", "r"])), [Key::Shift]);
+    assert_eq!(own.move_button(Key::Shift), "r");
+}
+
+#[test]
 fn scripts_read_and_set_the_player_the_window_and_the_keys_and_hear_respawns() {
     let dir = std::env::temp_dir().join("lumel-player-tests-script");
     std::fs::create_dir_all(&dir).unwrap();
