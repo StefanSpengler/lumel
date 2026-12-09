@@ -7,7 +7,7 @@
 use super::scene_value::{info, Info, SWITCH};
 
 /// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the physical sky's.
-pub(super) const ROWS: [Info; 10] = [
+pub(super) const ROWS: [Info; 11] = [
     info(
         "ao",
         SWITCH,
@@ -37,6 +37,13 @@ pub(super) const ROWS: [Info; 10] = [
         "ao-samples DIRECTIONS STEPS",
         "directions searched round each pixel, 1 to 4 (each both ways), and samples along each way, 1 to 8: \
          more is smoother and slower (default 2 4)",
+    ),
+    info(
+        "ao-resolution",
+        &[(1.0, 2.0)],
+        "ao-resolution N",
+        "pixels per side of one occlusion sample: 1 one per pixel, 2 one per 2x2 block, a quarter of the work, \
+         spread back across depth edges (default 1)",
     ),
     info(
         "contact-shadows",

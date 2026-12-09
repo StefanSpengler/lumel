@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 60] = [
+pub const SHADERS: [(&str, &[u8]); 62] = [
     ("ps_textured_cut", shader!("ps_textured_cut")),
     ("ps_cut", shader!("ps_cut")),
     ("ps_debug_cut", shader!("ps_debug_cut")),
@@ -75,6 +75,8 @@ pub const SHADERS: [(&str, &[u8]); 60] = [
     ("cs_fog_light", shader!("cs_fog_light")),
     ("cs_fog_sum", shader!("cs_fog_sum")),
     ("cs_bounce_atlas", shader!("cs_bounce_atlas")),
+    ("vs_casters", shader!("vs_casters")),
+    ("ps_casters", shader!("ps_casters")),
 ];
 
 /// The shaders of passes with a file of their own (`OWN_FILES` in `build.rs`).

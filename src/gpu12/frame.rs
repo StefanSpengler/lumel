@@ -328,7 +328,7 @@ impl D3d12Renderer {
             sky: &self.tables.sky,
         };
         // Ambient occlusion and contact shadows need it too (not contact with traced shadows: `gpu::ao`).
-        let screen = crate::gpu::ao::screen_passes(&scene.env, view, zones.is_some() && !traced);
+        let screen = crate::gpu::ao::screen_passes(scene, view, zones.is_some() && !traced);
         let screened = screen.ao || screen.contact;
         let prepass = ((scene.env.depth_prepass || traced) && view == View::Lit) || screened;
         let masked = prepass && zones.is_some() && view == View::Lit;
@@ -378,7 +378,7 @@ impl D3d12Renderer {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;
         }
         match screened {
-            true => self.screen_shadows((&scene.env, camera), [x, y, w, h], screen, masked)?,
+            true => self.screen_shadows((&scene.env, camera), [x, y, w, h], screen, (masked, &pane_instances))?,
             false => self.binds.srv(&self.descriptors, super::ao::AO_SLOT, None),
         }
         let lit = view == View::Lit;

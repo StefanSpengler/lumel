@@ -26,6 +26,9 @@ pub struct Ao {
     pub slices: u32,
     /// Samples along each direction and way, 1 to 8.
     pub steps: u32,
+    /// The pixels per side of one occlusion sample: 1 one per pixel, 2 one
+    /// per 2x2 block (a quarter of the work, spread back depth-aware).
+    pub resolution: u32,
 }
 
 impl Ao {
@@ -33,11 +36,16 @@ impl Ao {
     pub fn drawn(&self) -> bool {
         self.on && self.intensity > 0.0 && self.radius > 0.0
     }
+
+    /// [`Ao::resolution`] as the passes take it: 1 or 2.
+    pub fn scale(&self) -> usize {
+        self.resolution.clamp(1, 2) as usize
+    }
 }
 
 impl Default for Ao {
     fn default() -> Self {
-        Ao { on: false, intensity: 1.0, radius: 1.0, thickness: 0.5, slices: 2, steps: 4 }
+        Ao { on: false, intensity: 1.0, radius: 1.0, thickness: 0.5, slices: 2, steps: 4, resolution: 1 }
     }
 }
 
@@ -67,5 +75,14 @@ impl Contact {
 impl Default for Contact {
     fn default() -> Self {
         Contact { on: false, intensity: 1.0, length: 0.5, thickness: 0.15, steps: 12 }
+    }
+}
+
+impl super::Scene {
+    /// Whether any opaque object casts no shadow (`shadow off`): contact
+    /// shadows then need to know which surfaces they may count
+    /// (`render::screen_shadows`, card: `gpu/ao.rs`).
+    pub fn has_unshadowed(&self) -> bool {
+        self.objects.iter().any(|o| !o.translucent() && o.shadow_cells() == 0)
     }
 }

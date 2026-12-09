@@ -22,6 +22,14 @@
 //! leaves out what lies at another depth (`blur`) sees all 16 turns. The
 //! raw value is kept in 8 bits between the two, as the card's R8 picture.
 //!
+//! At `ao-resolution 2` the raw value is worked out for one pixel of each
+//! 2x2 block (a picture a quarter the size, its noise turning by its own
+//! pixels) and `blur` does the spreading back: the same 4x4 block, of
+//! samples, each weighed by the depth at the pixel it stands for, so the
+//! result keeps depth edges at full size. A quarter of the raw work and
+//! blur reads from a smaller picture; it loses lines thinner than about two
+//! pixels (a crack's shade) and softens small leaves' occlusion.
+//!
 //! The result multiplies the sky's light on a surface and, through
 //! specular occlusion, its reflection (`shading`), as the smaller of it and
 //! the material's own occlusion map, as Filament does: never the sun or
@@ -74,7 +82,9 @@ pub fn sector_bits(a: f32, b: f32) -> u32 {
 
 /// The unblurred occlusion at pixel `(x, y)` of a pane's `depth`: 1 fully
 /// open, lower where the depth around hides the sky (1 where nothing was drawn).
-pub fn raw(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), ao: &Ao) -> f32 {
+/// `noise_at` is the pixel of the raw picture the noise pattern turns by (the
+/// pixel itself at full resolution; the half-size picture's own pixel at half).
+pub fn raw(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), noise_at: (usize, usize), ao: &Ao) -> f32 {
     let d = depth[y * space.width() + x];
     if d >= 1.0 {
         return 1.0;
@@ -89,7 +99,7 @@ pub fn raw(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), ao: &Ao) 
     if radius < NEAREST {
         return 1.0;
     }
-    let (turn, shift) = noise(x, y);
+    let (turn, shift) = noise(noise_at.0, noise_at.1);
     let (slices, steps) = (ao.slices.max(1), ao.steps.max(1));
     let (mut sum, mut weight) = (0.0f32, 0.0f32);
     for i in 0..slices {
@@ -142,31 +152,48 @@ pub fn to_byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
+/// The size of a raw picture made with `scale` pixels per sample.
+pub fn raw_size(space: &ScreenSpace, scale: usize) -> (usize, usize) {
+    (space.width().div_ceil(scale), space.height().div_ceil(scale))
+}
+
 /// The occlusion at pixel `(x, y)`: the 4x4 block from 2 left and up to 1
 /// right and down of the raw values (8 bits, `raw` as [`to_byte`] keeps
 /// it), each counted less the further its depth is from the pixel's (none
-/// past a tenth of the distance), then raised to `intensity`.
-pub fn blur(space: &ScreenSpace, depth: &[f32], raw: &[u8], (x, y): (usize, usize), intensity: f32) -> f32 {
+/// past a tenth of the distance), then raised to `intensity`. With `scale`
+/// 2 the raw picture is half size (sample `(i, j)` stands for pixel `(2i, 2j)`,
+/// whose depth weighs it) and the block is of those samples, centred on the
+/// pixel: the depth-aware spread back to full size.
+pub fn blur(
+    space: &ScreenSpace,
+    depth: &[f32],
+    (raw, scale): (&[u8], usize),
+    (x, y): (usize, usize),
+    intensity: f32,
+) -> f32 {
     let w = space.width();
     let d = depth[y * w + x];
     if d >= 1.0 {
         return 1.0;
     }
+    let (rw, rh) = raw_size(space, scale);
     let z = space.z_of(d);
-    let scale = 10.0 / z.abs().max(1e-3);
+    let k_scale = 10.0 / z.abs().max(1e-3);
+    // Where the block starts: the pixel itself at full size; the sample at or just past it at half.
+    let (bx, by) = ((x + scale / 2) / scale, (y + scale / 2) / scale);
     let (mut sum, mut weight) = (0.0f32, 0.0f32);
     for dy in -2i64..2 {
         for dx in -2i64..2 {
-            let (qx, qy) = (x as i64 + dx, y as i64 + dy);
-            if qx < 0 || qy < 0 || qx >= w as i64 || qy >= space.height() as i64 {
+            let (qx, qy) = (bx as i64 + dx, by as i64 + dy);
+            if qx < 0 || qy < 0 || qx >= rw as i64 || qy >= rh as i64 {
                 continue;
             }
-            let i = qy as usize * w + qx as usize;
+            let i = qy as usize * scale * w + qx as usize * scale;
             if depth[i] >= 1.0 {
                 continue;
             }
-            let k = (1.0 - (space.z_of(depth[i]) - z).abs() * scale).max(0.0);
-            sum += k * (raw[i] as f32 / 255.0);
+            let k = (1.0 - (space.z_of(depth[i]) - z).abs() * k_scale).max(0.0);
+            sum += k * (raw[qy as usize * rw + qx as usize] as f32 / 255.0);
             weight += k;
         }
     }
@@ -233,8 +260,8 @@ mod tests {
         let w = space.width();
         let foot = (0..space.height()).rev().find(|&y| (wall[y * w + 48] - floor[y * w + 48]).abs() > 1e-6).unwrap();
         let below = (48, foot + 2);
-        let open = raw(&space, &floor, below, &ao);
-        let corner = raw(&space, &wall, below, &ao);
+        let open = raw(&space, &floor, below, below, &ao);
+        let corner = raw(&space, &wall, below, below, &ao);
         assert!(open > 0.97, "a flat floor is open: {open}");
         assert!(corner < open - 0.1, "the foot of a wall is darker: {corner} against {open}");
     }
@@ -244,7 +271,36 @@ mod tests {
         let (space, floor, _) = floor_and_wall();
         let raw = vec![to_byte(0.5); floor.len()];
         let at = (40, 50);
-        assert!((blur(&space, &floor, &raw, at, 1.0) - 128.0 / 255.0).abs() < 1e-6);
-        assert!((blur(&space, &floor, &raw, at, 2.0) - (128.0f32 / 255.0).powi(2)).abs() < 1e-5);
+        assert!((blur(&space, &floor, (&raw, 1), at, 1.0) - 128.0 / 255.0).abs() < 1e-6);
+        assert!((blur(&space, &floor, (&raw, 1), at, 2.0) - (128.0f32 / 255.0).powi(2)).abs() < 1e-5);
+        // The same at half size: a half-size even picture spreads back to the same value everywhere.
+        let (rw, rh) = raw_size(&space, 2);
+        let half = vec![to_byte(0.5); rw * rh];
+        for at in [(40, 50), (41, 51), (0, space.height() - 1), (space.width() - 1, space.height() - 1)] {
+            assert!((blur(&space, &floor, (&half, 2), at, 1.0) - 128.0 / 255.0).abs() < 1e-6, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn half_size_occlusion_stays_near_full_size_at_a_walls_foot() {
+        let (space, _, wall) = floor_and_wall();
+        let ao = Ao { on: true, ..Ao::default() };
+        let (w, h) = (space.width(), space.height());
+        let full: Vec<u8> =
+            (0..w * h).map(|i| to_byte(raw(&space, &wall, (i % w, i / w), (i % w, i / w), &ao))).collect();
+        let (rw, rh) = raw_size(&space, 2);
+        let half: Vec<u8> = (0..rw * rh)
+            .map(|i| to_byte(raw(&space, &wall, (i % rw * 2, i / rw * 2), (i % rw, i / rw), &ao)))
+            .collect();
+        let (mut sum, mut n) = (0.0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                let a = blur(&space, &wall, (&full, 1), (x, y), 1.0);
+                let b = blur(&space, &wall, (&half, 2), (x, y), 1.0);
+                sum += (a - b).abs();
+                n += 1;
+            }
+        }
+        assert!(sum / (n as f32) < 0.03, "mean difference {}", sum / n as f32);
     }
 }

@@ -165,6 +165,7 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::AoRadius => n(env.ao.radius),
         SceneValue::AoThickness => n(env.ao.thickness),
         SceneValue::AoSamples => Value::numbers(&[env.ao.slices as f32, env.ao.steps as f32]),
+        SceneValue::AoResolution => n(env.ao.resolution as f32),
         SceneValue::ContactShadows => Value::Switch(env.contact.on),
         SceneValue::ContactShadowIntensity => n(env.contact.intensity),
         SceneValue::ContactShadowLength => n(env.contact.length),
@@ -303,6 +304,7 @@ impl SceneProps {
                 let [slices, steps, ..] = self.four(p);
                 (env.ao.slices, env.ao.steps) = (slices.round() as u32, steps.round() as u32);
             }
+            AoResolution => env.ao.resolution = self.number(p).round() as u32,
             ContactShadows => env.contact.on = self.on(p),
             ContactShadowIntensity => env.contact.intensity = self.number(p),
             ContactShadowLength => env.contact.length = self.number(p),

@@ -117,6 +117,7 @@ pub enum SceneValue {
     AoRadius,
     AoThickness,
     AoSamples,
+    AoResolution,
     ContactShadows,
     ContactShadowIntensity,
     ContactShadowLength,
@@ -359,7 +360,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 109] = [
+    pub const ALL: [SceneValue; 110] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -446,6 +447,7 @@ impl SceneValue {
         SceneValue::AoRadius,
         SceneValue::AoThickness,
         SceneValue::AoSamples,
+        SceneValue::AoResolution,
         SceneValue::ContactShadows,
         SceneValue::ContactShadowIntensity,
         SceneValue::ContactShadowLength,

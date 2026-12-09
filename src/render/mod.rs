@@ -617,7 +617,7 @@ fn draw_view(
             Some((&*grid, spots))
         };
         // 4a. Ambient occlusion and contact shadows: depth first, then their pictures (`screen_shadows`).
-        let screen = screen.for_view(&scene.env, (settings.view, shadow.is_some()), geometry, frame, camera, threads);
+        let screen = screen.for_view(scene, (settings.view, shadow.is_some()), geometry, frame, camera, threads);
         // 4b. The fog's light volume, lit by the sun's zones and the lamps (`fog_volume`).
         let fog_lights = fog_volume::FogLights { sun: shadow, lamps: lights, sky: fog::ambient(&scene.env, sky) };
         let fog = (lit && fog.build(&scene.env, camera, (width, height), fog_lights, threads)).then_some(&*fog);

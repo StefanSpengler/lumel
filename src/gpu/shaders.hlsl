@@ -3391,11 +3391,11 @@ cbuffer Screen : register(b9) {
     float4 ss_ao;       // radius, thickness, intensity, directions
     float4 ss_ao_steps; // steps, then unused
     float4 ss_sun;      // the unit way to the sun in view space, the march's length
-    float4 ss_contact;  // thickness, intensity, steps, unused
+    float4 ss_contact;  // thickness, intensity, steps, 1 if ss_raw_in holds which surfaces cast
 };
 
 Texture2D<float> ss_depth_in : register(t63);  // the prepass's depth
-Texture2D<float> ss_raw_in : register(t64);    // ps_ao's picture, for the blur
+Texture2D<float> ss_raw_in : register(t64);    // ps_ao's picture, for the blur; then ps_casters', for ps_contact
 
 static const uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 static const float SECTORS = 32.0;
@@ -3501,7 +3501,8 @@ uint ss_bits(float a, float b) {
     return span == 0u ? 0u : (0xffffffffu >> (32u - span)) << start;
 }
 
-float ss_raw(uint2 q) {
+// The occlusion of full-size pixel q; nq is the raw picture's pixel it is (the noise turns by it).
+float ss_raw(uint2 q, uint2 nq) {
     float d = ss_depth(q);
     if (d >= 1.0) {
         return 1.0;
@@ -3514,7 +3515,7 @@ float ss_raw(uint2 q) {
     if (radius < NEAREST) {
         return 1.0;
     }
-    float2 noise = ss_noise(q);
+    float2 noise = ss_noise(nq);
     uint slices = max((uint)ss_ao.w, 1u), steps = max((uint)ss_ao_steps.x, 1u);
     float sum = 0.0, weight = 0.0;
     [loop] for (uint i = 0; i < slices; i++) {
@@ -3555,8 +3556,10 @@ float ss_raw(uint2 q) {
     return weight > 0.0 ? sum / weight : 1.0;
 }
 
+// ss_ao_steps.y: pixels per side of one raw sample (1 or 2); at 2 this draws a half-size picture.
 float ps_ao(float4 pos : SV_Position) : SV_Target {
-    return ss_raw((uint2)(pos.xy - origin));
+    uint2 nq = (uint2)(pos.xy - origin);
+    return ss_raw(nq * (uint)ss_ao_steps.y, nq);
 }
 
 float ps_ao_blur(float4 pos : SV_Position) : SV_Target {
@@ -3568,13 +3571,17 @@ float ps_ao_blur(float4 pos : SV_Position) : SV_Target {
     float z = ss_z(d);
     float scale = 10.0 / max(abs(z), 1e-3);
     float sum = 0.0, weight = 0.0;
+    // ao.rs's blur: the raw picture's block of samples, each standing for the pixel at its scale.
+    int s = (int)ss_ao_steps.y;
+    int2 base = (q + s / 2) / s;
+    int2 raw_size = ((int2)ss_p2.zw + s - 1) / s;
     [unroll] for (int dy = -2; dy < 2; dy++) {
         [unroll] for (int dx = -2; dx < 2; dx++) {
-            int2 o = q + int2(dx, dy);
-            if (o.x < 0 || o.y < 0 || o.x >= (int)ss_p2.z || o.y >= (int)ss_p2.w) {
+            int2 o = base + int2(dx, dy);
+            if (o.x < 0 || o.y < 0 || o.x >= raw_size.x || o.y >= raw_size.y) {
                 continue;
             }
-            float dd = ss_depth(o);
+            float dd = ss_depth(o * s);
             if (dd >= 1.0) {
                 continue;
             }
@@ -3613,6 +3620,10 @@ float ps_contact(float4 pos : SV_Position) : SV_Target {
         if ((o.x == q.x && o.y == q.y) || dq >= 1.0) {
             continue;
         }
+        // A `shadow off` surface hides nothing (the picture ps_casters drew: 0 where it shows one).
+        if (ss_contact.w > 0.5 && ss_raw_in.Load(int3((int2)o + (int2)origin, 0)) < 0.5) {
+            continue;
+        }
         float ahead = ss_z(dq) - at.z;
         float bias = 0.01 + 0.002 * abs(at.z);
         if (ahead > bias && ahead < ss_contact.x) {
@@ -3621,4 +3632,28 @@ float ps_contact(float4 pos : SV_Position) : SV_Target {
         }
     }
     return 1.0;
+}
+
+// Which surfaces cast shadows, drawn after the prepass's depth (EQUAL) into the
+// raw occlusion's picture (cleared to 1) once the blur is done with it: 0 where
+// the object shown is `shadow off` (its row's flags, gpu/objects.rs).
+struct CasterOut {
+    float4 clip : SV_Position;
+    nointerpolation float casts : CASTS;
+};
+
+CasterOut vs_casters(SceneIn i, uint id : OBJECT) {
+    CasterOut o;
+    o.clip = clip_of(instance_of(id), i.pos);
+    o.casts = object_rows[id * ROW_FLOAT4S + 10].y > 0.0 ? 1.0 : 0.0;
+    return o;
+}
+
+// Only a `shadow off` surface writes (0) into the picture cleared to 1, so where one lies exactly on
+// a casting surface it wins whichever was drawn last, as the CPU's tie rule has it (screen_shadows.rs).
+float ps_casters(CasterOut i) : SV_Target {
+    if (i.casts > 0.5) {
+        discard;
+    }
+    return 0.0;
 }

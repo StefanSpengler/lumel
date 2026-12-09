@@ -279,7 +279,7 @@ impl VulkanRenderer {
             sky: &self.tables.as_ref().expect("made with the renderer").sky,
         };
         // Ambient occlusion and contact shadows need it too (not contact with traced shadows: `gpu::ao`).
-        let screen = crate::gpu::ao::screen_passes(&scene.env, view, zones.is_some() && !traced);
+        let screen = crate::gpu::ao::screen_passes(scene, view, zones.is_some() && !traced);
         let screened = screen.ao || screen.contact;
         let prepass = ((scene.env.depth_prepass || traced) && view == Shown::Lit) || screened;
         let masked = prepass && zones.is_some() && view == Shown::Lit;
