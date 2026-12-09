@@ -90,7 +90,9 @@ impl GpuFog {
     ) -> Result<(), String> {
         let texels = whole.max(cols * rows * (slices + 1));
         if self.held() != texels {
-            self.tables = None; // the old pair goes before the new one is made
+            // The old pair goes before the new one is made: unbound first, or the context keeps it.
+            ctx.ps_shader_views(SLOT, &[None]);
+            self.tables = None;
             self.tables = Some((table(device, texels)?, table(device, texels)?, texels));
         }
         let (segments, volume, _) = self.tables.as_ref().expect("made above");
@@ -170,7 +172,9 @@ impl super::GpuRenderer {
     /// (`Fog::volume`): a world without it, fog-light and noise off, no density.
     pub(super) fn drop_fog_unless(&mut self, env: &crate::scene::Environment) {
         if !env.fog.volume(env.fog_density) {
-            if let Some(f) = &mut self.fog {
+            if let Some(f) = self.fog.as_mut().filter(|f| f.tables.is_some()) {
+                // Unbound first: the context's own hold would keep the volume on the card.
+                self.ctx.ps_shader_views(SLOT, &[None]);
                 f.tables = None;
             }
         }
@@ -214,6 +218,28 @@ mod tests {
             ..Light::point(Vec3::new(-3.0, 1.5, 1.0))
         });
         scene
+    }
+
+    /// What the context has bound at pixel shader slot `slot` (`PSGetShaderResources`, slot 73);
+    /// a binding keeps its view, and so its buffer, alive on the card whatever we hold.
+    fn bound(ctx: &Context, slot: u32) -> Option<crate::sys::com::Com> {
+        let mut out: *mut std::ffi::c_void = std::ptr::null_mut();
+        unsafe {
+            crate::com_call!(ctx.0, 73, fn(u32, u32, *mut *mut std::ffi::c_void) -> (), slot, 1, &mut out);
+            crate::sys::com::Com::from_raw(out)
+        }
+    }
+
+    #[test]
+    fn once_the_fog_is_off_nothing_on_the_card_holds_its_volume() {
+        let settings = crate::render::RenderSettings { threads: 4, ..Default::default() };
+        let options = super::super::GpuOptions { software: false, debug: false };
+        let mut gpu = super::super::GpuRenderer::headless(320, 180, settings, options).expect("a device");
+        let camera = crate::demo::World::Demo.default_camera();
+        gpu.render(&foggy_demo(), &camera, 1.0).unwrap();
+        assert!(bound(&gpu.ctx, SLOT).is_some(), "drawn: the lit shaders read the volume");
+        gpu.render(&crate::demo::World::Demo.build(None), &camera, 1.0).unwrap();
+        assert!(gpu.fog_held() == 0 && bound(&gpu.ctx, SLOT).is_none(), "fog off: the volume is let go");
     }
 
     #[test]
