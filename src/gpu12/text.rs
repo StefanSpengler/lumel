@@ -93,6 +93,7 @@ impl D3d12Renderer {
                 i += 1;
                 continue;
             }
+            self.unbind_text();
             let u = self.ui.text.atlases.remove(i);
             self.descriptors.views.give(u.view);
             self.frames.retire(u.texture.0);
@@ -114,6 +115,10 @@ impl D3d12Renderer {
         let t = self.ui.text.targets.as_ref().expect("made by text_targets");
         let (coverage, under) = ((t.coverage.id, t.coverage.draw, t.coverage.read), t.under);
         let output = (self.targets().output.id, self.targets().output.draw);
+        // Bound for every block: the passes that write the coverage never read
+        // it, and one table serves blocks drawn from the same atlas.
+        self.binds.srv(&self.descriptors, COVERAGE_SLOT, Some(coverage.2));
+        self.binds.srv(&self.descriptors, UNDER_SLOT, Some(under.1));
         let mut start = 0;
         while start < quads.len() {
             let item = quads[start].item;
@@ -141,17 +146,20 @@ impl D3d12Renderer {
             let reads = [(output.0, Use::ColorTarget), (coverage.0, Use::ShaderRead), (under.0, Use::ShaderRead)];
             self.states.need(&self.frames.list, &reads);
             self.frames.list.render_targets(&[output.1], None);
-            self.binds.srv(&self.descriptors, COVERAGE_SLOT, Some(coverage.2));
-            self.binds.srv(&self.descriptors, UNDER_SLOT, Some(under.1));
-            self.flush()?;
             self.ui_pso(Pass::TextBlend)?;
             self.frames.list.draw(vertices, 1, first, 0);
-            for slot in [COVERAGE_SLOT, UNDER_SLOT] {
-                self.binds.srv(&self.descriptors, slot, None);
-            }
         }
-        self.binds.srv(&self.descriptors, ATLAS_SLOT, None);
+        // They stay bound, so panels between text blocks need no new table;
+        // a view given back is unbound first (`unbind_text`).
         Ok(())
+    }
+
+    /// Unbinds the text's views: one is about to be given back, and its slot may
+    /// hold another view next, which a table made from the slot wouldn't show.
+    fn unbind_text(&mut self) {
+        for slot in [ATLAS_SLOT, COVERAGE_SLOT, UNDER_SLOT] {
+            self.binds.srv(&self.descriptors, slot, None);
+        }
     }
 
     /// The coverage and under targets at the picture's size, made again when it changed.
@@ -177,6 +185,7 @@ impl D3d12Renderer {
     }
 
     pub(super) fn release_text_targets(&mut self) {
+        self.unbind_text();
         if let Some(t) = self.ui.text.targets.take() {
             self.descriptors.rtvs.give(t.coverage.draw);
             self.descriptors.views.give(t.coverage.read);
@@ -211,6 +220,7 @@ impl D3d12Renderer {
             let fresh = Uploaded { font: key.0, px: key.1, version: a.version, texture, view };
             let place = match at {
                 Some(u) => {
+                    self.unbind_text();
                     let old = std::mem::replace(&mut self.ui.text.atlases[u], fresh);
                     self.descriptors.views.give(old.view);
                     self.frames.retire(old.texture.0);

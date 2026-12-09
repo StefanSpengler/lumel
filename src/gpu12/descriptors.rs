@@ -22,8 +22,10 @@ use crate::sys::d3d12::*;
 pub const SRVS: usize = 101;
 /// Storage registers u0..u6 (meter, bloom, object rows, culling, the sky's tables).
 pub const UAVS: usize = 7;
-/// Shader-visible descriptors per frame in flight.
-const PER_FRAME: u32 = 16_384;
+/// Shader-visible descriptors per frame in flight: a table is 108 (both
+/// kinds), and a busy UI makes one per run of shapes and per text atlas
+/// switch (the studio: about 134 tables, 13,500 descriptors); 6 MB for all.
+const PER_FRAME: u32 = 65_536;
 /// Views the CPU-only heaps hold.
 const VIEWS: u32 = 4096;
 const TARGETS: u32 = 256;
