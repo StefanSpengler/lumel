@@ -46,6 +46,10 @@ fn films() -> Vec<(&'static str, Film)> {
         ("tungsten", Film { white_balance: 3200.0, tint: 20.0, ..Film::default() }),
         ("auto", auto()),
         ("auto, half a stop over", Film { exposure: 0.5, ..auto() }),
+        // Stored 6 stops down, binned 6 back up (meter.rs's window_stops 0).
+        ("auto, a wide range", Film { auto: Auto { min: -16.0, max: 4.0, ..auto().auto }, ..auto() }),
+        // Window -2: the bins move too.
+        ("auto, a bright target", Film { auto: Auto { min: -16.0, max: -10.0, target: 1.0, ..auto().auto }, ..auto() }),
     ]
 }
 

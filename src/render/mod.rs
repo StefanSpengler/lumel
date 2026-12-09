@@ -380,7 +380,8 @@ impl Renderer {
     }
 
     /// The light of the last frame's last full-window view before the tone
-    /// map, four halves a pixel (`half`), row by row from the top.
+    /// map, four halves a pixel (`half`), row by row from the top, as stored:
+    /// times its film's `pre_scale`.
     pub fn light(&self) -> &[u64] {
         &self.frame.hdr
     }

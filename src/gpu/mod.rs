@@ -727,8 +727,8 @@ impl GpuRenderer {
         )
     }
 
-    /// The last lit frame's light before the tone map, four halves a pixel
-    /// (as [`crate::render::Renderer::light`]). Waits for the card.
+    /// The last lit frame's light before the tone map, four halves a pixel,
+    /// pre-exposed (as [`crate::render::Renderer::light`]). Waits for the card.
     pub fn light(&mut self) -> Result<Vec<u64>, String> {
         let t = &self.scene_targets;
         targets::read_light(&self.device, &self.ctx, &t.light, t.width, t.height)

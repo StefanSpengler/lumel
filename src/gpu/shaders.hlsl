@@ -1253,7 +1253,7 @@ cbuffer Tone : register(b3) {
     uint meter_slot;       // this view's place in exposure_state
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
     float ev_min;          float ev_max;     float step_up;     float step_down;
-    float log_target;      int pre_stops;    float tone_bloom;  float tone_pad;  // pre_stops: Film::pre_stops
+    float log_target;      int meter_window; float tone_bloom;  int meter_shift;  // meter.rs's window_stops, and it less Film::pre_stops
     uint2 glow_size;       float2 tone_pad2;  // tone_bloom above 0: the glow (t34) of this size is mixed in
 };
 
@@ -1261,8 +1261,8 @@ Buffer<float> exposure_state : register(t25);
 RWBuffer<uint> meter_bins : register(u0);
 RWBuffer<float> meter_state : register(u1);
 
-static const int METER_BINS = 64;
-static const int LOG_MIN = -10;
+static const int METER_BINS = 128;
+static const int LOG_MIN = -18;
 static const int PER_STOP = 4;
 static const uint LOW_CUT = 500;
 static const uint HIGH_CUT = 950;
@@ -1422,12 +1422,13 @@ float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     return float4(a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055, 1.0);
 }
 
-// meter.rs's bin: the exponent and top two mantissa bits of the luminance.
+// meter.rs's bin_moved: the exponent and top two mantissa bits of the
+// luminance, moved meter_shift whole stops.
 uint meter_bin(float lum) {
     if (!(lum > 0.0)) {
         return 0;
     }
-    int b = (int)(asuint(lum) >> 21) - (127 + LOG_MIN) * PER_STOP;
+    int b = (int)(asuint(lum) >> 21) - (127 + LOG_MIN) * PER_STOP + meter_shift * PER_STOP;
     return (uint)clamp(b, 0, METER_BINS - 1);
 }
 
@@ -1476,7 +1477,7 @@ void cs_adapt() {
     if (used > 0) {
         precise float eighths = (float)(sum / used) + (float)(sum % used) / (float)used;
         precise float metered = (float)LOG_MIN + eighths / (float)(2 * PER_STOP);
-        target = (log_target - metered) + (float)pre_stops; // the light was stored pre_stops up
+        target = (log_target - metered) + (float)meter_window; // binned meter_window stops up
     }
     target = clamp(target, ev_min, ev_max);
     precise float ev = target;

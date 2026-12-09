@@ -36,9 +36,9 @@ pub struct ToneConstants {
     step_up: f32,
     step_down: f32,
     log_target: f32,
-    pre_stops: i32,
+    window: i32,
     bloom: f32,
-    pad: f32,
+    shift: i32,
     glow_size: [u32; 2],
     pad2: [f32; 2],
 }
@@ -61,9 +61,9 @@ impl ToneConstants {
             step_up: meter::step_factor(a.up),
             step_down: meter::step_factor(a.down),
             log_target: a.target.log2(),
-            pre_stops: film.pre_stops(),
+            window: meter::window_stops(film),
             bloom: if glow.is_some() { film.bloom.min(1.0) } else { 0.0 },
-            pad: 0.0,
+            shift: meter::window_stops(film) - film.pre_stops(),
             glow_size: glow.map_or([0, 0], |(w, h)| [w, h]),
             pad2: [0.0; 2],
         }
@@ -174,13 +174,14 @@ mod tests {
 
     #[test]
     fn the_constants_match_the_hlsl_layout() {
-        // 3 float4 rows, 4 uints, 4 floats, log_target, pre_stops, bloom, a
-        // float of padding, then the glow's size and 2 more floats.
+        // 3 float4 rows, 4 uints, 4 floats, log_target, the meter's window,
+        // bloom, the meter's shift, then the glow's size and 2 floats of padding.
         assert_eq!(std::mem::size_of::<ToneConstants>(), 112);
         let film = Film { exposure: 1.5, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
         let c = ToneConstants::new(&film, 3, SNAP, Some((640, 360)));
-        // 1.5 stops: two stored with the light (pre-exposure), half a stop down here.
-        assert_eq!(c.pre_stops, 2);
+        // 1.5 stops: two stored with the light (pre-exposure), half a stop down
+        // here; the meter's bins move the light back to window 0.
+        assert_eq!((c.window, c.shift), (0, -2));
         assert_eq!(c.rows[0], [0.5f32.sqrt(), 0.0, 0.0, 0.0]);
         assert_eq!((c.auto_on, c.slot, c.steps), (1, 3, SNAP));
         assert_eq!((c.bloom, c.glow_size), (0.04, [640, 360]));
