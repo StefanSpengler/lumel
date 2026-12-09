@@ -1,4 +1,4 @@
-//! Bounce light's settings (`bounce-*` scene properties): whether light that
+//! Bounce light's settings (`bounce-light-*` scene properties): whether light that
 //! hits a surface lights others in turn (diffuse global illumination), how
 //! strong, where the probe volume that carries it sits and how finely,
 //! how many rays each probe sends, how many probes a frame updates and how

@@ -616,4 +616,13 @@ mod tests {
         assert_eq!(SceneValue::SunAngle.clamp(1, 120.0), 90.0);
         assert_eq!((SceneValue::SunAngle.clamp(0, 370.0), SceneValue::SunAngle.clamp(0, -365.0)), (10.0, 355.0));
     }
+
+    #[test]
+    fn no_scene_property_shares_a_name_with_an_object_property() {
+        // A scene line read inside an object block takes the object's line away ("bounce" did).
+        for p in SceneValue::ALL {
+            let clash = crate::scene_file::Property::KEYWORDS.contains(&p.name());
+            assert!(!clash, "`{}` is also an object property", p.name());
+        }
+    }
 }

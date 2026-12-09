@@ -2,8 +2,8 @@
 //! glow that hit a surface light the surfaces around it, so shade is lit
 //! by the ground and walls and takes their color (green grass tints a
 //! wall's foot), and corners, eaves and insides darken where the sky
-//! can't reach. On with `bounce on` (`scene::Bounce`: the `bounce-*`
-//! scene properties); off, nothing here runs.
+//! can't reach. On with `bounce-light on` (`scene::Bounce`: the
+//! `bounce-light-*` scene properties); off, nothing here runs.
 //!
 //! # Design (2026-12-09, `brainstorms/visuals-round.md` lane B1)
 //!
@@ -32,10 +32,10 @@
 //!
 //! The first frame (and any frame after the volume's place, size, spacing
 //! or rays changed, or another scene came) updates every probe,
-//! `bounce-count` times over: each pass lights the rays' ends with the
-//! pass before, so light bounces that many times. Each frame after
-//! updates the next `bounce-update` probes in order (0: none, a bake), in
-//! that frame's light; with `bounce-count` above 1 their rays' ends read
+//! `bounce-light-count` times over: each pass lights the rays' ends with
+//! the pass before, so light bounces that many times. Each frame after
+//! updates the next `bounce-light-update` probes in order (0: none, a
+//! bake), in that frame's light; with `bounce-light-count` above 1 their rays' ends read
 //! the volume as it was before the frame, so light keeps bouncing.
 
 mod trace;
@@ -129,7 +129,7 @@ impl Probes {
         *self = Probes { revision: self.revision + 1, traced: self.traced, ..Probes::default() };
     }
 
-    /// The rays every probe sends (fixed directions, `bounce-rays` of them).
+    /// The rays every probe sends (fixed directions, `bounce-light-rays` of them).
     pub fn directions(&self) -> &[Vec3] {
         &self.dirs
     }
