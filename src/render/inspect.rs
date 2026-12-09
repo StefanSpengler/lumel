@@ -17,6 +17,7 @@ use super::geometry::TriangleList;
 use super::parallel;
 use super::raster::{self, Fragment, ScreenTriangle};
 use super::sun_shadows::SunShadows;
+use super::surface::{self, Surface};
 use super::target::{split_bands, Band};
 use crate::camera::Camera;
 use crate::math::{Aabb, Vec3};
@@ -204,11 +205,14 @@ pub(crate) fn inspect(
     // See-through objects hide nothing; an object with opacity 0 is not drawn.
     let see = |o: usize| scene.objects[o].translucent();
     let drawn = |o: usize| scene.objects[o].opacity > 0.0;
+    // A cutout counts only where its image keeps it, as the picture draws it.
+    let surfaces = super::surfaces(scene, time);
+    let cut = |o: usize| surfaces.get(o).and_then(Option::as_ref).filter(|s| s.cut().is_some());
     let glass: Vec<ScreenTriangle> = list.iter().filter(|t| see(t.object) && drawn(t.object)).cloned().collect();
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
-        for t in list.iter().filter(|t| !see(t.object)) {
-            raster::fill(&mut band, t, |f| ((owner[t.object] as u32 + 1) << 8) | sun(f));
+        for (t, uvs) in list.iter_with_uvs().filter(|(t, _)| !see(t.object)) {
+            fill_kept(&mut band, (t, uvs), cut(t.object), |f| ((owner[t.object] as u32 + 1) << 8) | sun(f));
         }
     });
 
@@ -238,8 +242,11 @@ pub(crate) fn inspect(
     glassy.sort_unstable();
     glassy.dedup();
     let fronts = parallel::run_each(glassy.clone(), threads, |index| {
-        let mine: Vec<_> = glass.iter().filter(|t| owner[t.object] == index).collect();
-        in_front(&mine, &depth, (width, height), &sun)
+        let mine: Vec<_> = list
+            .iter_with_uvs()
+            .filter(|(t, _)| see(t.object) && drawn(t.object) && owner[t.object] == index)
+            .collect();
+        in_front(&mine, &depth, (width, height), (&sun, &cut))
     });
     for (index, (visible, sunlit, screen_box)) in glassy.into_iter().zip(fronts) {
         let report = &mut objects[index];
@@ -253,7 +260,7 @@ pub(crate) fn inspect(
 
     // Each object drawn alone, to see how much of it the others hide.
     let alone = parallel::run_each((0..objects.len()).collect(), threads, |index| {
-        coverage_alone(list, |object| owner[object] == index && drawn(object), width, height)
+        coverage_alone(list, (|object| owner[object] == index && drawn(object), &cut), width, height)
     });
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
@@ -262,23 +269,46 @@ pub(crate) fn inspect(
     Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None, glass, owner }
 }
 
+/// Fills `t` (with its corner UVs) into `band`: through its alpha test when
+/// it is part of cutout `cut`, as `draw_view` draws it, else whole.
+fn fill_kept<P>(
+    band: &mut Band<P>,
+    (t, uvs): (&ScreenTriangle, Option<&[[f32; 2]; 3]>),
+    cut: Option<&Surface>,
+    mut shade: impl FnMut(&Fragment) -> P,
+) {
+    match cut {
+        Some(s) => {
+            let uvs = if s.uv { uvs } else { None };
+            raster::fill_cutout(
+                band,
+                t,
+                uvs,
+                |lane| surface::keeps(s, lane),
+                |lanes| lanes.each_ref().map(|l| shade(&Fragment { world: l.world, normal: l.normal })),
+            )
+        }
+        None => raster::fill(band, t, shade),
+    };
+}
+
 /// Where triangles `tris` (one see-through object) are in front of the
 /// opaque `depth`: pixel count, sunlit count and screen box.
-fn in_front(
-    tris: &[&ScreenTriangle],
+fn in_front<'s, 'a: 's>(
+    tris: &[(&ScreenTriangle, Option<&[[f32; 2]; 3]>)],
     depth: &[f32],
     (width, image_height): (usize, usize),
-    sun: &impl Fn(&Fragment) -> u32,
+    (sun, cut): (&impl Fn(&Fragment) -> u32, &impl Fn(usize) -> Option<&'s Surface<'a>>),
 ) -> (usize, usize, Option<[usize; 4]>) {
-    let (Some(y0), Some(y1)) = (tris.iter().map(|t| t.y0).min(), tris.iter().map(|t| t.y1).max()) else {
+    let (Some(y0), Some(y1)) = (tris.iter().map(|t| t.0.y0).min(), tris.iter().map(|t| t.0.y1).max()) else {
         return (0, 0, None);
     };
     let behind = &depth[y0 * width..y1 * width];
     let mut near = behind.to_vec();
     let mut sunny = vec![0u32; near.len()];
     let mut band = Band { width, image_height, y0, y1, color: Some(&mut sunny), depth: &mut near };
-    for t in tris {
-        raster::fill(&mut band, t, sun);
+    for &(t, uvs) in tris {
+        fill_kept(&mut band, (t, uvs), cut(t.object), sun);
     }
     let (mut visible, mut sunlit, mut screen_box) = (0, 0, None::<[usize; 4]>);
     for (i, _) in near.iter().zip(behind).enumerate().filter(|(_, (n, b))| n < b) {
@@ -293,13 +323,20 @@ fn in_front(
 
 /// Pixels an object covers when its triangles (those whose object `mine`
 /// accepts) are drawn with nothing else. Only the rows they touch are allocated.
-fn coverage_alone(list: &TriangleList, mine: impl Fn(usize) -> bool, width: usize, image_height: usize) -> usize {
-    let mine: Vec<_> = list.iter().filter(|t| mine(t.object)).collect();
-    let (Some(y0), Some(y1)) = (mine.iter().map(|t| t.y0).min(), mine.iter().map(|t| t.y1).max()) else { return 0 };
+fn coverage_alone<'s, 'a: 's>(
+    list: &TriangleList,
+    (mine, cut): (impl Fn(usize) -> bool, &impl Fn(usize) -> Option<&'s Surface<'a>>),
+    width: usize,
+    image_height: usize,
+) -> usize {
+    let mine: Vec<_> = list.iter_with_uvs().filter(|(t, _)| mine(t.object)).collect();
+    let (Some(y0), Some(y1)) = (mine.iter().map(|t| t.0.y0).min(), mine.iter().map(|t| t.0.y1).max()) else {
+        return 0;
+    };
     let mut depth = vec![f32::INFINITY; (y1 - y0) * width];
     let mut band = Band { width, image_height, y0, y1, color: None, depth: &mut depth };
-    for t in mine {
-        raster::fill(&mut band, t, |_| 0);
+    for (t, uvs) in mine {
+        fill_kept(&mut band, (t, uvs), cut(t.object), |_| 0u32);
     }
     depth.iter().filter(|d| d.is_finite()).count()
 }

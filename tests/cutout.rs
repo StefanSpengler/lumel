@@ -49,6 +49,41 @@ fn the_cut_leaves_holes_and_the_whole_cards_do_not() {
     assert!(d.different * 10 >= W * H, "{} pixels", d.different);
 }
 
+/// `inspect` counts what the picture shows: a box behind the chain-link fence is
+/// seen through its holes, and hidden behind a whole fence; the fence's own
+/// pixels are only its wires. Also seen through a see-through cut fence.
+#[test]
+fn inspect_sees_through_the_holes() {
+    use lumel::math::Vec3;
+    use lumel::scene::{Material, Object};
+    let look = |cut: bool, opacity: f32| {
+        let (mut scene, _) = cutout_scene(cut);
+        let fence = (0..scene.objects.len()).find(|&i| scene.label(i) == "fence").unwrap();
+        scene.objects[fence].opacity = opacity;
+        let cube = scene.add_mesh(lumel::mesh::Mesh::cube(1.0));
+        scene.add(Object::new(cube, Material::matte(Vec3::new(0.9, 0.1, 0.1))).named("target").at(3.6, 1.0, -6.0));
+        // From beyond the fence, looking at the box through it.
+        let camera = Camera::new(Vec3::new(9.0, 1.0, -6.0)).looking_at(Vec3::new(0.0, 1.0, -6.0));
+        let mut cpu = Renderer::with_settings(W, H, settings());
+        let r = cpu.inspect(&scene, &camera, TIME);
+        let target = r.objects.iter().find(|o| o.name == "target").unwrap().clone();
+        (target, r.objects[fence].clone())
+    };
+    let (seen, wires) = look(true, 1.0);
+    let (hidden, whole) = look(false, 1.0);
+    eprintln!(
+        "target {} of {} px seen through the cut fence, {} behind the whole one; fence {} px cut, {} whole",
+        seen.visible_pixels, seen.unblocked_pixels, hidden.visible_pixels, wires.visible_pixels, whole.visible_pixels
+    );
+    assert_eq!(hidden.visible_pixels, 0, "a whole fence hides the box");
+    assert!(seen.visible_pixels * 2 >= seen.unblocked_pixels, "most of the box shows through the holes: {seen:?}");
+    assert!(wires.visible_pixels * 2 < whole.visible_pixels, "{wires:?} {whole:?}");
+    assert!(wires.unblocked_pixels * 2 < whole.unblocked_pixels, "{wires:?} {whole:?}");
+    // See-through and cut: its own count is only its wires in front of the box.
+    let (_, glass) = look(true, 0.5);
+    assert!(glass.visible_pixels > 0 && glass.visible_pixels * 2 < whole.visible_pixels, "{glass:?}");
+}
+
 #[cfg(windows)]
 mod card {
     use super::*;

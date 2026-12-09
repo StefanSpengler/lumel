@@ -225,6 +225,11 @@ impl TriangleList {
         self.parts[..self.used].iter().flat_map(|p| &p.triangles)
     }
 
+    /// Every triangle, in draw order, with its corner UVs if its part keeps any.
+    pub fn iter_with_uvs(&self) -> impl Iterator<Item = (&ScreenTriangle, Option<&[[f32; 2]; 3]>)> {
+        self.parts[..self.used].iter().flat_map(|p| p.triangles.iter().enumerate().map(|(i, t)| (t, p.uvs.get(i))))
+    }
+
     /// Sorts the triangles into bands of `rows` rows of an image `height` rows tall.
     pub fn sort(&mut self, height: usize, rows: usize) {
         let parts: Vec<&mut Part> = self.parts[..self.used].iter_mut().collect();

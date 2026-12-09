@@ -76,7 +76,8 @@ fn textured<P, S>(
     let rows = (band.y0, band.y1, band.width);
     let (y0, width) = (band.y0, band.width);
     let Some(color) = band.color.as_deref_mut() else {
-        return walk(band.depth, rows, t, Pass::DEPTH, |_, _| true);
+        // Depth only (an inspection's coverage): still only where `keep` says, so with fragments.
+        return walk(band.depth, rows, t, pass, |i, f| keep(&lane(t, uvs, i % width, y0 + i / width, f)));
     };
     let (mut lanes, mut index, mut queued) = ([TexLane::default(); 4], [0; 4], 0);
     let written = walk(band.depth, rows, t, pass, |i, f| {
