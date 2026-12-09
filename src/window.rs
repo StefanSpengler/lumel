@@ -438,8 +438,10 @@ pub fn run(
                 window.set_size(wanted.size.0, wanted.size.1);
             }
             window.set_fullscreen(wanted.fullscreen);
-            (vsync, seen) = (wanted.vsync, wanted);
+            (vsync, seen) = (cli.vsync && wanted.vsync, wanted);
         }
+        // `--no-aa` wins over a scene's or a menu's `antialias on` too.
+        settings.antialias &= cli.antialias;
         let blend = lag / STEP;
         let pending_turn =
             if session.state.takes_turns(&session.ui) { [0.0; 2] } else { pending.turn.map(milli_degrees_to_radians) };
