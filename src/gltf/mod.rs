@@ -157,8 +157,18 @@ pub fn read(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
     if parts.iter().all(|p| p.mesh.triangles.is_empty()) {
         return Err("nothing to draw: the scene has no mesh with triangles".into());
     }
-    // A MASK material cut everywhere (`Look::hidden`) leaves nothing of its parts.
+    // A MASK material cut everywhere (`Look::hidden`) leaves nothing of its parts: said,
+    // and an error when that is all of them (the model would be invisible).
+    let before = parts.len();
     parts.retain(|p| !looks[p.look].hidden);
+    if parts.iter().all(|p| p.mesh.triangles.is_empty()) {
+        return Err("nothing to draw: every part's material is alphaMode MASK with its \
+                    baseColorFactor alpha under alphaCutoff, so all of it is cut"
+            .into());
+    }
+    if parts.len() < before {
+        notes.add(format!("{} part(s) cut everywhere by alphaMode MASK (left out)", before - parts.len()));
+    }
     if let Some(rig) = rig.as_mut() {
         rig.clips = clips::clips(&root, &mut accessor::Reads::new(&root, &data), rig, &mut notes)?;
         // The rest pose is drawn by the same sum as every other pose.

@@ -302,14 +302,32 @@ fn mask_multiplies_the_base_color_factors_alpha_in() {
         w.materials[0] = format!(
             r#"{{"pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,{alpha}]{image}}},"alphaMode":"MASK","alphaCutoff":{cutoff}}}"#
         );
-        let model = read(&w.glb(), None).unwrap();
-        let got = model.parts.first().map(|p| model.looks[p.look].cutout);
-        let close = match (got, want) {
-            (Some(a), Some(b)) => (a - b).abs() < 1e-6,
-            (a, b) => a.is_none() && b.is_none(),
-        };
-        assert!(close, "texture {texture}, alpha {alpha}, cutoff {cutoff}: {got:?}, not {want:?}");
+        let case = format!("texture {texture}, alpha {alpha}, cutoff {cutoff}");
+        match (read(&w.glb(), None), want) {
+            (Ok(model), Some(want)) => {
+                let got = model.looks[model.parts[0].look].cutout;
+                assert!((got - want).abs() < 1e-6 && model.notes.is_empty(), "{case}: {got}, {:?}", model.notes);
+            }
+            // Its only part is cut everywhere: an error, never an invisible model.
+            (Err(e), None) => assert!(e.contains("all of it is cut"), "{case}: {e}"),
+            (got, _) => panic!("{case}: {:?}", got.map(|m| m.parts.len())),
+        }
     }
+    // Two parts, one cut everywhere: the other stays, and the note says one was left out.
+    let mut w = Writer::default();
+    let (p, n, uv, idx) = cube();
+    let (p, n, uv, idx) = (w.floats(&p, "VEC3"), w.floats(&n, "VEC3"), w.floats(&uv, "VEC2"), w.indices(&idx));
+    let gone = w.material(r#""pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.1]},"alphaMode":"MASK""#);
+    let kept = w.material(r#""pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]},"alphaMode":"MASK""#);
+    let prim = |m| {
+        format!(r#"{{"attributes":{{"POSITION":{p},"NORMAL":{n},"TEXCOORD_0":{uv}}},"indices":{idx},"material":{m}}}"#)
+    };
+    let mesh = w.mesh(&[prim(gone), prim(kept)]);
+    w.roots = vec![w.node(&format!(r#""mesh":{mesh}"#))];
+    let model = read(&w.glb(), None).unwrap();
+    assert_eq!(model.parts.len(), 1);
+    assert_eq!(model.looks[model.parts[0].look].color, [1.0, 0.0, 0.0], "the red part stays");
+    assert!(model.notes.iter().any(|n| n.contains("1 part(s) cut everywhere")), "{:?}", model.notes);
 }
 
 #[test]
