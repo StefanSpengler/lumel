@@ -207,6 +207,12 @@ mod gpu {
             gpu.draw_text(&mut glyphs, &[TextDraw::new(&l, 5, 5, 0xffffff)]).unwrap();
         }
         assert_eq!((glyphs.atlases.len(), gpu.text_atlases()), (1, 1));
+        // UI frames with no text at all: the atlas goes from both all the same.
+        for _ in 0..=text::KEEP_FRAMES {
+            gpu.show_pixels(&backdrop(), W, H).unwrap();
+            gpu.draw_ui(&lumel::ui::Frame::default(), &mut glyphs).unwrap();
+        }
+        assert_eq!((glyphs.atlases.len(), gpu.text_atlases()), (0, 0));
     }
 
     #[test]

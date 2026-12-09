@@ -144,7 +144,9 @@ struct Group {
 /// (an old `{time}`) are dropped, and it never holds more than twice MOST.
 /// A (font, size, look) no layout pass looked up for
 /// [`crate::text::KEEP_FRAMES`] passes goes whole (a window being resized
-/// makes a new size every frame).
+/// makes a new size every frame). A frame runs `ui::layout` a few times
+/// (input, hit tests, drawing), so that is a few frames: text hidden longer
+/// is laid out again when shown, the same layout.
 #[derive(Default)]
 struct Generations {
     now: Texts,

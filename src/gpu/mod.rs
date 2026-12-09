@@ -972,6 +972,9 @@ impl GpuRenderer {
     /// `pixels` or `present`): the same pixels as `ui::draw_frame` on the CPU.
     pub fn draw_ui(&mut self, frame: &crate::ui::Frame, glyphs: &mut crate::text::Glyphs) -> Result<(), String> {
         glyphs.next_frame();
+        if let Some(t) = &mut self.text {
+            t.forget_dropped(glyphs);
+        }
         for part in &frame.parts {
             match part {
                 crate::ui::Part::Panels(quads) => self.draw_ui_panels(quads)?,
