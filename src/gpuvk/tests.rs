@@ -167,6 +167,39 @@ fn a_window_renderer_runs_as_the_window_loop_drives_it() {
 }
 
 #[test]
+fn a_window_with_no_height_skips_frames_and_shows_again_when_it_grows() {
+    use crate::gpu12::WindowCard;
+    use crate::render::{Pane, View};
+    let _apart = apart(false);
+    if super::pictures::open(super::pictures::settings(View::Lit)).is_none() {
+        return;
+    }
+    let window = super::swapchain::Window::hidden(320, 180).unwrap();
+    // SAFETY: the window outlives the renderer (dropped after it, below).
+    let mut r =
+        unsafe { VulkanRenderer::for_window(window.hwnd, 320, 180, super::pictures::settings(View::Lit)) }.unwrap();
+    let world = crate::demo::World::Demo;
+    let scene = world.build(None);
+    let frame = |r: &mut VulkanRenderer| {
+        r.wait_for_window();
+        r.render_panes(&scene, &[Pane::full(world.default_camera())], 1.0).unwrap();
+        WindowCard::present(r, false)
+    };
+    assert_eq!(frame(&mut r), Ok(true));
+    // The bottom edge dragged up to the top: no client area, yet not minimized. The window
+    // loop keeps the renderer's size (it resizes only to a real area) and keeps presenting.
+    window.resize(320, 0);
+    for i in 0..3 {
+        assert_eq!(frame(&mut r), Ok(false), "frame {i} with no height");
+    }
+    window.resize(320, 180);
+    let shown = (0..3).map(|_| frame(&mut r).unwrap()).filter(|&s| s).count();
+    assert!(shown >= 2, "{shown} of 3 shown after the window grew back");
+    r.finish().unwrap();
+    assert_eq!(r.debug_messages(), Vec::<String>::new());
+}
+
+#[test]
 fn frames_in_flight_keep_the_card_busy_without_waiting_each_frame() {
     let _apart = apart(false);
     let Some(mut gpu) = open() else { return };

@@ -163,10 +163,19 @@ impl Swapchain {
         Ok([PRESENT_IMMEDIATE, PRESENT_MAILBOX].into_iter().find(|m| modes.contains(m)).unwrap_or(PRESENT_FIFO))
     }
 
-    /// True while the window is minimized (nothing to present to).
+    /// True while the window is minimized or has no client area (its bottom edge dragged up
+    /// to the top): nothing to present to.
     pub fn hidden(&self) -> bool {
-        // SAFETY: a plain query; a destroyed window answers false.
-        !self.hwnd.is_null() && unsafe { crate::sys::win32::IsIconic(self.hwnd) } != 0
+        if self.hwnd.is_null() {
+            return false;
+        }
+        let mut area = crate::sys::win32::Rect::default();
+        // SAFETY: plain queries; a destroyed window answers false.
+        unsafe {
+            crate::sys::win32::IsIconic(self.hwnd) != 0
+                || (crate::sys::win32::GetClientRect(self.hwnd, &mut area) != 0
+                    && (area.right <= area.left || area.bottom <= area.top))
+        }
     }
 
     /// Makes the chain for the window's size now (the old one goes first).
@@ -194,7 +203,9 @@ impl Swapchain {
             _ => caps.current_extent,
         };
         if extent.width == 0 || extent.height == 0 {
-            return Err("the window has no area to present to".into());
+            // No area: nothing to make now. The old chain (if any) stays until the window
+            // grows; presents skip a window with no area (`hidden`).
+            return Ok(());
         }
         // The old chain goes first and isn't handed over as `oldSwapchain`: the queue is idle
         // anyway, and NVIDIA's driver (576.02) keeps one kernel handle for good per chain made
@@ -297,7 +308,7 @@ impl VulkanRenderer {
     }
 
     /// Shows the frame in the window; `vsync` waits for the monitor. `Ok(false)` when the
-    /// window can't be seen (minimized) or its chain was just made again. Offscreen: nothing to do.
+    /// window can't be seen (minimized or no area) or its chain was just made again. Offscreen: nothing to do.
     pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
         let Some(mut chain) = self.window.take() else { return Ok(true) };
         let shown = (|| {
@@ -337,6 +348,11 @@ impl VulkanRenderer {
     /// chain was out of date and made again (nothing shown this time).
     pub fn present_to(&mut self, chain: &mut Swapchain) -> Result<bool, String> {
         self.end_rendering();
+        if chain.chain == NULL {
+            // Made while the window had no area: make it now, show from the next frame.
+            chain.recreate(&mut self.gpu)?;
+            return Ok(false);
+        }
         let slot = self.gpu.frames.slot;
         let acquired = chain.acquired[slot];
         let sc = self.gpu.device.swapchain.as_ref().ok_or("no swap chain on this device")?;
