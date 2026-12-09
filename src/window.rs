@@ -25,6 +25,12 @@
 //! (present reports occluded), it sleeps 16 ms between frames. The scene's
 //! live-reload poll is in this loop, never in the step.
 //!
+//! The renderer: the scene's `renderer` (Direct3D 11 or 12; `--d3d12` wins
+//! at the start). When it changes, after the steps and before the frame, the
+//! window switches (`card_switch`): the world is not touched, the old
+//! renderer keeps drawing if the new one can't start, and the property says
+//! so again. `--cpu` draws on the processor whatever it says.
+//!
 //! Sound: once the game has a cue, each step's sound events go to the live
 //! device ([`Output`]; silent with `--mute` or `LUMEL_MUTE=1`), committed
 //! through the step's end. A world without sounds never opens the device.
@@ -39,13 +45,13 @@ use crate::os_window::{Event, Window};
 use crate::ui_run::Session;
 use lumel::audio::{Output, OutputSettings};
 use lumel::camera::Camera;
+use lumel::card_switch::{Kind, Opener, Times};
 use lumel::control::bind::{BindInput, Button, Cursor};
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
 use lumel::control::{milli_degrees_to_radians, Input, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
 use lumel::game::{self, Game};
-use lumel::gpu::{GpuOptions, GpuRenderer};
-use lumel::gpu12::{D3d12Renderer, WindowCard};
+use lumel::gpu12::WindowCard;
 use lumel::render::RenderSettings;
 use lumel::render::Renderer;
 use lumel::scene_file::SceneFileTextures;
@@ -125,61 +131,88 @@ fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32
 
 /// Runs `game` in a window; `textures` are the images of the scene file
 /// (`cli.scene_file`) as already read, which live reload keeps current.
-/// Draws through Direct3D 11, or 12 with `--d3d12` (the world without UI).
+/// Draws through the scene's `renderer` (Direct3D 11 unless it says
+/// otherwise; `--d3d12` starts on 12, which draws the world without UI) and
+/// switches when that property changes (`card_switch`).
 pub fn run(
-    game: Game,
+    mut game: Game,
     cpu: Renderer,
     camera: Camera,
     cli: &Cli,
     textures: Option<SceneFileTextures>,
-    session: Session,
+    mut session: Session,
 ) -> Result<(), String> {
-    let software = matches!(cli.backend(), Backend::Gpu { software: true });
-    let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
-    let place = (game, cpu, camera, textures, session);
-    // SAFETY (both): the window outlives the renderer: `run_on` drops the renderer before the window.
-    match cli.d3d12 {
-        true => run_on(place, cli, |hwnd, (w, h), settings| {
-            let mut gpu = unsafe { D3d12Renderer::for_window(hwnd, w, h, settings, software)? };
-            if cli.ray_shadows {
-                gpu.set_ray_traced_shadows(true)?;
-            }
-            Ok(gpu)
-        }),
-        false => run_on(place, cli, |hwnd, (w, h), settings| unsafe {
-            GpuRenderer::for_window(hwnd, w, h, settings, GpuOptions { software, debug })
-        }),
-    }
-}
-
-/// The window's whole run on the renderer `make` makes for the window.
-fn run_on<G: WindowCard>(
-    (mut game, cpu, camera, textures, mut session): (Game, Renderer, Camera, Option<SceneFileTextures>, Session),
-    cli: &Cli,
-    make: impl FnOnce(*mut std::ffi::c_void, (usize, usize), RenderSettings) -> Result<G, String>,
-) -> Result<(), String> {
+    let opener = Opener {
+        software: matches!(cli.backend(), Backend::Gpu { software: true }),
+        debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some(),
+        ray_shadows: cli.ray_shadows,
+        fail: Opener::fail_from_env(),
+    };
     // A game made by `lumel export` has its name in the title and no dev
     // tools: no debug keys, recording, screenshots, live reload or stats.
     let shipped = lumel::assets::mounted().map(|pack| pack.meta.name.as_str());
-    let dev = shipped.is_none();
     // The scene's window-size, fullscreen, vsync and antialias; the command line's flags win.
-    let mut seen = WindowOptions::of(&game);
+    let seen = WindowOptions::of(&game);
     let size = if cli.size_given { (cli.width, cli.height) } else { seen.size };
     let window = Window::open(shipped.unwrap_or("lumel"), size.0, size.1)?;
+    let (width, height) = window.size();
+    session.state.size = (width.max(1), height.max(1));
+    let mut settings = cpu.settings;
+    settings.antialias &= game.take_antialias().unwrap_or(true);
+    let mut kind = if cli.d3d12 { Kind::D3d12 } else { seen.renderer };
+    let size = (width.max(1), height.max(1));
+    // SAFETY (both): `window` outlives the renderer: `run_on` drops the renderer before returning.
+    let gpu = match unsafe { opener.for_window(kind, window.hwnd(), size, settings) } {
+        Ok(gpu) => gpu,
+        // A scene's (or --d3d12's) renderer that can't start: Direct3D 11 draws, the property says so.
+        Err(e) if kind != Kind::D3d11 => {
+            eprintln!("warning: {} couldn't start ({e}); drawing with {}", kind.name(), Kind::D3d11.name());
+            kind = Kind::D3d11;
+            say_renderer(&mut game, kind);
+            unsafe { opener.for_window(kind, window.hwnd(), size, settings)? }
+        }
+        Err(e) => return Err(e),
+    };
+    let seen = WindowOptions::of(&game);
+    let start = Start { window, seen, settings, gpu: (gpu, kind, opener) };
+    run_on((game, camera, textures, session), cli, start)
+}
+
+/// The window and its first renderer, as [`run`] opened them.
+struct Start {
+    window: Window,
+    seen: WindowOptions,
+    settings: RenderSettings,
+    gpu: (Box<dyn WindowCard>, Kind, Opener),
+}
+
+/// Puts `kind` in the scene's `renderer`, so a script reads what draws and setting the old one again retries.
+fn say_renderer(game: &mut Game, kind: Kind) {
+    use lumel::control::command::{Ease, SceneValue, Value};
+    let _ = game.set_scene(SceneValue::Renderer, Value::Name(kind.name().into()), 0.0, Ease::Linear);
+}
+
+/// The window's whole run.
+fn run_on(
+    (mut game, camera, textures, mut session): (Game, Camera, Option<SceneFileTextures>, Session),
+    cli: &Cli,
+    Start { window, mut seen, mut settings, gpu: (gpu, kind, opener) }: Start,
+) -> Result<(), String> {
+    // Locals, so the renderer drops before `window` (a parameter) at every return.
+    let (mut gpu, mut kind) = (gpu, kind);
+    // A game made by `lumel export` (a pack is mounted) has no dev tools.
+    let dev = lumel::assets::mounted().is_none();
     window.set_fullscreen(seen.fullscreen);
     let mut vsync = cli.vsync && seen.vsync;
     let (mut width, mut height) = window.size();
-    session.state.size = (width.max(1), height.max(1));
     session.state.dpi = clamp_dpi(window.dpi());
     // Where the mouse is, for a click on a menu.
     let mut mouse_at: Option<[i16; 2]> = None;
     let mut fps_now = 0u32;
     // The UI's glyphs, each baked once for the whole run.
     let mut glyphs = lumel::text::Glyphs::default();
-    let mut settings = cpu.settings;
-    settings.antialias &= game.take_antialias().unwrap_or(true);
-    // `window` outlives `gpu`: both live until this function returns, and `gpu` is declared later, so it drops first.
-    let mut gpu = make(window.hwnd(), (width.max(1), height.max(1)), settings)?;
+    // A switch of renderer waiting for its first frame: when it was asked for, and its times.
+    let mut switching: Option<(i64, Times)> = None;
     // The UI isn't drawn on every renderer yet: said once, and the world is drawn without it.
     let mut said_no_ui = false;
     let mut cpu =
@@ -472,12 +505,22 @@ fn run_on<G: WindowCard>(
         }
 
         // An options screen or a script changed the window: its size comes back as `Resized`.
-        let wanted = WindowOptions::of(&game);
+        let mut wanted = WindowOptions::of(&game);
         if wanted != seen {
             if wanted.size != seen.size {
                 window.set_size(wanted.size.0, wanted.size.1);
             }
             window.set_fullscreen(wanted.fullscreen);
+            // `renderer` changed: the world runs on, only the card's side is made anew (--cpu draws on the processor).
+            if wanted.renderer != seen.renderer && wanted.renderer != kind && cpu.is_none() {
+                let asked = qpc_now();
+                let place = (&mut gpu, &mut kind);
+                if let Some(times) = switch_renderer(place, &window, wanted.renderer, (&opener, &mut game))? {
+                    switching = Some((asked, times));
+                    said_no_ui = false;
+                }
+                wanted.renderer = WindowOptions::of(&game).renderer;
+            }
             (vsync, seen) = (cli.vsync && wanted.vsync, wanted);
         }
         // `--no-aa` wins over a scene's or a menu's `antialias on` too.
@@ -548,6 +591,13 @@ fn run_on<G: WindowCard>(
         report.worked(qpc_ms(input_at, qpc_now()));
         visible = gpu.present(vsync)?;
         waited = false;
+        if let Some((asked, times)) = switching.take().filter(|_| dev) {
+            let (ms, made, over) = (qpc_ms(asked, qpc_now()), times.open_ms, times.hand_over_ms);
+            println!(
+                "renderer {}: first frame {ms:.0} ms after the switch (made {made:.0}, window {over:.0})",
+                kind.name()
+            );
+        }
         if cli.seconds.is_some() {
             // Asking Windows when frames were shown costs processor time; only for the report.
             report.presented(gpu.present_count(), input_at);
@@ -557,7 +607,7 @@ fn run_on<G: WindowCard>(
             // Covered up completely: don't spin while nobody can see it.
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
-        crate::headless::report_debug_messages(&gpu);
+        crate::headless::report_debug_messages(gpu.as_ref());
 
         report.frame();
         if let Some(fps) = title.tick() {
@@ -602,12 +652,13 @@ fn run_on<G: WindowCard>(
     Ok(())
 }
 
-/// The scene's window properties (`window-size`, `fullscreen`, `vsync`) as the window uses them.
+/// The scene's window properties (`window-size`, `fullscreen`, `vsync`, `renderer`) as the window uses them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WindowOptions {
     size: (usize, usize),
     fullscreen: bool,
     vsync: bool,
+    renderer: Kind,
 }
 
 impl WindowOptions {
@@ -618,7 +669,35 @@ impl WindowOptions {
             Value::Numbers([w, h, ..]) => (w.round() as usize, h.round() as usize),
             _ => (1280, 720),
         };
-        WindowOptions { size, fullscreen: on(SceneValue::Fullscreen), vsync: on(SceneValue::Vsync) }
+        let renderer = match game.scene_property(SceneValue::Renderer) {
+            Value::Name(name) => Kind::from_name(&name).unwrap_or(Kind::D3d11),
+            _ => Kind::D3d11,
+        };
+        WindowOptions { size, fullscreen: on(SceneValue::Fullscreen), vsync: on(SceneValue::Vsync), renderer }
+    }
+}
+
+/// Switches the window's renderer to `to` (`card_switch`). On a failure the
+/// old one keeps drawing, the reason is printed, and the scene's `renderer`
+/// says the old one again; only a window left with no renderer is an error.
+fn switch_renderer(
+    (gpu, kind): (&mut Box<dyn WindowCard>, &mut Kind),
+    window: &Window,
+    to: Kind,
+    (opener, game): (&Opener, &mut Game),
+) -> Result<Option<Times>, String> {
+    // SAFETY: the window outlives the renderer (`run_on`).
+    match unsafe { lumel::card_switch::switch(gpu, window.hwnd(), to, opener) } {
+        Ok(times) => {
+            *kind = to;
+            Ok(Some(times))
+        }
+        Err(f) if f.window_lost => Err(format!("switching to {} failed: {}", to.name(), f.why)),
+        Err(f) => {
+            eprintln!("warning: can't switch to {}: {}; {} keeps drawing", to.name(), f.why, kind.name());
+            say_renderer(game, *kind);
+            Ok(None)
+        }
     }
 }
 

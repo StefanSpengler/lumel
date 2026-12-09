@@ -375,7 +375,7 @@ pub fn memory_fields(line: JsonLine) -> JsonLine {
 
 /// The debug layer's messages go to stderr for a person; none is the normal case.
 #[cfg(windows)]
-pub fn report_debug_messages(gpu: &impl Card) {
+pub fn report_debug_messages(gpu: &(impl Card + ?Sized)) {
     for m in gpu.debug_messages() {
         eprintln!("gpu {m}");
     }
