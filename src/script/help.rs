@@ -130,6 +130,12 @@ pub const BUILTIN_HELP: Section = Section {
         ),
         line("camera_names", "camera_names() -> LIST", "every camera's name, in file order", "print(camera_names())"),
         line(
+            "live_camera",
+            "live_camera() -> TEXT",
+            "the name of the camera the player sees through now (nil: the scene has no cameras)",
+            "if live_camera() == \"seat\" then print(\"riding\") end",
+        ),
+        line(
             "get_noise",
             "get_noise(NOISE, PROPERTY) -> VALUE",
             "a property of the scene's noise block NOISE now: amount, frequency and decay are numbers, scale a vec",

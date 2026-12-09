@@ -52,8 +52,11 @@ wait 40
 turn 150 0 10
 wait 20
 expect camera seat yaw -70 70
+expect value yaw "70"
 wait 120
-expect camera seat recenter 1 0.3
+expect log "turning back to the front"
+expect value yaw "0"
+expect no-errors
 # The pair: the cart and the statue framed together as the cart slides.
 use-camera pair
 wait 90

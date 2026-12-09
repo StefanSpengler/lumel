@@ -146,6 +146,7 @@ fn every_camera_problem_names_its_line_kind_and_fix() {
         ("object a\n  shape box\ncamera b\n", 4, "syntax", true),
         ("object a\n  shape box\n  trigger camera nowhere\n", 4, "missing_camera", true),
         ("object a\n  shape box\n  see-through\n", 4, "old_line", true),
+        ("camera a\n  mode orbit\n  recenter 1 0.3\n", 4, "old_line", true),
         (
             "camera a\n  mode orbit\n  collides-with glas\nobject g\n  shape box\n  layer glass\n",
             4,

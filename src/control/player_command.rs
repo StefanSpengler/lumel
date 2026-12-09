@@ -3,6 +3,8 @@
 //! ```text
 //! set player at X Y Z              the eyes go there (a teleport; walking, its feet follow)
 //! set player turn YAW PITCH        faces that way, degrees, as a start line writes it
+//! set player turn YAW PITCH S [EASE] ... turning there over S seconds the short way round
+//!                                  (EASE linear, in, out or in-out); turning it stops the blend
 //! set player velocity X Y Z        the walking body's speed, metres a second (a launch;
 //!                                  upwards it leaves the ground); flying has none
 //! set player mode walk|fly         walks or flies from now on (G in the window)
@@ -11,14 +13,14 @@
 //! add player at|turn|velocity N... adds to them (add player velocity 0 8 0: a jump pad)
 //! ```
 //!
-//! They act at once, never blended: a player is moved by its own step, not
-//! by tweens. The game queues them and the player takes them at the edges
+//! They act at once, never blended (but a turn may take seconds): a player
+//! is moved by its own step, not by tweens. The game queues them and the player takes them at the edges
 //! of its step (`game::player`), so a bind, a UI button, a rule, a touch or
 //! a script's `run` moves it the same way. How the player feels to move
 //! (speeds, jump, size) is the scene's `player-*` properties instead
 //! (`set scene player-jump-height 3`).
 
-use super::command::Wrong;
+use super::command::{Ease, Wrong, MAX_SECONDS};
 use super::walking::Mode;
 
 /// Longest distance a place may be from the origin, in metres (as a start line).
@@ -44,6 +46,12 @@ pub enum PlayerSet {
     Mode(Mode),
     /// Where the player is now (`start here`).
     Here,
+    /// Turning to yaw and pitch (degrees) over `seconds`, the short way round.
+    TurnOver {
+        turn: [f32; 2],
+        seconds: f32,
+        ease: Ease,
+    },
 }
 
 impl PlayerValue {
@@ -62,7 +70,7 @@ impl PlayerValue {
     pub fn form(self) -> &'static str {
         [
             "set player at X Y Z",
-            "set player turn YAW PITCH",
+            "set player turn YAW PITCH [SECONDS [EASE]]",
             "set player velocity X Y Z",
             "set player mode walk|fly",
             "set player start X Y Z YAW PITCH, or set player start here",
@@ -86,7 +94,9 @@ fn numbers(p: PlayerValue, words: &[&str], ranged: bool) -> Result<[f32; 5], Wro
     for (i, (slot, w)) in v.iter_mut().zip(words).enumerate() {
         let n = w.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(usage)?;
         let (most, unit) = match (p, i) {
-            (PlayerValue::Turn, 1) | (PlayerValue::Start, 4) => (85.0, "degrees"),
+            // As far as the player can look (MAX_PITCH, about 85.94), so player_turn()'s pitch reads back.
+            (PlayerValue::Turn, 1) => (super::MAX_PITCH.to_degrees(), "degrees"),
+            (PlayerValue::Start, 4) => (85.0, "degrees"),
             (PlayerValue::Turn, _) | (PlayerValue::Start, 3) => (36000.0, "degrees"),
             (PlayerValue::Velocity, _) => (MAX_SPEED, "metres a second"),
             _ => (MAX_DISTANCE, "metres"),
@@ -122,6 +132,18 @@ pub(super) fn read(keyword: &str, args: &[&str]) -> Result<(PlayerValue, PlayerS
         (PlayerValue::Mode, [m]) => Mode::from_name(m).map(|m| (p, PlayerSet::Mode(m))).ok_or_else(usage),
         (PlayerValue::Start, [here]) if here.eq_ignore_ascii_case("here") => Ok((p, PlayerSet::Here)),
         (PlayerValue::Start, w) if w.len() == 5 => Ok((p, PlayerSet::Numbers(numbers(p, w, true)?))),
+        (PlayerValue::Turn, [yaw, pitch, s, ease @ ..]) if ease.len() <= 1 => {
+            let n = numbers(p, &[yaw, pitch], true)?;
+            let seconds = s.parse::<f32>().ok().filter(|s| (0.0..=MAX_SECONDS).contains(s)).ok_or_else(|| {
+                wrong("out_of_range", format!("'{s}' is not a blend time"), format!("use 0 to {MAX_SECONDS} seconds"))
+            })?;
+            let ease = match ease {
+                [e] => Ease::from_name(e)
+                    .ok_or_else(|| wrong("syntax", format!("'{e}' is not an ease"), "use linear, in, out or in-out"))?,
+                _ => Ease::Linear,
+            };
+            Ok((p, PlayerSet::TurnOver { turn: [n[0], n[1]], seconds, ease }))
+        }
         (PlayerValue::At | PlayerValue::Turn | PlayerValue::Velocity, w) if w.len() == p.count() => {
             Ok((p, PlayerSet::Numbers(numbers(p, w, true)?)))
         }
@@ -134,6 +156,10 @@ pub(super) fn text(p: PlayerValue, value: &PlayerSet) -> String {
     match value {
         PlayerSet::Mode(m) => format!("{} {}", p.name(), m.name()),
         PlayerSet::Here => format!("{} here", p.name()),
+        PlayerSet::TurnOver { turn, seconds, ease } => {
+            let ease = if *ease == Ease::Linear { String::new() } else { format!(" {}", ease.name()) };
+            format!("{} {} {} {seconds}{ease}", p.name(), turn[0], turn[1])
+        }
         PlayerSet::Numbers(n) => {
             let count = if p == PlayerValue::Start { 5 } else { p.count() };
             let words: Vec<String> = n[..count].iter().map(|v| format!("{v}")).collect();
@@ -158,6 +184,8 @@ mod tests {
             "set player start here",
             "add player at 0 0 -2",
             "add player turn 45 0",
+            "set player turn 0 -10 0.5",
+            "set player turn 180 0 1.5 in-out",
             "add player velocity 0 8 0",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
@@ -173,6 +201,9 @@ mod tests {
             ("set player at 1 2", "syntax"),
             ("set player at 1 2 x", "syntax"),
             ("set player turn 0 90", "out_of_range"),
+            ("set player turn 0 0 -1", "out_of_range"),
+            ("set player turn 0 0 1 bouncy", "syntax"),
+            ("add player turn 0 0 1", "syntax"),
             ("set player velocity 0 5000 0", "out_of_range"),
             ("set player mode swim", "syntax"),
             ("set player start there", "syntax"),

@@ -36,7 +36,6 @@ pub enum RigValue {
     SoftZone,
     LookOffset,
     Yaw,
-    Recenter,
     BlendExp,
     BlendSpace,
     FovScale,
@@ -145,19 +144,10 @@ const INFO: [Info; RigValue::ALL.len()] = [
         form: "yaw [START] MIN MAX",
         meaning: "the lowest and highest yaw the player can turn to, degrees, -180 to 180, MIN at most MAX \
                   (default -180 180: anywhere); relative to the target's heading with turn-with on, else to the \
-                  world (0 looks down -Z); START is set on going live and is where recenter turns back to; set \
+                  world (0 looks down -Z); START is set on going live; set \
                   camera takes MIN MAX",
         example: "yaw 0 -60 60",
         also: &["yaw-limits", "yaw-range", "horizontal-limits", "clamp-yaw"],
-    },
-    Info {
-        name: "recenter",
-        shape: n(2, 0.0, 60.0),
-        form: "recenter WAIT HALF-LIFE",
-        meaning: "once the player hasn't turned for WAIT seconds, the yaw turns back to the yaw line's START (or \
-                  0), closing half the gap every HALF-LIFE seconds (0: at once), 0 to 60 each (default 0 0: off)",
-        example: "recenter 1.5 0.4",
-        also: &["recentre", "recentering", "auto-center", "auto-centre"],
     },
     Info {
         name: "blend-exp",
@@ -365,7 +355,7 @@ const INFO: [Info; RigValue::ALL.len()] = [
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 31] = [
+    pub const ALL: [RigValue; 30] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -374,7 +364,6 @@ impl RigValue {
         RigValue::SoftZone,
         RigValue::LookOffset,
         RigValue::Yaw,
-        RigValue::Recenter,
         RigValue::BlendExp,
         RigValue::BlendSpace,
         RigValue::FovScale,
@@ -443,7 +432,7 @@ impl RigValue {
             // First person looks from its own look point: there is nothing to place on the picture.
             Screen | DeadZone | SoftZone | LookOffset => mode != CameraMode::FirstPerson,
             // A fixed camera looks where its file says: the player doesn't turn it.
-            Yaw | Recenter => mode.follows_turns(),
+            Yaw => mode.follows_turns(),
             // Only a fixed camera stands somewhere a path can replace.
             Path | PathAt | PathFollow | PathSpeed => mode == CameraMode::Fixed,
             // First person looks from the eyes: nothing to frame.
@@ -507,7 +496,6 @@ impl RigValue {
             SoftZone => Value::numbers(&t.soft_zone),
             LookOffset => v3(t.look_offset),
             Yaw => Value::numbers(&[degrees(t.yaw[0]), degrees(t.yaw[1])]),
-            Recenter => Value::numbers(&t.recenter),
             BlendExp => num(t.blend_exp),
             BlendSpace => Value::Name(t.blend_space.name().into()),
             FovScale => num(t.fov_scale),
@@ -575,7 +563,6 @@ impl RigValue {
                     }
                 }
                 Yaw => {}
-                Recenter => t.recenter = two,
                 BlendExp => t.blend_exp = v[0],
                 BlendSpace => {}
                 FovScale => t.fov_scale = v[0],

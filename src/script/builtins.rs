@@ -195,7 +195,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 66] = [
+pub const BUILTINS: [Builtin; 67] = [
     Builtin {
         name: "print",
         params: "*",
@@ -273,6 +273,12 @@ pub const BUILTINS: [Builtin; 66] = [
         params: "",
         ret: Type::List,
         run: |c, _| Ok(Value::list(c.host.camera_names().iter().map(|n| Value::text(n)).collect())),
+    },
+    Builtin {
+        name: "live_camera",
+        params: "",
+        ret: Type::Any,
+        run: |c, _| Ok(c.host.live_camera().map_or(Value::Nil, |n| Value::text(&n))),
     },
     Builtin {
         name: "get_noise",

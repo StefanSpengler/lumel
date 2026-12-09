@@ -115,6 +115,9 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
         game.begin(player);
     }
     game.bind_step(input, false);
+    if !player.paused {
+        game.note_idle(input);
+    }
     // Without a UI (`ui::advance` takes them first when there is one), UI actions do nothing.
     game.take_ui_actions();
     game.drive_player(player);
@@ -184,6 +187,7 @@ impl Game {
         let time = player.time();
         let feet = if player.mode == Mode::Walk { player.feel.eye_height } else { 0.0 };
         self.player_at = player.camera.position - crate::math::Vec3::new(0.0, feet, 0.0);
+        self.player_turn = [player.camera.yaw, player.camera.pitch];
         // Rules (`rules.rs`): start, timers and tweens come first.
         let ride = self.rider(player);
         self.refill_scripts();

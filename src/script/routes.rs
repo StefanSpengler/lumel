@@ -1,6 +1,7 @@
 //! The built-ins that ask the scene's walk map (`walkmap` lines; `nav`
-//! answers): `route`, `reachable` and `closest_walkable`, and `player_at`
-//! (where the player is, a place to route to). [`ROUTES`] is
+//! answers): `route`, `reachable` and `closest_walkable`, and the player's
+//! own: `player_at` (where it is, a place to route to), `player_turn` (which
+//! way it faces) and `idle_time` (how long it has neither moved nor turned). [`ROUTES`] is
 //! their table, after `world::WORLD` in `builtins::all`; the game answers
 //! through [`Host::walkmap`](super::host::Host::walkmap). Points are on the
 //! ground (a column's centre on its floor); a walker's centre may be given
@@ -34,6 +35,10 @@ pub enum WalkQuestion {
     },
     /// Where the player is (works without a walk map).
     Player,
+    /// Which way the player faces: yaw and pitch, degrees.
+    Turn,
+    /// Seconds since the player last moved or turned.
+    Idle,
 }
 
 /// The walk map's answer.
@@ -43,6 +48,7 @@ pub enum WalkAnswer {
     Reachable(bool),
     Closest(Option<[f64; 3]>),
     Player([f64; 3]),
+    Seconds(f64),
 }
 
 fn vec(f: &str, a: &[Value], i: usize) -> Result<[f64; 3], String> {
@@ -80,7 +86,7 @@ fn ask(c: &mut Ctx, f: &str, q: WalkQuestion) -> Result<WalkAnswer, String> {
 }
 
 /// The walk map built-ins, in help order.
-pub const ROUTES: [Builtin; 4] = [
+pub const ROUTES: [Builtin; 6] = [
     Builtin {
         name: "route",
         params: "vvm?",
@@ -129,6 +135,24 @@ pub const ROUTES: [Builtin; 4] = [
             _ => Err("player_at: the world answered another question".into()),
         },
     },
+    Builtin {
+        name: "player_turn",
+        params: "",
+        ret: Type::Vec,
+        run: |c, _| match ask(c, "player_turn", WalkQuestion::Turn)? {
+            WalkAnswer::Player(p) => Ok(Value::Vec(p)),
+            _ => Err("player_turn: the world answered another question".into()),
+        },
+    },
+    Builtin {
+        name: "idle_time",
+        params: "",
+        ret: Type::Number,
+        run: |c, _| match ask(c, "idle_time", WalkQuestion::Idle)? {
+            WalkAnswer::Seconds(s) => Ok(Value::Num(s)),
+            _ => Err("idle_time: the world answered another question".into()),
+        },
+    },
 ];
 
 pub const HELP: crate::help::Section = crate::help::Section {
@@ -158,6 +182,18 @@ pub const HELP: crate::help::Section = crate::help::Section {
             "player_at() -> VEC",
             "where the player's feet are this step (flying: its eyes), a point to route to; works without a walk map",
             "local way = route(self.at, player_at())",
+        ),
+        crate::help::line(
+            "player_turn",
+            "player_turn() -> VEC",
+            "which way the player faces this step: vec(yaw, pitch, 0), degrees (yaw -180 to 180, 0 looks down -Z)",
+            "run(\"set player turn 0 \" .. player_turn().y .. \" 0.5 out\")",
+        ),
+        crate::help::line(
+            "idle_time",
+            "idle_time() -> NUMBER",
+            "seconds since the player last held a move or turned the view, in whole steps",
+            "if idle_time() > 1 then print(\"resting\") end",
         ),
     ],
 };

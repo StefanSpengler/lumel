@@ -154,6 +154,8 @@
 //! - `camera-motion.scene`: the camera building blocks on a fast cart
 //!   (per-axis smoothing, lead, lag-max, rotation lag, and the blocks each
 //!   round adds); `camera-motion-run.txt` sets and expects them (pinned).
+//!   With `scripts/recenter.script`: turning the view back after a rest,
+//!   built by the game from `idle_time()`, `player_turn()` and a timed turn.
 //! - `camera-paths.scene`: cameras riding paths (a rail level with a cart,
 //!   a rolling crane move); `camera-paths-run.txt` (pinned).
 //! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that

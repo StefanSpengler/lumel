@@ -416,6 +416,10 @@ pub trait Host {
     fn camera_names(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// The live camera's name (`live_camera()`; `None`: no cameras).
+    fn live_camera(&mut self) -> Option<String> {
+        None
+    }
     /// Every noise block's name, in file order (`noise_names()`).
     fn noise_names(&mut self) -> Vec<String> {
         Vec::new()

@@ -590,6 +590,12 @@ pub struct Game {
     player_asks: Vec<crate::control::command::Command>,
     /// One of them moved the player somewhere else in this step (a teleport, not motion).
     player_sent: bool,
+    /// A `set player turn` over seconds under way (`player.rs`).
+    turn_blend: Option<player::TurnBlend>,
+    /// Steps since the player last moved or turned (`idle_time()` in scripts).
+    idle_steps: u32,
+    /// The player's yaw and pitch when this step began, radians (`player_turn()` in scripts).
+    player_turn: [f32; 2],
     /// The player went back to the start ("killed", "fell"): `respawned` goes out at the next rules.
     respawned: Option<&'static str>,
     /// The player has had this scene's feel: a new eye height from now on keeps the feet.
@@ -782,6 +788,9 @@ impl Game {
             scene_props: scene_props::SceneProps::default(),
             player_asks: Vec::new(),
             player_sent: false,
+            turn_blend: None,
+            idle_steps: 0,
+            player_turn: [0.0; 2],
             respawned: None,
             feel_given: false,
             keys_chosen: Vec::new(),

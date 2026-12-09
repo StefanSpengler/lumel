@@ -255,6 +255,9 @@ impl Host for World<'_> {
     fn camera_names(&mut self) -> Vec<String> {
         self.game.cameras().map_or_else(Vec::new, |c| c.setup.rigs.iter().map(|r| r.name.clone()).collect())
     }
+    fn live_camera(&mut self) -> Option<String> {
+        self.game.cameras().map(|c| c.live().name.clone())
+    }
     fn noise_names(&mut self) -> Vec<String> {
         self.game.noise_names()
     }
@@ -500,6 +503,11 @@ impl Host for World<'_> {
             WalkQuestion::Reachable { from, to } => WalkAnswer::Reachable(self.game.reachable(v(*from), v(*to))?),
             WalkQuestion::Closest { point } => WalkAnswer::Closest(self.game.closest_walkable(v(*point))?.map(w)),
             WalkQuestion::Player => WalkAnswer::Player(w(self.game.player_at)),
+            WalkQuestion::Turn => {
+                let [yaw, pitch] = self.game.player_turn();
+                WalkAnswer::Player([wide(yaw), wide(pitch), 0.0])
+            }
+            WalkQuestion::Idle => WalkAnswer::Seconds(wide(self.game.idle_time())),
         })
     }
 }

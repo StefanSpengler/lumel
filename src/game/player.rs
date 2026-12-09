@@ -14,11 +14,15 @@
 //! player moves, those from rules, touches and scripts at the end of the
 //! world's step (after a kill, so a checkpoint set by the killing touch
 //! counts from the next one). A teleport makes cameras cut, and `play`'s
-//! motion check skips it, as for a kill.
+//! motion check skips it, as for a kill. A turn over seconds ([`TurnBlend`])
+//! moves the view a step at a time before the player moves, and lets go the
+//! moment anything else turns it. The game also counts how long the player
+//! has neither moved nor turned (`idle_time()`), so a game builds a
+//! turn-back-after-a-rest from blocks (`scenes/scripts/recenter.script`).
 
 use super::Game;
 use crate::camera::Camera;
-use crate::control::command::{Command, PlayerSet, PlayerValue, SceneValue, Value};
+use crate::control::command::{Command, Ease, PlayerSet, PlayerValue, SceneValue, Value};
 use crate::control::walk::WalkSettings;
 use crate::control::{Mode, Player, MAX_PITCH};
 use crate::math::Vec3;
@@ -79,7 +83,68 @@ fn radians(degrees: f32) -> f32 {
     (degrees as f64).to_radians() as f32
 }
 
+/// A `set player turn YAW PITCH SECONDS [EASE]` under way: from where the
+/// player faced to where it was asked to, the short way round, one step at a
+/// time. The player turning it any other way (keys, mouse, a command) ends it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TurnBlend {
+    from: [f32; 2],
+    to: [f32; 2],
+    steps: u32,
+    done: u32,
+    ease: Ease,
+    /// The yaw and pitch it left the player with last step.
+    left: [f32; 2],
+}
+
+impl TurnBlend {
+    /// What it turns from and to, and what it left, turned by `yaw` with a
+    /// platform the player rides (`attach.rs`), so riding doesn't end it.
+    pub(super) fn carry(&mut self, yaw: f32) {
+        for y in [&mut self.from[0], &mut self.to[0], &mut self.left[0]] {
+            *y += yaw;
+        }
+    }
+}
+
 impl Game {
+    /// Counts the steps the player has neither moved nor turned (`idle_time()`).
+    pub(super) fn note_idle(&mut self, input: &crate::control::Input) {
+        let busy = input.held_keys().next().is_some() || input.turn != [0, 0];
+        self.idle_steps = if busy { 0 } else { self.idle_steps.saturating_add(1) };
+    }
+
+    /// Seconds the player has neither moved nor turned, counted in whole steps.
+    pub fn idle_time(&self) -> f32 {
+        self.idle_steps as f32 * crate::control::STEP
+    }
+
+    /// The player's yaw (-180 to 180) and pitch in this step, degrees.
+    pub fn player_turn(&self) -> [f32; 2] {
+        let yaw = super::view::short_turn(0.0, self.player_turn[0]);
+        [yaw.to_degrees(), self.player_turn[1].to_degrees()]
+    }
+
+    /// One step of the turn blend, if one is under way and the player hasn't turned since.
+    fn step_turn_blend(&mut self, player: &mut Player) {
+        if player.paused {
+            return; // it waits with the world's clock
+        }
+        let Some(mut b) = self.turn_blend.take() else { return };
+        let c = &mut player.camera;
+        if [c.yaw, c.pitch] != b.left {
+            return;
+        }
+        b.done += 1;
+        let t = b.ease.apply(b.done as f32 / b.steps as f32);
+        c.yaw = b.from[0] + super::view::short_turn(b.from[0], b.to[0]) * t;
+        c.pitch = b.from[1] + (b.to[1] - b.from[1]) * t;
+        b.left = [c.yaw, c.pitch];
+        if b.done < b.steps {
+            self.turn_blend = Some(b);
+        }
+    }
+
     /// Before the player moves in a step: hands it the scene's `player-*`
     /// numbers (a walking body whose eye height changed keeps its feet; the
     /// first time, the eyes stay at the start line, as a respawn puts them),
@@ -98,6 +163,7 @@ impl Game {
         }
         self.feel_given = true;
         self.answer_player(player);
+        self.step_turn_blend(player);
     }
 
     /// Does the `set player` and `add player` commands asked for, in order
@@ -117,6 +183,19 @@ impl Game {
                 }
                 PlayerSet::Here => {
                     self.start = player.camera;
+                    continue;
+                }
+                PlayerSet::TurnOver { turn, seconds, ease } => {
+                    let [lo, hi] = player.pitch_limits;
+                    let to = [radians(turn[0]), radians(turn[1]).clamp(lo.max(-MAX_PITCH), hi.min(MAX_PITCH))];
+                    let c = &mut player.camera;
+                    let from = [c.yaw, c.pitch];
+                    let steps = (seconds * crate::control::STEPS_PER_SECOND as f32).round() as u32;
+                    self.turn_blend = None;
+                    match steps {
+                        0 => (c.yaw, c.pitch) = (to[0], to[1]),
+                        _ => self.turn_blend = Some(TurnBlend { from, to, steps, done: 0, ease, left: from }),
+                    }
                     continue;
                 }
             };

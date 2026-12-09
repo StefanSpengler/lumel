@@ -1,4 +1,4 @@
-//! Tests for how the player turns a camera: yaw limits and recentring,
+//! Tests for how the player turns a camera: yaw limits, timed turns,
 //! and how switches between cameras move (blend curves and spaces).
 
 use super::camera_motion_tests::{run_with, scene_text, start};
@@ -96,21 +96,54 @@ fn the_mouse_starts_at_its_line_commands_change_it_and_zooming_slows_it() {
 }
 
 #[test]
-fn recenter_turns_back_after_the_wait_and_never_while_turning() {
-    let (mut game, mut player) =
-        start(&scene_text("  mode orbit\n  collide 0\n  yaw 10 -180 180\n  recenter 0.5 0.1\n"));
-    run_with(&mut game, &mut player, 1, &turning(40.0));
-    let turned = player.camera.yaw;
-    assert!((turned - 50f32.to_radians()).abs() < 1e-5);
-    run_with(&mut game, &mut player, 25, &Input::default());
-    assert_eq!(player.camera.yaw, turned, "waits half a second first");
-    run_with(&mut game, &mut player, 6, &Input::default());
-    assert!(player.camera.yaw < turned, "then turns back");
-    // Turning again restarts the wait.
-    run_with(&mut game, &mut player, 1, &turning(5.0));
-    let again = player.camera.yaw;
+fn a_timed_turn_goes_the_short_way_and_a_turn_of_the_players_stops_it() {
+    use crate::control::command::Command;
+    let (mut game, mut player) = start(&scene_text("  mode orbit\n  collide 0\n"));
+    run_with(&mut game, &mut player, 1, &turning(170.0));
+    assert_eq!(game.idle_time(), 0.0, "it just turned");
+    run_with(&mut game, &mut player, 30, &Input::default());
+    assert!((game.idle_time() - 0.5).abs() < 1e-6, "idle since the turn: {}", game.idle_time());
+    assert!((game.player_turn()[0] - 170.0).abs() < 1e-3);
+    // 170 to -170 is 20 degrees across the back, not 340 round the front.
+    game.run(&Command::parse_line("set player turn -170 0 0.5 in-out").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 15, &Input::default());
+    let half = player.camera.yaw.to_degrees();
+    assert!((half.abs() - 180.0).abs() < 0.5, "half way, at the back: {half}");
+    run_with(&mut game, &mut player, 15, &Input::default());
+    assert!((player.camera.yaw.to_degrees() - 190.0).abs() < 1e-3, "there: {}", player.camera.yaw.to_degrees());
+    // A turn of the player's own ends a blend under way.
+    game.run(&Command::parse_line("set player turn 0 0 1").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 10, &Input::default());
+    run_with(&mut game, &mut player, 1, &turning(1.0));
+    let mine = player.camera.yaw;
     run_with(&mut game, &mut player, 20, &Input::default());
-    assert_eq!(player.camera.yaw, again, "the wait starts again after a turn");
-    run_with(&mut game, &mut player, 120, &Input::default());
-    assert!((player.camera.yaw - 10f32.to_radians()).abs() < 1e-3, "back at START: {}", player.camera.yaw);
+    assert_eq!(player.camera.yaw, mine, "the blend let go");
+    assert!(game.idle_time() < 0.5, "and the rest started again");
+}
+
+#[test]
+fn a_timed_turn_tilts_within_the_pitch_limits_and_waits_out_a_pause() {
+    use crate::control::command::Command;
+    use crate::control::Toggle;
+    let (mut game, mut player) = start(&scene_text("  mode orbit\n  collide 0\n  pitch -10 -30 30\n"));
+    run_with(&mut game, &mut player, 1, &Input::default());
+    // Under half a step's time: done at once.
+    game.run(&Command::parse_line("set player turn 90 20 0.001").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 1, &Input::default());
+    assert!(
+        (player.camera.yaw.to_degrees() - 90.0).abs() < 1e-3 && (player.camera.pitch.to_degrees() - 20.0).abs() < 1e-3
+    );
+    // Past the camera's pitch limit: it stops at 30.
+    game.run(&Command::parse_line("set player turn 90 -85.9 0.5 out").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 30, &Input::default());
+    assert!((player.camera.pitch.to_degrees() + 30.0).abs() < 1e-3, "{}", player.camera.pitch.to_degrees());
+    // Paused (P), neither the turn nor the rest goes on.
+    game.run(&Command::parse_line("set player turn 0 0 1").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 1, &Input::default().press(Toggle::Pause));
+    let (held, idle) = (player.camera.yaw, game.idle_time());
+    run_with(&mut game, &mut player, 20, &Input::default());
+    assert_eq!((player.camera.yaw, game.idle_time()), (held, idle), "both wait");
+    run_with(&mut game, &mut player, 1, &Input::default().press(Toggle::Pause));
+    run_with(&mut game, &mut player, 70, &Input::default());
+    assert!(player.camera.yaw.abs() < 1e-4, "then it carries on to 0: {}", player.camera.yaw.to_degrees());
 }

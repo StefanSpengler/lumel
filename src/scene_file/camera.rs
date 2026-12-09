@@ -331,6 +331,13 @@ fn wrong(keyword: &str) -> Bad {
 
 /// A line inside a camera block: its lowercase keyword and the words after it.
 pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Bad> {
+    // A line that is gone says what replaced it.
+    if ["recenter", "recentre", "recentering", "auto-center", "auto-centre"].contains(&keyword) {
+        let what = "recenter is no longer a camera line: a game turns the view back itself";
+        let fix = "add the scene line 'script scripts/recenter.script' (it waits for idle_time(), then runs \
+                   set player turn YAW PITCH SECONDS EASE); see scenes/camera-motion.scene";
+        return Err(bad("old_line", what, fix));
+    }
     let one = || match args {
         [n] => number(n),
         _ => Err(wrong(keyword)),

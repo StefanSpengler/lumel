@@ -1,0 +1,25 @@
+-- Turns the view back to the front once the player has let go of the
+-- mouse and the keys for a while, only through the camera named below.
+-- Built from blocks: idle_time() says how long the player has rested,
+-- player_turn() which way it faces, and set player turn with seconds and
+-- an ease turns it there smoothly (turning again stops it at once).
+-- Attach it to the scene (script scripts/recenter.script) and edit these:
+
+local camera = "seat"
+local wait = 1
+local seconds = 0.6
+local front = 0
+
+local sent = false
+
+function on_step()
+  local turn = player_turn()
+  set_value("yaw", round(turn.x))
+  if idle_time() < wait then
+    sent = false
+  elseif not sent and live_camera() == camera and abs(turn.x - front) > 0.5 then
+    sent = true
+    print("turning back to the front")
+    run("set player turn " .. front .. " " .. turn.y .. " " .. seconds .. " out")
+  end
+end

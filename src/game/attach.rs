@@ -448,6 +448,10 @@ impl Game {
         player.camera.position = to.at + apply(&to.turn, local);
         let yaw = (now.rotation.y - was.rotation.y) + (now.spin.y - was.spin.y) * time;
         player.camera.yaw += yaw;
+        // A timed turn under way rides along: the platform's turn is not the player's.
+        if let Some(b) = self.turn_blend.as_mut() {
+            b.carry(yaw);
+        }
     }
 }
 

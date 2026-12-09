@@ -37,10 +37,8 @@ pub struct Tuning {
     /// The lowest and highest yaw the player can turn to (radians; relative to
     /// the target's heading with turn-with); the full circle limits nothing.
     pub yaw: [f32; 2],
-    /// The yaw it sets on going live and recentres to, if any.
+    /// The yaw it sets on going live, if any.
     pub yaw_start: Option<f32>,
-    /// Seconds without turning before the yaw recentres, and its half-life (0 0: never).
-    pub recenter: [f32; 2],
     /// The power of an `in`, `out` or `in-out` blend into this camera.
     pub blend_exp: f32,
     /// What a blend into this camera moves through.
@@ -147,8 +145,6 @@ impl Default for Tuning {
             yaw: [radians(-180.0), radians(180.0)],
             // No start: the yaw stays where the player had it.
             yaw_start: None,
-            // Off: the view stays where the player left it.
-            recenter: [0.0; 2],
             // Quadratic, the usual ease in and out.
             blend_exp: 2.0,
             // Swinging around the pivots: what blends always did (into a room through its door).

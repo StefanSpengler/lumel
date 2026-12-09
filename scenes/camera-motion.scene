@@ -15,7 +15,8 @@
 # The mouse turns a little slower up and down than across, and on chase
 # slower still while a run narrows its fov (fov-scale).
 # seat: rides behind the cart; the player looks at most 70 degrees either
-# way, and a second after letting go the view turns back to the front.
+# way, and a second after letting go the view turns back to the front (no
+# camera line does that: scripts/recenter.script builds it from blocks).
 # pair: keeps the cart and the statue in the picture together, moving in
 # and out between 6 and 14 m and widening the fov past that, never leaving
 # the yard's box (confine).
@@ -29,6 +30,7 @@ mouse 0.25 0.2
 blend 0.6
 blend * watch 1 linear
 blend * seat 0.8 out
+script scripts/recenter.script
 
 noise hit
   drives camera chase rotate
@@ -81,7 +83,6 @@ camera seat
   turn-with on
   distance 3.5
   yaw 0 -70 70
-  recenter 1 0.3
   blend-exp 3
   blend-space cylinder
 
