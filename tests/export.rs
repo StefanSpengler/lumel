@@ -110,8 +110,10 @@ fn a_damaged_game_says_so_and_never_panics() {
         ("a changed index byte", flipped(whole.len() - 60), "damaged"),
         ("a changed script byte", flipped(at + script.len() / 2), "hub.script in the game's data is damaged"),
     ];
-    for (what, bytes, says) in cases {
-        let path = dir.path("broken.exe");
+    // Each damaged copy gets its own file: Windows (and virus scanners) can keep an exe that just ran
+    // locked for a moment, so writing the next copy over it fails with "used by another process".
+    for (n, (what, bytes, says)) in cases.into_iter().enumerate() {
+        let path = dir.path(&format!("broken-{n}.exe"));
         std::fs::write(&path, bytes).unwrap();
         let out = play_exported(&path, "scenes/hub-run.txt", &dir);
         let err = text(&out.stderr);
