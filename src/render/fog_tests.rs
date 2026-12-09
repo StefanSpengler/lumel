@@ -190,6 +190,8 @@ fn slices_are_fine_near_and_end_at_the_reach() {
 fn no_light_or_an_orthographic_camera_builds_nothing() {
     let mut v = FogVolume::default();
     let lights = || FogLights { sun: None, lamps: None, sky: Vec3::ZERO };
+    let none = Environment { fog_density: 0.0, ..lit_env() };
+    assert!(!v.build(&none, &camera(), (64, 36), lights(), 1), "fog-light on a fog of density 0");
     assert!(!v.build(&Environment::default(), &camera(), (64, 36), lights(), 1));
     let flat = Camera { projection: crate::camera::Projection::Orthographic, ..camera() };
     assert!(!v.build(&lit_env(), &flat, (64, 36), lights(), 1));

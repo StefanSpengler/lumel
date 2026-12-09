@@ -600,6 +600,8 @@ impl GpuRenderer {
         // 2a. The fog's light volume, lit by the zones just drawn and the lamps (`fog.rs`).
         if constants::fog_volume_on(&scene.env, camera, view) {
             self.build_fog(&scene.env, (w as usize, h as usize))?;
+        } else {
+            self.drop_fog_unless(&scene.env);
         }
         // 2b. The depth prepass and the sun's shadow mask (`shadow_mask.rs`).
         if prepass {

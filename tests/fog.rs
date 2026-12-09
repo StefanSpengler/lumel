@@ -112,6 +112,36 @@ fn fog_noise_makes_the_fog_uneven_without_fog_light_and_the_cards_agree() {
 }
 
 #[test]
+fn the_cards_hold_the_volume_only_while_drawn_and_only_as_big_as_the_picture_needs() {
+    let s = RenderSettings { shadows: true, antialias: false, threads: 4, view: View::Lit, boxes: false };
+    let world = |fog: &str| ground(&format!("fog-quality high\nfog-distance 40\n{fog}"));
+    let (lit, unlit, empty) =
+        (world("fog-density 0.05\nfog-light 1"), world("fog-density 0.05"), world("fog-density 0\nfog-light 1"));
+    let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.0, -10.0));
+    // High: 8-pixel columns, 96 slices (97 texels a column).
+    let texels = |w: usize, h: usize| w.div_ceil(8) * h.div_ceil(8) * 97;
+    let mut d11 = GpuRenderer::headless(640, 360, s, GpuOptions { software: false, debug: false }).unwrap();
+    let mut d12 = D3d12Renderer::headless(640, 360, s, false).ok();
+    let has12 = d12.is_some();
+    let expect = |n: usize| (n, has12.then_some(n));
+    let mut draw = |scene: &Scene, (w, h): (usize, usize)| {
+        d11.resize(w, h).unwrap();
+        d11.render(scene, &camera, 1.0).unwrap();
+        let held12 = d12.as_mut().map(|d| {
+            d.resize(w, h).unwrap();
+            d.render(scene, &camera, 1.0).unwrap();
+            d.fog_held()
+        });
+        (d11.fog_held(), held12)
+    };
+    assert_eq!(draw(&lit, (640, 360)), expect(texels(640, 360)), "lit fog: the picture's grid");
+    assert_eq!(draw(&lit, (160, 90)), expect(texels(160, 90)), "a much smaller picture gives memory back");
+    assert_eq!(draw(&unlit, (160, 90)), expect(0), "fog-light off: nothing held");
+    assert_eq!(draw(&lit, (160, 90)), expect(texels(160, 90)), "and on again");
+    assert_eq!(draw(&empty, (160, 90)), expect(0), "fog-light on a fog of density 0: nothing built or held");
+}
+
+#[test]
 fn lit_fog_hides_everything_behind_one_colour_up_down_near_and_past_its_reach() {
     // Two grey walls in a thick lit fog that hides them all but entirely: on
     // the left 30 m away (inside the volume's 64 m reach), on the right 100 m

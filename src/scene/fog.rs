@@ -92,7 +92,6 @@ impl Fog {
     /// volume carries it, out to the reach; unlit it only sets what the fog
     /// lets through and hides things in the haze).
     pub fn volume(&self, density: f32) -> bool {
-        let _ = density;
-        self.distance > 0.0 && (self.lit() || self.noise > 0.0)
+        density > 0.0 && self.distance > 0.0 && (self.lit() || self.noise > 0.0)
     }
 }

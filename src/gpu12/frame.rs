@@ -320,13 +320,18 @@ impl D3d12Renderer {
         if fog {
             self.declare(passes::FOG, sun_drawn, masked);
             let grid = crate::render::fog_volume::grid(&scene.env, (w as usize, h as usize));
+            let whole = crate::render::fog_volume::grid(&scene.env, (self.width(), self.height()));
+            let whole = whole.0 * whole.1 * (whole.2 + 1);
             let constants = super::fog::FogConstants {
                 frame: frame_at,
                 sun: self.sun.as_ref().filter(|_| sun_drawn).map(|s| s.constants),
                 spots: self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()).map(|s| s.constants),
             };
             let into = (&mut self.frames, &mut self.descriptors, &mut self.binds);
-            self.fog.build(&self.device, into, &self.pipes.root, (grid.0, grid.1, grid.2), constants)?;
+            self.fog.build(&self.device, into, &self.pipes.root, ((grid.0, grid.1, grid.2), whole), constants)?;
+        } else if !scene.env.fog.volume(scene.env.fog_density) {
+            // No volume for this fog: its buffers go back (`fog.rs`).
+            self.fog.release(&mut self.frames, &mut self.descriptors);
         }
         if prepass {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;

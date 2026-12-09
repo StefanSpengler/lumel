@@ -4,8 +4,10 @@
 //! read at t74), built per pane after the sun's zones (drawn for it even
 //! when the sun's shadow is traced: the volume reads the maps) and before
 //! the lit pass. Its two buffers keep their own states: readable by every
-//! shader, storage only while a pass writes them. A bigger grid makes them
-//! again; the old pair is retired until the card is done with it.
+//! shader, storage only while a pass writes them. They hold the whole
+//! picture's grid: a resize or another quality makes them again, smaller
+//! as well as bigger, and a frame whose fog needs no volume lets them go;
+//! the old pair is retired until the card is done with it.
 
 use super::descriptors::{Binds, Descriptors};
 use super::frames::Frames;
@@ -61,7 +63,7 @@ impl Fog {
         device: &Device,
         (frames, d, binds): (&mut Frames, &mut Descriptors, &mut Binds),
         root: &RootSignature,
-        (cols, rows, slices): (usize, usize, usize),
+        ((cols, rows, slices), whole): ((usize, usize, usize), usize),
         c: FogConstants,
     ) -> Result<(), String> {
         if self.passes.is_none() {
@@ -69,8 +71,9 @@ impl Fog {
             let light = device.compute_pipeline(root, bytecode("cs_fog_light"))?;
             self.passes = Some((light, device.compute_pipeline(root, bytecode("cs_fog_sum"))?));
         }
-        let texels = cols * rows * (slices + 1);
-        if !matches!(&self.tables, Some((_, _, n)) if *n >= texels) {
+        // The whole picture's grid (every pane's fits): made again only when that changes.
+        let texels = whole.max(cols * rows * (slices + 1));
+        if self.held() != texels {
             self.release(frames, d);
             self.tables = Some((table(device, d, texels)?, table(device, d, texels)?, texels));
         }
@@ -113,6 +116,11 @@ impl Fog {
         binds.uav(d, OUT, None);
         binds.srv(d, SLOT, Some(volume.1));
         Ok(())
+    }
+
+    /// How many texels each of the two buffers holds (0: none made).
+    pub fn held(&self) -> usize {
+        self.tables.as_ref().map_or(0, |t| t.2)
     }
 
     /// Hands the buffers to the retire list and their views back.

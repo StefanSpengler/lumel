@@ -8,8 +8,9 @@
 //! (`constants::fog_rows`; `fog_far` 0: no volume, the shaders take the
 //! closed-form fog alone).
 //!
-//! Both buffers are made at the size the grid needs and kept; a bigger
-//! picture or a finer quality makes them again, the old ones first.
+//! Both buffers hold the whole picture's grid: a resize or another quality
+//! makes them again (the old ones first), smaller as well as bigger, and a
+//! frame whose fog needs no volume lets them go.
 
 use super::pipeline::bytecode;
 use crate::sys::d3d11::*;
@@ -77,16 +78,18 @@ impl GpuFog {
 
     /// Builds the volume of a `cols` x `rows` x `slices` grid (the frame's
     /// constants at b0 say the rest) and binds it for the pixel shaders.
+    /// The buffers hold `whole` texels, the whole picture's grid (every
+    /// pane's fits), made again only when that changes.
     pub fn build(
         &mut self,
         device: &Device,
         ctx: &Context,
         frame: &Buffer,
-        (cols, rows, slices): (usize, usize, usize),
+        ((cols, rows, slices), whole): ((usize, usize, usize), usize),
         inputs: FogInputs,
     ) -> Result<(), String> {
-        let texels = cols * rows * (slices + 1);
-        if !matches!(&self.tables, Some((_, _, n)) if *n >= texels) {
+        let texels = whole.max(cols * rows * (slices + 1));
+        if self.held() != texels {
             self.tables = None; // the old pair goes before the new one is made
             self.tables = Some((table(device, texels)?, table(device, texels)?, texels));
         }
@@ -122,6 +125,11 @@ impl GpuFog {
         Ok(())
     }
 
+    /// How many texels each of the two buffers holds (0: none made).
+    pub fn held(&self) -> usize {
+        self.tables.as_ref().map_or(0, |t| t.2)
+    }
+
     /// The volume as it is now, column by column (tests hold it to the CPU's).
     pub fn texels(&self, device: &Device, ctx: &Context, count: usize) -> Result<Vec<[f32; 4]>, String> {
         let Some((_, volume, held)) = &self.tables else { return Ok(Vec::new()) };
@@ -148,13 +156,29 @@ impl super::GpuRenderer {
             self.fog = Some(GpuFog::new(&self.device)?);
         }
         let (cols, rows, slices, _) = crate::render::fog_volume::grid(env, size);
+        let (c, r, s, _) = crate::render::fog_volume::grid(env, (self.width(), self.height()));
         let inputs = FogInputs {
             sun: self.sun.as_ref().map(|s| (&s.view, &s.constants)),
             spots: self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()).map(|s| (&s.view, &s.constants)),
             lamps: self.lights.bound(),
         };
         let fog = self.fog.as_mut().expect("made above");
-        fog.build(&self.device, &self.ctx, &self.pipe.frame, (cols, rows, slices), inputs)
+        fog.build(&self.device, &self.ctx, &self.pipe.frame, ((cols, rows, slices), c * r * (s + 1)), inputs)
+    }
+
+    /// Lets go of the volume's buffers when the scene's fog needs none
+    /// (`Fog::volume`): a world without it, fog-light and noise off, no density.
+    pub(super) fn drop_fog_unless(&mut self, env: &crate::scene::Environment) {
+        if !env.fog.volume(env.fog_density) {
+            if let Some(f) = &mut self.fog {
+                f.tables = None;
+            }
+        }
+    }
+
+    /// How many texels each of the fog volume's two buffers holds (0: none on the card).
+    pub fn fog_held(&self) -> usize {
+        self.fog.as_ref().map_or(0, GpuFog::held)
     }
 
     /// The last light volume the card built, column by column (`count` texels).

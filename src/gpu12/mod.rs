@@ -414,6 +414,11 @@ impl D3d12Renderer {
         self.sun.is_some()
     }
 
+    /// How many texels each of the fog volume's two buffers holds (0: none on the card).
+    pub fn fog_held(&self) -> usize {
+        self.fog.held()
+    }
+
     /// What is alive on the card's side: flat after warm-up, or something leaks.
     pub fn usage(&self) -> Usage {
         Usage {

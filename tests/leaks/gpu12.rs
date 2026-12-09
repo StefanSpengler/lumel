@@ -163,10 +163,13 @@ pub fn checks() -> Vec<Check> {
                 };
                 set(&mut misty, "fog-quality", ["low", "high", "medium"][k % 3]);
                 set(&mut misty, "fog-light", ["1.5", "0"][k / 5]);
+                set(&mut misty, "fog-noise", ["0.5", "0"][k / 5]);
                 let size = [(320, 180), (400, 240)][k % 2];
                 fog_gpu.resize(size.0, size.1).unwrap();
                 frame(&mut fog_gpu, &misty);
             }
+            // The last frame's fog needs no volume: the card memory came back.
+            assert_eq!(fog_gpu.fog_held(), 0, "the fog volume's buffers are let go");
             fog_gpu.finish().unwrap();
         })
         .rounds(2, 8),
