@@ -1,9 +1,11 @@
 //! Which files a game uses, found by following what each file names from
 //! the start scene: a scene's images, models (and a glTF model's .bin and
-//! image files), sounds, scripts and UI files; a UI file's fonts, sounds,
-//! images and icons; and every scene reached from there (`load-scene` in
-//! `on`, object and `bind` lines, a UI's `scene` action, `load_scene` or
-//! `run("load-scene ...")` in a script), each followed the same way.
+//! image files), sounds, scripts, UI files and pieces (`use` lines, spawns
+//! of a piece file in commands and scripts; a piece's own files the same
+//! way, relative to it); a UI file's fonts, sounds, images and icons; and
+//! every scene reached from there (`load-scene` in `on`, object and `bind`
+//! lines, a UI's `scene` action, `load_scene` or `run("load-scene ...")` in
+//! a script), each followed the same way.
 //!
 //! Each name is resolved as the engine resolves it at run time: relative to
 //! the file that names it (a script's scene to the scene running it, a
@@ -39,6 +41,8 @@ struct Walk {
     files: BTreeMap<String, (String, PathBuf)>,
     /// Scenes found but not yet followed, by pack path.
     todo: Vec<String>,
+    /// Pieces followed: (pack path, the folder of the scene running them), lowercase.
+    pieces: Vec<(String, String)>,
     problems: Vec<String>,
 }
 
@@ -75,7 +79,7 @@ pub fn collect(start: &Path) -> Result<Collected, String> {
     let real =
         std::fs::canonicalize(start).map_err(|e| format!("can't read the start scene {}: {e}", start.display()))?;
     let root = real.parent().ok_or("the start scene has no folder")?.to_path_buf();
-    let mut walk = Walk { root, files: BTreeMap::new(), todo: Vec::new(), problems: Vec::new() };
+    let mut walk = Walk { root, files: BTreeMap::new(), todo: Vec::new(), pieces: Vec::new(), problems: Vec::new() };
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     walk.add("the command line", "", &name);
     let mut followed = Vec::new();
@@ -168,21 +172,11 @@ impl Walk {
         if let Some(errors) = scene_file::errors(path, &problems) {
             return self.problems.push(format!("errors: {}", errors.replace('\n', "\n  ")));
         }
+        self.objects(path, &scene, &dir, &dir);
         let at = |line: usize| format!("{path} line {line}");
-        for p in scene.objects.iter().flat_map(|o| &o.properties) {
-            match &p.value {
-                Property::Texture(name) => {
-                    self.add(&at(p.line), &dir, name);
-                }
-                Property::Shape(Shape::Model(name)) => {
-                    let Some(model) = self.add(&at(p.line), &dir, name) else { continue };
-                    if lumel::gltf::is_gltf(name) {
-                        self.model(&model);
-                    }
-                }
-                Property::On(rule) => self.command(&at(p.line), &dir, &rule.command),
-                Property::Do(command) => self.command(&at(p.line), &dir, command),
-                _ => {}
+        for (line, piece) in scene_file::pieces::spawn_commands(&scene) {
+            if let Some(piece) = self.add(&at(line), &dir, &piece) {
+                self.piece(&piece, &dir);
             }
         }
         for cue in &scene.sounds {
@@ -224,6 +218,63 @@ impl Walk {
         }
     }
 
+    /// The files the objects of `file` (a scene, or a piece at `path`) name:
+    /// images, models and pieces relative to the file (pack folder `dir`),
+    /// scenes their commands load relative to the scene running them (`scene_dir`).
+    fn objects(&mut self, path: &str, file: &SceneFile, dir: &str, scene_dir: &str) {
+        let at = |line: usize| format!("{path} line {line}");
+        for p in file.objects.iter().flat_map(|o| &o.properties) {
+            let value = match &p.value {
+                Property::Override { line, .. } => line.as_ref(),
+                other => other,
+            };
+            match value {
+                Property::Texture(name) => {
+                    self.add(&at(p.line), dir, name);
+                }
+                Property::Shape(Shape::Model(name)) => {
+                    let Some(model) = self.add(&at(p.line), dir, name) else { continue };
+                    if lumel::gltf::is_gltf(name) {
+                        self.model(&model);
+                    }
+                }
+                Property::On(rule) => self.command(&at(p.line), scene_dir, &rule.command),
+                Property::Do(command) => self.command(&at(p.line), scene_dir, command),
+                Property::Use(name) => {
+                    if let Some(piece) = self.add(&at(p.line), dir, name) {
+                        self.piece(&piece, scene_dir);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A piece file's own files (its scripts run for the scene in `scene_dir`), once per scene folder.
+    fn piece(&mut self, path: &str, scene_dir: &str) {
+        let key = (path.to_lowercase(), scene_dir.to_lowercase());
+        if self.pieces.contains(&key) {
+            return;
+        }
+        self.pieces.push(key);
+        let dir = folder(path).to_string();
+        let Some(text) = self.text(path) else { return };
+        let (piece, problems) = scene_file::parse_piece::parse_piece(&text);
+        if let Some(errors) = scene_file::errors(path, &problems) {
+            return self.problems.push(format!("errors: {}", errors.replace('\n', "\n  ")));
+        }
+        self.objects(path, &piece, &dir, scene_dir);
+        let scripts = piece.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
+            Property::Script(name) => Some((p.line, name)),
+            _ => None,
+        });
+        for (line, name) in scripts {
+            if let Some(script) = self.add(&format!("{path} line {line}"), &dir, name) {
+                self.script(&script, scene_dir);
+            }
+        }
+    }
+
     /// A bind's `scene` action: from whichever UI file's screen is on top,
     /// so each folder of the scene's UI files that has it (one must).
     fn bound_scene(&mut self, from: &str, ui_dirs: &[String], to: &str) {
@@ -261,9 +312,14 @@ impl Walk {
         }
     }
 
-    /// The scenes a script loads, relative to `scene_dir` (the scene running it).
+    /// The scenes a script loads and the pieces it spawns, relative to `scene_dir` (the scene running it).
     fn script(&mut self, path: &str, scene_dir: &str) {
         let Some(text) = self.text(path) else { return };
+        for (line, piece) in lumel::script::pieces_spawned(&text) {
+            if let Some(piece) = self.add(&format!("{path} line {line}"), scene_dir, &piece) {
+                self.piece(&piece, scene_dir);
+            }
+        }
         let found = match lumel::script::scenes_loaded(&text) {
             Ok(found) => found,
             Err(p) => return self.problems.push(format!("errors: {path} line {}: {}", p.line, p.what)),

@@ -72,7 +72,7 @@ fn play_exported(exe: &str, run: &str, dir: &TempDir) -> Output {
 #[test]
 fn exported_games_play_their_runs_as_the_folder_does() {
     let dir = TempDir::new("runs");
-    for game in ["playground", "hub", "models", "sound", "menu", "ui-blocks"] {
+    for game in ["playground", "hub", "models", "sound", "menu", "ui-blocks", "pieces"] {
         let (scene, run) = (format!("scenes/{game}.scene"), format!("scenes/{game}-run.txt"));
         let exe = dir.path(&format!("{game}.exe"));
         let line = export(&scene, &exe, &[]);

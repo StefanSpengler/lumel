@@ -1,5 +1,6 @@
-//! The `check` and `format` commands on scene files, UI files and scripts
-//! (by the `.ui` and `.script` endings), one JSON line each. `check` lists
+//! The `check` and `format` commands on scene files, UI files, scripts and
+//! pieces (by the `.ui`, `.script` and `.piece` endings), one JSON line each.
+//! A piece's check lists the problems of the pieces it uses too. `check` lists
 //! every problem (line, kind, what, fix) and exits 1 if any is an error; a
 //! scene's check also lists the problems of its UI files, at its `ui` line;
 //! a script is checked against the game's names (`script::host::SCHEMA`),
@@ -59,6 +60,9 @@ pub fn check(path: &str) -> Result<(), String> {
     } else if is_ui(path) {
         let (file, problems) = ui::read(path)?;
         ("elements", file.elements.len(), problems)
+    } else if scene_file::parse_piece::is_piece(path) {
+        let (file, problems) = scene_file::parse_piece::read_piece(path)?;
+        ("objects", file.objects.len(), problems)
     } else {
         // A play script (or anything else) would read as a scene file full of errors.
         let is_scene = path.to_ascii_lowercase().ends_with(".scene")
@@ -118,11 +122,18 @@ pub fn format(path: &str) -> Result<(), String> {
     if is_script(path) {
         return Err(format!("format rewrites scene and UI files, not scripts ({path})"));
     }
-    let what = if is_ui(path) { "UI file" } else { "scene" };
+    let what = match (is_ui(path), scene_file::parse_piece::is_piece(path)) {
+        (true, _) => "UI file",
+        (_, true) => "piece",
+        _ => "scene",
+    };
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {what} {path}: {e}"))?;
     let (formatted, count_key, count, problems) = if is_ui(path) {
         let (file, problems) = ui::parse(&text);
         (file.to_text(), "elements", file.elements.len(), problems)
+    } else if scene_file::parse_piece::is_piece(path) {
+        let (file, problems) = scene_file::parse_piece::parse_piece(&text);
+        (scene_file::parse_piece::piece_text(&file), "objects", file.objects.len(), problems)
     } else {
         let (scene_file, problems) = scene_file::parse(&text);
         (scene_file.to_text(), "objects", scene_file.objects.len(), problems)

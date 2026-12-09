@@ -42,9 +42,13 @@ usage:
                                    to a WAV file; one JSON line with its loudness and hash
   lumel diff A.png B.png [options]  how two pictures differ, as one JSON line
   lumel check SCENE.scene         every problem in a scene file (line, what, fix), one JSON
-                                   line; exit code 1 if any is an error (also FILE.ui, FILE.script)
+                                   line; exit code 1 if any is an error (also FILE.ui, FILE.script,
+                                   FILE.piece)
   lumel format SCENE.scene        rewrite a scene file in the fixed order, one JSON line
-                                   (also FILE.ui)
+                                   (also FILE.ui, FILE.piece)
+  lumel move-piece OLD.piece NEW.piece
+                                  move a piece file and rewrite every use line, spawn and
+                                   path naming it under the current folder; one JSON line
   lumel export SCENE.scene OUT.exe  one .exe that plays the game on any Windows 10 or 11 PC,
                                    nothing else needed; one JSON line (lumel help export)
   lumel help                      show this text
@@ -141,6 +145,11 @@ pub enum Command {
     },
     Format {
         path: String,
+    },
+    /// Move a piece file and rewrite what names it (`piece_move.rs`).
+    MovePiece {
+        from: String,
+        to: String,
     },
     /// Render a run's sound offline (the scene goes in `Cli::scene_file`).
     Listen,
@@ -367,6 +376,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
             "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
+            "move-piece" if no_command_yet => {
+                cli.command = Command::MovePiece { from: value("move-piece")?, to: value("move-piece")? }
+            }
             "help" if no_command_yet => cli.command = Command::Help { topic: None },
             "edit" if no_command_yet => cli.command = Command::Edit { path: None },
             "--edit" => cli.edit = Some(value("--edit")?),
@@ -565,7 +577,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     let window = cli.command == Command::Window;
     let with_world = "only works with shot, bench, inspect, doctor, play and the window";
-    let file_command = matches!(cli.command, Command::Check { .. } | Command::Format { .. });
+    let file_command =
+        matches!(cli.command, Command::Check { .. } | Command::Format { .. } | Command::MovePiece { .. });
     if cli.scene_given && file_command {
         return Err(format!("--scene {with_world}"));
     }
@@ -910,6 +923,9 @@ mod tests {
         assert_eq!((cli.command, cli.scene_file.as_deref()), (Command::Listen, Some("a.scene")));
         assert_eq!(parse_str("check a.scene").unwrap().command, Command::Check { path: "a.scene".into() });
         assert_eq!(parse_str("format a.scene").unwrap().command, Command::Format { path: "a.scene".into() });
+        let moved = Command::MovePiece { from: "a.piece".into(), to: "b/a.piece".into() };
+        assert_eq!(parse_str("move-piece a.piece b/a.piece").unwrap().command, moved);
+        assert!(parse_str("move-piece a.piece").unwrap_err().contains("move-piece needs a value"));
         for (args, wanted) in [
             ("--scene a.scene --scene demo", "a scene file or a built-in, not both"),
             ("bench --scene stress --scene a.scene", "a scene file or a built-in, not both"),

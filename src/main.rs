@@ -19,6 +19,7 @@ mod live;
 mod mouse_look;
 #[cfg(windows)]
 mod os_window;
+mod piece_move;
 mod play;
 mod studio;
 mod ui_run;
@@ -107,6 +108,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         }
         Command::Check { path } => return Ok(file_check::check(path)?),
         Command::Format { path } => return Ok(file_check::format(path)?),
+        Command::MovePiece { from, to } => return Ok(piece_move::move_piece(from, to)?),
         Command::Export(options) => return Ok(export::export(options)?),
         Command::Edit { path } => return Ok(studio_window(path.as_deref(), cli)?),
         Command::Shot { path } if cli.edit.is_some() => {
@@ -207,8 +209,12 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let scene = game.scene();
             let bodies = headless::bodies_json(&game);
             let props = headless::scene_props_json(&game);
+            let pieces = match &place {
+                Place::SceneFile { path, scene_file, .. } => headless::pieces_json(path, scene_file),
+                Place::World(_) => None,
+            };
             let more = (live, views, rules, tree);
-            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies, props))
+            headless::inspect(scene, &mut renderer, &pane, cli.time, cli.pixel, more, (sound, bodies, props, pieces))
         }
         Command::Doctor => {
             // Where the window keeps this game's saves (looked up, nothing made).
@@ -233,6 +239,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Diff { .. }
         | Command::Check { .. }
         | Command::Format { .. }
+        | Command::MovePiece { .. }
         | Command::Export(_) => {
             unreachable!("handled above")
         }

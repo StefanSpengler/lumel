@@ -18,7 +18,7 @@ use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer};
 use lumel::scene::Scene;
-use lumel::scene_file::{Problem, Rig};
+use lumel::scene_file::{Problem, Rig, SceneFile};
 use lumel::text::{self, Glyphs, Layout, TextDraw};
 use lumel::ui::{Frame, Values};
 use std::time::Instant;
@@ -290,7 +290,7 @@ pub fn inspect(
     time: f32,
     pixel: Option<(usize, usize)>,
     (live, views, rules, ui): (Option<String>, Option<String>, Option<String>, Option<String>),
-    (sound, bodies, scene_props): (Option<String>, Option<String>, Option<String>),
+    (sound, bodies, scene_props, pieces): (Option<String>, Option<String>, Option<String>, Option<String>),
 ) {
     let report = renderer.inspect_pane(scene, pane, time);
     let size = (renderer.width(), renderer.height());
@@ -324,7 +324,38 @@ pub fn inspect(
     if let Some(voices) = sound {
         line = line.raw("sound", &voices);
     }
+    if let Some(pieces) = pieces {
+        line = line.raw("pieces", &pieces);
+    }
     println!("{}", line.finish());
+}
+
+/// The pieces a scene places, as a JSON array (`None` without any): each
+/// `{name, piece, line, parts}`, each part `{name, lines}`, each line
+/// `{text, from: "piece"|"override", file, line}`: where every value comes
+/// from, the scene's own lines (`override`) or a piece file's.
+pub fn pieces_json(scene_path: &str, scene_file: &SceneFile) -> Option<String> {
+    let placed = &scene_file.pieces.placed;
+    let dir = lumel::scene_file::pieces::folder(scene_path.trim_start_matches("./"));
+    let line_json = |l: &lumel::scene_file::pieces::LineFrom| {
+        let (from, file) = match &l.file {
+            Some(file) => ("piece", lumel::scene_file::pieces::join(dir, file)),
+            None => ("override", scene_path.to_string()),
+        };
+        JsonLine::start().str("text", &l.text).str("from", from).str("file", &file).int("line", l.line).finish()
+    };
+    let one = |p: &lumel::scene_file::pieces::Placement| {
+        let parts = p.parts.iter().map(|(name, lines)| {
+            JsonLine::start().str("name", name).raw("lines", &json::array(lines.iter().map(line_json))).finish()
+        });
+        JsonLine::start()
+            .str("name", &p.name)
+            .str("piece", &lumel::scene_file::pieces::join(dir, &p.piece))
+            .int("line", p.line)
+            .raw("parts", &json::array(parts))
+            .finish()
+    };
+    (!placed.is_empty()).then(|| json::array(placed.iter().map(one)))
 }
 
 /// The world's physics bodies as a JSON array, by slot, if it has any: each

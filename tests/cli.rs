@@ -436,6 +436,59 @@ fn check_lists_every_problem_of_a_scene_and_exits_1_on_errors() {
 }
 
 #[test]
+fn move_piece_rewrites_every_reference_and_never_overwrites() {
+    let dir = TempDir::new("move-piece");
+    let door = "lumel piece 1\nobject sill\n  shape box\n\nobject panel\n  shape box\n  at 0 1 0\n";
+    dir.file("parts/door.piece", door);
+    dir.file("parts/wall.piece", "lumel piece 1\nobject base\n  shape box\n\nobject door\n  use door.piece\n");
+    dir.file(
+        "s.script",
+        "function on_start()\n  spawn(\"parts/door.piece\", vec(0, 0, 0))\n  print(\"parts/door.piece\")\nend\n",
+    );
+    let scene = "lumel scene 1\nscript s.script\non start spawn parts/door.piece at 0 0 -3\n\n\
+        object a\n  use parts/door.piece\n  panel.color 1 0 0\n\nobject w\n  use parts/wall.piece\n";
+    dir.file("a.scene", scene);
+    let moved = |from: &str, to: &str| {
+        Command::new(env!("CARGO_BIN_EXE_lumel")).args(["move-piece", from, to]).current_dir(&dir.0).output().unwrap()
+    };
+
+    let out = moved("parts/door.piece", "kit/doors/door.piece");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert_eq!(json_keys(&stdout), ["command", "from", "to", "references", "files_read", "files_changed"]);
+    assert!(
+        stdout.contains(r#""references":4,"files_read":4,"files_changed":["a.scene","parts/wall.piece","s.script"]"#),
+        "{stdout}"
+    );
+    let read = |name: &str| std::fs::read_to_string(dir.0.join(name)).unwrap();
+    assert!(!dir.0.join("parts/door.piece").exists());
+    assert_eq!(read("kit/doors/door.piece"), door);
+    assert_eq!(read("a.scene"), scene.replace("parts/door.piece", "kit/doors/door.piece"));
+    assert!(read("parts/wall.piece").contains("  use ../kit/doors/door.piece\n"));
+    // Only a spawn's path is a reference; other text that looks like one stays.
+    assert!(
+        read("s.script").contains("spawn(\"kit/doors/door.piece\"")
+            && read("s.script").contains("print(\"parts/door.piece\")")
+    );
+    let check = lumel(&["check", &dir.0.join("a.scene").to_string_lossy()]);
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stdout));
+    let check = lumel(&["check", &dir.0.join("parts/wall.piece").to_string_lossy()]);
+    assert!(
+        String::from_utf8_lossy(&check.stdout).contains(r#""ok":true"#),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+
+    dir.file("kit/other.piece", door);
+    let out = moved("kit/doors/door.piece", "kit/other.piece");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("never overwrites"));
+    assert_eq!(read("kit/doors/door.piece"), door, "left where it was");
+    assert_eq!(moved("missing.piece", "b.piece").status.code(), Some(1));
+}
+
+#[test]
 fn format_saves_a_scene_in_the_fixed_order_and_refuses_a_broken_one() {
     let dir = TempDir::new("format");
     let messy = "# a box\nlumel scene 1\nobject box   # mine\n  color 1 0 0\n\n\n  shape box\n  at 0.10 1 0\n";
