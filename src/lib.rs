@@ -225,6 +225,8 @@ pub mod assets;
 pub mod audio;
 pub mod camera;
 pub mod canvas;
+#[cfg(windows)]
+pub mod card_switch;
 pub mod collision;
 pub mod compare;
 pub mod control;
