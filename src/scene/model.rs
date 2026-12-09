@@ -117,16 +117,20 @@ impl Scene {
 
     /// After object `index` was pushed: a drawn copy of each of its parts.
     pub(super) fn push_parts(&mut self, index: usize) {
-        let carrier = &self.objects[index];
-        let parts: Vec<Object> = self
-            .parts_of(carrier.mesh)
+        let parts = self.parts_for(&self.objects[index]);
+        self.objects.extend(parts);
+    }
+
+    /// The drawn parts of `carrier` (none for an object that isn't a model):
+    /// what [`Scene::add`] puts right after it.
+    pub fn parts_for(&self, carrier: &Object) -> Vec<Object> {
+        self.parts_of(carrier.mesh)
             .iter()
             .map(|&id| {
                 let Role::Part(look) = &self.roles[id.index()] else { unreachable!("a carrier lists only parts") };
                 Object { mesh: id, material: dressed(look, &carrier.material), ..carrier.clone() }
             })
-            .collect();
-        self.objects.extend(parts);
+            .collect()
     }
 
     /// Puts the drawn parts of object `index` where it is now and dresses

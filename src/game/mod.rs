@@ -112,7 +112,9 @@
 //! the world: built at load, following blockers, route questions, drawn for
 //! `--view walkmap`; `walkmap_tests.rs`), `layers.rs` (one layer set for
 //! drawing, colliding, touching and asking; masks; `layer_tests.rs`,
-//! `layer_life_tests.rs`: pushes, copies, flat counts over spawns).
+//! `layer_life_tests.rs`: pushes, copies, flat counts over spawns),
+//! `drawn.rs` (patching the drawn scene for a few spawned or removed
+//! objects instead of rebuilding it).
 
 pub mod anim;
 #[cfg(test)]
@@ -144,6 +146,9 @@ pub mod cameras;
 mod carry;
 pub mod clip_values;
 mod compose;
+mod drawn;
+#[cfg(test)]
+mod drawn_tests;
 #[cfg(test)]
 mod film_tests;
 mod group;
@@ -515,6 +520,14 @@ pub struct Game {
     begun: bool,
     /// The scene needs rebuilding.
     dirty: bool,
+    /// Slots spawned or emptied since the last rebuild: the scene is
+    /// patched for just these (`drawn.rs`) unless it is `dirty`.
+    pending: Vec<u32>,
+    /// How many objects come after the slots' in the drawn scene (the walk
+    /// map's drawing and the player's body), as the last rebuild left it.
+    tail: usize,
+    /// How many objects the drawn scene had after the last rebuild or patch.
+    drawn_len: usize,
     /// Every solid object, found fast (for a walking body).
     solids: Solids,
     /// How the player moves unless a script says otherwise (the scene's `player` line).
@@ -732,6 +745,9 @@ impl Game {
             steps,
             begun: false,
             dirty: true,
+            pending: Vec::new(),
+            tail: 0,
+            drawn_len: 0,
             solids,
             mode: Mode::Fly,
             touched: Vec::new(),
@@ -955,7 +971,6 @@ impl Game {
 
     /// Adds an object, in the last freed slot if there is one.
     pub fn spawn(&mut self, thing: Thing) -> ObjectId {
-        self.dirty = true;
         self.names.add(&thing.name);
         let active = thing.active();
         let reach = thing.reach();
@@ -971,6 +986,7 @@ impl Game {
                 ObjectId { index: self.slots.len() as u32 - 1, generation: 0 }
             }
         };
+        self.pending.push(id.index);
         if scripted {
             self.unadopted.push(id);
         }
@@ -1013,15 +1029,20 @@ impl Game {
         }
         self.physics_removed(id.index);
         self.walker_removed(id.index);
-        self.dirty = true;
+        self.pending.push(id.index);
         true
     }
 
-    /// Rebuilds the scene from the slots if anything changed.
+    /// Rebuilds the scene from the slots if anything changed; only patches
+    /// it when just a few objects came or went (`drawn.rs`).
     fn sync(&mut self) {
         if !std::mem::take(&mut self.dirty) {
+            if self.patch_drawn() {
+                self.sync_lights();
+            }
             return;
         }
+        self.pending.clear();
         // The last drawn objects give back their names when they keep them,
         // so a big world remade for one spawn allocates next to nothing.
         let capacity = self.scene.objects.len();
@@ -1041,12 +1062,7 @@ impl Game {
                 self.drawn[slot] = self.scene.add(object.renamed(name)) as u32;
             }
         }
-        if let Some(w) = &self.walkmap {
-            self.scene.objects.extend(w.drawing.iter().cloned());
-        }
-        if let Some(body) = self.body.as_ref().filter(|b| !b.hidden) {
-            self.scene.objects.push(body.object.clone());
-        }
+        self.push_tail();
         self.sync_lights();
     }
 
