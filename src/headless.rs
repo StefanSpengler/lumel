@@ -70,13 +70,14 @@ pub fn shot(
     ui: &Frame,
     caption: Option<&Caption>,
 ) -> Result<(), String> {
-    let start = Instant::now();
     if renderer.settings.view == View::Motion {
         renderer.render_panes(scene, panes, before(time));
     }
     for _ in 0..warm_frames(panes) {
         renderer.render_panes(scene, panes, time);
     }
+    // The shot's own frame only, after the frames that set it up.
+    let start = Instant::now();
     let stats = renderer.render_panes(scene, panes, time);
     let mut glyphs = Glyphs::default();
     draw_ui(renderer, ui, &mut glyphs);
@@ -140,13 +141,19 @@ pub fn shot_gpu(
     if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, panes) {
         eprintln!("{w}");
     }
-    let start = Instant::now();
-    if gpu.settings().view == View::Motion {
+    let motion = gpu.settings().view == View::Motion;
+    if motion {
         gpu.render_panes(scene, panes, before(time))?;
     }
-    for _ in 0..warm_frames(panes) {
+    let warm = warm_frames(panes);
+    for _ in 0..warm {
         gpu.render_panes(scene, panes, time)?;
     }
+    if motion || warm > 0 {
+        // The shot's own frame only: the card is done with the frames that set it up.
+        gpu.finish()?;
+    }
+    let start = Instant::now();
     let mut stats = gpu.render_panes(scene, panes, time)?;
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(ui, &mut glyphs)?;
