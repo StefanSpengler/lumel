@@ -20,6 +20,9 @@ sun-angle -146 11
 fog-density 0.03
 sky-model physical
 aerial-scale 3
+ao on
+ao-resolution 2
+contact-shadows on
 fog-falloff 0.25
 fog-light 1
 fog-noise 0.4
@@ -27,9 +30,6 @@ fog-noise-size 6
 bounce-light on
 bounce-light-center -1 3.5 2
 bounce-light-size 22 7 20
-ao on
-ao-resolution 2
-contact-shadows on
 script cottage/lights.script
 
 camera eyes
