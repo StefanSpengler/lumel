@@ -817,9 +817,12 @@ float fog_optical_depth(float3 from, float3 to, float dist) {
     if (fog_falloff == 0.0) {
         return dist * fog_density;
     }
-    float x = fog_falloff * (to.y - from.y);
-    float mean = abs(x) < 1e-4 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;
-    return dist * fog_density * fog_height_term(from.y) * mean;
+    // From the larger end's exponent, so nothing overflows far above the fog.
+    float a = min(-fog_falloff * (from.y - fog_height), FOG_MAX_EXPONENT);
+    float b = min(-fog_falloff * (to.y - fog_height), FOG_MAX_EXPONENT);
+    float x = abs(a - b);
+    float mean = x < 1e-4 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;
+    return dist * fog_density * exp(max(a, b)) * mean;
 }
 
 float fog_hash(int x, int y, int z) {

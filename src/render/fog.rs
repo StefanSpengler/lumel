@@ -31,10 +31,16 @@ pub fn optical_depth(env: &Environment, from: Vec3, to: Vec3, dist: f32) -> f32 
     if fog.falloff == 0.0 {
         return dist * env.fog_density;
     }
-    let x = fog.falloff * (to.y - from.y);
-    // The mean of exp(-x t) over t in 0..1; near 0 its series, so a level ray has no 0/0.
-    let mean = if x.abs() < 1e-4 { 1.0 - 0.5 * x } else { (1.0 - (-x).exp()) / x };
-    dist * env.fog_density * height_term(fog, from.y) * mean
+    // The height term's exponents at both ends; the mean of exp over a line
+    // between them is the larger end's term times the mean of exp(-x t), x
+    // the gap, t in 0..1. Taken from the larger end, nothing overflows or
+    // underflows to 0 times infinity however far above the fog the eye is.
+    let exponent = |y: f32| (-fog.falloff * (y - fog.height)).min(MAX_EXPONENT);
+    let (a, b) = (exponent(from.y), exponent(to.y));
+    let x = (a - b).abs();
+    // Near 0 its series, so a level ray has no 0/0.
+    let mean = if x < 1e-4 { 1.0 - 0.5 * x } else { (1.0 - (-x).exp()) / x };
+    dist * env.fog_density * a.max(b).exp() * mean
 }
 
 /// A fixed hash of a lattice point to 0..1 (no randomness: the same point, the same number).

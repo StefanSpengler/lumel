@@ -52,6 +52,41 @@ fn the_height_integral_matches_a_fine_sum() {
     assert!((level - 10.0 * density(&env, from)).abs() < 1e-5, "{level}");
 }
 
+/// The density's integral from `from` to `to` in f64, by a fine midpoint sum.
+fn integral_f64(env: &Environment, from: Vec3, to: Vec3) -> f64 {
+    let (fog, n) = (&env.fog, 200_000);
+    let (y0, y1, dist) = (from.y as f64, to.y as f64, (to - from).length() as f64);
+    let sum: f64 = (0..n)
+        .map(|i| {
+            let y = y0 + (y1 - y0) * ((i as f64 + 0.5) / n as f64);
+            (-fog.falloff as f64 * (y - fog.height as f64)).min(40.0).exp()
+        })
+        .sum();
+    sum * env.fog_density as f64 * dist / n as f64
+}
+
+#[test]
+fn an_eye_far_above_the_fog_still_sees_the_fog_below_it() {
+    // Far above the fog's height the height term underflows and its other half
+    // overflows; their product was inf or NaN (fully hazed, or a black pixel).
+    let mut env = Environment { fog_density: 0.05, ..Default::default() };
+    for (falloff, eye_y) in [(0.35f32, 260.0f32), (0.35, 300.0), (0.35, 1000.0), (2.0, 50.0)] {
+        env.fog.falloff = falloff;
+        let (eye, ground) = (Vec3::new(0.0, eye_y, 40.0), Vec3::new(0.0, 0.0, 0.0));
+        for (from, to) in [(eye, ground), (ground, eye)] {
+            let dist = (to - from).length();
+            let (closed, exact) = (optical_depth(&env, from, to, dist), integral_f64(&env, from, to));
+            assert!(closed.is_finite(), "falloff {falloff}, eye {eye_y} m: {closed}");
+            assert!(
+                (closed as f64 - exact).abs() < 1e-3 * exact,
+                "falloff {falloff}, eye {eye_y} m: {closed} vs {exact}"
+            );
+        }
+        let seen = fogged(&env, None, (Vec3::ONE, Vec3::ZERO), eye, ground, (ground - eye).length());
+        assert!(seen.x.is_finite() && seen.x > 0.0, "falloff {falloff}, eye {eye_y} m: the ground shows through");
+    }
+}
+
 #[test]
 fn the_phase_spreads_all_the_light_and_leans_forward() {
     for g in [-0.5f32, 0.0, 0.6, 0.9] {
