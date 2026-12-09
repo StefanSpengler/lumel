@@ -18,7 +18,7 @@ use super::usage::{passes, Use};
 use super::D3d12Renderer;
 use crate::gpu::culling::{self, Against, ARGS_BYTES, EARLY};
 use crate::gpu::instances::Batch;
-use crate::gpu::occlusion::plan::{shape, steps, Counts, Plan};
+use crate::gpu::occlusion::plan::{shape, steps, Counts, Plan, Step};
 use crate::gpu::occlusion::{Stage, DEPTH_SLOT, LEVELS_SLOT, MAX_PANES, PYRAMID_SLOT, RING, STEP_SLOT};
 use crate::gpu::OcclusionCounts;
 use crate::sys::d3d11::FORMAT_R32_FLOAT;
@@ -32,6 +32,8 @@ pub struct Occlusion {
     pub plan: Plan,
     /// The pyramid and the targets' size it was made for.
     pyramid: Option<(Typed, (u32, u32))>,
+    /// Its dispatches' constants and groups, worked out once per size (a frame allocates nothing).
+    steps: Vec<(Step, (u32, u32))>,
     /// The read-back ring, and the fence value each slot's copies signal.
     readback: Option<Resource>,
     done_at: [u64; RING],
@@ -88,6 +90,7 @@ impl D3d12Renderer {
             let s = Shape { format: FORMAT_R32_FLOAT, element: 4, count: texels as u64, read: true, write: true };
             let into = (&mut self.states, &mut self.descriptors);
             self.occl.pyramid = Some((Typed::new(&self.device, into, s, STATE_UNORDERED_ACCESS)?, targets));
+            self.occl.steps = steps(targets);
         }
         if self.occl.readback.is_none() {
             let desc = ResourceDesc::buffer(SLOT_BYTES * RING as u64, 0);
@@ -160,8 +163,8 @@ impl D3d12Renderer {
 
     /// `cs_occl_hiz` over the scene's depth, up to five levels a dispatch.
     fn build_pyramid(&mut self) -> Result<(), String> {
-        let Some((pyramid, targets)) = self.occl.pyramid.as_ref() else { return Ok(()) };
-        let (id, write, targets) = (pyramid.id, pyramid.write, *targets);
+        let Some((pyramid, _)) = self.occl.pyramid.as_ref() else { return Ok(()) };
+        let (id, write) = (pyramid.id, pyramid.write);
         let depth = (self.targets().depth.id, self.targets().depth.read);
         self.frames.list.render_targets(&[], None);
         self.states.need(&self.frames.list, &[(depth.0, Use::DepthRead), (id, Use::Storage)]);
@@ -172,7 +175,8 @@ impl D3d12Renderer {
         self.frames.list.compute_table(UAV_TABLE, uav);
         let pso = self.pipes.compute(&self.device, "cs_occl_hiz")?;
         self.frames.list.pipeline(pso);
-        for (k, (step, groups)) in steps(targets).into_iter().enumerate() {
+        for k in 0..self.occl.steps.len() {
+            let (step, groups) = self.occl.steps[k];
             if k > 0 {
                 // Each dispatch reads the levels the one before wrote.
                 self.states.need(&self.frames.list, &[(id, Use::Storage)]);
