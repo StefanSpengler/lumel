@@ -6,7 +6,7 @@
 //!
 //! Colors are linear RGB and may go above 1 (the renderer tone-maps them).
 
-use super::{Ao, Atmosphere, Contact, Fog};
+use super::{Ao, Atmosphere, Bounce, Contact, Fog};
 use crate::math::Vec3;
 
 /// The default sun's color and brightness (`sun_color` is one times the other).
@@ -83,6 +83,8 @@ pub struct Environment {
     pub ao: Ao,
     /// Contact shadows from the depth of what shows (`scene::ao`).
     pub contact: Contact,
+    /// Bounce light: light from surfaces lighting others (`render::bounce`).
+    pub bounce: Bounce,
 }
 
 impl Default for Environment {
@@ -116,6 +118,7 @@ impl Default for Environment {
             atmosphere: Atmosphere::default(),
             ao: Ao::default(),
             contact: Contact::default(),
+            bounce: Bounce::default(),
         }
     }
 }

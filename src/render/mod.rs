@@ -159,6 +159,9 @@
 //!   depth's normal, the fixed 4x4 noise; `ao.rs`: ambient occlusion (GTAO slices with a visibility
 //!   bitmask, the blur); `contact.rs`: contact shadows (a march towards the sun);
 //!   `screen_shadows.rs`: their pictures per camera and the lookup shading reads
+//! - `bounce/`: bounce light: the probe volume (Probes, kept between frames;
+//!   its layout and lookup `volume.rs`), its rays (`trace.rs`) through the
+//!   scene's triangles (`world.rs`, `tree.rs`); read where the sky light is
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
 //! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
 //! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
@@ -221,6 +224,7 @@ pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
 pub mod bloom;
+pub(crate) mod bounce;
 pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
@@ -276,6 +280,7 @@ pub(crate) mod tone;
 pub(crate) mod translucent;
 pub(crate) mod zone_keep;
 
+pub use bounce::PROCESSOR_RAYS;
 pub use debug::View;
 pub use film::{Auto, Curve, Film};
 pub use grade::Grade;
@@ -374,6 +379,8 @@ pub struct Renderer {
     translucent: translucent::TranslucentPass,
     /// The sky's light (`ambient`), worked out again when the sky changes.
     sky: ambient::SkyLight,
+    /// Bounce light's probes (`bounce`), updated each frame while on.
+    bounce: bounce::Probes,
     /// The material table, a row per object (`materials`), filled each frame.
     rows: Vec<materials::MaterialRow>,
     /// The frame before, for the motion view (`gbuffer`).
@@ -415,6 +422,7 @@ impl Renderer {
             meters: Vec::new(),
             translucent: translucent::TranslucentPass::default(),
             sky: ambient::SkyLight::default(),
+            bounce: bounce::Probes::default(),
             rows: Vec::new(),
             motion: gbuffer::Motion::default(),
             bloom: bloom::Bloom::default(),
@@ -443,6 +451,16 @@ impl Renderer {
     /// The finished image of the last frame, `0x00RRGGBB`, row by row from the top.
     pub fn pixels(&self) -> &[u32] {
         &self.output
+    }
+
+    /// Bounce light's probes traced so far (tests hold the update rules to it).
+    pub fn bounce_traced(&self) -> usize {
+        self.bounce.traced
+    }
+
+    /// Bounce light's probes in its volume now (0 with it off).
+    pub fn bounce_probes(&self) -> usize {
+        self.bounce.volume().map_or(0, |v| v.layout.count())
     }
 
     /// The light of the last frame's last full-window view before the tone
@@ -482,6 +500,7 @@ impl Renderer {
         }
         // The sky's light and the material table, for every camera's shading.
         self.sky.update_drawn(&scene.env, self.settings.threads.max(1));
+        self.bounce.update(scene, &self.sky, time, self.settings.threads.max(1));
         materials::fill(&mut self.rows, scene.objects.iter().map(|o| &o.material));
         models
     }
@@ -507,6 +526,7 @@ pub(crate) struct Work<'a> {
     settings: RenderSettings,
     /// The sky's light and the material table (`Renderer::begin_frame` fills both).
     sky: &'a ambient::SkyLight,
+    bounce: Option<&'a bounce::Volume>,
     rows: &'a [materials::MaterialRow],
     /// The frame's lights, and the grid that lists them per cluster of this view.
     lamps: &'a [lights::Lamp],
@@ -548,6 +568,7 @@ fn draw_view(
         shadow,
         settings,
         sky,
+        bounce,
         rows: table,
         lamps,
         grid,
@@ -609,6 +630,7 @@ fn draw_view(
             lights,
             screen: screen.as_ref(),
             fog,
+            bounce,
         };
         // See-through objects are not in the depth the pictures come from (as on the card).
         let see_ctx = ShadeContext { screen: None, ..ctx };

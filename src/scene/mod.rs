@@ -10,7 +10,8 @@
 //! shadows reach: `shadow_distance` and its zones), `fog.rs` (the fog as
 //! one medium: height, how it scatters light, its light volume), `atmosphere.rs` (the
 //! physical sky's air: planet, Rayleigh, Mie, ozone, the sun's disc), `ao.rs` (ambient
-//! occlusion and contact shadows from the screen's depth), `light.rs` (Light: point lights and
+//! occlusion and contact shadows from the screen's depth), `bounce.rs` (bounce
+//! light's settings: the probe volume, its rays and updates), `light.rs` (Light: point lights and
 //! spotlights, placed in the world or on a drawn object; the caps),
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
 //! after it that follows it, `dressed` materials), `rigged.rs` (models that
@@ -39,6 +40,7 @@
 
 mod ao;
 mod atmosphere;
+mod bounce;
 mod environment;
 mod fog;
 mod light;
@@ -49,6 +51,7 @@ mod rigged;
 
 pub use ao::{Ao, Contact};
 pub use atmosphere::Atmosphere;
+pub use bounce::{Bounce, MAX_PROBES};
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use fog::{Fog, FogQuality};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};

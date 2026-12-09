@@ -532,6 +532,9 @@ impl crate::gpu12::Card for VulkanRenderer {
     fn draws_fog(&self) -> bool {
         false
     }
+    fn draws_bounce(&self) -> bool {
+        false
+    }
     fn api_name(&self) -> &'static str {
         "Vulkan"
     }

@@ -194,6 +194,7 @@ mod tests {
             lights: None,
             screen: None,
             fog: None,
+            bounce: None,
         }
     }
 

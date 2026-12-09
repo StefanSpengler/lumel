@@ -144,6 +144,9 @@ pub fn shot_gpu(
     if let Some(w) = lumel::gpu12::fog_warning(gpu, scene) {
         eprintln!("{w}");
     }
+    if let Some(w) = lumel::gpu12::bounce_warning(gpu, scene) {
+        eprintln!("{w}");
+    }
     let motion = gpu.settings().view == View::Motion;
     if motion {
         gpu.render_panes(scene, panes, before(time))?;
@@ -279,6 +282,9 @@ pub fn bench_gpu(
         eprintln!("{w}");
     }
     if let Some(w) = lumel::gpu12::fog_warning(gpu, game.scene()) {
+        eprintln!("{w}");
+    }
+    if let Some(w) = lumel::gpu12::bounce_warning(gpu, game.scene()) {
         eprintln!("{w}");
     }
     gpu.render_panes(game.scene(), &first, 0.0)?;

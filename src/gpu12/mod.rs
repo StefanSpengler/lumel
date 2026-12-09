@@ -42,6 +42,9 @@
 //! - `bloom.rs`: the glow's chain of levels, down and up
 //! - `taa.rs`: temporal anti-aliasing: each pane's history targets, resolve and sharpen
 //! - `dof.rs`: depth of field: the half-resolution targets, setup, tiles, gather, combine
+//! - `bounce.rs`: bounce light's probes for the lit shading (t80..t83): planned, traced here or on the processor, made into tiles
+//! - `bounce_rays.rs`, `bounce_rays.hlsl`: the probes' rays traced on the card (DXR 1.1 ray queries)
+//! - `bounce_inputs.rs`: what those rays read and write (normals, looks, outputs)
 //! - `buffers.rs`: typed buffers with a read and a write view
 //! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
 //! - `states.rs`: the resource table, each resource's state, barriers from the declarations
@@ -68,6 +71,9 @@ pub mod accel;
 mod accel_card;
 mod ao;
 mod bloom;
+mod bounce;
+mod bounce_inputs;
+mod bounce_rays;
 mod buffers;
 mod card;
 mod culling;
@@ -103,7 +109,7 @@ mod ui_shapes;
 pub mod usage;
 mod views;
 
-pub use card::{depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
+pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
@@ -167,6 +173,8 @@ pub struct D3d12Renderer {
     fog: fog::Fog,
     /// How many times the sun's zone maps were made (a leak and churn check).
     sun_maps_made: u32,
+    /// Bounce light's probes, traced on the card or the processor (`bounce.rs`).
+    bounce: bounce::Bounce,
     instances: Instances,
     lights: crate::gpu::lights::ViewLights,
     sun: Option<shadows::SunMaps>,
@@ -248,6 +256,7 @@ impl D3d12Renderer {
             sky: sky::Sky::new(&device, &mut descriptors)?,
             fog: Default::default(),
             sun_maps_made: 0,
+            bounce: Default::default(),
             instances: Instances::default(),
             lights: Default::default(),
             sun: None,

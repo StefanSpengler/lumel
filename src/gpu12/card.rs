@@ -33,6 +33,10 @@ pub trait Card {
     fn draws_fog(&self) -> bool {
         true
     }
+    /// False on Vulkan, which draws no bounce light yet.
+    fn draws_bounce(&self) -> bool {
+        true
+    }
     /// The graphics API's name, for warnings about what it leaves out.
     fn api_name(&self) -> &'static str {
         "Direct3D 11"
@@ -51,6 +55,12 @@ pub fn depth_of_field_warning(card: &(impl Card + ?Sized), panes: &[Pane]) -> Op
 pub fn fog_warning(card: &(impl Card + ?Sized), scene: &crate::scene::Scene) -> Option<String> {
     (!card.draws_fog() && (scene.env.fog_density > 0.0 || scene.env.fog.light > 0.0))
         .then(|| format!("warning: {} draws no fog; the picture is clear", card.api_name()))
+}
+
+/// The warning for a `scene` with bounce light `card` doesn't draw; callers say it once.
+pub fn bounce_warning(card: &(impl Card + ?Sized), scene: &crate::scene::Scene) -> Option<String> {
+    (!card.draws_bounce() && scene.env.bounce.on)
+        .then(|| format!("warning: {} draws no bounce light; the shade gets only the sky's light", card.api_name()))
 }
 
 macro_rules! card {

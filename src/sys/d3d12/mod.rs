@@ -101,6 +101,8 @@ pub const DSV_TEXTURE2D: u32 = 3;
 pub const DSV_TEXTURE2DARRAY: u32 = 4;
 pub const UAV_BUFFER: u32 = 1;
 pub const UAV_TEXTURE2D: u32 = 4;
+/// `UavDesc` then holds the mip slice and first layer in `first` (low, high word), the layers in `count`.
+pub const UAV_TEXTURE2DARRAY: u32 = 5;
 /// `D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING`: r, g, b, a as they are.
 pub const DEFAULT_MAPPING: u32 = 0x1688;
 

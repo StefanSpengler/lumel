@@ -17,6 +17,7 @@
 //! it bit for bit, so change both together.
 
 use super::ambient::{self, SkyLight};
+use super::bounce::Volume;
 use super::brdf::{self, clamp_roughness, d_ggx_pi, energy_compensation, schlick_weight, v_smith, MIN_NOV};
 use super::clusters::LightGrid;
 use super::lanes::{Vec3x4, F4};
@@ -54,6 +55,22 @@ pub struct ShadeContext<'a> {
     pub screen: Option<&'a Lookup<'a>>,
     /// The fog's light volume of this view (`fog_volume`), when it scatters light.
     pub fog: Option<&'a super::fog_volume::FogVolume>,
+    /// Bounce light's probes (`bounce`), while on: they replace the sky light inside their box.
+    pub bounce: Option<&'a Volume>,
+}
+
+/// The light from around (`fill`, before occlusion) at four pixels: the
+/// sky light `sky`, or inside the bounce volume what its probes hold.
+#[inline]
+fn around4(ctx: &ShadeContext, sky: Vec3x4, world: Vec3x4, geo: Vec3x4, n: Vec3x4, v: Vec3x4) -> Vec3x4 {
+    let Some(volume) = ctx.bounce else { return sky };
+    Vec3x4::new(std::array::from_fn(|k| {
+        let s = sky.lane(k);
+        match volume.sample(world.lane(k), geo.lane(k), n.lane(k), v.lane(k)) {
+            Some((e, keep)) => s.lerp(e, keep),
+            None => s,
+        }
+    }))
 }
 
 impl ShadeContext<'_> {
@@ -180,7 +197,8 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     let spec = d_ggx_pi(noh, nxh.dot(nxh), a) * v_smith(nov, nol, a2);
     let fresnel = f0 + (Vec3x4::splat(Vec3::ONE) - f0) * schlick_weight(voh);
     let sun_light = Vec3x4::splat(env.sun_color) * (nol * sun);
-    let fill = ctx.sky.irradiance4(n) * Vec3x4::splat(env.ambient) * occlusion;
+    let sky_fill = ctx.sky.irradiance4(n) * Vec3x4::splat(env.ambient);
+    let fill = around4(ctx, sky_fill, world, geo, n, v) * occlusion;
     let mut color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
     if let Some((grid, spots)) = ctx.lights {
@@ -251,7 +269,11 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     let spec = d_ggx_pi(noh, nxh.dot(nxh), a) * v_smith(nov, nol, a2);
     let fresnel = f0 + (Vec3::ONE - f0) * schlick_weight(voh);
     let sun_light = env.sun_color * (nol * sun);
-    let fill = ctx.sky.irradiance(n) * env.ambient * 1.0;
+    let sky_fill = ctx.sky.irradiance(n) * env.ambient;
+    let fill = match ctx.bounce.and_then(|b| b.sample(frag.world, geo, n, v)) {
+        Some((e, keep)) => sky_fill.lerp(e, keep),
+        None => sky_fill,
+    } * 1.0;
     let mut color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
     if let Some((grid, spots)) = ctx.lights {

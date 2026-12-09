@@ -85,6 +85,10 @@ fn check(software: bool) {
             let s = settings(view);
             let Some(mut d12) = open12(s, software) else { return };
             let mut d11 = open11(s, software);
+            // Bounce light's probes from the processor, as Direct3D 11 traces them: the same
+            // numbers in, so the same shaders give the same bits. The card's own tracer is
+            // held to the processor's in tests/gpu12_bounce.rs, numbers and picture.
+            d12.set_bounce_on_processor(true);
             d12.render(&scene, &camera, TIME).unwrap();
             d11.render(&scene, &camera, TIME).unwrap();
             let (a, b) = (d11.pixels().unwrap(), d12.pixels().unwrap());

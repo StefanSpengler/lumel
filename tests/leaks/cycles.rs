@@ -220,6 +220,7 @@ pub fn checks() -> Vec<Check> {
         // by the scene; measured +0.5 MB over 60 frames at 320x180.
         frames("processor frames of the showcase's day (running)", "scenes/showcase.scene").bounded(4 << 20),
         screen_shadows(),
+        bounce(),
     ]
 }
 
@@ -238,6 +239,28 @@ fn screen_shadows() -> Check {
             cpu.render_panes(&scene, &panes, 1.0);
         }
     })
+}
+
+/// Bounce light on the processor, each round: on, the volume laid out
+/// again (a coarser grid, then back), a renderer of another size made and
+/// dropped, then off (its volume and the scene's trees let go).
+fn bounce() -> Check {
+    let run = Running::new(game("scenes/showcase.scene"));
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let mut renderer = Renderer::with_settings(160, 90, settings);
+    let mut scene = run.game.scene().clone();
+    let camera: Camera = run.game.view(&run.player);
+    Check::new("bounce light on, laid out again, off (processor)", move || {
+        for (on, spacing) in [(true, 2.0), (true, 2.0), (true, 3.0), (false, 3.0)] {
+            scene.env.bounce.on = on;
+            scene.env.bounce.spacing = spacing;
+            renderer.render(&scene, &camera, 24.0);
+        }
+        scene.env.bounce.on = true;
+        let mut other = Renderer::with_settings(96, 54, settings);
+        other.render(&scene, &camera, 24.0);
+    })
+    .rounds(2, 10)
 }
 
 /// The UI files the UI cycles use: two games' (screen names are unique within one).

@@ -31,15 +31,9 @@ pub const COLOR_FORMAT: u32 = d11::FORMAT_R8G8B8A8_UNORM;
 pub const MASK_FORMAT: u32 = d11::FORMAT_R8_UNORM;
 pub const DEPTH_FORMAT: u32 = d11::FORMAT_D32_FLOAT;
 
-pub fn root_signature(device: &Device) -> Result<RootSignature, String> {
-    let uav_count = super::descriptors::UAVS as u32;
-    let (srvs, ui) = (super::descriptors::srv_ranges(false), super::descriptors::srv_ranges(true));
-    let uavs = [DescriptorRange { kind: RANGE_UAV, count: uav_count, base_register: 0, space: 0, offset: 0 }];
-    let mut params: Vec<RootParameter> = (0..CONSTANT_BUFFERS).map(RootParameter::constants).collect();
-    params.push(RootParameter::table(&srvs));
-    params.push(RootParameter::table(&uavs));
-    params.push(RootParameter::table(&ui));
-    let sampler = StaticSampler {
+/// `image_sampler` (s0): trilinear, wrapping.
+pub fn image_sampler() -> StaticSampler {
+    StaticSampler {
         filter: d11::FILTER_TRILINEAR,
         address_u: d11::ADDRESS_WRAP,
         address_v: d11::ADDRESS_WRAP,
@@ -48,7 +42,18 @@ pub fn root_signature(device: &Device) -> Result<RootSignature, String> {
         comparison: d11::COMPARISON_NEVER,
         max_lod: f32::MAX,
         ..Default::default()
-    };
+    }
+}
+
+pub fn root_signature(device: &Device) -> Result<RootSignature, String> {
+    let uav_count = super::descriptors::UAVS as u32;
+    let (srvs, ui) = (super::descriptors::srv_ranges(false), super::descriptors::srv_ranges(true));
+    let uavs = [DescriptorRange { kind: RANGE_UAV, count: uav_count, base_register: 0, space: 0, offset: 0 }];
+    let mut params: Vec<RootParameter> = (0..CONSTANT_BUFFERS).map(RootParameter::constants).collect();
+    params.push(RootParameter::table(&srvs));
+    params.push(RootParameter::table(&uavs));
+    params.push(RootParameter::table(&ui));
+    let sampler = image_sampler();
     let desc = RootSignatureDesc {
         parameter_count: params.len() as u32,
         parameters: params.as_ptr(),

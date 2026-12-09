@@ -56,11 +56,14 @@ impl D3d12Renderer {
         self.trim_taa(panes.len());
         self.taa.iter_mut().for_each(|p| p.begin_frame(another_scene));
         let traced = self.traces(scene);
+        let bounce_rays = self.bounce_traces(scene);
         if traced {
             self.rays_made()?;
-            // The meshes' structures the sun's rays go through, timed with the shadows (the top
-            // level follows the rows in the first pane). Before any ring write or retire of this
-            // frame: a first build waits for its compacted sizes and opens the list again.
+        }
+        if traced || bounce_rays {
+            // The meshes' structures the sun's and bounce light's rays go through, timed with the
+            // shadows (the top level follows the rows in the first pane). Before any ring write or
+            // retire of this frame: a first build waits for its compacted sizes and opens the list again.
             self.timer.begin(&self.frames);
             self.bottom_structures(scene)?;
             self.list_state();
@@ -69,6 +72,13 @@ impl D3d12Renderer {
         self.tables.sync(&self.device, (&mut self.frames, &mut self.ring, &mut self.descriptors), scene)?;
         let into = (&mut self.frames, &mut self.ring, &mut self.descriptors, &mut self.binds);
         self.sky.sync(&self.device, into, (&self.pipes.root, &self.tables.sky))?;
+        let into = (&mut self.frames, &mut self.ring, &mut self.descriptors);
+        let work = (scene, &self.tables.sky, time, self.settings.threads.max(1));
+        if self.bounce.sync(&self.device, into, work, bounce_rays)? {
+            self.binds.changed();
+        }
+        let due = std::mem::take(&mut self.bounce.tiles_due);
+        self.bounce_tiles(&due)?;
         let (w, h) = (self.width(), self.height());
         if panes.first().and_then(|p| p.viewport.pixels(w, h)) != Some([0, 0, w, h]) {
             let output = (self.targets().output.id, self.targets().output.draw);
@@ -88,7 +98,7 @@ impl D3d12Renderer {
             self.draw_pane(scene, (pane, index), area, time, (i == 0, i + 1 == drawn))?;
         }
         if drawn == 0 {
-            if !traced {
+            if !traced && !bounce_rays {
                 self.timer.begin(&self.frames);
             }
             (1..4).for_each(|m| self.timer.mark(&self.frames, m));
@@ -108,6 +118,11 @@ impl D3d12Renderer {
         let asked = self.force_rays || scene.env.sun_shadow_rays;
         let drawn = self.settings.view == View::Lit && self.settings.shadows && scene.env.sun_shadows;
         asked && drawn && self.can_trace_shadows()
+    }
+
+    /// True when this frame's bounce light probes are traced on the card (`bounce_rays.rs`).
+    fn bounce_traces(&self, scene: &Scene) -> bool {
+        scene.env.bounce.active() && self.bounce_on_card()
     }
 
     /// The resource a role names this pane, if it exists.
@@ -267,9 +282,13 @@ impl D3d12Renderer {
         let plan = self.instances.plan(scene, &self.meshes, &self.images.slots, time, &views);
         // Every object's row on the card first: the numbers below point at them.
         self.sync_objects(time)?;
-        if traced && first {
+        let bounce_rays = self.bounce_traces(scene);
+        if (traced || bounce_rays) && first {
             // The top level from the rows just made current: refit when only placements moved.
             self.top_from_rows(scene)?;
+            if bounce_rays {
+                self.trace_bounce(scene, time)?;
+            }
         }
         let instances = &mut self.instances;
         let written = match plan {
@@ -317,7 +336,7 @@ impl D3d12Renderer {
         frame.ambient[3] = (screen.ao && view == View::Lit) as u32 as f32;
         let frame_at = self.ring.constants(&self.device, &mut self.frames, &frame)?;
         if first {
-            if !traced {
+            if !traced && !bounce_rays {
                 self.timer.begin(&self.frames); // a traced frame began it before its structures
             }
             self.draw_spot_tiles(&pane_instances)?;
@@ -462,6 +481,9 @@ impl D3d12Renderer {
         let (rows, dfg) = self.tables.views();
         b.srv(d, super::tables::SLOT, rows);
         b.srv(d, super::tables::SLOT + 1, Some(dfg));
+        for (k, view) in self.bounce.views().into_iter().enumerate() {
+            b.srv(d, super::bounce::SLOT + k, view);
+        }
         let list = &self.frames.list;
         if let Some(sun) = self.sun.as_ref().filter(|_| zones) {
             list.graphics_constants(SUN_B, sun.constants);

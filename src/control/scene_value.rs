@@ -131,6 +131,15 @@ pub enum SceneValue {
     FogQuality,
     FogNoise,
     FogNoiseSize,
+    Bounce,
+    BounceIntensity,
+    BounceCenter,
+    BounceSize,
+    BounceSpacing,
+    BounceRays,
+    BounceUpdate,
+    BounceCount,
+    BounceBias,
 }
 
 /// What a property takes and means.
@@ -350,7 +359,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 100] = [
+    pub const ALL: [SceneValue; 109] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -451,6 +460,15 @@ impl SceneValue {
         SceneValue::FogQuality,
         SceneValue::FogNoise,
         SceneValue::FogNoiseSize,
+        SceneValue::Bounce,
+        SceneValue::BounceIntensity,
+        SceneValue::BounceCenter,
+        SceneValue::BounceSize,
+        SceneValue::BounceSpacing,
+        SceneValue::BounceRays,
+        SceneValue::BounceUpdate,
+        SceneValue::BounceCount,
+        SceneValue::BounceBias,
     ];
 
     fn info(self) -> &'static Info {
@@ -460,6 +478,7 @@ impl SceneValue {
         let sky = &super::sky_value::ROWS;
         let ao = &super::ao_value::ROWS;
         let fog = &super::fog_value::ROWS;
+        let bounce = &super::bounce_value::ROWS;
         let after_player = i.saturating_sub(INFO.len() + player.len());
         let after_options = after_player.saturating_sub(options.len());
         INFO.get(i)
@@ -467,7 +486,8 @@ impl SceneValue {
             .or_else(|| options.get(after_player))
             .or_else(|| sky.get(after_options))
             .or_else(|| ao.get(after_options - sky.len()))
-            .unwrap_or_else(|| &fog[after_options - sky.len() - ao.len()])
+            .or_else(|| fog.get(after_options - sky.len() - ao.len()))
+            .unwrap_or_else(|| &bounce[after_options - sky.len() - ao.len() - fog.len()])
     }
 
     /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).
@@ -644,5 +664,14 @@ mod tests {
         assert!(SceneValue::FogDensity.read_checked(&["-5"], false).is_ok(), "amounts aren't ranged");
         assert_eq!(SceneValue::SunAngle.clamp(1, 120.0), 90.0);
         assert_eq!((SceneValue::SunAngle.clamp(0, 370.0), SceneValue::SunAngle.clamp(0, -365.0)), (10.0, 355.0));
+    }
+
+    #[test]
+    fn no_scene_property_shares_a_name_with_an_object_property() {
+        // A scene line read inside an object block takes the object's line away ("bounce" did).
+        for p in SceneValue::ALL {
+            let clash = crate::scene_file::Property::KEYWORDS.contains(&p.name());
+            assert!(!clash, "`{}` is also an object property", p.name());
+        }
     }
 }

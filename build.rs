@@ -9,7 +9,7 @@
 
 /// Every entry point in `shaders.hlsl` and its shader model. Keep in step
 /// with the `shader!` uses in `src/gpu/pipeline.rs`.
-const ENTRIES: [(&str, &str); 59] = [
+const ENTRIES: [(&str, &str); 60] = [
     ("vs_scene", "vs_5_0"),
     ("vs_textured", "vs_5_0"),
     ("ps_textured", "ps_5_0"),
@@ -69,6 +69,7 @@ const ENTRIES: [(&str, &str); 59] = [
     ("ps_contact", "ps_5_0"),
     ("cs_fog_light", "cs_5_0"),
     ("cs_fog_sum", "cs_5_0"),
+    ("cs_bounce_atlas", "cs_5_0"),
 ];
 
 const SOURCE: &str = "src/gpu/shaders.hlsl";
@@ -258,9 +259,12 @@ fn spirv_one(dxc: &std::path::Path, entry: &str, out: &std::path::Path) -> bool 
 /// dxc the file is empty and those passes are off (`lumel gpu` says so).
 const DXIL_SOURCE: &str = "src/gpu12/ray_shadows.hlsl";
 const DXIL_ENTRIES: [(&str, &str); 2] = [("cs_ray_shadow", "cs_6_5"), ("cs_ray_instances", "cs_6_5")];
+/// Bounce light's probe rays (`src/gpu12/bounce_rays.rs`), from a source of their own.
+const BOUNCE_SOURCE: &str = "src/gpu12/bounce_rays.hlsl";
 
 fn dxil(out: &std::path::Path) {
     println!("cargo:rerun-if-changed={DXIL_SOURCE}");
+    println!("cargo:rerun-if-changed={BOUNCE_SOURCE}");
     println!("cargo:rerun-if-env-changed=LUMEL_DXC");
     let dxc = find_dxc();
     match &dxc {
@@ -273,13 +277,14 @@ fn dxil(out: &std::path::Path) {
             }
         }
     }
-    for (entry, target) in DXIL_ENTRIES {
+    let entries = DXIL_ENTRIES.map(|(e, t)| (e, t, DXIL_SOURCE));
+    for (entry, target, source) in entries.into_iter().chain([("cs_bounce_rays", "cs_6_5", BOUNCE_SOURCE)]) {
         let file = out.join(format!("{entry}.dxil"));
         let compiled = dxc.as_ref().map(|dxc| {
             let run = std::process::Command::new(dxc)
                 .args(["-nologo", "-O3", "-T", target, "-E", entry, "-Fo"])
                 .arg(&file)
-                .arg(DXIL_SOURCE)
+                .arg(source)
                 .output()
                 .map_err(|e| format!("{} didn't run: {e}", dxc.display()))?;
             match run.status.success() {
