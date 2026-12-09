@@ -73,7 +73,7 @@ mod ao;
 mod bloom;
 mod bounce;
 mod bounce_inputs;
-mod bounce_rays;
+pub(crate) mod bounce_rays;
 mod buffers;
 mod card;
 mod culling;

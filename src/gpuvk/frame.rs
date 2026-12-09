@@ -62,9 +62,11 @@ impl VulkanRenderer {
         self.taa.iter_mut().for_each(|p| p.begin_frame(another_scene));
         let traced = self.traces(scene);
         self.traced = traced;
-        if traced {
-            // The structures the sun's rays go through, timed with the shadows: refit when only
-            // placements moved. A first build waits for its compacted sizes.
+        let bounce_rays = scene.env.bounce.active() && self.bounce_on_card();
+        self.bounce.rays = bounce_rays;
+        if traced || bounce_rays {
+            // The structures the sun's and bounce light's rays go through, timed with the shadows:
+            // refit when only placements moved. A first build waits for its compacted sizes.
             self.timer.begin(&mut self.gpu)?;
             self.structures(scene, time, (true, false))?;
         }
@@ -72,6 +74,8 @@ impl VulkanRenderer {
         let tables = self.tables.as_mut().expect("made with the renderer");
         tables.sync(&mut self.gpu, &mut self.ring, scene)?;
         self.sync_sky()?;
+        self.sync_bounce(scene, time, bounce_rays)?;
+        self.bounce_tiles_due()?;
         let (w, h) = (self.width() as u32, self.height() as u32);
         if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some([0, 0, w as usize, h as usize])
         {
@@ -88,6 +92,10 @@ impl VulkanRenderer {
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
         self.meter_keep(panes.len());
+        if bounce_rays && drawn > 0 {
+            // The probes the plan left, through the top level just built (the first pane's work).
+            self.trace_bounce(scene, time)?;
+        }
         for (i, (index, pane, area)) in panes.iter().enumerate().filter_map(|(k, p)| Some((k, p, area(p)?))).enumerate()
         {
             if panes.len() > 1 {
@@ -97,7 +105,7 @@ impl VulkanRenderer {
         }
         self.end_rendering();
         if drawn == 0 {
-            if !traced {
+            if !traced && !bounce_rays {
                 self.timer.begin(&mut self.gpu)?;
             }
             for m in 1..4 {
@@ -296,7 +304,7 @@ impl VulkanRenderer {
         let frame = frame;
         let frame_at = self.ring.constants(&mut self.gpu, &frame)?;
         if first {
-            if !traced {
+            if !traced && !self.bounce.rays {
                 self.end_rendering();
                 self.timer.begin(&mut self.gpu)?; // a traced frame began it before its structures
             }
@@ -415,6 +423,7 @@ impl VulkanRenderer {
         let (rows, dfg) = self.tables.as_ref().expect("made with the renderer").views();
         self.binds.srv(super::tables::SLOT, rows.map_or(View::None, View::Texel));
         self.binds.srv(super::tables::SLOT + 1, View::Texel(dfg));
+        self.bind_bounce();
     }
 }
 

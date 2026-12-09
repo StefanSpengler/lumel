@@ -26,7 +26,12 @@ pub fn open(s: RenderSettings) -> Option<VulkanRenderer> {
 /// [`open`] at another picture size.
 pub fn open_sized(s: RenderSettings, (w, h): (usize, usize)) -> Option<VulkanRenderer> {
     match VulkanRenderer::headless(w, h, s) {
-        Ok(r) => Some(r),
+        Ok(mut r) => {
+            // Probes traced on the processor, so every renderer's bounce light starts from the same
+            // numbers (`pictures_bounce.rs` holds the card's own tracer to them).
+            r.set_bounce_on_processor(true);
+            Some(r)
+        }
         Err(e) if std::env::var_os("LUMEL_EXPECT_GPU").is_some() => {
             panic!("LUMEL_EXPECT_GPU is set but Vulkan didn't open: {e}")
         }
@@ -59,9 +64,7 @@ pub fn scenes() -> Vec<(String, Scene, Camera)> {
     for name in ["lights", "materials", "showcase", "glass", "particles", "exposure", "far-shadows"] {
         let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
         assert!(problems.is_empty(), "{name}: {problems:?}");
-        let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
-        // Vulkan draws no bounce light yet: the pictures are compared without it.
-        scene.env.bounce.on = false;
+        let scene = file.build(std::path::Path::new("scenes")).unwrap();
         out.push((name.into(), scene, file.start_camera()));
     }
     out
@@ -95,6 +98,7 @@ fn vulkan_draws_what_direct3d_11_and_12_draw() {
             let s = settings(view);
             let Some(mut vk) = open(s) else { return };
             let Ok(mut d12) = D3d12Renderer::headless(W, H, s, false) else { return };
+            d12.set_bounce_on_processor(true);
             let options = crate::gpu::GpuOptions { software: false, debug: false };
             let mut d11 = crate::gpu::GpuRenderer::headless(W, H, s, options).unwrap();
             vk.render(&scene, &camera, TIME).unwrap();

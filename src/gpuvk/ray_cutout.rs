@@ -56,7 +56,7 @@ impl VulkanRenderer {
     }
 
     /// A new typed buffer holding `data`, filled from a staging copy of its own.
-    fn send_corners(&mut self, data: &[[f32; 4]]) -> Result<Typed, String> {
+    pub(super) fn send_corners(&mut self, data: &[[f32; 4]]) -> Result<Typed, String> {
         let shape = Shape {
             format: FORMAT_R32G32B32A32_SFLOAT,
             element: 16,

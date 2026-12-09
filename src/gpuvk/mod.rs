@@ -37,6 +37,7 @@
 //! - `ring.rs`: the upload ring
 //! - `swapchain.rs`: presenting to a window (a hidden one for checks)
 //! - `fog.rs`: the fog's light volume (two compute passes, as `gpu12/fog.rs`)
+//! - `bounce.rs`, `bounce_rays.rs`: bounce light's probes (traced by ray queries or on the processor), their tiles and the lit lookup
 //! - `tests.rs`, `pictures.rs`, `pictures_screen.rs`, `pictures_fog.rs`, `rays.rs`, `leaks.rs`: tests on the card
 //!   (device, ring and swap chain; pictures against Direct3D 11 and 12; what Vulkan took over
 //!   later, against Direct3D 12, and what it costs; the traced shadow against Direct3D 12 and
@@ -46,6 +47,8 @@ pub mod accel;
 mod ao;
 mod binds;
 mod bloom;
+mod bounce;
+mod bounce_rays;
 mod buffers;
 pub mod context;
 mod culling;
@@ -63,6 +66,8 @@ mod objects;
 mod passes;
 #[cfg(test)]
 mod pictures;
+#[cfg(test)]
+mod pictures_bounce;
 #[cfg(test)]
 mod pictures_cutout;
 #[cfg(test)]
@@ -164,6 +169,8 @@ pub struct VulkanRenderer {
     taa: Vec<taa::PaneTaa>,
     /// The fog's light volume (`fog.rs`), made the first time a view builds one.
     fog: fog::Fog,
+    /// Bounce light's probes and the volume the lit shading reads (`bounce.rs`).
+    bounce: bounce::Bounce,
     /// How many times the sun's zone maps were made (a leak and churn check).
     sun_maps_made: u32,
     /// Depth of field's half-resolution targets (`dof.rs`).
@@ -240,6 +247,9 @@ impl VulkanRenderer {
             cuts: Default::default(),
             taa: Vec::new(),
             fog: Default::default(),
+            // `LUMEL_BOUNCE_ON_PROCESSOR`: probes traced on the processor, so the command-line
+            // pictures of every renderer come from the same numbers (as on Direct3D 12).
+            bounce: bounce::Bounce::new(std::env::var_os("LUMEL_BOUNCE_ON_PROCESSOR").is_some()),
             sun_maps_made: 0,
             dof: None,
             last_rays: None,
@@ -484,6 +494,7 @@ impl Drop for VulkanRenderer {
             b.release(&mut self.states, &mut self.gpu);
         }
         self.release_fog();
+        self.release_bounce();
         for pane in &mut self.taa {
             pane.release(&mut self.states, &mut self.gpu);
         }
@@ -554,7 +565,7 @@ impl crate::gpu12::Card for VulkanRenderer {
         true
     }
     fn draws_bounce(&self) -> bool {
-        false
+        true
     }
     fn api_name(&self) -> &'static str {
         "Vulkan"

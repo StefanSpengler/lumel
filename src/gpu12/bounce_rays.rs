@@ -53,7 +53,12 @@ pub struct RayConstants {
 }
 
 /// The constants for `scene` lit by `sky`, the volume's `layout` and `rays` directions.
-fn constants(scene: &Scene, sky: &SkyLight, layout: &crate::render::bounce::Layout, rays: usize) -> RayConstants {
+pub(crate) fn constants(
+    scene: &Scene,
+    sky: &SkyLight,
+    layout: &crate::render::bounce::Layout,
+    rays: usize,
+) -> RayConstants {
     let env = &scene.env;
     let per_ray = 4.0 * std::f64::consts::PI / rays.max(1) as f64;
     let v = |v: crate::math::Vec3| [v.x, v.y, v.z];

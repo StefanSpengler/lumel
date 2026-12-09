@@ -34,9 +34,15 @@ const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 9] = [
+const CYCLES: [(&str, usize, bool); 11] = [
     ("temporal and lens", 50, true),
     ("fog", 50, true),
+    // Private bytes aren't judged here: with ray queries the driver takes and gives back its own
+    // memory in 32 MB steps (12 runs: +0, +32, +134, -34, -99 MB; 200 rounds: +0). The heap, the
+    // handles and the card's objects, blocks and pieces are judged exactly.
+    ("bounce", 50, false),
+    // Every round traces whole volumes on the processor: fewer rounds.
+    ("bounce on the processor", 20, false),
     ("cutouts", 50, true),
     ("device", 50, false),
     ("swap chain", 50, true),
@@ -185,6 +191,29 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 big = !big;
                 r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
                 r.render(&shadowed, &camera, TIME).unwrap();
+                r.finish().unwrap();
+            })
+        }
+        // Bounce light on, off, another volume's size, and the size of the picture changed under
+        // it, with the probes traced by the card ("bounce") and by the processor.
+        "bounce" | "bounce on the processor" => {
+            let (on, camera) = super::pictures_screen::file("showcase");
+            let mut off = on.clone();
+            off.env.bounce.on = false;
+            let mut other = demo.clone();
+            other.env.bounce = crate::scene::Bounce { on: true, ..crate::scene::Bounce::default() };
+            let (other_camera, mut big) = (World::Demo.default_camera(), false);
+            let mut made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
+            made.set_bounce_on_processor(name != "bounce");
+            growth(rounds, &mut Some(made), |r| {
+                let r = r.as_mut().unwrap();
+                for scene in [&on, &off, &on] {
+                    r.render(scene, &camera, TIME).unwrap();
+                }
+                r.render(&other, &other_camera, TIME).unwrap();
+                big = !big;
+                r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
+                r.render(&on, &camera, TIME).unwrap();
                 r.finish().unwrap();
             })
         }

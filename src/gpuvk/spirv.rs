@@ -29,12 +29,14 @@ const SCENE_SOURCE: &str = include_str!("../gpu/shaders.hlsl");
 const RAYS_SOURCE: &str = include_str!("../gpu12/ray_shadows.hlsl");
 const TAA_SOURCE: &str = include_str!("../gpu/taa.hlsl");
 const DOF_SOURCE: &str = include_str!("../gpu/dof.hlsl");
-/// Entry points that come from the ray query file (shader model 6.5).
-const RAY_ENTRIES: [&str; 1] = ["cs_ray_shadow"];
+const BOUNCE_SOURCE: &str = include_str!("../gpu12/bounce_rays.hlsl");
+/// Entry points that come from the ray query files (shader model 6.5).
+const RAY_ENTRIES: [&str; 2] = ["cs_ray_shadow", "cs_bounce_rays"];
 
 /// The source file `entry` is in.
 fn source_of(entry: &str) -> &'static str {
     match entry {
+        "cs_bounce_rays" => BOUNCE_SOURCE,
         _ if RAY_ENTRIES.contains(&entry) => RAYS_SOURCE,
         "ps_taa_resolve" | "ps_taa_sharpen" => TAA_SOURCE,
         _ if entry.starts_with("ps_dof_") => DOF_SOURCE,
@@ -118,6 +120,7 @@ fn folder() -> Result<(PathBuf, Option<PathBuf>), String> {
     key = fnv(key, RAYS_SOURCE.as_bytes());
     key = fnv(key, TAA_SOURCE.as_bytes());
     key = fnv(key, DOF_SOURCE.as_bytes());
+    key = fnv(key, BOUNCE_SOURCE.as_bytes());
     key = fnv(key, FLAGS.join(" ").as_bytes());
     key = fnv(key, dxc.to_string_lossy().as_bytes());
     key = fnv(key, &size.to_le_bytes());

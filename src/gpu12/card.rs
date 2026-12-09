@@ -29,11 +29,11 @@ pub trait Card {
     fn debug_messages(&self) -> Vec<String>;
     /// False on Direct3D 11, which draws no depth of field (it is being retired).
     fn draws_depth_of_field(&self) -> bool;
-    /// False on Vulkan, which draws no fog yet.
+    /// True on every card that draws fog (all of them now).
     fn draws_fog(&self) -> bool {
         true
     }
-    /// False on Vulkan, which draws no bounce light yet.
+    /// True on every card that draws bounce light (all of them now).
     fn draws_bounce(&self) -> bool {
         true
     }

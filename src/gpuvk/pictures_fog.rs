@@ -46,9 +46,7 @@ fn scene_file(name: &str) -> (Scene, Camera) {
     // Not `file`: the cottage's tree is a heavy model, a warning, not an error.
     let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
     assert!(!problems.iter().any(|p| p.error), "{name}: {problems:?}");
-    let (mut scene, camera) = (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera());
-    scene.env.bounce.on = false; // compared separately (`pictures_bounce.rs`)
-    (scene, camera)
+    (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera())
 }
 
 fn eye(y: f32, z: f32, look: Vec3) -> Camera {

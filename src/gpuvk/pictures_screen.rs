@@ -19,8 +19,6 @@ pub fn file(name: &str) -> (Scene, Camera) {
     let (file, problems) = crate::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
     assert!(problems.is_empty(), "{name}: {problems:?}");
     let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
-    // Vulkan draws no bounce light yet: the pictures are compared without it.
-    scene.env.bounce.on = false;
     // The tests turn occlusion on themselves (`on`), from a scene without it.
     (scene.env.ao.on, scene.env.contact.on) = (false, false);
     (scene, file.start_camera())
@@ -29,7 +27,9 @@ pub fn file(name: &str) -> (Scene, Camera) {
 /// Both renderers at `w` x `h`, or `None` where either can't open.
 pub fn pair(s: RenderSettings, (w, h): (usize, usize)) -> Option<(VulkanRenderer, D3d12Renderer)> {
     let vk = open_sized(s, (w, h))?;
-    Some((vk, D3d12Renderer::headless(w, h, s, false).ok()?))
+    let mut d12 = D3d12Renderer::headless(w, h, s, false).ok()?;
+    d12.set_bounce_on_processor(true); // as `open_sized` does for Vulkan
+    Some((vk, d12))
 }
 
 /// Holds `vk`'s picture to `d12`'s: an error naming `what` when they differ more than the limits.
@@ -130,9 +130,17 @@ fn card_times_of_what_vulkan_took_over() {
     (d.on, d.f_stop, d.focus_distance, d.max_blur) = (true, 1.4, 3.0, 0.05);
     let mut sharp = lens;
     sharp.film.dof.on = false;
-    cases.push(("depth of field", demo.clone(), lens, demo, sharp));
+    cases.push(("depth of field", demo.clone(), lens, demo.clone(), sharp));
+    cases.push(("fog", super::pictures_fog::foggy_demo(), plain, demo, plain));
+    let (bounce, bounce_cam) = file("showcase");
+    let mut dark = bounce.clone();
+    dark.env.bounce.on = false;
+    cases.push(("bounce light", bounce, bounce_cam, dark, bounce_cam));
     for (name, scene, camera, base_scene, base_camera) in cases {
         let Some((mut vk, mut d12)) = pair(settings(View::Lit), (W, H)) else { return };
+        // The probes traced by each card's ray queries, not the processor.
+        vk.set_bounce_on_processor(false);
+        d12.set_bounce_on_processor(false);
         for (what, scene, camera) in [("off", &base_scene, &base_camera), ("on", &scene, &camera)] {
             let (v, d) = (times(&mut vk, scene, camera, 200), times(&mut d12, scene, camera, 200));
             let total = |t: PassTimes| t.shadow + t.geometry + t.pixels + t.post;

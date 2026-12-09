@@ -155,6 +155,11 @@ impl Binds {
         self.t[register]
     }
 
+    /// What register u`register` holds now.
+    pub fn uav_of(&self, register: usize) -> View {
+        self.u[register]
+    }
+
     /// What register b`register` holds now.
     pub fn cbv_of(&self, register: usize) -> Option<Constants> {
         self.b[register]
