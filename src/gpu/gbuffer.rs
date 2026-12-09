@@ -69,21 +69,12 @@ impl OutputPipeline {
             instance_data_step_rate: 1,
             ..element(name, index, FORMAT_R32G32B32A32_FLOAT, slot, offset)
         };
-        let now = super::pipeline::INSTANCE_SLOT;
         // The scene's layout (`pipeline.rs`), then the frame before's placements and vertices.
         let elements = [
             element(b"POSITION\0", 0, FORMAT_R32G32B32_FLOAT, 0, 0),
             element(b"NORMAL\0", 0, FORMAT_R32G32B32_FLOAT, 0, 12),
             element(b"TEXCOORD\0", 0, FORMAT_R32G32_FLOAT, super::pipeline::UV_SLOT, 0),
-            instance(b"MODEL\0", 0, now, 0),
-            instance(b"MODEL\0", 1, now, 16),
-            instance(b"MODEL\0", 2, now, 32),
-            instance(b"NORMALMAT\0", 0, now, 48),
-            instance(b"NORMALMAT\0", 1, now, 64),
-            instance(b"NORMALMAT\0", 2, now, 80),
-            instance(b"ALBEDO\0", 0, now, 96),
-            instance(b"CHECKER\0", 0, now, 112),
-            instance(b"PICK\0", 0, now, 128),
+            super::pipeline::object_element(),
             instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
             instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
             instance(b"BEFORE\0", 2, BEFORE_SLOT, 32),

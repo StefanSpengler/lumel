@@ -5,9 +5,10 @@
 // layout), surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
 // spot_shadows.rs, debug.rs, tone.rs, curves.rs, meter.rs, bloom.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
-// The Frame constant buffer and the Instance input match FrameConstants and
+// The Frame constant buffer and the Instance rows match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
-// each instance brings its own placement and material (see Instance).
+// each instance is an object's number, and its placement and material are
+// that object's row, kept on the card (see Instance, gpu/objects.rs).
 
 cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
@@ -36,18 +37,35 @@ float3 to_eye_of(float3 world) {
     return parallel > 0.5 ? ray_forward * dot(to_eye, ray_forward) : to_eye;
 }
 
-// One drawn object, read per instance from the instance buffer.
+// One drawn object: its row of nine float4s, read by its number.
 struct Instance {
-    float4 model0 : MODEL0;      // the model matrix's top three rows
-    float4 model1 : MODEL1;
-    float4 model2 : MODEL2;
-    float4 normal0 : NORMALMAT0; // xyz: the normal matrix's rows; normal0.w: the object's number
-    float4 normal1 : NORMALMAT1;
-    float4 normal2 : NORMALMAT2;
-    float4 albedo : ALBEDO;      // w: the pattern: checker tile (above 0), 0 plain, MISSING or IMAGE
-    float4 checker : CHECKER;    // the checker's second color, or an image's tile U, V, layer, group
-    float4 pick : PICK;          // the objects debug view's color; w: 1 if images go by the mesh's UVs
+    float4 model0;      // the model matrix's top three rows
+    float4 model1;
+    float4 model2;
+    float4 normal0;     // xyz: the normal matrix's rows; normal0.w: the object's number
+    float4 normal1;
+    float4 normal2;
+    float4 albedo;      // w: the pattern: checker tile (above 0), 0 plain, MISSING or IMAGE
+    float4 checker;     // the checker's second color, or an image's tile U, V, layer, group
+    float4 pick;        // the objects debug view's color; w: 1 if images go by the mesh's UVs
 };
+
+Buffer<float4> object_rows : register(t96);  // gpu/objects.rs: every object's row
+
+Instance instance_of(uint id) {
+    uint r = id * 9;
+    Instance o;
+    o.model0 = object_rows[r];
+    o.model1 = object_rows[r + 1];
+    o.model2 = object_rows[r + 2];
+    o.normal0 = object_rows[r + 3];
+    o.normal1 = object_rows[r + 4];
+    o.normal2 = object_rows[r + 5];
+    o.albedo = object_rows[r + 6];
+    o.checker = object_rows[r + 7];
+    o.pick = object_rows[r + 8];
+    return o;
+}
 
 // An object's surface: its pattern from the instance, its finish from its
 // row of the material table (render/materials.rs: six float4s per object).
@@ -1010,7 +1028,7 @@ float4 clip_of(Instance o, float3 p) {
     return c;
 }
 
-SceneOut vs_scene(SceneIn i, Instance o) {
+SceneOut scene_out(SceneIn i, Instance o) {
     SceneOut s;
     float4 world = place(o, i.pos);
     s.world = world.xyz;
@@ -1023,9 +1041,9 @@ SceneOut vs_scene(SceneIn i, Instance o) {
     return s;
 }
 
-TexturedOut vs_textured(SceneIn i, Instance o) {
+TexturedOut textured_out(SceneIn i, Instance o) {
     TexturedOut t;
-    t.s = vs_scene(i, o);
+    t.s = scene_out(i, o);
     // surface.rs's LocalFrame: the position times the object's size (each model column's length).
     float3 size = float3(length(float3(o.model0.x, o.model1.x, o.model2.x)),
         length(float3(o.model0.y, o.model1.y, o.model2.y)), length(float3(o.model0.z, o.model1.z, o.model2.z)));
@@ -1039,8 +1057,17 @@ TexturedOut vs_textured(SceneIn i, Instance o) {
     return t;
 }
 
-float4 vs_shadow(SceneIn i, Instance o) : SV_Position {
-    return to_d3d_clip(mul(light_vp, place(o, i.pos)));
+// Each instance is an object's number (the instance stream); its row comes from object_rows.
+SceneOut vs_scene(SceneIn i, uint id : OBJECT) {
+    return scene_out(i, instance_of(id));
+}
+
+TexturedOut vs_textured(SceneIn i, uint id : OBJECT) {
+    return textured_out(i, instance_of(id));
+}
+
+float4 vs_shadow(SceneIn i, uint id : OBJECT) : SV_Position {
+    return to_d3d_clip(mul(light_vp, place(instance_of(id), i.pos)));
 }
 
 // render/sun_grid.rs: a sun zone's casters on the sun's fixed grid. light_vp
@@ -1050,8 +1077,8 @@ cbuffer SunGrid : register(b6) {
     float4 grid;       // x, y: whole texels from the anchor to the map's corner; z: texels along its side
 };
 
-float4 vs_sun_shadow(SceneIn i, Instance o) : SV_Position {
-    float4 g = mul(light_vp, place(o, i.pos));
+float4 vs_sun_shadow(SceneIn i, uint id : OBJECT) : SV_Position {
+    float4 g = mul(light_vp, place(instance_of(id), i.pos));
     float2 s = round(g.xy * 256.0) / 256.0 - grid.xy;
     float k = 2.0 / grid.z;
     return float4(s.x * k - 1.0, 1.0 - s.y * k, g.z, 1.0);
@@ -2180,8 +2207,8 @@ float4 ps_particle(SpriteOut i) : SV_Target {
 // R8 mask (ps_shadow_mask, depth EQUAL: once a pixel), and the lit pass reads
 // it (mask_at). A later pass (ray traced shadows) may write the same picture.
 
-float4 vs_depth(SceneIn i, Instance o) : SV_Position {
-    return clip_of(o, i.pos);
+float4 vs_depth(SceneIn i, uint id : OBJECT) : SV_Position {
+    return clip_of(instance_of(id), i.pos);
 }
 
 float ps_shadow_mask(SceneOut i) : SV_Target {
@@ -2246,16 +2273,16 @@ struct TexturedMotionOut {
     float4 before : BEFORECLIP;
 };
 
-SceneMotionOut vs_scene_motion(SceneIn i, Instance o, Before b, float3 before_pos : BEFOREPOS) {
+SceneMotionOut vs_scene_motion(SceneIn i, uint id : OBJECT, Before b, float3 before_pos : BEFOREPOS) {
     SceneMotionOut m;
-    m.s = vs_scene(i, o);
+    m.s = scene_out(i, instance_of(id));
     m.before = before_clip(b, before_pos);
     return m;
 }
 
-TexturedMotionOut vs_textured_motion(SceneIn i, Instance o, Before b, float3 before_pos : BEFOREPOS) {
+TexturedMotionOut vs_textured_motion(SceneIn i, uint id : OBJECT, Before b, float3 before_pos : BEFOREPOS) {
     TexturedMotionOut m;
-    m.t = vs_textured(i, o);
+    m.t = textured_out(i, instance_of(id));
     m.before = before_clip(b, before_pos);
     return m;
 }
@@ -2309,4 +2336,27 @@ float4 ps_show_gbuffer(float4 pos : SV_Position) : SV_Target {
         c = float3(MOTION_STILL + m.x / MOTION_SPAN, MOTION_STILL + m.y / MOTION_SPAN, MOTION_STILL);
     }
     return float4(saturate(c), 1.0);
+}
+
+// ---- gpu/objects.rs: changed object rows written into place ----
+// Each pair is ten uint4s: the object's number (x), then its row's nine float4s.
+
+Buffer<uint4> object_patches : register(t97);
+RWBuffer<float4> object_rows_out : register(u4);
+
+cbuffer Patches : register(b12) {
+    uint patch_count;
+    uint3 patch_pad;
+};
+
+[numthreads(64, 1, 1)]
+void cs_scatter(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= patch_count) {
+        return;
+    }
+    uint from = id.x * 10;
+    uint to = object_patches[from].x * 9;
+    for (uint k = 0; k < 9; k++) {
+        object_rows_out[to + k] = asfloat(object_patches[from + 1 + k]);
+    }
 }

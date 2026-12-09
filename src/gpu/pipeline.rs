@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 40] = [
+pub const SHADERS: [(&str, &[u8]); 41] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -55,6 +55,7 @@ pub const SHADERS: [(&str, &[u8]); 40] = [
     ("cs_bloom_down", shader!("cs_bloom_down")),
     ("cs_bloom_up", shader!("cs_bloom_up")),
     ("cs_bloom_last", shader!("cs_bloom_last")),
+    ("cs_scatter", shader!("cs_scatter")),
 ];
 
 /// The bytecode of one entry point in [`SHADERS`].
@@ -195,26 +196,14 @@ impl Pipeline {
         let code = bytecode;
         let vs = |entry: &str| device.vertex_shader(code(entry));
         let ps = |entry: &str| device.pixel_shader(code(entry));
-        // Slot 0: the mesh's vertices. Slot 1: one `Instance` per object (9 float4s). Slot 2: UVs.
+        // Slot 0: the mesh's vertices. Slot 1: each instance's object number
+        // (its row is read from `objects.rs`'s buffer). Slot 2: UVs.
         let vertex = |name: &'static [u8], format, offset| element(name, 0, format, 0, offset);
-        let instance = |name: &'static [u8], index, offset| InputElementDesc {
-            input_slot_class: INPUT_PER_INSTANCE,
-            instance_data_step_rate: 1,
-            ..element(name, index, FORMAT_R32G32B32A32_FLOAT, INSTANCE_SLOT, offset)
-        };
         let scene_elements = [
             vertex(b"POSITION\0", FORMAT_R32G32B32_FLOAT, 0),
             vertex(b"NORMAL\0", FORMAT_R32G32B32_FLOAT, 12),
             element(b"TEXCOORD\0", 0, FORMAT_R32G32_FLOAT, UV_SLOT, 0),
-            instance(b"MODEL\0", 0, 0),
-            instance(b"MODEL\0", 1, 16),
-            instance(b"MODEL\0", 2, 32),
-            instance(b"NORMALMAT\0", 0, 48),
-            instance(b"NORMALMAT\0", 1, 64),
-            instance(b"NORMALMAT\0", 2, 80),
-            instance(b"ALBEDO\0", 0, 96),
-            instance(b"CHECKER\0", 0, 112),
-            instance(b"PICK\0", 0, 128),
+            object_element(),
         ];
         let overlay_elements =
             [vertex(b"POSITION\0", FORMAT_R32G32B32A32_FLOAT, 0), vertex(b"COLOR\0", FORMAT_R32G32B32_FLOAT, 16)];
@@ -244,6 +233,15 @@ impl Pipeline {
             ui: UiPipeline::new(device, code)?,
             see: SeePipeline::new(device, code)?,
         })
+    }
+}
+
+/// The per-instance object number (`OBJECT`, a whole number) in the instance slot.
+pub fn object_element() -> InputElementDesc {
+    InputElementDesc {
+        input_slot_class: INPUT_PER_INSTANCE,
+        instance_data_step_rate: 1,
+        ..element(b"OBJECT\0", 0, FORMAT_R32_UINT, INSTANCE_SLOT, 0)
     }
 }
 

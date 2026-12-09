@@ -52,6 +52,12 @@ impl Context {
         unsafe { com_call!(self.0, 8, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
     }
 
+    /// Binds buffers and textures for vertex shaders; `None` unbinds a slot.
+    pub fn vs_shader_views(&self, start: u32, views: &[Option<&ShaderView>]) {
+        let (list, n) = pointers(views, |v| raw(*v, |v| &v.0));
+        unsafe { com_call!(self.0, 25, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }
+    }
+
     pub fn ps_samplers(&self, start: u32, samplers: &[&Sampler]) {
         let (list, n) = pointers(samplers, |s| s.0.as_raw());
         unsafe { com_call!(self.0, 10, fn(u32, u32, *const *mut c_void) -> (), start, n, list.as_ptr()) }

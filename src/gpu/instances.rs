@@ -2,8 +2,10 @@
 //! up in the scene pass and in each sun zone's shadow pass
 //! (`cascades::Zones::casts`, the CPU's own test and sphere); those are grouped by mesh
 //! (one instanced draw per mesh and pass; in the scene pass a mesh shown
-//! both plain and with images is two, as those take other shaders) and their
-//! [`Instance`] data goes into one buffer, written with one map per frame.
+//! both plain and with images is two, as those take other shaders) and
+//! their numbers go into one instance stream, written with one map per
+//! frame: each object's row (placement and material) stays on the card
+//! (`objects.rs`) and the vertex shaders read it by that number.
 //!
 //! In a lit view, see-through objects stay out of the groups: each is a
 //! single draw ([`SeeDraw`]) in the order `render::translucent::order` gives;
@@ -13,23 +15,23 @@
 //! Groups are drawn in the order the scene first uses their mesh, so the
 //! floor, added last, is drawn last; within a group, objects keep the
 //! scene's order. That is [`Scene::draw_order`], which the CPU follows too,
-//! so on equal depths the same object shows on both. Every list is sized by the scene and kept between frames,
-//! and an object's placement is kept until it moves (or, if it spins, until
-//! the time changes), so once a scene has been drawn a frame allocates
-//! nothing, wherever the camera goes.
+//! so on equal depths the same object shows on both. Every list is sized by
+//! the scene and kept between frames, so once a scene has been drawn a frame
+//! allocates nothing, wherever the camera goes.
 
-use super::constants::{placement, Instance, Slot};
+use super::constants::Slot;
 use super::cull::{object_radius, Frustum};
 use super::meshes::Meshes;
+use super::objects::Objects;
 use crate::math::Vec3;
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::casters;
 use crate::render::translucent::Translucent;
-use crate::scene::{Layers, Object, Pattern, Scene, SHADOW_CELLS};
+use crate::scene::{Layers, Scene, SHADOW_CELLS};
 use crate::sys::d3d11::*;
 
-/// Bytes per instance in the instance buffer.
-pub const INSTANCE_STRIDE: u32 = std::mem::size_of::<Instance>() as u32;
+/// Bytes per instance in the instance stream: the object's number.
+pub const INSTANCE_STRIDE: u32 = 4;
 
 /// One instanced draw: `count` objects with mesh `mesh`, from instance `start`.
 #[derive(Clone, Copy, Debug)]
@@ -112,30 +114,6 @@ impl Picked {
     }
 }
 
-/// An object's placement as last worked out, and what it was worked out from.
-#[derive(Clone, Copy)]
-struct Placed {
-    position: Vec3,
-    rotation: Vec3,
-    scale: Vec3,
-    spin: Vec3,
-    /// A physics body's quaternion at `time` (zeros for anything else).
-    turn: [f32; 4],
-    time: f32,
-    rows: [[f32; 4]; 6],
-}
-
-/// Matches no object (NaN equals nothing), so the first use works it out.
-const NOT_PLACED: Placed = Placed {
-    position: Vec3::splat(f32::NAN),
-    rotation: Vec3::ZERO,
-    scale: Vec3::ZERO,
-    spin: Vec3::ZERO,
-    turn: [0.0; 4],
-    time: 0.0,
-    rows: [[0.0; 4]; 6],
-};
-
 #[derive(Default)]
 pub struct Instances {
     scene_picked: Picked,
@@ -145,8 +123,8 @@ pub struct Instances {
     /// Meshes in the order the scene first uses them, and which are in it.
     order: Vec<usize>,
     seen: Vec<bool>,
-    /// Per object.
-    placed: Vec<Placed>,
+    /// Every object's row, on the card.
+    pub objects: Objects,
     buffer: Option<(Buffer, usize)>,
     /// This frame's draws for each pass.
     pub scene: Vec<Batch>,
@@ -207,6 +185,8 @@ impl Instances {
                 }
             }
         }
+        // Every object's row on the card first: the numbers below point at them.
+        self.objects.sync(device, ctx, (scene, meshes, images), time)?;
         if total == 0 {
             return Ok(());
         }
@@ -226,24 +206,19 @@ impl Instances {
         self.scene_objects.resize(self.scene_picked.objects.len(), 0);
         let (buffer, capacity) = self.buffer.as_ref().expect("made above");
         let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
-        // SAFETY: the mapped buffer holds `capacity` instances and stays mapped until `unmap` below.
-        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<Instance>(), *capacity) };
+        // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
+        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), *capacity) };
         let passes = [(&mut self.scene_picked, true), (&mut self.spot_picked, false)];
         let zones = self.shadow_picked.iter_mut().map(|p| (p, false));
         for (picked, pass_tells_apart) in passes.into_iter().chain(zones) {
             for &i in &picked.objects {
-                let (i, object) = (i as usize, &scene.objects[i as usize]);
-                let mesh = object.mesh.index();
-                let image = match object.material.pattern {
-                    Pattern::Texture(t) => images.get(t.index as usize).copied().flatten(),
-                    _ => None,
-                };
-                let uv = meshes.meshes[mesh].as_ref().is_some_and(|m| m.has_uvs());
-                let next = &mut picked.cursor[group(mesh, pass_tells_apart && object.material.is_textured())];
+                let object = &scene.objects[i as usize];
+                let next =
+                    &mut picked.cursor[group(object.mesh.index(), pass_tells_apart && object.material.is_textured())];
                 if pass_tells_apart {
-                    self.scene_objects[*next as usize] = i as u32;
+                    self.scene_objects[*next as usize] = i;
                 }
-                out[*next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
+                out[*next as usize] = i;
                 *next += 1;
             }
         }
@@ -252,13 +227,7 @@ impl Instances {
         let cells =
             self.shadow_cells.iter_mut().flatten().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
         for (i, batch) in singles.chain(cells) {
-            let (i, object) = (i as usize, &scene.objects[i as usize]);
-            let image = match object.material.pattern {
-                Pattern::Texture(t) if batch.textured => images.get(t.index as usize).copied().flatten(),
-                _ => None,
-            };
-            let uv = meshes.meshes[batch.mesh].as_ref().is_some_and(|m| m.has_uvs());
-            out[next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
+            out[next as usize] = i;
             batch.start = next;
             next += 1;
         }
@@ -275,7 +244,6 @@ impl Instances {
         self.seen.clear();
         self.seen.resize(mesh_count, false);
         self.order.clear();
-        self.placed.resize(objects, NOT_PLACED);
         self.triangles = 0;
         self.see.clear();
         self.shadow_cells.iter_mut().for_each(Vec::clear);
@@ -336,25 +304,4 @@ impl Instances {
             }
         }
     }
-}
-
-/// The object's placement rows at `time`, kept from the last time they were
-/// worked out if the object hasn't moved since (and, if it spins, for the
-/// same `time`: a spinning object drawn in both passes is placed once).
-/// The rows depend only on where it is at `time` (slid), its turn (a
-/// slide's quaternion at `time`, for a physics body), size and spin.
-fn place<'a>(placed: &'a mut Placed, o: &Object, time: f32) -> &'a [[f32; 4]; 6] {
-    let position = o.position_at(time);
-    let turn = o.slide.as_ref().and_then(|s| s.turn_quat(time)).unwrap_or([0.0; 4]);
-    let same = placed.position == position
-        && placed.rotation == o.rotation
-        && placed.scale == o.scale
-        && placed.spin == o.spin
-        && placed.turn == turn
-        && (o.spin == Vec3::ZERO || placed.time == time);
-    if !same {
-        let rows = placement(o, time);
-        *placed = Placed { position, rotation: o.rotation, scale: o.scale, spin: o.spin, turn, time, rows };
-    }
-    &placed.rows
 }

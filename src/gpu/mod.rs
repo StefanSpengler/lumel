@@ -160,6 +160,7 @@ mod instances;
 mod lights;
 mod materials;
 mod meshes;
+mod objects;
 mod overlay;
 mod particles;
 mod pipeline;
@@ -477,6 +478,7 @@ impl GpuRenderer {
         };
         let images = &self.textures.slots;
         self.instances.prepare(&self.device, &self.ctx, scene, &self.meshes, images, time, views)?;
+        self.ctx.vs_shader_views(objects::SLOT, &[self.instances.objects.view()]);
         let lights = self.lights.view(&self.device, &self.ctx, camera, w as f32 / h as f32)?;
         let inputs = FrameInputs {
             env: &scene.env,
