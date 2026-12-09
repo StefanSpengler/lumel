@@ -15,7 +15,7 @@
 //!
 //! Events that cost something to watch (`step`, `hit`, the `*_finished`
 //! ones, `ui`) are sent only while a line or a handler waits for them
-//! ([`Game::waits_for`]), so scenes without them pay nothing.
+//! (`Game::waits_for`), so scenes without them pay nothing.
 
 use super::Game;
 use crate::script::host::Type;
