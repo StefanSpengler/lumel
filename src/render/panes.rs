@@ -116,6 +116,7 @@ impl Renderer {
                 screen: &mut self.screen,
                 taa,
                 dof: &mut self.dof,
+                fog: &mut self.fog,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {

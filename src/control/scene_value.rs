@@ -3,8 +3,9 @@
 //! finely its shadows reach (and, per zone, the opt-in trades of detail for
 //! speed: map size, smallest caster, refresh steps), the light from the surroundings (ambient), the
 //! sky's colors, the fog, how the player moves and looks (`player-*`,
-//! their rows in `player_value.rs`), the physical sky (`sky_value.rs`) and
-//! ambient occlusion and contact shadows (`ao_value.rs`). This is the one
+//! their rows in `player_value.rs`), the physical sky (`sky_value.rs`),
+//! ambient occlusion and contact shadows (`ao_value.rs`) and the fog beyond
+//! its density (`fog_value.rs`). This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
 //! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
@@ -121,6 +122,15 @@ pub enum SceneValue {
     ContactShadowLength,
     ContactShadowThickness,
     ContactShadowSteps,
+    FogHeight,
+    FogFalloff,
+    FogAnisotropy,
+    FogLight,
+    FogAlbedo,
+    FogDistance,
+    FogQuality,
+    FogNoise,
+    FogNoiseSize,
 }
 
 /// What a property takes and means.
@@ -340,7 +350,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 91] = [
+    pub const ALL: [SceneValue; 100] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -432,6 +442,15 @@ impl SceneValue {
         SceneValue::ContactShadowLength,
         SceneValue::ContactShadowThickness,
         SceneValue::ContactShadowSteps,
+        SceneValue::FogHeight,
+        SceneValue::FogFalloff,
+        SceneValue::FogAnisotropy,
+        SceneValue::FogLight,
+        SceneValue::FogAlbedo,
+        SceneValue::FogDistance,
+        SceneValue::FogQuality,
+        SceneValue::FogNoise,
+        SceneValue::FogNoiseSize,
     ];
 
     fn info(self) -> &'static Info {
@@ -440,13 +459,15 @@ impl SceneValue {
         let options = &super::options_value::ROWS;
         let sky = &super::sky_value::ROWS;
         let ao = &super::ao_value::ROWS;
+        let fog = &super::fog_value::ROWS;
         let after_player = i.saturating_sub(INFO.len() + player.len());
         let after_options = after_player.saturating_sub(options.len());
         INFO.get(i)
             .or_else(|| player.get(i - INFO.len()))
             .or_else(|| options.get(after_player))
             .or_else(|| sky.get(after_options))
-            .unwrap_or_else(|| &ao[after_options - sky.len()])
+            .or_else(|| ao.get(after_options - sky.len()))
+            .unwrap_or_else(|| &fog[after_options - sky.len() - ao.len()])
     }
 
     /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).

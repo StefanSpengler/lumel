@@ -248,6 +248,8 @@ fn run_on(
     let mut said_no_ui = false;
     // Nor depth of field (not on Direct3D 11): said once too.
     let mut said_no_dof = false;
+    // Nor fog (Vulkan): said once too.
+    let mut said_no_fog = false;
     let mut cpu =
         (cli.backend() == Backend::Cpu).then(|| Renderer::with_settings(width.max(1), height.max(1), settings));
 
@@ -602,6 +604,10 @@ fn run_on(
                 if let (Some(w), false) = (lumel::gpu12::depth_of_field_warning(&*gpu, &panes), said_no_dof) {
                     eprintln!("{w}");
                     said_no_dof = true;
+                }
+                if let (Some(w), false) = (lumel::gpu12::fog_warning(&*gpu, scene), said_no_fog) {
+                    eprintln!("{w}");
+                    said_no_fog = true;
                 }
                 let triangles = gpu.render_panes(scene, &panes, time)?.triangles;
                 if gpu.draws_ui() {

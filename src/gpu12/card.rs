@@ -29,6 +29,10 @@ pub trait Card {
     fn debug_messages(&self) -> Vec<String>;
     /// False on Direct3D 11, which draws no depth of field (it is being retired).
     fn draws_depth_of_field(&self) -> bool;
+    /// False on Vulkan, which draws no fog yet.
+    fn draws_fog(&self) -> bool {
+        true
+    }
     /// The graphics API's name, for warnings about what it leaves out.
     fn api_name(&self) -> &'static str {
         "Direct3D 11"
@@ -41,6 +45,12 @@ pub fn depth_of_field_warning(card: &(impl Card + ?Sized), panes: &[Pane]) -> Op
     (!card.draws_depth_of_field() && panes.iter().any(|p| p.camera.film.dof.on)).then(|| {
         format!("warning: {} draws no depth of field; the picture is sharp (--d3d12 or --cpu draw it)", card.api_name())
     })
+}
+
+/// The warning for a `scene` with fog `card` doesn't draw; callers say it once.
+pub fn fog_warning(card: &(impl Card + ?Sized), scene: &crate::scene::Scene) -> Option<String> {
+    (!card.draws_fog() && (scene.env.fog_density > 0.0 || scene.env.fog.light > 0.0))
+        .then(|| format!("warning: {} draws no fog; the picture is clear", card.api_name()))
 }
 
 macro_rules! card {

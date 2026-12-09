@@ -5,7 +5,7 @@
 //! back to a free list. Shaders read through one shader-visible heap,
 //! switched only when a frame outgrows it (switching heaps can flush the card): each
 //! frame in flight owns a part of it, and a pass's bindings ([`Binds`]: the
-//! shader's registers t0..t100 and u0..u6, as `shaders.hlsl` names them) are
+//! shader's registers t0..t100 and u0..u7, as `shaders.hlsl` names them) are
 //! copied there as three tables when they change: the shader views, the
 //! UI's few ([`UI_SRVS`]), and the storage views. Registers nothing is bound
 //! to hold a null view of the kind the shader declares, so a read gives
@@ -21,8 +21,8 @@ use crate::sys::d3d12::*;
 
 /// Shader registers t0..t100 (the highest `shaders.hlsl` uses is t100, the card culling's groups).
 pub const SRVS: usize = 101;
-/// Storage registers u0..u6 (meter, bloom, object rows, culling, the sky's tables).
-pub const UAVS: usize = 7;
+/// Storage registers u0..u7 (meter, bloom, object rows, culling, the sky's tables, the fog's volume).
+pub const UAVS: usize = 8;
 /// The UI's shader registers: text t18..t20 and shapes t28..t32. Their own
 /// small table, so a run of shapes or a text atlas switch copies these 8
 /// views, not all 101 (a busy UI makes thousands of such tables a frame).
@@ -77,7 +77,7 @@ impl CpuHeap {
 /// What kind of null view a register gets, by what the shader declares there.
 fn null_kind(register: usize) -> u32 {
     match register {
-        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=73 | 96..=100 => SRV_BUFFER,
+        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=75 | 96..=100 => SRV_BUFFER,
         1 | 18..=20 | 26 | 31..=34 | 36 | 60..=65 => SRV_TEXTURE2D,
         _ => SRV_TEXTURE2DARRAY,
     }

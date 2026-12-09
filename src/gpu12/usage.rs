@@ -75,6 +75,8 @@ pub mod passes {
     pub const SUN_ZONES: &[(Target, Use)] = &[(SunMaps, DepthWrite)];
     pub const SPOT_TILES: &[(Target, Use)] = &[(SpotMaps, DepthWrite)];
     pub const PREPASS: &[(Target, Use)] = &[(Depth, DepthWrite)];
+    /// The fog's light volume: reads the sun's zones and the spot tiles (its own buffers keep their states).
+    pub const FOG: &[(Target, Use)] = &[(SunMaps, ShaderRead), (SpotMaps, ShaderRead)];
     pub const SHADOW_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (SunMaps, ShaderRead), (Mask, ColorTarget)];
     /// The ray traced sun shadow: reads the prepass's depth, writes the mask.
     pub const RAY_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, Storage)];

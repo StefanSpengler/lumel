@@ -280,3 +280,26 @@ fn ambient_occlusion_and_contact_shadows_are_scene_lines_and_set_scene() {
     assert!(r > 2.0 && r < 4.0, "{r}");
     assert!(!world("").scene().env.ao.on && !world("").scene().env.contact.on);
 }
+
+#[test]
+fn fog_lines_decide_its_height_light_and_volume_and_blend_like_any_number() {
+    let mut game = world(
+        "fog-height 2\nfog-falloff 0.3\nfog-anisotropy -0.2\nfog-light 1.5\nfog-albedo 1 0.5 0.25\n\
+         fog-distance 80\nfog-quality high\nfog-noise 0.4\nfog-noise-size 7\n",
+    );
+    let fog = game.scene().env.fog;
+    assert_eq!((fog.height, fog.falloff, fog.anisotropy, fog.light), (2.0, 0.3, -0.2, 1.5));
+    assert_eq!((fog.albedo, fog.distance, fog.noise, fog.noise_size), (Vec3::new(1.0, 0.5, 0.25), 80.0, 0.4, 7.0));
+    assert_eq!(fog.quality, crate::scene::FogQuality::High);
+    assert!(fog.lit());
+    assert_eq!(game.scene_property(SceneValue::FogQuality), Value::Name("high".into()));
+    // fog-light 0 turns the light volume off; a blend moves it like any number.
+    run(&mut game, "set scene fog-light 0");
+    assert!(!game.scene().env.fog.lit());
+    run(&mut game, "set scene fog-light 2 1");
+    steps(&mut game, 30);
+    let light = number(&game, SceneValue::FogLight);
+    assert!(light > 0.5 && light < 2.0, "{light}");
+    let linear = crate::control::command::Ease::Linear;
+    assert!(game.set_scene(SceneValue::FogQuality, Value::Name("ultra".into()), 0.0, linear).is_err());
+}

@@ -1,10 +1,10 @@
 //! The root signature and the pipeline states. One root signature serves
 //! every pass, graphics and compute: the shaders are the Direct3D 11 ones
 //! (shader model 5.0 DXBC from `build.rs`), which name registers b0..b13,
-//! t0..t100, u0..u6 and s0 in space 0, so one layout fits all of them:
+//! t0..t100, u0..u7 and s0 in space 0, so one layout fits all of them:
 //! b0..b13 as root constant views (an address in the upload ring each, no
 //! descriptor), t0..t100 as two descriptor tables (the UI's few registers
-//! apart) and u0..u6 as one, s0 a static sampler (trilinear, wrapping:
+//! apart) and u0..u7 as one, s0 a static sampler (trilinear, wrapping:
 //! `gpu::textures`). 31 of the 64 root words.
 //!
 //! A pipeline state is every fixed setting of a draw: its shaders, vertex

@@ -410,6 +410,13 @@ pub const OBJECT: Section = Section {
             "light-shadows on",
         ),
         line(
+            "volumetric",
+            "volumetric N",
+            "how strongly its light shows in the fog where the scene's fog-light is above 0: beams and glow in \
+             the air, with its shadows, 0 to 100; 0 none (default 1)",
+            "volumetric 2",
+        ),
+        line(
             "clip",
             "clip NAME [weight 0..1] [speed -100..100] [time SECONDS] [loop on|off]",
             "a clip of its glTF model as it plays from the start: how much it counts in the pose, how fast \

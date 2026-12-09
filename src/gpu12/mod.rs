@@ -33,6 +33,7 @@
 //! - `shadows.rs`: the sun's zones and the spot tiles
 //! - `ao.rs`: ambient occlusion and contact shadows from the prepass's depth (`gpu::ao`'s passes)
 //! - `sky.rs`: the physical sky's constants and tables, the sky-view and aerial marches
+//! - `fog.rs`: the fog's light volume (`gpu::fog`'s two passes, the maps read even when the sun is traced)
 //! - `passes.rs`: sky, see-through objects and particles, tone map (grade, lens), post
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
@@ -73,6 +74,7 @@ mod culling;
 mod cutout;
 mod descriptors;
 mod dof;
+mod fog;
 mod frame;
 mod frames;
 mod images;
@@ -101,7 +103,7 @@ mod ui_shapes;
 pub mod usage;
 mod views;
 
-pub use card::{depth_of_field_warning, headless as headless_card, Card, WindowCard};
+pub use card::{depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
@@ -161,6 +163,10 @@ pub struct D3d12Renderer {
     images: images::Images,
     tables: tables::Tables,
     sky: sky::Sky,
+    /// The fog's light volume (`fog.rs`), made the first time a view builds one.
+    fog: fog::Fog,
+    /// How many times the sun's zone maps were made (a leak and churn check).
+    sun_maps_made: u32,
     instances: Instances,
     lights: crate::gpu::lights::ViewLights,
     sun: Option<shadows::SunMaps>,
@@ -240,6 +246,8 @@ impl D3d12Renderer {
             images: Default::default(),
             tables: tables::Tables::new(&device, &mut descriptors)?,
             sky: sky::Sky::new(&device, &mut descriptors)?,
+            fog: Default::default(),
+            sun_maps_made: 0,
             instances: Instances::default(),
             lights: Default::default(),
             sun: None,
@@ -479,6 +487,21 @@ impl D3d12Renderer {
     /// Whether the sun's zones have been made (traced frames make them only for see-through objects).
     pub fn has_sun_maps(&self) -> bool {
         self.sun.is_some()
+    }
+
+    /// The side of the sun's zone maps, in texels, once made.
+    pub fn sun_map_size(&self) -> Option<usize> {
+        self.sun.as_ref().map(|s| s.size as usize)
+    }
+
+    /// How many times the sun's zone maps have been made so far.
+    pub fn sun_maps_made(&self) -> u32 {
+        self.sun_maps_made
+    }
+
+    /// How many texels each of the fog volume's two buffers holds (0: none on the card).
+    pub fn fog_held(&self) -> usize {
+        self.fog.held()
     }
 
     /// What is alive on the card's side: flat after warm-up, or something leaks.

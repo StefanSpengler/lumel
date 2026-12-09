@@ -69,6 +69,10 @@ pub fn row(prop: ObjectValue) -> Row {
             |_, now| now.light.map(|l| Value::Switch(l.light.shadows)),
             |p, v| p.iter_mut().for_each(|p| p.light.shadows = on(v)),
         ),
+        ObjectValue::Volumetric => lit(
+            |_, now| now.light.map(|l| Value::numbers(&[l.light.volumetric])),
+            |p, v| p.iter_mut().for_each(|p| p.light.volumetric = first(v)),
+        ),
         other => unreachable!("{} is not a light property", other.name()),
     }
 }

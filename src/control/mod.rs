@@ -47,7 +47,8 @@
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
 //! fog properties; `player_value.rs` its `player-*` rows, `options_value.rs`
 //! the window's and the `key-*` rows, `sky_value.rs` the physical sky's,
-//! `ao_value.rs` ambient occlusion's and contact shadows'), `scene_command.rs`
+//! `ao_value.rs` ambient occlusion's and contact shadows', `fog_value.rs` the
+//! fog's beyond its density), `scene_command.rs`
 //! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`),
 //! `sound_command.rs` (`play-sound`, `stop-sound`, `set bus`, `add bus`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
@@ -72,6 +73,7 @@ pub mod bind;
 pub mod command;
 pub mod expect;
 pub mod film_value;
+mod fog_value;
 pub mod help;
 pub mod motion;
 pub mod noise_command;

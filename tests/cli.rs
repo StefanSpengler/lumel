@@ -963,7 +963,9 @@ fn the_lights_run_switches_animates_and_carries_lights_the_same_twice() {
     );
     assert!(stdout.contains(r#""sky-brightness":"1","aerial-scale":"1","ao":"off""#), "then the sky's: {stdout}");
     assert!(stdout.contains(r#""contact-shadows":"off","#), "then ambient occlusion's: {stdout}");
-    assert!(stdout.contains(r#""contact-shadow-steps":"12"}"#), "contact shadows' last: {stdout}");
+    assert!(stdout.contains(r#""contact-shadow-steps":"12","fog-height":"0""#), "then contact shadows': {stdout}");
+    let fog = r#""fog-light":"0","fog-albedo":"1 1 1","fog-distance":"64","fog-quality":"medium","fog-noise":"0","fog-noise-size":"4"}"#;
+    assert!(stdout.contains(fog), "the fog's last: {stdout}");
     // In front of the hall wall: the hall light is in range but the wall shadows it.
     let out = lumel(&["inspect", "--scene", "scenes/lights.scene", "--pixel", "100,125", "--size", "320x180"]);
     let stdout = String::from_utf8(out.stdout).unwrap();

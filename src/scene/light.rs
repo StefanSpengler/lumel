@@ -60,6 +60,8 @@ pub struct Light {
     pub aim: Vec3,
     /// The drawn object (index in `Scene::objects`) it moves with, if any.
     pub on: Option<u32>,
+    /// How strongly it lights the fog's light volume (`render::fog_volume`), 0: not at all.
+    pub volumetric: f32,
 }
 
 impl Light {
@@ -76,6 +78,7 @@ impl Light {
             at,
             aim: Vec3::new(0.0, -1.0, 0.0),
             on: None,
+            volumetric: 1.0,
         }
     }
 

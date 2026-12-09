@@ -16,7 +16,7 @@ fn sky_of(env: &Environment) -> SkyLight {
 }
 
 fn ctx<'a>(env: &'a Environment, sky: &'a SkyLight, eye: Vec3) -> ShadeContext<'a> {
-    ShadeContext { env, sky, eye, shadow: None, parallel: None, lights: None, screen: None }
+    ShadeContext { env, sky, eye, shadow: None, parallel: None, lights: None, screen: None, fog: None }
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn four_pixels_at_once_match_one_at_a_time() {
     let cases =
         [(Some(&map), None, None), (None, None, None), (Some(&map), down, None), (Some(&map), None, with_lights)];
     for (shadow, parallel, lights) in cases {
-        let ctx = ShadeContext { env: &scene.env, sky: &sky, eye, shadow, parallel, lights, screen: None };
+        let ctx = ShadeContext { env: &scene.env, sky: &sky, eye, shadow, parallel, lights, screen: None, fog: None };
         // Every material of the demo, including the checkered floor and the mirrors.
         for object in &scene.objects {
             let row = MaterialRow::of(&object.material);

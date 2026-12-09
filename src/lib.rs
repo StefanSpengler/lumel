@@ -219,6 +219,9 @@
 //! - `renderer.scene` with `scripts/renderer.script`: the window's renderer
 //!   switched while it runs (bindings for Direct3D 11 and 12, a script's F9
 //!   flipping them; `card_switch`); `renderer-run.txt` expects each (`tests/cli.rs` pins it).
+//! - `fog.scene`: a misty clearing at dawn with every `fog-*` line: a ground
+//!   fog, sun shafts between standing stones, a lantern and a shadowed spot
+//!   glowing in it (`volumetric`); `tests/gpu12.rs` matches it on the cards.
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

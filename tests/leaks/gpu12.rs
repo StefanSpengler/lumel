@@ -4,13 +4,16 @@
 //! buffers orphaned on every rebuild (Unreal 5.7), acceleration structures
 //! leaked when recreated (Unity DXR). So: renderers made and dropped, many
 //! frames with resizes, culling and spinners on the card, worlds switched
-//! (every mesh and structure made anew), and tracing turned on and off.
+//! (every mesh and structure made anew), tracing turned on and off, and the
+//! fog's light volume (compute buffers that grow with the grid) toggled,
+//! made finer and coarser across resizes.
 //! Besides the heap, the COM references held ([`lumel::sys::com::live`]) and
 //! what the renderer holds on the card ([`D3d12Renderer::usage`]) must stay put.
 //! On the card if Direct3D 12 opens there, else on WARP; skipped with a note.
 
 use super::cycles::{game, Running};
 use super::Check;
+use lumel::control::command::{Ease, SceneValue};
 use lumel::demo::World;
 use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
@@ -185,6 +188,7 @@ pub fn checks() -> Vec<Check> {
     let (cutouts, plain) = (Running::new(game("scenes/cutout.scene")), Running::new(game("scenes/demo.scene")));
     let (mut ui_round, mut ui_gpu) = (ui_rounds(), renderer(320, 180).expect("checked above"));
     let (mut occl_round, mut occl_gpu) = (occlusion_rounds(), renderer(320, 180).expect("checked above"));
+    let (mut misty, mut fog_gpu) = (Running::new(game("scenes/fog.scene")), traced(320, 180));
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -258,6 +262,25 @@ pub fn checks() -> Vec<Check> {
         }),
         Check::new("gpu12 UI and text: atlases made and dropped, resizes", move || ui_round(&mut ui_gpu)).rounds(2, 6),
         Check::new("gpu12 occlusion culling: the pyramid made again on resizes", move || occl_round(&mut occl_gpu)),
+        Check::new("gpu12 fog light volume on, off, finer, coarser, resized", move || {
+            // The same 6 frames each round: the volume's buffers grow (finer, bigger) and are kept or remade.
+            for k in 0..6 {
+                let set = |run: &mut Running, name: &str, word: &str| {
+                    let p = SceneValue::ALL.into_iter().find(|p| p.name() == name).expect("a scene property");
+                    run.game.set_scene(p, p.read(&[word]).expect("in range"), 0.0, Ease::Linear).unwrap();
+                };
+                set(&mut misty, "fog-quality", ["low", "high", "medium"][k % 3]);
+                set(&mut misty, "fog-light", ["1.5", "0"][k / 5]);
+                set(&mut misty, "fog-noise", ["0.5", "0"][k / 5]);
+                let size = [(320, 180), (400, 240)][k % 2];
+                fog_gpu.resize(size.0, size.1).unwrap();
+                frame(&mut fog_gpu, &misty);
+            }
+            // The last frame's fog needs no volume: the card memory came back.
+            assert_eq!(fog_gpu.fog_held(), 0, "the fog volume's buffers are let go");
+            fog_gpu.finish().unwrap();
+        })
+        .rounds(2, 8),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }

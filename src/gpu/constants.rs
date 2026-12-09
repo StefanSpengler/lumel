@@ -51,6 +51,32 @@ pub struct FrameConstants {
     pub sky_reflect: [f32; 4],
     /// The sky's light as nine harmonics (`render::ambient::SkyLight::sh`), each then unused.
     pub sky_light: [[f32; 4]; 9],
+    /// The fog's medium and light volume (`gpu/fog.rs`, [`fog_rows`]).
+    pub fog: [[f32; 4]; 5],
+}
+
+/// The `fog_*` rows of the `Frame` constants: the camera's forward and the
+/// volume's reach (0 when no volume is built: `volume` false), the
+/// scattered light's colour and anisotropy, the albedo and falloff, height,
+/// noise, its size and samples per slice, the grid.
+pub fn fog_rows(env: &Environment, camera: &Camera, size: (usize, usize), volume: bool) -> [[f32; 4]; 5] {
+    let fog = &env.fog;
+    let (cols, rows, slices, samples) = crate::render::fog_volume::grid(env, size);
+    let (f, s, a) = (camera.forward(), crate::render::fog::scatter(fog), fog.albedo);
+    let far = if volume { fog.distance } else { 0.0 };
+    [
+        [f.x, f.y, f.z, far],
+        [s.x, s.y, s.z, fog.anisotropy],
+        [a.x, a.y, a.z, fog.falloff],
+        [fog.height, fog.noise, fog.noise_size, samples as f32],
+        [cols as f32, rows as f32, slices as f32, camera.far],
+    ]
+}
+
+/// Whether a view builds the fog's light volume: the fog scatters light, a
+/// perspective camera, the lit view (as `render::fog_volume::FogVolume::build`).
+pub fn fog_volume_on(env: &Environment, camera: &Camera, view: View) -> bool {
+    env.fog.volume(env.fog_density) && camera.parallel().is_none() && view == View::Lit
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`
@@ -132,6 +158,7 @@ impl FrameConstants {
             ambient: [env.ambient.x, env.ambient.y, env.ambient.z, 0.0],
             sky_reflect: [env.sky_reflect.x, env.sky_reflect.y, env.sky_reflect.z, 0.0],
             sky_light: f.sky.sh.map(|c| [c.x, c.y, c.z, 0.0]),
+            fog: fog_rows(env, f.camera, f.size, fog_volume_on(env, f.camera, f.view)),
         }
     }
 }
@@ -234,8 +261,8 @@ mod tests {
 
     #[test]
     fn layouts_match_the_hlsl_constant_buffers() {
-        // shaders.hlsl: Frame is 2 matrices + 23 rows of 16 bytes; Instance is 9 float4s.
-        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 23 * 16);
+        // shaders.hlsl: Frame is 2 matrices + 28 rows of 16 bytes (the last 5 the fog's); Instance is 9 float4s.
+        assert_eq!(std::mem::size_of::<FrameConstants>(), 128 + 28 * 16);
         assert_eq!(std::mem::size_of::<Instance>(), 9 * 16);
     }
 
