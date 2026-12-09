@@ -22,6 +22,8 @@ pub const UAV_TABLE: u32 = CONSTANT_BUFFERS + 1;
 /// The root parameter of the sky's constants (b10, `gpu::atmosphere`).
 pub const SKY_ROOT: u32 = 10;
 pub const LIGHT_FORMAT: u32 = d11::FORMAT_R16G16B16A16_FLOAT;
+/// Depth of field's focus distance, metres, as the CPU keeps it (`dof.rs`).
+pub const FOCUS_FORMAT: u32 = d11::FORMAT_R32_FLOAT;
 pub const COLOR_FORMAT: u32 = d11::FORMAT_R8G8B8A8_UNORM;
 pub const MASK_FORMAT: u32 = d11::FORMAT_R8_UNORM;
 pub const DEPTH_FORMAT: u32 = d11::FORMAT_D32_FLOAT;
@@ -97,13 +99,14 @@ pub enum Pso {
     TaaResolve,
     TaaSharpen,
     /// Depth of field (`dof.rs`): half resolution, tiles, the gather into two layers, blended back.
+    DofFocus,
     DofSetup,
     DofTiles,
     DofGather,
     DofCombine,
 }
 
-pub const PSO_COUNT: usize = 38;
+pub const PSO_COUNT: usize = 39;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Depth {
@@ -211,6 +214,10 @@ fn fixed(p: Pso) -> Fixed {
         }
         Pso::TaaResolve => f("vs_full", Some("ps_taa_resolve"), Layout::None, NONE, Depth::Off, Blend::None, light),
         Pso::TaaSharpen => f("vs_full", Some("ps_taa_sharpen"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        // One texel: the frame's focus distance.
+        Pso::DofFocus => {
+            f("vs_full", Some("ps_dof_focus"), Layout::None, NONE, Depth::Off, Blend::None, Some(FOCUS_FORMAT))
+        }
         Pso::DofSetup => f("vs_full", Some("ps_dof_setup"), Layout::None, NONE, Depth::Off, Blend::None, light),
         Pso::DofTiles => f("vs_full", Some("ps_dof_tiles"), Layout::None, NONE, Depth::Off, Blend::None, light),
         // Two targets of the light's format (`make`).

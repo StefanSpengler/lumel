@@ -20,6 +20,7 @@ Texture2D<float4> halves : register(t3);   // the setup: colour, CoC (half pixel
 Texture2D<float4> tiles : register(t4);    // the largest CoC of each 8x8 (x)
 Texture2D<float4> rest : register(t5);
 Texture2D<float4> near : register(t6);
+Texture2D<float> focus_now : register(t7);  // ps_dof_focus's one texel: this frame's focus distance
 
 float distance_of(float d) {
     precise float z = min(d, 1.0) * 2.0 - 1.0;
@@ -41,8 +42,9 @@ float4 half_at(Texture2D<float4> t, int2 p) {
     return t.Load(int3(clamp(p, int2(0, 0), int2(half_size) - 1), 0));
 }
 
-// render/dof.rs's focus: the nearest depth of the 5x5 pixels around the point (AUTOFOCUS_REACH).
-float the_focus() {
+// render/dof.rs's focus, once a frame into a one-texel target: `focus-distance`,
+// or the nearest depth of the 5x5 pixels around the autofocus point (AUTOFOCUS_REACH).
+float ps_dof_focus(float4 pos : SV_Position) : SV_Target {
     if (autofocus < 0.5) {
         return focus;
     }
@@ -51,6 +53,10 @@ float the_focus() {
         nearest = min(nearest, depth.Load(int3(full_at(int2(focus_px) + int2(k % 5 - 2, k / 5 - 2)), 0)).x);
     }
     return distance_of(nearest);
+}
+
+float the_focus() {
+    return focus_now.Load(int3(0, 0, 0));
 }
 
 float4 ps_dof_setup(float4 pos : SV_Position) : SV_Target {

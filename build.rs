@@ -73,9 +73,10 @@ const SOURCE: &str = "src/gpu/shaders.hlsl";
 
 /// Entry points in shader files of their own (a pass with its own file):
 /// file, entry, shader model; compiled the same way into `OUT_DIR/<entry>.cso`.
-const OWN_FILES: [(&str, &str, &str); 6] = [
+const OWN_FILES: [(&str, &str, &str); 7] = [
     ("src/gpu/taa.hlsl", "ps_taa_resolve", "ps_5_0"),
     ("src/gpu/taa.hlsl", "ps_taa_sharpen", "ps_5_0"),
+    ("src/gpu/dof.hlsl", "ps_dof_focus", "ps_5_0"),
     ("src/gpu/dof.hlsl", "ps_dof_setup", "ps_5_0"),
     ("src/gpu/dof.hlsl", "ps_dof_tiles", "ps_5_0"),
     ("src/gpu/dof.hlsl", "ps_dof_gather", "ps_5_0"),

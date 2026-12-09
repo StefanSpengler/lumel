@@ -1,14 +1,15 @@
 //! Depth of field on Direct3D 12 (the method and the CPU's same steps:
-//! `render::dof`). Four passes after temporal anti-aliasing, before bloom
+//! `render::dof`). Five passes after temporal anti-aliasing, before bloom
 //! and the tone map, with `gpu/dof.hlsl`'s shaders and [`DofConstants`]
-//! (b11): the setup into a half-resolution picture, its tiles, the gather
+//! (b11): the focus distance once into one texel (as the CPU works it out
+//! once a frame), the setup into a half-resolution picture, its tiles, the gather
 //! into the far and near layers (two targets at once), and the combine,
 //! blended into the light as `light * a + rgb` so the light is never
 //! copied. The half-resolution targets are the window's half, made the
 //! first time a camera has depth of field and again at a new window size;
 //! every pane uses them from their corner, one pane after another.
 
-use super::pipelines::{Pso, LIGHT_FORMAT};
+use super::pipelines::{Pso, FOCUS_FORMAT, LIGHT_FORMAT};
 use super::targets::{color, Target};
 use super::usage::passes::Target as Role;
 use super::usage::Use;
@@ -17,6 +18,8 @@ use crate::render::dof::{half_size, tile_size, Plan, MAX_SAMPLES};
 
 /// The constant buffer slot of [`DofConstants`].
 const SLOT: u32 = 11;
+/// The register the focus distance's texel is read from (`focus_now`).
+const FOCUS_SLOT: usize = 7;
 
 /// `cbuffer Dof` in `gpu/dof.hlsl`, byte for byte.
 #[repr(C)]
@@ -70,10 +73,11 @@ impl DofConstants {
     }
 }
 
-/// The half-resolution targets for a window of `size`: setup, tiles, far and near layers.
+/// The half-resolution targets for a window of `size`: setup, tiles, far and
+/// near layers, and the one-texel focus distance.
 pub struct DofTargets {
     size: (u32, u32),
-    made: [Target; 4],
+    made: [Target; 5],
 }
 
 impl D3d12Renderer {
@@ -97,6 +101,7 @@ impl D3d12Renderer {
                 color(device, s, d, tiles, (LIGHT_FORMAT, 0))?,
                 color(device, s, d, half, (LIGHT_FORMAT, 0))?,
                 color(device, s, d, half, (LIGHT_FORMAT, 0))?,
+                color(device, s, d, (1, 1), (FOCUS_FORMAT, 0))?,
             ];
             self.dof = Some(DofTargets { size: window, made });
         }
@@ -105,15 +110,19 @@ impl D3d12Renderer {
         let (hw, hh) = half_size((w as usize, h as usize));
         let (tw, th) = tile_size((w as usize, h as usize));
         let m = &self.dof.as_ref().expect("made above").made;
-        let [setup, tiles, far, near] = [0, 1, 2, 3].map(|i| (m[i].id, m[i].draw, m[i].read));
+        let [setup, tiles, far, near, focus] = [0, 1, 2, 3, 4].map(|i| (m[i].id, m[i].draw, m[i].read));
         let t = self.targets();
         let (light, depth) = ((t.light.id, t.light.draw, t.light.read), t.depth.read);
-        // 1. Setup: the light (t0) and depth (t2) into half resolution.
+        // 0. The focus distance, once (the depth t2) into one texel, read by the rest as t7.
         self.declare(&[(Role::Light, Use::ShaderRead), (Role::Depth, Use::DepthRead)], false, false);
-        self.states.need(&self.frames.list, &[(setup.0, Use::ColorTarget)]);
+        self.states.need(&self.frames.list, &[(focus.0, Use::ColorTarget)]);
         self.frames.list.graphics_constants(SLOT, constants);
-        self.binds.srv(&self.descriptors, 0, Some(light.2));
         self.binds.srv(&self.descriptors, 2, Some(depth));
+        self.pass(Pso::DofFocus, &[focus.1], [0, 0, 1, 1])?;
+        // 1. Setup: the light (t0) and depth (t2) into half resolution.
+        self.states.need(&self.frames.list, &[(setup.0, Use::ColorTarget), (focus.0, Use::ShaderRead)]);
+        self.binds.srv(&self.descriptors, 0, Some(light.2));
+        self.binds.srv(&self.descriptors, FOCUS_SLOT, Some(focus.2));
         self.pass(Pso::DofSetup, &[setup.1], [0, 0, hw as u32, hh as u32])?;
         // 2. Tiles (t3 the setup).
         self.states.need(&self.frames.list, &[(setup.0, Use::ShaderRead), (tiles.0, Use::ColorTarget)]);
@@ -131,7 +140,7 @@ impl D3d12Renderer {
         self.binds.srv(&self.descriptors, 5, Some(far.2));
         self.binds.srv(&self.descriptors, 6, Some(near.2));
         self.pass(Pso::DofCombine, &[light.1], [x, y, w, h])?;
-        for slot in [2, 3, 4, 5, 6] {
+        for slot in [2, 3, 4, 5, 6, FOCUS_SLOT] {
             self.binds.srv(&self.descriptors, slot, None);
         }
         Ok(())
