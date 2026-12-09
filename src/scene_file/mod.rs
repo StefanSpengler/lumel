@@ -1076,8 +1076,10 @@ fn read_all(path: &str) -> Result<(SceneFile, SceneFile, Vec<Problem>, SceneFile
         }
         problems.extend(sounds::problems(&scene_file, dir));
         problems.extend(models::problems(&scene_file, dir, &images));
-        problems.extend(clips::problems(&scene_file, dir));
+        problems.extend(clips::problems(&scene_file, dir, &images));
         problems.extend(walk::problems(&scene_file, dir, &images));
+        // The checks read each model once between them; none stays in memory after.
+        images.models.clear();
     }
     problems.sort_by_key(|p| p.line);
     Ok((written, scene_file, problems, images))

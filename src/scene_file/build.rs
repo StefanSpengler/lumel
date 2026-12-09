@@ -79,7 +79,8 @@ impl SceneFile {
                 Some((line, shape)) => Some(match made.iter().find(|(s, _)| *s == shape) {
                     Some(&(_, id)) => id,
                     None => {
-                        let id = add_shape(&mut scene, shape, dir).map_err(|e| format!("line {line}: {e}"))?;
+                        let id = add_shape(&mut scene, shape, dir, &textures.models)
+                            .map_err(|e| format!("line {line}: {e}"))?;
                         made.push((shape, id));
                         id
                     }
@@ -168,13 +169,13 @@ impl SceneFile {
 }
 
 /// Adds the mesh of `shape` to `scene` (a model file is read relative to `dir`, `models.rs`).
-fn add_shape(scene: &mut Scene, shape: &Shape, dir: &Path) -> Result<MeshId, String> {
+fn add_shape(scene: &mut Scene, shape: &Shape, dir: &Path, models: &super::models::Models) -> Result<MeshId, String> {
     let mesh = match shape {
         Shape::Box => Mesh::cube(1.0),
         Shape::Ball { rings, segments } => Mesh::uv_sphere(1.0, *rings as usize, *segments as usize),
         Shape::Ring { thickness, rings, sides } => Mesh::torus(1.0, *thickness, *rings as usize, *sides as usize),
         Shape::Grid { reach, cells } => Mesh::grid(*reach, *cells as usize),
-        Shape::Model(path) => return super::models::add(scene, path, dir),
+        Shape::Model(path) => return super::models::add(scene, path, dir, models),
     };
     Ok(scene.add_mesh(mesh))
 }

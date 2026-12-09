@@ -7,7 +7,7 @@
 //! that has none (`no_clips`).
 
 use super::values::{bad, limit, number, Bad};
-use super::{Problem, Property, SceneFile, Shape};
+use super::{Problem, Property, SceneFile, SceneFileTextures, Shape};
 use std::path::Path;
 
 /// One `clip` line.
@@ -75,7 +75,7 @@ pub(super) fn text(c: &ClipLine) -> String {
 }
 
 /// Each clip line naming a clip its object's model lacks, or on a shape without clips.
-pub(super) fn problems(scene_file: &SceneFile, dir: &Path) -> Vec<Problem> {
+pub(super) fn problems(scene_file: &SceneFile, dir: &Path, images: &SceneFileTextures) -> Vec<Problem> {
     let mut found = Vec::new();
     let mut loaded: Vec<(String, Option<Vec<String>>)> = Vec::new();
     for object in &scene_file.objects {
@@ -99,7 +99,7 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &Path) -> Vec<Problem> {
         };
         if !loaded.iter().any(|(p, _)| *p == path) {
             // A broken model is reported by `models::problems`; its clips are then unknown.
-            let clips = crate::gltf::load(&dir.join(&path))
+            let clips = (images.models.gltf(&dir.join(&path)))
                 .ok()
                 .map(|m| m.rig.map_or(Vec::new(), |r| r.clips.into_iter().map(|c| c.name).collect()));
             loaded.push((path.clone(), clips));

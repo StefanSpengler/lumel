@@ -21,19 +21,86 @@ use crate::mesh::Mesh;
 use crate::render::sample::{arrays, usable, MAX_ARRAYS};
 use crate::scene::{Material, MeshId, Scene};
 use crate::texture::Texture;
-use std::path::Path;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// Triangles past which `check` warns that a model is heavy.
 pub const HEAVY: usize = 200_000;
 
+/// Models read while one scene is loaded and checked, so the checks (models,
+/// clips, the walk check's build) read each file once. Shared by clones of
+/// the [`SceneFileTextures`] holding it, and emptied when the load's checks
+/// are done (`read_all`), so no model stays in memory twice.
+#[derive(Clone, Default)]
+pub struct Models(Arc<Mutex<HashMap<PathBuf, Read>>>);
+
+/// One model file as read.
+#[derive(Clone)]
+enum Read {
+    Obj(Result<Mesh, String>),
+    Gltf(Result<gltf::Model, String>),
+}
+
+impl Models {
+    /// The .obj at `file` as a mesh, read once while the load lasts.
+    pub(super) fn obj(&self, file: &Path) -> Result<Mesh, String> {
+        let read = self.get(file, || Read::Obj(Mesh::load_obj(&file.to_string_lossy())));
+        match read {
+            Read::Obj(mesh) => mesh,
+            Read::Gltf(_) => Mesh::load_obj(&file.to_string_lossy()),
+        }
+    }
+
+    /// The glTF model at `file`, read once while the load lasts.
+    pub(super) fn gltf(&self, file: &Path) -> Result<gltf::Model, String> {
+        match self.get(file, || Read::Gltf(gltf::load(file))) {
+            Read::Gltf(model) => model,
+            Read::Obj(_) => gltf::load(file),
+        }
+    }
+
+    fn get(&self, file: &Path, read: impl FnOnce() -> Read) -> Read {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(file.to_path_buf()).or_insert_with(read).clone()
+    }
+
+    /// Forgets every model read (the load is done).
+    pub(super) fn clear(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// How many model files are held.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Whether none is held.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl PartialEq for Models {
+    /// What was read along the way doesn't change what a scene's images are.
+    fn eq(&self, _: &Models) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Models {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Models({} read)", self.len())
+    }
+}
+
 /// Adds the model at `path` (relative to `dir`) to `scene`; the mesh id objects use.
-pub(super) fn add(scene: &mut Scene, path: &str, dir: &Path) -> Result<MeshId, String> {
+pub(super) fn add(scene: &mut Scene, path: &str, dir: &Path, models: &Models) -> Result<MeshId, String> {
     let file = dir.join(path);
     if !gltf::is_gltf(path) {
-        return Ok(scene.add_mesh(Mesh::load_obj(&file.to_string_lossy())?.fit(1.0)));
+        return Ok(scene.add_mesh(models.obj(&file)?.fit(1.0)));
     }
-    let model = gltf::load(&file)?;
+    let model = models.gltf(&file)?;
     let first = scene.textures.len() as u32;
     let missing = Arc::new(Texture { mips: Vec::new() });
     let images = model.images.iter().map(|i| i.texture.clone().map_or_else(|_| missing.clone(), Arc::new));
@@ -94,12 +161,12 @@ pub(super) fn problems(scene_file: &SceneFile, dir: &Path, textures: &SceneFileT
         };
         let file = dir.join(path);
         if !gltf::is_gltf(path) {
-            if let Err(e) = Mesh::load_obj(&file.to_string_lossy()) {
+            if let Err(e) = textures.models.obj(&file) {
                 say("broken_model", e, "fix the path (relative to the scene file) or the file", true);
             }
             continue;
         }
-        let model = match gltf::load(&file) {
+        let model = match textures.models.gltf(&file) {
             Ok(model) => model,
             Err(e) => {
                 // The message names the file and where in it (a JSON path or a byte).
@@ -175,5 +242,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let found = problems.iter().find(|p| p.kind == "too_many_texture_sizes");
         assert!(found.is_some_and(|p| p.line == 3 && p.what.contains("model ship.glb")), "{problems:?}");
+    }
+
+    #[test]
+    fn a_load_reads_each_model_once_and_keeps_none_after() {
+        let dir = std::env::temp_dir().join(format!("lumel-model-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (glb, obj) = (dir.join("ship.glb"), dir.join("tri.obj"));
+        std::fs::write(&glb, crate::gltf::tests::textured_cube().glb()).unwrap();
+        std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let models = super::Models::default();
+        let (first, mesh) = (models.gltf(&glb).unwrap(), models.obj(&obj).unwrap());
+        // Gone from the disk, they are still read from the first time.
+        std::fs::remove_file(&glb).unwrap();
+        std::fs::remove_file(&obj).unwrap();
+        assert_eq!(models.gltf(&glb).unwrap().triangles(), first.triangles());
+        assert_eq!(models.obj(&obj).unwrap().triangles, mesh.triangles);
+        models.clear();
+        assert!(models.gltf(&glb).is_err() && models.obj(&obj).is_err(), "cleared: read again");
+        // A whole load leaves nothing held.
+        std::fs::write(&glb, crate::gltf::tests::textured_cube().glb()).unwrap();
+        std::fs::write(dir.join("s.scene"), "lumel scene 1\nobject ship\n  shape model ship.glb\n").unwrap();
+        let (_, problems, images) = super::super::read_with_images(dir.join("s.scene").to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        assert!(images.models.is_empty(), "no model stays in memory after the load");
     }
 }

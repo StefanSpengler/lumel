@@ -55,6 +55,8 @@ pub struct SceneFileTextures {
     pub maps: Vec<[Option<usize>; 4]>,
     /// Goes up each time an image's texture changes, so a renderer knows to upload again.
     pub version: u64,
+    /// Model files read during this load's checks (empty once they are done).
+    pub(super) models: super::models::Models,
 }
 
 /// One image file of a scene_file.
@@ -138,7 +140,7 @@ impl SceneFileTextures {
                 })
             })
             .collect();
-        SceneFileTextures { images, objects, maps, version: old.version + 1 }
+        SceneFileTextures { images, objects, maps, version: old.version + 1, models: Default::default() }
     }
 
     /// The images for `Scene::textures`, in [`SceneFileTextures::images`] order
