@@ -13,7 +13,7 @@ cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
     row_major float4x4 light_vp;   // what vs_shadow draws through: a sun zone's or a spot tile's
     float3 eye;            float mask_on;      // 1: the lit pass reads the sun's shadow from the mask (shadow_mask.rs)
-    float3 sun_dir;        float sun_pad;
+    float3 sun_dir;        float pre_exposure; // the light is stored times this (a power of two)
     float3 sun_color;      float fog_density;
     float3 zenith;         float shadows_on;
     float3 horizon;        float view_mode;
@@ -1085,7 +1085,8 @@ float mask_at(float4 pos) {
 
 float4 ps_lit(SceneOut i) : SV_Target {
     Material m = material_of(i);
-    return float4(shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal), mask_at(i.clip)), 1.0);
+    float3 c = shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal), mask_at(i.clip));
+    return float4(c * pre_exposure, 1.0);
 }
 
 // A textured or mapped pixel's surface (surface.rs's textured4).
@@ -1115,7 +1116,7 @@ Surf textured_surface(TexturedOut t, bool inside) {
 
 float4 ps_textured(TexturedOut t) : SV_Target {
     Surf s = textured_surface(t, false);
-    return float4(shade(t.s.world, t.s.normal, material_of(t.s), s, mask_at(t.s.clip)), 1.0);
+    return float4(shade(t.s.world, t.s.normal, material_of(t.s), s, mask_at(t.s.clip)) * pre_exposure, 1.0);
 }
 
 // ---- translucent.rs: see-through objects, one draw per object and side,
@@ -1134,13 +1135,13 @@ static const uint PATTERN[9] = { 0, 7, 3, 6, 5, 2, 4, 1, 8 };
 float4 ps_lit_see(SceneOut i, bool front : SV_IsFrontFace) : SV_Target {
     Material m = material_of(i);
     float3 n = front ? i.normal : -i.normal;
-    return float4(shade(i.world, n, m, plain_surface(m, albedo_at(i.world, m), n), -1.0), draw_opacity);
+    return float4(shade(i.world, n, m, plain_surface(m, albedo_at(i.world, m), n), -1.0) * pre_exposure, draw_opacity);
 }
 
 float4 ps_textured_see(TexturedOut t, bool front : SV_IsFrontFace) : SV_Target {
     Surf s = textured_surface(t, !front);
     float3 n = front ? t.s.normal : -t.s.normal;
-    return float4(shade(t.s.world, n, material_of(t.s), s, -1.0), draw_opacity);
+    return float4(shade(t.s.world, n, material_of(t.s), s, -1.0) * pre_exposure, draw_opacity);
 }
 
 void ps_shadow_cells(float4 pos : SV_Position) {
@@ -1186,7 +1187,7 @@ float4 vs_full(uint id : SV_VertexID) : SV_Position {
 float4 ps_sky(float4 pos : SV_Position) : SV_Target {
     float ndc_x = 2.0 * (pos.x - origin.x) / width - 1.0;
     float ndc_y = 1.0 - 2.0 * (pos.y - origin.y) / height;
-    return float4(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y)), 1.0);
+    return float4(sky_color(normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y)) * pre_exposure, 1.0);
 }
 
 // ---- post.rs: FXAA on the 8-bit picture, channels 0..255 ----
@@ -1252,7 +1253,7 @@ cbuffer Tone : register(b3) {
     uint meter_slot;       // this view's place in exposure_state
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
     float ev_min;          float ev_max;     float step_up;     float step_down;
-    float log_target;      float3 tone_pad;
+    float log_target;      int pre_stops;    float2 tone_pad;  // pre_stops: Film::pre_stops
 };
 
 Buffer<float> exposure_state : register(t25);
@@ -1390,7 +1391,7 @@ void cs_adapt() {
     if (used > 0) {
         precise float eighths = (float)(sum / used) + (float)(sum % used) / (float)used;
         precise float metered = (float)LOG_MIN + eighths / (float)(2 * PER_STOP);
-        target = log_target - metered;
+        target = (log_target - metered) + (float)pre_stops; // the light was stored pre_stops up
     }
     target = clamp(target, ev_min, ev_max);
     precise float ev = target;
@@ -1863,7 +1864,7 @@ struct Outputs {
 // The pixel at `pos` lit `light`, its surface `s`; `before` its clip position the frame before.
 Outputs outputs_of(float3 light, Surf s, float4 pos, float4 before) {
     Outputs o;
-    o.light = float4(light, 1.0);
+    o.light = float4(light * pre_exposure, 1.0);
     float r = min(max(s.roughness, MIN_ROUGHNESS), 1.0);
     o.normal = float4(oct_encode(s.n) * 0.5 + 0.5, r, 1.0);
     float2 ndc = before.xy / before.w;

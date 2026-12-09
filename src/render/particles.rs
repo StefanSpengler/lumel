@@ -134,6 +134,7 @@ impl Prepared {
         let lens = Lens::of(&projection, camera.parallel().is_some());
         self.lens = Some(lens);
         let size = (width as f32, height as f32);
+        let pre = camera.film.pre_scale();
         for (index, swarm) in scene.particles.iter().enumerate().filter(|(_, s)| shown(s)) {
             let frame = match (swarm.emitter.space, swarm.ride) {
                 (Space::Local, Some(i)) => frame_at(scene, i as usize, time).unwrap_or(swarm.frame),
@@ -146,9 +147,13 @@ impl Prepared {
                 let (at, velocity) = place(swarm, &frame, p, ahead);
                 middle += at;
                 let u = (p.age + ahead) / p.life;
-                if let Some(s) =
+                if let Some(mut s) =
                     sprite((scene, sky), camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)
                 {
+                    // Pre-exposed like the light it goes over (`Film::pre_scale`; times a power of two, exact).
+                    for c in &mut s.color[..3] {
+                        *c *= pre;
+                    }
                     self.sprites.push(s);
                 }
             }

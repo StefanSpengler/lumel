@@ -2,6 +2,10 @@
 //! light's luminance, binned by the bits of its float32 (exponent and the top
 //! two mantissa bits: four bins a stop, from 2^-10 to 2^6), so a value's bin
 //! is whole-number maths and the counts don't depend on thread order. The
+//! light arrives pre-exposed (`Film::pre_stops` whole stops up) and is
+//! binned as it is stored, so the 16 stops the bins span follow the film:
+//! sunlight in real units meters as well as a dim room. The pre-exposure is
+//! added back to the ev (a whole number, so with none nothing changes). The
 //! darkest [`LOW_CUT`] and brightest [`HIGH_CUT`] permille of the pixels are
 //! left out; the rest's average log2 luminance is metered, and the ev that
 //! brings it to `metertarget` (clamped to min..max) is the target. Each world
@@ -81,9 +85,10 @@ pub fn histogram(hdr: &[u64], width: usize, threads: usize) -> [u32; BINS] {
     out
 }
 
-/// The ev that brings the metered light to 2^`log_target`, clamped to `min..max`
-/// (0 when nothing was counted). The card's `cs_adapt` runs the same steps.
-pub fn target_ev(hist: &[u32; BINS], log_target: f32, min: f32, max: f32) -> f32 {
+/// The ev that brings the metered light, stored `pre` stops up, to
+/// 2^`log_target`, clamped to `min..max` (0 when nothing was counted). The
+/// card's `cs_adapt` runs the same steps.
+pub fn target_ev(hist: &[u32; BINS], log_target: f32, pre: i32, (min, max): (f32, f32)) -> f32 {
     let total: u64 = hist.iter().map(|&c| c as u64).sum();
     let (lo, hi) = (total * LOW_CUT / 1000, total * HIGH_CUT / 1000);
     let (mut start, mut sum, mut used) = (0u64, 0u64, 0u64);
@@ -100,7 +105,7 @@ pub fn target_ev(hist: &[u32; BINS], log_target: f32, min: f32, max: f32) -> f32
     }
     let eighths = (sum / used) as f32 + (sum % used) as f32 / used as f32;
     let metered = LOG_MIN as f32 + eighths / (2 * PER_STOP) as f32;
-    (log_target - metered).clamp(min, max)
+    ((log_target - metered) + pre as f32).clamp(min, max)
 }
 
 /// The share of the gap ev closes in one step at `speed` stops a second.
@@ -153,7 +158,8 @@ pub fn meter(film: &Film, last: Option<Meter>, time: f32, hdr: &[u64], width: us
         return None;
     }
     let a = &film.auto;
-    let target = target_ev(&histogram(hdr, width, threads), a.target.log2(), a.min, a.max);
+    let hist = histogram(hdr, width, threads);
+    let target = target_ev(&hist, a.target.log2(), film.pre_stops(), (a.min, a.max));
     let ev = match (steps_since(last, time), last) {
         (Some(steps), Some(last)) => adapt(last.ev, target, steps, step_factor(a.up), step_factor(a.down)),
         _ => target,
@@ -215,15 +221,16 @@ mod tests {
         // All pixels at luminance 0.72: two stops above 0.18, so about ev -2.
         let mut hist = [0u32; BINS];
         hist[bin(0.72)] = 1000;
-        let ev = target_ev(&hist, 0.18f32.log2(), -6.0, 6.0);
+        let range = (-6.0, 6.0);
+        let ev = target_ev(&hist, 0.18f32.log2(), 0, range);
         assert!((ev + 2.0).abs() < 0.2, "{ev}");
-        assert_eq!(target_ev(&hist, 0.18f32.log2(), -1.0, 6.0), -1.0, "kept within min and max");
-        assert_eq!(target_ev(&[0; BINS], 0.18f32.log2(), -6.0, 6.0), 0.0, "an empty picture");
+        assert_eq!(target_ev(&hist, 0.18f32.log2(), 0, (-1.0, 6.0)), -1.0, "kept within min and max");
+        assert_eq!(target_ev(&[0; BINS], 0.18f32.log2(), 0, range), 0.0, "an empty picture");
         // The brightest 5% (a sun) and the darkest half don't move it.
         let mut with_sun = hist;
         with_sun[BINS - 1] = 40;
         with_sun[0] = 900;
-        let ev2 = target_ev(&with_sun, 0.18f32.log2(), -6.0, 6.0);
+        let ev2 = target_ev(&with_sun, 0.18f32.log2(), 0, range);
         assert_eq!(ev2, ev);
     }
 
@@ -235,6 +242,23 @@ mod tests {
         for threads in [2, 5, 16] {
             assert_eq!(histogram(&hdr, 97, threads), one);
         }
+    }
+
+    #[test]
+    fn light_stored_stops_down_meters_stops_down() {
+        // A sunlit picture 2^16 times brighter than the bins reach, stored 16
+        // stops down: the same bins as the plain one, and the ev 16 stops lower.
+        let light = |i: usize| (i % 211) as f32 * 0.01 + (i % 7) as f32 * 3.0;
+        let plain: Vec<u64> = (0..64 * 16).map(|i| pixel(light(i))).collect();
+        let hist = histogram(&plain, 64, 3);
+        let wide = (-30.0, 30.0);
+        let ev = target_ev(&hist, 0.18f32.log2(), 0, wide);
+        let sunlit = Film { auto: Auto { on: true, min: -30.0, max: -2.0, ..Auto::default() }, ..Film::default() };
+        assert_eq!(sunlit.pre_stops(), -16);
+        let stored = target_ev(&hist, 0.18f32.log2(), sunlit.pre_stops(), wide);
+        assert!((stored - (ev - 16.0)).abs() < 1e-5, "{stored} vs {ev} - 16");
+        let m = meter(&sunlit, None, 0.0, &plain, 64, 3).unwrap();
+        assert!((m.ev - (ev - 16.0)).abs() < 1e-5, "{}", m.ev);
     }
 
     #[test]

@@ -190,6 +190,51 @@ fn the_light_is_rounded_toward_zero_on_both() {
     }
 }
 
+/// The demo with its sun and sky 2^16 times brighter: the sun at about
+/// 200,000, far past the largest half (65504), as real sunlight in real units would be.
+fn blazing() -> Scene {
+    let mut scene = World::Demo.build(None);
+    let k = 65536.0;
+    let env = &mut scene.env;
+    (env.sun_color, env.zenith, env.horizon, env.ground_bounce) =
+        (env.sun_color * k, env.zenith * k, env.horizon * k, env.ground_bounce * k);
+    scene
+}
+
+#[test]
+fn light_past_the_halves_fits_once_the_film_brings_it_down() {
+    // Pre-exposure: 16 stops down are stored with the light, so nothing
+    // overflows and the picture is the plain demo's, to the bit, on both.
+    let (plain, bright) = (World::Demo.build(None), blazing());
+    let down = camera(Film { exposure: -16.0, ..Film::default() });
+    let mut want = Renderer::with_settings(W, H, settings());
+    want.render(&plain, &camera(Film::default()), 1.0);
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    cpu.render(&bright, &down, 1.0);
+    assert!(cpu.pixels() == want.pixels(), "the CPU's picture is the plain one");
+    // Auto exposure ranging 10 to 22 stops down stores the middle of its
+    // range, meters the stored light and lands 16 stops below the plain one.
+    let auto_down = camera(Film { auto: Auto { on: true, min: -22.0, max: -10.0, ..Auto::default() }, ..auto() });
+    let mut auto_cpu = Renderer::with_settings(W, H, settings());
+    auto_cpu.render(&bright, &auto_down, 1.0);
+    let mut auto_plain = Renderer::with_settings(W, H, settings());
+    auto_plain.render(&plain, &camera(auto()), 1.0);
+    let d = compare(auto_cpu.pixels(), auto_plain.pixels(), W, 0);
+    assert!(d.different * 1000 <= W * H, "auto exposure meters the same light: {} pixels differ", d.different);
+    let mut gpu = open(false);
+    gpu.render(&bright, &auto_down, 1.0).expect("the frame draws");
+    close(&gpu.pixels().unwrap(), auto_cpu.pixels(), "auto exposure on the card");
+    for software in [false, true] {
+        let mut gpu = open(software);
+        gpu.render(&plain, &camera(Film::default()), 1.0).expect("the frame draws");
+        let card_plain = gpu.pixels().unwrap();
+        gpu.render(&bright, &down, 1.0).expect("the frame draws");
+        let card = gpu.pixels().unwrap();
+        assert!(card == card_plain, "{}: the card's picture is its plain one", gpu.adapter());
+        close(&card, want.pixels(), &format!("{} pre-exposed", gpu.adapter()));
+    }
+}
+
 #[test]
 fn the_debug_layer_reports_nothing_with_auto_exposure() {
     let options = GpuOptions { software: false, debug: true };

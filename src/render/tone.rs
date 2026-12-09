@@ -24,9 +24,9 @@ pub struct Look {
 }
 
 impl Look {
-    /// `film`'s look, with auto exposure's `ev` if it is on.
+    /// `film`'s look on its pre-exposed light, with auto exposure's `ev` if it is on.
     pub fn new(film: &Film, ev: Option<f32>) -> Look {
-        Look { matrix: film.matrix(), scale: ev.map_or(1.0, f32::exp2), curve: film.curve }
+        Look { matrix: film.matrix_after(film.pre_stops()), scale: ev.map_or(1.0, f32::exp2), curve: film.curve }
     }
 }
 
@@ -161,12 +161,40 @@ mod tests {
         assert!(red & 0xff > 0, "a very bright red desaturates towards white: {red:06x}");
     }
 
+    /// `c` as the renderer stores it with `film` (pre-exposed) and tone maps it.
+    fn exposed(c: Vec3, film: &Film) -> u32 {
+        one(c * film.pre_scale(), &Look::new(film, None))
+    }
+
     #[test]
     fn one_stop_up_is_twice_the_light() {
-        let up = Look::new(&Film { exposure: 1.0, ..Film::default() }, None);
         let c = Vec3::new(0.2, 0.1, 0.05);
-        assert_eq!(one(c, &up), one(c * 2.0, &plain()));
+        assert_eq!(exposed(c, &Film { exposure: 1.0, ..Film::default() }), one(c * 2.0, &plain()));
         assert_eq!(one(c, &Look::new(&Film::default(), Some(1.0))), one(c * 2.0, &plain()), "auto's ev too");
+    }
+
+    #[test]
+    fn pre_exposure_changes_no_pixel() {
+        // Any exposure, white balance and curve: the light stored pre-exposed
+        // (whole stops, so the halves only move their exponent) tones to the
+        // pixels the same light gives with the whole film in the tone pass.
+        let mut colors: Vec<Vec3> =
+            (0..600).map(|i| Vec3::new(i as f32 * 0.011, 0.3, 1.0 / (1.0 + i as f32))).collect();
+        colors.extend([Vec3::ZERO, Vec3::splat(1e-3), Vec3::splat(40.0)]);
+        // (Kept where the halves stay normal: far below 2^-14 they lose bits either way.)
+        for exposure in [-3.3f32, -2.0, -0.5, 0.5, 1.0, 3.7, 9.0] {
+            for curve in Curve::ALL {
+                let film = Film { exposure, curve, white_balance: 5200.0, ..Film::default() };
+                assert_ne!(film.pre_stops(), 0, "{exposure}: some pre-exposure");
+                let whole = Look { matrix: film.matrix(), scale: 1.0, curve };
+                for &c in &colors {
+                    let stored = gather(&[half::pack4(Vec3x4::splat(c * film.pre_scale()))[0]; 4]);
+                    let plain = gather(&[half::pack4(Vec3x4::splat(c))[0]; 4]);
+                    let got = encode4(stored, &Look::new(&film, None))[0];
+                    assert_eq!(got, encode4(plain, &whole)[0], "{exposure} {curve:?} {c:?}");
+                }
+            }
+        }
     }
 
     #[test]

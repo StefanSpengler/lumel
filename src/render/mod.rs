@@ -19,7 +19,8 @@
 //!    triangle of that band with `surface::albedo4` and `shading::shade4`,
 //!    four pixels at a time (`lanes`), the light stored as halves
 //!    (`half::pack4`, rounded toward zero like the card's RGBA16F target)
-//!    in `Framebuffer::hdr`. An object showing an
+//!    in `Framebuffer::hdr`, pre-exposed: times the film's whole stops
+//!    (`Film::pre_stops`), so sunlight in real units fits. An object showing an
 //!    image takes `raster::fill_textured` and `surface::textured` instead
 //!    (images read by `sample`; see the `texture` module). A debug [`View`]
 //!    swaps shading for `debug::color`. Then `sky::fill_background` paints
@@ -242,7 +243,7 @@ use crate::math::Mat4;
 use crate::scene::{Object, Pattern, Scene};
 use crate::text::{Glyphs, TextDraw};
 use geometry::{Cull, TriangleList};
-use lanes::Vec3x4;
+use lanes::{Vec3x4, F4};
 use shading::ShadeContext;
 use std::ops::AddAssign;
 use std::time::Instant;
@@ -493,6 +494,8 @@ fn draw_view(
         let view = settings.view;
         let surfaces = surfaces(scene, time);
         let cameras = (view_proj, before.as_ref().map_or(view_proj, |b| b.1));
+        // Light is stored pre-exposed (`Film::pre_stops`): times a power of two, exact.
+        let pre = F4::splat(camera.film.pre_scale());
         let pixels_per_band = parallel::run_each(frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
@@ -519,7 +522,7 @@ fn draw_view(
                     }
                     (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
                         let surf = shading::Surf4::plain(row, surface::albedo4(material, world));
-                        half::pack4(shading::shade4(&ctx, row, world, normal, &surf))
+                        half::pack4(shading::shade4(&ctx, row, world, normal, &surf) * pre)
                     }),
                     (View::Lit, Some(s)) => {
                         let corner_uvs = if s.uv { uvs } else { None };
@@ -527,18 +530,18 @@ fn draw_view(
                             let surf = surface::textured4(s, row, lanes, false);
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            half::pack4(shading::shade4(&ctx, row, world, normal, &surf))
+                            half::pack4(shading::shade4(&ctx, row, world, normal, &surf) * pre)
                         })
                     }
                     _ => raster::fill(&mut band, t, |f| debug::color(view, &ctx, f, t.object) as u64),
                 };
             }
             match view {
-                View::Lit => sky::fill_background(&mut band, &scene.env, sky, &rays),
+                View::Lit => sky::fill_background(&mut band, &scene.env, sky, &rays, pre),
                 _ => debug::fill_background(&mut band),
             }
             if see_through {
-                shaded += translucent.draw(&mut band, scene, table, &ctx, &surfaces);
+                shaded += translucent.draw(&mut band, scene, table, &ctx, &surfaces, pre);
             }
             shaded
         });

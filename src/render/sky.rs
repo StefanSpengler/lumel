@@ -100,8 +100,9 @@ pub fn sky4(env: &Environment, light: &SkyLight, dir: Vec3x4) -> Vec3x4 {
 
 /// Background pass, run after the triangles: paints the sky into every pixel
 /// of the band that no surface covered (depth still infinite), as light in
-/// halves. Four sky pixels at a time; the colors are the same as one at a time.
-pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight, rays: &RayBasis) {
+/// halves, times the pre-exposure `pre` (`Film::pre_scale`). Four sky pixels
+/// at a time; the colors are the same as one at a time.
+pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight, rays: &RayBasis, pre: F4) {
     let (width, height) = (band.width, band.image_height as f32);
     let Some(color) = band.color.as_deref_mut() else { return };
     // Sky pixels waiting for their color: index into the band, ndc x, ndc y.
@@ -111,7 +112,7 @@ pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight
         let (nx, ny) = (F4::new(queue.map(|q| q.1)), F4::new(queue.map(|q| q.2)));
         // RayBasis::dir: (forward + right * ndc_x + up * ndc_y).normalize()
         let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
-        let pixels = half::pack4(sky4(env, light, dir.normalize()));
+        let pixels = half::pack4(sky4(env, light, dir.normalize()) * pre);
         for (q, p) in queue.iter().zip(pixels).take(count) {
             color[q.0] = p;
         }

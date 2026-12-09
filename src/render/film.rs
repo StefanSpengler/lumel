@@ -12,6 +12,12 @@
 //! takes that white to the white of 6500 K. At 6500 K and tint 0 the matrix is
 //! the identity, and with exposure 0 it is left out, so the default changes
 //! no pixel.
+//!
+//! Pre-exposure ([`Film::pre_stops`]): the renderers store light already
+//! times whole stops of the exposure, so light far past the largest half
+//! float (65504; real sunlight is about 100,000 lux) still fits when the
+//! film brings it down; the matrix then does only the rest
+//! ([`Film::matrix_after`]).
 
 /// The curve that squeezes any brightness into 0..1 (`curves` has the
 /// formulas and their sources). Its number is the card's `tone_curve`.
@@ -93,9 +99,35 @@ impl Film {
     /// White balance times 2^exposure, applied to linear light before the
     /// curve; `None` when it is the identity (the pass then skips it).
     pub fn matrix(&self) -> Option<Matrix> {
-        let scale = (2f64).powf(self.exposure as f64);
+        self.matrix_after(0)
+    }
+
+    /// The pre-exposure: the whole stops the light is multiplied by before
+    /// it is stored as halves, so light far brighter than 65504 (the
+    /// largest half) still fits once the film will bring it down. The
+    /// exposure, and with auto exposure the middle of its range, rounded.
+    /// Whole stops change no bit: a power of two moves only a float's
+    /// exponent, so the stored light, the meter's bins (four a stop) and the
+    /// pixels are those of no pre-exposure, only without the overflow.
+    /// From the film alone, never from earlier frames, so a frame needs no
+    /// history and both renderers agree with nothing read back.
+    pub fn pre_stops(&self) -> i32 {
+        let auto = if self.auto.on { (self.auto.min + self.auto.max) * 0.5 } else { 0.0 };
+        // `as` turns NaN into 0; the clamp keeps 2^stops a normal float.
+        (self.exposure + auto).round().clamp(-64.0, 64.0) as i32
+    }
+
+    /// 2^[`Film::pre_stops`], exactly.
+    pub fn pre_scale(&self) -> f32 {
+        f32::from_bits(((127 + self.pre_stops()) as u32) << 23)
+    }
+
+    /// [`Film::matrix`] for light already `pre` stops up: times 2^-pre
+    /// (exact, so the result is [`Film::matrix`]'s on the pre-exposed light).
+    pub fn matrix_after(&self, pre: i32) -> Option<Matrix> {
+        let scale = (2f64).powf(self.exposure as f64) * (2f64).powi(-pre);
         let balanced = self.white_balance != NEUTRAL_KELVIN || self.tint != 0.0;
-        if !balanced && self.exposure == 0.0 {
+        if !balanced && scale == 1.0 {
             return None;
         }
         let m = if balanced { white_balance(self.white_balance as f64, self.tint as f64) } else { identity64() };

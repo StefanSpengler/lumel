@@ -7,7 +7,8 @@
 //! mesh and pass:
 //! 1. shadows: the depth of the casters in each of the sun's zones, a slice each (`sun_shadows.rs`)
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
-//!    RGBA16F light target (a debug view: straight into the 8-bit colors),
+//!    RGBA16F light target, pre-exposed as on the CPU (`pre_exposure` in the
+//!    frame constants; a debug view: straight into the 8-bit colors),
 //!    their images read from one texture array per size (`textures.rs`).
 //!    With the prepass on, first their depth alone and the sun's shadow mask
 //!    (`shadow_mask.rs`); when a view wants them, the lit pass also writes
@@ -429,7 +430,9 @@ impl GpuRenderer {
         time: f32,
         (first, last): (bool, bool),
     ) -> Result<(), String> {
-        let camera = &pane.camera;
+        // Past the first panes, without auto exposure (as on the CPU), which also sets the pre-exposure.
+        let camera =
+            &crate::camera::Camera { film: crate::render::meter::film_of(&pane.camera.film, index), ..pane.camera };
         let [x, y, w, h] = area.map(|v| v as u32);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
         // The sun's zones follow this pane's camera: the CPU's plan, as it is,
@@ -605,7 +608,7 @@ impl GpuRenderer {
         // 4. Tone map: the light (and auto exposure's meter) into display colors;
         // the outputs' views show their numbers instead (`gbuffer.rs`).
         if view == View::Lit {
-            let film = crate::render::meter::film_of(&camera.film, index);
+            let film = camera.film;
             self.tone_map(&film, index, time, [x, y, w, h])?;
         } else if outputs {
             self.show_outputs([x, y, w, h]);

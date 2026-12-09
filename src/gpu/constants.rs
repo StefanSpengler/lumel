@@ -21,7 +21,8 @@ pub struct FrameConstants {
     /// 1: the lit pass reads the sun's share from the shadow mask (`shadow_mask.rs`), else 0.
     pub mask_on: f32,
     pub sun_dir: [f32; 3],
-    pub sun_pad: f32,
+    /// What the light is times before it is stored (`Film::pre_scale`, a power of two).
+    pub pre_exposure: f32,
     pub sun_color: [f32; 3],
     pub fog_density: f32,
     pub zenith: [f32; 3],
@@ -109,7 +110,7 @@ impl FrameConstants {
             eye: v3(f.camera.position),
             mask_on: 0.0,
             sun_dir: v3(env.sun_dir),
-            sun_pad: 0.0,
+            pre_exposure: f.camera.film.pre_scale(),
             sun_color: v3(env.sun_color),
             fog_density: env.fog_density,
             zenith: v3(env.zenith),

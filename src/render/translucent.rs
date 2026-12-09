@@ -163,7 +163,8 @@ impl TranslucentPass {
 
     /// Blends `band`'s see-through triangles over its light, in order, each
     /// object's after the particles that draw before it, then the rest of
-    /// the particles; how many pixels it shaded.
+    /// the particles; how many pixels it shaded. Their light is times `pre`
+    /// (the pre-exposure, `Film::pre_scale`), as the light under it is.
     pub fn draw(
         &self,
         band: &mut Band<u64>,
@@ -171,6 +172,7 @@ impl TranslucentPass {
         rows: &[MaterialRow],
         ctx: &ShadeContext,
         surfaces: &[Option<surface::Surface>],
+        pre: F4,
     ) -> usize {
         let (mut shaded, mut next) = (0, 0);
         for (k, t, uvs) in self.list.in_band(band.y0) {
@@ -187,7 +189,7 @@ impl TranslucentPass {
                     t,
                     |world, normal| {
                         let surf = shading::Surf4::plain(row, surface::albedo4(material, world));
-                        each(shading::shade4(ctx, row, world, normal * turn, &surf))
+                        each(shading::shade4(ctx, row, world, normal * turn, &surf) * pre)
                     },
                     put,
                 ),
@@ -201,7 +203,7 @@ impl TranslucentPass {
                             let surf = surface::textured4(s, row, lanes, inside);
                             let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
                             let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            each(shading::shade4(ctx, row, world, normal * turn, &surf))
+                            each(shading::shade4(ctx, row, world, normal * turn, &surf) * pre)
                         },
                         put,
                     )

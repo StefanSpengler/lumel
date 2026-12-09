@@ -36,13 +36,15 @@ pub struct ToneConstants {
     step_up: f32,
     step_down: f32,
     log_target: f32,
-    pad: [f32; 3],
+    pre_stops: i32,
+    pad: [f32; 2],
 }
 
 impl ToneConstants {
-    /// `film`'s numbers for view `slot`, `steps` world steps after its last frame (`SNAP`: snap).
+    /// `film`'s numbers for view `slot`, `steps` world steps after its last
+    /// frame (`SNAP`: snap), its light pre-exposed (`Film::pre_stops`).
     fn new(film: &Film, slot: usize, steps: u32) -> ToneConstants {
-        let m = film.matrix().unwrap_or(IDENTITY);
+        let m = film.matrix_after(film.pre_stops()).unwrap_or(IDENTITY);
         let a = &film.auto;
         ToneConstants {
             rows: m.map(|r| [r[0], r[1], r[2], 0.0]),
@@ -55,7 +57,8 @@ impl ToneConstants {
             step_up: meter::step_factor(a.up),
             step_down: meter::step_factor(a.down),
             log_target: a.target.log2(),
-            pad: [0.0; 3],
+            pre_stops: film.pre_stops(),
+            pad: [0.0; 2],
         }
     }
 }
@@ -165,9 +168,11 @@ mod tests {
     fn the_constants_match_the_hlsl_layout() {
         // 3 float4 rows, 4 uints, 4 floats, then log_target and 3 floats of padding.
         assert_eq!(std::mem::size_of::<ToneConstants>(), 96);
-        let film = Film { exposure: 1.0, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
+        let film = Film { exposure: 1.5, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
         let c = ToneConstants::new(&film, 3, SNAP);
-        assert_eq!(c.rows[0], [2.0, 0.0, 0.0, 0.0]);
+        // 1.5 stops: two stored with the light (pre-exposure), half a stop down here.
+        assert_eq!(c.pre_stops, 2);
+        assert_eq!(c.rows[0], [0.5f32.sqrt(), 0.0, 0.0, 0.0]);
         assert_eq!((c.auto_on, c.slot, c.steps), (1, 3, SNAP));
         assert_eq!(ToneConstants::new(&Film::default(), 0, 0).rows[2], [0.0, 0.0, 1.0, 0.0], "no matrix: the identity");
     }
