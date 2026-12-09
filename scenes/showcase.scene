@@ -17,9 +17,6 @@ sun-color 1 1 1
 shadow-distance 40
 fog-density 0.004
 sky-model physical
-ao on
-ao-resolution 2
-contact-shadows on
 # Aerial perspective (feat/aerial) goes here: distance haze from the same air.
 script showcase/lamps.script
 
