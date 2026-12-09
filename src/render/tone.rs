@@ -119,7 +119,7 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
     quantize4(curve4(c, look))
 }
 
-/// [`encode4`] for the four pixels from `(x, y)` to the right: dithered
+/// `encode4` (the curve, then 8 bits) for the four pixels from `(x, y)` to the right: dithered
 /// with the film's `dither` if above 0.
 pub fn encode4_at(c: Vec3x4, look: &Look, (x, y): (usize, usize)) -> [u32; 4] {
     let mut c = curve4(c, look);
