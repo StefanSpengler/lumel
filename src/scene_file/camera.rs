@@ -392,7 +392,7 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
 
 /// The checks across cameras and objects: names, modes, what each camera
 /// and trigger names, lines a mode doesn't use. (line, problem, error).
-pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
     let camera = |name: &str| scene_file.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(name));
     let missing = |name: &str| {
@@ -443,7 +443,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
             found.push((line, bad("out_of_range", what, "make exposure-min at most exposure-max"), true));
         }
         for p in &c.properties {
-            if let Some(name) = p.value.names().filter(|name| !scene_file.knows(name)) {
+            if let Some(name) = p.value.names().filter(|name| !names.knows(scene_file, name)) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                 found.push((p.line, bad("missing_object", what, "write the name of an object in this file"), true));
             }
@@ -467,8 +467,8 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
         }
         if let super::Property::Do(command) = &p.value {
             let selves = Selves { this: true, other: false };
-            found
-                .extend(command_problems(scene_file, command, selves).into_iter().map(|(b, error)| (p.line, b, error)));
+            let named = command_problems(scene_file, names, command, selves);
+            found.extend(named.into_iter().map(|(b, error)| (p.line, b, error)));
         }
     }
     use crate::control::bind::BindAction;
@@ -476,9 +476,8 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
         match &b.value.action {
             BindAction::Command(command) => {
                 let selves = Selves { this: false, other: false };
-                found.extend(
-                    command_problems(scene_file, command, selves).into_iter().map(|(p, error)| (b.line, p, error)),
-                );
+                let named = command_problems(scene_file, names, command, selves);
+                found.extend(named.into_iter().map(|(p, error)| (b.line, p, error)));
             }
             BindAction::Camera(name) if !camera(name) => found.push((b.line, missing(name), true)),
             BindAction::Camera(_) => {}
@@ -500,6 +499,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
 /// a camera's hide line). (problem, error).
 pub(super) fn command_problems(
     scene_file: &super::SceneFile,
+    names: &super::Names,
     command: &crate::control::command::Command,
     selves: Selves,
 ) -> Vec<(Bad, bool)> {
@@ -529,7 +529,7 @@ pub(super) fn command_problems(
     for name in command.objects().into_iter().filter(|n| Some(*n) != piece) {
         if !plain && Selves::is_one(name) {
             found.extend(selves.problem(name, command).map(|b| (b, true)));
-        } else if !scene_file.knows(name) {
+        } else if !names.knows(scene_file, name) {
             let what = format!("{command} names '{name}', but no object in this file has that name");
             found.push((bad("missing_object", what, "write the name of an object in this file"), true));
         }

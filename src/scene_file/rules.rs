@@ -211,7 +211,7 @@ pub(super) fn spawns(scene_file: &SceneFile, name: &str) -> bool {
 /// The checks across the file: timers, `self` and `other` where the event
 /// has none, what each rule's command names (`camera::command_problems`),
 /// and templates both a spawner and a spawn copy.
-pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &SceneFile, names: &super::Names) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
     for (i, t) in scene_file.timers.iter().enumerate() {
         if let Some(first) = scene_file.timers[..i].iter().find(|o| o.value.name.eq_ignore_ascii_case(&t.value.name)) {
@@ -233,7 +233,7 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
             }
         }
         let selves = Selves { this: owner.is_some(), other: rule.when.has_other() };
-        let named = super::camera::command_problems(scene_file, &rule.command, selves);
+        let named = super::camera::command_problems(scene_file, names, &rule.command, selves);
         found.extend(named.into_iter().map(|(b, error)| (line, b, error)));
         if owner.is_none() && rule.when.about_an_object() {
             let what = format!("on {} is about one object, but this line is above the objects", rule.when);
@@ -242,12 +242,7 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     }
     for (line, command) in commands(scene_file) {
         if let Command::Spawn { template: name, .. } = command {
-            let spawner = scene_file.objects.iter().find(|o| {
-                o.properties.iter().any(
-                    |p| matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(name)),
-                )
-            });
-            if let Some(s) = spawner {
+            if let Some(s) = names.spawners(name).first().map(|&i| &scene_file.objects[i]) {
                 let what =
                     format!("'{}' and this spawn both copy '{name}', so their copies get the same names", s.name);
                 let fix = "give the spawn its own template (copy the template object under a new name)";

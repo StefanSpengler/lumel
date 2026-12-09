@@ -151,7 +151,8 @@
 //!
 //! Files: `mod.rs` (SceneFile, SceneFileObject, Property: every keyword and its save
 //! order, Shape, Mode: player walk|fly, Solid, collides_as: the solid rules,
-//! Problem, read, errors), `parse.rs` (lines, comments, header, objects,
+//! Problem, read, errors; Names: every object name looked up once for the
+//! checks, so a big file reads in time in step with its size), `parse.rs` (lines, comments, header, objects,
 //! checks across objects: names), `bodies.rs` (physics lines that do
 //! nothing), `values.rs` (the values on one line, with
 //! ranges), `write.rs` (to_text, number, the fingerprint), `build.rs`
@@ -187,7 +188,8 @@
 //! numbers, every problem kind, building), `texture_tests.rs` (texture/tile
 //! lines, warnings, import, fingerprint, read once), `sound_tests.rs` (sound
 //! lines, problems, fingerprint), `camera_tests.rs` (round trip,
-//! fingerprint, defaults, every camera problem).
+//! fingerprint, defaults, every camera problem), `scale_tests.rs` (reading
+//! time grows in step with the objects).
 //!
 //! # How to add a scene property or part
 //!
@@ -240,6 +242,8 @@ mod rig;
 #[cfg(test)]
 mod rule_tests;
 mod rules;
+#[cfg(test)]
+mod scale_tests;
 #[cfg(test)]
 mod scene_line_tests;
 #[cfg(test)]
@@ -888,17 +892,69 @@ impl SceneFile {
     /// of pieces to spawn are named by file, so a trigger or spawner never
     /// reaches them (a spawn command does, `expand` checks it).
     pub fn knows(&self, name: &str) -> bool {
-        if self.find(name).is_some() {
-            return true;
-        }
+        self.find(name).is_some() || self.piece_part(name, |n| self.find(n))
+    }
+
+    /// Whether `name` is a part of a piece an object places ([`SceneFile::knows`]),
+    /// `find` finding objects by name.
+    fn piece_part<'a>(&self, name: &str, find: impl Fn(&str) -> Option<&'a SceneFileObject>) -> bool {
         match &self.pieces.names {
             Some(names) => {
                 let name = pieces::join("", name).to_ascii_lowercase();
                 let template = name.ends_with(pieces::EXTENSION) || name.contains(".piece.");
                 !template && names.iter().any(|n| n.eq_ignore_ascii_case(&name))
             }
-            None => name.split_once('.').is_some_and(|(first, _)| self.find(first).is_some_and(|o| o.has("use"))),
+            None => name.split_once('.').is_some_and(|(first, _)| find(first).is_some_and(|o| o.has("use"))),
         }
+    }
+}
+
+/// Every object's name in lower case with the first object of that name,
+/// and each template name with the objects whose spawner copies it: what
+/// the checks look names up in, made once, so a file of many objects and
+/// lines naming them costs no more per line than a small one.
+pub(super) struct Names {
+    first: std::collections::HashMap<String, usize>,
+    spawners: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl Names {
+    pub(super) fn new(scene_file: &SceneFile) -> Names {
+        let mut first = std::collections::HashMap::with_capacity(scene_file.objects.len());
+        let mut spawners = std::collections::HashMap::<String, Vec<usize>>::new();
+        for (i, object) in scene_file.objects.iter().enumerate() {
+            first.entry(object.name.to_ascii_lowercase()).or_insert(i);
+            for p in &object.properties {
+                if let Property::Spawner { template, .. } = &p.value {
+                    let list = spawners.entry(template.to_ascii_lowercase()).or_default();
+                    if list.last() != Some(&i) {
+                        list.push(i);
+                    }
+                }
+            }
+        }
+        Names { first, spawners }
+    }
+
+    /// The index of the first object called `name`, in any case ([`SceneFile::find`]).
+    pub(super) fn first(&self, name: &str) -> Option<usize> {
+        self.first.get(&name.to_ascii_lowercase()).copied()
+    }
+
+    /// The objects with a spawner copying the object called `name` (any case), in file order.
+    pub(super) fn spawners(&self, name: &str) -> &[usize] {
+        self.spawners.get(&name.to_ascii_lowercase()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether an object is called `name`, in any case.
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.first(name).is_some()
+    }
+
+    /// [`SceneFile::knows`] for `scene_file` (the file these names are from), looked up here.
+    pub(super) fn knows(&self, scene_file: &SceneFile, name: &str) -> bool {
+        let find = |n: &str| self.first(n).map(|i| &scene_file.objects[i]);
+        self.has(name) || scene_file.piece_part(name, find)
     }
 }
 

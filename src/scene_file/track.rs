@@ -209,7 +209,7 @@ pub(super) fn track_line(keyword: &str, args: &[&str], keys: Keys) -> Result<Tra
 
 /// The checks on tracks: names, a camera each, keys, every key of a
 /// property later than the one before. (line, problem, error).
-pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)> {
+pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
     for (i, t) in scene_file.tracks.iter().enumerate() {
         if let Some(first) = scene_file.tracks[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&t.name)) {
@@ -232,7 +232,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
                 found.push((line, bad("missing_camera", what, "write the name of a camera line in this file"), true));
             }
             Some((line, TrackLine::Moves(name))) => {
-                if !scene_file.knows(name) {
+                if !names.knows(scene_file, name) {
                     let what = format!("there is no object called '{name}' in this file");
                     found.push((line, bad("missing_object", what, "write the name of an object in this file"), true));
                 }

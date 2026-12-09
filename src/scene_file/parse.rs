@@ -6,7 +6,7 @@
 
 use super::camera::{blend, camera_prop, mouse, CameraProp, SceneFileCamera};
 use super::values::{bad, gravity, mode, property, push, start, Bad};
-use super::{Notes, Placed, Problem, Property, SceneFile, SceneFileObject, VERSION};
+use super::{Names, Notes, Placed, Problem, Property, SceneFile, SceneFileObject, VERSION};
 use crate::control::command::SceneValue;
 
 /// Reads a scene file. The scene file holds every line that could be read; it is
@@ -372,26 +372,23 @@ pub(super) fn recheck_names(written: &SceneFile, expanded: &SceneFile) -> Vec<Pr
 /// in line order).
 fn across(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = super::sounds::cue_checks(scene_file);
+    let names = Names::new(scene_file);
+    // A script may spawn a template by a name `check` can't follow.
+    let scripted = scene_file.has_scripts();
     for (i, object) in scene_file.objects.iter().enumerate() {
-        if let Some(first) = scene_file.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
+        if let Some(first) = names.first(&object.name).filter(|&f| f < i).map(|f| &scene_file.objects[f]) {
             let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);
             found.push((object.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
         }
         for p in &object.properties {
-            if let Some(name) = p.value.names().filter(|name| !scene_file.knows(name)) {
+            if let Some(name) = p.value.names().filter(|name| !names.knows(scene_file, name)) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                 let fix = "write the name of an object in this file, last on the line";
                 found.push((p.line, bad("missing_object", what, fix), true));
             }
         }
-        let spawned = |o: &SceneFileObject| {
-            o.properties.iter().any(|p| {
-                    matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
-                })
-        };
-        let spawners: Vec<&SceneFileObject> = scene_file.objects.iter().filter(|o| spawned(o)).collect();
-        // A script may spawn it by a name `check` can't follow.
-        let scripted = scene_file.has_scripts();
+        let spawners: Vec<&SceneFileObject> =
+            names.spawners(&object.name).iter().map(|&s| &scene_file.objects[s]).collect();
         if object.has("template") && spawners.is_empty() && !scripted && !super::rules::spawns(scene_file, &object.name)
         {
             let what = format!("template '{}' is never used by a spawner", object.name);
@@ -423,11 +420,11 @@ fn across(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
             found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
         }
     }
-    found.extend(super::camera::problems(scene_file));
+    found.extend(super::camera::problems(scene_file, &names));
     found.extend(super::views::problems(scene_file));
-    found.extend(super::track::problems(scene_file));
+    found.extend(super::track::problems(scene_file, &names));
     found.extend(super::bodies::problems(scene_file));
-    found.extend(super::rules::problems(scene_file));
+    found.extend(super::rules::problems(scene_file, &names));
     found.extend(super::lights::problems(scene_file));
     found.extend(super::particles::problems(scene_file));
     found.extend(super::finish::problems(scene_file));
