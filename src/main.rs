@@ -67,6 +67,24 @@ impl From<String> for Failure {
     }
 }
 
+/// Starts making the graphics card's device now, while the scene loads,
+/// for the commands that will draw on it (the window always shows its
+/// frames through the card): `lumel::gpu`'s `warm.rs`.
+fn warm_up_card(cli: &Cli) {
+    let software = matches!(cli.backend(), Backend::Gpu { software: true });
+    let card = match &cli.command {
+        Command::Window => true,
+        Command::Shot { .. } | Command::Bench => cli.backend() != Backend::Cpu && cli.edit.is_none(),
+        _ => false,
+    };
+    #[cfg(windows)]
+    if card {
+        lumel::gpu::warm_up(lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() });
+    }
+    #[cfg(not(windows))]
+    let _ = (card, software);
+}
+
 fn main() {
     headless::mark_start();
     // A game made by `lumel export` plays its game instead (a damaged one says so).
@@ -84,7 +102,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    match run(&cli) {
+    warm_up_card(&cli);
+    let result = run(&cli);
+    // A warm-up nobody took (the command failed first) ends before the process does.
+    #[cfg(windows)]
+    lumel::gpu::settle_warm_up();
+    match result {
         Ok(()) => {}
         Err(Failure::Usage(e)) => {
             eprintln!("error: {e}");

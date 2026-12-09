@@ -123,6 +123,8 @@
 //!   target) and ps_text (blend over a copy of the picture); R8_UINT atlases,
 //!   uploaded again by version
 //! - `timer.rs`: GPU timestamps per pass -> PassTimes
+//! - `warm.rs`: [`warm_up`]: the device and everything not sized by the
+//!   picture, made on another thread while the program loads the scene
 //! - `ui.rs`: draw_ui: a ui::Frame's parts in order, panels as alpha-blended
 //!   rectangles (vs_ui/ps_ui) and text through draw_text: the same pixels as the CPU
 //! - `ui_shapes.rs`: GpuShapes: the UI's rounded boxes, rings, shadows,
@@ -171,6 +173,9 @@ mod timer;
 mod tone;
 mod ui;
 mod ui_shapes;
+mod warm;
+
+pub use warm::{settle as settle_warm_up, warm_up};
 
 use crate::camera::Camera;
 use crate::render::cascades::Zones;
@@ -178,7 +183,7 @@ use crate::render::spot_shadows::TILE_SIZE;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
-use crate::sys::dxgi::{self, STATUS_OCCLUDED};
+use crate::sys::dxgi::STATUS_OCCLUDED;
 use constants::{bytes_of, FrameConstants, FrameInputs};
 use cull::Frustum;
 use instances::{Batch, Instances, Views, INSTANCE_STRIDE};
@@ -281,20 +286,20 @@ impl GpuRenderer {
         output: impl FnOnce(&Device) -> Result<Output, String>,
     ) -> Result<Self, String> {
         assert!(width > 0 && height > 0, "the picture needs at least one pixel");
-        let (device, ctx, software) = open_device(options)?;
-        let adapter = dxgi::adapter_name(&device).map(|(name, _)| name).unwrap_or_else(|_| "unknown".to_string());
-        let pipe = Pipeline::new(&device, std::mem::size_of::<FrameConstants>())?;
+        // Started early by `warm_up` if the program asked for it (`warm.rs`).
+        let core = warm::take(options).unwrap_or_else(|| warm::Core::new(options))?;
+        let warm::Core { device, ctx, software, adapter, pipe, timer, textures, materials, tone } = core;
         Ok(GpuRenderer {
             settings,
             scene_targets: SceneTargets::new(&device, width as u32, height as u32)?,
             sun: None,
             kept: Default::default(),
             output: Some(output(&device)?),
-            timer: Timer::new(&device)?,
+            timer,
             meshes: Meshes::default(),
             instances: Instances::default(),
-            textures: GpuTextures::new(&device)?,
-            materials: materials::GpuMaterials::new(&device)?,
+            textures,
+            materials,
             cull: true,
             overlay: None,
             ui: None,
@@ -303,7 +308,7 @@ impl GpuRenderer {
             shapes: None,
             lights: lights::ViewLights::default(),
             spots: None,
-            tone: tone::GpuTone::new(&device)?,
+            tone,
             bloom: None,
             see_order: Vec::new(),
             sprites: Default::default(),
