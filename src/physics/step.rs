@@ -1,18 +1,20 @@
 //! One world step, in this order:
 //! 1. wake: sleeping bodies that a moving solid or a moving player reaches;
 //!    with nothing awake the step ends here (a world asleep costs nothing);
-//! 2. find contacts: pairs of bodies (sort and sweep, at least one awake)
-//!    and each awake body against the solids near it, only pairs whose
-//!    layers and masks meet (`collision::Filter`), each box grown by how
-//!    far it may go this step; points carry last step's impulses by their
-//!    ids; sleeping bodies keep the contacts they fell asleep with;
+//! 2. find contacts: pairs of bodies (sort and sweep, at least one awake;
+//!    many pairs are tested on every core, each on its own, kept in pair
+//!    order) and each awake body against the solids near it, only pairs
+//!    whose layers and masks meet (`collision::Filter`), each box grown by
+//!    how far it may go this step; points carry last step's impulses by
+//!    their ids; sleeping bodies keep the contacts they fell asleep with;
 //! 3. a sleeping body touched by an awake one wakes, with its group;
 //! 4. solve (`solver.rs`), the player's push last, capped;
 //! 5. keep the impulses, note new pushes as hits (by pair), and put still
 //!    groups to sleep (`sleep.rs`).
 
+use super::body::Body;
 use super::collide::{collide, Manifold};
-use super::solver::{self, Anchor, Constraint, NONE, SUBSTEPS};
+use super::solver::{Anchor, Constraint, NONE, SUBSTEPS};
 use super::{broad, sleep, Contact, Hit, Pusher, Statics, World, SPECULATIVE};
 use crate::collision::separation;
 use crate::math::{Aabb, Vec3};
@@ -28,6 +30,9 @@ pub(super) struct Scratch {
     slots: Vec<u32>,
     movers: Vec<Aabb>,
 }
+
+/// Body pairs a task tests for contact (fewer pairs in all: one thread).
+const PAIRS_PER_TASK: usize = 256;
 
 fn grown(b: Aabb, by: f32) -> Aabb {
     Aabb::new(b.min - Vec3::splat(by), b.max + Vec3::splat(by))
@@ -66,17 +71,8 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
     broad::pairs(&s.boxes, &mut s.order, &mut s.open, &mut s.pairs);
     let old = std::mem::take(&mut w.contacts);
     let mut new = Vec::with_capacity(old.len() + 8);
-    for &(i, j) in &s.pairs {
-        let (a, b) = (&w.bodies[i as usize], &w.bodies[j as usize]);
-        if !a.filter.meets(b.filter) {
-            continue;
-        }
-        let margin = SPECULATIVE + (a.velocity - b.velocity).length() * dt;
-        let m = collide(&a.shape(), &b.shape(), margin);
-        if m.count > 0 {
-            new.push(carried(a.slot, b.slot, true, m, &old));
-        }
-    }
+    let threads = crate::render::parallel::default_threads().min(w.threads);
+    pair_contacts(&w.bodies, &s.pairs, &old, dt, threads, &mut new);
     for (i, b) in w.bodies.iter().enumerate().filter(|(_, b)| b.awake) {
         statics.near(&s.boxes[i].0, &mut s.slots);
         let shape = b.shape();
@@ -105,6 +101,34 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
     for g in groups {
         w.wake_group(g);
     }
+}
+
+/// The contacts of body `pairs` (warm started from `old`) onto `out`, in
+/// pair order; each pair on its own, so many pairs share `threads` threads.
+pub(super) fn pair_contacts(
+    bodies: &[Body],
+    pairs: &[(u32, u32)],
+    old: &[Contact],
+    dt: f32,
+    threads: usize,
+    out: &mut Vec<Contact>,
+) {
+    let pair = |&(i, j): &(u32, u32)| {
+        let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
+        if !a.filter.meets(b.filter) {
+            return None;
+        }
+        let margin = SPECULATIVE + (a.velocity - b.velocity).length() * dt;
+        let m = collide(&a.shape(), &b.shape(), margin);
+        (m.count > 0).then(|| carried(a.slot, b.slot, true, m, old))
+    };
+    if threads < 2 || pairs.len() < 2 * PAIRS_PER_TASK {
+        out.extend(pairs.iter().filter_map(pair));
+        return;
+    }
+    let chunks: Vec<&[(u32, u32)]> = pairs.chunks(PAIRS_PER_TASK).collect();
+    let found = crate::render::parallel::run_each(chunks, threads, |c| c.iter().filter_map(pair).collect::<Vec<_>>());
+    out.extend(found.into_iter().flatten());
 }
 
 /// A new contact, warm started from the same pair's points last step (same features, same ids).
@@ -176,7 +200,8 @@ fn solve(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<Pusher>) 
             constraints.push(c);
         }
     }
-    solver::solve(&mut w.bodies, &awake, &mut constraints, w.gravity, dt);
+    let threads = crate::render::parallel::default_threads();
+    super::islands::solve(&mut w.bodies, &awake, &mut constraints, (w.gravity, dt), threads.min(w.threads));
     for (c, &k) in constraints[..contacts].iter().zip(&from) {
         let contact = &mut w.contacts[k];
         for (impulse, anchor) in contact.impulses.iter_mut().zip(&c.anchors[..c.count]) {

@@ -24,17 +24,21 @@
 //! middle height (a shove slides a crate rather than tipping it), at the
 //! velocity it wanted, at most `push` newtons, and with no friction.
 //!
-//! Rules: single-threaded, f32, a fixed order everywhere (bodies by slot,
-//! pairs sorted, contacts by (lower slot, higher slot)), no `HashMap`, no
-//! sines or exponentials in the step (turns integrate as quaternions,
-//! `quat.rs`). Same inputs give the same bits: `World::state_hash` and the
+//! Rules: f32, a fixed order everywhere (bodies by slot, pairs sorted,
+//! contacts by (lower slot, higher slot)), no `HashMap`, no sines or
+//! exponentials in the step (turns integrate as quaternions, `quat.rs`).
+//! Work shared between cores is work whose order can't matter: pairs tested
+//! each on its own, and islands (bodies that touch, through bodies) solved
+//! each on its own, in the same order within (`islands.rs`). Same inputs
+//! give the same bits on any number of cores: `World::state_hash` and the
 //! pinned hashes in `tests.rs` and `game::physics_tests` check it.
 //!
 //! Files: `mod.rs` (World, Statics, Pusher, Hit, State, the constants),
 //! `body.rs` (Body, Part: a scene object's lines, Desc, Form, mass_of),
 //! `quat.rs` (Quat, Mat3), `collide.rs` (Manifold, Point, balls),
 //! `boxes.rs` (separating axes, clipping, cutting to four), `broad.rs` (sort
-//! and sweep), `solver.rs` (the soft step), `step.rs` (one step), `sleep.rs`
+//! and sweep), `solver.rs` (the soft step), `islands.rs` (the soft step
+//! per island, islands on every core), `step.rs` (one step), `sleep.rs`
 //! (groups, sleep and waking), `tests.rs` (falling against the closed form,
 //! a 10-box stack for 10 s, bounce, friction on a ramp, sleep and waking,
 //! the capped push, hits, a pinned hash). The game's side (bodies from
@@ -70,6 +74,7 @@ mod body;
 mod boxes;
 mod broad;
 mod collide;
+mod islands;
 pub mod quat;
 mod sleep;
 mod solver;
@@ -214,6 +219,8 @@ pub struct World {
     /// The bodies solved in the last step (the ones whose pose may have changed), by index.
     solved: Vec<u32>,
     scratch: step::Scratch,
+    /// Most threads a step uses (1: all on the step's thread; the tests that compare set it).
+    pub(super) threads: usize,
 }
 
 impl Default for World {
@@ -233,6 +240,7 @@ impl World {
             hits: Vec::new(),
             solved: Vec::new(),
             scratch: step::Scratch::default(),
+            threads: usize::MAX,
         }
     }
 

@@ -223,6 +223,66 @@ fn hits_name_each_new_touch_once_by_pair() {
     assert!(on_floor.impulse > 0.0 && on_floor.point.y.abs() < 0.01, "{on_floor:?}");
 }
 
+#[test]
+fn many_pairs_make_the_same_contacts_on_one_thread_or_many() {
+    // 600 turned boxes and balls in a heap, half a second after the drop.
+    let solids = Solids(vec![floor()]);
+    let mut world = World::new();
+    for i in 0..600u32 {
+        let at =
+            Vec3::new((i % 10) as f32 * 0.45 - 2.0, 0.4 + (i / 100) as f32 * 0.45, (i / 10 % 10) as f32 * 0.45 - 2.0);
+        let mut d = if i % 5 == 4 { ball(at, 0.2, 0.3) } else { cube(at, 0.2) };
+        d.turn = Quat::from_euler(Vec3::new(0.1 * i as f32, 0.37 * i as f32, 0.0));
+        world.add(i, &d);
+    }
+    run(&mut world, &solids, 30);
+    let boxes: Vec<(crate::math::Aabb, bool)> = world.bodies.iter().map(|b| (b.bounds(), true)).collect();
+    let mut pairs = Vec::new();
+    super::broad::pairs(&boxes, &mut Vec::new(), &mut Vec::new(), &mut pairs);
+    assert!(pairs.len() > 2000, "{} pairs", pairs.len());
+    let found = |threads: usize| {
+        let mut out = Vec::new();
+        super::step::pair_contacts(&world.bodies, &pairs, &world.contacts, DT, threads, &mut out);
+        format!("{out:?}")
+    };
+    let one = found(1);
+    assert_eq!(found(3), one);
+    assert_eq!(found(16), one);
+}
+
+#[test]
+fn islands_on_many_cores_end_in_the_same_bits_as_one_thread() {
+    // Nine piles apart (islands), some of which topple into each other, and loners falling.
+    let world = |threads: usize| {
+        let solids = Solids(vec![floor()]);
+        let mut world = World::new();
+        world.threads = threads;
+        let mut slot = 0;
+        for pile in 0..9u32 {
+            let (px, pz) = ((pile % 3) as f32 * 1.6 - 1.6, (pile / 3) as f32 * 1.6 - 1.6);
+            for k in 0..12u32 {
+                let at = Vec3::new(px + (k % 2) as f32 * 0.1, 0.4 + k as f32 * 0.45, pz + (k % 3) as f32 * 0.05);
+                let mut d = if (pile + k) % 5 == 4 { ball(at, 0.2, 0.3) } else { cube(at, 0.2) };
+                d.turn = Quat::from_euler(Vec3::new(0.13 * k as f32, 0.29 * (pile + k) as f32, 0.0));
+                world.add(slot, &d);
+                slot += 1;
+            }
+        }
+        for k in 0..20u32 {
+            world.add(slot + k, &cube(Vec3::new(k as f32 * 0.7 - 7.0, 3.0 + k as f32, 6.0), 0.15));
+        }
+        let mut hashes = Vec::new();
+        for _ in 0..240 {
+            world.step(DT, &solids, None);
+            hashes.push(world.state_hash());
+        }
+        hashes
+    };
+    let one = world(1);
+    assert_eq!(world(4), one);
+    assert_eq!(world(16), one);
+}
+
 /// Twenty boxes and balls dropped turned onto each other, 300 steps.
 fn pile() -> World {
     let solids = Solids(vec![floor()]);
