@@ -88,8 +88,12 @@ impl Game {
         self.pose_all();
     }
 
-    /// Poses every object whose clips changed since its last pose.
+    /// Poses every object whose clips changed since its last pose: each
+    /// one's palette in slot order, then every part's vertices at once, on
+    /// several threads (`Scene::pose_meshes`: the same vertices).
     fn pose_all(&mut self) {
+        // (its part meshes, their skins, the palette) per object to pose.
+        let mut posed: Vec<(Vec<MeshId>, std::sync::Arc<[crate::gltf::Skin]>, Vec<Mat4>)> = Vec::new();
         for slot in 0..self.slots.len() {
             let Some(t) = self.slots[slot].thing.as_mut().filter(|t| !t.template) else { continue };
             let (Some(a), Some(object)) = (t.anim.as_deref_mut(), t.object.as_mut()) else { continue };
@@ -112,12 +116,21 @@ impl Game {
                 }
             };
             let palette = a.player.pose(&rigged.rig);
-            let parts: Vec<MeshId> = self.scene.parts_of(own).to_vec();
-            for (part, skin) in parts.into_iter().zip(rigged.skins.iter()) {
-                self.scene.pose_mesh(part, |v| skin.place(&palette, v));
-            }
+            posed.push((self.scene.parts_of(own).to_vec(), rigged.skins, palette));
             a.posed = Some(a.player.clips.clone());
         }
+        type Pose<'a> = Box<dyn Fn(&mut [crate::mesh::Vertex]) + Sync + 'a>;
+        let poses: Vec<(MeshId, Pose)> = posed
+            .iter()
+            .flat_map(|(parts, skins, palette)| {
+                parts.iter().zip(skins.iter()).map(move |(&part, skin)| {
+                    let pose: Pose = Box::new(move |v| skin.place(palette, v));
+                    (part, pose)
+                })
+            })
+            .collect();
+        let jobs: Vec<_> = poses.iter().map(|(part, pose)| (*part, &**pose as _)).collect();
+        self.scene.pose_meshes(&jobs);
     }
 
     /// Poses every object with clips as its clips stand `time` seconds after
