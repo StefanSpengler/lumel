@@ -93,6 +93,7 @@
 //! - `film.rs`: Film (exposure, Curve, white balance, tint, Auto), its matrix
 //!   (Kelvin to the locus, Bradford); public
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
+//! - `curves.rs`: the tone curves four colors at once (Neutral, AgX, ACES), their sources
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass;
 //!   haze4 / sky4 pick the gradient or the physical sky
@@ -195,6 +196,7 @@ pub(crate) mod cascades;
 pub(crate) mod casters;
 pub(crate) mod clusters;
 pub(crate) mod composite;
+pub(crate) mod curves;
 pub(crate) mod debug;
 pub mod film;
 pub(crate) mod gbuffer;

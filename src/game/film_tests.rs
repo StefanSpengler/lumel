@@ -90,7 +90,10 @@ fn set_blends_film_numbers_and_switches_words_at_once() {
     assert_eq!(game.view(&player).film.white_balance, 1667.0, "add keeps to the range");
     let value = game.cameras().unwrap().value("c", CameraValue::Film(FilmValue::Tonemap));
     assert_eq!(value, Some(Value::Name("none".into())));
-    assert!(Command::parse_line("set camera c tonemap agx").is_err(), "only the three curves");
+    assert!(Command::parse_line("set camera c tonemap filmic").is_err(), "only the four curves");
+    game.run(&Command::parse_line("set camera c tonemap agx").unwrap()).unwrap();
+    run(&mut game, &mut player, 1);
+    assert_eq!(game.view(&player).film.curve, Curve::Agx);
 }
 
 #[test]

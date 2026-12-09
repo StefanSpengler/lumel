@@ -40,7 +40,8 @@ fn films() -> Vec<(&'static str, Film)> {
     vec![
         ("one stop up", Film { exposure: 1.0, ..Film::default() }),
         ("two stops down", Film { exposure: -2.0, ..Film::default() }),
-        ("neutral", Film { curve: Curve::Neutral, ..Film::default() }),
+        ("aces", Film { curve: Curve::Aces, ..Film::default() }),
+        ("agx", Film { curve: Curve::Agx, ..Film::default() }),
         ("none", Film { curve: Curve::None, ..Film::default() }),
         ("tungsten", Film { white_balance: 3200.0, tint: 20.0, ..Film::default() }),
         ("auto", auto()),

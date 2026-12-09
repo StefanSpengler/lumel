@@ -1,6 +1,6 @@
 # Walks from the sunlit yard in exposure.scene into the dark room and
 # waits while auto exposure brightens it; then one stop of exposure on top,
-# and the eyes' curve switched to neutral. The film shows each step.
+# and the eyes' curve switched to agx. The film shows each step.
 # Try: lumel play scenes/exposure-run.txt --film film.png
 scene exposure.scene
 mode walk
@@ -9,7 +9,7 @@ expect camera eyes auto-exposure on
 expect camera eyes adapt-up 1.5
 expect camera aces tonemap aces
 expect camera neutral tonemap neutral
-expect camera none tonemap none
+expect camera agx tonemap agx
 # 16 m: through the door to the middle of the room.
 hold W 192
 # Eyes getting used to the dark.
@@ -17,7 +17,7 @@ wait 180
 set camera eyes exposure 1 1
 wait 90
 expect camera eyes exposure 1
-set camera eyes tonemap neutral
+set camera eyes tonemap agx
 wait 30
-expect camera eyes tonemap neutral
+expect camera eyes tonemap agx
 expect no-errors

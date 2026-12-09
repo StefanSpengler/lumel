@@ -13,24 +13,28 @@
 //! the identity, and with exposure 0 it is left out, so the default changes
 //! no pixel.
 
-/// The curve that squeezes any brightness into 0..1.
+/// The curve that squeezes any brightness into 0..1 (`curves` has the
+/// formulas and their sources). Its number is the card's `tone_curve`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Curve {
-    /// Krzysztof Narkowicz's ACES fit: rolls highlights off softly; bright colors saturate.
-    #[default]
-    Aces,
     /// Khronos PBR Neutral: base colors 0.08 to 0.8 under white light stay as
-    /// they are (minus 0.04), no hue shift.
+    /// they are, highlights go towards white without a hue shift.
+    #[default]
     Neutral,
+    /// AgX (Blender's, as Filament ports it): keeps hues best; bright colors go to white smoothly.
+    Agx,
+    /// Krzysztof Narkowicz's ACES fit, the first default: rolls highlights
+    /// off softly; bright colors saturate and shift hue.
+    Aces,
     /// Clamp only: what is above 1 is white.
     None,
 }
 
 impl Curve {
-    pub const ALL: [Curve; 3] = [Curve::Aces, Curve::Neutral, Curve::None];
+    pub const ALL: [Curve; 4] = [Curve::Neutral, Curve::Agx, Curve::Aces, Curve::None];
 
     pub fn name(self) -> &'static str {
-        ["aces", "neutral", "none"][self as usize]
+        ["neutral", "agx", "aces", "none"][self as usize]
     }
 
     pub fn from_name(name: &str) -> Option<Curve> {
@@ -76,7 +80,7 @@ pub const NEUTRAL_KELVIN: f32 = 6500.0;
 
 impl Default for Film {
     fn default() -> Self {
-        Film { exposure: 0.0, curve: Curve::Aces, white_balance: NEUTRAL_KELVIN, tint: 0.0, auto: Auto::default() }
+        Film { exposure: 0.0, curve: Curve::Neutral, white_balance: NEUTRAL_KELVIN, tint: 0.0, auto: Auto::default() }
     }
 }
 

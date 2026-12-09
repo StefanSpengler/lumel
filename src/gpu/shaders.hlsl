@@ -1247,7 +1247,7 @@ cbuffer Tone : register(b3) {
     float4 tone_row0;      // the film's matrix (white balance times 2^exposure), row by row
     float4 tone_row1;
     float4 tone_row2;
-    uint tone_curve;       // 0 aces, 1 neutral, 2 none
+    uint tone_curve;       // film::Curve: 0 neutral, 1 agx, 2 aces, 3 none
     uint auto_on;          // 1: times 2^ev, ev from exposure_state[meter_slot]
     uint meter_slot;       // this view's place in exposure_state
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
@@ -1288,6 +1288,30 @@ float3 neutral(float3 c) {
     return lerp(c, new_peak.xxx, g);
 }
 
+// curves.rs's AgX: the same matrices, row by row, and the formulas its tables hold.
+static const float3x3 SRGB_TO_2020 = float3x3(
+    0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0113, 0.0164, 0.0880, 0.8956);
+static const float3x3 REC2020_TO_SRGB = float3x3(
+    1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187);
+static const float3x3 AGX_INSET = float3x3(
+    0.856627153315983, 0.0951212405381588, 0.0482516061458583,
+    0.137318972929847, 0.761241990602591, 0.101439036467562,
+    0.11189821299995, 0.0767994186031903, 0.811302368396859);
+static const float3x3 AGX_OUTSET = float3x3(
+    1.1271005818144368, -0.11060664309660323, -0.016493938717834573,
+    -0.1413297634984383, 1.157823702216272, -0.016493938717834257,
+    -0.14132976349843826, -0.11060664309660294, 1.2519364065950405);
+
+float3 agx(float3 c) {
+    c = mul(AGX_INSET, mul(SRGB_TO_2020, max(c, 0.0)));
+    float3 x = saturate((log2(max(c, 1e-10)) + 12.47393) / (4.026069 + 12.47393));
+    float3 x2 = x * x, x4 = x2 * x2, x6 = x4 * x2;
+    c = -17.86 * x6 * x + 78.01 * x6 - 126.7 * x4 * x + 92.06 * x4 - 28.72 * x2 * x + 4.361 * x2 - 0.1718 * x
+        + 0.002857;
+    c = pow(max(mul(AGX_OUTSET, c), 0.0), 2.2);
+    return saturate(mul(REC2020_TO_SRGB, c));
+}
+
 float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
     precise float3 m = float3(
@@ -1297,7 +1321,17 @@ float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     if (auto_on != 0) {
         m *= exp2(exposure_state[meter_slot]);
     }
-    float3 a = tone_curve == 0 ? aces(m) : tone_curve == 1 ? neutral(m) : saturate(m);
+    // Branches, not ?: (which works out every side): the curve is the same for the whole pass.
+    float3 a;
+    [branch] if (tone_curve == 0) {
+        a = neutral(m);
+    } else if (tone_curve == 1) {
+        a = agx(m);
+    } else if (tone_curve == 2) {
+        a = aces(m);
+    } else {
+        a = saturate(m);
+    }
     a = saturate(a); // NaN to 0, as the CPU's table does
     return float4(a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055, 1.0);
 }

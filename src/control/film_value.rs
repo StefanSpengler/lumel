@@ -55,11 +55,12 @@ const INFO: [Info; 10] = [
     },
     Info {
         name: "tonemap",
-        shape: Shape::Word(&["aces", "neutral", "none"]),
-        form: "tonemap aces|neutral|none",
-        meaning: "the curve that fits any brightness on screen: aces rolls highlights off (default), neutral \
-                  keeps base colors and hues, none clips at white",
-        example: "tonemap neutral",
+        shape: Shape::Word(&["neutral", "agx", "aces", "none"]),
+        form: "tonemap neutral|agx|aces|none",
+        meaning: "the curve that fits any brightness on screen: neutral keeps base colors and hues and takes \
+                  highlights to white (default), agx keeps hues best in strong colored light, aces is the \
+                  first default (bright colors saturate and shift hue), none clips at white",
+        example: "tonemap agx",
     },
     Info {
         name: "white-balance",
@@ -243,7 +244,7 @@ mod tests {
         let got: Vec<Value> = FilmValue::ALL.iter().map(|p| p.get(&film)).collect();
         let want = [
             Value::numbers(&[0.0]),
-            Value::Name("aces".into()),
+            Value::Name("neutral".into()),
             Value::numbers(&[6500.0]),
             Value::numbers(&[0.0]),
             Value::Switch(false),

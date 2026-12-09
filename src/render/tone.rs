@@ -4,6 +4,7 @@
 //! exposure if on (`meter`), then the curve, then sRGB, 8 bits. FXAA
 //! (`post`) reads what it writes. The card does the same in `ps_tone`.
 
+use super::curves::{aces4, agx4, neutral4};
 use super::film::{Curve, Film, Matrix};
 use super::half;
 use super::lanes::{Vec3x4, F4};
@@ -66,8 +67,9 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
     };
     let c = if look.scale == 1.0 { c } else { c * F4::splat(look.scale) };
     let c = match look.curve {
-        Curve::Aces => Vec3x4 { x: aces4(c.x), y: aces4(c.y), z: aces4(c.z) },
         Curve::Neutral => neutral4(c),
+        Curve::Agx => agx4(c),
+        Curve::Aces => Vec3x4 { x: aces4(c.x), y: aces4(c.y), z: aces4(c.z) },
         Curve::None => {
             let clamp = |v: F4| v.max(F4::splat(0.0)).min(F4::splat(1.0));
             Vec3x4 { x: clamp(c.x), y: clamp(c.y), z: clamp(c.z) }
@@ -77,32 +79,6 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
     let channel = |v: F4| (v * F4::splat((LUT_SIZE - 1) as f32)).to_index().map(|i| lut[i] as u32);
     let (r, g, b) = (channel(c.x), channel(c.y), channel(c.z));
     std::array::from_fn(|i| (r[i] << 16) | (g[i] << 8) | b[i])
-}
-
-/// The ACES curve for four values at once: 0..1, NaN and below 0 are 0.
-fn aces4(x: F4) -> F4 {
-    let x = x.max(F4::splat(0.0));
-    let top = x * (F4::splat(2.51) * x + F4::splat(0.03));
-    let bottom = x * (F4::splat(2.43) * x + F4::splat(0.59)) + F4::splat(0.14);
-    (top / bottom).min(F4::splat(1.0))
-}
-
-/// Khronos PBR Neutral, four colors at once (below 0 and NaN count as 0).
-fn neutral4(c: Vec3x4) -> Vec3x4 {
-    const START: f32 = 0.8 - 0.04;
-    const DESATURATION: f32 = 0.15;
-    let zero = F4::splat(0.0);
-    let c = Vec3x4 { x: c.x.max(zero), y: c.y.max(zero), z: c.z.max(zero) };
-    let low = c.x.min(c.y).min(c.z);
-    let offset = low.le(F4::splat(0.08)).select(low - F4::splat(6.25) * low * low, F4::splat(0.04));
-    let c = c - Vec3x4 { x: offset, y: offset, z: offset };
-    let peak = c.x.max(c.y).max(c.z);
-    let d = F4::splat(1.0 - START);
-    let new_peak = F4::splat(1.0) - d * d / (peak + d - F4::splat(START));
-    let squeezed = c * (new_peak / peak);
-    let g = F4::splat(1.0) - F4::splat(1.0) / (F4::splat(DESATURATION) * (peak - new_peak) + F4::splat(1.0));
-    let toned = squeezed.lerp(Vec3x4 { x: new_peak, y: new_peak, z: new_peak }, g);
-    Vec3x4::select(peak.ge(F4::splat(START)), toned, c)
 }
 
 /// Table from linear 0..1 to 8-bit sRGB.
@@ -126,6 +102,10 @@ mod tests {
         Look::new(&Film::default(), None)
     }
 
+    fn aces() -> Look {
+        Look { curve: Curve::Aces, ..plain() }
+    }
+
     /// The one-pixel definition from before the float buffer (`color::encode`).
     fn encode(c: Vec3) -> u32 {
         let lut = srgb_lut();
@@ -142,13 +122,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_the_old_aces_curve() {
+    fn aces_by_name_is_the_old_default_curve() {
         let mut values = vec![0.0, -0.0, -1.0, 1e-9, 0.5, 1.0, 3.0, 1e6, f32::INFINITY, f32::NAN];
         values.extend((0..4000).map(|i| i as f32 * 0.0013));
         for v in values {
             let c = Vec3::new(v, v * 0.7, v * 1.3);
-            assert_eq!(one(c, &plain()), encode(c), "{c:?}");
+            assert_eq!(one(c, &aces()), encode(c), "{c:?}");
         }
+        assert_eq!(plain().curve, Curve::Neutral, "neutral is the default now");
     }
 
     #[test]

@@ -183,8 +183,8 @@
 //!   sky (long shadows low, short at noon) and a timer dims sun and sky with
 //!   `set scene`; `sun-run.txt` expects each at exact times (`tests/cli.rs` pins it).
 //! - `exposure.scene`: a sunlit yard and a dark room; the live camera's auto
-//!   exposure adapts walking in, three shown cameras put the yard through each
-//!   tone curve; `exposure-run.txt` walks in, adds a stop, switches the curve
+//!   exposure adapts walking in, three shown cameras put the yard through
+//!   three tone curves; `exposure-run.txt` walks in, adds a stop, switches the curve
 //!   (`tests/exposure_cli.rs` pins it and its film).
 //! - `anim.scene` with `scripts/walker.script` and `models/figure.gltf` (a
 //!   skinned figure made in code, `gltf::figure`): a walk with a wave blended

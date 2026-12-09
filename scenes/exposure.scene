@@ -2,8 +2,9 @@
 # camera has auto exposure on: walking from the sunlit yard through the
 # door, the room is black at first and brightens as the exposure adapts
 # (adapt-up), as eyes do. Three cameras along the top show the yard a stop
-# down (exposure -1, no auto exposure) through each tone curve: aces rolls
-# the hot highlights off, neutral keeps the colors' hues, none clips them flat.
+# down (exposure -1, no auto exposure) through three tone curves: aces
+# saturates the hot highlights and shifts their hue, neutral (the default)
+# keeps the colors' hues, agx keeps them best and rolls off smoothest.
 # Low ambient light keeps the room dark; a warm lamp lights it a little.
 # Try: lumel play scenes/exposure-run.txt --film film.png
 lumel scene 1
@@ -40,14 +41,14 @@ camera neutral
   exposure -1
   tonemap neutral
 
-camera none
+camera agx
   mode fixed
   at 0 2.4 12
   look 0 1 0
   viewport 0.67 0.02 0.32 0.3
   show on
   exposure -1
-  tonemap none
+  tonemap agx
 
 # The yard: bright, saturated things in the sun.
 object white block
