@@ -7,7 +7,7 @@
 //! These passes draw into the output after post, so a frame stays open after
 //! `render_panes` until it is read, shown or the next one starts
 //! (`close_frame` in `mod.rs`), and their time counts in the frame's post.
-//! Their pipeline states are made the first time each is used ([`Ui`]).
+//! Their pipeline states are made up front with the others (`warm.rs`).
 
 use super::pipelines::{build, Blend, Depth, Desc, COLOR_FORMAT};
 use super::usage::Use;
@@ -28,12 +28,16 @@ pub enum Pass {
     TextBlend,
 }
 
-const PASSES: usize = 6;
+pub(super) const PASSES: usize = 6;
 
-/// The passes' pipeline states, and what the shapes and text keep between frames.
+impl Pass {
+    pub(super) const ALL: [Pass; PASSES] =
+        [Pass::Overlay, Pass::Panels, Pass::Shapes, Pass::TextZero, Pass::TextAdd, Pass::TextBlend];
+}
+
+/// What the shapes and text keep between frames (the passes' pipeline states are `Pipelines::ui`).
 #[derive(Default)]
 pub struct Ui {
-    made: [Option<PipelineState>; PASSES],
     pub shapes: Option<super::ui_shapes::Shapes>,
     pub text: super::text::Text,
     /// A picture from the processor (`views.rs`).
@@ -72,24 +76,21 @@ fn desc(pass: Pass, input: &mut Vec<InputElementDesc>) -> (&'static str, &'stati
     }
 }
 
+/// Makes `pass`'s pipeline state.
+pub(super) fn make(device: &Device, root: &RootSignature, pass: Pass) -> Result<PipelineState, String> {
+    let mut input = Vec::new();
+    let (vs, ps, blend, target) = desc(pass, &mut input);
+    let targets = [target];
+    let d = Desc { vs, ps: Some(ps), input: &input, cull: d11::CULL_NONE, depth: Depth::Off, blend, targets: &targets };
+    build(device, root, &d).map_err(|e| format!("{e} (pass {pass:?})"))
+}
+
 impl D3d12Renderer {
-    /// Sets `pass`'s pipeline state (made the first time) and the triangle list.
+    /// Sets `pass`'s pipeline state (made now if it wasn't up front) and the triangle list.
     pub(super) fn ui_pso(&mut self, pass: Pass) -> Result<(), String> {
-        let slot = &mut self.ui.made[pass as usize];
+        let slot = &mut self.pipes.ui[pass as usize];
         if slot.is_none() {
-            let mut input = Vec::new();
-            let (vs, ps, blend, target) = desc(pass, &mut input);
-            let targets = [target];
-            let d = Desc {
-                vs,
-                ps: Some(ps),
-                input: &input,
-                cull: d11::CULL_NONE,
-                depth: Depth::Off,
-                blend,
-                targets: &targets,
-            };
-            *slot = Some(build(&self.device, &self.pipes.root, &d).map_err(|e| format!("{e} (pass {pass:?})"))?);
+            *slot = Some(make(&self.device, &self.pipes.root, pass)?);
         }
         let list = &self.frames.list;
         list.pipeline(slot.as_ref().expect("made above"));

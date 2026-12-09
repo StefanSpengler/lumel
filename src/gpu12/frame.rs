@@ -71,7 +71,7 @@ impl D3d12Renderer {
         self.images.sync(&self.device, &mut self.frames, &mut self.descriptors, scene)?;
         self.tables.sync(&self.device, (&mut self.frames, &mut self.ring, &mut self.descriptors), scene)?;
         let into = (&mut self.frames, &mut self.ring, &mut self.descriptors, &mut self.binds);
-        self.sky.sync(&self.device, into, (&self.pipes.root, &self.tables.sky))?;
+        self.sky.sync(&self.device, into, (&mut self.pipes, &self.tables.sky))?;
         let into = (&mut self.frames, &mut self.ring, &mut self.descriptors);
         let work = (scene, &self.tables.sky, time, self.settings.threads.max(1));
         if self.bounce.sync(&self.device, into, work, bounce_rays)? {
@@ -369,7 +369,7 @@ impl D3d12Renderer {
                 spots: self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()).map(|s| s.constants),
             };
             let into = (&mut self.frames, &mut self.descriptors, &mut self.binds);
-            self.fog.build(&self.device, into, &self.pipes.root, ((grid.0, grid.1, grid.2), whole), constants)?;
+            self.fog.build(&self.device, into, &mut self.pipes, ((grid.0, grid.1, grid.2), whole), constants)?;
         } else if !scene.env.fog.volume(scene.env.fog_density) {
             // No volume for this fog: its buffers go back (`fog.rs`).
             self.fog.release(&mut self.frames, &mut self.descriptors);

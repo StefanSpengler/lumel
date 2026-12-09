@@ -79,7 +79,9 @@ fn warm_up_card(cli: &Cli) {
         _ => false,
     };
     #[cfg(windows)]
-    if card {
+    if card && cli.d3d12 {
+        lumel::gpu12::warm_up(software);
+    } else if card && !cli.vulkan {
         lumel::gpu::warm_up(lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() });
     }
     #[cfg(not(windows))]
@@ -108,6 +110,8 @@ fn main() {
     // A warm-up nobody took (the command failed first) ends before the process does.
     #[cfg(windows)]
     lumel::gpu::settle_warm_up();
+    #[cfg(windows)]
+    lumel::gpu12::settle_warm_up();
     match result {
         Ok(()) => {}
         Err(Failure::Usage(e)) => {

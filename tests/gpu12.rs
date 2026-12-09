@@ -364,3 +364,34 @@ fn a_resized_renderer_draws_like_a_new_one() {
     resized.render(&scene, &camera, TIME).unwrap();
     assert!(resized.pixels().unwrap() == fresh.pixels().unwrap());
 }
+
+#[test]
+fn every_pipeline_state_is_made_before_the_first_frame() {
+    use lumel::ui::{Part, Quad};
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let (made, all) = gpu.pipelines_made();
+    assert_eq!(made, all, "made up front");
+    // Fog, the physical sky, bloom, auto exposure, see-through objects, particles and cutouts,
+    // the per-pixel outputs' view, then panels, shapes and text over it: none makes another.
+    for name in ["fog", "showcase", "glass", "particles", "exposure", "cutout"] {
+        let (file, _) = lumel::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
+        let scene = file.build(std::path::Path::new("scenes")).unwrap();
+        gpu.render(&scene, &file.start_camera(), TIME).unwrap();
+    }
+    gpu.settings = settings(View::Normals);
+    gpu.render(&World::Demo.build(None), &World::Demo.default_camera(), TIME).unwrap();
+    let font = lumel::font::Font::parse(&std::fs::read("scenes/fonts/SourceSans3-Regular.ttf").unwrap()).unwrap();
+    let layout = std::sync::Arc::new(lumel::text::layout(&font, 14.0, "Score 12", None, lumel::text::Align::Left));
+    let ink = lumel::ui::text_adapter::ink(&layout);
+    let text = lumel::ui::Text { layout, x: 12, y: 10, color: 0xffffff, alpha: 255, ink, clip: None };
+    let r = lumel::ui::shape::RoundBox::from_px([40.0, 40.0, 90.0, 70.0], [4.0; 4]);
+    let paint = lumel::ui::shape::Paint::Solid([200, 70, 120, 230]);
+    let shape = lumel::ui::shape::Shape::new(lumel::ui::shape::ShapeKind::Fill, [40, 40, 90, 70], r, paint);
+    let mut frame = lumel::ui::Frame::default();
+    frame.parts.push(Part::Panels(vec![Quad { x0: 8, y0: 8, x1: 100, y1: 30, rgba: [20, 30, 40, 200] }]));
+    frame.parts.push(Part::Shapes(vec![shape]));
+    frame.parts.push(Part::Text(vec![text]));
+    gpu.draw_ui(&frame, &mut lumel::text::Glyphs::default()).unwrap();
+    gpu.pixels().unwrap();
+    assert_eq!(gpu.pipelines_made(), (all, all), "no frame made a pipeline state of its own");
+}

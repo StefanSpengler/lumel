@@ -52,6 +52,7 @@
 //! - `ring.rs`: the upload ring (constants, instances, lists), mapped once
 //! - `descriptors.rs`: CPU heaps with free lists, the one shader-visible heap, tables
 //! - `pipelines.rs`: the root signature and every pass's pipeline state
+//! - `warm.rs`: the device and every pipeline state made up front, on several threads, early
 //! - `meshes.rs`, `images.rs`, `tables.rs`: meshes, images, material and split-sum tables
 //! - `targets.rs`: light, colors, depth, mask, output; reading pixels back
 //! - `ui.rs`: what goes over the output (boxes, marks, UI rectangles) and those passes' pipelines
@@ -108,13 +109,16 @@ mod ui;
 mod ui_shapes;
 pub mod usage;
 mod views;
+mod warm;
+
+pub use warm::{settle as settle_warm_up, sharing_device, warm_up};
 
 pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
 use crate::scene::Scene;
-use crate::sys::d3d12::{create_device, Device, Features};
+use crate::sys::d3d12::{Device, Features};
 use descriptors::{Binds, Descriptors};
 use frames::Frames;
 use pipelines::Pipelines;
@@ -231,12 +235,8 @@ impl D3d12Renderer {
     /// A renderer whose frames stay on the card until [`D3d12Renderer::pixels`] reads them.
     pub fn headless(width: usize, height: usize, settings: RenderSettings, software: bool) -> Result<Self, String> {
         assert!(width > 0 && height > 0, "the picture needs at least one pixel");
-        let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
-        let device = create_device(software, debug)
-            // No debug layer installed: draw without it.
-            .or_else(|e| if debug { create_device(software, false) } else { Err(e) })
-            // No card that does Direct3D 12: WARP does it on every Windows 10 PC.
-            .or_else(|e| if software { Err(e) } else { create_device(true, false) })?;
+        // The device and every pipeline state, started early by `warm_up` if the program asked (`warm.rs`).
+        let warm::Core { device, pipes } = warm::core(software)?;
         let mut frames = Frames::new(&device)?;
         let mut descriptors = Descriptors::new(&device)?;
         let mut states = States::default();
@@ -248,7 +248,7 @@ impl D3d12Renderer {
             features: device.features(),
             ring: Ring::new(&device)?,
             binds: Binds::new(&descriptors),
-            pipes: Pipelines::new(&device)?,
+            pipes,
             readback: None,
             meshes: Default::default(),
             images: Default::default(),

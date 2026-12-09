@@ -12,6 +12,7 @@
 use super::descriptors::{Binds, Descriptors};
 use super::frames::Frames;
 use super::meshes::transition;
+use super::pipelines::Pipelines;
 use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
 
@@ -41,8 +42,6 @@ fn table(device: &Device, d: &mut Descriptors, texels: usize) -> Result<Table, S
 
 #[derive(Default)]
 pub struct Fog {
-    /// `cs_fog_light` and `cs_fog_sum`.
-    passes: Option<(PipelineState, PipelineState)>,
     /// The segments, the volume, and how many texels each holds.
     tables: Option<(Table, Table, usize)>,
 }
@@ -85,15 +84,10 @@ impl Fog {
         &mut self,
         device: &Device,
         (frames, d, binds): (&mut Frames, &mut Descriptors, &mut Binds),
-        root: &RootSignature,
+        pipes: &mut Pipelines,
         ((cols, rows, slices), whole): ((usize, usize, usize), usize),
         c: FogConstants,
     ) -> Result<(), String> {
-        if self.passes.is_none() {
-            let bytecode = crate::gpu::pipeline::bytecode;
-            let light = device.compute_pipeline(root, bytecode("cs_fog_light"))?;
-            self.passes = Some((light, device.compute_pipeline(root, bytecode("cs_fog_sum"))?));
-        }
         // The whole picture's grid (every pane's fits): made again only when that changes.
         let texels = whole.max(cols * rows * (slices + 1));
         if self.held() != texels {
@@ -101,7 +95,6 @@ impl Fog {
             self.tables = Some((table(device, d, texels)?, table(device, d, texels)?, texels));
         }
         let (segments, volume, _) = self.tables.as_ref().expect("made above");
-        let (light, sum) = self.passes.as_ref().expect("made above");
         let groups = ((cols as u32).div_ceil(8), (rows as u32).div_ceil(8));
         // The light pass: every slice's own light into the segments.
         binds.srv(d, SLOT, None);
@@ -110,7 +103,7 @@ impl Fog {
         let tables = binds.tables(device, d, frames)?;
         let list = &frames.list;
         list.barriers(&[transition(&segments.0, READ, STATE_UNORDERED_ACCESS)]);
-        list.pipeline(light);
+        list.pipeline(pipes.compute(device, "cs_fog_light")?);
         list.compute_constants(super::frame::FRAME_B, c.frame);
         if let Some(sun) = c.sun {
             list.compute_constants(super::frame::SUN_B, sun);
@@ -129,7 +122,7 @@ impl Fog {
         binds.uav(d, OUT, Some(volume.2));
         let tables = binds.tables(device, d, frames)?;
         let list = &frames.list;
-        list.pipeline(sum);
+        list.pipeline(pipes.compute(device, "cs_fog_sum")?);
         tables.compute(list);
         list.dispatch(groups.0, groups.1, 1);
         list.barriers(&[transition(&volume.0, STATE_UNORDERED_ACCESS, READ)]);

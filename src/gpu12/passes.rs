@@ -318,16 +318,15 @@ impl D3d12Renderer {
         self.binds.uav(&self.descriptors, 0, Some(bins_view));
         self.binds.uav(&self.descriptors, 1, Some(state_write));
         let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
-        let (meter, adapt) = self.pipes.meter(&self.device)?;
         let list = &self.frames.list;
         t.compute(list);
         list.compute_constants(FRAME_B, frame_at);
         list.compute_constants(TONE_B, tone);
-        list.pipeline(meter);
+        list.pipeline(self.pipes.compute(&self.device, "cs_meter")?);
         list.dispatch(w.div_ceil(16), h.div_ceil(16), 1);
         // The bins are complete before cs_adapt reads them.
         self.states.need(&self.frames.list, &[(bins, Use::Storage), (state, Use::Storage)]);
-        self.frames.list.pipeline(adapt);
+        self.frames.list.pipeline(self.pipes.compute(&self.device, "cs_adapt")?);
         self.frames.list.dispatch(1, 1, 1);
         self.binds.uav(&self.descriptors, 0, None);
         self.binds.uav(&self.descriptors, 1, None);

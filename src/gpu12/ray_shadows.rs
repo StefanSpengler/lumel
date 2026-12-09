@@ -116,7 +116,7 @@ pub struct RayShadows {
 }
 
 impl RayShadows {
-    fn new(device: &Device) -> Result<RayShadows, String> {
+    pub(super) fn new(device: &Device) -> Result<RayShadows, String> {
         let srv =
             |base_register, count, offset| DescriptorRange { kind: RANGE_SRV, count, base_register, space: 0, offset };
         let ranges = [
@@ -187,7 +187,10 @@ impl D3d12Renderer {
     /// The traced shadow's pipeline, made the first time a frame traces.
     pub(super) fn rays_made(&mut self) -> Result<(), String> {
         if self.rays.is_none() {
-            self.rays = Some(RayShadows::new(&self.device)?);
+            self.rays = Some(match self.pipes.traced.shadows.take() {
+                Some(r) => r,
+                None => RayShadows::new(&self.device)?,
+            });
         }
         Ok(())
     }

@@ -35,55 +35,62 @@ pub struct Outputs {
     pub motion: Motion,
     /// The normal and motion pictures, and their size.
     pictures: Option<((u32, u32), Target, Target)>,
-    /// Pipeline states: plain, textured, the views' colors.
-    made: [Option<PipelineState>; 3],
+}
+
+/// The passes' pipeline states (`Pipelines::outputs`): plain, textured, the views' colors.
+pub(super) const PASSES: usize = 3;
+
+/// Makes pass `k`'s pipeline state.
+pub(super) fn make(device: &Device, root: &RootSignature, k: usize) -> Result<PipelineState, String> {
+    let instance = |name: &'static [u8], index, slot, offset| InputElementDesc {
+        input_slot_class: d11::INPUT_PER_INSTANCE,
+        instance_data_step_rate: 1,
+        ..element(name, index, d11::FORMAT_R32G32B32A32_FLOAT, slot, offset)
+    };
+    let f3 = d11::FORMAT_R32G32B32_FLOAT;
+    let scene = [
+        element(b"POSITION\0", 0, f3, 0, 0),
+        element(b"NORMAL\0", 0, f3, 0, 12),
+        element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
+        object_element(),
+        instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
+        instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
+        instance(b"BEFORE\0", 2, BEFORE_SLOT, 32),
+        element(b"BEFOREPOS\0", 0, f3, BEFORE_SLOT + 1, 0),
+    ];
+    let three = [LIGHT_FORMAT, NORMAL_FORMAT, MOTION_FORMAT];
+    let d = |vs, ps| Desc {
+        vs,
+        ps: Some(ps),
+        input: &scene,
+        cull: d11::CULL_BACK,
+        depth: Depth::Write,
+        blend: Blend::None,
+        targets: &three,
+    };
+    let desc = match k {
+        0 => d("vs_scene_motion", "ps_lit_gbuffer"),
+        1 => d("vs_textured_motion", "ps_textured_gbuffer"),
+        _ => Desc {
+            vs: "vs_full",
+            ps: Some("ps_show_gbuffer"),
+            input: &[],
+            cull: d11::CULL_NONE,
+            depth: Depth::Off,
+            blend: Blend::None,
+            targets: &[COLOR_FORMAT],
+        },
+    };
+    build(device, root, &desc)
 }
 
 impl D3d12Renderer {
     fn outputs_pso(&mut self, k: usize) -> Result<(), String> {
-        if self.outputs.made[k].is_none() {
-            let instance = |name: &'static [u8], index, slot, offset| InputElementDesc {
-                input_slot_class: d11::INPUT_PER_INSTANCE,
-                instance_data_step_rate: 1,
-                ..element(name, index, d11::FORMAT_R32G32B32A32_FLOAT, slot, offset)
-            };
-            let f3 = d11::FORMAT_R32G32B32_FLOAT;
-            let scene = [
-                element(b"POSITION\0", 0, f3, 0, 0),
-                element(b"NORMAL\0", 0, f3, 0, 12),
-                element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
-                object_element(),
-                instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
-                instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
-                instance(b"BEFORE\0", 2, BEFORE_SLOT, 32),
-                element(b"BEFOREPOS\0", 0, f3, BEFORE_SLOT + 1, 0),
-            ];
-            let three = [LIGHT_FORMAT, NORMAL_FORMAT, MOTION_FORMAT];
-            let d = |vs, ps| Desc {
-                vs,
-                ps: Some(ps),
-                input: &scene,
-                cull: d11::CULL_BACK,
-                depth: Depth::Write,
-                blend: Blend::None,
-                targets: &three,
-            };
-            let desc = match k {
-                0 => d("vs_scene_motion", "ps_lit_gbuffer"),
-                1 => d("vs_textured_motion", "ps_textured_gbuffer"),
-                _ => Desc {
-                    vs: "vs_full",
-                    ps: Some("ps_show_gbuffer"),
-                    input: &[],
-                    cull: d11::CULL_NONE,
-                    depth: Depth::Off,
-                    blend: Blend::None,
-                    targets: &[COLOR_FORMAT],
-                },
-            };
-            self.outputs.made[k] = Some(build(&self.device, &self.pipes.root, &desc)?);
+        let slot = &mut self.pipes.outputs[k];
+        if slot.is_none() {
+            *slot = Some(make(&self.device, &self.pipes.root, k)?);
         }
-        self.frames.list.pipeline(self.outputs.made[k].as_ref().expect("made above"));
+        self.frames.list.pipeline(slot.as_ref().expect("made above"));
         Ok(())
     }
 

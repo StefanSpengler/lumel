@@ -18,7 +18,7 @@ use crate::scene::Scene;
 use crate::sys::d3d11::FORMAT_R32G32B32A32_UINT;
 use crate::sys::d3d12::*;
 
-const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_ray_instances.dxil"));
+pub(super) const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_ray_instances.dxil"));
 /// The shader's registers (the scene root signature's).
 const PARTS_SLOT: usize = 97;
 const DESCS_SLOT: usize = 1;
@@ -45,10 +45,10 @@ pub struct CardInstances {
 }
 
 impl CardInstances {
-    pub fn new(device: &Device, root: &RootSignature) -> Result<CardInstances, String> {
-        let pso = device.compute_pipeline(root, DXIL)?;
+    /// The descriptions' buffers, made as needed, and `pso` (made up front, `warm.rs`).
+    pub fn new(pso: PipelineState) -> CardInstances {
         let (parts, sent, cuts) = (Vec::new(), Vec::new(), RayCuts::default());
-        Ok(CardInstances { pso, parts, sent, parts_buffer: None, descs: None, cuts })
+        CardInstances { pso, parts, sent, parts_buffer: None, descs: None, cuts }
     }
 }
 
@@ -78,7 +78,11 @@ impl D3d12Renderer {
     /// Builds the top level from the rows on the card (bound at t96 by `sync_objects`).
     pub(super) fn top_from_rows(&mut self, scene: &Scene) -> Result<(), String> {
         if self.card_instances.is_none() {
-            self.card_instances = Some(CardInstances::new(&self.device, &self.pipes.root)?);
+            let pso = match self.pipes.traced.instances.take() {
+                Some(p) => p,
+                None => self.device.compute_pipeline(&self.pipes.root, DXIL)?,
+            };
+            self.card_instances = Some(CardInstances::new(pso));
         }
         let n = self.instances.objects.rows().len().min(scene.objects.len());
         let mut cuts = std::mem::take(&mut self.card_instances.as_mut().expect("made above").cuts);

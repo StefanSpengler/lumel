@@ -52,6 +52,7 @@ impl Features {
 }
 
 /// A Direct3D 12 device and, with the debug layer, its message queue.
+#[derive(Clone)]
 pub struct Device {
     pub com: Com,
     info: Option<Com>,

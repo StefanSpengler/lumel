@@ -22,7 +22,7 @@ use crate::scene::Scene;
 use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
 
-const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_bounce_rays.dxil"));
+pub(super) const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_bounce_rays.dxil"));
 
 /// True when this build carries the probe ray shader and the card-built top level it traces.
 pub fn compiled() -> bool {
@@ -109,7 +109,11 @@ impl D3d12Renderer {
             self.bounce.read_buffers().map(|(l, z)| (l.clone(), z.clone())).expect("views mean buffers");
         let (to_light, to_depth) = (&to_light, &to_depth);
         if self.bounce.card.is_none() {
-            self.bounce.card = Some(CardRays::new(&self.device, &mut self.descriptors, DXIL)?);
+            let pipeline = match self.pipes.traced.bounce.take() {
+                Some(p) => p,
+                None => super::bounce_inputs::pipeline(&self.device, DXIL)?,
+            };
+            self.bounce.card = Some(CardRays::new(&mut self.descriptors, pipeline)?);
         }
         let (device, frames, ring, d) = (&self.device, &mut self.frames, &mut self.ring, &mut self.descriptors);
         let card = self.bounce.card.as_mut().expect("made above");

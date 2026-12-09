@@ -9,8 +9,9 @@
 //!
 //! A pipeline state is every fixed setting of a draw: its shaders, vertex
 //! layout, culling, depth test, blending and target formats. Each pass has
-//! its own ([`Pso`]), made the first time it is used and kept; so is each
-//! compute shader's ([`Pipelines::compute`]).
+//! its own ([`Pso`]), as has each compute shader ([`Pipelines::compute`]);
+//! all of them are made up front, on several threads at once (`warm.rs`),
+//! and one a frame asks for before that (or that failed there) is made then.
 
 use crate::gpu::pipeline::{bytecode, element, object_element, UV_SLOT};
 use crate::sys::d3d11::{self as d11, InputElementDesc};
@@ -118,6 +119,55 @@ pub enum Pso {
 }
 
 pub const PSO_COUNT: usize = 40;
+
+impl Pso {
+    /// Every pass, in order (`warm.rs` makes them all).
+    pub const ALL: [Pso; PSO_COUNT] = {
+        use Pso::*;
+        [
+            SunZone,
+            SpotTile,
+            SunCells,
+            SpotCells,
+            Prepass,
+            Mask,
+            Lit,
+            Textured,
+            LitEqual,
+            TexturedEqual,
+            Debug,
+            Sky,
+            SeeLitInside,
+            SeeLit,
+            SeeTexturedInside,
+            SeeTextured,
+            Particles,
+            Tone,
+            Fxaa,
+            Copy,
+            Ao,
+            AoBlur,
+            Contact,
+            ContactView,
+            Casters,
+            DebugEqual,
+            SunZoneCut,
+            SpotTileCut,
+            PrepassCut,
+            TexturedCut,
+            TexturedCutEqual,
+            DebugCut,
+            DebugCutEqual,
+            TaaResolve,
+            TaaSharpen,
+            DofFocus,
+            DofSetup,
+            DofTiles,
+            DofGather,
+            DofCombine,
+        ]
+    };
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Depth {
@@ -392,19 +442,27 @@ pub(super) fn build(device: &Device, root: &RootSignature, f: &Desc) -> Result<P
     device.graphics_pipeline(&desc)
 }
 
-/// Every pass's pipeline state, made on first use.
+/// Every pipeline state on the shared root signature: made up front by
+/// [`Pipelines::warm`] (`warm.rs`), or the first time one is used.
 pub struct Pipelines {
     pub root: RootSignature,
-    made: [Option<PipelineState>; PSO_COUNT],
-    pub meter: Option<(PipelineState, PipelineState)>,
-    /// Compute shaders' pipeline states by entry point, made on first use.
-    computes: Vec<(&'static str, PipelineState)>,
+    pub(super) made: [Option<PipelineState>; PSO_COUNT],
+    /// The passes over the output (`ui.rs`).
+    pub(super) ui: [Option<PipelineState>; super::ui::PASSES],
+    /// The per-pixel outputs' passes (`outputs.rs`).
+    pub(super) outputs: [Option<PipelineState>; super::outputs::PASSES],
+    /// Compute shaders' pipeline states by entry point.
+    pub(super) computes: Vec<(&'static str, PipelineState)>,
+    /// The ray tracing passes', each taken by its pass (`warm.rs`).
+    pub(super) traced: super::warm::Traced,
 }
 
 impl Pipelines {
     pub fn new(device: &Device) -> Result<Pipelines, String> {
-        let made = std::array::from_fn(|_| None);
-        Ok(Pipelines { root: root_signature(device)?, made, meter: None, computes: Vec::new() })
+        let (made, ui, outputs) =
+            (std::array::from_fn(|_| None), std::array::from_fn(|_| None), std::array::from_fn(|_| None));
+        let (computes, traced) = (Vec::new(), Default::default());
+        Ok(Pipelines { root: root_signature(device)?, made, ui, outputs, computes, traced })
     }
 
     /// Compute shader `entry`'s pipeline state on the shared root signature.
@@ -412,7 +470,7 @@ impl Pipelines {
         let at = match self.computes.iter().position(|(e, _)| *e == entry) {
             Some(i) => i,
             None => {
-                let pso = device.compute_pipeline(&self.root, bytecode(entry)).map_err(|e| format!("{e} ({entry})"))?;
+                let pso = make_compute(device, &self.root, entry)?;
                 self.computes.push((entry, pso));
                 self.computes.len() - 1
             }
@@ -427,14 +485,9 @@ impl Pipelines {
         }
         Ok(slot.as_ref().expect("made above"))
     }
+}
 
-    /// Auto exposure's two compute passes (`cs_meter`, `cs_adapt`).
-    pub fn meter(&mut self, device: &Device) -> Result<&(PipelineState, PipelineState), String> {
-        if self.meter.is_none() {
-            let meter = device.compute_pipeline(&self.root, bytecode("cs_meter"))?;
-            let adapt = device.compute_pipeline(&self.root, bytecode("cs_adapt"))?;
-            self.meter = Some((meter, adapt));
-        }
-        Ok(self.meter.as_ref().expect("made above"))
-    }
+/// Compute shader `entry`'s pipeline state on `root`.
+pub fn make_compute(device: &Device, root: &RootSignature, entry: &'static str) -> Result<PipelineState, String> {
+    device.compute_pipeline(root, bytecode(entry)).map_err(|e| format!("{e} ({entry})"))
 }

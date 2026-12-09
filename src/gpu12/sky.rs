@@ -12,7 +12,7 @@ use super::descriptors::{Binds, Descriptors};
 use super::frames::Frames;
 use super::images::upload_buffer;
 use super::meshes::transition;
-use super::pipelines::SKY_ROOT;
+use super::pipelines::{Pipelines, SKY_ROOT};
 use super::ring::Ring;
 use crate::gpu::atmosphere::{SkyConstants, SLOT};
 use crate::render::aerial::AERIAL;
@@ -36,8 +36,6 @@ pub struct Sky {
     aerial: (Resource, CpuHandle, CpuHandle),
     transmittance: (Resource, CpuHandle),
     multi: (Resource, CpuHandle),
-    /// `cs_sky_view` and `cs_aerial`.
-    march: Option<(PipelineState, PipelineState)>,
     /// The CPU tables last copied in, and what the view table was marched for.
     tables: Option<Arc<Tables>>,
     view_key: Option<(usize, u32, u32)>,
@@ -78,7 +76,6 @@ impl Sky {
             aerial: written_table(device, d, AERIAL.0 * AERIAL.1 * AERIAL.2)?,
             transmittance: table(device, d, TRANSMITTANCE.0 * TRANSMITTANCE.1, 0)?,
             multi: table(device, d, MULTI * MULTI, 0)?,
-            march: None,
             tables: None,
             view_key: None,
             marches: 0,
@@ -92,7 +89,7 @@ impl Sky {
         &mut self,
         device: &Device,
         (frames, ring, d, binds): (&mut Frames, &mut Ring, &mut Descriptors, &mut Binds),
-        (root, light): (&RootSignature, &SkyLight),
+        (pipes, light): (&mut Pipelines, &SkyLight),
     ) -> Result<(), String> {
         let constants = SkyConstants::new(light);
         let at = ring.constants(device, frames, &constants)?;
@@ -111,7 +108,7 @@ impl Sky {
             }
             let key = (Arc::as_ptr(&p.tables) as usize, p.sun_mu.to_bits(), p.atmosphere.mie_g.to_bits());
             if self.view_key != Some(key) {
-                self.march_view(device, (frames, d, binds), (root, at))?;
+                self.march_view(device, (frames, d, binds), (pipes, at))?;
                 self.view_key = Some(key);
             }
         }
@@ -128,13 +125,8 @@ impl Sky {
         &mut self,
         device: &Device,
         (frames, d, binds): (&mut Frames, &mut Descriptors, &mut Binds),
-        (root, at): (&RootSignature, u64),
+        (pipes, at): (&mut Pipelines, u64),
     ) -> Result<(), String> {
-        if self.march.is_none() {
-            let bytecode = crate::gpu::pipeline::bytecode;
-            let view = device.compute_pipeline(root, bytecode("cs_sky_view"))?;
-            self.march = Some((view, device.compute_pipeline(root, bytecode("cs_aerial"))?));
-        }
         let slot = SLOT as usize;
         binds.srv(d, slot, None); // written now, so not read
         binds.srv(d, slot + 1, Some(self.transmittance.1));
@@ -148,12 +140,11 @@ impl Sky {
             transition(view, READ, STATE_UNORDERED_ACCESS),
             transition(aerial, READ, STATE_UNORDERED_ACCESS),
         ]);
-        let (march_view, march_aerial) = self.march.as_ref().expect("made above");
-        list.pipeline(march_view);
+        list.pipeline(pipes.compute(device, "cs_sky_view")?);
         list.compute_constants(SKY_ROOT, at);
         tables.compute(list);
         list.dispatch((VIEW.0 as u32).div_ceil(8), (VIEW.1 as u32).div_ceil(8), 1);
-        list.pipeline(march_aerial);
+        list.pipeline(pipes.compute(device, "cs_aerial")?);
         list.dispatch((AERIAL.0 as u32).div_ceil(8), (AERIAL.1 as u32).div_ceil(8), 1);
         list.barriers(&[
             transition(view, STATE_UNORDERED_ACCESS, READ),
