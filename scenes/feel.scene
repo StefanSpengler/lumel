@@ -1,0 +1,41 @@
+# How the player moves, set by the scene and changed while it runs. The
+# player starts with short jumps (1.2 m) and can't reach the 2.4 m ledge;
+# the spring pad's script raises the jump to 3 m and speeds the walk up.
+# On the ledge, the checkpoint moves the start; walking off the back drops
+# the player into the void, and it comes back on the ledge.
+# A run that does it all: feel-run.txt.
+lumel scene 1
+start 0 1.601 8 0 0
+player walk
+player-walk-speed 6
+player-jump-height 1.2
+player-fall-limit -10
+player-color 0.3 0.55 0.95
+
+object floor
+  shape box
+  at 0 -0.5 5
+  size 8 1 14
+  color 0.55 0.57 0.6
+
+object spring
+  shape box
+  at 0 0.025 4
+  size 2 0.05 2
+  color 0.95 0.75 0.2
+  solid off
+  script scripts/feel.script
+
+object ledge
+  shape box
+  at 0 1.2 -5
+  size 8 2.4 6
+  color 0.6 0.65 0.75
+
+object checkpoint
+  shape box
+  at 0 2.425 -4
+  size 2 0.05 2
+  color 0.95 0.75 0.2
+  solid off
+  script scripts/feel.script

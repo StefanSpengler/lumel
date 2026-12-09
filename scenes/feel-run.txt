@@ -1,0 +1,23 @@
+# Plays feel.scene: the spring pad raises the jump (1.2 m to 3 m) and the
+# walk (6 to 8 m/s), so a jump lands on the 2.4 m ledge; the checkpoint
+# there catches the fall off its back. About 5 seconds.
+# Try: lumel play scenes/feel-run.txt --film film.png --trace trace.jsonl
+scene feel.scene
+mode walk
+wait 2
+expect on-ground
+expect scene player-jump-height 1.2
+# Back to the spring pad, then up to the ledge's face.
+hold W 40
+expect scene player-jump-height 3
+hold W 40
+expect scene player-walk-speed 8
+hold W Space 30
+hold W 20
+expect standing-on ledge
+# Over the checkpoint and off the back of the ledge: back on the ledge.
+hold W 60
+wait 120
+expect standing-on ledge
+expect near checkpoint 2
+expect no-errors
