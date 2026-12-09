@@ -218,7 +218,7 @@ impl D3d12Renderer {
         let traced = self.traces(scene);
         // The fog's light volume reads the maps too (`fog.rs`).
         let fog = crate::gpu::constants::fog_volume_on(&scene.env, camera, view);
-        let need_zones = !traced || !self.see_order.is_empty() || fog;
+        let need_zones = !traced || !self.see_order.is_empty() || (fog && scene.env.fog.lit());
         let mut redraw = [true; MAX_CASCADES];
         match zones.as_mut() {
             Some(z) if need_zones => {

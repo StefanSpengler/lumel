@@ -120,8 +120,8 @@ pub fn fill_background(
         let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
         let dir = dir.normalize();
         let mut sky = sky4(env, light, dir);
-        if let Some(v) = fog {
-            // The fog in front of the sky (`fog::sky_seen`).
+        if let Some(v) = fog.filter(|_| env.fog.lit()) {
+            // The lit fog in front of the sky (`fog::sky_seen`); unlit, the sky shows as without it.
             sky = Vec3x4::new(std::array::from_fn(|k| {
                 super::fog::sky_seen(env, v, sky.lane(k), dir.lane(k), (queue[k].1, queue[k].2))
             }));

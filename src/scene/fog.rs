@@ -82,8 +82,17 @@ impl Default for Fog {
 }
 
 impl Fog {
-    /// Whether the light volume is built (light scattered, a reach above 0).
+    /// Whether the fog scatters the sun's, lamps' and sky's light (shafts).
     pub fn lit(&self) -> bool {
         self.light > 0.0 && self.distance > 0.0 && self.albedo != Vec3::ZERO
+    }
+
+    /// Whether a fog of `density` builds the light volume: it is there, and
+    /// it scatters light or is uneven (the noise has no closed form, so the
+    /// volume carries it, out to the reach; unlit it only sets what the fog
+    /// lets through and hides things in the haze).
+    pub fn volume(&self, density: f32) -> bool {
+        let _ = density;
+        self.distance > 0.0 && (self.lit() || self.noise > 0.0)
     }
 }

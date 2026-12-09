@@ -37,7 +37,8 @@ pub(super) const ROWS: [Info; 9] = [
         &[(0.0, 100.0)],
         "fog-light N",
         "how strongly the fog scatters the sun's and lamps' light toward the eye, with their shadows: light \
-         shafts, glowing lamps in the air; 1 is physical, more is brighter; 0 skips it, no cost (default 0)",
+         shafts, glowing lamps in the air; 1 is physical, more is brighter; 0 skips it, no cost unless \
+         fog-noise is on (default 0)",
     ),
     info(
         "fog-albedo",
@@ -63,8 +64,9 @@ pub(super) const ROWS: [Info; 9] = [
         "fog-noise",
         &[(0.0, 1.0)],
         "fog-noise N",
-        "how uneven the fog is, 0 to 1: a fixed pattern of thicker and thinner patches, the same every frame \
-         (default 0: smooth)",
+        "how uneven the fog is, 0 to 1: a fixed pattern of thicker and thinner patches, the same every frame, \
+         out to fog-distance (farther the fog is smooth); with fog-light 0 it still builds the fog's volume, \
+         at its cost (default 0: smooth)",
     ),
     info("fog-noise-size", &[(0.1, 1000.0)], "fog-noise-size M", "the size of those patches, metres (default 4)"),
 ];

@@ -85,7 +85,7 @@ pub fn slice_depth(k: usize, slices: usize, far: f32) -> f32 {
 
 impl FogVolume {
     /// Builds the volume of `camera`'s view of a `size` picture; `false`
-    /// (nothing built) when the fog scatters no light or the camera is orthographic.
+    /// (nothing built) when the fog needs none (`Fog::volume`) or the camera is orthographic.
     pub fn build(
         &mut self,
         env: &Environment,
@@ -94,7 +94,7 @@ impl FogVolume {
         lights: FogLights,
         threads: usize,
     ) -> bool {
-        if !env.fog.lit() || camera.parallel().is_some() {
+        if !env.fog.volume(env.fog_density) || camera.parallel().is_some() {
             return false;
         }
         let aspect = size.0 as f32 / size.1 as f32;
@@ -134,6 +134,8 @@ impl FogVolume {
         let fog = &env.fog;
         let sun = env.sun_color * phase(fog.anisotropy, dir.dot(env.sun_dir));
         let tint = fog.albedo * fog.light;
+        // Unlit (only uneven) it lets through what it lets through, and scatters nothing.
+        let lit_by = fog.lit().then_some(lights);
         let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
         out[0] = [0.0, 0.0, 0.0, 1.0];
         let n = self.samples as f32;
@@ -145,8 +147,10 @@ impl FogVolume {
             for j in 0..self.samples {
                 let p = self.eye + d * (z0 + (j as f32 + 0.5) * dz);
                 let sigma = density(env, p);
-                let shadow = lights.sun.map_or(1.0, |s| s.sample(p, env.sun_dir));
-                let lit = sun * shadow + lamps_at(lights, p, dir, fog.anisotropy);
+                let lit = lit_by.map_or(Vec3::ZERO, |lights| {
+                    let shadow = lights.sun.map_or(1.0, |s| s.sample(p, env.sun_dir));
+                    sun * shadow + lamps_at(lights, p, dir, fog.anisotropy)
+                });
                 let e = (-sigma * h).exp();
                 seg += lit * (kept * (1.0 - e));
                 kept *= e;

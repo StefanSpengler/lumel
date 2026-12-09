@@ -144,6 +144,10 @@ pub fn fogged(
     let dir = (world - eye) * (1.0 / dist.max(1e-6));
     let depth = v.depth(world);
     let beyond = if depth > v.far { past(env, eye, dir, dist * (v.far / depth), dist) } else { 1.0 };
+    if !env.fog.lit() {
+        // Only uneven: the old fog's haze, by what the volume lets through.
+        return color.lerp(haze, 1.0 - through * beyond);
+    }
     color * (through * beyond)
         + v.ambient * (1.0 - through)
         + self::color(env, v, dir) * (through * (1.0 - beyond))

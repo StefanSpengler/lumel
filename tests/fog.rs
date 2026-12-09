@@ -89,6 +89,29 @@ fn ground_far_below_the_eye_is_fogged_by_the_integral_on_every_renderer() {
 }
 
 #[test]
+fn fog_noise_makes_the_fog_uneven_without_fog_light_and_the_cards_agree() {
+    // A ground and a wall in a fog with no light of its own: the noise alone
+    // must thin and thicken it (it once did nothing below fog-light 0).
+    let world = |noise: f32| {
+        scene(&format!(
+            "fog-density 0.1\nfog-noise {noise}\nfog-noise-size 4\n\
+             object ground\n  shape box\n  at 0 -0.5 0\n  size 200 1 200\n  color 0.3 0.5 0.2\n\
+             object wall\n  shape box\n  at 0 4 -15\n  size 80 10 0.2\n  color 0.6 0.6 0.6\n"
+        ))
+    };
+    let (smooth, patchy) = (world(0.0), world(0.9));
+    let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.6, -1.0));
+    let drawn = pictures(&[&smooth, &patchy], &camera);
+    let cpu = drawn[0].1[1].clone();
+    for (name, p) in drawn {
+        let changed = lumel::compare::compare(&p[0], &p[1], W, 3).different;
+        assert!(changed > W * H / 10, "{name}: the noise changed only {changed} pixels");
+        let off = lumel::compare::compare(&cpu, &p[1], W, 3);
+        assert!(off.different < W * H / 100 && off.mean < 0.5, "{name}: {} pixels off the CPU", off.different);
+    }
+}
+
+#[test]
 fn lit_fog_hides_everything_behind_one_colour_up_down_near_and_past_its_reach() {
     // Two grey walls in a thick lit fog that hides them all but entirely: on
     // the left 30 m away (inside the volume's 64 m reach), on the right 100 m

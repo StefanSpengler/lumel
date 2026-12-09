@@ -76,7 +76,7 @@ pub fn fog_rows(env: &Environment, camera: &Camera, size: (usize, usize), volume
 /// Whether a view builds the fog's light volume: the fog scatters light, a
 /// perspective camera, the lit view (as `render::fog_volume::FogVolume::build`).
 pub fn fog_volume_on(env: &Environment, camera: &Camera, view: View) -> bool {
-    env.fog.lit() && camera.parallel().is_none() && view == View::Lit
+    env.fog.volume(env.fog_density) && camera.parallel().is_none() && view == View::Lit
 }
 
 /// One drawn object, as the instanced vertex shaders read it (the `Instance`

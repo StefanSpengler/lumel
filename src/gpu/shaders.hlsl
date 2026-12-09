@@ -808,6 +808,11 @@ static const float FOG_MAX_EXPONENT = 40.0;
 static const float FOG_NEAR2 = 0.25;
 static const float FOG_PI = 3.14159265;
 
+// scene::Fog::lit: the volume scatters light (else it is there only for the noise).
+bool fog_lit() {
+    return any(fog_scatter != 0.0);
+}
+
 float fog_height_term(float y) {
     return exp(min(-fog_falloff * (y - fog_height), FOG_MAX_EXPONENT));
 }
@@ -921,8 +926,11 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     [loop] for (uint j = 0; j < samples; j++) {
         float3 p = eye + d * (z0 + ((float)j + 0.5) * dz);
         float sigma = fog_density_at(p);
-        float shadow = shadows_on > 0.5 ? shadow_lit(p, sun_dir) : 1.0;
-        float3 lit = sun * shadow + fog_lamps(p, dir);
+        float3 lit = 0.0;
+        if (fog_lit()) {   // unlit (only uneven) it scatters nothing
+            float shadow = shadows_on > 0.5 ? shadow_lit(p, sun_dir) : 1.0;
+            lit = sun * shadow + fog_lamps(p, dir);
+        }
         float e = exp(-sigma * h);
         seg = seg + lit * (kept * (1.0 - e));
         kept *= e;
@@ -1012,6 +1020,9 @@ float3 fogged(float3 color, float3 haze, float3 from, float3 world, float dist, 
     float4 f = fog_sample(world);
     float depth = dot(world - eye, fog_forward);
     float beyond = depth > fog_far ? fog_past(from, dir, dist * (fog_far / depth), dist) : 1.0;
+    if (!fog_lit()) {
+        return lerp(color, haze, 1.0 - f.a * beyond);
+    }
     return color * (f.a * beyond) + fog_ambient() * (1.0 - f.a) + fog_color(dir) * (f.a * (1.0 - beyond)) + f.rgb;
 }
 
@@ -1544,8 +1555,8 @@ float4 ps_sky(float4 pos : SV_Position) : SV_Target {
     float ndc_y = 1.0 - 2.0 * (pos.y - origin.y) / height;
     float3 dir = normalize(ray_forward + ray_right * ndc_x + ray_up * ndc_y);
     float3 c = sky_color(dir);
-    if (fog_far > 0.0) {
-        // The fog of the whole light volume in front of the sky (sky.rs's fill_background).
+    if (fog_far > 0.0 && fog_lit()) {
+        // The lit fog in front of the sky (sky.rs's fill_background).
         float4 f = fog_texel((ndc_x * 0.5 + 0.5) * fog_cols - 0.5, (0.5 - ndc_y * 0.5) * fog_rows - 0.5, fog_slices);
         c = fog_sky_seen(c, dir, f);
     }
