@@ -117,13 +117,25 @@ fn direct3d_12_draws_what_direct3d_11_draws_on_the_graphics_card() {
     check(false);
 }
 
+/// One WARP Direct3D 12 renderer drawing at a time in this process: two
+/// drawing at once from two threads crash WARP (a segfault, or a frame that
+/// never ends) within a few runs, on this branch and before the port alike;
+/// one at a time (43 runs), on the card at once (25 runs) and Direct3D 11's
+/// WARP at once (8 runs) never did. The engine draws from one thread.
+fn warp_alone() -> std::sync::MutexGuard<'static, ()> {
+    static WARP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    WARP.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn direct3d_12_draws_what_direct3d_11_draws_on_warp() {
+    let _alone = warp_alone();
     check(true);
 }
 
 #[test]
 fn without_shadows_warp_draws_the_same_bits_on_both() {
+    let _alone = warp_alone();
     let s = RenderSettings { shadows: false, ..settings(View::Lit) };
     let Some(mut d12) = open12(s, true) else { return };
     let mut d11 = open11(s, true);
