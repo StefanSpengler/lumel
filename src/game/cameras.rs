@@ -52,9 +52,10 @@
 //!   trail, `smooth-turn` makes yaw and pitch trail where they should face
 //!   (`view::Follow`; the building blocks' list: `control/rig_value.rs`).
 //! - **Framing and shake**: screen composition turns the view after walls
-//!   (`compose.rs`); shake and noise go on last, after walls and blends, and
-//!   never feed back (`shake.rs`; an `add ... from OBJECT` impulse is felt by
-//!   distance there).
+//!   (`compose.rs`). Shake is no camera feature: a `noise` block on a
+//!   camera's `rotate` (or `offset`, `fov`) goes on after the blends and
+//!   tracks, before the camera places itself (`noise.rs`; an `add ... from
+//!   OBJECT` impulse is felt by distance there).
 //! - **Yaw**: a live camera the player turns keeps the player's yaw within
 //!   its `yaw` limits and recentres it (`yaw_hold.rs`), before it places itself.
 //! - **Body**: the player's body (`body.rs`, a ball stretched to the walking
@@ -115,6 +116,13 @@ pub struct Cameras {
     pub(super) shown: Vec<super::panes::Shown>,
     /// The player's yaw as the live camera's limits and recentring left it (`yaw_hold.rs`).
     pub(super) rest: Option<super::yaw_hold::YawRest>,
+    /// Noise put on camera properties this step: camera, property, its own value, what it showed (`noise.rs`).
+    pub(super) noise: Vec<(
+        usize,
+        crate::control::command::CameraValue,
+        crate::control::command::Numbers,
+        crate::control::command::Numbers,
+    )>,
 }
 
 /// A switch in progress: from where the view was when it began.
@@ -220,6 +228,7 @@ impl Cameras {
             begun: false,
             shown: Vec::new(),
             rest: None,
+            noise: Vec::new(),
         }
     }
 
@@ -266,6 +275,7 @@ impl Cameras {
     /// first in the file of equals), placed without smoothing or blending.
     pub(super) fn begin(&mut self, game: &Game, player: &mut Player) {
         self.animate(game.steps());
+        self.noise_on(game);
         let best = (0..self.setup.rigs.len()).fold(0, |best, i| {
             if self.setup.rigs[i].priority > self.setup.rigs[best].priority {
                 i
@@ -276,8 +286,7 @@ impl Cameras {
         self.live = self.asked.take().unwrap_or(best);
         self.go_live(player);
         self.hold_yaw(player);
-        let placed = self.place(game, player);
-        self.now = self.shaken(self.live, placed, game);
+        self.now = self.place(game, player);
         self.before = self.now;
         self.place_shown(game, player, true);
         self.begun = true;
@@ -291,8 +300,9 @@ impl Cameras {
     /// One step, after the world's. `sent_back`: the player went back to the start (a cut).
     pub(super) fn step(&mut self, game: &Game, player: &mut Player, sent_back: bool) {
         self.before = self.now;
-        self.settle_trauma();
         self.animate(game.steps());
+        // Noise blocks on camera properties go on after the blends and tracks (`noise.rs`).
+        self.noise_on(game);
         let mut cut = sent_back;
         if sent_back {
             self.blend = None;
@@ -330,8 +340,6 @@ impl Cameras {
             }
             None => to,
         };
-        // Shake goes on last, after walls and blends, and never feeds back.
-        self.now = self.shaken(self.live, self.now, game);
         if cut {
             self.before = self.now;
         }

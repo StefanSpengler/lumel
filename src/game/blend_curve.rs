@@ -35,9 +35,7 @@ pub fn mix(space: BlendSpace, a: &Pose, b: &Pose, t: f32) -> Pose {
             _ => Pose::blend(a, b, t),
         };
     }
-    // Shake goes on after the blend (`Cameras::step`): blend the calm views.
-    let calm = |p: &Pose| Pose { shake: Vec3::ZERO, jolt: Vec3::ZERO, ..*p }.camera();
-    let (va, vb) = (calm(a), calm(b));
+    let (va, vb) = (a.camera(), b.camera());
     let (from, to) = (va.position, vb.position);
     let at = match space {
         BlendSpace::Cylinder => {

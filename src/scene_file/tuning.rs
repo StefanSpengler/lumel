@@ -1,5 +1,5 @@
 //! A camera's building blocks with their defaults ([`Tuning`]): how it
-//! moves, frames, shakes and sees, beyond where it is. Each field is one
+//! moves, frames and sees, beyond where it is. Each field is one
 //! `RigValue` (`control/rig_value.rs`, the one list of their names, ranges
 //! and meanings); the defaults live here, one line each with its reason,
 //! and every default leaves the camera exactly as it was without the line.
@@ -34,19 +34,6 @@ pub struct Tuning {
     pub soft_zone: [f32; 2],
     /// Metres from the look point to what the view composes: right, up, back of its yaw.
     pub look_offset: Vec3,
-    /// 0 to 1: how shaken it is now; anything adds to it, it falls by `trauma_decay` a second.
-    pub trauma: f32,
-    pub trauma_decay: f32,
-    /// The shake is `trauma ^ trauma_power`.
-    pub trauma_power: f32,
-    /// The largest shake turn: yaw, pitch, roll (radians).
-    pub shake_angles: Vec3,
-    /// The largest shake move: right, up, back (metres).
-    pub shake_offset: Vec3,
-    /// How fast the shake's noise changes, a second.
-    pub shake_frequency: f32,
-    /// 0 to 1: a shake always there (hand-held), added to the trauma's.
-    pub noise_level: f32,
     /// The lowest and highest yaw the player can turn to (radians; relative to
     /// the target's heading with turn-with); the full circle limits nothing.
     pub yaw: [f32; 2],
@@ -146,20 +133,6 @@ impl Default for Tuning {
             soft_zone: [1.0; 2],
             // At the look point itself.
             look_offset: Vec3::ZERO,
-            // Calm: nothing shakes until a game adds trauma.
-            trauma: 0.0,
-            // A full shake dies down in one second (Eiserloh's talk: about a second reads as a hit).
-            trauma_decay: 1.0,
-            // Squared (Eiserloh, Bevy, a Godot add-on): small hits stay small, big ones grow fast.
-            trauma_power: 2.0,
-            // A few degrees, roll the most: enough to feel at full trauma without losing the aim.
-            shake_angles: Vec3::new(radians(3.0), radians(3.0), radians(5.0)),
-            // Rotation only: moving the camera can push it into walls it was kept out of.
-            shake_offset: Vec3::ZERO,
-            // A brisk shake, well under the 30 Hz a 60-step world can show without aliasing.
-            shake_frequency: 12.0,
-            // No hand-held drift unless asked for.
-            noise_level: 0.0,
             // The full circle: the player turns anywhere, as always.
             yaw: [radians(-180.0), radians(180.0)],
             // No start: the yaw stays where the player had it.

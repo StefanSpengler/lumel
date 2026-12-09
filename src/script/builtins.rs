@@ -195,7 +195,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 62] = [
+pub const BUILTINS: [Builtin; 64] = [
     Builtin {
         name: "print",
         params: "*",
@@ -265,6 +265,26 @@ pub const BUILTINS: [Builtin; 62] = [
             }
             let ease = if a.len() > 4 { text(a, 4, "set_camera")?.to_string() } else { "smooth".to_string() };
             c.host.set_camera(text(a, 0, "set_camera")?, text(a, 1, "set_camera")?, &a[2], seconds, &ease)?;
+            Ok(Value::Nil)
+        },
+    },
+    Builtin {
+        name: "get_noise",
+        params: "ss",
+        ret: Type::Any,
+        run: |c, a| c.host.get_noise(text(a, 0, "get_noise")?, text(a, 1, "get_noise")?),
+    },
+    Builtin {
+        name: "set_noise",
+        params: "ssan?s?",
+        ret: Nil,
+        run: |c, a| {
+            let seconds = if a.len() > 3 { num(a, 3, "set_noise")? } else { 0.0 };
+            if !(0.0..=600.0).contains(&seconds) {
+                return Err(format!("set_noise takes 0 to 600 seconds, got {seconds}"));
+            }
+            let ease = if a.len() > 4 { text(a, 4, "set_noise")?.to_string() } else { "linear".to_string() };
+            c.host.set_noise(text(a, 0, "set_noise")?, text(a, 1, "set_noise")?, &a[2], seconds, &ease)?;
             Ok(Value::Nil)
         },
     },

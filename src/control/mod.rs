@@ -71,6 +71,7 @@ pub mod expect;
 pub mod film_value;
 pub mod help;
 pub mod motion;
+pub mod noise_command;
 mod object_command;
 pub mod object_value;
 mod options_value;

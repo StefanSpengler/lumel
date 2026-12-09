@@ -1,4 +1,5 @@
-//! A camera's building blocks for how it moves, frames, shakes and sees,
+//! A camera's building blocks for how it moves, frames and sees (shake is a
+//! `noise` block on its `rotate` or `offset`: `control::noise_command`),
 //! as [`RigValue`]s inside [`CameraValue::Rig`]. This is the one list of
 //! them: a camera block's lines (`smooth-turn 0.2`), `set camera` and `add
 //! camera` with their blends, a track's camera keys, `expect camera`,
@@ -34,13 +35,6 @@ pub enum RigValue {
     DeadZone,
     SoftZone,
     LookOffset,
-    Trauma,
-    TraumaDecay,
-    TraumaPower,
-    ShakeAngles,
-    ShakeOffset,
-    ShakeFrequency,
-    NoiseLevel,
     Yaw,
     Recenter,
     BlendExp,
@@ -139,65 +133,6 @@ const INFO: [Info; RigValue::ALL.len()] = [
                   frames, along the view's right, up and back, each within 100 (default 0 0 0)",
         example: "look-offset 0 0.4 0",
         also: &["aim-offset", "target-offset"],
-    },
-    Info {
-        name: "trauma",
-        shape: n(1, 0.0, 1.0),
-        form: "trauma 0..1",
-        meaning: "how shaken the camera is now, 0 to 1 (default 0); add camera NAME trauma A [from OBJECT INNER \
-                  OUTER] adds a hit, it falls by trauma-decay a second; the shake is trauma ^ trauma-power, on top \
-                  of where walls and blends put the camera",
-        example: "trauma 0.5",
-        also: &["shake", "screen-shake", "camera-shake", "impulse"],
-    },
-    Info {
-        name: "trauma-decay",
-        shape: n(1, 0.0, 100.0),
-        form: "trauma-decay N",
-        meaning: "how much trauma goes a second, 0 to 100 (default 1: a full shake dies in a second; 0 keeps it)",
-        example: "trauma-decay 0.8",
-        also: &["shake-decay", "recovery"],
-    },
-    Info {
-        name: "trauma-power",
-        shape: n(1, 1.0, 4.0),
-        form: "trauma-power N",
-        meaning: "the shake is trauma to this power, 1 to 4 (default 2: small hits stay small)",
-        example: "trauma-power 3",
-        also: &["shake-power", "shake-exponent"],
-    },
-    Info {
-        name: "shake-angles",
-        shape: n(3, 0.0, 180.0),
-        form: "shake-angles YAW PITCH ROLL",
-        meaning: "the most a full shake turns the view, degrees, 0 to 180 each (default 3 3 5)",
-        example: "shake-angles 2 2 8",
-        also: &["shake-rotation", "max-angle"],
-    },
-    Info {
-        name: "shake-offset",
-        shape: n(3, 0.0, 10.0),
-        form: "shake-offset RIGHT UP BACK",
-        meaning: "the most a full shake moves the camera, metres, 0 to 10 each (default 0 0 0: it only turns)",
-        example: "shake-offset 0.05 0.05 0",
-        also: &["shake-position", "max-offset"],
-    },
-    Info {
-        name: "shake-frequency",
-        shape: n(1, 0.01, 30.0),
-        form: "shake-frequency HZ",
-        meaning: "how fast the shake's smooth noise changes, 0.01 to 30 a second (default 12); low is a slow \
-                  sway",
-        example: "shake-frequency 4",
-        also: &["shake-speed", "frequency"],
-    },
-    Info {
-        name: "noise-level",
-        shape: n(1, 0.0, 1.0),
-        form: "noise-level 0..1",
-        meaning: "a shake that is always there (a hand-held camera), 0 to 1, added to the trauma's (default 0)",
-        example: "noise-level 0.15",
-        also: &["noise", "handheld", "amplitude-gain"],
     },
     Info {
         name: "yaw",
@@ -379,7 +314,7 @@ const INFO: [Info; RigValue::ALL.len()] = [
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 33] = [
+    pub const ALL: [RigValue; 26] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -387,13 +322,6 @@ impl RigValue {
         RigValue::DeadZone,
         RigValue::SoftZone,
         RigValue::LookOffset,
-        RigValue::Trauma,
-        RigValue::TraumaDecay,
-        RigValue::TraumaPower,
-        RigValue::ShakeAngles,
-        RigValue::ShakeOffset,
-        RigValue::ShakeFrequency,
-        RigValue::NoiseLevel,
         RigValue::Yaw,
         RigValue::Recenter,
         RigValue::BlendExp,
@@ -520,16 +448,6 @@ impl RigValue {
             DeadZone => Value::numbers(&t.dead_zone),
             SoftZone => Value::numbers(&t.soft_zone),
             LookOffset => v3(t.look_offset),
-            Trauma => num(t.trauma),
-            TraumaDecay => num(t.trauma_decay),
-            TraumaPower => num(t.trauma_power),
-            ShakeAngles => {
-                let a = t.shake_angles;
-                v3(Vec3::new(degrees(a.x), degrees(a.y), degrees(a.z)))
-            }
-            ShakeOffset => v3(t.shake_offset),
-            ShakeFrequency => num(t.shake_frequency),
-            NoiseLevel => num(t.noise_level),
             Yaw => Value::numbers(&[degrees(t.yaw[0]), degrees(t.yaw[1])]),
             Recenter => Value::numbers(&t.recenter),
             BlendExp => num(t.blend_exp),
@@ -582,13 +500,6 @@ impl RigValue {
                 DeadZone => t.dead_zone = two,
                 SoftZone => t.soft_zone = two,
                 LookOffset => t.look_offset = three,
-                Trauma => t.trauma = v[0],
-                TraumaDecay => t.trauma_decay = v[0],
-                TraumaPower => t.trauma_power = v[0],
-                ShakeAngles => t.shake_angles = Vec3::new(radians(v[0]), radians(v[1]), radians(v[2])),
-                ShakeOffset => t.shake_offset = three,
-                ShakeFrequency => t.shake_frequency = v[0],
-                NoiseLevel => t.noise_level = v[0],
                 // A MIN above MAX stays out (as near and far do); a line's START comes as numbers 3 and 4.
                 Yaw if v[0] <= v[1] => {
                     t.yaw = [radians(v[0]), radians(v[1])];

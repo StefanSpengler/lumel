@@ -171,6 +171,8 @@ impl Game {
         self.clear_asks();
         // Marks last one step: the scripts draw this step's anew.
         self.scene.marks.clear();
+        // The step sees and changes properties without their noise (`noise.rs`).
+        self.noise_off();
         let mut fell = Vec::new();
         // A walking body that fell out of the world starts again.
         if player.mode == Mode::Walk && player.body().bounds().min.y < player.feel.fall_limit {

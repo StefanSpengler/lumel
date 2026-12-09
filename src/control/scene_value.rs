@@ -48,8 +48,8 @@ pub enum SceneValue {
     GroundColor,
     FogDensity,
     DepthPrepass,
-    /// How much camera shake shows (`game::shake`); the environment doesn't use it.
-    ShakeScale,
+    /// How much every noise block shows (`game::noise`); the environment doesn't use it.
+    NoiseScale,
     /// How the mouse turns the view (`Game::mouse`), from the `mouse` line; nothing drawn.
     MouseSensitivity,
     MouseInvertX,
@@ -275,11 +275,11 @@ const INFO: [Info; 26] = [
          times); the same picture either way (default off)",
     ),
     info(
-        "shake-scale",
+        "noise-scale",
         &[(0.0, 1.0)],
-        "shake-scale N",
-        "how much every camera's shake shows, 0 to 1 (default 1; 0 turns all shake and noise off): the \
-         player's setting, for an options menu",
+        "noise-scale N",
+        "how much every noise block shows (camera shake, flicker, sway), 0 to 1 (default 1; 0 turns them all \
+         off): the player's setting, for an options menu",
     ),
     info(
         "mouse-sensitivity",
@@ -326,7 +326,7 @@ impl SceneValue {
         SceneValue::GroundColor,
         SceneValue::FogDensity,
         SceneValue::DepthPrepass,
-        SceneValue::ShakeScale,
+        SceneValue::NoiseScale,
         SceneValue::MouseSensitivity,
         SceneValue::MouseInvertX,
         SceneValue::MouseInvertY,

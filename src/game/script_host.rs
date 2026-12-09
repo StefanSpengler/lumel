@@ -17,6 +17,7 @@ use super::schema::{property_of, script_name, SCHEMA};
 use super::{Ease, Event, Game, ObjectId};
 use crate::control::bind::Button;
 use crate::control::command::{CameraValue, Command, SceneValue, Shape};
+use crate::control::noise_command::NoiseValue;
 use crate::math::Vec3;
 use crate::script::host::{Ask as ScriptAsk, Host, Input, ObjectId as ScriptId, Place, Query, Schema};
 use crate::script::routes::{WalkAnswer, WalkQuestion};
@@ -145,6 +146,14 @@ fn camera_prop(name: &str) -> Result<CameraValue, String> {
     })
 }
 
+/// The noise property a script names (`amount`), or the message listing them all.
+fn noise_prop(name: &str) -> Result<NoiseValue, String> {
+    NoiseValue::from_name(name).ok_or_else(|| {
+        let names = NoiseValue::ALL.map(|p| p.name()).join(", ");
+        format!("noise blocks have no property {name} (properties: {names})")
+    })
+}
+
 fn unknown(name: &str) -> String {
     let names = SCHEMA.properties().join(", ");
     format!("objects have no property {name} (properties: {names})")
@@ -236,6 +245,36 @@ impl Host for World<'_> {
         let kind = crate::control::command::Kind::Camera;
         let command = Command::Set { kind, name: camera.to_string(), prop: p, value: v, seconds: seconds as f32, ease };
         self.game.run_in(&command, None, None)
+    }
+    fn get_noise(&mut self, noise: &str, property: &str) -> Result<Value, String> {
+        let p = noise_prop(property)?;
+        let v = self.game.noise_value(noise, p)?;
+        Ok(value_to_script(p.count(), &GameValue::Numbers(v)))
+    }
+    fn set_noise(
+        &mut self,
+        noise: &str,
+        property: &str,
+        value: &Value,
+        seconds: f64,
+        ease: &str,
+    ) -> Result<(), String> {
+        let p = noise_prop(property)?;
+        let ease =
+            Ease::from_name(ease).ok_or_else(|| format!("no ease called {ease} (eases: linear, in, out, in-out)"))?;
+        // One number for all three of scale, as a noise line writes it.
+        let words: Vec<String> = match value {
+            Value::Num(x) => vec![format!("{x}")],
+            Value::Vec(v) if p.count() == 3 => v.iter().map(|x| format!("{x}")).collect(),
+            _ => {
+                let ty = if p.count() == 3 { "number or vec" } else { "number" };
+                return Err(format!("{} takes a {ty}, not a {}", p.name(), value.ty().name()));
+            }
+        };
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let v = p.read(&words, true).map_err(|(_, what, fix)| format!("{what}: {fix}"))?;
+        let command = Command::SetNoise { name: noise.to_string(), prop: p, value: v, seconds: seconds as f32, ease };
+        self.game.run_noise(&command)
     }
     fn spawn(&mut self, template: &str, at: Place) -> Result<ScriptId, String> {
         let piece = crate::scene_file::parse_piece::is_piece(template);

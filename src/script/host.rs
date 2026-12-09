@@ -396,6 +396,21 @@ pub trait Host {
     ) -> Result<(), String> {
         Err("this world has no cameras".into())
     }
+    /// A property of the noise block `noise` now (amount, scale, frequency, decay).
+    fn get_noise(&mut self, _noise: &str, _property: &str) -> Result<Value, String> {
+        Err("this world has no noise blocks".into())
+    }
+    /// Sets a property of the noise block `noise`, blended over `seconds` (0: at once) with `ease`.
+    fn set_noise(
+        &mut self,
+        _noise: &str,
+        _property: &str,
+        _value: &Value,
+        _seconds: f64,
+        _ease: &str,
+    ) -> Result<(), String> {
+        Err("this world has no noise blocks".into())
+    }
     /// A copy of the template called `template`.
     fn spawn(&mut self, template: &str, at: Place) -> Result<ObjectId, String>;
     /// Removes the object (at the end of the step, as the world decides).

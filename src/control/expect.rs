@@ -40,6 +40,8 @@
 //!                       sun-angle, ambient-color...) is VALUE now, numbers within
 //!                       TOLERANCE (0.001)
 //! expect tagged TAG COUNT   COUNT live objects carry the tag TAG now
+//! expect noise NAME PROPERTY VALUE   the noise block's amount, scale, frequency or
+//!                       decay is VALUE now, numbers within 0.01
 //! ```
 
 /// One thing a script expects.
@@ -91,6 +93,8 @@ pub enum Expect {
     },
     /// This many live objects carry the tag now (`game::tags`).
     Tagged(String, usize),
+    /// A noise block's property is this value (numbers within 0.01).
+    Noise(String, super::noise_command::NoiseValue, super::command::Numbers),
 }
 
 /// How far a number may be from an `expect object` value without a tolerance.
@@ -146,6 +150,7 @@ impl std::fmt::Display for Expect {
                 }
             }
             Expect::Tagged(tag, n) => write!(f, "expect tagged {tag} {n}"),
+            Expect::Noise(name, prop, value) => write!(f, "expect noise {name} {} {}", prop.name(), prop.text(value)),
         }
     }
 }
@@ -157,7 +162,7 @@ impl Expect {
                      standing-on NAME, focus PATH, visible PATH, hidden PATH, text PATH \"TEXT\", camera NAME, \
                      camera-distance MIN MAX, target-visible, sound CUE [within N], silent, \
                      object NAME PROPERTY VALUE [TOLERANCE], log \"TEXT\", no-errors, value NAME \"TEXT\", \
-                     scene NAME, scene PROPERTY VALUE [TOLERANCE] or tagged TAG COUNT";
+                     scene NAME, scene PROPERTY VALUE [TOLERANCE], tagged TAG COUNT or noise NAME PROPERTY VALUE";
         let quoted = |what: &str, words: &[&str]| {
             let text = words.join(" ");
             let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"'));
@@ -225,6 +230,15 @@ impl Expect {
             ("tagged", [tag, n]) => {
                 let n = n.parse().map_err(|_| format!("expect tagged TAG COUNT needs a whole number, got '{n}'"))?;
                 Expect::Tagged(tag.to_ascii_lowercase(), n)
+            }
+            ("noise", [name, prop, value @ ..]) => {
+                use super::noise_command::NoiseValue;
+                let p = NoiseValue::from_name(prop).ok_or_else(|| {
+                    let names = NoiseValue::ALL.map(NoiseValue::name).join(", ");
+                    format!("expect noise NAME PROPERTY VALUE: a noise block has no property '{prop}' ({names})")
+                })?;
+                let value = p.read(value, false).map_err(|(_, what, fix)| format!("expect noise: {what} ({fix})"))?;
+                Expect::Noise(name.to_string(), p, value)
             }
             _ => return Err(format!("{usage}, got 'expect {}'", args.join(" "))),
         })

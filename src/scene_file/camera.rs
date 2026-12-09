@@ -652,6 +652,22 @@ pub(super) fn command_problems(
     if let Command::Set { prop: CameraValue::Rig(RigValue::Path), value: Value::Name(name), .. } = command {
         found.extend(path_problem(scene_file, name).map(|b| (b, true)));
     }
+    if let Command::SetNoise { name, .. } | Command::AddNoise { name, .. } = command {
+        if !scene_file.noises.iter().any(|n| n.name.eq_ignore_ascii_case(name)) {
+            let what = format!("there is no noise called '{name}' in this file");
+            let near = scene_file
+                .noises
+                .iter()
+                .map(|n| n.name.as_str())
+                .filter(|n| crate::control::object_value::edits(n, name) <= 2)
+                .min_by_key(|n| crate::control::object_value::edits(n, name));
+            let fix = match near {
+                Some(n) => format!("did you mean {n}?"),
+                None => "add a noise block above the objects: noise NAME, then a drives line".to_string(),
+            };
+            found.push((bad("missing_noise", what, fix), true));
+        }
+    }
     if let Command::Set { prop: CameraValue::Rig(RigValue::Group), value, .. } = command {
         found.extend(group_problems(scene_file, value).into_iter().map(|b| (b, true)));
     }

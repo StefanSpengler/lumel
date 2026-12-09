@@ -77,8 +77,8 @@
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
 //! a half-life per axis, lead, lag-max; pure), `compose.rs` (screen composition:
-//! screen point, dead and soft zones, look-offset), `shake.rs` (trauma, noise,
-//! impulses), `yaw_hold.rs` (yaw limits, recentring), `camera_motion_tests.rs`
+//! screen point, dead and soft zones, look-offset), `noise.rs` (noise blocks on
+//! any number property: shake, flicker, sway; impulses), `yaw_hold.rs` (yaw limits, recentring), `camera_motion_tests.rs`
 //! (the camera building blocks and scripts' get_camera/set_camera), `body.rs` (the player's body in scenes with cameras:
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
@@ -154,6 +154,9 @@ mod light_props;
 mod light_tests;
 pub mod lights;
 mod material_props;
+mod noise;
+#[cfg(test)]
+mod noise_tests;
 pub mod outside;
 pub mod panes;
 mod particle_props;
@@ -194,7 +197,6 @@ mod script_host;
 #[cfg(test)]
 mod script_tests;
 mod scripts;
-mod shake;
 mod step;
 pub mod switch;
 #[cfg(test)]
@@ -574,6 +576,8 @@ pub struct Game {
     /// Buttons picked for moves while it ran (`set scene key-jump e`), the
     /// player's own choice that carries to the next scene (`carry.rs`).
     keys_chosen: Vec<(crate::control::command::SceneValue, crate::control::command::Value)>,
+    /// The scene's noise blocks (`noise.rs`).
+    noises: Vec<noise::Noise>,
     /// Objects playing clips: whether any, and spare mesh copies (`anim.rs`).
     anims: anim::Anims,
     /// The walkers (`walkers.rs`; `None`: the world has no walker lines).
@@ -663,6 +667,7 @@ impl Game {
         let scene_lines = scene_file.scene_values();
         game.scene_props = scene_props::apply_lines(&scene_lines, &mut game.scene.env);
         game.scene_props.seed_mouse(scene_file.mouse(), &scene_lines);
+        game.load_noise(scene_file);
         game.load_tags(tag_lines)?;
         game.load_lights(light_lines);
         game.load_particles(particle_lines);
@@ -756,6 +761,7 @@ impl Game {
             respawned: None,
             feel_given: false,
             keys_chosen: Vec::new(),
+            noises: Vec::new(),
             anims,
             walkers: None,
             walkmap: None,
@@ -844,6 +850,8 @@ impl Game {
 
     /// The cameras' step: after the player's and the world's.
     fn step_cameras(&mut self, player: &mut Player, sent_back: bool) {
+        // After the world's step: the noise goes back on (`noise.rs`).
+        self.noise_on();
         let Some(mut cameras) = self.cameras.take() else { return };
         if cameras.begun() {
             cameras.step(self, player, sent_back);

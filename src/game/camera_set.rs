@@ -148,7 +148,7 @@ impl Cameras {
         self.setup.find(camera).map(|i| get(&self.setup.rigs[i], prop))
     }
 
-    fn put(&mut self, i: usize, prop: CameraValue, value: &Value) {
+    pub(super) fn put(&mut self, i: usize, prop: CameraValue, value: &Value) {
         let layers = &self.setup.layers;
         let (rig, st) = (&mut self.setup.rigs[i], &mut self.states[i]);
         let v = numbers(value);

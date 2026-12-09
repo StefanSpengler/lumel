@@ -509,6 +509,11 @@ fn differs(expect: &Expect, game: &Game, player: &Player) -> Option<String> {
             let now = game.tagged(tag).len();
             (now != *n).then(|| format!("{now} live objects carry the tag {tag}"))
         }
+        Expect::Noise(name, prop, wanted) => match game.noise_value(name, *prop) {
+            Err(e) => Some(e),
+            Ok(v) if v[..prop.count()].iter().zip(wanted).all(|(a, b)| (a - b).abs() <= 0.01) => None,
+            Ok(v) => Some(format!("its {} is {}", prop.name(), prop.text(&v))),
+        },
     }
 }
 

@@ -129,6 +129,19 @@ pub const BUILTIN_HELP: Section = Section {
             "set_camera(\"follow\", \"fov\", 40, 0.5, \"out\")",
         ),
         line(
+            "get_noise",
+            "get_noise(NOISE, PROPERTY) -> VALUE",
+            "a property of the scene's noise block NOISE now: amount, frequency and decay are numbers, scale a vec",
+            "print(get_noise(\"hit\", \"amount\"))",
+        ),
+        line(
+            "set_noise",
+            "set_noise(NOISE, PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "sets a noise property, as set noise does, blended over SECONDS (0 to 600) with EASE (linear, in, out, \
+             in-out); a camera shake on a hit is set_noise(\"hit\", \"amount\", 1)",
+            "set_noise(\"hit\", \"amount\", 1)",
+        ),
+        line(
             "spawn",
             "spawn(TEMPLATE|FILE.piece, VEC|OBJECT) -> OBJECT",
             "a copy of the template object, at a point or at an object; a .piece file (relative to the scene, \

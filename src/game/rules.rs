@@ -493,7 +493,7 @@ impl Game {
             }
             Command::Set { .. } | Command::Add { .. } | Command::PlayTrack(_) | Command::StopTrack(_) => {
                 let steps = self.steps;
-                // An add from an object (an impulse) is felt by distance first (`shake.rs`).
+                // An add from an object (an impulse) is felt by distance first (`noise.rs`).
                 let command = &self.felt(command)?;
                 match self.cameras.as_mut() {
                     Some(cameras) => cameras.run(command, steps),
@@ -528,6 +528,7 @@ impl Game {
                 self.unbind(*u);
                 Ok(())
             }
+            Command::SetNoise { .. } | Command::AddNoise { .. } => self.run_noise(command),
             Command::Spawn { template, at } => {
                 let piece = crate::scene_file::parse_piece::is_piece(template);
                 let source = if piece { None } else { Some(self.target(template, this, other)?) };
@@ -629,7 +630,12 @@ impl Game {
             // A camera's target or look-at object only gets looked at; the scene's properties move nothing.
             if matches!(
                 command,
-                Command::Set { .. } | Command::Add { .. } | Command::SetScene { .. } | Command::AddScene { .. }
+                Command::Set { .. }
+                    | Command::Add { .. }
+                    | Command::SetScene { .. }
+                    | Command::AddScene { .. }
+                    | Command::SetNoise { .. }
+                    | Command::AddNoise { .. }
             ) {
                 continue;
             }
@@ -640,6 +646,11 @@ impl Game {
             );
         }
         names.extend(self.things().filter(|(_, t)| t.link.is_some()).map(|(_, t)| t.name.clone()));
+        // An object a noise block drives moves too.
+        names.extend(self.noises.iter().filter_map(|n| match &n.rig.target {
+            crate::control::noise_command::NoiseTarget::Object(name, _) => Some(name.clone()),
+            _ => None,
+        }));
         names
     }
 

@@ -55,7 +55,7 @@
 pub type Wrong = (&'static str, String, String);
 
 /// The words after an add's `from`: OBJECT INNER OUTER (metres, INNER at most OUTER).
-fn falloff(words: &[&str]) -> Result<(String, f32, f32), Wrong> {
+pub(super) fn falloff(words: &[&str]) -> Result<(String, f32, f32), Wrong> {
     let usage = || wrong("syntax", "this from doesn't read", "write from OBJECT INNER OUTER (metres)");
     let [object @ .., inner, outer] = words else { return Err(usage()) };
     let metres = |w: &str| w.parse::<f32>().ok().filter(|m| m.is_finite() && (0.0..=100_000.0).contains(m));
@@ -123,6 +123,22 @@ pub enum Command {
     AddScene {
         prop: SceneValue,
         amount: Numbers,
+    },
+    /// The noise block `name`'s `prop` becomes `value`, blended over `seconds` with `ease` (0: now).
+    SetNoise {
+        name: String,
+        prop: super::noise_command::NoiseValue,
+        value: Numbers,
+        seconds: f32,
+        ease: Ease,
+    },
+    /// The noise block `name`'s `prop` goes up by `amount` (kept in range); `from OBJECT INNER
+    /// OUTER`: less the farther what it drives is from the object (an impulse).
+    AddNoise {
+        name: String,
+        prop: super::noise_command::NoiseValue,
+        amount: Numbers,
+        from: Option<(String, f32, f32)>,
     },
     Spawn {
         template: String,
@@ -543,6 +559,8 @@ impl Command {
             Command::AddObject { .. } => "add",
             Command::SetScene { .. } => "set",
             Command::AddScene { .. } => "add",
+            Command::SetNoise { .. } => "set",
+            Command::AddNoise { .. } => "add",
             Command::Spawn { .. } => "spawn",
             Command::Destroy(_) => "destroy",
             Command::Attach { .. } => "attach",
@@ -587,7 +605,9 @@ impl Command {
             {
                 Some(name)
             }
-            Command::Add { from: Some((name, ..)), .. } => Some(name),
+            Command::Add { from: Some((name, ..)), .. } | Command::AddNoise { from: Some((name, ..)), .. } => {
+                Some(name)
+            }
             _ => None,
         }
     }
@@ -614,6 +634,9 @@ impl Command {
                     PlayerSet::Numbers(amount) if keyword == "add" => Command::AddPlayer { prop, amount },
                     value => Command::SetPlayer { prop, value },
                 });
+            }
+            "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("noise")) => {
+                return super::noise_command::set_or_add(&keyword, &args[1..]);
             }
             "set" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("value")) => {
                 let [_, name, text @ ..] = args else {
@@ -677,7 +700,8 @@ impl Command {
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(thing));
         let Some(kind) = kind else {
-            let what = format!("{keyword} can change a camera, an object, the scene or the player, not '{thing}'");
+            let what =
+                format!("{keyword} can change a camera, an object, a noise, the scene or the player, not '{thing}'");
             return Err(wrong("syntax", what, usage));
         };
         let names: Vec<&str> = CameraValue::ALL.iter().map(|p| p.name()).collect();
@@ -776,6 +800,7 @@ impl std::fmt::Display for Command {
             }
             Command::Bind(b) => write!(f, "bind {}", b.text()),
             Command::Unbind(u) => write!(f, "unbind {}", u.text()),
+            Command::SetNoise { .. } | Command::AddNoise { .. } => super::noise_command::write(self, f),
             other => super::object_command::write(other, f),
         }
     }
@@ -842,8 +867,11 @@ mod tests {
             "set camera follow smooth 0.3 0.5",
             "set camera follow smooth 0.1 0.8 0.2 0.5 out",
             "add camera follow smooth 0.1",
-            "add camera follow trauma 0.6 from big barrel 2 12",
-            "set camera follow shake-angles 2 2 8",
+            "add camera follow fov 5 from big barrel 2 12",
+            "set camera follow lens-shift 0 0.1",
+            "set noise hit amount 1",
+            "set noise hit scale 2 2 8 0.5 out",
+            "add noise hit amount 0.6 from big barrel 2 12",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);
@@ -867,9 +895,10 @@ mod tests {
             ("set camera c fov 40 -1", "out_of_range"),
             ("set camera c fov 40 0 in", "syntax"),
             ("set camera c smooth 11", "out_of_range"),
-            ("add camera c trauma 0.5 from barrel 12 2", "out_of_range"),
-            ("add camera c trauma 0.5 from 2 12", "syntax"),
-            ("add camera c trauma 0.5 from barrel", "syntax"),
+            ("add camera c fov 5 from barrel 12 2", "out_of_range"),
+            ("add camera c fov 5 from 2 12", "syntax"),
+            ("add camera c fov 5 from barrel", "syntax"),
+            ("set noise hit loudness 1", "unknown_property"),
             ("set camera c smooth 1 2 3 4 5", "syntax"),
             ("set camera c fov x", "syntax"),
             ("set camera c offset 1 2", "syntax"),

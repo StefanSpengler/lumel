@@ -127,13 +127,13 @@ pub const FRAMES: Section = Section {
         ),
         line(
             "set",
-            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set value NAME [TEXT...]",
+            "set camera|object|noise NAME PROPERTY VALUE... [SECONDS [EASE]] | set value NAME [TEXT...]",
             "runs before the next frame, as the command does in a scene (`lumel help scene` lists every command)",
             "set camera follow fov 40 0.5",
         ),
         line(
             "add",
-            "add camera|object NAME PROPERTY AMOUNT...",
+            "add camera|object|noise NAME PROPERTY AMOUNT...",
             "runs before the next frame, adding",
             "add camera follow fov 5",
         ),
@@ -259,6 +259,12 @@ pub const EXPECT: Section = Section {
             "tagged TAG COUNT",
             "COUNT live objects carry the tag TAG now (templates and objects going this step don't count)",
             "expect tagged enemy 3",
+        ),
+        line(
+            "noise",
+            "noise NAME PROPERTY VALUE...",
+            "the scene's noise block NAME has its amount, scale, frequency or decay at VALUE now (within 0.01)",
+            "expect noise hit amount 0.5",
         ),
     ],
 };

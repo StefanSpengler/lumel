@@ -35,6 +35,8 @@ struct Parser {
     in_bad_track: bool,
     /// `point` lines go into the last path.
     in_path: bool,
+    /// Noise lines go into the last noise block.
+    in_noise: bool,
 }
 
 /// Lines that only go above the first object.
@@ -120,6 +122,18 @@ impl Parser {
             return Ok(());
         }
         self.in_path = false;
+        // A noise block's lines; anything else ends it.
+        if self.in_noise && super::noise::KEYWORDS.contains(&keyword.as_str()) {
+            let value = super::noise::NoiseLine::read(&keyword, args)?;
+            let noise = self.scene_file.noises.last_mut().expect("in_noise is set by a noise line");
+            if let Some(first) = noise.lines.iter().find(|l| l.value.rank() == value.rank()) {
+                let what = format!("noise '{}' already has a {keyword} line (line {})", noise.name, first.line);
+                return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
+            }
+            noise.lines.push(Placed { line, notes, value });
+            return Ok(());
+        }
+        self.in_noise = false;
         match keyword.as_str() {
             "lumel" => return Err(bad("syntax", "the 'lumel scene' header can only be the first line", "remove it")),
             "start" => {
@@ -239,6 +253,16 @@ impl Parser {
                 let path = super::SceneFilePath { name: name.to_string(), line, notes, points: Vec::new() };
                 self.scene_file.paths.push(path);
                 self.in_path = true;
+            }
+            "noise" => {
+                before_objects(&self.scene_file, "noise")?;
+                self.in_camera = false;
+                let [name] = args else {
+                    return Err(bad("syntax", "noise needs a one-word name", "write it like 'noise shake'"));
+                };
+                let noise = super::noise::SceneFileNoise { name: name.to_string(), line, notes, lines: Vec::new() };
+                self.scene_file.noises.push(noise);
+                self.in_noise = true;
             }
             "point" => {
                 let fix =
@@ -455,6 +479,7 @@ fn across(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     found.extend(super::views::problems(scene_file));
     found.extend(super::track::problems(scene_file, &names));
     found.extend(super::path::problems(&scene_file.paths).into_iter().map(|(line, b)| (line, b, true)));
+    found.extend(super::noise::problems(scene_file).into_iter().map(|(line, b)| (line, b, true)));
     found.extend(super::bodies::problems(scene_file));
     found.extend(super::rules::problems(scene_file, &names));
     found.extend(super::lights::problems(scene_file));

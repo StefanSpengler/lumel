@@ -10,6 +10,7 @@ use super::code::{Op, Reg};
 use super::compiler::Compiler;
 use super::host::Type;
 use super::types::did_you_mean;
+use crate::control::noise_command::NoiseValue;
 
 pub(super) fn values(n: usize) -> String {
     format!("{n} value{}", if n == 1 { "" } else { "s" })
@@ -123,6 +124,11 @@ impl Compiler<'_> {
                 _ => Type::Any,
             },
             ("get_camera", Some(ExprKind::Str(p))) => self.schema.camera_property(p).map_or(Type::Any, |p| p.ty),
+            ("get_noise", Some(ExprKind::Str(p))) => match NoiseValue::from_name(p).map(NoiseValue::count) {
+                Some(1) => Type::Number,
+                Some(_) => Type::Vec,
+                None => Type::Any,
+            },
             _ => b.ret,
         }
     }
@@ -230,6 +236,18 @@ impl Compiler<'_> {
                             self.error(line, "type", what, fix);
                         }
                     }
+                }
+            }
+            "get_noise" | "set_noise" => {
+                if let Some((ease, line)) = text(4) {
+                    self.ease_name(&ease, line);
+                }
+                let Some((p, line)) = text(1) else { return };
+                if NoiseValue::from_name(&p).is_none() {
+                    let props = NoiseValue::ALL.map(NoiseValue::name);
+                    let hint = did_you_mean(&p, props);
+                    let what = format!("noise blocks have no property {p}{hint}");
+                    self.error(line, "unknown_property", what, format!("noise properties: {}", props.join(", ")));
                 }
             }
             "emit" => {

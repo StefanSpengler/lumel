@@ -2,7 +2,7 @@
 //! gravity, push, the scene's property lines (sun, ambient, sky, fog, in
 //! `SceneValue::ALL` order), the UI files, the mouse, the blends, the cursor, the binds, the timers, the
 //! scene's `on` lines, its `script` and `script-budget`, `game`, `save-version` and the `value`s, the
-//! paths (their points as written), the cameras (each in file order, its lines in
+//! noise blocks (drives, amount, scale, frequency, decay, seed), the paths (their points as written), the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -77,6 +77,15 @@ impl SceneFile {
         }
         for (text, notes) in self.walkmap_text() {
             write_line(&mut out, "", &text, notes);
+        }
+        for noise in &self.noises {
+            out.push('\n');
+            write_line(&mut out, "", &format!("noise {}", noise.name), &noise.notes);
+            let mut lines: Vec<_> = noise.lines.iter().collect();
+            lines.sort_by_key(|l| l.value.rank());
+            for l in lines {
+                write_line(&mut out, "  ", &l.value.text(), &l.notes);
+            }
         }
         // Above the cameras: inside a camera block `path NAME` is the camera's own line.
         for path in &self.paths {
@@ -260,6 +269,12 @@ sound {path}
         bare.game_lines.bare();
         for l in &mut bare.walkmap {
             l.notes = Notes::default();
+        }
+        for noise in &mut bare.noises {
+            noise.notes = Notes::default();
+            for l in &mut noise.lines {
+                l.notes = Notes::default();
+            }
         }
         for path in &mut bare.paths {
             path.notes = Notes::default();

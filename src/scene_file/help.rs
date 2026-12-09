@@ -154,6 +154,13 @@ pub const FILE: Section = Section {
             "path rail",
         ),
         line(
+            "noise",
+            "noise NAME",
+            "starts a noise block above the objects (one-word name, noise lines below): smooth noise added on top \
+             of one number property of a camera, an object or the scene; camera shake, a light's flicker, sway",
+            "noise hit",
+        ),
+        line(
             "point",
             "point X Y Z [ROLL]",
             "inside a path: the next point the curve passes through, and the roll in degrees a camera there takes, \
@@ -665,10 +672,11 @@ pub const COMMANDS: Section = Section {
     lines: &[
         line(
             "set",
-            "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... [SECONDS [EASE]] \
-             | set value NAME [TEXT...] | set player at X Y Z | turn YAW PITCH | velocity X Y Z | mode walk|fly \
-             | start X Y Z YAW PITCH | start here",
-            "sets a property (camera ones above, the scene's and objects' below) now, or over SECONDS (0 to 600); \
+            "set camera|object|noise NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... \
+             [SECONDS [EASE]] | set value NAME [TEXT...] | set player at X Y Z | turn YAW PITCH | velocity X Y Z \
+             | mode walk|fly | start X Y Z YAW PITCH | start here",
+            "sets a property (camera and noise ones above, the scene's and objects' below) now, or over SECONDS (0 \
+             to 600); \
              an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is; \
              set value sets a named value (scripts' value(NAME), UI {NAME}), a number if TEXT reads as one; set \
              player acts at once: at puts the eyes there (a teleport), turn faces it (degrees), velocity is the \
@@ -679,10 +687,11 @@ pub const COMMANDS: Section = Section {
         ),
         line(
             "add",
-            "add camera|object NAME PROPERTY AMOUNT... | add scene PROPERTY AMOUNT... | add player \
-             at|turn|velocity AMOUNT...",
-            "adds to a number property now, kept in its range (a bound wheel or mouse scales it); add player \
-             velocity 0 8 0 is a jump pad",
+            "add camera|object|noise NAME PROPERTY AMOUNT... [from OBJECT INNER OUTER] | add scene PROPERTY \
+             AMOUNT... | add player at|turn|velocity AMOUNT...",
+            "adds to a number property now, kept in its range (a bound wheel or mouse scales it); a camera's or \
+             noise's from OBJECT INNER OUTER adds all of it within INNER m of the object, none past OUTER; add \
+             player velocity 0 8 0 is a jump pad",
             "add object door turn 0 15 0",
         ),
         line("play-track", "play-track NAME", "plays the track NAME from its start", "play-track sweep"),
@@ -824,15 +833,47 @@ pub const SHAPES: Section = Section {
     ],
 };
 
+/// The lines of a `noise NAME` block, its numbers from the one list (`NoiseValue`).
+fn noise() -> Section {
+    use crate::control::noise_command::NoiseValue;
+    let drives = line(
+        "drives",
+        "drives camera NAME PROPERTY | drives object NAME PROPERTY | drives scene PROPERTY",
+        "the number property it moves (its first three numbers at most); the noise goes on top of whatever sets \
+         that property, so set, tracks and scripts still move it",
+        "drives camera follow rotate",
+    );
+    let example = |p: NoiseValue| match p {
+        NoiseValue::Amount => "amount 0",
+        NoiseValue::Scale => "scale 2 2 4",
+        NoiseValue::Frequency => "frequency 12",
+        NoiseValue::Decay => "decay 0.3",
+    };
+    let values = NoiseValue::ALL.iter().map(|&p| line(p.name(), p.form(), p.meaning(), example(p)));
+    let seed = line(
+        "seed",
+        "seed N",
+        "which noise, a whole number (default 0): two blocks with one seed move alike",
+        "seed 3",
+    );
+    let lines: Vec<crate::help::Line> = std::iter::once(drives).chain(values).chain(std::iter::once(seed)).collect();
+    let title =
+        "Noise lines (inside noise NAME; shown value = value + scale x amount x noise-scale x noise; set noise \
+                 NAME PROPERTY VALUE... [SECONDS [EASE]], add noise NAME PROPERTY AMOUNT... [from OBJECT INNER OUTER]; \
+                 scripts: get_noise, set_noise)";
+    Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
+
 /// The whole `lumel help scene` text.
 pub fn text() -> String {
-    let (props, scene, camera) = (properties(), scene_properties(), camera());
+    let (props, scene, camera, noise) = (properties(), scene_properties(), camera(), noise());
     let particles = super::particles::help();
     let finish = super::finish::help();
     let contact = super::views::contact_help();
     let sections = [
         &FILE,
         &camera,
+        &noise,
         &TRACK,
         &OBJECT,
         &finish,
@@ -889,6 +930,8 @@ mod tests {
         assert!(set.meaning.contains("every building-block line"), "the set line points to the building blocks");
         let saved: Vec<String> = crate::scene_file::track::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("track keywords", &keys(&TRACK), &saved);
+        let saved: Vec<String> = crate::scene_file::noise::KEYWORDS.iter().map(|k| k.to_string()).collect();
+        same_words("noise keywords", &keys(&noise()), &saved);
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
         let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
@@ -943,7 +986,14 @@ mod tests {
             t if t == FILE.title && example.starts_with("track") => {
                 format!("{head}{example}\ncamera follow\nkey 0 fov 60\n{tail}")
             }
+            t if t == FILE.title && example.starts_with("noise") => {
+                format!("{head}{example}\ndrives camera follow fov\n{tail}")
+            }
             t if t == FILE.title && example.starts_with("object") => format!("{head}{tracks}{example}\n{objects}"),
+            t if t.starts_with("Noise lines") => {
+                let drives = if example.starts_with("drives") { "" } else { "drives scene sun-angle\n" };
+                format!("{head}noise other\n{drives}{example}\n{tail}")
+            }
             t if t == FILE.title => format!("{head}{example}\n{tail}"),
             t if t == CAMERA.title => format!("{head}camera other\n{mode}{example}\n{tail}"),
             t if t == TRACK.title && example.starts_with("moves") => {
@@ -965,8 +1015,10 @@ mod tests {
     #[test]
     fn every_example_reads_without_an_error() {
         let (particles, finish) = (super::super::particles::help(), super::super::finish::help());
-        let contact = super::super::views::contact_help();
-        for section in [&FILE, &camera(), &TRACK, &OBJECT, &finish, &particles, &contact, &EVENTS, &COMMANDS, &SHAPES] {
+        let (contact, noise) = (super::super::views::contact_help(), noise());
+        for section in
+            [&FILE, &camera(), &noise, &TRACK, &OBJECT, &finish, &particles, &contact, &EVENTS, &COMMANDS, &SHAPES]
+        {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

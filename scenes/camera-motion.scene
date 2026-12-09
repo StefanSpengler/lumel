@@ -6,8 +6,11 @@
 # watch: a camera on a pole keeping the cart on the left third of the
 # picture; the view only turns once the cart leaves the dead zone, and
 # eases back into it, swaying a little like a hand-held camera.
-# The run shakes the chase camera with a hit from the cart (trauma that
-# falls off with distance and dies down), half as much at shake-scale 0.5.
+# Shake is no camera feature: noise blocks add smooth noise to any number.
+# hit shakes the chase camera's rotate; the run adds to its amount from the
+# cart (less the farther away), it halves every 0.3 s, and noise-scale 0.5
+# (a player's setting) halves every noise. handheld sways watch slowly, and
+# flicker makes the post light flicker.
 # The mouse turns a little slower up and down than across, and on chase
 # slower still while a run narrows its fov (fov-scale).
 # seat: rides behind the cart; the player looks at most 70 degrees either
@@ -24,6 +27,25 @@ mouse 0.25 0.2
 blend 0.6
 blend * watch 1 linear
 blend * seat 0.8 out
+
+noise hit
+  drives camera chase rotate
+  amount 0
+  scale 1.5 1.5 4
+  frequency 12
+  decay 0.3
+
+noise handheld
+  drives camera watch rotate
+  amount 0.3
+  frequency 1.5
+  seed 1
+
+noise flicker
+  drives object lamp brightness
+  scale 6
+  frequency 9
+  seed 2
 
 camera chase
   mode orbit
@@ -47,8 +69,6 @@ camera watch
   dead-zone 0.3 0.2
   soft-zone 0.7 0.5
   look-offset 0 0.6 0
-  shake-frequency 1.5
-  noise-level 0.08
   blend-space straight
 
 camera seat
@@ -95,6 +115,12 @@ object post 2
   at 4 1.5 -4
   size 0.4 3 0.4
   color 0.45 0.55 0.8
+
+object lamp
+  at 4 3.3 -4
+  light point
+  light-color 1 0.8 0.55
+  brightness 12
 
 object statue
   shape ball

@@ -31,18 +31,21 @@ expect target-visible
 set camera watch screen 0.3 0 1 in-out
 wait 90
 expect camera watch screen 0.3 0
-# Back behind the cart; a hit from the cart shakes the chase camera, falling off with distance.
+# Back behind the cart; a hit from the cart shakes the chase camera (the
+# noise block hit), less the farther the camera is, halving every 0.3 s.
 use-camera chase
 wait 40
-add camera chase trauma 1 from cart 10 30
+add noise hit amount 1 from cart 10 30
 wait 1
-expect camera chase trauma 0.983
-wait 30
-expect camera chase trauma 0.483
-set scene shake-scale 0.5
-add camera chase trauma 1 from cart 10 30
-wait 60
-expect camera chase trauma 0
+# All of it within 10 m, one step of decay off.
+expect noise hit amount 0.962
+wait 18
+expect noise hit amount 0.481
+set scene noise-scale 0.5
+add noise hit amount 1 from cart 10 30
+wait 240
+expect noise hit amount 0
+expect noise handheld amount 0.3
 # The seat: a 150 degree turn stops at 70, then recentres after a second.
 use-camera seat
 wait 40
