@@ -7,7 +7,7 @@
 local lamps = []
 
 function on_start()
-  for spec in [["lamp left", 6, 16, 4], ["lamp right", 6, 16, 3], ["sconce left", 4, 10, 2], ["sconce right", 4, 10, 1]] do
+  for spec in [["lamp left", 2, 6, 4], ["lamp right", 2, 6, 3], ["sconce left", 1.5, 4, 2], ["sconce right", 1.5, 4, 1]] do
     push(lamps, {obj = find(spec[1]), light = spec[2], glow = spec[3], dusk = spec[4]})
   end
 end
