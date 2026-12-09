@@ -130,6 +130,7 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::WindowSize => Value::numbers(&[1280.0, 720.0]),
         SceneValue::Fullscreen => Value::Switch(false),
         SceneValue::Vsync | SceneValue::Antialias => Value::Switch(true),
+        SceneValue::Renderer => Value::Name(crate::control::options_value::RENDERERS[0].into()),
         SceneValue::KeyForward
         | SceneValue::KeyBack
         | SceneValue::KeyLeft
@@ -263,7 +264,7 @@ impl SceneProps {
             | PlayerFlyFastSpeed | PlayerKeyTurnSpeed | PlayerHeight | PlayerRadius | PlayerEyeHeight
             | PlayerFallLimit => super::player::put(p, self.number(p), &mut self.feel),
             // The window reads these itself; the next step hands anti-aliasing to the renderer.
-            WindowSize | Fullscreen | Vsync => {}
+            WindowSize | Fullscreen | Vsync | Renderer => {}
             Antialias => self.antialias_set = true,
             // The bindings are the keys' truth (`Game::set_scene` changes them).
             KeyForward | KeyBack | KeyLeft | KeyRight | KeyJump | KeyDown | KeyRun | KeyTurnLeft | KeyTurnRight

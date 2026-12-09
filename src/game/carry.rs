@@ -68,7 +68,13 @@ impl Game {
     /// What carries of the window and the keys: the window's properties, and
     /// each key the player picked while it ran (a scene's own bindings stay its own).
     pub(super) fn options(&self) -> Vec<(SceneValue, GameValue)> {
-        let window = [SceneValue::WindowSize, SceneValue::Fullscreen, SceneValue::Vsync, SceneValue::Antialias];
+        let window = [
+            SceneValue::WindowSize,
+            SceneValue::Fullscreen,
+            SceneValue::Vsync,
+            SceneValue::Antialias,
+            SceneValue::Renderer,
+        ];
         let window = window.into_iter().map(|p| (p, self.scene_property(p)));
         // Only keys picked while it ran: a key the scene's own lines or scripts took stays here.
         window.chain(self.keys_chosen.iter().cloned()).collect()

@@ -75,7 +75,7 @@ pub mod motion;
 pub mod noise_command;
 mod object_command;
 pub mod object_value;
-mod options_value;
+pub mod options_value;
 mod player_command;
 mod player_value;
 mod record;

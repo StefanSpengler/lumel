@@ -82,6 +82,8 @@ pub enum SceneValue {
     Fullscreen,
     Vsync,
     Antialias,
+    /// Which graphics card renderer draws the window (the window switches when it changes).
+    Renderer,
     KeyForward,
     KeyBack,
     KeyLeft,
@@ -327,7 +329,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 80] = [
+    pub const ALL: [SceneValue; 81] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -382,6 +384,7 @@ impl SceneValue {
         SceneValue::Fullscreen,
         SceneValue::Vsync,
         SceneValue::Antialias,
+        SceneValue::Renderer,
         SceneValue::KeyForward,
         SceneValue::KeyBack,
         SceneValue::KeyLeft,

@@ -1,5 +1,5 @@
 //! The rows of the scene's property table an options screen changes: the
-//! window (its size, fullscreen, vsync, anti-aliasing) and which button
+//! window (its size, fullscreen, vsync, anti-aliasing, renderer) and which button
 //! makes each move (`key-forward`...). As scene properties, a scene's lines
 //! set them, `set scene` (a UI button's command) and scripts' `get_scene`
 //! and `set_scene` read and change them while the game runs, with no code
@@ -16,8 +16,11 @@
 use super::bind::KEY_WORDS;
 use super::scene_value::{info, word_info, Info, SWITCH};
 
+/// The renderers `renderer` names, in `card_switch::Kind` order (a new backend adds its word here).
+pub const RENDERERS: [&str; 2] = ["d3d11", "d3d12"];
+
 /// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the player's.
-pub(super) const ROWS: [Info; 15] = [
+pub(super) const ROWS: [Info; 16] = [
     info(
         "window-size",
         &[(64.0, 16384.0), (64.0, 16384.0)],
@@ -33,6 +36,15 @@ pub(super) const ROWS: [Info; 15] = [
         "frames wait for the monitor, so none tear; off draws as fast as it can (default on)",
     ),
     info("antialias", SWITCH, "antialias on|off", "edges are smoothed (default on)"),
+    word_info(
+        "renderer",
+        &RENDERERS,
+        "renderer d3d11|d3d12",
+        "which graphics card renderer draws the window: d3d11 (Direct3D 11) or d3d12 (Direct3D 12); changed \
+         while the game runs, the window switches with no restart and the world runs on untouched; if the new \
+         one can't start, the old one keeps drawing and this goes back to it (default d3d11; --d3d12 and --cpu \
+         on the command line win)",
+    ),
     word_info("key-forward", &KEY_WORDS, "key-forward KEY|none", "the button that walks forward (default w)"),
     word_info("key-back", &KEY_WORDS, "key-back KEY|none", "the button that walks back (default s)"),
     word_info("key-left", &KEY_WORDS, "key-left KEY|none", "the button that steps left (default a)"),
