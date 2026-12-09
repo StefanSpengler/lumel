@@ -186,7 +186,7 @@ mod tests {
         let crate_ = p.files.iter().find(|f| f.path == "models/crate.gltf").expect("models/crate.gltf");
         assert_eq!((crate_.kind, crate_.bytes), (Kind::Model, 896));
         let models = p.folders.iter().find(|f| f.path == "models").unwrap();
-        assert_eq!((models.depth, models.files), (1, 4));
+        assert_eq!((models.depth, models.files), (1, 5));
         let shown = |folder: &str, kinds: &[Kind], search: &str| -> Vec<&File> {
             p.shown(folder, kinds, search).into_iter().map(|i| &p.files[i]).collect()
         };
