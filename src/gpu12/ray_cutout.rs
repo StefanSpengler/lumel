@@ -30,12 +30,22 @@ pub struct RayCuts {
     /// By mesh index: its first triangle in the buffer (unused for a mesh not cut).
     first: Vec<u32>,
     buffer: Option<Typed>,
+    /// Times the buffer was made and sent (a check counts them).
+    made: usize,
 }
 
 impl RayCuts {
     /// The buffer's shader view, once a cutout made one.
     pub fn view(&self) -> Option<CpuHandle> {
         self.buffer.as_ref().and_then(|b| b.read)
+    }
+}
+
+impl D3d12Renderer {
+    /// How many times the traced shadow's cutout corners were made and sent to the
+    /// card (only when the cut meshes change; a check counts them).
+    pub fn ray_cut_uploads(&self) -> usize {
+        self.card_instances.as_ref().map_or(0, |c| c.cuts.made)
     }
 }
 
@@ -76,7 +86,11 @@ impl D3d12Renderer {
         for o in scene.objects.iter().filter(|o| traced_cut(o)) {
             let m = o.mesh.index();
             if !key.iter().any(|k| k.0 == m) {
-                key.push((m, revisions[m]));
+                // A UV-mapped cutout reads only its UVs, which a pose never moves: its
+                // shape's revision alone, so an animated one isn't sent again each frame.
+                // One placed by its sides reads the posed positions and normals.
+                let [shape, vertices] = revisions[m];
+                key.push((m, [shape, if scene.meshes()[m].has_uvs() { shape } else { vertices }]));
             }
         }
         if key == cuts.key {
@@ -107,6 +121,7 @@ impl D3d12Renderer {
                 self.frames.list.copy_buffer(self.states.get(fresh.id), 0, &staging, 0, bytes.len() as u64);
                 self.frames.retire(staging.0);
                 cuts.buffer = Some(fresh);
+                cuts.made += 1;
             }
             cuts.next = std::mem::replace(&mut cuts.key, key);
         }

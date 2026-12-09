@@ -153,6 +153,35 @@ mod card {
         assert!(opened * 100 >= W * H && closed == 0, "{opened} opened, {closed} closed");
     }
 
+    /// A posed (animated) UV-mapped cutout: its UVs never move, so the traced shadow's
+    /// corners go to the card once, not every frame, and the shadow still follows the pose.
+    #[test]
+    fn a_posed_leaf_card_sends_its_corners_once() {
+        let Some(mut gpu) = traced() else { return };
+        let (mut scene, camera) = cutout_scene(true);
+        let card = scene
+            .objects
+            .iter()
+            .find(|o| o.material.cutout().is_some() && scene.mesh(o.mesh).has_uvs())
+            .expect("the shrub's leaf cards have UVs")
+            .mesh;
+        for frame in 0..12 {
+            // Sway the cards' tops: a new vertex revision every frame, as a clip gives.
+            scene.pose_mesh(card, |v| {
+                for p in v.iter_mut().filter(|p| p.pos.y > 0.5) {
+                    p.pos.x += 0.02 * if frame % 2 == 0 { 1.0 } else { -1.0 };
+                }
+            });
+            gpu.render(&scene, &camera, TIME).unwrap();
+        }
+        assert_eq!(gpu.ray_cut_uploads(), 1, "made once, kept through 12 poses");
+        // Still traced where the posed cards are: against the CPU tracing the posed scene.
+        let (mask, depth) = mask_of(&mut gpu, &scene, &camera);
+        let cpu = TracedScene::new(&scene, TIME).mask(&gpu.last_rays().unwrap(), &depth, W);
+        let differ = mask.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        assert!(differ * 500 <= W * H, "{differ} pixels differ from the CPU after posing");
+    }
+
     #[test]
     fn traced_and_mapped_cutout_shadows_differ_only_along_edges() {
         let Some(mut traced) = traced() else { return };
