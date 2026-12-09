@@ -116,6 +116,9 @@ pub fn checks() -> Vec<Check> {
     let mut toggled = renderer(320, 180).expect("checked above");
     let demo = World::Demo.build(None);
     let mut step = 0usize;
+    let bouncing = Running::new(game("scenes/showcase.scene"));
+    let (mut lit, bounce_camera) = (bouncing.game.scene().clone(), bouncing.game.view(&bouncing.player));
+    let mut bounce = renderer(320, 180).expect("checked above");
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -150,6 +153,23 @@ pub fn checks() -> Vec<Check> {
             }
             toggled.finish().unwrap();
         }),
+        Check::new("gpu12 bounce light: card, laid out again, resized, processor, off", move || {
+            // Traced on the card where it can (twice: all, then a slice), the volume laid out
+            // again, a resize, the processor tracing instead, then off: every buffer let go.
+            for (on, spacing, processor) in
+                [(true, 1.0, false), (true, 1.0, false), (true, 2.0, false), (true, 2.5, true), (false, 2.5, false)]
+            {
+                lit.env.bounce.on = on;
+                lit.env.bounce.spacing = spacing;
+                bounce.set_bounce_on_processor(processor);
+                bounce.render(&lit, &bounce_camera, 24.0).unwrap();
+            }
+            bounce.resize(400, 240).unwrap();
+            bounce.render(&lit, &bounce_camera, 24.0).unwrap();
+            bounce.resize(320, 180).unwrap();
+            bounce.finish().unwrap();
+        })
+        .rounds(2, 10),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }
