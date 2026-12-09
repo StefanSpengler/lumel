@@ -245,6 +245,7 @@ pub fn bench_gpu(
     let startup = since_start();
     gpu.take_average_times();
     gpu.take_frame_times();
+    lumel::sys::card_priority::match_card_priority();
     let (mut busy, mut each) = (Busy::start(), FrameTimes::keeping(times));
     // Frames sent to the card whose times haven't come back: (card's frame number, bench frame, parts).
     let mut waiting: Vec<(u64, usize, Parts)> = Vec::with_capacity(4);

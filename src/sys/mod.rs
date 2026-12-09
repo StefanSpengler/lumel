@@ -31,13 +31,15 @@
 //! checks it matches build.rs), `files.rs` (a file moved over another with
 //! write-through, for saves; the Saved Games folder), `memory.rs` (this
 //! process's private bytes, working set and handle count, and its video
-//! memory on the default adapter; `live` in
-//! `com.rs` counts the COM references the engine holds).
+//! memory on the default adapter; `live` in `com.rs` counts the COM
+//! references the engine holds), `card_priority.rs` (the card scheduler's
+//! priority for this process, matched to its processor priority).
 
 #[macro_use]
 pub mod com;
 pub mod audio_thread;
 pub mod audio_watch;
+pub mod card_priority;
 pub mod compiler;
 pub mod d3d11;
 pub mod d3d12;

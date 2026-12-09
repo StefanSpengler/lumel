@@ -34,6 +34,7 @@ impl RunFrames {
             Some(software) => {
                 let options = lumel::gpu::GpuOptions { software, debug: false };
                 let card = lumel::gpu::GpuRenderer::headless(size.0, size.1, settings, options)?;
+                lumel::sys::card_priority::match_card_priority();
                 Some((card, lumel::text::Glyphs::default()))
             }
             None => None,
