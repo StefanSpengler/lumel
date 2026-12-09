@@ -194,8 +194,12 @@ impl D3d12Renderer {
         list.compute_resource(1, tlas);
         list.compute_table(2, table);
         list.dispatch(area[2].div_ceil(8), area[3].div_ceil(8), 1);
-        // The other compute passes bind their tables and constants on the shared root again.
+        // The other compute passes bind their tables and constants on the shared root again
+        // (setting it clears every root argument: the constant buffers start as zeros again).
         list.compute_root(&self.pipes.root);
+        for b in 0..super::pipelines::CONSTANT_BUFFERS {
+            list.compute_constants(b, self.zeros.address());
+        }
         Ok(())
     }
 

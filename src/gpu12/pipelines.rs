@@ -16,7 +16,7 @@ use crate::sys::d3d11::{self as d11, InputElementDesc};
 use crate::sys::d3d12::*;
 
 /// Constant buffers b0..b13: the root parameter of b`i` is `i`; then the two tables.
-const CONSTANT_BUFFERS: u32 = 14;
+pub const CONSTANT_BUFFERS: u32 = 14;
 pub const SRV_TABLE: u32 = CONSTANT_BUFFERS;
 pub const UAV_TABLE: u32 = CONSTANT_BUFFERS + 1;
 /// The root parameter of the sky's constants (b10, `gpu::atmosphere`).

@@ -94,6 +94,18 @@ use states::States;
 use targets::{Readback, Targets};
 use usage::Use;
 
+/// 64 KB of zeros in upload memory, written once.
+fn zeros(device: &Device) -> Result<crate::sys::d3d12::Resource, String> {
+    use crate::sys::d3d12::{ResourceDesc, HEAP_UPLOAD, STATE_GENERIC_READ};
+    const BYTES: usize = 64 << 10;
+    let buffer = device.resource(HEAP_UPLOAD, &ResourceDesc::buffer(BYTES as u64, 0), STATE_GENERIC_READ, None)?;
+    let data = buffer.map(false)?;
+    // SAFETY: the buffer is mapped and holds `BYTES` bytes.
+    unsafe { std::ptr::write_bytes(data, 0, BYTES) };
+    buffer.unmap();
+    Ok(buffer)
+}
+
 /// The bytes of a slice of plain values, for uploading.
 pub(crate) fn as_bytes<T: Copy>(values: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values)) }
@@ -155,6 +167,8 @@ pub struct D3d12Renderer {
     card_instances: Option<accel_card::CardInstances>,
     /// The window's swap chain, when drawing into one (`swap.rs`).
     swap: Option<swap::Swap>,
+    /// 64 KB of zeros (the most a constant buffer reads), bound to every root constant buffer first.
+    zeros: crate::sys::d3d12::Resource,
     /// Whether the last frame traced the sun's shadow (the window's title says so).
     pub traced: bool,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
@@ -211,6 +225,7 @@ impl D3d12Renderer {
             accel: None,
             card_instances: None,
             swap: None,
+            zeros: zeros(&device)?,
             traced: false,
             rays: None,
             force_rays: false,
@@ -349,6 +364,13 @@ impl D3d12Renderer {
         list.descriptor_heap(&self.descriptors.visible);
         list.graphics_root(&self.pipes.root);
         list.compute_root(&self.pipes.root);
+        // Every constant buffer starts as zeros, as an unbound one reads on Direct3D 11: a
+        // shader may load one its pass didn't set (the sun's when no zones are drawn).
+        let zeros = self.zeros.address();
+        for b in 0..pipelines::CONSTANT_BUFFERS {
+            list.graphics_constants(b, zeros);
+            list.compute_constants(b, zeros);
+        }
     }
 
     /// The output's pixels, `0x00RRGGBB`, row by row from the top. Waits for the card.
