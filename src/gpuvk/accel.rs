@@ -48,16 +48,24 @@ struct Blas {
 struct Pool {
     buffer: Option<Buffer>,
     bytes: u64,
+    /// Where its usable bytes start on the card: the buffer's address rounded up to this.
+    align: u64,
 }
 
 impl Pool {
-    /// At least `bytes`, with `usage`; true when the buffer is new.
+    fn aligned(align: u64) -> Pool {
+        Pool { align, ..Pool::default() }
+    }
+
+    /// At least `bytes` from [`Pool::address`], with `usage`; true when the buffer is new.
     fn at_least(&mut self, gpu: &mut Gpu, bytes: u64, usage: u32) -> Result<bool, String> {
         if self.bytes >= bytes {
             return Ok(false);
         }
         let size = bytes.next_power_of_two().max(1 << 16);
-        let fresh = gpu.buffer(size, usage, Usage::Device)?;
+        // A buffer's memory is placed at its own alignment (64 bytes for a storage buffer on
+        // NVIDIA), which can be less than the structures' scratch needs: room to round up.
+        let fresh = gpu.buffer(size + self.align, usage, Usage::Device)?;
         if let Some(old) = self.buffer.replace(fresh) {
             gpu.retire_buffer(old);
         }
@@ -66,7 +74,7 @@ impl Pool {
     }
 
     fn address(&self) -> u64 {
-        self.buffer.as_ref().map_or(0, |b| b.address)
+        self.buffer.as_ref().map_or(0, |b| b.address.next_multiple_of(self.align.max(1)))
     }
 }
 
@@ -193,7 +201,7 @@ impl Accel {
             blas: Vec::new(),
             tlas_pool: Pool::default(),
             tlas: None,
-            scratch: Pool::default(),
+            scratch: Pool::aligned(gpu.scratch_align.max(256)),
             sizes: NULL,
             sizes_count: 0,
             timer,
@@ -443,6 +451,11 @@ impl Accel {
             }
             let small_bytes = sizes[k].next_multiple_of(AS_ALIGNMENT).max(AS_ALIGNMENT);
             k += 1;
+            if sizes[k - 1] == 0 || small_bytes > bytes {
+                // A size no build gives (a misplaced scratch once gave 4e18): keep the full one.
+                out.push((i, s, false, bytes));
+                continue;
+            }
             let buffer = gpu.buffer(small_bytes, AS_USAGE, Usage::Device)?;
             let small = structure(gpu, buffer, small_bytes, AS_BOTTOM_LEVEL)?;
             let copy = CopyAccelerationStructureInfo {

@@ -192,7 +192,8 @@ impl Gpu {
     /// A buffer of `size` bytes in `usage` memory (with a device address).
     pub fn buffer(&mut self, size: u64, usage: u32, memory: Usage) -> Result<Buffer, String> {
         let size = size.max(4);
-        let handle = self.device.buffer(&BufferCreateInfo::new(size, usage | BUFFER_DEVICE_ADDRESS))?;
+        let info = BufferCreateInfo::new(size, usage | BUFFER_DEVICE_ADDRESS);
+        let handle = self.device.buffer(&info).map_err(|e| format!("{e} ({size} bytes, usage 0x{usage:x})"))?;
         let req = self.device.buffer_requirements(handle);
         let piece = self.memory.allocate(&self.device, req, memory, true);
         let piece = piece.inspect_err(|_| self.device.destroy(Kind::Buffer, handle))?;
