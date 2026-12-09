@@ -15,7 +15,7 @@ expect visible kindmenu/kinds/kind@2
 click kindmenu/kinds/kind@2
 expect text pane_files/head/chips/chip@1/word "Models"
 expect text pane_files/body/main/tiles/tile@1/tname "crate.gltf"
-expect text pane_files/body/main/tiles/tile@2/tname "gizmo.glb"
+expect text pane_files/body/main/tiles/tile@2/tname "figure.gltf"
 wait 4
 expect visible pane_files/body/main/tiles/tile@1/thumb/pic
 
@@ -50,15 +50,19 @@ click pane_files/head/chips/chip@1
 click pane_files/head/kindpick
 click kindmenu/kinds/kind@3
 expect text pane_files/head/chips/chip@1/word "Pictures"
-expect text pane_files/body/main/tiles/tile@1/tname "bricks.png"
+expect text pane_files/body/main/tiles/tile@2/tname "bricks.png"
 wait 4
-expect text pane_files/body/main/tiles/tile@1/tmeta "64 × 64"
+expect text pane_files/body/main/tiles/tile@2/tmeta "64 × 64"
 pick "table"
 key f
-drag pane_files/body/main/tiles/tile@1 to 932 430
+drag pane_files/body/main/tiles/tile@2 to 932 430
 expect line "table" texture "bricks.png"
 expect selected "table"
 expect unsaved
+# A picture dropped on a map's row in the properties goes in that line.
+expect text pane_properties/plist/prow@15/label "Normal map"
+drag pane_files/body/main/tiles/tile@1 onto pane_properties/plist/prow@15
+expect line "table" normal-map "bricks-normal.png"
 
 # Double-click a scene: unsaved edits warn first, a second double-click opens it.
 click pane_files/head/chips/chip@1

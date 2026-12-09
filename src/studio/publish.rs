@@ -277,7 +277,7 @@ impl Studio {
             self.set_list(&format!("p_ax{}", i + 1), captions);
         }
         let rgb = |r: &rows::PropRow| {
-            let colour = matches!(r.keyword.as_str(), "color" | "light-color") && r.fields.len() == 3;
+            let colour = matches!(r.keyword.as_str(), "color" | "light-color" | "emissive") && r.fields.len() == 3;
             let ok = colour && r.fields.iter().all(|f| f.1.parse::<f32>().is_ok_and(|v| (0.0..=1.0).contains(&v)));
             if ok {
                 r.fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(" ")

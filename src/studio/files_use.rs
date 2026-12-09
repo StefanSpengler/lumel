@@ -73,12 +73,38 @@ impl Studio {
         true
     }
 
+    /// The property row under the mouse whose line names a picture file: its keyword.
+    fn file_row_under_mouse(&self) -> Option<String> {
+        let at = self.state.pointer?;
+        let laid = self.laid();
+        let inside = |i: usize| {
+            let [x0, y0, x1, y1] = laid[i].rect;
+            laid[i].visible && (x0..x1).contains(&(at[0] as i32)) && (y0..y1).contains(&(at[1] as i32))
+        };
+        // Inside the list's box too: a row scrolled out of it can't be dropped on.
+        if !inside(self.ui.find("pane_properties/plist")?) {
+            return None;
+        }
+        self.props.iter().enumerate().find_map(|(k, row)| {
+            let i = self.ui.find(&format!("pane_properties/plist/prow@{}", k + 1))?;
+            (inside(i) && super::rows::names_file(&row.keyword)).then(|| row.keyword.clone())
+        })
+    }
+
     /// The dragged tile let go: a model over the view lands on the ground under the mouse; a
     /// picture over an object goes on it.
     pub(super) fn drop_file(&mut self) {
         self.set_pub("file_drag_on", "0");
         let Some(rel) = self.files.drag.take() else { return };
         let Some(file) = self.files.project.files.iter().find(|f| f.path == rel).cloned() else { return };
+        // A picture let go on a property row that names one (Image, a map) goes in that line.
+        if let (Kind::Picture, Some(keyword)) = (file.kind, self.file_row_under_mouse()) {
+            if let [object] = &self.selected[..] {
+                let object = object.clone();
+                self.edit_object(&object, &keyword, &rel, None);
+            }
+            return;
+        }
         let Some(((from, dir), hit)) = super::look::under_mouse(self) else { return };
         if self.playing.is_some() {
             return;

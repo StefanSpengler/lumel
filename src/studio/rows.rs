@@ -151,11 +151,11 @@ pub struct PropRow {
 /// when the object lacks the line (with this text), or `None`: only when it has it.
 type Known = (&'static str, &'static str, usize, &'static [&'static str], &'static str, f32, Option<&'static str>);
 
-const GROUPS: [&str; 4] = ["Place", "Shape", "Light", "Physics"];
+const GROUPS: [&str; 5] = ["Place", "Shape", "Finish", "Light", "Physics"];
 const XYZ: &[&str] = &["X", "Y", "Z"];
 const RGB: &[&str] = &["R", "G", "B"];
 
-const KNOWN: [Known; 21] = [
+const KNOWN: [Known; 32] = [
     ("at", "Position", 0, XYZ, "m", 0.01, Some("0 0 0")),
     ("turn", "Rotation", 0, XYZ, "°", 0.5, Some("0 0 0")),
     ("size", "Size", 0, XYZ, "m", 0.01, Some("1 1 1")),
@@ -167,17 +167,35 @@ const KNOWN: [Known; 21] = [
     ("reflect", "Reflection", 1, &[""], "", 0.005, None),
     ("opacity", "Opacity", 1, &[""], "", 0.005, None),
     ("shadow", "Casts shadow", 1, &[], "", 0.0, Some("on")),
-    ("light", "Type", 2, &[], "", 0.0, None),
-    ("shine", "Shining", 2, &[], "", 0.0, Some("on")),
-    ("light-color", "Colour", 2, RGB, "", 0.005, Some("1 1 1")),
-    ("brightness", "Brightness", 2, &[""], "cd", 0.1, None),
-    ("range", "Range", 2, &[""], "m", 0.02, None),
-    ("aim", "Aim", 2, XYZ, "", 0.01, None),
-    ("cone", "Cone", 2, &["In", "Out"], "°", 0.2, None),
-    ("light-shadows", "Shadows", 2, &[], "", 0.0, Some("off")),
-    ("solid", "Solid", 3, &[], "", 0.0, None),
-    ("mass", "Mass", 3, &[""], "kg", 0.1, None),
+    // The finish: numbers at their defaults, and the maps (empty: none; type or drop a picture).
+    // A strength sits right under what it scales, and shows only with it.
+    ("metallic", "Metallic", 2, &[""], "", 0.01, Some("0")),
+    ("roughness", "Roughness", 2, &[""], "", 0.01, Some("0.5")),
+    ("reflectance", "Reflectance", 2, &[""], "", 0.01, Some("0.5")),
+    ("emissive", "Emissive", 2, RGB, "", 0.005, Some("0 0 0")),
+    ("emissive-brightness", "Strength", 2, &[""], "", 0.1, Some("1")),
+    ("normal-map", "Normal map", 2, &[], "", 0.0, Some("")),
+    ("normal-scale", "Strength", 2, &[""], "", 0.01, Some("1")),
+    ("occlusion-map", "Occlusion map", 2, &[], "", 0.0, Some("")),
+    ("occlusion-strength", "Strength", 2, &[""], "", 0.01, Some("1")),
+    ("metal-rough-map", "Metal/rough", 2, &[], "", 0.0, Some("")),
+    ("emissive-map", "Emissive map", 2, &[], "", 0.0, Some("")),
+    ("light", "Type", 3, &[], "", 0.0, None),
+    ("shine", "Shining", 3, &[], "", 0.0, Some("on")),
+    ("light-color", "Colour", 3, RGB, "", 0.005, Some("1 1 1")),
+    ("brightness", "Brightness", 3, &[""], "cd", 0.1, None),
+    ("range", "Range", 3, &[""], "m", 0.02, None),
+    ("aim", "Aim", 3, XYZ, "", 0.01, None),
+    ("cone", "Cone", 3, &["In", "Out"], "°", 0.2, None),
+    ("light-shadows", "Shadows", 3, &[], "", 0.0, Some("off")),
+    ("solid", "Solid", 4, &[], "", 0.0, None),
+    ("mass", "Mass", 4, &[""], "kg", 0.1, None),
 ];
+
+/// Lines naming a picture file (a picture from the Files panel dropped on their row sets them).
+pub fn names_file(keyword: &str) -> bool {
+    keyword == "texture" || lumel::scene_file::MapKind::from_keyword(keyword).is_some()
+}
 
 /// Lines read as on/off toggles.
 const TOGGLES: [&str; 3] = ["shadow", "shine", "light-shadows"];
@@ -203,7 +221,12 @@ pub fn props(o: &SceneFileObject) -> Vec<PropRow> {
                 _ if in_group != g => false,
                 _ if has(keyword) => true,
                 "aim" | "cone" => kind == "spot",
-                _ if g == 2 => is_light && default.is_some(),
+                // A strength shows with what it scales.
+                "emissive-brightness" => has("emissive"),
+                "normal-scale" => has("normal-map"),
+                "occlusion-strength" => has("occlusion-map"),
+                _ if g == 2 => has("shape") && default.is_some(),
+                _ if g == 3 => is_light && default.is_some(),
                 "shadow" => has("shape"),
                 _ => default.is_some(),
             };
@@ -316,7 +339,7 @@ mod tests {
         let sweeper = file.objects.iter().find(|o| o.name == "sweeper").unwrap();
         let rows = props(sweeper);
         let heads: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Head).map(|r| r.label.as_str()).collect();
-        assert_eq!(heads, ["Place", "Shape", "Light"]);
+        assert_eq!(heads, ["Place", "Shape", "Finish", "Light"], "a ball that shines has a surface");
         let cone = rows.iter().find(|r| r.keyword == "cone").unwrap();
         assert_eq!(cone.fields, vec![("In", "16".to_string()), ("Out", "24".to_string())]);
         let size = rows.iter().find(|r| r.keyword == "size").unwrap();
@@ -329,5 +352,25 @@ mod tests {
         assert_eq!(fixed.len(), 2, "two on lines");
         assert_eq!(fixed[0].label, "On touched");
         assert_eq!(fixed[0].fields[0].1, "set object ceiling lamp shine on");
+    }
+
+    #[test]
+    fn finish_lines_are_rows_to_edit_not_behaviour() {
+        let text = "lumel scene 1\nobject s\n  shape box\n  metallic 1\n  roughness 0.2\n  emissive 1 0.5 0\n  \
+                    emissive-brightness 4\n  normal-map n.png\n  normal-scale 0.8\n";
+        let file = lumel::scene_file::parse(text).0;
+        let rows = props(&file.objects[0]);
+        assert!(rows.iter().all(|r| r.kind != RowKind::Fixed), "nothing under Behaviour: {rows:?}");
+        let row = |k: &str| rows.iter().find(|r| r.keyword == k).unwrap_or_else(|| panic!("no {k} row"));
+        assert_eq!(row("metallic").fields, vec![("", "1".to_string())]);
+        assert_eq!(row("emissive").fields, vec![("R", "1".into()), ("G", "0.5".into()), ("B", "0".into())]);
+        assert_eq!(row("normal-scale").fields, vec![("", "0.8".to_string())]);
+        assert_eq!(row("normal-map").fields, vec![("", "n.png".to_string())]);
+        assert_eq!(row("occlusion-map").fields, vec![("", String::new())], "a map it lacks: empty, to fill");
+        assert_eq!(row("reflectance").fields, vec![("", "0.5".to_string())], "the default shows");
+        assert!(rows.iter().all(|r| r.keyword != "occlusion-strength"), "no strength without its map");
+        let heads: Vec<&str> = rows.iter().filter(|r| r.kind == RowKind::Head).map(|r| r.label.as_str()).collect();
+        assert_eq!(heads, ["Place", "Shape", "Finish"]);
+        assert!(names_file("emissive-map") && names_file("texture") && !names_file("emissive"));
     }
 }

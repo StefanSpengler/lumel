@@ -49,7 +49,12 @@ impl Studio {
             }
             Some(Drag::Scrub(k, i, start)) => {
                 let Some(row) = self.props.get(k) else { return };
-                let value = round(start + dx * row.step, row.step);
+                let mut value = round(start + dx * row.step, row.step);
+                // A number the file takes only in a range stays in it (metallic 0 to 1...).
+                if let Some(p) = lumel::control::object_value::ObjectValue::from_name(&row.keyword) {
+                    let (lo, hi, above) = p.range(i);
+                    value = value.clamp(if above { lo + row.step } else { lo }, hi);
+                }
                 let merge = format!("{} {}", row.keyword, k);
                 if let Some((keyword, rest)) = Self::row_line(row, i, &format_number(value)) {
                     self.edit(&keyword, &rest, Some(&merge));

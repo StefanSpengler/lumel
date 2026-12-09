@@ -46,6 +46,32 @@ expect line "plate" at "0.5 0.5 0"
 key ctrl+z
 expect line "plate" at "0 0.5 0"
 
+# The finish: a number typed or dragged stays in its range; a map's empty field takes a picture.
+pick "table"
+expect text pane_properties/plist/prow@10/label "Metallic"
+click pane_properties/plist/prow@10/fields/f1/v1
+edit select-all
+type "0.7"
+edit enter
+expect line "table" metallic "0.7"
+drag pane_properties/plist/prow@13/fields/f1/ax1 400 0
+expect line "table" emissive "1 0 0"
+# A glow shows its brightness row under it.
+expect text pane_properties/plist/prow@14/label "Strength"
+click pane_properties/plist/prow@15/fields/f1/v1
+type "bricks.png"
+edit enter
+expect line "table" normal-map "bricks.png"
+expect text pane_properties/plist/prow@16/label "Strength"
+expect text pane_properties/plist/prow@16/fields/f1/v1 "1"
+key ctrl+z
+key ctrl+z
+key ctrl+z
+expect line "table" metallic ""
+expect line "table" emissive ""
+expect line "table" normal-map ""
+pick "plate"
+
 # A switch.
 click pane_properties/plist/prow@8/toggle/switch
 expect line "plate" shadow "off"
