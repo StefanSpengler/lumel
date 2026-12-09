@@ -102,6 +102,48 @@ fn a_fogged_particle_under_the_physical_sky_is_the_same_color_for_both_renderers
 }
 
 #[test]
+fn a_big_swarm_made_on_all_cores_and_radix_sorted_is_the_one_made_in_turn() {
+    // 20,000 particles: chunks on several cores and the radix sort. The
+    // sprites must be the ones made one by one, sorted by comparing.
+    let mut s = swarm(Vec3::ZERO, 0.3, 0.2);
+    s.particles = (0..20_000u32)
+        .map(|i| {
+            let r = |k: u32| (i.wrapping_mul(2_654_435_761).wrapping_add(k * 40_503) >> 8) as f32 / 16_777_216.0;
+            let at = Vec3::new(r(1) * 8.0 - 4.0, r(2) * 6.0 - 3.0, -2.0 - r(3) * 9.0);
+            // Some share a place: equal distances keep the order they were made in.
+            let at = if i % 7 == 0 { Vec3::new(0.0, 0.0, -5.0) } else { at };
+            Particle { at, age: r(4), velocity: Vec3::new(0.0, r(5), 0.0), life: 2.0 }
+        })
+        .collect();
+    let mut scene = Scene::default();
+    scene.particles = vec![s];
+    let camera = Camera::new(Vec3::ZERO);
+    let mut p = Prepared::default();
+    p.prepare(&scene, &camera, (W, H), 0.0, 0, &SkyLight::NONE);
+    let projection = camera.projection(W as f32 / H as f32);
+    let view = (&(projection * camera.view()), &projection, Lens::of(&projection, false));
+    let (swarm, pre, size) = (&scene.particles[0], camera.film.pre_scale(), (W as f32, H as f32));
+    let one = |q: &Particle| {
+        let mut s = sprite((&scene, &SkyLight::NONE), &camera, view, size, swarm, (q.at, q.velocity), q.age / q.life)?;
+        s.color[..3].iter_mut().for_each(|c| *c *= pre);
+        Some(s)
+    };
+    let mut want: Vec<Sprite> = swarm.particles.iter().filter_map(one).collect();
+    let mut order: Vec<(f32, usize)> = want.iter().enumerate().map(|(i, s)| (s.distance + 0.0, i)).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    want = order.iter().map(|&(_, i)| want[i]).collect();
+    assert!(want.len() > 10_000, "{}", want.len());
+    assert!(p.sprites == want, "the same sprites in the same order");
+    // And the same pixels as when every band looked at every sprite (pinned from then).
+    let mut r = Renderer::with_settings(W, H, RenderSettings::default());
+    r.render(&scene, &camera, 0.0);
+    let hash = r.light().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &l| (h ^ l).wrapping_mul(0x0100_0000_01b3));
+    assert_eq!(hash, BIG_SWARM_PIXELS, "{hash:#x}");
+}
+
+const BIG_SWARM_PIXELS: u64 = 0xd3e5_489e_7912_8922;
+
+#[test]
 fn particles_the_view_cant_use_are_left_out_or_kept_in_bounds() {
     let mut scene = Scene::default();
     let camera = Camera::new(Vec3::ZERO);

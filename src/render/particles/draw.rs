@@ -12,9 +12,18 @@ use crate::render::target::Band;
 /// that object, then with `usize::MAX`.
 pub fn draw_until(band: &mut Band<u64>, prepared: &Prepared, next: &mut usize, rank: usize) -> usize {
     let Some(lens) = prepared.lens else { return 0 };
+    // Each sprite's rows were worked out once (`Prepared::rows`): a sprite
+    // that misses this band costs one comparison.
+    let known = prepared.height == band.image_height && prepared.rows.len() == prepared.sprites.len();
     let mut shaded = 0;
     while let Some(g) = prepared.groups.get(*next).filter(|g| g.rank <= rank) {
-        for s in &prepared.sprites[g.start..g.end] {
+        for (i, s) in prepared.sprites[g.start..g.end].iter().enumerate() {
+            if known {
+                let [y0, y1] = prepared.rows[g.start + i];
+                if y1 as usize <= band.y0 || y0 as usize >= band.y1 {
+                    continue;
+                }
+            }
             shaded += sprite(band, s, &lens);
         }
         *next += 1;
@@ -22,17 +31,28 @@ pub fn draw_until(band: &mut Band<u64>, prepared: &Prepared, next: &mut usize, r
     shaded
 }
 
+/// The pixels from `lo` to `hi` (in pixels from the edge) whose centres are
+/// inside, as a range within `0..end`.
+#[inline(always)]
+fn pixels(lo: f32, hi: f32, end: usize) -> (usize, usize) {
+    let first = (lo - 0.5).ceil().max(0.0) as usize;
+    let last = ((hi - 0.5).floor() + 1.0).clamp(0.0, end as f32) as usize;
+    (first, last)
+}
+
+/// The rows of a view `height` pixels tall that sprite `s` can touch.
+pub(super) fn rows(s: &Sprite, height: usize) -> [u32; 2] {
+    let reach = s.across[1].abs() + s.along[1].abs();
+    let (y0, y1) = pixels(s.center[1] - reach, s.center[1] + reach, height);
+    [y0 as u32, y1 as u32]
+}
+
 /// Blends one sprite over the band's pixels it covers; how many.
 fn sprite(band: &mut Band<u64>, s: &Sprite, lens: &Lens) -> usize {
     let (a, b) = (s.across, s.along);
     let reach = [a[0].abs() + b[0].abs(), a[1].abs() + b[1].abs()];
-    let rows = |lo: f32, hi: f32, end: usize| {
-        let first = (lo - 0.5).ceil().max(0.0) as usize;
-        let last = ((hi - 0.5).floor() + 1.0).clamp(0.0, end as f32) as usize;
-        (first, last)
-    };
-    let (x0, x1) = rows(s.center[0] - reach[0], s.center[0] + reach[0], band.width);
-    let (y0, y1) = rows(s.center[1] - reach[1], s.center[1] + reach[1], band.image_height);
+    let (x0, x1) = pixels(s.center[0] - reach[0], s.center[0] + reach[0], band.width);
+    let (y0, y1) = pixels(s.center[1] - reach[1], s.center[1] + reach[1], band.image_height);
     let (y0, y1) = (y0.max(band.y0), y1.min(band.y1));
     if x0 >= x1 || y0 >= y1 {
         return 0;

@@ -24,6 +24,7 @@
 //! the float16 light (`half`). Only the lit view draws particles.
 
 mod draw;
+mod sort;
 #[cfg(test)]
 mod tests;
 
@@ -35,7 +36,7 @@ use super::sky;
 use super::translucent::Translucent;
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3, Vec4};
-use crate::particles::{keys, place, Space, Swarm};
+use crate::particles::{keys, place, Particle, Space, Swarm};
 use crate::scene::{Layers, Scene};
 
 /// One particle as drawn: 64 bytes, the card's instance layout (`gpu/particles.rs`).
@@ -102,13 +103,24 @@ pub struct Prepared {
     pub sprites: Vec<Sprite>,
     pub groups: Vec<Group>,
     pub lens: Option<Lens>,
-    /// Each sprite's sort key while a swarm is sorted (distance, index).
-    keys: Vec<(f32, u32)>,
+    /// Each sprite's sort key while a swarm is sorted (`sort::far_first`).
+    keys: Vec<u64>,
+    spare: Vec<u64>,
     scratch: Vec<Sprite>,
+    /// One per chunk of particles made on another core.
+    buffers: Vec<Vec<Sprite>>,
+    /// The rows each sprite can touch in a view `height` tall, so a band
+    /// skips the sprites that miss it at once (`draw.rs`).
+    rows: Vec<[u32; 2]>,
+    height: usize,
 }
 
 /// The most a sprite's shape reaches from its centre, in pixels (one the camera is inside of).
 const MOST_PIXELS: f32 = 8192.0;
+
+/// Particles per chunk when a swarm's sprites are made on all cores (a
+/// swarm under two chunks is made on one).
+const CHUNK: usize = 4096;
 
 impl Prepared {
     /// The sprites `camera` sees of `scene`'s swarms at `time` on a
@@ -124,6 +136,7 @@ impl Prepared {
     ) {
         self.sprites.clear();
         self.groups.clear();
+        self.rows.clear();
         let shown = |s: &Swarm| !s.hidden && s.layers & hide == 0 && !s.particles.is_empty();
         if !scene.particles.iter().any(shown) {
             self.lens = None;
@@ -144,18 +157,39 @@ impl Prepared {
             let start = self.sprites.len();
             let mut middle = Vec3::ZERO;
             for p in &swarm.particles {
+                middle += place(swarm, &frame, p, ahead).0;
+            }
+            let make = |p: &Particle| {
                 let (at, velocity) = place(swarm, &frame, p, ahead);
-                middle += at;
                 let u = (p.age + ahead) / p.life;
-                if let Some(mut s) =
-                    sprite((scene, sky), camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)
-                {
-                    // Pre-exposed like the light it goes over (`Film::pre_scale`; times a power of two, exact).
-                    for c in &mut s.color[..3] {
-                        *c *= pre;
-                    }
-                    self.sprites.push(s);
+                let mut s =
+                    sprite((scene, sky), camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)?;
+                // Pre-exposed like the light it goes over (`Film::pre_scale`; times a power of two, exact).
+                for c in &mut s.color[..3] {
+                    *c *= pre;
                 }
+                Some(s)
+            };
+            if swarm.particles.len() < CHUNK * 2 {
+                self.sprites.extend(swarm.particles.iter().filter_map(make));
+            } else {
+                // Each particle's sprite depends on it alone: chunks on all cores,
+                // joined in order, into buffers kept from frame to frame.
+                let chunks = swarm.particles.chunks(CHUNK);
+                let n = chunks.len();
+                let mut buffers = std::mem::take(&mut self.buffers);
+                buffers.resize_with(buffers.len().max(n), Vec::new);
+                let jobs: Vec<_> = chunks.zip(buffers.drain(..n)).collect();
+                let done = super::parallel::run_each(jobs, super::parallel::default_threads(), |(ps, mut buf)| {
+                    buf.clear();
+                    buf.extend(ps.iter().filter_map(make));
+                    buf
+                });
+                for buf in done {
+                    self.sprites.extend_from_slice(&buf);
+                    buffers.push(buf);
+                }
+                self.buffers = buffers;
             }
             if self.sprites.len() == start {
                 continue;
@@ -169,15 +203,16 @@ impl Prepared {
                 self.sort_far_first(start, end);
             }
         }
+        self.height = height;
+        self.rows.clear();
+        self.rows.extend(self.sprites.iter().map(|s| draw::rows(s, height)));
     }
 
     /// Puts `sprites[start..end]` far to near (ties: the order they were made).
     fn sort_far_first(&mut self, start: usize, end: usize) {
-        self.keys.clear();
-        self.keys.extend(self.sprites[start..end].iter().enumerate().map(|(i, s)| (s.distance + 0.0, i as u32)));
-        self.keys.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        sort::far_first(&self.sprites[start..end], &mut self.keys, &mut self.spare);
         self.scratch.clear();
-        self.scratch.extend(self.keys.iter().map(|&(_, i)| self.sprites[start + i as usize]));
+        self.scratch.extend(self.keys.iter().map(|&k| self.sprites[start + k as u32 as usize]));
         self.sprites[start..end].copy_from_slice(&self.scratch);
     }
 
