@@ -173,6 +173,42 @@ fn a_scene_file_turns_the_traced_shadows_on() {
     }
 }
 
+/// A refit may move instances, never point one at another structure or switch it off
+/// (DXR's rule): an object whose mesh went empty, or whose structure was retired, has
+/// the top level built anew, and the traced shadow still matches the CPU's.
+#[test]
+fn an_instance_losing_its_structure_rebuilds_the_top_level() {
+    let Some(mut gpu) = open() else { return };
+    let world = World::Demo;
+    let a = world.build(None);
+    // The same scene with the first shadow caster on a mesh of its own.
+    let caster = a.objects.iter().position(|o| o.casts_shadow).expect("the demo casts shadows");
+    let with_mesh = |mesh: lumel::mesh::Mesh| {
+        let mut s = a.clone();
+        let id = s.add_mesh(mesh);
+        s.objects[caster].mesh = id;
+        s
+    };
+    let emptied = with_mesh(lumel::mesh::Mesh::default());
+    let boxed = with_mesh(lumel::mesh::Mesh::cube(1.0));
+    let traced = |gpu: &mut D3d12Renderer, scene: &Scene| {
+        let (mask, depth) = mask_of(gpu, scene, world);
+        let cpu = TracedScene::new(scene, TIME).mask(&gpu.last_rays().unwrap(), &depth, W);
+        let differ = mask.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        assert!(differ * 500 <= W * H, "{differ} pixels differ from the CPU");
+        gpu.top_refit_last().expect("traced")
+    };
+    traced(&mut gpu, &a);
+    assert!(traced(&mut gpu, &a), "the same scene again: refit");
+    // Same object count, no structure built: the caster's instance goes inactive.
+    assert!(!traced(&mut gpu, &emptied), "an instance switched off: built anew");
+    assert!(traced(&mut gpu, &emptied));
+    traced(&mut gpu, &boxed);
+    assert!(traced(&mut gpu, &boxed));
+    // Back to fewer meshes: the box's structure is retired, the caster points at its old mesh.
+    assert!(!traced(&mut gpu, &a), "a structure retired: built anew");
+}
+
 #[test]
 fn tracing_grows_nothing_and_turns_off_cleanly() {
     let Some(mut gpu) = open() else { return };

@@ -89,7 +89,8 @@ impl D3d12Renderer {
         let card = self.card_instances.as_mut().expect("made above");
         let (parts_id, parts_read) = card.parts_buffer.as_ref().map(|(t, _)| (t.id, t.read)).expect("made above");
         let (descs_id, descs_write) = card.descs.as_ref().map(|(t, _)| (t.id, t.write)).expect("made above");
-        if fresh || card.parts != card.sent {
+        let changed = fresh || card.parts != card.sent;
+        if changed {
             std::mem::swap(&mut card.parts, &mut card.sent);
             let written = self.ring.write(&self.device, &mut self.frames, super::as_bytes(&card.sent), 16)?;
             self.states.need(&self.frames.list, &[(parts_id, Use::CopyTarget)]);
@@ -113,6 +114,10 @@ impl D3d12Renderer {
         self.states.need(&self.frames.list, &[(descs_id, Use::ShaderRead)]);
         let descs = self.states.get(descs_id).address();
         let accel = self.accel.as_mut().expect("the bottom level was built");
+        if changed {
+            // An instance's structure or mask changed (one may have gone inactive): built anew.
+            accel.rebuild_top();
+        }
         accel.top(&self.device, &mut self.frames, (descs, n), (true, false), (0, 0))?;
         Ok(())
     }

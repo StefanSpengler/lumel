@@ -89,6 +89,7 @@ pub struct Accel {
     instances: Vec<InstanceDesc>,
     /// The last top-level build's instance count, for a refit.
     built: Option<usize>,
+    refit_last: bool,
 }
 
 impl Accel {
@@ -108,6 +109,7 @@ impl Accel {
             timer,
             instances: Vec::new(),
             built: None,
+            refit_last: false,
         })
     }
 
@@ -200,6 +202,11 @@ impl D3d12Renderer {
         result.map(|_| ())
     }
 
+    /// Whether the last frame's top level was refit rather than built (`None` before one).
+    pub fn top_refit_last(&self) -> Option<bool> {
+        self.accel.as_ref().map(Accel::refit_last)
+    }
+
     /// The structures, taken out to build into (put back by the caller).
     fn accel_made(&mut self) -> Result<Accel, String> {
         match self.accel.take() {
@@ -244,14 +251,21 @@ impl Accel {
         // A structure is kept while its mesh's revision is the same: revisions are unique
         // across scenes, so a pose rebuilds only the posed mesh and a scene switch the rest.
         let revisions = scene.revisions();
+        let mut retired = false;
         for (i, b) in self.blas.iter_mut().enumerate() {
             let current = revisions.get(i).copied().filter(|_| meshes.meshes.get(i).is_some_and(Option::is_some));
             if b.as_ref().is_some_and(|b| Some(b.revision) != current) {
                 frames.retire(b.take().expect("checked above").buffer.0);
+                retired = true;
             }
         }
         for b in self.blas.drain(meshes.meshes.len().min(self.blas.len())..).flatten() {
             frames.retire(b.buffer.0);
+            retired = true;
+        }
+        if retired {
+            // An instance may have pointed at a structure that went: a refit can't follow that.
+            self.built = None;
         }
         self.blas.resize_with(meshes.meshes.len(), || None);
         // 1. Bottom level: every mesh whose structure is missing (or went above), in one batch.
@@ -343,6 +357,17 @@ impl Accel {
         Ok((blas_count, compacted))
     }
 
+    /// The next top level is built anew, not refit: an update may change placements and masks,
+    /// never which structure an instance points at or whether it is active (DXR's rule).
+    pub(super) fn rebuild_top(&mut self) {
+        self.built = None;
+    }
+
+    /// Whether the last top level was refit (updated in place) rather than built.
+    pub fn refit_last(&self) -> bool {
+        self.refit_last
+    }
+
     /// The bottom-level structure of mesh `index`, by address (0: none, the instance is inactive).
     pub(super) fn blas_address(&self, index: usize) -> u64 {
         self.blas.get(index).and_then(Option::as_ref).map_or(0, |b| b.buffer.address())
@@ -375,6 +400,7 @@ impl Accel {
         let update = update && self.tlas.bytes == had;
         let inputs = Inputs { flags: flags & !(if update { 0 } else { rt::PERFORM_UPDATE }), ..inputs };
         let source = if update { dest } else { 0 };
+        self.refit_last = update;
         let list = &frames.list;
         list.end_query(&self.timer.0, QUERY_TIMESTAMP, 2);
         list4.build(&BuildDesc { dest, inputs, source, scratch }, None);
