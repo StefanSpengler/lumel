@@ -123,7 +123,7 @@ options:
                       says if this PC can)
   --vulkan            window, shot, bench and soak: draw on the graphics card through Vulkan
                       (implies --gpu; no UI yet; with --ray-shadows, Vulkan traces them)
-  --no-vsync         window: don't wait for the monitor; draw as fast as possible
+  --no-vsync          window: don't wait for the monitor; draw as fast as possible
   --seconds N         window: close after N seconds and print one JSON line with the
                       frame rate and processor use; soak: how long to run (default 60)
   --text TEXT         shot only: draw TEXT over the picture (\\n starts a new line);
@@ -988,6 +988,14 @@ mod tests {
         assert_eq!((cli.command, cli.d3d12, cli.ray_shadows), (Command::Window, true, true));
         for args in ["inspect --d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--d3d12 --cpu", "play x --d3d12"] {
             assert!(parse_str(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn every_option_in_usage_starts_its_text_in_one_column() {
+        for line in USAGE.lines().filter(|l| l.starts_with("  -")) {
+            let b = line.as_bytes();
+            assert!(b.len() > 22 && b[21] == b' ' && b[22] != b' ', "the text starts at column 22: {line:?}");
         }
     }
 
