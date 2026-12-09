@@ -99,6 +99,8 @@ fn check_knows_the_new_lines() {
     assert!(found.iter().any(|p| !p.error && p.fix.contains("did you mean glass?")), "{found:?}");
     // At run time (a command or a script) it is an error, not walls quietly gone.
     let (mut game, _) = start(&format!("{}{glass}", scene_text("  mode orbit\n")));
+    let mut host = super::script_host::World { game: &mut game, me: None, other: None };
+    assert_eq!(crate::script::Host::camera_names(&mut host), ["c"], "camera_names(), as every table lists");
     let typo = game.run(&Command::parse_line("set camera c collides-with glas").unwrap());
     assert!(typo.is_err_and(|e| e.contains("'glas'")), "an unknown layer");
     game.run(&Command::parse_line("set camera c collides-with glass").unwrap()).unwrap();

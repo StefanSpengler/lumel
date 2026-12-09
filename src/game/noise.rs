@@ -255,6 +255,11 @@ impl Game {
             .ok_or_else(|| format!("there is no noise called '{name}' in this scene"))
     }
 
+    /// Every noise block's name, in file order.
+    pub fn noise_names(&self) -> Vec<String> {
+        self.noises.iter().map(|n| n.rig.name.clone()).collect()
+    }
+
     /// A noise property now.
     pub fn noise_value(&self, name: &str, prop: NoiseValue) -> Result<Numbers, String> {
         Ok(self.noises[self.noise_index(name)?].value(prop))

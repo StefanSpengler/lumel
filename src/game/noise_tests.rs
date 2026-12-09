@@ -206,6 +206,11 @@ fn set_noise_eases_and_a_script_reads_and_sets_it() {
     assert!(err.contains("out of range"), "{err}");
     let err = host.get_noise("nope", "amount").unwrap_err();
     assert!(err.contains("no noise called 'nope'"), "{err}");
+    // Listed as every table is (T_names): noise_names, camera_names (none in this scene).
+    assert_eq!(
+        (host.noise_names(), host.camera_names()),
+        (vec!["flicker".into(), "sway".into()], Vec::<String>::new())
+    );
 }
 
 #[test]

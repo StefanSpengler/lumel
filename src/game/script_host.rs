@@ -252,6 +252,12 @@ impl Host for World<'_> {
         let command = Command::Set { kind, name: camera.to_string(), prop: p, value: v, seconds: seconds as f32, ease };
         self.game.run_in(&command, None, None)
     }
+    fn camera_names(&mut self) -> Vec<String> {
+        self.game.cameras().map_or_else(Vec::new, |c| c.setup.rigs.iter().map(|r| r.name.clone()).collect())
+    }
+    fn noise_names(&mut self) -> Vec<String> {
+        self.game.noise_names()
+    }
     fn get_noise(&mut self, noise: &str, property: &str) -> Result<Value, String> {
         let p = noise_prop(property)?;
         let v = self.game.noise_value(noise, p)?;

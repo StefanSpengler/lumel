@@ -411,6 +411,14 @@ pub trait Host {
     ) -> Result<(), String> {
         Err("this world has no noise blocks".into())
     }
+    /// Every camera's name, in file order (`camera_names()`).
+    fn camera_names(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Every noise block's name, in file order (`noise_names()`).
+    fn noise_names(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// A copy of the template called `template`.
     fn spawn(&mut self, template: &str, at: Place) -> Result<ObjectId, String>;
     /// Removes the object (at the end of the step, as the world decides).

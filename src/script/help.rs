@@ -128,6 +128,7 @@ pub const BUILTIN_HELP: Section = Section {
              default, linear, in, out, in-out)",
             "set_camera(\"follow\", \"fov\", 40, 0.5, \"out\")",
         ),
+        line("camera_names", "camera_names() -> LIST", "every camera's name, in file order", "print(camera_names())"),
         line(
             "get_noise",
             "get_noise(NOISE, PROPERTY) -> VALUE",
@@ -141,6 +142,7 @@ pub const BUILTIN_HELP: Section = Section {
              in-out); a camera shake on a hit is set_noise(\"hit\", \"amount\", 1)",
             "set_noise(\"hit\", \"amount\", 1)",
         ),
+        line("noise_names", "noise_names() -> LIST", "every noise block's name, in file order", "print(noise_names())"),
         line(
             "spawn",
             "spawn(TEMPLATE|FILE.piece, VEC|OBJECT) -> OBJECT",
