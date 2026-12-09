@@ -70,6 +70,38 @@ fn check(software: bool) {
     }
 }
 
+/// Objects and a new mesh spawned into a drawn world, then objects removed
+/// from its middle, draw as a fresh renderer draws them (what the renderer
+/// keeps per object follows the spawns), in a big world and a small one.
+#[test]
+fn spawned_and_removed_objects_draw_like_a_fresh_renderer() {
+    use lumel::mesh::Mesh;
+    use lumel::scene::{Material, Object};
+    for world in [WORLD, World::Demo] {
+        let mut scene = world.build(None);
+        let camera = world.orbit_camera(2.0);
+        let mut kept = open(true, false);
+        kept.render(&scene, &camera, 2.0).unwrap();
+        let ball = scene.add_mesh(Mesh::uv_sphere(0.4, 8, 12));
+        for k in 0..300 {
+            let (x, z) = ((k % 20) as f32 - 10.0, (k / 20) as f32 - 7.0);
+            let material = Material::matte(Vec3::new(0.2 + (k % 5) as f32 * 0.15, 0.6, 0.3));
+            scene.add(Object::new(ball, material).at(x * 1.3, 0.6, z * 1.3));
+        }
+        let removed = scene.objects.len() / 3;
+        for step in ["spawned", "removed"] {
+            if step == "removed" {
+                scene.objects.drain(removed..removed + 100);
+            }
+            kept.render(&scene, &camera, 2.0).unwrap();
+            let mut fresh = open(true, false);
+            fresh.render(&scene, &camera, 2.0).unwrap();
+            let same = kept.pixels().unwrap() == fresh.pixels().unwrap();
+            assert!(same, "{} {step}: the kept renderer draws otherwise", world.name());
+        }
+    }
+}
+
 #[test]
 fn culling_on_the_card_never_changes_the_picture() {
     check(false);

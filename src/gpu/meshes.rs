@@ -70,8 +70,8 @@ pub struct Meshes {
 
 impl Meshes {
     /// Brings the card's meshes up to the scene's. True if a mesh's shape
-    /// changed, one came or one went (what was kept about the old ones is no
-    /// use); false when nothing or only posed vertices changed.
+    /// changed or one went (what was kept about the old ones is no use);
+    /// false when nothing changed, only posed vertices did or meshes came after the others.
     pub fn sync(&mut self, device: &Device, ctx: &Context, scene: &Scene) -> Result<bool, String> {
         self.frame += 1;
         if scene.meshes_id() == self.id {
@@ -100,8 +100,8 @@ impl Meshes {
                     reshaped = true;
                     self.meshes[i] = upload(device, mesh, revision)?;
                 }
+                // A new mesh after the others (a spawned model): what was kept still holds.
                 None => {
-                    reshaped = true;
                     self.meshes.push(upload(device, mesh, revision)?);
                     self.revisions.push(revision);
                 }
@@ -141,16 +141,23 @@ fn upload(device: &Device, mesh: &Mesh, revision: [u64; 2]) -> Result<Option<Gpu
         }
         false => None,
     };
+    // Already posed (a spawned figure): it will be posed again, so its
+    // vertices can be rewritten from the start, one buffer fewer to make later.
+    let posed = revision[1] != revision[0];
+    let vertices = match posed {
+        true => dynamic(device, &vertex_bytes(mesh))?,
+        false => immutable(device, &vertex_bytes(mesh), BIND_VERTEX_BUFFER)?,
+    };
     Ok(Some(GpuMesh {
-        vertices: immutable(device, &vertex_bytes(mesh), BIND_VERTEX_BUFFER)?,
+        vertices,
         indices: immutable(device, &indices, BIND_INDEX_BUFFER)?,
         index_count: mesh.triangles.len() as u32 * 3,
         radius: radius(mesh),
         uvs,
-        dynamic: false,
+        dynamic: posed,
         spare: None,
         posed_at: 0,
-        posed: revision[1] != revision[0],
+        posed,
         posed_before: false,
     }))
 }
@@ -165,22 +172,25 @@ fn pose(device: &Device, ctx: &Context, m: &mut GpuMesh, mesh: &Mesh) -> Result<
             ctx.write_buffer(&spare, &bytes)?;
             spare
         }
-        _ => {
-            let desc = BufferDesc {
-                byte_width: bytes.len() as u32,
-                usage: USAGE_DYNAMIC,
-                bind_flags: BIND_VERTEX_BUFFER,
-                cpu_access_flags: CPU_ACCESS_WRITE,
-                ..Default::default()
-            };
-            device.buffer(&desc, Some(&bytes))?
-        }
+        _ => dynamic(device, &bytes)?,
     };
     m.spare = Some((std::mem::replace(&mut m.vertices, fresh), m.dynamic));
     m.dynamic = true;
     (m.posed_before, m.posed) = (m.posed, true);
     m.radius = radius(mesh);
     Ok(())
+}
+
+/// A vertex buffer the CPU can rewrite, filled with `bytes`.
+fn dynamic(device: &Device, bytes: &[u8]) -> Result<Buffer, String> {
+    let desc = BufferDesc {
+        byte_width: bytes.len() as u32,
+        usage: USAGE_DYNAMIC,
+        bind_flags: BIND_VERTEX_BUFFER,
+        cpu_access_flags: CPU_ACCESS_WRITE,
+        ..Default::default()
+    };
+    device.buffer(&desc, Some(bytes))
 }
 
 /// A buffer the card only reads, filled with `bytes`.

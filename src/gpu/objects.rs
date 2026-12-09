@@ -180,9 +180,9 @@ impl Objects {
         let count = scene.objects.len();
         let fresh = self.rows.len() != count;
         if fresh {
-            self.rows.clear();
+            // Objects came or went: each number keeps what it held, and is
+            // compared below like any other (a spawn sends only the new rows).
             self.rows.resize(count, Row::default());
-            self.placed.clear();
             self.placed.resize(count, NOT_PLACED);
             self.patches.reserve(count.saturating_sub(self.patches.capacity()));
         }
