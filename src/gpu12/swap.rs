@@ -4,7 +4,9 @@
 //! Alt+Enter exclusive mode). The frame still ends in the offscreen output
 //! (so `pixels` and screenshots read it as headless); its last command
 //! copies the output into the buffer the next present shows. A resize waits
-//! for the card, lets go of the buffers, resizes them and the targets.
+//! for the card, lets go of the buffers, resizes them and the targets. A
+//! switch of renderer (`card_switch`) attaches a headless one to the window
+//! and releases the swap chain of the one it replaces.
 
 use super::usage::Use;
 use super::D3d12Renderer;
@@ -42,12 +44,33 @@ impl D3d12Renderer {
         software: bool,
     ) -> Result<Self, String> {
         let mut r = Self::headless(width, height, settings, software)?;
-        let size = (width.max(1) as u32, height.max(1) as u32);
-        let chain =
-            unsafe { SwapChain::for_queue(&r.device.factory, &r.frames.queue.0, hwnd, size, FORMAT_R8G8B8A8_UNORM)? };
-        let buffers = Swap::buffers(&chain)?;
-        r.swap = Some(Swap { chain, buffers });
+        unsafe { r.attach_window(hwnd)? };
         Ok(r)
+    }
+
+    /// Draws into the window `hwnd` from now on, at the renderer's size (one
+    /// made headless and switched to: `card_switch`). The window must have no
+    /// other swap chain: a window holds one flip-model swap chain at a time.
+    ///
+    /// # Safety
+    /// `hwnd` must stay open until [`Self::release_window`] or the renderer drops.
+    pub unsafe fn attach_window(&mut self, hwnd: *mut c_void) -> Result<(), String> {
+        let size = (self.targets().width, self.targets().height);
+        let (factory, queue) = (&self.device.factory, &self.frames.queue.0);
+        let chain = unsafe { SwapChain::for_queue(factory, queue, hwnd, size, FORMAT_R8G8B8A8_UNORM)? };
+        let buffers = Swap::buffers(&chain)?;
+        self.swap = Some(Swap { chain, buffers });
+        Ok(())
+    }
+
+    /// Waits for the card, then lets go of the window's swap chain and its
+    /// buffers; frames stay in the offscreen output.
+    pub fn release_window(&mut self) -> Result<(), String> {
+        if self.swap.is_some() {
+            self.frames.wait_idle(&self.device)?;
+            self.swap = None;
+        }
+        Ok(())
     }
 
     /// Records the output's copy into the buffer the next present shows (a frame's last command).

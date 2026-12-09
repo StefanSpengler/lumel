@@ -95,6 +95,13 @@ pub trait WindowCard: Card {
     fn draws_ui(&self) -> bool;
     /// The renderer as the title names it.
     fn label(&self) -> String;
+    /// Draws into window `hwnd` from now on (`card_switch`).
+    ///
+    /// # Safety
+    /// `hwnd` must stay open until [`WindowCard::release_window`] or the renderer drops.
+    unsafe fn attach_window(&mut self, hwnd: *mut std::ffi::c_void) -> Result<(), String>;
+    /// Lets go of the window's swap chain at once, the card done with it.
+    fn release_window(&mut self) -> Result<(), String>;
 }
 
 macro_rules! window_card {
@@ -119,6 +126,12 @@ macro_rules! window_card {
         }
         fn times(&self) -> Option<PassTimes> {
             <$t>::times(self)
+        }
+        unsafe fn attach_window(&mut self, hwnd: *mut std::ffi::c_void) -> Result<(), String> {
+            unsafe { <$t>::attach_window(self, hwnd) }
+        }
+        fn release_window(&mut self) -> Result<(), String> {
+            <$t>::release_window(self)
         }
     };
 }

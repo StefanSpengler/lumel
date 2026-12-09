@@ -1,7 +1,7 @@
 //! The textures a frame is drawn into: the scene's light, its display
 //! colors and depth, and the output (a window's swap
 //! chain or an offscreen texture), plus reading the output back as
-//! `0x00RRGGBB` pixels.
+//! `0x00RRGGBB` pixels; a renderer taking or letting go of a window (a switch).
 
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::SwapChain;
@@ -98,6 +98,38 @@ impl Output {
                 Ok(Output::Window { view: device.render_view(&buffer.0)?, buffer, chain })
             }
         }
+    }
+}
+
+impl super::GpuRenderer {
+    /// Draws into the window `hwnd` from now on, at the renderer's size (one
+    /// made headless and switched to: `card_switch`). The window must have no
+    /// other swap chain: a window holds one flip-model swap chain at a time.
+    ///
+    /// # Safety
+    /// `hwnd` must stay open until [`Self::release_window`] or the renderer drops.
+    pub unsafe fn attach_window(&mut self, hwnd: *mut c_void) -> Result<(), String> {
+        let (w, h) = (self.scene_targets.width, self.scene_targets.height);
+        let window = unsafe { Output::window(&self.device, hwnd, w, h)? };
+        self.ctx.clear_state();
+        self.output = Some(window);
+        Ok(())
+    }
+
+    /// Lets go of the window's swap chain now and draws offscreen again.
+    /// Direct3D 11 destroys objects late (when the context next flushes), so
+    /// the views are unbound and the context flushed after the release:
+    /// without it, a new swap chain on the same window fails.
+    pub fn release_window(&mut self) -> Result<(), String> {
+        if !matches!(self.output, Some(Output::Window { .. })) {
+            return Ok(());
+        }
+        self.close_timing();
+        self.ctx.clear_state();
+        let (w, h) = (self.scene_targets.width, self.scene_targets.height);
+        self.output = Some(Output::offscreen(&self.device, w, h)?);
+        self.ctx.flush();
+        Ok(())
     }
 }
 
