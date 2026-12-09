@@ -21,6 +21,8 @@ pub const FORMAT_R32G32B32_FLOAT: u32 = 6;
 pub const FORMAT_R32G32_FLOAT: u32 = 16;
 /// Four float16 channels: the scene's light, before the tone map.
 pub const FORMAT_R16G16B16A16_FLOAT: u32 = 10;
+/// Four bytes a texel with no meaning yet: views read them as sRGB colors or as numbers.
+pub const FORMAT_R8G8B8A8_TYPELESS: u32 = 27;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 28;
 /// The same bytes, read as sRGB: shaders get linear light, converted before filtering.
 pub const FORMAT_R8G8B8A8_UNORM_SRGB: u32 = 29;

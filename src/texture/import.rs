@@ -67,6 +67,114 @@ pub fn from_rgba(width: u32, height: u32, texels: Vec<[u8; 4]>) -> Texture {
     }
 }
 
+/// What an image holds, which decides how its mips are made and how it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// Colors (sRGB): [`from_rgba`].
+    Color,
+    /// Numbers (an occlusion or metal/rough map): each byte is its value
+    /// over 255, mips plain averages; read as `UNORM` ([`data_from_rgba`]).
+    Data,
+    /// A tangent-space normal map: [`normals_from_rgba`].
+    Normal,
+}
+
+/// Imports PNG file bytes as a texture of `kind`.
+pub fn import_as(kind: Kind, bytes: &[u8]) -> Result<Texture, String> {
+    let image = decode(bytes)?;
+    Ok(from_rgba_as(kind, image.width as u32, image.height as u32, image.pixels))
+}
+
+/// A texture of `kind` from decoded texels.
+pub fn from_rgba_as(kind: Kind, width: u32, height: u32, texels: Vec<[u8; 4]>) -> Texture {
+    match kind {
+        Kind::Color => from_rgba(width, height, texels),
+        Kind::Data => data_from_rgba(width, height, texels),
+        Kind::Normal => normals_from_rgba(width, height, texels),
+    }
+}
+
+/// A data texture: level 0 the bytes as they are, each level below the
+/// plain area-weighted average of the one above (kept in `f32`), rounded.
+pub fn data_from_rgba(width: u32, height: u32, texels: Vec<[u8; 4]>) -> Texture {
+    chain(width, height, texels, |t| t.map(|b| b as f32 / 255.0), |v| v)
+}
+
+/// A normal map (OpenGL style: +X right, +Y up, `rgb = n * 0.5 + 0.5`):
+/// level 0 as it is but alpha 255; each level below holds the average of
+/// the level-0 unit normals it covers, its direction in RGB and its length
+/// in alpha. A short average means the normals under one texel disagree:
+/// shading turns that into extra roughness (Toksvig's idea, as
+/// `render::surface` reads it), so a bumpy surface far away keeps its
+/// sheen instead of sparkling or turning mirror-smooth.
+pub fn normals_from_rgba(width: u32, height: u32, mut texels: Vec<[u8; 4]>) -> Texture {
+    for t in &mut texels {
+        t[3] = 255;
+    }
+    let unit = |t: [u8; 4]| {
+        let v = [t[0], t[1], t[2]].map(|b| b as f32 / 255.0 * 2.0 - 1.0);
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if len > 0.0 {
+            [v[0] / len, v[1] / len, v[2] / len, 1.0]
+        } else {
+            [0.0, 0.0, 1.0, 1.0]
+        }
+    };
+    let pack = |v: [f32; 4]| {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let d = if len > 0.0 { [v[0] / len, v[1] / len, v[2] / len] } else { [0.0, 0.0, 1.0] };
+        [d[0] * 0.5 + 0.5, d[1] * 0.5 + 0.5, d[2] * 0.5 + 0.5, len]
+    };
+    chain(width, height, texels, unit, pack)
+}
+
+/// Level 0 as given, then each level down from the one above with a plain
+/// average of `read` values (in `f32`), stored as bytes of `store` (each 0 to 1).
+fn chain(
+    width: u32,
+    height: u32,
+    texels: Vec<[u8; 4]>,
+    read: impl Fn([u8; 4]) -> [f32; 4],
+    store: impl Fn([f32; 4]) -> [f32; 4],
+) -> Texture {
+    assert!(width > 0 && height > 0, "a texture needs at least one texel");
+    assert_eq!(texels.len(), (width * height) as usize, "texels don't match the size");
+    let byte = |v: f32| (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    let mut level =
+        Linear { width: width as usize, height: height as usize, texels: texels.iter().map(|&t| read(t)).collect() };
+    let mut mips = vec![Mip { width, height, texels }];
+    while (level.width, level.height) != (1, 1) {
+        let source = &level;
+        level = average(level.width, level.height, |x, y| source.texels[y * source.width + x]);
+        let texels = level.texels.iter().map(|&v| store(v).map(byte)).collect();
+        mips.push(Mip { width: level.width as u32, height: level.height as u32, texels });
+    }
+    Texture { mips }
+}
+
+/// The next level down: each texel the plain area-weighted average of what it covers.
+fn average(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Linear {
+    let (across, down) = (taps(width), taps(height));
+    let total = (width * height) as f32;
+    let mut texels = Vec::with_capacity(across.len() * down.len());
+    for row in &down {
+        for column in &across {
+            let mut sum = [0.0f32; 4];
+            for &(y, wy) in row {
+                for &(x, wx) in column {
+                    let t = at(x, y);
+                    let w = (wx * wy) as f32;
+                    for c in 0..4 {
+                        sum[c] += w * t[c];
+                    }
+                }
+            }
+            texels.push(sum.map(|s| s / total));
+        }
+    }
+    Linear { width: across.len(), height: down.len(), texels }
+}
+
 /// A level in linear light, straight alpha.
 struct Linear {
     width: usize,
@@ -271,6 +379,28 @@ mod tests {
     }
 
     const PINNED: u64 = 0x3647_dd96_d75c_2864;
+
+    #[test]
+    fn data_mips_are_plain_averages_of_the_bytes() {
+        // Black and white average to 128 as numbers (a color image would give 188).
+        let t = data_from_rgba(2, 1, vec![[0, 0, 0, 0], [255, 255, 255, 255]]);
+        assert_eq!(t.mips[1].texels, [[128, 128, 128, 128]]);
+        assert_eq!(t.mips[0].texels, [[0, 0, 0, 0], [255, 255, 255, 255]], "level 0 as it is");
+    }
+
+    #[test]
+    fn normal_mips_keep_the_direction_and_the_length_of_the_average() {
+        // Two normals tilted 45 degrees left and right average straight up, length cos 45.
+        let (l, r) = ([38, 128, 218, 7], [218, 128, 218, 9]);
+        let t = normals_from_rgba(2, 1, vec![l, r]);
+        assert_eq!(t.mips[0].texels, [[38, 128, 218, 255], [218, 128, 218, 255]], "alpha: full length");
+        let [x, y, z, a] = t.mips[1].texels[0];
+        assert_eq!((x, y, z), (128, 128, 255), "straight up");
+        assert!((a as f32 / 255.0 - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01, "{a}");
+        // A flat map stays flat and full length all the way down.
+        let flat = normals_from_rgba(4, 4, vec![[128, 128, 255, 255]; 16]);
+        assert!(flat.mips.iter().all(|m| m.texels.iter().all(|&t| t == [128, 128, 255, 255])));
+    }
 
     #[test]
     fn bad_images_give_clear_errors() {

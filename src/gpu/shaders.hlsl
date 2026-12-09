@@ -521,9 +521,39 @@ void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light,
 
 // ---- shading.rs ----
 
-float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
+// A pixel's surface (shading.rs's Surf4): what its material and maps make of it.
+struct Surf {
+    float3 albedo;
+    float metallic;
+    float roughness;   // perceptual, before shade's clamp
+    float occlusion;   // how much of the sky's light reaches it
+    float3 glow;
+    float3 n;          // the unit normal light sees (the normal map's, or the surface's)
+};
+
+// A surface with its material's finish everywhere and no maps.
+Surf plain_surface(Material m, float3 albedo, float3 normal) {
+    Surf s;
+    s.albedo = albedo;
+    s.metallic = m.metallic;
+    s.roughness = m.roughness;
+    s.occlusion = 1.0;
+    s.glow = m.glow;
+    s.n = normalize(normal);
+    return s;
+}
+
+// Lagarde's specular occlusion (shading.rs's specular_occlusion): 1 without occlusion.
+float specular_occlusion(float nov, float ao, float r) {
+    if (ao >= 1.0) {
+        return 1.0;
+    }
+    return saturate(pow(nov + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao);
+}
+
+float3 shade(float3 world, float3 normal, Material m, Surf s) {
     float3 geo = normalize(normal);
-    float3 n = geo;
+    float3 n = s.n;
     float3 to_eye = to_eye_of(world);
     float dist = max(length(to_eye), 1e-6);
     float3 v = to_eye * (1.0 / dist);
@@ -532,11 +562,11 @@ float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float nol = max(dot(n, sun_dir), 0.0);
     float sun = nol > 0.0 ? (shadows_on > 0.5 ? shadow_lit(world, geo) : 1.0) : 0.0;
 
-    float r = min(max(m.roughness, MIN_ROUGHNESS), 1.0);
+    float r = min(max(s.roughness, MIN_ROUGHNESS), 1.0);
     float a = r * r;
     float a2 = a * a;
-    float3 diffuse_color = albedo * (1.0 - m.metallic);
-    float3 f0 = f0_of(albedo, m.metallic, m.reflectance);
+    float3 diffuse_color = s.albedo * (1.0 - s.metallic);
+    float3 f0 = f0_of(s.albedo, s.metallic, m.reflectance);
     float2 dfg = dfg_lookup(nov, r);
     float3 comp = energy_compensation(f0, dfg);
 
@@ -548,19 +578,19 @@ float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float spec = d_ggx_pi(noh, dot(nxh, nxh), a) * v_smith(nov, nol, a2);
     float3 fresnel = f0 + (1.0 - f0) * schlick_weight(voh);
     float3 sun_light = sun_color * (nol * sun);
-    float3 fill = sky_irradiance(n) * ambient;
+    float3 fill = sky_irradiance(n) * ambient * s.occlusion;
     float3 color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
     if (light_count > 0.5) {
-        Spec s;
-        s.f0 = f0;
-        s.a = a;
-        s.a2 = a2;
-        s.nov = nov;
+        Spec sp;
+        sp.f0 = f0;
+        sp.a = a;
+        sp.a2 = a2;
+        sp.nov = nov;
         float3 light = 0.0, shine_sum = 0.0;
         uint2 cell = clusters[cluster_of(world)];
         [loop] for (uint j = 0; j < cell.y; j++) {
-            shine(cluster_items[cell.x + j], world, n, v, s, light, shine_sum);
+            shine(cluster_items[cell.x + j], world, n, v, sp, light, shine_sum);
         }
         color = color + diffuse_color * light + shine_sum * comp;
     }
@@ -569,12 +599,210 @@ float3 shade(float3 world, float3 normal, Material m, float3 albedo) {
     float3 mirrored;
     float3 sky_spec = specular_sky(n, v, a, mirrored);
     float horizon_fade = min(1.0 + dot(mirrored, geo), 1.0);
+    float occluded = specular_occlusion(nov, s.occlusion, r);
     float3 env_f = f0 * dfg.x + dfg.y;
     float3 reflected = sky_spec * sky_reflect * env_f * comp;
-    color = color + reflected * (horizon_fade * horizon_fade) + m.glow;
+    color = color + reflected * (occluded * (horizon_fade * horizon_fade)) + s.glow;
 
     float fog = 1.0 - exp(-dist * fog_density);
     return lerp(color, haze_color(-v), fog);
+}
+
+// ---- surface.rs's textured4: the finish maps ----
+
+Buffer<float2> image_places : register(t42);  // per scene image: group, layer (-1: unusable)
+Texture2DArray<float4> data0 : register(t43);  // the groups again, read as numbers
+Texture2DArray<float4> data1 : register(t44);
+Texture2DArray<float4> data2 : register(t45);
+Texture2DArray<float4> data3 : register(t46);
+Texture2DArray<float4> data4 : register(t47);
+Texture2DArray<float4> data5 : register(t48);
+Texture2DArray<float4> data6 : register(t49);
+Texture2DArray<float4> data7 : register(t50);
+Texture2DArray<float4> data8 : register(t51);
+Texture2DArray<float4> data9 : register(t52);
+Texture2DArray<float4> data10 : register(t53);
+Texture2DArray<float4> data11 : register(t54);
+Texture2DArray<float4> data12 : register(t55);
+Texture2DArray<float4> data13 : register(t56);
+Texture2DArray<float4> data14 : register(t57);
+Texture2DArray<float4> data15 : register(t58);
+
+float4 read_data_group(int g, float3 at, float lod) {
+    switch (g) {
+    case 0: return data0.SampleLevel(image_sampler, at, lod);
+    case 1: return data1.SampleLevel(image_sampler, at, lod);
+    case 2: return data2.SampleLevel(image_sampler, at, lod);
+    case 3: return data3.SampleLevel(image_sampler, at, lod);
+    case 4: return data4.SampleLevel(image_sampler, at, lod);
+    case 5: return data5.SampleLevel(image_sampler, at, lod);
+    case 6: return data6.SampleLevel(image_sampler, at, lod);
+    case 7: return data7.SampleLevel(image_sampler, at, lod);
+    case 8: return data8.SampleLevel(image_sampler, at, lod);
+    case 9: return data9.SampleLevel(image_sampler, at, lod);
+    case 10: return data10.SampleLevel(image_sampler, at, lod);
+    case 11: return data11.SampleLevel(image_sampler, at, lod);
+    case 12: return data12.SampleLevel(image_sampler, at, lod);
+    case 13: return data13.SampleLevel(image_sampler, at, lod);
+    case 14: return data14.SampleLevel(image_sampler, at, lod);
+    default: return data15.SampleLevel(image_sampler, at, lod);
+    }
+}
+
+// Scene image k at uv (steps dx, dy): numbers, or linear colors.
+float4 read_image(float2 place, bool data, float2 uv, float2 dx, float2 dy) {
+    int g = (int)place.x;
+    float4 size = image_size[g];
+    float2 a = dx * size.xy, b = dy * size.xy;
+    float lod = 0.5 * log2(max(dot(a, a), dot(b, b)));
+    lod = min(max(lod, 0.0), size.z - 1.0);
+    float3 at = float3(uv, place.y);
+    return data ? read_data_group(g, at, lod) : read_group(g, at, lod);
+}
+
+// The three sides' weights (surface.rs's weights).
+float3 side_weights(float3 n) {
+    float3 w = n * n;
+    w = w * w;
+    float sum = w.x + w.y + w.z;
+    return sum > 0.0 ? w / sum : 1.0 / 3.0;
+}
+
+// A map's value: by UV, or each side's blended by the normal (surface.rs's read_at).
+float4 read_map(float2 place, bool data, bool uv, float2 tile, float3 c, float3 n, float3 dx, float3 dy) {
+    if (uv) {
+        return read_image(place, data, c.xy * tile, dx.xy * tile, dy.xy * tile);
+    }
+    float3 w = side_weights(n);
+    float4 v = 0.0;
+    if (w.x > 0.0) {
+        float s = n.x >= 0.0 ? 1.0 : -1.0;
+        v += read_image(place, data, float2(-s * c.z, -c.y) * tile, float2(dx.z, dx.y) * tile, float2(dy.z, dy.y) * tile) * w.x;
+    }
+    if (w.y > 0.0) {
+        float s = n.y >= 0.0 ? 1.0 : -1.0;
+        v += read_image(place, data, float2(c.x, s * c.z) * tile, float2(dx.x, dx.z) * tile, float2(dy.x, dy.z) * tile) * w.y;
+    }
+    if (w.z > 0.0) {
+        float s = n.z >= 0.0 ? 1.0 : -1.0;
+        v += read_image(place, data, float2(s * c.x, -c.y) * tile, float2(dx.x, dx.y) * tile, float2(dy.x, dy.y) * tile) * w.z;
+    }
+    return v;
+}
+
+// A normal map texel as a unit tangent-space normal, its XY times scale.
+float3 decode_normal(float4 v, float scale) {
+    float3 n = float3((v.x * 2.0 - 1.0) * scale, (v.y * 2.0 - 1.0) * scale, v.z * 2.0 - 1.0);
+    float len = length(n);
+    return len > 0.0 ? n * (1.0 / len) : float3(0.0, 0.0, 1.0);
+}
+
+// surface.rs's toksvig: roughness widened by how much the texel's normals disagree.
+float toksvig(float roughness, float len, float scale) {
+    if (len >= 1.0) {
+        return roughness;
+    }
+    float r = max(len, 1e-3);
+    float spread = (1.0 - r * r) / (r * (3.0 - r * r));
+    float a = roughness * roughness;
+    float a2 = min(a * a + 2.0 * spread * (scale * scale), 1.0);
+    return sqrt(sqrt(a2));
+}
+
+// The pixel's object, as the textured shaders know it.
+struct Place {
+    float3 c;            // object-frame position, or the UV
+    float3 n;            // object-frame normal (for the sides' weights)
+    float3 dx, dy;       // how c changes to the next pixel
+    float3 dwx, dwy;     // how the world position changes
+    float3 axis0, axis1, axis2;  // the object's axes in the world (LocalFrame's rows)
+    bool uv;
+};
+
+// surface.rs's bent_normal: the normal map's world normal and its texel's average length.
+float3 bent_normal(float2 place, float2 tile, float scale, Place p, float3 geo, out float len) {
+    if (p.uv) {
+        float4 v = read_image(place, true, p.c.xy * tile, p.dx.xy * tile, p.dy.xy * tile);
+        float3 m = decode_normal(v, scale);
+        len = v.w;
+        float2 du = p.dx.xy * tile, dv = p.dy.xy * tile;
+        float3 dp2perp = cross(p.dwy, geo), dp1perp = cross(geo, p.dwx);
+        float3 tangent = dp2perp * du.x + dp1perp * dv.x;
+        float3 down = dp2perp * du.y + dp1perp * dv.y;
+        float most = max(dot(tangent, tangent), dot(down, down));
+        if (most <= 0.0) {
+            return geo;
+        }
+        // The screen steps' signed area: negative on the D3D screen (down is -up).
+        float inv = (dot(p.dwx, dp2perp) < 0.0 ? -1.0 : 1.0) / sqrt(most);
+        return normalize(tangent * (inv * m.x) - down * (inv * m.y) + geo * m.z);
+    }
+    float3 w = side_weights(p.n);
+    float3 c = p.c, dx = p.dx, dy = p.dy, n = p.n;
+    float3 local = 0.0;
+    len = 0.0;
+    if (w.x > 0.0) {
+        float s = n.x >= 0.0 ? 1.0 : -1.0;
+        float4 v = read_image(place, true, float2(-s * c.z, -c.y) * tile, float2(dx.z, dx.y) * tile, float2(dy.z, dy.y) * tile);
+        float3 m = decode_normal(v, scale);
+        local += (float3(0.0, 0.0, -s) * m.x + float3(0.0, m.y, 0.0) + float3(s * m.z, 0.0, 0.0)) * w.x;
+        len += v.w * w.x;
+    }
+    if (w.y > 0.0) {
+        float s = n.y >= 0.0 ? 1.0 : -1.0;
+        float4 v = read_image(place, true, float2(c.x, s * c.z) * tile, float2(dx.x, dx.z) * tile, float2(dy.x, dy.z) * tile);
+        float3 m = decode_normal(v, scale);
+        local += (float3(m.x, 0.0, 0.0) + float3(0.0, 0.0, -s * m.y) + float3(0.0, s * m.z, 0.0)) * w.y;
+        len += v.w * w.y;
+    }
+    if (w.z > 0.0) {
+        float s = n.z >= 0.0 ? 1.0 : -1.0;
+        float4 v = read_image(place, true, float2(s * c.x, -c.y) * tile, float2(dx.x, dx.y) * tile, float2(dy.x, dy.y) * tile);
+        float3 m = decode_normal(v, scale);
+        local += (float3(s * m.x, 0.0, 0.0) + float3(0.0, m.y, 0.0) + float3(0.0, 0.0, s * m.z)) * w.z;
+        len += v.w * w.z;
+    }
+    float3 world = p.axis0 * local.x + p.axis1 * local.y + p.axis2 * local.z;
+    float l = length(world);
+    return l > 0.0 ? world * (1.0 / l) : geo;
+}
+
+// The surface of a textured or mapped pixel: its material's finish, changed
+// by the maps its row of the material table names. inside: lit from inside.
+Surf mapped_surface(Material m, uint object, float3 albedo, float3 normal, Place p, bool inside) {
+    Surf s = plain_surface(m, albedo, normal);
+    uint row = object * 6;
+    float4 maps = materials[row + 5];
+    float4 r2 = materials[row + 2], r3 = materials[row + 3];
+    float2 tile = r2.xy;
+    // A map whose image can't be read is left out.
+    float2 places[4];
+    bool has[4];
+    [unroll] for (int k = 0; k < 4; k++) {
+        places[k] = maps[k] >= 0.0 ? image_places[(uint)maps[k]] : float2(-1.0, -1.0);
+        has[k] = places[k].x >= 0.0;
+    }
+    if (has[2]) {
+        float4 mr = read_map(places[2], true, p.uv, tile, p.c, p.n, p.dx, p.dy);
+        s.metallic = s.metallic * mr.z;
+        s.roughness = s.roughness * mr.y;
+    }
+    if (has[1]) {
+        float ao = read_map(places[1], true, p.uv, tile, p.c, p.n, p.dx, p.dy).x;
+        s.occlusion = 1.0 + r3.y * (ao - 1.0);
+    }
+    if (has[3]) {
+        s.glow = s.glow * read_map(places[3], false, p.uv, tile, p.c, p.n, p.dx, p.dy).xyz;
+    }
+    if (has[0]) {
+        float len;
+        s.n = bent_normal(places[0], tile, r3.z, p, normalize(normal), len);
+        s.roughness = toksvig(s.roughness, len, r3.z);
+    }
+    if (inside) {
+        s.n = -s.n;
+    }
+    return s;
 }
 
 // ---- passes ----
@@ -605,6 +833,9 @@ struct TexturedOut {
     float3 local_normal : LOCALNORMAL;           // object-frame normal, to a positive scale
     nointerpolation float4 image : IMAGE;        // tile U, V, layer, group
     nointerpolation float uv : UVMODE;           // 1 if UVs place images
+    nointerpolation float3 axis0 : AXIS0;        // the object's axes in the world (surface.rs's LocalFrame)
+    nointerpolation float3 axis1 : AXIS1;
+    nointerpolation float3 axis2 : AXIS2;
 };
 
 // The model matrix (its last row is always 0, 0, 0, 1) applied to a point.
@@ -636,6 +867,9 @@ TexturedOut vs_textured(SceneIn i, Instance o) {
     t.local_normal = i.normal * float3(size.y * size.z, size.x * size.z, size.x * size.y);
     t.image = o.checker;
     t.uv = o.pick.w;
+    t.axis0 = normalize(float3(o.model0.x, o.model1.x, o.model2.x));
+    t.axis1 = normalize(float3(o.model0.y, o.model1.y, o.model2.y));
+    t.axis2 = normalize(float3(o.model0.z, o.model1.z, o.model2.z));
     return t;
 }
 
@@ -678,19 +912,37 @@ Material material_of(SceneOut i) {
 
 float4 ps_lit(SceneOut i) : SV_Target {
     Material m = material_of(i);
-    return float4(shade(i.world, i.normal, m, albedo_at(i.world, m)), 1.0);
+    return float4(shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal)), 1.0);
 }
 
-float4 ps_textured(TexturedOut t) : SV_Target {
+// A textured or mapped pixel's surface (surface.rs's textured4).
+Surf textured_surface(TexturedOut t, bool inside) {
     // raster/textured.rs: the steps within each 2x2 block, before any branch.
     float3 dx = ddx_fine(t.local), dy = ddy_fine(t.local);
+    float3 dwx = ddx_fine(t.s.world), dwy = ddy_fine(t.s.world);
     Material m = material_of(t.s);
     m.tile = t.image.xy;
     m.layer = t.image.z;
     m.group = (int)t.image.w;
     m.uv = t.uv > 0.5;
     float3 albedo = surface_albedo(t.s.world, t.local, t.local_normal, dx, dy, m);
-    return float4(shade(t.s.world, t.s.normal, m, albedo), 1.0);
+    Place p;
+    p.c = m.uv ? float3(t.local.xy, 0.0) : t.local;
+    p.n = m.uv ? float3(0.0, 0.0, 1.0) : t.local_normal;
+    p.dx = dx;
+    p.dy = dy;
+    p.dwx = dwx;
+    p.dwy = dwy;
+    p.axis0 = t.axis0;
+    p.axis1 = t.axis1;
+    p.axis2 = t.axis2;
+    p.uv = m.uv;
+    return mapped_surface(m, t.s.object, albedo, t.s.normal, p, inside);
+}
+
+float4 ps_textured(TexturedOut t) : SV_Target {
+    Surf s = textured_surface(t, false);
+    return float4(shade(t.s.world, t.s.normal, material_of(t.s), s), 1.0);
 }
 
 // ---- translucent.rs: see-through objects, one draw per object and side,
@@ -709,19 +961,13 @@ static const uint PATTERN[9] = { 0, 7, 3, 6, 5, 2, 4, 1, 8 };
 float4 ps_lit_see(SceneOut i, bool front : SV_IsFrontFace) : SV_Target {
     Material m = material_of(i);
     float3 n = front ? i.normal : -i.normal;
-    return float4(shade(i.world, n, m, albedo_at(i.world, m)), draw_opacity);
+    return float4(shade(i.world, n, m, plain_surface(m, albedo_at(i.world, m), n)), draw_opacity);
 }
 
 float4 ps_textured_see(TexturedOut t, bool front : SV_IsFrontFace) : SV_Target {
-    float3 dx = ddx_fine(t.local), dy = ddy_fine(t.local);
-    Material m = material_of(t.s);
-    m.tile = t.image.xy;
-    m.layer = t.image.z;
-    m.group = (int)t.image.w;
-    m.uv = t.uv > 0.5;
-    float3 albedo = surface_albedo(t.s.world, t.local, t.local_normal, dx, dy, m);
+    Surf s = textured_surface(t, !front);
     float3 n = front ? t.s.normal : -t.s.normal;
-    return float4(shade(t.s.world, n, m, albedo), draw_opacity);
+    return float4(shade(t.s.world, n, material_of(t.s), s), draw_opacity);
 }
 
 void ps_shadow_cells(float4 pos : SV_Position) {

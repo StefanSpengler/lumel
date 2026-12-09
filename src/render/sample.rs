@@ -94,25 +94,40 @@ pub fn level_of_detail(size: (u32, u32), dx: [f32; 2], dy: [f32; 2]) -> f32 {
 /// `lod`: clamped to the chain (NaN counts as 0), then two levels blended
 /// by the fraction in 8-bit steps, each read bilinearly.
 pub fn sample(t: &Texture, u: f32, v: f32, lod: f32) -> [f32; 4] {
+    sample_as(t, u, v, lod, linear)
+}
+
+/// [`sample`] for a data image (a normal, occlusion or metal/rough map):
+/// every channel is its byte over 255, as the card's `UNORM` view reads it.
+pub fn sample_data(t: &Texture, u: f32, v: f32, lod: f32) -> [f32; 4] {
+    sample_as(t, u, v, lod, unorm)
+}
+
+fn sample_as(t: &Texture, u: f32, v: f32, lod: f32, decode: fn([u8; 4]) -> [f32; 4]) -> [f32; 4] {
     let last = (t.mips.len() - 1) as f32;
     let lod = lod.max(0.0).min(last);
     let level = lod.floor();
     let weight = steps_of_256(lod - level);
-    let near = bilinear(&t.mips[level as usize], u, v);
+    let near = bilinear_as(&t.mips[level as usize], u, v, decode);
     if weight == 0 {
         return near;
     }
-    let far = bilinear(&t.mips[level as usize + 1], u, v);
+    let far = bilinear_as(&t.mips[level as usize + 1], u, v, decode);
     let f = weight as f32 / 256.0;
     std::array::from_fn(|i| near[i] + (far[i] - near[i]) * f)
 }
 
 /// One level read bilinearly at (`u`, `v`), wrapping at the edges.
+#[cfg(test)]
 pub fn bilinear(m: &Mip, u: f32, v: f32) -> [f32; 4] {
+    bilinear_as(m, u, v, linear)
+}
+
+fn bilinear_as(m: &Mip, u: f32, v: f32, decode: fn([u8; 4]) -> [f32; 4]) -> [f32; 4] {
     let (x0, fx) = texel_and_weight(u, m.width);
     let (y0, fy) = texel_and_weight(v, m.height);
     let (x1, y1) = ((x0 + 1) % m.width, (y0 + 1) % m.height);
-    let at = |x: u32, y: u32| linear(m.texels[(y * m.width + x) as usize]);
+    let at = |x: u32, y: u32| decode(m.texels[(y * m.width + x) as usize]);
     let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
     let (fx, fy) = (fx as f32 / 256.0, fy as f32 / 256.0);
     std::array::from_fn(|i| {
@@ -140,6 +155,11 @@ fn steps_of_256(fraction: f32) -> u32 {
 fn linear(t: [u8; 4]) -> [f32; 4] {
     let table = srgb_to_linear();
     [table[t[0] as usize], table[t[1] as usize], table[t[2] as usize], t[3] as f32 / 255.0]
+}
+
+/// One texel of a data image: each byte over 255.
+fn unorm(t: [u8; 4]) -> [f32; 4] {
+    t.map(|b| b as f32 / 255.0)
 }
 
 #[cfg(test)]

@@ -143,7 +143,8 @@ impl Device {
             let (w, h) = ((desc.width >> level).max(1), (desc.height >> level).max(1));
             *pitch >= w * 4 && d.len() >= (h as usize - 1) * *pitch as usize + w as usize * 4
         });
-        if levels.len() != count || !fits || desc.format != FORMAT_R8G8B8A8_UNORM_SRGB {
+        let four_bytes = [FORMAT_R8G8B8A8_UNORM_SRGB, FORMAT_R8G8B8A8_TYPELESS].contains(&desc.format);
+        if levels.len() != count || !fits || !four_bytes {
             return Err(format!(
                 "CreateTexture2D: the data doesn't fit a {}x{} texture array",
                 desc.width, desc.height

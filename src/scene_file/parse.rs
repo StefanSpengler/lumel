@@ -390,7 +390,9 @@ impl Parser {
                 found.push((second.line, bad("shared_template", what, fix), false));
             }
             if let Some(tile) = object.properties.iter().find(|p| p.value.keyword() == "tile") {
-                if !object.has("texture") {
+                // The tile repeats the finish maps too.
+                let mapped = object.properties.iter().any(|p| matches!(p.value, Property::Map { .. }));
+                if !object.has("texture") && !mapped {
                     let what = format!("'{}' has a tile line but no texture, so it does nothing", object.name);
                     found.push((
                         tile.line,

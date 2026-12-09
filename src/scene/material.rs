@@ -52,8 +52,11 @@ pub enum Pattern {
 /// `Scene::textures` (read as data, not color, except `emissive`). They
 /// follow the base image's place and tile (`TextureUse::tile`, or 1 when
 /// the object shows no image).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Maps {
+    /// Repeats across and down when the object shows no image (with one,
+    /// the maps take the image's tile).
+    pub tile: [f32; 2],
     /// Tangent-space normals, +Y up (OpenGL and glTF convention).
     pub normal: Option<u32>,
     /// Red: how much sky light reaches each point (1 all, 0 none).
@@ -62,6 +65,12 @@ pub struct Maps {
     pub metal_rough: Option<u32>,
     /// Color times the emissive color (sRGB, like the base image).
     pub emissive: Option<u32>,
+}
+
+impl Default for Maps {
+    fn default() -> Self {
+        DEFAULT_FINISH.maps
+    }
 }
 
 impl Maps {
@@ -101,7 +110,7 @@ pub const DEFAULT_FINISH: Finish = Finish {
     emissive_brightness: 1.0,
     normal_scale: 1.0,
     occlusion_strength: 1.0,
-    maps: Maps { normal: None, occlusion: None, metal_rough: None, emissive: None },
+    maps: Maps { tile: [1.0, 1.0], normal: None, occlusion: None, metal_rough: None, emissive: None },
 };
 
 impl Finish {

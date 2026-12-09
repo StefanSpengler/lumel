@@ -8,7 +8,9 @@
 //!
 //! Slots: t2..t17 hold the groups (unused ones a 1x1 stand-in, so every
 //! slot the shader names is bound), b1 each group's size and mip count, s0
-//! the trilinear, wrapping sampler.
+//! the trilinear, wrapping sampler. The arrays are typeless: t43..t58 read
+//! the same bytes as numbers for finish maps, and t42 says where each scene
+//! image is, so the material table can name maps by scene image.
 
 use super::constants::Slot;
 use crate::render::sample::{arrays, MAX_ARRAYS};
@@ -23,9 +25,12 @@ pub const MAX_GROUPS: usize = MAX_ARRAYS;
 pub const FIRST_SLOT: u32 = 2;
 
 pub struct GpuTextures {
-    arrays: Vec<ShaderView>,
+    /// Each group's sRGB view and its numbers view (`data_views`).
+    arrays: Vec<(ShaderView, ShaderView)>,
     /// A 1x1 array bound to the slots no group uses.
     stand_in: ShaderView,
+    /// Each scene image's place (t42), for the finish maps.
+    places: (Buffer, ShaderView),
     /// Per group: width, height, mip count, 0 (the `Images` constant buffer).
     pub sizes: Buffer,
     pub sampler: Sampler,
@@ -49,10 +54,11 @@ impl GpuTextures {
             ..Default::default()
         })?;
         let white = [255u8; 4];
-        let (_, stand_in) = array(device, (1, 1, 1), &[&[&white[..]]])?;
+        let (stand_in, _) = array(device, (1, 1, 1), &[&[&white[..]]])?;
         Ok(GpuTextures {
             arrays: Vec::new(),
             stand_in,
+            places: places_buffer(device, &[])?,
             sizes: sizes_buffer(device, &[])?,
             sampler,
             slots: Vec::new(),
@@ -80,10 +86,11 @@ impl GpuTextures {
                 .map(|(i, _)| scene.textures[i].mips.iter().map(|m| m.texels.as_flattened()).collect())
                 .collect();
             let layers: Vec<&[&[u8]]> = layers.iter().map(|l| l.as_slice()).collect();
-            self.arrays.push(array(device, *key, &layers)?.1);
+            self.arrays.push(array(device, *key, &layers)?);
             sizes.push([key.0 as f32, key.1 as f32, key.2 as f32, 0.0]);
         }
         self.sizes = sizes_buffer(device, &sizes)?;
+        self.places = places_buffer(device, &slots)?;
         self.slots = slots;
         self.uploaded = scene.textures.clone();
         Ok(())
@@ -91,20 +98,36 @@ impl GpuTextures {
 
     /// What to bind to t2..t17: each group's array, the stand-in for the rest.
     pub fn views(&self) -> [Option<&ShaderView>; MAX_GROUPS] {
-        std::array::from_fn(|g| Some(self.arrays.get(g).unwrap_or(&self.stand_in)))
+        std::array::from_fn(|g| Some(self.arrays.get(g).map_or(&self.stand_in, |a| &a.0)))
+    }
+
+    /// What to bind to [`PLACES_SLOT`]: each scene image's place.
+    pub fn places_view(&self) -> [Option<&ShaderView>; 1] {
+        [Some(&self.places.1)]
+    }
+
+    /// What to bind from [`DATA_SLOT`]: each group read as numbers, the stand-in for the rest.
+    pub fn data_views(&self) -> [Option<&ShaderView>; MAX_GROUPS] {
+        std::array::from_fn(|g| Some(self.arrays.get(g).map_or(&self.stand_in, |a| &a.1)))
     }
 }
 
-/// An immutable sRGB array of `layers` images of `size` (width, height,
-/// levels), each given as its levels' texels, and its view.
-fn array(device: &Device, size: (u32, u32, u32), layers: &[&[&[u8]]]) -> Result<(Texture2d, ShaderView), String> {
+/// t42: each scene image's place (group, layer), for the finish maps.
+pub const PLACES_SLOT: u32 = 42;
+/// The first slot of [`GpuTextures::data_views`]: t43..t58 the groups as numbers.
+pub const DATA_SLOT: u32 = 43;
+
+/// An immutable array of `layers` images of `size` (width, height,
+/// levels), each given as its levels' texels, and its two views: sRGB
+/// colors and numbers (a finish map's data, `render::sample::sample_data`).
+fn array(device: &Device, size: (u32, u32, u32), layers: &[&[&[u8]]]) -> Result<(ShaderView, ShaderView), String> {
     let (width, height, mip_levels) = size;
     let desc = Texture2dDesc {
         width,
         height,
         mip_levels,
         array_size: layers.len() as u32,
-        format: FORMAT_R8G8B8A8_UNORM_SRGB,
+        format: FORMAT_R8G8B8A8_TYPELESS,
         sample_desc: SampleDesc { count: 1, quality: 0 },
         usage: USAGE_IMMUTABLE,
         bind_flags: BIND_SHADER_RESOURCE,
@@ -115,13 +138,40 @@ fn array(device: &Device, size: (u32, u32, u32), layers: &[&[&[u8]]]) -> Result<
         .flat_map(|levels| levels.iter().enumerate().map(|(l, texels)| (*texels, (width >> l).max(1) * 4)))
         .collect();
     let texture = device.texture_array(&desc, &levels)?;
-    let view = ShaderViewDesc {
-        format: FORMAT_R8G8B8A8_UNORM_SRGB,
-        view_dimension: SRV_DIMENSION_TEXTURE2DARRAY,
-        union: [0, mip_levels, 0, layers.len() as u32],
+    let view = |format| {
+        let desc = ShaderViewDesc {
+            format,
+            view_dimension: SRV_DIMENSION_TEXTURE2DARRAY,
+            union: [0, mip_levels, 0, layers.len() as u32],
+        };
+        device.shader_view(&texture.0, Some(&desc))
     };
-    let view = device.shader_view(&texture.0, Some(&view))?;
-    Ok((texture, view))
+    Ok((view(FORMAT_R8G8B8A8_UNORM_SRGB)?, view(FORMAT_R8G8B8A8_UNORM)?))
+}
+
+/// Each scene image's place on the card as the shaders read it (group,
+/// layer; -1 -1 when unusable), for the finish maps the material table names.
+fn places_buffer(device: &Device, slots: &[Slot]) -> Result<(Buffer, ShaderView), String> {
+    let mut values: Vec<f32> =
+        slots.iter().flat_map(|s| s.map_or([-1.0, -1.0], |(g, l)| [g as f32, l as f32])).collect();
+    if values.is_empty() {
+        values = vec![-1.0, -1.0];
+    }
+    let bytes: Vec<u8> = values.iter().flat_map(|f| f.to_le_bytes()).collect();
+    let desc = BufferDesc {
+        byte_width: bytes.len() as u32,
+        usage: USAGE_IMMUTABLE,
+        bind_flags: BIND_SHADER_RESOURCE,
+        ..Default::default()
+    };
+    let buffer = device.buffer(&desc, Some(&bytes))?;
+    let view = ShaderViewDesc {
+        format: FORMAT_R32G32_FLOAT,
+        view_dimension: SRV_DIMENSION_BUFFER,
+        union: [0, (values.len() / 2) as u32, 0, 0],
+    };
+    let view = device.shader_view(&buffer.0, Some(&view))?;
+    Ok((buffer, view))
 }
 
 /// The `Images` constant buffer: one float4 per group, zeros after the last.

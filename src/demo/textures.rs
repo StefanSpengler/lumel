@@ -70,6 +70,39 @@ fn rings() -> Texture {
     })
 }
 
+/// The bricks' normal map (64x64, OpenGL style: +Y up): each brick a raised
+/// face with a 3-texel bevel down into the mortar lines, slopes from
+/// central differences of that height (wrapping, as the image repeats).
+/// `scenes/bricks-normal.png` is this image (a test keeps them in step).
+#[cfg(test)]
+fn bricks_normal() -> (u32, u32, Vec<[u8; 4]>) {
+    const SIZE: i32 = 64;
+    let height = |x: i32, y: i32| {
+        let (x, y) = (x.rem_euclid(SIZE), y.rem_euclid(SIZE));
+        let row = y / 16;
+        let shifted = (x + if row % 2 == 1 { 16 } else { 0 }) % 32;
+        let (in_row, in_brick) = (y % 16, shifted);
+        if in_row < 2 || in_brick < 2 {
+            return 0.0;
+        }
+        // Texels to the nearest mortar edge, the bevel's 3 texels rising to the face.
+        let edge = (in_row - 1).min(16 - in_row).min(in_brick - 1).min(32 - in_brick);
+        (edge.min(3) as f32) / 3.0
+    };
+    let texels = (0..SIZE * SIZE)
+        .map(|i| {
+            let (x, y) = (i % SIZE, i / SIZE);
+            let dx = (height(x + 1, y) - height(x - 1, y)) * 1.5;
+            let dy = (height(x, y + 1) - height(x, y - 1)) * 1.5;
+            // Rows run down the image: up is -y, so the slope up is -dy.
+            let n = crate::math::Vec3::new(-dx, dy, 1.0).normalize();
+            let byte = |v: f32| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            [byte(n.x), byte(n.y), byte(n.z), 255]
+        })
+        .collect();
+    (SIZE as u32, SIZE as u32, texels)
+}
+
 /// A small integer hash, for the bricks' and planks' variation.
 fn mix(n: u32) -> u32 {
     let x = n.wrapping_mul(0x9E37_79B1);
@@ -146,6 +179,24 @@ mod tests {
         let sizes: Vec<_> = images.iter().map(|t| (t.mips[0].width, t.mips[0].height, t.mips.len())).collect();
         assert_eq!(sizes, [(64, 64, 7), (128, 64, 8), (32, 32, 6), (64, 64, 7)]);
         assert!(images.iter().zip(super::images()).all(|(a, b)| **a == *b));
+    }
+
+    #[test]
+    fn the_scene_folders_brick_normal_map_is_the_one_made_here() {
+        // UPDATE_PICTURES=1 writes it again after a change here.
+        let (w, h, texels) = bricks_normal();
+        let png = crate::png::encode_rgba(w, h, &texels);
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes/bricks-normal.png");
+        if std::env::var_os("UPDATE_PICTURES").is_some() {
+            std::fs::write(path, &png).unwrap();
+        }
+        let file = crate::png::decode_rgba(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!((file.width as u32, file.height as u32), (w, h));
+        assert!(file.pixels == texels, "scenes/bricks-normal.png differs from bricks_normal()");
+        // Flat on a brick's face, tilted toward the mortar at its edges.
+        assert_eq!(texels[8 * 64 + 16], [128, 128, 255, 255]);
+        assert!(texels[3 * 64 + 16][1] > 128, "the bevel under the mortar line above leans up the image");
+        assert!(texels[13 * 64 + 16][1] < 128, "and the one above the mortar line below leans down");
     }
 
     #[test]

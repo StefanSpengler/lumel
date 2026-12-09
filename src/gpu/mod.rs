@@ -504,6 +504,8 @@ impl GpuRenderer {
         }
         ctx.ps_shader_views(textures::FIRST_SLOT, &self.textures.views());
         ctx.ps_shader_views(materials::SLOT, &self.materials.views());
+        ctx.ps_shader_views(textures::PLACES_SLOT, &self.textures.places_view());
+        ctx.ps_shader_views(textures::DATA_SLOT, &self.textures.data_views());
         ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
         ctx.ps_samplers(0, &[&self.textures.sampler]);
         // Textured groups switch to the textured shaders and back (debug views draw all alike).

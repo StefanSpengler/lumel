@@ -39,11 +39,13 @@ impl MaterialRow {
     pub fn of(m: &Material) -> MaterialRow {
         let f = m.finish();
         let c = m.color;
+        // The maps go where the image goes; without one, by their own tile.
+        let own = f.maps.tile;
         let (pattern, second, image, tile) = match m.pattern {
-            Pattern::Plain => (0.0, Vec3::ZERO, -1.0, [1.0, 1.0]),
-            Pattern::Checker(k) => (k.tile, k.color, -1.0, [1.0, 1.0]),
+            Pattern::Plain => (0.0, Vec3::ZERO, -1.0, own),
+            Pattern::Checker(k) => (k.tile, k.color, -1.0, own),
             Pattern::Texture(t) => (IMAGE, Vec3::ZERO, t.index as f32, t.tile),
-            Pattern::Missing => (MISSING, Vec3::ZERO, -1.0, [1.0, 1.0]),
+            Pattern::Missing => (MISSING, Vec3::ZERO, -1.0, own),
         };
         let glow = f.glow();
         let maps = f.maps;
@@ -80,6 +82,7 @@ impl MaterialRow {
         Vec3::new(self.0[4][0], self.0[4][1], self.0[4][2])
     }
     /// The finish maps' `Scene::textures` indices: normal, occlusion, metal-rough, emissive.
+    #[cfg(test)]
     pub fn maps(&self) -> [Option<u32>; 4] {
         self.0[5].map(|i| (i >= 0.0).then_some(i as u32))
     }
@@ -121,6 +124,11 @@ mod tests {
         assert_eq!(r.maps(), [Some(3), None, None, Some(9)]);
         let img = MaterialRow::of(&Material::matte(Vec3::ONE).textured(5, [2.0, 3.0]));
         assert_eq!((img.0[0][3], img.0[1][3], img.tile()), (IMAGE, 5.0, [2.0, 3.0]));
+        // Maps go where the image goes; without one, by their own tile.
+        let own = Material::matte(Vec3::ONE).with(|f| f.maps.tile = [4.0, 0.5]);
+        assert_eq!((r.tile(), MaterialRow::of(&own).tile()), ([1.0, 1.0], [4.0, 0.5]));
+        let both = Material::matte(Vec3::ONE).with(|f| f.maps.tile = [4.0, 0.5]).textured(5, [2.0, 3.0]);
+        assert_eq!(MaterialRow::of(&both).tile(), [2.0, 3.0]);
         assert_eq!(std::mem::size_of::<MaterialRow>(), ROW_FLOAT4S * 16);
     }
 

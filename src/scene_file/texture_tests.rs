@@ -146,6 +146,32 @@ fn every_image_is_imported_once_and_each_object_knows_its_own() {
 }
 
 #[test]
+fn map_lines_reach_the_material_each_image_read_as_its_kind() {
+    use crate::texture::import::Kind;
+    let folder = Folder::new("maps");
+    folder.write("wall.png", &image([200, 100, 50, 255]));
+    folder.write(
+        "world.scene",
+        b"lumel scene 1\nobject wall\n  shape box\n  texture wall.png\n  normal-map wall.png\n\
+          object panel\n  shape box\n  tile 3\n  occlusion-map gone.png\n  emissive-map wall.png\n",
+    );
+    let (scene_file, problems) = read(folder.0.join("world.scene").to_str().unwrap()).unwrap();
+    // A missing map is left out with a warning; a tile with only maps repeats them, no warning.
+    let found: Vec<_> = problems.iter().map(|p| (p.line, p.kind)).collect();
+    assert_eq!(found, [(9, "missing_texture")], "{problems:?}");
+    assert!(problems[0].what.contains("occlusion-map 'gone.png'") && problems[0].what.contains("left out"));
+    let textures = SceneFileTextures::load(&scene_file, &folder.0);
+    let images: Vec<_> = textures.images.iter().map(|i| (i.path.as_str(), i.kind)).collect();
+    // One file used as two kinds is imported once for each, sorted by path then kind.
+    assert_eq!(images, [("gone.png", Kind::Data), ("wall.png", Kind::Color), ("wall.png", Kind::Normal)]);
+    assert_eq!(textures.maps, [[Some(2), None, None, None], [None, Some(0), None, Some(1)]]);
+    let scene = scene_file.build(&folder.0).unwrap();
+    let (wall, panel) = (scene.objects[0].material.finish().maps, scene.objects[1].material.finish().maps);
+    assert_eq!((wall.normal, wall.occlusion, wall.tile), (Some(2), None, [1.0, 1.0]));
+    assert_eq!((panel.occlusion, panel.emissive, panel.normal, panel.tile), (Some(0), Some(1), None, [3.0, 3.0]));
+}
+
+#[test]
 fn the_fingerprint_counts_each_image_once_and_scenes_without_images_keep_theirs() {
     let folder = Folder::new("print");
     let bytes = image([1, 2, 3, 255]);

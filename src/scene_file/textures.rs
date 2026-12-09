@@ -17,9 +17,9 @@
 
 use super::values::bad;
 use super::write::fnv1a;
-use super::{Problem, Property, SceneFile};
+use super::{MapKind, Problem, Property, SceneFile};
 use crate::render::sample::{arrays, MAX_ARRAYS};
-use crate::texture::import::import;
+use crate::texture::import::{import_as, Kind};
 use crate::texture::Texture;
 use std::cell::Cell;
 use std::path::Path;
@@ -49,6 +49,9 @@ pub struct SceneFileTextures {
     pub images: Vec<SceneFileImage>,
     /// One per object of the scene, in file order: what it wears, if anything.
     pub objects: Vec<Option<Surface>>,
+    /// One per object of the scene, in file order: its finish maps' images
+    /// ([`super::MapKind`] order: normal, occlusion, metal-rough, emissive).
+    pub maps: Vec<[Option<usize>; 4]>,
     /// Goes up each time an image's texture changes, so a renderer knows to upload again.
     pub version: u64,
 }
@@ -58,6 +61,8 @@ pub struct SceneFileTextures {
 pub struct SceneFileImage {
     /// As written in the scene, relative to the scene file.
     pub path: String,
+    /// What it is used as (a file used as two kinds is imported once for each).
+    pub kind: Kind,
     /// `None` while the file is missing or isn't a usable PNG: draw the
     /// magenta and black checker instead.
     pub texture: Option<Texture>,
@@ -92,15 +97,17 @@ impl SceneFileTextures {
     /// of `old` whose files didn't change, and the old texture of a file that
     /// can't be read right now.
     pub fn load_keeping(scene_file: &SceneFile, dir: &Path, old: &SceneFileTextures) -> SceneFileTextures {
-        let mut paths: Vec<&str> = scene_file.objects.iter().filter_map(|o| texture_of(o)).collect();
+        // Sorted by path, then kind: a scene of color images only keeps its old order.
+        let mut paths: Vec<(&str, Kind)> = scene_file.objects.iter().flat_map(|o| images_of(o)).collect();
         paths.sort_unstable();
         paths.dedup();
         let mut images: Vec<SceneFileImage> = paths
             .iter()
-            .map(|&path| match old.images.iter().find(|i| i.path == path) {
+            .map(|&(path, kind)| match old.images.iter().find(|i| i.path == path && i.kind == kind) {
                 Some(kept) => SceneFileImage { retry: true, ..kept.clone() },
                 None => SceneFileImage {
                     path: path.into(),
+                    kind,
                     texture: None,
                     error: None,
                     stamp: None,
@@ -117,12 +124,22 @@ impl SceneFileTextures {
             .objects
             .iter()
             .map(|o| {
-                let image = paths.binary_search(&texture_of(o)?).ok()?;
+                let image = paths.binary_search(&(texture_of(o)?, Kind::Color)).ok()?;
                 let tile = o.get(|p| if let Property::Tile { u, v } = p { Some([*u, *v]) } else { None });
                 Some(Surface { image, tile: tile.unwrap_or([1.0, 1.0]) })
             })
             .collect();
-        SceneFileTextures { images, objects, version: old.version + 1 }
+        let maps = scene_file
+            .objects
+            .iter()
+            .map(|o| {
+                MapKind::ALL.map(|kind| {
+                    let path = map_of(o, kind)?;
+                    paths.binary_search(&(path, image_kind(kind))).ok()
+                })
+            })
+            .collect();
+        SceneFileTextures { images, objects, maps, version: old.version + 1 }
     }
 
     /// The images for `Scene::textures`, in [`SceneFileTextures::images`] order
@@ -134,7 +151,8 @@ impl SceneFileTextures {
         self.images.iter().map(texture).collect()
     }
 
-    /// The bytes of the image at `path` as last read, if it could be read.
+    /// The bytes of the image at `path` as last read, if it could be read
+    /// (the same file used as two kinds has the same bytes).
     pub(super) fn bytes(&self, path: &str) -> Option<&[u8]> {
         self.images.iter().find(|i| i.path == path)?.bytes.as_deref()
     }
@@ -177,7 +195,7 @@ impl SceneFileImage {
             self.error = None;
             return false;
         }
-        match import(&bytes) {
+        match import_as(self.kind, &bytes) {
             Ok(texture) => {
                 (self.texture, self.error, self.hash) = (Some(texture), None, hash);
                 true
@@ -198,38 +216,69 @@ fn texture_of(o: &super::SceneFileObject) -> Option<&str> {
     o.properties.iter().find_map(|p| if let Property::Texture(path) = &p.value { Some(path.as_str()) } else { None })
 }
 
+/// The image an object's `kind` map line names, if any.
+fn map_of(o: &super::SceneFileObject, kind: MapKind) -> Option<&str> {
+    o.properties.iter().find_map(|p| match &p.value {
+        Property::Map { kind: k, path } if *k == kind => Some(path.as_str()),
+        _ => None,
+    })
+}
+
+/// How a map's image is read: normals and numbers as data, the emissive map as colors.
+pub(super) fn image_kind(kind: MapKind) -> Kind {
+    match kind {
+        MapKind::Normal => Kind::Normal,
+        MapKind::Occlusion | MapKind::MetalRough => Kind::Data,
+        MapKind::Emissive => Kind::Color,
+    }
+}
+
+/// Every image an object uses and as what.
+fn images_of(o: &super::SceneFileObject) -> impl Iterator<Item = (&str, Kind)> {
+    let maps = MapKind::ALL.into_iter().filter_map(move |k| Some((map_of(o, k)?, image_kind(k))));
+    texture_of(o).map(|p| (p, Kind::Color)).into_iter().chain(maps)
+}
+
 /// A warning for each image of `textures` (a fresh load of `scene_file`) that
 /// can't be used or is a size past the card's arrays, at the first line naming it.
 pub(super) fn problems(scene_file: &SceneFile, textures: &SceneFileTextures) -> Vec<Problem> {
     let empty = Texture { mips: Vec::new() };
     let (places, _) = arrays(textures.images.iter().map(|i| i.texture.as_ref().unwrap_or(&empty)));
     let mut found: Vec<Problem> = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<(&str, Kind)> = Vec::new();
     for object in &scene_file.objects {
-        let Some(line) = object.properties.iter().find(|p| p.value.keyword() == "texture") else { continue };
-        let Property::Texture(path) = &line.value else { continue };
-        if seen.contains(&path.as_str()) {
-            continue;
-        }
-        seen.push(path);
-        let Some(i) = textures.images.iter().position(|i| i.path == *path) else { continue };
-        let (kind, what, fix) = match &textures.images[i] {
-            SceneFileImage { error: Some(e), .. } => bad(
-                "missing_texture",
-                format!("texture '{path}' can't be used ({e}), so it shows a magenta and black checker"),
-                "put a PNG at that path (relative to the scene file), or fix the path",
-            ),
-            SceneFileImage { texture: Some(_), .. } if places[i].is_none() => bad(
-                "too_many_texture_sizes",
-                format!(
-                    "texture '{path}' is one image size more than the {MAX_ARRAYS} the graphics card holds, so \
-                     it shows a magenta and black checker"
+        for line in &object.properties {
+            let (path, image) = match &line.value {
+                Property::Texture(path) => (path.as_str(), Kind::Color),
+                Property::Map { kind, path } => (path.as_str(), image_kind(*kind)),
+                _ => continue,
+            };
+            if seen.contains(&(path, image)) {
+                continue;
+            }
+            seen.push((path, image));
+            let Some(i) = textures.images.iter().position(|i| i.path == path && i.kind == image) else { continue };
+            let word = line.value.keyword();
+            // A missing image shows the checker; a missing map is left out.
+            let shows = if word == "texture" { "it shows a magenta and black checker" } else { "it is left out" };
+            let (kind, what, fix) = match &textures.images[i] {
+                SceneFileImage { error: Some(e), .. } => bad(
+                    "missing_texture",
+                    format!("{word} '{path}' can't be used ({e}), so {shows}"),
+                    "put a PNG at that path (relative to the scene file), or fix the path",
                 ),
-                "give it the width and height of another image of the scene",
-            ),
-            _ => continue,
-        };
-        found.push(Problem { line: line.line, kind, what, fix, error: false });
+                SceneFileImage { texture: Some(_), .. } if places[i].is_none() => bad(
+                    "too_many_texture_sizes",
+                    format!(
+                        "{word} '{path}' is one image size more than the {MAX_ARRAYS} the graphics card holds, so \
+                         {shows}"
+                    ),
+                    "give it the width and height of another image of the scene",
+                ),
+                _ => continue,
+            };
+            found.push(Problem { line: line.line, kind, what, fix, error: false });
+        }
     }
     found
 }

@@ -81,7 +81,10 @@ impl SceneFile {
             let acts = |p: &&Property| p.is_part() || **p == Property::SeeThrough;
             let parts = parts.filter(acts).filter(|p| !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
-            let drawn = mesh.map(|m| wearing(object_of(object, m), object, textures.objects[index]));
+            let drawn = mesh.map(|m| {
+                let worn = wearing(object_of(object, m), object, textures.objects[index]);
+                mapped(worn, object, textures.maps[index])
+            });
             let layers =
                 object.get(|p| if let Property::Layer(l) = p { Some(layer_bits(&layer_names, l)) } else { None });
             let drawn = drawn.map(|o| Object { layers: layers.unwrap_or(0), ..o });
@@ -170,6 +173,21 @@ fn wearing(mut object: Object, o: &SceneFileObject, surface: Option<Surface>) ->
             object.material.color = Vec3::ONE;
         }
         object.material = object.material.textured(s.image as u32, s.tile);
+    }
+    object
+}
+
+/// `object` with the finish maps `maps` names (images in `Scene::textures`
+/// as for [`wearing`]; one that can't be read is left out when drawn), at
+/// the object's `tile`.
+fn mapped(mut object: Object, o: &SceneFileObject, maps: [Option<usize>; 4]) -> Object {
+    if maps.iter().any(Option::is_some) {
+        let tile = o.get(|p| if let Property::Tile { u, v } = p { Some([*u, *v]) } else { None });
+        let image = |i: Option<usize>| i.map(|i| i as u32);
+        let f = object.material.finish_mut();
+        f.maps.tile = tile.unwrap_or([1.0, 1.0]);
+        (f.maps.normal, f.maps.occlusion) = (image(maps[0]), image(maps[1]));
+        (f.maps.metal_rough, f.maps.emissive) = (image(maps[2]), image(maps[3]));
     }
     object
 }

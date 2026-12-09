@@ -281,7 +281,7 @@ pub const OBJECT: Section = Section {
         line(
             "tile",
             "tile N | tile U V",
-            "how often the texture repeats per metre (or per UV unit), above 0 to 10000 (default 1)",
+            "how often the texture and finish maps repeat per metre (or per UV unit), above 0 to 10000 (default 1)",
             "tile 2",
         ),
         line(

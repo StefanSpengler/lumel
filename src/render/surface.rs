@@ -13,10 +13,10 @@
 //!   4 (`(n * n)` squared, the same on the card), so the sides blend only
 //!   near edges; a power of 1 would smear the three images together.
 
-use super::lanes::Vec3x4;
+use super::lanes::{Vec3x4, F4};
 use super::materials::MaterialRow;
 use super::raster::TexLane;
-use super::sample::{level_of_detail, sample, usable};
+use super::sample::{level_of_detail, sample, sample_data, usable};
 use super::shading::Surf4;
 use crate::math::Vec3;
 use crate::scene::{Material, Object, Pattern};
@@ -60,13 +60,21 @@ impl LocalFrame {
     pub fn point(&self, p: Vec3) -> Vec3 {
         self.direction(p - self.origin)
     }
+
+    /// A direction in the object's axes back in the world ([`LocalFrame::direction`] undone).
+    pub fn to_world(&self, d: Vec3) -> Vec3 {
+        self.rows[0] * d.x + self.rows[1] * d.y + self.rows[2] * d.z
+    }
 }
 
-/// What a textured or missing-image pixel needs to know about its object.
+/// What a textured, missing-image or mapped pixel needs to know about its object.
 pub struct Surface<'a> {
     pub material: &'a Material,
     /// The image, or `None` when it is missing or unusable.
     pub texture: Option<&'a Texture>,
+    /// The finish maps that can be read (normal, occlusion, metal-rough,
+    /// emissive); one missing or unusable is left out.
+    pub maps: [Option<&'a Texture>; 4],
     pub frame: LocalFrame,
     /// The mesh has UVs: use them instead of projecting.
     pub uv: bool,
@@ -75,43 +83,249 @@ pub struct Surface<'a> {
 impl<'a> Surface<'a> {
     /// The surface of `object` (whose mesh has UVs if `uv`) at `time`.
     pub fn new(object: &'a Object, textures: &'a [std::sync::Arc<Texture>], uv: bool, time: f32) -> Self {
+        let image = |i: Option<u32>| textures.get(i? as usize).map(|t| &**t).filter(|t| usable(t));
         let texture = match object.material.pattern {
-            Pattern::Texture(t) => textures.get(t.index as usize).map(|t| &**t).filter(|t| usable(t)),
+            Pattern::Texture(t) => image(Some(t.index)),
             _ => None,
         };
-        Surface { material: &object.material, texture, frame: LocalFrame::of(object, time), uv }
+        let m = object.material.finish().maps;
+        let maps = [image(m.normal), image(m.occlusion), image(m.metal_rough), image(m.emissive)];
+        Surface { material: &object.material, texture, maps, frame: LocalFrame::of(object, time), uv }
+    }
+}
+
+/// Where one pixel is for reading images: `c` the object-frame position (or
+/// the UV), `n` the object-frame normal, `dx`, `dy` how `c` changes.
+#[derive(Clone, Copy)]
+struct At {
+    c: Vec3,
+    n: Vec3,
+    dx: Vec3,
+    dy: Vec3,
+}
+
+fn at(s: &Surface, lane: &TexLane) -> At {
+    if s.uv {
+        let uv = |p: [f32; 2]| Vec3::new(p[0], p[1], 0.0);
+        At { c: uv(lane.uv), n: Vec3::new(0.0, 0.0, 1.0), dx: uv(lane.uv_dx), dy: uv(lane.uv_dy) }
+    } else {
+        let f = &s.frame;
+        At { c: f.point(lane.world), n: f.direction(lane.normal), dx: f.direction(lane.dx), dy: f.direction(lane.dy) }
     }
 }
 
 /// Four pixels of a textured (or missing-image, or mapped) surface: their
 /// base colors and the finish their material `row` and maps give them.
 /// `inside`: the back of a see-through object, lit as seen from inside.
+/// `shaders.hlsl`'s `surface_of` does the same per pixel.
 pub fn textured4(s: &Surface, row: &MaterialRow, lanes: &[TexLane; 4], inside: bool) -> Surf4 {
-    let _ = inside;
     let albedo = Vec3x4::new(lanes.each_ref().map(|l| textured(s, l)));
-    Surf4::plain(row, albedo)
+    let mut out = Surf4::plain(row, albedo);
+    if s.maps.iter().all(Option::is_none) {
+        return out;
+    }
+    let tile = row.tile();
+    let (mut metallic, mut roughness, mut occlusion) =
+        (out.metallic.to_array(), out.roughness.to_array(), out.occlusion.to_array());
+    let mut glow = [row.glow(); 4];
+    let mut normals = [Vec3::ZERO; 4];
+    for (k, lane) in lanes.iter().enumerate() {
+        let p = at(s, lane);
+        if let Some(t) = s.maps[2] {
+            let mr = read_at(s, t, tile, p, true);
+            (metallic[k], roughness[k]) = (metallic[k] * mr[2], roughness[k] * mr[1]);
+        }
+        if let Some(t) = s.maps[1] {
+            let ao = read_at(s, t, tile, p, true)[0];
+            occlusion[k] = 1.0 + row.occlusion_strength() * (ao - 1.0);
+        }
+        if let Some(t) = s.maps[3] {
+            let e = read_at(s, t, tile, p, false);
+            glow[k] = Vec3::new(glow[k].x * e[0], glow[k].y * e[1], glow[k].z * e[2]);
+        }
+        let geo = lane.normal.normalize();
+        normals[k] = match s.maps[0] {
+            Some(t) => {
+                let (n, length) = bent_normal(s, t, tile, row.normal_scale(), p, lane);
+                roughness[k] = toksvig(roughness[k], length, row.normal_scale());
+                n
+            }
+            None => geo,
+        };
+        if inside {
+            normals[k] = -normals[k];
+        }
+    }
+    (out.metallic, out.roughness, out.occlusion) = (F4::new(metallic), F4::new(roughness), F4::new(occlusion));
+    out.glow = Vec3x4::new(glow);
+    if s.maps[0].is_some() {
+        out.normal = Some(Vec3x4::new(normals));
+    }
+    out
 }
 
-/// The base color of one pixel of a textured (or missing-image) surface.
-pub fn textured(s: &Surface, lane: &TexLane) -> Vec3 {
-    let (c, n, dx, dy) = if s.uv {
-        let uv = |p: [f32; 2]| Vec3::new(p[0], p[1], 0.0);
-        (uv(lane.uv), Vec3::new(0.0, 0.0, 1.0), uv(lane.uv_dx), uv(lane.uv_dy))
-    } else {
-        let f = &s.frame;
-        (f.point(lane.world), f.direction(lane.normal), f.direction(lane.dx), f.direction(lane.dy))
+/// Perceptual roughness widened by how much the normals under a texel
+/// disagree (`length`: their average's length, 1 when they all agree):
+/// the spread of a von Mises-Fisher lobe with that mean length, `(1 - r²) /
+/// (r (3 - r²))`, added twice (times the normal scale squared) to `α²`
+/// (Neubelt and Pettineo 2013, after Toksvig 2005).
+pub fn toksvig(roughness: f32, length: f32, scale: f32) -> f32 {
+    if length >= 1.0 {
+        return roughness;
+    }
+    let r = length.max(1e-3);
+    let spread = (1.0 - r * r) / (r * (3.0 - r * r));
+    let a = roughness * roughness;
+    let a2 = (a * a + 2.0 * spread * (scale * scale)).min(1.0);
+    a2.sqrt().sqrt()
+}
+
+/// The normal map's normal in world space (unit) and the length of its
+/// texel's average normal. Tangent space is OpenGL style (+Y up the image),
+/// the map's XY times `scale`. With UVs the tangents come from how the
+/// position and the UV change across the pixel (Schüler's cotangent frame:
+/// no stored tangents); projected, each side's axes are known.
+fn bent_normal(s: &Surface, t: &Texture, tile: [f32; 2], scale: f32, p: At, lane: &TexLane) -> (Vec3, f32) {
+    let geo = lane.normal.normalize();
+    let decode = |v: [f32; 4]| {
+        let n = Vec3::new((v[0] * 2.0 - 1.0) * scale, (v[1] * 2.0 - 1.0) * scale, v[2] * 2.0 - 1.0);
+        let len = n.length();
+        (if len > 0.0 { n * (1.0 / len) } else { Vec3::new(0.0, 0.0, 1.0) }, v[3])
     };
-    let (Pattern::Texture(use_), Some(texture)) = (s.material.pattern, s.texture) else {
-        return missing(c, n, s.uv);
+    if s.uv {
+        let at = |v: Vec3| [v.x * tile[0], v.y * tile[1]];
+        let v = read_data(t, at(p.c), at(p.dx), at(p.dy));
+        let (m, length) = decode(v);
+        let (du, dv) = (at(p.dx), at(p.dy));
+        let (dp2perp, dp1perp) = (lane.dy.cross(geo), geo.cross(lane.dx));
+        let tangent = dp2perp * du[0] + dp1perp * dv[0];
+        let down = dp2perp * du[1] + dp1perp * dv[1];
+        let most = tangent.dot(tangent).max(down.dot(down));
+        if most <= 0.0 {
+            return (geo, length);
+        }
+        // The frame is the UV gradients times the screen steps' signed area,
+        // which is negative when the screen's down step turns against the
+        // normal (as on the D3D screen): undo that sign.
+        let inv = if lane.dx.dot(dp2perp) < 0.0 { -1.0 } else { 1.0 } / most.sqrt();
+        // UV v runs down the image; the map's +Y is up.
+        let n = tangent * (inv * m.x) - down * (inv * m.y) + geo * m.z;
+        return (n.normalize(), length);
+    }
+    let w = weights(p.n);
+    let side = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+    let scaled = |u: f32, v: f32| [u * tile[0], v * tile[1]];
+    let (c, dx, dy, n) = (p.c, p.dx, p.dy, p.n);
+    let (mut local, mut length) = (Vec3::ZERO, 0.0);
+    // Each side's image axes (right, up) and outward normal in the object's frame.
+    if w.x > 0.0 {
+        let s = side(n.x);
+        let (m, l) = decode(read_data(t, scaled(-s * c.z, -c.y), scaled(dx.z, dx.y), scaled(dy.z, dy.y)));
+        local += (Vec3::new(0.0, 0.0, -s) * m.x + Vec3::new(0.0, m.y, 0.0) + Vec3::new(s * m.z, 0.0, 0.0)) * w.x;
+        length += l * w.x;
+    }
+    if w.y > 0.0 {
+        let s = side(n.y);
+        let (m, l) = decode(read_data(t, scaled(c.x, s * c.z), scaled(dx.x, dx.z), scaled(dy.x, dy.z)));
+        local += (Vec3::new(m.x, 0.0, 0.0) + Vec3::new(0.0, 0.0, -s * m.y) + Vec3::new(0.0, s * m.z, 0.0)) * w.y;
+        length += l * w.y;
+    }
+    if w.z > 0.0 {
+        let s = side(n.z);
+        let (m, l) = decode(read_data(t, scaled(s * c.x, -c.y), scaled(dx.x, dx.y), scaled(dy.x, dy.y)));
+        local += (Vec3::new(s * m.x, 0.0, 0.0) + Vec3::new(0.0, m.y, 0.0) + Vec3::new(0.0, 0.0, s * m.z)) * w.z;
+        length += l * w.z;
+    }
+    let world = s.frame.to_world(local);
+    let len = world.length();
+    (if len > 0.0 { world * (1.0 / len) } else { geo }, length)
+}
+
+/// A map's value at `p`: data (`UNORM`) or color (sRGB) as `data` says.
+fn read_at(s: &Surface, t: &Texture, tile: [f32; 2], p: At, data: bool) -> [f32; 4] {
+    let read_one = |uv: [f32; 2], dx: [f32; 2], dy: [f32; 2]| {
+        let lod = level_of_detail((t.mips[0].width, t.mips[0].height), dx, dy);
+        if data {
+            sample_data(t, uv[0], uv[1], lod)
+        } else {
+            sample(t, uv[0], uv[1], lod)
+        }
+    };
+    if s.uv {
+        let at = |v: Vec3| [v.x * tile[0], v.y * tile[1]];
+        return read_one(at(p.c), at(p.dx), at(p.dy));
+    }
+    let mut out = [0.0f32; 4];
+    each_side(tile, p, |uv, dx, dy, w| {
+        let v = read_one(uv, dx, dy);
+        for i in 0..4 {
+            out[i] += v[i] * w;
+        }
+    });
+    out
+}
+
+/// The three sides' weights: the object-frame normal to the 4th power, summing to 1.
+fn weights(n: Vec3) -> Vec3 {
+    let w = Vec3::new(n.x * n.x, n.y * n.y, n.z * n.z);
+    let w = w * w;
+    let sum = w.x + w.y + w.z;
+    if sum > 0.0 {
+        Vec3::new(w.x / sum, w.y / sum, w.z / sum)
+    } else {
+        Vec3::splat(1.0 / 3.0)
+    }
+}
+
+/// Calls `read` with each side's coordinates, steps and weight (sides of weight 0 skipped).
+fn each_side(tile: [f32; 2], p: At, mut read: impl FnMut([f32; 2], [f32; 2], [f32; 2], f32)) {
+    let w = weights(p.n);
+    let side = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+    let scaled = |u: f32, v: f32| [u * tile[0], v * tile[1]];
+    let (c, n, dx, dy) = (p.c, p.n, p.dx, p.dy);
+    // Each side faces the image upright and unmirrored from outside.
+    if w.x > 0.0 {
+        let s = side(n.x);
+        read(scaled(-s * c.z, -c.y), scaled(dx.z, dx.y), scaled(dy.z, dy.y), w.x);
+    }
+    if w.y > 0.0 {
+        let s = side(n.y);
+        read(scaled(c.x, s * c.z), scaled(dx.x, dx.z), scaled(dy.x, dy.z), w.y);
+    }
+    if w.z > 0.0 {
+        let s = side(n.z);
+        read(scaled(s * c.x, -c.y), scaled(dx.x, dx.y), scaled(dy.x, dy.y), w.z);
+    }
+}
+
+fn read_data(t: &Texture, uv: [f32; 2], dx: [f32; 2], dy: [f32; 2]) -> [f32; 4] {
+    let lod = level_of_detail((t.mips[0].width, t.mips[0].height), dx, dy);
+    sample_data(t, uv[0], uv[1], lod)
+}
+
+/// The base color of one pixel of a textured, missing-image or mapped surface.
+pub fn textured(s: &Surface, lane: &TexLane) -> Vec3 {
+    let p = at(s, lane);
+    let (use_, texture) = match (s.material.pattern, s.texture) {
+        (Pattern::Texture(use_), Some(texture)) => (use_, texture),
+        (Pattern::Plain | Pattern::Checker(_), _) => return s.material.albedo_at(lane.world),
+        _ => return missing(p.c, p.n, s.uv),
     };
     let tile = use_.tile;
     let rgb = if s.uv {
         let at = |p: Vec3| [p.x * tile[0], p.y * tile[1]];
-        read(texture, at(c), at(dx), at(dy))
+        read(texture, at(p.c), at(p.dx), at(p.dy))
     } else {
-        triplanar(texture, tile, c, n, dx, dy)
+        triplanar(texture, tile, p.c, p.n, p.dx, p.dy)
     };
     s.material.color * rgb
+}
+
+/// The image seen from three sides of the object's frame, blended by the normal `n`.
+fn triplanar(t: &Texture, tile: [f32; 2], c: Vec3, n: Vec3, dx: Vec3, dy: Vec3) -> Vec3 {
+    let mut rgb = Vec3::ZERO;
+    each_side(tile, At { c, n, dx, dy }, |uv, dx, dy, w| rgb += read(t, uv, dx, dy) * w);
+    rgb
 }
 
 /// Linear RGB of `t` at `uv`, with the level of detail from the steps `dx`, `dy`.
@@ -119,31 +333,6 @@ fn read(t: &Texture, uv: [f32; 2], dx: [f32; 2], dy: [f32; 2]) -> Vec3 {
     let lod = level_of_detail((t.mips[0].width, t.mips[0].height), dx, dy);
     let c = sample(t, uv[0], uv[1], lod);
     Vec3::new(c[0], c[1], c[2])
-}
-
-/// The image seen from three sides of the object's frame, blended by the normal `n`.
-fn triplanar(t: &Texture, tile: [f32; 2], c: Vec3, n: Vec3, dx: Vec3, dy: Vec3) -> Vec3 {
-    let w = Vec3::new(n.x * n.x, n.y * n.y, n.z * n.z);
-    let w = w * w;
-    let sum = w.x + w.y + w.z;
-    let w = if sum > 0.0 { Vec3::new(w.x / sum, w.y / sum, w.z / sum) } else { Vec3::splat(1.0 / 3.0) };
-    let side = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
-    let scaled = |u: f32, v: f32| [u * tile[0], v * tile[1]];
-    let mut rgb = Vec3::ZERO;
-    // Each side faces the image upright and unmirrored from outside.
-    if w.x > 0.0 {
-        let s = side(n.x);
-        rgb += read(t, scaled(-s * c.z, -c.y), scaled(dx.z, dx.y), scaled(dy.z, dy.y)) * w.x;
-    }
-    if w.y > 0.0 {
-        let s = side(n.y);
-        rgb += read(t, scaled(c.x, s * c.z), scaled(dx.x, dx.z), scaled(dy.x, dy.z)) * w.y;
-    }
-    if w.z > 0.0 {
-        let s = side(n.z);
-        rgb += read(t, scaled(s * c.x, -c.y), scaled(dx.x, dx.y), scaled(dy.x, dy.y)) * w.z;
-    }
-    rgb
 }
 
 /// The missing-image checker: magenta and black squares on the side the
@@ -279,5 +468,85 @@ mod tests {
         let mut l = lane(Vec3::ZERO, Vec3::UP);
         l.uv = [0.2, 0.01];
         assert_eq!(textured(&s, &l), MAGENTA, "in UV space on a model");
+    }
+
+    /// Four copies of one pixel of `o`'s surface, finished by its maps.
+    fn finished(o: &Object, textures: &[std::sync::Arc<Texture>], lane: TexLane) -> Surf4 {
+        let s = Surface::new(o, textures, false, 0.0);
+        textured4(&s, &MaterialRow::of(&o.material), &[lane; 4], false)
+    }
+
+    #[test]
+    fn a_normal_map_bends_the_normal_its_way_and_turns_with_the_object() {
+        // Every texel leans 45 degrees toward the image's right (+X up the side seen from above).
+        let textures = vec![std::sync::Arc::new(flat(4, 4, [218, 128, 218, 255]))];
+        let mapped = Material::matte(Vec3::ONE).with(|f| f.maps.normal = Some(0));
+        let top = lane(Vec3::new(0.1, 0.5, 0.2), Vec3::UP);
+        let n = finished(&object(mapped.clone()), &textures, top).normal.expect("a mapped normal").lane(0);
+        assert!((n - Vec3::new(1.0, 1.0, 0.0).normalize()).length() < 0.01, "{n:?}");
+        // Turned a quarter around Y, the lean turns with it.
+        let turned = object(mapped.clone()).rotated(0.0, std::f32::consts::FRAC_PI_2, 0.0);
+        let along = turned.model_matrix(0.0).normal_matrix().mul_vec(Vec3::new(1.0, 1.0, 0.0)).normalize();
+        let n = finished(&turned, &textures, top).normal.unwrap().lane(0);
+        assert!((n - along).length() < 0.01, "{n:?} against {along:?}");
+        // Scale 0 flattens it; without a map the normal is left to the mesh.
+        let flat_scale = object(mapped.with(|f| f.normal_scale = 0.0));
+        assert!((finished(&flat_scale, &textures, top).normal.unwrap().lane(0) - Vec3::UP).length() < 1e-5);
+        assert!(finished(&object(Material::matte(Vec3::ONE)), &textures, top).normal.is_none());
+    }
+
+    #[test]
+    fn on_a_uv_mesh_the_normal_map_leans_along_the_images_right_and_up() {
+        // A face toward the camera (+Z), screen right +X and down -Y, as both
+        // renderers step them; u runs right, v down the image.
+        let mut l = lane(Vec3::new(0.1, 0.2, 0.5), Vec3::new(0.0, 0.0, 1.0));
+        (l.uv, l.uv_dx, l.uv_dy) = ([0.3, 0.3], [0.001, 0.0], [0.0, 0.001]);
+        let o = object(Material::matte(Vec3::ONE).with(|f| f.maps.normal = Some(0)));
+        let lean = |l: TexLane, texel: [u8; 4]| {
+            let textures = vec![std::sync::Arc::new(flat(4, 4, texel))];
+            let s = Surface::new(&o, &textures, true, 0.0);
+            textured4(&s, &MaterialRow::of(&o.material), &[l; 4], false).normal.unwrap().lane(0)
+        };
+        let right = lean(l, [218, 128, 218, 255]);
+        assert!((right - Vec3::new(1.0, 0.0, 1.0).normalize()).length() < 0.01, "toward the image's right: {right:?}");
+        let up = lean(l, [128, 218, 218, 255]);
+        assert!((up - Vec3::new(0.0, 1.0, 1.0).normalize()).length() < 0.01, "toward the image's top: {up:?}");
+        // Seen mirrored (the screen's steps the other way round) the answer is the same.
+        (l.dx, l.uv_dx) = (-l.dx, [-0.001, 0.0]);
+        assert!((lean(l, [218, 128, 218, 255]) - right).length() < 0.01);
+    }
+
+    #[test]
+    fn toksvig_widens_roughness_by_how_much_the_normals_under_a_texel_disagree() {
+        assert_eq!(toksvig(0.3, 1.0, 1.0), 0.3, "agreeing normals change nothing");
+        // r = 0.9: spread 0.19 / 1.971; alpha² 0.0081 + 2 spread = 0.2009; its fourth root.
+        assert!((toksvig(0.3, 0.9, 1.0) - 0.669_5).abs() < 1e-3, "{}", toksvig(0.3, 0.9, 1.0));
+        assert!(toksvig(0.3, 0.5, 1.0) > toksvig(0.3, 0.9, 1.0), "more spread, rougher");
+        assert!((toksvig(0.3, 0.5, 0.0) - 0.3).abs() < 1e-6, "a flattened map adds none");
+        assert_eq!(toksvig(0.8, 0.0, 2.0), 1.0, "never past fully rough");
+        // Through a map: a texel whose average normal is 0.9 long (alpha) roughens the pixel.
+        let textures = vec![std::sync::Arc::new(flat(4, 4, [128, 128, 255, 230]))];
+        let o = object(Material::matte(Vec3::ONE).with(|f| (f.roughness, f.maps.normal) = (0.3, Some(0))));
+        let r = finished(&o, &textures, lane(Vec3::new(0.1, 0.5, 0.2), Vec3::UP)).roughness.to_array()[0];
+        assert!((r - toksvig(0.3, 230.0 / 255.0, 1.0)).abs() < 1e-5 && r > 0.6, "{r}");
+    }
+
+    #[test]
+    fn occlusion_and_metal_rough_maps_scale_the_finish_as_numbers() {
+        let textures = vec![
+            std::sync::Arc::new(flat(4, 4, [64, 0, 0, 255])),    // occlusion in red
+            std::sync::Arc::new(flat(4, 4, [0, 128, 255, 255])), // roughness green, metal blue
+        ];
+        let m = Material::matte(Vec3::ONE).with(|f| {
+            (f.metallic, f.roughness, f.occlusion_strength) = (0.5, 0.8, 0.5);
+            (f.maps.occlusion, f.maps.metal_rough) = (Some(0), Some(1));
+        });
+        let s = finished(&object(m), &textures, lane(Vec3::new(0.1, 0.5, 0.2), Vec3::UP));
+        // Read as numbers, not sRGB: 64 is 0.251, half of it applied.
+        let expect = |got: f32, want: f32| assert!((got - want).abs() < 1e-4, "{got} against {want}");
+        expect(s.occlusion.to_array()[0], 1.0 + 0.5 * (64.0 / 255.0 - 1.0));
+        expect(s.roughness.to_array()[0], 0.8 * 128.0 / 255.0);
+        expect(s.metallic.to_array()[0], 0.5);
+        assert!(s.normal.is_none(), "no normal map: the mesh's normal");
     }
 }
