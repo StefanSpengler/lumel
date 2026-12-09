@@ -147,6 +147,20 @@ pub const FILE: Section = Section {
             "track intro",
         ),
         line(
+            "path",
+            "path NAME",
+            "starts a path block above the cameras (one-word name, point lines below): a smooth curve through its \
+             points that a fixed camera with path NAME rides; within a camera block path NAME is that camera's line",
+            "path rail",
+        ),
+        line(
+            "point",
+            "point X Y Z [ROLL]",
+            "inside a path: the next point the curve passes through, and the roll in degrees a camera there takes, \
+             -360 to 360 (default 0); two or more a path",
+            "point 0 4 -12 10",
+        ),
+        line(
             "object",
             "object NAME",
             "starts an object block; the name may have spaces but not be only digits",
@@ -911,12 +925,19 @@ mod tests {
 
     /// A scene with every name the examples use, the example on its last line.
     fn with(section: &Section, example: &str) -> String {
-        let head = "lumel scene 1\nsound coin coin.wav\ntimer clock 1\ncamera follow\nmode orbit\n";
+        let head = "lumel scene 1\nsound coin coin.wav\ntimer clock 1\npath rail\npoint 0 1 0\npoint 4 1 0\n\
+                    camera follow\nmode orbit\n";
         let (tracks, objects) = ("track sweep\ncamera follow\nkey 0 fov 60\n", "object door\nshape box\n");
         let tail = format!("{tracks}{objects}");
         let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
         match section.title {
             t if t == FILE.title && example.starts_with("lumel") => example.to_string(),
+            t if t == FILE.title && example.starts_with("path") => {
+                format!("lumel scene 1\n{example}\npoint 0 1 0\npoint 1 1 0\n")
+            }
+            t if t == FILE.title && example.starts_with("point") => {
+                format!("lumel scene 1\npath other\npoint 5 5 5\n{example}\n")
+            }
             t if t == FILE.title && example.starts_with("camera") => format!("{head}{example}\nmode orbit\n{tail}"),
             t if t == FILE.title && example.starts_with("track") => {
                 format!("{head}{example}\ncamera follow\nkey 0 fov 60\n{tail}")

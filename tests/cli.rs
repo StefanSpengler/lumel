@@ -1068,20 +1068,22 @@ fn the_camera_blocks_run_plays_its_track_and_bindings_the_same_twice() {
 }
 
 #[test]
-fn the_camera_motion_run_holds_every_expect_the_same_twice() {
-    let out = lumel(&["check", "scenes/camera-motion.scene"]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains(r#""errors":0,"warnings":0"#), "camera-motion.scene checks clean: {stdout}");
-    let mut traces = Vec::new();
-    for run in 0..2 {
-        let trace = TempFile::new(&format!("motion{run}.jsonl"));
-        let out = lumel(&["play", "scenes/camera-motion-run.txt", "--trace", trace.path()]);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        assert!(stdout.contains(r#""problems":0,"#) && stdout.contains(r#""expects_failed":0"#), "{stdout}");
-        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+fn the_camera_example_runs_hold_every_expect_the_same_twice() {
+    for name in ["camera-motion", "camera-paths"] {
+        let out = lumel(&["check", &format!("scenes/{name}.scene")]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains(r#""errors":0,"warnings":0"#), "{name}.scene checks clean: {stdout}");
+        let mut traces = Vec::new();
+        for run in 0..2 {
+            let trace = TempFile::new(&format!("{name}{run}.jsonl"));
+            let out = lumel(&["play", &format!("scenes/{name}-run.txt"), "--trace", trace.path()]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert!(stdout.contains(r#""problems":0,"#) && stdout.contains(r#""expects_failed":0"#), "{stdout}");
+            traces.push(std::fs::read_to_string(&trace.0).unwrap());
+        }
+        assert!(traces[0] == traces[1], "the {name} run twice gives the same trace");
     }
-    assert!(traces[0] == traces[1], "the motion run twice gives the same trace");
 }
 
 #[test]

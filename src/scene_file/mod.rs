@@ -39,6 +39,8 @@
 //! walkmap [radius R] [height H] [climb C] [slope DEGREES] [cell C]   walkmap avoid TAG...
 //! walkmap cost TAG N                   the scene's walk map for route questions (`walkmap.rs`)
 //!
+//! path NAME                            a curve fixed cameras ride (`path.rs`; above the cameras)
+//!   point X Y Z [ROLL]                 each point it passes through, in order, two or more
 //! camera NAME                          a camera (one-word names; before the first object). The
 //!   mode first-person|orbit|fixed|top-down    live one is the highest priority (ties: the first
 //!   target player|NAME                 in the file) until a switch: `trigger camera NAME`, a UI
@@ -240,6 +242,7 @@ pub mod models;
 mod parse;
 pub mod parse_piece;
 pub mod particles;
+pub mod path;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
@@ -277,6 +280,7 @@ pub use build::Built;
 pub use camera::{Blend, BlendCurve, BlendSpace, CameraMode, CameraProp, Mouse, SceneFileCamera};
 pub use expand::expand;
 pub use parse::parse;
+pub use path::{Path, PathFollow, PathPoint, SceneFilePath};
 pub use rig::{CameraSetup, Look, Rig};
 pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
 pub use textures::{image_reads, SceneFileImage, SceneFileTextures, Surface};
@@ -326,6 +330,8 @@ pub struct SceneFile {
     pub timers: Vec<Placed<Timer>>,
     pub rules: Vec<Placed<Rule>>,
     pub cameras: Vec<SceneFileCamera>,
+    /// The `path` blocks: curves cameras ride (`path.rs`).
+    pub paths: Vec<SceneFilePath>,
     /// The `script` line above the objects: the scene's own script, relative to the scene file.
     pub script: Option<Placed<String>>,
     /// The `script-budget` line: instructions all scripts may use in one step.

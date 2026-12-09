@@ -358,6 +358,7 @@ impl Cameras {
 
     /// Where camera `i` puts itself this step (and its state moves on).
     pub(super) fn place_rig(&mut self, i: usize, game: &Game, player: &Player) -> Pose {
+        let ride = self.ride(i, game, player);
         let (rig, st) = (&self.setup.rigs[i], &mut self.states[i]);
         let time = player.time();
         let eyes = player.camera;
@@ -409,12 +410,13 @@ impl Cameras {
                 }
             }
             CameraMode::Fixed => {
+                let at = ride.map_or(rig.at, |(at, _)| at);
                 let look = match &rig.look {
                     Look::Point(p) => *p,
-                    Look::Object(name) => box_of(game, name, &mut st.object, time).map_or(rig.at, |b| b.center()),
-                    Look::Ahead => rig.at + Vec3::new(0.0, 0.0, -1.0),
+                    Look::Object(name) => box_of(game, name, &mut st.object, time).map_or(at, |b| b.center()),
+                    Look::Ahead => at + Vec3::new(0.0, 0.0, -1.0),
                 };
-                Pose::looking(rig.at, follow(look, 0.0, st), rig.fov)
+                Pose::looking(at, follow(look, 0.0, st), rig.fov)
             }
         };
         if rig.tune.smooth_turn > 0.0 && rig.mode.follows_turns() {
@@ -423,6 +425,9 @@ impl Cameras {
             st.turn = None;
         }
         wanted.rotate = rig.rotate;
+        if let Some((_, roll)) = ride.filter(|&(_, roll)| roll != 0.0) {
+            wanted.rotate.z += roll;
+        }
         let mut pose = pull_in(st, rig, wanted, game, time);
         if super::compose::composes(&rig.tune) && rig.mode != CameraMode::FirstPerson {
             pose = super::compose::frame(&mut st.aim, st.fresh, pose, rig);

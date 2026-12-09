@@ -4,7 +4,7 @@
 //! and meanings); the defaults live here, one line each with its reason,
 //! and every default leaves the camera exactly as it was without the line.
 
-use super::BlendSpace;
+use super::{BlendSpace, PathFollow};
 use crate::math::Vec3;
 
 /// Degrees to radians through f64, as scene files read them, so a value reads back as written.
@@ -62,6 +62,14 @@ pub struct Tuning {
     pub fov_scale: f32,
     /// The camera's fov as its file has it (radians), what `fov_scale` compares with; no line of its own.
     pub fov_base: f32,
+    /// The path (a `path` block's name) a fixed camera rides, if any.
+    pub path: Option<String>,
+    /// Metres from the path's start.
+    pub path_at: f32,
+    /// Who moves it along the path.
+    pub path_follow: PathFollow,
+    /// Metres a second with `path_follow` speed (negative goes back).
+    pub path_speed: f32,
 }
 
 impl Default for Tuning {
@@ -109,6 +117,14 @@ impl Default for Tuning {
             fov_scale: 0.0,
             // The default fov; a camera's own replaces it (`rig.rs`).
             fov_base: radians(60.0),
+            // None: a fixed camera stands at its at line.
+            path: None,
+            // The path's start.
+            path_at: 0.0,
+            // Moved only when a game moves it: a path camera does nothing unasked.
+            path_follow: PathFollow::None,
+            // A walking pace, for a camera told to follow at speed without a speed.
+            path_speed: 1.0,
         }
     }
 }

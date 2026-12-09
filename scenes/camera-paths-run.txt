@@ -1,0 +1,22 @@
+# Runs camera-paths.scene: the rail camera keeps level with the cart
+# along its path, the crane rides its curve at 3 m/s, and the run moves
+# it back along the path as any command would.
+# tests/cli.rs pins it: 0 problems, every expect holds, the same twice.
+scene camera-paths.scene
+mode walk
+expect camera rail
+expect camera rail path side
+expect camera rail path-follow nearest
+wait 150
+# Neither live nor shown, the crane hasn't moved.
+expect camera crane path-at 0
+use-camera crane
+wait 61
+# 60 steps at 3 m/s since it went live.
+expect camera crane path-at 3
+wait 120
+expect camera crane path-at 9
+set camera crane path-follow none
+set camera crane path-at 2 1 in-out
+wait 61
+expect camera crane path-at 2

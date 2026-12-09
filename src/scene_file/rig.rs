@@ -130,6 +130,8 @@ pub struct CameraSetup {
     /// The scene uses the camera building blocks (offset, rotate, turn-with,
     /// tracks, commands, bindings): `inspect` then shows their values.
     pub blocks: bool,
+    /// The paths cameras ride, in file order (`path.rs`).
+    pub paths: Vec<super::Path>,
 }
 
 impl CameraSetup {
@@ -197,7 +199,13 @@ impl SceneFile {
             self.objects.iter().flat_map(|o| &o.properties).any(|p| matches!(p.value, super::Property::Do(_)));
         let blocks =
             self.cameras.iter().any(new_lines) || !self.tracks.is_empty() || commands || !self.binds.is_empty();
-        Some(CameraSetup { rigs, blends, mouse, layers: names, views, tracks, blocks })
+        let paths = self
+            .paths
+            .iter()
+            .filter(|p| !p.points.is_empty())
+            .map(|p| super::Path::new(&p.name, &p.points.iter().map(|l| l.value).collect::<Vec<_>>()))
+            .collect();
+        Some(CameraSetup { rigs, blends, mouse, layers: names, views, tracks, blocks, paths })
     }
 
     /// The `mouse` line, or the default.
@@ -241,7 +249,8 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         _ => None,
     };
     // An `at` line wins: a fixed camera with both stands still, as before riding existed.
-    let rides = mode == CameraMode::Fixed && get("target").is_some() && get("at").is_none();
+    // So does a `path` line: the camera rides the path, not the target.
+    let rides = mode == CameraMode::Fixed && get("target").is_some() && get("at").is_none() && get("path").is_none();
     let look = match (get("look"), get("look-at")) {
         (Some(CameraProp::Look(p)), _) => Look::Point(*p),
         (_, Some(CameraProp::LookAt(name))) => Look::Object(name.clone()),

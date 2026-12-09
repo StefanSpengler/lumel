@@ -127,6 +127,9 @@ mod camera_block_tests;
 mod camera_frame_tests;
 #[cfg(test)]
 mod camera_motion_tests;
+mod camera_path;
+#[cfg(test)]
+mod camera_path_tests;
 pub mod camera_set;
 #[cfg(test)]
 mod camera_tests;

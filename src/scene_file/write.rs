@@ -1,7 +1,8 @@
 //! Writing scene files in one fixed order: the header, the start, the player,
 //! gravity, push, the scene's property lines (sun, ambient, sky, fog, in
 //! `SceneValue::ALL` order), the UI files, the mouse, the blends, the cursor, the binds, the timers, the
-//! scene's `on` lines, its `script` and `script-budget`, `game`, `save-version` and the `value`s, the cameras (each in file order, its lines in
+//! scene's `on` lines, its `script` and `script-budget`, `game`, `save-version` and the `value`s, the
+//! paths (their points as written), the cameras (each in file order, its lines in
 //! [`CameraProp::rank`](super::CameraProp::rank) order), the tracks
 //! (camera, loop, playing, then the keys as written), then the
 //! objects in file order with their lines in [`Property::rank`] order, one
@@ -76,6 +77,14 @@ impl SceneFile {
         }
         for (text, notes) in self.walkmap_text() {
             write_line(&mut out, "", &text, notes);
+        }
+        // Above the cameras: inside a camera block `path NAME` is the camera's own line.
+        for path in &self.paths {
+            out.push('\n');
+            write_line(&mut out, "", &format!("path {}", path.name), &path.notes);
+            for p in &path.points {
+                write_line(&mut out, "  ", &p.value.text(), &p.notes);
+            }
         }
         for camera in &self.cameras {
             out.push('\n');
@@ -251,6 +260,12 @@ sound {path}
         bare.game_lines.bare();
         for l in &mut bare.walkmap {
             l.notes = Notes::default();
+        }
+        for path in &mut bare.paths {
+            path.notes = Notes::default();
+            for p in &mut path.points {
+                p.notes = Notes::default();
+            }
         }
         for camera in &mut bare.cameras {
             camera.notes = Notes::default();

@@ -46,6 +46,10 @@ pub enum RigValue {
     BlendExp,
     BlendSpace,
     FovScale,
+    Path,
+    PathAt,
+    PathFollow,
+    PathSpeed,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -234,10 +238,48 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "fov-scale 1",
         also: &["zoom-sensitivity", "aim-sensitivity", "ads-sensitivity", "fov-sensitivity"],
     },
+    Info {
+        name: "path",
+        shape: Shape::Name { many: false },
+        form: "path NAME",
+        meaning: "a fixed camera rides the path block NAME (above the cameras: path NAME, then point X Y Z [ROLL] \
+                  lines; a smooth curve through every point, rolled by ROLL degrees there) instead of standing at \
+                  its at line, looking where its look lines say; none takes it off (default none)",
+        example: "path rail",
+        also: &["spline", "dolly", "track-path", "rail"],
+    },
+    Info {
+        name: "path-at",
+        shape: n(1, 0.0, 100_000.0),
+        form: "path-at METRES",
+        meaning: "where on its path the camera is, metres from the first point along the curve, kept within the \
+                  path; set, tracks and scripts move it, and path-follow writes it back each step (default 0)",
+        example: "path-at 12.5",
+        also: &["path-position", "path-distance", "dolly-position"],
+    },
+    Info {
+        name: "path-follow",
+        shape: Shape::Word(&crate::scene_file::PathFollow::WORDS),
+        form: "path-follow none|speed|nearest",
+        meaning: "what moves the camera along its path: none, only what sets path-at (default); speed, path-speed \
+                  metres a second, stopping at the ends; nearest, the place on the path closest to what it looks \
+                  at (it can jump where the path curves around that point)",
+        example: "path-follow nearest",
+        also: &["auto-dolly", "path-mode"],
+    },
+    Info {
+        name: "path-speed",
+        shape: n(1, -1000.0, 1000.0),
+        form: "path-speed METRES",
+        meaning: "metres a second along the path with path-follow speed, -1000 to 1000, below 0 backwards \
+                  (default 1)",
+        example: "path-speed 4",
+        also: &["dolly-speed"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 19] = [
+    pub const ALL: [RigValue; 23] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -257,6 +299,10 @@ impl RigValue {
         RigValue::BlendExp,
         RigValue::BlendSpace,
         RigValue::FovScale,
+        RigValue::Path,
+        RigValue::PathAt,
+        RigValue::PathFollow,
+        RigValue::PathSpeed,
     ];
 
     fn info(self) -> &'static Info {
@@ -304,6 +350,8 @@ impl RigValue {
             Screen | DeadZone | SoftZone | LookOffset => mode != CameraMode::FirstPerson,
             // A fixed camera looks where its file says: the player doesn't turn it.
             Yaw | Recenter => mode.follows_turns(),
+            // Only a fixed camera stands somewhere a path can replace.
+            Path | PathAt | PathFollow | PathSpeed => mode == CameraMode::Fixed,
             _ => true,
         }
     }
@@ -373,6 +421,10 @@ impl RigValue {
             BlendExp => num(t.blend_exp),
             BlendSpace => Value::Name(t.blend_space.name().into()),
             FovScale => num(t.fov_scale),
+            Path => Value::Name(t.path.clone().unwrap_or_else(|| "none".into())),
+            PathAt => num(t.path_at),
+            PathFollow => Value::Name(t.path_follow.name().into()),
+            PathSpeed => num(t.path_speed),
         }
     }
 
@@ -381,8 +433,15 @@ impl RigValue {
     pub fn put(self, rig: &mut Rig, value: &Value) {
         let t = &mut rig.tune;
         use RigValue::*;
-        if let (BlendSpace, Value::Name(word)) = (self, value) {
-            t.blend_space = crate::scene_file::BlendSpace::from_name(word).unwrap_or(t.blend_space);
+        match (self, value) {
+            (BlendSpace, Value::Name(word)) => {
+                t.blend_space = crate::scene_file::BlendSpace::from_name(word).unwrap_or(t.blend_space);
+            }
+            (Path, Value::Name(word)) => t.path = (!word.eq_ignore_ascii_case("none")).then(|| word.clone()),
+            (PathFollow, Value::Name(word)) => {
+                t.path_follow = crate::scene_file::PathFollow::from_name(word).unwrap_or(t.path_follow);
+            }
+            _ => {}
         }
         if let Value::Numbers(v) = value {
             let (two, three) = ([v[0], v[1]], Vec3::new(v[0], v[1], v[2]));
@@ -413,6 +472,9 @@ impl RigValue {
                 BlendExp => t.blend_exp = v[0],
                 BlendSpace => {}
                 FovScale => t.fov_scale = v[0],
+                PathAt => t.path_at = v[0],
+                PathSpeed => t.path_speed = v[0],
+                Path | PathFollow => {}
             }
         }
     }

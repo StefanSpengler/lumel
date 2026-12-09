@@ -84,6 +84,12 @@ impl Cameras {
             }
             _ => return Err(format!("'{command}' is not about a camera")),
         };
+        if let (CameraValue::Rig(crate::control::command::RigValue::Path), Value::Name(path)) = (prop, &to) {
+            if !path.eq_ignore_ascii_case("none") && !self.setup.paths.iter().any(|p| p.name.eq_ignore_ascii_case(path))
+            {
+                return Err(format!("there is no path called '{path}' in this scene"));
+            }
+        }
         // A newer change of the same property takes over.
         self.moves.ramps.retain(|r| !(r.rig == rig && r.prop == prop));
         let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;

@@ -33,6 +33,8 @@ struct Parser {
     in_track: bool,
     /// A track line had an error: its own lines are skipped, not reported again.
     in_bad_track: bool,
+    /// `point` lines go into the last path.
+    in_path: bool,
 }
 
 /// Lines that only go above the first object.
@@ -111,6 +113,13 @@ impl Parser {
             return Ok(());
         }
         (self.in_track, self.in_bad_track) = (false, false);
+        // A path's points; anything else ends the path.
+        if self.in_path && keyword == "point" {
+            let path = self.scene_file.paths.last_mut().expect("in_path is set by a path line");
+            path.points.push(Placed { line, notes, value: super::PathPoint::read(args)? });
+            return Ok(());
+        }
+        self.in_path = false;
         match keyword.as_str() {
             "lumel" => return Err(bad("syntax", "the 'lumel scene' header can only be the first line", "remove it")),
             "start" => {
@@ -213,6 +222,28 @@ impl Parser {
                 let track = super::SceneFileTrack { name: name.to_string(), line, notes, lines: Vec::new() };
                 self.scene_file.tracks.push(track);
                 (self.in_track, self.in_camera) = (true, false);
+            }
+            // Inside a camera block `path NAME` is the camera's line, so path blocks go above the cameras.
+            "path" if !self.in_camera => {
+                before_objects(&self.scene_file, "path")?;
+                let [name] = args else {
+                    return Err(bad("syntax", "path needs a one-word name", "write it like 'path rail'"));
+                };
+                if name.eq_ignore_ascii_case("none") {
+                    return Err(bad(
+                        "syntax",
+                        "a path can't be called none (path none takes a camera off its path)",
+                        "pick another name",
+                    ));
+                }
+                let path = super::SceneFilePath { name: name.to_string(), line, notes, points: Vec::new() };
+                self.scene_file.paths.push(path);
+                self.in_path = true;
+            }
+            "point" => {
+                let fix =
+                    "put it under a 'path NAME' line above the cameras (in a camera block, path NAME is its path)";
+                return Err(bad("syntax", "'point' must be inside a path", fix));
             }
             "timer" => {
                 before_objects(&self.scene_file, "timer")?;
@@ -423,6 +454,7 @@ fn across(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     found.extend(super::camera::problems(scene_file, &names));
     found.extend(super::views::problems(scene_file));
     found.extend(super::track::problems(scene_file, &names));
+    found.extend(super::path::problems(&scene_file.paths).into_iter().map(|(line, b)| (line, b, true)));
     found.extend(super::bodies::problems(scene_file));
     found.extend(super::rules::problems(scene_file, &names));
     found.extend(super::lights::problems(scene_file));

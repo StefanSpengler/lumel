@@ -1,0 +1,69 @@
+# Cameras on paths, from this file only: a cart sliding across the yard
+# and two cameras riding curves through points.
+# rail: a dolly alongside the yard that stays level with the cart as it
+# slides (path-follow nearest).
+# crane: a crane move round the statue, rising, then banking and coming
+# down (path-follow speed, rolled by its points).
+# A run with expect lines: camera-paths-run.txt.
+lumel scene 1
+start 0 1.601 10 0 -10
+player walk
+
+path side
+  point -12 2.5 7
+  point 0 2 8
+  point 12 2.5 7
+
+path crane
+  point -9 1.5 1
+  point -7 3 -5
+  point -3 6 -3 -6
+  point 2 4.5 -3 -14
+  point 7 2 -8
+
+camera rail
+  mode fixed
+  look-at cart
+  priority 10
+  path side
+  path-follow nearest
+
+camera crane
+  mode fixed
+  look-at statue
+  path crane
+  path-follow speed
+  path-speed 3
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 60 1 60
+  checker 0.55 0.55 0.52 0.42 0.43 0.45 2
+  shadow off
+
+# Slides 16 m along x and back, 2.5 seconds each way.
+object cart
+  shape box
+  at -8 0.4 0
+  size 1.4 0.8 2.2
+  color 0.85 0.45 0.2
+  mover 8 0.4 0 2.5
+
+object post 1
+  shape box
+  at -4 1.5 -4
+  size 0.4 3 0.4
+  color 0.8 0.5 0.45
+
+object post 2
+  shape box
+  at 4 1.5 -4
+  size 0.4 3 0.4
+  color 0.45 0.55 0.8
+
+object statue
+  shape ball
+  at 0 1 -9
+  color 0.85 0.7 0.25
+  shiny 1 40

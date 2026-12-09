@@ -466,6 +466,25 @@ pub(super) fn camera_prop(keyword: &str, args: &[&str]) -> Result<CameraProp, Ba
     })
 }
 
+/// What is wrong with a camera's `path NAME` (or a command's), if anything:
+/// no path block of that name (with the nearest one's name to try).
+pub(super) fn path_problem(scene_file: &super::SceneFile, name: &str) -> Option<Bad> {
+    let names: Vec<&str> = scene_file.paths.iter().map(|p| p.name.as_str()).collect();
+    if name.eq_ignore_ascii_case("none") || names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        return None;
+    }
+    let what = format!("there is no path called '{name}' in this file");
+    let near = names
+        .iter()
+        .filter(|n| crate::control::object_value::edits(n, name) <= 2)
+        .min_by_key(|n| crate::control::object_value::edits(n, name));
+    let fix = match near {
+        Some(n) => format!("did you mean {n}? (a path block above the cameras: path NAME, then point lines)"),
+        None => "add a path block above the cameras: path NAME, then point X Y Z lines".to_string(),
+    };
+    Some(bad("missing_path", what, fix))
+}
+
 /// The checks across cameras and objects: names, modes, what each camera
 /// and trigger names, lines a mode doesn't use. (line, problem, error).
 pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> Vec<(usize, Bad, bool)> {
@@ -491,17 +510,19 @@ pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> V
         };
         // A fixed camera with a target and no at line rides on it (offset, turn-with) and may
         // look where it faces; with an at line it stands there and the target does nothing.
-        let rides = mode == CameraMode::Fixed && has("target") && !has("at");
-        if mode == CameraMode::Fixed && !rides && (!has("at") || !(has("look") || has("look-at"))) {
-            let what = format!("fixed camera '{}' needs an at line and a look or look-at line", c.name);
-            let fix = "add 'at X Y Z' and 'look X Y Z' (or 'look-at NAME'), or 'target NAME' to ride on an object";
+        let rides = mode == CameraMode::Fixed && has("target") && !has("at") && !has("path");
+        let placed = has("at") || has("path");
+        if mode == CameraMode::Fixed && !rides && (!placed || !(has("look") || has("look-at"))) {
+            let what = format!("fixed camera '{}' needs an at (or path) line and a look or look-at line", c.name);
+            let fix = "add 'at X Y Z' (or 'path NAME') and 'look X Y Z' (or 'look-at NAME'), or 'target NAME' to ride \
+                       on an object";
             found.push((c.line, bad("syntax", what, fix), true));
         }
         if let Some(p) =
             c.properties.iter().find(|p| mode == CameraMode::Fixed && !rides && p.value.keyword() == "target")
         {
-            let what = format!("a fixed camera with an at line doesn't use its target line ('{}')", c.name);
-            let fix = "drop the target line, or the at line to ride on the target";
+            let what = format!("a fixed camera with an at or path line doesn't use its target line ('{}')", c.name);
+            let fix = "drop the target line, or the at (or path) line to ride on the target";
             found.push((p.line, bad("unused_camera_line", what, fix), false));
         }
         let film = |f: FilmValue| {
@@ -519,6 +540,11 @@ pub(super) fn problems(scene_file: &super::SceneFile, names: &super::Names) -> V
             found.push((line, bad("out_of_range", what, "make exposure-min at most exposure-max"), true));
         }
         for p in &c.properties {
+            if let CameraProp::Rig(RigValue::Path, Value::Name(name)) = &p.value {
+                if let Some(problem) = path_problem(scene_file, name) {
+                    found.push((p.line, problem, true));
+                }
+            }
             if let Some(name) = p.value.names().filter(|name| !names.knows(scene_file, name)) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                 found.push((p.line, bad("missing_object", what, "write the name of an object in this file"), true));
@@ -609,6 +635,9 @@ pub(super) fn command_problems(
             let what = format!("{command} names '{name}', but no object in this file has that name");
             found.push((bad("missing_object", what, "write the name of an object in this file"), true));
         }
+    }
+    if let Command::Set { prop: CameraValue::Rig(RigValue::Path), value: Value::Name(name), .. } = command {
+        found.extend(path_problem(scene_file, name).map(|b| (b, true)));
     }
     if let Command::Set { prop: CameraValue::Hide, value: Value::Name(names), .. } = command {
         let layers = scene_file.layer_names();

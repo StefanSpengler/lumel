@@ -150,6 +150,8 @@
 //! - `camera-motion.scene`: the camera building blocks on a fast cart
 //!   (per-axis smoothing, lead, lag-max, rotation lag, and the blocks each
 //!   round adds); `camera-motion-run.txt` sets and expects them (pinned).
+//! - `camera-paths.scene`: cameras riding paths (a rail level with a cart,
+//!   a rolling crane move); `camera-paths-run.txt` (pinned).
 //! - `scripts/`: example game rules (`door`, `coins`, `circler.script`) that
 //!   `check` passes (`tests/script_cli.rs`) and that run in the fake world
 //!   (`script` tests).
