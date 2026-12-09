@@ -2,6 +2,7 @@
 # checking the day track and the lamps the script turns by the sun.
 # Try: lumel play scenes/showcase-run.txt --film film.png
 scene showcase.scene
+mode walk
 wait 1
 expect scene sun-angle -255 14 0.1
 expect object lamp left shine off

@@ -9,7 +9,7 @@
 # the courtyard through the night, and go out at dawn.
 # Textures: showcase/CREDITS.txt. The run: showcase-run.txt.
 lumel scene 1
-start 1.2 1.55 6.6 look 0 1.25 -3
+start 1.2 1.6 6.6 look 0 1.3 -3
 sun-angle -255 14
 sun-color 1 0.72 0.5
 sun-brightness 1.25
