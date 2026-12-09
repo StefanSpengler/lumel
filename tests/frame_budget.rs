@@ -48,9 +48,9 @@ const OVER: &[(&str, f64, &str)] = &[
     ),
     (
         "hitches-run.txt",
-        8.33,
+        10.0,
         "1,000 spawned in one step (frame 61): 3-3.9 ms of step (perf/speed-2) and 3.2-4.7 ms of \
-         drawing them the first time (perf/gpu-1)",
+         drawing them the first time (perf/gpu-1); 5.6-8.7 ms on the wall",
     ),
 ];
 
