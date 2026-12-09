@@ -492,6 +492,12 @@ impl crate::gpu12::WindowCard for VulkanRenderer {
         let rays = if self.traced { ", ray shadows" } else { "" };
         format!("GPU {} | Vulkan{rays}", self.adapter())
     }
+    unsafe fn attach_window(&mut self, hwnd: *mut std::ffi::c_void) -> Result<(), String> {
+        unsafe { VulkanRenderer::attach_window(self, hwnd) }
+    }
+    fn release_window(&mut self) -> Result<(), String> {
+        VulkanRenderer::release_window(self)
+    }
 }
 
 impl crate::gpu12::Card for VulkanRenderer {

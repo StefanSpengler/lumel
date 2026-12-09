@@ -200,6 +200,47 @@ fn a_window_with_no_height_skips_frames_and_shows_again_when_it_grows() {
 }
 
 #[test]
+fn a_window_switches_from_direct3d_11_to_vulkan_and_back() {
+    use crate::card_switch::{switch, Kind, Opener};
+    use crate::gpu12::WindowCard;
+    use crate::render::{Pane, View};
+    let _apart = apart(false);
+    if super::pictures::open(super::pictures::settings(View::Lit)).is_none() {
+        return;
+    }
+    let window = super::swapchain::Window::hidden(320, 180).unwrap();
+    let world = crate::demo::World::Demo;
+    let scene = world.build(None);
+    let panes = [Pane::full(world.default_camera())];
+    let frames = |card: &mut Box<dyn WindowCard>| {
+        for _ in 0..3 {
+            card.wait_for_window();
+            card.render_panes(&scene, &panes, 1.0).unwrap();
+            card.present(false).unwrap();
+        }
+    };
+    let open = Opener::default();
+    let settings = super::pictures::settings(View::Lit);
+    // SAFETY: the window outlives every renderer here (dropped after them, below).
+    let mut card = unsafe { open.for_window(Kind::D3d11, window.hwnd, (320, 180), settings) }.unwrap();
+    frames(&mut card);
+    unsafe { switch(&mut card, window.hwnd, Kind::Vulkan, &open) }.unwrap();
+    assert!(card.label().contains("Vulkan"), "{}", card.label());
+    let shown = card.present_count();
+    frames(&mut card);
+    assert_eq!(card.present_count().zip(shown).map(|(a, b)| a - b), Some(3), "all 3 frames shown");
+    // The switched-to renderer draws as a fresh one does.
+    let mut fresh = open.headless(Kind::Vulkan, (320, 180), settings).unwrap();
+    fresh.render_panes(&scene, &panes, 1.0).unwrap();
+    assert!(card.pixels().unwrap() == fresh.pixels().unwrap(), "the same pixels as a fresh Vulkan");
+    drop(fresh);
+    unsafe { switch(&mut card, window.hwnd, Kind::D3d11, &open) }.unwrap();
+    assert!(!card.label().contains("Vulkan"), "{}", card.label());
+    frames(&mut card);
+    card.finish().unwrap();
+}
+
+#[test]
 fn frames_in_flight_keep_the_card_busy_without_waiting_each_frame() {
     let _apart = apart(false);
     let Some(mut gpu) = open() else { return };

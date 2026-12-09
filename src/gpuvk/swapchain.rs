@@ -296,9 +296,27 @@ impl VulkanRenderer {
         settings: crate::render::RenderSettings,
     ) -> Result<Self, String> {
         let mut r = VulkanRenderer::headless(width.max(1), height.max(1), settings)?;
-        let instance = GetModuleHandleW(std::ptr::null());
-        r.window = Some(Swapchain::new(&mut r.gpu, (instance, hwnd))?);
+        unsafe { r.attach_window(hwnd)? };
         Ok(r)
+    }
+
+    /// Draws into window `hwnd` from now on (`card_switch`), letting go of any window first.
+    ///
+    /// # Safety
+    /// `hwnd` must stay open until [`VulkanRenderer::release_window`] or the renderer drops.
+    pub unsafe fn attach_window(&mut self, hwnd: Hwnd) -> Result<(), String> {
+        self.release_window()?;
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        self.window = Some(Swapchain::new(&mut self.gpu, (instance, hwnd))?);
+        Ok(())
+    }
+
+    /// Lets go of the window's swap chain and surface at once, the card done with them.
+    pub fn release_window(&mut self) -> Result<(), String> {
+        if let Some(chain) = self.window.take() {
+            chain.release(&mut self.gpu); // waits for the device first
+        }
+        Ok(())
     }
 
     /// Waits until the card is at most one frame behind, so input is read as late as possible.

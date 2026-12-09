@@ -17,7 +17,7 @@ use super::bind::KEY_WORDS;
 use super::scene_value::{info, word_info, Info, SWITCH};
 
 /// The renderers `renderer` names, in `card_switch::Kind` order (a new backend adds its word here).
-pub const RENDERERS: [&str; 2] = ["d3d11", "d3d12"];
+pub const RENDERERS: [&str; 3] = ["d3d11", "d3d12", "vulkan"];
 
 /// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the player's.
 pub(super) const ROWS: [Info; 16] = [
@@ -39,11 +39,11 @@ pub(super) const ROWS: [Info; 16] = [
     word_info(
         "renderer",
         &RENDERERS,
-        "renderer d3d11|d3d12",
-        "which graphics card renderer draws the window: d3d11 (Direct3D 11) or d3d12 (Direct3D 12); changed \
-         while the game runs, the window switches with no restart and the world runs on untouched; if the new \
-         one can't start, the old one keeps drawing and this goes back to it (default d3d11; --d3d12 and --cpu \
-         on the command line win)",
+        "renderer d3d11|d3d12|vulkan",
+        "which graphics card renderer draws the window: d3d11 (Direct3D 11), d3d12 (Direct3D 12) or vulkan; \
+         changed while the game runs, the window switches with no restart and the world runs on untouched; if \
+         the new one can't start, the old one keeps drawing and this goes back to it (default d3d11; --d3d12, \
+         --vulkan and --cpu on the command line win)",
     ),
     word_info("key-forward", &KEY_WORDS, "key-forward KEY|none", "the button that walks forward (default w)"),
     word_info("key-back", &KEY_WORDS, "key-back KEY|none", "the button that walks back (default s)"),

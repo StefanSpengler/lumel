@@ -1,6 +1,6 @@
 //! Which graphics card renderer draws a window, and switching it while the
 //! game runs, with no restart. The scene property `renderer` (`d3d11`,
-//! `d3d12`; scene lines, `set scene`, scripts, binds) names it; the window
+//! `d3d12`, `vulkan`; scene lines, `set scene`, scripts, binds) names it; the window
 //! (`src/window.rs`) calls [`switch`] when it changes. The game world never
 //! sees a switch: objects, scripts, physics, the player and the clock live
 //! outside the renderer, and every mesh, image and table on the card is sent
@@ -15,7 +15,7 @@
 //! unless flushed: `GpuRenderer::release_window`), and the new one makes its
 //! own. If that fails, the old one takes the window back.
 //!
-//! # How to add a renderer (Vulkan)
+//! # How to add a renderer (as Vulkan was)
 //!
 //! A word in `control::options_value::RENDERERS`, a [`Kind`] in the same
 //! place, its arm in [`Opener::headless`], and `WindowCard` for its renderer
@@ -33,10 +33,11 @@ use std::ffi::c_void;
 pub enum Kind {
     D3d11,
     D3d12,
+    Vulkan,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::D3d11, Kind::D3d12];
+    pub const ALL: [Kind; 3] = [Kind::D3d11, Kind::D3d12, Kind::Vulkan];
 
     /// Its word in the `renderer` property.
     pub fn name(self) -> &'static str {
@@ -64,7 +65,7 @@ pub struct Opener {
     pub software: bool,
     /// `LUMEL_GPU_DEBUG`: Direct3D 11's debug layer.
     pub debug: bool,
-    /// `--ray-shadows`: Direct3D 12 traces the sun's shadow whatever the scene says.
+    /// `--ray-shadows`: Direct3D 12 and Vulkan trace the sun's shadow whatever the scene says.
     pub ray_shadows: bool,
     /// Opening this renderer fails at this stage, to try the fallback:
     /// `LUMEL_RENDERER_FAIL=d3d12` (or `d3d12-window`) in the window ([`Opener::fail_from_env`]).
@@ -104,6 +105,13 @@ impl Opener {
             }
             Kind::D3d12 => {
                 let mut gpu = D3d12Renderer::headless(size.0, size.1, settings, self.software)?;
+                if self.ray_shadows {
+                    gpu.set_ray_traced_shadows(true)?;
+                }
+                Box::new(gpu)
+            }
+            Kind::Vulkan => {
+                let mut gpu = crate::gpuvk::VulkanRenderer::headless(size.0, size.1, settings)?;
                 if self.ray_shadows {
                     gpu.set_ray_traced_shadows(true)?;
                 }
