@@ -131,7 +131,7 @@ impl FogVolume {
         let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
         out[0] = [0.0, 0.0, 0.0, 1.0];
         let n = self.samples as f32;
-        for k in 1..=self.slices {
+        for (k, texel) in out.iter_mut().enumerate().skip(1) {
             let (z0, z1) = (slice_depth(k - 1, self.slices, self.far), slice_depth(k, self.slices, self.far));
             let dz = (z1 - z0) / n;
             let h = dz * len;
@@ -148,7 +148,7 @@ impl FogVolume {
             }
             light += seg * tint * through;
             through *= (-depth).exp();
-            out[k] = [light.x, light.y, light.z, through];
+            *texel = [light.x, light.y, light.z, through];
         }
     }
 
