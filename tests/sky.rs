@@ -62,6 +62,26 @@ fn the_card_draws_the_physical_sky_as_the_cpu_does_at_every_sun_height() {
 }
 
 #[test]
+fn the_card_follows_a_change_of_air_as_the_cpu_does() {
+    // The same card draws Earth's air first, so the new air's tables must be uploaded again.
+    let mut gpu = open(false);
+    pictures(&scene(-40.0, 8.0), &mut gpu);
+    let mut thin = scene(-40.0, 8.0);
+    let a = &mut thin.env.atmosphere;
+    a.rayleigh = a.rayleigh * 3.0;
+    a.mie_g = 0.5;
+    a.ozone = Vec3::ZERO;
+    a.height = 60.0;
+    a.ground_albedo = Vec3::splat(0.6);
+    let (cpu, card) = pictures(&thin, &mut gpu);
+    let d = compare(&cpu, &card, W, 3);
+    assert!(d.different as f64 / ((W * H) as f64) <= 0.005 && d.mean <= 0.5, "{} differ, mean {}", d.different, d.mean);
+    // And it does draw something else than Earth's air.
+    let (_, earth) = pictures(&scene(-40.0, 8.0), &mut gpu);
+    assert!(compare(&earth, &card, W, 3).different > W * H / 10);
+}
+
+#[test]
 fn warp_draws_it_too() {
     let mut gpu = open(true);
     let (cpu, card) = pictures(&scene(-40.0, 3.0), &mut gpu);
