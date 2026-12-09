@@ -117,3 +117,38 @@ fn depth_of_field_blurs_vulkans_picture_and_the_card_trait_says_it_draws_it() {
     let d = compare(&blurred, &vk.pixels().unwrap(), 320, 3);
     assert!(d.different > 1000, "only {} pixels differ", d.different);
 }
+
+/// Two temporal panes, then one: the pane that is gone gives its two history targets back, on
+/// both APIs (`taa.rs` trims them as the pane count shrinks).
+#[test]
+fn the_histories_of_panes_that_are_gone_are_released() {
+    use crate::camera::Viewport;
+    use crate::render::Pane;
+    let _apart = super::tests::apart(true);
+    let scene = World::Demo.build(None);
+    let Some((mut vk, mut d12)) = pair(settings(View::Lit), (320, 180)) else { return };
+    let half = |x| Viewport { x, y: 0.0, width: 0.5, height: 1.0 };
+    let two = [
+        Pane { viewport: half(0.0), ..Pane::full(temporal(0.0)) },
+        Pane { viewport: half(0.5), ..Pane::full(temporal(0.1)) },
+    ];
+    let one = [Pane::full(temporal(0.0))];
+    for _ in 0..3 {
+        vk.render_panes(&scene, &two, TIME).unwrap();
+        d12.render_panes(&scene, &two, TIME).unwrap();
+    }
+    vk.finish().unwrap();
+    d12.finish().unwrap();
+    assert_eq!(vk.taa_frames(1), 3, "the second pane has a history");
+    let (vk_two, d12_two) = (vk.usage().resources, d12.usage().resources);
+    for _ in 0..3 {
+        vk.render_panes(&scene, &one, TIME).unwrap();
+        d12.render_panes(&scene, &one, TIME).unwrap();
+    }
+    vk.finish().unwrap();
+    d12.finish().unwrap();
+    assert_eq!(vk.usage().resources, vk_two - 2, "Vulkan keeps the gone pane's two history targets");
+    assert_eq!(d12.usage().resources, d12_two - 2, "Direct3D 12 keeps the gone pane's two history targets");
+    assert_eq!(vk.taa_frames(1), 0, "the gone pane's history is gone too");
+    assert_eq!(vk.debug_messages(), Vec::<String>::new());
+}

@@ -53,6 +53,7 @@ impl D3d12Renderer {
         if another_scene {
             self.instances = Instances::default();
         }
+        self.trim_taa(panes.len());
         self.taa.iter_mut().for_each(|p| p.begin_frame(another_scene));
         let traced = self.traces(scene);
         if traced {

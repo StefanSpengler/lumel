@@ -32,6 +32,21 @@ impl PaneTaa {
 }
 
 impl D3d12Renderer {
+    /// Lets go of the histories of panes past the first `panes`: a pane that is gone keeps
+    /// no targets (their views go back, the textures are retired with the frame's fence).
+    pub(super) fn trim_taa(&mut self, panes: usize) {
+        while self.taa.len() > panes {
+            let Some(mut gone) = self.taa.pop() else { break };
+            if let Some((old, _)) = gone.targets.take() {
+                for t in old {
+                    self.descriptors.rtvs.give(t.draw);
+                    self.descriptors.views.give(t.read);
+                    self.states.remove(t.id, &mut self.frames);
+                }
+            }
+        }
+    }
+
     /// Frames blended into pane `index`'s history since it last started again (0 without one).
     pub fn taa_frames(&self, index: usize) -> u64 {
         self.taa.get(index).map_or(0, |p| p.history.frames())

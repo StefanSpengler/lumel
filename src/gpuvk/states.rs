@@ -66,6 +66,13 @@ fn writes(usage: Use) -> bool {
     matches!(usage, Use::ColorTarget | Use::DepthWrite | Use::Storage | Use::CopyTarget | Use::AccelStructure)
 }
 
+/// Whether going from `before` to `usage` needs a barrier: not for a read after a read. A
+/// write after a write does, attachments too: two rendering instances writing one target
+/// are ordered only by a dependency (the same layout, write then read or write).
+fn needs_barrier(before: Option<Use>, usage: Use) -> bool {
+    !(before == Some(usage) && !writes(usage))
+}
+
 #[derive(Default)]
 pub struct States {
     items: Vec<Option<Item>>,
@@ -160,8 +167,7 @@ impl States {
             };
             let to = access_of(usage, depth);
             let before = item.usage;
-            if before == Some(usage) && (!writes(usage) || matches!(usage, Use::ColorTarget | Use::DepthWrite)) {
-                // Read again, or drawn into again (an attachment keeps its own order): no wait.
+            if !needs_barrier(before, usage) {
                 continue;
             }
             item.usage = Some(usage);
@@ -198,6 +204,26 @@ impl States {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_drawn_into_twice_in_a_row_gets_a_barrier_and_a_read_twice_does_not() {
+        use Use::*;
+        for u in [ColorTarget, DepthWrite, Storage] {
+            assert!(needs_barrier(Some(u), u), "{u:?} twice");
+            let (stage, access, layout) = access_of(u, u == DepthWrite);
+            assert!(
+                stage != 0
+                    && access
+                        & (ACCESS2_COLOR_ATTACHMENT_WRITE | ACCESS2_DEPTH_ATTACHMENT_WRITE | ACCESS2_SHADER_WRITE)
+                        != 0
+            );
+            assert_eq!(layout, access_of(u, u == DepthWrite).2);
+        }
+        let (_, access, _) = access_of(ColorTarget, false);
+        assert!(access & ACCESS2_COLOR_ATTACHMENT_READ != 0, "blending reads what an earlier instance wrote");
+        assert!(!needs_barrier(Some(ShaderRead), ShaderRead));
+        assert!(needs_barrier(None, ColorTarget));
+    }
 
     #[test]
     fn every_use_maps_to_a_stage_and_writes_have_write_access() {

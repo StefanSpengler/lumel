@@ -142,7 +142,15 @@ impl D3d12Renderer {
                 let made = Typed::new(&self.device, (&mut self.states, &mut self.descriptors), shape, STATE_COPY_DEST);
                 let fresh = made.inspect_err(|_| cuts.plan = CutPlan::default())?;
                 let bytes = super::as_bytes(&data);
-                let staging = upload_buffer(&self.device, bytes).inspect_err(|_| cuts.plan = CutPlan::default())?;
+                let staging = match upload_buffer(&self.device, bytes) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        // The plan retries next frame: hand back what this try made.
+                        cuts.plan = CutPlan::default();
+                        fresh.release(&mut self.states, &mut self.descriptors, &mut self.frames);
+                        return Err(e);
+                    }
+                };
                 self.frames.list.copy_buffer(self.states.get(fresh.id), 0, &staging, 0, bytes.len() as u64);
                 self.frames.retire(staging.0);
                 cuts.buffer = Some(fresh);

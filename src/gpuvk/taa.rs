@@ -44,6 +44,16 @@ impl PaneTaa {
 }
 
 impl VulkanRenderer {
+    /// Lets go of the histories of panes past the first `panes`: a pane that is gone keeps
+    /// no targets (they are retired, destroyed once the card is past this frame).
+    pub(super) fn trim_taa(&mut self, panes: usize) {
+        while self.taa.len() > panes {
+            if let Some(mut gone) = self.taa.pop() {
+                gone.release(&mut self.states, &mut self.gpu);
+            }
+        }
+    }
+
     /// Frames blended into pane `index`'s history since it last started again (0 without one).
     pub fn taa_frames(&self, index: usize) -> u64 {
         self.taa.get(index).map_or(0, |p| p.history.frames())
