@@ -196,9 +196,11 @@ struct Images<'a> {
     samplers: &'a [Json],
     data: &'a Data<'a>,
     dir: Option<&'a Path>,
-    /// Keyed by the image (or by the texture when it has no image) and the kind.
-    used: Vec<((Result<usize, usize>, Kind), ModelImage)>,
+    used: Vec<(ImageKey, ModelImage)>,
 }
+
+/// An image used (or the texture, when it has no image) and the kind it is decoded as.
+type ImageKey = (Result<usize, usize>, Kind);
 
 impl Images<'_> {
     /// A texture reference (`textureInfo`, §5.88, at `ip`): its image as

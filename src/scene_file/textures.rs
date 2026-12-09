@@ -98,7 +98,7 @@ impl SceneFileTextures {
     /// can't be read right now.
     pub fn load_keeping(scene_file: &SceneFile, dir: &Path, old: &SceneFileTextures) -> SceneFileTextures {
         // Sorted by path, then kind: a scene of color images only keeps its old order.
-        let mut paths: Vec<(&str, Kind)> = scene_file.objects.iter().flat_map(|o| images_of(o)).collect();
+        let mut paths: Vec<(&str, Kind)> = scene_file.objects.iter().flat_map(images_of).collect();
         paths.sort_unstable();
         paths.dedup();
         let mut images: Vec<SceneFileImage> = paths

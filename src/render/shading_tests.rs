@@ -163,7 +163,7 @@ fn metals_are_never_black_and_take_their_color_from_what_they_reflect() {
     let blue = Environment { fog_density: 0.0, ..Default::default() };
     // A gray sky all round, so what the metal adds is its own color.
     let g = Vec3::splat(0.5);
-    let gray = Environment { zenith: g, horizon: g, ground_bounce: g, ..blue.clone() };
+    let gray = Environment { zenith: g, horizon: g, ground_bounce: g, ..blue };
     let gold = Vec3::new(1.0, 0.71, 0.29);
     for env in [blue, gray] {
         let sky = sky_of(&env);

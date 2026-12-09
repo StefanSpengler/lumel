@@ -169,6 +169,8 @@ impl Dfg {
     /// `(A, B)` at `n·v` and perceptual roughness `r` (each 0 to 1),
     /// bilinear between the four cells around it. `shaders.hlsl`'s
     /// `dfg_lookup` does the same operations in the same order.
+    // max then min, not clamp: NaN becomes 0 as `saturate` does on the card.
+    #[allow(clippy::manual_clamp)]
     pub fn lookup(&self, nov: f32, r: f32) -> (f32, f32) {
         let last = (DFG_SIZE - 1) as f32;
         let fx = nov.max(0.0).min(1.0) * last;

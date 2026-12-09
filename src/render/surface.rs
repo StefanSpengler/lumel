@@ -62,7 +62,7 @@ impl LocalFrame {
     }
 
     /// A direction in the object's axes back in the world ([`LocalFrame::direction`] undone).
-    pub fn to_world(&self, d: Vec3) -> Vec3 {
+    pub fn world_direction(&self, d: Vec3) -> Vec3 {
         self.rows[0] * d.x + self.rows[1] * d.y + self.rows[2] * d.z
     }
 }
@@ -236,7 +236,7 @@ fn bent_normal(s: &Surface, t: &Texture, tile: [f32; 2], scale: f32, p: At, lane
         local += (Vec3::new(s * m.x, 0.0, 0.0) + Vec3::new(0.0, m.y, 0.0) + Vec3::new(0.0, 0.0, s * m.z)) * w.z;
         length += l * w.z;
     }
-    let world = s.frame.to_world(local);
+    let world = s.frame.world_direction(local);
     let len = world.length();
     (if len > 0.0 { world * (1.0 / len) } else { geo }, length)
 }
