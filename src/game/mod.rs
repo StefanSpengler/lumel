@@ -218,6 +218,9 @@ mod tests;
 mod tracks;
 mod tweens;
 pub mod view;
+mod walk_ahead;
+#[cfg(test)]
+mod walk_ahead_tests;
 #[cfg(test)]
 mod walker_tests;
 mod walkers;
@@ -428,10 +431,12 @@ impl Thing {
 
     /// Its solid shape at `time`, if it is solid and in the world.
     fn shape(&self, time: f32) -> Option<Shape> {
-        let (Some(as_), Some(local), Some(object), false) = (self.solid, self.local_box, &self.object, self.template)
-        else {
-            return None;
-        };
+        self.shape_with(self.object.as_ref()?, time)
+    }
+
+    /// [`Thing::shape`] if its object were `object`.
+    fn shape_with(&self, object: &Object, time: f32) -> Option<Shape> {
+        let (Some(as_), Some(local), false) = (self.solid, self.local_box, self.template) else { return None };
         Some(Shape::of(object, local, as_, time))
     }
 

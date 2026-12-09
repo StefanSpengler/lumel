@@ -93,6 +93,11 @@ impl Solids {
         }
     }
 
+    /// The box last [added](Solids::add) for `slot`, if any.
+    pub fn added(&self, slot: u32) -> Option<Aabb> {
+        self.extra.binary_search_by_key(&slot, |(s, _)| *s).ok().map(|i| self.extra[i].1)
+    }
+
     /// The same solids, but every query tests all of them: the slowdown the
     /// step-time test plants to show it would notice a broken tree.
     pub fn testing_every_one(mut self) -> Solids {

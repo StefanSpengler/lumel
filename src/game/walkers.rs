@@ -21,6 +21,7 @@
 //! fall limit stays there. A world without walker lines has none of this
 //! (`Game::walkers` is `None`).
 
+use super::walk_ahead::{Ahead, Moved, Start};
 use super::{Game, ObjectId};
 use crate::collision::{Carry, Filter, Ground, Obb, Shape, Solids};
 use crate::control::walk_body::{WalkBody, WalkerPart};
@@ -41,6 +42,13 @@ pub(super) struct Walkers {
     last: Option<f32>,
     /// The walking player's box in this step, if it walks.
     player: Option<Shape>,
+    /// The walkers that moved so far in this step (`walk_ahead.rs`).
+    moved: Moved,
+    /// Work steps out ahead on every core (off: one by one only, for the tests that compare).
+    pub(super) ahead: bool,
+    /// Steps worked out ahead and kept, and worked out again one by one, so far.
+    pub(super) kept: u64,
+    pub(super) redone: u64,
 }
 
 /// A walker's values as the property table reads them.
@@ -110,7 +118,7 @@ fn player_box(player: &Player) -> Shape {
 }
 
 /// Puts `o` on a one-step slide from `from` (at time `since`) to `to` (at `now`).
-fn place(o: &mut Object, from: Vec3, to: Vec3, since: f32, now: f32) {
+pub(super) fn place(o: &mut Object, from: Vec3, to: Vec3, since: f32, now: f32) {
     o.position = from;
     let seconds = (now - since).max(f32::MIN_POSITIVE);
     let slide = Slide { to, seconds, repeat: false, done: 0.0, since: Some(since), turn: None };
@@ -120,13 +128,20 @@ fn place(o: &mut Object, from: Vec3, to: Vec3, since: f32, now: f32) {
     }
 }
 
+/// Fewer walkers than this step one by one only; more are worked out ahead on every core.
+const AHEAD_FROM: usize = 64;
+/// Walkers a task works out ahead.
+const AHEAD_CHUNK: usize = 32;
+
 impl Game {
     /// Gives the world its walker kinds and a body to every walker in it.
     pub(super) fn start_walkers(&mut self, kinds: Vec<WalkerPart>) {
         if kinds.is_empty() {
             return;
         }
-        self.walkers = Some(Box::new(Walkers { kinds, list: Vec::new(), last: None, player: None }));
+        let moved = Moved::default();
+        let w = Walkers { kinds, list: Vec::new(), last: None, player: None, moved, ahead: true, kept: 0, redone: 0 };
+        self.walkers = Some(Box::new(w));
         for slot in 0..self.slots.len() as u32 {
             self.walker_spawned(slot);
         }
@@ -211,25 +226,71 @@ impl Game {
         if let Some(b) = w.player {
             self.solids.add(PLAYER_SLOT, b.bounds());
         }
+        let mut ahead = self.walk_ahead(&w, (since, time));
+        w.moved.clear();
         for i in 0..w.list.len() {
             let (slot, mut body) = w.list[i];
             let Some(t) = self.slots[slot as usize].thing.as_ref() else { continue };
             let (Some(o), Some(part)) = (t.object.as_ref(), w.kinds.get(t.walker as usize - 1)) else { continue };
-            let centre = o.position_at(time);
-            let others = Others { game: self, me: slot, player: w.player, filter: t.filter() };
-            let (to, _) = body.step(part, centre, &others, (since, time));
-            w.list[i].1 = body;
-            let o = self.slots[slot as usize].thing.as_mut().and_then(|t| t.object.as_mut()).expect("checked above");
-            place(o, centre, to, since, time);
+            // Worked out ahead, kept if nothing it could meet moved before it (`walk_ahead.rs`).
+            let guess = ahead.get_mut(i).and_then(Option::take).filter(|a| w.moved.keeps(&a.reach, a.on));
+            let (before, after) = match guess {
+                Some(a) => {
+                    w.kept += 1;
+                    w.list[i].1 = a.body;
+                    let t = self.slots[slot as usize].thing.as_mut().expect("checked above");
+                    place(t.object.as_mut().expect("checked above"), a.centre, a.to, since, time);
+                    (a.before, a.after)
+                }
+                None => {
+                    w.redone += u64::from(!ahead.is_empty());
+                    let centre = o.position_at(time);
+                    let before = t.shape(time);
+                    let others = Others { game: self, me: slot, player: w.player, filter: t.filter() };
+                    let (to, _) = body.step(part, centre, &others, (since, time));
+                    w.list[i].1 = body;
+                    let t = self.slots[slot as usize].thing.as_mut().expect("checked above");
+                    place(t.object.as_mut().expect("checked above"), centre, to, since, time);
+                    (before, self.slots[slot as usize].thing.as_ref().and_then(|t| t.shape(time)))
+                }
+            };
             self.shift(slot);
             self.refresh(slot);
             self.query_changed(slot);
-            if let Some(shape) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.shape(time)) {
+            let was = self.solids.added(slot);
+            if let Some(shape) = after {
                 self.solids.add(slot, shape.bounds());
+            }
+            // Its shape moved, or only the box it is found by (a later step
+            // finds it by that box, which the guesses ahead didn't know).
+            let found = self.solids.added(slot);
+            if before != after || was != found {
+                let shapes = [before, after].into_iter().flatten().map(|s| s.bounds());
+                w.moved.add(slot, shapes.chain([was, found].into_iter().flatten()));
             }
         }
         w.last = Some(time);
         self.walkers = Some(w);
+    }
+
+    /// Every walker's step worked out on every core from the step's start
+    /// (`walk_ahead.rs`), by place in the list; none for a few walkers.
+    fn walk_ahead(&self, w: &Walkers, times: (f32, f32)) -> Vec<Option<Ahead>> {
+        let threads = crate::render::parallel::default_threads();
+        if w.list.len() < AHEAD_FROM || threads < 2 || !w.ahead {
+            return Vec::new();
+        }
+        let start = Start {
+            slots: &self.slots,
+            solids: &self.solids,
+            physics: self.physics.as_deref(),
+            player: w.player,
+            kinds: &w.kinds,
+            times,
+        };
+        let chunks: Vec<&[(u32, WalkBody)]> = w.list.chunks(AHEAD_CHUNK).collect();
+        let work = |c: &[(u32, WalkBody)]| c.iter().map(|&(slot, body)| start.step(slot, body)).collect::<Vec<_>>();
+        crate::render::parallel::run_each(chunks, threads, work).into_iter().flatten().collect()
     }
 
     /// Every walker now, by slot: its ID, its object's centre and its body (for checks and traces).

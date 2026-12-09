@@ -35,6 +35,30 @@ pub(super) struct Bodies {
     movers: Vec<u32>,
 }
 
+/// [`Game::carry_on`] from the parts it reads (so a walker's step can ask it on any thread).
+pub(super) fn carry_in(
+    slots: &[super::Slot],
+    physics: Option<&Bodies>,
+    slot: u32,
+    point: Vec3,
+    from: f32,
+    to: f32,
+) -> Carry {
+    let Some(object) = slots.get(slot as usize).and_then(|s| s.thing.as_ref()?.object.as_ref()) else {
+        return Carry::default();
+    };
+    match physics {
+        Some(b) if b.world.is_body(slot) => match (&object.slide, b.moved.binary_search(&slot)) {
+            (Some(s), Ok(_)) => {
+                let since = s.since.unwrap_or(0.0);
+                carry(object, point, since, since + s.seconds)
+            }
+            _ => Carry::default(),
+        },
+        _ => carry(object, point, from, to),
+    }
+}
+
 /// Two objects that started touching in the last step (see [`Game::hits`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
@@ -287,19 +311,7 @@ impl Game {
     /// How the object in `slot` carries `point` from `from` to `to`: a body
     /// by its last step's move (nothing if it didn't move), anything else by its spin and slide.
     pub(super) fn carry_on(&self, slot: u32, point: Vec3, from: f32, to: f32) -> Carry {
-        let Some(object) = self.slots.get(slot as usize).and_then(|s| s.thing.as_ref()?.object.as_ref()) else {
-            return Carry::default();
-        };
-        match &self.physics {
-            Some(b) if b.world.is_body(slot) => match (&object.slide, b.moved.binary_search(&slot)) {
-                (Some(s), Ok(_)) => {
-                    let since = s.since.unwrap_or(0.0);
-                    carry(object, point, since, since + s.seconds)
-                }
-                _ => Carry::default(),
-            },
-            _ => carry(object, point, from, to),
-        }
+        carry_in(&self.slots, self.physics.as_deref(), slot, point, from, to)
     }
 
     /// The contacts that started pushing in the last step, sorted by (lower
