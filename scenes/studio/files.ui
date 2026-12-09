@@ -186,6 +186,25 @@ screen pane_files
       scrollbar 0.937 0.937 0.937 0.2
       padding 0 16 16 16
       gap 12
+      # Opening a scene with unsaved edits says so here, where the double-click was.
+      panel pane_files/body/main/notice
+        layout row
+        height 32
+        padding 0 12
+        gap 8
+        align center
+        radius 8
+        color 0.141 0.141 0.141
+        hidden {files_notice_on} = 0
+        image pane_files/body/main/notice/warn
+          use icon-warning
+          file icons/warning.svg
+        text pane_files/body/main/notice/says
+          use body
+          width 1
+          grow 1
+          ellipsis on
+          label "{files_notice}"
       panel pane_files/body/main/tiles
         layout wrap
         gap 8

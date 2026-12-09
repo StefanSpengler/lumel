@@ -62,6 +62,8 @@ pub struct File {
     pub name: String,
     pub kind: Kind,
     pub bytes: u64,
+    /// When it last changed (nanoseconds since 1970; 0 when the system can't say).
+    pub changed: u128,
 }
 
 /// One folder of the tree.
@@ -87,6 +89,8 @@ impl Project {
     /// Reads the folder `root` and everything under it (hidden names and the studio's own
     /// cache left out), folders first by name at each level.
     pub fn scan(root: &Path) -> Project {
+        // A scene named without a folder (`lumel edit x.scene`) is in the folder lumel runs in.
+        let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
         let name = root.file_name().map_or(".".to_string(), |n| n.to_string_lossy().into_owned());
         let mut p = Project { root: root.to_path_buf(), folders: Vec::new(), files: Vec::new() };
         p.folders.push(Folder { path: String::new(), name, depth: 0, files: 0 });
@@ -97,17 +101,19 @@ impl Project {
     fn read(&mut self, dir: &Path, rel: &str, depth: usize) {
         let me = self.folders.len() - 1;
         let Ok(entries) = std::fs::read_dir(dir) else { return };
-        let mut all: Vec<(bool, String, PathBuf, u64)> = entries
+        let mut all: Vec<(bool, String, PathBuf, u64, u128)> = entries
             .filter_map(|e| e.ok())
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let meta = e.metadata().ok()?;
-                (!name.starts_with('.')).then(|| (meta.is_dir(), name, e.path(), meta.len()))
+                let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                let changed = changed.map_or(0, |d| d.as_nanos());
+                (!name.starts_with('.')).then(|| (meta.is_dir(), name, e.path(), meta.len(), changed))
             })
             .collect();
         // Folders first, then files, each by name (the same order on every PC).
         all.sort_by_key(|a| (!a.0, a.1.to_lowercase()));
-        for (is_dir, name, full, bytes) in all {
+        for (is_dir, name, full, bytes, changed) in all {
             if self.folders.len() + self.files.len() >= MOST {
                 return;
             }
@@ -119,14 +125,15 @@ impl Project {
                 }
             } else {
                 self.folders[me].files += 1;
-                self.files.push(File { kind: Kind::of(&full), path, name, bytes });
+                self.files.push(File { kind: Kind::of(&full), path, name, bytes, changed });
             }
         }
     }
 
     /// The files of `folder`: those right in it, or (finding: `kinds` or `search` given) every one
     /// under it (by name), of `kinds` (none: every kind) whose name holds `search`.
-    pub fn shown(&self, folder: &str, kinds: &[Kind], search: &str) -> Vec<&File> {
+    /// Their places in [`Project::files`].
+    pub fn shown(&self, folder: &str, kinds: &[Kind], search: &str) -> Vec<usize> {
         let search = search.trim().to_lowercase();
         let deep = !kinds.is_empty() || !search.is_empty();
         let parent = |f: &File| f.path.rsplit_once('/').map_or("", |(p, _)| p).to_string();
@@ -136,16 +143,18 @@ impl Project {
         };
         let kind = |f: &File| kinds.is_empty() || kinds.contains(&f.kind);
         let named = |f: &File| search.is_empty() || f.name.to_lowercase().contains(&search);
-        let mut found: Vec<&File> = self.files.iter().filter(|f| under(f) && kind(f) && named(f)).collect();
+        let files = &self.files;
+        let mut found: Vec<usize> =
+            (0..files.len()).filter(|&i| under(&files[i]) && kind(&files[i]) && named(&files[i])).collect();
         // Found across folders: by name, so the same name from two folders sits side by side.
-        found.sort_by_key(|f| (f.name.to_lowercase(), f.path.to_lowercase()));
+        found.sort_by_key(|&i| (files[i].name.to_lowercase(), files[i].path.to_lowercase()));
         found
     }
 
-    /// The folders shown with `folded` folders' insides hidden.
-    pub fn tree(&self, folded: &[String]) -> Vec<&Folder> {
+    /// The folders shown with `folded` folders' insides hidden: their places in [`Project::folders`].
+    pub fn tree(&self, folded: &[String]) -> Vec<usize> {
         let inside = |f: &Folder, by: &String| f.path.starts_with(&format!("{by}/")) || (by.is_empty() && f.depth > 0);
-        self.folders.iter().filter(|f| !folded.iter().any(|by| inside(f, by))).collect()
+        (0..self.folders.len()).filter(|&i| !folded.iter().any(|by| inside(&self.folders[i], by))).collect()
     }
 
     /// Whether folder `path` has folders in it.
@@ -178,12 +187,15 @@ mod tests {
         assert_eq!((crate_.kind, crate_.bytes), (Kind::Model, 896));
         let models = p.folders.iter().find(|f| f.path == "models").unwrap();
         assert_eq!((models.depth, models.files), (1, 4));
-        let pictures = p.shown("", &[Kind::Picture], "");
+        let shown = |folder: &str, kinds: &[Kind], search: &str| -> Vec<&File> {
+            p.shown(folder, kinds, search).into_iter().map(|i| &p.files[i]).collect()
+        };
+        let pictures = shown("", &[Kind::Picture], "");
         assert!(pictures.iter().any(|f| f.name == "bricks.png") && pictures.iter().all(|f| f.kind == Kind::Picture));
-        let found: Vec<&str> = p.shown("models", &[], "CRATE").iter().map(|f| f.name.as_str()).collect();
+        let found: Vec<&str> = shown("models", &[], "CRATE").iter().map(|f| f.name.as_str()).collect();
         assert_eq!(found, ["crate.bin", "crate.gltf", "crate.jpg"], "any case, by name");
-        assert!(p.shown("", &[], "").iter().all(|f| !f.path.contains('/')), "a folder shows the files right in it");
-        assert!(p.shown("", &[Kind::Model], "").iter().any(|f| f.path == "models/crate.gltf"), "finding looks deeper");
+        assert!(shown("", &[], "").iter().all(|f| !f.path.contains('/')), "a folder shows the files right in it");
+        assert!(shown("", &[Kind::Model], "").iter().any(|f| f.path == "models/crate.gltf"), "finding looks deeper");
         assert!(p.tree(&["".to_string()]).len() == 1, "the root folded shows only itself");
         assert!(p.has_folders("") && !p.has_folders("models"));
         assert_eq!(
@@ -196,5 +208,7 @@ mod tests {
     fn a_missing_folder_is_an_empty_project() {
         let p = Project::scan(Path::new("no/such/folder"));
         assert_eq!((p.folders.len(), p.files.len()), (1, 0));
+        // A scene with no folder in its path: the folder lumel runs in.
+        assert!(Project::scan(Path::new("")).files.iter().any(|f| f.name == "Cargo.toml"));
     }
 }

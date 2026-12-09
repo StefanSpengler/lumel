@@ -35,6 +35,11 @@ impl Thumbs {
         Thumbs { dir, made: HashMap::new() }
     }
 
+    /// Forgets what was made (files changed): each is made again, or read back from the cache.
+    pub fn forget(&mut self) {
+        self.made.clear();
+    }
+
     /// The tile picture of `file`, if it was made (`None` inside: it can't have one).
     pub fn get(&self, file: &Path) -> Option<&Option<Thumb>> {
         self.made.get(file)

@@ -44,16 +44,21 @@ const PLACE: [&str; 3] = ["at", "turn", "size"];
 
 /// The tree for `file` (shown as `name`), with `folded` keys closed, `open` the object
 /// whose parts show, and `filter` keeping the rows whose label holds it, flat.
+/// What starts a group's key in the folded list (no object's name can start with it).
+pub const GROUP: &str = "\u{1}";
+
 pub fn tree(file: &SceneFile, name: &str, filter: &str, folded: &[String], open: Option<&str>) -> Vec<SceneRow> {
     if !filter.trim().is_empty() {
         // Finding looks through everything, folded or not, and lists objects and settings only.
         let all = tree(file, name, "", &[], None);
         return keep(all, filter);
     }
+    // Groups fold by their key after GROUP, objects by their name: an object called "objects" is its own.
     let shut = |key: &str| folded.iter().any(|f| f == key);
+    let group_shut = |key: &str| shut(&format!("{GROUP}{key}"));
     let mut out = Vec::new();
     let mut push = |row: SceneRow| out.push(row);
-    let fold = |key: &str| if shut(key) { "closed" } else { "open" };
+    let fold = |key: &str| if group_shut(key) { "closed" } else { "open" };
     let row = |key: String, label: String, icon, depth| SceneRow {
         name: label.clone(),
         key,
@@ -63,7 +68,7 @@ pub fn tree(file: &SceneFile, name: &str, filter: &str, folded: &[String], open:
         ..SceneRow::default()
     };
     push(SceneRow { mono: true, fold: fold("scene"), ..row("scene".into(), name.into(), "layers", 0) });
-    let settings = !shut("scene");
+    let settings = !group_shut("scene");
     if settings {
         push(SceneRow { meta: environment(file), ..row("env".into(), "Environment".into(), "environment", 1) });
         let player = file.player.as_ref().map_or("fly", |p| p.value.name());
@@ -80,7 +85,7 @@ pub fn tree(file: &SceneFile, name: &str, filter: &str, folded: &[String], open:
         if !file.tracks.is_empty() {
             let count = file.tracks.len().to_string();
             push(SceneRow { fold: fold("tracks"), meta: count, ..row("tracks".into(), "Tracks".into(), "blank", 1) });
-            for t in file.tracks.iter().filter(|_| !shut("tracks")) {
+            for t in file.tracks.iter().filter(|_| !group_shut("tracks")) {
                 push(SceneRow {
                     meta: moves(&t.lines),
                     ..row(format!("track {}", t.name), t.name.clone(), "track", 2)
@@ -90,7 +95,7 @@ pub fn tree(file: &SceneFile, name: &str, filter: &str, folded: &[String], open:
         let count = file.objects.len().to_string();
         push(SceneRow { fold: fold("objects"), meta: count, ..row("objects".into(), "Objects".into(), "blank", 1) });
     }
-    if !settings || shut("objects") {
+    if !settings || group_shut("objects") {
         return keep(out, filter);
     }
     let marks = Marks::of(file);
@@ -296,8 +301,16 @@ mod tests {
         assert_eq!(parts, [("shape", "box"), ("color", ""), ("solid", "off"), ("on touched", ""), ("on left", "")]);
         assert_eq!(rows[at + 2].swatch, "0.2 0.25 0.3");
         assert_eq!(rows[at + 3].icon, "solid");
-        let shut = tree(&file, "lights.scene", "", &["tracks".into(), "objects".into()], None);
+        let shut = tree(
+            &file,
+            "lights.scene",
+            "",
+            &[format!("{GROUP}tracks"), format!("{GROUP}objects"), "objects".into()],
+            None,
+        );
         assert_eq!(shut.len(), 7, "the tracks and objects folded away");
+        let named = tree(&file, "lights.scene", "", &["objects".into()], None);
+        assert!(named.len() > 7, "an object called objects is not the Objects group");
         let found = tree(&file, "lights.scene", "WALL", &[], None);
         assert_eq!(found.len(), 6);
         assert!(found.iter().all(|r| r.depth == 0));

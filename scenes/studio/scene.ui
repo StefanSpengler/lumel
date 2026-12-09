@@ -99,7 +99,7 @@ screen pane_scene
         label "{item}"
       panel pane_scene/list/row/file
         layout row
-        grow 1
+        grow {rows_valued.{index}}
         gap 8
         align center
         hidden {rows_mono.{index}} = 0

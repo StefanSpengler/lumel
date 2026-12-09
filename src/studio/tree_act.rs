@@ -41,7 +41,7 @@ impl Studio {
         let Some(row) = self.tree.get(k).cloned() else { return };
         let key = match row.key.split_once(' ') {
             Some(("object", name)) => name.to_string(),
-            _ => row.key.clone(),
+            _ => format!("{}{}", super::scene_rows::GROUP, row.key),
         };
         match self.folded.iter().position(|f| *f == key) {
             Some(i) => _ = self.folded.remove(i),

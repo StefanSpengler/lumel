@@ -31,6 +31,9 @@ const THUMBS_PER_STEP: usize = 2;
 const RESCAN: u64 = 120;
 /// Pixels a tile moves before it is dragged rather than clicked.
 const PICK_UP: f32 = 6.0;
+/// Steps after the unsaved-edits warning before a double-click opens anyway (so a burst of
+/// clicks never throws the edits away), half a second.
+const CONFIRM_AFTER: u64 = 30;
 /// Where a dragged model lands when the mouse is above the horizon: this far ahead.
 const AHEAD: f32 = 4.0;
 
@@ -47,8 +50,8 @@ pub struct FilesPane {
     pub sel: Option<String>,
     /// The file being dragged.
     pub drag: Option<String>,
-    /// The scene a double-click asked to open and the edit count then, while it warned.
-    open_warned: Option<(String, u64)>,
+    /// The scene a double-click asked to open, the edit count and the step when it warned.
+    open_warned: Option<(String, u64, u64)>,
     /// The studio's UI file (opening a scene builds the studio again from it).
     pub ui_file: String,
     /// The folder rows and tiles shown now (indices into the project's lists).
@@ -80,6 +83,20 @@ impl FilesPane {
     }
 }
 
+impl FilesPane {
+    /// Reads the folder again; when anything changed, the shown rows and tiles (places in the old
+    /// lists) are dropped until the next publish, and previews are made again from the cache.
+    pub fn rescan(&mut self) {
+        let again = Project::scan(&self.project.root);
+        if again != self.project {
+            self.project = again;
+            (self.rows, self.tiles) = (Vec::new(), Vec::new());
+            self.thumbs.forget();
+            self.dirty = true;
+        }
+    }
+}
+
 impl Studio {
     /// Each step: the folder read again now and then while the panel shows, and a few previews made.
     pub(super) fn files_step(&mut self) {
@@ -87,11 +104,7 @@ impl Studio {
         let f = &mut self.files;
         f.steps += 1;
         if shown && f.steps % RESCAN == 0 {
-            let again = Project::scan(&f.project.root);
-            if again != f.project {
-                f.project = again;
-                f.dirty = true;
-            }
+            f.rescan();
         }
         if shown {
             let todo: Vec<(std::path::PathBuf, Kind)> = f
@@ -112,6 +125,13 @@ impl Studio {
 
     /// The panel's values (the lists only when something changed).
     pub(super) fn publish_files(&mut self) {
+        // The unsaved-edits notice goes once the edits are saved or the panel is used for something else.
+        let warned = self.files.open_warned.as_ref().is_some_and(|w| w.1 == self.doc.version() && self.doc.dirty());
+        if !warned {
+            self.files.open_warned = None;
+            self.set_pub("files_notice", "");
+        }
+        self.set_pub("files_notice_on", if warned { "1" } else { "0" });
         if self.files.drag.is_none() {
             self.set_pub("file_drag_on", "0");
         }
@@ -120,10 +140,7 @@ impl Studio {
             _ => 0,
         };
         let f = &self.files;
-        let tree: Vec<usize> = {
-            let shown = f.project.tree(&f.folded);
-            shown.iter().filter_map(|d| f.project.folders.iter().position(|x| x.path == d.path)).collect()
-        };
+        let tree = f.project.tree(&f.folded);
         let first = first.min(tree.len());
         let rows: Vec<usize> = tree[first..(first + FOLDER_ROWS).min(tree.len())].to_vec();
         if !f.dirty && rows == f.rows {
@@ -146,10 +163,7 @@ impl Studio {
             .iter()
             .map(|&i| if p.folders[i].depth == 0 { String::new() } else { format!("{}", p.folders[i].files) })
             .collect();
-        let all: Vec<usize> = {
-            let shown = p.shown(&f.folder, &f.kinds, &f.search);
-            shown.iter().filter_map(|x| p.files.iter().position(|y| y.path == x.path)).collect()
-        };
+        let all = p.shown(&f.folder, &f.kinds, &f.search);
         let tiles: Vec<usize> = all.iter().copied().take(TILES).collect();
         let thumb = |i: usize| f.thumbs.get(&p.full(&p.files[i])).cloned().flatten();
         let names: Vec<String> = tiles.iter().map(|&i| p.files[i].name.clone()).collect();
@@ -256,14 +270,25 @@ impl Studio {
     /// once first, and again after any newer edit.
     pub(super) fn open_scene(&mut self, rel: &str) {
         let path = self.files.project.root.join(rel).to_string_lossy().replace('\\', "/");
-        if self.doc.dirty() && self.files.open_warned != Some((path.clone(), self.doc.version())) {
-            self.files.open_warned = Some((path.clone(), self.doc.version()));
+        let now = (path.clone(), self.doc.version());
+        // Warned for this scene and these edits, and not in the same burst of clicks.
+        let confirmed = matches!(&self.files.open_warned, Some((p, v, at)) if (p, *v) == (&now.0, now.1)
+            && self.files.steps >= at + CONFIRM_AFTER);
+        if self.doc.dirty() && !confirmed {
+            if !matches!(&self.files.open_warned, Some((p, v, _)) if (p, *v) == (&now.0, now.1)) {
+                self.files.open_warned = Some((now.0, now.1, self.files.steps));
+            }
             let name = rel.rsplit('/').next().unwrap_or(rel);
-            self.say("warning", format!("Unsaved edits: Ctrl+S saves them; open {name} again to leave them"));
+            let text = format!("Unsaved edits: Ctrl+S saves them; double-click {name} again to open it without them");
+            // Said where the double-click was, and in the output.
+            self.set_pub("files_notice", text.clone());
+            self.say("warning", text);
             return;
         }
         let ui_file = self.files.ui_file.clone();
-        match Studio::open(&path, &ui_file, self.size, self.prefs.clone()) {
+        // The view camera kept in the settings belongs to this scene, not the next.
+        let prefs = super::prefs::Prefs { camera: None, ..self.prefs.clone() };
+        match Studio::open(&path, &ui_file, self.size, prefs) {
             Ok(mut next) => {
                 next.state.dpi = self.state.dpi;
                 // The new scene's folder is the panel's: its filters and view stay.
@@ -339,4 +364,25 @@ impl Studio {
 
 fn flag(on: bool) -> String {
     if on { "1" } else { "0" }.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_loses_files_drops_the_old_tiles() {
+        let dir = std::env::temp_dir().join(format!("lumel_files_rescan_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for n in ["a.png", "b.png", "sub/c.png"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        let mut f = FilesPane::new(&dir, "x.ui");
+        f.tiles = (0..f.project.files.len()).collect();
+        std::fs::remove_file(dir.join("b.png")).unwrap();
+        f.rescan();
+        assert_eq!(f.project.files.len(), 2);
+        assert!(f.tiles.iter().all(|&i| i < f.project.files.len()), "no tile points past the new list");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
