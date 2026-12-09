@@ -216,6 +216,78 @@ fn marks_last_the_step_they_were_drawn_in_and_have_a_cap() {
     assert_eq!(game.scene().marks.lines.len(), crate::scene::MAX_MARKS);
 }
 
+/// What the game keeps for what scripts make: sounds in its view, timers, kept names, bindings, asks.
+fn held(game: &Game) -> [usize; 5] {
+    let o = &game.around;
+    [o.outside.sounds.len(), game.rules.timer_names().len(), game.run.kept.len(), game.binds.list.len(), o.asks.len()]
+}
+
+#[test]
+fn ten_thousand_sounds_timers_and_kept_names_and_a_hundred_reloads_hold_nothing_more() {
+    // 400 a step (800 asks: under the 1000 a step may make), 25 steps: 10,000 of each, every name new.
+    let s = "local n = 0\nfunction on_step()\n  for i = 1, 400 do\n    n = n + 1\n\
+               local h = play_sound(\"coin\")\n    stop_sound(h)\n\
+               start_timer(\"t\" .. str(n), 1)\n    stop_timer(\"t\" .. str(n))\n  end\nend\n";
+    let mut game = world("churn", "", s);
+    let mut p = player();
+    let outside = Outside { known: true, cues: vec!["coin".into()], ..Outside::default() };
+    let mut after_warm_up = [0; 5];
+    for i in 0..25 {
+        game.set_outside(outside.clone());
+        let out = run(&mut game, &mut p, &Input::default(), 1);
+        assert!(out.is_empty(), "{out:?}");
+        if i == 4 {
+            after_warm_up = held(&game);
+        }
+    }
+    assert_eq!(game.new_sound_handle(), 10_001, "10,000 sounds made");
+    assert_eq!(held(&game), after_warm_up, "flat after the warm-up");
+    assert!(held(&game)[1] <= crate::game::rules::MAX_TIMERS, "{:?}", held(&game));
+    // Kept names made up while running stop at the cap, with an error, not a pile.
+    let s = "local n = 0\nfunction on_step() for i = 1, 500 do n = n + 1 keep(\"k\" .. str(n)) end end\n";
+    let mut game = world("churn-keep", "", s);
+    let out = run(&mut game, &mut p, &Input::default(), 20);
+    assert_eq!(game.run.kept.len(), 1000);
+    assert!(out.iter().all(|l| l.contains("at most 1000 values")) && out.len() == 18, "{out:?}");
+    // A script reloaded 100 times binds, times, keeps and plays again each time: still one of each.
+    let s = "bind(\"o\", \"emit opened\")\nwatch(\"q\")\nstart_timer(\"beat\", 1, true)\nkeep(\"coins\")\n\
+             function on_start() play_sound(\"coin\") end\n";
+    let mut game = world("churn-reload", "", s);
+    let full = game.script_files()[0].1.to_path_buf();
+    // (As a stepper does each step: its view of what plays replaces the game's.)
+    game.set_outside(outside.clone());
+    run(&mut game, &mut p, &Input::default(), 1);
+    let mut first = [0; 5];
+    for i in 0..100 {
+        game.reload_script(&full, s).unwrap();
+        game.set_outside(outside.clone());
+        run(&mut game, &mut p, &Input::default(), 1);
+        if i == 0 {
+            first = held(&game);
+        }
+    }
+    assert_eq!(first[1..4], [1, 1, 1], "one timer, kept name and binding");
+    assert_eq!(held(&game), first, "[sounds, timers, kept, bindings, asks]");
+}
+
+#[test]
+fn a_new_sound_reads_its_cues_own_bus_and_loop_and_the_view_keeps_the_newest() {
+    let s = "function on_start()\n  local h = play_sound(\"theme\")\n  print(get_sound(h, \"bus\"), get_sound(h, \"loop\"), get_bus(\"music\", \"sounds\"))\n\
+             local c = play_sound(\"theme\", {bus = \"effects\", loop = false})\n  print(get_sound(c, \"bus\"), get_sound(c, \"loop\"))\nend\n\
+             function on_step() for i = 1, 300 do play_sound(\"coin\") end end\n";
+    let mut game = world("sound-kinds", "", s);
+    let kinds = vec![(crate::audio::Bus::Effects, false), (crate::audio::Bus::Music, true)];
+    let outside =
+        Outside { known: true, cues: vec!["coin".into(), "theme".into()], cue_kinds: kinds, ..Outside::default() };
+    game.set_outside(outside);
+    let mut p = player();
+    assert_eq!(run(&mut game, &mut p, &Input::default(), 1), ["music true [1]", "effects false"]);
+    // Headless, no stepper replaces the view: it holds the newest 256 (2 + 3 steps of 300 handed out).
+    run(&mut game, &mut p, &Input::default(), 2);
+    let sounds = &game.outside().sounds;
+    assert_eq!((sounds.len(), sounds.last().map(|s| s.handle)), (256, Some(902)));
+}
+
 #[test]
 fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
     let s = "function on_start()\n  set_ui(\"map\", \"shown\", true)\n  print(get_ui(\"map\", \"shown\"), get_ui(\"hud\", \"shown\"))\n\

@@ -20,6 +20,9 @@ use crate::script::host::{Ask, Query, SoundOptions, Table};
 use crate::script::Value;
 use crate::ui::Action;
 
+/// Sounds the game's view keeps between the stepper's tells (as many as the sound keeps).
+const MAX_SOUNDS: usize = 256;
+
 fn bus(name: &str) -> Result<Bus, String> {
     Bus::ALL.into_iter().find(|b| b.name() == name).ok_or_else(|| {
         let names: Vec<&str> = Bus::ALL.iter().map(|b| b.name()).collect();
@@ -205,18 +208,27 @@ impl Game {
             fade: (o.fade * crate::control::STEPS_PER_SECOND as f64).round() as u32,
             start: o.start as f32,
         };
+        let outside = &self.around.outside;
+        let i = outside.cues.iter().position(|c| c.eq_ignore_ascii_case(cue));
+        let (own_bus, own_loop) = i.and_then(|i| outside.cue_kinds.get(i).copied()).unwrap_or((Bus::Effects, false));
         let info = SoundInfo {
             handle: handle as u32,
             cue: cue.to_string(),
-            bus: bus.unwrap_or(Bus::Effects),
-            looping: o.looping.unwrap_or(false),
+            bus: bus.unwrap_or(own_bus),
+            looping: o.looping.unwrap_or(own_loop),
             pitch: start.pitch,
             volume: start.volume,
             at: start.at,
             playing: true,
         };
-        self.around.outside.sounds.push(info);
-        self.ask_outside(Out::Sound { handle: handle as u32, cue: cue.to_string(), start })
+        self.ask_outside(Out::Sound { handle: handle as u32, cue: cue.to_string(), start })?;
+        // Without a stepper (headless commands) nothing replaces the list: it keeps the newest.
+        let sounds = &mut self.around.outside.sounds;
+        if sounds.len() >= MAX_SOUNDS {
+            sounds.remove(0);
+        }
+        sounds.push(info);
+        Ok(())
     }
 
     /// `set_T(which, prop, value, seconds, ease)` (`game_api` checked the property is settable and its type).
@@ -481,6 +493,10 @@ impl Game {
                     && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
                 if !ok {
                     return Err(format!("'{name}' is not a value name (letters, digits and _, at most 64)"));
+                }
+                // As many as a game has named values: names made up while running can't pile up.
+                if self.run.kept.len() >= 1000 && !self.run.kept.contains(name) {
+                    return Err("a game keeps at most 1000 values across scenes".into());
                 }
                 self.run.kept.insert(name.to_string());
                 Ok(())

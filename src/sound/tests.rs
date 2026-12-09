@@ -394,3 +394,132 @@ fn switching_music_mid_crossfade_fades_from_where_it_is() {
     assert!(out < half && out > half - 0.05, "{out} after {half}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A script's sound start: `pitch`, from `start` seconds in, looping as `looping` says (else as its cue).
+fn start(pitch: f32, at: f32, looping: Option<bool>) -> Start {
+    Start { at: None, bus: None, looping, volume: 1.0, pitch, fade: 0, start: at }
+}
+
+/// Whether sound `handle` plays, as scripts are told (an ended one is let go: not there).
+fn script_playing(sound: &GameSound, handle: u32) -> bool {
+    sound.script_sounds().iter().any(|s| s.handle == handle && s.playing)
+}
+
+#[test]
+fn script_sounds_end_on_time_and_a_fade_out_to_the_end_stays_one() {
+    let (dir, scene_file) = setup("script-sounds");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
+    // coin.wav is 1000 stereo frames: 1.25 steps, so 2. At half pitch from 0.015 s in, what is left
+    // plays twice as long: (1000/48000 - 0.015) * 2 = 0.7 steps, so 1 (not 1000/48000 * 2 - 0.015: 2).
+    sound.play_handle(1, "coin", start(1.0, 0.0, None)).unwrap();
+    sound.play_handle(2, "coin", start(0.5, 0.015, None)).unwrap();
+    sound.play_handle(3, "hum", start(1.0, 0.0, None)).unwrap();
+    step(&mut sound, &Stepped::default(), &game);
+    assert_eq!((script_playing(&sound, 1), script_playing(&sound, 2)), (true, false));
+    step(&mut sound, &Stepped::default(), &game);
+    assert!(!script_playing(&sound, 1), "2 steps");
+    assert!(script_playing(&sound, 3), "hum's cue loops");
+    // Fading out to its end over 4 steps: a volume change meanwhile doesn't keep it going.
+    assert!(sound.fade_sound(3, 0.0, 4, crate::game::Ease::Linear, true));
+    assert!(sound.fade_sound(3, 0.5, 0, crate::game::Ease::Linear, false));
+    for _ in 0..4 {
+        step(&mut sound, &Stepped::default(), &game);
+    }
+    assert!(!script_playing(&sound, 3));
+    assert!(!sound.fade_sound(99, 1.0, 0, crate::game::Ease::Linear, false), "no sound has handle 99");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ten_thousand_script_sounds_started_and_stopped_hold_nothing_more() {
+    let (dir, scene_file) = setup("script-churn");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
+    let held = |s: &GameSound| [s.script_voices.len(), s.voice_fades.len(), s.bus_fades.len(), s.events.len()];
+    let mut after_warm_up = [0; 4];
+    for round in 0..100u32 {
+        // 100 a step: half stop at once, half fade out over 2 steps; one blends the music bus.
+        for i in 0..100 {
+            let handle = round * 100 + i + 1;
+            sound.play_handle(handle, "hum", start(1.0, 0.0, None)).unwrap();
+            assert!(sound.fade_sound(handle, 0.0, i % 2 * 2, crate::game::Ease::Linear, true));
+        }
+        sound.fade_bus(Bus::Music, (round % 2 * 100) as f32, 3, crate::game::Ease::Linear);
+        step(&mut sound, &Stepped::default(), &game);
+        if round == 9 {
+            after_warm_up = held(&sound);
+        }
+    }
+    assert!(held(&sound)[0] <= 256 && held(&sound)[1] <= 50, "{:?}", held(&sound));
+    assert_eq!(held(&sound), after_warm_up, "[voices, voice fades, bus fades, events] flat after the warm-up");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_full_list_lets_ended_sounds_go_and_never_a_live_one() {
+    let (dir, scene_file) = setup("script-room");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
+    sound.play_handle(1, "hum", start(1.0, 0.0, None)).unwrap();
+    for h in 2..=256 {
+        sound.play_handle(h, "coin", start(1.0, 0.0, None)).unwrap();
+    }
+    for _ in 0..2 {
+        step(&mut sound, &Stepped::default(), &game);
+    }
+    // The coins ended: room for more, and the looping hum keeps its handle.
+    sound.play_handle(257, "coin", start(1.0, 0.0, None)).unwrap();
+    assert!(script_playing(&sound, 1));
+    for h in 258..=511 {
+        sound.play_handle(h, "hum", start(1.0, 0.0, None)).unwrap();
+    }
+    let full = sound.play_handle(512, "hum", start(1.0, 0.0, None)).unwrap_err();
+    assert!(full.contains("at most 256 script sounds play at once"), "{full}");
+    assert!(sound.fade_sound(1, 0.0, 0, crate::game::Ease::Linear, true), "the first is still reachable");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_music_by_handle_and_a_new_game_ends_the_old_games_sounds() {
+    let (dir, scene_file) = setup("script-music");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&scene_file, &dir)), &Ui::default()); // song, voice 1
+    step(&mut sound, &Stepped::default(), &game);
+    assert!(sound.music_wants_handle());
+    sound.name_music(7);
+    assert!(!sound.music_wants_handle());
+    let music = sound.script_sounds()[0].clone();
+    assert_eq!((music.handle, music.cue.as_str(), music.bus, music.looping), (7, "song", Bus::Music, true));
+    assert!(sound.fade_sound(7, 0.2, 0, crate::game::Ease::Linear, false));
+    assert_eq!(sound.script_sounds()[0].volume, 0.2);
+    sound.play_handle(8, "hum", start(1.0, 0.0, Some(true))).unwrap();
+    let hum = plays(sound.last_events()).last().unwrap().0;
+    // A restart keeps the song: back at its own volume, the hum ends, and the handles start over.
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
+    let events = step(&mut sound, &Stepped::default(), &game);
+    assert!(events.iter().any(|e| e.event == Event::Stop(VoiceId(hum))), "{events:?}");
+    assert!(events.iter().any(|e| e.event == Event::SetVolume(VoiceId(1), 1.0)), "{events:?}");
+    assert!(sound.music_wants_handle() && sound.script_sounds().is_empty());
+    // A script turned it down, then another scene's music: it fades out from there, not from full.
+    sound.name_music(1);
+    assert!(sound.fade_sound(1, 0.2, 0, crate::game::Ease::Linear, false));
+    let other = crate::scene_file::parse(&SCENE.replace("music song", "music hum")).0;
+    sound.load(Some((&other, &dir)), &Ui::default());
+    let events = step(&mut sound, &Stepped::default(), &game);
+    let mut out =
+        events.iter().filter_map(|e| if let Event::SetVolume(VoiceId(1), v) = e.event { Some(v) } else { None });
+    assert_eq!(out.next_back(), Some(0.2 - 0.2 / 60.0), "{events:?}");
+    // A game swapped in without a load: its sounds end, the music plays on at its own volume.
+    sound.name_music(1);
+    let new_music = sound.music_handle().unwrap();
+    assert!(sound.fade_sound(new_music, 0.5, 0, crate::game::Ease::Linear, false));
+    sound.play_handle(2, "coin", start(1.0, 0.0, Some(true))).unwrap();
+    sound.new_game();
+    assert!(sound.music_wants_handle() && sound.script_sounds().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

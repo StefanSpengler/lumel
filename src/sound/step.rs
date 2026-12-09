@@ -175,14 +175,16 @@ impl GameSound {
         for e in std::mem::take(&mut self.emitters) {
             self.push(Event::Stop(e.voice));
         }
-        self.end_script_sounds();
         if self.music.map(|m| m.1) == music {
+            // Kept: back to its own volume if a script had changed it.
+            self.new_game();
             return;
         }
+        let scripted = self.end_script_sounds();
         let first = self.music.is_none();
         if let Some((voice, _)) = self.music.take() {
-            // From where it is now: it may still be fading in.
-            let now = self.fades.iter().find(|f| f.voice == voice).map_or(1.0, Fade::volume);
+            // From where it is now: it may still be fading in, or a script set it.
+            let now = self.fades.iter().find(|f| f.voice == voice).map_or(scripted, Fade::volume);
             self.fades.retain(|f| f.voice != voice);
             self.fades.push(Fade { voice, from: now, to: 0.0, done: 0, stop_after: true });
         }
@@ -244,5 +246,14 @@ impl GameSound {
             }
         }
         names
+    }
+
+    /// Each of [`GameSound::cue_names`]' own bus and whether it loops.
+    pub fn cue_kinds(&self) -> Vec<(Bus, bool)> {
+        let kind = |name: &String| {
+            let cue = self.named(name).and_then(|c| self.bank.cues.get(c.0 as usize));
+            cue.map_or((Bus::Effects, false), |c| (c.bus, c.looping))
+        };
+        self.cue_names().iter().map(kind).collect()
     }
 }

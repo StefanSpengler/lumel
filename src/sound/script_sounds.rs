@@ -81,18 +81,27 @@ impl GameSound {
                 false => format!("there is no sound cue called {name} (cues: {})", names.join(", ")),
             });
         };
+        // Room: ended sounds are let go first; a live one never is (its handle would stop working).
+        if self.script_voices.len() >= MAX_SCRIPT_VOICES {
+            let step = self.step;
+            self.script_voices.retain(|v| !v.stopped && v.ends.map_or(true, |e| step < e));
+        }
+        if self.script_voices.len() >= MAX_SCRIPT_VOICES {
+            return Err(format!("at most {MAX_SCRIPT_VOICES} script sounds play at once (stop_sound ends one)"));
+        }
         let voice = self.voice();
         let c = self.bank.cues.get(cue.0 as usize).cloned();
         let (bus, looping) = match &c {
             Some(c) => (s.bus.unwrap_or(c.bus), s.looping.unwrap_or(c.looping)),
             None => (s.bus.unwrap_or(Bus::Effects), s.looping.unwrap_or(false)),
         };
-        // The longest of its sounds at its lowest pitch, less where it starts.
+        // The longest of its sounds from where it starts, at its lowest pitch.
         let ends = match (&c, looping) {
             (Some(c), false) => {
                 let frames = c.sounds.iter().filter_map(|s| self.bank.sounds.get(s.0 as usize)).map(|s| s.frames());
-                let seconds = frames.max().unwrap_or(0) as f32 / RATE as f32 / (c.pitch.0 * s.pitch).max(0.01);
-                let steps = ((seconds - s.start).max(0.0) * RATE as f32 / STEP as f32).ceil() as u64;
+                let left = (frames.max().unwrap_or(0) as f32 / RATE as f32 - s.start).max(0.0);
+                let seconds = left / (c.pitch.0 * s.pitch).max(0.01);
+                let steps = (seconds * RATE as f32 / STEP as f32).ceil() as u64;
                 Some(self.step + steps.max(1))
             }
             _ => None,
@@ -110,9 +119,6 @@ impl GameSound {
             ..Play::new(voice, Source::Cue(cue))
         };
         self.push(Event::Play(play));
-        if self.script_voices.len() >= MAX_SCRIPT_VOICES {
-            self.script_voices.remove(0);
-        }
         let v = ScriptVoice {
             handle,
             voice,
@@ -144,7 +150,17 @@ impl GameSound {
     /// `stop`: then it ends. False if no sound has the handle.
     pub fn fade_sound(&mut self, handle: u32, to: f32, steps: u32, ease: Ease, stop: bool) -> bool {
         let Some(voice) = self.voice_of(handle) else { return false };
+        // A sound fading out to its end stays on its way out.
+        if !stop && self.voice_fades.iter().any(|f| f.handle == handle && f.stop) {
+            return true;
+        }
         self.voice_fades.retain(|f| f.handle != handle);
+        // The music's own crossfade in gives way to a script's change, from where it is.
+        let crossfade = self.fades.iter().find(|f| f.voice == voice).map(super::Fade::volume);
+        self.fades.retain(|f| f.voice != voice);
+        if let Some(now) = crossfade {
+            self.music_volume = now;
+        }
         let from = self.script_voices.iter().find(|v| v.handle == handle).map_or(self.music_volume, |v| v.volume);
         match steps {
             0 if stop => self.end_sound(handle, voice),
@@ -235,18 +251,38 @@ impl GameSound {
             }
         }
         self.voice_fades.retain(|f| f.done < f.steps);
+        // Sounds that ended are let go as the step ends (the next step's tell no longer has them).
+        let next = self.step + 1;
+        self.script_voices.retain(|v| !v.stopped && v.ends.map_or(true, |e| next < e));
     }
 
     /// A new game (its handles start over): the old game's script sounds end,
     /// and the music, if it plays on, waits for a handle from the new one.
-    pub(super) fn end_script_sounds(&mut self) {
+    /// Another game took over without a load (a recording's fresh start):
+    /// the old one's script sounds end and the music plays on at its own volume.
+    pub fn new_game(&mut self) {
+        let scripted = self.end_script_sounds();
+        if let Some((voice, _)) = self.music.filter(|m| scripted != 1.0 && !self.fades.iter().any(|f| f.voice == m.0)) {
+            self.push(Event::SetVolume(voice, 1.0));
+        }
+    }
+
+    /// Gives the music's volume as scripts left it (1: untouched).
+    pub(super) fn end_script_sounds(&mut self) -> f32 {
         for v in std::mem::take(&mut self.script_voices) {
             if !v.stopped {
                 self.push(Event::Stop(v.voice));
             }
         }
+        // A fade a script began on the music stops where it is.
+        let music = self.music_handle.map(|m| m.0);
+        let fading = self.voice_fades.iter().find(|f| Some(f.handle) == music).copied();
+        let left = fading
+            .map_or(self.music_volume, |f| f.from + (f.to - f.from) * f.ease.apply(f.done as f32 / f.steps as f32));
         self.voice_fades.clear();
         self.music_handle = None;
+        self.music_volume = 1.0;
+        left
     }
 
     /// The music's handle, if it has one (`ui_run` gives it one from the game).
@@ -265,7 +301,7 @@ impl GameSound {
         self.music_volume = 1.0;
     }
 
-    /// Every sound scripts can reach now: the music, then theirs (ended ones too, `playing` false).
+    /// Every sound scripts can reach now: the music, then theirs (one fading out to its end still plays).
     pub fn script_sounds(&self) -> Vec<SoundInfo> {
         let mut out = Vec::new();
         if let (Some(handle), Some((_, cue))) = (self.music_handle(), self.music) {

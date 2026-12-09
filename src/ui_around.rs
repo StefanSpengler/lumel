@@ -68,6 +68,7 @@ impl Session {
             focus: state.focused(ui).map(|f| ui.nodes[f].path.clone()),
             lines: lines.collect(),
             cues: self.sound.cue_names(),
+            cue_kinds: self.sound.cue_kinds(),
             sounds: self.sound.script_sounds(),
             buses: Bus::ALL.map(|b| (self.sound.volume(b) as f32 / 100.0, self.sound.bus_muted(b))),
             settings: vec![
@@ -87,6 +88,13 @@ impl Session {
     /// Carries out what the scripts asked (see the module doc); what the UI
     /// did goes into `out`, and what failed into its events as errors.
     pub(super) fn carry_out(&mut self, game: &mut Game, settings: &mut RenderSettings, out: &mut Stepped) {
+        // Another game than the last (each gives handles from 1): the old one's sounds end.
+        if self.sound_game != Some(game.serial()) {
+            if self.sound_game.is_some() {
+                self.sound.new_game();
+            }
+            self.sound_game = Some(game.serial());
+        }
         let gone = |found: bool, handle: u32| found.then_some(()).ok_or(format!("no sound has the handle {handle}"));
         for ask in game.take_asks() {
             let done = match ask {

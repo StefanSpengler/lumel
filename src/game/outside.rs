@@ -114,6 +114,8 @@ pub struct Outside {
     pub lines: Vec<(String, String, Vec<String>)>,
     /// Every cue a sound may play (the scene's and the UI files').
     pub cues: Vec<String>,
+    /// Each cue's own bus and whether it loops (as `cues`), what a sound gets unless it says otherwise.
+    pub cue_kinds: Vec<(Bus, bool)>,
     pub sounds: Vec<SoundInfo>,
     /// Each bus's volume (0 to 1) and whether it is muted, by [`Bus::index`].
     pub buses: [(f32, bool); 4],
@@ -143,6 +145,7 @@ impl Default for Outside {
             focus: None,
             lines: Vec::new(),
             cues: Vec::new(),
+            cue_kinds: Vec::new(),
             sounds: Vec::new(),
             buses: [(1.0, false); 4],
             settings,
@@ -164,6 +167,19 @@ pub(super) struct Around {
     pub(super) pointer: bool,
     /// The last sound handle given (0: none yet).
     pub(super) handles: u32,
+    pub(super) serial: Serial,
+}
+
+/// Which game this is: each new one has its own, so the stepper sees when
+/// the handles start over (a game swapped in without a load).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Serial(u64);
+
+impl Default for Serial {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Serial(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 impl Game {
@@ -185,6 +201,11 @@ impl Game {
     /// The step begins: asks the last step left untaken are dropped.
     pub(super) fn clear_asks(&mut self) {
         self.around.asks.clear();
+    }
+
+    /// Which game this is (its sound handles are its own).
+    pub fn serial(&self) -> Serial {
+        self.around.serial
     }
 
     /// A new sound handle (a script's sound, or the music: the stepper asks for that one).

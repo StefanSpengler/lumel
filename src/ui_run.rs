@@ -67,6 +67,8 @@ pub struct Session {
     pointer: Option<[i16; 2]>,
     /// What the UI holds as scripts see it (`ui_around`), built again after the UI changes.
     ui_info: Option<std::rc::Rc<lumel::game::outside::UiInfo>>,
+    /// The game whose sound handles the sound holds (`ui_around`).
+    sound_game: Option<lumel::game::outside::Serial>,
 }
 
 impl Session {
@@ -101,6 +103,7 @@ impl Session {
             copied: None,
             pointer: None,
             ui_info: None,
+            sound_game: None,
         };
         session.load_sound();
         Ok(session)
