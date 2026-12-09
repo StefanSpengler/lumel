@@ -34,6 +34,8 @@ pub struct GpuSpotShadows {
     pub constants: Buffer,
     /// The key each slice was last drawn with.
     drawn: Vec<Vec<u32>>,
+    /// Whether `constants` holds anything yet, and the bytes last written into it.
+    written: (bool, Vec<u8>),
 }
 
 impl GpuSpotShadows {
@@ -79,6 +81,7 @@ impl GpuSpotShadows {
             view: device.shader_view(&tex.0, Some(&srv))?,
             constants: device.buffer(&buffer, None)?,
             drawn: vec![Vec::new(); MAX_SHADOWED_SPOTS],
+            written: (false, vec![0; std::mem::size_of::<SpotConstants>()]),
         })
     }
 
@@ -95,7 +98,14 @@ impl GpuSpotShadows {
                 stale.push(t);
             }
         }
-        ctx.write_buffer(&self.constants, super::constants::bytes_of(&c))?;
+        // Still spots: the buffer already holds these numbers.
+        let bytes = super::constants::bytes_of(&c);
+        if !self.written.0 || self.written.1 != bytes {
+            self.written.0 = false; // until the write below has worked
+            ctx.write_buffer(&self.constants, bytes)?;
+            self.written.1.copy_from_slice(bytes);
+            self.written.0 = true;
+        }
         Ok(stale)
     }
 
