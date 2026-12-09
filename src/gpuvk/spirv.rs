@@ -21,6 +21,10 @@ use super::reflect::{reflect, Reflected};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+/// The SPIR-V `build.rs` compiled (empty when it found no dxc with SPIR-V), and its flags.
+const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/vk_spirv.rs"));
+#[cfg(test)]
+const EMBEDDED_FLAGS: &[&str] = include!(concat!(env!("OUT_DIR"), "/vk_spirv_flags.rs"));
 const SCENE_SOURCE: &str = include_str!("../gpu/shaders.hlsl");
 const RAYS_SOURCE: &str = include_str!("../gpu12/ray_shadows.hlsl");
 /// Entry points that come from the ray query file (shader model 6.5).
@@ -143,6 +147,9 @@ fn cache() -> &'static Cache {
 
 /// Makes sure every one of `entries` is compiled (in parallel), so later `load`s only read.
 pub fn prepare(entries: &[&str]) -> Result<(), String> {
+    if entries.iter().all(|e| EMBEDDED.iter().any(|(x, _)| x == e)) {
+        return Ok(());
+    }
     let (dir, dxc) = folder()?;
     let Some(dxc) = dxc else { return Ok(()) };
     let missing: Vec<&str> = entries.iter().copied().filter(|e| !dir.join(format!("{e}.spv")).is_file()).collect();
@@ -159,6 +166,11 @@ pub fn prepare(entries: &[&str]) -> Result<(), String> {
 pub fn load(entry: &str) -> Result<std::sync::Arc<Reflected>, String> {
     if let Some((_, r)) = cache().lock().map_err(|_| "shader cache poisoned")?.iter().find(|(e, _)| e == entry) {
         return Ok(r.clone());
+    }
+    if let Some((_, bytes)) = EMBEDDED.iter().find(|(e, _)| *e == entry) {
+        let r = std::sync::Arc::new(reflect(&words(bytes)?).map_err(|e| format!("{entry}: {e}"))?);
+        cache().lock().map_err(|_| "shader cache poisoned")?.push((entry.to_string(), r.clone()));
+        return Ok(r);
     }
     let (dir, dxc) = folder()?;
     let file = dir.join(format!("{entry}.spv"));
@@ -197,6 +209,17 @@ mod tests {
         assert_eq!(binding('t', 100), 132);
         assert_eq!(binding('u', 6), 146);
         assert!(binding('u', 15) < BINDINGS as u32);
+    }
+
+    #[test]
+    fn the_build_compiles_what_the_renderer_loads_the_same_way() {
+        // build.rs keeps its own copy of the flags and entries: they must not drift.
+        assert_eq!(EMBEDDED_FLAGS, FLAGS);
+        if !EMBEDDED.is_empty() {
+            for e in super::super::pipelines::ENTRIES {
+                assert!(EMBEDDED.iter().any(|(x, b)| *x == e && words(b).is_ok()), "{e} isn't embedded");
+            }
+        }
     }
 
     #[test]

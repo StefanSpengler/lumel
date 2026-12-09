@@ -92,6 +92,122 @@ fn main() {
         }
     }
     dxil(&out);
+    spirv(&out);
+}
+
+/// The Vulkan renderer's shaders as SPIR-V (`src/gpuvk/spirv.rs`): every entry it uses,
+/// compiled with the same flags into `OUT_DIR/vk-<entry>.spv`, and a table of them in
+/// `OUT_DIR/vk_spirv.rs` that `spirv.rs` embeds. Needs a dxc built with SPIR-V output
+/// (`LUMEL_DXC`, else the documented `%LOCALAPPDATA%\lumel-tools\dxc-2026-11-26\x\bin\x64\dxc.exe`;
+/// the Windows SDK's has none). Without one the table is empty and the program compiles
+/// them on first use where a dxc is, or Vulkan is off. Keep both lists in step with
+/// `spirv.rs` (`FLAGS`) and `pipelines.rs` (`ENTRIES`): a test there checks they match.
+const SPIRV_FLAGS: [&str; 21] = [
+    "-nologo",
+    "-spirv",
+    "-fspv-entrypoint-name=main",
+    "-fspv-target-env=vulkan1.2",
+    "-HV",
+    "2018",
+    "-O3",
+    "-fvk-use-dx-layout",
+    "-fspv-reflect",
+    "-fvk-b-shift",
+    "0",
+    "0",
+    "-fvk-s-shift",
+    "16",
+    "0",
+    "-fvk-t-shift",
+    "32",
+    "0",
+    "-fvk-u-shift",
+    "140",
+    "0",
+];
+const SPIRV_ENTRIES: [&str; 33] = [
+    "vs_sun_shadow",
+    "vs_shadow",
+    "ps_shadow_cells",
+    "vs_depth",
+    "vs_scene",
+    "ps_shadow_mask",
+    "ps_lit",
+    "vs_textured",
+    "ps_textured",
+    "ps_debug",
+    "vs_full",
+    "ps_sky",
+    "ps_lit_see",
+    "ps_textured_see",
+    "vs_particle",
+    "ps_particle",
+    "ps_tone",
+    "ps_fxaa",
+    "ps_copy",
+    "cs_meter",
+    "cs_adapt",
+    "cs_sky_view",
+    "cs_aerial",
+    "cs_bloom_down",
+    "cs_bloom_up",
+    "cs_bloom_last",
+    "cs_scatter",
+    "cs_spin",
+    "cs_cull_mark",
+    "cs_cull_blocks",
+    "cs_cull_write",
+    "cs_cull_args",
+    "cs_ray_shadow",
+];
+
+fn spirv(out: &std::path::Path) {
+    println!("cargo:rerun-if-env-changed=LUMEL_DXC");
+    let dxc = match std::env::var_os("LUMEL_DXC") {
+        Some(p) => Some(std::path::PathBuf::from(p)),
+        None => std::env::var_os("LOCALAPPDATA")
+            .map(|l| std::path::Path::new(&l).join(r"lumel-tools\dxc-2026-11-26\x\bin\x64\dxc.exe")),
+    }
+    .filter(|p| p.is_file());
+    if let Some(dxc) = &dxc {
+        println!("cargo:rerun-if-changed={}", dxc.display());
+    }
+    let compiled: Vec<(&str, bool)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (SPIRV_ENTRIES.iter())
+            .map(|&entry| {
+                let dxc = dxc.clone();
+                (entry, s.spawn(move || dxc.is_some_and(|dxc| spirv_one(&dxc, entry, out))))
+            })
+            .collect();
+        jobs.into_iter().map(|(e, j)| (e, j.join().expect("the compiler thread finished"))).collect()
+    });
+    let mut table = String::from("&[\n");
+    if compiled.iter().all(|c| c.1) {
+        for (entry, _) in &compiled {
+            table += &format!("    (\"{entry}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/vk-{entry}.spv\"))),\n");
+        }
+    } else if dxc.is_some() {
+        println!("cargo:warning=dxc gave no SPIR-V, so Vulkan's shaders compile on first use instead");
+    }
+    table += "]\n";
+    let flags = format!("&{SPIRV_FLAGS:?}\n");
+    std::fs::write(out.join("vk_spirv.rs"), table).expect("OUT_DIR is writable");
+    std::fs::write(out.join("vk_spirv_flags.rs"), flags).expect("OUT_DIR is writable");
+}
+
+/// One entry point to `OUT_DIR/vk-<entry>.spv`; false if dxc refused it.
+fn spirv_one(dxc: &std::path::Path, entry: &str, out: &std::path::Path) -> bool {
+    let (source, model) = match entry {
+        "cs_ray_shadow" => (DXIL_SOURCE, "6_5"),
+        _ => (SOURCE, "6_0"),
+    };
+    let run = std::process::Command::new(dxc)
+        .args(SPIRV_FLAGS)
+        .args(["-T", &format!("{}_{model}", &entry[..2]), "-E", entry, "-Fo"])
+        .arg(out.join(format!("vk-{entry}.spv")))
+        .arg(source)
+        .output();
+    run.is_ok_and(|r| r.status.success())
 }
 
 /// Shader model 6 shaders (ray queries) for Direct3D 12, compiled by the
