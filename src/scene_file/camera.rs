@@ -627,27 +627,95 @@ pub struct Blend {
     pub from: Option<String>,
     pub to: Option<String>,
     pub seconds: f32,
+    /// How it moves over its time (`game::blend_curve`).
+    pub curve: BlendCurve,
+}
+
+/// How a switch between cameras moves over its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendCurve {
+    /// At once, whatever the seconds.
+    Cut,
+    Linear,
+    /// Starts slowly (the arriving camera's `blend-exp` is the power).
+    In,
+    /// Ends slowly.
+    Out,
+    /// Starts and ends slowly.
+    InOut,
+    /// Smoothstep: what blends always did, and the default.
+    Smooth,
+}
+
+impl BlendCurve {
+    pub const ALL: [BlendCurve; 6] =
+        [BlendCurve::Cut, BlendCurve::Linear, BlendCurve::In, BlendCurve::Out, BlendCurve::InOut, BlendCurve::Smooth];
+
+    pub fn name(self) -> &'static str {
+        ["cut", "linear", "in", "out", "in-out", "smooth"][self as usize]
+    }
+
+    pub fn from_name(word: &str) -> Option<BlendCurve> {
+        BlendCurve::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(word))
+    }
+}
+
+/// What a switch into a camera blends: see `game::blend_curve`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendSpace {
+    /// Around the pivots (yaw, pitch, distance): what blends always did, and the default.
+    Orbit,
+    /// Along the line between the two cameras.
+    Straight,
+    /// Round the pivots, level: height and distance apart.
+    Cylinder,
+}
+
+impl BlendSpace {
+    pub const ALL: [BlendSpace; 3] = [BlendSpace::Orbit, BlendSpace::Straight, BlendSpace::Cylinder];
+    /// The words, in [`BlendSpace::ALL`] order.
+    pub const WORDS: [&'static str; 3] = ["orbit", "straight", "cylinder"];
+
+    pub fn name(self) -> &'static str {
+        BlendSpace::WORDS[self as usize]
+    }
+
+    pub fn from_name(word: &str) -> Option<BlendSpace> {
+        BlendSpace::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(word))
+    }
 }
 
 impl Blend {
     pub fn text(&self) -> String {
         let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "*".into());
+        let curve = match self.curve {
+            BlendCurve::Smooth => String::new(),
+            c => format!(" {}", c.name()),
+        };
         match (&self.from, &self.to) {
-            (None, None) => format!("blend {}", number_text(self.seconds)),
-            _ => format!("blend {} {} {}", name(&self.from), name(&self.to), number_text(self.seconds)),
+            (None, None) => format!("blend {}{curve}", number_text(self.seconds)),
+            _ => format!("blend {} {} {}{curve}", name(&self.from), name(&self.to), number_text(self.seconds)),
         }
     }
 }
 
 /// The words after `blend`.
 pub(super) fn blend(args: &[&str]) -> Result<Blend, Bad> {
-    let usage = || bad("syntax", "this blend line doesn't read", "write it as blend SECONDS or blend FROM TO SECONDS");
+    let usage = || {
+        let fix = "write it as blend SECONDS [CURVE] or blend FROM TO SECONDS [CURVE] (CURVE: cut, linear, in, out, \
+                   in-out or smooth)";
+        bad("syntax", "this blend line doesn't read", fix)
+    };
     let seconds =
         |s: &str| number(s).and_then(|v| limit(v, (0.0..=60.0).contains(&v), "a blend", "from 0 to 60 seconds"));
     let name = |s: &str| (s != "*").then(|| s.to_string());
+    let (args, curve) = match args {
+        [rest @ .., c] if BlendCurve::from_name(c).is_some() => (rest, BlendCurve::from_name(c).expect("matched")),
+        _ => (args, BlendCurve::Smooth),
+    };
     match args {
-        [s] => Ok(Blend { from: None, to: None, seconds: seconds(s)? }),
-        [from, to, s] => Ok(Blend { from: name(from), to: name(to), seconds: seconds(s)? }),
+        [s] => Ok(Blend { from: None, to: None, seconds: seconds(s)?, curve }),
+        [from, to, s] => Ok(Blend { from: name(from), to: name(to), seconds: seconds(s)?, curve }),
         _ => Err(usage()),
     }
 }

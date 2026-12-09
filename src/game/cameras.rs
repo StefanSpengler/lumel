@@ -86,12 +86,12 @@
 //!    `expect camera-distance`, `expect target-visible` proves the switches.
 
 use super::target::{anchor, box_of, turned};
-use super::view::{ease, short_turn, Follow, Pose};
+use super::view::{short_turn, Follow, Pose};
 use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground};
 use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
 use crate::math::Vec3;
-use crate::scene_file::{CameraMode, CameraSetup, Look, Rig};
+use crate::scene_file::{BlendCurve, CameraMode, CameraSetup, Look, Rig};
 
 /// The cameras and the view they give. See the module doc.
 #[derive(Clone, Debug)]
@@ -121,6 +121,7 @@ struct Blending {
     from: Pose,
     steps: u32,
     done: u32,
+    curve: BlendCurve,
 }
 
 /// What one camera keeps from step to step.
@@ -282,10 +283,10 @@ impl Cameras {
             self.states.iter_mut().for_each(|s| s.fresh = true);
         }
         if let Some(next) = self.asked.take().filter(|&n| n != self.live) {
-            let seconds = self.setup.blend_seconds(&self.live().name, &self.setup.rigs[next].name);
-            let steps = steps(seconds);
+            let (seconds, curve) = self.setup.blend_rule(&self.live().name, &self.setup.rigs[next].name);
+            let steps = if curve == BlendCurve::Cut { 0 } else { steps(seconds) };
             // Sent back in the same step: no swing from where the player was.
-            self.blend = (steps > 0 && !sent_back).then_some(Blending { from: self.now, steps, done: 0 });
+            self.blend = (steps > 0 && !sent_back).then_some(Blending { from: self.now, steps, done: 0, curve });
             cut |= steps == 0;
             self.live = next;
             self.go_live(player);
@@ -302,7 +303,9 @@ impl Cameras {
             }
             Some(b) => {
                 b.done += 1;
-                let pose = Pose::blend(&b.from, &to, ease(b.done as f32 / b.steps as f32));
+                let t = &self.setup.rigs[self.live].tune;
+                let along = super::blend_curve::eased(b.curve, t.blend_exp, b.done as f32 / b.steps as f32);
+                let pose = super::blend_curve::mix(t.blend_space, &b.from, &to, along);
                 // Both ends see their pivots; the swing between may pass behind
                 // a wall (into a room): keep it on the pivot's side.
                 let (rig, own) = (&self.setup.rigs[self.live], self.states[self.live].object.map(|id| id.index));

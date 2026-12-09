@@ -10,11 +10,15 @@
 # falls off with distance and dies down), half as much at shake-scale 0.5.
 # seat: rides behind the cart; the player looks at most 70 degrees either
 # way, and a second after letting go the view turns back to the front.
+# Switches: a linear one in a straight line to the pole camera, and into the
+# seat swinging round level, fast at first (out, cubed).
 # A run with expect lines: camera-motion-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -10
 player walk
 blend 0.6
+blend * watch 1 linear
+blend * seat 0.8 out
 
 camera chase
   mode orbit
@@ -39,6 +43,7 @@ camera watch
   look-offset 0 0.6 0
   shake-frequency 1.5
   noise-level 0.08
+  blend-space straight
 
 camera seat
   mode orbit
@@ -47,6 +52,8 @@ camera seat
   distance 3.5
   yaw 0 -70 70
   recenter 1 0.3
+  blend-exp 3
+  blend-space cylinder
 
 object floor
   shape box

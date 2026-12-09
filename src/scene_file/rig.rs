@@ -2,7 +2,7 @@
 //! what the running game needs to move them, with no file details left.
 //! The defaults live here, one line each with its reason.
 
-use super::camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
+use super::camera::{Blend, BlendCurve, CameraMode, CameraProp, Mouse, SceneFileCamera};
 use super::views::{view, CameraView, KEYWORDS as VIEW_KEYWORDS};
 use super::{SceneFile, Tuning};
 use crate::camera::{Camera, Projection, Viewport};
@@ -137,6 +137,12 @@ impl CameraSetup {
     /// rule (both names, then one, then the default; the first in the file
     /// of equals), else 0.5.
     pub fn blend_seconds(&self, from: &str, to: &str) -> f32 {
+        self.blend_rule(from, to).0
+    }
+
+    /// Seconds and curve to go from camera `from` to camera `to` (the rule of [`CameraSetup::blend_seconds`];
+    /// with no rule, 0.5 s smooth).
+    pub fn blend_rule(&self, from: &str, to: &str) -> (f32, BlendCurve) {
         let is = |rule: &Option<String>, name: &str| rule.as_deref().map(|r| r.eq_ignore_ascii_case(name));
         let score = |b: &Blend| match (is(&b.from, from), is(&b.to, to)) {
             (Some(false), _) | (_, Some(false)) => None,
@@ -145,13 +151,13 @@ impl CameraSetup {
             (None, Some(true)) => Some(1),
             (None, None) => Some(0),
         };
-        let mut best: Option<(i32, f32)> = None;
+        let mut best: Option<(i32, f32, BlendCurve)> = None;
         for b in &self.blends {
-            if let Some(s) = score(b).filter(|&s| !matches!(best, Some((kept, _)) if s <= kept)) {
-                best = Some((s, b.seconds));
+            if let Some(s) = score(b).filter(|&s| !matches!(best, Some((kept, ..)) if s <= kept)) {
+                best = Some((s, b.seconds, b.curve));
             }
         }
-        best.map_or(0.5, |(_, seconds)| seconds)
+        best.map_or((0.5, BlendCurve::Smooth), |(_, seconds, curve)| (seconds, curve))
     }
 
     /// The camera called `name` (any case), by index.

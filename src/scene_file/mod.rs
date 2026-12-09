@@ -274,7 +274,7 @@ pub mod walkmap;
 mod write;
 
 pub use build::Built;
-pub use camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
+pub use camera::{Blend, BlendCurve, BlendSpace, CameraMode, CameraProp, Mouse, SceneFileCamera};
 pub use expand::expand;
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};

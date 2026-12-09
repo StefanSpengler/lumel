@@ -4,6 +4,7 @@
 //! and meanings); the defaults live here, one line each with its reason,
 //! and every default leaves the camera exactly as it was without the line.
 
+use super::BlendSpace;
 use crate::math::Vec3;
 
 /// Degrees to radians through f64, as scene files read them, so a value reads back as written.
@@ -53,6 +54,10 @@ pub struct Tuning {
     pub yaw_start: Option<f32>,
     /// Seconds without turning before the yaw recentres, and its half-life (0 0: never).
     pub recenter: [f32; 2],
+    /// The power of an `in`, `out` or `in-out` blend into this camera.
+    pub blend_exp: f32,
+    /// What a blend into this camera moves through.
+    pub blend_space: BlendSpace,
 }
 
 impl Default for Tuning {
@@ -92,6 +97,10 @@ impl Default for Tuning {
             yaw_start: None,
             // Off: the view stays where the player left it.
             recenter: [0.0; 2],
+            // Quadratic, the usual ease in and out.
+            blend_exp: 2.0,
+            // Swinging around the pivots: what blends always did (into a room through its door).
+            blend_space: BlendSpace::Orbit,
         }
     }
 }

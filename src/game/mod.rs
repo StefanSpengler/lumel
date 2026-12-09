@@ -119,6 +119,7 @@ mod anim_tests;
 mod api;
 mod attach;
 mod binds;
+mod blend_curve;
 mod body;
 #[cfg(test)]
 mod camera_block_tests;

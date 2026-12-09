@@ -52,10 +52,12 @@ pub const FILE: Section = Section {
         ),
         line(
             "blend",
-            "blend SECONDS | blend FROM TO SECONDS",
+            "blend SECONDS [CURVE] | blend FROM TO SECONDS [CURVE]",
             "how long a switch between cameras takes, 0 to 60 (default 0.5; 0 cuts); FROM/TO name cameras \
-             or * for any, the most specific rule wins",
-            "blend follow * 1",
+             or * for any, the most specific rule wins; CURVE: smooth (default), linear, in, out, in-out (the \
+             arriving camera's blend-exp is their power) or cut (at once); the arriving camera's blend-space \
+             says what it moves through",
+            "blend follow * 1 out",
         ),
         line(
             "bind",

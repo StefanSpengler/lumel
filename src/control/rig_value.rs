@@ -43,6 +43,8 @@ pub enum RigValue {
     NoiseLevel,
     Yaw,
     Recenter,
+    BlendExp,
+    BlendSpace,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -202,10 +204,29 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "recenter 1.5 0.4",
         also: &["recentre", "recentering", "auto-center", "auto-centre"],
     },
+    Info {
+        name: "blend-exp",
+        shape: n(1, 1.0, 8.0),
+        form: "blend-exp N",
+        meaning: "the power of an in, out or in-out blend into this camera (blend lines), 1 to 8 (default 2); \
+                  higher starts or ends more slowly",
+        example: "blend-exp 3",
+        also: &["blend-exponent", "ease-power"],
+    },
+    Info {
+        name: "blend-space",
+        shape: Shape::Word(&crate::scene_file::BlendSpace::WORDS),
+        form: "blend-space orbit|straight|cylinder",
+        meaning: "what a blend into this camera moves through: orbit swings around the pivots and keeps to their \
+                  side of walls (default), straight goes along the line between the cameras, cylinder swings \
+                  round level, keeping height apart from distance",
+        example: "blend-space straight",
+        also: &["blend-mode", "blend-path"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 16] = [
+    pub const ALL: [RigValue; 18] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -222,6 +243,8 @@ impl RigValue {
         RigValue::NoiseLevel,
         RigValue::Yaw,
         RigValue::Recenter,
+        RigValue::BlendExp,
+        RigValue::BlendSpace,
     ];
 
     fn info(self) -> &'static Info {
@@ -335,6 +358,8 @@ impl RigValue {
             NoiseLevel => num(t.noise_level),
             Yaw => Value::numbers(&[degrees(t.yaw[0]), degrees(t.yaw[1])]),
             Recenter => Value::numbers(&t.recenter),
+            BlendExp => num(t.blend_exp),
+            BlendSpace => Value::Name(t.blend_space.name().into()),
         }
     }
 
@@ -343,6 +368,9 @@ impl RigValue {
     pub fn put(self, rig: &mut Rig, value: &Value) {
         let t = &mut rig.tune;
         use RigValue::*;
+        if let (BlendSpace, Value::Name(word)) = (self, value) {
+            t.blend_space = crate::scene_file::BlendSpace::from_name(word).unwrap_or(t.blend_space);
+        }
         if let Value::Numbers(v) = value {
             let (two, three) = ([v[0], v[1]], Vec3::new(v[0], v[1], v[2]));
             match self {
@@ -369,6 +397,8 @@ impl RigValue {
                 }
                 Yaw => {}
                 Recenter => t.recenter = two,
+                BlendExp => t.blend_exp = v[0],
+                BlendSpace => {}
             }
         }
     }
