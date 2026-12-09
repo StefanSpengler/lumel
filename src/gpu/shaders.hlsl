@@ -155,7 +155,7 @@ Buffer<float4> sky_transmittance : register(t71);
 Buffer<float4> sky_multi : register(t72);
 RWBuffer<float4> sky_view_out : register(u2);
 Buffer<float4> sky_aerial_table : register(t73);
-RWBuffer<float4> sky_aerial_out : register(u3);
+RWBuffer<float4> sky_aerial_out : register(u4);  // u3 is bloom's
 
 static const uint SKY_VIEW_W = 128;
 static const uint SKY_VIEW_H = 73;

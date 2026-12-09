@@ -9,7 +9,7 @@
 //! once per frame for every pixel shader and nothing else uses them.
 //!
 //! Aerial perspective (`render::aerial`): `cs_aerial` marches its table into
-//! t73 (through u3) together with the sky-view table, from the same inputs,
+//! t73 (through u4) together with the sky-view table, from the same inputs,
 //! so a camera that moves costs nothing; the lit shader's `aerial` reads it
 //! before the fog.
 
@@ -28,6 +28,8 @@ pub const SLOT: u32 = 70;
 pub const CONSTANTS_SLOT: u32 = 10;
 /// The compute shader's output slot.
 const OUT_SLOT: u32 = 2;
+/// `cs_aerial`'s output slot (u3 is bloom's).
+const AERIAL_OUT_SLOT: u32 = 4;
 
 /// `shaders.hlsl`'s `Sky` constant buffer, byte for byte.
 #[repr(C)]
@@ -90,7 +92,7 @@ impl SkyConstants {
 
 pub struct GpuSky {
     cs: ComputeShader,
-    /// `cs_aerial`, and the aerial-perspective table it marches (t73, written through u3).
+    /// `cs_aerial`, and the aerial-perspective table it marches (t73, written through u4).
     cs_aerial: ComputeShader,
     aerial: (Buffer, ShaderView, UnorderedView),
     constants: Buffer,
@@ -190,12 +192,14 @@ impl GpuSky {
         ctx.ps_shader_views(SLOT + 3, &[None]);
         ctx.cs_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
         ctx.cs_shader_views(SLOT + 1, &[Some(&self.transmittance.1), Some(&self.multi.1)]);
-        ctx.cs_unordered_views(OUT_SLOT, &[Some(&self.view.2), Some(&self.aerial.2)]);
+        ctx.cs_unordered_views(OUT_SLOT, &[Some(&self.view.2)]);
+        ctx.cs_unordered_views(AERIAL_OUT_SLOT, &[Some(&self.aerial.2)]);
         ctx.cs_shader(Some(&self.cs));
         ctx.dispatch((VIEW.0 as u32).div_ceil(8), (VIEW.1 as u32).div_ceil(8), 1);
         ctx.cs_shader(Some(&self.cs_aerial));
         ctx.dispatch((AERIAL.0 as u32).div_ceil(8), (AERIAL.1 as u32).div_ceil(8), 1);
-        ctx.cs_unordered_views(OUT_SLOT, &[None, None]);
+        ctx.cs_unordered_views(OUT_SLOT, &[None]);
+        ctx.cs_unordered_views(AERIAL_OUT_SLOT, &[None]);
         ctx.cs_shader_views(SLOT + 1, &[None, None]);
         ctx.cs_shader(None);
         self.marches += 1;
@@ -350,6 +354,17 @@ mod tests {
 
     fn hlsl_has(line: &str) -> bool {
         include_str!("shaders.hlsl").contains(line)
+    }
+
+    #[test]
+    fn the_sky_writes_through_its_own_unordered_slots_and_nothing_else_shares_one() {
+        assert!(hlsl_has(&format!("sky_view_out : register(u{OUT_SLOT})")));
+        assert!(hlsl_has(&format!("sky_aerial_out : register(u{AERIAL_OUT_SLOT})")));
+        let hlsl = include_str!("shaders.hlsl");
+        for slot in 0..8 {
+            let uses = hlsl.matches(&format!("register(u{slot})")).count();
+            assert!(uses <= 1, "u{slot} is declared {uses} times");
+        }
     }
 
     #[test]
