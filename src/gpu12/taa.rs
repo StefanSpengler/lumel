@@ -24,7 +24,19 @@ pub struct PaneTaa {
     current: usize,
 }
 
+impl PaneTaa {
+    /// At the start of a frame (`History::begin_frame`).
+    pub(super) fn begin_frame(&mut self, another_scene: bool) {
+        self.history.begin_frame(another_scene);
+    }
+}
+
 impl D3d12Renderer {
+    /// Frames blended into pane `index`'s history since it last started again (0 without one).
+    pub fn taa_frames(&self, index: usize) -> u64 {
+        self.taa.get(index).map_or(0, |p| p.history.frames())
+    }
+
     /// Pane `index`'s plan for this frame of `camera` (without jitter) on a
     /// `size` pane; makes its targets, starting the history again if new.
     pub(super) fn taa_plan(&mut self, index: usize, camera: &Camera, size: (usize, usize)) -> Result<Plan, String> {

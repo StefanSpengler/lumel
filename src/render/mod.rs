@@ -376,6 +376,8 @@ pub struct Renderer {
     screen: screen_shadows::ScreenShadows,
     /// Temporal anti-aliasing's history per pane (in the order given), kept between frames (`taa`).
     taa: Vec<taa::History>,
+    /// The scene's meshes as last drawn: another scene starts the histories again.
+    shapes: taa::Shapes,
     /// Depth of field's buffers, reused by every camera and frame (`dof`).
     dof: dof::Buffers,
 }
@@ -407,6 +409,7 @@ impl Renderer {
             grades: grade::Luts::default(),
             screen: screen_shadows::ScreenShadows::default(),
             taa: Vec::new(),
+            shapes: taa::Shapes::default(),
             dof: dof::Buffers::default(),
         }
     }

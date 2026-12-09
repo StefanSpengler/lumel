@@ -55,9 +55,11 @@ impl D3d12Renderer {
         self.list_state();
         self.ring.begin(self.frames.slot);
         self.descriptors.begin(self.frames.slot);
-        if self.meshes.sync(&self.device, &mut self.frames, scene)? {
+        let another_scene = self.meshes.sync(&self.device, &mut self.frames, scene)?;
+        if another_scene {
             self.instances = Instances::default();
         }
+        self.taa.iter_mut().for_each(|p| p.begin_frame(another_scene));
         let traced = self.traces(scene);
         if traced {
             self.rays_made()?;

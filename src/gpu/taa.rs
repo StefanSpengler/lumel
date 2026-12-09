@@ -88,6 +88,13 @@ pub struct GpuTaa {
     panes: Vec<(History, Option<Textures>)>,
 }
 
+impl GpuTaa {
+    /// Every pane's history at the start of a frame (`History::begin_frame`).
+    pub(super) fn begin_frame(&mut self, another_scene: bool) {
+        self.panes.iter_mut().for_each(|(h, _)| h.begin_frame(another_scene));
+    }
+}
+
 impl GpuRenderer {
     /// Pane `index`'s plan for this frame of `camera` (without jitter) on a
     /// `size` pane; makes its textures, starting the history again if new.
@@ -154,5 +161,10 @@ impl GpuRenderer {
     pub fn taa_history(&self, index: usize) -> Option<&ShaderView> {
         let (_, t) = self.taa.panes.get(index)?;
         t.as_ref().map(|t| &t.views[t.current])
+    }
+
+    /// Frames blended into pane `index`'s history since it last started again (0 without one).
+    pub fn taa_frames(&self, index: usize) -> u64 {
+        self.taa.panes.get(index).map_or(0, |(h, _)| h.frames())
     }
 }

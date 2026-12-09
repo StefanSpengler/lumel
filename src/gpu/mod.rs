@@ -447,10 +447,12 @@ impl GpuRenderer {
     /// span from the shadow pass to the last pane's scene and post.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         self.close_timing();
-        if self.meshes.sync(&self.device, &self.ctx, scene)? {
+        let another_scene = self.meshes.sync(&self.device, &self.ctx, scene)?;
+        if another_scene {
             // Another scene (a reloaded scene file): what was kept of the old one is no use.
             self.instances = Instances::default();
         }
+        self.taa.begin_frame(another_scene);
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         self.textures.sync(&self.device, scene)?;
         self.materials.sync(&self.device, &self.ctx, scene)?;

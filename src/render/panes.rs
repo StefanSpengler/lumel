@@ -55,6 +55,8 @@ impl Renderer {
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> FrameStats {
         let mut ms = PassTimes::default();
         let clock = Instant::now();
+        let another_scene = self.shapes.another_scene(scene);
+        self.taa.iter_mut().for_each(|h| h.begin_frame(another_scene));
         let models = self.begin_frame(scene, time);
         let outputs = super::gbuffer::wanted(self.settings.view);
         self.motion.begin(scene, &models, outputs);

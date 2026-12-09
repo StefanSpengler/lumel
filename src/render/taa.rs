@@ -145,11 +145,23 @@ pub struct History {
     /// Frames blended into the history since it was last reset.
     frames: u64,
     seen: Option<Seen>,
+    /// Advanced since the frame began ([`History::begin_frame`]).
+    advanced: bool,
 }
 
 impl History {
     pub fn frames(&self) -> u64 {
         self.frames
+    }
+
+    /// At the start of each frame: a history not advanced in the frame
+    /// before (anti-aliasing was off, or the pane wasn't drawn) holds an old
+    /// picture, as does every one after `another_scene`; they start again.
+    pub fn begin_frame(&mut self, another_scene: bool) {
+        if !self.advanced || another_scene {
+            self.frames = 0;
+        }
+        self.advanced = false;
     }
 
     /// Plans this frame for `camera` (without jitter) on a `size` picture:
@@ -191,11 +203,35 @@ impl History {
     /// Counts a resolved frame into the history (the card's resolve; the CPU's [`resolve`] does it itself).
     pub fn advance(&mut self) {
         self.frames += 1;
+        self.advanced = true;
     }
 
     /// Forgets the frames before (the card made its history textures again).
     pub fn reset(&mut self) {
         self.frames = 0;
+    }
+}
+
+/// Tells the processor renderer of another scene as the card's meshes do
+/// (`gpu/meshes.rs`): a mesh's shape changed or meshes went. Posed vertices
+/// and meshes added after the others don't count.
+#[derive(Default)]
+pub struct Shapes {
+    id: u64,
+    shapes: Vec<u64>,
+}
+
+impl Shapes {
+    pub fn another_scene(&mut self, scene: &crate::scene::Scene) -> bool {
+        if scene.meshes_id() == self.id {
+            return false;
+        }
+        let now = scene.revisions();
+        let another = now.len() < self.shapes.len() || self.shapes.iter().zip(now).any(|(&a, b)| a != b[0]);
+        self.id = scene.meshes_id();
+        self.shapes.clear();
+        self.shapes.extend(now.iter().map(|r| r[0]));
+        another
     }
 }
 
@@ -409,7 +445,7 @@ pub fn resolve(light: &mut [u64], depth: &[f32], history: &mut History, plan: &P
         });
     }
     std::mem::swap(&mut history.light, &mut history.next);
-    history.frames += 1;
+    history.advance();
     let resolved = &history.light;
     let s = plan.sharpen;
     parallel::run_each(row_chunks(light, w, rows).collect(), threads, |(y0, chunk)| {

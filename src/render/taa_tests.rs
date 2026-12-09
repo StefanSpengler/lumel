@@ -27,6 +27,29 @@ fn frames(camera: &Camera, (w, h): (usize, usize), frames: usize, threads: usize
 }
 
 #[test]
+fn a_history_starts_again_after_a_frame_without_it_and_in_another_scene() {
+    let scene = crate::demo::build_scene(None);
+    let camera = temporal(crate::demo::default_camera());
+    let mut r = renderer(64, 36, 2);
+    let kept = |r: &Renderer| r.taa_history(0).map(History::frames);
+    for _ in 0..5 {
+        r.render(&scene, &camera, 1.0);
+    }
+    assert_eq!(kept(&r), Some(5));
+    // A frame with anti-aliasing off, then on again from the same place: the old picture is no use.
+    let mut off = camera;
+    off.film.antialiasing = Method::Fxaa;
+    r.render(&scene, &off, 1.0);
+    r.render(&scene, &camera, 1.0);
+    assert_eq!(kept(&r), Some(1), "after a frame without it");
+    r.render(&scene, &camera, 1.0);
+    assert_eq!(kept(&r), Some(2));
+    // The same view of another scene (built again: new meshes).
+    r.render(&crate::demo::build_scene(None), &camera, 1.0);
+    assert_eq!(kept(&r), Some(1), "in another scene");
+}
+
+#[test]
 fn the_jitter_is_a_fixed_cycle_inside_the_pixel_that_averages_to_its_middle() {
     let first: Vec<[f32; 2]> = (0..CYCLE).map(jitter).collect();
     assert_eq!(first, (CYCLE..2 * CYCLE).map(jitter).collect::<Vec<_>>(), "repeats every cycle");

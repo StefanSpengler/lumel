@@ -86,6 +86,30 @@ fn temporal_frames_match_the_cpu_on_the_card_and_on_warp() {
 }
 
 #[test]
+fn the_cards_histories_start_again_after_a_frame_without_and_in_another_scene() {
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let scene = World::Demo.build(None);
+    let mut off = temporal(0.0);
+    off.film.antialiasing = Method::Fxaa;
+    let mut d3d11 = GpuRenderer::headless(W, H, settings, GpuOptions { software: true, debug: false }).unwrap();
+    let mut d3d12 = D3d12Renderer::headless(W, H, settings, true).expect("a device opens");
+    assert!(d3d11.taa_history(0).is_none(), "no history before a temporal frame");
+    // Each step: the scene and camera, then the frames both histories hold after it.
+    let other = World::Demo.build(None);
+    let steps = [(&scene, temporal(0.0), 1), (&scene, temporal(0.0), 2), (&scene, temporal(0.0), 3)]
+        .into_iter()
+        .chain([(&scene, off, 0), (&scene, temporal(0.0), 1), (&scene, temporal(0.0), 2), (&other, temporal(0.0), 1)]);
+    for (k, (world, camera, frames)) in steps.enumerate() {
+        d3d11.render(world, &camera, 1.0).unwrap();
+        d3d12.render(world, &camera, 1.0).unwrap();
+        if frames > 0 {
+            assert_eq!((d3d11.taa_frames(0), d3d12.taa_frames(0)), (frames, frames), "step {k}");
+        }
+    }
+    assert!(d3d11.taa_history(0).is_some(), "the history the other passes read");
+}
+
+#[test]
 fn a_temporal_camera_changes_the_cards_picture() {
     let scene = World::Demo.build(None);
     let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
