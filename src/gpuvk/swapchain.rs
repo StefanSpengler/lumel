@@ -99,6 +99,9 @@ pub struct Swapchain {
     pub size: (u32, u32),
     /// Chains made so far (a test counts them).
     pub made: u32,
+    hwnd: Hwnd,
+    /// Presents wait for the monitor (FIFO); off, they don't (IMMEDIATE or MAILBOX).
+    pub vsync: bool,
 }
 
 impl Swapchain {
@@ -117,6 +120,8 @@ impl Swapchain {
             format: 0,
             size: (0, 0),
             made: 0,
+            hwnd,
+            vsync: true,
         };
         let made = (|| {
             let fns = gpu.instance.surface.as_ref().expect("checked by can_present");
@@ -145,7 +150,25 @@ impl Swapchain {
         }
     }
 
-    /// Makes the chain for the window's size now, from the old one if there is one.
+    /// With vsync, FIFO (every device has it); without, IMMEDIATE, else MAILBOX, else FIFO.
+    fn mode(&self, gpu: &Gpu) -> Result<u32, String> {
+        if self.vsync {
+            return Ok(PRESENT_FIFO);
+        }
+        let fns = gpu.instance.surface.as_ref().expect("checked by new");
+        let pd = gpu.device.physical;
+        // SAFETY: the count-then-fill protocol on a live surface.
+        let modes = enumerate(0u32, |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(pd, self.surface, n, p) })?;
+        Ok([PRESENT_IMMEDIATE, PRESENT_MAILBOX].into_iter().find(|m| modes.contains(m)).unwrap_or(PRESENT_FIFO))
+    }
+
+    /// True while the window is minimized (nothing to present to).
+    pub fn hidden(&self) -> bool {
+        // SAFETY: a plain query; a destroyed window answers false.
+        !self.hwnd.is_null() && unsafe { crate::sys::win32::IsIconic(self.hwnd) } != 0
+    }
+
+    /// Makes the chain for the window's size now (the old one goes first).
     fn create(&mut self, gpu: &mut Gpu) -> Result<(), String> {
         let fns = gpu.instance.surface.as_ref().expect("checked by new");
         let pd = gpu.device.physical;
@@ -197,7 +220,7 @@ impl Swapchain {
             families: std::ptr::null(),
             transform: caps.current_transform,
             composite_alpha: COMPOSITE_OPAQUE,
-            present_mode: PRESENT_FIFO,
+            present_mode: self.mode(gpu)?,
             clipped: TRUE,
             old_swapchain: NULL,
         };
@@ -250,9 +273,63 @@ impl Swapchain {
 }
 
 impl VulkanRenderer {
+    /// A renderer that draws into window `hwnd`, its pictures `width` x `height`.
+    ///
+    /// # Safety
+    /// `hwnd` is a live window that outlives the renderer.
+    pub unsafe fn for_window(hwnd: Hwnd, width: usize, height: usize, settings: crate::render::RenderSettings) -> Result<Self, String> {
+        let mut r = VulkanRenderer::headless(width.max(1), height.max(1), settings)?;
+        let instance = GetModuleHandleW(std::ptr::null());
+        r.window = Some(Swapchain::new(&mut r.gpu, (instance, hwnd))?);
+        Ok(r)
+    }
+
+    /// Waits until the card is at most one frame behind, so input is read as late as possible.
+    pub fn wait_for_window(&self) {
+        let behind = self.gpu.frames.signaled().saturating_sub(1);
+        let _ = self.gpu.frames.wait_for(&self.gpu.device, behind);
+    }
+
+    /// Shows the frame in the window; `vsync` waits for the monitor. `Ok(false)` when the
+    /// window can't be seen (minimized) or its chain was just made again. Offscreen: nothing to do.
+    pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
+        let Some(mut chain) = self.window.take() else { return Ok(true) };
+        let shown = (|| {
+            if chain.hidden() {
+                return Ok(false);
+            }
+            if chain.vsync != vsync {
+                chain.vsync = vsync;
+                chain.recreate(&mut self.gpu)?;
+            }
+            self.present_to(&mut chain)
+        })();
+        self.window = Some(chain);
+        self.presents += matches!(shown, Ok(true)) as u32;
+        shown
+    }
+
+    /// Frames shown in the window so far.
+    pub fn present_count(&self) -> Option<u32> {
+        self.window.as_ref().map(|_| self.presents)
+    }
+
+    /// When the newest frame was shown: not known on Vulkan yet (no present timing).
+    pub fn last_shown(&self) -> Option<(u32, i64)> {
+        None
+    }
+
+    /// The window's chain made again at its size now (after the window changed size).
+    pub(super) fn resize_window(&mut self) -> Result<(), String> {
+        match self.window.as_mut() {
+            Some(chain) if !chain.hidden() => chain.recreate(&mut self.gpu),
+            _ => Ok(()),
+        }
+    }
+
     /// Shows the last frame's output in `chain`'s window, stretched to it. False when the
     /// chain was out of date and made again (nothing shown this time).
-    pub fn present(&mut self, chain: &mut Swapchain) -> Result<bool, String> {
+    pub fn present_to(&mut self, chain: &mut Swapchain) -> Result<bool, String> {
         self.end_rendering();
         let slot = self.gpu.frames.slot;
         let acquired = chain.acquired[slot];

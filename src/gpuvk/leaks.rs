@@ -147,7 +147,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 window.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 });
                 c.recreate(&mut r.gpu).unwrap();
                 r.render(&demo, &camera, TIME).unwrap();
-                r.present(c).unwrap();
+                r.present_to(c).unwrap();
                 r.finish().unwrap();
             });
             let r = r.as_mut().unwrap();

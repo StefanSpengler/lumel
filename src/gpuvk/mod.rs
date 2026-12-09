@@ -144,7 +144,14 @@ pub struct VulkanRenderer {
     last_rays: Option<RayConstants>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
     force_rays: bool,
+    /// Whether the last frame traced the sun's shadow (the window's title says so).
+    pub traced: bool,
     cull: bool,
+    /// 64 KB of zeros, shown by every constant buffer register a pass didn't set (`binds.rs`).
+    zeros: Option<Buffer>,
+    /// The window's swap chain, when drawing into one (`for_window`), and frames shown.
+    window: Option<swapchain::Swapchain>,
+    presents: u32,
     /// Last: everything above hands its objects back to it when the renderer goes.
     gpu: Gpu,
 }
@@ -205,10 +212,17 @@ impl VulkanRenderer {
             accel: None,
             last_rays: None,
             force_rays: false,
+            traced: false,
             cull: true,
+            zeros: None,
+            window: None,
+            presents: 0,
             gpu,
         };
         // From here a failure drops `r`, which hands back what was made.
+        let zeros = images::upload_buffer(&mut r.gpu, &[0; ring::CONSTANT_RANGE as usize], crate::sys::vulkan::BUFFER_UNIFORM)?;
+        r.binds.zeros = zeros.handle;
+        r.zeros = Some(zeros);
         r.targets = Some(Targets::new(&mut r.gpu, &mut r.states, (width as u32, height as u32))?);
         r.tables = Some(tables::Tables::new(&mut r.gpu)?);
         r.sky = Some(sky::Sky::new(&mut r.gpu)?);
@@ -349,7 +363,7 @@ impl VulkanRenderer {
         let fresh = Targets::new(&mut self.gpu, &mut self.states, (w, h))?;
         let old = self.targets.replace(fresh).expect("targets exist outside resize");
         old.release(&mut self.states, &mut self.gpu);
-        Ok(())
+        self.resize_window()
     }
 
     /// Whether the sun's zones have been made (traced frames make them only for see-through objects).
@@ -435,7 +449,47 @@ impl Drop for VulkanRenderer {
         self.binds.release(&mut self.gpu);
         self.pipes.release(&mut self.gpu);
         self.ring.release(&mut self.gpu);
+        if let Some(z) = self.zeros.take() {
+            self.gpu.retire_buffer(z);
+        }
+        if let Some(w) = self.window.take() {
+            w.release(&mut self.gpu);
+        }
         self.states.remove_all(&mut self.gpu);
+    }
+}
+
+impl crate::gpu12::WindowCard for VulkanRenderer {
+    fn set_settings(&mut self, settings: RenderSettings) {
+        self.settings = settings;
+    }
+    fn wait_for_window(&self) {
+        VulkanRenderer::wait_for_window(self)
+    }
+    fn present(&mut self, vsync: bool) -> Result<bool, String> {
+        VulkanRenderer::present(self, vsync)
+    }
+    fn present_count(&self) -> Option<u32> {
+        VulkanRenderer::present_count(self)
+    }
+    fn last_shown(&self) -> Option<(u32, i64)> {
+        VulkanRenderer::last_shown(self)
+    }
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        VulkanRenderer::resize(self, width, height)
+    }
+    fn times(&self) -> Option<PassTimes> {
+        VulkanRenderer::times(self)
+    }
+    fn show_pixels(&mut self, _: &[u32], _: usize, _: usize) -> Result<(), String> {
+        Err("--cpu shows its pictures through Direct3D 11; leave out --vulkan".into())
+    }
+    fn draws_ui(&self) -> bool {
+        false
+    }
+    fn label(&self) -> String {
+        let rays = if self.traced { ", ray shadows" } else { "" };
+        format!("GPU {} | Vulkan{rays}", self.adapter())
     }
 }
 

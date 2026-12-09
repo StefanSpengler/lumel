@@ -58,6 +58,7 @@ impl VulkanRenderer {
             self.instances = Instances::default();
         }
         let traced = self.traces(scene);
+        self.traced = traced;
         if traced {
             // The structures the sun's rays go through, timed with the shadows: refit when only
             // placements moved. A first build waits for its compacted sizes.

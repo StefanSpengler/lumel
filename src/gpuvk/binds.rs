@@ -57,6 +57,8 @@ impl Constants {
 }
 
 pub struct Binds {
+    /// A 64 KB buffer of zeros every unset constant buffer register shows (the renderer owns it).
+    pub zeros: Handle,
     t: [View; SRVS],
     u: [View; UAVS],
     b: [Option<Constants>; CBVS],
@@ -111,6 +113,7 @@ impl Binds {
             pool: 0,
             slot: 0,
             sets_this_frame: 0,
+            zeros: NULL,
         }
     }
 
@@ -247,6 +250,11 @@ impl Binds {
                     let c = self.b.get(r).copied().flatten();
                     let info = match c {
                         Some(c) => DescriptorBufferInfo { buffer: c.buffer, offset: 0, range: c.range },
+                        // Unset: 64 KB of zeros, as an unbound constant buffer reads on Direct3D 11
+                        // (a pass may load one it didn't set: the sun's when no zones are drawn).
+                        None if self.zeros != NULL => {
+                            DescriptorBufferInfo { buffer: self.zeros, offset: 0, range: super::ring::CONSTANT_RANGE }
+                        }
                         None => DescriptorBufferInfo { buffer: NULL, offset: 0, range: WHOLE_SIZE },
                     };
                     at.push(Some(buffers.len()));

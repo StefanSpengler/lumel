@@ -101,17 +101,45 @@ fn a_hidden_window_shows_frames_and_follows_its_size() {
     let scene = world.build(None);
     for i in 0..5 {
         r.render(&scene, &world.orbit_camera(i as f32), TIME).unwrap();
-        assert!(r.present(&mut chain).unwrap(), "frame {i}");
+        assert!(r.present_to(&mut chain).unwrap(), "frame {i}");
     }
     window.resize(400, 240);
     chain.recreate(&mut r.gpu).unwrap();
     assert_eq!((chain.size, chain.made), ((400, 240), 2));
     r.render(&scene, &world.default_camera(), TIME).unwrap();
-    r.present(&mut chain).unwrap();
+    r.present_to(&mut chain).unwrap();
     r.finish().unwrap();
     assert_eq!(r.debug_messages(), Vec::<String>::new());
     chain.release(&mut r.gpu);
     assert_eq!(r.gpu.device.live()[Kind::Swapchain as usize], 0);
+}
+
+#[test]
+fn a_window_renderer_runs_as_the_window_loop_drives_it() {
+    use crate::gpu12::WindowCard;
+    use crate::render::{Pane, View};
+    if super::pictures::open(super::pictures::settings(View::Lit)).is_none() {
+        return;
+    }
+    let window = super::swapchain::Window::hidden(320, 180).unwrap();
+    // SAFETY: the window outlives the renderer (dropped after it, below).
+    let mut r = unsafe { VulkanRenderer::for_window(window.hwnd, 320, 180, super::pictures::settings(View::Lit)) }.unwrap();
+    let world = crate::demo::World::Demo;
+    let scene = world.build(None);
+    let mut shown = 0;
+    for (i, vsync) in [true, true, false, false, true].into_iter().enumerate() {
+        if i == 3 {
+            window.resize(400, 240);
+            WindowCard::resize(&mut r, 400, 240).unwrap();
+        }
+        r.wait_for_window();
+        r.render_panes(&scene, &[Pane::full(world.orbit_camera(i as f32))], 1.0).unwrap();
+        shown += WindowCard::present(&mut r, vsync).unwrap() as u32;
+    }
+    assert_eq!((shown, r.present_count()), (5, Some(5)));
+    assert!(r.label().contains("Vulkan"), "{}", r.label());
+    r.finish().unwrap();
+    assert_eq!(r.debug_messages(), Vec::<String>::new());
 }
 
 #[test]
