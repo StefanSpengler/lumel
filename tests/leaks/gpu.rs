@@ -1,14 +1,14 @@
 //! The leak checks' cycles on the graphics card: renderers made, drawn,
 //! resized and dropped; frames of a running world with its UI; worlds
 //! switched under one renderer. Besides the heap, the COM references the
-//! engine holds ([`lumel::sys::com::held`]) must come back to where they were.
+//! engine holds ([`lumel::sys::com::live`]) must come back to where they were.
 //! On the card if there is one, else on WARP; skipped with a note if neither works.
 
 use super::cycles::{game, Running};
 use super::Check;
 use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::render::{Pane, RenderSettings};
-use lumel::sys::com::held;
+use lumel::sys::com::live;
 use lumel::text::Glyphs;
 use lumel::ui::{self, Ui, UiState, Values};
 
@@ -100,11 +100,11 @@ pub fn held_checks() -> Vec<(&'static str, Result<String, String>)> {
         return Vec::new();
     }
     let run = Running::new(game("scenes/showcase.scene"));
-    let before = held();
+    let before = live();
     for _ in 0..5 {
         lifetime(&run);
     }
-    let after = held();
+    let after = live();
     let line = format!("{before} COM references held before 5 renderers, {after} after");
     let lives = ("gpu COM references after renderers", if after == before { Ok(line) } else { Err(line) });
     let mut gpu = renderer(320, 180).expect("checked above");
@@ -115,9 +115,9 @@ pub fn held_checks() -> Vec<(&'static str, Result<String, String>)> {
         gpu.finish().unwrap();
     };
     (0..3).for_each(&mut round);
-    let start = held();
+    let start = live();
     (3..23).for_each(&mut round);
-    let end = held();
+    let end = live();
     let line = format!("{start} COM references held, {end} after 20 resizes and frames");
     vec![lives, ("gpu COM references while drawing", if end == start { Ok(line) } else { Err(line) })]
 }

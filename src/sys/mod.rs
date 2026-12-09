@@ -27,7 +27,7 @@
 //! `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
 //! checks it matches build.rs), `files.rs` (a file moved over another with
 //! write-through, for saves; the Saved Games folder), `memory.rs` (this
-//! process's private bytes, working set and handle count; `held` in
+//! process's private bytes, working set and handle count; `live` in
 //! `com.rs` counts the COM references the engine holds).
 
 #[macro_use]

@@ -4,7 +4,7 @@
 //! times; the heap after the last run must be no bigger than after warm-up.
 //! A cache may fill once; anything that grows with each run is a leak. The
 //! graphics card's part (`leaks/gpu.rs`) also counts the COM references the
-//! engine holds (`sys::com::held`), which must come back to where they were.
+//! engine holds (`sys::com::live`), which must come back to where they were.
 //! `cargo test --release --test leaks` (a name after it runs only the
 //! checks whose names contain it).
 //!
