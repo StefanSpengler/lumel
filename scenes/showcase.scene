@@ -17,6 +17,9 @@ sun-color 1 1 1
 shadow-distance 40
 fog-density 0.004
 sky-model physical
+bounce on
+bounce-center 0 2.5 0.5
+bounce-size 17 5 16
 # Aerial perspective (feat/aerial) goes here: distance haze from the same air.
 script showcase/lamps.script
 

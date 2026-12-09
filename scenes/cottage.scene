@@ -18,6 +18,9 @@ sun-angle -146 11
 fog-density 0.002
 sky-model physical
 aerial-scale 3
+bounce on
+bounce-center -1 3.5 2
+bounce-size 22 7 20
 script cottage/lights.script
 
 camera eyes
