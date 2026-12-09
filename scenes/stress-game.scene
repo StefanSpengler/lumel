@@ -1,0 +1,168 @@
+# A busy game all at once, for the frame budget (tests/frame_budget.rs):
+# a walled market of 400 crates and stalls, 150 physics crates dropped in
+# piles, 24 walkers crossing it on the walk map, 24 animated figures, 16
+# lamps and 2 shadowed spots, a fire with smoke and sparks, and a HUD the
+# script updates every step. The script builds it from the templates below
+# (scripts/stress-game.script); stress-game-run.txt walks through it.
+# Try: lumel bench --gpu --scene scenes/stress-game.scene
+lumel scene 1
+start 0 1.6 26 0 -8
+player walk
+ui stress-game.ui
+script scripts/stress-game.script
+walkmap
+value clock 0
+value moving 0
+value points 0
+
+object ground
+  shape box
+  at 0 -0.5 0
+  size 64 1 64
+  checker 0.42 0.44 0.4 0.36 0.38 0.34 2
+
+object wall north
+  shape box
+  at 0 1.5 -30
+  size 60 3 1
+  color 0.45 0.42 0.38
+
+object wall south
+  shape box
+  at 0 1.5 30
+  size 60 3 1
+  color 0.45 0.42 0.38
+
+object wall west
+  shape box
+  at -30 1.5 0
+  size 1 3 60
+  color 0.45 0.42 0.38
+
+object wall east
+  shape box
+  at 30 1.5 0
+  size 1 3 60
+  color 0.45 0.42 0.38
+
+# A stall: copied into rows by the script, solid, so walkers go round.
+object stall
+  shape box
+  size 1.6 1.2 1.2
+  color 0.5 0.32 0.18
+  roughness 0.7
+  template
+
+# Small props on the ground between the stalls.
+object prop
+  shape box
+  size 0.4
+  color 0.6 0.55 0.4
+  solid off
+  template
+
+object pile crate
+  shape box
+  size 0.5
+  color 0.55 0.35 0.15
+  body
+  template
+
+object walker
+  shape box
+  size 0.6 1.7 0.6
+  color 0.2 0.35 0.6
+  walker
+  tag walking
+  script scripts/stress-walker.script
+  template
+
+object figure
+  shape model models/figure.gltf
+  clip walk
+  template
+
+object lamp
+  shape ball 8 16
+  size 0.25
+  color 1 0.9 0.7
+  emissive 1 0.8 0.5
+  light point
+  light-color 1 0.75 0.45
+  brightness 6
+  range 7
+  template
+
+object spot east
+  at 14 7 0
+  light spot
+  light-color 0.8 0.9 1
+  brightness 30
+  range 18
+  aim -0.4 -1 0
+  cone 20 30
+  light-shadows on
+
+object spot west
+  at -14 7 0
+  light spot
+  light-color 1 0.85 0.7
+  brightness 30
+  range 18
+  aim 0.4 -1 0
+  cone 20 30
+  light-shadows on
+
+object fire
+  shape box
+  at 0 0.1 -4
+  size 1.2 0.2 1.2
+  color 0.25 0.16 0.1
+  particles on
+  particle-rate 160
+  particle-life 0.5 0.9
+  particle-speed 0.6 1.4
+  particle-spread 12
+  particle-gravity 0 1.5 0
+  particle-size 0.7 0.6 0.4 0.05
+  particle-color 1 0.62 0.2
+  particle-color-end 0.9 0.12 0.02
+  particle-brightness 2.5
+  particle-opacity 0.6 0.8 0.5 0
+  particle-blend 1
+  particle-area 0.8 0 0.8
+  particle-area-shape ball
+  particle-max 240
+
+object smoke
+  at 0 1.6 -4
+  particles on
+  particle-rate 16
+  particle-life 3 4
+  particle-speed 0.5 0.9
+  particle-spread 10
+  particle-gravity 0.35 0.1 0
+  particle-drag 0.3
+  particle-size 0.6 1.2 1.8 2.4
+  particle-color 0.35 0.34 0.33
+  particle-color-end 0.7 0.7 0.7
+  particle-lit 1
+  particle-opacity 0 0.6 0.45 0
+  particle-area 0.4 0 0.4
+  particle-max 100
+
+object sparks
+  at 0 0.4 -4
+  particles on
+  particle-rate 60
+  particle-life 0.4 0.8
+  particle-speed 2 4
+  particle-spread 40
+  particle-gravity 0 -6 0
+  particle-size 0.06 0.05 0.04 0.02
+  particle-color 1 0.8 0.3
+  particle-color-end 1 0.3 0.05
+  particle-brightness 4
+  particle-blend 1
+  particle-stretch 0.05
+  particle-max 160

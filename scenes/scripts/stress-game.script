@@ -1,0 +1,59 @@
+-- scenes/stress-game.scene: builds the market from its templates at the
+-- start (380 stalls and props, 148 physics crates, 24 walkers, 24 figures,
+-- 16 lamps) and keeps the HUD's values current every step. To see what one
+-- part costs, a run can leave it out before the first step: set value
+-- no_bodies 1 (or no_walkers, no_figures, no_lamps).
+
+local steps = 0
+
+-- Whether the run left this part out.
+function wanted(flag)
+  return value(flag) == nil
+end
+
+function on_start()
+  -- Rows of stalls with props between them; the middle stays open for the fire.
+  for row = 0, 9 do
+    for col = 0, 19 do
+      local x = col * 2.6 - 24.7
+      local z = row * 5 - 24
+      if abs(x) > 4 or abs(z + 4) > 4 then
+        spawn("stall", vec(x, 0.6, z))
+        spawn("prop", vec(x + 1.1, 0.2, z + 1.6))
+      end
+    end
+  end
+  -- Piles of physics crates in four corners, dropped in layers.
+  if wanted("no_bodies") then
+    for pile = 0, 3 do
+      local cx = (pile % 2) * 40 - 20
+      local cz = floor(pile / 2) * 40 - 20
+      for i = 0, 36 do
+        spawn("pile crate", vec(cx + (i % 4) * 0.55, 0.3 + floor(i / 16) * 0.6, cz + floor(i / 4) % 4 * 0.55))
+      end
+    end
+  end
+  if wanted("no_walkers") then
+    for i = 1, 24 do
+      spawn("walker", vec(-26 + (i % 6) * 10.4, 0.85, -26 + floor(i / 6) * 10.4 + 2.5))
+    end
+  end
+  if wanted("no_figures") then
+    for i = 1, 24 do
+      local copy = spawn("figure", vec(-22 + (i % 8) * 6.3, 0, -1.5 + floor(i / 8) * 1.4))
+      set_clip(copy, "walk", "time", i * 0.137 % 1)
+    end
+  end
+  if wanted("no_lamps") then
+    for i = 0, 15 do
+      spawn("lamp", vec(-24 + (i % 4) * 16, 2.6, -24 + floor(i / 4) * 16))
+    end
+  end
+end
+
+function on_step()
+  steps = steps + 1
+  set_value("clock", floor(steps / 60))
+  set_value("moving", len(tagged("walking")))
+  set_value("points", steps * 7 % 1000)
+end

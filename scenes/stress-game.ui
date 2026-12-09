@@ -1,0 +1,18 @@
+# The HUD of scenes/stress-game.scene: values its script sets every step.
+lumel ui 1
+font body fonts/SourceSans3-Regular.ttf
+
+screen hud
+  anchor top-left 24 24
+  shown
+  padding 12 16
+  gap 6
+  color 0.05 0.06 0.09 0.7
+  font body
+  size 22
+  text hud/time
+    label "Time {clock} s"
+  text hud/moving
+    label "Walkers {moving}"
+  text hud/score
+    label "Points {points}"

@@ -1,0 +1,14 @@
+# A walk through the busy market of stress-game.scene: in at the south
+# gate, past the stalls and the fire, a look round at the crowd. The frame
+# budget times its frames (tests/frame_budget.rs).
+scene stress-game.scene
+mode walk
+wait 30
+hold W 150
+hold W turn 40 0 60
+hold W 90
+turn -160 -10 90
+hold W Shift 120
+turn 90 15 60
+wait 30
+expect no-errors

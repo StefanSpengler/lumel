@@ -1,0 +1,38 @@
+-- A walker of scenes/stress-game.scene: walks the walk map to a random
+-- spot in the market, then picks another; asks for a new route every
+-- second, as a game's crowd would.
+
+local way = []
+local at_point = 1
+local since = 0
+
+function flat(v)
+  return vec(v.x, 0, v.z)
+end
+
+function plan()
+  local goal = vec(random_int(-26, 26), 0, random_int(-26, 26))
+  way = route(self.at, goal)
+  at_point = 2
+  since = 0
+end
+
+function on_start()
+  plan()
+end
+
+function on_step()
+  since = since + 1
+  if since >= 60 then
+    plan()
+  end
+  while at_point <= len(way) and length(flat(way[at_point] - self.at)) < 0.3 do
+    at_point = at_point + 1
+  end
+  if at_point > len(way) then
+    self.walk = vec(0, 0, 0)
+    plan()
+    return
+  end
+  self.walk = normalize(flat(way[at_point] - self.at)) * 2.5
+end

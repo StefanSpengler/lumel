@@ -38,6 +38,12 @@ const OVER: &[(&str, f64, &str)] = &[
          src/gpu/meshes.rs: perf/gpu-1); steady 2.4 ms",
     ),
     (
+        "stress-game-run.txt",
+        15.0,
+        "148 physics crates settling: step 51 takes 12 ms against 1.2 ms around it (src/physics: \
+         perf/speed-2); the start's 1,000 spawns and first draw 10-20 ms",
+    ),
+    (
         "hitches-run.txt",
         8.33,
         "1,000 spawned in one step (frame 61): 3-3.9 ms of step (perf/speed-2) and 3.2-4.7 ms of \
