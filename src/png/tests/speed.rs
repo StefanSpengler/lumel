@@ -5,17 +5,9 @@
 use super::same::stream;
 use super::*;
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetCurrentThread() -> isize;
-    fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
-}
-
 /// This thread's processor cycles so far: steadier than the clock on a busy machine.
 fn cycles() -> u64 {
-    let mut n = 0;
-    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
-    n
+    crate::sys::win32::thread_cycles()
 }
 
 /// The median of 7 runs, in millions of this thread's cycles.
