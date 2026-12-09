@@ -48,6 +48,7 @@ pub enum SceneValue {
     GroundColor,
     FogDensity,
     DepthPrepass,
+    SunShadowRays,
     /// How much every noise block shows (`game::noise`); the environment doesn't use it.
     NoiseScale,
     /// How the mouse turns the view (`Game::mouse`), from the `mouse` line; nothing drawn.
@@ -144,7 +145,7 @@ pub(super) const fn word_info(
 
 /// The rows before the player's (those are in `player_value.rs`, then the
 /// window's and the keys' in `options_value.rs`).
-const INFO: [Info; 26] = [
+const INFO: [Info; 27] = [
     info(
         "sun",
         SWITCH,
@@ -281,6 +282,14 @@ const INFO: [Info; 26] = [
          times); the same picture either way (default off)",
     ),
     info(
+        "sun-shadow-rays",
+        SWITCH,
+        "sun-shadow-rays on|off",
+        "the sun's shadow traced with the graphics card's ray tracing, exact to the triangles (Direct3D 12 \
+         with DXR 1.1; elsewhere the shadow maps draw it, the same scene): sharp shadows with no map texels; \
+         see-through objects' lighter shadows still come from the maps (default off)",
+    ),
+    info(
         "noise-scale",
         &[(0.0, 1.0)],
         "noise-scale N",
@@ -309,7 +318,7 @@ const INFO: [Info; 26] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 78] = [
+    pub const ALL: [SceneValue; 79] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -332,6 +341,7 @@ impl SceneValue {
         SceneValue::GroundColor,
         SceneValue::FogDensity,
         SceneValue::DepthPrepass,
+        SceneValue::SunShadowRays,
         SceneValue::NoiseScale,
         SceneValue::MouseSensitivity,
         SceneValue::MouseInvertX,

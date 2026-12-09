@@ -98,6 +98,7 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::GroundColor => color(env.ground_bounce),
         SceneValue::FogDensity => n(env.fog_density),
         SceneValue::DepthPrepass => Value::Switch(env.depth_prepass),
+        SceneValue::SunShadowRays => Value::Switch(env.sun_shadow_rays),
         // Every noise shows in full unless a player turns it down.
         SceneValue::NoiseScale => n(1.0),
         // A scene's `mouse` line puts its own in first (`seed_mouse`).
@@ -250,6 +251,7 @@ impl SceneProps {
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
+            SunShadowRays => env.sun_shadow_rays = self.on(SunShadowRays),
             // The cameras and the mouse read them; nothing drawn changes.
             NoiseScale | MouseSensitivity | MouseInvertX | MouseInvertY => {}
             PlayerColor => self.player_color = self.vec(p),

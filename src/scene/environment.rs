@@ -65,6 +65,10 @@ pub struct Environment {
     /// The graphics card draws depth first, then the sun's shadow mask, then
     /// lights what shows (`gpu/shadow_mask.rs`); the same pixels either way.
     pub depth_prepass: bool,
+    /// The sun's shadow is traced with the card's ray tracing where it can
+    /// be (Direct3D 12 with DXR 1.1: `gpu12/ray_shadows.rs`); elsewhere the
+    /// shadow maps draw it, as when off.
+    pub sun_shadow_rays: bool,
     /// The world step this frame shows (the game sets it each step); zones
     /// that keep their map go by it, never by the clock.
     pub step: u64,
@@ -96,6 +100,7 @@ impl Default for Environment {
             shadow_zone_refresh: [1; 4],
             shadow_cache: 64.0,
             depth_prepass: false,
+            sun_shadow_rays: false,
             step: 0,
             atmosphere: Atmosphere::default(),
         }
