@@ -30,6 +30,11 @@ use crate::scene::Atmosphere;
 use std::f32::consts::FRAC_PI_2;
 
 /// (azimuth, elevation, distance slices, steps between two slices).
+/// `aerial_size_study`, a gray surface 0 to 32 km away against a 96x97x96
+/// table at 8 steps, in 8-bit levels after exposure: never off by more than
+/// 1 at sun heights -2, 2 and 30 degrees (mean 0.02 to 0.04); 16x17 columns
+/// reach 3 near a low sun. A pixel reads 8 texels whatever the size, and the
+/// card marches this one in about 0.013 ms.
 pub const AERIAL: (usize, usize, usize, usize) = (32, 33, 32, 2);
 /// How far along a direction the table reaches, km of air.
 pub const AERIAL_FAR: f32 = 32.0;
