@@ -243,6 +243,9 @@ pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
     out
 }
 
+/// A natural size worked out in a layout: the room it was for (as bits) and the size.
+type Sized = std::cell::Cell<Option<(Option<u32>, (f32, f32))>>;
+
 struct Pass<'a> {
     ui: &'a Ui,
     /// Every node as it is now.
@@ -255,7 +258,7 @@ struct Pass<'a> {
     values: &'a Values,
     state: &'a UiState,
     /// Natural sizes already worked out: (the room, as bits, and the size), per node.
-    sized: &'a [std::cell::Cell<Option<(Option<u32>, (f32, f32))>>],
+    sized: &'a [Sized],
 }
 
 impl Pass<'_> {
@@ -635,6 +638,10 @@ mod tests {
         assert_eq!(rect(&ui, &laid, "s/t4"), [0, 70, 110, 110], "the next row, not stretched wider");
         assert_eq!(rect(&ui, &laid, "s/t5"), [120, 70, 230, 110]);
         assert_eq!(rect(&ui, &laid, "s"), [0, 0, 350, 110]);
+        // Two tiles where three fit keep the three columns' width, not half the row each.
+        let two: String = grid.lines().take_while(|l| !l.starts_with("panel s/t3")).map(|l| format!("{l}\n")).collect();
+        let (ui, laid) = lay(&two, (1920, 1080));
+        assert_eq!(rect(&ui, &laid, "s/t2"), [120, 0, 230, 60]);
     }
 
     #[test]

@@ -398,10 +398,13 @@ fn fully_inside(b: &RoundBox) -> [[i32; 4]; 2] {
     ]
 }
 
+/// The middle bands of a shape and the color it puts there (none: it leaves them alone).
+type Middle = ([[i32; 4]; 2], Option<[u8; 4]>);
+
 /// What shape `s` does in the middle bands of a box ([`fully_inside`]), without working
 /// out each pixel: a one-color fill puts its color there, and a ring or shadow (inside its
 /// box `b`) or a restore at full opacity (inside its clip, or anywhere without one) leaves it alone.
-fn plain_middle(s: &Shape) -> Option<([[i32; 4]; 2], Option<[u8; 4]>)> {
+fn plain_middle(s: &Shape) -> Option<Middle> {
     match (s.kind, &s.paint) {
         (ShapeKind::Fill, Paint::Solid(c)) => Some((fully_inside(&s.a), Some(*c))),
         (ShapeKind::Ring | ShapeKind::Shadow, _) => Some((fully_inside(&s.b), None)),
