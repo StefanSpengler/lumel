@@ -111,6 +111,8 @@ pub struct Node {
     pub layer: f32,
     /// `scroll on` and the scroll bar's color.
     pub scroll: bool,
+    /// `focusable on`: keys and the mouse focus it as a button.
+    pub focusable: bool,
     pub scrollbar: [f32; 4],
     /// A screen's `pin`: the scene object and the offset in metres.
     pub pin: Option<(String, [f32; 3])>,
@@ -307,6 +309,7 @@ impl Ui {
                     view: e.get(|p| if let Prop::View(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     tip: e.get(|p| if let Prop::Tip(t) = p { Some(super::props::characters(t)) } else { None }),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
+                    focusable: e.get(|p| if let Prop::Focusable(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
                     file: number,
                     dir: dir.clone(),
@@ -344,9 +347,12 @@ impl Ui {
         self.nodes.iter().position(|n| n.path == path)
     }
 
-    /// The buttons of screen `screen`, in file order.
+    /// The buttons and `focusable` elements of screen `screen`, in file order.
     pub fn buttons(&self, screen: usize) -> impl Iterator<Item = usize> + '_ {
-        (0..self.nodes.len()).filter(move |&i| self.nodes[i].screen == screen && self.nodes[i].kind == Kind::Button)
+        (0..self.nodes.len()).filter(move |&i| {
+            let node = &self.nodes[i];
+            node.screen == screen && (node.kind == Kind::Button || node.focusable)
+        })
     }
 
     /// The node of screen number `screen`.

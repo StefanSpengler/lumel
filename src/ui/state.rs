@@ -555,26 +555,39 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
     if input.is_ui_pressed(UiKey::Accept) {
         if let Some(b) = state.focus[s].filter(|&b| laid(state)[b].visible) {
             press(ui, state, b, out, values);
+            // A field submits when its typing takes the Enter (`field.rs`).
+            if ui.nodes[b].edit.is_none() && !super::live::disabled(ui, b, values) {
+                let actions: Vec<Action> = super::live::actions(ui, b, super::live::Event::Submit).cloned().collect();
+                if !actions.is_empty() {
+                    out.ui.push(format!("submit {}", ui.nodes[b].path));
+                }
+                for action in &actions {
+                    run(ui, state, action, ui.nodes[b].screen, out);
+                }
+            }
         }
     }
 }
 
-/// The nearest button of screen `s` from `from` towards `side`.
+/// The nearest button of screen `s` from `from` towards `side`: one in line with it (their
+/// sides overlap across the way it goes) before any other, then by distance.
 fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> Option<usize> {
     let middle = |i: usize| {
         let [x0, y0, x1, y1] = laid[i].rect;
         ((x0 + x1) as i64, (y0 + y1) as i64) // twice the middle: whole numbers
     };
     let (fx, fy) = middle(from);
+    let f = laid[from].rect;
     let score = |b: usize| {
         let (x, y) = middle(b);
-        let (along, across) = match side {
-            Side::Up => (fy - y, (x - fx).abs()),
-            Side::Down => (y - fy, (x - fx).abs()),
-            Side::Left => (fx - x, (y - fy).abs()),
-            Side::Right => (x - fx, (y - fy).abs()),
+        let r = laid[b].rect;
+        let (along, across, apart) = match side {
+            Side::Up => (fy - y, (x - fx).abs(), r[2] <= f[0] || f[2] <= r[0]),
+            Side::Down => (y - fy, (x - fx).abs(), r[2] <= f[0] || f[2] <= r[0]),
+            Side::Left => (fx - x, (y - fy).abs(), r[3] <= f[1] || f[3] <= r[1]),
+            Side::Right => (x - fx, (y - fy).abs(), r[3] <= f[1] || f[3] <= r[1]),
         };
-        (along > 0).then_some(along + 2 * across)
+        (along > 0).then_some((apart, along + 2 * across))
     };
     let shows = |b: &usize| *b != from && laid[*b].visible;
     ui.buttons(s).filter(shows).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)

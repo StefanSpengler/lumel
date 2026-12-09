@@ -28,6 +28,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "scale" => "scale height, scale width, scale fixed or scale dpi",
         "show-width" => "show-width MIN [MAX] (picture pixels)",
         "scroll" => "scroll on or scroll off",
+        "focusable" => "focusable on or focusable off",
         "use" => "use STYLE (a style block's name)",
         "tip" => "tip \"TEXT\" (values like {item} allowed)",
         "hidden" => "hidden on or hidden off (or hidden {NAME})",
@@ -221,6 +222,7 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         "view" => Prop::View(on_off()?),
         "scroll" => Prop::Scroll(on_off()?),
         "scrollbar" => Prop::Scrollbar(color(args, keyword)?),
+        "focusable" => Prop::Focusable(on_off()?),
         "share" => Prop::ShareWhole(pick(one()?, &[("whole", true), ("spare", false)], keyword)?),
         "gap" => Prop::Gap(pixels(one()?, "a gap")?),
         "padding" => {

@@ -124,8 +124,8 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Repeat(name, n) if *n == super::repeat::DEFAULT => name.clone(),
         Prop::Repeat(name, n) => format!("{name} {n}"),
         Prop::Window([rows, height]) => format!("{rows} {height}"),
-        Prop::Scroll(true) | Prop::Hidden(true) | Prop::View(true) => "on".into(),
-        Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) => "off".into(),
+        Prop::Scroll(true) | Prop::Hidden(true) | Prop::View(true) | Prop::Focusable(true) => "on".into(),
+        Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) | Prop::Focusable(false) => "off".into(),
         Prop::Use(name) => name.clone(),
         Prop::Font(name)
         | Prop::Neighbour(_, name)

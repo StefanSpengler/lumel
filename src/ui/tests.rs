@@ -254,6 +254,29 @@ fn focus_moves_to_the_nearest_button_that_way_unless_a_neighbour_says() {
 }
 
 #[test]
+fn a_focusable_panel_takes_the_arrows_like_a_button_and_enter_runs_its_submit() {
+    // Two wide cards in a row, and a small button above-left of the second one, nearer
+    // to its middle than the first card's: the arrows go to the card in line first.
+    let text = "lumel ui 1\nscreen s\n  anchor top-left\n  input ui\n  shown\npanel s/bar\n  layout row\n  \
+        padding 0 0 0 500\nbutton s/bar/find\n  width 100\n  height 20\npanel s/row\n  layout row\n  \
+        gap 8\npanel s/row/one\n  focusable on\n  width 600\n  height 100\n  on submit show other\n\
+        panel s/row/two\n  focusable on\n  width 600\n  height 100\nscreen other\n";
+    let ui = Ui::build(&[("f.ui".into(), parsed(text))]);
+    let mut state = UiState::start(&ui);
+    let mut w = world();
+    assert_eq!(focus(&ui, &state), "s/bar/find", "the first that takes focus");
+    let mut go = |key| {
+        let s = step(&ui, &mut state, &mut w, Input::default().press_ui(key));
+        (focus(&ui, &state), s.ui)
+    };
+    assert_eq!(go(UiKey::Down).0, "s/row/one");
+    assert_eq!(go(UiKey::Right).0, "s/row/two");
+    assert_eq!(go(UiKey::Left).0, "s/row/one", "the card in line, not the nearer button above");
+    let (_, said) = go(UiKey::Accept);
+    assert_eq!(said, ["pressed s/row/one", "submit s/row/one", "show other"]);
+}
+
+#[test]
 fn actions_change_the_text_size_and_ask_for_a_restart() {
     let (ui, mut state) = grid();
     let mut w = world();

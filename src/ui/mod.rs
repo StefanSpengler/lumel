@@ -525,6 +525,8 @@ pub enum Prop {
     Scroll(bool),
     /// The scroll bar's color.
     Scrollbar([f32; 4]),
+    /// The arrows and the mouse focus it as they focus a button; Enter runs its `on submit`.
+    Focusable(bool),
     /// A screen's anchor point sits where this scene object (moved by X Y Z
     /// metres) is on the picture; hidden while it is behind the camera.
     Pin(String, [f32; 3]),
@@ -549,7 +551,7 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 71] = [
+    pub const KEYWORDS: [&'static str; 72] = [
         "use",
         "anchor",
         "pin",
@@ -591,6 +593,7 @@ impl Prop {
         "clip",
         "scroll",
         "scrollbar",
+        "focusable",
         "focus-color",
         "hint-color",
         "text-color",
@@ -689,6 +692,7 @@ impl Prop {
             Prop::Layer(_) => "layer",
             Prop::Scroll(_) => "scroll",
             Prop::Scrollbar(_) => "scrollbar",
+            Prop::Focusable(_) => "focusable",
             Prop::Pin(..) => "pin",
             Prop::Repeat(..) => "repeat",
             Prop::Window(_) => "window",
@@ -757,6 +761,7 @@ impl Prop {
             Prop::Selected(_) | Prop::Disabled(_) | Prop::Transition(..) | Prop::On(..) => &Kind::ALL,
             Prop::Layer(_) | Prop::Pin(..) => &[Screen],
             Prop::Scroll(_) | Prop::Scrollbar(_) => &[Screen, Panel],
+            Prop::Focusable(_) => &[Panel, Text, Image],
             Prop::Repeat(..) | Prop::Window(_) => &[Panel],
             Prop::Edit(_) => &[Button],
             Prop::Use(_) | Prop::Hidden(_) | Prop::Tip(_) => &Kind::ALL,

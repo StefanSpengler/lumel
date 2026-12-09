@@ -315,8 +315,8 @@ pub const ELEMENT: Section = Section {
             "on",
             "on click|double-click|right-click|enter|leave|drag|drop|change|submit ACTION",
             "any element: an action for a mouse event, several run in order; the step reports it as \
-             'click PATH', 'drag PATH DX DY' (pixels from where the button went down); change and submit: a text \
-             field's (edit)",
+             'click PATH', 'drag PATH DX DY' (pixels from where the button went down); change: a text field's \
+             (edit); submit: Enter in a text field or on a focused element",
             "on right-click show menu",
         ),
         line(
@@ -380,6 +380,13 @@ pub const ELEMENT: Section = Section {
             "screen, panel: its children scroll along its layout, cut to it; the wheel, a drag and the focus move \
              them (give it a height or grow, or it is as big as nothing)",
             "scroll on",
+        ),
+        line(
+            "focusable",
+            "focusable on|off",
+            "panel, text, image: the arrows and the mouse focus it as they focus a button (its `focused` lines \
+             show it), a click presses it and Enter runs its `on submit`",
+            "focusable on",
         ),
         line("scrollbar", "scrollbar R G B [A]", "screen, panel: the scroll bar's color (default 1 1 1 0.3)", "scrollbar 1 1 1 0.4"),
         line(
