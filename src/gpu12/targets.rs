@@ -33,6 +33,8 @@ pub struct Targets {
     pub mask: Option<Target>,
     /// The mask's unordered access view (the ray traced shadow writes it).
     pub mask_write: Option<CpuHandle>,
+    /// Ambient occlusion before and after its blur (R8, `gpu::ao`), made the first time it draws.
+    pub ao: Option<(Target, Target)>,
 }
 
 fn color(
@@ -92,7 +94,28 @@ impl Targets {
         }
         let [light, colors, output] = made.map(|t| t.expect("each made above"));
         let depth_read_only = read_only;
-        Ok(Targets { width, height, depth_read_only, light, colors, output, depth, mask: None, mask_write: None })
+        Ok(Targets {
+            width,
+            height,
+            depth_read_only,
+            light,
+            colors,
+            output,
+            depth,
+            mask: None,
+            mask_write: None,
+            ao: None,
+        })
+    }
+
+    /// Ambient occlusion's two pictures, made at this size if they aren't yet.
+    pub fn ao(&mut self, device: &Device, s: &mut States, d: &mut Descriptors) -> Result<&(Target, Target), String> {
+        if self.ao.is_none() {
+            let size = (self.width, self.height);
+            let raw = color(device, s, d, size, (MASK_FORMAT, 0))?;
+            self.ao = Some((raw, color(device, s, d, size, (MASK_FORMAT, 0))?));
+        }
+        Ok(self.ao.as_ref().expect("made above"))
     }
 
     /// The mask, made at this size if it isn't yet. Drawn into by the shadow mask pass, or
@@ -119,7 +142,8 @@ impl Targets {
         if let Some(write) = self.mask_write {
             d.views.give(write);
         }
-        for t in [self.light, self.colors, self.output].into_iter().chain(self.mask) {
+        let ao = self.ao.into_iter().flat_map(|(raw, ao)| [raw, ao]);
+        for t in [self.light, self.colors, self.output].into_iter().chain(self.mask).chain(ao) {
             d.rtvs.give(t.draw);
             d.views.give(t.read);
             s.remove(t.id, frames);

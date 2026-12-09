@@ -33,7 +33,7 @@ const fn picture(name: &'static str, view: View) -> Picture {
     Picture { name, camera: None, time: 1.0, view, boxes: false }
 }
 
-const PICTURES: [Picture; 9] = [
+const PICTURES: [Picture; 11] = [
     picture("front", View::Lit),
     Picture {
         camera: Some((Vec3::new(2.5, 1.2, 4.5), Vec3::new(0.0, 1.2, -1.8))),
@@ -47,6 +47,8 @@ const PICTURES: [Picture; 9] = [
     picture("objects", View::Objects),
     picture("cascades", View::Cascades),
     Picture { boxes: true, ..picture("boxes", View::Lit) },
+    picture("ao", View::Ao),
+    picture("contact", View::Contact),
 ];
 
 fn render(scene: &Scene, p: &Picture) -> Vec<u32> {

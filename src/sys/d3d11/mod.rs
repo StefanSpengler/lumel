@@ -109,6 +109,7 @@ pub const BLEND_ZERO: u32 = 1;
 pub const BLEND_ONE: u32 = 2;
 pub const BLEND_SRC_ALPHA: u32 = 5;
 pub const BLEND_INV_SRC_ALPHA: u32 = 6;
+pub const BLEND_SRC_COLOR: u32 = 3;
 pub const BLEND_OP_ADD: u32 = 1;
 pub const COLOR_WRITE_ALL: u8 = 0xF;
 

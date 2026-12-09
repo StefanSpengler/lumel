@@ -45,7 +45,7 @@ pub const START: Section = Section {
         ),
         line(
             "view",
-            "view lit|depth|normals|shadow|objects|cascades|roughness|motion",
+            "view lit|depth|normals|shadow|objects|cascades|roughness|motion|ao|contact",
             "start in this view",
             "view depth",
         ),

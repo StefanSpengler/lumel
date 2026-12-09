@@ -37,6 +37,12 @@ pub enum View {
     /// (`gbuffer`): mid gray is still; red grows as it came from the right,
     /// green as it came from below, both reaching the end at 4 pixels.
     Motion,
+    /// Ambient occlusion (`ao`): white open to the sky, darker as more is
+    /// hidden; with the scene's `ao-...` values, on even if `ao` is off.
+    Ao,
+    /// Contact shadows (`contact`): white where the march towards the sun
+    /// finds nothing; with the scene's values, on even if they are off.
+    Contact,
 }
 
 /// The cascades view's color of each zone, near to far.
@@ -51,7 +57,7 @@ const DEPTH_HALF_GRAY: f32 = 10.0;
 const FACING_AWAY: u32 = 0x1a2a55;
 
 impl View {
-    pub const ALL: [View; 8] = [
+    pub const ALL: [View; 10] = [
         View::Lit,
         View::Depth,
         View::Normals,
@@ -60,6 +66,8 @@ impl View {
         View::Cascades,
         View::Roughness,
         View::Motion,
+        View::Ao,
+        View::Contact,
     ];
 
     pub fn name(self) -> &'static str {
@@ -72,6 +80,8 @@ impl View {
             View::Cascades => "cascades",
             View::Roughness => "roughness",
             View::Motion => "motion",
+            View::Ao => "ao",
+            View::Contact => "contact",
         }
     }
 
@@ -109,6 +119,8 @@ pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> 
             let c = zone.map_or(NO_ZONE, |(i, t)| ZONES[i].lerp(ZONES[(i + 1).min(3)], t));
             rgb(c * (0.4 + 0.6 * lit))
         }
+        View::Ao => gray(ctx.screen.map_or(1.0, |s| s.at(frag.world).0)),
+        View::Contact => gray(ctx.screen.map_or(1.0, |s| s.at(frag.world).1)),
         // The per-pixel outputs' views are drawn by `gbuffer`.
         View::Lit | View::Objects | View::Normals | View::Roughness | View::Motion => object_color(object),
     }
@@ -173,7 +185,8 @@ mod tests {
 
     fn ctx(env: &Environment) -> ShadeContext<'_> {
         static SKY: crate::render::ambient::SkyLight = crate::render::ambient::SkyLight::NONE;
-        ShadeContext { env, sky: &SKY, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None, parallel: None, lights: None }
+        let eye = Vec3::new(0.0, 0.0, 10.0);
+        ShadeContext { env, sky: &SKY, eye, shadow: None, parallel: None, lights: None, screen: None }
     }
 
     #[test]

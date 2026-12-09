@@ -14,7 +14,10 @@
 //!    `shadow` map, one band per task. Then `geometry`: the camera's
 //!    `TriangleList`. Clipping, culling and projection happen once here, not
 //!    per band, in runs on every thread joined in draw order
-//! 4. triangles are sorted into bands once (`Bins`). Per band, in parallel
+//! 4. triangles are sorted into bands once (`Bins`). With ambient occlusion
+//!    or contact shadows on (or their views), the opaque triangles' depth
+//!    first, then their pictures from it (`screen_shadows`), which shading
+//!    reads at each pixel. Per band, in parallel
 //!    (`parallel`, `target`): clear depth, `raster::fill_quads` every
 //!    triangle of that band with `surface::albedo4` and `shading::shade4`,
 //!    four pixels at a time (`lanes`), the light stored as halves
@@ -142,6 +145,10 @@
 //! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
 //!   stores them (octahedral normal, float16 motion), the frame before (Motion, Before), their views
 //! - `composite.rs`: the composite slot, where lighting pictures join the light before the tone map
+//! - `screen_space.rs`: ScreenSpace: a pane's pixels and depths as view-space points and back, the
+//!   depth's normal, the fixed 4x4 noise; `ao.rs`: ambient occlusion (GTAO slices with a visibility
+//!   bitmask, the blur); `contact.rs`: contact shadows (a march towards the sun);
+//!   `screen_shadows.rs`: their pictures per camera and the lookup shading reads
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
 //! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
 //! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
@@ -199,6 +206,7 @@ pub(crate) mod aerial;
 #[cfg(test)]
 mod aerial_tests;
 pub(crate) mod ambient;
+pub(crate) mod ao;
 pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
@@ -208,6 +216,7 @@ pub(crate) mod cascades;
 pub(crate) mod casters;
 pub(crate) mod clusters;
 pub(crate) mod composite;
+pub(crate) mod contact;
 pub(crate) mod curves;
 pub(crate) mod debug;
 pub mod film;
@@ -228,6 +237,8 @@ pub mod particles;
 pub(crate) mod post;
 pub(crate) mod raster;
 pub(crate) mod sample;
+pub(crate) mod screen_shadows;
+pub(crate) mod screen_space;
 pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod shadow_wrap;
@@ -351,6 +362,8 @@ pub struct Renderer {
     bloom: bloom::Bloom,
     /// The grades' tables, baked again only when a value changes (`grade`).
     grades: grade::Luts,
+    /// Ambient occlusion's and contact shadows' pictures, reused by every camera and frame.
+    screen: screen_shadows::ScreenShadows,
 }
 
 impl Renderer {
@@ -378,6 +391,7 @@ impl Renderer {
             motion: gbuffer::Motion::default(),
             bloom: bloom::Bloom::default(),
             grades: grade::Luts::default(),
+            screen: screen_shadows::ScreenShadows::default(),
         }
     }
 
@@ -464,6 +478,8 @@ pub(crate) struct Work<'a> {
     bloom: &'a mut bloom::Bloom,
     /// The grades' tables (`grade`).
     grades: &'a mut grade::Luts,
+    /// Ambient occlusion's and contact shadows' pictures (`screen_shadows`).
+    screen: &'a mut screen_shadows::ScreenShadows,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -478,8 +494,21 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom, grades } =
-        work;
+    let Work {
+        geometry,
+        shadow,
+        settings,
+        sky,
+        rows: table,
+        lamps,
+        grid,
+        spots,
+        translucent,
+        before,
+        bloom,
+        grades,
+        screen,
+    } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -514,8 +543,19 @@ fn draw_view(
             grid.build(lamps, camera, aspect);
             Some((&*grid, spots))
         };
-        let ctx =
-            ShadeContext { env: &scene.env, sky, eye: camera.position, shadow, parallel: camera.parallel(), lights };
+        // 4a. Ambient occlusion and contact shadows: depth first, then their pictures (`screen_shadows`).
+        let screen = screen.for_view(&scene.env, (settings.view, shadow.is_some()), geometry, frame, camera, threads);
+        let ctx = ShadeContext {
+            env: &scene.env,
+            sky,
+            eye: camera.position,
+            shadow,
+            parallel: camera.parallel(),
+            lights,
+            screen: screen.as_ref(),
+        };
+        // See-through objects are not in the depth the pictures come from (as on the card).
+        let see_ctx = ShadeContext { screen: None, ..ctx };
         let rays = camera.ray_basis(aspect);
         let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;
@@ -568,7 +608,7 @@ fn draw_view(
                 _ => debug::fill_background(&mut band),
             }
             if see_through {
-                shaded += translucent.draw(&mut band, scene, table, &ctx, &surfaces, pre);
+                shaded += translucent.draw(&mut band, scene, table, &see_ctx, &surfaces, pre);
             }
             shaded
         });

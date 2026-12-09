@@ -115,6 +115,7 @@
 //! - `foundations.rs`: what the lighting's building blocks keep (the mask,
 //!   the outputs, the frame before) and the composite slot
 //! - `shadow_mask.rs`: the depth prepass and the sun's shadow mask (R8, t60)
+//! - `ao.rs`: ambient occlusion (R8, t65) and contact shadows (into the mask) from the prepass's depth
 //! - `gbuffer.rs`: each pixel's normal and roughness (R10G10B10A2, t61) and
 //!   motion (RG16F, t62), the frame before (b7, vertex slots 3 and 4), their views
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
@@ -159,6 +160,7 @@
 //!   forces it.
 
 // `pub(crate)`: the Direct3D 12 renderer (`gpu12`) shares their CPU side.
+pub(crate) mod ao;
 pub(crate) mod atmosphere;
 pub(crate) mod bloom;
 pub(crate) mod constants;
@@ -198,6 +200,7 @@ use crate::render::{FrameStats, Pane, PassTimes, RenderSettings, View};
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 use crate::sys::dxgi::STATUS_OCCLUDED;
+use ao::screen_passes;
 use constants::{bytes_of, FrameConstants, FrameInputs};
 use cull::Frustum;
 use instances::{Batch, Instances, Views, INSTANCE_STRIDE};
@@ -546,9 +549,13 @@ impl GpuRenderer {
         };
         // A lit view draws the depth first if the prepass is on, and with
         // the sun's zones the lit pass then reads their shadow from the mask.
-        let prepass = scene.env.depth_prepass && view == View::Lit;
-        let masked = prepass && zones.is_some();
-        let frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        // Ambient occlusion and contact shadows need it too (`ao.rs`); their views show their pictures.
+        let passes = screen_passes(&scene.env, view, zones.is_some());
+        let screen = passes.ao || passes.contact;
+        let prepass = (scene.env.depth_prepass && view == View::Lit) || screen;
+        let masked = prepass && zones.is_some() && view == View::Lit;
+        let mut frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        frame.ambient[3] = (passes.ao && view == View::Lit) as u32 as f32;
         self.ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
         if first {
             // The frame's clock starts once the first uploads are made, as it always did.
@@ -593,6 +600,10 @@ impl GpuRenderer {
         // 2a. The depth prepass and the sun's shadow mask (`shadow_mask.rs`).
         if prepass {
             self.prepass(masked, [x, y, w, h])?;
+        }
+        // 2b. Ambient occlusion and contact shadows from that depth (`ao.rs`).
+        if screen {
+            self.screen_shadows(&scene.env, camera, [x, y, w, h], passes)?;
         }
         // The normals, roughness and motion views: the lit pass writes its outputs too (`gbuffer.rs`).
         let outputs = gbuffer::wanted(view);

@@ -1,0 +1,144 @@
+//! Ambient occlusion and contact shadows (`scene::ao`): Direct3D 12 against
+//! the CPU reference (and Direct3D 11, which draws the same shaders) within
+//! `tests/gpu12.rs`'s limits, in the lit view and their own `ao` and
+//! `contact` views; they change only what they should (occlusion only the
+//! sky's light, never the sun; nothing at all when off or at intensity 0);
+//! they really darken a corner; and with the sun traced (`sun-shadow-rays`)
+//! contact shadows are not drawn. Runs on the graphics card, or skips
+//! quietly where Direct3D 12 can't open.
+
+#![cfg(windows)]
+
+use lumel::camera::Camera;
+use lumel::compare::compare;
+use lumel::demo::World;
+use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
+use lumel::render::{RenderSettings, Renderer, View};
+use lumel::scene::{Ao, Contact, Scene};
+
+const W: usize = 320;
+const H: usize = 180;
+const TIME: f32 = 1.0;
+
+fn settings(view: View) -> RenderSettings {
+    RenderSettings { shadows: true, antialias: true, threads: 4, view, boxes: false }
+}
+
+fn on(mut scene: Scene, ao: bool, contact: bool) -> Scene {
+    scene.env.ao = Ao { on: ao, ..Ao::default() };
+    scene.env.contact = Contact { on: contact, ..Contact::default() };
+    scene
+}
+
+fn file(name: &str) -> (Scene, Camera) {
+    let (file, problems) = lumel::scene_file::read(&format!("scenes/{name}.scene")).unwrap();
+    assert!(problems.is_empty(), "{name}: {problems:?}");
+    (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera())
+}
+
+fn cpu(scene: &Scene, camera: &Camera, view: View) -> Vec<u32> {
+    let mut r = Renderer::with_settings(W, H, settings(view));
+    r.render(scene, camera, TIME);
+    r.pixels().to_vec()
+}
+
+fn d12(scene: &Scene, camera: &Camera, s: RenderSettings) -> Option<Vec<u32>> {
+    let mut gpu = D3d12Renderer::headless(W, H, s, false).ok()?;
+    gpu.render(scene, camera, TIME).unwrap();
+    Some(gpu.pixels().unwrap())
+}
+
+/// (name, scene, camera, views): the demo with each on and the views; scene files with both.
+fn cases() -> Vec<(String, Scene, Camera, &'static [View])> {
+    let demo = World::Demo.build(None);
+    let cam = World::Demo.default_camera();
+    let mut out = vec![
+        ("demo ao".to_string(), on(demo.clone(), true, false), cam, &[View::Lit, View::Ao][..]),
+        ("demo contact".to_string(), on(demo.clone(), false, true), cam, &[View::Lit, View::Contact][..]),
+        ("demo both".to_string(), on(demo, true, true), cam, &[View::Lit][..]),
+    ];
+    for name in ["showcase", "materials"] {
+        let (scene, camera) = file(name);
+        out.push((name.to_string(), on(scene, true, true), camera, &[View::Lit, View::Ao, View::Contact][..]));
+    }
+    out
+}
+
+#[test]
+fn direct3d_12_and_11_draw_what_the_cpu_draws() {
+    for (name, scene, camera, views) in cases() {
+        for &view in views {
+            let s = settings(view);
+            let Some(b) = d12(&scene, &camera, s) else { return };
+            let a = cpu(&scene, &camera, view);
+            let c = compare(&a, &b, W, 3);
+            eprintln!("{name} {view:?}: {} pixels differ from the CPU, mean {:.3}", c.different, c.mean);
+            let share = c.different as f64 / (W * H) as f64;
+            // The `ao` and `contact` views show the raw signal, where the two rasterizers' depths
+            // (up to ~100 float steps apart on far, steep walls) tip a sector at a wall's edge:
+            // showcase's `ao` view, 677 pixels (1.2%). The shaders themselves match the CPU's math
+            // on the card's own depth to 3 levels at every pixel (`gpu12::ao`'s test).
+            let most = if view == View::Lit { 0.005 } else { 0.015 };
+            assert!(share <= most && c.mean <= 0.5, "{name} {view:?}: {} pixels differ from the CPU", c.different);
+            let mut d11 = GpuRenderer::headless(W, H, s, GpuOptions::default()).unwrap();
+            d11.render(&scene, &camera, TIME).unwrap();
+            let d = compare(&d11.pixels().unwrap(), &b, W, 3);
+            assert_eq!(d.different, 0, "{name} {view:?}: Direct3D 11 and 12 differ");
+        }
+    }
+}
+
+#[test]
+fn off_or_at_intensity_zero_changes_no_pixel() {
+    let (scene, camera) = file("showcase");
+    let plain = cpu(&scene, &camera, View::Lit);
+    let mut zero = on(scene.clone(), true, true);
+    zero.env.ao.intensity = 0.0;
+    zero.env.contact.intensity = 0.0;
+    assert_eq!(cpu(&zero, &camera, View::Lit), plain, "CPU");
+    let Some(a) = d12(&scene, &camera, settings(View::Lit)) else { return };
+    let b = d12(&zero, &camera, settings(View::Lit)).unwrap();
+    assert_eq!(compare(&a, &b, W, 0).different, 0, "Direct3D 12");
+}
+
+#[test]
+fn occlusion_dims_only_the_sky_light_and_darkens_corners() {
+    // Without the sky's light (ambient 0) occlusion has nothing to dim: the sun and lamps stay.
+    let (mut scene, camera) = file("showcase");
+    scene.env.ambient = lumel::math::Vec3::ZERO;
+    scene.env.sky_reflect = lumel::math::Vec3::ZERO;
+    let without = cpu(&scene, &camera, View::Lit);
+    assert_eq!(cpu(&on(scene.clone(), true, false), &camera, View::Lit), without, "CPU");
+    // On the card against the same frame with the prepass (which occlusion turns on): its mask
+    // keeps the sun's share in 8 bits, a level or two off the in-shader lookup.
+    let mut prepass = scene.clone();
+    prepass.env.depth_prepass = true;
+    if let Some(a) = d12(&prepass, &camera, settings(View::Lit)) {
+        let b = d12(&on(scene, true, false), &camera, settings(View::Lit)).unwrap();
+        assert_eq!(compare(&a, &b, W, 0).different, 0, "Direct3D 12");
+    }
+    // With it, the picture only gets darker, and visibly somewhere.
+    let (scene, camera) = file("showcase");
+    let (off, ao) = (cpu(&scene, &camera, View::Lit), cpu(&on(scene, true, false), &camera, View::Lit));
+    let level = |p: u32| (p >> 16 & 255) + (p >> 8 & 255) + (p & 255);
+    let brighter = off.iter().zip(&ao).filter(|(a, b)| level(**b) > level(**a) + 3).count();
+    let darker = off.iter().zip(&ao).filter(|(a, b)| level(**b) + 9 < level(**a)).count();
+    assert!(brighter < W * H / 500, "{brighter} pixels got brighter");
+    assert!(darker > W * H / 100, "only {darker} pixels got darker");
+}
+
+#[test]
+fn with_the_sun_traced_contact_shadows_are_not_drawn() {
+    let (scene, camera) = file("showcase");
+    let mut traced = scene.clone();
+    traced.env.sun_shadow_rays = true;
+    let Ok(mut gpu) = D3d12Renderer::headless(W, H, settings(View::Lit), false) else { return };
+    if !gpu.can_trace_shadows() {
+        return;
+    }
+    gpu.render(&traced, &camera, TIME).unwrap();
+    let a = gpu.pixels().unwrap();
+    gpu.render(&on(traced, false, true), &camera, TIME).unwrap();
+    assert_eq!(compare(&a, &gpu.pixels().unwrap(), W, 0).different, 0);
+}

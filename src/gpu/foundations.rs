@@ -25,6 +25,8 @@ pub struct Foundations {
     pub outputs_pipe: Option<OutputPipeline>,
     pub outputs: Option<Outputs>,
     pub motion: Motion,
+    /// Ambient occlusion's and contact shadows' passes and pictures (`ao.rs`).
+    pub screen: super::ao::Screen,
 }
 
 impl GpuRenderer {

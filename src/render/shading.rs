@@ -1,7 +1,8 @@
 //! Lighting for visible pixels. Pure function of its inputs: the sun (with
 //! shadow), the point lights and spotlights of the pixel's cluster
 //! (`lights`, `clusters`), the sky's light (`ambient`: diffuse from its
-//! harmonics, specular from the reflected sky), the light the surface gives
+//! harmonics, specular from the reflected sky; ambient occlusion, when on,
+//! dims only these two, and contact shadows only the sun: `screen_shadows`), the light the surface gives
 //! itself, then distance fog. Every light goes through one surface model,
 //! `brdf` (glTF's metal/roughness: Lambert, GGX, Smith, Schlick, energy
 //! compensation). Returns linear HDR color; `tone` makes it displayable.
@@ -22,6 +23,7 @@ use super::lanes::{Vec3x4, F4};
 use super::materials::MaterialRow;
 #[cfg(test)]
 use super::raster::Fragment;
+use super::screen_shadows::Lookup;
 use super::sky;
 use super::spot_shadows::SpotShadows;
 use super::sun_shadows::SunShadows;
@@ -47,6 +49,9 @@ pub struct ShadeContext<'a> {
     /// pixel then looks along it from the camera's plane, so the way to the
     /// eye is `eye - world` cut down to its part along `forward`.
     pub parallel: Option<Vec3>,
+    /// The view's ambient occlusion and contact shadows (`screen_shadows`),
+    /// when on: the first on the sky's light, the second on the sun.
+    pub screen: Option<&'a Lookup<'a>>,
 }
 
 impl ShadeContext<'_> {
@@ -141,6 +146,14 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
         Some(map) if nol.to_array().iter().any(|&l| l > 0.0) => facing.select(map.sample4(world, geo), zero),
         _ => facing.select(one, zero),
     };
+    // The screen's own shadows: occlusion of the sky's light (the smaller of it and the map's), contact on the sun.
+    let (occlusion, sun) = match ctx.screen {
+        Some(screen) => {
+            let (ao, contact) = screen.at4(world);
+            (s.occlusion.min(ao), sun * contact)
+        }
+        None => (s.occlusion, sun),
+    };
 
     let r = clamp_roughness(s.roughness);
     let a = r * r;
@@ -165,7 +178,7 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     let spec = d_ggx_pi(noh, nxh.dot(nxh), a) * v_smith(nov, nol, a2);
     let fresnel = f0 + (Vec3x4::splat(Vec3::ONE) - f0) * schlick_weight(voh);
     let sun_light = Vec3x4::splat(env.sun_color) * (nol * sun);
-    let fill = ctx.sky.irradiance4(n) * Vec3x4::splat(env.ambient) * s.occlusion;
+    let fill = ctx.sky.irradiance4(n) * Vec3x4::splat(env.ambient) * occlusion;
     let mut color = diffuse_color * (fill + sun_light) + fresnel * comp * (sun_light * spec);
 
     if let Some((grid, spots)) = ctx.lights {
@@ -181,7 +194,7 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     // The sky's reflection, faded where the bent normal reflects below the surface.
     let (sky_spec, mirrored) = ambient::specular_sky4(env, ctx.sky, n, v, a);
     let horizon = (one + mirrored.dot(geo)).min(one);
-    let (nv, ao, rr) = (nov.to_array(), s.occlusion.to_array(), r.to_array());
+    let (nv, ao, rr) = (nov.to_array(), occlusion.to_array(), r.to_array());
     let occluded = F4::new(std::array::from_fn(|k| specular_occlusion(nv[k], ao[k], rr[k])));
     let env_f = f0 * dfg.0 + Vec3x4::splat(Vec3::ONE) * dfg.1;
     let reflected = sky_spec * Vec3x4::splat(env.sky_reflect) * env_f * comp;

@@ -109,6 +109,7 @@ options:
   --no-aa             turn anti-aliasing off
   --view NAME         what the picture shows: lit (default), depth, normals, shadow, objects, cascades,
                       roughness, motion (since one step before; shot draws that step first),
+                      ao, contact (ambient occlusion, contact shadows; on even if the scene's are off),
                       walkmap (the scene's walk map drawn over it; --route X,Y,Z,X,Y,Z adds a route)
   --boxes             draw every object's box with its index number on top
   --gpu               shot and bench: draw on the graphics card (the window always does);

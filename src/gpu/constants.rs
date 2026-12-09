@@ -206,6 +206,8 @@ fn view_mode(view: View) -> f32 {
         View::Cascades => 5.0,
         View::Roughness => 6.0,
         View::Motion => 7.0,
+        View::Ao => 8.0,
+        View::Contact => 9.0,
     }
 }
 

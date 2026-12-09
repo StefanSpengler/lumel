@@ -72,6 +72,11 @@ pub struct ShadowMask {
 }
 
 impl ShadowMask {
+    /// The mask as a target (contact shadows multiply into it, `ao.rs`).
+    pub fn target(&self) -> &RenderView {
+        &self.target
+    }
+
     pub fn new(device: &Device, width: u32, height: u32) -> Result<Self, String> {
         let bind = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
         let texture = device.texture2d(&texture(width, height, FORMAT_R8_UNORM, bind), None)?;

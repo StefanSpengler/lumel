@@ -30,6 +30,7 @@
 //! - `mod.rs`: D3d12Renderer: making it, the public calls, reading pixels
 //! - `frame.rs`: one frame and one pane, pass by pass
 //! - `shadows.rs`: the sun's zones and the spot tiles
+//! - `ao.rs`: ambient occlusion and contact shadows from the prepass's depth (`gpu::ao`'s passes)
 //! - `sky.rs`: the physical sky's constants and tables, the sky-view and aerial marches
 //! - `passes.rs`: sky, see-through objects and particles, tone map (grade, lens), post
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
@@ -55,6 +56,7 @@
 
 pub mod accel;
 mod accel_card;
+mod ao;
 mod bloom;
 mod buffers;
 mod card;

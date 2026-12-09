@@ -63,6 +63,10 @@ pub mod passes {
         Meter,
         /// Where finished frames go.
         Output,
+        /// Ambient occlusion before its blur (R8).
+        AoRaw,
+        /// Ambient occlusion, or the `ao` / `contact` view's picture (R8).
+        Ao,
     }
 
     use super::Use::{self, *};
@@ -74,10 +78,22 @@ pub mod passes {
     pub const SHADOW_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (SunMaps, ShaderRead), (Mask, ColorTarget)];
     /// The ray traced sun shadow: reads the prepass's depth, writes the mask.
     pub const RAY_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, Storage)];
-    pub const LIT: &[(Target, Use)] =
-        &[(Depth, DepthWrite), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Mask, ShaderRead), (Light, ColorTarget)];
+    /// Ambient occlusion and contact shadows from the prepass's depth (`gpu::ao`): the raw
+    /// occlusion, its blur, contact multiplied into the mask, or into the views' picture.
+    pub const SCREEN_AO: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ColorTarget)];
+    pub const SCREEN_BLUR: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ShaderRead), (Ao, ColorTarget)];
+    pub const SCREEN_CONTACT: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, ColorTarget)];
+    pub const SCREEN_CONTACT_VIEW: &[(Target, Use)] = &[(Depth, DepthRead), (Ao, ColorTarget)];
+    pub const LIT: &[(Target, Use)] = &[
+        (Depth, DepthWrite),
+        (SunMaps, ShaderRead),
+        (SpotMaps, ShaderRead),
+        (Mask, ShaderRead),
+        (Ao, ShaderRead),
+        (Light, ColorTarget),
+    ];
     pub const DEBUG_VIEW: &[(Target, Use)] =
-        &[(Depth, DepthWrite), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Colors, ColorTarget)];
+        &[(Depth, DepthWrite), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Ao, ShaderRead), (Colors, ColorTarget)];
     /// The sky, the see-through objects and the particles (which sample the depth they are tested against).
     pub const OVER_LIGHT: &[(Target, Use)] =
         &[(Depth, DepthRead), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Light, ColorTarget)];

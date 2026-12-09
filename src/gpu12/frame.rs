@@ -126,6 +126,8 @@ impl D3d12Renderer {
             Target::Colors => Some(targets.colors.id),
             Target::Meter => self.meter.as_ref().map(|m| m.state),
             Target::Output => Some(targets.output.id),
+            Target::AoRaw => targets.ao.as_ref().map(|a| a.0.id),
+            Target::Ao => targets.ao.as_ref().map(|a| a.1.id),
         }
     }
 
@@ -291,9 +293,13 @@ impl D3d12Renderer {
             lights: grid,
             sky: &self.tables.sky,
         };
-        let prepass = (scene.env.depth_prepass || traced) && view == View::Lit;
-        let masked = prepass && zones.is_some();
-        let frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        // Ambient occlusion and contact shadows need it too (not contact with traced shadows: `gpu::ao`).
+        let screen = crate::gpu::ao::screen_passes(&scene.env, view, zones.is_some() && !traced);
+        let screened = screen.ao || screen.contact;
+        let prepass = ((scene.env.depth_prepass || traced) && view == View::Lit) || screened;
+        let masked = prepass && zones.is_some() && view == View::Lit;
+        let mut frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        frame.ambient[3] = (screen.ao && view == View::Lit) as u32 as f32;
         let frame_at = self.ring.constants(&self.device, &mut self.frames, &frame)?;
         if first {
             if !traced {
@@ -317,6 +323,10 @@ impl D3d12Renderer {
         if prepass {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;
         }
+        match screened {
+            true => self.screen_shadows((&scene.env, camera), [x, y, w, h], screen, masked)?,
+            false => self.binds.srv(&self.descriptors, super::ao::AO_SLOT, None),
+        }
         let lit = view == View::Lit;
         let decl = if lit { passes::LIT } else { passes::DEBUG_VIEW };
         self.declare(decl, sun_drawn, masked);
@@ -338,7 +348,8 @@ impl D3d12Renderer {
         for i in 0..self.instances.scene.len() {
             let b = self.instances.scene[i];
             let pso = match (lit, b.textured, prepass) {
-                (false, _, _) => Pso::Debug,
+                (false, _, false) => Pso::Debug,
+                (false, _, true) => Pso::DebugEqual,
                 (true, false, false) => Pso::Lit,
                 (true, true, false) => Pso::Textured,
                 (true, false, true) => Pso::LitEqual,

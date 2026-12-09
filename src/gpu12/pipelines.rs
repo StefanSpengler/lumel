@@ -77,9 +77,16 @@ pub enum Pso {
     Tone,
     Fxaa,
     Copy,
+    /// Ambient occlusion and contact shadows (`gpu::ao`): raw, blurred, multiplied into the mask, the views'.
+    Ao,
+    AoBlur,
+    Contact,
+    ContactView,
+    /// A debug view after the prepass (the `ao` and `contact` views).
+    DebugEqual,
 }
 
-pub const PSO_COUNT: usize = 20;
+pub const PSO_COUNT: usize = 25;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Depth {
@@ -99,6 +106,8 @@ enum Blend {
     Over,
     /// `src + dst * (1 - a)`: premultiplied light (particles).
     Premultiplied,
+    /// `dst * src`: contact shadows into the mask.
+    Multiply,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -155,6 +164,15 @@ fn fixed(p: Pso) -> Fixed {
         Pso::Tone => f("vs_full", Some("ps_tone"), Layout::None, NONE, Depth::Off, Blend::None, color),
         Pso::Fxaa => f("vs_full", Some("ps_fxaa"), Layout::None, NONE, Depth::Off, Blend::None, color),
         Pso::Copy => f("vs_full", Some("ps_copy"), Layout::None, NONE, Depth::Off, Blend::None, color),
+        Pso::Ao => f("vs_full", Some("ps_ao"), Layout::None, NONE, Depth::Off, Blend::None, Some(MASK_FORMAT)),
+        Pso::AoBlur => f("vs_full", Some("ps_ao_blur"), Layout::None, NONE, Depth::Off, Blend::None, Some(MASK_FORMAT)),
+        Pso::Contact => {
+            f("vs_full", Some("ps_contact"), Layout::None, NONE, Depth::Off, Blend::Multiply, Some(MASK_FORMAT))
+        }
+        Pso::ContactView => {
+            f("vs_full", Some("ps_contact"), Layout::None, NONE, Depth::Off, Blend::None, Some(MASK_FORMAT))
+        }
+        Pso::DebugEqual => f("vs_scene", Some("ps_debug"), Layout::Scene, BACK, Depth::Equal, Blend::None, color),
     }
 }
 
@@ -209,6 +227,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         Blend::None => (one.0, one.1, one.0, one.1),
         Blend::Over => (d11::BLEND_SRC_ALPHA, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
         Blend::Premultiplied => (d11::BLEND_ONE, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
+        Blend::Multiply => (d11::BLEND_ZERO, d11::BLEND_SRC_COLOR, d11::BLEND_ZERO, d11::BLEND_ONE),
     };
     blend[0] = TargetBlend {
         blend_enable: (f.blend != Blend::None) as i32,

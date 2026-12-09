@@ -25,7 +25,7 @@ cbuffer Frame : register(b0) {
     float2 origin;         float2 frame_pad; // the viewport's top-left pixel; width and height are its size
     float4 depth_row;      // lights: a world point's depth along the view is dot(depth_row, (p, 1))
     float cluster_near;    float slice_scale;  float light_count;  float cluster_pad;
-    float3 ambient;        float ambient_pad;  // the fill light per channel
+    float3 ambient;        float ao_on;        // the fill light per channel; 1: the lit pass reads ambient occlusion (gpu/ao.rs)
     float3 sky_reflect;    float reflect_pad;  // what mirrored sky is times
     float4 sky_light[9];   // ambient.rs's SkyLight::sh: the sky's light as harmonics (xyz)
 };
@@ -1205,9 +1205,18 @@ float mask_at(float4 pos) {
     return mask_on > 0.5 ? shadow_mask.Load(int3(pos.xy, 0)) : -1.0;
 }
 
+Texture2D<float> screen_ao : register(t65);  // ambient occlusion per pixel (gpu/ao.rs)
+
+// The surface with the ambient occlusion at pixel `pos` taken in (the smaller of it and its own map's).
+Surf with_ao(Surf s, float4 pos) {
+    s.occlusion = ao_on > 0.5 ? min(s.occlusion, screen_ao.Load(int3(pos.xy, 0))) : s.occlusion;
+    return s;
+}
+
 float4 ps_lit(SceneOut i) : SV_Target {
     Material m = material_of(i);
-    float3 c = shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal), mask_at(i.clip));
+    Surf s = with_ao(plain_surface(m, albedo_at(i.world, m), i.normal), i.clip);
+    float3 c = shade(i.world, i.normal, m, s, mask_at(i.clip));
     return float4(c * pre_exposure, 1.0);
 }
 
@@ -1237,7 +1246,7 @@ Surf textured_surface(TexturedOut t, bool inside) {
 }
 
 float4 ps_textured(TexturedOut t) : SV_Target {
-    Surf s = textured_surface(t, false);
+    Surf s = with_ao(textured_surface(t, false), t.s.clip);
     return float4(shade(t.s.world, t.s.normal, material_of(t.s), s, mask_at(t.s.clip)) * pre_exposure, 1.0);
 }
 
@@ -1273,8 +1282,8 @@ void ps_shadow_cells(float4 pos : SV_Position) {
     }
 }
 
-// debug.rs: view_mode 1 depth, 3 shadow, 4 objects, 5 cascades (2 normals,
-// 6 roughness and 7 motion are ps_show_gbuffer's).
+// debug.rs: view_mode 1 depth, 3 shadow, 4 objects, 5 cascades, 8 ao,
+// 9 contact (2 normals, 6 roughness and 7 motion are ps_show_gbuffer's).
 float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);
     float3 c = i.pick.xyz;
@@ -1296,6 +1305,8 @@ float4 ps_debug(SceneOut i) : SV_Target {
             c = lerp(ZONE_COLORS[z], ZONE_COLORS[min(z + 1, 3)], t);
         }
         c = c * (0.4 + 0.6 * lit);
+    } else if (mode == 8 || mode == 9) {
+        c = screen_ao.Load(int3(i.clip.xy, 0)); // ao, contact: the picture gpu/ao.rs drew for the view
     }
     return float4(saturate(c), 1.0);
 }
@@ -2402,12 +2413,12 @@ Outputs outputs_of(float3 light, Surf s, float4 pos, float4 before) {
 
 Outputs ps_lit_gbuffer(SceneMotionOut i) {
     Material m = material_of(i.s);
-    Surf s = plain_surface(m, albedo_at(i.s.world, m), i.s.normal);
+    Surf s = with_ao(plain_surface(m, albedo_at(i.s.world, m), i.s.normal), i.s.clip);
     return outputs_of(shade(i.s.world, i.s.normal, m, s, mask_at(i.s.clip)), s, i.s.clip, i.before);
 }
 
 Outputs ps_textured_gbuffer(TexturedMotionOut i) {
-    Surf s = textured_surface(i.t, false);
+    Surf s = with_ao(textured_surface(i.t, false), i.t.s.clip);
     float3 light = shade(i.t.s.world, i.t.s.normal, material_of(i.t.s), s, mask_at(i.t.s.clip));
     return outputs_of(light, s, i.t.s.clip, i.before);
 }
@@ -2852,4 +2863,250 @@ void cs_occl_hiz(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID,
             }
         }
     }
+}
+
+// ---- render/screen_space.rs, ao.rs, contact.rs: the screen's own shadows (gpu/ao.rs) ----
+// Full-screen passes over a pane after the depth prepass: ambient occlusion
+// (ps_ao into an R8 picture, ps_ao_blur into the one the lit pass reads,
+// t65) and contact shadows (ps_contact, multiplied into the sun's shadow
+// mask). The same maths as the CPU's, step for step; pixels count from the
+// pane's corner (Frame's origin), so the noise matches it.
+
+cbuffer Screen : register(b9) {
+    float4 ss_p0;       // projection: sx, sy, cx, cy (screen_space.rs's ScreenSpace)
+    float4 ss_p1;       // tx, ty, a, b
+    float4 ss_p2;       // c, d, the pane's width and height
+    float4 ss_ao;       // radius, thickness, intensity, directions
+    float4 ss_ao_steps; // steps, then unused
+    float4 ss_sun;      // the unit way to the sun in view space, the march's length
+    float4 ss_contact;  // thickness, intensity, steps, unused
+};
+
+Texture2D<float> ss_depth_in : register(t63);  // the prepass's depth
+Texture2D<float> ss_raw_in : register(t64);    // ps_ao's picture, for the blur
+
+static const uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+static const float SECTORS = 32.0;
+static const float NEAREST = 2.0;
+
+float2 ss_noise(uint2 p) {
+    uint b = BAYER[(p.y & 3) * 4 + (p.x & 3)];
+    uint swapped = (b & 3) * 4 + (b >> 2);
+    return (float2(b, swapped) + 0.5) / 16.0;
+}
+
+float ss_z(float d) {
+    float zn = d * 2.0 - 1.0;
+    return (ss_p1.w - ss_p2.y * zn) / (ss_p2.x * zn - ss_p1.z);
+}
+
+float3 ss_point_at(float2 f, float d) {
+    float z = ss_z(d);
+    float cw = ss_p2.x * z + ss_p2.y;
+    float nx = f.x * 2.0 / ss_p2.z - 1.0;
+    float ny = 1.0 - f.y * 2.0 / ss_p2.w;
+    return float3((nx * cw - ss_p0.z * z - ss_p1.x) / ss_p0.x, (ny * cw - ss_p0.w * z - ss_p1.y) / ss_p0.y, z);
+}
+
+// Where view-space p lands (pixels from the pane's corner), and its clip w.
+float3 ss_pixel(float3 p) {
+    float cw = ss_p2.x * p.z + ss_p2.y;
+    float nx = (ss_p0.x * p.x + ss_p0.z * p.z + ss_p1.x) / cw;
+    float ny = (ss_p0.y * p.y + ss_p0.w * p.z + ss_p1.y) / cw;
+    return float3((nx + 1.0) * 0.5 * ss_p2.z, (1.0 - ny) * 0.5 * ss_p2.w, cw);
+}
+
+float3 ss_eye_way(float3 p) {
+    return ss_p2.x == 0.0 ? float3(0.0, 0.0, 1.0) : normalize(-p);
+}
+
+float ss_depth(int2 q) {
+    return ss_depth_in.Load(int3(q + (int2)origin, 0));
+}
+
+bool ss_at(int2 q, out float3 p) {
+    p = 0.0;
+    if (q.x < 0 || q.y < 0 || q.x >= (int)ss_p2.z || q.y >= (int)ss_p2.w) {
+        return false;
+    }
+    float d = ss_depth(q);
+    if (d >= 1.0) {
+        return false;
+    }
+    p = ss_point_at(float2(q) + 0.5, d);
+    return true;
+}
+
+// screen_space.rs's normal: across and down, each from the nearer side, facing the eye.
+bool ss_pick(bool hb, float3 b, bool ha, float3 a, float3 p, out float3 d) {
+    d = 0.0;
+    if (hb && ha && abs(p.z - b.z) <= abs(a.z - p.z)) {
+        d = p - b;
+    } else if (ha) {
+        d = a - p;
+    } else if (hb) {
+        d = p - b;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+float3 ss_normal(int2 q, float3 p) {
+    float3 l, r, u, w, across, down;
+    bool hl = ss_at(q + int2(-1, 0), l), hr = ss_at(q + int2(1, 0), r);
+    bool hu = ss_at(q + int2(0, -1), u), hw = ss_at(q + int2(0, 1), w);
+    float3 eye = ss_eye_way(p);
+    if (!ss_pick(hl, l, hr, r, p, across) || !ss_pick(hu, u, hw, w, p, down)) {
+        return eye;
+    }
+    float3 n = cross(down, across);
+    float len = length(n);
+    if (len <= 0.0) {
+        return eye;
+    }
+    n = n * (1.0 / len);
+    return dot(n, eye) < 0.0 ? -n : n;
+}
+
+float ss_share(float3 d, float3 v, float3 t, float2 normal_angle, float side) {
+    float len = length(d);
+    float end = side > 0.0 ? 1.0 : 0.0;
+    if (len <= 0.0) {
+        return end;
+    }
+    float c = dot(d, v) / len, s = dot(d, t) / len;
+    float sin_r = s * normal_angle.x - c * normal_angle.y;
+    float cos_r = c * normal_angle.x + s * normal_angle.y;
+    return cos_r >= 0.0 ? (sin_r + 1.0) * 0.5 : end;
+}
+
+uint ss_bits(float a, float b) {
+    float lo = min(a, b), hi = max(a, b);
+    uint start = min((uint)(lo * SECTORS + 0.5), 32u);
+    uint end = min((uint)(hi * SECTORS + 0.5), 32u);
+    uint span = end > start ? end - start : 0u;
+    return span == 0u ? 0u : (0xffffffffu >> (32u - span)) << start;
+}
+
+float ss_raw(uint2 q) {
+    float d = ss_depth(q);
+    if (d >= 1.0) {
+        return 1.0;
+    }
+    float3 p = ss_point_at(float2(q) + 0.5, d);
+    float3 v = ss_eye_way(p);
+    float3 n = ss_normal(q, p);
+    float cw = ss_pixel(p).z;
+    float radius = min(ss_ao.x * ss_p0.x * 0.5 * ss_p2.z / cw, 0.25 * ss_p2.w);
+    if (radius < NEAREST) {
+        return 1.0;
+    }
+    float2 noise = ss_noise(q);
+    uint slices = max((uint)ss_ao.w, 1u), steps = max((uint)ss_ao_steps.x, 1u);
+    float sum = 0.0, weight = 0.0;
+    [loop] for (uint i = 0; i < slices; i++) {
+        float angle = SKY_PI * ((float)i + noise.x) / (float)slices;
+        float sn, cs;
+        sincos(angle, sn, cs);
+        float3 along = float3(cs, -sn, 0.0);
+        float3 t = normalize(along - v * dot(along, v));
+        float3 axis = cross(v, t);
+        float3 projected = n - axis * dot(n, axis);
+        float len = length(projected);
+        if (len <= 1e-4) {
+            continue;
+        }
+        float2 normal_angle = float2(dot(projected, v) / len, dot(projected, t) / len);
+        uint bits = 0u;
+        [unroll] for (int k = 0; k < 2; k++) {
+            float side = k == 0 ? 1.0 : -1.0;
+            [loop] for (uint j = 0; j < steps; j++) {
+                float s = ((float)j + noise.y) / (float)steps;
+                float dist = NEAREST + s * s * (radius - NEAREST);
+                float2 f = float2(q) + 0.5 + side * float2(cs, sn) * dist;
+                if (f.x < 0.0 || f.y < 0.0 || f.x >= ss_p2.z || f.y >= ss_p2.w) {
+                    break;
+                }
+                float dq = ss_depth((int2)f);
+                if (dq >= 1.0) {
+                    continue;
+                }
+                float3 front = ss_point_at(f, dq) - p;
+                float3 back = front - v * ss_ao.y;
+                bits |= ss_bits(ss_share(front, v, t, normal_angle, side), ss_share(back, v, t, normal_angle, side));
+            }
+        }
+        sum += len * (1.0 - (float)countbits(bits) / SECTORS);
+        weight += len;
+    }
+    return weight > 0.0 ? sum / weight : 1.0;
+}
+
+float ps_ao(float4 pos : SV_Position) : SV_Target {
+    return ss_raw((uint2)(pos.xy - origin));
+}
+
+float ps_ao_blur(float4 pos : SV_Position) : SV_Target {
+    int2 q = (int2)(pos.xy - origin);
+    float d = ss_depth(q);
+    if (d >= 1.0) {
+        return 1.0;
+    }
+    float z = ss_z(d);
+    float scale = 10.0 / max(abs(z), 1e-3);
+    float sum = 0.0, weight = 0.0;
+    [unroll] for (int dy = -2; dy < 2; dy++) {
+        [unroll] for (int dx = -2; dx < 2; dx++) {
+            int2 o = q + int2(dx, dy);
+            if (o.x < 0 || o.y < 0 || o.x >= (int)ss_p2.z || o.y >= (int)ss_p2.w) {
+                continue;
+            }
+            float dd = ss_depth(o);
+            if (dd >= 1.0) {
+                continue;
+            }
+            float k = max(1.0 - abs(ss_z(dd) - z) * scale, 0.0);
+            sum += k * ss_raw_in.Load(int3(o + (int2)origin, 0));
+            weight += k;
+        }
+    }
+    float ao = weight > 0.0 ? sum / weight : 1.0;
+    return pow(ao, ss_ao.z);
+}
+
+// contact.rs's share: the sun's share this pixel keeps.
+float ps_contact(float4 pos : SV_Position) : SV_Target {
+    uint2 q = (uint2)(pos.xy - origin);
+    float d = ss_depth(q);
+    if (d >= 1.0) {
+        return 1.0;
+    }
+    float3 p = ss_point_at(float2(q) + 0.5, d);
+    float3 sun = ss_sun.xyz;
+    if (dot(ss_normal(q, p), sun) <= 0.0) {
+        return 1.0;
+    }
+    float start = ss_noise(q).x;
+    uint steps = max((uint)ss_contact.z, 1u);
+    [loop] for (uint j = 0; j < steps; j++) {
+        float t = ((float)j + start) / (float)steps;
+        float3 at = p + sun * (ss_sun.w * t);
+        float3 f = ss_pixel(at);
+        if (f.z <= 0.0 || f.x < 0.0 || f.y < 0.0 || f.x >= ss_p2.z || f.y >= ss_p2.w) {
+            break;
+        }
+        uint2 o = (uint2)f.xy;
+        float dq = ss_depth(o);
+        if ((o.x == q.x && o.y == q.y) || dq >= 1.0) {
+            continue;
+        }
+        float ahead = ss_z(dq) - at.z;
+        float bias = 0.01 + 0.002 * abs(at.z);
+        if (ahead > bias && ahead < ss_contact.x) {
+            float fade = min(2.0 - 2.0 * t, 1.0);
+            return 1.0 - ss_contact.y * fade;
+        }
+    }
+    return 1.0;
 }

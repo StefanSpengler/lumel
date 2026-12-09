@@ -116,6 +116,9 @@ pub fn checks() -> Vec<Check> {
     let mut toggled = renderer(320, 180).expect("checked above");
     let demo = World::Demo.build(None);
     let mut step = 0usize;
+    let mut screened = renderer(320, 180).expect("checked above");
+    let mut shaded = demo.clone();
+    let mut round = 0usize;
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -149,6 +152,19 @@ pub fn checks() -> Vec<Check> {
                 toggled.render(&demo, &World::Demo.orbit_camera(step as f32 % 7.0), 1.0).unwrap();
             }
             toggled.finish().unwrap();
+        }),
+        Check::new("gpu12 ambient occlusion and contact on, off, resized", move || {
+            // Their pictures are made with the targets' size and again after each resize.
+            for (k, on) in [true, true, false, true].into_iter().enumerate() {
+                (shaded.env.ao.on, shaded.env.contact.on) = (on, on);
+                if k == 1 {
+                    let size = [(320, 180), (400, 240)][round % 2];
+                    screened.resize(size.0, size.1).unwrap();
+                }
+                screened.render(&shaded, &World::Demo.default_camera(), 1.0).unwrap();
+            }
+            round += 1;
+            screened.finish().unwrap();
         }),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()

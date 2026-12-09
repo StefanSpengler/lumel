@@ -70,7 +70,7 @@ impl CpuHeap {
 fn null_kind(register: usize) -> u32 {
     match register {
         21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=73 | 96..=100 => SRV_BUFFER,
-        1 | 18..=20 | 26 | 31..=34 | 36 | 60..=62 => SRV_TEXTURE2D,
+        1 | 18..=20 | 26 | 31..=34 | 36 | 60..=65 => SRV_TEXTURE2D,
         _ => SRV_TEXTURE2DARRAY,
     }
 }

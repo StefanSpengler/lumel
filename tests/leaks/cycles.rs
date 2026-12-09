@@ -218,7 +218,25 @@ pub fn checks() -> Vec<Check> {
         // the most triangles any sun angle casts, and keep that room. Bounded
         // by the scene; measured +0.5 MB over 60 frames at 320x180.
         frames("processor frames of the showcase's day (running)", "scenes/showcase.scene").bounded(4 << 20),
+        screen_shadows(),
     ]
+}
+
+/// One processor renderer drawing with ambient occlusion and contact shadows on, then off,
+/// two panes of different sizes: their pictures stay, sized for the biggest pane.
+fn screen_shadows() -> Check {
+    use lumel::render::{Pane, Renderer};
+    let mut scene = lumel::demo::World::Demo.build(None);
+    let camera = lumel::demo::World::Demo.default_camera();
+    let corner = lumel::camera::Viewport { x: 0.5, y: 0.5, width: 0.5, height: 0.5 };
+    let panes = [Pane::full(camera), Pane { camera, viewport: corner, hide: 0 }];
+    let mut cpu = Renderer::new(160, 90);
+    Check::new("processor ambient occlusion and contact on and off", move || {
+        for on in [true, false] {
+            (scene.env.ao.on, scene.env.contact.on) = (on, on);
+            cpu.render_panes(&scene, &panes, 1.0);
+        }
+    })
 }
 
 /// The UI files the UI cycles use: two games' (screen names are unique within one).
