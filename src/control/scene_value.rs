@@ -2,8 +2,8 @@
 //! cameras' [`CameraValue`] and in the same shape: the sun and how far and
 //! finely its shadows reach (and, per zone, the opt-in trades of detail for
 //! speed: map size, smallest caster, refresh steps), the light from the surroundings (ambient), the
-//! sky's colors, the fog, and how the player moves and looks (`player-*`,
-//! their rows in `player_value.rs`). This is the one
+//! sky's colors, the fog, how the player moves and looks (`player-*`,
+//! their rows in `player_value.rs`) and the physical sky (`sky_value.rs`). This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
 //! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
@@ -85,6 +85,20 @@ pub enum SceneValue {
     KeyTurnRight,
     KeyLookUp,
     KeyLookDown,
+    SkyModel,
+    PlanetRadius,
+    AtmosphereHeight,
+    RayleighScattering,
+    RayleighHeight,
+    MieScattering,
+    MieAbsorption,
+    MieHeight,
+    MieAnisotropy,
+    OzoneAbsorption,
+    GroundAlbedo,
+    SunDiscSize,
+    SunDiscBrightness,
+    SkyBrightness,
 }
 
 /// What a property takes and means.
@@ -257,7 +271,7 @@ const INFO: [Info; 22] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 59] = [
+    pub const ALL: [SceneValue; 73] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -317,13 +331,32 @@ impl SceneValue {
         SceneValue::KeyTurnRight,
         SceneValue::KeyLookUp,
         SceneValue::KeyLookDown,
+        SceneValue::SkyModel,
+        SceneValue::PlanetRadius,
+        SceneValue::AtmosphereHeight,
+        SceneValue::RayleighScattering,
+        SceneValue::RayleighHeight,
+        SceneValue::MieScattering,
+        SceneValue::MieAbsorption,
+        SceneValue::MieHeight,
+        SceneValue::MieAnisotropy,
+        SceneValue::OzoneAbsorption,
+        SceneValue::GroundAlbedo,
+        SceneValue::SunDiscSize,
+        SceneValue::SunDiscBrightness,
+        SceneValue::SkyBrightness,
     ];
 
     fn info(self) -> &'static Info {
         let i = self as usize;
         let player = &super::player_value::ROWS;
         let options = &super::options_value::ROWS;
-        INFO.get(i).or_else(|| player.get(i - INFO.len())).unwrap_or_else(|| &options[i - INFO.len() - player.len()])
+        let sky = &super::sky_value::ROWS;
+        let after_player = i.saturating_sub(INFO.len() + player.len());
+        INFO.get(i)
+            .or_else(|| player.get(i - INFO.len()))
+            .or_else(|| options.get(after_player))
+            .unwrap_or_else(|| &sky[after_player - options.len()])
     }
 
     /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).
@@ -409,7 +442,11 @@ impl SceneValue {
                 Some(n) => Ok(Value::Name(n.to_string())),
                 None => {
                     let what = format!("{} can't be '{w}'", self.name());
-                    Err(("syntax", what, "use a key (a to z, 0 to 9, f1, space, shift, mouse-left...) or none".into()))
+                    let fix = match self.key_move() {
+                        Some(_) => "use a key (a to z, 0 to 9, f1, space, shift, mouse-left...) or none".into(),
+                        None => format!("write {}", self.form()),
+                    };
+                    Err(("syntax", what, fix))
                 }
             };
         }
@@ -481,7 +518,7 @@ mod tests {
             // The middle of each number's range.
             let words: Vec<String> = match p.count() {
                 0 if p.key_move().is_some() => vec!["mouse-left".into()],
-                0 => vec!["off".into()],
+                0 => vec![p.info().words.map_or("off", |w| w[1]).into()],
                 _ => p.info().ranges.iter().map(|(lo, hi)| format!("{}", (lo + hi) * 0.5)).collect(),
             };
             let words: Vec<&str> = words.iter().map(String::as_str).collect();

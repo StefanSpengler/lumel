@@ -94,7 +94,12 @@
 //!   (Kelvin to the locus, Bradford); public
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
-//! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass
+//! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass;
+//!   haze4 / sky4 pick the gradient or the physical sky
+//! - `atmosphere.rs`: the physical sky's air (Rayleigh, Mie, ozone), Lut,
+//!   the transmittance and multiple-scattering tables, the march;
+//!   `sky_view.rs`: the sky-view table, PhysicalSky (haze, sun disc);
+//!   `atmosphere_tests.rs`
 //! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
 //!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
 //!   `cascades_tests.rs`
@@ -182,6 +187,9 @@
 //! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod ambient;
+pub(crate) mod atmosphere;
+#[cfg(test)]
+mod atmosphere_tests;
 pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
@@ -208,6 +216,7 @@ pub(crate) mod shading;
 pub(crate) mod shadow;
 pub(crate) mod shadow_wrap;
 pub(crate) mod sky;
+pub(crate) mod sky_view;
 pub(crate) mod spot_shadows;
 pub(crate) mod still;
 pub(crate) mod still_layer;
@@ -390,7 +399,7 @@ impl Renderer {
             self.spots.update(scene, time, &models, &mut self.lamps, self.settings.threads.max(1));
         }
         // The sky's light and the material table, for every camera's shading.
-        self.sky.update(&scene.env);
+        self.sky.update_drawn(&scene.env, self.settings.threads.max(1));
         materials::fill(&mut self.rows, scene.objects.iter().map(|o| &o.material));
         models
     }
@@ -465,7 +474,7 @@ fn draw_view(
         let rows = parallel::rows_per_band(height, threads);
         geometry.sort(height, rows);
         let see_through =
-            lit && translucent.prepare(scene, models, (camera, hide), view_proj, (width, height), rows, time);
+            lit && translucent.prepare(scene, models, (camera, hide), view_proj, (width, height), (rows, sky), time);
         ms.geometry += lap();
 
         // 4. Raster, shading and sky, one band of rows per task.
@@ -523,7 +532,7 @@ fn draw_view(
                 };
             }
             match view {
-                View::Lit => sky::fill_background(&mut band, &scene.env, &rays),
+                View::Lit => sky::fill_background(&mut band, &scene.env, sky, &rays),
                 _ => debug::fill_background(&mut band),
             }
             if see_through {

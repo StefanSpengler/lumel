@@ -29,7 +29,7 @@ impl GpuRenderer {
         if self.settings.view != View::Lit || scene.particles.is_empty() {
             return Ok(());
         }
-        self.sprites.prepare(scene, camera, size, time, hide);
+        self.sprites.prepare(scene, camera, size, time, hide, &self.materials.sky);
         self.sprites.rank(&self.see_order);
         if self.sprites.is_empty() {
             return Ok(());

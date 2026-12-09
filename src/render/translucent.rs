@@ -128,14 +128,14 @@ impl TranslucentPass {
         (camera, hide): (&Camera, Layers),
         view_proj: Mat4,
         (width, height): (usize, usize),
-        rows: usize,
+        (rows, sky): (usize, &super::ambient::SkyLight),
         time: f32,
     ) -> bool {
         order(scene, camera, time, hide, &mut self.order);
         self.list.begin(view_proj, width, height, Cull::Back);
         self.inside.clear();
         self.rank.clear();
-        self.particles.prepare(scene, camera, (width, height), time, hide);
+        self.particles.prepare(scene, camera, (width, height), time, hide, sky);
         self.particles.rank(&self.order);
         if self.order.is_empty() {
             self.list.sort(height, rows); // no triangles, but bands to look them up in

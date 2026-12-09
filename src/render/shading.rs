@@ -188,7 +188,7 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     color = color + reflected * (occluded * (horizon * horizon)) + s.glow;
 
     let fog = one - (-dist * F4::splat(env.fog_density)).map(f32::exp);
-    color.lerp(sky::haze_color4(env, -v), fog)
+    color.lerp(sky::haze4(env, ctx.sky, -v), fog)
 }
 
 /// [`shade4`] for one pixel of a plain or checkered `mat`, written plainly
@@ -244,7 +244,7 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
     color = color + reflected * (occluded * (horizon * horizon)) + row.glow();
 
     let fog = 1.0 - (-dist * env.fog_density).exp();
-    let haze = sky::haze_color4(env, one(-v)).lane(0);
+    let haze = sky::haze4(env, ctx.sky, one(-v)).lane(0);
     color.lerp(haze, fog)
 }
 

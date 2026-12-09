@@ -29,6 +29,7 @@ mod tests;
 
 pub use draw::draw_until;
 
+use super::ambient::SkyLight;
 use super::lanes::Vec3x4;
 use super::sky;
 use super::translucent::Translucent;
@@ -119,6 +120,7 @@ impl Prepared {
         (width, height): (usize, usize),
         time: f32,
         hide: Layers,
+        sky: &SkyLight,
     ) {
         self.sprites.clear();
         self.groups.clear();
@@ -144,7 +146,8 @@ impl Prepared {
                 let (at, velocity) = place(swarm, &frame, p, ahead);
                 middle += at;
                 let u = (p.age + ahead) / p.life;
-                if let Some(s) = sprite(scene, camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)
+                if let Some(s) =
+                    sprite((scene, sky), camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)
                 {
                     self.sprites.push(s);
                 }
@@ -204,7 +207,7 @@ fn frame_at(scene: &Scene, i: usize, time: f32) -> Option<Mat4> {
 /// One particle at `at` moving at `velocity`, `u` of its life gone, as a
 /// sprite in a view of `size` pixels; `None` when it is outside the view.
 fn sprite(
-    scene: &Scene,
+    (scene, sky): (&Scene, &SkyLight),
     camera: &Camera,
     (view_proj, projection, lens): (&Mat4, &Mat4, Lens),
     (w, h): (f32, f32),
@@ -246,14 +249,21 @@ fn sprite(
     if outside || radius <= 0.0 || opacity <= 0.0 {
         return None;
     }
-    let color = shine(scene, camera, swarm, at, u, opacity);
+    let color = shine((scene, sky), camera, swarm, at, u, opacity);
     let soft = 1.0 / e.soft.max(1e-6);
     Some(Sprite { center: middle, depth, distance: lens.distance(depth), across, along, color, soft, pad: [0.0; 3] })
 }
 
 /// The premultiplied light of a particle at `at`, `u` of its life gone, with
 /// `opacity`: its colour, lit as `particle-lit` says, fogged like a surface there.
-fn shine(scene: &Scene, camera: &Camera, swarm: &Swarm, at: Vec3, u: f32, opacity: f32) -> [f32; 4] {
+fn shine(
+    (scene, sky): (&Scene, &SkyLight),
+    camera: &Camera,
+    swarm: &Swarm,
+    at: Vec3,
+    u: f32,
+    opacity: f32,
+) -> [f32; 4] {
     let (e, env) = (&swarm.emitter, &scene.env);
     let color = e.color.lerp(e.color_end.unwrap_or(e.color), u.clamp(0.0, 1.0)) * e.brightness;
     // A matte dot facing every way: the sky's fill seen mostly from above, half the sun.
@@ -262,7 +272,7 @@ fn shine(scene: &Scene, camera: &Camera, swarm: &Swarm, at: Vec3, u: f32, opacit
     let to_eye = camera.eye_of(at) - at;
     let dist = to_eye.length().max(1e-6);
     let fog = 1.0 - (-dist * env.fog_density).exp();
-    let haze = sky::haze_color4(env, Vec3x4::splat(to_eye * (-1.0 / dist))).lane(0);
+    let haze = sky::haze4(env, sky, Vec3x4::splat(to_eye * (-1.0 / dist))).lane(0);
     let hides = opacity * (1.0 - e.blend.clamp(0.0, 1.0));
     let light = color * ((1.0 - fog) * opacity) + haze * (fog * hides);
     [light.x, light.y, light.z, hides]

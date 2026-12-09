@@ -15,30 +15,67 @@
 //!   inference, not from a source), weighted in `shading` by the split-sum
 //!   table (`brdf::dfg`). The sun's disc is left out: the sun's highlight is
 //!   its reflection.
+//!
+//! The physical sky (`sky-model physical`, `sky_view.rs`) lives here too, in
+//! [`SkyLight::physical`], since everything that reads the sky already has
+//! this. Its tables are built only when their inputs change: transmittance
+//! and multiple scattering when the medium does, the views when the sun's
+//! height (rounded, `sky_view::view_sun`) or Mie's g does; a sun that only
+//! turns round projects the light again (cheap), and one that changes color
+//! or brightness only rescales it. [`SkyLight::update`] (both renderers) keeps the small
+//! [`AMBIENT_VIEW`] the harmonics come from, so both get the same sky light;
+//! [`SkyLight::update_drawn`] (the CPU renderer) also the drawn [`VIEW`].
+//! The physical sky's harmonics are divided by [`AMBIENT_FILL`], so the
+//! default `ambient-brightness 1` lights with the sky's true light.
 
+use super::atmosphere::Tables;
 use super::lanes::{Vec3x4, F4};
 use super::sky;
+use super::sky_view::{build_view, view_sun, PhysicalSky, AMBIENT_VIEW, VIEW};
 use crate::math::Vec3;
-use crate::scene::Environment;
+use crate::scene::{Environment, AMBIENT_FILL};
+use std::sync::Arc;
 
-/// Steps from pole to pole and around when projecting the sky.
-const RINGS: usize = 48;
-const SEGMENTS: usize = 96;
+/// Steps from pole to pole and around when projecting the gradient sky.
+const GRID: (usize, usize) = (48, 96);
+/// The same for the physical sky, whose light is projected again whenever the sun moves.
+const PHYSICAL_GRID: (usize, usize) = (16, 32);
 
 /// The sky's light as nine coefficients per channel, already turned into
 /// "irradiance over π": evaluated at a normal it is what a white matte
 /// surface facing that way sends back.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SkyLight {
     /// Order: 1, y, z, x, xy, yz, 3z² - 1, xz, x² - y² (each times its basis constant and band factor).
     pub sh: [Vec3; 9],
     /// What it was worked out from ([`key`]).
     key: [f32; 15],
+    /// The physical sky, while the scene draws it.
+    pub physical: Option<PhysicalSky>,
+    /// The physical sky's harmonics for a white sun of brightness 1.
+    unit_sh: [Vec3; 9],
+    /// How many times each physical table was built.
+    pub builds: Builds,
+}
+
+/// Counts of table builds (tests hold the rebuild rules to them).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Builds {
+    /// Transmittance and multiple scattering (together).
+    pub tables: u32,
+    pub ambient: u32,
+    pub view: u32,
 }
 
 impl SkyLight {
     /// No light, and worked out from no sky (the first `update` fills it).
-    pub const NONE: SkyLight = SkyLight { sh: [Vec3::ZERO; 9], key: [f32::NAN; 15] };
+    pub const NONE: SkyLight = SkyLight {
+        sh: [Vec3::ZERO; 9],
+        key: [f32::NAN; 15],
+        physical: None,
+        unit_sh: [Vec3::ZERO; 9],
+        builds: Builds { tables: 0, ambient: 0, view: 0 },
+    };
 }
 
 impl Default for SkyLight {
@@ -67,17 +104,106 @@ fn basis(d: [f64; 3]) -> [f64; 9] {
     [1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y]
 }
 
+/// Whether two lists of numbers are the same bits.
+fn same(a: &[f32], b: &[f32]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
 impl SkyLight {
-    /// The sky of `env`, projected (about 0.2 ms).
+    /// The sky of `env`, projected (the gradient's: about 0.2 ms).
     pub fn of(env: &Environment) -> SkyLight {
+        let mut light = SkyLight::NONE;
+        light.update(env);
+        light
+    }
+
+    /// Brings it up to date with `env`'s sky; does nothing when that is unchanged.
+    pub fn update(&mut self, env: &Environment) {
+        if env.atmosphere.physical {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            return self.update_physical(env, threads, false);
+        }
+        let k = key(env);
+        if self.physical.take().is_some() || !same(&k, &self.key) {
+            self.sh = project(GRID, |d| sky::haze_color4(env, d));
+            self.key = k;
+        }
+    }
+
+    /// [`SkyLight::update`], and the physical sky's drawn view too (the CPU
+    /// renderer's: the card marches its own), on `threads` threads.
+    pub fn update_drawn(&mut self, env: &Environment, threads: usize) {
+        match env.atmosphere.physical {
+            true => self.update_physical(env, threads, true),
+            false => self.update(env),
+        }
+    }
+
+    fn update_physical(&mut self, env: &Environment, threads: usize, drawn: bool) {
+        let a = env.atmosphere;
+        self.key = [f32::NAN; 15];
+        let old = self.physical.take();
+        let tables = match &old {
+            Some(p) if same(&p.tables.key, &a.medium_key()) => p.tables.clone(),
+            _ => {
+                self.builds.tables += 1;
+                Arc::new(Tables::build(&a, threads))
+            }
+        };
+        let (sun_dir, sun_mu) = (env.sun_dir, view_sun(env.sun_dir));
+        let sun_moved = !old
+            .as_ref()
+            .is_some_and(|p| same(&[p.sun_dir.x, p.sun_dir.y, p.sun_dir.z], &[sun_dir.x, sun_dir.y, sun_dir.z]));
+        let kept = old
+            .filter(|p| Arc::ptr_eq(&p.tables, &tables) && same(&[p.sun_mu, p.atmosphere.mie_g], &[sun_mu, a.mie_g]));
+        let fresh = kept.is_none();
+        let ambient = match &kept {
+            Some(p) => p.ambient.clone(),
+            None => {
+                self.builds.ambient += 1;
+                Arc::new(build_view(&a, &tables, sun_mu, AMBIENT_VIEW, threads))
+            }
+        };
+        let view = match (drawn, kept.and_then(|p| p.view)) {
+            (false, _) => None,
+            (true, Some(v)) => Some(v),
+            (true, None) => {
+                self.builds.view += 1;
+                Some(Arc::new(build_view(&a, &tables, sun_mu, VIEW, threads)))
+            }
+        };
+        if fresh || sun_moved {
+            // The light turns with the sun's azimuth: projected again (cheap) whenever the sun moves.
+            let unit = PhysicalSky {
+                atmosphere: a,
+                sun_dir,
+                sun_mu,
+                tables: tables.clone(),
+                ambient: ambient.clone(),
+                view: None,
+            };
+            let white = Vec3::ONE * (1.0 / AMBIENT_FILL);
+            let haze = |d: Vec3x4| Vec3x4::new(std::array::from_fn(|i| unit.haze_unit(d.lane(i)) * white));
+            self.unit_sh = project(PHYSICAL_GRID, haze);
+        }
+        let physical = PhysicalSky { atmosphere: a, sun_dir, sun_mu, tables, ambient, view };
+        let scale = physical.scale();
+        self.sh = self.unit_sh.map(|c| c * scale);
+        self.physical = Some(physical);
+    }
+}
+
+/// The sky `sky` (four unit directions at a time) projected onto the nine harmonics.
+fn project((rings, segments): (usize, usize), color: impl Fn(Vec3x4) -> Vec3x4) -> [Vec3; 9] {
+    {
         let mut sums = [[0.0f64; 3]; 9];
-        let mut dirs: Vec<([f64; 3], f64)> = Vec::with_capacity(RINGS * SEGMENTS);
-        for i in 0..RINGS {
-            let theta = (i as f64 + 0.5) / RINGS as f64 * std::f64::consts::PI;
+        let mut dirs: Vec<([f64; 3], f64)> = Vec::with_capacity(rings * segments);
+        for i in 0..rings {
+            let theta = (i as f64 + 0.5) / rings as f64 * std::f64::consts::PI;
             let weight =
-                theta.sin() * (std::f64::consts::PI / RINGS as f64) * (std::f64::consts::TAU / SEGMENTS as f64);
-            for j in 0..SEGMENTS {
-                let phi = (j as f64 + 0.5) / SEGMENTS as f64 * std::f64::consts::TAU;
+                theta.sin() * (std::f64::consts::PI / rings as f64) * (std::f64::consts::TAU / segments as f64);
+            for j in 0..segments {
+                let phi = (j as f64 + 0.5) / segments as f64 * std::f64::consts::TAU;
                 dirs.push(([theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()], weight));
             }
         }
@@ -86,9 +212,9 @@ impl SkyLight {
                 let (p, _) = quad[k % quad.len()];
                 Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
             });
-            let sky = sky::haze_color4(env, Vec3x4::new(d));
+            let colors = color(Vec3x4::new(d));
             for (k, &(p, w)) in quad.iter().enumerate() {
-                let c = sky.lane(k);
+                let c = colors.lane(k);
                 for (s, b) in sums.iter_mut().zip(basis(p)) {
                     s[0] += c.x as f64 * b * w;
                     s[1] += c.y as f64 * b * w;
@@ -96,23 +222,16 @@ impl SkyLight {
                 }
             }
         }
-        let sh = std::array::from_fn(|i| {
+        std::array::from_fn(|i| {
             // Projection times the basis constant twice (once to project, once
             // to evaluate) and the band factor: evaluation is then the bare polynomial.
             let k = BASIS[i] * BASIS[i] * BAND[i];
             Vec3::new((sums[i][0] * k) as f32, (sums[i][1] * k) as f32, (sums[i][2] * k) as f32)
-        });
-        SkyLight { sh, key: key(env) }
+        })
     }
+}
 
-    /// Brings it up to date with `env`'s sky; does nothing when that is unchanged.
-    pub fn update(&mut self, env: &Environment) {
-        let k = key(env);
-        if k.iter().zip(&self.key).any(|(a, b)| a.to_bits() != b.to_bits()) {
-            *self = SkyLight::of(env);
-        }
-    }
-
+impl SkyLight {
     /// Irradiance over π at four unit normals, never below zero. `shaders.hlsl`'s
     /// `sky_irradiance` is the same sum in the same order.
     #[inline(always)]
@@ -149,7 +268,7 @@ pub fn specular_sky4(env: &Environment, light: &SkyLight, n: Vec3x4, v: Vec3x4, 
     let d = -v;
     let r = d - n * (F4::splat(2.0) * d.dot(n));
     let bent = r.lerp(n, a).normalize();
-    let sharp = sky::haze_color4(env, bent);
+    let sharp = sky::haze4(env, light, bent);
     let blurred = light.irradiance4(bent);
     (sharp.lerp(blurred, a), r)
 }
@@ -187,7 +306,7 @@ mod tests {
         let mut env = Environment::default();
         let mut light = SkyLight::default();
         light.update(&env);
-        let first = light;
+        let first = light.clone();
         env.step += 7;
         env.fog_density = 0.5;
         light.update(&env);

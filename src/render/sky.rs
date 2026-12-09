@@ -1,12 +1,15 @@
 //! Sky color for any view direction: a gradient from horizon to zenith, a
 //! warm glow around the sun and the sun's disc. Also used for fog (without
 //! the disc) and for reflections. [`fill_background`] is the background pass.
+//! [`haze4`] and [`sky4`] pick the physical sky (`sky_view.rs`) instead
+//! when the scene draws it; everything that reads the sky goes through them.
 //!
 //! The renderer runs the four-direction forms ([`sky_color4`],
 //! [`haze_color4`]). `sky_color` and `haze_color` (tests only) are the same
 //! math for one direction, written plainly; tests hold the four-direction
 //! forms to them bit for bit, so change both together.
 
+use super::ambient::SkyLight;
 use super::half;
 use super::lanes::{Vec3x4, F4};
 use super::target::Band;
@@ -77,10 +80,28 @@ pub fn haze_color4(env: &Environment, dir: Vec3x4) -> Vec3x4 {
     base + Vec3x4::splat(env.sun_color) * glow
 }
 
+/// The sky without the disc along four unit directions: the physical sky's
+/// (`sky_view`) while the scene draws it, else the gradient.
+#[inline(always)]
+pub fn haze4(env: &Environment, light: &SkyLight, dir: Vec3x4) -> Vec3x4 {
+    match &light.physical {
+        Some(p) => Vec3x4::new(std::array::from_fn(|i| p.haze(dir.lane(i)))),
+        None => haze_color4(env, dir),
+    }
+}
+
+/// The full sky along four unit directions, the disc included ([`haze4`]'s choice of sky).
+pub fn sky4(env: &Environment, light: &SkyLight, dir: Vec3x4) -> Vec3x4 {
+    match &light.physical {
+        Some(p) => Vec3x4::new(std::array::from_fn(|i| p.sky(dir.lane(i)))),
+        None => sky_color4(env, dir),
+    }
+}
+
 /// Background pass, run after the triangles: paints the sky into every pixel
 /// of the band that no surface covered (depth still infinite), as light in
 /// halves. Four sky pixels at a time; the colors are the same as one at a time.
-pub fn fill_background(band: &mut Band<u64>, env: &Environment, rays: &RayBasis) {
+pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight, rays: &RayBasis) {
     let (width, height) = (band.width, band.image_height as f32);
     let Some(color) = band.color.as_deref_mut() else { return };
     // Sky pixels waiting for their color: index into the band, ndc x, ndc y.
@@ -90,7 +111,7 @@ pub fn fill_background(band: &mut Band<u64>, env: &Environment, rays: &RayBasis)
         let (nx, ny) = (F4::new(queue.map(|q| q.1)), F4::new(queue.map(|q| q.2)));
         // RayBasis::dir: (forward + right * ndc_x + up * ndc_y).normalize()
         let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
-        let pixels = half::pack4(sky_color4(env, dir.normalize()));
+        let pixels = half::pack4(sky4(env, light, dir.normalize()));
         for (q, p) in queue.iter().zip(pixels).take(count) {
             color[q.0] = p;
         }

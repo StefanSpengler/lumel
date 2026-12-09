@@ -1,5 +1,6 @@
 //! The scene's own properties ([`SceneValue`]: sun, its shadow zones,
-//! ambient light, sky colors, fog, the player's `player-*`) while the game runs: their values in file units, what each
+//! ambient light, sky colors, fog, the player's `player-*`, the physical
+//! sky's air) while the game runs: their values in file units, what each
 //! changes in the drawn [`Environment`] (the player's: [`SceneProps::feel`], `player.rs`), and their blends. A scene file's
 //! lines set them before the first frame (`SceneFile::build_objects_with`
 //! uses [`apply_lines`], so every renderer path draws them); `set scene` and
@@ -81,6 +82,7 @@ pub fn sun_direction(turn: f32, height: f32) -> Vec3 {
 /// What the property is when nothing set it: today's sun and sky.
 pub fn default_value(p: SceneValue) -> Value {
     let env = Environment::default();
+    let sky = env.atmosphere;
     let n = |x: f32| Value::numbers(&[x]);
     match p {
         SceneValue::Sun | SceneValue::SunShadows => Value::Switch(true),
@@ -143,7 +145,31 @@ pub fn default_value(p: SceneValue) -> Value {
             let key = p.key_move().expect("a key row");
             Value::Name(crate::control::bind::default_button(key).name().to_string())
         }
+        SceneValue::SkyModel => Value::Name("gradient".into()),
+        SceneValue::PlanetRadius => n(sky.planet_radius),
+        SceneValue::AtmosphereHeight => n(sky.height),
+        SceneValue::RayleighScattering => color(sky.rayleigh),
+        SceneValue::RayleighHeight => n(sky.rayleigh_height),
+        SceneValue::MieScattering => n(sky.mie_scattering),
+        SceneValue::MieAbsorption => n(sky.mie_absorption),
+        SceneValue::MieHeight => n(sky.mie_height),
+        SceneValue::MieAnisotropy => n(sky.mie_g),
+        SceneValue::OzoneAbsorption => color(sky.ozone),
+        SceneValue::GroundAlbedo => color(sky.ground_albedo),
+        SceneValue::SunDiscSize => n(sky.sun_size),
+        SceneValue::SunDiscBrightness => n(sky.disc_brightness),
+        SceneValue::SkyBrightness => n(sky.brightness),
     }
+}
+
+/// Sets `env.sun_color` from the sun above the air: as it is with the
+/// gradient sky, after the air between it and the ground with the physical one.
+fn light_of_sun(env: &mut Environment) {
+    let a = &env.atmosphere;
+    env.sun_color = match a.physical {
+        true => a.sun * crate::render::atmosphere::sun_transmittance(a, env.sun_dir),
+        false => a.sun,
+    };
 }
 
 impl SceneProps {
@@ -185,13 +211,15 @@ impl SceneProps {
         match p {
             Sun | SunColor | SunBrightness | SunShadows => {
                 let on = self.on(Sun);
-                env.sun_color = if on { self.vec(SunColor) * self.number(SunBrightness) } else { Vec3::ZERO };
+                env.atmosphere.sun = if on { self.vec(SunColor) * self.number(SunBrightness) } else { Vec3::ZERO };
                 env.sun_shadows = on && self.on(SunShadows);
+                light_of_sun(env);
             }
             SunAngle => {
                 if let Value::Numbers([turn, height, ..]) = value {
                     env.sun_dir = sun_direction(*turn, *height);
                 }
+                light_of_sun(env);
             }
             AmbientColor | AmbientBrightness => {
                 let (tint, brightness) = (self.vec(AmbientColor), self.number(AmbientBrightness));
@@ -225,6 +253,28 @@ impl SceneProps {
             // The bindings are the keys' truth (`Game::set_scene` changes them).
             KeyForward | KeyBack | KeyLeft | KeyRight | KeyJump | KeyDown | KeyRun | KeyTurnLeft | KeyTurnRight
             | KeyLookUp | KeyLookDown => {}
+            SkyModel | PlanetRadius | AtmosphereHeight | RayleighScattering | RayleighHeight | MieScattering
+            | MieAbsorption | MieHeight | MieAnisotropy | OzoneAbsorption | GroundAlbedo | SunDiscSize
+            | SunDiscBrightness | SkyBrightness => {
+                let a = &mut env.atmosphere;
+                match p {
+                    SkyModel => a.physical = matches!(self.get(p), Value::Name(n) if n == "physical"),
+                    PlanetRadius => a.planet_radius = self.number(p),
+                    AtmosphereHeight => a.height = self.number(p),
+                    RayleighScattering => a.rayleigh = self.vec(p),
+                    RayleighHeight => a.rayleigh_height = self.number(p),
+                    MieScattering => a.mie_scattering = self.number(p),
+                    MieAbsorption => a.mie_absorption = self.number(p),
+                    MieHeight => a.mie_height = self.number(p),
+                    MieAnisotropy => a.mie_g = self.number(p),
+                    OzoneAbsorption => a.ozone = self.vec(p),
+                    GroundAlbedo => a.ground_albedo = self.vec(p),
+                    SunDiscSize => a.sun_size = self.number(p),
+                    SunDiscBrightness => a.disc_brightness = self.number(p),
+                    _ => a.brightness = self.number(p),
+                }
+                light_of_sun(env);
+            }
         }
     }
 }

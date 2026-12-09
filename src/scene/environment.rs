@@ -6,6 +6,7 @@
 //!
 //! Colors are linear RGB and may go above 1 (the renderer tone-maps them).
 
+use super::Atmosphere;
 use crate::math::Vec3;
 
 /// The default sun's color and brightness (`sun_color` is one times the other).
@@ -67,6 +68,8 @@ pub struct Environment {
     /// The world step this frame shows (the game sets it each step); zones
     /// that keep their map go by it, never by the clock.
     pub step: u64,
+    /// The physical sky's air and sun disc (`sky-model physical` draws it).
+    pub atmosphere: Atmosphere,
 }
 
 impl Default for Environment {
@@ -94,6 +97,7 @@ impl Default for Environment {
             shadow_cache: 64.0,
             depth_prepass: false,
             step: 0,
+            atmosphere: Atmosphere::default(),
         }
     }
 }

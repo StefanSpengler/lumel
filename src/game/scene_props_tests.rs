@@ -200,3 +200,42 @@ fn a_scene_track_moves_the_sun_at_exact_steps() {
     steps(&mut game, 2);
     assert_eq!(game.scene_property(SceneValue::SunAngle), Value::numbers(&[10.0, 10.0]), "an ended track lets go");
 }
+
+#[test]
+fn the_physical_sky_is_scene_lines_and_set_scene_and_the_air_dims_the_sun() {
+    let mut game = world(
+        "sky-model physical\nsun-color 1 1 1\nsun-brightness 2\nsun-angle 0 30\nrayleigh-scattering 5 13 30\n\
+         mie-anisotropy 0.7\nplanet-radius 3000\nsky-brightness 1.5\nsun-disc-size 2\n",
+    );
+    let a = game.scene().env.atmosphere;
+    assert!(a.physical && a.rayleigh == Vec3::new(5.0, 13.0, 30.0) && a.mie_g == 0.7 && a.planet_radius == 3000.0);
+    assert_eq!((a.brightness, a.sun_size, a.sun), (1.5, 2.0, Vec3::splat(2.0)));
+    let lit = game.scene().env.sun_color;
+    assert!(lit.x < 2.0 && lit.z < lit.x, "sunlight crosses the air, losing blue most: {lit:?}");
+    // Every sky property reads back what set scene gave it, in file units.
+    for (p, v) in [
+        (SceneValue::SkyModel, Value::Name("gradient".into())),
+        (SceneValue::AtmosphereHeight, Value::numbers(&[60.0])),
+        (SceneValue::RayleighHeight, Value::numbers(&[7.0])),
+        (SceneValue::MieScattering, Value::numbers(&[20.0])),
+        (SceneValue::MieAbsorption, Value::numbers(&[2.0])),
+        (SceneValue::MieHeight, Value::numbers(&[2.0])),
+        (SceneValue::OzoneAbsorption, Value::numbers(&[0.5, 2.0, 0.1])),
+        (SceneValue::GroundAlbedo, Value::numbers(&[0.1, 0.2, 0.3])),
+        (SceneValue::SunDiscBrightness, Value::numbers(&[50.0])),
+    ] {
+        game.set_scene(p, v.clone(), 0.0, crate::control::command::Ease::Linear).unwrap();
+        assert_eq!(game.scene_property(p), v, "{}", p.name());
+    }
+    let env = game.scene().env;
+    assert!(!env.atmosphere.physical && env.sun_color == Vec3::splat(2.0), "the gradient's sun is as set");
+    assert_eq!((env.atmosphere.mie_height, env.atmosphere.ground_albedo), (2.0, Vec3::new(0.1, 0.2, 0.3)));
+    let linear = crate::control::command::Ease::Linear;
+    assert!(game.set_scene(SceneValue::SkyModel, Value::Name("pretty".into()), 0.0, linear).is_err());
+    assert!(game.set_scene(SceneValue::MieAnisotropy, Value::numbers(&[1.5]), 0.0, linear).is_err());
+    // A track or a blend moves them like any number.
+    run(&mut game, "set scene sky-brightness 3 1");
+    steps(&mut game, 30);
+    let b = number(&game, SceneValue::SkyBrightness);
+    assert!(b > 1.5 && b < 3.0, "{b}");
+}

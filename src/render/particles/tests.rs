@@ -40,7 +40,7 @@ fn a_swarm_behind_a_pane_draws_before_it_and_one_in_front_after() {
     scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -8.0), 1.0, 1.0), swarm(Vec3::new(0.0, 0.0, -2.0), 1.0, 1.0)];
     let camera = Camera::new(Vec3::ZERO);
     let mut p = Prepared::default();
-    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    p.prepare(&scene, &camera, (W, H), 0.0, 0, &SkyLight::NONE);
     let mut see = Vec::new();
     crate::render::translucent::order(&scene, &camera, 0.0, 0, &mut see);
     p.rank(&see);
@@ -93,11 +93,11 @@ fn particles_the_view_cant_use_are_left_out_or_kept_in_bounds() {
         hidden,
     ];
     let mut p = Prepared::default();
-    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    p.prepare(&scene, &camera, (W, H), 0.0, 0, &SkyLight::NONE);
     assert!(p.is_empty(), "{:?}", p.groups);
     // A huge one just past the near plane covers the view, its shape capped.
     scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -0.2), 9_000.0, 0.0)];
-    p.prepare(&scene, &camera, (W, H), 0.0, 0);
+    p.prepare(&scene, &camera, (W, H), 0.0, 0, &SkyLight::NONE);
     let s = p.sprites[0];
     assert!(s.across[0] <= MOST_PIXELS && s.along[1] <= MOST_PIXELS && s.distance > 0.0, "{s:?}");
     assert!(s.color.iter().all(|c| c.is_finite()));
