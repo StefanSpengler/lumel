@@ -18,6 +18,9 @@ sun-angle -146 11
 fog-density 0.002
 sky-model physical
 aerial-scale 3
+ao on
+ao-resolution 2
+contact-shadows on
 script cottage/lights.script
 
 camera eyes

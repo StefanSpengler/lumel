@@ -223,6 +223,8 @@ pub fn checks() -> Vec<Check> {
             // Their pictures are made with the targets' size and again after each resize.
             for (k, on) in [true, true, false, true].into_iter().enumerate() {
                 (shaded.env.ao.on, shaded.env.contact.on) = (on, on);
+                // Half and full size; the demo's floor is `shadow off`, so which surfaces cast is drawn too.
+                shaded.env.ao.resolution = 1 + (k as u32 % 2);
                 if k == 1 {
                     let size = [(320, 180), (400, 240)][round % 2];
                     screened.resize(size.0, size.1).unwrap();
