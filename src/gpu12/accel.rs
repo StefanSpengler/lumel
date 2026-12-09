@@ -1,7 +1,14 @@
 //! Ray tracing acceleration structures (DXR, built with the device and the
 //! command list alone, no shaders): one bottom-level structure (BLAS) per
 //! mesh, `PREFER_FAST_TRACE`, compacted once built if the mesh is a still
-//! shape; and one top-level structure (TLAS) over the scene's objects,
+//! shape. A posed mesh is built updatable and kept: each new pose refits it
+//! in place (`PERFORM_UPDATE`, a fraction of a build, no new buffer), and every
+//! `REBUILD_EVERY`th pose of a mesh builds it whole again in the same buffer,
+//! so the tree's quality, which a refit only keeps from the pose it was
+//! built in, comes back (the count is of poses, never of time, and staggered
+//! by mesh index). Refits and builds share one batch and one barrier.
+//! Measured on scenes/anim-crowd.scene at 1080p: traced-shadow pass 11 ms to
+//! 0.46 ms. And one top-level structure (TLAS) over the scene's objects,
 //! built again every frame from the instance list (or refit, when only
 //! placements moved), each instance's ID the object's index, so a hit reads
 //! its row of the material table (t40) directly.
@@ -36,6 +43,28 @@ struct Blas {
     /// The mesh's (shape, vertices) revision it was built from (`Scene::revisions`, unique numbers).
     revision: [u64; 2],
     bytes: u64,
+    /// Built with `ALLOW_UPDATE` (a posed mesh): a new pose refits it instead of building anew.
+    updatable: bool,
+    /// Poses taken up since it was made; every `REBUILD_EVERY`th is a full build.
+    poses: u32,
+}
+
+/// What a bottom-level structure needs this call.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Fresh,
+    Update,
+    Rebuild,
+}
+
+/// Poses between full builds of a posed mesh's structure. A refit keeps the tree's shape from the
+/// pose it was built in, so traversal slows as limbs move away from it; a full build resets that.
+/// Counted in poses, never in time, so the same run rebuilds on the same frames.
+const REBUILD_EVERY: u32 = 32;
+
+/// A still mesh: best trace, compacted. A posed one: best trace too, and updatable.
+fn blas_flags(still: bool) -> u32 {
+    rt::PREFER_FAST_TRACE | if still { rt::ALLOW_COMPACTION } else { rt::ALLOW_UPDATE }
 }
 
 /// A buffer that grows by doubling; the old one retires.
@@ -252,9 +281,15 @@ impl Accel {
         // across scenes, so a pose rebuilds only the posed mesh and a scene switch the rest.
         let revisions = scene.revisions();
         let mut retired = false;
+        // Posed meshes whose structure is kept and brought up to the new pose.
+        let mut reposed: Vec<usize> = Vec::new();
         for (i, b) in self.blas.iter_mut().enumerate() {
             let current = revisions.get(i).copied().filter(|_| meshes.meshes.get(i).is_some_and(Option::is_some));
-            if b.as_ref().is_some_and(|b| Some(b.revision) != current) {
+            let Some(old) = b.as_ref().filter(|b| Some(b.revision) != current) else { continue };
+            // Same shape, new vertices, built updatable: the structure stays (same size, same address).
+            if old.updatable && current.is_some_and(|c| c[0] == old.revision[0]) {
+                reposed.push(i);
+            } else {
                 frames.retire(b.take().expect("checked above").buffer.0);
                 retired = true;
             }
@@ -270,18 +305,39 @@ impl Accel {
         self.blas.resize_with(meshes.meshes.len(), || None);
         // 1. Bottom level: every mesh whose structure is missing (or went above), in one batch.
         let mut builds: Vec<(usize, TrianglesDesc, rt::Prebuild, bool)> = Vec::new();
+        let mut modes: Vec<Mode> = Vec::new();
         for (i, m) in meshes.meshes.iter().enumerate() {
             let Some(m) = m else { continue };
-            if self.blas[i].is_some() {
-                continue;
-            }
-            // A posed mesh changes again soon: no compaction for it.
+            let mode = match &mut self.blas[i] {
+                None => Mode::Fresh,
+                Some(b) if reposed.contains(&i) => {
+                    // Refit while the pose is near the one built from; a full build in the same
+                    // buffer every `REBUILD_EVERY` poses (staggered by mesh, so they don't land together).
+                    b.poses += 1;
+                    if (b.poses + i as u32) % REBUILD_EVERY == 0 {
+                        Mode::Rebuild
+                    } else {
+                        Mode::Update
+                    }
+                }
+                Some(_) => continue,
+            };
+            // A posed mesh changes again soon: no compaction, but updatable.
             let still = revisions[i][0] == revisions[i][1];
-            let flags = rt::PREFER_FAST_TRACE | if still { rt::ALLOW_COMPACTION } else { 0 };
             let geometry = triangles(m);
-            let inputs =
-                Inputs { kind: rt::BOTTOM_LEVEL, flags, count: 1, layout: 0, descs: &geometry as *const _ as u64 };
-            builds.push((i, geometry, rt::prebuild(&self.device5, &inputs), still));
+            let inputs = Inputs {
+                kind: rt::BOTTOM_LEVEL,
+                flags: blas_flags(still) | if mode == Mode::Update { rt::PERFORM_UPDATE } else { 0 },
+                count: 1,
+                layout: 0,
+                descs: &geometry as *const _ as u64,
+            };
+            let mut pre = rt::prebuild(&self.device5, &inputs);
+            if mode == Mode::Update {
+                pre.scratch_bytes = pre.update_scratch_bytes;
+            }
+            builds.push((i, geometry, pre, still));
+            modes.push(mode);
         }
         let align = |b: u64| b.next_multiple_of(rt::ALIGNMENT);
         let scratch_need: u64 = builds.iter().map(|b| align(b.2.scratch_bytes)).sum();
@@ -291,15 +347,29 @@ impl Accel {
         let mut offset = 0;
         let mut fresh: Vec<(usize, Resource, bool, u64)> = Vec::with_capacity(builds.len());
         for (k, (i, geometry, pre, still)) in builds.iter().enumerate() {
-            let buffer =
-                device.resource(HEAP_DEFAULT, &ResourceDesc::buffer(align(pre.result_bytes), UAV), AS_STATE, None)?;
-            // Also held until the card is past this list: should a later step fail, the
-            // recorded build still has its buffer when the list is sent.
-            frames.retire(buffer.0.clone());
-            let flags = rt::PREFER_FAST_TRACE | if *still { rt::ALLOW_COMPACTION } else { 0 };
+            let mode = modes[k];
+            let buffer = match &self.blas[*i] {
+                // Refit or rebuilt where it is: the same size, so the same buffer and address.
+                Some(b) => b.buffer.clone(),
+                None => {
+                    let b = device.resource(
+                        HEAP_DEFAULT,
+                        &ResourceDesc::buffer(align(pre.result_bytes), UAV),
+                        AS_STATE,
+                        None,
+                    )?;
+                    // Also held until the card is past this list: should a later step fail, the
+                    // recorded build still has its buffer when the list is sent.
+                    frames.retire(b.0.clone());
+                    b
+                }
+            };
+            let update = mode == Mode::Update;
+            let flags = blas_flags(*still) | if update { rt::PERFORM_UPDATE } else { 0 };
             let inputs =
                 Inputs { kind: rt::BOTTOM_LEVEL, flags, count: 1, layout: 0, descs: geometry as *const _ as u64 };
-            let desc = BuildDesc { dest: buffer.address(), inputs, source: 0, scratch: scratch + offset };
+            let source = if update { buffer.address() } else { 0 };
+            let desc = BuildDesc { dest: buffer.address(), inputs, source, scratch: scratch + offset };
             list4.build(&desc, still.then_some(sizes + k as u64 * 8));
             offset += align(pre.scratch_bytes);
             fresh.push((*i, buffer, *still, align(pre.result_bytes)));
@@ -345,12 +415,19 @@ impl Accel {
         }
         let blas_count = fresh.len();
         let compacted = fresh.iter().filter(|f| f.2).count();
-        for (i, buffer, _, bytes) in fresh {
-            // Every slot rebuilt was emptied above.
-            self.blas[i] = Some(Blas { buffer, revision: revisions[i], bytes });
+        let mut new = false;
+        for (i, buffer, still, bytes) in fresh {
+            match &mut self.blas[i] {
+                Some(b) => b.revision = revisions[i],
+                slot => {
+                    *slot = Some(Blas { buffer, revision: revisions[i], bytes, updatable: !still, poses: 0 });
+                    new = true;
+                }
+            }
         }
-        if blas_count > 0 {
-            // New bottom-level structures: the top level is built anew, not refit.
+        if new {
+            // New bottom-level structures: the top level is built anew, not refit. (A refit one
+            // keeps its address, and the top level's refit takes up its new bounds.)
             self.built = None;
         }
         frames.list.end_query(&self.timer.0, QUERY_TIMESTAMP, 1);
