@@ -231,6 +231,9 @@ pub struct GpuRenderer {
     materials: materials::GpuMaterials,
     cull: bool,
     timer: Timer,
+    /// A frame's timestamps are open: its post time goes on through the UI
+    /// and text drawn after it, until the frame is shown, read or a new one starts.
+    timing: bool,
     overlay: Option<(Buffer, usize)>,
     /// The UI's vertex buffer and its size in bytes ([`GpuRenderer::draw_ui`]).
     ui: Option<(Buffer, usize)>,
@@ -306,6 +309,7 @@ impl GpuRenderer {
             kept: Default::default(),
             output: Some(output(&device)?),
             timer,
+            timing: false,
             meshes: Meshes::default(),
             instances: Instances::default(),
             textures,
@@ -360,6 +364,7 @@ impl GpuRenderer {
     /// Waits until the card has finished every frame and returns the last one's
     /// times. Fails if the card stops answering (for example after a driver reset).
     pub fn finish(&mut self) -> Result<Option<PassTimes>, String> {
+        self.close_timing();
         self.timer.wait(&self.ctx)?;
         Ok(self.timer.last)
     }
@@ -367,6 +372,15 @@ impl GpuRenderer {
     /// The average pass times of every frame finished since the last call.
     pub fn take_average_times(&mut self) -> Option<PassTimes> {
         self.timer.take_average()
+    }
+
+    /// Ends the open frame's timestamps: its post time ran from the tone
+    /// map through post, boxes, UI and text, up to here.
+    fn close_timing(&mut self) {
+        if std::mem::take(&mut self.timing) {
+            self.timer.mark(&self.ctx, 4);
+            self.timer.end(&self.ctx);
+        }
     }
 
     /// Culling (on unless turned off) skips objects wholly outside the
@@ -395,6 +409,7 @@ impl GpuRenderer {
     /// black where none draws. With several panes, `ms.pixels` and `ms.post`
     /// span from the shadow pass to the last pane's scene and post.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
+        self.close_timing();
         if self.meshes.sync(&self.device, &self.ctx, scene)? {
             // Another scene (a reloaded scene file): what was kept of the old one is no use.
             self.instances = Instances::default();
@@ -429,8 +444,8 @@ impl GpuRenderer {
         }
         self.ctx.ps_shader_views(0, &[None, None]);
         self.found.motion.end(outputs);
-        self.timer.mark(&self.ctx, 4);
-        self.timer.end(&self.ctx);
+        // The post time stays open for the UI and text (`close_timing`).
+        self.timing = true;
 
         let triangles = self.instances.triangles;
         Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
@@ -727,6 +742,7 @@ impl GpuRenderer {
     /// refresh. `Ok(false)` when the window can't be seen (minimized or
     /// covered). Offscreen: nothing to do.
     pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
+        self.close_timing();
         let Some(Output::Window { chain, .. }) = &self.output else { return Ok(true) };
         match chain.present(vsync as u32, 0) {
             STATUS_OCCLUDED => Ok(false),
@@ -741,6 +757,7 @@ impl GpuRenderer {
 
     /// The output's pixels, `0x00RRGGBB`, row by row from the top. Waits for the card.
     pub fn pixels(&mut self) -> Result<Vec<u32>, String> {
+        self.close_timing();
         let output = self.output.as_ref().expect("an output exists outside resize");
         targets::read_pixels(
             &self.device,
@@ -754,6 +771,7 @@ impl GpuRenderer {
     /// The last lit frame's light before the tone map, four halves a pixel,
     /// pre-exposed (as [`crate::render::Renderer::light`]). Waits for the card.
     pub fn light(&mut self) -> Result<Vec<u64>, String> {
+        self.close_timing();
         let t = &self.scene_targets;
         targets::read_light(&self.device, &self.ctx, &t.light, t.width, t.height)
     }

@@ -77,3 +77,30 @@ fn the_ui_matches_the_cpu_exactly_on_the_graphics_card() {
 fn the_ui_matches_the_cpu_exactly_on_warp() {
     check(true);
 }
+
+#[test]
+fn the_frames_post_time_takes_in_the_ui_drawn_after_it() {
+    // 200 see-through quads over the whole picture: far more work than post alone.
+    let (w, h) = (640, 360);
+    let quad = Quad { x0: 0, y0: 0, x1: w as i32, y1: h as i32, rgba: [40, 80, 160, 100] };
+    let mut heavy = Frame::default();
+    heavy.parts.push(Part::Panels(vec![quad; 200]));
+    let world = lumel::demo::World::Demo;
+    let (scene, camera) = (world.build(None), world.default_camera());
+    let mut gpu = GpuRenderer::headless(w, h, RenderSettings::default(), GpuOptions::default()).unwrap();
+    let mut post = |ui: Option<&Frame>| {
+        gpu.finish().unwrap();
+        gpu.take_average_times();
+        for _ in 0..5 {
+            gpu.render(&scene, &camera, 1.0).unwrap();
+            if let Some(frame) = ui {
+                gpu.draw_ui(frame, &mut Glyphs::default()).unwrap();
+            }
+        }
+        gpu.finish().unwrap();
+        gpu.take_average_times().expect("the frames were timed").post
+    };
+    let (alone, with_ui) = (post(None), post(Some(&heavy)));
+    println!("{}: post {alone:.3} ms alone, {with_ui:.3} ms with the UI", gpu.adapter());
+    assert!(with_ui > 2.0 * alone && with_ui - alone > 0.05, "post {alone} ms alone, {with_ui} ms with the UI");
+}
