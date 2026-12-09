@@ -180,16 +180,17 @@ pub struct Lut {
 impl Lut {
     pub fn bake(grade: &Grade) -> Lut {
         let at = |k: usize| unshape(LO + k as f32 * 0.5) as f64;
-        let mut nodes = Vec::with_capacity(SIZE * SIZE * SIZE);
-        for b in 0..SIZE {
+        // One blue slice per job: an animated grade bakes every frame.
+        let slices = super::parallel::run_each((0..SIZE).collect(), super::parallel::default_threads(), |b| {
+            let mut slice = Vec::with_capacity(SIZE * SIZE);
             for g in 0..SIZE {
                 for r in 0..SIZE {
-                    let c = grade.apply([at(r), at(g), at(b)]);
-                    nodes.push(c.map(|v| v as f32));
+                    slice.push(grade.apply([at(r), at(g), at(b)]).map(|v| v as f32));
                 }
             }
-        }
-        Lut { grade: *grade, nodes }
+            slice
+        });
+        Lut { grade: *grade, nodes: slices.concat() }
     }
 
     /// The graded light of `c` (linear, not below 0).
