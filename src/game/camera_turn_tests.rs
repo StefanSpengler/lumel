@@ -66,6 +66,36 @@ fn blend_curves_time_the_switch_and_blend_space_picks_its_path() {
 }
 
 #[test]
+fn the_mouse_starts_at_its_line_commands_change_it_and_zooming_slows_it() {
+    use crate::control::command::Command;
+    let lines = "  mode orbit\n  collide 0\n  fov 60\n  fov-scale 1\n";
+    let (mut game, mut player) = start(&scene_text(lines).replacen("\n", "\nmouse 0.4 0.2 invert-x\n", 1));
+    run_with(&mut game, &mut player, 1, &Input::default());
+    let m = game.mouse();
+    assert_eq!((m.sensitivity, m.sensitivity_y, m.invert_x, m.invert_y), (0.4, 0.2, true, false));
+    assert!(game.scene_props().is_none(), "the mouse line alone sets no scene property for inspect");
+    assert_eq!(game.mouse_with(m), m, "at the file's fov nothing changes");
+    for line in ["set scene mouse-sensitivity 0.3 0.1", "set scene mouse-invert-y on", "set camera c fov 30"] {
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+    }
+    run_with(&mut game, &mut player, 1, &Input::default());
+    let m = game.mouse();
+    assert_eq!((m.sensitivity, m.sensitivity_y, m.invert_y), (0.3, 0.1, true));
+    // fov-scale 1: tan(15) / tan(30) as far per count at 30 degrees.
+    let zoomed = game.mouse_with(m);
+    let want = 0.3 * (15f32.to_radians().tan() / 30f32.to_radians().tan());
+    assert!((zoomed.sensitivity - want).abs() < 1e-5, "{} vs {want}", zoomed.sensitivity);
+    let (mut plain, mut p) = start(&scene_text("  mode orbit\n  fov 60\n"));
+    plain.run(&Command::parse_line("set camera c fov 30").unwrap()).unwrap();
+    run_with(&mut plain, &mut p, 1, &Input::default());
+    assert_eq!(plain.mouse_with(plain.mouse()), plain.mouse(), "fov-scale 0 never scales");
+    let schema = &crate::game::schema::SCHEMA;
+    let source = "function f()\nset_scene(\"mouse_invert_x\", true)\nlocal s = get_scene(\"mouse_sensitivity\")\nend\n";
+    let problems = crate::script::check(source, schema);
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+}
+
+#[test]
 fn recenter_turns_back_after_the_wait_and_never_while_turning() {
     let (mut game, mut player) =
         start(&scene_text("  mode orbit\n  collide 0\n  yaw 10 -180 180\n  recenter 0.5 0.1\n"));

@@ -46,9 +46,10 @@ pub const FILE: Section = Section {
         line("music", "music CUE", "the cue the scene plays as music, once", "music coin"),
         line(
             "mouse",
-            "mouse DEGREES [invert-y]",
-            "degrees the view turns per mouse count, above 0 to 100 (default about 0.29)",
-            "mouse 0.2 invert-y",
+            "mouse X [Y] [invert-x] [invert-y]",
+            "degrees the view turns per mouse count across (X) and up and down (Y, default X), above 0 to 100 \
+             (default about 0.29); where the mouse-sensitivity, mouse-invert-x and mouse-invert-y values start",
+            "mouse 0.2 0.15 invert-y",
         ),
         line(
             "blend",

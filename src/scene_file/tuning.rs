@@ -58,6 +58,10 @@ pub struct Tuning {
     pub blend_exp: f32,
     /// What a blend into this camera moves through.
     pub blend_space: BlendSpace,
+    /// 0 to 1: how much the mouse slows as the fov narrows below `fov_base`.
+    pub fov_scale: f32,
+    /// The camera's fov as its file has it (radians), what `fov_scale` compares with; no line of its own.
+    pub fov_base: f32,
 }
 
 impl Default for Tuning {
@@ -101,6 +105,10 @@ impl Default for Tuning {
             blend_exp: 2.0,
             // Swinging around the pivots: what blends always did (into a room through its door).
             blend_space: BlendSpace::Orbit,
+            // Off: no acceleration or scaling a player didn't ask for (the research found no proof either way).
+            fov_scale: 0.0,
+            // The default fov; a camera's own replaces it (`rig.rs`).
+            fov_base: radians(60.0),
         }
     }
 }

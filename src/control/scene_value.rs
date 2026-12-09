@@ -50,6 +50,10 @@ pub enum SceneValue {
     DepthPrepass,
     /// How much camera shake shows (`game::shake`); the environment doesn't use it.
     ShakeScale,
+    /// How the mouse turns the view (`Game::mouse`), from the `mouse` line; nothing drawn.
+    MouseSensitivity,
+    MouseInvertX,
+    MouseInvertY,
     PlayerWalkSpeed,
     PlayerRunSpeed,
     PlayerJumpHeight,
@@ -139,7 +143,7 @@ pub(super) const fn word_info(
 
 /// The rows before the player's (those are in `player_value.rs`, then the
 /// window's and the keys' in `options_value.rs`).
-const INFO: [Info; 23] = [
+const INFO: [Info; 26] = [
     info(
         "sun",
         SWITCH,
@@ -277,10 +281,29 @@ const INFO: [Info; 23] = [
         "how much every camera's shake shows, 0 to 1 (default 1; 0 turns all shake and noise off): the \
          player's setting, for an options menu",
     ),
+    info(
+        "mouse-sensitivity",
+        &[(0.001, 100.0), (0.001, 100.0)],
+        "mouse-sensitivity X Y",
+        "degrees the view turns per mouse count, across and up and down (default the mouse line's, else about \
+         0.29 0.29); a camera's fov-scale turns it down as that camera zooms in",
+    ),
+    info(
+        "mouse-invert-x",
+        SWITCH,
+        "mouse-invert-x on|off",
+        "moving the mouse right turns left (default the mouse line's, else off)",
+    ),
+    info(
+        "mouse-invert-y",
+        SWITCH,
+        "mouse-invert-y on|off",
+        "moving the mouse down looks up (default the mouse line's, else off)",
+    ),
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 74] = [
+    pub const ALL: [SceneValue; 77] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -304,6 +327,9 @@ impl SceneValue {
         SceneValue::FogDensity,
         SceneValue::DepthPrepass,
         SceneValue::ShakeScale,
+        SceneValue::MouseSensitivity,
+        SceneValue::MouseInvertX,
+        SceneValue::MouseInvertY,
         SceneValue::PlayerWalkSpeed,
         SceneValue::PlayerRunSpeed,
         SceneValue::PlayerJumpHeight,

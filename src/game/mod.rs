@@ -516,8 +516,6 @@ pub struct Game {
     cameras: Option<Box<Cameras>>,
     /// The player's body, drawn in a scene with cameras.
     body: Option<body::Body>,
-    /// How the mouse turns the view (the scene's `mouse` line).
-    mouse: crate::scene_file::Mouse,
     /// The scene's `bind` and `cursor` lines.
     binds: binds::Binds,
     /// The physics bodies (`None`: the world has none and the step skips them).
@@ -656,14 +654,15 @@ impl Game {
         let listening = !scene_file.rules.is_empty() || things.iter().any(|t| !t.rules.is_empty());
         let mut game = Game::new(scene, things, scene_file.start_camera());
         // The build put the scene's property lines into the environment; keep their values.
-        game.scene_props = scene_props::apply_lines(&scene_file.scene_values(), &mut game.scene.env);
+        let scene_lines = scene_file.scene_values();
+        game.scene_props = scene_props::apply_lines(&scene_lines, &mut game.scene.env);
+        game.scene_props.seed_mouse(scene_file.mouse(), &scene_lines);
         game.load_tags(tag_lines)?;
         game.load_lights(light_lines);
         game.load_particles(particle_lines);
         game.start_walkers(walker_kinds);
         game.load_walkmap(scene_file.walkmap())?;
         game.mode = scene_file.mode();
-        game.mouse = scene_file.mouse();
         game.set_binds(scene_file);
         // `key-jump e` lines: the bindings are the keys' truth.
         for (p, v) in scene_file.scene_values() {
@@ -726,7 +725,6 @@ impl Game {
             touched: Vec::new(),
             cameras: None,
             body: None,
-            mouse: crate::scene_file::Mouse::default(),
             binds: binds::Binds::default(),
             physics: None,
             drawn: Vec::new(),
@@ -800,9 +798,15 @@ impl Game {
         self.run_in(command, None, None)
     }
 
-    /// How the mouse turns the view.
+    /// How the scene says the mouse turns the view: its `mouse-*` values
+    /// (from its `mouse` line); [`Game::mouse_with`] adds the live camera's zoom.
     pub fn mouse(&self) -> crate::scene_file::Mouse {
-        self.mouse
+        self.scene_props.mouse()
+    }
+
+    /// `mouse` (the scene's or a player's own) slowed as the live camera zooms in, by its fov-scale.
+    pub fn mouse_with(&self, mouse: crate::scene_file::Mouse) -> crate::scene_file::Mouse {
+        mouse.scaled(self.cameras.as_ref().map_or(1.0, |c| c.zoom_turn()))
     }
 
     /// Starts the world from where `player` is, as its first step would (the

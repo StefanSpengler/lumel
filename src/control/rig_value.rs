@@ -45,6 +45,7 @@ pub enum RigValue {
     Recenter,
     BlendExp,
     BlendSpace,
+    FovScale,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -223,10 +224,20 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "blend-space straight",
         also: &["blend-mode", "blend-path"],
     },
+    Info {
+        name: "fov-scale",
+        shape: n(1, 0.0, 1.0),
+        form: "fov-scale 0..1",
+        meaning: "how much the mouse slows as this camera's fov narrows below its file's fov, 0 to 1 (default 0: \
+                  not at all); 1 turns the view the same share of the picture per count at any fov (tan of half \
+                  the fov over tan of half the file's)",
+        example: "fov-scale 1",
+        also: &["zoom-sensitivity", "aim-sensitivity", "ads-sensitivity", "fov-sensitivity"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 18] = [
+    pub const ALL: [RigValue; 19] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -245,6 +256,7 @@ impl RigValue {
         RigValue::Recenter,
         RigValue::BlendExp,
         RigValue::BlendSpace,
+        RigValue::FovScale,
     ];
 
     fn info(self) -> &'static Info {
@@ -360,6 +372,7 @@ impl RigValue {
             Recenter => Value::numbers(&t.recenter),
             BlendExp => num(t.blend_exp),
             BlendSpace => Value::Name(t.blend_space.name().into()),
+            FovScale => num(t.fov_scale),
         }
     }
 
@@ -399,6 +412,7 @@ impl RigValue {
                 Recenter => t.recenter = two,
                 BlendExp => t.blend_exp = v[0],
                 BlendSpace => {}
+                FovScale => t.fov_scale = v[0],
             }
         }
     }

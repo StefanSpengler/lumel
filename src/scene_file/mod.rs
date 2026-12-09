@@ -22,7 +22,7 @@
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
 //!                                      `crate::audio`'s cues notes: volume, pitch, bus, 3d, loop...)
 //! music CUE                            the cue the scene plays as music (before the first object)
-//! mouse DEGREES [invert-y]             degrees the view turns per mouse count (default about 0.29)
+//! mouse X [Y] [invert-x] [invert-y]    degrees the view turns per mouse count (default about 0.29)
 //! blend SECONDS                        how long a switch between cameras takes (default 0.5; 0 cuts)
 //! blend FROM TO SECONDS                for one pair of cameras (`*` = any); the most specific wins
 //! bind INPUT [release] ACTION...       a key, mouse button, mouse-x, mouse-y or the wheel runs a

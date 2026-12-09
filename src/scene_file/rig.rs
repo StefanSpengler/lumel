@@ -301,6 +301,7 @@ fn rig(c: &SceneFileCamera, v: CameraView) -> Rig {
         film: film(c),
         tune: Tuning::default(),
     };
+    rig.tune.fov_base = rig.fov;
     // The building blocks' lines, in file order on top of the defaults.
     for p in &c.properties {
         if let CameraProp::Rig(r, value) = &p.value {

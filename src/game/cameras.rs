@@ -65,8 +65,10 @@
 //!   steps; the mouse's own turn shows whole at once (`mouse_look.rs`). A
 //!   kill or a fall cuts.
 //! - **Mouse**: raw counts (WM_INPUT; pixels until they arrive) times the
-//!   scene's `mouse` line (degrees per count, invert-y), or the UI's
-//!   `sensitivity N` / `invert-y on|off` actions (kept by the `Session`).
+//!   scene's `mouse-sensitivity` and `mouse-invert-x`/`-y` values (started
+//!   by its `mouse` line; scripts and `set scene` change them), or the UI's
+//!   `sensitivity N` / `invert-y on|off` actions (kept by the `Session`),
+//!   slowed by the live camera's `fov-scale` as it zooms ([`Cameras::zoom_turn`]).
 //!   Recordings store the resulting turns, so replays need no mouse settings.
 //!
 //! What agents read: `shot`/`inspect --scene L --camera NAME`, `inspect`'s
@@ -244,6 +246,17 @@ impl Cameras {
         // Held at a yaw limit, the mouse's turn ahead of the step would show past it.
         let held = self.rest.is_some_and(|r| r.held);
         self.live().mode.follows_turns() && self.blend.is_none() && self.live().tune.smooth_turn == 0.0 && !held
+    }
+
+    /// How much the mouse turns now against at the live camera's file fov:
+    /// (tan(fov/2) / tan(file fov/2)) ^ fov-scale of the fov showing (1 with fov-scale 0).
+    pub fn zoom_turn(&self) -> f32 {
+        let t = &self.live().tune;
+        if t.fov_scale == 0.0 {
+            return 1.0;
+        }
+        let ratio = (self.now.fov as f64 * 0.5).tan() / (t.fov_base as f64 * 0.5).tan();
+        ratio.powf(t.fov_scale as f64) as f32
     }
 
     /// The first view: the camera asked for, else the highest priority (the

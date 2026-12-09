@@ -720,10 +720,13 @@ pub(super) fn blend(args: &[&str]) -> Result<Blend, Bad> {
     }
 }
 
-/// The `mouse` line: degrees the view turns per mouse count, and whether up and down are swapped.
+/// The `mouse` line: degrees the view turns per mouse count across and up
+/// and down, and whether either way is swapped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mouse {
     pub sensitivity: f32,
+    pub sensitivity_y: f32,
+    pub invert_x: bool,
     pub invert_y: bool,
 }
 
@@ -732,24 +735,53 @@ pub const DEFAULT_SENSITIVITY: f32 = 0.286_478_9;
 
 impl Default for Mouse {
     fn default() -> Self {
-        Mouse { sensitivity: DEFAULT_SENSITIVITY, invert_y: false }
+        Mouse { sensitivity: DEFAULT_SENSITIVITY, sensitivity_y: DEFAULT_SENSITIVITY, invert_x: false, invert_y: false }
     }
 }
 
 impl Mouse {
     pub fn text(&self) -> String {
-        format!("mouse {}{}", number_text(self.sensitivity), if self.invert_y { " invert-y" } else { "" })
+        let y = if self.sensitivity_y == self.sensitivity {
+            String::new()
+        } else {
+            format!(" {}", number_text(self.sensitivity_y))
+        };
+        let x_flag = if self.invert_x { " invert-x" } else { "" };
+        let y_flag = if self.invert_y { " invert-y" } else { "" };
+        format!("mouse {}{y}{x_flag}{y_flag}", number_text(self.sensitivity))
+    }
+
+    /// Both ways set to `degrees` across, up and down keeping their share of it.
+    pub fn with_sensitivity(self, degrees: f32) -> Mouse {
+        let sensitivity_y = self.sensitivity_y * degrees / self.sensitivity;
+        Mouse { sensitivity: degrees, sensitivity_y, ..self }
+    }
+
+    /// Both ways turned `scale` times as far.
+    pub fn scaled(self, scale: f32) -> Mouse {
+        Mouse { sensitivity: self.sensitivity * scale, sensitivity_y: self.sensitivity_y * scale, ..self }
     }
 }
 
-/// The words after `mouse`.
+/// The words after `mouse`: `DEGREES [DEGREES-Y] [invert-x] [invert-y]`.
 pub(super) fn mouse(args: &[&str]) -> Result<Mouse, Bad> {
-    let (s, invert_y) = match args {
-        [s] => (s, false),
-        [s, i] if i.eq_ignore_ascii_case("invert-y") => (s, true),
-        _ => return Err(bad("syntax", "this mouse line doesn't read", "write it as mouse DEGREES [invert-y]")),
+    let usage = || bad("syntax", "this mouse line doesn't read", "write it as mouse X [Y] [invert-x] [invert-y]");
+    let degrees = |s: &str| {
+        number(s).and_then(|v| limit(v, v > 0.0 && v <= 100.0, "mouse sensitivity", "above 0 and at most 100"))
     };
-    let sensitivity =
-        number(s).and_then(|v| limit(v, v > 0.0 && v <= 100.0, "mouse sensitivity", "above 0 and at most 100"))?;
-    Ok(Mouse { sensitivity, invert_y })
+    let numbers = args.iter().take_while(|w| !w.starts_with(|c: char| c.is_ascii_alphabetic())).count();
+    let (sensitivity, sensitivity_y) = match args[..numbers] {
+        [x] => (degrees(x)?, degrees(x)?),
+        [x, y] => (degrees(x)?, degrees(y)?),
+        _ => return Err(usage()),
+    };
+    let mut m = Mouse { sensitivity, sensitivity_y, ..Mouse::default() };
+    for flag in &args[numbers..] {
+        match flag.to_ascii_lowercase().as_str() {
+            "invert-x" if !m.invert_x => m.invert_x = true,
+            "invert-y" if !m.invert_y => m.invert_y = true,
+            _ => return Err(usage()),
+        }
+    }
+    Ok(m)
 }

@@ -64,7 +64,15 @@ fn camera_lines_read_and_save_back_byte_for_byte() {
     assert_eq!(problems, []);
     assert_eq!(scene_file.cameras.len(), 4);
     assert_eq!(scene_file.blends.len(), 3);
-    assert_eq!(scene_file.mouse.as_ref().unwrap().value, Mouse { sensitivity: 0.25, invert_y: true });
+    let mouse = Mouse { sensitivity: 0.25, sensitivity_y: 0.25, invert_x: false, invert_y: true };
+    assert_eq!(scene_file.mouse.as_ref().unwrap().value, mouse);
+    let both = parse("lumel scene 1\nmouse 0.3 0.15 invert-x invert-y\n").0.mouse.unwrap().value;
+    assert_eq!(both, Mouse { sensitivity: 0.3, sensitivity_y: 0.15, invert_x: true, invert_y: true });
+    assert_eq!(both.text(), "mouse 0.3 0.15 invert-x invert-y");
+    assert_eq!(both.with_sensitivity(0.6).sensitivity_y, 0.3, "a new sensitivity keeps up and down's share");
+    for bad in ["mouse invert-x", "mouse 0.3 0.2 0.1", "mouse 0.3 invert-y invert-y", "mouse 0.3 flip", "mouse 0 0.2"] {
+        assert!(!parse(&format!("lumel scene 1\n{bad}\n")).1.is_empty(), "{bad}");
+    }
     let text = scene_file.to_text();
     let again = parse(&text).0;
     assert_eq!(again.camera_setup(), scene_file.camera_setup(), "load, save, load gives the same cameras");

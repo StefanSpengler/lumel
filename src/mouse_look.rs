@@ -1,6 +1,6 @@
 //! How the window turns the mouse into looking: counts (raw input, or
-//! pixels until it arrives) times the sensitivity in degrees, up and down
-//! swapped with invert-y, into the next step's turn in whole thousandths of
+//! pixels until it arrives) times each way's sensitivity in degrees, swapped
+//! with invert-x and invert-y, into the next step's turn in whole thousandths of
 //! a degree (what a recording stores), the fraction carried over so nothing
 //! is lost ([`Look`]). No smoothing. And what a frame shows between two
 //! steps ([`Turns`]): positions blend, but the mouse's turn is shown whole
@@ -21,9 +21,11 @@ pub struct Look {
 impl Look {
     /// Adds a move of `counts` (right and down positive) to `input`'s turn.
     pub fn add(&mut self, input: &mut lumel::control::Input, (dx, dy): (i32, i32), mouse: Mouse) {
+        let right = if mouse.invert_x { -dx } else { dx };
         let up = if mouse.invert_y { dy } else { -dy };
-        for (i, counts) in [dx, up].into_iter().enumerate() {
-            let milli = counts as f64 * mouse.sensitivity as f64 * 1000.0 + self.left[i];
+        let per = [mouse.sensitivity, mouse.sensitivity_y];
+        for (i, counts) in [right, up].into_iter().enumerate() {
+            let milli = counts as f64 * per[i] as f64 * 1000.0 + self.left[i];
             let whole = milli.round();
             self.left[i] = milli - whole;
             input.turn[i] = input.turn[i].saturating_add(whole as i32);
@@ -78,15 +80,16 @@ mod tests {
     fn counts_turn_by_the_sensitivity_and_keep_the_fractions() {
         let mut look = Look::default();
         let mut input = Input::default();
-        let mouse = Mouse { sensitivity: 0.0333, invert_y: false };
+        let mouse = Mouse { sensitivity: 0.0333, sensitivity_y: 0.0333, ..Mouse::default() };
         for _ in 0..3 {
             look.add(&mut input, (1, 1), mouse);
         }
         // 3 x 33.3 thousandths: 99.9 in all, given as whole ones (33 + 34 + 33 = 100 or 99).
         assert!((input.turn[0] - 100).abs() <= 1 && input.turn[1] < 0, "{:?}", input.turn);
         let mut inverted = Input::default();
-        Look::default().add(&mut inverted, (0, 10), Mouse { sensitivity: 0.5, invert_y: true });
-        assert_eq!(inverted.turn, [0, 5000], "down looks up when inverted");
+        let flipped = Mouse { sensitivity: 0.5, sensitivity_y: 0.25, invert_x: true, invert_y: true };
+        Look::default().add(&mut inverted, (4, 10), flipped);
+        assert_eq!(inverted.turn, [-2000, 2500], "right turns left, down looks up, each at its own rate");
     }
 
     #[test]

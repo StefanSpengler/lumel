@@ -120,7 +120,7 @@ impl Session {
 
     /// How the mouse turns the view: as the UI's actions set it, else as the scene says.
     pub fn mouse(&self, game: &Game) -> Mouse {
-        self.mouse.unwrap_or(game.mouse())
+        game.mouse_with(self.mouse.unwrap_or(game.mouse()))
     }
 
     /// The scene file running now (a `scene FILE` action changes it), if not a built-in world.
@@ -227,11 +227,11 @@ impl Session {
                 Request::Camera(name) => game.use_camera(name),
                 Request::Command(command) => game.run(command),
                 Request::Sensitivity(degrees) => {
-                    self.mouse = Some(Mouse { sensitivity: *degrees, ..self.mouse(game) });
+                    self.mouse = Some(self.mouse.unwrap_or(game.mouse()).with_sensitivity(*degrees));
                     Ok(())
                 }
                 Request::InvertY(on) => {
-                    self.mouse = Some(Mouse { invert_y: *on, ..self.mouse(game) });
+                    self.mouse = Some(Mouse { invert_y: *on, ..self.mouse.unwrap_or(game.mouse()) });
                     Ok(())
                 }
             };

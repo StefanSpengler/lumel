@@ -22,6 +22,8 @@ use crate::control::walk::WalkSettings;
 use crate::control::STEPS_PER_SECOND;
 use crate::math::Vec3;
 use crate::scene::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
+use crate::scene_file::camera::DEFAULT_SENSITIVITY;
+use crate::scene_file::Mouse;
 
 const COUNT: usize = SceneValue::ALL.len();
 
@@ -108,6 +110,9 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::DepthPrepass => Value::Switch(env.depth_prepass),
         // Every shake shows in full unless a player turns it down.
         SceneValue::ShakeScale => n(1.0),
+        // A scene's `mouse` line puts its own in first (`seed_mouse`).
+        SceneValue::MouseSensitivity => Value::numbers(&[DEFAULT_SENSITIVITY; 2]),
+        SceneValue::MouseInvertX | SceneValue::MouseInvertY => Value::Switch(false),
         SceneValue::PlayerWalkSpeed
         | SceneValue::PlayerRunSpeed
         | SceneValue::PlayerJumpHeight
@@ -243,8 +248,8 @@ impl SceneProps {
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
-            // The cameras read it (`Cameras::step`); nothing drawn changes.
-            ShakeScale => {}
+            // The cameras and the mouse read them; nothing drawn changes.
+            ShakeScale | MouseSensitivity | MouseInvertX | MouseInvertY => {}
             PlayerColor => self.player_color = self.vec(p),
             PlayerWalkSpeed | PlayerRunSpeed | PlayerJumpHeight | PlayerJumpTime | PlayerFallGravity
             | PlayerJumpCut | PlayerGroundAccel | PlayerGroundDecel | PlayerAirAccel | PlayerAirDecel
@@ -280,6 +285,26 @@ impl SceneProps {
                 light_of_sun(env);
             }
         }
+    }
+
+    /// Starts the mouse's values at a scene's `mouse` line where its own
+    /// lines don't set them (not a change: `inspect` doesn't list them for it).
+    pub(super) fn seed_mouse(&mut self, m: Mouse, lines: &[(SceneValue, Value)]) {
+        let seeds = [
+            (SceneValue::MouseSensitivity, Value::numbers(&[m.sensitivity, m.sensitivity_y])),
+            (SceneValue::MouseInvertX, Value::Switch(m.invert_x)),
+            (SceneValue::MouseInvertY, Value::Switch(m.invert_y)),
+        ];
+        for (p, v) in seeds.into_iter().filter(|(p, _)| lines.iter().all(|(l, _)| l != p)) {
+            self.values[p as usize] = v;
+        }
+    }
+
+    /// How the mouse turns the view now.
+    pub fn mouse(&self) -> Mouse {
+        let [x, y, ..] = self.four(SceneValue::MouseSensitivity);
+        let (invert_x, invert_y) = (self.on(SceneValue::MouseInvertX), self.on(SceneValue::MouseInvertY));
+        Mouse { sensitivity: x, sensitivity_y: y, invert_x, invert_y }
     }
 }
 
