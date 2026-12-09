@@ -20,6 +20,8 @@ impl Mesh {
         // The UV of every corner pushed so far, or None once one had none.
         let mut corner_uvs: Option<Vec<[f32; 2]>> = Some(Vec::new());
         let mut mesh = Mesh::default();
+        // One face's corners, kept from face to face.
+        let mut corners: Vec<Corner> = Vec::new();
         // Some editors start the file with a byte order mark; it would hide the first line.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         for (i, line) in text.lines().enumerate() {
@@ -30,9 +32,10 @@ impl Mesh {
                 Some("vn") => normals.push(parse_vec3(&mut parts, line_no)?.normalize()),
                 Some("vt") => uvs.push(parse_uv(&mut parts, line_no)?),
                 Some("f") => {
-                    let corners = parts
-                        .map(|c| parse_corner(c, (positions.len(), uvs.len(), normals.len()), line_no))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    corners.clear();
+                    for c in parts {
+                        corners.push(parse_corner(c, (positions.len(), uvs.len(), normals.len()), line_no)?);
+                    }
                     if corners.len() < 3 {
                         return Err(format!("line {line_no}: a face needs at least 3 corners"));
                     }
@@ -64,9 +67,10 @@ impl Mesh {
 
 /// A `vt` line's u and v (a third number is allowed and ignored), with v flipped to point down the image.
 fn parse_uv<'a>(parts: &mut impl Iterator<Item = &'a str>, line_no: usize) -> Result<[f32; 2], String> {
+    // The messages are made only on an error (`ok_or_else`), not for every number read.
     let mut next = || -> Result<f32, String> {
-        let raw = parts.next().ok_or(format!("line {line_no}: expected 2 numbers"))?;
-        raw.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("line {line_no}: bad number '{raw}'"))
+        let raw = parts.next().ok_or_else(|| format!("line {line_no}: expected 2 numbers"))?;
+        raw.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("line {line_no}: bad number '{raw}'"))
     };
     let (u, v) = (next()?, next()?);
     Ok([u, 1.0 - v])
@@ -82,9 +86,9 @@ struct Corner {
 
 fn parse_vec3<'a>(parts: &mut impl Iterator<Item = &'a str>, line_no: usize) -> Result<Vec3, String> {
     let mut next = || -> Result<f32, String> {
-        let raw = parts.next().ok_or(format!("line {line_no}: expected 3 numbers"))?;
+        let raw = parts.next().ok_or_else(|| format!("line {line_no}: expected 3 numbers"))?;
         // NaN, inf and numbers too big for f32 would poison every pixel they touch.
-        raw.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(format!("line {line_no}: bad number '{raw}'"))
+        raw.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("line {line_no}: bad number '{raw}'"))
     };
     Ok(Vec3::new(next()?, next()?, next()?))
 }
