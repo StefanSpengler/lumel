@@ -278,9 +278,25 @@ fn names_of_parts_are_checked_once_the_pieces_are_read() {
         object d\n  use door.piece\n\nobject e\n  shape box\n  trigger remove d.panel\n  trigger remove d.pane\n";
     let (written, first) = parse(&format!("lumel scene 1\n{scene}"));
     assert!(first.iter().all(|p| !p.error), "dotted names under a use object pass until read: {first:?}");
-    assert!(written.knows("d.anything") && !written.knows("x.y") && written.knows("parts/x.piece"));
+    assert!(written.knows("d.anything") && !written.knows("x.y") && !written.knows("parts/x.piece"));
     let (_, problems) = expanded(&dir, scene);
     assert_eq!(kinds(&problems), [(12, "missing_object", true)], "{problems:?}");
+    // A piece file is spawned by a spawn command, never copied by a spawner or
+    // reached by a trigger, with or without its template in the world.
+    let (_, problems) = parse("lumel scene 1\nobject s\n  spawner 1 3 door.piece\n");
+    assert_eq!(kinds(&problems), [(3, "missing_object", true)], "{problems:?}");
+    let scene = "on start spawn door.piece\nobject s\n  shape box\n  trigger remove door.piece\n  \
+        trigger remove door.piece.panel\n";
+    let (_, problems) = expanded(&dir, scene);
+    assert_eq!(kinds(&problems), [(5, "missing_object", true), (6, "missing_object", true)], "{problems:?}");
+}
+
+#[test]
+fn a_missing_piece_to_spawn_is_reported_once() {
+    // Making door.piece's templates takes a second look for more; gone.piece is still said once.
+    let dir = folder("spawn-once", &[("door.piece", DOOR)]);
+    let (_, problems) = expanded(&dir, "on start spawn door.piece\non start spawn gone.piece\n");
+    assert_eq!(kinds(&problems), [(3, "missing_piece", true)], "{problems:?}");
 }
 
 #[test]

@@ -881,22 +881,23 @@ impl SceneFile {
         self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))
     }
 
-    /// Whether a line may name `name`: an object of this file, a part of a
-    /// piece one places (`door3.panel`), or a piece file to spawn. Before
-    /// the pieces are read, any dotted name under an object with a `use`
-    /// line and any `.piece` file passes; once they are
-    /// ([`pieces::Pieces::names`]), only what is really there.
+    /// Whether a line may name `name`: an object of this file or a part of
+    /// a piece one places (`door3.panel`). Before the pieces are read, any
+    /// dotted name under an object with a `use` line passes; once they are
+    /// ([`pieces::Pieces::names`]), only what is really there. The templates
+    /// of pieces to spawn are named by file, so a trigger or spawner never
+    /// reaches them (a spawn command does, `expand` checks it).
     pub fn knows(&self, name: &str) -> bool {
         if self.find(name).is_some() {
             return true;
         }
         match &self.pieces.names {
-            Some(names) => names.iter().any(|n| n.eq_ignore_ascii_case(&pieces::join("", name))),
-            None => {
-                let placed =
-                    name.split_once('.').is_some_and(|(first, _)| self.find(first).is_some_and(|o| o.has("use")));
-                placed || name.to_ascii_lowercase().ends_with(pieces::EXTENSION)
+            Some(names) => {
+                let name = pieces::join("", name).to_ascii_lowercase();
+                let template = name.ends_with(pieces::EXTENSION) || name.contains(".piece.");
+                !template && names.iter().any(|n| n.eq_ignore_ascii_case(&name))
             }
+            None => name.split_once('.').is_some_and(|(first, _)| self.find(first).is_some_and(|o| o.has("use"))),
         }
     }
 }

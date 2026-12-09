@@ -440,7 +440,11 @@ fn move_piece_rewrites_every_reference_and_never_overwrites() {
     let dir = TempDir::new("move-piece");
     let door = "lumel piece 1\nobject sill\n  shape box\n\nobject panel\n  shape box\n  at 0 1 0\n";
     dir.file("parts/door.piece", door);
-    dir.file("parts/wall.piece", "lumel piece 1\nobject base\n  shape box\n\nobject door\n  use door.piece\n");
+    // The wall's spawn is relative to the wall; its script's spawn to the scene running it.
+    let wall = "lumel piece 1\nobject base\n  shape box\n  script wall.script\n  on event more spawn door.piece\n\n\
+        object door\n  use door.piece\n";
+    dir.file("parts/wall.piece", wall);
+    dir.file("parts/wall.script", "function on_start()\n  spawn(\"parts/door.piece\", vec(0, 0, 0))\nend\n");
     dir.file(
         "s.script",
         "function on_start()\n  spawn(\"parts/door.piece\", vec(0, 0, 0))\n  print(\"parts/door.piece\")\nend\n",
@@ -458,14 +462,17 @@ fn move_piece_rewrites_every_reference_and_never_overwrites() {
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     assert_eq!(json_keys(&stdout), ["command", "from", "to", "references", "files_read", "files_changed"]);
     assert!(
-        stdout.contains(r#""references":4,"files_read":4,"files_changed":["a.scene","parts/wall.piece","s.script"]"#),
+        stdout.contains(
+            r#""references":6,"files_read":5,"files_changed":["a.scene","parts/wall.piece","parts/wall.script","s.script"]"#
+        ),
         "{stdout}"
     );
     let read = |name: &str| std::fs::read_to_string(dir.0.join(name)).unwrap();
     assert!(!dir.0.join("parts/door.piece").exists());
     assert_eq!(read("kit/doors/door.piece"), door);
     assert_eq!(read("a.scene"), scene.replace("parts/door.piece", "kit/doors/door.piece"));
-    assert!(read("parts/wall.piece").contains("  use ../kit/doors/door.piece\n"));
+    assert_eq!(read("parts/wall.piece"), wall.replace("door.piece", "../kit/doors/door.piece"));
+    assert!(read("parts/wall.script").contains("spawn(\"kit/doors/door.piece\""));
     // Only a spawn's path is a reference; other text that looks like one stays.
     assert!(
         read("s.script").contains("spawn(\"kit/doors/door.piece\"")
@@ -486,6 +493,19 @@ fn move_piece_rewrites_every_reference_and_never_overwrites() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("never overwrites"));
     assert_eq!(read("kit/doors/door.piece"), door, "left where it was");
     assert_eq!(moved("missing.piece", "b.piece").status.code(), Some(1));
+
+    // Absolute paths inside the folder are the same paths.
+    let full = |name: &str| dir.0.join(name).to_string_lossy().into_owned();
+    let out = moved(&full("kit/doors/door.piece"), &full("kit/d.piece"));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""from":"kit/doors/door.piece","to":"kit/d.piece","references":6"#), "{stdout}");
+    assert!(
+        read("a.scene").contains("  use kit/d.piece\n") && read("parts/wall.piece").contains("  use ../kit/d.piece\n")
+    );
+    let outside = std::env::temp_dir().join("elsewhere.piece").to_string_lossy().into_owned();
+    let out = moved("kit/d.piece", &outside);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not inside the current folder"), "{out:?}");
+    assert!(dir.0.join("kit/d.piece").exists());
 }
 
 #[test]

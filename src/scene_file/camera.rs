@@ -521,7 +521,12 @@ pub(super) fn command_problems(
     }
     // A camera's target or look-at is a plain name; an object command's may be self or other.
     let plain = matches!(command, Command::Set { .. } | Command::Add { .. });
-    for name in command.objects() {
+    // A piece file to spawn is not an object: `expand` checks it is there.
+    let piece = match command {
+        Command::Spawn { template, .. } if super::parse_piece::is_piece(template) => Some(template.as_str()),
+        _ => None,
+    };
+    for name in command.objects().into_iter().filter(|n| Some(*n) != piece) {
         if !plain && Selves::is_one(name) {
             found.extend(selves.problem(name, command).map(|b| (b, true)));
         } else if !scene_file.knows(name) {

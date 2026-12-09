@@ -173,6 +173,23 @@ fn one_file_named_several_ways_is_packed_once_and_scenes_are_followed() {
 }
 
 #[test]
+fn pieces_are_packed_with_what_they_use_and_spawn() {
+    let dir = TempDir::new("pieces");
+    dir.write("game/start.scene", "lumel scene 1\nobject d\n  use parts/door.piece\n");
+    // The door spawns a coin beside it, and its script (run for the scene) spawns a key.
+    dir.write(
+        "game/parts/door.piece",
+        "lumel piece 1\nobject sill\n  shape box\n  script door.script\n  on event drop spawn coin.piece\n",
+    );
+    dir.write("game/parts/coin.piece", "lumel piece 1\nobject c\n  shape ball\n");
+    dir.write("game/parts/door.script", "function on_start()\n  spawn(\"keys/key.piece\", vec(0, 0, 0))\nend\n");
+    dir.write("game/keys/key.piece", "lumel piece 1\nobject k\n  shape box\n");
+    let line = export(&dir.path("game/start.scene"), &dir.path("game.exe"), &[]);
+    let paths = r#""paths":["keys/key.piece","parts/coin.piece","parts/door.piece","parts/door.script","start.scene"]"#;
+    assert!(line.contains(paths), "{line}");
+}
+
+#[test]
 fn a_game_takes_only_its_own_arguments() {
     let dir = TempDir::new("args");
     let exe = dir.path("hub.exe");

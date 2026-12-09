@@ -264,6 +264,12 @@ impl Walk {
             return self.problems.push(format!("errors: {}", errors.replace('\n', "\n  ")));
         }
         self.objects(path, &piece, &dir, scene_dir);
+        // A piece's spawn commands name pieces relative to it, as its other paths.
+        for (line, spawned) in scene_file::pieces::spawn_commands(&piece) {
+            if let Some(spawned) = self.add(&format!("{path} line {line}"), &dir, &spawned) {
+                self.piece(&spawned, scene_dir);
+            }
+        }
         let scripts = piece.objects.iter().flat_map(|o| &o.properties).filter_map(|p| match &p.value {
             Property::Script(name) => Some((p.line, name)),
             _ => None,

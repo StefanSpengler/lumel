@@ -57,8 +57,10 @@
 //!
 //! What expands where: lines on the placing object replace the root's line
 //! of the same keyword (lines that may repeat, like `tag` and `on`, are
-//! added); paths inside a piece (models, images, scripts, uses) are relative
-//! to the piece file and are rewritten relative to the scene; `trigger`,
+//! added); paths inside a piece (models, images, scripts, uses, a spawn
+//! command's piece) are relative to the piece file and are rewritten
+//! relative to the scene; a script's `spawn("x.piece")` is relative to the
+//! scene running it, wherever the script is attached; `trigger`,
 //! `spawner` and commands in a piece name its own parts, rewritten to their
 //! full names. Sounds are the scene's (`emitter CUE` names a scene cue).
 //! A physics body or walker in a piece starts where the piece puts it and
@@ -156,6 +158,9 @@ pub struct Spawnable {
     pub stem: String,
     /// The template root's name (its parts are ROOT.PART).
     pub root: String,
+    /// The parts that are templates in the piece itself (full names): a
+    /// copy leaves them out, and what it spawns from them copies these.
+    pub templates: Vec<String>,
 }
 
 /// A `use` line's file.
@@ -323,13 +328,20 @@ pub fn stem(path: &str) -> &str {
 }
 
 /// Rewrites a piece's line written in folder `dir` so its paths (model,
-/// image, script, use) are relative to the scene's folder.
+/// image, script, use, a spawn command's piece) are relative to the scene's folder.
 pub(super) fn rebase(line: &mut Property, dir: &str) {
     match line {
         Property::Shape(super::Shape::Model(p)) | Property::Texture(p) | Property::Script(p) | Property::Use(p) => {
             *p = join(dir, p)
         }
         Property::Override { line, .. } => rebase(line, dir),
+        Property::Do(command) | Property::On(super::Rule { command, .. }) => {
+            if let crate::control::command::Command::Spawn { template, .. } = command {
+                if super::parse_piece::is_piece(template) {
+                    *template = join(dir, template);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -337,19 +349,29 @@ pub(super) fn rebase(line: &mut Property, dir: &str) {
 /// Renames every object `line` names (triggers, spawners, commands, parent)
 /// that `to` knows: a piece's own part names become their full names.
 pub(super) fn rename(line: &mut Property, to: &dyn Fn(&str) -> Option<String>) {
-    use crate::control::command::{Command, Place};
     let name = |n: &mut String| {
         if let Some(full) = to(n) {
             *n = full;
         }
     };
-    let command = match line {
-        Property::Trigger { action, target } if *action != super::Action::Camera => return name(target),
-        Property::Spawner { template, .. } | Property::Parent(template) => return name(template),
-        Property::Do(c) => c,
-        Property::On(rule) => &mut rule.command,
-        Property::Override { line, .. } => return rename(line, to),
-        _ => return,
+    match line {
+        Property::Trigger { action, target } if *action != super::Action::Camera => name(target),
+        Property::Spawner { template, .. } | Property::Parent(template) => name(template),
+        Property::Do(c) => rename_command(c, to),
+        Property::On(rule) => rename_command(&mut rule.command, to),
+        Property::Override { line, .. } => rename(line, to),
+        _ => {}
+    }
+}
+
+/// Renames every object one command names that `to` knows (`rename` for a
+/// line). A spawn of a piece file names a file, not an object, so it stays.
+pub fn rename_command(command: &mut crate::control::command::Command, to: &dyn Fn(&str) -> Option<String>) {
+    use crate::control::command::{Command, Place};
+    let name = |n: &mut String| {
+        if let Some(full) = to(n) {
+            *n = full;
+        }
     };
     match command {
         Command::SetObject { name: n, .. }
@@ -359,7 +381,9 @@ pub(super) fn rename(line: &mut Property, to: &dyn Fn(&str) -> Option<String>) {
         | Command::Start(n)
         | Command::Stop(n) => name(n),
         Command::Spawn { template, at } => {
-            name(template);
+            if !super::parse_piece::is_piece(template) {
+                name(template);
+            }
             if let Some(Place::Object(n)) = at {
                 name(n);
             }

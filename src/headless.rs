@@ -336,7 +336,8 @@ pub fn inspect(
 /// from, the scene's own lines (`override`) or a piece file's.
 pub fn pieces_json(scene_path: &str, scene_file: &SceneFile) -> Option<String> {
     let placed = &scene_file.pieces.placed;
-    let dir = lumel::scene_file::pieces::folder(scene_path.trim_start_matches("./"));
+    let slashed = lumel::scene_file::pieces::join("", &scene_path.replace('\\', "/"));
+    let dir = lumel::scene_file::pieces::folder(&slashed);
     let line_json = |l: &lumel::scene_file::pieces::LineFrom| {
         let (from, file) = match &l.file {
             Some(file) => ("piece", lumel::scene_file::pieces::join(dir, file)),

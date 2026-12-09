@@ -522,6 +522,25 @@ impl Game {
         Game::from_scene_file_with(&expanded, dir, &SceneFileTextures::load(&expanded, dir))
     }
 
+    /// Places a scene's pieces if it is the scene as written (an editor's
+    /// file, say): the world always holds every part.
+    fn placed(
+        scene_file: &SceneFile,
+        dir: &Path,
+        textures: &SceneFileTextures,
+    ) -> Result<Option<(SceneFile, SceneFileTextures)>, String> {
+        if scene_file.pieces.expanded {
+            return Ok(None);
+        }
+        let (expanded, problems) = crate::scene_file::expand(scene_file, dir);
+        if let Some(errors) = crate::scene_file::errors("scene", &problems) {
+            return Err(errors);
+        }
+        // The pieces' images too: `textures` holds only what the scene's own objects wear.
+        let textures = SceneFileTextures::load_keeping(&expanded, dir, textures);
+        Ok(Some((expanded, textures)))
+    }
+
     /// [`Game::from_scene_file`] with the scene's images already read (`textures`, a load of `scene_file`).
     pub fn from_scene_file_with(
         scene_file: &SceneFile,
@@ -539,6 +558,8 @@ impl Game {
         textures: &SceneFileTextures,
         carry: switch::Carry,
     ) -> Result<Game, String> {
+        let placed = Game::placed(scene_file, dir, textures)?;
+        let (scene_file, textures) = placed.as_ref().map_or((scene_file, textures), |(s, t)| (s, t));
         let programs = scripts::compile_scene_scripts(scene_file, dir)?;
         let (scene, built) = scene_file.build_objects_with(dir, textures)?;
         let tag_lines = built.iter().map(|b| b.parts.iter().flat_map(Property::tag_names).collect()).collect();

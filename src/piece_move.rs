@@ -39,6 +39,26 @@ fn files(root: &Path) -> Vec<String> {
     found
 }
 
+/// `path` (from the current folder `root`, or absolute inside it) as a
+/// `/`-separated path from `root`, as references are matched.
+fn inside(root: &Path, path: &str) -> Result<String, String> {
+    let slashed = path.replace('\\', "/");
+    let rel = if Path::new(path).is_absolute() {
+        let base = format!("{}/", root.to_string_lossy().replace('\\', "/").trim_end_matches('/'));
+        match slashed.get(..base.len()) {
+            Some(start) if start.eq_ignore_ascii_case(&base) => slashed[base.len()..].to_string(),
+            _ => return Err(format!("{path} is not inside the current folder; move-piece works inside it")),
+        }
+    } else {
+        slashed
+    };
+    let rel = join("", &rel);
+    if rel.starts_with("..") || rel.is_empty() {
+        return Err(format!("{path} is not inside the current folder; move-piece works inside it"));
+    }
+    Ok(rel)
+}
+
 /// Line `line` (from 1) of `text` with the first `from` in its code part replaced by `to`.
 fn replace_on_line(text: &str, line: usize, from: &str, to: &str) -> Option<String> {
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
@@ -52,34 +72,43 @@ fn replace_on_line(text: &str, line: usize, from: &str, to: &str) -> Option<Stri
 /// What one file's references to `old` become, as (line, written, new) edits.
 fn edits(path: &str, file: &SceneFile, old: &str, new: &str) -> Vec<(usize, String, String)> {
     let dir = folder(path);
+    let moving = path.eq_ignore_ascii_case(old);
+    // The folder this file's paths are written from once the move is done.
+    let after = if moving { folder(new) } else { dir };
     let mut out = Vec::new();
     let reaches = |p: &str| join(dir, p).eq_ignore_ascii_case(old);
     for p in file.objects.iter().flat_map(|o| &o.properties) {
         if let Property::Use(written) = &p.value {
             if reaches(written) {
-                out.push((p.line, written.clone(), relative(dir, new)));
+                out.push((p.line, written.clone(), relative(after, new)));
             }
         }
     }
-    for (line, written) in lumel::scene_file::pieces::spawn_commands(file) {
-        if reaches(&written) {
-            out.push((line, written, relative(dir, new)));
+    let spawns = lumel::scene_file::pieces::spawn_commands(file);
+    for (line, written) in &spawns {
+        if reaches(written) {
+            out.push((*line, written.clone(), relative(after, new)));
         }
     }
-    // The moving piece's own paths, if it changes folder.
-    if path.eq_ignore_ascii_case(old) && !folder(old).eq_ignore_ascii_case(folder(new)) {
+    // The moving piece's other paths (a piece's spawns are relative to it too), if it changes folder.
+    if moving && !folder(old).eq_ignore_ascii_case(folder(new)) {
+        let mut paths: Vec<(usize, &String)> = Vec::new();
         for p in file.objects.iter().flat_map(|o| &o.properties) {
             let line = match &p.value {
                 Property::Override { line, .. } => line.as_ref(),
                 other => other,
             };
-            let written = match line {
-                Property::Shape(Shape::Model(w)) | Property::Texture(w) | Property::Script(w) | Property::Use(w) => w,
-                _ => continue,
-            };
+            if let Property::Shape(Shape::Model(w)) | Property::Texture(w) | Property::Script(w) | Property::Use(w) =
+                line
+            {
+                paths.push((p.line, w));
+            }
+        }
+        paths.extend(spawns.iter().map(|(line, w)| (*line, w)));
+        for (line, written) in paths.into_iter().filter(|(_, w)| !reaches(w)) {
             let to = relative(folder(new), &join(folder(old), written));
             if to != *written {
-                out.push((p.line, written.clone(), to));
+                out.push((line, written.clone(), to));
             }
         }
     }
@@ -98,10 +127,7 @@ pub fn move_piece(old: &str, new: &str) -> Result<(), String> {
         return Err(format!("{new} is there already; move-piece never overwrites a file"));
     }
     let root = std::env::current_dir().map_err(|e| format!("can't read the current folder: {e}"))?;
-    let (old_path, new_path) = (join("", old), join("", new));
-    if old_path.starts_with("..") || new_path.starts_with("..") {
-        return Err("move-piece works inside the current folder: give both paths from it".into());
-    }
+    let (old_path, new_path) = (inside(&root, old)?, inside(&root, new)?);
     let mut texts: BTreeMap<String, String> = BTreeMap::new();
     let mut changed: BTreeMap<String, String> = BTreeMap::new();
     let mut references = 0;
@@ -116,7 +142,9 @@ pub fn move_piece(old: &str, new: &str) -> Result<(), String> {
             _ => continue,
         };
         if path.to_ascii_lowercase().ends_with(".scene") {
-            for script in file.script_paths() {
+            // With its pieces placed: their scripts run for this scene too, their paths rebased to it.
+            let placed = lumel::scene_file::expand(&file, &root.join(folder(path))).0;
+            for script in placed.script_paths() {
                 scripts.push((join(folder(path), script), folder(path).to_string()));
             }
         }
@@ -145,14 +173,27 @@ pub fn move_piece(old: &str, new: &str) -> Result<(), String> {
             changed.insert(script, now);
         }
     }
-    // Everything read and worked out: now write, then move.
-    for (path, text) in &changed {
-        std::fs::write(root.join(path), text).map_err(|e| format!("can't write {path}: {e}"))?;
+    // Everything read and worked out: now write, then move. If any of it
+    // fails, the files written so far get their old text back.
+    let mut written: Vec<&String> = Vec::new();
+    let done = (|| {
+        for (path, text) in &changed {
+            std::fs::write(root.join(path), text).map_err(|e| format!("can't write {path}: {e}"))?;
+            written.push(path);
+        }
+        if let Some(parent) = root.join(&new_path).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("can't make the folder {}: {e}", parent.display()))?;
+        }
+        std::fs::rename(root.join(&old_path), root.join(&new_path))
+            .map_err(|e| format!("can't move {old_path} to {new_path}: {e}"))
+    })();
+    if let Err(e) = done {
+        let back = written.iter().filter(|p| std::fs::write(root.join(p), &texts[**p]).is_err()).count();
+        return Err(match back {
+            0 => format!("{e} (nothing changed)"),
+            n => format!("{e}; {n} rewritten files could not be put back"),
+        });
     }
-    if let Some(parent) = Path::new(new).parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("can't make the folder {}: {e}", parent.display()))?;
-    }
-    std::fs::rename(old, new).map_err(|e| format!("can't move {old} to {new}: {e}"))?;
     let files: Vec<&str> =
         changed.keys().map(|p| if *p == old_path { new_path.as_str() } else { p.as_str() }).collect();
     let line = JsonLine::start()

@@ -282,6 +282,7 @@ impl Expander<'_> {
     fn templates(&mut self, out: &mut SceneFile) -> Vec<Spawnable> {
         let mut made: Vec<Spawnable> = Vec::new();
         let mut read: Vec<String> = Vec::new();
+        let mut tried: Vec<String> = Vec::new();
         loop {
             let mut wanted: Vec<(String, Site)> = Vec::new();
             for (line, command) in super::pieces::spawn_commands(out) {
@@ -309,18 +310,25 @@ impl Expander<'_> {
             let mut new = false;
             for (path, site) in wanted {
                 let path = pieces::join("", &path);
-                if made.iter().any(|m| m.path.eq_ignore_ascii_case(&path)) {
+                // Each file once: made, or reported where it was first named.
+                if tried.iter().any(|t| t.eq_ignore_ascii_case(&path)) {
                     continue;
                 }
+                tried.push(path.clone());
                 let Some(parts) = self.place(&path, &path, &site, &[]) else { continue };
                 new = true;
-                for mut part in parts {
+                let mut templates = Vec::new();
+                for (i, mut part) in parts.into_iter().enumerate() {
+                    if i > 0 && part.object.has("template") {
+                        templates.push(part.object.name.to_ascii_lowercase());
+                    }
                     let template = Placed { line: site.line, notes: Default::default(), value: Property::Template };
                     part.object.properties.retain(|p| p.value != Property::Template);
                     part.object.properties.push(template);
                     out.objects.push(part.object);
                 }
-                made.push(Spawnable { stem: pieces::stem(&path).to_string(), root: path.clone(), path });
+                let stem = pieces::stem(&path).to_string();
+                made.push(Spawnable { stem, root: path.clone(), path, templates });
             }
             if !new {
                 return made;

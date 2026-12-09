@@ -68,7 +68,7 @@ impl SceneFileWatch {
     pub fn new(path: &str, textures: Option<SceneFileTextures>) -> Result<SceneFileWatch, String> {
         let modified = modified(path);
         let text = std::fs::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
-        let scene_file = lumel::scene_file::parse(&text).0;
+        let scene_file = lumel::scene_file::expand(&lumel::scene_file::parse(&text).0, dir(path)).0;
         let textures = textures.unwrap_or_else(|| SceneFileTextures::load(&scene_file, dir(path)));
         let fingerprint = lumel::ui::scene_fingerprint(&scene_file, dir(path), &textures);
         let (scripts, script_broken) = (Vec::new(), false);
@@ -191,8 +191,11 @@ fn dir(path: &str) -> &Path {
 }
 
 /// The scene file `text` (from the file at `path`), or its first error.
+/// Its pieces placed: the world, its images and its fingerprint all come from that.
 fn scene_file_of(path: &str, text: &str) -> Result<SceneFile, String> {
-    let (scene_file, problems) = lumel::scene_file::parse(text);
+    let (written, mut problems) = lumel::scene_file::parse(text);
+    let (scene_file, found) = lumel::scene_file::expand(&written, dir(path));
+    problems.extend(found);
     match problems.iter().find(|p| p.error) {
         Some(first) => Err(format!("{path} {first}")),
         None => Ok(scene_file),
@@ -301,6 +304,24 @@ mod tests {
             assert_eq!((game.summary(), player), (fresh.summary(), fresh_player), "step {step} after the reload");
         }
         assert!(game.score() >= 2, "the new coins are collected: {}", game.summary());
+    }
+
+    #[test]
+    fn a_reload_places_the_scenes_pieces() {
+        let scene = |at: &str| format!("lumel scene 1\nstart 0 1 8 0 0\nobject p\n  use p.piece\n  at {at}\n");
+        let file = File::new("pieces", &scene("0 0 0"));
+        let piece = "lumel piece 1\nobject base\n  shape box\n\nobject top\n  shape box\n  at 0 1 0\n";
+        std::fs::write(file.0.with_file_name("p.piece"), piece).unwrap();
+        let (mut game, mut player, mut watch) = start(&file);
+        assert!(game.find("p.top").is_some());
+        file.write(&scene("2 0 0"), 1);
+        assert!(watch.check(&mut game, &mut player).is_some(), "it reloaded");
+        assert!(watch.error.is_none(), "{:?}", watch.error);
+        let top = game.find("p.top").expect("the part, placed again");
+        let at = game.property(top, lumel::control::command::ObjectValue::At).unwrap();
+        assert_eq!(at, lumel::control::command::Value::Numbers([2.0, 1.0, 0.0, 0.0]));
+        let placed = lumel::scene_file::read_with_images(file.path()).unwrap().0;
+        assert_eq!(watch.fingerprint, placed.fingerprint(dir(file.path())));
     }
 
     #[test]

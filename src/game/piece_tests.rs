@@ -72,6 +72,20 @@ fn a_part_hangs_from_its_parent_and_turns_with_it() {
 }
 
 #[test]
+fn a_world_made_from_the_scene_as_written_holds_every_part() {
+    // An editor or a reload hands over the scene as written, its use lines unplaced.
+    let lines = "script s.script\nobject d\n  use door.piece\n  at 2 0 0\n";
+    let script = "function on_start()\n  spawn(\"door.piece\", vec(0, 0, 0))\nend\n";
+    let (_, dir) = world("written", lines, &[("door.piece", DOOR), ("s.script", script)]);
+    let (written, _) = crate::scene_file::parse(&format!("lumel scene 1\n{lines}"));
+    let textures = SceneFileTextures::load(&written, &dir);
+    let mut game = Game::from_scene_file_with(&written, &dir, &textures).unwrap();
+    assert!(near(at(&game, "d.panel"), Vec3::new(2.0, 1.0, 0.0)));
+    steps(&mut game, 1);
+    assert!(game.find("door@1.panel").is_some(), "{:?}", game.script_lines().errors);
+}
+
+#[test]
 fn spawned_pieces_are_named_in_spawn_order_and_hang_together() {
     let lines = "on start spawn door.piece at 0 0 -3\n\
         object door@2\n  shape box\n  at 9 0 0\n\
@@ -100,6 +114,32 @@ fn spawned_pieces_are_named_in_spawn_order_and_hang_together() {
         unknown.contains("other.piece was not made ready") && unknown.contains("spawn(\"other.piece\""),
         "{unknown}"
     );
+}
+
+#[test]
+fn a_spawned_pieces_own_lines_name_its_own_parts() {
+    // The root swings its hinge and spawns another piece; coin is a template in the piece.
+    let swing = "lumel piece 1\nobject sill\n  shape box\n  on event swing set object hinge turn 0 -90 0\n  \
+        on event more spawn coin.piece at 9 0 0\n\n\
+        object hinge\n  shape box\n  at 0 1 0\n\n\
+        object coin\n  shape ball\n  at 0 3 0\n  template\n";
+    let coin = "lumel piece 1\nobject c\n  shape ball\n";
+    // The piece's spawn is relative to the piece file, as its other paths are.
+    let lines = "on start spawn parts/swing.piece at 4 0 0\n";
+    let (mut game, _) = world("own", lines, &[("parts/swing.piece", swing), ("parts/coin.piece", coin)]);
+    steps(&mut game, 1);
+    assert!(game.find("swing@1.hinge").is_some());
+    assert!(game.find("swing@1.coin").is_none(), "a template part stays a template");
+    game.emit_event("swing", None);
+    game.emit_event("more", None);
+    steps(&mut game, 1);
+    assert_eq!(get(&game, "swing@1.hinge", ObjectValue::Turn), Value::numbers(&[0.0, -90.0, 0.0]));
+    assert_eq!(
+        get(&game, "parts/swing.piece.hinge", ObjectValue::Turn),
+        Value::numbers(&[0.0, 0.0, 0.0]),
+        "not the template"
+    );
+    assert!(game.find("coin@1").is_some(), "spawn coin.piece names a file, not the part coin");
 }
 
 #[test]

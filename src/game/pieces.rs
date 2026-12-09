@@ -15,15 +15,17 @@
 
 use super::{Game, ObjectId};
 use crate::math::Vec3;
-use crate::scene_file::pieces::{join, Spawnable};
+use crate::scene_file::pieces::{join, rename_command, Spawnable};
 
-/// A piece ready to spawn: its file, the name its copies get, and its
-/// template parts (slot, the part it hangs from, its name after the root's).
+/// A piece ready to spawn: its file, the name its copies get, its template
+/// root's name (lowercase), and its template parts (slot, the part it hangs
+/// from, its name after the root's, whether it is a template in the piece too).
 #[derive(Clone, Debug)]
 pub(super) struct Kind {
     path: String,
     stem: String,
-    parts: Vec<(u32, Option<usize>, String)>,
+    root: String,
+    parts: Vec<(u32, Option<usize>, String, bool)>,
 }
 
 /// The pieces a world can spawn, and how many of each name it made.
@@ -57,9 +59,12 @@ impl Game {
                 .collect();
             let parts = mine.iter().map(|&i| {
                 let parent = parent_of(i).and_then(|p| mine.iter().position(|&j| things[j].1 == p));
-                (things[i].0.index, parent, things[i].3[root.len()..].to_string())
+                let template = s.templates.contains(&things[i].1);
+                (things[i].0.index, parent, things[i].3[root.len()..].to_string(), template)
             });
-            self.pieces.kinds.push(Kind { path: s.path.clone(), stem: s.stem.clone(), parts: parts.collect() });
+            let parts = parts.collect();
+            let (path, stem) = (s.path.clone(), s.stem.clone());
+            self.pieces.kinds.push(Kind { path, stem, root, parts });
         }
     }
 
@@ -76,7 +81,7 @@ impl Game {
             ));
         };
         let id = |slot: u32| ObjectId { index: slot, generation: self.slots[slot as usize].generation };
-        let sources: Vec<ObjectId> = kind.parts.iter().map(|(slot, _, _)| id(*slot)).collect();
+        let sources: Vec<ObjectId> = kind.parts.iter().map(|(slot, ..)| id(*slot)).collect();
         let gone = || format!("the template of {path} is gone");
         let root_at = self.get(*sources.first().ok_or_else(gone)?).ok_or_else(gone)?.at;
         let at = at.unwrap_or(root_at);
@@ -95,18 +100,63 @@ impl Game {
                 break name;
             }
         };
-        let mut made = Vec::with_capacity(sources.len());
-        for (&source, (_, _, rest)) in sources.iter().zip(&kind.parts) {
+        // What the piece's lines name: its root and parts become the copy's, but
+        // its own template parts stay the templates' (they are copied from there).
+        let inside = format!("{}.", kind.root);
+        let templates: Vec<String> =
+            kind.parts.iter().filter(|p| p.3).map(|p| format!("{}{}", kind.root, p.2.to_ascii_lowercase())).collect();
+        let to = |n: &str| {
+            let low = n.to_ascii_lowercase();
+            if low == kind.root {
+                Some(name.clone())
+            } else if low.starts_with(&inside) && !templates.contains(&low) {
+                Some(format!("{name}{}", &n[kind.root.len()..]))
+            } else {
+                None
+            }
+        };
+        let mut made: Vec<Option<ObjectId>> = Vec::with_capacity(sources.len());
+        for (i, (&source, (_, _, rest, template))) in sources.iter().zip(&kind.parts).enumerate() {
+            if *template && i > 0 {
+                made.push(None);
+                continue;
+            }
             let place = self.get(source).ok_or_else(|| format!("a template part of {path} is gone"))?.at;
-            made.push(self.copy_as(source, Some(place - root_at + at), cause, format!("{name}{rest}"))?);
+            let copy = self.copy_as(source, Some(place - root_at + at), cause, format!("{name}{rest}"))?;
+            let thing = self.get_mut(copy).expect("just made");
+            rename_names(thing, &to);
+            made.push(Some(copy));
         }
         let pairs: Vec<(ObjectId, ObjectId)> = kind
             .parts
             .iter()
             .zip(&made)
-            .filter_map(|((_, parent, _), &child)| Some((child, made[(*parent)?])))
+            .filter_map(|((_, parent, ..), &child)| Some((child?, made[(*parent)?]?)))
             .collect();
         self.link_all(&pairs);
-        Ok(made[0])
+        Ok(made[0].expect("the root is always copied"))
+    }
+}
+
+/// Renames what a copied part's lines name (`to`: the template's names to the copy's).
+fn rename_names(thing: &mut super::Thing, to: &dyn Fn(&str) -> Option<String>) {
+    let name = |n: &mut String| {
+        if let Some(full) = to(n) {
+            *n = full;
+        }
+    };
+    for (action, target) in &mut thing.triggers {
+        if *action != crate::scene_file::Action::Camera {
+            name(target);
+        }
+    }
+    if let Some(s) = thing.spawner.as_mut() {
+        name(&mut s.template);
+    }
+    for c in &mut thing.commands {
+        rename_command(c, to);
+    }
+    for r in &mut thing.rules {
+        rename_command(&mut r.command, to);
     }
 }
