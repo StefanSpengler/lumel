@@ -2,7 +2,8 @@
 //! the design). A scene's pieces arrive expanded: plain objects named NAME
 //! and NAME.PART with `parent` lines, placed in the world by the build. At
 //! load, every `parent` line becomes a link as `attach` makes ([`Game::link_all`]),
-//! so a part moves, turns and scales with what it hangs from.
+//! so a part moves, turns and scales with what it hangs from; the parts are
+//! placed from their links at load too, so the first step moves none that stand still.
 //!
 //! Spawning: each piece a script or command spawns by file
 //! (`spawn("pieces/door.piece", at)`) is in the world as templates, made
@@ -51,6 +52,10 @@ impl Game {
         let pairs: Vec<(ObjectId, ObjectId)> =
             (0..things.len()).filter_map(|i| Some((things[i].0, *index.get(parent_of(i)?.as_str())?))).collect();
         self.link_all(&pairs);
+        // Placed now, as the first step would place them: that step then
+        // finds nothing moved, and the first frame draws the same rows as the
+        // load sent (a city's thousands of parts cost the load, not a frame).
+        self.place_children();
         for s in spawnable {
             let root = s.root.to_ascii_lowercase();
             let inside = format!("{root}.");

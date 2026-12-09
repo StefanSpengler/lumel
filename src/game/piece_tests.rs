@@ -118,6 +118,27 @@ fn placing_only_what_moved_gives_the_same_world_bit_for_bit() {
 }
 
 #[test]
+fn a_still_world_of_parts_is_placed_at_load_so_the_first_step_moves_nothing() {
+    // Placing a part works its place out again from its parent's, which can
+    // land a bit off the built numbers: done at load, the first step and the
+    // first frame's rows find nothing changed (a city of thousands of parts).
+    let lines = "object d\n  use door.piece\n  at 2 0 0\n  turn 0 90 0\n  size 1.6\n\n\
+        object e\n  use door.piece\n  at -3 0 1\n  turn 0 -90 0\n  size 0.8 1.2 0.8\n";
+    let (mut game, _) = world("still", lines, &[("door.piece", DOOR)]);
+    let bits = |game: &Game| -> Vec<[u32; 9]> {
+        let v = |v: Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+        let one = |o: &crate::scene::Object| {
+            let [p, r, s] = [v(o.position), v(o.rotation), v(o.scale)];
+            [p[0], p[1], p[2], r[0], r[1], r[2], s[0], s[1], s[2]]
+        };
+        game.scene().objects.iter().map(one).collect()
+    };
+    let loaded = bits(&game);
+    steps(&mut game, 1);
+    assert_eq!(bits(&game), loaded, "the first step moved a still part");
+}
+
+#[test]
 fn a_world_made_from_the_scene_as_written_holds_every_part() {
     // An editor or a reload hands over the scene as written, its use lines unplaced.
     let lines = "script s.script\nobject d\n  use door.piece\n  at 2 0 0\n";
