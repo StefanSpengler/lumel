@@ -25,6 +25,8 @@ const NON_OPAQUE: u32 = 0x8 << 24;
 pub struct RayCuts {
     /// Each cut mesh and its revision, in the order placed.
     key: Vec<(usize, [u64; 2])>,
+    /// The list the next frame works out into (kept for its capacity).
+    next: Vec<(usize, [u64; 2])>,
     /// By mesh index: its first triangle in the buffer (unused for a mesh not cut).
     first: Vec<u32>,
     buffer: Option<Typed>,
@@ -68,14 +70,18 @@ impl D3d12Renderer {
     /// revisions), on the open list; leaves it ready for the trace to read.
     pub(super) fn sync_ray_cuts(&mut self, scene: &Scene, cuts: &mut RayCuts) -> Result<(), String> {
         let revisions = scene.revisions();
-        let mut key: Vec<(usize, [u64; 2])> = Vec::new();
+        // Worked out into a kept list, so a frame whose cutouts didn't change allocates nothing.
+        let mut key = std::mem::take(&mut cuts.next);
+        key.clear();
         for o in scene.objects.iter().filter(|o| traced_cut(o)) {
             let m = o.mesh.index();
             if !key.iter().any(|k| k.0 == m) {
                 key.push((m, revisions[m]));
             }
         }
-        if key != cuts.key {
+        if key == cuts.key {
+            cuts.next = key;
+        } else {
             if let Some(old) = cuts.buffer.take() {
                 old.release(&mut self.states, &mut self.descriptors, &mut self.frames);
             }
@@ -102,7 +108,7 @@ impl D3d12Renderer {
                 self.frames.retire(staging.0);
                 cuts.buffer = Some(fresh);
             }
-            cuts.key = key;
+            cuts.next = std::mem::replace(&mut cuts.key, key);
         }
         if let Some(b) = &cuts.buffer {
             self.states.need(&self.frames.list, &[(b.id, Use::ShaderRead)]);

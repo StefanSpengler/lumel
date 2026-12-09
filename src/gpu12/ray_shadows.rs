@@ -207,13 +207,17 @@ impl D3d12Renderer {
         let at = self.ring.constants(&self.device, &mut self.frames, &constants)?;
         let t = self.targets();
         let d = &self.descriptors;
-        let mut views = vec![t.depth.read, t.mask_write.expect("made with the mask")];
+        // The table's views in range order (a fixed array: a frame allocates nothing).
         let image = |g: usize| self.images.group_views(g).map_or(d.null(super::images::FIRST_SLOT + g), |v| v.0);
-        views.extend((0..16).map(image));
-        views.push(self.tables.views().0.unwrap_or(d.null(super::tables::SLOT)));
-        views.push(self.binds.bound(96));
         let cuts = self.card_instances.as_ref().and_then(|c| c.cuts.view());
-        views.push(cuts.unwrap_or(d.null(super::ray_cutout::SLOT as usize)));
+        let views: [CpuHandle; 21] = std::array::from_fn(|k| match k {
+            0 => t.depth.read,
+            1 => t.mask_write.expect("made with the mask"),
+            2..=17 => image(k - 2),
+            18 => self.tables.views().0.unwrap_or(d.null(super::tables::SLOT)),
+            19 => self.binds.bound(96),
+            _ => cuts.unwrap_or(d.null(super::ray_cutout::SLOT as usize)),
+        });
         let table = self.descriptors.table(&self.device, &views)?;
         let rays = self.rays.as_ref().expect("on");
         let list = &self.frames.list;
