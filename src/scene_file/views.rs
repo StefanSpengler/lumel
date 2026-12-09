@@ -73,7 +73,13 @@ impl SceneFile {
 }
 
 /// The contact lines of `lumel help scene`: each the object property of the same name.
+/// Made once (their text lives as long as the program, so making it on every call would leak it each time).
 pub fn contact_help() -> crate::help::Section {
+    static MADE: std::sync::OnceLock<crate::help::Section> = std::sync::OnceLock::new();
+    *MADE.get_or_init(make_contact_help)
+}
+
+fn make_contact_help() -> crate::help::Section {
     let examples =
         ["collides-with default", "touched-by default", "touch-reach 0.5", "max-speed 50", "push-out-speed 1"];
     let lines: Vec<crate::help::Line> = super::COLLIDE_LINES
