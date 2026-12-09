@@ -220,6 +220,23 @@ impl super::GpuRenderer {
     pub fn time_sky_march(&mut self, count: u32) -> Result<f64, String> {
         self.sky.time_march(&self.device, &self.ctx, count)
     }
+
+    /// The card's sky-view table as it is now, row by row (tests hold it to the CPU's).
+    pub fn sky_view_texels(&self) -> Result<Vec<[f32; 4]>, String> {
+        let texels = VIEW.0 * VIEW.1;
+        let desc = BufferDesc {
+            byte_width: (texels * 16) as u32,
+            usage: USAGE_STAGING,
+            cpu_access_flags: CPU_ACCESS_READ,
+            ..Default::default()
+        };
+        let staging = self.device.buffer(&desc, None)?;
+        self.ctx.copy_resource(&staging.0, &self.sky.view.0 .0);
+        let mapped = self.ctx.map(&staging.0, MAP_READ)?;
+        let floats = unsafe { std::slice::from_raw_parts(mapped.data.cast::<[f32; 4]>(), texels) }.to_vec();
+        self.ctx.unmap(&staging.0);
+        Ok(floats)
+    }
 }
 
 fn texel_bytes(texels: &[[f32; 4]]) -> &[u8] {
@@ -229,6 +246,43 @@ fn texel_bytes(texels: &[[f32; 4]]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_card_marches_the_same_sky_view_table_as_the_cpu() {
+        use crate::render::sky_view::build_view;
+        let options = super::super::GpuOptions { software: false, debug: false };
+        let mut gpu = super::super::GpuRenderer::headless(64, 36, Default::default(), options).expect("a device");
+        let world = crate::demo::World::Demo;
+        for height in [5.0f32, -3.0, 0.5, 9.0, 45.0] {
+            let mut scene = world.build(None);
+            let (s, c) = height.to_radians().sin_cos();
+            scene.env.sun_dir = crate::math::Vec3::new(-0.67 * c, s, 0.74 * c).normalize();
+            scene.env.atmosphere.physical = true;
+            gpu.render(&scene, &world.default_camera(), 1.0).unwrap();
+            let card = gpu.sky_view_texels().unwrap();
+            let p = gpu.materials.sky.physical.clone().expect("physical");
+            let cpu = build_view(&p.atmosphere, &p.tables, p.sun_mu, VIEW, 4);
+            let mut worst = (0.0f32, 0);
+            for (i, (a, b)) in cpu.texels.iter().zip(&card).enumerate() {
+                for k in 0..4 {
+                    let d = (a[k] - b[k]).abs() / a[k].abs().max(1e-4);
+                    if d > worst.0 {
+                        worst = (d, i);
+                    }
+                }
+            }
+            let (x, y) = (worst.1 % VIEW.0, worst.1 / VIEW.0);
+            let at = (cpu.texels[worst.1], card[worst.1]);
+            // Measured: at most 1.6% (a grazing ray just under the horizon), elsewhere far less.
+            assert!(
+                worst.0 < 0.03,
+                "sun {height}: texel ({x}, {y}) off by {:.4}: cpu {:?} card {:?}",
+                worst.0,
+                at.0,
+                at.1
+            );
+        }
+    }
 
     #[test]
     fn the_sky_constants_match_the_hlsl_and_the_sizes_too() {
