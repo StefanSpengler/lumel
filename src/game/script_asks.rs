@@ -1,5 +1,5 @@
 //! What a script asks of the game around the world, carried out: the
-//! [`Ask`](crate::script::host::Ask)s and [`Query`]s of `script::game_api`
+//! [`Ask`]s and [`Query`]s of `script::game_api`
 //! and `script::input_api` (`script_host.rs` hands them here), and the
 //! lines and labels of `script::draw_api` (into the scene's marks). Timers and
 //! tracks run as their commands (`start-timer`, `play-track`) do; keys,
