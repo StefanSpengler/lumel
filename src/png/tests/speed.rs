@@ -5,12 +5,26 @@
 use super::same::stream;
 use super::*;
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThread() -> isize;
+    fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
+}
+
+/// This thread's processor cycles so far: steadier than the clock on a busy machine.
+fn cycles() -> u64 {
+    let mut n = 0;
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
+    n
+}
+
+/// The median of 7 runs, in millions of this thread's cycles.
 fn median_ms(mut run: impl FnMut()) -> f64 {
     let mut times: Vec<f64> = (0..7)
         .map(|_| {
-            let start = std::time::Instant::now();
+            let start = cycles();
             run();
-            start.elapsed().as_secs_f64() * 1000.0
+            (cycles() - start) as f64 / 1e6
         })
         .collect();
     times.sort_by(f64::total_cmp);
@@ -53,12 +67,20 @@ fn png_steps() {
         }
     });
     let copy = median_ms(|| raws.iter().for_each(|r| drop(std::hint::black_box(r.clone()))));
-    println!("unfilter {unfilter:.1} ms (with a copy of {copy:.1} ms)");
+    println!("unfilter {unfilter:.1} M cycles (with a copy of {copy:.1})");
+    let touch = median_ms(|| {
+        for r in &raws {
+            let mut v = vec![0u8; r.len()];
+            v.iter_mut().step_by(4096).for_each(|b| *b = 1);
+            std::hint::black_box(v);
+        }
+    });
+    println!("fresh output buffers, each page touched once: {touch:.1} M cycles");
     let new = median_ms(|| streams.iter().for_each(|s| drop(inflate::inflate(s, usize::MAX).unwrap())));
     let old = median_ms(|| streams.iter().for_each(|s| drop(old_inflate::inflate(s, usize::MAX).unwrap())));
     let whole = median_ms(|| files.iter().for_each(|f| drop(decode_rgba(f).unwrap())));
     let old_whole = median_ms(|| files.iter().for_each(|f| drop(old_decode::decode_rgba(f).unwrap())));
-    println!("crc32 {crc:.1} ms, adler32 {adler:.1} ms");
-    println!("inflate {new:.1} ms ({:.0} MB/s), old {old:.1} ms", mb / new * 1000.0);
-    println!("whole decode {whole:.1} ms, old {old_whole:.1} ms");
+    println!("crc32 {crc:.1} M cycles, adler32 {adler:.1} M cycles");
+    println!("inflate {new:.1} M cycles ({:.2} cycles a byte), old {old:.1} M cycles", new / mb);
+    println!("whole decode {whole:.1} M cycles, old {old_whole:.1} M cycles");
 }
