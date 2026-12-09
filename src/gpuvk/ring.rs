@@ -10,7 +10,7 @@
 //! A frame that needs more than its part makes the ring twice as big, once:
 //! the old buffer is retired and the frame's writes start over in the new
 //! one. After the first frames nothing is allocated. The buffer ends with
-//! [`SLACK`] spare bytes so a constant buffer's 64 KiB window starting at
+//! `SLACK` spare bytes so a constant buffer's 64 KiB window starting at
 //! any write stays inside it.
 
 use super::context::{Buffer, Gpu};
