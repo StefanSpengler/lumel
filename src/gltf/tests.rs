@@ -287,6 +287,32 @@ fn mask_becomes_a_cutout_and_its_cutoff_must_be_a_share() {
 }
 
 #[test]
+fn mask_multiplies_the_base_color_factors_alpha_in() {
+    // (texture, factor alpha, cutoff) -> the part kept, and its cutout.
+    let cases = [
+        (true, 0.6, 0.3, Some(0.5)),  // texture x 0.6 >= 0.3 <=> texture >= 0.5
+        (true, 0.2, 0.5, None),       // at most 0.2 anywhere: all of it cut
+        (false, 0.2, 0.5, None),      // no texture: alpha 0.2 everywhere, under the cutoff
+        (false, 0.8, 0.5, Some(0.0)), // no texture, over the cutoff: whole
+        (false, 0.0, 0.0, Some(0.0)), // a cutoff of 0 keeps everything
+    ];
+    for (texture, alpha, cutoff, want) in cases {
+        let mut w = textured_cube();
+        let image = if texture { r#","baseColorTexture":{"index":0}"# } else { "" };
+        w.materials[0] = format!(
+            r#"{{"pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,{alpha}]{image}}},"alphaMode":"MASK","alphaCutoff":{cutoff}}}"#
+        );
+        let model = read(&w.glb(), None).unwrap();
+        let got = model.parts.first().map(|p| model.looks[p.look].cutout);
+        let close = match (got, want) {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        assert!(close, "texture {texture}, alpha {alpha}, cutoff {cutoff}: {got:?}, not {want:?}");
+    }
+}
+
+#[test]
 fn errors_name_the_json_path() {
     let cases: [(&str, &str, &str); 7] = [
         (

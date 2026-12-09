@@ -7,9 +7,11 @@
 //! `doubleSided`. They are Lumel's own material model (glTF Appendix B,
 //! `render::brdf`) and its finish maps read the same channels (normal +Y up,
 //! occlusion red, roughness green, metal blue), so they map one to one.
-//! Everything else is noted and drawn without it (alpha modes, a map on
-//! another UV set than the part's, samplers other than repeat + smooth,
-//! which Lumel always uses). Images are PNG (the `png` module) or JPEG (the
+//! `alphaMode` MASK with its `alphaCutoff` is Lumel's `cutout` (the base
+//! color factor's alpha folded into the threshold; a part cut everywhere is
+//! left out). Everything else is noted and drawn without it (alphaMode
+//! BLEND, drawn opaque; a map on another UV set than the part's, samplers
+//! other than repeat + smooth, which Lumel always uses). Images are PNG (the `png` module) or JPEG (the
 //! `jpeg` module), found by their first bytes, each decoded once per kind it
 //! is used as (`texture::import::Kind`); one that can't be decoded is an
 //! `Err` the part shows as the missing-image checker (a map: left out).
@@ -44,8 +46,11 @@ pub struct Look {
     /// `normalTexture.scale` and `occlusionTexture.strength`.
     pub normal_scale: f32,
     pub occlusion_strength: f32,
-    /// `alphaMode` MASK's `alphaCutoff` (default 0.5): Lumel's `cutout`; 0 for OPAQUE and BLEND.
+    /// `alphaMode` MASK's `alphaCutoff` (default 0.5) over the `baseColorFactor`'s alpha
+    /// (§3.9.4 multiplies it with the texture's): Lumel's `cutout`; 0 for OPAQUE and BLEND.
     pub cutout: f32,
+    /// MASK cuts all of it (its alpha is under the cutoff everywhere): the part is left out.
+    pub hidden: bool,
     /// Both sides are drawn (the part gets a back copy of every triangle).
     pub double_sided: bool,
 }
@@ -70,6 +75,7 @@ pub const DEFAULT_LOOK: Look = Look {
     normal_scale: 1.0,
     occlusion_strength: 1.0,
     cutout: 0.0,
+    hidden: false,
     double_sided: false,
 };
 
@@ -111,6 +117,7 @@ pub fn looks(
     for (m, material) in list(root, "materials")?.iter().enumerate() {
         let path = format!("materials[{m}]");
         let mut look = DEFAULT_LOOK;
+        let mut alpha = 1.0f32;
         if let Some(pbr) = object(material, "pbrMetallicRoughness", &path)? {
             let p = format!("{path}.pbrMetallicRoughness");
             if let Some(c) = numbers::<4>(pbr, "baseColorFactor", &p)? {
@@ -118,6 +125,7 @@ pub fn looks(
                     return Err(format!("{p}.baseColorFactor: each must be from 0 to 1"));
                 }
                 look.color = [c[0] as f32, c[1] as f32, c[2] as f32];
+                alpha = c[3] as f32;
             }
             look.metallic = unit(pbr, "metallicFactor", &p)?.unwrap_or(1.0);
             look.roughness = unit(pbr, "roughnessFactor", &p)?.unwrap_or(1.0);
@@ -183,13 +191,23 @@ pub fn looks(
         }
         match string(material, "alphaMode", &path)?.unwrap_or("OPAQUE") {
             "OPAQUE" => {}
-            // §3.9.4: alpha below the cutoff is not there (Lumel's cutout).
-            "MASK" => match number(material, "alphaCutoff", &path)? {
-                Some(c) if !(0.0..=1.0).contains(&c) => {
-                    return Err(format!("{path}.alphaCutoff: {c} must be from 0 to 1"))
+            // §3.9.4: where the factor's alpha times the texture's is below the cutoff, the
+            // surface is not there. Lumel's cutout tests the texture's alpha alone, so the
+            // factor divides the threshold: texture x factor >= cutoff <=> texture >= cutoff / factor.
+            "MASK" => {
+                let cutoff = match number(material, "alphaCutoff", &path)? {
+                    Some(c) if !(0.0..=1.0).contains(&c) => {
+                        return Err(format!("{path}.alphaCutoff: {c} must be from 0 to 1"))
+                    }
+                    c => c.map_or(0.5, |c| c as f32),
+                };
+                // A texture's alpha is at most 1 (and without one it is 1): under the
+                // cutoff even there, nothing of the part is left.
+                look.hidden = alpha < cutoff;
+                if look.image.is_some() && !look.hidden && cutoff > 0.0 {
+                    look.cutout = cutoff / alpha;
                 }
-                c => look.cutout = c.map_or(0.5, |c| c as f32),
-            },
+            }
             "BLEND" => notes.add("see-through blended materials (alphaMode BLEND is drawn opaque)".into()),
             other => return Err(format!("{path}.alphaMode: '{other}' must be OPAQUE, MASK or BLEND")),
         }

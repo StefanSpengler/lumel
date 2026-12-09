@@ -157,6 +157,8 @@ pub fn read(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
     if parts.iter().all(|p| p.mesh.triangles.is_empty()) {
         return Err("nothing to draw: the scene has no mesh with triangles".into());
     }
+    // A MASK material cut everywhere (`Look::hidden`) leaves nothing of its parts.
+    parts.retain(|p| !looks[p.look].hidden);
     if let Some(rig) = rig.as_mut() {
         rig.clips = clips::clips(&root, &mut accessor::Reads::new(&root, &data), rig, &mut notes)?;
         // The rest pose is drawn by the same sum as every other pose.
