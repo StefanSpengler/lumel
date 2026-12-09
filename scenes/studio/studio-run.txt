@@ -100,6 +100,16 @@ expect text pane_scene/list/row@1/name "hall wall west"
 edit select-all
 edit backspace
 expect value count "18"
+# The Scene panel's box filters too, and shows the text when clicked again.
+click pane_scene/filter/box/field
+type "lamp"
+expect value count "2 of 18"
+expect value find "lamp"
+click 920 551
+click pane_scene/filter/box/field
+edit select-all
+edit backspace
+expect value count "18"
 
 # The Scene tree: the selected object opens into its parts; a setting row
 # (Environment) shows the scene's own lines in Properties; groups fold.

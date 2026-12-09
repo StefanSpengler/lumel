@@ -158,6 +158,9 @@ impl Studio {
                 Request::Text { name, text } => {
                     if name == "find" || name == "scene_filter" {
                         self.filter = text.clone();
+                        // Both boxes show the text that filters (a box clicked again starts from it).
+                        self.set_pub("find", text.clone());
+                        self.set_pub("scene_filter", text.clone());
                         // The top find box finds files too.
                         if name == "find" {
                             self.files_search(text);
@@ -180,6 +183,7 @@ impl Studio {
                         self.filter.clear();
                         self.files_search("");
                         self.set_pub("find", "");
+                        self.set_pub("scene_filter", "");
                     }
                     self.commit(path);
                     // Enter is done with the field: the studio's keys (Ctrl+Z...) work again.

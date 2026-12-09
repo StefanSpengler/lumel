@@ -148,8 +148,11 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
                 let (point, mods) = match w.get(1).and_then(|v| v.parse::<i16>().ok()) {
                     _ if w[0] == "pick" => {
                         let name = w.get(1).map_or("", |n| n);
-                        let path =
-                            tree_row(&s, name).ok_or_else(|| at(format!("no row '{name}' in the Scene tree")))?;
+                        let path = tree_row(&s, name).ok_or_else(|| {
+                            at(format!(
+                                "no row '{name}' in sight in the Scene tree (filter it or make the window taller)"
+                            ))
+                        })?;
                         (middle(&s, &path).ok_or_else(|| at(format!("the row '{name}' is not in sight")))?, w.get(2))
                     }
                     Some(x) => ([x, num(2)? as i16], w.get(3)),
@@ -280,7 +283,12 @@ pub fn run(path: &str, mut painter: Painter) -> Result<bool, String> {
 fn tree_row(s: &Studio, label: &str) -> Option<String> {
     let k = s.tree.iter().position(|r| r.label == label)?;
     let on_screen = k.checked_sub(s.tree_first)? + 1;
-    Some(format!("pane_scene/list/row@{on_screen}"))
+    let path = format!("pane_scene/list/row@{on_screen}");
+    // Only a row inside the list's box can be clicked (one scrolled below it can't).
+    let laid = lumel::ui::layout(&s.ui, &s.state, s.size, &lumel::ui::Values::of(&s.store));
+    let (row, list) = (laid[s.ui.find(&path)?].rect, laid[s.ui.find("pane_scene/list")?].rect);
+    let y = (row[1] + row[3]) / 2;
+    (list[1] <= y && y < list[3]).then_some(path)
 }
 
 /// The middle of UI element `path` now, in picture pixels.
@@ -291,8 +299,7 @@ pub fn middle(s: &Studio, path: &str) -> Option<[i16; 2]> {
     laid[i].visible.then_some([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16])
 }
 
-/// Saves a picture of the studio now.
-/// The studio's picture, or (`game`) the separate play window's at its opening size.
+/// Saves the studio's picture, or (`game`) the separate play window's at its opening size.
 fn shoot(s: &Studio, painter: &mut Painter, file: &str, game: bool) -> Result<(), String> {
     if game && !s.separate() {
         return Err("shot-game: the game is not playing in a separate window".into());
