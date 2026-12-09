@@ -134,6 +134,31 @@ fn views(software: bool) {
     check("shadowed spots orthographic", &shadowed_spots(true), &flat, software);
 }
 
+/// A still camera keeps the card's light lists from frame to frame; a
+/// light that changes, or the camera moving, lists them again: each frame
+/// still matches the CPU on the same pair of renderers.
+#[test]
+fn a_still_view_lists_its_lights_again_only_when_something_changed() {
+    let s = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
+    let mut cpu = Renderer::with_settings(W, H, s);
+    let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions::default()).expect("a device opens");
+    let (still, moved) = (World::Demo.default_camera(), World::Demo.orbit_camera(2.0));
+    let mut scene = few_lights();
+    let mut brighter = few_lights();
+    brighter.lights[0].color = Vec3::new(0.1, 1.0, 0.1);
+    brighter.lights[1].at = Vec3::new(2.0, 0.6, 2.0);
+    let frames = [(&scene, still), (&scene, still), (&brighter, still), (&brighter, moved), (&brighter, still)];
+    for (k, (scene, camera)) in frames.into_iter().enumerate() {
+        cpu.render(scene, &camera, TIME);
+        gpu.render(scene, &camera, TIME).unwrap();
+        compare_frames(&format!("still view frame {k}"), &cpu, &mut gpu, false);
+    }
+    scene.lights.clear();
+    cpu.render(&scene, &still, TIME);
+    gpu.render(&scene, &still, TIME).unwrap();
+    compare_frames("still view, lights gone", &cpu, &mut gpu, false);
+}
+
 #[test]
 fn lights_match_the_cpu_on_the_graphics_card() {
     views(false);

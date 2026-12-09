@@ -96,6 +96,10 @@ pub struct ViewLights {
     gpu: Option<GpuLights>,
     /// The shadowed spots' tiles (`render::spot_shadows::plan`).
     tiles: Vec<Tile>,
+    /// The lamps and view (camera, aspect) the card's grid was last built
+    /// from: the same again (a still camera, still lights) uploads nothing.
+    built: Vec<Lamp>,
+    built_view: Option<(crate::camera::Camera, f32)>,
 }
 
 impl ViewLights {
@@ -131,12 +135,19 @@ impl ViewLights {
         if self.lamps.is_empty() {
             return Ok(None);
         }
-        self.grid.build(&self.lamps, camera, aspect);
         if self.gpu.is_none() {
             self.gpu = Some(GpuLights::new(device)?);
         }
         let gpu = self.gpu.as_mut().expect("made above");
-        gpu.upload(device, ctx, &self.grid)?;
+        let view = Some((*camera, aspect));
+        if self.built_view != view || self.built != self.lamps {
+            self.built_view = None; // until the upload below has worked
+            self.grid.build(&self.lamps, camera, aspect);
+            gpu.upload(device, ctx, &self.grid)?;
+            self.built.clear();
+            self.built.extend_from_slice(&self.lamps);
+            self.built_view = view;
+        }
         ctx.ps_shader_views(FIRST_SLOT, &gpu.views());
         Ok(Some(&self.grid))
     }
