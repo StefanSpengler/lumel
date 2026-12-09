@@ -83,6 +83,9 @@ struct Shared {
     reopened: AtomicU32,
     /// Written only when the stream opens or fails, never in the steady loop.
     info: Mutex<Info>,
+    /// Tests: each bus's heard volume in the device's mixer, while silent.
+    #[cfg(test)]
+    heard: Mutex<Vec<f32>>,
 }
 
 /// The game's handle on the live device. Dropping it stops the thread.
@@ -108,6 +111,8 @@ impl Output {
             waiting_dropped: AtomicU64::new(0),
             reopened: AtomicU32::new(0),
             info: Mutex::new(Info::default()),
+            #[cfg(test)]
+            heard: Mutex::new(Vec::new()),
         });
         let pump = Pump::starting_at(bank, settings.mixer, settings.start);
         let s = shared.clone();
@@ -144,6 +149,12 @@ impl Output {
     pub fn pretend_default_changed(&self) {
         self.shared.changed.store(true, Ordering::Release);
         self.shared.wake.set();
+    }
+
+    /// The volume each bus is heard at in the device's mixer (tests; a silent device only).
+    #[cfg(test)]
+    pub fn heard(&self) -> Vec<f32> {
+        self.shared.heard.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn stats(&self) -> OutputStats {
@@ -279,5 +290,10 @@ fn silent(shared: &Shared, feed: &mut Feed, retry: bool) {
         let committed = feed.take();
         feed.pump.catch_up(committed);
         shared.waiting_dropped.store(feed.pump.dropped, Ordering::Relaxed);
+        #[cfg(test)]
+        {
+            let heard = (0..super::MAX_BUSES).map(|b| feed.pump.mixer.heard(super::Bus(b as u8)));
+            *shared.heard.lock().unwrap_or_else(|e| e.into_inner()) = heard.collect();
+        }
     }
 }

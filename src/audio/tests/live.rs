@@ -172,6 +172,48 @@ fn a_muted_output_is_silent_and_keeps_pace() {
     assert_eq!((stats.device, stats.played, stats.dropped), (None, 0, 0));
 }
 
+/// A new default output reopens the stream with the same mixer: the bus
+/// tree, volumes and mutes a game set are kept, with no events sent again.
+#[cfg(windows)]
+#[test]
+fn a_reopened_output_keeps_the_bus_tree() {
+    use std::sync::Arc;
+    let bank = Arc::new(Bank { sounds: vec![level(0.1, 100)], cues: vec![Cue::plain(SoundId(0))] });
+    let mut out = Output::start(bank.clone(), OutputSettings { mute: true, ..OutputSettings::default() });
+    let (machines, world) = (Bus(4), Bus(5));
+    for event in [
+        Event::SetBusParent(world, Bus::EFFECTS),
+        Event::SetBusParent(machines, world),
+        Event::SetBusVolume(Bus::EFFECTS, 0.5),
+        Event::SetBusVolume(machines, 0.5),
+        Event::SetBusVolume(Bus::MUSIC, 0.0),
+    ] {
+        out.send(Timed { time: 0, event });
+    }
+    let wait = |out: &Output, what: &dyn Fn(&Output) -> bool| {
+        let start = Instant::now();
+        while !what(out) && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let mix = |out: &Output| out.heard().get(..6).map(|h| (h[4], h[5], h[1]));
+    let mut step = 1;
+    out.commit(&bank, step * STEP);
+    wait(&out, &|o| mix(o) == Some((0.25, 0.5, 0.0)));
+    assert_eq!(mix(&out), Some((0.25, 0.5, 0.0)), "the tree is in the device's mixer");
+    out.pretend_default_changed();
+    wait(&out, &|o| o.stats().reopened == 1);
+    for _ in 0..10 {
+        step += 1;
+        out.commit(&bank, step * STEP);
+    }
+    wait(&out, &|o| o.stats().reopened == 1 && mix(o).is_some());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let stats = out.stats();
+    assert_eq!(stats.reopened, 1, "{stats:?}");
+    assert_eq!(mix(&out), Some((0.25, 0.5, 0.0)), "kept through the reopen");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_stats_count_what_the_device_side_dropped() {

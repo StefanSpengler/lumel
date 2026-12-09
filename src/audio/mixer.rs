@@ -124,6 +124,11 @@ impl Mixer {
         self.buses.get(bus.index()).copied().unwrap_or(0.0)
     }
 
+    /// The volume `bus` is heard at: its own times every bus above it.
+    pub fn heard(&self, bus: Bus) -> f32 {
+        self.heard.get(bus.index()).copied().unwrap_or(0.0)
+    }
+
     /// The voices sounding now, in start order.
     pub fn voices(&self) -> impl Iterator<Item = VoiceInfo> + '_ {
         self.voices.iter().filter(|v| !v.done).map(|v| VoiceInfo {
