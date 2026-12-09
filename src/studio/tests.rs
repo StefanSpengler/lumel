@@ -9,9 +9,10 @@ use super::{Studio, UI_FILE};
 use lumel::scene_file;
 use std::path::PathBuf;
 
-/// A fresh folder for one test.
+/// A fresh, empty folder for one test (Windows reuses process ids, so an old run's files may be there).
 fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lumel_studio_unit_{}_{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

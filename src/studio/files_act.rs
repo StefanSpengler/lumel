@@ -271,6 +271,7 @@ mod tests {
     #[test]
     fn a_folder_that_loses_files_drops_the_old_tiles() {
         let dir = std::env::temp_dir().join(format!("lumel_files_rescan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         for n in ["a.png", "b.png", "sub/c.png"] {
             std::fs::write(dir.join(n), b"x").unwrap();

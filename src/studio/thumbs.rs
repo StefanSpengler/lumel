@@ -195,6 +195,7 @@ mod tests {
     #[test]
     fn pictures_and_models_get_tile_pictures_that_are_kept() {
         let dir = std::env::temp_dir().join(format!("lumel_thumbs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let mut t = Thumbs::new(dir.clone());
         t.make(Path::new("scenes/frame9.png"), Kind::Picture);
         let frame = t.get(Path::new("scenes/frame9.png")).cloned().flatten().expect("a picture's tile");

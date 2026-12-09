@@ -47,6 +47,7 @@ struct Dir(std::path::PathBuf);
 impl Dir {
     fn new(name: &str, text: &str) -> (Dir, String) {
         let dir = std::env::temp_dir().join(format!("lumel_views_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("views.scene");
         std::fs::write(&path, text).unwrap();
