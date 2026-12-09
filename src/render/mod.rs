@@ -568,7 +568,33 @@ fn draw_view(
             let mut shaded = 0;
             for (_, t, uvs) in geometry.in_band(band.y0) {
                 let (material, row) = (&scene.objects[t.object].material, &table[t.object]);
-                shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
+                let surface = surfaces.get(t.object).and_then(Option::as_ref);
+                // A cutout's pixels go through its alpha test first, in every view.
+                if let Some(s) = surface.filter(|s| s.cut().is_some()) {
+                    let corner_uvs = if s.uv { uvs } else { None };
+                    let keep = |lane: &raster::TexLane| surface::keeps(s, lane);
+                    let fragment = |l: &raster::TexLane| raster::Fragment { world: l.world, normal: l.normal };
+                    shaded += match view {
+                        View::Lit => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
+                            let surf = surface::textured4(s, row, lanes, false);
+                            let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
+                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                            half::pack4(shading::shade4(&ctx, row, world, normal, &surf) * pre)
+                        }),
+                        View::Normals | View::Roughness => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
+                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                            gbuffer::surface_colors(view, normal, &surface::textured4(s, row, lanes, false))
+                        }),
+                        View::Motion => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
+                            lanes.map(|l| gbuffer::motion_color(&cameras, (width, height), l.world, l.normal) as u64)
+                        }),
+                        _ => raster::fill_cutout(&mut band, t, corner_uvs, keep, |lanes| {
+                            lanes.map(|l| debug::color(view, &ctx, &fragment(&l), t.object) as u64)
+                        }),
+                    };
+                    continue;
+                }
+                shaded += match (view, surface) {
                     // The per-pixel outputs' views (`gbuffer`): the lit pass's surface, its numbers as colors.
                     (View::Motion, _) => raster::fill(&mut band, t, |f| {
                         gbuffer::motion_color(&cameras, (width, height), f.world, f.normal) as u64

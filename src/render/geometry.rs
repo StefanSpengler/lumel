@@ -26,7 +26,7 @@ pub use setup::{setup_triangle, ClipVertex, Cull};
 
 use super::gbuffer::Before;
 use super::parallel;
-use super::raster::{DepthTriangle, ScreenTriangle};
+use super::raster::{CutCorners, DepthTriangle, ScreenTriangle};
 use super::target::Bins;
 use crate::math::{Aabb, Mat4, Vec3, Vec4};
 use crate::mesh::Mesh;
@@ -86,6 +86,9 @@ struct Part {
     uvs: Vec<[[f32; 2]; 3]>,
     /// Its triangles instead of `triangles` when only depth is drawn.
     depth: Vec<DepthTriangle>,
+    /// A cutout caster's corners per `depth` triangle: empty until the
+    /// part's first cutout triangle, then one each (default for the rest).
+    cuts: Vec<CutCorners>,
     bins: Bins,
     /// Reused per mesh to avoid allocating every frame.
     scratch: Vec<ClipVertex>,
@@ -165,6 +168,7 @@ impl TriangleList {
 
     /// Adds `mesh` placed by `model`. `object` (an index into `Scene::objects`)
     /// is stored on each triangle so the pixel stage can find its material.
+    #[cfg(test)]
     pub fn add_mesh(&mut self, mesh: &Mesh, model: &Mat4, object: usize) {
         let setup = self.setup(None);
         self.parts[self.used - 1].add_mesh(&setup, mesh, model, object, None);
@@ -230,9 +234,12 @@ impl TriangleList {
         });
     }
 
-    /// [`TriangleList::in_band`] for a depth-only list.
-    pub fn in_band_depth(&self, y0: usize) -> impl Iterator<Item = &DepthTriangle> {
-        self.parts[..self.used].iter().flat_map(move |p| p.bins.of_row(y0).iter().map(move |&i| &p.depth[i as usize]))
+    /// [`TriangleList::in_band`] for a depth-only list: each triangle, and
+    /// its corners for the alpha test if its part holds a cutout caster.
+    pub fn in_band_depth(&self, y0: usize) -> impl Iterator<Item = (&DepthTriangle, Option<&CutCorners>)> {
+        self.parts[..self.used].iter().flat_map(move |p| {
+            p.bins.of_row(y0).iter().map(move |&i| (&p.depth[i as usize], p.cuts.get(i as usize)))
+        })
     }
 
     /// The triangles that may reach the band starting at row `y0`, in draw
@@ -278,6 +285,7 @@ impl Part {
         self.triangles.clear();
         self.uvs.clear();
         self.depth.clear();
+        self.cuts.clear();
         self.first = first;
     }
 
@@ -292,7 +300,9 @@ impl Part {
             let shape = b.vertices.get(object.mesh.index()).and_then(Option::as_deref);
             (b.models.get(index).unwrap_or(model), shape.filter(|s| s.len() == mesh.vertices.len()))
         });
-        if setup.with_uvs && object.material.is_textured() && mesh.has_uvs() {
+        if setup.depth_only && object.material.cutout().is_some() {
+            self.add_cut_mesh(setup, mesh, model, index, object.scale);
+        } else if setup.with_uvs && object.material.is_textured() && mesh.has_uvs() {
             self.add_mesh_with_uvs(setup, mesh, model, index, before);
         } else {
             self.add_mesh(setup, mesh, model, index, before);
@@ -321,6 +331,9 @@ impl Part {
                 self.depth.extend(self.held.iter().map(DepthTriangle::from));
                 self.held.clear();
             }
+            if !self.cuts.is_empty() {
+                self.cuts.resize(self.depth.len(), CutCorners::default());
+            }
             return;
         }
         for t in &mesh.triangles {
@@ -329,6 +342,35 @@ impl Part {
         }
         if !self.uvs.is_empty() {
             self.uvs.resize(self.triangles.len(), [[0.0; 2]; 3]);
+        }
+    }
+
+    /// A cutout caster in a depth-only pass: its triangles as any, and each
+    /// one's corners for the alpha test (`CutCorners`). Each vertex carries
+    /// its image place (its UV, or its position times the object's `scale`)
+    /// and its normal in the object's frame where the others carry world
+    /// ones, so clipping and corner order keep them, as `vs_shadow_cut` does.
+    fn add_cut_mesh(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize, scale: Vec3) {
+        let mvp = setup.view_proj * *model;
+        let size = Vec3::new(scale.x.abs(), scale.y.abs(), scale.z.abs());
+        let across = Vec3::new(size.y * size.z, size.x * size.z, size.x * size.y);
+        let uv = mesh.has_uvs();
+        self.scratch.clear();
+        self.scratch.extend(mesh.vertices.iter().enumerate().map(|(i, v)| ClipVertex {
+            clip: mvp.transform(Vec4::point(v.pos)),
+            world: if uv { Vec3::new(mesh.uvs[i][0], mesh.uvs[i][1], 0.0) } else { v.pos * size },
+            normal: v.normal * across,
+        }));
+        self.cuts.resize(self.depth.len(), CutCorners::default());
+        for t in &mesh.triangles {
+            let corners = t.map(|i| self.scratch[i as usize]);
+            match setup.grid {
+                Some(offset) => setup::setup_grid(&corners, setup.size, offset, object, &mut self.held),
+                None => setup_triangle(&corners, setup.size, setup.cull, object, &mut self.held),
+            }
+            self.depth.extend(self.held.iter().map(DepthTriangle::from));
+            self.cuts.extend(self.held.iter().map(CutCorners::from));
+            self.held.clear();
         }
     }
 

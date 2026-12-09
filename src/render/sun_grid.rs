@@ -215,7 +215,7 @@ mod tests {
         let draw = |g: &Grid, threads| {
             let mut map = ShadowMap::new(g.size);
             let add = |l: &mut crate::render::geometry::TriangleList| l.add_scene(&scene, &models, |_| true);
-            let cells = |i: usize| scene.objects[i].shadow_cells();
+            let cells = |i: usize| (scene.objects[i].shadow_cells(), None);
             map.draw_grid(g.light_vp(&view), (g.drawing(&view), g.offset()), threads, add, cells);
             map.depth
         };

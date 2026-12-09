@@ -19,7 +19,7 @@ use super::raster::TexLane;
 use super::sample::{level_of_detail, sample, sample_data, usable};
 use super::shading::Surf4;
 use crate::math::Vec3;
-use crate::scene::{Material, Object, Pattern};
+use crate::scene::{Material, Object, Pattern, Scene};
 use crate::texture::Texture;
 
 /// Squares of the missing-image checker per metre (projected) or per UV unit.
@@ -92,6 +92,75 @@ impl<'a> Surface<'a> {
         let maps = [image(m.normal), image(m.occlusion), image(m.metal_rough), image(m.emissive)];
         Surface { material: &object.material, texture, maps, frame: LocalFrame::of(object, time), uv }
     }
+}
+
+/// What a cutout tests (`scene::Material::cutout`): its image, how often it
+/// repeats, whether it goes by UVs, and the alpha below which it isn't there.
+#[derive(Clone, Copy)]
+pub struct Cut<'a> {
+    pub texture: &'a Texture,
+    pub tile: [f32; 2],
+    pub uv: bool,
+    pub threshold: f32,
+}
+
+impl Cut<'_> {
+    /// Whether the point at `c` (the UV, or the object-frame position) with
+    /// object-frame normal `n` is there, read at the image's full size: the
+    /// shadow passes' test, which have no screen steps (the card's
+    /// `ps_shadow_cut`, the traced shadow's `ray_shadows.hlsl`).
+    pub fn keeps_at(&self, c: Vec3, n: Vec3) -> bool {
+        let n = if self.uv { Vec3::new(0.0, 0.0, 1.0) } else { n };
+        alpha(self, At { c, n, dx: Vec3::ZERO, dy: Vec3::ZERO }) >= self.threshold
+    }
+}
+
+/// Each object's [`Cut`] for the shadow passes (`None`: whole), empty when
+/// no object is a cutout (nothing allocated). An image the card has no
+/// array for draws as missing, so whole, on both ([`super::sample::arrays`]).
+pub fn cuts(scene: &Scene) -> Vec<Option<Cut<'_>>> {
+    if !scene.objects.iter().any(|o| o.material.cutout().is_some()) {
+        return Vec::new();
+    }
+    let (places, _) = super::sample::arrays(scene.textures.iter().map(|t| &**t));
+    let cut = |o: &Object| {
+        let (Pattern::Texture(t), Some(threshold)) = (o.material.pattern, o.material.cutout()) else { return None };
+        places.get(t.index as usize)?.as_ref()?;
+        let texture = scene.textures.get(t.index as usize).map(|t| &**t).filter(|t| usable(t))?;
+        Some(Cut { texture, tile: t.tile, uv: scene.mesh(o.mesh).has_uvs(), threshold })
+    };
+    scene.objects.iter().map(cut).collect()
+}
+
+impl<'a> Surface<'a> {
+    /// Its cutout, if it is one and its image can be read (a missing image is whole, as on the card).
+    pub fn cut(&self) -> Option<Cut<'a>> {
+        let (Pattern::Texture(t), Some(texture)) = (self.material.pattern, self.texture) else { return None };
+        let threshold = self.material.cutout()?;
+        Some(Cut { texture, tile: t.tile, uv: self.uv, threshold })
+    }
+}
+
+/// Whether a pixel of `s` is there: always, unless it is a cutout whose
+/// image's alpha here (read at the same level of detail as its color) is
+/// below its threshold. `shaders.hlsl`'s `cut_away` does the same.
+pub fn keeps(s: &Surface, lane: &TexLane) -> bool {
+    s.cut().is_none_or(|cut| alpha(&cut, at(s, lane)) >= cut.threshold)
+}
+
+/// The cutout image's alpha at `p`: by UV, or each side's blended by the normal.
+fn alpha(cut: &Cut, p: At) -> f32 {
+    let (t, tile) = (cut.texture, cut.tile);
+    let read = |uv: [f32; 2], dx: [f32; 2], dy: [f32; 2]| {
+        sample(t, uv[0], uv[1], level_of_detail((t.mips[0].width, t.mips[0].height), dx, dy))[3]
+    };
+    if cut.uv {
+        let at = |v: Vec3| [v.x * tile[0], v.y * tile[1]];
+        return read(at(p.c), at(p.dx), at(p.dy));
+    }
+    let mut a = 0.0;
+    each_side(tile, p, |uv, dx, dy, w| a += read(uv, dx, dy) * w);
+    a
 }
 
 /// Where one pixel is for reading images: `c` the object-frame position (or

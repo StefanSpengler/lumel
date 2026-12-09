@@ -13,8 +13,7 @@
 use super::cascades::Cascade;
 use super::geometry::{Cull, TriangleList};
 use super::parallel::{self, rows_per_band};
-use super::raster::fill_depth_wrapped;
-use super::shadow::ShadowMap;
+use super::shadow::{fill_caster, Cast, ShadowMap};
 use super::shadow_wrap::{bands, runs, span};
 use super::still_plan::ZoneCache;
 use super::target::Band;
@@ -42,9 +41,10 @@ impl Layer {
 /// Draws zone `c`'s `map` (under `sun_view`) from `layer`: `plan` says which
 /// parts to draw again; `restore_all` takes the whole map from the layer
 /// first (it was not drawn from it last time); `add_still` and `add_moving`
-/// put the casters into their lists, and `cells` is each object's share of 9 pattern cells.
+/// put the casters into their lists, and `cast` is how each object casts
+/// (its share of 9 pattern cells, its cutout: `shadow::Cast`).
 #[allow(clippy::too_many_arguments)]
-pub fn draw(
+pub fn draw<'a>(
     map: &mut ShadowMap,
     layer: &mut Layer,
     (plan, restore_all): (&ZoneCache, bool),
@@ -52,7 +52,7 @@ pub fn draw(
     threads: usize,
     add_still: impl FnOnce(&mut TriangleList),
     add_moving: impl FnOnce(&mut TriangleList),
-    cells: impl Fn(usize) -> u8 + Sync,
+    cast: impl Fn(usize) -> Cast<'a> + Sync,
 ) {
     let n = map.size;
     assert_eq!(layer.size, n, "a layer is as big as its map");
@@ -100,19 +100,19 @@ pub fn draw(
             };
             each_run(&mut |a, b| band.depth[a..b].fill(f32::INFINITY));
             let cut = |v: u32, lo: usize, hi: usize| (v as usize).clamp(lo, hi) as u32;
-            for t in still.in_band_depth(y0) {
+            for (t, corners) in still.in_band_depth(y0) {
                 let mut t = *t;
                 (t.x0, t.x1) = (cut(t.x0, r[0], r[2]), cut(t.x1, r[0], r[2]));
                 (t.y0, t.y1) = (cut(t.y0, top, bottom), cut(t.y1, top, bottom));
                 if t.x0 < t.x1 && t.y0 < t.y1 {
-                    fill_depth_wrapped(&mut band, &t, cells(t.object as usize), turn[0]);
+                    fill_caster(&mut band, &t, corners, cast(t.object as usize), Some(turn[0]));
                 }
             }
             each_run(&mut |a, b| stored[a..b].copy_from_slice(&band.depth[a..b]));
         }
         // 3. The moving casters over it.
-        for t in moving.in_band_depth(y0) {
-            if fill_depth_wrapped(&mut band, t, cells(t.object as usize), turn[0]) > 0 {
+        for (t, corners) in moving.in_band_depth(y0) {
+            if fill_caster(&mut band, t, corners, cast(t.object as usize), Some(turn[0])) > 0 {
                 let (a, b) = span(t.x0 as usize, t.x1 as usize, turn[0], n);
                 for s in &mut dirty[(t.y0 as usize).max(y0) - y0..(t.y1 as usize).min(y1) - y0] {
                     *s = (s.0.min(a), s.1.max(b));

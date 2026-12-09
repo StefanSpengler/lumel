@@ -95,7 +95,8 @@ fn plan_tile(scene: &Scene, time: f32, lamp: &Lamp, on: Option<u32>, outer: f32,
             continue;
         }
         tile.casters.push(i);
-        tile.key.extend([i as u32, o.mesh.index() as u32, cells as u32]);
+        let cutout = o.material.cutout().map_or(0, f32::to_bits);
+        tile.key.extend([i as u32, o.mesh.index() as u32, cells as u32, cutout]);
         tile.key.extend(bits(&o.model_matrix(time)));
     }
 }
@@ -127,10 +128,12 @@ impl SpotShadows {
             }
             let add = |geometry: &mut super::geometry::TriangleList| {
                 for &i in &tile.casters {
-                    geometry.add_mesh(scene.mesh(scene.objects[i].mesh), &models[i], i);
+                    geometry.add_object(scene, &models[i], i);
                 }
             };
-            self.maps[t].draw(tile.light_vp, threads, add, |i| scene.objects[i].shadow_cells());
+            let cuts = super::surface::cuts(scene);
+            let cast = |i: usize| (scene.objects[i].shadow_cells(), cuts.get(i).copied().flatten());
+            self.maps[t].draw(tile.light_vp, threads, add, cast);
             self.drawn[t].clone_from(&tile.key);
             self.redrawn += 1;
         }

@@ -7,15 +7,19 @@
 //! a zone that needs a softer edge widens that box ([`ShadowMap::sample_wide`]).
 //! A caster with a lighter shadow (`shadow-opacity`) writes only some
 //! texels of a fixed 3x3 pattern (`translucent`), which a 3-texel box
-//! averages exactly, and so does any box widened from it.
+//! averages exactly, and so does any box widened from it. A cutout caster
+//! with a full shadow writes only the texels its alpha test keeps, its
+//! image read at full size ([`fill_caster`], `surface::Cut`).
 
 use super::cascades::{BOX, MAX_WIDEN};
 use super::geometry::{Cull, TriangleList};
 use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
-use super::raster;
-use super::target::split_bands;
+use super::raster::{self, CutCorners, DepthTriangle};
+use super::surface::Cut;
+use super::target::{split_bands, Band};
 use crate::math::{floor, Mat4, Vec3, Vec4};
+use crate::scene::SHADOW_CELLS;
 
 /// Texels a widened filter reads along each side, at most.
 const WIDE_TAPS: usize = (BOX + MAX_WIDEN) as usize + 1;
@@ -58,30 +62,31 @@ impl ShadowMap {
 
     /// Renders the depth of what `add` puts into the geometry, as seen
     /// through `light_vp` (the sun's zones and the spot tiles). A
-    /// triangle of object `i` writes only the texels its `cells(i)` of 9
-    /// cover (`translucent::covers`; 9: all of them).
-    pub(super) fn draw(
+    /// triangle of object `i` writes only the texels its `cast(i).0` of 9
+    /// cover (`translucent::covers`; 9: all of them), and of a cutout
+    /// (`cast(i).1`) with a full shadow only those its alpha test keeps.
+    pub(super) fn draw<'a>(
         &mut self,
         light_vp: Mat4,
         threads: usize,
         add: impl FnOnce(&mut TriangleList),
-        cells: impl Fn(usize) -> u8 + Sync,
+        cast: impl Fn(usize) -> Cast<'a> + Sync,
     ) {
-        self.draw_through(light_vp, (light_vp, None), threads, add, cells);
+        self.draw_through(light_vp, (light_vp, None), threads, add, cast);
     }
 
     /// [`ShadowMap::draw`] on the sun's grid (`sun_grid`): casters go
     /// through `drawing` and are moved `offset` texels onto the map;
     /// lookups go through `light_vp`.
-    pub(super) fn draw_grid(
+    pub(super) fn draw_grid<'a>(
         &mut self,
         light_vp: Mat4,
         (drawing, offset): (Mat4, [f32; 2]),
         threads: usize,
         add: impl FnOnce(&mut TriangleList),
-        cells: impl Fn(usize) -> u8 + Sync,
+        cast: impl Fn(usize) -> Cast<'a> + Sync,
     ) {
-        self.draw_through(light_vp, (drawing, Some(offset)), threads, add, cells);
+        self.draw_through(light_vp, (drawing, Some(offset)), threads, add, cast);
     }
 
     /// Marks every texel as maybe drawn into, so the next build starts each from scratch.
@@ -90,13 +95,13 @@ impl ShadowMap {
         self.dirty.iter_mut().for_each(|span| *span = (0, size));
     }
 
-    fn draw_through(
+    fn draw_through<'a>(
         &mut self,
         light_vp: Mat4,
         (drawing, grid): (Mat4, Option<[f32; 2]>),
         threads: usize,
         add: impl FnOnce(&mut TriangleList),
-        cells: impl Fn(usize) -> u8 + Sync,
+        cast: impl Fn(usize) -> Cast<'a> + Sync,
     ) {
         if self.shift != [0, 0] {
             self.touch_all(); // stored another way: every texel starts again
@@ -119,8 +124,8 @@ impl ShadowMap {
                 row[span.0..span.1].fill(f32::INFINITY);
                 *span = (size, 0);
             }
-            for t in geometry.in_band_depth(band.y0) {
-                if raster::fill_depth(&mut band, t, cells(t.object as usize)) > 0 {
+            for (t, corners) in geometry.in_band_depth(band.y0) {
+                if fill_caster(&mut band, t, corners, cast(t.object as usize), None) > 0 {
                     let (x0, x1, y0, y1) = (t.x0 as usize, t.x1 as usize, t.y0 as usize, t.y1 as usize);
                     for span in &mut dirty[y0.max(band.y0) - band.y0..y1.min(band.y1) - band.y0] {
                         *span = (span.0.min(x0), span.1.max(x1));
@@ -301,6 +306,28 @@ impl ShadowMap {
     pub(super) fn depth_bits(&self) -> Vec<u32> {
         let n = self.size;
         (0..n * n).map(|i| self.depth[self.at(i % n, i / n)].to_bits()).collect()
+    }
+}
+
+/// How an object casts into a shadow map: its share of the 9 pattern cells,
+/// and its cutout if it is one (`surface::cuts`).
+pub(super) type Cast<'a> = (u8, Option<Cut<'a>>);
+
+/// One caster's triangle into a shadow map's band (stored turned round by
+/// `turn` columns, if given): a cutout with a full shadow through its alpha
+/// test where its `corners` say its image lies, anything else as
+/// `raster::fill_depth` draws it. How many texels it wrote.
+pub(super) fn fill_caster<P>(
+    band: &mut Band<P>,
+    t: &DepthTriangle,
+    corners: Option<&CutCorners>,
+    (cells, cut): Cast,
+    turn: Option<usize>,
+) -> usize {
+    match (corners.zip(cut).filter(|_| cells == SHADOW_CELLS), turn) {
+        (Some((c, cut)), turn) => raster::fill_depth_cut(band, t, (c, turn.unwrap_or(0)), |at, n| cut.keeps_at(at, n)),
+        (None, None) => raster::fill_depth(band, t, cells),
+        (None, Some(turn)) => raster::fill_depth_wrapped(band, t, cells, turn),
     }
 }
 

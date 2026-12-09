@@ -6,6 +6,7 @@
 
 use super::edges::{row_span, NARROW};
 use super::{EdgeFn, ScreenTriangle};
+use crate::math::Vec3;
 use crate::render::target::Band;
 use crate::render::translucent::covers;
 use crate::scene::SHADOW_CELLS;
@@ -42,24 +43,69 @@ impl From<&ScreenTriangle> for DepthTriangle {
     }
 }
 
+/// A cutout caster's corners, for its alpha test in a shadow map: each
+/// corner's image place (the UV, or the object-frame position times its
+/// size), object-frame normal and 1 / w, in the corner order of its
+/// [`DepthTriangle`] (the card's `vs_shadow_cut` hands on the same).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CutCorners {
+    pub at: [Vec3; 3],
+    pub normal: [Vec3; 3],
+    pub inv_w: [f32; 3],
+}
+
+impl From<&ScreenTriangle> for CutCorners {
+    fn from(t: &ScreenTriangle) -> Self {
+        CutCorners { at: t.v.map(|v| v.world), normal: t.v.map(|v| v.normal), inv_w: t.v.map(|v| v.inv_w) }
+    }
+}
+
 /// Fills the part of `t` inside `band` (depth only): a texel passes when it
 /// is nearer than what is there and, for a lighter shadow of `cells` of 9,
 /// in its pattern (`translucent::covers`). Returns how many it wrote.
 pub fn fill_depth<P>(band: &mut Band<P>, t: &DepthTriangle, cells: u8) -> usize {
-    fill::<P, false>(band, t, cells, 0)
+    fill::<P, false>(band, t, cells, 0, |_| true)
 }
 
 /// [`fill_depth`] into rows stored turned round by `turn` columns: column x
 /// at `(x + turn) mod width` (`render::shadow_wrap`).
 #[inline(always)]
 pub fn fill_depth_wrapped<P>(band: &mut Band<P>, t: &DepthTriangle, cells: u8, turn: usize) -> usize {
-    fill::<P, true>(band, t, cells, turn)
+    fill::<P, true>(band, t, cells, turn, |_| true)
+}
+
+/// [`fill_depth_wrapped`] for a cutout caster (a full shadow): a texel is
+/// written only where `keep` says the point is there, given its image place
+/// and object-frame normal interpolated from `c` (perspective-correct).
+pub fn fill_depth_cut<P>(
+    band: &mut Band<P>,
+    t: &DepthTriangle,
+    (c, turn): (&CutCorners, usize),
+    keep: impl Fn(Vec3, Vec3) -> bool,
+) -> usize {
+    let at = |[b0, b1, b2]: [f32; 3]| {
+        let (q0, q1, q2) = (b0 * c.inv_w[0], b1 * c.inv_w[1], b2 * c.inv_w[2]);
+        let s = 1.0 / (q0 + q1 + q2);
+        let (q0, q1, q2) = (q0 * s, q1 * s, q2 * s);
+        keep(c.at[0] * q0 + c.at[1] * q1 + c.at[2] * q2, c.normal[0] * q0 + c.normal[1] * q1 + c.normal[2] * q2)
+    };
+    match turn {
+        0 => fill::<P, false>(band, t, SHADOW_CELLS, 0, at),
+        _ => fill::<P, true>(band, t, SHADOW_CELLS, turn, at),
+    }
 }
 
 /// The fill; `WRAP` false leaves the wrapping out of the per-texel work
-/// (most maps are not turned).
+/// (most maps are not turned). `keep` gets each passing texel's screen
+/// weights and says whether it is there (always, but for a cutout).
 #[inline(always)]
-fn fill<P, const WRAP: bool>(band: &mut Band<P>, t: &DepthTriangle, cells: u8, turn: usize) -> usize {
+fn fill<P, const WRAP: bool>(
+    band: &mut Band<P>,
+    t: &DepthTriangle,
+    cells: u8,
+    turn: usize,
+    mut keep: impl FnMut([f32; 3]) -> bool,
+) -> usize {
     let (y_start, y_end) = ((t.y0 as usize).max(band.y0), (t.y1 as usize).min(band.y1));
     if y_start >= y_end {
         return 0;
@@ -90,6 +136,9 @@ fn fill<P, const WRAP: bool>(band: &mut Band<P>, t: &DepthTriangle, cells: u8, t
                 continue;
             }
             if cells != SHADOW_CELLS && !covers(cells, px, py) {
+                continue;
+            }
+            if !keep([b0, b1, b2]) {
                 continue;
             }
             band.depth[i] = z;

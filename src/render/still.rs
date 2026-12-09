@@ -25,6 +25,8 @@ struct Look {
     model: [[u32; 4]; 4],
     mesh: usize,
     cells: u8,
+    /// Its cutout threshold's bits (0: none).
+    cutout: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -67,8 +69,12 @@ impl Still {
             }
         }
         for (i, (o, model)) in scene.objects.iter().zip(models).enumerate() {
-            let look =
-                Look { model: model.m.map(|r| r.map(f32::to_bits)), mesh: o.mesh.index(), cells: o.shadow_cells() };
+            let look = Look {
+                model: model.m.map(|r| r.map(f32::to_bits)),
+                mesh: o.mesh.index(),
+                cells: o.shadow_cells(),
+                cutout: o.material.cutout().map_or(0, f32::to_bits),
+            };
             match self.tracks.get_mut(i) {
                 Some(t) if t.look == look => {
                     t.age = t.age.saturating_add(1);

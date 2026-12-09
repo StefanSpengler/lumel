@@ -488,7 +488,8 @@ impl Scene {
     /// The order both renderers draw the objects in, so where two are at
     /// exactly the same depth the same one (the first drawn) shows on both:
     /// meshes in the order the objects first use them, and for each mesh its
-    /// objects without an image, then those with one, each in scene order.
+    /// objects without an image, then those with one, each in scene order;
+    /// then the cutouts (`Material::cutout`) the same way, after all the rest.
     /// The card draws each of those runs as one instanced draw.
     pub fn draw_order(&self) -> Vec<usize> {
         let mut rank = vec![usize::MAX; self.meshes.len()];
@@ -498,9 +499,12 @@ impl Scene {
                 (rank[o.mesh.index()], ranks) = (ranks, ranks + 1);
             }
         }
-        let run = |o: &Object| rank[o.mesh.index()] * 2 + o.material.is_textured() as usize;
+        let run = |o: &Object| match o.material.cutout() {
+            Some(_) => ranks * 2 + rank[o.mesh.index()],
+            None => rank[o.mesh.index()] * 2 + o.material.is_textured() as usize,
+        };
         // Where each run starts, counted, then filled in scene order.
-        let mut next = vec![0; ranks * 2 + 1];
+        let mut next = vec![0; ranks * 3 + 1];
         for o in &self.objects {
             next[run(o) + 1] += 1;
         }

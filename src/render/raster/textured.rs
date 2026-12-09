@@ -35,19 +35,33 @@ pub fn fill_textured<P>(
     uvs: Option<&[[f32; 2]; 3]>,
     shade4: impl FnMut(&[TexLane; 4]) -> [P; 4],
 ) -> usize {
-    textured(band, t, uvs, Pass::OPAQUE, shade4, |p, c| *p = c)
+    textured(band, t, uvs, Pass::OPAQUE, |_| true, shade4, |p, c| *p = c)
 }
 
-/// [`fill_textured`] for a see-through triangle: depth tested, not
-/// written, and `put` combines each shaded result with the pixel already there.
+/// [`fill_textured`] for a cutout: a pixel that passes the depth test is
+/// there only if `keep` says so (its alpha test), and only then is its
+/// depth written and is it shaded.
+pub fn fill_cutout<P>(
+    band: &mut Band<P>,
+    t: &ScreenTriangle,
+    uvs: Option<&[[f32; 2]; 3]>,
+    keep: impl FnMut(&TexLane) -> bool,
+    shade4: impl FnMut(&[TexLane; 4]) -> [P; 4],
+) -> usize {
+    textured(band, t, uvs, Pass::OPAQUE, keep, shade4, |p, c| *p = c)
+}
+
+/// [`fill_cutout`] for a see-through triangle: depth tested, not
+/// written, and `put` combines each shaded result with the pixel already
+/// there. `keep` always says yes for one that isn't a cutout.
 pub fn blend_textured<P, S>(
     band: &mut Band<P>,
     t: &ScreenTriangle,
     uvs: Option<&[[f32; 2]; 3]>,
-    shade4: impl FnMut(&[TexLane; 4]) -> [S; 4],
+    (keep, shade4): (impl FnMut(&TexLane) -> bool, impl FnMut(&[TexLane; 4]) -> [S; 4]),
     put: impl FnMut(&mut P, S),
 ) -> usize {
-    textured(band, t, uvs, Pass::BLEND, shade4, put)
+    textured(band, t, uvs, Pass::BLEND, keep, shade4, put)
 }
 
 fn textured<P, S>(
@@ -55,17 +69,22 @@ fn textured<P, S>(
     t: &ScreenTriangle,
     uvs: Option<&[[f32; 2]; 3]>,
     pass: Pass,
+    mut keep: impl FnMut(&TexLane) -> bool,
     mut shade4: impl FnMut(&[TexLane; 4]) -> [S; 4],
     mut put: impl FnMut(&mut P, S),
 ) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let (y0, width) = (band.y0, band.width);
     let Some(color) = band.color.as_deref_mut() else {
-        return walk(band.depth, rows, t, Pass::DEPTH, |_, _| {});
+        return walk(band.depth, rows, t, Pass::DEPTH, |_, _| true);
     };
     let (mut lanes, mut index, mut queued) = ([TexLane::default(); 4], [0; 4], 0);
     let written = walk(band.depth, rows, t, pass, |i, f| {
-        (lanes[queued], index[queued]) = (lane(t, uvs, i % width, y0 + i / width, f), i);
+        let here = lane(t, uvs, i % width, y0 + i / width, f);
+        if !keep(&here) {
+            return false;
+        }
+        (lanes[queued], index[queued]) = (here, i);
         queued += 1;
         if queued == 4 {
             for (&i, c) in index.iter().zip(shade4(&lanes)) {
@@ -73,6 +92,7 @@ fn textured<P, S>(
             }
             queued = 0;
         }
+        true
     });
     if queued > 0 {
         for k in queued..4 {

@@ -102,7 +102,9 @@ impl SunShadows {
         // Several cameras' zones lie apart: a layer would be drawn whole for each.
         let budget = if std::mem::take(&mut self.several) { 0.0 } else { scene.env.shadow_cache };
         let on = still_plan::cached(&self.zones, budget);
-        let (zones, spheres, cells) = (&self.zones, &self.spheres, |o: usize| scene.objects[o].shadow_cells());
+        let cuts = super::surface::cuts(scene);
+        let cells = |o: usize| (scene.objects[o].shadow_cells(), cuts.get(o).copied().flatten());
+        let (zones, spheres) = (&self.zones, &self.spheres);
         for (i, map) in self.maps.iter_mut().enumerate().filter(|(i, _)| redraw[*i]) {
             let reaches = |o: usize| spheres[o].1 >= 0.0 && keeps(zones, i, spheres[o].0, spheres[o].1);
             let c = &zones.cascades[i];

@@ -199,12 +199,15 @@ impl TranslucentPass {
                         band,
                         t,
                         corner_uvs,
-                        |lanes| {
-                            let surf = surface::textured4(s, row, lanes, inside);
-                            let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
-                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
-                            each(shading::shade4(ctx, row, world, normal * turn, &surf) * pre)
-                        },
+                        (
+                            |lane: &raster::TexLane| surface::keeps(s, lane),
+                            |lanes: &[raster::TexLane; 4]| {
+                                let surf = surface::textured4(s, row, lanes, inside);
+                                let world = Vec3x4::new(lanes.each_ref().map(|l| l.world));
+                                let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                                each(shading::shade4(ctx, row, world, normal * turn, &surf) * pre)
+                            },
+                        ),
                         put,
                     )
                 }

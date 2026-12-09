@@ -14,9 +14,9 @@ mod depth;
 mod edges;
 mod textured;
 
-pub use depth::{fill_depth, fill_depth_wrapped, DepthTriangle};
+pub use depth::{fill_depth, fill_depth_cut, fill_depth_wrapped, CutCorners, DepthTriangle};
 pub use edges::EdgeFn;
-pub use textured::{blend_textured, fill_textured, TexLane};
+pub use textured::{blend_textured, fill_cutout, fill_textured, TexLane};
 
 use super::lanes::Vec3x4;
 use super::target::Band;
@@ -66,8 +66,11 @@ pub struct Fragment {
 pub fn fill<P>(band: &mut Band<P>, t: &ScreenTriangle, mut shade: impl FnMut(&Fragment) -> P) -> usize {
     let rows = (band.y0, band.y1, band.width);
     match band.color.as_deref_mut() {
-        Some(color) => walk(band.depth, rows, t, Pass::OPAQUE, |i, f| color[i] = shade(f)),
-        None => walk(band.depth, rows, t, Pass::DEPTH, |_, _| {}),
+        Some(color) => walk(band.depth, rows, t, Pass::OPAQUE, |i, f| {
+            color[i] = shade(f);
+            true
+        }),
+        None => walk(band.depth, rows, t, Pass::DEPTH, |_, _| true),
     }
 }
 
@@ -77,7 +80,7 @@ pub fn fill<P>(band: &mut Band<P>, t: &ScreenTriangle, mut shade: impl FnMut(&Fr
 #[cfg(test)]
 pub fn fill_cells<P>(band: &mut Band<P>, t: &ScreenTriangle, cells: u8) -> usize {
     let (rows, keep) = ((band.y0, band.y1, band.width), Some(cells));
-    walk(band.depth, rows, t, Pass { frags: false, write_depth: true, keep }, |_, _| {})
+    walk(band.depth, rows, t, Pass { frags: false, write_depth: true, keep }, |_, _| true)
 }
 
 /// Like [`fill`], but hands the shader four pixels at a time (in the order
@@ -125,7 +128,7 @@ fn quads<P, S>(
 ) -> usize {
     let rows = (band.y0, band.y1, band.width);
     let Some(color) = band.color.as_deref_mut() else {
-        return walk(band.depth, rows, t, Pass { frags: false, ..pass }, |_, _| {});
+        return walk(band.depth, rows, t, Pass { frags: false, ..pass }, |_, _| true);
     };
     let (mut index, mut world, mut normal, mut queued) = ([0; 4], [Vec3::ZERO; 4], [Vec3::ZERO; 4], 0);
     let written = walk(band.depth, rows, t, pass, |i, f| {
@@ -138,6 +141,7 @@ fn quads<P, S>(
             }
             queued = 0;
         }
+        true
     });
     if queued > 0 {
         for k in queued..4 {
@@ -153,16 +157,17 @@ fn quads<P, S>(
 
 /// The pixels of `t` in rows `rows.0..rows.1` (of an image `rows.2` wide)
 /// that pass the depth test against `depth` (which holds just those rows).
-/// Writes their depth if `pass` says so and, if it asks for fragments, calls
-/// `visit` with each one's index into `depth` and its interpolated values.
-/// Returns how many passed.
+/// If `pass` asks for fragments, calls `visit` with each one's index into
+/// `depth` and its interpolated values; `visit` says whether the pixel is
+/// there (a cutout's alpha test). Writes the depth of the ones that are if
+/// `pass` says so. Returns how many passed.
 #[inline(always)]
 fn walk(
     depth: &mut [f32],
     rows: (usize, usize, usize),
     t: &ScreenTriangle,
     pass: Pass,
-    mut visit: impl FnMut(usize, &Fragment),
+    mut visit: impl FnMut(usize, &Fragment) -> bool,
 ) -> usize {
     let (band_y0, band_y1, width) = rows;
     let (y_start, y_end) = (t.y0.max(band_y0), t.y1.min(band_y1));
@@ -196,9 +201,6 @@ fn walk(
             if pass.keep.is_some_and(|cells| !super::translucent::covers(cells, px, py)) {
                 continue;
             }
-            if pass.write_depth {
-                depth[i] = z;
-            }
             if pass.frags {
                 // Perspective-correct weights.
                 let (q0, q1, q2) = (b0 * a.inv_w, b1 * b.inv_w, b2 * c.inv_w);
@@ -208,7 +210,12 @@ fn walk(
                     world: a.world * q0 + b.world * q1 + c.world * q2,
                     normal: a.normal * q0 + b.normal * q1 + c.normal * q2,
                 };
-                visit(i, &frag);
+                if !visit(i, &frag) {
+                    continue;
+                }
+            }
+            if pass.write_depth {
+                depth[i] = z;
             }
             written += 1;
         }

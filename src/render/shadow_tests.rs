@@ -28,7 +28,7 @@ fn build(map: &mut ShadowMap, scene: &Scene, models: &[Mat4], threads: usize) {
     let view = Mat4::look_at(scene.env.sun_dir * (RANGE * 0.5), Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0));
     let light_vp = Mat4::orthographic(-RADIUS, RADIUS, -RADIUS, RADIUS, 0.0, RANGE) * view;
     let add = |g: &mut TriangleList| g.add_scene(scene, models, |o| o.shadow_cells() > 0);
-    map.draw(light_vp, threads, add, |i| scene.objects[i].shadow_cells());
+    map.draw(light_vp, threads, add, |i| (scene.objects[i].shadow_cells(), None));
 }
 
 #[test]

@@ -207,7 +207,7 @@ fn depth_only_makes_the_same_depth_and_coverage_without_world_or_normal() {
         let mut out = Vec::new();
         for y0 in (0..160).step_by(10) {
             match slim {
-                true => out.extend(list.in_band_depth(y0).map(read)),
+                true => out.extend(list.in_band_depth(y0).map(|(t, _)| read(t))),
                 false => out.extend(list.in_band(y0).map(|(_, t, _)| read(&DepthTriangle::from(t)))),
             }
         }

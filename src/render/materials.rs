@@ -12,7 +12,7 @@
 //! | 0 | base color | pattern: checker tile (above 0), 0 plain, [`MISSING`], [`IMAGE`] |
 //! | 1 | checker's second color | base image (-1: none) |
 //! | 2 | tile U, tile V, metallic | roughness |
-//! | 3 | reflectance, occlusion strength, normal scale | 0 |
+//! | 3 | reflectance, occlusion strength, normal scale | cutout threshold (0: none, [`Material::cutout`]) |
 //! | 4 | light given (emissive color times brightness) | 0 |
 //! | 5 | normal, occlusion, metal-rough maps | emissive map (each -1: none) |
 
@@ -53,7 +53,7 @@ impl MaterialRow {
             [c.x, c.y, c.z, pattern],
             [second.x, second.y, second.z, image],
             [tile[0], tile[1], f.metallic, f.roughness],
-            [f.reflectance, f.occlusion_strength, f.normal_scale, 0.0],
+            [f.reflectance, f.occlusion_strength, f.normal_scale, m.cutout().unwrap_or(0.0)],
             [glow.x, glow.y, glow.z, 0.0],
             [slot(maps.normal), slot(maps.occlusion), slot(maps.metal_rough), slot(maps.emissive)],
         ])
@@ -73,6 +73,11 @@ impl MaterialRow {
     }
     pub fn normal_scale(&self) -> f32 {
         self.0[3][2]
+    }
+    /// The alpha below which its image isn't there; 0 for none.
+    #[cfg(test)]
+    pub fn cutout(&self) -> f32 {
+        self.0[3][3]
     }
     pub fn tile(&self) -> [f32; 2] {
         [self.0[2][0], self.0[2][1]]
@@ -129,6 +134,10 @@ mod tests {
         assert_eq!((r.tile(), MaterialRow::of(&own).tile()), ([1.0, 1.0], [4.0, 0.5]));
         let both = Material::matte(Vec3::ONE).with(|f| f.maps.tile = [4.0, 0.5]).textured(5, [2.0, 3.0]);
         assert_eq!(MaterialRow::of(&both).tile(), [2.0, 3.0]);
+        // A cutout cuts only an image: a plain color has no alpha.
+        let leaf = Material::matte(Vec3::ONE).with(|f| f.cutout = 0.4);
+        assert_eq!((MaterialRow::of(&leaf).cutout(), r.cutout()), (0.0, 0.0));
+        assert_eq!(MaterialRow::of(&leaf.textured(1, [1.0, 1.0])).cutout(), 0.4);
         assert_eq!(std::mem::size_of::<MaterialRow>(), ROW_FLOAT4S * 16);
     }
 
