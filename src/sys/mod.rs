@@ -26,7 +26,9 @@
 //! (adapter_name, SwapChain: window output, present, resize, back buffer),
 //! `compiler.rs` (compile: HLSL text -> shader bytes at run time; a test
 //! checks it matches build.rs), `files.rs` (a file moved over another with
-//! write-through, for saves; the Saved Games folder).
+//! write-through, for saves; the Saved Games folder), `memory.rs` (this
+//! process's private bytes, working set and handle count; `held` in
+//! `com.rs` counts the COM references the engine holds).
 
 #[macro_use]
 pub mod com;
@@ -36,5 +38,6 @@ pub mod compiler;
 pub mod d3d11;
 pub mod dxgi;
 pub mod files;
+pub mod memory;
 pub mod wasapi;
 pub mod win32;
