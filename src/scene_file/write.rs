@@ -99,7 +99,7 @@ impl SceneFile {
             out.push('\n');
             write_line(&mut out, "", &format!("object {}", object.name), &object.notes);
             let mut lines: Vec<_> = object.properties.iter().collect();
-            lines.sort_by_key(|p| p.value.rank()); // stable: triggers keep their order
+            lines.sort_by_key(|p| p.value.save_order()); // stable: triggers and overrides keep their order
             for p in lines {
                 write_line(&mut out, "  ", &property_text(&p.value), &p.notes);
             }
@@ -131,8 +131,13 @@ impl SceneFile {
         self.fingerprint_hashing(dir, |hash, path| file_bytes(hash, textures.bytes(path)))
     }
 
-    /// The fingerprint, with `image` going on hashing an image's bytes.
+    /// The fingerprint, with `image` going on hashing an image's bytes. A
+    /// scene as written is hashed as it runs, its pieces expanded (`pieces.rs`),
+    /// so an edit to a piece file changes it and both forms give the same hash.
     fn fingerprint_hashing(&self, dir: &std::path::Path, image: impl Fn(u64, &str) -> u64) -> u64 {
+        if !self.pieces.expanded {
+            return super::expand::expand(self, dir).0.fingerprint_hashing(dir, image);
+        }
         let mut hash = fnv1a(self.bare_text().as_bytes());
         hash = self.hash_files(
             hash,
@@ -389,6 +394,10 @@ pub fn property_text(p: &Property) -> String {
         Property::Clip(c) => super::clips::text(c),
         Property::Walker(part) if part.text().is_empty() => return keyword.into(),
         Property::Walker(part) => part.text(),
+        Property::Visible(on) => (if *on { "on" } else { "off" }).into(),
+        Property::Parent(name) => name.clone(),
+        Property::Use(path) => path.clone(),
+        Property::Override { path, line } => return format!("{path}.{}", property_text(line)),
     };
     format!("{keyword} {rest}")
 }

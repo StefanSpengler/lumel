@@ -8,11 +8,12 @@
 use std::process::Command;
 
 /// Every pinned script, as given to `play` from the crate folder.
-const SCRIPTS: [&str; 7] = [
+const SCRIPTS: [&str; 8] = [
     "scenes/anim-run.txt",
     "scenes/coins-run.txt",
     "scenes/rules-run.txt",
     "scenes/far-shadows-run.txt",
+    "scenes/pieces-run.txt",
     "tests/fly/every-key.txt",
     "tests/fly/stress.txt",
     "tests/fly/shapes.txt",

@@ -397,7 +397,8 @@ impl Game {
             Command::SetScene { prop, value, seconds, ease } => self.set_scene(*prop, value.clone(), *seconds, *ease),
             Command::AddScene { prop, amount } => self.add_scene(*prop, *amount),
             Command::Spawn { template, at } => {
-                let source = self.target(template, this, other)?;
+                let piece = crate::scene_file::parse_piece::is_piece(template);
+                let source = if piece { None } else { Some(self.target(template, this, other)?) };
                 let point = match at {
                     None => None,
                     Some(Place::Point([x, y, z])) => Some(crate::math::Vec3::new(*x, *y, *z)),
@@ -406,7 +407,10 @@ impl Game {
                         Some(self.get(id).map_or(crate::math::Vec3::ZERO, |t| t.place_at(time)))
                     }
                 };
-                self.spawn_copy(source, point, this).map(|_| ())
+                match source {
+                    Some(source) => self.spawn_copy(source, point, this).map(|_| ()),
+                    None => self.spawn_piece(template, point, this).map(|_| ()),
+                }
             }
             Command::Destroy(t) => {
                 let id = self.target(t, this, other)?;

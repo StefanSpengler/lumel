@@ -60,6 +60,8 @@ impl SceneFile {
         let mut built = Vec::new();
         let layer_names = self.layer_names();
         scene.layers = layer_names.clone();
+        // An object with a parent line: its place is in its parent's frame (`pieces.rs`).
+        let places = super::pieces::world_places(&self.objects);
         for (index, object) in self.objects.iter().enumerate() {
             let shape = object.properties.iter().find_map(|p| match &p.value {
                 Property::Shape(shape) => Some((p.line, shape)),
@@ -76,15 +78,22 @@ impl SceneFile {
                     }
                 }),
             };
-            let at = object.get(|p| if let Property::At(v) = p { Some(*v) } else { None }).unwrap_or(Vec3::ZERO);
+            let mut at = object.get(|p| if let Property::At(v) = p { Some(*v) } else { None }).unwrap_or(Vec3::ZERO);
             let parts = object.properties.iter().map(|p| &p.value);
             let acts = |p: &&Property| p.is_part() || **p == Property::SeeThrough;
             let parts = parts.filter(acts).filter(|p| !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
-            let drawn = mesh.map(|m| {
+            let mut drawn = mesh.map(|m| {
                 let worn = wearing(object_of(object, m), object, textures.objects[index]);
                 mapped(worn, object, textures.maps[index])
             });
+            if let Some((world, turn, size)) = places[index] {
+                at = world;
+                if let Some(o) = drawn.as_mut() {
+                    // Hanging from its parent, its own mover stops (as attaching does).
+                    (o.position, o.rotation, o.scale, o.slide) = (world, turn, size, None);
+                }
+            }
             let layers =
                 object.get(|p| if let Property::Layer(l) = p { Some(layer_bits(&layer_names, l)) } else { None });
             let drawn = drawn.map(|o| Object { layers: layers.unwrap_or(0), ..o });

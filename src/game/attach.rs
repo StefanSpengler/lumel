@@ -147,7 +147,43 @@ impl Pose {
     }
 }
 
+/// Where a child is in the world, from its parent's place there and its own
+/// place in the parent's frame, as an attached child keeps it (scale passes
+/// down along each axis): how a scene file's `parent` lines place objects.
+/// A place is (where, turn in radians as `Object::rotation`, size).
+pub fn child_place(parent: (Vec3, Vec3, Vec3), local: (Vec3, Vec3, Vec3)) -> (Vec3, Vec3, Vec3) {
+    let frame = Pose { at: parent.0, turn: turn(parent.1), scale: parent.2 };
+    let none = ObjectId { index: 0, generation: 0 };
+    let link = Link { parent: none, at: local.0, turn: turn(local.1), scale: local.2, bone: None };
+    let pose = frame.child(&link);
+    (pose.at, angles(&pose.turn), pose.scale)
+}
+
 impl Game {
+    /// Hangs each `(child, parent)` from its parent where both are now, as
+    /// [`Game::attach`] does, ordering the links once at the end (a scene's
+    /// `parent` lines, a spawned piece). Templates, physics bodies and
+    /// walkers are left alone: a parent only placed them at the start.
+    pub(super) fn link_all(&mut self, pairs: &[(ObjectId, ObjectId)]) {
+        let time = self.rules.time;
+        for &(child, parent) in pairs {
+            let (Some(c), Some(p)) = (self.get(child), self.get(parent)) else { continue };
+            let moves_itself = self.is_body(child.index) || c.walker > 0;
+            if c.template || p.template || moves_itself || self.hangs_from(parent, child) {
+                continue;
+            }
+            let Some(frame) = self.frame(parent, None, time) else { continue };
+            let thing = self.get_mut(child).expect("checked above");
+            if let Some(o) = thing.object.as_mut() {
+                o.position = o.position_at(time);
+                o.slide = None;
+            }
+            thing.link = Some(Box::new(frame.link(parent, &Pose::of(thing, time))));
+        }
+        self.order_links();
+        self.sync_lights();
+    }
+
     /// Attaches `child` to `parent`, keeping where the child is.
     pub fn attach(&mut self, child: ObjectId, parent: ObjectId) -> Result<(), String> {
         self.attach_to(child, parent, None)
@@ -162,6 +198,18 @@ impl Game {
             None => None,
         };
         self.attach_at(child, parent, bone)
+    }
+
+    /// Whether `id` is `above` or hangs from it, through any number of links.
+    fn hangs_from(&self, id: ObjectId, above: ObjectId) -> bool {
+        let mut up = Some(id);
+        while let Some(id) = up {
+            if id == above {
+                return true;
+            }
+            up = self.get(id).and_then(|t| t.link.as_ref()).map(|l| l.parent);
+        }
+        false
     }
 
     /// Where `parent` (or its bone `bone`) is at `time`.
@@ -187,12 +235,8 @@ impl Game {
                 c.name
             ));
         }
-        let mut up = Some(parent);
-        while let Some(id) = up {
-            if id == child {
-                return Err(format!("'{}' can't be attached to itself or to what hangs from it", c.name));
-            }
-            up = self.get(id).and_then(|t| t.link.as_ref()).map(|l| l.parent);
+        if self.hangs_from(parent, child) {
+            return Err(format!("'{}' can't be attached to itself or to what hangs from it", c.name));
         }
         let parent_pose = self.frame(parent, bone, time).expect("a live parent, and its bone checked");
         let thing = self.get_mut(child).expect("checked above");

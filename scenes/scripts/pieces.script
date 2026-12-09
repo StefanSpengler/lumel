@@ -1,0 +1,13 @@
+-- pieces.scene's script: spawns two doors from the door piece at the
+-- start and swings each open by its hinge over two seconds, with the
+-- placed door plain. spawn gives the piece's root (door@1, door@2);
+-- part() reaches a part by its name.
+function on_start()
+  local back = spawn("pieces/door.piece", vec(-4, 0, -3.5))
+  local front = spawn("pieces/door.piece", vec(-1.5, 0, -3.5))
+  set(part(back, "hinge"), "turn", vec(0, -90, 0), 2, "in-out")
+  set(part(front, "hinge"), "turn", vec(0, 60, 0), 2, "in-out")
+  set(part(front, "panel"), "color", vec(0.75, 0.6, 0.2))
+  -- A door placed in the scene swings the same way.
+  set(part(find("plain"), "hinge"), "turn", vec(0, -70, 0), 2, "in-out")
+end

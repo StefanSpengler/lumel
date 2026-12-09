@@ -187,8 +187,13 @@ impl Host for World<'_> {
         self.game.set_scene(p, v, seconds as f32, e)
     }
     fn spawn(&mut self, template: &str, at: Place) -> Result<ScriptId, String> {
-        let source =
-            self.game.find(template).ok_or_else(|| format!("there is no object called '{template}' to copy"))?;
+        let piece = crate::scene_file::parse_piece::is_piece(template);
+        let source = match piece {
+            true => None,
+            false => Some(
+                self.game.find(template).ok_or_else(|| format!("there is no object called '{template}' to copy"))?,
+            ),
+        };
         let point = match at {
             Place::Point([x, y, z]) => Vec3::new(x as f32, y as f32, z as f32),
             Place::Object(o) => {
@@ -199,7 +204,10 @@ impl Host for World<'_> {
         if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
             return Err("spawn needs a point with finite numbers".into());
         }
-        self.game.spawn_copy(source, Some(point), self.me).map(sid)
+        match source {
+            Some(source) => self.game.spawn_copy(source, Some(point), self.me).map(sid),
+            None => self.game.spawn_piece(template, Some(point), self.me).map(sid),
+        }
     }
     fn destroy(&mut self, id: ScriptId) -> Result<(), String> {
         match self.game.destroy_by(gid(id), self.me) {

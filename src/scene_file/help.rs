@@ -477,6 +477,74 @@ pub const OBJECT: Section = Section {
              player and other walkers (default height 1.8 radius 0.35 step 0.3 slope 45 gravity 20)",
             "walker height 1.2 radius 0.3",
         ),
+        line(
+            "visible",
+            "visible on|off",
+            "drawn or not (the property visible); hidden, it is still solid and touched. Hides a placed piece's \
+             part: PART.visible off",
+            "visible off",
+        ),
+        line(
+            "parent",
+            "parent NAME",
+            "it hangs from NAME (an object, or a placed piece's part: door3.panel) and moves and turns with it; \
+             its at and turn are measured from NAME, its size is its own. A physics body or walker is only \
+             placed so at the start",
+            "parent door",
+        ),
+        line(
+            "use",
+            "use FILE.piece",
+            "it places that piece (relative to this file; Pieces below): its lines apply to the piece's root, \
+             PART.LINE lines to its parts",
+            "use pieces/door.piece",
+        ),
+    ],
+};
+
+/// Piece files and the lines that place them (`pieces.rs`).
+pub const PIECES: Section = Section {
+    title: "Pieces (.piece files: reusable objects, placed with use)",
+    lines: &[
+        line(
+            "lumel",
+            "lumel piece 1",
+            "the header of a piece file, then only object blocks; the first is the root, where the piece is \
+             placed; every other object hangs from the root or from the object its parent line names; names \
+             are one word without dots; paths are relative to the piece file",
+            "lumel piece 1",
+        ),
+        line(
+            "use",
+            "object NAME + use FILE.piece",
+            "places the piece: the root is called NAME, its parts NAME.PART (door3.panel); NAME is one word \
+             without dots; a piece's root may use another piece (a variant), any part may (nesting, at most 8 \
+             deep, no loops). An edit to the piece file reaches every placement",
+            "use pieces/door.piece",
+        ),
+        line(
+            "PART.LINE",
+            "PART.LINE VALUE...",
+            "on an object with use: replaces that one line of the part (any object line but use and parent; a \
+             line that may repeat, like tag or on, is added); a nested part by its path: door.panel.color. It \
+             always wins, and is kept even if the piece says the same (check warns)",
+            "panel.color 0.8 0.2 0.2",
+        ),
+        line(
+            "spawn",
+            "spawn FILE.piece [at X Y Z]",
+            "a new copy while the game runs (a command, or spawn(\"FILE.piece\", at) in a script; the path from \
+             the scene's folder, written out so the scene readies it): named STEM@N in spawn order (door@1, \
+             door@1.panel); part(obj, \"hinge\") in a script reaches a part",
+            "spawn pieces/door.piece at 0 0 -4",
+        ),
+        line(
+            "move-piece",
+            "lumel move-piece OLD.piece NEW.piece",
+            "moves a piece file and rewrites every use line, spawn and path naming it in the scenes, pieces \
+             and scripts under the current folder; one JSON line",
+            "lumel move-piece pieces/door.piece parts/door.piece",
+        ),
     ],
 };
 
@@ -712,6 +780,7 @@ pub fn text() -> String {
         &scene,
         &props,
         &SHAPES,
+        &PIECES,
         &crate::audio::CUE_HELP,
     ];
     crate::help::text("Scene files (.scene)", NOTES, &sections)

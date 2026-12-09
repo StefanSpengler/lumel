@@ -60,6 +60,9 @@ fn usage(keyword: &str) -> &'static str {
         "friction" => "friction AMOUNT (0 to 2)",
         "script" => "script FILE.script (relative to the scene file)",
         "script-budget" => "script-budget INSTRUCTIONS (1000 to 100000000)",
+        "visible" => "visible on or visible off",
+        "parent" => "parent NAME (an object of this file, or a placed piece's part like door3.panel)",
+        "use" => "use FILE.piece (relative to this file)",
         _ => "the keyword alone",
     }
 }
@@ -315,6 +318,14 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "clip" => Property::Clip(super::clips::parse(args)?),
         "walker" => Property::Walker(crate::control::walk_body::WalkerPart::read(args)?),
         "script" => Property::Script(script_file(args)?),
+        "visible" => match args {
+            [on] if on.eq_ignore_ascii_case("on") => Property::Visible(true),
+            [off] if off.eq_ignore_ascii_case("off") => Property::Visible(false),
+            _ => return Err(wrong(keyword)),
+        },
+        "parent" if !args.is_empty() => Property::Parent(args.join(" ")),
+        "parent" => return Err(wrong(keyword)),
+        "use" => Property::Use(super::pieces::piece_path(args)?),
         "spawner" => {
             let [s, max, name @ ..] = args else { return Err(wrong(keyword)) };
             if name.is_empty() {

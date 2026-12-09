@@ -443,7 +443,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
             found.push((line, bad("out_of_range", what, "make exposure-min at most exposure-max"), true));
         }
         for p in &c.properties {
-            if let Some(name) = p.value.names().filter(|name| scene_file.find(name).is_none()) {
+            if let Some(name) = p.value.names().filter(|name| !scene_file.knows(name)) {
                 let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
                 found.push((p.line, bad("missing_object", what, "write the name of an object in this file"), true));
             }
@@ -524,7 +524,7 @@ pub(super) fn command_problems(
     for name in command.objects() {
         if !plain && Selves::is_one(name) {
             found.extend(selves.problem(name, command).map(|b| (b, true)));
-        } else if scene_file.find(name).is_none() {
+        } else if !scene_file.knows(name) {
             let what = format!("{command} names '{name}', but no object in this file has that name");
             found.push((bad("missing_object", what, "write the name of an object in this file"), true));
         }

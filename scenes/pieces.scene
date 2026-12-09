@@ -1,0 +1,52 @@
+# Pieces: reusable objects in .piece files (scenes/pieces/), placed with
+# `use` and changed one line at a time with PART.LINE overrides. Two
+# doors from one file, a red variant, two walls that each hold a door (a
+# piece inside a piece), a sign hanging from a door's panel, and a script
+# that spawns two more doors and swings them open by their hinges.
+# Try: lumel shot pieces.png --scene scenes/pieces.scene
+# A run that checks it: pieces-run.txt.
+lumel scene 1
+start 0 4.5 11 look 0 1 -2
+sun-angle 35 40
+script scripts/pieces.script
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 24 1 18
+  checker 0.62 0.62 0.6 0.55 0.55 0.53 1
+
+object plain
+  use pieces/door.piece
+  at -5 0 1.5
+
+# Open, painted blue, with a sign on its panel.
+object blue
+  use pieces/door.piece
+  at -2.5 0 1.5
+  hinge.turn 0 -50 0
+  panel.color 0.18 0.32 0.62
+
+object red
+  use pieces/red-door.piece
+  at 0 0 1.5
+
+object sign
+  parent blue.panel
+  shape box
+  at 0.05 0.45 0.035
+  size 0.5 0.18 0.02
+  color 0.95 0.8 0.2
+
+object wall1
+  use pieces/wall.piece
+  at 4.5 0 -1
+  door.panel.color 0.25 0.5 0.3
+  door.hinge.turn 0 -40 0
+
+# Further back and turned, its door's knob hidden.
+object wall2
+  use pieces/wall.piece
+  at 1 0 -6.5
+  turn 0 15 0
+  door.knob.visible off

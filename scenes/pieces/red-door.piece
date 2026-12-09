@@ -1,0 +1,9 @@
+lumel piece 1
+
+# A variant: the door painted red with a dark knob. A variant is a piece
+# whose root places another piece and changes some of its parts; an edit
+# to door.piece reaches it too.
+object door
+  use door.piece
+  panel.color 0.62 0.1 0.08
+  knob.color 0.15 0.15 0.16

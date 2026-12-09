@@ -216,8 +216,20 @@ impl Game {
     ) -> Result<ObjectId, String> {
         let s = self.get_mut(source).ok_or("the object to copy is gone")?;
         s.copies += 1;
-        let mut copy = s.clone();
-        copy.name = format!("{} #{}", s.name, s.copies);
+        let name = format!("{} #{}", s.name, s.copies);
+        self.copy_as(source, at, cause, name)
+    }
+
+    /// [`Game::spawn_copy`] called `name` (a spawned piece's part, `pieces.rs`).
+    pub(super) fn copy_as(
+        &mut self,
+        source: ObjectId,
+        at: Option<Vec3>,
+        cause: Option<ObjectId>,
+        name: String,
+    ) -> Result<ObjectId, String> {
+        let mut copy = self.get(source).ok_or("the object to copy is gone")?.clone();
+        copy.name = name;
         let shift = at.map_or(Vec3::ZERO, |p| p - copy.at);
         copy.at += shift;
         if let Some(o) = copy.object.as_mut() {

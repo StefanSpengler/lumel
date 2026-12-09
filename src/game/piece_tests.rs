@@ -1,0 +1,152 @@
+//! Pieces in the running world: parts hanging from their parents, spawning
+//! a piece by file (names in spawn order, links, shared templates), `part`
+//! in scripts, a hidden part, and an edit to a piece file reaching every
+//! placement.
+
+use super::*;
+use crate::control::command::{ObjectValue, Value};
+use crate::control::{Input, Player};
+use crate::render::RenderSettings;
+
+/// A door: the sill is the root, the panel hangs from the hinge.
+const DOOR: &str = "lumel piece 1\n\
+    object sill\n  shape box\n  size 1.3 0.02 0.3\n\n\
+    object hinge\n  shape box\n  at -0.5 1 0\n  size 0.04 2 0.04\n\n\
+    object panel\n  parent hinge\n  shape box\n  at 0.5 0 0\n  size 1 2 0.05\n  color 0.5 0.3 0.2\n";
+
+/// A folder of its own with `files`, and the world of the scene `lines` there.
+fn world(test: &str, lines: &str, files: &[(&str, &str)]) -> (Game, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("lumel-game-pieces-{}-{test}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let (scene_file, problems) = crate::scene_file::parse(&format!("lumel scene 1\nstart 0 1 50 0 0\n{lines}"));
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    (Game::from_scene_file(&scene_file, &dir).unwrap(), dir)
+}
+
+fn steps(game: &mut Game, n: usize) -> Vec<String> {
+    let mut player = Player::new(Camera::new(Vec3::new(0.0, 1.0, 50.0)), 0.0, false);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let events = advance(&mut player, game, &Input::default(), &mut RenderSettings::default());
+        out.extend(events.iter().map(|e| e.to_string()));
+    }
+    out
+}
+
+fn get(game: &Game, name: &str, prop: ObjectValue) -> Value {
+    let id = game.find(name).unwrap_or_else(|| panic!("no {name}"));
+    game.property(id, prop).unwrap()
+}
+
+fn at(game: &Game, name: &str) -> Vec3 {
+    match get(game, name, ObjectValue::At) {
+        Value::Numbers([x, y, z, _]) => Vec3::new(x, y, z),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn near(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() < 1e-4
+}
+
+#[test]
+fn a_part_hangs_from_its_parent_and_turns_with_it() {
+    let (mut game, _) = world("hang", "object d\n  use door.piece\n  at 2 0 0\n", &[("door.piece", DOOR)]);
+    assert_eq!(get(&game, "d.panel", ObjectValue::Parent), Value::Name("d.hinge".into()));
+    assert_eq!(get(&game, "d.hinge", ObjectValue::Parent), Value::Name("d".into()));
+    assert!(near(at(&game, "d.panel"), Vec3::new(2.0, 1.0, 0.0)), "{:?}", at(&game, "d.panel"));
+    let hinge = game.find("d.hinge").unwrap();
+    game.set_property(hinge, ObjectValue::Turn, Value::numbers(&[0.0, -90.0, 0.0]), 0.0, Ease::Linear).unwrap();
+    steps(&mut game, 1);
+    // Swung a quarter about the hinge at (1.5, 1, 0): from +x of it to +z of it.
+    assert!(near(at(&game, "d.panel"), Vec3::new(1.5, 1.0, 0.5)), "{:?}", at(&game, "d.panel"));
+    let root = game.find("d").unwrap();
+    game.set_property(root, ObjectValue::At, Value::numbers(&[2.0, 3.0, 0.0]), 0.0, Ease::Linear).unwrap();
+    steps(&mut game, 1);
+    assert!(near(at(&game, "d.panel"), Vec3::new(1.5, 4.0, 0.5)), "the whole door moves: {:?}", at(&game, "d.panel"));
+}
+
+#[test]
+fn spawned_pieces_are_named_in_spawn_order_and_hang_together() {
+    let lines = "on start spawn door.piece at 0 0 -3\n\
+        object door@2\n  shape box\n  at 9 0 0\n\
+        object maker\n  shape box\n  at 0 0 9\n  on event more spawn door.piece at 4 0 -3\n";
+    let (mut game, _) = world("spawn", lines, &[("door.piece", DOOR)]);
+    let events = steps(&mut game, 1);
+    assert!(
+        events.iter().any(|e| e == "spawned door@1") && events.iter().any(|e| e == "spawned door@1.panel"),
+        "{events:?}"
+    );
+    game.emit_event("more", None);
+    steps(&mut game, 1);
+    assert!(game.find("door@3.panel").is_some(), "door@2 is a scene object's name, so the next copy is door@3");
+    assert_eq!(get(&game, "door@3.panel", ObjectValue::Parent), Value::Name("door@3.hinge".into()));
+    assert!(
+        near(at(&game, "door@1.panel"), Vec3::new(0.0, 1.0, -3.0))
+            && near(at(&game, "door@3"), Vec3::new(4.0, 0.0, -3.0))
+    );
+    // The templates stay out of the world, and every copy shares their meshes.
+    let template = game.find("door.piece").expect("the template root");
+    assert!(game.get(template).unwrap().template);
+    let mesh = |name: &str| game.get(game.find(name).unwrap()).unwrap().object.as_ref().unwrap().mesh;
+    assert_eq!(mesh("door@1.panel"), mesh("door@3.panel"));
+    let unknown = game.spawn_piece("other.piece", None, None).unwrap_err();
+    assert!(
+        unknown.contains("other.piece was not made ready") && unknown.contains("spawn(\"other.piece\""),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn a_script_spawns_a_piece_and_turns_a_part_it_finds_by_name() {
+    let script = "function on_start()\n\
+          local d = spawn(\"parts/door.piece\", vec(1, 0, -2))\n\
+          print(d.name .. \" \" .. part(d, \"panel\").name)\n\
+          set(part(d, \"hinge\"), \"turn\", vec(0, -90, 0))\n\
+          print(alive(find(\"door@1.panel\")))\n\
+          part(d, \"hnge\")\n\
+        end\n";
+    let lines = "script s.script\nobject floor\n  shape box\n  at 0 -0.5 0\n";
+    let (mut game, _) = world("script", lines, &[("parts/door.piece", DOOR), ("s.script", script)]);
+    steps(&mut game, 2);
+    let lines = game.script_lines();
+    assert_eq!(lines.log, ["door@1 door@1.panel", "true"], "{:?}", lines.errors);
+    assert!(lines.errors.iter().any(|e| e.contains("'door@1' has no part 'hnge'")), "{:?}", lines.errors);
+    assert!(near(at(&game, "door@1.panel"), Vec3::new(0.5, 1.0, -1.5)), "{:?}", at(&game, "door@1.panel"));
+}
+
+#[test]
+fn an_edit_to_the_piece_reaches_every_placement_but_not_an_override() {
+    let lines = "object a\n  use door.piece\n\nobject b\n  use door.piece\n  at 3 0 0\n\n\
+        object c\n  use door.piece\n  at 6 0 0\n  panel.color 0 1 0\n";
+    let (game, dir) = world("edit", lines, &[("door.piece", DOOR)]);
+    assert_eq!(get(&game, "b.panel", ObjectValue::Color), Value::numbers(&[0.5, 0.3, 0.2]));
+    std::fs::write(dir.join("door.piece"), DOOR.replace("color 0.5 0.3 0.2", "color 0.1 0.2 0.9")).unwrap();
+    let (scene_file, _) = crate::scene_file::parse(&format!("lumel scene 1\n{lines}"));
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    for name in ["a.panel", "b.panel"] {
+        assert_eq!(get(&game, name, ObjectValue::Color), Value::numbers(&[0.1, 0.2, 0.9]), "{name}");
+    }
+    assert_eq!(get(&game, "c.panel", ObjectValue::Color), Value::numbers(&[0.0, 1.0, 0.0]), "the override wins");
+}
+
+#[test]
+fn a_hidden_part_is_not_drawn_and_a_body_in_a_piece_falls_on_its_own() {
+    let crate_piece = "lumel piece 1\nobject shelf\n  shape box\n  size 2 0.1 1\n\n\
+        object box\n  shape box\n  at 0 2 0\n  size 0.3\n  body\n";
+    let lines = "object floor\n  shape box\n  at 0 -0.5 0\n  size 20 1 20\n\n\
+        object d\n  use door.piece\n  panel.visible off\n\n\
+        object s\n  use crate.piece\n  at 5 1 0\n";
+    let (mut game, _) = world("hidden", lines, &[("door.piece", DOOR), ("crate.piece", crate_piece)]);
+    assert_eq!(get(&game, "d.panel", ObjectValue::Visible), Value::Switch(false));
+    assert!(game.scene().objects.iter().all(|o| &*o.name != "d.panel"), "not drawn");
+    assert!(near(at(&game, "s.box"), Vec3::new(5.0, 3.0, 0.0)), "placed from the piece's root");
+    assert_eq!(get(&game, "s.box", ObjectValue::Parent), Value::Name("none".into()), "a body hangs from nothing");
+    steps(&mut game, 30);
+    assert!(at(&game, "s.box").y < 3.0, "it fell: {:?}", at(&game, "s.box"));
+}

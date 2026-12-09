@@ -106,6 +106,12 @@
 //!                                      plays from the start; repeatable: `clips.rs`, `game::anim`)
 //!   walker [height H] [radius R] [step S] [slope DEGREES] [gravity G]   it walks at the
 //!                                      velocity a script sets (`control::walk_body`, `game::walkers`)
+//!   visible on|off                     drawn or not (default on)
+//!   parent NAME                        hangs from NAME: at and turn are measured from it, and it
+//!                                      moves and turns with it while the game runs
+//!   use FILE.piece                     the object is a placed piece (`pieces.rs`): its own lines
+//!                                      go to the piece's root, and each part is NAME.PART
+//!   PART.LINE                          an override: one line of one part of the piece (repeatable)
 //! ```
 //!
 //! Cameras: a scene without `camera` lines is seen from the player's eyes,
@@ -169,7 +175,12 @@
 //! `rules.rs` (on and timer lines: Rule, When, Timer; their checks across
 //! the file), `lights.rs` (the checks across light lines and lights),
 //! `particles.rs` (the particle lines' help table and their checks), `game_lines.rs` (game, save-version and value lines), `walkmap.rs` (walkmap lines), `track.rs` (track blocks: camera or object keys, their
-//! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), and tests: `physics_tests.rs`
+//! checks; `track_tests.rs`), `help.rs` (`lumel help scene`), `pieces.rs`
+//! (the design of pieces and the helpers shared by reading, expanding, saving
+//! and moving them), `parse_piece.rs` (.piece files: header and rules),
+//! `expand.rs` (a scene with `use` lines -> the flat scene that runs; the
+//! piece checks; templates for pieces scripts spawn), and tests: `piece_tests.rs`
+//! (pieces: round trip, overrides, nesting, every piece problem), `physics_tests.rs`
 //! (gravity, push and the body lines: round trip, ranges, checks),
 //! `scene_line_tests.rs` (the sun, ambient, sky and fog lines and scene tracks),
 //! `rule_tests.rs` (every rule line, round trip, every rule problem), `tests.rs` (round trips, exact
@@ -211,15 +222,20 @@ pub mod camera;
 #[cfg(test)]
 mod camera_tests;
 pub mod clips;
+mod expand;
 pub mod finish;
 pub mod game_lines;
 pub mod help;
 mod lights;
 pub mod models;
 mod parse;
+pub mod parse_piece;
 pub mod particles;
 #[cfg(test)]
 mod physics_tests;
+#[cfg(test)]
+mod piece_tests;
+pub mod pieces;
 mod rig;
 #[cfg(test)]
 mod rule_tests;
@@ -247,6 +263,7 @@ mod write;
 
 pub use build::Built;
 pub use camera::{Blend, CameraMode, CameraProp, Mouse, SceneFileCamera};
+pub use expand::expand;
 pub use parse::parse;
 pub use rig::{CameraSetup, Look, Rig};
 pub use rules::{Rule, Timer, When, MAX_SECONDS as MAX_TIMER_SECONDS};
@@ -309,6 +326,8 @@ pub struct SceneFile {
     pub objects: Vec<SceneFileObject>,
     /// Comments after the last line.
     pub tail: Vec<String>,
+    /// What placing its pieces made (`pieces.rs`): empty as read; filled when expanded.
+    pub pieces: pieces::Pieces,
 }
 
 /// Comments that belong to a line: the comment lines right above it, and one at its end.
@@ -451,6 +470,18 @@ pub enum Property {
     Clip(clips::ClipLine),
     /// `walker ...`: it walks (`control::walk_body`): its body's size and how it falls.
     Walker(crate::control::walk_body::WalkerPart),
+    /// `visible on|off`: drawn or not (the object property `visible`); hidden, it is still solid and touched.
+    Visible(bool),
+    /// `parent NAME`: it hangs from NAME; its at and turn are measured from NAME, its size is its own (`pieces.rs`).
+    Parent(String),
+    /// `use FILE.piece`: it places that piece, relative to this file's folder (`pieces.rs`).
+    Use(String),
+    /// `PART.LINE ...` on an object with `use`: replaces that line of the piece's part PART
+    /// (a dotted path reaches into nested pieces: `lock.bolt.color 1 0 0`).
+    Override {
+        path: String,
+        line: Box<Property>,
+    },
 }
 
 /// The look lines the property table reads, in their save order (after `shadow`).
@@ -556,7 +587,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 81] = [
+    pub const KEYWORDS: [&'static str; 84] = [
         "shape",
         "at",
         "size",
@@ -640,6 +671,10 @@ impl Property {
         "particle-soft",
         "clip",
         "walker",
+        // Pieces (`pieces.rs`); a saved object writes `use` first and its overrides last.
+        "visible",
+        "parent",
+        "use",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -691,6 +726,21 @@ impl Property {
             }
             Property::Clip(_) => F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
             Property::Walker(_) => F + 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Visible(_) => F + 47 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Parent(_) => F + 48 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Use(_) => F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Override { .. } => Property::KEYWORDS.len(),
+        }
+    }
+
+    /// Where this line goes in a saved object: `use` and `parent` first (what
+    /// it is and what it hangs from), then [`Property::rank`] order,
+    /// overrides last (in file order).
+    pub fn save_order(&self) -> usize {
+        match self {
+            Property::Use(_) => 0,
+            Property::Parent(_) => 1,
+            _ => self.rank() + 2,
         }
     }
 
@@ -705,6 +755,7 @@ impl Property {
     pub fn keyword(&self) -> &'static str {
         match self {
             Property::Do(command) => command.keyword(),
+            Property::Override { .. } => "override",
             _ => Property::KEYWORDS[self.rank()],
         }
     }
@@ -829,6 +880,25 @@ impl SceneFile {
     pub fn find(&self, name: &str) -> Option<&SceneFileObject> {
         self.objects.iter().find(|o| o.name.eq_ignore_ascii_case(name))
     }
+
+    /// Whether a line may name `name`: an object of this file, a part of a
+    /// piece one places (`door3.panel`), or a piece file to spawn. Before
+    /// the pieces are read, any dotted name under an object with a `use`
+    /// line and any `.piece` file passes; once they are
+    /// ([`pieces::Pieces::names`]), only what is really there.
+    pub fn knows(&self, name: &str) -> bool {
+        if self.find(name).is_some() {
+            return true;
+        }
+        match &self.pieces.names {
+            Some(names) => names.iter().any(|n| n.eq_ignore_ascii_case(&pieces::join("", name))),
+            None => {
+                let placed =
+                    name.split_once('.').is_some_and(|(first, _)| self.find(first).is_some_and(|o| o.has("use")));
+                placed || name.to_ascii_lowercase().ends_with(pieces::EXTENSION)
+            }
+        }
+    }
 }
 
 /// One thing wrong with a scene file, and how to fix it.
@@ -838,7 +908,9 @@ pub struct Problem {
     /// Short stable code: "syntax", "unknown_property", "unknown_shape",
     /// "duplicate_property", "duplicate_name", "missing_object",
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
-    /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model"; warnings: "unused_template",
+    /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model",
+    /// "missing_piece", "broken_piece", "missing_part", "piece_cycle", "piece_depth",
+    /// "piece_line", "piece_name", "no_piece", "parent_loop"; warnings: "unused_template", "same_as_piece",
     /// "model_ignores", "model_image", "model_flat_normals", "model_heavy",
     /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
     /// "unused_particle_line", "many_particles",
@@ -859,22 +931,36 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// Reads and parses a scene file: the scene and every problem in it, with
-/// the image checks and the walking checks for a scene that loads. `Err`
-/// only if the file can't be read.
+/// Reads and parses a scene file: the scene as written (its pieces placed
+/// by `use` lines, not expanded: what an editor changes and saves) and
+/// every problem in it, its pieces' included, with the image checks and the
+/// walking checks for a scene that loads. `Err` only if the file can't be read.
 pub fn read(path: &str) -> Result<(SceneFile, Vec<Problem>), String> {
-    read_with_images(path).map(|(scene_file, problems, _)| (scene_file, problems))
+    read_all(path).map(|(written, _, problems, _)| (written, problems))
 }
 
-/// [`read`], and the scene's images (none for a scene with errors), each
-/// file read once: build the world from them with [`SceneFile::build_objects_with`].
+/// The scene as it runs: every piece expanded into its objects
+/// (`pieces.rs`), the problems of [`read`], and the scene's images (none for
+/// a scene with errors), each file read once: build the world from them
+/// with [`SceneFile::build_objects_with`]. Never save this one: it no longer
+/// says `use`.
 pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFileTextures), String> {
+    read_all(path).map(|(_, expanded, problems, images)| (expanded, problems, images))
+}
+
+/// The scene as written, as it runs, its problems and its images.
+fn read_all(path: &str) -> Result<(SceneFile, SceneFile, Vec<Problem>, SceneFileTextures), String> {
     refuse_old_ending(path)?;
     let text = crate::assets::read_to_string(path).map_err(|e| format!("can't read scene {path}: {e}"))?;
-    let (scene_file, mut problems) = parse(&text);
+    let (written, mut problems) = parse(&text);
+    let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
+    let (scene_file, found) = expand::expand(&written, dir);
+    problems.extend(found);
+    if written.objects.iter().any(|o| o.has("use")) {
+        problems.extend(parse::recheck_names(&written, &scene_file));
+    }
     let mut images = SceneFileTextures::default();
     if !problems.iter().any(|p| p.error) {
-        let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
         images = SceneFileTextures::load(&scene_file, dir);
         problems.extend(textures::problems(&scene_file, &images));
         for ui in scene_file.ui.iter().filter(|u| !crate::assets::is_file(dir.join(&u.value))) {
@@ -890,9 +976,9 @@ pub fn read_with_images(path: &str) -> Result<(SceneFile, Vec<Problem>, SceneFil
         problems.extend(models::problems(&scene_file, dir, &images));
         problems.extend(clips::problems(&scene_file, dir));
         problems.extend(walk::problems(&scene_file, dir, &images));
-        problems.sort_by_key(|p| p.line);
     }
-    Ok((scene_file, problems, images))
+    problems.sort_by_key(|p| p.line);
+    Ok((written, scene_file, problems, images))
 }
 
 /// A path ending in `.lvl`, the old name of scene files, gets one plain

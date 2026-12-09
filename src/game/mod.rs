@@ -46,7 +46,7 @@
 //! order); `set` blends with tweens (`tweens.rs`); objects are spawned,
 //! destroyed, attached and detached (`api.rs`, `attach.rs`). Code (a script
 //! host) uses the same API: [`Game::find`], [`Game::property`],
-//! [`Game::set_property`], [`Game::spawn_copy`], [`Game::destroy`],
+//! [`Game::set_property`], [`Game::spawn_copy`], [`Game::spawn_piece`], [`Game::destroy`],
 //! [`Game::attach`], [`Game::detach`], [`Game::emit_event`],
 //! [`Game::events`], [`Game::run`] (a parsed command) and
 //! [`Game::set_listener`] to hear every event.
@@ -70,7 +70,9 @@
 //! step order; Event), `props.rs` (the property table), `rules.rs` (events,
 //! the queue, timers, commands, Listener), `tweens.rs` (Ease, Tween, frames
 //! between steps), `api.rs` (properties, spawn, destroy), `attach.rs`
-//! (attached objects, carrying a rider), `rule_tests.rs`, `cameras.rs` (Cameras: the live camera, switches,
+//! (attached objects, carrying a rider; a scene file's parent lines),
+//! `pieces.rs` (placed parts linked at load, spawning a piece by file;
+//! `piece_tests.rs`), `rule_tests.rs`, `cameras.rs` (Cameras: the live camera, switches,
 //! blends, follow, wall pull-in with hold and ease-out, see-through, look
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
@@ -131,6 +133,9 @@ pub mod particles;
 mod physics;
 #[cfg(test)]
 mod physics_tests;
+#[cfg(test)]
+mod piece_tests;
+mod pieces;
 mod prop_table;
 pub mod props;
 pub mod queries;
@@ -174,7 +179,7 @@ mod walkmap_tests;
 
 pub use walkers::WalkNow;
 
-pub use attach::Link;
+pub use attach::{child_place, Link};
 pub use cameras::{Blocks, Cameras, Report};
 pub use physics::Hit;
 pub use rules::{Args, EventKind, Listener, WorldEvent, MAX_DEPTH, MAX_EVENTS};
@@ -309,6 +314,7 @@ impl Thing {
                 Property::Kill => thing.kill = true,
                 Property::Template => thing.template = true,
                 Property::SeeThrough => thing.see_through = true,
+                Property::Visible(on) => thing.hidden = !on,
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
                 Property::Do(command) => thing.commands.push(command.clone()),
                 Property::Spawner { seconds, max, template } => {
@@ -500,12 +506,20 @@ pub struct Game {
     walkers: Option<Box<walkers::Walkers>>,
     /// The walk map (`walkmap.rs`; `None`: the scene has no walkmap lines).
     walkmap: Option<Box<walkmap::Walkmap>>,
+    /// The pieces it can spawn by file (`pieces.rs`).
+    pieces: pieces::Kinds,
 }
 
 impl Game {
-    /// The world of a scene; model paths are relative to `dir`.
+    /// The world of a scene; model paths are relative to `dir`. A scene as
+    /// written has its pieces placed first (`scene_file::pieces`; their
+    /// errors are this one's).
     pub fn from_scene_file(scene_file: &SceneFile, dir: &Path) -> Result<Game, String> {
-        Game::from_scene_file_with(scene_file, dir, &SceneFileTextures::load(scene_file, dir))
+        let (expanded, problems) = crate::scene_file::expand(scene_file, dir);
+        if let Some(errors) = crate::scene_file::errors("scene", &problems) {
+            return Err(errors);
+        }
+        Game::from_scene_file_with(&expanded, dir, &SceneFileTextures::load(&expanded, dir))
     }
 
     /// [`Game::from_scene_file`] with the scene's images already read (`textures`, a load of `scene_file`).
@@ -535,6 +549,10 @@ impl Game {
             .map(|b| b.parts.iter().find_map(|p| if let Property::Walker(w) = p { Some(*w) } else { None }))
             .collect();
         let (walker_kinds, walker_of) = walkers::kinds(&walker_lines);
+        let parents: Vec<Option<String>> = built
+            .iter()
+            .map(|b| b.parts.iter().find_map(|p| if let Property::Parent(n) = p { Some(n.clone()) } else { None }))
+            .collect();
         let things = built.into_iter().zip(walker_of).map(|(Built { name, at, object, parts, solid }, walker)| Thing {
             solid,
             solid_as: solid.unwrap_or(CollideAs::Box),
@@ -561,6 +579,8 @@ impl Game {
         let hit_lines = game.things().any(|(_, t)| t.rules.iter().any(|r| r.when == crate::scene_file::When::Hit));
         (game.rules.hit_lines, game.rules.wants_hits) = (hit_lines, hit_lines);
         game.rules.tracks = tracks::object_tracks(&scene_file.tracks);
+        // After the rules are made: a part's link joins their list of attached slots.
+        game.load_pieces(&parents, &scene_file.pieces.spawnable);
         if let Some(setup) = scene_file.camera_setup() {
             game.set_cameras(Cameras::new(setup));
         }
@@ -631,6 +651,7 @@ impl Game {
             anims,
             walkers: None,
             walkmap: None,
+            pieces: pieces::Kinds::default(),
         };
         game.start_physics();
         game.sync();

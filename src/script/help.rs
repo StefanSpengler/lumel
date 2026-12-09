@@ -112,8 +112,10 @@ pub const BUILTIN_HELP: Section = Section {
         ),
         line(
             "spawn",
-            "spawn(TEMPLATE, VEC|OBJECT) -> OBJECT",
-            "a copy of the template object, at a point or at an object",
+            "spawn(TEMPLATE|FILE.piece, VEC|OBJECT) -> OBJECT",
+            "a copy of the template object, at a point or at an object; a .piece file (relative to the scene, \
+             written as text so the scene loads it) is a new placed piece, named STEM@N in spawn order \
+             (door@1, its parts door@1.panel...), and spawn gives its root",
             "spawn(\"coin\", vec(0, 1, 0))",
         ),
         line("destroy", "destroy(OBJECT)", "removes the object (at the end of the step)", "destroy(self)"),
@@ -124,6 +126,13 @@ pub const BUILTIN_HELP: Section = Section {
             "attach(self, find(\"cart\"))",
         ),
         line("detach", "detach(CHILD)", "the child moves on its own again", "detach(self)"),
+        line(
+            "part",
+            "part(OBJECT, PATH) -> OBJECT",
+            "a part of a placed or spawned piece by its name in the piece (nested: \"lock.bolt\"); an error \
+             if it has none",
+            "set(part(self, \"hinge\"), \"turn\", vec(0, 90, 0), 1)",
+        ),
         line(
             "emit",
             "emit(EVENT, VALUE...)",

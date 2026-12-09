@@ -310,15 +310,13 @@ impl Parser {
                     let what = format!("'{keyword}' must be inside an object");
                     return Err(bad("syntax", what, "start an object above it with 'object NAME'"));
                 };
-                let value = property(&keyword, args)?;
-                let twice = object.properties.iter().find(|p| match (&p.value, &value) {
-                    // One line per clip.
-                    (Property::Clip(a), Property::Clip(b)) => a.name.eq_ignore_ascii_case(&b.name),
-                    (a, b) => a.rank() == b.rank(),
-                });
-                let many =
-                    matches!(value, Property::Trigger { .. } | Property::Do(_) | Property::On(_) | Property::Tag(_))
-                        || matches!(value, Property::Clip(_) if twice.is_none());
+                let value = match words[0].rsplit_once('.') {
+                    // `PART.LINE ...`: a line for a part of the piece this object places.
+                    Some((path, inner)) => super::pieces::override_line(path, &inner.to_ascii_lowercase(), args)?,
+                    None => property(&keyword, args)?,
+                };
+                let twice = object.properties.iter().find(|p| super::pieces::same_line(&p.value, &value));
+                let many = super::pieces::may_repeat(&value, twice.is_some());
                 if let (Some(first), false) = (twice, many) {
                     let what = format!("{keyword} is set twice in '{}' (first on line {})", object.name, first.line);
                     return Err(bad("duplicate_property", what, format!("keep one {keyword} line")));
@@ -349,77 +347,92 @@ impl Parser {
             self.report(1, b, true);
         }
         self.scene_file.tail = std::mem::take(&mut self.pending);
-        let scene_file = &self.scene_file;
-        let mut found = super::sounds::cue_checks(scene_file);
-        for (i, object) in scene_file.objects.iter().enumerate() {
-            if let Some(first) = scene_file.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
-                let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);
-                found.push((object.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
-            }
-            for p in &object.properties {
-                if let Some(name) = p.value.names().filter(|name| scene_file.find(name).is_none()) {
-                    let what =
-                        format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
-                    let fix = "write the name of an object in this file, last on the line";
-                    found.push((p.line, bad("missing_object", what, fix), true));
-                }
-            }
-            let spawned = |o: &SceneFileObject| {
-                o.properties.iter().any(|p| {
-                    matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
-                })
-            };
-            let spawners: Vec<&SceneFileObject> = scene_file.objects.iter().filter(|o| spawned(o)).collect();
-            // A script may spawn it by a name `check` can't follow.
-            let scripted = scene_file.has_scripts();
-            if object.has("template")
-                && spawners.is_empty()
-                && !scripted
-                && !super::rules::spawns(scene_file, &object.name)
-            {
-                let what = format!("template '{}' is never used by a spawner", object.name);
-                found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
-            }
-            if let [first, second, ..] = spawners[..] {
-                // Each spawner counts its own copies, so both would make "NAME #1".
-                let what = format!(
-                    "'{}' and '{}' both copy '{}', so their copies get the same names",
-                    first.name, second.name, object.name
-                );
-                let fix = "give each spawner its own template (copy the template object under a new name)";
-                found.push((second.line, bad("shared_template", what, fix), false));
-            }
-            if let Some(tile) = object.properties.iter().find(|p| p.value.keyword() == "tile") {
-                // The tile repeats the finish maps too.
-                let mapped = object.properties.iter().any(|p| matches!(p.value, Property::Map { .. }));
-                if !object.has("texture") && !mapped {
-                    let what = format!("'{}' has a tile line but no texture, so it does nothing", object.name);
-                    found.push((
-                        tile.line,
-                        bad("unused_tile", what, "add 'texture FILE.png' or drop the tile line"),
-                        false,
-                    ));
-                }
-            }
-            if !object.has("shape") && !object.properties.iter().any(|p| p.value.is_part()) {
-                let what = format!("'{}' has no shape and no parts, so it does nothing", object.name);
-                found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
-            }
-        }
-        found.extend(super::camera::problems(scene_file));
-        found.extend(super::views::problems(scene_file));
-        found.extend(super::track::problems(scene_file));
-        found.extend(super::bodies::problems(scene_file));
-        found.extend(super::rules::problems(scene_file));
-        found.extend(super::lights::problems(scene_file));
-        found.extend(super::particles::problems(scene_file));
-        found.extend(super::finish::problems(scene_file));
-        for (line, b, error) in found {
+        for (line, b, error) in across(&self.scene_file) {
             self.report(line, b, error);
         }
         self.problems.sort_by_key(|p| p.line);
         (self.scene_file, self.problems)
     }
+}
+
+/// The names `written` (a scene as read) gives that none of `expanded`'s
+/// objects has: parts its pieces don't have (`door3.panl`). Reading the
+/// file let any dotted name under a `use` object pass until the pieces were read.
+pub(super) fn recheck_names(written: &SceneFile, expanded: &SceneFile) -> Vec<Problem> {
+    let before = across(written);
+    let mut strict = written.clone();
+    strict.pieces.names = Some(expanded.objects.iter().map(|o| o.name.clone()).collect());
+    let found = across(&strict)
+        .into_iter()
+        .filter(|(line, b, _)| b.0 == "missing_object" && !before.iter().any(|(l, a, _)| l == line && a.1 == b.1));
+    found.map(|(line, (kind, what, fix), error)| Problem { line, kind, what, fix, error }).collect()
+}
+
+/// Every problem across a scene's objects, cameras, tracks and rules (not
+/// in line order).
+fn across(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
+    let mut found = super::sounds::cue_checks(scene_file);
+    for (i, object) in scene_file.objects.iter().enumerate() {
+        if let Some(first) = scene_file.objects[..i].iter().find(|o| o.name.eq_ignore_ascii_case(&object.name)) {
+            let what = format!("two objects are called '{}' (the other is on line {})", object.name, first.line);
+            found.push((object.line, bad("duplicate_name", what, "rename one; case doesn't count"), true));
+        }
+        for p in &object.properties {
+            if let Some(name) = p.value.names().filter(|name| !scene_file.knows(name)) {
+                let what = format!("{} names '{name}', but no object in this file has that name", p.value.keyword());
+                let fix = "write the name of an object in this file, last on the line";
+                found.push((p.line, bad("missing_object", what, fix), true));
+            }
+        }
+        let spawned = |o: &SceneFileObject| {
+            o.properties.iter().any(|p| {
+                    matches!(&p.value, Property::Spawner { template, .. } if template.eq_ignore_ascii_case(&object.name))
+                })
+        };
+        let spawners: Vec<&SceneFileObject> = scene_file.objects.iter().filter(|o| spawned(o)).collect();
+        // A script may spawn it by a name `check` can't follow.
+        let scripted = scene_file.has_scripts();
+        if object.has("template") && spawners.is_empty() && !scripted && !super::rules::spawns(scene_file, &object.name)
+        {
+            let what = format!("template '{}' is never used by a spawner", object.name);
+            found.push((object.line, bad("unused_template", what, "add a spawner naming it, or remove it"), false));
+        }
+        if let [first, second, ..] = spawners[..] {
+            // Each spawner counts its own copies, so both would make "NAME #1".
+            let what = format!(
+                "'{}' and '{}' both copy '{}', so their copies get the same names",
+                first.name, second.name, object.name
+            );
+            let fix = "give each spawner its own template (copy the template object under a new name)";
+            found.push((second.line, bad("shared_template", what, fix), false));
+        }
+        if let Some(tile) = object.properties.iter().find(|p| p.value.keyword() == "tile") {
+            // The tile repeats the finish maps too.
+            let mapped = object.properties.iter().any(|p| matches!(p.value, Property::Map { .. }));
+            if !object.has("texture") && !mapped {
+                let what = format!("'{}' has a tile line but no texture, so it does nothing", object.name);
+                found.push((
+                    tile.line,
+                    bad("unused_tile", what, "add 'texture FILE.png' or drop the tile line"),
+                    false,
+                ));
+            }
+        }
+        if !object.has("shape") && !object.properties.iter().any(|p| p.value.is_part()) {
+            let what = format!("'{}' has no shape and no parts, so it does nothing", object.name);
+            found.push((object.line, bad("does_nothing", what, "give it a shape (shape box) or a part"), false));
+        }
+    }
+    found.extend(super::camera::problems(scene_file));
+    found.extend(super::views::problems(scene_file));
+    found.extend(super::track::problems(scene_file));
+    found.extend(super::bodies::problems(scene_file));
+    found.extend(super::rules::problems(scene_file));
+    found.extend(super::lights::problems(scene_file));
+    found.extend(super::particles::problems(scene_file));
+    found.extend(super::finish::problems(scene_file));
+    found.extend(super::pieces::problems(scene_file));
+    found
 }
 
 fn version(args: &[&str]) -> Result<(), Bad> {

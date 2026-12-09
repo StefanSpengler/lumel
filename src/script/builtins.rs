@@ -160,7 +160,7 @@ fn input(c: &mut Ctx, a: &[Value], how: Input, f: &str) -> Result<Value, String>
 use Type::{Bool, List as L, Nil, Number as N, Object as O, Text as T, Vec as V};
 
 /// Every built-in, in help order.
-pub const BUILTINS: [Builtin; 59] = [
+pub const BUILTINS: [Builtin; 60] = [
     Builtin {
         name: "print",
         params: "*",
@@ -258,6 +258,18 @@ pub const BUILTINS: [Builtin; 59] = [
         params: "o",
         ret: Nil,
         run: |c, a| c.host.detach(obj(a, 0, "detach")?).map(|_| Value::Nil),
+    },
+    Builtin {
+        name: "part",
+        params: "os",
+        ret: O,
+        run: |c, a| {
+            let (o, path) = (obj(a, 0, "part")?, text(a, 1, "part")?);
+            let whole = c.host.name(o);
+            let name = format!("{whole}.{path}");
+            let fix = "a part is an object of the piece it was placed or spawned from, by its name there";
+            c.host.find(&name).map(Value::Obj).ok_or_else(|| format!("'{whole}' has no part '{path}' ({fix})"))
+        },
     },
     Builtin {
         name: "emit",

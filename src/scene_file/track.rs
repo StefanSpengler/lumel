@@ -232,7 +232,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
                 found.push((line, bad("missing_camera", what, "write the name of a camera line in this file"), true));
             }
             Some((line, TrackLine::Moves(name))) => {
-                if scene_file.find(name).is_none() {
+                if !scene_file.knows(name) {
                     let what = format!("there is no object called '{name}' in this file");
                     found.push((line, bad("missing_object", what, "write the name of an object in this file"), true));
                 }

@@ -69,6 +69,23 @@ pub fn scenes_loaded(source: &str) -> Result<Vec<(usize, SceneLoad)>, super::Pro
     Ok(found)
 }
 
+/// Every piece file `source` spawns by name, with its line: each
+/// `spawn("FILE.piece", ...)` whose first value is written as text. The
+/// scene makes these pieces ready when it loads (`scene_file::expand`) and
+/// `lumel export` packs them; a script that can't be read names none.
+pub fn pieces_spawned(source: &str) -> Vec<(usize, String)> {
+    use super::lexer::Tok;
+    let Ok(tokens) = super::lexer::lex(source) else { return Vec::new() };
+    let piece = |s: &str| s.to_ascii_lowercase().ends_with(".piece");
+    let spawns = tokens.windows(3).filter_map(|w| match (&w[0].tok, &w[1].tok, &w[2].tok) {
+        (Tok::Name(f), Tok::LParen, Tok::Str(path)) if f == "spawn" && piece(path) => {
+            Some((w[0].line as usize, path.clone()))
+        }
+        _ => None,
+    });
+    spawns.collect()
+}
+
 pub fn restart_scene(c: &mut Ctx, _: &[Value]) -> Result<Value, String> {
     c.host.restart_scene().map(|_| Value::Nil)
 }
