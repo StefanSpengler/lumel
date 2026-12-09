@@ -9,7 +9,7 @@ use lumel::camera::{Camera, Viewport};
 use lumel::compare::compare;
 use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
-use lumel::render::{Auto, Curve, Film, Pane, RenderSettings, Renderer, View};
+use lumel::render::{Auto, Curve, Film, Grade, Pane, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
 
 const W: usize = 320;
@@ -35,6 +35,26 @@ fn auto() -> Film {
     Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() }
 }
 
+/// A grade with every step in it.
+fn graded() -> Grade {
+    Grade {
+        slope: [1.05, 1.0, 0.95],
+        offset: [0.0, 0.0, 0.004],
+        power: [1.0, 1.0, 1.1],
+        contrast: 1.25,
+        lift: [0.0, 0.01, 0.02],
+        gamma: [1.0, 1.05, 1.1],
+        gain: [1.1, 1.0, 0.9],
+        shadows: [0.9, 1.0, 1.15],
+        highlights: [1.1, 1.0, 0.9],
+        split_shadows: [0.4, 0.5, 0.6],
+        split_highlights: [0.6, 0.5, 0.4],
+        split_balance: 10.0,
+        saturation: 1.3,
+        ..Grade::default()
+    }
+}
+
 /// The films to compare, each with a name.
 fn films() -> Vec<(&'static str, Film)> {
     vec![
@@ -48,6 +68,8 @@ fn films() -> Vec<(&'static str, Film)> {
         ("auto, half a stop over", Film { exposure: 0.5, ..auto() }),
         // Stored 6 stops down, binned 6 back up (meter.rs's window_stops 0).
         ("auto, a wide range", Film { auto: Auto { min: -16.0, max: 4.0, ..auto().auto }, ..auto() }),
+        ("graded", Film { grade: graded(), ..Film::default() }),
+        ("graded, bright and auto", Film { exposure: 3.0, grade: graded(), ..auto() }),
         // Window -2: the bins move too.
         ("auto, a bright target", Film { auto: Auto { min: -16.0, max: -10.0, target: 1.0, ..auto().auto }, ..auto() }),
     ]

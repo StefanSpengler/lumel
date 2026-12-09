@@ -94,7 +94,9 @@
 //!   see-through objects); `particles/draw.rs`: the CPU's pixels of them
 //! - `film.rs`: Film (exposure, Curve, white balance, tint, Auto), its matrix
 //!   (Kelvin to the locus, Bradford); public
-//! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
+//! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> grade -> curve -> 8-bit sRGB pixel
+//! - `grade.rs`: the colour grade (Grade: CDL, contrast, lift/gamma/gain, tints,
+//!   split toning, saturation) baked into a 33^3 Lut, Luts (kept until a value changes)
 //! - `curves.rs`: the tone curves four colors at once (Neutral, AgX, ACES), their sources
 //! - `bloom.rs`: Bloom: the glow's levels (13-tap down, tent up), level_count, UP; read by `tone`
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
@@ -205,6 +207,7 @@ pub(crate) mod debug;
 pub mod film;
 pub(crate) mod gbuffer;
 pub(crate) mod geometry;
+pub mod grade;
 pub mod half;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
@@ -237,6 +240,7 @@ pub(crate) mod zone_keep;
 
 pub use debug::View;
 pub use film::{Auto, Curve, Film};
+pub use grade::Grade;
 pub use inspect::{Inspection, ObjectReport, PixelReport, ViewLights};
 pub use panes::Pane;
 
@@ -337,6 +341,8 @@ pub struct Renderer {
     motion: gbuffer::Motion,
     /// The glow's levels, reused by every camera and frame (`bloom`).
     bloom: bloom::Bloom,
+    /// The grades' tables, baked again only when a value changes (`grade`).
+    grades: grade::Luts,
 }
 
 impl Renderer {
@@ -363,6 +369,7 @@ impl Renderer {
             rows: Vec::new(),
             motion: gbuffer::Motion::default(),
             bloom: bloom::Bloom::default(),
+            grades: grade::Luts::default(),
         }
     }
 
@@ -447,6 +454,8 @@ pub(crate) struct Work<'a> {
     before: Option<(std::sync::Arc<gbuffer::Before>, Mat4)>,
     /// The glow's levels (`bloom`).
     bloom: &'a mut bloom::Bloom,
+    /// The grades' tables (`grade`).
+    grades: &'a mut grade::Luts,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -461,7 +470,8 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom } = work;
+    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom, grades } =
+        work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -563,9 +573,10 @@ fn draw_view(
         // 5. Tone map: light to display colors (a debug view's colors as they are).
         if view == View::Lit {
             *meter = meter::meter(&camera.film, *meter, time, &frame.hdr, width, threads);
-            let look = tone::Look::new(&camera.film, meter.map(|m| m.ev));
-            // Bloom 0 (or below) skips the glow entirely: the same pixels and time as without it.
             let film = &camera.film;
+            // No grade: no table and no work.
+            let look = tone::Look { grade: grades.get(&film.grade), ..tone::Look::new(film, meter.map(|m| m.ev)) };
+            // Bloom 0 (or below) skips the glow entirely: the same pixels and time as without it.
             let glow = (film.bloom > 0.0).then(|| {
                 bloom.build(&frame.hdr, (width, height), film.bloom_radius, threads);
                 (&*bloom, film.bloom.min(1.0))

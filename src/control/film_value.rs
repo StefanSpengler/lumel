@@ -1,5 +1,5 @@
 //! A camera's film properties: exposure, tone curve, white balance, auto
-//! exposure and bloom ([`crate::render::Film`]), as [`FilmValue`]s inside
+//! exposure, bloom and the colour grade ([`crate::render::Film`]), as [`FilmValue`]s inside
 //! [`CameraValue::Film`]. This is the one list of them: a camera block's
 //! lines (`exposure 1.5`), `set camera` and `add camera` with their blends,
 //! a track's camera keys, `expect camera`, scripts' commands, `check` and
@@ -32,6 +32,22 @@ pub enum FilmValue {
     MeterTarget,
     Bloom,
     BloomRadius,
+    CdlSlope,
+    CdlOffset,
+    CdlPower,
+    Contrast,
+    Lift,
+    Gamma,
+    Gain,
+    ShadowsTint,
+    MidtonesTint,
+    HighlightsTint,
+    ShadowsEnd,
+    HighlightsStart,
+    SplitShadows,
+    SplitHighlights,
+    SplitBalance,
+    Saturation,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -47,7 +63,12 @@ const fn n(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 1, lo, hi }
 }
 
-const INFO: [Info; 12] = [
+/// Red, green and blue.
+const fn n3(lo: f32, hi: f32) -> Shape {
+    Shape::Numbers { count: 3, lo, hi }
+}
+
+const INFO: [Info; 28] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -140,10 +161,124 @@ const INFO: [Info; 12] = [
                   it out to a tenth of the picture",
         example: "bloom-radius 0.9",
     },
+    // The colour grade (`render::grade`): all at their defaults, no grade and no work.
+    Info {
+        name: "cdl-slope",
+        shape: n3(0.0, 4.0),
+        form: "cdl-slope R G B",
+        meaning: "ASC CDL slope: light times this per channel, first step of the grade, 0 to 4 (default 1 1 1)",
+        example: "cdl-slope 1.05 1 0.95",
+    },
+    Info {
+        name: "cdl-offset",
+        shape: n3(-1.0, 1.0),
+        form: "cdl-offset R G B",
+        meaning: "ASC CDL offset: added per channel after the slope, -1 to 1 (default 0 0 0)",
+        example: "cdl-offset 0 0 0.005",
+    },
+    Info {
+        name: "cdl-power",
+        shape: n3(0.1, 4.0),
+        form: "cdl-power R G B",
+        meaning: "ASC CDL power: per channel after the offset, 0.1 to 4 (default 1 1 1)",
+        example: "cdl-power 1 1 1.1",
+    },
+    Info {
+        name: "contrast",
+        shape: n(0.0, 2.0),
+        form: "contrast N",
+        meaning: "spreads light away from mid gray (0.18) in stops, 0 to 2 (default 1: none; 0 flat gray)",
+        example: "contrast 1.2",
+    },
+    Info {
+        name: "lift",
+        shape: n3(-1.0, 1.0),
+        form: "lift R G B",
+        meaning: "raises (or lowers) the blacks per channel, leaving white where it is, -1 to 1 (default 0 0 0)",
+        example: "lift 0 0 0.02",
+    },
+    Info {
+        name: "gamma",
+        shape: n3(0.1, 4.0),
+        form: "gamma R G B",
+        meaning: "bends the middle per channel, above 1 brighter, 0.1 to 4 (default 1 1 1)",
+        example: "gamma 1 1 1.1",
+    },
+    Info {
+        name: "gain",
+        shape: n3(0.0, 4.0),
+        form: "gain R G B",
+        meaning: "light times this per channel after the lift, 0 to 4 (default 1 1 1)",
+        example: "gain 1.1 1 0.9",
+    },
+    Info {
+        name: "shadows-tint",
+        shape: n3(0.0, 2.0),
+        form: "shadows-tint R G B",
+        meaning: "times this per channel in the shadows (fading out by shadows-end), 0 to 2 (default 1 1 1)",
+        example: "shadows-tint 0.95 1 1.1",
+    },
+    Info {
+        name: "midtones-tint",
+        shape: n3(0.0, 2.0),
+        form: "midtones-tint R G B",
+        meaning: "times this per channel between the shadows and the highlights, 0 to 2 (default 1 1 1)",
+        example: "midtones-tint 1.02 1 0.98",
+    },
+    Info {
+        name: "highlights-tint",
+        shape: n3(0.0, 2.0),
+        form: "highlights-tint R G B",
+        meaning: "times this per channel in the highlights (from highlights-start to 1), 0 to 2 (default 1 1 1)",
+        example: "highlights-tint 1.1 1 0.9",
+    },
+    Info {
+        name: "shadows-end",
+        shape: n(0.0, 1.0),
+        form: "shadows-end N",
+        meaning: "the luminance where shadows-tint has faded out, 0 to 1 (default 0.3)",
+        example: "shadows-end 0.2",
+    },
+    Info {
+        name: "highlights-start",
+        shape: n(0.0, 1.0),
+        form: "highlights-start N",
+        meaning: "the luminance where highlights-tint starts fading in (fully in at 1), 0 to 1 (default 0.55)",
+        example: "highlights-start 0.6",
+    },
+    Info {
+        name: "split-shadows",
+        shape: n3(0.0, 1.0),
+        form: "split-shadows R G B",
+        meaning: "split toning: a colour soft-lit into the shadows, 0 to 1 (default 0.5 0.5 0.5: none)",
+        example: "split-shadows 0.4 0.5 0.6",
+    },
+    Info {
+        name: "split-highlights",
+        shape: n3(0.0, 1.0),
+        form: "split-highlights R G B",
+        meaning: "split toning: a colour soft-lit into the highlights, 0 to 1 (default 0.5 0.5 0.5: none)",
+        example: "split-highlights 0.6 0.5 0.4",
+    },
+    Info {
+        name: "split-balance",
+        shape: n(-100.0, 100.0),
+        form: "split-balance N",
+        meaning: "where split toning's shadows end and highlights begin, -100 to 100 (default 0; above 0 more \
+                  shadows)",
+        example: "split-balance 20",
+    },
+    Info {
+        name: "saturation",
+        shape: n(0.0, 2.0),
+        form: "saturation N",
+        meaning: "colour away from (above 1) or towards gray, last step of the grade, 0 to 2 (default 1)",
+        example: "saturation 1.15",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 12] = [
+    pub const ALL: [FilmValue; 28] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -156,6 +291,22 @@ impl FilmValue {
         FilmValue::MeterTarget,
         FilmValue::Bloom,
         FilmValue::BloomRadius,
+        FilmValue::CdlSlope,
+        FilmValue::CdlOffset,
+        FilmValue::CdlPower,
+        FilmValue::Contrast,
+        FilmValue::Lift,
+        FilmValue::Gamma,
+        FilmValue::Gain,
+        FilmValue::ShadowsTint,
+        FilmValue::MidtonesTint,
+        FilmValue::HighlightsTint,
+        FilmValue::ShadowsEnd,
+        FilmValue::HighlightsStart,
+        FilmValue::SplitShadows,
+        FilmValue::SplitHighlights,
+        FilmValue::SplitBalance,
+        FilmValue::Saturation,
     ];
 
     fn info(self) -> &'static Info {
@@ -188,9 +339,27 @@ impl FilmValue {
     /// Its value in `film`, in file units.
     pub fn get(self, film: &Film) -> Value {
         let a = &film.auto;
+        let g = &film.grade;
         let num = |v: f32| Value::numbers(&[v]);
+        let rgb = |v: [f32; 3]| Value::numbers(&v);
         use FilmValue::*;
         match self {
+            CdlSlope => rgb(g.slope),
+            CdlOffset => rgb(g.offset),
+            CdlPower => rgb(g.power),
+            Contrast => num(g.contrast),
+            Lift => rgb(g.lift),
+            Gamma => rgb(g.gamma),
+            Gain => rgb(g.gain),
+            ShadowsTint => rgb(g.shadows),
+            MidtonesTint => rgb(g.midtones),
+            HighlightsTint => rgb(g.highlights),
+            ShadowsEnd => num(g.shadows_end),
+            HighlightsStart => num(g.highlights_start),
+            SplitShadows => rgb(g.split_shadows),
+            SplitHighlights => rgb(g.split_highlights),
+            SplitBalance => num(g.split_balance),
+            Saturation => num(g.saturation),
             Exposure => num(film.exposure),
             Tonemap => Value::Name(film.curve.name().into()),
             WhiteBalance => num(film.white_balance),
@@ -215,9 +384,26 @@ impl FilmValue {
         match (self, value) {
             (Tonemap, Value::Name(name)) => film.curve = Curve::from_name(name).unwrap_or(film.curve),
             (AutoExposure, Value::Switch(on)) => a.on = *on,
-            (_, Value::Numbers(v)) => {
-                let v = v[0];
+            (_, Value::Numbers(n)) => {
+                let (v, rgb) = (n[0], [n[0], n[1], n[2]]);
+                let g = &mut film.grade;
                 match self {
+                    CdlSlope => g.slope = rgb,
+                    CdlOffset => g.offset = rgb,
+                    CdlPower => g.power = rgb,
+                    Contrast => g.contrast = v,
+                    Lift => g.lift = rgb,
+                    Gamma => g.gamma = rgb,
+                    Gain => g.gain = rgb,
+                    ShadowsTint => g.shadows = rgb,
+                    MidtonesTint => g.midtones = rgb,
+                    HighlightsTint => g.highlights = rgb,
+                    ShadowsEnd => g.shadows_end = v,
+                    HighlightsStart => g.highlights_start = v,
+                    SplitShadows => g.split_shadows = rgb,
+                    SplitHighlights => g.split_highlights = rgb,
+                    SplitBalance => g.split_balance = v,
+                    Saturation => g.saturation = v,
                     Exposure => film.exposure = v,
                     WhiteBalance => film.white_balance = v,
                     Tint => film.tint = v,
@@ -279,6 +465,22 @@ mod tests {
             Value::numbers(&[0.18]),
             Value::numbers(&[0.04]),
             Value::numbers(&[0.75]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[0.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[1.0]),
+            Value::numbers(&[0.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[1.0; 3]),
+            Value::numbers(&[0.3]),
+            Value::numbers(&[0.55]),
+            Value::numbers(&[0.5; 3]),
+            Value::numbers(&[0.5; 3]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[1.0]),
         ];
         assert_eq!(got, want);
     }

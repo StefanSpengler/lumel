@@ -280,7 +280,7 @@ pub const MAX_TIMER: f32 = 3600.0;
 pub const MAX_SECONDS: f32 = 600.0;
 
 impl CameraValue {
-    pub const ALL: [CameraValue; 34] = [
+    pub const ALL: [CameraValue; 50] = [
         CameraValue::Fov,
         CameraValue::Distance,
         CameraValue::Offset,
@@ -315,6 +315,22 @@ impl CameraValue {
         CameraValue::Film(FilmValue::MeterTarget),
         CameraValue::Film(FilmValue::Bloom),
         CameraValue::Film(FilmValue::BloomRadius),
+        CameraValue::Film(FilmValue::CdlSlope),
+        CameraValue::Film(FilmValue::CdlOffset),
+        CameraValue::Film(FilmValue::CdlPower),
+        CameraValue::Film(FilmValue::Contrast),
+        CameraValue::Film(FilmValue::Lift),
+        CameraValue::Film(FilmValue::Gamma),
+        CameraValue::Film(FilmValue::Gain),
+        CameraValue::Film(FilmValue::ShadowsTint),
+        CameraValue::Film(FilmValue::MidtonesTint),
+        CameraValue::Film(FilmValue::HighlightsTint),
+        CameraValue::Film(FilmValue::ShadowsEnd),
+        CameraValue::Film(FilmValue::HighlightsStart),
+        CameraValue::Film(FilmValue::SplitShadows),
+        CameraValue::Film(FilmValue::SplitHighlights),
+        CameraValue::Film(FilmValue::SplitBalance),
+        CameraValue::Film(FilmValue::Saturation),
     ];
 
     pub fn name(self) -> &'static str {

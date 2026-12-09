@@ -1,6 +1,6 @@
 //! How a camera's picture turns light into colors ([`Film`]): exposure in
-//! stops, the tone curve, white balance (Kelvin and tint) and opt-in auto
-//! exposure. The tone map pass (`tone`) reads it; scene files set it on a
+//! stops, the tone curve, white balance (Kelvin and tint), opt-in auto
+//! exposure, bloom and the colour grade (`grade`). The tone map pass (`tone`) reads it; scene files set it on a
 //! camera (`control::film_value` is the one list of its lines).
 //!
 //! Exposure and white balance fold into one 3x3 matrix, worked out once a
@@ -68,7 +68,9 @@ impl Default for Auto {
     }
 }
 
-/// A camera's exposure, tone curve, white balance and bloom.
+use super::grade::Grade;
+
+/// A camera's exposure, tone curve, white balance, bloom and colour grade.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Film {
     /// Stops: light times 2^exposure before the curve (with auto exposure, on top of it).
@@ -83,6 +85,8 @@ pub struct Film {
     pub bloom: f32,
     /// How far the glow reaches, 0 to 1: the share each level hands to the wider one below it.
     pub bloom_radius: f32,
+    /// The colour grade between the matrix and the curve (`grade`); the default is none.
+    pub grade: Grade,
 }
 
 /// White balance that changes nothing.
@@ -98,6 +102,7 @@ impl Default for Film {
             auto: Auto::default(),
             bloom: 0.04,
             bloom_radius: 0.75,
+            grade: Grade::default(),
         }
     }
 }

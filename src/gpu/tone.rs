@@ -1,21 +1,26 @@
 //! The tone map pass and auto exposure on the card, as `render::tone` and
 //! `render::meter` do them on the CPU. The scene pass leaves light in the
 //! RGBA16F target; per view, with auto exposure on, `cs_meter` counts its
-//! pixels into 64 whole-number bins (u0) and `cs_adapt`, on one thread,
+//! pixels into 128 whole-number bins (u0) and `cs_adapt`, on one thread,
 //! turns the bins into the view's ev for this frame and keeps it in
 //! `exposure_state` (u1, read as t25); then `ps_tone` writes the 8-bit picture
 //! FXAA reads. The ev stays on the card; the CPU only says how many world
 //! steps passed since the view's last frame (or to snap), with the same
-//! rules (`meter::steps_since`), and the step factors. No allocation per frame.
+//! rules (`meter::steps_since`), and the step factors. A grade's table is
+//! baked on the CPU (`render::grade`, the same numbers) and uploaded once
+//! per grade (t35). No allocation per frame unless a grade changes.
 
 use super::constants::bytes_of;
 use super::pipeline::{bytecode, constant_buffer};
 use crate::render::film::{Film, IDENTITY};
+use crate::render::grade::{self, Grade, Lut};
 use crate::render::meter::{self, Meter, BINS};
 use crate::sys::d3d11::*;
 
 /// `exposure_state`'s texture slot and the Tone constants' slot.
 pub const STATE_SLOT: u32 = 25;
+/// The grade's table (`grade_nodes`).
+pub const GRADE_SLOT: u32 = 35;
 pub const CONSTANTS_SLOT: u32 = 3;
 /// Views with an ev of their own (later panes have no auto exposure, as on the CPU).
 pub const MAX_METERS: usize = meter::METERED_PANES;
@@ -40,7 +45,9 @@ pub struct ToneConstants {
     bloom: f32,
     shift: i32,
     glow_size: [u32; 2],
-    pad2: [f32; 2],
+    /// 1: the grade's table (t35) is read.
+    grade: u32,
+    pad2: f32,
 }
 
 impl ToneConstants {
@@ -65,7 +72,8 @@ impl ToneConstants {
             bloom: if glow.is_some() { film.bloom.min(1.0) } else { 0.0 },
             shift: meter::window_stops(film) - film.pre_stops(),
             glow_size: glow.map_or([0, 0], |(w, h)| [w, h]),
-            pad2: [0.0; 2],
+            grade: !film.grade.is_none() as u32,
+            pad2: 0.0,
         }
     }
 }
@@ -80,6 +88,10 @@ pub struct GpuTone {
     state_view: ShaderView,
     /// The world step of each view's last frame with auto exposure on.
     last: [Option<i64>; MAX_METERS],
+    /// Uploaded grade tables, the last used at the end ([`grade::KEEP`] of them).
+    grades: Vec<(Grade, Buffer, ShaderView)>,
+    /// Tables uploaded so far.
+    pub grade_uploads: usize,
 }
 
 impl GpuTone {
@@ -114,16 +126,56 @@ impl GpuTone {
             state: device.unordered_view(&state.0, &typed(FORMAT_R32_FLOAT, MAX_METERS))?,
             state_view: device.shader_view(&state.0, Some(&state_desc))?,
             last: [None; MAX_METERS],
+            grades: Vec::new(),
+            grade_uploads: 0,
         })
+    }
+
+    /// The view of `grade`'s table on the card, baked and uploaded only if
+    /// it isn't kept already; `None` for no grade.
+    fn grade_view(&mut self, device: &Device, grade: &Grade) -> Result<Option<&ShaderView>, String> {
+        if grade.is_none() {
+            return Ok(None);
+        }
+        let kept = match self.grades.iter().position(|g| g.0 == *grade) {
+            Some(i) => self.grades.remove(i),
+            None => {
+                let lut = Lut::bake(grade);
+                let data: Vec<u8> =
+                    lut.nodes.iter().flat_map(|n| [n[0], n[1], n[2], 0.0]).flat_map(f32::to_ne_bytes).collect();
+                let desc = BufferDesc {
+                    byte_width: data.len() as u32,
+                    usage: USAGE_IMMUTABLE,
+                    bind_flags: BIND_SHADER_RESOURCE,
+                    ..Default::default()
+                };
+                let buffer = device.buffer(&desc, Some(&data))?;
+                let view_desc = ShaderViewDesc {
+                    format: FORMAT_R32G32B32A32_FLOAT,
+                    view_dimension: SRV_DIMENSION_BUFFER,
+                    union: [0, lut.nodes.len() as u32, 0, 0],
+                };
+                let view = device.shader_view(&buffer.0, Some(&view_desc))?;
+                self.grade_uploads += 1;
+                (*grade, buffer, view)
+            }
+        };
+        self.grades.push(kept);
+        if self.grades.len() > grade::KEEP {
+            self.grades.remove(0);
+        }
+        Ok(self.grades.last().map(|g| &g.2))
     }
 
     /// Fills the Tone constants for view `pane` at `time` and, with auto
     /// exposure on, meters `light` inside the view (its size and corner are
     /// in the frame constants, `frame`) and adapts its ev. Then binds what
-    /// `ps_tone` reads but the glow (`glow`: its size, if bloom is drawn);
-    /// the caller draws the screen-sized triangle with it.
+    /// `ps_tone` reads but the glow (`glow`: its size, if bloom is drawn),
+    /// the grade's table among them (uploaded with `device` when new); the
+    /// caller draws the screen-sized triangle with it.
     pub fn prepare(
         &mut self,
+        device: &Device,
         ctx: &Context,
         (frame, light): (&Buffer, &ShaderView),
         (film, pane, time): (&Film, usize, f32),
@@ -139,6 +191,8 @@ impl GpuTone {
             *last = film.auto.on.then(|| meter::step_of(time));
         }
         ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps, glow)))?;
+        let grade = self.grade_view(device, &film.grade)?;
+        ctx.ps_shader_views(GRADE_SLOT, &[grade]);
         if film.auto.on {
             ctx.clear_unordered(&self.bins, 0);
             ctx.cs_constant_buffers(0, &[frame]);

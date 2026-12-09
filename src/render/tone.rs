@@ -8,27 +8,31 @@
 use super::bloom::{Bloom, GlowRow};
 use super::curves::{aces4, agx4, neutral4};
 use super::film::{Curve, Film, Matrix};
+use super::grade::Lut;
 use super::half;
 use super::lanes::{Vec3x4, F4};
 use super::parallel::{self, rows_per_band};
 use super::target::row_chunks;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const LUT_SIZE: usize = 4096;
 
 /// What the tone pass does to one view: the matrix (if any), auto
-/// exposure's scale 2^ev (1 when off) and the curve.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// exposure's scale 2^ev (1 when off), the grade's table (if any) and the curve.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub matrix: Option<Matrix>,
     pub scale: f32,
+    pub grade: Option<Arc<Lut>>,
     pub curve: Curve,
 }
 
 impl Look {
-    /// `film`'s look on its pre-exposed light, with auto exposure's `ev` if it is on.
+    /// `film`'s look on its pre-exposed light, with auto exposure's `ev` if
+    /// it is on, without its grade (the renderer puts in the table: [`Luts`](super::grade::Luts)).
     pub fn new(film: &Film, ev: Option<f32>) -> Look {
-        Look { matrix: film.matrix_after(film.pre_stops()), scale: ev.map_or(1.0, f32::exp2), curve: film.curve }
+        let matrix = film.matrix_after(film.pre_stops());
+        Look { matrix, scale: ev.map_or(1.0, f32::exp2), grade: None, curve: film.curve }
     }
 }
 
@@ -97,6 +101,14 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
         None => c,
     };
     let c = if look.scale == 1.0 { c } else { c * F4::splat(look.scale) };
+    let c = match &look.grade {
+        Some(lut) => {
+            let (x, y, z) = (c.x.to_array(), c.y.to_array(), c.z.to_array());
+            let g: [[f32; 3]; 4] = std::array::from_fn(|i| lut.read([x[i], y[i], z[i]]));
+            Vec3x4 { x: F4::new(g.map(|g| g[0])), y: F4::new(g.map(|g| g[1])), z: F4::new(g.map(|g| g[2])) }
+        }
+        None => c,
+    };
     let c = match look.curve {
         Curve::Neutral => neutral4(c),
         Curve::Agx => agx4(c),
@@ -247,7 +259,7 @@ mod tests {
             for curve in Curve::ALL {
                 let film = Film { exposure, curve, white_balance: 5200.0, ..Film::default() };
                 assert_ne!(film.pre_stops(), 0, "{exposure}: some pre-exposure");
-                let whole = Look { matrix: film.matrix(), scale: 1.0, curve };
+                let whole = Look { matrix: film.matrix(), scale: 1.0, grade: None, curve };
                 for &c in &colors {
                     let stored = gather(&[half::pack4(Vec3x4::splat(c * film.pre_scale()))[0]; 4]);
                     let plain = gather(&[half::pack4(Vec3x4::splat(c))[0]; 4]);

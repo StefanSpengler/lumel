@@ -1254,7 +1254,7 @@ cbuffer Tone : register(b3) {
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
     float ev_min;          float ev_max;     float step_up;     float step_down;
     float log_target;      int meter_window; float tone_bloom;  int meter_shift;  // meter.rs's window_stops, and it less Film::pre_stops
-    uint2 glow_size;       float2 tone_pad2;  // tone_bloom above 0: the glow (t34) of this size is mixed in
+    uint2 glow_size;       uint tone_grade;  float tone_pad2;  // tone_bloom above 0: the glow (t34) of this size is mixed in; tone_grade 1: the grade's table (t35)
 };
 
 Buffer<float> exposure_state : register(t25);
@@ -1397,6 +1397,54 @@ float4 ps_bloom_up(float4 pos : SV_Position) : SV_Target {
     return float4(bloom_read(bloom_source, int2(bloom_size), int2(pos.xy)), bloom_radius);
 }
 
+// ---- grade.rs: the colour grade's table, read as Lut::read does: the same
+// bits for the axis (shape: exponent and mantissa of light + 2^-12), the
+// same eight nodes and lerps in the same order.
+
+Buffer<float4> grade_nodes : register(t35);
+static const int GRADE_SIZE = 33;
+static const float GRADE_LO = -12.0;
+static const float GRADE_HI = 4.0;
+static const float GRADE_TOE = 1.0 / 4096.0;
+
+float grade_shape(float v) {
+    precise float s = (float)asuint(max(v, 0.0) + GRADE_TOE) * (1.0 / 8388608.0) - 127.0;
+    return s;
+}
+
+float grade_unshape(float s) {
+    precise float x = asfloat((uint)((s + 127.0) * 8388608.0)) - GRADE_TOE;
+    return x;
+}
+
+float3 grade_node(int3 i) {
+    return grade_nodes.Load((i.z * GRADE_SIZE + i.y) * GRADE_SIZE + i.x).rgb;
+}
+
+float3 grade_lerp(float3 a, float3 b, float t) {
+    precise float3 s = a + (b - a) * t;
+    return s;
+}
+
+float3 grade_read(float3 c) {
+    // Past the top: read scaled down to it, scaled back up after.
+    float m = max(max(c.r, c.g), c.b);
+    float top = grade_unshape(GRADE_HI);
+    precise float k = m > top ? m / top : 1.0;
+    precise float3 v = k > 1.0 ? c / k : c;
+    precise float3 u = clamp((float3(grade_shape(v.r), grade_shape(v.g), grade_shape(v.b)) - GRADE_LO) * 2.0,
+                             0.0, (float)(GRADE_SIZE - 1));
+    int3 i = min((int3)u, GRADE_SIZE - 2);
+    precise float3 f = u - (float3)i;
+    float3 c00 = grade_lerp(grade_node(i), grade_node(i + int3(1, 0, 0)), f.x);
+    float3 c10 = grade_lerp(grade_node(i + int3(0, 1, 0)), grade_node(i + int3(1, 1, 0)), f.x);
+    float3 c01 = grade_lerp(grade_node(i + int3(0, 0, 1)), grade_node(i + int3(1, 0, 1)), f.x);
+    float3 c11 = grade_lerp(grade_node(i + int3(0, 1, 1)), grade_node(i + int3(1, 1, 1)), f.x);
+    float3 s = grade_lerp(grade_lerp(c00, c10, f.y), grade_lerp(c01, c11, f.y), f.z);
+    precise float3 o = max(s, 0.0) * k;
+    return o;
+}
+
 float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     precise float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
     [branch] if (tone_bloom > 0.0) {
@@ -1410,6 +1458,9 @@ float4 ps_tone(float4 pos : SV_Position) : SV_Target {
         c.r * tone_row2.x + c.g * tone_row2.y + c.b * tone_row2.z);
     if (auto_on != 0) {
         m *= exp2(exposure_state[meter_slot]);
+    }
+    [branch] if (tone_grade != 0) {
+        m = grade_read(m);
     }
     // Branches, not ?: (which works out every side): the curve is the same for the whole pass.
     float3 a;

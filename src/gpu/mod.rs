@@ -885,7 +885,8 @@ impl GpuRenderer {
         };
         ctx.render_targets(&[&targets.color_target], None);
         let frame_and_light = (&self.pipe.frame, &targets.light_view);
-        let shader = self.tone.prepare(ctx, frame_and_light, (film, index, time), (w, h), glow.map(|g| g.1))?;
+        let shader =
+            self.tone.prepare(&self.device, ctx, frame_and_light, (film, index, time), (w, h), glow.map(|g| g.1))?;
         ctx.viewport_at(x, y, w, h);
         ctx.ps_shader_views(1, &[Some(&targets.light_view)]);
         ctx.ps_shader_views(bloom::GLOW_SLOT, &[glow.map(|g| g.0)]);
@@ -894,6 +895,7 @@ impl GpuRenderer {
         ctx.ps_shader_views(1, &[None]);
         ctx.ps_shader_views(bloom::GLOW_SLOT, &[None]);
         ctx.ps_shader_views(tone::STATE_SLOT, &[None]);
+        ctx.ps_shader_views(tone::GRADE_SLOT, &[None]);
         Ok(())
     }
 
