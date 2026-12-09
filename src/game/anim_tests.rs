@@ -148,3 +148,23 @@ fn copies_play_their_own_clips_and_reuse_the_meshes_of_the_gone() {
     assert!(game.things().any(|(_, t)| t.name == "walker #5"), "a fifth copy came");
     assert_eq!(game.scene().meshes().len(), meshes, "every copy reused the meshes of the one before");
 }
+
+#[test]
+fn attached_again_to_a_bone_of_the_same_parent_it_rides_the_bone() {
+    // The rod hangs from the still hero (a parent line), then from its hand.
+    let lines = format!("{FIGURE}object rod\n  parent hero\n  shape box\n  size 0.05 0.5 0.05\n  solid off\n");
+    let mut game = world_in("reattach-bone", &lines, &[]);
+    let (hero, rod) = (game.find("hero").unwrap(), game.find("rod").unwrap());
+    let hand = |game: &Game| game.bone_at(hero, "hand.r").unwrap();
+    let rod_at = |game: &Game| game.get(rod).unwrap().object.as_ref().unwrap().position;
+    let h = hand(&game);
+    use crate::control::command::{ObjectValue, Value};
+    game.set_property(rod, ObjectValue::At, Value::numbers(&[h.x, h.y, h.z]), 0.0, Ease::Linear).unwrap();
+    steps(&mut game, 2);
+    assert!((rod_at(&game) - hand(&game)).length() < 1e-4, "at the hand, on the hero");
+    game.attach_to(rod, hero, Some("hand.R")).unwrap();
+    game.set_clip(hero, "wave", ClipValue::Weight, 1.0, 0.5, Ease::InOut).unwrap();
+    steps(&mut game, 31);
+    assert!(hand(&game).y > 1.5, "the hand is up: {:?}", hand(&game));
+    assert!((rod_at(&game) - hand(&game)).length() < 1e-4, "rod {:?} hand {:?}", rod_at(&game), hand(&game));
+}

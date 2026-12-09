@@ -55,6 +55,8 @@ pub struct Link {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LinkState {
     parent: u32,
+    /// The parent's bone it rides, if any.
+    bone: Option<u16>,
     /// Its place changes with time: the parent spins or slides (a mover, a
     /// physics body, a walker), it rides a bone, or it spins itself.
     moves: bool,
@@ -197,6 +199,7 @@ impl Game {
                 o.slide = None;
             }
             thing.link = Some(Box::new(frame.link(parent, &Pose::of(thing, time))));
+            self.shift(child.index);
         }
         self.order_links();
         self.sync_lights();
@@ -264,6 +267,7 @@ impl Game {
         }
         let link = Link { bone, ..parent_pose.link(parent, &Pose::of(thing, time)) };
         thing.link = Some(Box::new(link));
+        self.shift(child.index); // a new link: placed at the next step, whatever it hung from before
         self.order_links();
         self.refresh(child.index);
         self.sync_lights(); // a light without a shape now rides its parent
@@ -291,6 +295,7 @@ impl Game {
         let thing = self.get_mut(child).expect("linked above");
         let link = Link { bone, ..p.link(parent, &Pose::of(thing, time)) };
         thing.link = Some(Box::new(link));
+        self.shift(child.index);
     }
 
     /// Every attached slot, parents before children (then by slot).
@@ -308,18 +313,19 @@ impl Game {
             }
         }
         linked.sort_unstable();
-        // Each keeps what it knew if it hangs where it did; one new here is
-        // placed by every frame and step until a step has placed it once.
+        // Each keeps what it knew if it hangs where it did (same parent, same
+        // bone); one new here is placed by every frame and step until a step
+        // has placed it once. A link made again in place is shifted where it
+        // is made (attach, link_all), so it is placed at the next step either way.
         let before: std::collections::HashMap<u32, LinkState> =
             self.rules.linked.iter().copied().zip(self.rules.link_state.iter().copied()).collect();
         let mut state = Vec::with_capacity(linked.len());
         for &(_, slot) in &linked {
-            let parent = self.slots[slot as usize].thing.as_ref().and_then(|t| t.link.as_ref()).expect("linked").parent;
-            match before.get(&slot).filter(|s| s.parent == parent.index) {
+            let link = self.slots[slot as usize].thing.as_ref().and_then(|t| t.link.as_deref()).expect("linked");
+            let (parent, bone) = (link.parent.index, link.bone);
+            match before.get(&slot).filter(|s| s.parent == parent && s.bone == bone) {
                 Some(&s) => state.push(s),
-                None => {
-                    state.push(LinkState { parent: parent.index, moves: true, drawn_moved: false });
-                }
+                None => state.push(LinkState { parent, bone, moves: true, drawn_moved: false }),
             }
         }
         self.rules.linked = linked.into_iter().map(|(_, slot)| slot).collect();
