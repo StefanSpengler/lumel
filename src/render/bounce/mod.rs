@@ -84,6 +84,18 @@ pub struct Probes {
     pub traced: usize,
 }
 
+/// The lamps of `scene` at `time`, each marked as casting shadows (`shadow`
+/// `Some`) when its light does: bounce light's rays test those for
+/// shadow, as the lamp's own light is shadowed.
+pub fn placed_lamps(scene: &Scene, time: f32) -> Vec<lights::Lamp> {
+    let mut lamps = Vec::new();
+    lights::place(scene, time, &mut lamps);
+    for l in &mut lamps {
+        l.shadow = scene.lights[l.index as usize].shadows.then_some(0);
+    }
+    lamps
+}
+
 /// The box around every object that takes part (`takes_part`), at `time`.
 fn bounds(scene: &Scene, time: f32) -> Option<(Vec3, Vec3)> {
     let mut b: Option<(Vec3, Vec3)> = None;
@@ -171,8 +183,7 @@ impl Probes {
         }
         let threads = threads.max(1);
         self.world.update(scene, time, threads);
-        let mut lamps = Vec::new();
-        lights::place(scene, time, &mut lamps);
+        let lamps = placed_lamps(scene, time);
         let layout = self.volume.as_ref().expect("a plan with work has a volume").layout;
         let count = layout.count();
         match plan {
