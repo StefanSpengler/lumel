@@ -42,6 +42,13 @@ impl GameSound {
 
     /// Starts `cue` (as `voice`), logging its name.
     fn start(&mut self, cue: CueId, voice: VoiceId, volume: f32, position: Option<Vec3>) {
+        self.note_start(cue);
+        self.push(Event::Play(Play { volume, position, ..Play::new(voice, Source::Cue(cue)) }));
+    }
+
+    /// Logs that `cue` started this step (`started`, `starts`, `last_start`):
+    /// every start, the scene's and scripts', goes through here.
+    pub(super) fn note_start(&mut self, cue: CueId) {
         let name = self.cue_name(cue).unwrap_or("?").to_string();
         let step = self.step;
         self.started.retain(|&(s, _)| s + 1 >= step);
@@ -51,7 +58,6 @@ impl GameSound {
         }
         self.starts += 1;
         self.started.push((step, name));
-        self.push(Event::Play(Play { volume, position, ..Play::new(voice, Source::Cue(cue)) }));
     }
 
     /// The object called `name`'s touch or emitter cue: its own lines, or

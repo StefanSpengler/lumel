@@ -107,8 +107,7 @@ impl GameSound {
             _ => None,
         };
         let first = if s.fade > 0 { 0.0 } else { s.volume };
-        let name = self.cue_name(cue).unwrap_or("?").to_string();
-        self.started.push((self.step, name));
+        self.note_start(cue);
         let play = Play {
             volume: first,
             pitch: s.pitch,
