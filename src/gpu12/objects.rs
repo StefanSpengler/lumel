@@ -10,7 +10,6 @@
 
 use super::buffers::{Shape, Typed};
 use super::images::upload_buffer;
-use super::pipelines::{SRV_TABLE, UAV_TABLE};
 use super::usage::Use;
 use super::D3d12Renderer;
 use crate::gpu::objects::{self as rows, Row, ROW};
@@ -159,9 +158,8 @@ impl D3d12Renderer {
 
     /// Sets the compute tables for the current bindings.
     pub(super) fn flush_compute(&mut self) -> Result<(), String> {
-        let (srv, uav) = self.binds.tables(&self.device, &mut self.descriptors)?;
-        self.frames.list.compute_table(SRV_TABLE, srv);
-        self.frames.list.compute_table(UAV_TABLE, uav);
+        let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
+        t.compute(&self.frames.list);
         Ok(())
     }
 

@@ -3,8 +3,9 @@
 //! (shader model 5.0 DXBC from `build.rs`), which name registers b0..b13,
 //! t0..t100, u0..u6 and s0 in space 0, so one layout fits all of them:
 //! b0..b13 as root constant views (an address in the upload ring each, no
-//! descriptor), t0..t100 and u0..u6 as two descriptor tables, s0 a static
-//! sampler (trilinear, wrapping: `gpu::textures`). 30 of the 64 root words.
+//! descriptor), t0..t100 as two descriptor tables (the UI's few registers
+//! apart) and u0..u6 as one, s0 a static sampler (trilinear, wrapping:
+//! `gpu::textures`). 31 of the 64 root words.
 //!
 //! A pipeline state is every fixed setting of a draw: its shaders, vertex
 //! layout, culling, depth test, blending and target formats. Each pass has
@@ -19,6 +20,8 @@ use crate::sys::d3d12::*;
 pub const CONSTANT_BUFFERS: u32 = 14;
 pub const SRV_TABLE: u32 = CONSTANT_BUFFERS;
 pub const UAV_TABLE: u32 = CONSTANT_BUFFERS + 1;
+/// The UI's shader views (`descriptors::UI_SRVS`), a table of their own.
+pub const UI_TABLE: u32 = CONSTANT_BUFFERS + 2;
 /// The root parameter of the sky's constants (b10, `gpu::atmosphere`).
 pub const SKY_ROOT: u32 = 10;
 pub const LIGHT_FORMAT: u32 = d11::FORMAT_R16G16B16A16_FLOAT;
@@ -29,12 +32,13 @@ pub const MASK_FORMAT: u32 = d11::FORMAT_R8_UNORM;
 pub const DEPTH_FORMAT: u32 = d11::FORMAT_D32_FLOAT;
 
 pub fn root_signature(device: &Device) -> Result<RootSignature, String> {
-    let (srv_count, uav_count) = (super::descriptors::SRVS as u32, super::descriptors::UAVS as u32);
-    let srvs = [DescriptorRange { kind: RANGE_SRV, count: srv_count, base_register: 0, space: 0, offset: 0 }];
+    let uav_count = super::descriptors::UAVS as u32;
+    let (srvs, ui) = (super::descriptors::srv_ranges(false), super::descriptors::srv_ranges(true));
     let uavs = [DescriptorRange { kind: RANGE_UAV, count: uav_count, base_register: 0, space: 0, offset: 0 }];
     let mut params: Vec<RootParameter> = (0..CONSTANT_BUFFERS).map(RootParameter::constants).collect();
     params.push(RootParameter::table(&srvs));
     params.push(RootParameter::table(&uavs));
+    params.push(RootParameter::table(&ui));
     let sampler = StaticSampler {
         filter: d11::FILTER_TRILINEAR,
         address_u: d11::ADDRESS_WRAP,

@@ -12,7 +12,7 @@ use super::descriptors::{Binds, Descriptors};
 use super::frames::Frames;
 use super::images::upload_buffer;
 use super::meshes::transition;
-use super::pipelines::{SKY_ROOT, SRV_TABLE, UAV_TABLE};
+use super::pipelines::SKY_ROOT;
 use super::ring::Ring;
 use crate::gpu::atmosphere::{SkyConstants, SLOT};
 use crate::render::aerial::AERIAL;
@@ -142,7 +142,7 @@ impl Sky {
         binds.srv(d, slot + 3, None);
         binds.uav(d, OUT, Some(self.view.2));
         binds.uav(d, AERIAL_OUT, Some(self.aerial.2));
-        let (srv, uav) = binds.tables(device, d)?;
+        let tables = binds.tables(device, d, frames)?;
         let (list, view, aerial) = (&frames.list, &self.view.0, &self.aerial.0);
         list.barriers(&[
             transition(view, READ, STATE_UNORDERED_ACCESS),
@@ -151,8 +151,7 @@ impl Sky {
         let (march_view, march_aerial) = self.march.as_ref().expect("made above");
         list.pipeline(march_view);
         list.compute_constants(SKY_ROOT, at);
-        list.compute_table(SRV_TABLE, srv);
-        list.compute_table(UAV_TABLE, uav);
+        tables.compute(list);
         list.dispatch((VIEW.0 as u32).div_ceil(8), (VIEW.1 as u32).div_ceil(8), 1);
         list.pipeline(march_aerial);
         list.dispatch((AERIAL.0 as u32).div_ceil(8), (AERIAL.1 as u32).div_ceil(8), 1);

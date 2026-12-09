@@ -13,7 +13,7 @@
 
 use super::buffers::{Shape, Typed};
 use super::frame::{PaneInstances, FRAME_B};
-use super::pipelines::{Pso, SRV_TABLE, UAV_TABLE};
+use super::pipelines::Pso;
 use super::usage::{passes, Use};
 use super::D3d12Renderer;
 use crate::gpu::culling::{self, Against, ARGS_BYTES, EARLY};
@@ -167,9 +167,8 @@ impl D3d12Renderer {
         self.states.need(&self.frames.list, &[(depth.0, Use::DepthRead), (id, Use::Storage)]);
         self.binds.srv(&self.descriptors, DEPTH_SLOT as usize, Some(depth.1));
         self.binds.uav(&self.descriptors, LEVELS_SLOT as usize, write);
-        let (srv, uav) = self.binds.tables(&self.device, &mut self.descriptors)?;
-        self.frames.list.compute_table(SRV_TABLE, srv);
-        self.frames.list.compute_table(UAV_TABLE, uav);
+        let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
+        t.compute(&self.frames.list);
         let pso = self.pipes.compute(&self.device, "cs_occl_hiz")?;
         self.frames.list.pipeline(pso);
         for (k, (step, groups)) in steps(targets).enumerate() {

@@ -5,7 +5,7 @@
 //! map (`gpu::tone`), and FXAA or a copy into the output.
 
 use super::frame::{PaneInstances, DRAW_B, FRAME_B, LIGHT_SLOT};
-use super::pipelines::{Pso, SRV_TABLE, UAV_TABLE};
+use super::pipelines::Pso;
 use super::usage::passes;
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
@@ -317,11 +317,10 @@ impl D3d12Renderer {
         self.binds.srv(&self.descriptors, LIGHT_SLOT, Some(light));
         self.binds.uav(&self.descriptors, 0, Some(bins_view));
         self.binds.uav(&self.descriptors, 1, Some(state_write));
-        let (srv, uav) = self.binds.tables(&self.device, &mut self.descriptors)?;
+        let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
         let (meter, adapt) = self.pipes.meter(&self.device)?;
         let list = &self.frames.list;
-        list.compute_table(SRV_TABLE, srv);
-        list.compute_table(UAV_TABLE, uav);
+        t.compute(list);
         list.compute_constants(FRAME_B, frame_at);
         list.compute_constants(TONE_B, tone);
         list.pipeline(meter);

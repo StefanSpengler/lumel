@@ -34,6 +34,32 @@ fn busy() -> ui::Frame {
     frame
 }
 
+/// 1,200 rounded boxes, each its own run of shapes with a label on it at one of
+/// three sizes (so each label switches text atlas): 2,400 runs.
+fn shapes_and_labels() -> ui::Frame {
+    let bytes = std::fs::read("scenes/fonts/SourceSans3-Regular.ttf").unwrap();
+    let font = lumel::font::Font::parse(&bytes).unwrap();
+    let mut frame = ui::Frame::default();
+    for i in 0..1200 {
+        let (x, y) = ((i % 40) * 16, (i / 40) * 12);
+        let r = [x as f32, y as f32, x as f32 + 15.0, y as f32 + 11.0];
+        let a = ui::shape::RoundBox::from_px(r, [3.0; 4]);
+        let paint = ui::shape::Paint::Solid([(i * 5 % 256) as u8, 70, 120, 230]);
+        frame.parts.push(Part::Shapes(vec![ui::shape::Shape::new(
+            ui::shape::ShapeKind::Fill,
+            [x, y, x + 15, y + 11],
+            a,
+            paint,
+        )]));
+        let layout =
+            Arc::new(text::layout(&font, 8.0 + (i % 3) as f32, &format!("{}", i % 10), None, text::Align::Left));
+        let ink = ui::text_adapter::ink(&layout);
+        let t = ui::Text { layout, x: x + 4, y, color: 0xffffff, alpha: 255, ink, clip: None };
+        frame.parts.push(Part::Text(vec![t]));
+    }
+    frame
+}
+
 fn draw(gpu: &mut dyn Card, frame: &ui::Frame) -> Vec<u32> {
     let scene = World::Demo.build(None);
     gpu.render_panes(&scene, &[Pane::full(World::Demo.orbit_camera(1.0))], 1.0).unwrap();
@@ -57,7 +83,7 @@ fn a_thousand_processor_pictures_shown_hold_the_card_steady() {
     // The `--cpu` window: each frame a picture from the processor, shown and presented.
     let Some(mut gpu) = card() else { return };
     let picture: Vec<u32> = (0..W * H).map(|i| (i as u32).wrapping_mul(2_654_435_761) >> 8).collect();
-    let mut show = |gpu: &mut D3d12Renderer| {
+    let show = |gpu: &mut D3d12Renderer| {
         gpu.show_pixels(&picture, W, H).unwrap();
         gpu.present(false).unwrap();
     };
@@ -76,4 +102,23 @@ fn hundreds_of_text_blocks_between_panels_draw_as_on_direct3d_11() {
     let (a, b) = (draw(&mut d11, &frame), draw(&mut d12, &frame));
     let d = lumel::compare::compare(&a, &b, W, 3);
     assert_eq!(d.different, 0, "Direct3D 12 drew the busy UI differently: {d:?}");
+}
+
+#[test]
+fn twelve_hundred_shapes_with_labels_at_three_sizes_draw_as_on_direct3d_11() {
+    // Each run binds other views: past a frame's room for them, Direct3D 12 must still draw.
+    let Some(mut d12) = card() else { return };
+    let mut d11 = GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions::default()).unwrap();
+    let frame = shapes_and_labels();
+    let (a, b) = (draw(&mut d11, &frame), draw(&mut d12, &frame));
+    let d = lumel::compare::compare(&a, &b, W, 3);
+    assert_eq!(d.different, 0, "Direct3D 12 drew the shapes and labels differently: {d:?}");
+    // And again, frame after frame: what a frame bound is free again the next
+    // (the first frame outgrew the views' room and went on in a bigger heap).
+    draw(&mut d12, &frame);
+    let warm = d12.usage();
+    for _ in 0..3 {
+        assert_eq!(draw(&mut d12, &frame), b, "the same frame draws the same");
+    }
+    assert_eq!(d12.usage(), warm, "what the card holds after three more frames");
 }

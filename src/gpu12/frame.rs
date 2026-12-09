@@ -6,7 +6,7 @@
 //! the tone map and post. Each pass first declares what it uses (`usage::passes`).
 
 use super::meshes::{UV_STRIDE, VERTEX_STRIDE};
-use super::pipelines::{Pso, SRV_TABLE, UAV_TABLE};
+use super::pipelines::{Pso, SRV_TABLE, UAV_TABLE, UI_TABLE};
 use super::usage::passes::{self, Target};
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
@@ -141,9 +141,10 @@ impl D3d12Renderer {
 
     /// Sets the descriptor tables for the current bindings.
     pub(super) fn flush(&mut self) -> Result<(), String> {
-        let (srv, uav) = self.binds.tables(&self.device, &mut self.descriptors)?;
-        self.frames.list.graphics_table(SRV_TABLE, srv);
-        self.frames.list.graphics_table(UAV_TABLE, uav);
+        let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
+        self.frames.list.graphics_table(SRV_TABLE, t.srv);
+        self.frames.list.graphics_table(UAV_TABLE, t.uav);
+        self.frames.list.graphics_table(UI_TABLE, t.ui);
         Ok(())
     }
 

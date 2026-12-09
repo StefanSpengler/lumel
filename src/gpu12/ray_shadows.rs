@@ -218,7 +218,7 @@ impl D3d12Renderer {
             19 => self.binds.bound(96),
             _ => cuts.unwrap_or(d.null(super::ray_cutout::SLOT as usize)),
         });
-        let table = self.descriptors.table(&self.device, &views)?;
+        let table = self.descriptors.table(&self.device, &mut self.frames, &views)?;
         let rays = self.rays.as_ref().expect("on");
         let list = &self.frames.list;
         list.compute_root(&rays.root);

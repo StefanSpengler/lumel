@@ -137,7 +137,7 @@ impl D3d12Renderer {
             b.srv(d, SLOT + k, view);
         }
         // The rows' and maps' views were rewritten in place: tables made from them before are stale.
-        b.changed();
+        b.changed_ui();
         self.onto_output([0, 0, w as u32, h as u32]);
         self.flush()?;
         self.ui_pso(Pass::Shapes)?;
