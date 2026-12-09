@@ -2,7 +2,10 @@
 //! each mesh into place (vertex stage), then sets up its triangles (`setup`:
 //! drops the ones off screen, cuts away the part behind the camera, drops
 //! back faces, projects the rest to pixel coordinates). The pixel stage
-//! (`raster`) only reads the finished [`TriangleList`].
+//! (`raster`) only reads the finished [`TriangleList`]. An object whose
+//! mesh box lies wholly beyond one side of the view (`setup::box_outside_view`,
+//! with room for rounding) is left out first: setup would drop each of its
+//! triangles anyway, so the list comes out the same bits.
 //!
 //! With more than one thread, [`TriangleList::add_where`] cuts the draw
 //! order into runs of whole objects of about the same number of triangles,
@@ -25,7 +28,7 @@ use super::gbuffer::Before;
 use super::parallel;
 use super::raster::{DepthTriangle, ScreenTriangle};
 use super::target::Bins;
-use crate::math::{Mat4, Vec3, Vec4};
+use crate::math::{Aabb, Mat4, Vec3, Vec4};
 use crate::mesh::Mesh;
 use crate::scene::{Object, Scene};
 use std::ops::Range;
@@ -50,6 +53,29 @@ struct Setup<'a> {
     depth_only: bool,
     grid: Option<[f32; 2]>,
     before: Option<&'a Before>,
+}
+
+/// Objects a task tests against the view in [`Setup::seen`].
+const SEEN_CHUNK: usize = 1024;
+
+impl Setup<'_> {
+    /// Whether object `index` placed by `model` may make a triangle: a
+    /// mesh wholly off screen makes none, so its vertices are skipped too.
+    /// The sun's grid drops triangles by its own rule (`setup::setup_grid`).
+    fn sees(&self, scene: &Scene, model: &Mat4, index: usize) -> bool {
+        let off = |b: Aabb| setup::box_outside_view(&b, &(self.view_proj * *model));
+        self.grid.is_some() || !scene.mesh_box(scene.objects[index].mesh).is_some_and(off)
+    }
+
+    /// The objects of `picked` that [`Setup::sees`], in the same order, tested on `threads` threads.
+    fn seen(&self, scene: &Scene, models: &[Mat4], picked: Vec<usize>, threads: usize) -> Vec<usize> {
+        let sees = |&i: &usize| self.sees(scene, &models[i], i);
+        if self.grid.is_some() || threads == 1 || picked.len() < 2 * SEEN_CHUNK {
+            return picked.into_iter().filter(sees).collect();
+        }
+        let chunks: Vec<&[usize]> = picked.chunks(SEEN_CHUNK).collect();
+        parallel::run_each(chunks, threads, |c| c.iter().copied().filter(sees).collect::<Vec<_>>()).concat()
+    }
 }
 
 /// One run of the pass's triangles in draw order, made by one task.
@@ -132,7 +158,9 @@ impl TriangleList {
     pub fn add_object(&mut self, scene: &Scene, model: &Mat4, index: usize) {
         let before = self.before.clone();
         let setup = self.setup(before.as_deref());
-        self.parts[self.used - 1].add_object(&setup, scene, model, index);
+        if setup.sees(scene, model, index) {
+            self.parts[self.used - 1].add_object(&setup, scene, model, index);
+        }
     }
 
     /// Adds `mesh` placed by `model`. `object` (an index into `Scene::objects`)
@@ -154,16 +182,19 @@ impl TriangleList {
         assert_eq!(models.len(), scene.objects.len(), "need one model matrix per object");
         // The card's order: on equal depths the first drawn wins on both.
         let picked: Vec<usize> = scene.draw_order().into_iter().filter(|&i| include(i)).collect();
+        let before = self.before.clone();
+        let setup = self.setup(before.as_deref());
+        // Left out before the work is cut into runs, so the runs stay even.
+        let picked = setup.seen(scene, models, picked, self.threads.max(1));
         let count = |i: usize| scene.mesh(scene.objects[i].mesh).triangles.len();
         let runs = runs(&picked, count, self.threads.max(1));
         if runs.len() < 2 {
             for &i in &picked {
-                self.add_object(scene, &models[i], i);
+                self.parts[self.used - 1].add_object(&setup, scene, &models[i], i);
             }
             return;
         }
-        let before = self.before.clone();
-        let (setup, from) = (self.setup(before.as_deref()), self.used);
+        let from = self.used;
         self.used += runs.len();
         self.parts.resize_with(self.parts.len().max(self.used), Part::default);
         let jobs: Vec<_> = self.parts[from..self.used].iter_mut().zip(runs).collect();

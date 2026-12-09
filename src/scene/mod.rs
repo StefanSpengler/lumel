@@ -423,6 +423,11 @@ impl Scene {
         self.mesh_radius[id.index()]
     }
 
+    /// The box around mesh `id` in its own space, `None` if it has no vertices.
+    pub fn mesh_box(&self, id: MeshId) -> Option<Aabb> {
+        self.mesh_bounds[id.index()]
+    }
+
     /// Stores a mesh; use the returned handle in [`Object::new`].
     pub fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
         self.meshes_id = next_meshes_id();

@@ -3,7 +3,7 @@
 //! projects the rest to pixel coordinates as [`ScreenTriangle`]s; the sun's
 //! zones go through [`setup_grid`] instead (snapped to its fixed grid).
 
-use crate::math::{Vec3, Vec4};
+use crate::math::{Aabb, Mat4, Vec3, Vec4};
 use crate::render::raster::{edge, EdgeFn, ScreenTriangle, ScreenVertex};
 use crate::render::sun_grid::snap;
 
@@ -82,6 +82,26 @@ fn outside_view(tri: &[ClipVertex; 3]) -> bool {
         || all(|p| p.y < -p.w)
         || all(|p| p.z > p.w)
         || all(|p| p.z < -p.w)
+}
+
+/// True if box `b`, placed by `mvp`, lies wholly beyond one side of the
+/// view volume by more than rounding can move a point: then
+/// [`outside_view`] drops every triangle of a mesh inside it, so skipping
+/// the mesh changes nothing. A corner's clip position is the same blend of
+/// the matrix rows as any point inside the box; the margin (ten times the
+/// float error of those sums) covers the rounding of both.
+pub(super) fn box_outside_view(b: &Aabb, mvp: &Mat4) -> bool {
+    let corners = b.corners().map(|c| mvp.transform(Vec4::point(c)));
+    let reach =
+        [b.min.x.abs().max(b.max.x.abs()), b.min.y.abs().max(b.max.y.abs()), b.min.z.abs().max(b.max.z.abs()), 1.0];
+    let size = |row: &[f32; 4]| -> f32 { row.iter().zip(reach).map(|(m, r)| m.abs() * r).sum() };
+    let m = &mvp.m;
+    let w_size = size(&m[3]);
+    (0..3).any(|axis| {
+        let margin = 1e-5 * (size(&m[axis]) + w_size);
+        let at = |p: &Vec4| [p.x, p.y, p.z][axis];
+        corners.iter().all(|p| at(p) - p.w > margin) || corners.iter().all(|p| -at(p) - p.w > margin)
+    })
 }
 
 /// Cuts the triangle against the near plane (keeps z >= -w). Returns a polygon

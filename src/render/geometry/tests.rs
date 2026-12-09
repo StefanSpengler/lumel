@@ -146,6 +146,44 @@ fn runs_on_any_thread_count_make_the_same_triangles_in_the_same_order() {
 }
 
 #[test]
+fn skipping_meshes_off_screen_keeps_every_triangle_bit_for_bit() {
+    use crate::scene::Material;
+    // Balls, boxes and rings all around the camera, many across the edges of
+    // its view (beside, above, behind, through the near plane, past the far one).
+    let mut scene = Scene::default();
+    let meshes = [
+        scene.add_mesh(Mesh::uv_sphere(1.0, 8, 12)),
+        scene.add_mesh(Mesh::cube(1.0)),
+        scene.add_mesh(Mesh::torus(1.0, 0.3, 12, 6)),
+    ];
+    for k in 0..3000 {
+        let (x, y, z) =
+            ((k % 30) as f32 * 7.3 - 105.0, (k / 30 % 10) as f32 * 4.1 - 18.0, (k / 300) as f32 * -60.0 + 8.0);
+        let o = Object::new(meshes[k % 3], Material::matte(Vec3::ONE)).at(x, y, z);
+        scene.add(o.scaled(1.0 + (k % 4) as f32 * 0.5, 1.0, 0.7).spinning(0.2, 1.0, 0.4));
+    }
+    let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.9)).collect();
+    let camera = Camera::new(Vec3::new(0.0, 0.0, 0.0)).looking_at(Vec3::new(3.0, -1.0, -10.0));
+    let (w, h, rows) = (200, 120, 8);
+    let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
+    let mut culled = TriangleList { threads: 4, ..TriangleList::default() };
+    culled.begin(view_proj, w, h, Cull::Back);
+    culled.add_where(&scene, &models, |_| true);
+    culled.sort(h, rows);
+    let mut every = TriangleList::default();
+    every.begin(view_proj, w, h, Cull::Back);
+    for i in scene.draw_order() {
+        every.add_mesh(scene.mesh(scene.objects[i].mesh), &models[i], i);
+    }
+    every.sort(h, rows);
+    let skipped = (0..scene.objects.len())
+        .filter(|&i| setup::box_outside_view(&scene.mesh_box(scene.objects[i].mesh).unwrap(), &(view_proj * models[i])))
+        .count();
+    assert!(skipped > 500 && skipped < 2500, "{skipped} of 3000 skipped");
+    assert!(culled.len() > 1000 && bits(&culled, rows, h) == bits(&every, rows, h), "{} triangles", culled.len());
+}
+
+#[test]
 fn depth_only_makes_the_same_depth_and_coverage_without_world_or_normal() {
     let mut scene = Scene::default();
     let ball = scene.add_mesh(Mesh::uv_sphere(1.0, 12, 24));
