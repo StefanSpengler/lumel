@@ -993,8 +993,7 @@ float4 fog_sample(float3 world) {
 
 // fog.rs's ambient: the sky's light the fog scatters, the same every way one looks.
 float3 fog_ambient() {
-    float3 up = float3(0.0, 1.0, 0.0);
-    return (sky_irradiance(up) + sky_irradiance(-up)) * (0.5 * ambient) * fog_albedo;
+    return max(sky_light[0].xyz, 0.0) * ambient * fog_albedo;
 }
 
 // fog.rs's color: the lit fog's own colour looking along unit dir.

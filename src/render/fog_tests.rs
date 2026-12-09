@@ -131,18 +131,25 @@ fn the_fog_is_lit_on_the_same_scale_as_surfaces() {
     // white fog that scatters every way alike then sends back a quarter of
     // what a white matte surface facing the sun does (E/4π against E/π),
     // and the sky's light it scatters is the fill a white matte surface
-    // gets, from above and below alike. Scaled otherwise, far things
-    // fade toward air too bright or too dark against what stands near.
+    // gets, averaged over every way it could face. Scaled otherwise, far
+    // things fade toward air too bright or too dark against what stands near.
     let mut env = lit_env();
     (env.fog_density, env.fog.anisotropy, env.sun_color) = (2.0, 0.0, Vec3::ONE);
     let v = built(&env, 2);
     let (light, through) = v.sample(camera().position + camera().forward() * 39.0);
     assert!(through < 1e-6 && (light - Vec3::splat(0.25)).length() < 0.01, "{light:?}");
     let sky = super::ambient::SkyLight::of(&env);
-    let fill = |n: Vec3| sky.irradiance(n) * env.ambient;
-    let want = (fill(Vec3::UP) + fill(-Vec3::UP)) * 0.5;
+    // The fill's mean over 20,000 ways evenly spread on the sphere (a Fibonacci spiral).
+    let n = 20_000;
+    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+    let sum = (0..n).fold(Vec3::ZERO, |sum, i| {
+        let y = 1.0 - (2 * i + 1) as f32 / n as f32;
+        let (r, a) = ((1.0 - y * y).sqrt(), golden * i as f32);
+        sum + sky.irradiance(Vec3::new(r * a.cos(), y, r * a.sin()))
+    });
+    let want = sum * env.ambient * (1.0 / n as f32);
     let got = super::fog::ambient(&env, &sky);
-    assert!((got - want).length() < 1e-4 * want.length(), "{got:?} against {want:?}");
+    assert!((got - want).length() < 1e-3 * want.length(), "{got:?} against {want:?}");
 }
 
 #[test]

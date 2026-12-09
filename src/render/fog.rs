@@ -92,16 +92,16 @@ pub fn phase(g: f32, cos: f32) -> f32 {
 }
 
 /// The sky's light the lit fog scatters toward the eye, per unit of what it
-/// hides: the sky's light from all around (the mean of its irradiance from
-/// above and from below, so the same whichever way one looks: fog hides
+/// hides: the sky's light from all around (its irradiance's mean over every
+/// way, the first harmonic alone, since the others average to nothing: an
+/// even phase scatters it the same whichever way one looks, so fog hides
 /// ground and treetops at one distance alike) times the ambient fill
 /// surfaces get and the fog's colour: the same light, on the same scale,
 /// as a white matte surface's. The sun comes in on its own, shadowed,
 /// through the volume. (The hook for bounce light: probes' irradiance can
 /// stand in for the sky's here.) The card: `fog_ambient`.
 pub fn ambient(env: &Environment, sky: &SkyLight) -> Vec3 {
-    let both = sky.irradiance4(super::lanes::Vec3x4::new([Vec3::UP, -Vec3::UP, Vec3::UP, Vec3::UP]));
-    (both.lane(0) + both.lane(1)) * 0.5 * env.ambient * env.fog.albedo
+    sky.sh[0].max(Vec3::ZERO) * env.ambient * env.fog.albedo
 }
 
 /// What the sun's and lamps' light at a point times the phase becomes
