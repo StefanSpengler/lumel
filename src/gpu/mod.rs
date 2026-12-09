@@ -8,11 +8,15 @@
 //! 1. shadows: the depth of the casters in each of the sun's zones, a slice each (`sun_shadows.rs`)
 //! 2. scene: the objects in the camera's view, lit by `shaders.hlsl` into the
 //!    RGBA16F light target (a debug view: straight into the 8-bit colors),
-//!    their images read from one texture array per size (`textures.rs`)
+//!    their images read from one texture array per size (`textures.rs`).
+//!    With the prepass on, first their depth alone and the sun's shadow mask
+//!    (`shadow_mask.rs`); when a view wants them, the lit pass also writes
+//!    each pixel's normal, roughness and motion (`gbuffer.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
 //!    then the see-through objects, one draw per object and side, blended over the light,
-//!    with the particles between them (`particles.rs`)
-//! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`)
+//!    with the particles between them (`particles.rs`); then the composite slot (`foundations.rs`)
+//! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`);
+//!    the normals, roughness and motion views draw their numbers instead (`gbuffer.rs`)
 //! 5. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 6. overlay: the boxes and labels, if on
 //! 7. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
@@ -100,6 +104,11 @@
 //!   and each view's ev (u1 / t25), the meter and tone map passes
 //! - `materials.rs`: GpuMaterials: every object's material row
 //!   (`render::materials`, t40) and the split-sum table (`render::brdf`, t41)
+//! - `foundations.rs`: what the lighting's building blocks keep (the mask,
+//!   the outputs, the frame before) and the composite slot
+//! - `shadow_mask.rs`: the depth prepass and the sun's shadow mask (R8, t60)
+//! - `gbuffer.rs`: each pixel's normal and roughness (R10G10B10A2, t61) and
+//!   motion (RG16F, t62), the frame before (b7, vertex slots 3 and 4), their views
 //! - `meshes.rs`: vertex (position, normal, UV) and index buffers and the
 //!   radius per MeshId, uploaded once
 //! - `textures.rs`: GpuTextures: one sRGB Texture2DArray per image size
@@ -136,6 +145,8 @@
 
 mod constants;
 mod cull;
+mod foundations;
+mod gbuffer;
 mod instances;
 mod lights;
 mod materials;
@@ -143,6 +154,7 @@ mod meshes;
 mod overlay;
 mod particles;
 mod pipeline;
+mod shadow_mask;
 mod spot_shadows;
 mod sun_shadows;
 mod targets;
@@ -219,6 +231,8 @@ pub struct GpuRenderer {
     sprites: crate::render::particles::Prepared,
     /// Made the first time a pane has particles (`particles.rs`).
     particles: Option<particles::GpuParticles>,
+    /// The prepass, the sun's shadow mask, the per-pixel outputs (`foundations.rs`).
+    found: foundations::Foundations,
 }
 
 impl GpuRenderer {
@@ -282,6 +296,7 @@ impl GpuRenderer {
             see_order: Vec::new(),
             sprites: Default::default(),
             particles: None,
+            found: Default::default(),
             pipe,
             adapter,
             software,
@@ -365,6 +380,8 @@ impl GpuRenderer {
             self.ctx.clear_target(output.view(), [0.0, 0.0, 0.0, 1.0]);
         }
         self.lights.place(scene, time, self.settings.shadows);
+        let outputs = gbuffer::wanted(self.settings.view);
+        self.found.motion.begin(scene, time, outputs);
         let area = |p: &Pane| p.viewport.pixels(w as usize, h as usize);
         let drawn = panes.iter().filter(|p| area(p).is_some()).count();
         self.tone.keep(panes.len());
@@ -382,6 +399,7 @@ impl GpuRenderer {
             self.timer.mark(&self.ctx, 3);
         }
         self.ctx.ps_shader_views(0, &[None, None]);
+        self.found.motion.end(outputs);
         self.timer.mark(&self.ctx, 4);
         self.timer.end(&self.ctx);
 
@@ -450,7 +468,11 @@ impl GpuRenderer {
             lights,
             sky: &self.materials.sky,
         };
-        let frame = FrameConstants::new(&inputs);
+        // A lit view draws the depth first if the prepass is on, and with
+        // the sun's zones the lit pass then reads their shadow from the mask.
+        let prepass = scene.env.depth_prepass && view == View::Lit;
+        let masked = prepass && zones.is_some();
+        let frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
         self.ctx.write_buffer(&self.pipe.frame, bytes_of(&frame))?;
         if first {
             // The frame's clock starts once the first uploads are made, as it always did.
@@ -482,22 +504,43 @@ impl GpuRenderer {
         }
 
         // 2. The scene: light for the tone map, or a debug view's colors as they are.
+        // The zones' maps are read from here on: they must not stay bound as the depth target.
+        self.ctx.render_targets(&[], None);
+        let sun = self.sun.as_ref().filter(|_| zones.is_some());
+        self.ctx.ps_shader_views(0, &[sun.map(|s| &s.view)]);
+        if let Some(sun) = sun {
+            self.ctx.ps_constant_buffers(sun_shadows::CONSTANTS_SLOT, &[&sun.constants]);
+        }
+        // 2a. The depth prepass and the sun's shadow mask (`shadow_mask.rs`).
+        if prepass {
+            self.prepass(masked, [x, y, w, h])?;
+        }
+        // The normals, roughness and motion views: the lit pass writes its outputs too (`gbuffer.rs`).
+        let outputs = gbuffer::wanted(view);
+        if outputs {
+            self.bind_outputs(&gbuffer::PaneOutputs { index, view_proj })?;
+        }
         let ctx = &self.ctx;
         let targets = &self.scene_targets;
-        let drawn = if view == View::Lit { &targets.light_target } else { &targets.color_target };
-        ctx.render_targets(&[drawn], Some(&targets.depth));
+        let drawn = if view == View::Lit || outputs { &targets.light_target } else { &targets.color_target };
+        if !outputs {
+            ctx.render_targets(&[drawn], Some(&targets.depth));
+        }
         ctx.clear_target(drawn, [0.0, 0.0, 0.0, 1.0]);
-        ctx.clear_depth(&self.scene_targets.depth, 1.0);
+        if !prepass {
+            ctx.clear_depth(&self.scene_targets.depth, 1.0);
+        }
         ctx.viewport_at(x, y, w, h);
         ctx.rasterizer_state(&self.pipe.cull_back);
-        ctx.depth_state(&self.pipe.depth_write);
+        match self.found.pipe.as_ref().filter(|_| prepass) {
+            Some(p) => ctx.depth_state(&p.depth_equal),
+            None => ctx.depth_state(&self.pipe.depth_write),
+        }
+        if let Some(mask) = self.found.mask.as_ref().filter(|_| masked) {
+            ctx.ps_shader_views(shadow_mask::SLOT, &[Some(&mask.view)]);
+        }
         ctx.vs_shader(&self.pipe.vs_scene);
         ctx.ps_shader(Some(if view == View::Lit { &self.pipe.ps_lit } else { &self.pipe.ps_debug }));
-        let sun = self.sun.as_ref().filter(|_| zones.is_some());
-        ctx.ps_shader_views(0, &[sun.map(|s| &s.view)]);
-        if let Some(sun) = sun {
-            ctx.ps_constant_buffers(sun_shadows::CONSTANTS_SLOT, &[&sun.constants]);
-        }
         if let Some(spots) = self.spots.as_ref().filter(|_| !self.lights.tiles().is_empty()) {
             ctx.ps_shader_views(spot_shadows::SLOT, &[Some(&spots.view)]);
             ctx.ps_constant_buffers(spot_shadows::CONSTANTS_SLOT, &[&spots.constants]);
@@ -510,7 +553,10 @@ impl GpuRenderer {
         ctx.ps_samplers(0, &[&self.textures.sampler]);
         // Textured groups switch to the textured shaders and back (debug views draw all alike).
         let mut textured = false;
-        for b in &self.instances.scene {
+        if outputs {
+            self.draw_with_outputs();
+        }
+        for b in self.instances.scene.iter().filter(|_| !outputs) {
             if view == View::Lit && b.textured != textured {
                 textured = b.textured;
                 let (vs, ps) = match textured {
@@ -543,10 +589,18 @@ impl GpuRenderer {
             self.timer.mark(&self.ctx, 3);
         }
 
-        // 4. Tone map: the light (and auto exposure's meter) into display colors.
+        // 3c. The composite slot: lighting pictures into the light (`foundations.rs`; none yet).
+        if view == View::Lit {
+            self.composite();
+        }
+
+        // 4. Tone map: the light (and auto exposure's meter) into display colors;
+        // the outputs' views show their numbers instead (`gbuffer.rs`).
         if view == View::Lit {
             let film = crate::render::meter::film_of(&camera.film, index);
             self.tone_map(&film, index, time, [x, y, w, h])?;
+        } else if outputs {
+            self.show_outputs([x, y, w, h]);
         }
 
         // 5. Anti-aliasing (or a copy) into the output.

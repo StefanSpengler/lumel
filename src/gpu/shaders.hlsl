@@ -12,7 +12,7 @@
 cbuffer Frame : register(b0) {
     row_major float4x4 view_proj;
     row_major float4x4 light_vp;   // what vs_shadow draws through: a sun zone's or a spot tile's
-    float3 eye;            float eye_pad;
+    float3 eye;            float mask_on;      // 1: the lit pass reads the sun's shadow from the mask (shadow_mask.rs)
     float3 sun_dir;        float sun_pad;
     float3 sun_color;      float fog_density;
     float3 zenith;         float shadows_on;
@@ -551,7 +551,8 @@ float specular_occlusion(float nov, float ao, float r) {
     return saturate(pow(nov + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao);
 }
 
-float3 shade(float3 world, float3 normal, Material m, Surf s) {
+// mask: the sun's share from the shadow mask, or below 0 to look it up here.
+float3 shade(float3 world, float3 normal, Material m, Surf s, float mask) {
     float3 geo = normalize(normal);
     float3 n = s.n;
     float3 to_eye = to_eye_of(world);
@@ -560,7 +561,7 @@ float3 shade(float3 world, float3 normal, Material m, Surf s) {
     float nov = max(dot(n, v), MIN_NOV);
 
     float nol = max(dot(n, sun_dir), 0.0);
-    float sun = nol > 0.0 ? (shadows_on > 0.5 ? shadow_lit(world, geo) : 1.0) : 0.0;
+    float sun = nol > 0.0 ? (mask >= 0.0 ? mask : (shadows_on > 0.5 ? shadow_lit(world, geo) : 1.0)) : 0.0;
 
     float r = min(max(s.roughness, MIN_ROUGHNESS), 1.0);
     float a = r * r;
@@ -844,12 +845,20 @@ float4 place(Instance o, float3 p) {
     return float4(dot(o.model0, q), dot(o.model1, q), dot(o.model2, q), 1.0);
 }
 
+// Where a vertex lands on screen. Every pass over the camera's view takes it,
+// `precise`, so the depth prepass and the passes after it (depth EQUAL) get
+// the same bits for the same vertex.
+float4 clip_of(Instance o, float3 p) {
+    precise float4 c = to_d3d_clip(mul(view_proj, place(o, p)));
+    return c;
+}
+
 SceneOut vs_scene(SceneIn i, Instance o) {
     SceneOut s;
     float4 world = place(o, i.pos);
     s.world = world.xyz;
     s.normal = float3(dot(o.normal0.xyz, i.normal), dot(o.normal1.xyz, i.normal), dot(o.normal2.xyz, i.normal));
-    s.clip = to_d3d_clip(mul(view_proj, world));
+    s.clip = clip_of(o, i.pos);
     s.albedo = o.albedo;
     s.checker = o.checker.xyz;
     s.pick = o.pick.xyz;
@@ -910,9 +919,16 @@ Material material_of(SceneOut i) {
     return m;
 }
 
+Texture2D<float> shadow_mask : register(t60);  // the sun's share per pixel (gpu/shadow_mask.rs)
+
+// The sun's share at pixel `pos` from the mask, or -1 when shade looks it up itself.
+float mask_at(float4 pos) {
+    return mask_on > 0.5 ? shadow_mask.Load(int3(pos.xy, 0)) : -1.0;
+}
+
 float4 ps_lit(SceneOut i) : SV_Target {
     Material m = material_of(i);
-    return float4(shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal)), 1.0);
+    return float4(shade(i.world, i.normal, m, plain_surface(m, albedo_at(i.world, m), i.normal), mask_at(i.clip)), 1.0);
 }
 
 // A textured or mapped pixel's surface (surface.rs's textured4).
@@ -942,7 +958,7 @@ Surf textured_surface(TexturedOut t, bool inside) {
 
 float4 ps_textured(TexturedOut t) : SV_Target {
     Surf s = textured_surface(t, false);
-    return float4(shade(t.s.world, t.s.normal, material_of(t.s), s), 1.0);
+    return float4(shade(t.s.world, t.s.normal, material_of(t.s), s, mask_at(t.s.clip)), 1.0);
 }
 
 // ---- translucent.rs: see-through objects, one draw per object and side,
@@ -961,13 +977,13 @@ static const uint PATTERN[9] = { 0, 7, 3, 6, 5, 2, 4, 1, 8 };
 float4 ps_lit_see(SceneOut i, bool front : SV_IsFrontFace) : SV_Target {
     Material m = material_of(i);
     float3 n = front ? i.normal : -i.normal;
-    return float4(shade(i.world, n, m, plain_surface(m, albedo_at(i.world, m), n)), draw_opacity);
+    return float4(shade(i.world, n, m, plain_surface(m, albedo_at(i.world, m), n), -1.0), draw_opacity);
 }
 
 float4 ps_textured_see(TexturedOut t, bool front : SV_IsFrontFace) : SV_Target {
     Surf s = textured_surface(t, !front);
     float3 n = front ? t.s.normal : -t.s.normal;
-    return float4(shade(t.s.world, n, material_of(t.s), s), draw_opacity);
+    return float4(shade(t.s.world, n, material_of(t.s), s, -1.0), draw_opacity);
 }
 
 void ps_shadow_cells(float4 pos : SV_Position) {
@@ -977,14 +993,13 @@ void ps_shadow_cells(float4 pos : SV_Position) {
     }
 }
 
-// debug.rs: view_mode 1 depth, 2 normals, 3 shadow, 4 objects, 5 cascades.
+// debug.rs: view_mode 1 depth, 3 shadow, 4 objects, 5 cascades (2 normals,
+// 6 roughness and 7 motion are ps_show_gbuffer's).
 float4 ps_debug(SceneOut i) : SV_Target {
     int mode = (int)round(view_mode);
     float3 c = i.pick.xyz;
     if (mode == 1) {
         c = 1.0 / (1.0 + length(to_eye_of(i.world)) / DEPTH_HALF_GRAY);
-    } else if (mode == 2) {
-        c = normalize(i.normal) * 0.5 + 0.5;
     } else if (mode == 3) {
         float3 n = normalize(i.normal);
         float lit = shadows_on > 0.5 ? shadow_lit(i.world, n) : 1.0;
@@ -1560,4 +1575,141 @@ float4 ps_particle(SpriteOut i) : SV_Target {
     float d = scene_depth.Load(int3(i.pos.xy, 0));
     float fade = d >= 1.0 ? 1.0 : saturate((lens_distance(d) - i.far_soft.x) * i.far_soft.y);
     return i.color * (dot_ * fade);
+}
+
+// ---- gpu/shadow_mask.rs: the depth prepass and the sun's shadow as a picture ----
+// With the prepass on, the opaque objects first write only depth (vs_depth,
+// no pixel shader), then the sun's share of each visible pixel goes into the
+// R8 mask (ps_shadow_mask, depth EQUAL: once a pixel), and the lit pass reads
+// it (mask_at). A later pass (ray traced shadows) may write the same picture.
+
+float4 vs_depth(SceneIn i, Instance o) : SV_Position {
+    return clip_of(o, i.pos);
+}
+
+float ps_shadow_mask(SceneOut i) : SV_Target {
+    return shadows_on > 0.5 ? shadow_lit(i.world, normalize(i.normal)) : 1.0;
+}
+
+// ---- gpu/gbuffer.rs and render/gbuffer.rs: each pixel's normal, roughness and motion ----
+// When a view or a later pass wants them, the lit pass also writes the
+// surface's normal (octahedral, 10 + 10 bits), its roughness (10 bits) and a
+// flag (2 bits: 0 nothing drawn, 3 a surface) into R10G10B10A2, and where it
+// was on screen the frame before, in pixels, minus where it is (RG16F).
+
+cbuffer Motion : register(b7) {
+    row_major float4x4 prev_view_proj;  // this pane's camera the frame before
+};
+Texture2D<float4> gbuffer_normal : register(t61);
+Texture2D<float2> gbuffer_motion : register(t62);
+
+// gbuffer.rs's MOTION_SPAN: the pixels the motion view's colors span, end to end.
+static const float MOTION_SPAN = 8.0;
+static const float MOTION_STILL = 128.0 / 255.0;
+
+// A unit normal folded onto the octahedron, -1 to 1 (gbuffer.rs's oct_encode).
+float2 oct_encode(float3 n) {
+    float3 a = abs(n);
+    float2 p = n.xy * (1.0 / (a.x + a.y + a.z));
+    if (n.z < 0.0) {
+        float2 s = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+        p = (1.0 - abs(p.yx)) * s;
+    }
+    return p;
+}
+
+float3 oct_decode(float2 p) {
+    float3 n = float3(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    float t = max(-n.z, 0.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
+}
+
+// The object's placement the frame before (an instance stream of its own) and
+// each vertex's position the frame before (a posed mesh's old vertices, else its own).
+struct Before {
+    float4 model0 : BEFORE0;
+    float4 model1 : BEFORE1;
+    float4 model2 : BEFORE2;
+};
+
+float4 before_clip(Before b, float3 p) {
+    float4 q = float4(p, 1.0);
+    return mul(prev_view_proj, float4(dot(b.model0, q), dot(b.model1, q), dot(b.model2, q), 1.0));
+}
+
+struct SceneMotionOut {
+    SceneOut s;
+    float4 before : BEFORECLIP;
+};
+
+struct TexturedMotionOut {
+    TexturedOut t;
+    float4 before : BEFORECLIP;
+};
+
+SceneMotionOut vs_scene_motion(SceneIn i, Instance o, Before b, float3 before_pos : BEFOREPOS) {
+    SceneMotionOut m;
+    m.s = vs_scene(i, o);
+    m.before = before_clip(b, before_pos);
+    return m;
+}
+
+TexturedMotionOut vs_textured_motion(SceneIn i, Instance o, Before b, float3 before_pos : BEFOREPOS) {
+    TexturedMotionOut m;
+    m.t = vs_textured(i, o);
+    m.before = before_clip(b, before_pos);
+    return m;
+}
+
+struct Outputs {
+    float4 light : SV_Target0;
+    float4 normal : SV_Target1;
+    float2 motion : SV_Target2;
+};
+
+// The pixel at `pos` lit `light`, its surface `s`; `before` its clip position the frame before.
+Outputs outputs_of(float3 light, Surf s, float4 pos, float4 before) {
+    Outputs o;
+    o.light = float4(light, 1.0);
+    float r = min(max(s.roughness, MIN_ROUGHNESS), 1.0);
+    o.normal = float4(oct_encode(s.n) * 0.5 + 0.5, r, 1.0);
+    float2 ndc = before.xy / before.w;
+    float2 was = float2((ndc.x + 1.0) * 0.5 * width, (1.0 - ndc.y) * 0.5 * height) + origin;
+    o.motion = was - pos.xy;
+    return o;
+}
+
+Outputs ps_lit_gbuffer(SceneMotionOut i) {
+    Material m = material_of(i.s);
+    Surf s = plain_surface(m, albedo_at(i.s.world, m), i.s.normal);
+    return outputs_of(shade(i.s.world, i.s.normal, m, s, mask_at(i.s.clip)), s, i.s.clip, i.before);
+}
+
+Outputs ps_textured_gbuffer(TexturedMotionOut i) {
+    Surf s = textured_surface(i.t, false);
+    float3 light = shade(i.t.s.world, i.t.s.normal, material_of(i.t.s), s, mask_at(i.t.s.clip));
+    return outputs_of(light, s, i.t.s.clip, i.before);
+}
+
+// The normals (view_mode 2), roughness (6) and motion (7) views: the stored
+// numbers as colors (gbuffer.rs's color), black where nothing was drawn.
+float4 ps_show_gbuffer(float4 pos : SV_Position) : SV_Target {
+    int3 at = int3(pos.xy, 0);
+    float4 g = gbuffer_normal.Load(at);
+    if (g.w == 0.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    int mode = (int)round(view_mode);
+    float3 c;
+    if (mode == 2) {
+        c = oct_decode(g.xy * 2.0 - 1.0) * 0.5 + 0.5;
+    } else if (mode == 6) {
+        c = g.zzz;
+    } else {
+        float2 m = gbuffer_motion.Load(at);
+        c = float3(MOTION_STILL + m.x / MOTION_SPAN, MOTION_STILL + m.y / MOTION_SPAN, MOTION_STILL);
+    }
+    return float4(saturate(c), 1.0);
 }

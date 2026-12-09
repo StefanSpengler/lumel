@@ -47,6 +47,7 @@ pub enum SceneValue {
     HorizonColor,
     GroundColor,
     FogDensity,
+    DepthPrepass,
     PlayerWalkSpeed,
     PlayerRunSpeed,
     PlayerJumpHeight,
@@ -122,7 +123,7 @@ pub(super) const fn word_info(
 
 /// The rows before the player's (those are in `player_value.rs`, then the
 /// window's and the keys' in `options_value.rs`).
-const INFO: [Info; 21] = [
+const INFO: [Info; 22] = [
     info(
         "sun",
         SWITCH,
@@ -245,10 +246,18 @@ const INFO: [Info; 21] = [
         "how fast distant things fade into the horizon's color, per metre, 0 to 1 (default 0.009: half faded at \
          77 m; 0: no fog)",
     ),
+    info(
+        "depth-prepass",
+        SWITCH,
+        "depth-prepass on|off",
+        "the graphics card first draws only depth, then the sun's shadow once a pixel, then lights only the pixels \
+         that show: quicker with many lights or heavy surfaces, slower with many objects (each is drawn three \
+         times); the same picture either way (default off)",
+    ),
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 58] = [
+    pub const ALL: [SceneValue; 59] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -270,6 +279,7 @@ impl SceneValue {
         SceneValue::HorizonColor,
         SceneValue::GroundColor,
         SceneValue::FogDensity,
+        SceneValue::DepthPrepass,
         SceneValue::PlayerWalkSpeed,
         SceneValue::PlayerRunSpeed,
         SceneValue::PlayerJumpHeight,

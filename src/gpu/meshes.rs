@@ -26,12 +26,26 @@ pub struct GpuMesh {
     pub uvs: Option<Buffer>,
     /// Its vertex buffer can be rewritten (it has been posed).
     dynamic: bool,
+    /// A posed mesh's vertices before its last pose (the motion view's
+    /// previous frame, `gbuffer.rs`), and whether that buffer can be rewritten.
+    spare: Option<(Buffer, bool)>,
+    /// The frame ([`Meshes::frame`]) of its last pose.
+    posed_at: u64,
 }
 
 impl GpuMesh {
     /// Images on it go by its UVs.
     pub fn has_uvs(&self) -> bool {
         self.uvs.is_some()
+    }
+
+    /// Its vertices as they were the frame before frame `frame`: the ones
+    /// before its pose if it was posed in that frame, else today's.
+    pub fn before(&self, frame: u64) -> &Buffer {
+        match &self.spare {
+            Some((old, _)) if self.posed_at == frame => old,
+            _ => &self.vertices,
+        }
     }
 }
 
@@ -45,6 +59,8 @@ pub struct Meshes {
     id: u64,
     /// Each uploaded mesh's revisions (`Scene::mesh_revision`).
     revisions: Vec<[u64; 2]>,
+    /// Counts the calls to [`Meshes::sync`]: one a frame.
+    pub frame: u64,
 }
 
 impl Meshes {
@@ -52,6 +68,7 @@ impl Meshes {
     /// changed, one came or one went (what was kept about the old ones is no
     /// use); false when nothing or only posed vertices changed.
     pub fn sync(&mut self, device: &Device, ctx: &Context, scene: &Scene) -> Result<bool, String> {
+        self.frame += 1;
         if scene.meshes_id() == self.id {
             return Ok(false);
         }
@@ -71,6 +88,7 @@ impl Meshes {
                 Some(old) if old[0] == revision[0] => {
                     if let Some(m) = self.meshes[i].as_mut() {
                         pose(device, ctx, m, mesh)?;
+                        m.posed_at = self.frame;
                     }
                 }
                 Some(_) => {
@@ -125,25 +143,34 @@ fn upload(device: &Device, mesh: &Mesh) -> Result<Option<GpuMesh>, String> {
         radius: radius(mesh),
         uvs,
         dynamic: false,
+        spare: None,
+        posed_at: 0,
     }))
 }
 
-/// New vertices for a mesh of the same shape: rewritten in place (made dynamic the first time).
+/// New vertices for a mesh of the same shape, in the spare buffer (made
+/// dynamic the first time), which then swaps with the old: one map a pose,
+/// and the old vertices stay for the motion of the frame that shows the pose.
 fn pose(device: &Device, ctx: &Context, m: &mut GpuMesh, mesh: &Mesh) -> Result<(), String> {
     let bytes = vertex_bytes(mesh);
-    if !m.dynamic {
-        let desc = BufferDesc {
-            byte_width: bytes.len() as u32,
-            usage: USAGE_DYNAMIC,
-            bind_flags: BIND_VERTEX_BUFFER,
-            cpu_access_flags: CPU_ACCESS_WRITE,
-            ..Default::default()
-        };
-        m.vertices = device.buffer(&desc, Some(&bytes))?;
-        m.dynamic = true;
-    } else {
-        ctx.write_buffer(&m.vertices, &bytes)?;
-    }
+    let fresh = match m.spare.take() {
+        Some((spare, true)) => {
+            ctx.write_buffer(&spare, &bytes)?;
+            spare
+        }
+        _ => {
+            let desc = BufferDesc {
+                byte_width: bytes.len() as u32,
+                usage: USAGE_DYNAMIC,
+                bind_flags: BIND_VERTEX_BUFFER,
+                cpu_access_flags: CPU_ACCESS_WRITE,
+                ..Default::default()
+            };
+            device.buffer(&desc, Some(&bytes))?
+        }
+    };
+    m.spare = Some((std::mem::replace(&mut m.vertices, fresh), m.dynamic));
+    m.dynamic = true;
     m.radius = radius(mesh);
     Ok(())
 }

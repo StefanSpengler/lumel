@@ -18,7 +18,8 @@ pub struct FrameConstants {
     /// What `vs_shadow` draws through: a sun zone's or a spot tile's matrix.
     pub light_vp: [f32; 16],
     pub eye: [f32; 3],
-    pub eye_pad: f32,
+    /// 1: the lit pass reads the sun's share from the shadow mask (`shadow_mask.rs`), else 0.
+    pub mask_on: f32,
     pub sun_dir: [f32; 3],
     pub sun_pad: f32,
     pub sun_color: [f32; 3],
@@ -106,7 +107,7 @@ impl FrameConstants {
             view_proj: flat(&f.view_proj),
             light_vp: [0.0; 16],
             eye: v3(f.camera.position),
-            eye_pad: 0.0,
+            mask_on: 0.0,
             sun_dir: v3(env.sun_dir),
             sun_pad: 0.0,
             sun_color: v3(env.sun_color),
@@ -202,6 +203,8 @@ fn view_mode(view: View) -> f32 {
         View::Shadow => 3.0,
         View::Objects => 4.0,
         View::Cascades => 5.0,
+        View::Roughness => 6.0,
+        View::Motion => 7.0,
     }
 }
 

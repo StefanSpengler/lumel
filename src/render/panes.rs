@@ -56,6 +56,8 @@ impl Renderer {
         let mut ms = PassTimes::default();
         let clock = Instant::now();
         let models = self.begin_frame(scene, time);
+        let outputs = super::gbuffer::wanted(self.settings.view);
+        self.motion.begin(scene, &models, outputs);
         ms.shadow = clock.elapsed().as_secs_f32() * 1000.0;
         let (width, height) = (self.frame.width, self.frame.height);
         let full = [0, 0, width, height];
@@ -81,6 +83,11 @@ impl Renderer {
             } else {
                 None
             };
+            // This camera the frame before, for the motion view (`gbuffer`).
+            let before = outputs.then(|| {
+                let view_proj = camera.projection(area[2] as f32 / area[3] as f32) * camera.view();
+                (self.motion.before.clone(), self.motion.camera(index, view_proj))
+            });
             let work = Work {
                 geometry: &mut self.geometry,
                 shadow,
@@ -91,6 +98,7 @@ impl Renderer {
                 grid: &mut self.grid,
                 spots: &self.spots,
                 translucent: &mut self.translucent,
+                before,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {
@@ -121,6 +129,7 @@ impl Renderer {
             on_screen += seen;
             pixels_shaded += shaded;
         }
+        self.motion.end(outputs);
         FrameStats { triangles: scene.triangle_count(), on_screen, pixels_shaded, ms }
     }
 }

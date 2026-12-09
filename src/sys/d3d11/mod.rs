@@ -37,6 +37,12 @@ pub const FORMAT_R8G8B8A8_UINT: u32 = 30;
 pub const FORMAT_R32G32_UINT: u32 = 17;
 pub const FORMAT_R32G32_SINT: u32 = 18;
 pub const FORMAT_R8_UINT: u32 = 62;
+/// One byte a texel read as 0 to 1: the sun's shadow mask.
+pub const FORMAT_R8_UNORM: u32 = 61;
+/// 10 + 10 + 10 + 2 bits read as 0 to 1: the per-pixel normal and roughness.
+pub const FORMAT_R10G10B10A2_UNORM: u32 = 24;
+/// Two float16 channels: the per-pixel motion.
+pub const FORMAT_R16G16_FLOAT: u32 = 34;
 
 pub const USAGE_DEFAULT: u32 = 0;
 pub const USAGE_IMMUTABLE: u32 = 1;
@@ -69,6 +75,7 @@ pub const CULL_FRONT: u32 = 2;
 pub const CULL_BACK: u32 = 3;
 
 pub const COMPARISON_LESS: u32 = 2;
+pub const COMPARISON_EQUAL: u32 = 3;
 pub const COMPARISON_LESS_EQUAL: u32 = 4;
 pub const COMPARISON_ALWAYS: u32 = 8;
 pub const DEPTH_WRITE_ZERO: u32 = 0;

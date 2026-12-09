@@ -161,6 +161,9 @@ pub struct Instances {
     pub spot_cells: Vec<CellsDraw>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
+    /// The object each scene pass instance draws, by instance (they come
+    /// first in the buffer): what the motion stream follows (`gbuffer.rs`).
+    pub scene_objects: Vec<u32>,
 }
 
 impl Instances {
@@ -218,6 +221,9 @@ impl Instances {
             };
             self.buffer = Some((device.buffer(&desc, None)?, capacity));
         }
+        // Room for every object once, so a frame that sees more allocates nothing.
+        self.scene_objects.reserve(scene.objects.len().saturating_sub(self.scene_objects.len()));
+        self.scene_objects.resize(self.scene_picked.objects.len(), 0);
         let (buffer, capacity) = self.buffer.as_ref().expect("made above");
         let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
         // SAFETY: the mapped buffer holds `capacity` instances and stays mapped until `unmap` below.
@@ -234,6 +240,9 @@ impl Instances {
                 };
                 let uv = meshes.meshes[mesh].as_ref().is_some_and(|m| m.has_uvs());
                 let next = &mut picked.cursor[group(mesh, pass_tells_apart && object.material.is_textured())];
+                if pass_tells_apart {
+                    self.scene_objects[*next as usize] = i as u32;
+                }
                 out[*next as usize] = Instance::new(object, i, place(&mut self.placed[i], object, time), image, uv);
                 *next += 1;
             }

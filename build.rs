@@ -7,7 +7,7 @@
 
 /// Every entry point in `shaders.hlsl` and its shader model. Keep in step
 /// with the `shader!` uses in `src/gpu/pipeline.rs`.
-const ENTRIES: [(&str, &str); 29] = [
+const ENTRIES: [(&str, &str); 36] = [
     ("vs_scene", "vs_5_0"),
     ("vs_textured", "vs_5_0"),
     ("ps_textured", "ps_5_0"),
@@ -37,6 +37,13 @@ const ENTRIES: [(&str, &str); 29] = [
     ("ps_ui_shape", "ps_5_0"),
     ("vs_particle", "vs_5_0"),
     ("ps_particle", "ps_5_0"),
+    ("vs_depth", "vs_5_0"),
+    ("ps_shadow_mask", "ps_5_0"),
+    ("vs_scene_motion", "vs_5_0"),
+    ("vs_textured_motion", "vs_5_0"),
+    ("ps_lit_gbuffer", "ps_5_0"),
+    ("ps_textured_gbuffer", "ps_5_0"),
+    ("ps_show_gbuffer", "ps_5_0"),
 ];
 
 const SOURCE: &str = "src/gpu/shaders.hlsl";

@@ -18,7 +18,8 @@ pub enum View {
     Lit,
     /// Distance from the camera: white is near, mid gray at 10 m, nearly black far away.
     Depth,
-    /// Which way each surface faces: x, y and z become red, green and blue.
+    /// Which way each surface faces, as the per-pixel normal stores it (the
+    /// normal map's where it has one, `gbuffer`): x, y and z become red, green and blue.
     Normals,
     /// Sunlight after shadows: white = the sun reaches it, black = in shadow,
     /// dark blue = facing away from the sun.
@@ -29,6 +30,13 @@ pub enum View {
     /// yellow from near to far, mixed in a blend band, gray past the shadow
     /// distance; darker where the sun doesn't reach.
     Cascades,
+    /// The roughness the light used, as the per-pixel output stores it
+    /// (`gbuffer`): black is a mirror, white fully rough.
+    Roughness,
+    /// How far each pixel's surface moved on screen since the frame before
+    /// (`gbuffer`): mid gray is still; red grows as it came from the right,
+    /// green as it came from below, both reaching the end at 4 pixels.
+    Motion,
 }
 
 /// The cascades view's color of each zone, near to far.
@@ -43,7 +51,16 @@ const DEPTH_HALF_GRAY: f32 = 10.0;
 const FACING_AWAY: u32 = 0x1a2a55;
 
 impl View {
-    pub const ALL: [View; 6] = [View::Lit, View::Depth, View::Normals, View::Shadow, View::Objects, View::Cascades];
+    pub const ALL: [View; 8] = [
+        View::Lit,
+        View::Depth,
+        View::Normals,
+        View::Shadow,
+        View::Objects,
+        View::Cascades,
+        View::Roughness,
+        View::Motion,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -53,6 +70,8 @@ impl View {
             View::Shadow => "shadow",
             View::Objects => "objects",
             View::Cascades => "cascades",
+            View::Roughness => "roughness",
+            View::Motion => "motion",
         }
     }
 
@@ -72,7 +91,6 @@ impl View {
 pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> u32 {
     match view {
         View::Depth => gray(1.0 / (1.0 + ctx.eye_offset(frag.world).length() / DEPTH_HALF_GRAY)),
-        View::Normals => rgb(frag.normal.normalize() * 0.5 + Vec3::splat(0.5)),
         View::Shadow => {
             let n = frag.normal.normalize();
             if n.dot(ctx.env.sun_dir) <= 0.0 {
@@ -91,7 +109,8 @@ pub fn color(view: View, ctx: &ShadeContext, frag: &Fragment, object: usize) -> 
             let c = zone.map_or(NO_ZONE, |(i, t)| ZONES[i].lerp(ZONES[(i + 1).min(3)], t));
             rgb(c * (0.4 + 0.6 * lit))
         }
-        View::Lit | View::Objects => object_color(object),
+        // The per-pixel outputs' views are drawn by `gbuffer`.
+        View::Lit | View::Objects | View::Normals | View::Roughness | View::Motion => object_color(object),
     }
 }
 
@@ -171,11 +190,10 @@ mod tests {
     }
 
     #[test]
-    fn depth_is_mid_gray_at_ten_meters_and_normals_map_to_colors() {
+    fn depth_is_mid_gray_at_ten_meters() {
         let env = Environment::default();
         let frag = Fragment { world: Vec3::ZERO, normal: Vec3::UP * 3.0 };
         assert_eq!(color(View::Depth, &ctx(&env), &frag, 0), 0x808080);
-        assert_eq!(color(View::Normals, &ctx(&env), &frag, 0), 0x80ff80, "up is green");
     }
 
     #[test]

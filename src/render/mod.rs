@@ -26,7 +26,9 @@
 //!    the pixels nothing covered, four at a time (black in a debug view).
 //!    Then, lit, the see-through objects (opacity below 1), sorted far to
 //!    near, blended over the light (`translucent`; listed with the geometry in step 3),
-//!    with the particles between them by the same keys (`particles`).
+//!    with the particles between them by the same keys (`particles`), then
+//!    the composite slot (`composite`, empty for now). The normals,
+//!    roughness and motion views draw each pixel's stored numbers (`gbuffer`).
 //! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
 //!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), the
 //!    white balance and exposure matrix (`film`), the curve. A debug view's
@@ -122,7 +124,10 @@
 //!   8), plan (which spot gets which tile, its view, casters and key), drawn
 //!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
-//! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades): debug pixel colors, object palette
+//! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades, roughness, motion): debug pixel colors, object palette
+//! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
+//!   stores them (octahedral normal, float16 motion), the frame before (Motion, Before), their views
+//! - `composite.rs`: the composite slot, where lighting pictures join the light before the tone map
 //! - `overlay.rs`: numbered object boxes drawn over the finished picture
 //! - `inspect.rs`: what the camera sees of each object (pixels, hidden, sunlit) and of one pixel
 //! - `target.rs`: Framebuffer, Band, split_bands, row_chunks, Bins (triangles sorted into bands once)
@@ -148,7 +153,8 @@
 //! # How to add a debug view
 //!
 //! A `View` variant, its name in `View::ALL` and `name`, its color in
-//! `debug::color`, the same color in `ps_debug` (`shaders.hlsl`) with its
+//! `debug::color` (or, for a per-pixel output, `gbuffer::color` and `ps_show_gbuffer`),
+//! the same color in `ps_debug` (`shaders.hlsl`) with its
 //! number in `view_mode` (`gpu/constants.rs`), a picture in `PICTURES` in
 //! `tests/pictures.rs`, then accept the new reference picture. `tests/gpu.rs`
 //! covers it on its own.
@@ -180,8 +186,10 @@ pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
 pub(crate) mod clusters;
+pub(crate) mod composite;
 pub(crate) mod debug;
 pub mod film;
+pub(crate) mod gbuffer;
 pub(crate) mod geometry;
 pub mod half;
 pub(crate) mod inspect;
@@ -310,6 +318,8 @@ pub struct Renderer {
     sky: ambient::SkyLight,
     /// The material table, a row per object (`materials`), filled each frame.
     rows: Vec<materials::MaterialRow>,
+    /// The frame before, for the motion view (`gbuffer`).
+    motion: gbuffer::Motion,
 }
 
 impl Renderer {
@@ -334,6 +344,7 @@ impl Renderer {
             translucent: translucent::TranslucentPass::default(),
             sky: ambient::SkyLight::default(),
             rows: Vec::new(),
+            motion: gbuffer::Motion::default(),
         }
     }
 
@@ -413,6 +424,8 @@ pub(crate) struct Work<'a> {
     spots: &'a spot_shadows::SpotShadows,
     /// The see-through pass's lists.
     translucent: &'a mut translucent::TranslucentPass,
+    /// The motion view: the frame before's placements and shapes, and this camera then (`gbuffer`).
+    before: Option<(std::sync::Arc<gbuffer::Before>, Mat4)>,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -427,7 +440,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent } = work;
+    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -445,7 +458,10 @@ fn draw_view(
         geometry.begin(view_proj, width, height, Cull::Back);
         // Lit, see-through objects draw after the sky, blended (`translucent`); debug views draw them as any.
         let lit = settings.view == View::Lit;
+        // The motion view: each vertex also carries where it was the frame before (`gbuffer`).
+        geometry.before = before.as_ref().filter(|_| settings.view == View::Motion).map(|b| b.0.clone());
         geometry.add_scene(scene, models, |o| o.layers & hide == 0 && !(lit && o.translucent()));
+        geometry.before = None;
         let rows = parallel::rows_per_band(height, threads);
         geometry.sort(height, rows);
         let see_through =
@@ -465,12 +481,31 @@ fn draw_view(
         let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;
         let surfaces = surfaces(scene, time);
+        let cameras = (view_proj, before.as_ref().map_or(view_proj, |b| b.1));
         let pixels_per_band = parallel::run_each(frame.bands(threads), threads, |mut band| {
             band.depth.fill(f32::INFINITY);
             let mut shaded = 0;
             for (_, t, uvs) in geometry.in_band(band.y0) {
                 let (material, row) = (&scene.objects[t.object].material, &table[t.object]);
                 shaded += match (view, surfaces.get(t.object).and_then(Option::as_ref)) {
+                    // The per-pixel outputs' views (`gbuffer`): the lit pass's surface, its numbers as colors.
+                    (View::Motion, _) => raster::fill(&mut band, t, |f| {
+                        gbuffer::motion_color(&cameras, (width, height), f.world, f.normal) as u64
+                    }),
+                    (View::Normals | View::Roughness, None) => raster::fill_quads(&mut band, t, |world, normal| {
+                        gbuffer::surface_colors(
+                            view,
+                            normal,
+                            &shading::Surf4::plain(row, surface::albedo4(material, world)),
+                        )
+                    }),
+                    (View::Normals | View::Roughness, Some(s)) => {
+                        let corner_uvs = if s.uv { uvs } else { None };
+                        raster::fill_textured(&mut band, t, corner_uvs, |lanes| {
+                            let normal = Vec3x4::new(lanes.each_ref().map(|l| l.normal));
+                            gbuffer::surface_colors(view, normal, &surface::textured4(s, row, lanes, false))
+                        })
+                    }
                     (View::Lit, None) => raster::fill_quads(&mut band, t, |world, normal| {
                         let surf = shading::Surf4::plain(row, surface::albedo4(material, world));
                         half::pack4(shading::shade4(&ctx, row, world, normal, &surf))
@@ -496,6 +531,10 @@ fn draw_view(
             }
             shaded
         });
+        // 4b. The composite slot: lighting pictures into the light (`composite`; none yet).
+        if view == View::Lit {
+            composite::apply(&mut frame.hdr);
+        }
         ms.pixels += lap();
 
         // 5. Tone map: light to display colors (a debug view's colors as they are).

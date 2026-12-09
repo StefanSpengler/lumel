@@ -43,7 +43,12 @@ pub const START: Section = Section {
              mode walk)",
             "walk-state 0 0 0 ground 0 0 free - 0 0 0 -",
         ),
-        line("view", "view lit|depth|normals|shadow|objects|cascades", "start in this view", "view depth"),
+        line(
+            "view",
+            "view lit|depth|normals|shadow|objects|cascades|roughness|motion",
+            "start in this view",
+            "view depth",
+        ),
         line("shadows", "shadows on|off", "start with shadows on or off", "shadows off"),
         line("antialias", "antialias on|off", "start with anti-aliasing on or off", "antialias off"),
         line("boxes", "boxes on|off", "start with object boxes on or off", "boxes on"),

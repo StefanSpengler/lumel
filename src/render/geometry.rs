@@ -21,6 +21,7 @@ mod tests;
 
 pub use setup::{setup_triangle, ClipVertex, Cull};
 
+use super::gbuffer::Before;
 use super::parallel;
 use super::raster::{DepthTriangle, ScreenTriangle};
 use super::target::Bins;
@@ -28,6 +29,11 @@ use crate::math::{Mat4, Vec3, Vec4};
 use crate::mesh::Mesh;
 use crate::scene::{Object, Scene};
 use std::ops::Range;
+use std::sync::Arc;
+
+/// An object's model matrix the frame before and its posed vertices then
+/// (`None`: the same as now), in the motion view.
+type Was<'a> = Option<(&'a Mat4, Option<&'a [Vec3]>)>;
 
 /// Fewest triangles worth a task of their own in [`TriangleList::add_where`].
 const MIN_RUN: usize = 4096;
@@ -36,13 +42,14 @@ const RUNS_PER_THREAD: usize = 4;
 
 /// How a pass sets up its triangles.
 #[derive(Clone, Copy)]
-struct Setup {
+struct Setup<'a> {
     view_proj: Mat4,
     size: (usize, usize),
     cull: Cull,
     with_uvs: bool,
     depth_only: bool,
     grid: Option<[f32; 2]>,
+    before: Option<&'a Before>,
 }
 
 /// One run of the pass's triangles in draw order, made by one task.
@@ -79,6 +86,9 @@ pub struct TriangleList {
     pub grid: Option<[f32; 2]>,
     /// Threads [`TriangleList::add_where`] and [`TriangleList::sort`] use.
     pub threads: usize,
+    /// The motion view: each vertex carries where it was the frame before
+    /// in place of its normal (`gbuffer`), from these placements and shapes.
+    pub before: Option<Arc<Before>>,
     view_proj: Mat4,
     size: (usize, usize),
     cull: Cull,
@@ -92,7 +102,7 @@ impl Default for TriangleList {
         let (view_proj, size, cull) = (Mat4::IDENTITY, (0, 0), Cull::Back);
         let parts = Vec::new();
         let (with_uvs, depth_only, grid) = (false, false, None);
-        TriangleList { with_uvs, depth_only, grid, threads: 1, view_proj, size, cull, parts, used: 0 }
+        TriangleList { with_uvs, depth_only, grid, threads: 1, before: None, view_proj, size, cull, parts, used: 0 }
     }
 }
 
@@ -112,23 +122,24 @@ impl TriangleList {
         self.cull = cull;
     }
 
-    fn setup(&self) -> Setup {
+    fn setup<'a>(&self, before: Option<&'a Before>) -> Setup<'a> {
         debug_assert!(self.used > 0 && self.size.0 > 0 && self.size.1 > 0, "call begin() before adding meshes");
         let (with_uvs, depth_only, grid) = (self.with_uvs, self.depth_only || self.grid.is_some(), self.grid);
-        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs, depth_only, grid }
+        Setup { view_proj: self.view_proj, size: self.size, cull: self.cull, with_uvs, depth_only, grid, before }
     }
 
     /// Adds object `index` of `scene` placed by `model`, with its UVs if it shows an image by them.
     pub fn add_object(&mut self, scene: &Scene, model: &Mat4, index: usize) {
-        let setup = self.setup();
+        let before = self.before.clone();
+        let setup = self.setup(before.as_deref());
         self.parts[self.used - 1].add_object(&setup, scene, model, index);
     }
 
     /// Adds `mesh` placed by `model`. `object` (an index into `Scene::objects`)
     /// is stored on each triangle so the pixel stage can find its material.
     pub fn add_mesh(&mut self, mesh: &Mesh, model: &Mat4, object: usize) {
-        let setup = self.setup();
-        self.parts[self.used - 1].add_mesh(&setup, mesh, model, object);
+        let setup = self.setup(None);
+        self.parts[self.used - 1].add_mesh(&setup, mesh, model, object, None);
     }
 
     /// Adds every object of `scene` that `include` accepts. `models` holds each
@@ -151,7 +162,8 @@ impl TriangleList {
             }
             return;
         }
-        let (setup, from) = (self.setup(), self.used);
+        let before = self.before.clone();
+        let (setup, from) = (self.setup(before.as_deref()), self.used);
         self.used += runs.len();
         self.parts.resize_with(self.parts.len().max(self.used), Part::default);
         let jobs: Vec<_> = self.parts[from..self.used].iter_mut().zip(runs).collect();
@@ -244,16 +256,21 @@ impl Part {
 
     fn add_object(&mut self, setup: &Setup, scene: &Scene, model: &Mat4, index: usize) {
         let (object, mesh) = (&scene.objects[index], scene.mesh(scene.objects[index].mesh));
+        // The motion view: where it was the frame before (`gbuffer::Before`).
+        let before = setup.before.map(|b| {
+            let shape = b.vertices.get(object.mesh.index()).and_then(Option::as_deref);
+            (b.models.get(index).unwrap_or(model), shape.filter(|s| s.len() == mesh.vertices.len()))
+        });
         if setup.with_uvs && object.material.is_textured() && mesh.has_uvs() {
-            self.add_mesh_with_uvs(setup, mesh, model, index);
+            self.add_mesh_with_uvs(setup, mesh, model, index, before);
         } else {
-            self.add_mesh(setup, mesh, model, index);
+            self.add_mesh(setup, mesh, model, index, before);
         }
     }
 
-    fn add_mesh_with_uvs(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize) {
+    fn add_mesh_with_uvs(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize, before: Was) {
         self.uvs.resize(self.triangles.len(), [[0.0; 2]; 3]);
-        self.fill_scratch(setup, mesh, model);
+        self.fill_scratch(setup, mesh, model, before);
         for t in &mesh.triangles {
             let corners = t.map(|i| (self.scratch[i as usize], mesh.uvs[i as usize]));
             let out = (&mut self.triangles, &mut self.uvs);
@@ -261,8 +278,8 @@ impl Part {
         }
     }
 
-    fn add_mesh(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize) {
-        self.fill_scratch(setup, mesh, model);
+    fn add_mesh(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, object: usize, before: Was) {
+        self.fill_scratch(setup, mesh, model, before);
         if setup.depth_only {
             for t in &mesh.triangles {
                 let corners = t.map(|i| self.scratch[i as usize]);
@@ -284,13 +301,22 @@ impl Part {
         }
     }
 
-    fn fill_scratch(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4) {
+    fn fill_scratch(&mut self, setup: &Setup, mesh: &Mesh, model: &Mat4, before: Was) {
         let mvp = setup.view_proj * *model;
         self.scratch.clear();
         if setup.depth_only {
             let (world, normal) = (Vec3::ZERO, Vec3::ZERO);
             let clip = |v: &crate::mesh::Vertex| ClipVertex { clip: mvp.transform(Vec4::point(v.pos)), world, normal };
             self.scratch.extend(mesh.vertices.iter().map(clip));
+            return;
+        }
+        if let Some((then, shape)) = before {
+            // Where each vertex was the frame before, in the normal's place.
+            self.scratch.extend(mesh.vertices.iter().enumerate().map(|(i, v)| ClipVertex {
+                clip: mvp.transform(Vec4::point(v.pos)),
+                world: model.transform_point(v.pos),
+                normal: then.transform_point(shape.map_or(v.pos, |s| s[i])),
+            }));
             return;
         }
         let normal_matrix = model.normal_matrix();

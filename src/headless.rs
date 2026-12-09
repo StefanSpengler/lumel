@@ -16,7 +16,7 @@ use lumel::game::{self, Cameras, Game, Report};
 use lumel::gpu::GpuRenderer;
 use lumel::math::Vec3;
 use lumel::png;
-use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer};
+use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
 use lumel::scene_file::{Problem, Rig, SceneFile};
 use lumel::text::{self, Glyphs, Layout, TextDraw};
@@ -54,6 +54,9 @@ pub fn shot(
     caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
+    if renderer.settings.view == View::Motion {
+        renderer.render_panes(scene, panes, before(time));
+    }
     let stats = renderer.render_panes(scene, panes, time);
     let mut glyphs = Glyphs::default();
     draw_ui(renderer, ui, &mut glyphs);
@@ -65,6 +68,12 @@ pub fn shot(
     let size = (renderer.width(), renderer.height());
     shot_line(scene, camera, time, path, describe(size, &renderer.settings, None), stats, true, ms);
     Ok(())
+}
+
+/// The motion view's frame before a shot at `time`: one step earlier, so
+/// what spins and slides with the time shows its motion (the camera stays).
+fn before(time: f32) -> f32 {
+    time - lumel::control::STEP
 }
 
 /// `counted`: the renderer counted triangles on screen and pixels shaded
@@ -103,6 +112,9 @@ pub fn shot_gpu(
     caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
+    if gpu.settings.view == View::Motion {
+        gpu.render_panes(scene, panes, before(time))?;
+    }
     let mut stats = gpu.render_panes(scene, panes, time)?;
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(ui, &mut glyphs)?;

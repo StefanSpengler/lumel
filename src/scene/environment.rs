@@ -61,6 +61,9 @@ pub struct Environment {
     /// Megabytes that keep still casters' shadow depth between frames
     /// (`render::still_plan`; 0: off); the pixels are the same either way.
     pub shadow_cache: f32,
+    /// The graphics card draws depth first, then the sun's shadow mask, then
+    /// lights what shows (`gpu/shadow_mask.rs`); the same pixels either way.
+    pub depth_prepass: bool,
     /// The world step this frame shows (the game sets it each step); zones
     /// that keep their map go by it, never by the clock.
     pub step: u64,
@@ -89,6 +92,7 @@ impl Default for Environment {
             shadow_min_caster: [0.0; 4],
             shadow_zone_refresh: [1; 4],
             shadow_cache: 64.0,
+            depth_prepass: false,
             step: 0,
         }
     }

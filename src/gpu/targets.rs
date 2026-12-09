@@ -168,7 +168,7 @@ pub fn upload_texture(device: &Device, width: u32, height: u32) -> Result<(Textu
     Ok((tex, view))
 }
 
-fn texture(width: u32, height: u32, format: u32, bind: u32) -> Texture2dDesc {
+pub(super) fn texture(width: u32, height: u32, format: u32, bind: u32) -> Texture2dDesc {
     Texture2dDesc {
         width,
         height,

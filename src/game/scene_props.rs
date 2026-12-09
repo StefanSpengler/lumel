@@ -103,6 +103,7 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::HorizonColor => color(env.horizon),
         SceneValue::GroundColor => color(env.ground_bounce),
         SceneValue::FogDensity => n(env.fog_density),
+        SceneValue::DepthPrepass => Value::Switch(env.depth_prepass),
         SceneValue::PlayerWalkSpeed
         | SceneValue::PlayerRunSpeed
         | SceneValue::PlayerJumpHeight
@@ -211,6 +212,7 @@ impl SceneProps {
             HorizonColor => env.horizon = self.vec(HorizonColor),
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
+            DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
             PlayerColor => self.player_color = self.vec(p),
             PlayerWalkSpeed | PlayerRunSpeed | PlayerJumpHeight | PlayerJumpTime | PlayerFallGravity
             | PlayerJumpCut | PlayerGroundAccel | PlayerGroundDecel | PlayerAirAccel | PlayerAirDecel
