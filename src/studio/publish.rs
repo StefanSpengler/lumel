@@ -18,7 +18,8 @@
 //! - properties: list `p` (labels) with `p_kind` (head, fields, toggle,
 //!   fixed), `p_tip` (the file word), `p_unit`, `p_on`, `p_f2` and `p_f3` (the
 //!   row has a 2nd, 3rd field: 1 or 0), `p_ax1`..`p_ax3` (captions),
-//!   `p_rgb` (a colour row's colour, else empty) with `p_sw` (1: it has one), and per row K the fields'
+//!   `p_rgb` (a colour row's colour, else empty) with `p_sw` (1: it has one), `p_hint` (an empty
+//!   field's hint: None on picture lines), `p_indent` (the label's step in), and per row K the fields'
 //!   texts `v1_K`, `v2_K`, `v3_K`; `sel_name`, `sel_kind`, `sel_kind_text`,
 //!   `sel_count`, `nothing` (1: none selected), `one` (an object or a setting row), `many` (1: several)
 //! - output: list `out` with `out_kind`, newest first; `out_count` ("2 errors"), `out_errors` (1 or 0)
@@ -287,6 +288,11 @@ impl Studio {
         };
         self.set_list("p_sw", props.iter().map(|r| if rgb(r).is_empty() { "0" } else { "1" }.to_string()));
         self.set_list("p_rgb", props.iter().map(rgb));
+        // A picture line's empty field says so; a strength under its map sits in a step.
+        let hint = |r: &rows::PropRow| if rows::names_file(&r.keyword) { "None" } else { "" };
+        self.set_list("p_hint", props.iter().map(|r| hint(r).to_string()));
+        let indent = |r: &rows::PropRow| if r.keyword == "occlusion-strength" { "12" } else { "0" };
+        self.set_list("p_indent", props.iter().map(|r| indent(r).to_string()));
         let most = props.len().max(self.published.props);
         for k in 0..most {
             for i in 0..3 {

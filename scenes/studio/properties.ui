@@ -90,6 +90,7 @@ screen pane_properties
       text pane_properties/plist/prow/label
         use label
         width 88
+        padding 0 0 0 {p_indent.{index}}
         ellipsis on
         hidden {p_kind.{index}} = head
         tip "{p_tip.{index}}"
@@ -114,6 +115,7 @@ screen pane_properties
           button pane_properties/plist/prow/fields/f1/v1
             use entry
             edit v1_{index}
+            label "{p_hint.{index}}"
         panel pane_properties/plist/prow/fields/f2
           use field
           width 1
@@ -142,10 +144,15 @@ screen pane_properties
           button pane_properties/plist/prow/fields/f3/v3
             use entry
             edit v3_{index}
-        panel pane_properties/plist/prow/fields/swatch
-          use swatch
-          color {p_rgb.{index}}
+        # 8 px after the last field (the row's gap and 2), in the unit column's 20.
+        panel pane_properties/plist/prow/fields/swatchbox
+          width 20
+          padding 0 2 0 2
+          align center
           hidden {p_sw.{index}} = 0
+          panel pane_properties/plist/prow/fields/swatchbox/swatch
+            use swatch
+            color {p_rgb.{index}}
         text pane_properties/plist/prow/fields/unit
           use quiet
           width 20

@@ -272,7 +272,9 @@ style entry
   font mono
   size 13
   text-color 0.937 0.937 0.937
+  # #9C9C9C: 4.81:1 on the field's #303030.
   hint-color 0.612 0.612 0.612
+  hint-font body
   ellipsis on
 
 # A field's caption (X, Y, Z): drag it to change the number.
@@ -532,8 +534,8 @@ style knob
 
 # A colour row's colour, next to its numbers.
 style swatch
-  width 20
-  height 20
+  width 16
+  height 16
   radius 6
   border 1 0.208 0.208 0.208
 

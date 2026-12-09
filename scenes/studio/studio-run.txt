@@ -57,12 +57,12 @@ expect line "table" metallic "0.7"
 drag pane_properties/plist/prow@13/fields/f1/ax1 400 0
 expect line "table" emissive "1 0 0"
 # A glow shows its brightness row under it.
-expect text pane_properties/plist/prow@14/label "Strength"
+expect text pane_properties/plist/prow@14/label "Brightness"
 click pane_properties/plist/prow@15/fields/f1/v1
 type "bricks.png"
 edit enter
 expect line "table" normal-map "bricks.png"
-expect text pane_properties/plist/prow@16/label "Strength"
+expect text pane_properties/plist/prow@16/label "Normal scale"
 expect text pane_properties/plist/prow@16/fields/f1/v1 "1"
 key ctrl+z
 key ctrl+z
