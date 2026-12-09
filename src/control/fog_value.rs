@@ -50,8 +50,8 @@ pub(super) const ROWS: [Info; 9] = [
         "fog-distance",
         &[(1.0, 2000.0)],
         "fog-distance M",
-        "how far from the camera, metres, the fog's light and shafts reach; farther it only fades things into \
-         the horizon's color (default 64)",
+        "how far from the camera, metres, the fog's light and shafts reach; farther things only fade into the \
+         fog's own colour, with no shafts (default 64)",
     ),
     word_info(
         "fog-quality",
@@ -70,3 +70,16 @@ pub(super) const ROWS: [Info; 9] = [
     ),
     info("fog-noise-size", &[(0.1, 1000.0)], "fog-noise-size M", "the size of those patches, metres (default 4)"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::super::scene_value::SceneValue;
+
+    #[test]
+    fn past_its_reach_the_help_says_lit_fog_fades_into_its_own_colour() {
+        // Lit fog hides what lies past fog-distance behind the fog's own colour (`render::fog::color`),
+        // not the horizon's, which only fog without light fades into.
+        let meaning = SceneValue::FogDistance.meaning();
+        assert!(meaning.contains("fog's own colour") && !meaning.contains("horizon"), "{meaning}");
+    }
+}
