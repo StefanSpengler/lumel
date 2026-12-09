@@ -28,7 +28,7 @@ pub const GRID_SLOT: u32 = 6;
 /// The `Sun` constant buffer in `shaders.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct SunConstants {
+pub(crate) struct SunConstants {
     light_vp: [[f32; 16]; MAX_CASCADES],
     /// Per zone: where it ends, where the next starts blending in, the
     /// normal offset and the depth bias.
@@ -40,7 +40,7 @@ struct SunConstants {
 }
 
 impl SunConstants {
-    fn new(z: &Zones) -> Self {
+    pub(crate) fn new(z: &Zones) -> Self {
         let c = &z.cascades;
         SunConstants {
             light_vp: std::array::from_fn(|i| flat(&c[i].light_vp)),
@@ -54,9 +54,9 @@ impl SunConstants {
 /// The `SunGrid` constant buffer in `shaders.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct GridConstants {
+pub(crate) struct GridConstants {
     /// Whole texels from the anchor to the map's corner, texels along its side, unused.
-    grid: [f32; 4],
+    pub(crate) grid: [f32; 4],
 }
 
 pub struct GpuSunShadows {

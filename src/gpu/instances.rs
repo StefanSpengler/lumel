@@ -73,7 +73,46 @@ fn group(mesh: usize, textured: bool) -> usize {
     mesh * 2 + textured as usize
 }
 
+/// What culling and grouping need to know of a mesh on whichever card holds it.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshShape {
+    pub index_count: u32,
+    /// The farthest vertex from the mesh's origin (`cull::object_radius`).
+    pub radius: f32,
+    /// Images on it go by its UVs.
+    pub uvs: bool,
+}
+
+/// A card's meshes, as [`Instances`] sees them (the Direct3D 11 and 12 renderers both have one).
+pub trait MeshInfo {
+    /// How many meshes (the scene's count).
+    fn count(&self) -> usize;
+    /// Mesh `i`'s shape; `None` for an empty mesh.
+    fn shape(&self, i: usize) -> Option<MeshShape>;
+}
+
+impl MeshInfo for Meshes {
+    fn count(&self) -> usize {
+        self.meshes.len()
+    }
+
+    fn shape(&self, i: usize) -> Option<MeshShape> {
+        let m = self.meshes.get(i)?.as_ref()?;
+        Some(MeshShape { index_count: m.index_count, radius: m.radius, uvs: m.has_uvs() })
+    }
+}
+
+/// How a frame's groups are culled ([`Instances::plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// On the CPU: this many numbers to write ([`Instances::write`]).
+    Cpu(usize),
+    /// On the card (`culling.rs`): the CPU writes only the single draws' numbers.
+    Card,
+}
+
 /// What [`Instances::prepare`] culls against.
+#[derive(Clone, Copy)]
 pub struct Views<'a> {
     pub camera: &'a Frustum,
     /// The sun's zones (each its own shadow pass), or `None` without sun shadows.
@@ -152,7 +191,7 @@ pub struct Instances {
     /// The object each scene pass instance draws, by instance (they come
     /// first in the buffer): what the motion stream follows (`gbuffer.rs`).
     pub scene_objects: Vec<u32>,
-    /// Culling on the card, for big worlds (`culling.rs`, [`Instances::prepare_on_card`]).
+    /// Culling on the card, for big worlds (`culling.rs`, [`Instances::plan_on_card`]).
     pub culling: Culling,
     /// The card's groups still match every object's look (a frame culled on
     /// the CPU keeps them unless a look changed).
@@ -178,16 +217,36 @@ impl Instances {
         time: f32,
         views: Views,
     ) -> Result<(), String> {
+        let plan = self.plan(scene, meshes, images, time, &views);
+        // Every object's row on the card first: the numbers below point at them.
+        self.objects.upload(device, ctx, time)?;
+        match plan {
+            Plan::Card => {
+                self.write_singles(device, ctx)?;
+                let rows = self.objects.view().expect("made by upload");
+                self.culling.run(device, ctx, rows, views.against())
+            }
+            Plan::Cpu(total) => self.write_buffer(device, ctx, scene, total),
+        }
+    }
+
+    /// The CPU's half of [`Instances::prepare`], for any card: brings every
+    /// object's row up to date (`objects.rs`, nothing sent), culls and
+    /// groups on the CPU or, in a big world, lists what the card's culling
+    /// leaves to the CPU ([`Plan`]). The card then sends the changed rows
+    /// and writes the numbers ([`Instances::write`]) or culls.
+    pub fn plan(&mut self, scene: &Scene, meshes: &impl MeshInfo, images: &[Slot], time: f32, views: &Views) -> Plan {
+        self.objects.update(scene, meshes, images, time);
         let on_card = views.lit && views.cull && !views.outputs && views.spots.is_empty();
         if on_card && scene.objects.len() >= culling::FROM {
-            return self.prepare_on_card(device, ctx, (scene, meshes, images), time, views);
+            self.plan_on_card(scene, meshes, time, views);
+            return Plan::Card;
         }
         self.pick(scene, meshes, time, views);
-        let singles = self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len();
         let total = self.scene_picked.objects.len()
             + self.shadow_picked.iter().map(|p| p.objects.len()).sum::<usize>()
             + self.spot_picked.objects.len()
-            + singles;
+            + self.singles();
         let mut next = 0;
         let passes = [(&mut self.scene_picked, &mut self.scene), (&mut self.spot_picked, &mut self.spot)];
         for (picked, batches) in passes.into_iter().chain(self.shadow_picked.iter_mut().zip(&mut self.shadow)) {
@@ -204,9 +263,17 @@ impl Instances {
                 }
             }
         }
-        // Every object's row on the card first: the numbers below point at them.
-        self.objects.sync(device, ctx, (scene, meshes, images), time)?;
         self.grouped &= !self.objects.reshaped;
+        Plan::Cpu(total)
+    }
+
+    /// The draws made one by one: see-through objects and lighter shadows, after every group.
+    pub fn singles(&self) -> usize {
+        self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len()
+    }
+
+    /// Streams a CPU-culled frame's `total` numbers into the instance buffer.
+    fn write_buffer(&mut self, device: &Device, ctx: &Context, scene: &Scene, total: usize) -> Result<(), String> {
         if total == 0 {
             return Ok(());
         }
@@ -221,13 +288,24 @@ impl Instances {
             };
             self.buffer = Some((device.buffer(&desc, None)?, capacity));
         }
+        let (buffer, capacity) = self.buffer.as_ref().map(|(b, c)| (b.0.clone(), *c)).expect("made above");
+        let mapped = ctx.map(&buffer, MAP_WRITE_DISCARD)?;
+        // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
+        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), capacity) };
+        self.write(scene, out);
+        ctx.unmap(&buffer);
+        Ok(())
+    }
+
+    /// Writes the numbers [`Instances::plan`] counted for a CPU-culled frame
+    /// into `out` (at least that many): each group's, then the single draws'.
+    pub fn write(&mut self, scene: &Scene, out: &mut [u32]) {
         // Room for every object once, so a frame that sees more allocates nothing.
         self.scene_objects.reserve(scene.objects.len().saturating_sub(self.scene_objects.len()));
         self.scene_objects.resize(self.scene_picked.objects.len(), 0);
-        let (buffer, capacity) = self.buffer.as_ref().expect("made above");
-        let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
-        // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
-        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), *capacity) };
+        let mut next = (self.scene_picked.objects.len()
+            + self.shadow_picked.iter().map(|p| p.objects.len()).sum::<usize>()
+            + self.spot_picked.objects.len()) as u32;
         let passes = [(&mut self.scene_picked, true), (&mut self.spot_picked, false)];
         let zones = self.shadow_picked.iter_mut().map(|p| (p, false));
         for (picked, pass_tells_apart) in passes.into_iter().chain(zones) {
@@ -251,13 +329,11 @@ impl Instances {
             batch.start = next;
             next += 1;
         }
-        ctx.unmap(&buffer.0);
-        Ok(())
     }
 
     /// Lists the objects each pass can see, and the meshes in scene order.
-    fn pick(&mut self, scene: &Scene, meshes: &Meshes, time: f32, views: Views) {
-        let (objects, mesh_count) = (scene.objects.len(), meshes.meshes.len());
+    fn pick(&mut self, scene: &Scene, meshes: &impl MeshInfo, time: f32, views: &Views) {
+        let (objects, mesh_count) = (scene.objects.len(), meshes.count());
         self.scene_picked.reset(objects, mesh_count);
         self.shadow_picked.iter_mut().for_each(|p| p.reset(objects, mesh_count));
         self.spot_picked.reset(objects, mesh_count);
@@ -271,7 +347,7 @@ impl Instances {
         let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, indirect: None };
         for (i, object) in scene.objects.iter().enumerate() {
             let m = object.mesh.index();
-            let Some(mesh) = &meshes.meshes[m] else { continue };
+            let Some(mesh) = meshes.shape(m) else { continue };
             self.triangles += mesh.index_count as usize / 3;
             if !self.seen[m] {
                 self.seen[m] = true;
@@ -316,7 +392,7 @@ impl Instances {
         for t in views.see {
             let object = &scene.objects[t.index];
             let m = object.mesh.index();
-            let Some(mesh) = &meshes.meshes[m] else { continue };
+            let Some(mesh) = meshes.shape(m) else { continue };
             let radius = object_radius(mesh.radius, object.scale);
             if !views.cull || views.camera.touches(object.position_at(time), radius) {
                 let batch = Batch { textured: object.material.is_textured(), ..single(m) };

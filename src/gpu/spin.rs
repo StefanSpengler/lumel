@@ -18,11 +18,13 @@ use crate::sys::d3d11::*;
 
 /// The compute slots of `cs_spin`: the list (t), the time and count (b). The
 /// rows are written at `objects.rs`'s slot (u4).
-const LIST_SLOT: u32 = 98;
-const CONSTANTS_SLOT: u32 = 13;
+pub const LIST_SLOT: u32 = 98;
+pub const CONSTANTS_SLOT: u32 = 13;
 const ROWS_SLOT: u32 = 4;
 /// Threads per `cs_spin` group.
-const GROUP: u32 = 64;
+pub const GROUP: u32 = 64;
+/// Bytes of one spinner's entry (five float4s).
+pub const ENTRY_BYTES: usize = std::mem::size_of::<Entry>();
 
 /// Whether `o`'s placement is worked out on the card: it spins, doesn't
 /// slide, and has a size on every axis (a flat one takes the CPU's general path).
@@ -104,6 +106,36 @@ impl Spinners {
         self.stale = (self.stale.0.min(p), self.stale.1.max(p + 1));
     }
 
+    /// How many spinners there are.
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
+    /// Entries on the card as of the last [`Spinners::take_changed`] (a grown buffer keeps them).
+    pub fn on_card(&self) -> usize {
+        self.on_card
+    }
+
+    /// The card's list holds nothing (a new buffer nothing moved into): every entry goes up next.
+    pub fn restale(&mut self) {
+        self.stale = (0, self.list.len());
+    }
+
+    /// The entries changed since they last went up, as (first entry, their
+    /// bytes), now counted as sent; `None` when none changed. Any card's.
+    pub fn take_changed(&mut self) -> Option<(usize, &[u8])> {
+        let n = self.list.len();
+        let (first, end) = (self.stale.0, self.stale.1.min(n));
+        self.stale = (usize::MAX, 0);
+        self.on_card = n;
+        self.uploaded = end.saturating_sub(first);
+        let entries = self.list.get(first..end).filter(|_| first < end)?;
+        // SAFETY: an entry is plain floats.
+        Some((first, unsafe {
+            std::slice::from_raw_parts(entries.as_ptr().cast::<u8>(), std::mem::size_of_val(entries))
+        }))
+    }
+
     /// Writes every spinner's placement at `time` into the rows (`rows`, the store's view).
     pub fn turn(&mut self, device: &Device, ctx: &Context, rows: &UnorderedView, time: f32) -> Result<(), String> {
         let n = self.list.len();
@@ -132,22 +164,14 @@ impl Spinners {
                     let bytes = self.on_card.min(n) * std::mem::size_of::<Entry>();
                     super::materials::copy_start(ctx, &buffer, &old, bytes);
                 }
-                None => self.stale = (0, n),
+                None => self.restale(),
             }
             self.buffer = Some((buffer, view, capacity));
         }
-        let (first, end) = (self.stale.0, self.stale.1.min(n));
-        if first < end {
-            let (buffer, _, _) = self.buffer.as_ref().expect("made above");
-            let entries = &self.list[first..end];
-            // SAFETY: an entry is plain floats.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(entries.as_ptr().cast::<u8>(), std::mem::size_of_val(entries)) };
-            ctx.update_buffer_range(buffer, first * std::mem::size_of::<Entry>(), bytes)?;
-            self.uploaded = end - first;
+        let buffer = self.buffer.as_ref().map(|b| b.0.clone()).expect("made above");
+        if let Some((first, bytes)) = self.take_changed() {
+            ctx.update_buffer_range(&buffer, first * ENTRY_BYTES, bytes)?;
         }
-        self.stale = (usize::MAX, 0);
-        self.on_card = n;
         if self.shader.is_none() {
             let shader = device.compute_shader(super::pipeline::bytecode("cs_spin"))?;
             self.shader = Some((shader, super::pipeline::constant_buffer(device, 16)?));

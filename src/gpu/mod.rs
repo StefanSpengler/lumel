@@ -157,30 +157,31 @@
 //!   itself (`adapter` says "Microsoft Basic Render Driver"); `--software`
 //!   forces it.
 
-mod atmosphere;
-mod bloom;
-mod constants;
-mod cull;
-mod culling;
+// `pub(crate)`: the Direct3D 12 renderer (`gpu12`) shares their CPU side.
+pub(crate) mod atmosphere;
+pub(crate) mod bloom;
+pub(crate) mod constants;
+pub(crate) mod cull;
+pub(crate) mod culling;
 mod foundations;
-mod gbuffer;
-mod instances;
-mod lights;
-mod materials;
+pub(crate) mod gbuffer;
+pub(crate) mod instances;
+pub(crate) mod lights;
+pub(crate) mod materials;
 mod meshes;
-mod objects;
+pub(crate) mod objects;
 mod overlay;
 mod particles;
-mod pipeline;
+pub(crate) mod pipeline;
 mod shadow_mask;
-mod spin;
-mod spot_shadows;
-mod sun_shadows;
+pub(crate) mod spin;
+pub(crate) mod spot_shadows;
+pub(crate) mod sun_shadows;
 mod targets;
 mod text;
-mod textures;
+pub(crate) mod textures;
 mod timer;
-mod tone;
+pub(crate) mod tone;
 mod ui;
 mod ui_shapes;
 mod warm;

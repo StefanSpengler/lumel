@@ -14,7 +14,7 @@
 //! its rows as initial data) when the scene outgrows it.
 
 use super::constants::{bytes_of, placement, Instance, Slot};
-use super::meshes::Meshes;
+use super::instances::MeshInfo;
 use super::spin;
 use crate::math::Vec3;
 use crate::scene::{Object, Pattern, Scene, SHADOW_CELLS};
@@ -23,13 +23,13 @@ use crate::sys::d3d11::*;
 /// The vertex shader slot the rows are read from (`object_rows` in `shaders.hlsl`).
 pub const SLOT: u32 = 96;
 /// The compute slots of `cs_scatter`: the pairs (t), the rows (u), the count (b).
-const PATCH_SLOT: u32 = 97;
-const ROWS_SLOT: u32 = 4;
-const COUNT_SLOT: u32 = 12;
+pub const PATCH_SLOT: u32 = 97;
+pub const ROWS_SLOT: u32 = 4;
+pub const COUNT_SLOT: u32 = 12;
 /// Float4s per row (`ROW_FLOAT4S` in `shaders.hlsl`).
-const ROW: usize = std::mem::size_of::<Row>() / 16;
+pub const ROW: usize = std::mem::size_of::<Row>() / 16;
 /// Threads per `cs_scatter` group.
-const GROUP: u32 = 64;
+pub const GROUP: u32 = 64;
 
 /// An object's row on the card: its [`Instance`], then what culling on the
 /// card tests (`culling.rs`): its sphere (centre, radius), then its shadow
@@ -45,9 +45,9 @@ pub struct Row {
 /// One changed row on its way up: the object's number (in `x`), then its row.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Patch {
-    object: [u32; 4],
-    row: Row,
+pub struct Patch {
+    pub object: [u32; 4],
+    pub row: Row,
 }
 
 /// What an object's row takes from it besides its placement.
@@ -146,7 +146,7 @@ pub struct Objects {
     upload: Option<(Buffer, ShaderView, usize)>,
     scatter: Option<(ComputeShader, Buffer)>,
     /// The objects turned on the card.
-    spin: spin::Spinners,
+    pub spin: spin::Spinners,
 }
 
 impl Objects {
@@ -167,16 +167,25 @@ impl Objects {
         self.placed.get(i).and_then(|p| p.look).is_some_and(|look| look.alone())
     }
 
-    /// Brings the card's rows up to date with `scene` at `time`; `images`
-    /// says where each scene image is on the card. Unbinds the rows from the
-    /// vertex shaders when it writes them: bind [`Objects::view`] after.
-    pub fn sync(
-        &mut self,
-        device: &Device,
-        ctx: &Context,
-        (scene, meshes, images): (&Scene, &Meshes, &[Slot]),
-        time: f32,
-    ) -> Result<(), String> {
+    /// Every object's row as the card holds it (once [`Objects::upload`] has run).
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// This frame's changed rows, as `cs_scatter` reads them (t97: the number, then the row).
+    pub fn patches(&self) -> &[Patch] {
+        &self.patches
+    }
+
+    /// The card's store was made again holding every row: nothing left to scatter.
+    pub fn forget_patches(&mut self) {
+        self.patches.clear();
+    }
+
+    /// Brings the rows up to date with `scene` at `time` on the CPU (nothing
+    /// sent yet: [`Objects::upload`], or another card's own); `images` says
+    /// where each scene image is on the card.
+    pub fn update(&mut self, scene: &Scene, meshes: &impl MeshInfo, images: &[Slot], time: f32) {
         let count = scene.objects.len();
         let fresh = self.rows.len() != count;
         if fresh {
@@ -200,12 +209,12 @@ impl Objects {
                 _ => None,
             };
             let m = object.mesh.index();
-            let mesh = meshes.meshes.get(m).and_then(Option::as_ref);
+            let mesh = if m < meshes.count() { meshes.shape(m) } else { None };
             let look = Look {
                 color: object.material.color,
                 pattern: object.material.pattern,
                 image,
-                uv: mesh.is_some_and(|m| m.has_uvs()),
+                uv: mesh.is_some_and(|m| m.uvs),
                 // A mesh without triangles is never drawn: any radius does (not NaN, which never matches).
                 mesh: (m, mesh.map_or(0.0, |m| m.radius), scene.mesh_radius(object.mesh)),
                 layers: object.layers,
@@ -248,6 +257,14 @@ impl Objects {
                 self.patches.push(Patch { object: [i as u32, 0, 0, 0], row });
             }
         }
+    }
+
+    /// Sends what [`Objects::update`] changed: the store made again (whole)
+    /// if the scene outgrew it, else the changed rows scattered into place,
+    /// then the spinners turned to `time`. Unbinds the rows from the vertex
+    /// shaders when it writes them: bind [`Objects::view`] after.
+    pub fn upload(&mut self, device: &Device, ctx: &Context, time: f32) -> Result<(), String> {
+        let count = self.rows.len();
         if !matches!(&self.store, Some(s) if s.capacity >= count.max(1)) {
             // Made whole with every row, nothing left to scatter.
             self.store = None;

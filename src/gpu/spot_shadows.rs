@@ -22,10 +22,10 @@ pub const CONSTANTS_SLOT: u32 = 2;
 /// The `Spots` constant buffer in `shaders.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct SpotConstants {
-    light_vp: [[f32; 16]; MAX_SHADOWED_SPOTS],
+pub(crate) struct SpotConstants {
+    pub(crate) light_vp: [[f32; 16]; MAX_SHADOWED_SPOTS],
     /// x: a texel's width per unit of distance from the spot.
-    texel: [[f32; 4]; MAX_SHADOWED_SPOTS],
+    pub(crate) texel: [[f32; 4]; MAX_SHADOWED_SPOTS],
 }
 
 pub struct GpuSpotShadows {

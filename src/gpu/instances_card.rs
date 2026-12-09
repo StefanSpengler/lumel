@@ -1,31 +1,29 @@
-//! [`Instances::prepare_on_card`]: a frame whose groups are culled on the
-//! card (`culling.rs`). The CPU lists only the objects drawn one by one
-//! (see-through ones in view, casters with a lighter shadow in each zone
-//! they reach) and streams their numbers; every group is a draw whose
-//! numbers the card writes.
+//! A frame whose groups are culled on the card (`culling.rs`). The CPU
+//! lists only the objects drawn one by one (see-through ones in view,
+//! casters with a lighter shadow in each zone they reach) and streams their
+//! numbers; every group is a draw whose numbers the card writes.
+//! [`Instances::plan_on_card`] is the CPU's part, the same for any card.
 
-use super::{Batch, CellsDraw, Instances, SeeDraw, Views, INSTANCE_STRIDE};
-use crate::gpu::constants::Slot;
+use super::{Batch, CellsDraw, Instances, MeshInfo, SeeDraw, Views, INSTANCE_STRIDE};
 use crate::gpu::cull::object_radius;
 use crate::gpu::culling::Against;
-use crate::gpu::meshes::Meshes;
 use crate::render::cascades::MAX_CASCADES;
 use crate::render::casters;
 use crate::scene::Scene;
 use crate::sys::d3d11::*;
 
+impl Views<'_> {
+    /// What the card culls against for this pane.
+    pub fn against(&self) -> Against<'_> {
+        Against { planes: self.camera.planes(), zones: self.sun, redraw: self.redraw, hide: self.hide }
+    }
+}
+
 impl Instances {
-    /// Brings every object's row up to date, lists the single draws and
-    /// culls the groups on the card for this pane.
-    pub(super) fn prepare_on_card(
-        &mut self,
-        device: &Device,
-        ctx: &Context,
-        (scene, meshes, images): (&Scene, &Meshes, &[Slot]),
-        time: f32,
-        views: Views,
-    ) -> Result<(), String> {
-        self.objects.sync(device, ctx, (scene, meshes, images), time)?;
+    /// Lists the groups again if a look changed, the single draws, and
+    /// each group's draw in each pass (its arguments in the card's lists).
+    /// Every object's row is up to date (`Objects::update`).
+    pub(super) fn plan_on_card(&mut self, scene: &Scene, meshes: &impl MeshInfo, time: f32, views: &Views) {
         if self.objects.reshaped || !self.grouped {
             self.culling.group(scene, meshes, &self.objects);
         }
@@ -41,7 +39,7 @@ impl Instances {
             for &i in &self.culling.singles {
                 let object = &scene.objects[i as usize];
                 let cells = object.shadow_cells();
-                let Some(mesh) = meshes.meshes[object.mesh.index()].as_ref().filter(|_| cells > 0) else { continue };
+                let Some(mesh) = meshes.shape(object.mesh.index()).filter(|_| cells > 0) else { continue };
                 let (position, radius) = (object.position_at(time), object_radius(mesh.radius, object.scale));
                 let (center, reach) = casters::sphere(scene, i as usize, time).unwrap_or((position, radius));
                 for z in (0..zones.count).filter(|&z| views.redraw[z] && zones.casts(z, center, reach)) {
@@ -53,7 +51,7 @@ impl Instances {
         for t in views.see {
             let object = &scene.objects[t.index];
             let m = object.mesh.index();
-            let Some(mesh) = &meshes.meshes[m] else { continue };
+            let Some(mesh) = meshes.shape(m) else { continue };
             if views.camera.touches(object.position_at(time), object_radius(mesh.radius, object.scale)) {
                 let batch = Batch { textured: object.material.is_textured(), ..single(m) };
                 let closed = scene.mesh_closed(object.mesh);
@@ -85,17 +83,23 @@ impl Instances {
             }
         }
         self.spot.clear();
-        self.write_singles(device, ctx)?;
-        let rows = self.objects.view().expect("made by sync");
-        let against =
-            Against { planes: views.camera.planes(), zones: views.sun, redraw: views.redraw, hide: views.hide };
-        self.culling.run(device, ctx, rows, against)
     }
 
-    /// Streams the numbers of the single draws (see-through objects, then
-    /// the lighter shadows) into the CPU's instance buffer.
-    fn write_singles(&mut self, device: &Device, ctx: &Context) -> Result<(), String> {
-        let total = self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len();
+    /// The single draws' numbers (see-through objects, then the lighter
+    /// shadows) into `out`, at least [`Instances::singles`] long.
+    pub fn write_singles_into(&mut self, out: &mut [u32]) {
+        let see = self.see.iter_mut().map(|d| (d.object, &mut d.batch));
+        let cells =
+            self.shadow_cells.iter_mut().flatten().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
+        for (next, (i, batch)) in see.chain(cells).enumerate() {
+            out[next] = i;
+            batch.start = next as u32;
+        }
+    }
+
+    /// Streams the numbers of the single draws into the CPU's instance buffer.
+    pub(super) fn write_singles(&mut self, device: &Device, ctx: &Context) -> Result<(), String> {
+        let total = self.singles();
         if total == 0 {
             return Ok(());
         }
@@ -110,18 +114,12 @@ impl Instances {
             };
             self.buffer = Some((device.buffer(&desc, None)?, capacity));
         }
-        let (buffer, capacity) = self.buffer.as_ref().expect("made above");
-        let mapped = ctx.map(&buffer.0, MAP_WRITE_DISCARD)?;
+        let (buffer, capacity) = self.buffer.as_ref().map(|(b, c)| (b.0.clone(), *c)).expect("made above");
+        let mapped = ctx.map(&buffer, MAP_WRITE_DISCARD)?;
         // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
-        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), *capacity) };
-        let see = self.see.iter_mut().map(|d| (d.object, &mut d.batch));
-        let cells =
-            self.shadow_cells.iter_mut().flatten().chain(&mut self.spot_cells).map(|d| (d.object, &mut d.batch));
-        for (next, (i, batch)) in see.chain(cells).enumerate() {
-            out[next] = i;
-            batch.start = next as u32;
-        }
-        ctx.unmap(&buffer.0);
+        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), capacity) };
+        self.write_singles_into(out);
+        ctx.unmap(&buffer);
         Ok(())
     }
 }

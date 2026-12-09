@@ -15,7 +15,7 @@
 //! per-pixel outputs (whose motion stream follows the instances on the CPU),
 //! shadowed spots, culling off and small worlds keep the CPU's culling.
 
-use super::meshes::Meshes;
+use super::instances::MeshInfo;
 use super::objects::Objects;
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::sys::d3d11::*;
@@ -25,17 +25,17 @@ pub const FROM: usize = 1024;
 /// The scene pass, then one per sun zone.
 pub const PASSES: usize = 1 + MAX_CASCADES;
 /// Objects per `cs_cull_mark` group (`CULL_GROUP`).
-const BLOCK: usize = 256;
+pub const BLOCK: usize = 256;
 /// Bytes of one group's draw arguments.
 pub const ARGS_BYTES: u32 = 20;
-const SORTED_SLOT: u32 = 99;
+pub const SORTED_SLOT: u32 = 99;
 const FIRST_UAV: u32 = 0;
-const CONSTANTS_SLOT: u32 = 11;
+pub const CONSTANTS_SLOT: u32 = 11;
 
 /// The `Cull` constants in `shaders.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct CullConstants {
+pub struct CullConstants {
     planes: [[f32; 4]; 6],
     sun_rows: [[f32; 4]; 3],
     sun_toward: [f32; 4],
@@ -84,15 +84,15 @@ struct Buffers {
 #[derive(Default)]
 pub struct Culling {
     /// Objects in group order, and each group's (start, end, index count, 0).
-    sorted: Vec<u32>,
-    table: Vec<[u32; 4]>,
+    pub sorted: Vec<u32>,
+    pub table: Vec<[u32; 4]>,
     pub groups: Vec<Group>,
     /// The objects whose shadow is drawn alone (see-through or lighter).
     pub singles: Vec<u32>,
     /// Triangles in the whole scene, drawn or not.
     pub triangles: usize,
     /// The groups changed since they were uploaded.
-    stale: bool,
+    pub stale: bool,
     buffers: Option<Buffers>,
     shaders: Option<[ComputeShader; 4]>,
     constants: Option<Buffer>,
@@ -102,13 +102,13 @@ impl Culling {
     /// Lists the groups again from each object's look (`objects`): meshes
     /// in the order the scene first uses them, plain then textured, objects
     /// in scene order; the rest are singles.
-    pub fn group(&mut self, scene: &crate::scene::Scene, meshes: &Meshes, objects: &Objects) {
+    pub fn group(&mut self, scene: &crate::scene::Scene, meshes: &impl MeshInfo, objects: &Objects) {
         let mut order = Vec::new();
-        let mut seen = vec![false; meshes.meshes.len()];
+        let mut seen = vec![false; meshes.count()];
         self.triangles = 0;
         for o in &scene.objects {
             let m = o.mesh.index();
-            let Some(mesh) = &meshes.meshes[m] else { continue };
+            let Some(mesh) = meshes.shape(m) else { continue };
             self.triangles += mesh.index_count as usize / 3;
             if !seen[m] {
                 seen[m] = true;
@@ -116,7 +116,7 @@ impl Culling {
             }
         }
         // Each group's place in the list, by (mesh, textured).
-        let mut slot = vec![usize::MAX; meshes.meshes.len() * 2];
+        let mut slot = vec![usize::MAX; meshes.count() * 2];
         self.groups.clear();
         for &m in &order {
             for textured in [false, true] {
@@ -126,7 +126,7 @@ impl Culling {
         }
         self.singles.clear();
         for (i, o) in scene.objects.iter().enumerate() {
-            if meshes.meshes[o.mesh.index()].is_none() {
+            if meshes.shape(o.mesh.index()).is_none() {
                 continue;
             }
             if let Some((m, textured)) = objects.plain(i) {
@@ -149,7 +149,7 @@ impl Culling {
         self.sorted.clear();
         self.sorted.resize(next as usize, 0);
         for (i, o) in scene.objects.iter().enumerate() {
-            if let (Some(_), Some((m, textured))) = (&meshes.meshes[o.mesh.index()], objects.plain(i)) {
+            if let (Some(_), Some((m, textured))) = (meshes.shape(o.mesh.index()), objects.plain(i)) {
                 let g = slot[m * 2 + textured as usize];
                 self.sorted[cursor[g] as usize] = i as u32;
                 cursor[g] += 1;
@@ -157,7 +157,7 @@ impl Culling {
         }
         self.table.clear();
         for (g, group) in self.groups.iter().enumerate() {
-            let index_count = meshes.meshes[group.mesh].as_ref().map_or(0, |m| m.index_count);
+            let index_count = meshes.shape(group.mesh).map_or(0, |m| m.index_count);
             self.table.push([starts[g], starts[g] + group.size, index_count, 0]);
         }
         self.stale = true;
@@ -223,7 +223,7 @@ impl Culling {
 }
 
 /// The pane's constants for `cs_cull_*`: `n` objects in `blocks` blocks, `g` groups.
-fn constants(a: &Against, n: usize, blocks: usize, g: usize) -> CullConstants {
+pub fn constants(a: &Against, n: usize, blocks: usize, g: usize) -> CullConstants {
     let mut c = CullConstants {
         planes: *a.planes,
         sun_rows: [[0.0; 4]; 3],
@@ -258,7 +258,7 @@ fn constants(a: &Against, n: usize, blocks: usize, g: usize) -> CullConstants {
 }
 
 /// The bytes of whole numbers, for uploading.
-fn words(w: &[u32]) -> &[u8] {
+pub fn words(w: &[u32]) -> &[u8] {
     // SAFETY: u32s are plain bytes.
     unsafe { std::slice::from_raw_parts(w.as_ptr().cast::<u8>(), std::mem::size_of_val(w)) }
 }

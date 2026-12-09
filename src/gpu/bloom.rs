@@ -19,23 +19,23 @@ use crate::sys::d3d11::*;
 pub const CONSTANTS_SLOT: u32 = 7;
 pub const SOURCE_SLOT: u32 = 33;
 pub const GLOW_SLOT: u32 = 34;
-const LEVEL_SLOT: u32 = 36;
-const OUT_SLOT: u32 = 3;
+pub const LEVEL_SLOT: u32 = 36;
+pub const OUT_SLOT: u32 = 3;
 
-const LEVEL_FORMAT: u32 = FORMAT_R16G16B16A16_FLOAT;
+pub const LEVEL_FORMAT: u32 = FORMAT_R16G16B16A16_FLOAT;
 
 /// Pixels per group side (`numthreads(8, 8, 1)`).
-const GROUP: u32 = 8;
+pub const GROUP: u32 = 8;
 
 /// The Bloom constant buffer (b7), byte for byte.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct BloomConstants {
-    origin: [i32; 2],
-    size: [u32; 2],
-    radius: f32,
-    to: [u32; 2],
-    pad: f32,
+pub struct BloomConstants {
+    pub origin: [i32; 2],
+    pub size: [u32; 2],
+    pub radius: f32,
+    pub to: [u32; 2],
+    pub pad: f32,
 }
 
 struct Level {
@@ -66,6 +66,18 @@ impl Level {
             _texture: texture,
         })
     }
+}
+
+/// How many levels a pane of `size` has, and each level's size (`sizes[0]`: the pane's).
+pub fn level_sizes(size: (u32, u32)) -> (usize, [(u32, u32); MAX_LEVELS + 1]) {
+    let n = level_count(size.0 as usize, size.1 as usize);
+    let mut sizes = [(0u32, 0u32); MAX_LEVELS + 1];
+    sizes[0] = size;
+    for k in 1..=n {
+        let (w, h) = half_size(sizes[k - 1].0 as usize, sizes[k - 1].1 as usize);
+        sizes[k] = (w as u32, h as u32);
+    }
+    (n, sizes)
 }
 
 pub struct GpuBloom {
@@ -120,13 +132,7 @@ impl GpuBloom {
         (origin, size): ((u32, u32), (u32, u32)),
         radius: f32,
     ) -> Result<(&ShaderView, (u32, u32)), String> {
-        let n = level_count(size.0 as usize, size.1 as usize);
-        let mut sizes = [(0u32, 0u32); MAX_LEVELS + 1];
-        sizes[0] = size;
-        for k in 1..=n {
-            let (w, h) = half_size(sizes[k - 1].0 as usize, sizes[k - 1].1 as usize);
-            sizes[k] = (w as u32, h as u32);
-        }
+        let (n, sizes) = level_sizes(size);
         ctx.cs_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
         ctx.cs_shader(Some(&self.down));
         for k in 1..=n {

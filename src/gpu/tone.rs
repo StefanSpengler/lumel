@@ -51,7 +51,7 @@ pub struct LensConstants {
 }
 
 impl LensConstants {
-    fn new(view: Option<&lens::View>) -> LensConstants {
+    pub(crate) fn new(view: Option<&lens::View>) -> LensConstants {
         let Some(v) = view else { return LensConstants::default() };
         let l = &v.lens;
         let flags = l.moves() as u32 | (l.vignettes() as u32) << 1 | (l.natural_vignette as u32) << 2;
@@ -81,7 +81,7 @@ pub const CONSTANTS_SLOT: u32 = 3;
 /// Views with an ev of their own (later panes have no auto exposure, as on the CPU).
 pub const MAX_METERS: usize = meter::METERED_PANES;
 /// `meter_steps` that snaps to the target.
-const SNAP: u32 = u32::MAX;
+pub(crate) const SNAP: u32 = u32::MAX;
 
 /// The Tone constant buffer (b3), byte for byte.
 #[repr(C)]
@@ -111,7 +111,7 @@ impl ToneConstants {
     /// `film`'s numbers for view `slot`, `steps` world steps after its last
     /// frame (`SNAP`: snap), its light pre-exposed (`Film::pre_stops`), and
     /// the glow's size if bloom is drawn (`None`: no bloom).
-    fn new(film: &Film, slot: usize, steps: u32, glow: Option<(u32, u32)>) -> ToneConstants {
+    pub(crate) fn new(film: &Film, slot: usize, steps: u32, glow: Option<(u32, u32)>) -> ToneConstants {
         let m = film.matrix_after(film.pre_stops()).unwrap_or(IDENTITY);
         let a = &film.auto;
         ToneConstants {

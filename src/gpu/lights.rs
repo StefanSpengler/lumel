@@ -123,6 +123,16 @@ impl ViewLights {
         self.lamps.iter().filter(|l| l.shadow.is_some()).map(|l| (l.at, l.range)).collect()
     }
 
+    /// Lists the lights of one camera's view without uploading them (for
+    /// another card's upload); `None` when the frame has none.
+    pub fn grid(&mut self, camera: &crate::camera::Camera, aspect: f32) -> Option<&LightGrid> {
+        if self.lamps.is_empty() {
+            return None;
+        }
+        self.grid.build(&self.lamps, camera, aspect);
+        Some(&self.grid)
+    }
+
     /// Lists and uploads the lights of one camera's view (`aspect`: its
     /// width over height); `None` (nothing bound) when the frame has none.
     pub fn view(
