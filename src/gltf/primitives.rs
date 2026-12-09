@@ -86,7 +86,7 @@ pub fn parts(
             let count = positions.len() / 3;
             let material = index(prim, "material", &path, looks.len() - 1, "material")?;
             let look_index = material.unwrap_or(looks.len() - 1);
-            let set = looks[look_index].image.map(|(_, set)| set);
+            let set = looks[look_index].uv_set();
             let same = |what: &str, n: usize| match n == count {
                 true => Ok(()),
                 false => Err(format!("{apath}.{what}: has {n} elements but POSITION has {count}")),

@@ -1,18 +1,23 @@
 //! Materials, textures and images (glTF 2.0 §3.8, §3.9): what each part
 //! looks like. Read: `pbrMetallicRoughness` base color factor and texture
-//! (with its `texCoord` set), metallic and roughness factors, the emissive
-//! factor with `KHR_materials_emissive_strength`, `KHR_materials_ior` (as
-//! reflectance), `doubleSided`. They are Lumel's own material model (glTF
-//! Appendix B, `render::brdf`), so they map one to one. Everything else is
-//! noted and drawn without it (normal, occlusion, emissive and metal/roughness
-//! textures, alpha modes, samplers other than
-//! repeat + smooth, which Lumel always uses). Images are PNG (the `png`
-//! module) or JPEG (the `jpeg` module), found by their first bytes; one that
-//! can't be decoded is an `Err` the part shows as the missing-image checker.
+//! (with its `texCoord` set), metallic and roughness factors and texture,
+//! the normal texture and its scale, the occlusion texture and its
+//! strength, the emissive factor and texture with
+//! `KHR_materials_emissive_strength`, `KHR_materials_ior` (as reflectance),
+//! `doubleSided`. They are Lumel's own material model (glTF Appendix B,
+//! `render::brdf`) and its finish maps read the same channels (normal +Y up,
+//! occlusion red, roughness green, metal blue), so they map one to one.
+//! Everything else is noted and drawn without it (alpha modes, a map on
+//! another UV set than the part's, samplers other than repeat + smooth,
+//! which Lumel always uses). Images are PNG (the `png` module) or JPEG (the
+//! `jpeg` module), found by their first bytes, each decoded once per kind it
+//! is used as (`texture::import::Kind`); one that can't be decoded is an
+//! `Err` the part shows as the missing-image checker (a map: left out).
 
 use super::data::{uri_bytes, Data};
 use super::fields::{index, list, number, numbers, object, string, uint, Notes};
 use super::json::Json;
+use crate::texture::import::Kind;
 use crate::texture::Texture;
 use std::path::Path;
 
@@ -33,8 +38,21 @@ pub struct Look {
     /// `emissiveFactor` (linear RGB) times `KHR_materials_emissive_strength`.
     pub emissive: [f32; 3],
     pub emissive_strength: f32,
+    /// The finish maps (normal, occlusion, metal/roughness, emissive, as
+    /// `scene::Maps`): an index into `Model::images`, and its UV set.
+    pub maps: [Option<(usize, u32)>; 4],
+    /// `normalTexture.scale` and `occlusionTexture.strength`.
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
     /// Both sides are drawn (the part gets a back copy of every triangle).
     pub double_sided: bool,
+}
+
+impl Look {
+    /// The UV set the part's mesh keeps: the base color's, else the first map's.
+    pub fn uv_set(&self) -> Option<u32> {
+        self.image.or(self.maps.into_iter().flatten().next()).map(|(_, set)| set)
+    }
 }
 
 /// The default material (§3.9.6): white, metallic 1, roughness 1, one-sided.
@@ -46,6 +64,9 @@ pub const DEFAULT_LOOK: Look = Look {
     reflectance: 0.5,
     emissive: [0.0; 3],
     emissive_strength: 1.0,
+    maps: [None; 4],
+    normal_scale: 1.0,
+    occlusion_strength: 1.0,
     double_sided: false,
 };
 
@@ -59,8 +80,8 @@ pub fn reflectance_of_ior(ior: f32) -> f32 {
     (f0 / 0.16).sqrt().min(1.0)
 }
 
-/// One image a base color texture uses: where it came from, and its texture
-/// or why it couldn't be read.
+/// One image a material uses, as one kind: where it came from, and its
+/// texture or why it couldn't be read.
 #[derive(Clone, Debug)]
 pub struct ModelImage {
     /// `images[N]` and its file name, if it has one (for messages).
@@ -75,8 +96,14 @@ pub fn looks(
     dir: Option<&Path>,
     notes: &mut Notes,
 ) -> Result<(Vec<Look>, Vec<ModelImage>), String> {
-    let (textures, images, samplers) = (list(root, "textures")?, list(root, "images")?, list(root, "samplers")?);
-    let mut used: Vec<(Result<usize, usize>, ModelImage)> = Vec::new();
+    let mut images = Images {
+        textures: list(root, "textures")?,
+        images: list(root, "images")?,
+        samplers: list(root, "samplers")?,
+        data,
+        dir,
+        used: Vec::new(),
+    };
     let mut looks = Vec::new();
     for (m, material) in list(root, "materials")?.iter().enumerate() {
         let path = format!("materials[{m}]");
@@ -92,45 +119,41 @@ pub fn looks(
             look.metallic = unit(pbr, "metallicFactor", &p)?.unwrap_or(1.0);
             look.roughness = unit(pbr, "roughnessFactor", &p)?.unwrap_or(1.0);
             if let Some(info) = object(pbr, "baseColorTexture", &p)? {
-                let ip = format!("{p}.baseColorTexture");
-                let t =
-                    index(info, "index", &ip, textures.len(), "texture")?.ok_or(format!("{ip}.index: is missing"))?;
-                let set = uint(info, "texCoord", &ip)?.unwrap_or(0).min(u32::MAX as u64) as u32;
-                // Keyed by the image, or by the texture when it has no image.
-                let source = texture_source(&textures[t], t, samplers, images.len(), notes)?.ok_or(t);
-                let at = match used.iter().position(|(i, _)| *i == source) {
-                    Some(at) => at,
-                    None => {
-                        let made = match source {
-                            Ok(i) => image(&images[i], i, data, dir)?,
-                            Err(t) => ModelImage {
-                                name: format!("textures[{t}]"),
-                                texture: Err("it has no PNG or JPEG source (only an extension's)".into()),
-                            },
-                        };
-                        used.push((source, made));
-                        used.len() - 1
-                    }
-                };
-                look.image = Some((at, set));
+                look.image = Some(images.info(info, &format!("{p}.baseColorTexture"), Kind::Color, notes)?);
             }
-            if pbr.get("metallicRoughnessTexture").is_some() {
-                notes.add("metal/roughness textures (their factors are used)".into());
+            if let Some(info) = object(pbr, "metallicRoughnessTexture", &p)? {
+                look.maps[2] = Some(images.info(info, &format!("{p}.metallicRoughnessTexture"), Kind::Data, notes)?);
             }
         }
-        for (key, note) in [("normalTexture", "normal maps"), ("occlusionTexture", "occlusion maps")] {
-            if material.get(key).is_some() {
-                notes.add(note.into());
-            }
+        if let Some(info) = object(material, "normalTexture", &path)? {
+            let ip = format!("{path}.normalTexture");
+            look.maps[0] = Some(images.info(info, &ip, Kind::Normal, notes)?);
+            // Negative turns the bumps inward (§5.20); past 10 (Lumel's normal-scale) is no real map.
+            look.normal_scale = match number(info, "scale", &ip)? {
+                Some(n) if !(-10.0..=10.0).contains(&n) => {
+                    return Err(format!("{ip}.scale: {n} must be from -10 to 10"))
+                }
+                n => n.map_or(1.0, |n| n as f32),
+            };
+        }
+        if let Some(info) = object(material, "occlusionTexture", &path)? {
+            let ip = format!("{path}.occlusionTexture");
+            look.maps[1] = Some(images.info(info, &ip, Kind::Data, notes)?);
+            look.occlusion_strength = unit(info, "strength", &ip)?.unwrap_or(1.0);
+        }
+        if let Some(info) = object(material, "emissiveTexture", &path)? {
+            look.maps[3] = Some(images.info(info, &format!("{path}.emissiveTexture"), Kind::Color, notes)?);
+        }
+        // One UV set per part: a map on another is drawn with the part's.
+        let set = look.uv_set();
+        if look.maps.iter().flatten().any(|&(_, s)| Some(s) != set) {
+            notes.add("textures on more than one UV set (drawn with the base color's)".into());
         }
         if let Some(e) = numbers::<3>(material, "emissiveFactor", &path)? {
             if e.iter().any(|v| !(0.0..=1.0).contains(v)) {
                 return Err(format!("{path}.emissiveFactor: each must be from 0 to 1"));
             }
             look.emissive = [e[0] as f32, e[1] as f32, e[2] as f32];
-        }
-        if material.get("emissiveTexture").is_some() {
-            notes.add("emissive textures (the emissive factor is used)".into());
         }
         if let Some(ext) = object(material, "extensions", &path)? {
             let ep = format!("{path}.extensions");
@@ -163,7 +186,40 @@ pub fn looks(
         look.double_sided = super::fields::boolean(material, "doubleSided", &path)?.unwrap_or(false);
         looks.push(look);
     }
-    Ok((looks, used.into_iter().map(|(_, image)| image).collect()))
+    Ok((looks, images.used.into_iter().map(|(_, image)| image).collect()))
+}
+
+/// The model's textures and images, and each image decoded so far as one kind.
+struct Images<'a> {
+    textures: &'a [Json],
+    images: &'a [Json],
+    samplers: &'a [Json],
+    data: &'a Data<'a>,
+    dir: Option<&'a Path>,
+    /// Keyed by the image (or by the texture when it has no image) and the kind.
+    used: Vec<((Result<usize, usize>, Kind), ModelImage)>,
+}
+
+impl Images<'_> {
+    /// A texture reference (`textureInfo`, §5.88, at `ip`): its image as
+    /// `kind` (an index into the images used, each decoded once) and its UV set.
+    fn info(&mut self, info: &Json, ip: &str, kind: Kind, notes: &mut Notes) -> Result<(usize, u32), String> {
+        let t = index(info, "index", ip, self.textures.len(), "texture")?.ok_or(format!("{ip}.index: is missing"))?;
+        let set = uint(info, "texCoord", ip)?.unwrap_or(0).min(u32::MAX as u64) as u32;
+        let source = texture_source(&self.textures[t], t, self.samplers, self.images.len(), notes)?.ok_or(t);
+        if let Some(at) = self.used.iter().position(|(key, _)| *key == (source, kind)) {
+            return Ok((at, set));
+        }
+        let made = match source {
+            Ok(i) => image(&self.images[i], i, kind, self.data, self.dir)?,
+            Err(t) => ModelImage {
+                name: format!("textures[{t}]"),
+                texture: Err("it has no PNG or JPEG source (only an extension's)".into()),
+            },
+        };
+        self.used.push(((source, kind), made));
+        Ok((self.used.len() - 1, set))
+    }
 }
 
 /// A number from 0 to 1.
@@ -197,8 +253,8 @@ fn texture_source(
     index(texture, "source", &path, images, "image")
 }
 
-/// Reads and decodes image `i` (§3.8.2: a URI, or a bufferView with a mimeType).
-fn image(img: &Json, i: usize, data: &Data, dir: Option<&Path>) -> Result<ModelImage, String> {
+/// Reads and decodes image `i` as `kind` (§3.8.2: a URI, or a bufferView with a mimeType).
+fn image(img: &Json, i: usize, kind: Kind, data: &Data, dir: Option<&Path>) -> Result<ModelImage, String> {
     let path = format!("images[{i}]");
     let uri = string(img, "uri", &path)?;
     let name = match uri.filter(|u| !u.starts_with("data:")) {
@@ -210,18 +266,18 @@ fn image(img: &Json, i: usize, data: &Data, dir: Option<&Path>) -> Result<ModelI
         (None, Some(view)) => Ok(data.bytes(view).to_vec()),
         _ => return Err(format!("{path}: needs exactly one of uri and bufferView")),
     };
-    let texture = bytes.and_then(|b| decode(&b));
+    let texture = bytes.and_then(|b| decode(kind, &b));
     Ok(ModelImage { name, texture })
 }
 
-/// PNG or JPEG bytes as a texture, told apart by their first bytes.
-pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
+/// PNG or JPEG bytes as a texture of `kind`, told apart by their first bytes.
+pub fn decode(kind: Kind, bytes: &[u8]) -> Result<Texture, String> {
     if bytes.starts_with(b"\x89PNG") {
-        return crate::texture::import::import(bytes);
+        return crate::texture::import::import_as(kind, bytes);
     }
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let image = crate::jpeg::decode(bytes, crate::texture::import::MAX_SIDE)?;
-        return Ok(crate::texture::import::from_rgba(image.width, image.height, image.pixels));
+        return Ok(crate::texture::import::from_rgba_as(kind, image.width, image.height, image.pixels));
     }
     Err("not a PNG or JPEG image (other formats need extensions Lumel doesn't read)".into())
 }

@@ -51,14 +51,19 @@ pub(super) fn add(scene: &mut Scene, path: &str, dir: &Path) -> Result<MeshId, S
 }
 
 /// A glTF look as a Lumel material: the same metal/roughness model, so its
-/// factors carry over as they are; its image is `first` + its index in the
-/// model's images.
+/// factors and maps carry over as they are; each image is `first` + its
+/// index in the model's images.
 pub fn material(look: &gltf::Look, first: u32) -> Material {
     let [r, g, b] = look.color;
     let [er, eg, eb] = look.emissive;
+    let image = |map: Option<(usize, u32)>| map.map(|(i, _)| first + i as u32);
     let m = Material::matte(Vec3::new(r, g, b)).with(|f| {
         (f.metallic, f.roughness, f.reflectance) = (look.metallic, look.roughness, look.reflectance);
         (f.emissive, f.emissive_brightness) = (Vec3::new(er, eg, eb), look.emissive_strength);
+        (f.normal_scale, f.occlusion_strength) = (look.normal_scale, look.occlusion_strength);
+        let [normal, occlusion, metal_rough, emissive] = look.maps.map(image);
+        (f.maps.normal, f.maps.occlusion, f.maps.metal_rough, f.maps.emissive) =
+            (normal, occlusion, metal_rough, emissive);
     });
     match look.image {
         Some((image, _)) => m.textured(first + image as u32, [1.0, 1.0]),

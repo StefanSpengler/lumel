@@ -132,6 +132,43 @@ fn emissive_strength_and_ior_extensions_are_read() {
 }
 
 #[test]
+fn every_texture_of_a_material_is_read_each_image_once_per_kind() {
+    let mut w = textured_cube();
+    // The cube's image as all five: color twice (base and emissive), numbers twice, normals once.
+    w.materials[0] = r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0},"roughnessFactor":0.5},
+        "normalTexture":{"index":0,"scale":-0.5},"occlusionTexture":{"index":0,"strength":0.25},"emissiveTexture":{"index":0},"emissiveFactor":[1,1,1]}"#
+        .into();
+    let model = read(&w.glb(), None).unwrap();
+    let look = model.looks[model.parts[0].look];
+    assert_eq!(look.image, Some((0, 0)));
+    // Normal, occlusion, metal/roughness, emissive: the numbers image shared, the color one shared.
+    assert_eq!(look.maps, [Some((2, 0)), Some((1, 0)), Some((1, 0)), Some((0, 0))]);
+    assert_eq!((look.normal_scale, look.occlusion_strength, look.roughness), (-0.5, 0.25, 0.5));
+    assert_eq!(model.images.len(), 3, "decoded once per kind");
+    let texel = |i: usize| model.images[i].texture.as_ref().unwrap().mips[0].texels[0];
+    assert_eq!((texel(0), texel(1)), ([255, 0, 0, 255], [255, 0, 0, 255]), "level 0 is the bytes as they are");
+    // Level 1 of red and blue checks: colors average in linear light, numbers as bytes.
+    let level1 = |i: usize| model.images[i].texture.as_ref().unwrap().mips[1].texels[0];
+    assert_eq!((level1(0)[0], level1(1)[0]), (188, 128));
+    assert!(model.notes.is_empty(), "nothing read past: {:?}", model.notes);
+    // Into a scene: the maps are scene images after the scene's own.
+    let m = crate::scene_file::models::material(&look, 7);
+    let f = m.finish();
+    assert_eq!(
+        (f.maps.normal, f.maps.occlusion, f.maps.metal_rough, f.maps.emissive),
+        (Some(9), Some(8), Some(8), Some(7))
+    );
+    assert_eq!((f.normal_scale, f.occlusion_strength, f.emissive), (-0.5, 0.25, Vec3::ONE));
+    // A part with maps but no base color image still keeps its UVs.
+    let mut w = textured_cube();
+    w.materials[0] = r#"{"normalTexture":{"index":0}}"#.into();
+    let model = read(&w.glb(), None).unwrap();
+    assert_eq!(model.parts[0].mesh.uvs.len(), 24);
+    w.materials[0] = r#"{"normalTexture":{"index":0,"scale":1e30}}"#.into();
+    assert!(read(&w.glb(), None).unwrap_err().contains("materials[0].normalTexture.scale"));
+}
+
+#[test]
 fn interleaved_views_and_normalized_uvs_read_right() {
     let mut w = Writer::default();
     // Position (12 bytes), normal (12), UV as two normalized u16 (4) and padding (4): stride 32.
@@ -213,12 +250,14 @@ fn strips_fans_and_mirrors_keep_faces_outward() {
 #[test]
 fn notes_say_what_was_read_past() {
     let mut w = textured_cube();
-    w.materials[0] = r#"{"normalTexture":{"index":0},"emissiveTexture":{"index":0},"alphaMode":"BLEND"}"#.into();
+    w.materials[0] =
+        r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":0,"texCoord":1},"alphaMode":"BLEND"}"#
+            .into();
     w.samplers.push(r#"{"wrapS":33071}"#.into());
     w.textures[0] = r#"{"source":0,"sampler":0}"#.into();
     w.extra.push(r#""animations":[{"channels":[],"samplers":[]}],"extensionsUsed":["KHR_materials_clearcoat"]"#.into());
     let model = read(&w.glb(), None).unwrap();
-    for wanted in ["normal maps", "emissive textures", "see-through", "extension KHR_materials_clearcoat"] {
+    for wanted in ["more than one UV set", "see-through", "extension KHR_materials_clearcoat"] {
         assert!(model.notes.iter().any(|n| n.contains(wanted)), "{wanted} in {:?}", model.notes);
     }
     // Animations are read, not read past: the model gets a rig with its (empty) clip.

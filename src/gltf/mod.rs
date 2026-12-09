@@ -20,13 +20,14 @@
 //! used many times, buffer totals), `rig_tests.rs` (skins and clips).
 //!
 //! Supported: triangles, strips and fans; indexed or not; POSITION, NORMAL
-//! (flat normals made when missing) and the base color's TEXCOORD_n; base
-//! color factor and PNG or JPEG texture; metallic and roughness factors;
-//! double-sided materials; KHR_mesh_quantization; skins (four joints per
-//! vertex) and animations of translation, rotation and scale with STEP,
-//! LINEAR and CUBICSPLINE keys ([`Model::rig`]; `crate::anim` plays them).
-//! Read past with a note ([`Model::notes`], which `check` lists): normal,
-//! occlusion, emissive and metal/roughness textures, alpha modes, samplers,
+//! (flat normals made when missing) and the textures' TEXCOORD_n; base
+//! color, metallic/roughness, normal, occlusion and emissive factors and
+//! PNG or JPEG textures (`looks.rs`); KHR_materials_emissive_strength and
+//! KHR_materials_ior; double-sided materials; KHR_mesh_quantization; skins
+//! (four joints per vertex) and animations of translation, rotation and
+//! scale with STEP, LINEAR and CUBICSPLINE keys ([`Model::rig`];
+//! `crate::anim` plays them). Read past with a note ([`Model::notes`],
+//! which `check` lists): textures on a second UV set, alpha modes, samplers,
 //! vertex colors, a second set of joints, morph targets and their
 //! animation, cameras, and every other extension. A file that requires an
 //! extension Lumel lacks is refused (§3.12 asks for that).
