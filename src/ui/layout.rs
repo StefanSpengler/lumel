@@ -538,7 +538,8 @@ impl Pass<'_> {
         let gap = node.gap;
         let cell = self.natural(first, None).0.max(1.0);
         let columns = match width {
-            Some(w) => (((w + gap) / (cell + gap)).floor() as usize).clamp(1, kids.len()),
+            // As many columns as fit, however few children: a short list keeps the grid's cell width.
+            Some(w) => (((w + gap) / (cell + gap)).floor() as usize).max(1),
             None => kids.len(),
         };
         let column_w = width.map_or(cell, |w| ((w - gap * (columns - 1) as f32) / columns as f32).max(cell));
