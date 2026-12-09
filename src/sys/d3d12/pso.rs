@@ -275,6 +275,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<UavDesc>(), 40);
         assert_eq!(std::mem::size_of::<DsvDesc>(), 24);
         assert_eq!(std::mem::size_of::<CopyLocation>(), 48);
+        assert_eq!(std::mem::size_of::<IndirectArgument>(), 16);
+        assert_eq!(std::mem::size_of::<CommandSignatureDesc>(), 24);
         assert_eq!(std::mem::offset_of!(GraphicsDesc, blend), 128);
         assert_eq!(std::mem::offset_of!(GraphicsDesc, input), 552);
         assert_eq!(std::mem::offset_of!(GraphicsDesc, cached), 632);

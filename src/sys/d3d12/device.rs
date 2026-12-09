@@ -299,6 +299,25 @@ impl Device {
         .map(QueryHeap)
     }
 
+    /// A command signature for indirect indexed draws, `stride` bytes apart
+    /// (`CreateCommandSignature`, slot 41; no root signature: draws only).
+    pub fn draw_indexed_signature(&self, stride: u32) -> Result<CommandSignature, String> {
+        let argument = IndirectArgument { kind: INDIRECT_DRAW_INDEXED, params: [0; 3] };
+        let desc = CommandSignatureDesc { stride, count: 1, arguments: &argument, node_mask: 0 };
+        create("CreateCommandSignature", |out| unsafe {
+            com_call!(
+                self.com,
+                41,
+                fn(*const CommandSignatureDesc, *mut c_void, *const Guid, *mut *mut c_void) -> HResult,
+                &desc,
+                std::ptr::null_mut(),
+                &IID_COMMAND_SIGNATURE,
+                out
+            )
+        })
+        .map(CommandSignature)
+    }
+
     /// Why the device stopped working (0 if it didn't), for error messages.
     pub fn removed_reason(&self) -> HResult {
         unsafe { com_call!(self.com, 37, fn() -> HResult) }

@@ -206,6 +206,23 @@ impl CommandList {
         }
     }
 
+    /// `count` draws whose arguments the card wrote into `args` from `offset` (`ExecuteIndirect`, slot 59).
+    pub fn execute_indirect(&self, signature: &CommandSignature, count: u32, args: &Resource, offset: u64) {
+        unsafe {
+            com_call!(
+                self.0,
+                59,
+                fn(*mut c_void, u32, *mut c_void, u64, *mut c_void, u64) -> (),
+                signature.0.as_raw(),
+                count,
+                args.raw(),
+                offset,
+                std::ptr::null_mut(),
+                0
+            )
+        }
+    }
+
     pub fn end_query(&self, heap: &QueryHeap, kind: u32, index: u32) {
         unsafe { com_call!(self.0, 53, fn(*mut c_void, u32, u32) -> (), heap.0.as_raw(), kind, index) }
     }

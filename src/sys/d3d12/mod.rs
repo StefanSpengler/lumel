@@ -42,6 +42,8 @@ pub const IID_DESCRIPTOR_HEAP: Guid =
     guid(0x8efb471d, 0x616c, 0x4f49, [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51]);
 pub const IID_ROOT_SIGNATURE: Guid = guid(0xc54a6b66, 0x72df, 0x4ee8, [0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14]);
 pub const IID_PIPELINE_STATE: Guid = guid(0x765a30f3, 0xf624, 0x4c6f, [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45]);
+pub const IID_COMMAND_SIGNATURE: Guid =
+    guid(0xc36a797c, 0xec80, 0x4f0a, [0x89, 0x85, 0xa7, 0xb2, 0x47, 0x50, 0x82, 0xd1]);
 pub const IID_QUERY_HEAP: Guid = guid(0x0d9658ae, 0xed45, 0x469e, [0xa6, 0x1d, 0x97, 0x0e, 0xc5, 0x83, 0xca, 0xb4]);
 pub const IID_DEBUG: Guid = guid(0x344488b7, 0x6846, 0x474b, [0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0]);
 pub const IID_INFO_QUEUE: Guid = guid(0x0742a90b, 0xc387, 0x483f, [0xb9, 0x46, 0x30, 0xa7, 0xe4, 0xe6, 0x14, 0x58]);
@@ -57,6 +59,7 @@ pub const STATE_DEPTH_WRITE: u32 = 0x10;
 pub const STATE_DEPTH_READ: u32 = 0x20;
 pub const STATE_NON_PIXEL_SHADER_RESOURCE: u32 = 0x40;
 pub const STATE_PIXEL_SHADER_RESOURCE: u32 = 0x80;
+pub const STATE_INDIRECT_ARGUMENT: u32 = 0x200;
 pub const STATE_COPY_DEST: u32 = 0x400;
 pub const STATE_COPY_SOURCE: u32 = 0x800;
 /// What an upload heap's resources must stay in.
@@ -384,3 +387,24 @@ impl DescriptorHeap {
 pub struct RootSignature(pub Com);
 pub struct PipelineState(pub Com);
 pub struct QueryHeap(pub Com);
+/// How `ExecuteIndirect` reads its argument buffer (`ID3D12CommandSignature`).
+pub struct CommandSignature(pub Com);
+
+/// `D3D12_INDIRECT_ARGUMENT_DESC`: the type, then its parameters (unused for draws).
+#[repr(C)]
+pub struct IndirectArgument {
+    pub kind: u32,
+    pub params: [u32; 3],
+}
+
+/// `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED`: five whole numbers, as `DrawIndexedInstanced` takes them.
+pub const INDIRECT_DRAW_INDEXED: u32 = 1;
+
+/// `D3D12_COMMAND_SIGNATURE_DESC`.
+#[repr(C)]
+pub struct CommandSignatureDesc {
+    pub stride: u32,
+    pub count: u32,
+    pub arguments: *const IndirectArgument,
+    pub node_mask: u32,
+}
