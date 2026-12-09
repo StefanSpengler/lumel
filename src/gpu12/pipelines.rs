@@ -93,9 +93,12 @@ pub enum Pso {
     DebugCut,
     /// The same after the prepass (the `ao` and `contact` views).
     DebugCutEqual,
+    /// Temporal anti-aliasing (`taa.rs`): the light into a history target, then back.
+    TaaResolve,
+    TaaSharpen,
 }
 
-pub const PSO_COUNT: usize = 32;
+pub const PSO_COUNT: usize = 34;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Depth {
@@ -199,6 +202,8 @@ fn fixed(p: Pso) -> Fixed {
         Pso::DebugCutEqual => {
             f("vs_textured", Some("ps_debug_cut"), Layout::Scene, BACK, Depth::Equal, Blend::None, color)
         }
+        Pso::TaaResolve => f("vs_full", Some("ps_taa_resolve"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::TaaSharpen => f("vs_full", Some("ps_taa_sharpen"), Layout::None, NONE, Depth::Off, Blend::None, light),
     }
 }
 

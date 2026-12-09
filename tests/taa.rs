@@ -8,6 +8,7 @@ use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::taa::Method;
 use lumel::render::{RenderSettings, Renderer};
 
@@ -35,6 +36,37 @@ fn difference(software: bool, frames: usize, turn: f32) -> (f64, f64, String) {
     }
     let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
     (d.different as f64 / (W * H) as f64, d.mean, gpu.adapter().to_string())
+}
+
+/// [`difference`] on Direct3D 12 (WARP when the card has no Direct3D 12).
+fn difference12(software: bool, frames: usize, turn: f32) -> (f64, f64, String) {
+    let scene = World::Demo.build(None);
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let mut cpu = Renderer::with_settings(W, H, settings);
+    let mut gpu = D3d12Renderer::headless(W, H, settings, software).expect("a device opens");
+    for i in 0..frames {
+        let camera = temporal(turn * i as f32);
+        cpu.render(&scene, &camera, 1.0);
+        gpu.render(&scene, &camera, 1.0).expect("the frame draws");
+    }
+    let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
+    (d.different as f64 / (W * H) as f64, d.mean, format!("Direct3D 12 {}", gpu.adapter()))
+}
+
+#[test]
+fn temporal_frames_match_the_cpu_on_direct3d_12() {
+    for software in [false, true] {
+        for (frames, turn) in [(8, 0.0), (10, 0.004)] {
+            let (share, mean, adapter) = difference12(software, frames, turn);
+            // WARP's Direct3D 12 rasterizer draws sun casters a texel apart at some silhouettes
+            // (tests/gpu12.rs allows it 4%); measured here 1.4%, all on shadow edges.
+            let most = if software { 0.04 } else { 0.005 };
+            assert!(
+                share <= most && mean <= 0.5,
+                "{adapter}, {frames} frames turning {turn}: {share} differ, mean {mean}"
+            );
+        }
+    }
 }
 
 #[test]

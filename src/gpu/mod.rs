@@ -186,7 +186,7 @@ mod shadow_mask;
 pub(crate) mod spin;
 pub(crate) mod spot_shadows;
 pub(crate) mod sun_shadows;
-mod taa;
+pub(crate) mod taa;
 mod targets;
 mod text;
 pub(crate) mod textures;

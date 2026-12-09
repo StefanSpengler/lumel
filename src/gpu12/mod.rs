@@ -20,7 +20,8 @@
 //!
 //! A frame, as on Direct3D 11 (`gpu`'s notes): spot tiles, the sun's zones,
 //! the prepass and shadow mask if on, the lit pass (or a debug view), the
-//! sky, see-through objects with particles between them, auto exposure and
+//! sky, see-through objects with particles between them, temporal
+//! anti-aliasing for a temporal camera, auto exposure and
 //! the tone map, FXAA or a copy into the output. Not here yet: the boxes
 //! overlay, UI, text and the normals/roughness/motion views; they answer
 //! with an error naming what is missing (the window draws the world without its UI).
@@ -37,6 +38,7 @@
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
 //! - `cutout.rs`: alpha cutout: depth passes through the alpha-testing pipelines
 //! - `bloom.rs`: the glow's chain of levels, down and up
+//! - `taa.rs`: temporal anti-aliasing: each pane's history targets, resolve and sharpen
 //! - `buffers.rs`: typed buffers with a read and a write view
 //! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
 //! - `states.rs`: the resource table, each resource's state, barriers from the declarations
@@ -80,6 +82,7 @@ mod shadows;
 mod sky;
 mod states;
 mod swap;
+mod taa;
 mod tables;
 mod targets;
 mod timer;
@@ -162,6 +165,8 @@ pub struct D3d12Renderer {
     /// The world step of each view's last frame with auto exposure on (as `GpuTone`).
     meter_last: [Option<i64>; crate::gpu::tone::MAX_METERS],
     particles: Option<passes::Particles>,
+    /// Temporal anti-aliasing's history and targets per pane (`taa.rs`).
+    taa: Vec<taa::PaneTaa>,
     see_order: Vec<crate::render::translucent::Translucent>,
     sprites: crate::render::particles::Prepared,
     timer: timer::Timer,
@@ -223,6 +228,7 @@ impl D3d12Renderer {
             grades: Vec::new(),
             meter_last: [None; crate::gpu::tone::MAX_METERS],
             particles: None,
+            taa: Vec::new(),
             see_order: Vec::new(),
             sprites: Default::default(),
             timer: timer::Timer::new(&device, &frames)?,

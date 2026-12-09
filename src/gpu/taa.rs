@@ -17,12 +17,30 @@ use crate::render::taa::{History, Plan};
 use crate::sys::d3d11::*;
 
 /// The constant buffer slot of [`TaaConstants`].
-const SLOT: u32 = 9;
+pub(crate) const SLOT: u32 = 9;
 
-/// `cbuffer Taa` in `taa.hlsl`, byte for byte.
+impl TaaConstants {
+    /// A pane's resolve over `area` (x, y, width, height) with `plan`.
+    pub(crate) fn new(plan: &Plan, [x, y, w, h]: [u32; 4]) -> Self {
+        let mut weights = [0.0; 12];
+        weights[..9].copy_from_slice(&plan.weights);
+        TaaConstants {
+            reproject: plan.reproject.as_ref().map(flat).unwrap_or_default(),
+            weights,
+            origin: [x as f32, y as f32],
+            size: [w as f32, h as f32],
+            alpha: plan.alpha,
+            still: plan.reproject.is_none() as u32 as f32,
+            sharpen: plan.sharpen,
+            pad: 0.0,
+        }
+    }
+}
+
+/// `cbuffer Taa` in `taa.hlsl`, byte for byte (Direct3D 12 uploads it too).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct TaaConstants {
+pub(crate) struct TaaConstants {
     reproject: [f32; 16],
     weights: [f32; 12],
     origin: [f32; 2],
@@ -93,24 +111,13 @@ impl GpuRenderer {
     pub(super) fn taa_resolve(&mut self, index: usize, plan: &Plan, area: [u32; 4]) -> Result<(), String> {
         if self.taa.pipe.is_none() {
             self.taa.pipe = Some(Pipe {
-                resolve: self.device.pixel_shader(include_bytes!(concat!(env!("OUT_DIR"), "/ps_taa_resolve.cso")))?,
-                sharpen: self.device.pixel_shader(include_bytes!(concat!(env!("OUT_DIR"), "/ps_taa_sharpen.cso")))?,
+                resolve: self.device.pixel_shader(super::pipeline::bytecode("ps_taa_resolve"))?,
+                sharpen: self.device.pixel_shader(super::pipeline::bytecode("ps_taa_sharpen"))?,
                 constants: super::pipeline::constant_buffer(&self.device, std::mem::size_of::<TaaConstants>())?,
             });
         }
         let [x, y, w, h] = area;
-        let mut weights = [0.0; 12];
-        weights[..9].copy_from_slice(&plan.weights);
-        let constants = TaaConstants {
-            reproject: plan.reproject.as_ref().map(flat).unwrap_or_default(),
-            weights,
-            origin: [x as f32, y as f32],
-            size: [w as f32, h as f32],
-            alpha: plan.alpha,
-            still: plan.reproject.is_none() as u32 as f32,
-            sharpen: plan.sharpen,
-            pad: 0.0,
-        };
+        let constants = TaaConstants::new(plan, area);
         let (ctx, t) = (&self.ctx, &self.scene_targets);
         let pipe = self.taa.pipe.as_ref().expect("made above");
         let (history, textures) = &mut self.taa.panes[index];

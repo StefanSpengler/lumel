@@ -37,7 +37,7 @@ pub struct Targets {
     pub ao: Option<(Target, Target)>,
 }
 
-fn color(
+pub(super) fn color(
     device: &Device,
     s: &mut States,
     d: &mut Descriptors,

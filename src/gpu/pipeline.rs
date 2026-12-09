@@ -74,9 +74,13 @@ pub const SHADERS: [(&str, &[u8]); 57] = [
     ("ps_contact", shader!("ps_contact")),
 ];
 
-/// The bytecode of one entry point in [`SHADERS`].
+/// The shaders of passes with a file of their own (`OWN_FILES` in `build.rs`).
+pub const OWN_SHADERS: [(&str, &[u8]); 2] =
+    [("ps_taa_resolve", shader!("ps_taa_resolve")), ("ps_taa_sharpen", shader!("ps_taa_sharpen"))];
+
+/// The bytecode of one entry point in [`SHADERS`] or [`OWN_SHADERS`].
 pub fn bytecode(entry: &str) -> &'static [u8] {
-    SHADERS.iter().find(|s| s.0 == entry).expect("every entry is in SHADERS").1
+    SHADERS.iter().chain(&OWN_SHADERS).find(|s| s.0 == entry).expect("every entry is in SHADERS").1
 }
 
 /// Bytes per scene vertex: position then normal, 3 floats each.
