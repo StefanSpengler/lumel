@@ -62,7 +62,8 @@ mod tests {
         // black_box: else the compiler drops an allocation nothing reads.
         let big = std::hint::black_box(vec![1u8; 64 << 20]);
         let after = super::now().unwrap();
-        assert!(after.private_bytes >= before.private_bytes + (60 << 20), "{before:?} {after:?}");
+        // Half of it: other tests' threads free memory meanwhile (seen: 64 MB showing as 59.9).
+        assert!(after.private_bytes >= before.private_bytes + (32 << 20), "{before:?} {after:?}");
         assert!(after.handles > 0 && after.working_set > 0);
         drop(big);
     }
