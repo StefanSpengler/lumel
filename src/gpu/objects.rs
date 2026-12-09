@@ -249,8 +249,13 @@ impl Objects {
             let instance = Instance::new(object, i, &placed.rows, image, look.uv);
             let position = placed.position;
             let reach = look.mesh.2 * object.scale.x.abs().max(object.scale.y.abs()).max(object.scale.z.abs());
-            let flags =
-                [reach, (look.cells == SHADOW_CELLS) as u8 as f32, look.layers as f32, look.see_through as u8 as f32];
+            // Caster: 1 casts a full shadow (the card's culling lists it in the zones), a fraction a lighter one, 0 none.
+            let caster = match look.cells {
+                SHADOW_CELLS => 1.0,
+                0 => 0.0,
+                _ => 0.25,
+            };
+            let flags = [reach, caster, look.layers as f32, look.see_through as u8 as f32];
             let radius = super::cull::object_radius(look.mesh.1, object.scale);
             let row = Row { instance, cull: [[position.x, position.y, position.z, radius], flags] };
             if stopped || bytes_of(&row) != bytes_of(&self.rows[i]) {

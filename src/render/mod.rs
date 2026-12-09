@@ -574,7 +574,7 @@ fn draw_view(
             Some((&*grid, spots))
         };
         // 4a. Ambient occlusion and contact shadows: depth first, then their pictures (`screen_shadows`).
-        let screen = screen.for_view(&scene.env, (settings.view, shadow.is_some()), geometry, frame, camera, threads);
+        let screen = screen.for_view(scene, (settings.view, shadow.is_some()), geometry, frame, camera, threads);
         let ctx = ShadeContext {
             env: &scene.env,
             sky,

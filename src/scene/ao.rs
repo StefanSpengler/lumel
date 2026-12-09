@@ -69,3 +69,12 @@ impl Default for Contact {
         Contact { on: false, intensity: 1.0, length: 0.5, thickness: 0.15, steps: 12 }
     }
 }
+
+impl super::Scene {
+    /// Whether any opaque object casts no shadow (`shadow off`): contact
+    /// shadows then need to know which surfaces they may count
+    /// (`render::screen_shadows`, card: `gpu/ao.rs`).
+    pub fn has_unshadowed(&self) -> bool {
+        self.objects.iter().any(|o| !o.translucent() && o.shadow_cells() == 0)
+    }
+}

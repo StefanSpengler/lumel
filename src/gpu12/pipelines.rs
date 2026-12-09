@@ -88,6 +88,8 @@ pub enum Pso {
     AoBlur,
     Contact,
     ContactView,
+    /// Which surfaces cast shadows, after the prepass, into the raw occlusion's picture.
+    Casters,
     /// A debug view after the prepass (the `ao` and `contact` views).
     DebugEqual,
     /// Cutouts (`gpu/cutout.rs`): the same passes through their alpha test.
@@ -110,7 +112,7 @@ pub enum Pso {
     DofCombine,
 }
 
-pub const PSO_COUNT: usize = 39;
+pub const PSO_COUNT: usize = 40;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Depth {
@@ -201,6 +203,9 @@ fn fixed(p: Pso) -> Fixed {
         }
         Pso::ContactView => {
             f("vs_full", Some("ps_contact"), Layout::None, NONE, Depth::Off, Blend::None, Some(MASK_FORMAT))
+        }
+        Pso::Casters => {
+            f("vs_casters", Some("ps_casters"), Layout::Scene, BACK, Depth::Equal, Blend::None, Some(MASK_FORMAT))
         }
         Pso::DebugEqual => f("vs_scene", Some("ps_debug"), Layout::Scene, BACK, Depth::Equal, Blend::None, color),
         Pso::SunZoneCut => {

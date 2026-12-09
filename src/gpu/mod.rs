@@ -571,7 +571,7 @@ impl GpuRenderer {
         // A lit view draws the depth first if the prepass is on, and with
         // the sun's zones the lit pass then reads their shadow from the mask.
         // Ambient occlusion and contact shadows need it too (`ao.rs`); their views show their pictures.
-        let passes = screen_passes(&scene.env, view, zones.is_some());
+        let passes = screen_passes(scene, view, zones.is_some());
         let screen = passes.ao || passes.contact;
         let prepass = (scene.env.depth_prepass && view == View::Lit) || screen;
         let masked = prepass && zones.is_some() && view == View::Lit;

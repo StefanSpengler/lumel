@@ -62,6 +62,11 @@ fn cases() -> Vec<(String, Scene, Camera, &'static [View])> {
         let (scene, camera) = file(name);
         out.push((name.to_string(), on(scene, true, true), camera, &[View::Lit, View::Ao, View::Contact][..]));
     }
+    // A slab that casts and one with `shadow off`: the cards skip the second's contact shadow as the CPU does.
+    for casts in [true, false] {
+        let (scene, camera) = slab_scene(casts);
+        out.push((format!("slab casts {casts}"), scene, camera, &[View::Lit, View::Contact][..]));
+    }
     out
 }
 
@@ -141,4 +146,32 @@ fn with_the_sun_traced_contact_shadows_are_not_drawn() {
     let a = gpu.pixels().unwrap();
     gpu.render(&on(traced, false, true), &camera, TIME).unwrap();
     assert_eq!(compare(&a, &gpu.pixels().unwrap(), W, 0).different, 0);
+}
+
+/// A wall with a thin slab a hand's width in front of it and the sun high in front: the slab's
+/// shadow on the wall, in the `contact` view (how many pixels lost more than a fifth of the sun).
+fn slab_scene(casts: bool) -> (Scene, Camera) {
+    let mut scene = World::Demo.build(None);
+    scene.objects.clear();
+    let cube = scene.add_mesh(lumel::mesh::Mesh::cube(1.0));
+    let paint = lumel::scene::Material::matte(lumel::math::Vec3::new(0.8, 0.8, 0.8));
+    scene.add(lumel::scene::Object::new(cube, paint.clone()).named("wall").at(0.0, 1.5, -1.1).scaled(6.0, 3.0, 0.2));
+    let slab = lumel::scene::Object::new(cube, paint).named("slab").at(0.0, 1.5, -0.7).scaled(1.0, 0.6, 0.05);
+    scene.add(if casts { slab } else { slab.no_shadow() });
+    scene.env.sun_dir = lumel::math::Vec3::new(0.7, 0.4, 0.6).normalize();
+    // Not the full intensity: a fully shaded pixel is black, as the sky is.
+    scene.env.contact = Contact { on: true, intensity: 0.6, thickness: 0.5, ..Contact::default() };
+    (scene, Camera::new(lumel::math::Vec3::new(0.0, 1.5, 4.0)).looking_at(lumel::math::Vec3::new(0.0, 1.5, -1.0)))
+}
+
+#[test]
+fn contact_shadows_come_only_from_surfaces_that_cast() {
+    let shaded = |casts: bool| {
+        let (scene, camera) = slab_scene(casts);
+        let pixels = cpu(&scene, &camera, View::Contact);
+        pixels.iter().filter(|&&p| (1..204).contains(&(p & 255))).count()
+    };
+    let (with, without) = (shaded(true), shaded(false));
+    assert!(with > 200, "a casting slab shades the wall: {with} pixels");
+    assert_eq!(without, 0, "a `shadow off` slab shades nothing: {without} pixels");
 }

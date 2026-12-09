@@ -14,7 +14,7 @@ use super::screen_space::ScreenSpace;
 use super::target::{row_chunks, split_bands, Framebuffer};
 use crate::camera::Camera;
 use crate::math::{Mat4, Vec3, Vec4};
-use crate::scene::{Ao, Contact, Environment};
+use crate::scene::{Ao, Contact, Environment, Scene};
 
 /// The pictures, kept between frames.
 #[derive(Default)]
@@ -22,6 +22,9 @@ pub struct ScreenShadows {
     raw: Vec<u8>,
     ao: Vec<u8>,
     contact: Vec<u8>,
+    /// The depth of only the surfaces that cast no shadow (`shadow off`), and which pixels show a caster.
+    unshadowed: Vec<f32>,
+    casters: Vec<bool>,
 }
 
 /// Fills each row of `out` (a `width` wide picture) with `f(x, y)` on `threads` threads.
@@ -42,13 +45,14 @@ impl ScreenShadows {
     /// `frame`'s depth first; the lit pass then draws over it as always.
     pub fn for_view<'a>(
         &'a mut self,
-        env: &Environment,
+        scene: &Scene,
         (view, sun): (View, bool),
         geometry: &TriangleList,
         frame: &mut Framebuffer,
         camera: &Camera,
         threads: usize,
     ) -> Option<Lookup<'a>> {
+        let env = &scene.env;
         let (ao, contact) = match view {
             View::Lit => (env.ao.drawn(), env.contact.drawn() && sun),
             View::Ao => (true, false),
@@ -66,11 +70,28 @@ impl ScreenShadows {
                 super::raster::fill(band, t, |_| 0);
             }
         });
+        // Contact shadows count only what casts: the pixels where the nearest surface is a `shadow off` one.
+        let any_unshadowed = contact && scene.has_unshadowed();
+        if any_unshadowed {
+            self.unshadowed.clear();
+            self.unshadowed.resize(width * height, f32::INFINITY);
+            let mut bands = split_bands::<u64>(width, height, None, &mut self.unshadowed, threads);
+            parallel::run_each(bands.iter_mut().collect(), threads, |band| {
+                for (_, t, _) in geometry.in_band(band.y0) {
+                    if scene.objects[t.object].shadow_cells() == 0 {
+                        super::raster::fill(band, t, |_| 0);
+                    }
+                }
+            });
+            self.casters.clear();
+            let nearest = frame.depth.iter().zip(&self.unshadowed);
+            self.casters.extend(nearest.map(|(d, u)| d != u));
+        }
         let env = Environment { ao: Ao { on: ao, ..env.ao }, contact: Contact { on: contact, ..env.contact }, ..*env };
         let projection = camera.projection(width as f32 / height as f32);
         let space = ScreenSpace::new(&projection, (width, height));
         let view_proj = projection * camera.view();
-        Some(self.build(&env, (&space, &camera.view(), view_proj), &frame.depth, threads))
+        Some(self.build(&env, (&space, &camera.view(), view_proj), (&frame.depth, any_unshadowed), threads))
     }
 
     /// Works out the pictures `env` turns on from a pane's `depth`, seen
@@ -79,7 +100,7 @@ impl ScreenShadows {
         &'a mut self,
         env: &Environment,
         (space, view, view_proj): (&ScreenSpace, &Mat4, Mat4),
-        depth: &[f32],
+        (depth, unshadowed): (&[f32], bool),
         threads: usize,
     ) -> Lookup<'a> {
         let (w, h) = (space.width(), space.height());
@@ -101,8 +122,9 @@ impl ScreenShadows {
             self.contact.resize(n, 0);
             let sun = view.transform(Vec4::new(env.sun_dir.x, env.sun_dir.y, env.sun_dir.z, 0.0)).xyz().normalize();
             let c = env.contact;
+            let casters = unshadowed.then_some(&self.casters[..]);
             fill_rows(&mut self.contact, w, h, threads, |x, y| {
-                super::ao::to_byte(super::contact::share(space, depth, (x, y), &c, sun))
+                super::ao::to_byte(super::contact::share(space, (depth, casters), (x, y), &c, sun))
             });
         }
         Lookup {

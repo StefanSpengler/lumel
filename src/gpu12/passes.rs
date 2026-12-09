@@ -76,7 +76,7 @@ impl D3d12Renderer {
         Ok(())
     }
 
-    fn draw_scene(&self, instances: &PaneInstances) {
+    pub(super) fn draw_scene(&self, instances: &PaneInstances) {
         for b in &self.instances.scene {
             self.draw_batch(instances, b);
         }

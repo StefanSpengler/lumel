@@ -3007,11 +3007,11 @@ cbuffer Screen : register(b9) {
     float4 ss_ao;       // radius, thickness, intensity, directions
     float4 ss_ao_steps; // steps, then unused
     float4 ss_sun;      // the unit way to the sun in view space, the march's length
-    float4 ss_contact;  // thickness, intensity, steps, unused
+    float4 ss_contact;  // thickness, intensity, steps, 1 if ss_raw_in holds which surfaces cast
 };
 
 Texture2D<float> ss_depth_in : register(t63);  // the prepass's depth
-Texture2D<float> ss_raw_in : register(t64);    // ps_ao's picture, for the blur
+Texture2D<float> ss_raw_in : register(t64);    // ps_ao's picture, for the blur; then ps_casters', for ps_contact
 
 static const uint BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 static const float SECTORS = 32.0;
@@ -3229,6 +3229,10 @@ float ps_contact(float4 pos : SV_Position) : SV_Target {
         if ((o.x == q.x && o.y == q.y) || dq >= 1.0) {
             continue;
         }
+        // A `shadow off` surface hides nothing (the picture ps_casters drew: 0 where it shows one).
+        if (ss_contact.w > 0.5 && ss_raw_in.Load(int3((int2)o + (int2)origin, 0)) < 0.5) {
+            continue;
+        }
         float ahead = ss_z(dq) - at.z;
         float bias = 0.01 + 0.002 * abs(at.z);
         if (ahead > bias && ahead < ss_contact.x) {
@@ -3237,4 +3241,23 @@ float ps_contact(float4 pos : SV_Position) : SV_Target {
         }
     }
     return 1.0;
+}
+
+// Which surfaces cast shadows, drawn after the prepass's depth (EQUAL) into the
+// raw occlusion's picture once the blur is done with it: 1 where the object
+// shows casts one (its row's flags, gpu/objects.rs), 0 where it is `shadow off`.
+struct CasterOut {
+    float4 clip : SV_Position;
+    nointerpolation float casts : CASTS;
+};
+
+CasterOut vs_casters(SceneIn i, uint id : OBJECT) {
+    CasterOut o;
+    o.clip = clip_of(instance_of(id), i.pos);
+    o.casts = object_rows[id * ROW_FLOAT4S + 10].y > 0.0 ? 1.0 : 0.0;
+    return o;
+}
+
+float ps_casters(CasterOut i) : SV_Target {
+    return i.casts;
 }

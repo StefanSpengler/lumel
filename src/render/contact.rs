@@ -15,7 +15,10 @@
 //! so the steps' bands break up without a clock. The first hit counts in
 //! full near the pixel and fades over the last half of the march, so a
 //! shadow never ends at a hard line where the march stops. Off screen,
-//! nothing is known: the march stops there.
+//! nothing is known: the march stops there. Only surfaces that cast
+//! shadows count as hits: an object with `shadow off` (a path, a rug) is
+//! stepped over, as the shadow maps do, so no dotted line is drawn along
+//! its edge. It still receives the shadow of what stands on it.
 //!
 //! The shadow maps stay as they are; this only darkens. With ray traced sun
 //! shadows (Direct3D 12) the triangles themselves are tested, small ones
@@ -27,8 +30,16 @@ use crate::scene::Contact;
 
 /// The sun's share pixel `(x, y)` of a pane's `depth` keeps, 0 to 1: lower
 /// where the depth shows something between it and the sun. `sun` is the
-/// unit way towards the sun in view space.
-pub fn share(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), contact: &Contact, sun: Vec3) -> f32 {
+/// unit way towards the sun in view space. `casters`, if given, says per
+/// pixel whether the surface there casts shadows: a `shadow off` surface
+/// never hides the sun.
+pub fn share(
+    space: &ScreenSpace,
+    (depth, casters): (&[f32], Option<&[bool]>),
+    (x, y): (usize, usize),
+    contact: &Contact,
+    sun: Vec3,
+) -> f32 {
     let w = space.width();
     let d = depth[y * w + x];
     if d >= 1.0 {
@@ -50,7 +61,7 @@ pub fn share(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), contact
         }
         let (qx, qy) = (fx as usize, fy as usize);
         let dq = depth[qy * w + qx];
-        if (qx, qy) == (x, y) || dq >= 1.0 {
+        if (qx, qy) == (x, y) || dq >= 1.0 || casters.is_some_and(|c| !c[qy * w + qx]) {
             continue;
         }
         // How far in front of the line's point the surface there is, along the view.
@@ -104,11 +115,20 @@ mod tests {
         let (space, open, cam) = floor_with_block(false);
         let sun = cam.view().transform(crate::math::Vec4::new(1.0, 0.5, 0.0, 0.0)).xyz().normalize();
         let lit = (0..space.height()).flat_map(|y| (0..space.width()).map(move |x| (x, y)));
-        assert!(lit.clone().all(|at| share(&space, &open, at, &contact, sun) == 1.0), "no shadow on an open floor");
+        assert!(
+            lit.clone().all(|at| share(&space, (&open, None), at, &contact, sun) == 1.0),
+            "no shadow on open floor"
+        );
         let (space, blocked, _) = floor_with_block(true);
         // The floor at x = -0.2, z = 0 lies in the block's shadow.
         let (fx, fy, _) = space.pixel(cam.view().transform_point(Vec3::new(-0.2, 0.0, 0.0)));
         let at = (fx as usize, fy as usize);
-        assert!(share(&space, &blocked, at, &contact, sun) < 0.5, "the block shades the floor beside it");
+        assert!(share(&space, (&blocked, None), at, &contact, sun) < 0.5, "the block shades the floor beside it");
+        // The same block with `shadow off` (every pixel nearer than the bare floor): no shadow.
+        let casters: Vec<bool> = blocked.iter().zip(&open).map(|(b, o)| b >= o).collect();
+        assert!(casters.iter().any(|c| !c), "the block is in the picture");
+        assert_eq!(share(&space, (&blocked, Some(&casters)), at, &contact, sun), 1.0, "a shadow off block casts none");
+        let all = vec![true; casters.len()];
+        assert!(share(&space, (&blocked, Some(&all)), at, &contact, sun) < 0.5, "a casting one does");
     }
 }

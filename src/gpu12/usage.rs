@@ -82,8 +82,14 @@ pub mod passes {
     /// occlusion, its blur, contact multiplied into the mask, or into the views' picture.
     pub const SCREEN_AO: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ColorTarget)];
     pub const SCREEN_BLUR: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ShaderRead), (Ao, ColorTarget)];
+    /// Which surfaces cast shadows, into the raw occlusion's picture (contact shadows skip the rest).
+    pub const SCREEN_CASTERS: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ColorTarget)];
     pub const SCREEN_CONTACT: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, ColorTarget)];
     pub const SCREEN_CONTACT_VIEW: &[(Target, Use)] = &[(Depth, DepthRead), (Ao, ColorTarget)];
+    /// The same two, reading which surfaces cast.
+    pub const SCREEN_CONTACT_CASTS: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ShaderRead), (Mask, ColorTarget)];
+    pub const SCREEN_CONTACT_VIEW_CASTS: &[(Target, Use)] =
+        &[(Depth, DepthRead), (AoRaw, ShaderRead), (Ao, ColorTarget)];
     pub const LIT: &[(Target, Use)] = &[
         (Depth, DepthWrite),
         (SunMaps, ShaderRead),

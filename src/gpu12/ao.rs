@@ -5,6 +5,7 @@
 //! With the sun's shadow traced (`ray_shadows.rs`) contact shadows are not
 //! drawn: the rays test the triangles themselves, small ones included.
 
+use super::frame::PaneInstances;
 use super::pipelines::Pso;
 use super::usage::passes;
 use super::D3d12Renderer;
@@ -26,11 +27,12 @@ impl D3d12Renderer {
         (env, camera): (&Environment, &Camera),
         area: [u32; 4],
         screen: Passes,
-        masked: bool,
+        (masked, instances): (bool, &PaneInstances),
     ) -> Result<(), String> {
         let [x, y, w, h] = area;
         self.targets.as_mut().expect("targets exist").ao(&self.device, &mut self.states, &mut self.descriptors)?;
-        let constants = ScreenConstants::new(env, camera, (w as usize, h as usize));
+        let mut constants = ScreenConstants::new(env, camera, (w as usize, h as usize));
+        constants.contact[3] = screen.casters as u32 as f32;
         let at = self.ring.constants(&self.device, &mut self.frames, &constants)?;
         let t = self.targets();
         let (raw, ao) = t.ao.as_ref().map(|(r, a)| ((r.draw, r.read), (a.draw, a.read))).expect("made above");
@@ -53,11 +55,23 @@ impl D3d12Renderer {
             self.frames.list.draw(3, 1, 0, 0);
             self.binds.srv(&self.descriptors, RAW_SLOT, None);
         }
+        if screen.casters {
+            // Which surfaces cast, into the raw occlusion's picture (the blur is done with it).
+            self.declare(passes::SCREEN_CASTERS, false, masked);
+            let read_only = self.targets().depth_read_only;
+            self.frames.list.render_targets(&[raw.0], Some(read_only));
+            self.flush()?;
+            self.pso(Pso::Casters)?;
+            self.draw_scene(instances);
+            self.binds.srv(&self.descriptors, RAW_SLOT, Some(raw.1));
+        }
         if screen.contact {
             let into_mask = mask.filter(|_| masked && !screen.contact_view);
-            let (decl, target, pso) = match into_mask {
-                Some(m) => (passes::SCREEN_CONTACT, m, Pso::Contact),
-                None => (passes::SCREEN_CONTACT_VIEW, ao.0, Pso::ContactView),
+            let (decl, target, pso) = match (into_mask, screen.casters) {
+                (Some(m), false) => (passes::SCREEN_CONTACT, m, Pso::Contact),
+                (Some(m), true) => (passes::SCREEN_CONTACT_CASTS, m, Pso::Contact),
+                (None, false) => (passes::SCREEN_CONTACT_VIEW, ao.0, Pso::ContactView),
+                (None, true) => (passes::SCREEN_CONTACT_VIEW_CASTS, ao.0, Pso::ContactView),
             };
             self.declare(decl, false, masked);
             self.frames.list.render_targets(&[target], None);
@@ -65,6 +79,7 @@ impl D3d12Renderer {
             self.pso(pso)?;
             self.frames.list.draw(3, 1, 0, 0);
         }
+        self.binds.srv(&self.descriptors, RAW_SLOT, None);
         self.binds.srv(&self.descriptors, DEPTH_SLOT, None);
         self.binds.srv(&self.descriptors, AO_SLOT, Some(ao.1));
         Ok(())
@@ -109,7 +124,7 @@ mod tests {
                     (0..w * h).map(|i| ao::to_byte(ao::blur(&space, &depth, &raw, at(i), 1.0))).collect()
                 }
                 _ => (0..w * h)
-                    .map(|i| ao::to_byte(contact::share(&space, &depth, at(i), &scene.env.contact, sun)))
+                    .map(|i| ao::to_byte(contact::share(&space, (&depth, None), at(i), &scene.env.contact, sun)))
                     .collect(),
             };
             let drawn = (0..w * h).filter(|&i| depth[i].is_finite());

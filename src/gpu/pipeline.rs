@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 57] = [
+pub const SHADERS: [(&str, &[u8]); 59] = [
     ("ps_textured_cut", shader!("ps_textured_cut")),
     ("ps_cut", shader!("ps_cut")),
     ("ps_debug_cut", shader!("ps_debug_cut")),
@@ -72,6 +72,8 @@ pub const SHADERS: [(&str, &[u8]); 57] = [
     ("ps_ao", shader!("ps_ao")),
     ("ps_ao_blur", shader!("ps_ao_blur")),
     ("ps_contact", shader!("ps_contact")),
+    ("vs_casters", shader!("vs_casters")),
+    ("ps_casters", shader!("ps_casters")),
 ];
 
 /// The shaders of passes with a file of their own (`OWN_FILES` in `build.rs`).

@@ -9,7 +9,11 @@
 //!   into a second (t65), which the lit pass reads when the frame's `ao_on`
 //!   says so, taking the smaller of it and the material's own occlusion;
 //! - contact shadows: `ps_contact` multiplied into the sun's shadow mask
-//!   (blend: mask times its output), so the lit pass needs nothing new.
+//!   (blend: mask times its output), so the lit pass needs nothing new. A
+//!   scene with `shadow off` objects first draws which surfaces cast
+//!   (`vs_casters`, `ps_casters`: the scene again with depth EQUAL, 1 where
+//!   the object's row says it casts, into the raw occlusion's picture once the
+//!   blur is done with it); the march steps over the rest.
 //!
 //! The `ao` and `contact` debug views draw their picture into the second
 //! R8 picture and `ps_debug` shows it. The pictures are the size of the
@@ -25,7 +29,7 @@ use crate::camera::Camera;
 use crate::math::Vec4;
 use crate::render::screen_space::ScreenSpace;
 use crate::render::View;
-use crate::scene::Environment;
+use crate::scene::{Environment, Scene};
 use crate::sys::d3d11::*;
 
 /// The shader resource slot the lit pass and the debug views read the occlusion from.
@@ -79,23 +83,30 @@ pub struct Passes {
     pub contact: bool,
     /// The `contact` view: contact into the occlusion's picture, not the mask.
     pub contact_view: bool,
+    /// Contact shadows skip `shadow off` surfaces: which ones are drawn first (`ps_casters`).
+    pub casters: bool,
 }
 
 /// The passes a pane in `view` draws: what `env` turns on in the lit view
 /// (contact shadows only with the sun's zones, `sun_zones`), or the debug view's own.
-pub fn screen_passes(env: &Environment, view: View, sun_zones: bool) -> Passes {
-    match view {
-        View::Lit => Passes { ao: env.ao.drawn(), contact: env.contact.drawn() && sun_zones, contact_view: false },
+pub fn screen_passes(scene: &Scene, view: View, sun_zones: bool) -> Passes {
+    let env = &scene.env;
+    let mut passes = match view {
+        View::Lit => Passes { ao: env.ao.drawn(), contact: env.contact.drawn() && sun_zones, ..Passes::default() },
         View::Ao => Passes { ao: true, ..Passes::default() },
-        View::Contact => Passes { ao: false, contact: true, contact_view: true },
+        View::Contact => Passes { contact: true, contact_view: true, ..Passes::default() },
         _ => Passes::default(),
-    }
+    };
+    passes.casters = passes.contact && scene.has_unshadowed();
+    passes
 }
 
 struct Pipeline {
     ps_ao: PixelShader,
     ps_blur: PixelShader,
     ps_contact: PixelShader,
+    vs_casters: VertexShader,
+    ps_casters: PixelShader,
     /// The mask times what the pass writes.
     multiply: BlendState,
     constants: Buffer,
@@ -148,6 +159,8 @@ impl Pipeline {
             ps_ao: device.pixel_shader(code("ps_ao"))?,
             ps_blur: device.pixel_shader(code("ps_ao_blur"))?,
             ps_contact: device.pixel_shader(code("ps_contact"))?,
+            vs_casters: device.vertex_shader(code("vs_casters"))?,
+            ps_casters: device.pixel_shader(code("ps_casters"))?,
             multiply: device.blend_state(&desc)?,
             constants: constant_buffer(device, std::mem::size_of::<ScreenConstants>())?,
         })
@@ -179,9 +192,11 @@ impl GpuRenderer {
             screen.pictures = Some((Picture::new(&self.device, size)?, Picture::new(&self.device, size)?));
             screen.size = size;
         }
+        let screen = &self.found.screen;
         let (pipe, (raw, ao)) = (screen.pipe.as_ref().expect("made above"), screen.pictures.as_ref().expect("made"));
         let ctx = &self.ctx;
-        let constants = ScreenConstants::new(env, camera, (w as usize, h as usize));
+        let mut constants = ScreenConstants::new(env, camera, (w as usize, h as usize));
+        constants.contact[3] = passes.casters as u32 as f32;
         ctx.write_buffer(&pipe.constants, bytes_of(&constants))?;
         // The depth is read from here on: it must not stay bound as the depth target.
         ctx.render_targets(&[], None);
@@ -203,6 +218,26 @@ impl GpuRenderer {
             ctx.draw(3, 0);
             ctx.ps_shader_views(RAW_SLOT, &[None]);
         }
+        if passes.casters {
+            // Which surfaces cast, into the raw occlusion's picture (the blur is done with it): the
+            // depth is the depth target again for this, equal, then a texture for the march.
+            let scene_depth = &self.scene_targets.depth;
+            ctx.ps_shader_views(DEPTH_SLOT, &[None]);
+            ctx.render_targets(&[&raw.target], Some(scene_depth));
+            ctx.depth_state(&self.found.pipe.as_ref().expect("made by the prepass").depth_equal);
+            ctx.rasterizer_state(&self.pipe.cull_back);
+            ctx.input_layout(Some(&self.pipe.scene_layout));
+            ctx.vs_shader(&pipe.vs_casters);
+            ctx.ps_shader(Some(&pipe.ps_casters));
+            self.instances.scene.iter().for_each(|b| self.draw_batch(b));
+            ctx.render_targets(&[], None);
+            ctx.ps_shader_views(DEPTH_SLOT, &[Some(&self.scene_targets.depth_texture)]);
+            ctx.ps_shader_views(RAW_SLOT, &[Some(&raw.view)]);
+            ctx.depth_state(&self.pipe.depth_off);
+            ctx.rasterizer_state(&self.pipe.cull_none);
+            ctx.input_layout(None);
+            ctx.vs_shader(&self.pipe.vs_full);
+        }
         if passes.contact {
             match self.found.mask.as_ref().filter(|_| !passes.contact_view) {
                 Some(mask) => {
@@ -215,6 +250,7 @@ impl GpuRenderer {
             ctx.draw(3, 0);
             ctx.blend_state(None);
         }
+        ctx.ps_shader_views(RAW_SLOT, &[None]);
         ctx.render_targets(&[], None);
         ctx.ps_shader_views(DEPTH_SLOT, &[None]);
         ctx.ps_shader_views(AO_SLOT, &[Some(&ao.view)]);
