@@ -5,7 +5,7 @@
 //! `cs_sky_view` into t70, again only when the sun's rounded height, Mie's g
 //! or the tables change, so a still sun costs nothing but the lookups. The
 //! `Sky` constants (b10) say which sky `haze_color` and `sky_color` draw;
-//! with the gradient they say only that. Slots t70 to t72 and b10 are bound
+//! with the gradient they say only that. Slots t70 to t73 and b10 are bound
 //! once per frame for every pixel shader and nothing else uses them.
 //!
 //! Aerial perspective (`render::aerial`): `cs_aerial` marches its table into

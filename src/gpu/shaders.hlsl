@@ -1448,7 +1448,7 @@ cbuffer Bloom : register(b7) {
 Texture2D<float4> bloom_source : register(t33);
 Texture2D<float4> bloom_glow : register(t34);  // the first level, for ps_tone
 Texture2D<float4> bloom_level : register(t36); // up passes: the level's own light
-RWTexture2D<float4> bloom_out : register(u3);  // u2 is the sky's (atmosphere.rs)
+RWTexture2D<float4> bloom_out : register(u3);  // the sky's are u5 and u6 (atmosphere.rs)
 
 float3 bloom_texel(int x, int y) {
     int2 p = clamp(int2(x, y), int2(0, 0), int2(bloom_size) - 1);
