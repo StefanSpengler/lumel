@@ -284,4 +284,21 @@ fn table_build_times() {
             l.update(&moved);
         })
     );
+    use super::aerial::{build_aerial, AERIAL, AERIAL_COARSE};
+    println!(
+        "aerial {:.2} ms ({threads} threads), particles' aerial {:.2} ms (1 thread)",
+        time(&|| drop(build_aerial(&a, &tables, sun, AERIAL, threads))),
+        time(&|| drop(build_aerial(&a, &tables, sun, AERIAL_COARSE, 1)))
+    );
+    let off = Environment { atmosphere: Atmosphere { aerial_scale: 0.0, ..a }, ..env };
+    let moved_off = Environment { sun_dir: dir(1.0, 21.0), ..off };
+    let mut light = SkyLight::NONE;
+    light.update(&off);
+    println!(
+        "moving sun, card's update with aerial-scale 0: {:.2} ms",
+        time(&|| {
+            let mut l = light.clone();
+            l.update(&moved_off);
+        })
+    );
 }

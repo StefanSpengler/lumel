@@ -318,6 +318,10 @@ fn shine(
         None => sky::haze4(env, sky, Vec3x4::splat(away)).lane(0),
     };
     let hides = opacity * (1.0 - e.blend.clamp(0.0, 1.0));
-    let light = color * ((1.0 - fog) * opacity) + haze * (fog * hides);
+    // The air in front dims it, and where it covers what is behind, adds its own light (as a surface's).
+    let light = match sky.physical.as_ref().and_then(|p| super::aerial::particle_air(p, away, dist)) {
+        Some((through, air)) => (color * (through * opacity) + air * hides) * (1.0 - fog) + haze * (fog * hides),
+        None => color * ((1.0 - fog) * opacity) + haze * (fog * hides),
+    };
     [light.x, light.y, light.z, hides]
 }

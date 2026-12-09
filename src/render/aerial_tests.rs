@@ -186,7 +186,7 @@ fn the_table_is_close_to_a_far_finer_one() {
 #[ignore = "prints how far other table sizes are from a fine one; run with --ignored --nocapture"]
 fn aerial_size_study() {
     for sun in [-2.0, 2.0, 30.0] {
-        for size in [AERIAL, (16, 17, 32, 2), (32, 33, 16, 2), (32, 33, 32, 1), (64, 65, 64, 2), (24, 25, 24, 2)] {
+        for size in [AERIAL, AERIAL_COARSE, (12, 13, 12, 1), (16, 17, 8, 1), (16, 17, 32, 2), (32, 33, 16, 2)] {
             let (worst, mean, off) = against_fine(sun, size);
             println!("sun {sun:>4}: {size:?}: worst {worst} levels, mean {mean:.3}, {off:.2}% off by more than 1");
         }

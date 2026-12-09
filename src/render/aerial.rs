@@ -36,6 +36,11 @@ use std::f32::consts::FRAC_PI_2;
 /// reach 3 near a low sun. A pixel reads 8 texels whatever the size, and the
 /// card marches this one in about 0.013 ms.
 pub const AERIAL: (usize, usize, usize, usize) = (32, 33, 32, 2);
+/// The particles' table, built with the sky's light on both renderers'
+/// sky (the card's too, on the processor): particles are soft and the air
+/// smooth, so small. In the same study it is off by at most 3 levels (mean
+/// 0.14 to 0.22) and is built in about a quarter of a 16x17x16 one's time.
+pub const AERIAL_COARSE: (usize, usize, usize, usize) = (16, 17, 8, 1);
 /// How far along a direction the table reaches, km of air.
 pub const AERIAL_FAR: f32 = 32.0;
 
@@ -101,12 +106,16 @@ pub fn build_aerial(
             column(a, tables, (r, mu, mu_s, nu), size, out);
         }
     };
-    std::thread::scope(|s| {
-        for (k, chunk) in texels.chunks_mut(rows_each * width * depth).enumerate() {
-            let fill = &fill;
-            s.spawn(move || fill(k, chunk));
-        }
-    });
+    if rows_each >= height {
+        fill(0, &mut texels);
+    } else {
+        std::thread::scope(|s| {
+            for (k, chunk) in texels.chunks_mut(rows_each * width * depth).enumerate() {
+                let fill = &fill;
+                s.spawn(move || fill(k, chunk));
+            }
+        });
+    }
     Aerial { size, texels }
 }
 
@@ -165,14 +174,31 @@ pub fn per_metre(a: &Atmosphere) -> f32 {
 /// `aerial-scale 0`).
 #[inline(always)]
 pub fn apply(sky: &PhysicalSky, color: Vec3, dir: Vec3, dist: f32) -> Vec3 {
-    let Some(table) = &sky.aerial else { return color };
+    match sky.aerial.as_deref().and_then(|table| between(sky, table, dir, dist)) {
+        Some((through, light)) => color * through + light,
+        None => color,
+    }
+}
+
+/// The air between the eye and a particle `dist` metres away along unit
+/// `dir`, from [`AERIAL_COARSE`]: what gets through and the light it adds
+/// (`None`: no air to speak of). The same on both renderers: the card colours
+/// particles on the processor, where the table is built for both.
+pub fn particle_air(sky: &PhysicalSky, dir: Vec3, dist: f32) -> Option<(f32, Vec3)> {
+    between(sky, sky.aerial_coarse.as_deref()?, dir, dist)
+}
+
+/// What `table` says gets through `dist` metres along `dir`, and the light
+/// the air there adds (the sky's sun and brightness applied).
+#[inline(always)]
+fn between(sky: &PhysicalSky, table: &Aerial, dir: Vec3, dist: f32) -> Option<(f32, Vec3)> {
     let air = dist * per_metre(&sky.atmosphere);
     if air <= 0.0 {
-        return color;
+        return None;
     }
     let (u, v) = view_uv(dir, sky.sun_dir);
     let s = table.sample(u, v, (air * (1.0 / AERIAL_FAR)).sqrt());
-    color * s[3] + Vec3::new(s[0], s[1], s[2]) * sky.scale()
+    Some((s[3], Vec3::new(s[0], s[1], s[2]) * sky.scale()))
 }
 
 /// [`apply`] for four surfaces, under `light`'s sky (the gradient's: as they are).

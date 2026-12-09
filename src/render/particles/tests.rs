@@ -144,6 +144,38 @@ fn a_big_swarm_made_on_all_cores_and_radix_sorted_is_the_one_made_in_turn() {
 const BIG_SWARM_PIXELS: u64 = 0xd3e5_489e_7912_8922;
 
 #[test]
+fn far_particles_are_seen_through_the_air_the_same_for_both_renderers() {
+    // 20 m counted as 20 km of air, no fog: only the air between changes them.
+    let mut scene = Scene::default();
+    scene.env.fog_density = 0.0;
+    scene.env.atmosphere.physical = true;
+    scene.env.sun_dir = Vec3::new(0.3, 0.4, -1.0).normalize();
+    scene.particles = vec![swarm(Vec3::new(0.0, 0.0, -20.0), 1.0, 0.0), swarm(Vec3::new(0.0, 0.0, -20.0), 1.0, 1.0)];
+    let camera = Camera::new(Vec3::ZERO);
+    let colors = |scale: f32, drawn: bool| {
+        let mut s = scene.clone();
+        s.env.atmosphere.aerial_scale = scale;
+        let mut light = SkyLight::NONE;
+        if drawn {
+            light.update_drawn(&s.env, 2);
+        } else {
+            light.update(&s.env);
+        }
+        let mut p = Prepared::default();
+        p.prepare(&s, &camera, (W, H), 0.0, 0, &light);
+        p.sprites.iter().map(|s| s.color).collect::<Vec<_>>()
+    };
+    let (card, cpu, clear) = (colors(1000.0, false), colors(1000.0, true), colors(0.0, true));
+    assert_eq!(card, cpu, "the card's sky light and the CPU's give the same particles");
+    // A covering white dot: dimmed, and the air's blue laid over it.
+    let (hazy, plain) = (card[0], clear[0]);
+    assert!(hazy[0] < plain[0] && hazy[2] / hazy[0] > plain[2] / plain[0], "{hazy:?} {plain:?}");
+    // An adding one: only dimmed (the air's light is the surface's behind it).
+    let (hazy, plain) = (card[1], clear[1]);
+    assert!(hazy[0] < plain[0] && hazy[3] == 0.0, "{hazy:?} {plain:?}");
+}
+
+#[test]
 fn particles_the_view_cant_use_are_left_out_or_kept_in_bounds() {
     let mut scene = Scene::default();
     let camera = Camera::new(Vec3::ZERO);
