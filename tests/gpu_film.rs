@@ -9,7 +9,7 @@ use lumel::camera::{Camera, Viewport};
 use lumel::compare::compare;
 use lumel::demo::World;
 use lumel::gpu::{GpuOptions, GpuRenderer};
-use lumel::render::{Auto, Curve, Film, Grade, Pane, RenderSettings, Renderer, View};
+use lumel::render::{Auto, Curve, Film, Grade, Lens, Pane, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
 
 const W: usize = 320;
@@ -55,6 +55,24 @@ fn graded() -> Grade {
     }
 }
 
+/// A lens with every part on.
+fn everything() -> Lens {
+    Lens {
+        vignette: 0.4,
+        vignette_center: [0.45, 0.5],
+        vignette_roundness: 0.5,
+        natural_vignette: true,
+        chromatic_aberration: 0.8,
+        grain: 0.2,
+        distortion: [-0.15, 0.03],
+        distortion_tangential: [0.01, -0.005],
+        distortion_scale: 1.05,
+        panini: 0.6,
+        panini_squeeze: 0.2,
+        ..Lens::default()
+    }
+}
+
 /// The films to compare, each with a name.
 fn films() -> Vec<(&'static str, Film)> {
     vec![
@@ -69,6 +87,10 @@ fn films() -> Vec<(&'static str, Film)> {
         // Stored 6 stops down, binned 6 back up (meter.rs's window_stops 0).
         ("auto, a wide range", Film { auto: Auto { min: -16.0, max: 4.0, ..auto().auto }, ..auto() }),
         ("graded", Film { grade: graded(), ..Film::default() }),
+        ("lens: everything", Film { lens: everything(), ..Film::default() }),
+        ("lens: vignettes", Film { lens: Lens { vignette: 0.5, natural_vignette: true, ..Lens::default() }, ..auto() }),
+        ("lens: grain", Film { lens: Lens { grain: 0.4, grain_size: 2.0, ..Lens::default() }, ..Film::default() }),
+        ("lens: barrel", Film { lens: Lens { distortion: [-0.3, 0.05], ..Lens::default() }, ..Film::default() }),
         ("graded, bright and auto", Film { exposure: 3.0, grade: graded(), ..auto() }),
         // Window -2: the bins move too.
         ("auto, a bright target", Film { auto: Auto { min: -16.0, max: -10.0, target: 1.0, ..auto().auto }, ..auto() }),

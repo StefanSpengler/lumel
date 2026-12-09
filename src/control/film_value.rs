@@ -1,5 +1,5 @@
 //! A camera's film properties: exposure, tone curve, white balance, auto
-//! exposure, bloom and the colour grade ([`crate::render::Film`]), as [`FilmValue`]s inside
+//! exposure, bloom, the colour grade, dithering and the lens ([`crate::render::Film`]), as [`FilmValue`]s inside
 //! [`CameraValue::Film`]. This is the one list of them: a camera block's
 //! lines (`exposure 1.5`), `set camera` and `add camera` with their blends,
 //! a track's camera keys, `expect camera`, scripts' commands, `check` and
@@ -49,6 +49,20 @@ pub enum FilmValue {
     SplitBalance,
     Saturation,
     Dither,
+    Vignette,
+    VignetteSmoothness,
+    VignetteRoundness,
+    VignetteCenter,
+    NaturalVignette,
+    ChromaticAberration,
+    Grain,
+    GrainResponse,
+    GrainSize,
+    Distortion,
+    DistortionTangential,
+    DistortionScale,
+    Panini,
+    PaniniSqueeze,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -69,7 +83,7 @@ const fn n3(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 3, lo, hi }
 }
 
-const INFO: [Info; 29] = [
+const INFO: [Info; 43] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -284,10 +298,113 @@ const INFO: [Info; 29] = [
                   band, 0 to 4 levels of 255 (default 0: off; 1.5 is a good amount); black and white stay exact",
         example: "dither 1.5",
     },
+    // The lens (`render::lens`): all at their defaults, none of it and no work.
+    Info {
+        name: "vignette",
+        shape: n(0.0, 1.0),
+        form: "vignette N",
+        meaning: "darkens towards the corners, 0 to 1 (default 0: none; 1 black corners)",
+        example: "vignette 0.25",
+    },
+    Info {
+        name: "vignette-smoothness",
+        shape: n(0.01, 1.0),
+        form: "vignette-smoothness N",
+        meaning: "how far in from the corners the vignette starts, 0.01 to 1 (default 0.4; 1 from the middle)",
+        example: "vignette-smoothness 0.6",
+    },
+    Info {
+        name: "vignette-roundness",
+        shape: n(0.0, 1.0),
+        form: "vignette-roundness N",
+        meaning: "the vignette's shape, 0 to 1 (default 1: a circle; 0 follows the picture's sides)",
+        example: "vignette-roundness 0.5",
+    },
+    Info {
+        name: "vignette-center",
+        shape: Shape::Numbers { count: 2, lo: 0.0, hi: 1.0 },
+        form: "vignette-center X Y",
+        meaning: "where the vignette is centred, 0 to 1 across and down the picture (default 0.5 0.5)",
+        example: "vignette-center 0.5 0.45",
+    },
+    Info {
+        name: "natural-vignette",
+        shape: Shape::Switch,
+        form: "natural-vignette on|off",
+        meaning: "a real lens's falloff, cos^4 of the angle off its axis from the field of view (default off)",
+        example: "natural-vignette on",
+    },
+    Info {
+        name: "chromatic-aberration",
+        shape: n(0.0, 1.0),
+        form: "chromatic-aberration N",
+        meaning: "red and blue part towards the edges, 0 to 1 (default 0: none; 1 about 9 pixels at the \
+                  corners of a 1080p picture)",
+        example: "chromatic-aberration 0.3",
+    },
+    Info {
+        name: "grain",
+        shape: n(0.0, 1.0),
+        form: "grain N",
+        meaning: "film grain, new each world step and the same every run, 0 to 1 (default 0: none)",
+        example: "grain 0.15",
+    },
+    Info {
+        name: "grain-response",
+        shape: n(0.0, 1.0),
+        form: "grain-response N",
+        meaning: "how much less grain bright parts get, 0 to 1 (default 0.8; 0 the same everywhere)",
+        example: "grain-response 0.5",
+    },
+    Info {
+        name: "grain-size",
+        shape: n(1.0, 3.0),
+        form: "grain-size PIXELS",
+        meaning: "the size of a grain, 1 to 3 pixels (default 1)",
+        example: "grain-size 1.5",
+    },
+    Info {
+        name: "distortion",
+        shape: Shape::Numbers { count: 2, lo: -0.5, hi: 0.5 },
+        form: "distortion K1 K2",
+        meaning: "radial lens distortion (Brown-Conrady), -0.5 to 0.5 each (default 0 0): below 0 barrel, \
+                  above 0 pincushion; K2 bends the far edges more",
+        example: "distortion -0.1 0",
+    },
+    Info {
+        name: "distortion-tangential",
+        shape: Shape::Numbers { count: 2, lo: -0.1, hi: 0.1 },
+        form: "distortion-tangential P1 P2",
+        meaning: "a lens set slightly off square to the picture, -0.1 to 0.1 each (default 0 0)",
+        example: "distortion-tangential 0.01 0",
+    },
+    Info {
+        name: "distortion-scale",
+        shape: n(0.5, 2.0),
+        form: "distortion-scale N",
+        meaning: "zooms the distorted picture, 0.5 to 2 (default 1; above 1 hides barrel's black corners)",
+        example: "distortion-scale 1.1",
+    },
+    Info {
+        name: "panini",
+        shape: n(0.0, 1.0),
+        form: "panini N",
+        meaning: "Panini projection for wide views: things near the sides keep their shape, 0 to 1 (default \
+                  0: none; 1 full); vertical lines stay straight",
+        example: "panini 0.6",
+    },
+    Info {
+        name: "panini-squeeze",
+        shape: n(-1.0, 1.0),
+        form: "panini-squeeze N",
+        meaning: "straightens horizontal lines at the top and bottom, -1 to 1 (default 0: lines through the \
+                  middle stay straight; below 0 shows black corners)",
+        example: "panini-squeeze 0.3",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 29] = [
+    pub const ALL: [FilmValue; 43] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -317,6 +434,20 @@ impl FilmValue {
         FilmValue::SplitBalance,
         FilmValue::Saturation,
         FilmValue::Dither,
+        FilmValue::Vignette,
+        FilmValue::VignetteSmoothness,
+        FilmValue::VignetteRoundness,
+        FilmValue::VignetteCenter,
+        FilmValue::NaturalVignette,
+        FilmValue::ChromaticAberration,
+        FilmValue::Grain,
+        FilmValue::GrainResponse,
+        FilmValue::GrainSize,
+        FilmValue::Distortion,
+        FilmValue::DistortionTangential,
+        FilmValue::DistortionScale,
+        FilmValue::Panini,
+        FilmValue::PaniniSqueeze,
     ];
 
     fn info(self) -> &'static Info {
@@ -371,6 +502,20 @@ impl FilmValue {
             SplitBalance => num(g.split_balance),
             Saturation => num(g.saturation),
             Dither => num(film.dither),
+            Vignette => num(film.lens.vignette),
+            VignetteSmoothness => num(film.lens.vignette_smoothness),
+            VignetteRoundness => num(film.lens.vignette_roundness),
+            VignetteCenter => Value::numbers(&film.lens.vignette_center),
+            NaturalVignette => Value::Switch(film.lens.natural_vignette),
+            ChromaticAberration => num(film.lens.chromatic_aberration),
+            Grain => num(film.lens.grain),
+            GrainResponse => num(film.lens.grain_response),
+            GrainSize => num(film.lens.grain_size),
+            Distortion => Value::numbers(&film.lens.distortion),
+            DistortionTangential => Value::numbers(&film.lens.distortion_tangential),
+            DistortionScale => num(film.lens.distortion_scale),
+            Panini => num(film.lens.panini),
+            PaniniSqueeze => num(film.lens.panini_squeeze),
             Exposure => num(film.exposure),
             Tonemap => Value::Name(film.curve.name().into()),
             WhiteBalance => num(film.white_balance),
@@ -395,10 +540,25 @@ impl FilmValue {
         match (self, value) {
             (Tonemap, Value::Name(name)) => film.curve = Curve::from_name(name).unwrap_or(film.curve),
             (AutoExposure, Value::Switch(on)) => a.on = *on,
+            (NaturalVignette, Value::Switch(on)) => film.lens.natural_vignette = *on,
             (_, Value::Numbers(n)) => {
-                let (v, rgb) = (n[0], [n[0], n[1], n[2]]);
+                let (v, two, rgb) = (n[0], [n[0], n[1]], [n[0], n[1], n[2]]);
                 let g = &mut film.grade;
+                let l = &mut film.lens;
                 match self {
+                    Vignette => l.vignette = v,
+                    VignetteSmoothness => l.vignette_smoothness = v,
+                    VignetteRoundness => l.vignette_roundness = v,
+                    VignetteCenter => l.vignette_center = two,
+                    ChromaticAberration => l.chromatic_aberration = v,
+                    Grain => l.grain = v,
+                    GrainResponse => l.grain_response = v,
+                    GrainSize => l.grain_size = v,
+                    Distortion => l.distortion = two,
+                    DistortionTangential => l.distortion_tangential = two,
+                    DistortionScale => l.distortion_scale = v,
+                    Panini => l.panini = v,
+                    PaniniSqueeze => l.panini_squeeze = v,
                     CdlSlope => g.slope = rgb,
                     CdlOffset => g.offset = rgb,
                     CdlPower => g.power = rgb,
@@ -493,6 +653,20 @@ mod tests {
             Value::numbers(&[0.5; 3]),
             Value::numbers(&[0.0]),
             Value::numbers(&[1.0]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.4]),
+            Value::numbers(&[1.0]),
+            Value::numbers(&[0.5, 0.5]),
+            Value::Switch(false),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.8]),
+            Value::numbers(&[1.0]),
+            Value::numbers(&[0.0, 0.0]),
+            Value::numbers(&[0.0, 0.0]),
+            Value::numbers(&[1.0]),
+            Value::numbers(&[0.0]),
             Value::numbers(&[0.0]),
         ];
         assert_eq!(got, want);

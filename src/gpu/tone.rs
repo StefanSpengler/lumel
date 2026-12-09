@@ -14,6 +14,7 @@ use super::constants::bytes_of;
 use super::pipeline::{bytecode, constant_buffer};
 use crate::render::film::{Film, IDENTITY};
 use crate::render::grade::{self, Grade, Lut};
+use crate::render::lens;
 use crate::render::meter::{self, Meter, BINS};
 use crate::sys::d3d11::*;
 
@@ -21,6 +22,61 @@ use crate::sys::d3d11::*;
 pub const STATE_SLOT: u32 = 25;
 /// The grade's table (`grade_nodes`).
 pub const GRADE_SLOT: u32 = 35;
+/// The Lens constants' slot.
+pub const LENS_SLOT: u32 = 8;
+
+/// The Lens constant buffer (b8), byte for byte: `render::lens::View`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LensConstants {
+    vignette: f32,
+    smoothness: f32,
+    roundness: f32,
+    /// 1: pixels read their light elsewhere; 2: vignettes; 4: natural vignette; 8: grain.
+    flags: u32,
+    center: [f32; 2],
+    tan_half: [f32; 2],
+    aberration: f32,
+    grain: f32,
+    grain_response: f32,
+    grain_size: f32,
+    distortion: [f32; 2],
+    tangential: [f32; 2],
+    scale: f32,
+    panini: f32,
+    squeeze: f32,
+    step: u32,
+    size: [u32; 2],
+    pad: [f32; 2],
+}
+
+impl LensConstants {
+    fn new(view: Option<&lens::View>) -> LensConstants {
+        let Some(v) = view else { return LensConstants::default() };
+        let l = &v.lens;
+        let flags = l.moves() as u32 | (l.vignettes() as u32) << 1 | (l.natural_vignette as u32) << 2;
+        LensConstants {
+            vignette: l.vignette,
+            smoothness: l.vignette_smoothness,
+            roundness: l.vignette_roundness,
+            flags: flags | ((l.grain > 0.0) as u32) << 3,
+            center: l.vignette_center,
+            tan_half: v.tan_half,
+            aberration: l.chromatic_aberration * lens::ABERRATION,
+            grain: l.grain,
+            grain_response: l.grain_response,
+            grain_size: l.grain_size,
+            distortion: l.distortion,
+            tangential: l.distortion_tangential,
+            scale: l.distortion_scale,
+            panini: l.panini,
+            squeeze: l.panini_squeeze,
+            step: v.step as u32,
+            size: [v.size.0 as u32, v.size.1 as u32],
+            pad: [0.0; 2],
+        }
+    }
+}
 pub const CONSTANTS_SLOT: u32 = 3;
 /// Views with an ev of their own (later panes have no auto exposure, as on the CPU).
 pub const MAX_METERS: usize = meter::METERED_PANES;
@@ -84,6 +140,7 @@ pub struct GpuTone {
     cs_meter: ComputeShader,
     cs_adapt: ComputeShader,
     constants: Buffer,
+    lens: Buffer,
     bins: UnorderedView,
     state: UnorderedView,
     state_view: ShaderView,
@@ -123,6 +180,7 @@ impl GpuTone {
             cs_meter: device.compute_shader(bytecode("cs_meter"))?,
             cs_adapt: device.compute_shader(bytecode("cs_adapt"))?,
             constants: constant_buffer(device, std::mem::size_of::<ToneConstants>())?,
+            lens: constant_buffer(device, std::mem::size_of::<LensConstants>())?,
             bins: device.unordered_view(&bins.0, &typed(FORMAT_R32_UINT, BINS))?,
             state: device.unordered_view(&state.0, &typed(FORMAT_R32_FLOAT, MAX_METERS))?,
             state_view: device.shader_view(&state.0, Some(&state_desc))?,
@@ -179,7 +237,7 @@ impl GpuTone {
         device: &Device,
         ctx: &Context,
         (frame, light): (&Buffer, &ShaderView),
-        (film, pane, time): (&Film, usize, f32),
+        (film, lens, pane, time): (&Film, Option<&lens::View>, usize, f32),
         (width, height): (u32, u32),
         glow: Option<(u32, u32)>,
     ) -> Result<&PixelShader, String> {
@@ -192,6 +250,8 @@ impl GpuTone {
             *last = film.auto.on.then(|| meter::step_of(time));
         }
         ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps, glow)))?;
+        ctx.write_buffer(&self.lens, bytes_of(&LensConstants::new(lens)))?;
+        ctx.ps_constant_buffers(LENS_SLOT, &[&self.lens]);
         let grade = self.grade_view(device, &film.grade)?;
         ctx.ps_shader_views(GRADE_SLOT, &[grade]);
         if film.auto.on {

@@ -1457,12 +1457,156 @@ float tone_triangle(float u) {
     return u < 0.5 ? sqrt(2.0 * u) - 1.0 : 1.0 - sqrt(2.0 - 2.0 * u);
 }
 
+// ---- lens.rs: where a pixel reads its light, its vignette and its grain,
+// the same sums in the same order.
+
+cbuffer Lens : register(b8) {
+    float lens_vignette;   float lens_smoothness;  float lens_roundness;  uint lens_flags;  // 1 moves, 2 vignettes, 4 natural, 8 grain
+    float2 lens_center;    float2 lens_tan_half;
+    float lens_aberration; float lens_grain;       float lens_grain_response;  float lens_grain_size;
+    float2 lens_distortion;  float2 lens_tangential;
+    float lens_scale;      float lens_panini;      float lens_squeeze;    uint lens_step;
+    uint2 lens_size;       float2 lens_padding;
+};
+
+float lens_smoothstep(float a, float b, float x) {
+    precise float t = b > a ? saturate((x - a) / (b - a)) : (x >= a ? 1.0 : 0.0);
+    precise float s = t * t * (3.0 - 2.0 * t);
+    return s;
+}
+
+// lens.rs's panini_source.
+float2 lens_panini_source(float2 p) {
+    float d = lens_panini, s = lens_squeeze;
+    float w = (float)lens_size.x, h = (float)lens_size.y;
+    float x = lens_tan_half.x;
+    precise float ecos = 1.0 / sqrt(1.0 + x * x);
+    precise float esin = x * ecos;
+    precise float edge = (d + 1.0) * esin / (d + ecos);
+    precise float2 ndc = float2(p.x / w * 2.0 - 1.0, 1.0 - p.y / h * 2.0);
+    precise float xp = ndc.x * edge, yp = ndc.y * edge * h / w;
+    precise float k = xp * xp / ((d + 1.0) * (d + 1.0));
+    precise float disc = max(k * k * d * d - (k + 1.0) * (k * d * d - 1.0), 0.0);
+    precise float cosp = clamp((-k * d + sqrt(disc)) / (k + 1.0), 1e-4, 1.0);
+    precise float scale = (d + 1.0) / (d + cosp);
+    precise float sinp = xp / scale;
+    precise float px = sinp / cosp;
+    precise float py = yp / (scale * (cosp + (1.0 - cosp) * s));
+    precise float2 n = float2(px / lens_tan_half.x, py / lens_tan_half.y);
+    return float2((n.x + 1.0) * 0.5 * w, (1.0 - n.y) * 0.5 * h);
+}
+
+// lens.rs's sources: where red, green and blue of pixel `px` are read.
+void lens_sources(int2 px, out float2 r, out float2 g, out float2 b) {
+    float w = (float)lens_size.x, h = (float)lens_size.y;
+    precise float2 p = float2(px) + 0.5;
+    [branch] if (lens_panini > 0.0) {
+        p = lens_panini_source(p);
+    }
+    precise float half_diag = sqrt(w * w + h * h) * 0.5;
+    precise float2 c = float2((p.x - w * 0.5) / half_diag, (p.y - h * 0.5) / half_diag);
+    [branch] if (any(lens_distortion != 0.0) || any(lens_tangential != 0.0) || lens_scale != 1.0) {
+        float k1 = lens_distortion.x, k2 = lens_distortion.y, p1 = lens_tangential.x, p2 = lens_tangential.y;
+        precise float r2 = c.x * c.x + c.y * c.y;
+        precise float radial = 1.0 - (k1 * r2 + k2 * r2 * r2);
+        precise float tx = 2.0 * p1 * c.x * c.y + p2 * (r2 + 2.0 * c.x * c.x);
+        precise float ty = p1 * (r2 + 2.0 * c.y * c.y) + 2.0 * p2 * c.x * c.y;
+        precise float s = 1.0 / lens_scale;
+        c = float2((c.x * radial - tx) * s, (c.y * radial - ty) * s);
+    }
+    precise float kr = 1.0 + lens_aberration, kb = 1.0 - lens_aberration;
+    r = float2(c.x * kr * half_diag + w * 0.5, c.y * kr * half_diag + h * 0.5);
+    g = float2(c.x * 1.0 * half_diag + w * 0.5, c.y * 1.0 * half_diag + h * 0.5);
+    b = float2(c.x * kb * half_diag + w * 0.5, c.y * kb * half_diag + h * 0.5);
+}
+
+// lens.rs's bilinear on one channel of the view's light.
+float lens_bilinear(float2 p, int ch) {
+    float w = (float)lens_size.x, h = (float)lens_size.y;
+    if (!(p.x >= 0.0 && p.y >= 0.0 && p.x <= w && p.y <= h)) {
+        return 0.0;
+    }
+    precise float2 f = p - 0.5;
+    precise float2 f0 = floor(f);
+    precise float2 t = f - f0;
+    int2 n = int2(lens_size) - 1;
+    int xa = min((int)max(f0.x, 0.0), n.x), xb = min((int)max(f0.x + 1.0, 0.0), n.x);
+    int ya = min((int)max(f0.y, 0.0), n.y), yb = min((int)max(f0.y + 1.0, 0.0), n.y);
+    int2 o = int2(origin);
+    float aa = scene_color.Load(int3(o + int2(xa, ya), 0))[ch];
+    float ba = scene_color.Load(int3(o + int2(xb, ya), 0))[ch];
+    float ab = scene_color.Load(int3(o + int2(xa, yb), 0))[ch];
+    float bb = scene_color.Load(int3(o + int2(xb, yb), 0))[ch];
+    precise float top = aa + (ba - aa) * t.x;
+    precise float bottom = ab + (bb - ab) * t.x;
+    precise float v = top + (bottom - top) * t.y;
+    return v;
+}
+
+// lens.rs's vignette at pixel `px`, its light read at `green`.
+float lens_vignette_at(int2 px, float2 green) {
+    float w = (float)lens_size.x, h = (float)lens_size.y;
+    precise float v = 1.0;
+    [branch] if (lens_flags & 4) {
+        precise float2 ndc = float2(green.x / w * 2.0 - 1.0, 1.0 - green.y / h * 2.0);
+        precise float2 t = float2(ndc.x * lens_tan_half.x, ndc.y * lens_tan_half.y);
+        precise float q = 1.0 + t.x * t.x + t.y * t.y;
+        v /= q * q;
+    }
+    [branch] if (lens_vignette > 0.0) {
+        precise float2 u = float2(((float)px.x + 0.5) / w, ((float)px.y + 0.5) / h);
+        precise float wide = 1.0 + (w / h - 1.0) * lens_roundness;
+        precise float2 d = float2((u.x - lens_center.x) * 2.0 * wide, (u.y - lens_center.y) * 2.0);
+        precise float rho = sqrt(d.x * d.x + d.y * d.y) / sqrt(wide * wide + 1.0);
+        v *= 1.0 - lens_vignette * lens_smoothstep(1.0 - lens_smoothness, 1.0, rho);
+    }
+    return v;
+}
+
+// lens.rs's noise: lowbias32 of the cell and the world step.
+float lens_noise(uint2 cell, uint step) {
+    uint h = (cell.x * 0x8da6b343u) ^ (cell.y * 0xd8163841u) ^ (step * 0xcb1ab31fu);
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return (float)(h >> 8) * (1.0 / 16777216.0);
+}
+
+// lens.rs's grain on display light `c` at pixel `px`.
+float3 lens_grain_at(float3 c, int2 px) {
+    float size = max(lens_grain_size, 1.0);
+    uint2 cell = uint2((uint)((float)px.x / size), (uint)((float)px.y / size));
+    precise float n = lens_noise(cell, lens_step) * 2.0 - 1.0;
+    precise float lum = clamp(c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, 0.0, 1.0);
+    precise float weight = 1.0 + (1.0 - sqrt(lum) - 1.0) * lens_grain_response;
+    precise float k = n * lens_grain * weight;
+    precise float3 o = c + c * k;
+    return o;
+}
+
 float4 ps_tone(float4 pos : SV_Position) : SV_Target {
-    precise float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
+    int2 px = int2(pos.xy - origin);
+    precise float3 c;
+    float2 green = float2(px) + 0.5;
+    [branch] if (lens_flags & 1) {
+        float2 r, g, b;
+        lens_sources(px, r, g, b);
+        c = float3(lens_bilinear(r, 0), lens_bilinear(g, 1), lens_bilinear(b, 2));
+        green = g;
+    } else {
+        c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
+    }
     [branch] if (tone_bloom > 0.0) {
-        // bloom.rs's step 3: the first level read at full size, mixed in.
-        float3 glow = bloom_read(bloom_glow, int2(glow_size), int2(pos.xy - origin));
+        // bloom.rs's step 3: the first level read at full size, mixed in
+        // (with the lens, at the pixel the green light is read from).
+        int2 at = (lens_flags & 1) ? min(int2(max(green, 0.0)), int2(lens_size) - 1) : px;
+        float3 glow = bloom_read(bloom_glow, int2(glow_size), at);
         c = c * (1.0 - tone_bloom) + glow * tone_bloom;
+    }
+    [branch] if (lens_flags & 2) {
+        c *= lens_vignette_at(px, green);
     }
     precise float3 m = float3(
         c.r * tone_row0.x + c.g * tone_row0.y + c.b * tone_row0.z,
@@ -1485,13 +1629,15 @@ float4 ps_tone(float4 pos : SV_Position) : SV_Target {
     } else {
         a = saturate(m);
     }
+    [branch] if (lens_flags & 8) {
+        a = lens_grain_at(a, px);
+    }
     a = saturate(a); // NaN to 0, as the CPU's table does
     float3 s = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
     [branch] if (tone_dither > 0.0) {
         // tone.rs's dither4: triangle noise from the pixel's place in the view,
         // fewer levels near black and white; the target rounds to the nearest level.
-        int2 p = int2(pos.xy - origin);
-        float n = tone_triangle(tone_ign(p.x, p.y));
+        float n = tone_triangle(tone_ign(px.x, px.y));
         precise float3 level = s * 255.0;
         precise float3 amp = min(min(tone_dither, level), 255.0 - level);
         precise float3 dithered = (level + n * amp) * (1.0 / 255.0);

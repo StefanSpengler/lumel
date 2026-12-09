@@ -69,6 +69,7 @@ impl Default for Auto {
 }
 
 use super::grade::Grade;
+use super::lens::Lens;
 
 /// A camera's exposure, tone curve, white balance, bloom and colour grade.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,6 +91,8 @@ pub struct Film {
     /// Levels (of 255) of triangle noise added before rounding to 8 bits, 0 to 4; 0 (the default) is none.
     /// Off by default: FXAA reads the 8-bit picture after it and would smooth some of the noise.
     pub dither: f32,
+    /// Vignetting, chromatic aberration, grain, distortion and Panini (`lens`); the default is none.
+    pub lens: Lens,
 }
 
 /// White balance that changes nothing.
@@ -107,6 +110,7 @@ impl Default for Film {
             bloom_radius: 0.75,
             grade: Grade::default(),
             dither: 0.0,
+            lens: Lens::default(),
         }
     }
 }

@@ -111,6 +111,23 @@ impl Bloom {
         row.columns(&self.levels[0], y);
     }
 
+    /// Step 3's read at one full-size pixel `(x, y)`: [`GlowRow::quad`]'s
+    /// sums in its order (each column down, then across), for the lens
+    /// (`lens`), which reads the glow where it reads the light.
+    pub fn at(&self, x: usize, y: usize) -> Vec3 {
+        let l = &self.levels[0];
+        let (first_x, wx) = taps(x);
+        let (first_y, wy) = taps(y);
+        let tap = |w: &[f32; 4], v: [f32; 4]| (v[0] * w[0] + v[1] * w[1]) + (v[2] * w[2] + v[3] * w[3]);
+        let row = |t: usize| (first_y + t as isize).clamp(0, l.height as isize - 1) as usize * l.width;
+        let col = |t: usize| (first_x + t as isize).clamp(0, l.width as isize - 1) as usize;
+        let [r, g, b] = l.px.each_ref().map(|px| {
+            let columns: [f32; 4] = std::array::from_fn(|i| tap(wy, std::array::from_fn(|t| px[row(t) + col(i)])));
+            tap(wx, columns)
+        });
+        Vec3::new(r, g, b)
+    }
+
     /// The first level: its size and pixel `(x, y)` (for tests).
     pub fn first(&self) -> (usize, usize, impl Fn(usize, usize) -> Vec3 + '_) {
         let l = &self.levels[0];
@@ -403,6 +420,20 @@ mod tests {
             out.extend((0..w).map(|x| row.quad(x / 4).lane(x % 4)));
         }
         out
+    }
+
+    #[test]
+    fn one_pixel_reads_what_the_row_reads() {
+        let (w, h) = (37, 21);
+        let px: Vec<Vec3> = (0..w * h).map(|i| Vec3::new((i % 13) as f32, (i % 7) as f32 * 0.1, 0.3)).collect();
+        let mut b = Bloom::default();
+        b.build(&halves(&px), (w, h), 0.6, 2);
+        let rows = glow(&b, (w, h));
+        for y in 0..h {
+            for x in 0..w {
+                assert!(b.at(x, y) == rows[y * w + x], "({x}, {y})");
+            }
+        }
     }
 
     #[test]

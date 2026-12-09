@@ -614,7 +614,8 @@ impl GpuRenderer {
         // the outputs' views show their numbers instead (`gbuffer.rs`).
         if view == View::Lit {
             let film = camera.film;
-            self.tone_map(&film, index, time, [x, y, w, h])?;
+            let lens = crate::render::lens::View::of(&film.lens, (w as usize, h as usize), camera.fov_y, time);
+            self.tone_map(&film, lens.as_ref(), index, time, [x, y, w, h])?;
         } else if outputs {
             self.show_outputs([x, y, w, h]);
         }
@@ -863,7 +864,14 @@ impl GpuRenderer {
 
     /// The tone map pass over `area` (x, y, width, height): the light target
     /// into the display colors with `film` (pane `index`'s auto exposure at `time`).
-    fn tone_map(&mut self, film: &crate::render::Film, index: usize, time: f32, area: [u32; 4]) -> Result<(), String> {
+    fn tone_map(
+        &mut self,
+        film: &crate::render::Film,
+        lens: Option<&crate::render::lens::View>,
+        index: usize,
+        time: f32,
+        area: [u32; 4],
+    ) -> Result<(), String> {
         let [x, y, w, h] = area;
         let window = (self.scene_targets.width, self.scene_targets.height);
         if film.bloom > 0.0 && !self.bloom.as_ref().is_some_and(|b| b.fits(window)) {
@@ -885,8 +893,8 @@ impl GpuRenderer {
         };
         ctx.render_targets(&[&targets.color_target], None);
         let frame_and_light = (&self.pipe.frame, &targets.light_view);
-        let shader =
-            self.tone.prepare(&self.device, ctx, frame_and_light, (film, index, time), (w, h), glow.map(|g| g.1))?;
+        let view = (film, lens, index, time);
+        let shader = self.tone.prepare(&self.device, ctx, frame_and_light, view, (w, h), glow.map(|g| g.1))?;
         ctx.viewport_at(x, y, w, h);
         ctx.ps_shader_views(1, &[Some(&targets.light_view)]);
         ctx.ps_shader_views(bloom::GLOW_SLOT, &[glow.map(|g| g.0)]);

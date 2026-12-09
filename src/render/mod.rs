@@ -97,6 +97,8 @@
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> grade -> curve -> 8-bit sRGB pixel
 //! - `grade.rs`: the colour grade (Grade: CDL, contrast, lift/gamma/gain, tints,
 //!   split toning, saturation) baked into a 33^3 Lut, Luts (kept until a value changes)
+//! - `lens.rs`: Lens (vignettes, chromatic aberration, grain, distortion,
+//!   Panini) and its View: where each pixel reads its light, its vignette, its grain
 //! - `curves.rs`: the tone curves four colors at once (Neutral, AgX, ACES), their sources
 //! - `bloom.rs`: Bloom: the glow's levels (13-tap down, tent up), level_count, UP; read by `tone`
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
@@ -211,6 +213,7 @@ pub mod grade;
 pub mod half;
 pub(crate) mod inspect;
 pub(crate) mod lanes;
+pub mod lens;
 pub(crate) mod lights;
 pub(crate) mod materials;
 pub mod meter;
@@ -242,6 +245,7 @@ pub use debug::View;
 pub use film::{Auto, Curve, Film};
 pub use grade::Grade;
 pub use inspect::{Inspection, ObjectReport, PixelReport, ViewLights};
+pub use lens::Lens;
 pub use panes::Pane;
 
 use crate::camera::Camera;
@@ -575,7 +579,11 @@ fn draw_view(
             *meter = meter::meter(&camera.film, *meter, time, &frame.hdr, width, threads);
             let film = &camera.film;
             // No grade: no table and no work.
-            let look = tone::Look { grade: grades.get(&film.grade), ..tone::Look::new(film, meter.map(|m| m.ev)) };
+            let look = tone::Look {
+                grade: grades.get(&film.grade),
+                lens: lens::View::of(&film.lens, (width, height), camera.fov_y, time),
+                ..tone::Look::new(film, meter.map(|m| m.ev))
+            };
             // Bloom 0 (or below) skips the glow entirely: the same pixels and time as without it.
             let glow = (film.bloom > 0.0).then(|| {
                 bloom.build(&frame.hdr, (width, height), film.bloom_radius, threads);

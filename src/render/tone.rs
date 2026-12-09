@@ -13,8 +13,10 @@ use super::film::{Curve, Film, Matrix};
 use super::grade::Lut;
 use super::half;
 use super::lanes::{Vec3x4, F4};
+use super::lens;
 use super::parallel::{self, rows_per_band};
 use super::target::row_chunks;
+use crate::math::Vec3;
 use std::sync::{Arc, OnceLock};
 
 const LUT_SIZE: usize = 4096;
@@ -29,14 +31,18 @@ pub struct Look {
     pub curve: Curve,
     /// Levels of noise before rounding to 8 bits (0: none).
     pub dither: f32,
+    /// The lens for this view's pixels, if it does anything (`lens`).
+    pub lens: Option<lens::View>,
 }
 
 impl Look {
     /// `film`'s look on its pre-exposed light, with auto exposure's `ev` if
-    /// it is on, without its grade (the renderer puts in the table: [`Luts`](super::grade::Luts)).
+    /// it is on, without its grade (the renderer puts in the table:
+    /// [`Luts`](super::grade::Luts)) or lens (it knows the view: [`lens::View::of`]).
     pub fn new(film: &Film, ev: Option<f32>) -> Look {
         let matrix = film.matrix_after(film.pre_stops());
-        Look { matrix, scale: ev.map_or(1.0, f32::exp2), grade: None, curve: film.curve, dither: film.dither }
+        let scale = ev.map_or(1.0, f32::exp2);
+        Look { matrix, scale, grade: None, curve: film.curve, dither: film.dither, lens: None }
     }
 }
 
@@ -62,13 +68,40 @@ pub fn tone_map(
             let src = &hdr[y * width..(y + 1) * width];
             for (q, o) in out.chunks_mut(4).enumerate() {
                 let n = o.len();
-                let at = |k: usize| src[q * 4 + k.min(n - 1)];
-                let light = gather(&[at(0), at(1), at(2), at(3)]);
-                let mixed = match glow {
+                let x = |k: usize| q * 4 + k.min(n - 1);
+                // The lens moves where the light (and the glow) is read: pixel by pixel.
+                let moved = look.lens.as_ref().filter(|v| v.lens.moves()).map(|v| {
+                    let px: [_; 4] = std::array::from_fn(|k| {
+                        let s = v.sources((x(k), y));
+                        let channel = |c: usize, p: [f32; 2]| {
+                            lens::bilinear(|a, b| half::unpack(hdr[b * width + a])[c], (width, height), p)
+                        };
+                        let near = |p: f32, n: usize| (p.max(0.0) as usize).min(n - 1);
+                        let glow = glow.map_or(Vec3::ZERO, |(b, _)| b.at(near(s[1][0], width), near(s[1][1], height)));
+                        (Vec3::new(channel(0, s[0]), channel(1, s[1]), channel(2, s[2])), glow, s[1])
+                    });
+                    let lanes = |f: &dyn Fn(usize) -> Vec3| {
+                        let v: [Vec3; 4] = std::array::from_fn(f);
+                        Vec3x4 { x: F4::new(v.map(|v| v.x)), y: F4::new(v.map(|v| v.y)), z: F4::new(v.map(|v| v.z)) }
+                    };
+                    (lanes(&|k| px[k].0), lanes(&|k| px[k].1), px.map(|p| p.2))
+                });
+                let (light, glow_quad) = match &moved {
+                    Some((light, g, _)) => (*light, *g),
+                    None => {
+                        let light = gather(&[src[x(0)], src[x(1)], src[x(2)], src[x(3)]]);
+                        (light, if glow.is_some() { row.quad(q) } else { light })
+                    }
+                };
+                let mut mixed = match glow {
                     // As ps_tone: light * (1 - bloom) + glow * bloom.
-                    Some((_, s)) => light * F4::splat(1.0 - s) + row.quad(q) * F4::splat(s),
+                    Some((_, s)) => light * F4::splat(1.0 - s) + glow_quad * F4::splat(s),
                     None => light,
                 };
+                if let Some(v) = look.lens.as_ref().filter(|v| v.lens.vignettes()) {
+                    let at = |k: usize| moved.as_ref().map_or([x(k) as f32 + 0.5, y as f32 + 0.5], |m| m.2[k]);
+                    mixed = mixed * F4::new(std::array::from_fn(|k| v.vignette((x(k), y), at(k))));
+                }
                 o.copy_from_slice(&encode4_at(mixed, look, (q * 4, y))[..n]);
             }
         }
@@ -89,7 +122,18 @@ pub fn encode4(c: Vec3x4, look: &Look) -> [u32; 4] {
 /// [`encode4`] for the four pixels from `(x, y)` to the right: dithered
 /// with the film's `dither` if above 0.
 pub fn encode4_at(c: Vec3x4, look: &Look, (x, y): (usize, usize)) -> [u32; 4] {
-    let c = curve4(c, look);
+    let mut c = curve4(c, look);
+    if let Some(v) = look.lens.as_ref().filter(|v| v.lens.grain > 0.0) {
+        let (r, g, b) = (c.x.to_array(), c.y.to_array(), c.z.to_array());
+        let grained: [[f32; 3]; 4] = std::array::from_fn(|i| v.grain([r[i], g[i], b[i]], (x + i, y)));
+        // Back into 0..1, as ps_tone's saturate.
+        let clamp = |v: [f32; 4]| F4::new(v).max(F4::splat(0.0)).min(F4::splat(1.0));
+        c = Vec3x4 {
+            x: clamp(grained.map(|p| p[0])),
+            y: clamp(grained.map(|p| p[1])),
+            z: clamp(grained.map(|p| p[2])),
+        };
+    }
     if look.dither > 0.0 {
         dither4(c, look.dither, (x, y))
     } else {
@@ -203,7 +247,6 @@ fn srgb_lut() -> &'static [u8; LUT_SIZE] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Vec3;
 
     fn plain() -> Look {
         Look::new(&Film::default(), None)
@@ -323,7 +366,7 @@ mod tests {
             for curve in Curve::ALL {
                 let film = Film { exposure, curve, white_balance: 5200.0, ..Film::default() };
                 assert_ne!(film.pre_stops(), 0, "{exposure}: some pre-exposure");
-                let whole = Look { matrix: film.matrix(), scale: 1.0, grade: None, curve, dither: 0.0 };
+                let whole = Look { matrix: film.matrix(), scale: 1.0, grade: None, curve, dither: 0.0, lens: None };
                 for &c in &colors {
                     let stored = gather(&[half::pack4(Vec3x4::splat(c * film.pre_scale()))[0]; 4]);
                     let plain = gather(&[half::pack4(Vec3x4::splat(c))[0]; 4]);
