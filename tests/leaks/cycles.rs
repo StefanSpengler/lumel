@@ -284,15 +284,15 @@ fn glyphs_resizes() -> Check {
         state.show(&ui, s);
     }
     let (mut glyphs, mut n) = (Glyphs::default(), 0);
+    // A new size every round that doesn't trend bigger (bigger text may
+    // rightly take a taller atlas). Atlases and layouts not drawn for
+    // `text::KEEP_FRAMES` frames go, so the kept ones reach a steady count by
+    // round 16; one hash table grows once more by round 30.
     Check::new("glyphs kept across window sizes", move || {
         n += 1;
-        draw_ui(&ui, &state, size_of_round(n), &mut glyphs);
+        draw_ui(&ui, &state, (640 + n * 37 % 97, 360 + n * 53 % 89), &mut glyphs);
     })
-    .rounds(3, 40)
-    .known(
-        "perf/load-1: src/text/atlas.rs:180 keeps an atlas per (font, size) forever, and src/gpu/text.rs:186 a \
-         texture per atlas: drop atlases not drawn for a while",
-    )
+    .rounds(30, 40)
 }
 
 /// A game's sound without a device, as play and listen run it: made,

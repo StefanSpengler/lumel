@@ -104,7 +104,7 @@ fn a_big_swarm_prepared_every_frame_holds_steady() {
         let t = i as f32 / 60.0;
         swarm.step(frame, t, 1.0 / 60.0);
         scene.particles = vec![swarm.clone()];
-        prepared.prepare(&scene, &camera, (640, 360), t, 0);
+        prepared.prepare(&scene, &camera, (640, 360), t, 0, &Default::default());
     });
 }
 

@@ -88,7 +88,10 @@ fn particle_costs() {
     let camera = Camera::new(Vec3::new(0.0, 1.6, 6.0));
     let mut prepared = Prepared::default();
     let time = t + 0.005;
-    report("prepare sprites (1280x720)", median_ms(|| prepared.prepare(&scene, &camera, (1280, 720), time, 0)));
+    report(
+        "prepare sprites (1280x720)",
+        median_ms(|| prepared.prepare(&scene, &camera, (1280, 720), time, 0, &Default::default())),
+    );
     println!("{} sprites", prepared.sprites.len());
     let mut renderer = Renderer::new(1280, 720);
     report("CPU frame with them", median_ms(|| _ = renderer.render(&scene, &camera, time)));
