@@ -327,6 +327,25 @@ impl Object {
         Mat4::rotation_y(r.y) * Mat4::rotation_x(r.x) * Mat4::rotation_z(r.z)
     }
 
+    /// A copy of it called `name`, without copying its own name first.
+    pub fn renamed(&self, name: Name) -> Object {
+        Object {
+            name,
+            mesh: self.mesh,
+            position: self.position,
+            rotation: self.rotation,
+            scale: self.scale,
+            spin: self.spin,
+            slide: self.slide.clone(),
+            material: self.material.clone(),
+            casts_shadow: self.casts_shadow,
+            layers: self.layers,
+            opacity: self.opacity,
+            shadow_opacity: self.shadow_opacity,
+            order: self.order,
+        }
+    }
+
     /// Object-to-world matrix at animation time `time` (seconds).
     pub fn model_matrix(&self, time: f32) -> Mat4 {
         if let Some(turn) = self.slide.as_ref().and_then(|s| s.turn_at(time)) {

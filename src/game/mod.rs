@@ -946,17 +946,23 @@ impl Game {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
-        self.scene.objects.clear();
-        self.drawn.clear();
+        // The last drawn objects give back their names when they keep them,
+        // so a big world remade for one spawn allocates next to nothing.
+        let capacity = self.scene.objects.len();
+        let mut was = std::mem::replace(&mut self.scene.objects, Vec::with_capacity(capacity));
+        let was_drawn = std::mem::take(&mut self.drawn);
         self.drawn.resize(self.slots.len(), u32::MAX);
         for (slot, thing) in self.slots.iter().enumerate().filter_map(|(i, s)| Some((i, s.thing.as_ref()?))) {
             // A hidden object (`visible off`) is not drawn, but is still there.
             if let (Some(object), false) = (&thing.object, thing.template || thing.hidden) {
                 // Reports and --frame know it by its own name (a copy's, not its template's).
-                let mut object = object.clone();
-                object.name = thing.name.as_str().into();
+                let old = was_drawn.get(slot).and_then(|&i| was.get_mut(i as usize));
+                let name = match old.filter(|o| *o.name == *thing.name) {
+                    Some(o) => std::mem::take(&mut o.name),
+                    None => thing.name.as_str().into(),
+                };
                 // A model's parts are drawn right after it (`scene::model`).
-                self.drawn[slot] = self.scene.add(object) as u32;
+                self.drawn[slot] = self.scene.add(object.renamed(name)) as u32;
             }
         }
         if let Some(w) = &self.walkmap {

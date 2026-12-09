@@ -337,6 +337,25 @@ fn the_still_scene_has_what_a_trigger_removes_by_name() {
 }
 
 #[test]
+fn a_remade_scene_draws_each_object_by_its_own_name() {
+    let mut game =
+        world(&format!("object a\n{COIN}  at 0 1 0\nobject b\n{COIN}  at 5 1 0\nobject c\n{COIN}  at 9 1 0\n"));
+    let names = |game: &mut Game| {
+        game.sync();
+        game.scene().objects.iter().map(|o| o.name.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&mut game), ["a", "b", "c"]);
+    let a = game.find("a").unwrap();
+    let copy = game.get(a).unwrap().clone();
+    // Removed and its slot taken again between two remakes: the slot was drawn as "a".
+    game.remove(a);
+    game.spawn(Thing { name: "new".into(), ..copy.clone() });
+    assert_eq!(names(&mut game), ["new", "b", "c"], "the reused slot draws its new name, not the old one");
+    game.remove(game.find("b").unwrap());
+    assert_eq!(names(&mut game), ["new", "c"], "every later drawn object moved up one place");
+}
+
+#[test]
 fn a_built_world_without_parts_draws_the_same_scene() {
     let scene = crate::demo::build_scene(None);
     let names: Vec<crate::scene::Name> = scene.objects.iter().map(|o| o.name.clone()).collect();
