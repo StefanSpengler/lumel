@@ -77,7 +77,8 @@ pub enum Event {
     DoubleClick,
 }
 
-/// Steps (60 a second) a second click may come after the first to make a double click.
+/// Steps (60 a second) a second click may come after the first to make a
+/// double click, unless the element has a `double-click` line.
 pub const DOUBLE_STEPS: u64 = 30;
 
 impl Event {
@@ -720,7 +721,7 @@ pub(super) fn mouse(
             out.push((n, Event::Click, String::new()));
         }
         let twice = target(Event::DoubleClick);
-        let again = matches!(state.last_click, Some((k, at)) if Some(k) == twice && state.steps <= at + DOUBLE_STEPS);
+        let again = matches!(state.last_click, Some((k, at)) if Some(k) == twice && state.steps <= at + ui.nodes[k].double_click);
         match (twice, again) {
             (Some(n), true) => {
                 out.push((n, Event::DoubleClick, String::new()));

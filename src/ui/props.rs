@@ -31,6 +31,8 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "focusable" => "focusable on or focusable off",
         "use" => "use STYLE (a style block's name)",
         "tip" => "tip \"TEXT\" (values like {item} allowed)",
+        "tip-delay" => "tip-delay SECONDS (0 to 60)",
+        "double-click" => "double-click SECONDS (0 to 10)",
         "hidden" => "hidden on or hidden off (or hidden {NAME})",
         "view" => "view on or view off",
         "edit" => "edit NAME (a value name: letters, digits and _)",
@@ -251,6 +253,12 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         ),
         "label" => Prop::Label(label(quoted.ok_or_else(|| wrong(keyword))?)?),
         "tip" => Prop::Tip(label(quoted.ok_or_else(|| wrong(keyword))?)?),
+        "tip-delay" => {
+            Prop::TipDelay(number(one()?).and_then(|v| limit(v, (0.0..=60.0).contains(&v), keyword, "0 to 60"))?)
+        }
+        "double-click" => {
+            Prop::DoubleClick(number(one()?).and_then(|v| limit(v, (0.0..=10.0).contains(&v), keyword, "0 to 10"))?)
+        }
         "file" if !args.is_empty() => Prop::File(args.join(" ")),
         "file" => return Err(wrong(keyword)),
         "press-sound" => Prop::PressSound(name(args, keyword)?),
@@ -280,7 +288,12 @@ fn label(text: &str) -> Result<String, Bad> {
             Some((list, k)) => word(list) && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()),
             None => word(value),
         };
-        if let Some(hex) = value.strip_prefix("U+") {
+        if let Some(pattern) = value.strip_prefix("time:") {
+            if pattern.is_empty() {
+                let what = format!("'{{time:}}' in \"{text}\" has no pattern");
+                return Err(bad("syntax", what, "write a pattern like {time:m:ss.ff} or {time:h:mm:ss}"));
+            }
+        } else if let Some(hex) = value.strip_prefix("U+") {
             if code_point(hex).is_none() {
                 let what = format!("'{{{value}}}' in \"{text}\" is not a character");
                 return Err(bad("bad_character", what, "write a code point in hex, like {U+E037} or {U+2713}"));

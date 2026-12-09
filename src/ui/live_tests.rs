@@ -373,6 +373,19 @@ fn two_quick_clicks_on_one_element_are_a_double_click() {
         step(&ui, &mut state, &mut w, Input::default());
     }
     assert!(!doubled(&step(&ui, &mut state, &mut w, click(150))), "too slow");
+    // An element's own double-click line: a whole second for s/a.
+    let ui = self::ui(
+        &text.replace("on double-click show tip\npanel s/b", "on double-click show tip\n  double-click 1\npanel s/b"),
+    );
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    for (x, wait, double) in [(50, 50, true), (150, 50, false)] {
+        assert!(!doubled(&step(&ui, &mut state, &mut w, click(x))));
+        for _ in 0..wait {
+            step(&ui, &mut state, &mut w, Input::default());
+        }
+        assert_eq!(doubled(&step(&ui, &mut state, &mut w, click(x))), double, "x {x}");
+    }
 }
 
 #[test]

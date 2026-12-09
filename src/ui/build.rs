@@ -132,6 +132,11 @@ pub struct Node {
     pub view: bool,
     /// `tip "TEXT"`: what `{tip}` says while the mouse rests on it (`tips.rs`).
     pub tip: Option<String>,
+    /// Steps the mouse rests on it before its tip shows (`tip-delay`; default `tips::DELAY`).
+    pub tip_delay: u32,
+    /// Steps a second click may come after the first to make a double click
+    /// (`double-click`; default `live::DOUBLE_STEPS`).
+    pub double_click: u64,
     /// Its UI file's place in [`Ui::files`] (its cue names are that file's).
     pub file: usize,
     /// The folder of its UI file (scenes and images are found from it).
@@ -314,6 +319,12 @@ impl Ui {
                     hidden: e.get(|p| if let Prop::Hidden(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     view: e.get(|p| if let Prop::View(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     tip: e.get(|p| if let Prop::Tip(t) = p { Some(super::props::characters(t)) } else { None }),
+                    tip_delay: e
+                        .get(|p| if let Prop::TipDelay(s) = p { Some(steps(*s) as u32) } else { None })
+                        .unwrap_or(super::tips::DELAY),
+                    double_click: e
+                        .get(|p| if let Prop::DoubleClick(s) = p { Some(steps(*s)) } else { None })
+                        .unwrap_or(super::live::DOUBLE_STEPS),
                     scroll: e.get(|p| if let Prop::Scroll(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     focusable: e.get(|p| if let Prop::Focusable(on) = p { Some(*on) } else { None }).unwrap_or(false),
                     scrollbar: e.get(|p| if let Prop::Scrollbar(c) = p { Some(*c) } else { None }).unwrap_or(SCROLLBAR),
@@ -529,6 +540,11 @@ pub fn scene_fingerprint(scene_file: &SceneFile, dir: &Path, textures: &crate::s
         hash = fnv1a_more(hash, crate::assets::read(&file).ok().as_deref().unwrap_or(b"missing"));
     }
     hash
+}
+
+/// Seconds as the UI's fixed steps (60 a second), rounded.
+fn steps(seconds: f32) -> u64 {
+    (seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64
 }
 
 /// An image file Lumel draws as a vector icon.

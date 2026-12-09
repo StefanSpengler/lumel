@@ -86,7 +86,8 @@
 //! 0 to 100; each bus starts at 100), and the game's commands (`set camera
 //! NAME PROPERTY VALUE... [SECONDS]`, `add camera ...`, `play-track NAME`,
 //! `stop-track NAME`; the forms are in `control::command`).
-//! Values: `{score}`, `{time}` (M:SS of the game's own clock), `{coins_left}`,
+//! Values: `{score}`, `{time}` (M:SS of the game's own clock; `{time:h:mm:ss.ff}`
+//! and the like for any other pattern, `layout::clock`), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%),
 //! and `{NAME}`: a script's named value (`set_value`; shown as written until it is set).
 //! `lumel help ui` prints every line, with ranges (from `help.rs`).
@@ -549,11 +550,15 @@ pub enum Prop {
     View(bool),
     /// The text `{tip}` holds while the mouse rests on it (`tips.rs`).
     Tip(String),
+    /// Seconds the mouse rests on it before its tip shows.
+    TipDelay(f32),
+    /// Seconds a second click on it may come after the first to make a double click.
+    DoubleClick(f32),
 }
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 73] = [
+    pub const KEYWORDS: [&'static str; 75] = [
         "use",
         "anchor",
         "pin",
@@ -627,6 +632,8 @@ impl Prop {
         "right",
         "press-sound",
         "focus-sound",
+        "tip-delay",
+        "double-click",
     ];
 
     /// Where this line goes in a saved element (its place in [`Prop::KEYWORDS`]).
@@ -705,6 +712,8 @@ impl Prop {
             Prop::Hidden(_) => "hidden",
             Prop::View(_) => "view",
             Prop::Tip(_) => "tip",
+            Prop::TipDelay(_) => "tip-delay",
+            Prop::DoubleClick(_) => "double-click",
         }
     }
 
@@ -769,7 +778,7 @@ impl Prop {
             Prop::Focusable(_) => &[Panel, Text, Image],
             Prop::Repeat(..) | Prop::Window(_) => &[Panel],
             Prop::Edit(_) => &[Button],
-            Prop::Use(_) | Prop::Hidden(_) | Prop::Tip(_) => &Kind::ALL,
+            Prop::Use(_) | Prop::Hidden(_) | Prop::Tip(_) | Prop::TipDelay(_) | Prop::DoubleClick(_) => &Kind::ALL,
             Prop::View(_) => &[Panel],
         }
     }

@@ -22,7 +22,8 @@ use super::build::Ui;
 use super::layout::Values;
 use super::state::UiState;
 
-/// Steps the mouse rests before a tip shows (half a second).
+/// Steps the mouse rests before a tip shows (half a second) unless the
+/// element with the tip has a `tip-delay` line.
 pub const DELAY: u32 = 30;
 /// Picture pixels from the mouse to the tip's corner.
 const OFFSET: i32 = 16;
@@ -30,15 +31,15 @@ const OFFSET: i32 = 16;
 /// `values` with the tip's four values added.
 pub fn values(ui: &Ui, state: &UiState, values: &Values) -> Values {
     let mut at = state.under;
-    let mut text = None;
+    let (mut text, mut delay) = (None, DELAY);
     while let Some(n) = at {
         if let Some(t) = &ui.nodes[n].tip {
-            text = Some(t.clone());
+            (text, delay) = (Some(t.clone()), ui.nodes[n].tip_delay);
             break;
         }
         at = ui.nodes[n].parent;
     }
-    let on = text.is_some() && state.resting >= DELAY && state.down.is_none();
+    let on = text.is_some() && state.resting >= delay && state.down.is_none();
     let [x, y] = state.pointer.map_or([0, 0], |p| [p[0] as i32 + OFFSET, p[1] as i32 + OFFSET]);
     let text = text.map(|t| super::layout::fill(&t, values, state.text_size)).unwrap_or_default();
     // Read before the game's values (a script's own `tip` is not the tip's).
@@ -84,5 +85,17 @@ mod tests {
         }
         assert_eq!(laid[tip].text.as_deref(), Some("Brightness (brightness)"));
         assert_eq!([laid[tip].rect[0], laid[tip].rect[1]], [56, 66]);
+        // Its own tip-delay: a tenth of a second (6 steps).
+        let quick =
+            FILE.replace("tip \"Brightness (brightness)\"\n", "tip \"Brightness (brightness)\"\n    tip-delay 0.1\n");
+        let ui = Ui::build(&[("t.ui".into(), crate::ui::parse(&quick).0)]);
+        let mut state = UiState::start(&ui);
+        input.pointer = Some([40, 50]);
+        for step in 0..=6 {
+            crate::ui::advance(&ui, &mut state, &mut player, &mut game, &input, &mut settings);
+            input.pointer = None;
+            laid = crate::ui::layout(&ui, &state, (800, 600), &Values::of(&game));
+            assert_eq!(laid[tip].visible, step >= 6, "step {step}");
+        }
     }
 }

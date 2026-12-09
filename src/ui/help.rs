@@ -173,6 +173,19 @@ pub const ELEMENT: Section = Section {
             "tip \"Brightness (brightness)\"",
         ),
         line(
+            "tip-delay",
+            "tip-delay SECONDS",
+            "on an element with a tip: how long the mouse rests on it before the tip shows, 0 to 60 (default 0.5)",
+            "tip-delay 0.2",
+        ),
+        line(
+            "double-click",
+            "double-click SECONDS",
+            "on an element with on double-click: how soon a second click must follow the first, 0 to 10 \
+             (default 0.5)",
+            "double-click 0.3",
+        ),
+        line(
             "gradient",
             "gradient ANGLE",
             "any element: fills it with a gradient instead of color, from its stop lines (0 goes up, 90 right)",
@@ -487,7 +500,13 @@ pub const VALUES: Section = Section {
     title: "Values (inside a label, in braces)",
     lines: &[
         line("score", "{score}", "the world's score", "label \"{score}\""),
-        line("time", "{time}", "the game's own clock as M:SS", "label \"{time}\""),
+        line(
+            "time",
+            "{time} | {time:PATTERN}",
+            "the game's own clock, as M:SS or as PATTERN writes it: h, m, s are hours, minutes, seconds (hh, mm, \
+             ss: two digits), f, ff, fff tenths to thousandths; the largest unit written holds the rest",
+            "label \"{time:m:ss.ff}\"",
+        ),
         line("coins_left", "{coins_left}", "collectibles still in the world", "label \"{coins_left}\""),
         line("fps", "{fps}", "the window's frame rate (0 in headless commands; sized as 3 digits)", "label \"{fps}\""),
         line("text_size", "{text_size}", "the text size setting, like 125%", "label \"{text_size}\""),

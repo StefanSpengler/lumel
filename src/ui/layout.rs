@@ -215,15 +215,68 @@ pub(super) fn columns(
         .collect()
 }
 
+/// The game's clock after `steps` steps written as `pattern`: `h`, `m`
+/// and `s` are hours, minutes and seconds (doubled: at least two digits),
+/// `f`, `ff`, `fff` tenths, hundredths, thousandths; the largest unit
+/// written holds the rest (`m:ss` counts minutes past 59); anything else
+/// is shown as it is. `{time}` is `m:ss`.
+pub fn clock(steps: u64, pattern: &str) -> String {
+    let ms = steps * 1000 / crate::control::STEPS_PER_SECOND as u64;
+    let has = |c: char| pattern.contains(c);
+    let (s, top) = (
+        ms / 1000,
+        if has('h') {
+            'h'
+        } else if has('m') {
+            'm'
+        } else {
+            's'
+        },
+    );
+    let mut out = String::with_capacity(pattern.len() + 4);
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let run = chars[i..].iter().take_while(|&&k| k == c).count();
+        let (n, width) = match c {
+            'h' => (s / 3600, run),
+            'm' if top == 'm' => (s / 60, run),
+            'm' => (s / 60 % 60, run),
+            's' if top == 's' => (s, run),
+            's' => (s % 60, run),
+            'f' => {
+                let run = run.min(3);
+                (ms % 1000 / 10u64.pow(3 - run as u32), run)
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+                continue;
+            }
+        };
+        out.push_str(&format!("{n:0width$}"));
+        i += run;
+    }
+    out
+}
+
 /// The label with its values filled in.
 pub fn fill(label: &str, values: &Values, text_size: u16) -> String {
-    let seconds = values.steps / crate::control::STEPS_PER_SECOND as u64;
     let mut out = label
         .replace("{score}", &values.score.to_string())
-        .replace("{time}", &format!("{}:{:02}", seconds / 60, seconds % 60))
+        .replace("{time}", &clock(values.steps, "m:ss"))
         .replace("{coins_left}", &values.coins_left.to_string())
         .replace("{fps}", &values.fps.to_string())
         .replace("{text_size}", &format!("{text_size}%"));
+    // `{time:PATTERN}`: the clock as the pattern writes it (`clock`).
+    let mut from = 0;
+    while let Some(at) = out[from..].find("{time:").map(|i| from + i) {
+        let Some(end) = out[at..].find('}').map(|i| at + i) else { break };
+        let text = clock(values.steps, &out[at + 6..end]);
+        out.replace_range(at..=end, &text);
+        from = at + text.len();
+    }
     // Named values in one pass over the label, so a value whose text has
     // braces in it is shown as it is, not filled in again.
     if !(values.named.is_empty() && values.over.is_empty()) && out.contains('{') {
@@ -812,6 +865,11 @@ mod tests {
         let v = Values { score: 7, steps: 60 * 75 + 59, coins_left: 3, fps: 144, named, ..Values::default() };
         assert_eq!(fill("{score} {time} {coins_left} {fps} {text_size}", &v, 150), "7 1:15 3 144 150%");
         assert_eq!(fill("{crates}/{doors}", &v, 100), "2/{doors}", "a value no script set yet stays as written");
+        // 75.983 s: a pattern picks the units; the largest written holds the rest.
+        let clocked = fill("{time:m:ss.ff} {time:s} {time:hh:mm:ss} {time:s.fff}x {time:", &v, 100);
+        assert_eq!(clocked, "1:15.98 75 00:01:15 75.983x {time:");
+        let hours = Values { steps: 60 * 3725, ..Values::default() };
+        assert_eq!(fill("{time:h:mm:ss} {time:m:ss} {time}", &hours, 100), "1:02:05 62:05 62:05");
         // A value's text with braces in it is shown as it is, never filled in again.
         let named = std::rc::Rc::new(vec![("a".to_string(), "{b}".to_string()), ("b".to_string(), "x".to_string())]);
         let v = Values { named, ..v };
