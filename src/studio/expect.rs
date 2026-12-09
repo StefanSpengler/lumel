@@ -7,7 +7,7 @@ use super::Studio;
 pub fn expect(s: &Studio, w: &[String]) -> Result<(), String> {
     let what = w.first().map_or("", |x| x.as_str());
     let arg = |i: usize| w.get(i).map_or("", |x| x.as_str());
-    let laid = || lumel::ui::layout(&s.ui, &s.state, s.size, &lumel::ui::Values::of(&s.store));
+    let laid = || s.laid();
     let node = |p: &str| s.ui.find(p).ok_or(format!("no UI element '{p}'"));
     match what {
         "selected" => {

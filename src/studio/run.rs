@@ -283,7 +283,7 @@ fn tree_row(s: &Studio, label: &str) -> Option<String> {
     let on_screen = k.checked_sub(s.tree_first)? + 1;
     let path = format!("pane_scene/list/row@{on_screen}");
     // Only a row inside the list's box can be clicked (one scrolled below it can't).
-    let laid = lumel::ui::layout(&s.ui, &s.state, s.size, &lumel::ui::Values::of(&s.store));
+    let laid = s.laid();
     let (row, list) = (laid[s.ui.find(&path)?].rect, laid[s.ui.find("pane_scene/list")?].rect);
     let y = (row[1] + row[3]) / 2;
     (list[1] <= y && y < list[3]).then_some(path)
@@ -292,7 +292,7 @@ fn tree_row(s: &Studio, label: &str) -> Option<String> {
 /// The middle of UI element `path` now, in picture pixels.
 pub fn middle(s: &Studio, path: &str) -> Option<[i16; 2]> {
     let i = s.ui.find(path)?;
-    let laid = lumel::ui::layout(&s.ui, &s.state, s.size, &lumel::ui::Values::of(&s.store));
+    let laid = s.laid();
     let [x0, y0, x1, y1] = laid[i].rect;
     laid[i].visible.then_some([((x0 + x1) / 2) as i16, ((y0 + y1) / 2) as i16])
 }

@@ -11,8 +11,7 @@ pub const MENUS: [&str; 4] = ["views", "playmenu", "snapmenu", "kindmenu"];
 impl Studio {
     /// A menu opened by this click sits under what was clicked: `menu_x`, `menu_y` (UI pixels).
     pub(super) fn menu_at(&mut self, input: &Input) {
-        let values = lumel::ui::Values::of(&self.store);
-        let laid = lumel::ui::layout(&self.ui, &self.state, self.size, &values);
+        let laid = self.laid();
         let Some([x, y]) = input.pointer.or(self.state.pointer).map(|p| [p[0] as i32, p[1] as i32]) else { return };
         let menus = self.open_menus();
         let inside = |i: usize| {

@@ -32,8 +32,7 @@ pub fn view_camera(s: &Studio) -> Camera {
 
 /// The view's box in picture pixels (x0, y0, x1, y1), as the UI lays it out now.
 pub fn view_rect(s: &Studio) -> Option<[i32; 4]> {
-    let values = lumel::ui::Values::of(&s.store);
-    let laid = lumel::ui::layout(&s.ui, &s.state, s.size, &values);
+    let laid = s.laid();
     lumel::ui::view::view_box(&s.ui, &laid)
 }
 

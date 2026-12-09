@@ -45,8 +45,7 @@ impl Studio {
 
     /// What the UI draws now.
     pub fn ui_frame(&self) -> lumel::ui::Frame {
-        let values = lumel::ui::Values::of(&self.store);
-        let laid = lumel::ui::layout(&self.ui, &self.state, self.size, &values);
+        let laid = self.laid();
         lumel::ui::frame(&self.ui, &self.state, &laid)
     }
 

@@ -148,6 +148,8 @@ pub struct Studio {
     /// What the separate play window gave the game since the last step (`separate()`).
     pub play_input: Option<lumel::control::Input>,
     pub size: (usize, usize),
+    /// The last layout and what it was laid out with (`laid()`).
+    laid_last: std::cell::RefCell<Option<panes::LaidWith>>,
 }
 
 impl Studio {
@@ -200,6 +202,7 @@ impl Studio {
             files,
             play_input: None,
             size,
+            laid_last: Default::default(),
         };
         let name = studio.doc.path.clone();
         let (errors, warnings) = (0, problems.iter().filter(|p| !p.error).count());

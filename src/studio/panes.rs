@@ -12,6 +12,10 @@
 use super::dock::{Dock, PLACES};
 use super::Studio;
 use lumel::ui::Laid;
+use std::rc::Rc;
+
+/// A layout and the states, values and size it was laid out with.
+pub(super) type LaidWith = (lumel::ui::UiState, lumel::ui::Values, (usize, usize), Rc<Vec<Laid>>);
 
 /// Pixels a tab must be dragged before the panel is picked up.
 const PICK_UP: f32 = 6.0;
@@ -93,9 +97,19 @@ impl Studio {
         }
     }
 
-    /// The UI laid out now.
-    pub(super) fn laid(&self) -> Vec<Laid> {
-        lumel::ui::layout(&self.ui, &self.state, self.size, &lumel::ui::Values::of(&self.store))
+    /// The UI laid out now. A frame asks several times (panels, handles, view, drawing):
+    /// the same states, values and size are laid out once.
+    pub(super) fn laid(&self) -> Rc<Vec<Laid>> {
+        let values = lumel::ui::Values::of(&self.store);
+        let mut last = self.laid_last.borrow_mut();
+        if let Some((state, was, size, laid)) = last.as_ref() {
+            if *size == self.size && *was == values && *state == self.state {
+                return laid.clone();
+            }
+        }
+        let laid = Rc::new(lumel::ui::layout(&self.ui, &self.state, self.size, &values));
+        *last = Some((self.state.clone(), values, self.size, laid.clone()));
+        laid
     }
 
     /// The place under the mouse: a place's panel (to join its tabs), or the view's edge to dock at.
