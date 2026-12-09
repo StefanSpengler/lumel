@@ -1,0 +1,32 @@
+# Stands in showcase.scene through one day and into the next morning,
+# checking the day track and the lamps the script turns by the sun.
+# Try: lumel play scenes/showcase-run.txt --film film.png
+scene showcase.scene
+wait 1
+expect scene sun-angle -255 14 0.1
+expect object lamp left shine off
+expect object sconce right shine off
+# Noon: the sun high behind you, the lamps off.
+wait 1439
+expect scene sun-angle -205 55
+expect scene sun-brightness 1.5
+expect scene ambient-brightness 0.7
+expect object lamp left shine off
+# Just after sunset the posts' lamps are full and the wall lights warming up.
+wait 1920
+expect scene sun-angle -117 -4
+expect scene sun-brightness 0
+expect object lamp left brightness 6
+expect object lamp left emissive-brightness 16
+expect object sconce right shine on
+# Night: every lamp full.
+wait 480
+expect object sconce right brightness 4
+expect object sconce right emissive-brightness 10
+expect scene ambient-brightness 0.14
+# The loop comes round to the next morning and the lamps are out again.
+wait 1320
+expect scene sun-angle -245 27
+expect object lamp left shine off
+expect object sconce right shine off
+expect no-errors

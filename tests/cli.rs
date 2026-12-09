@@ -1257,3 +1257,26 @@ fn shot_draws_text_in_the_font_it_is_given() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("scenes/bricks.png: this is not a TrueType font file"), "{err}");
 }
+
+#[test]
+fn the_showcase_runs_a_day_whose_lamps_follow_the_sun_the_same_twice() {
+    for file in ["scenes/showcase.scene", "scenes/showcase/lamps.script"] {
+        let out = lumel(&["check", file]);
+        assert!(String::from_utf8_lossy(&out.stdout).contains(r#""errors":0,"warnings":0"#), "{file} checks clean");
+    }
+    let out = lumel(&["doctor", "--scene", "scenes/showcase.scene", "--size", "320x180"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""warnings":[]"#), "the showcase has no warnings");
+    let mut traces = Vec::new();
+    for run in 0..2 {
+        let trace = TempFile::new(&format!("showcase{run}.jsonl"));
+        let out = lumel(&["play", "scenes/showcase-run.txt", "--trace", trace.path()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(r#""frames":5160"#) && stdout.contains(r#""expects":19,"expects_failed":0"#),
+            "{stdout}"
+        );
+        traces.push(std::fs::read_to_string(&trace.0).unwrap());
+    }
+    assert!(traces[0] == traces[1], "the showcase run twice gives the same trace");
+}

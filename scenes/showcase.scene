@@ -1,0 +1,398 @@
+# A quiet stone courtyard through one day, as a loop of 80 seconds. A
+# sandstone portico on four pillars stands on limestone paving between low
+# walls; in front of it a dark granite plinth carries a slowly turning gold
+# ring, flanked by chrome and copper balls, a glazed and a clay urn, and two
+# iron lamp posts. One scene track moves the sun from a warm morning through
+# a white noon and a golden evening to a blue night; the sky and its light
+# follow it. As the sun goes down the lamps and the portico's wall lights
+# come on (showcase/lamps.script turns them by the sun's height) and carry
+# the courtyard through the night, and go out at dawn.
+# Textures: showcase/CREDITS.txt. The run: showcase-run.txt.
+lumel scene 1
+start 1.2 1.55 6.6 look 0 1.25 -3
+sun-angle -255 14
+sun-color 1 0.72 0.5
+sun-brightness 1.25
+shadow-distance 40
+ambient-color 1 0.88 0.78
+ambient-brightness 0.7
+sky-color 0.12 0.24 0.55
+horizon-color 0.82 0.66 0.52
+ground-color 0.3 0.24 0.18
+fog-density 0.004
+script showcase/lamps.script
+
+camera eyes
+  mode first-person
+  fov 50
+
+# The day: the sun rises behind on the right, stands high behind you at
+# noon, sets on the left, and swings back under the ground at night.
+track day
+  scene
+  loop
+  playing
+  key 0 sun-angle -255 14
+  key 6 sun-angle -245 27
+  key 12 sun-angle -232 40
+  key 18 sun-angle -218 50
+  key 24 sun-angle -205 55
+  key 30 sun-angle -190 52
+  key 36 sun-angle -172 43
+  key 42 sun-angle -150 28
+  key 46 sun-angle -138 17
+  key 50 sun-angle -128 8
+  key 53 sun-angle -122 2
+  key 56 sun-angle -117 -4
+  key 62 sun-angle -80 -25
+  key 68 sun-angle 0 -25
+  key 73.99 sun-angle 100 -8
+  key 74 sun-angle -260 -8
+  key 77 sun-angle -258 3
+  key 80 sun-angle -255 14
+  key 0 sun-color 1 0.72 0.5
+  key 12 sun-color 1 0.9 0.78 smooth
+  key 24 sun-color 1 0.93 0.84 smooth
+  key 38 sun-color 1 0.88 0.72 smooth
+  key 46 sun-color 1 0.62 0.34 smooth
+  key 51 sun-color 1 0.44 0.2 smooth
+  key 54 sun-color 1 0.3 0.12 smooth
+  key 76 sun-color 1 0.62 0.45 smooth
+  key 80 sun-color 1 0.72 0.5 smooth
+  key 0 sun-brightness 1.25
+  key 12 sun-brightness 1.4 smooth
+  key 24 sun-brightness 1.5 smooth
+  key 38 sun-brightness 1.4 smooth
+  key 46 sun-brightness 1.3 smooth
+  key 51 sun-brightness 0.6 smooth
+  key 54 sun-brightness 0 smooth
+  key 72 sun-brightness 0 smooth
+  key 76 sun-brightness 0.4 smooth
+  key 80 sun-brightness 1.25 smooth
+  key 0 ambient-color 1 0.88 0.78
+  key 12 ambient-color 0.92 0.95 1 smooth
+  key 38 ambient-color 0.95 0.92 0.9 smooth
+  key 46 ambient-color 1 0.8 0.66 smooth
+  key 51 ambient-color 0.9 0.7 0.7 smooth
+  key 55 ambient-color 0.6 0.62 0.9 smooth
+  key 60 ambient-color 0.5 0.6 1 smooth
+  key 72 ambient-color 0.5 0.6 1 smooth
+  key 76 ambient-color 0.85 0.78 0.85 smooth
+  key 80 ambient-color 1 0.88 0.78 smooth
+  key 0 ambient-brightness 0.7
+  key 12 ambient-brightness 0.7 smooth
+  key 24 ambient-brightness 0.7 smooth
+  key 38 ambient-brightness 0.65 smooth
+  key 46 ambient-brightness 0.55 smooth
+  key 51 ambient-brightness 0.35 smooth
+  key 55 ambient-brightness 0.18 smooth
+  key 60 ambient-brightness 0.14 smooth
+  key 72 ambient-brightness 0.14 smooth
+  key 76 ambient-brightness 0.4 smooth
+  key 80 ambient-brightness 0.7 smooth
+  key 0 sky-color 0.12 0.24 0.55
+  key 12 sky-color 0.08 0.19 0.5 smooth
+  key 24 sky-color 0.07 0.17 0.45 smooth
+  key 38 sky-color 0.08 0.18 0.46 smooth
+  key 46 sky-color 0.1 0.16 0.42 smooth
+  key 51 sky-color 0.06 0.08 0.26 smooth
+  key 55 sky-color 0.03 0.045 0.13 smooth
+  key 60 sky-color 0.008 0.014 0.045 smooth
+  key 72 sky-color 0.008 0.014 0.045 smooth
+  key 76 sky-color 0.1 0.15 0.36 smooth
+  key 80 sky-color 0.12 0.24 0.55 smooth
+  key 0 horizon-color 0.82 0.66 0.52
+  key 12 horizon-color 0.64 0.7 0.82 smooth
+  key 24 horizon-color 0.62 0.7 0.82 smooth
+  key 38 horizon-color 0.66 0.7 0.8 smooth
+  key 46 horizon-color 0.96 0.62 0.38 smooth
+  key 51 horizon-color 0.92 0.44 0.26 smooth
+  key 55 horizon-color 0.38 0.24 0.22 smooth
+  key 60 horizon-color 0.07 0.07 0.13 smooth
+  key 72 horizon-color 0.07 0.07 0.13 smooth
+  key 76 horizon-color 0.85 0.6 0.48 smooth
+  key 80 horizon-color 0.82 0.66 0.52 smooth
+
+object gold ring
+  shape ring 0.17
+  at 0 1.49 -0.8
+  size 0.52
+  turn 90 0 0
+  color 1 0.77 0.34
+  metallic 1
+  roughness 0.16
+  spin 0 0.25 0
+
+object chrome ball
+  shape ball
+  at -2.1 0.5 1.3
+  size 0.5
+  color 0.96 0.95 0.93
+  metallic 1
+  roughness 0.1
+
+object copper ball
+  shape ball
+  at -1.05 0.32 1.75
+  size 0.32
+  color 0.95 0.64 0.54
+  metallic 1
+  roughness 0.32
+
+object glazed urn
+  shape model showcase/urn.obj
+  at 2.8 0.55 0.1
+  size 1.1
+  color 0.03 0.17 0.19
+  roughness 0.1
+
+object clay urn
+  shape model showcase/urn.obj
+  at 3.6 0.4 -0.8
+  size 0.8
+  turn 0 40 0
+  color 0.55 0.24 0.13
+  roughness 0.85
+
+object lamp left
+  shape ball
+  at -1.9 2.49 0.3
+  size 0.15
+  color 0.9 0.86 0.78
+  roughness 0.3
+  emissive 1 0.7 0.42
+  emissive-brightness 0
+  light point
+  shine off
+  light-color 1 0.7 0.42
+  brightness 6
+  range 8
+
+object lamp right
+  shape ball
+  at 1.9 2.49 0.3
+  size 0.15
+  color 0.9 0.86 0.78
+  roughness 0.3
+  emissive 1 0.7 0.42
+  emissive-brightness 0
+  light point
+  shine off
+  light-color 1 0.7 0.42
+  brightness 6
+  range 8
+
+object post left
+  shape box
+  at -1.9 1.2 0.3
+  size 0.12 2.3 0.12
+  color 0.24 0.2 0.16
+  metallic 1
+  roughness 0.55
+
+object post right
+  shape box
+  at 1.9 1.2 0.3
+  size 0.12 2.3 0.12
+  color 0.24 0.2 0.16
+  metallic 1
+  roughness 0.55
+
+object post foot left
+  shape box
+  at -1.9 0.09 0.3
+  size 0.28 0.18 0.28
+  color 0.24 0.2 0.16
+  metallic 1
+  roughness 0.55
+
+object post foot right
+  shape box
+  at 1.9 0.09 0.3
+  size 0.28 0.18 0.28
+  color 0.24 0.2 0.16
+  metallic 1
+  roughness 0.55
+
+object sconce left
+  shape box
+  at -3 2.6 -5.94
+  size 0.14 0.32 0.12
+  color 0.9 0.86 0.78
+  roughness 0.3
+  emissive 1 0.68 0.4
+  emissive-brightness 0
+  light point
+  shine off
+  light-color 1 0.68 0.4
+  brightness 4
+  range 5
+
+object sconce right
+  shape box
+  at 3 2.6 -5.94
+  size 0.14 0.32 0.12
+  color 0.9 0.86 0.78
+  roughness 0.3
+  emissive 1 0.68 0.4
+  emissive-brightness 0
+  light point
+  shine off
+  light-color 1 0.68 0.4
+  brightness 4
+  range 5
+
+object plinth
+  shape box
+  at 0 0.45 -0.8
+  size 1.3 0.9 1.3
+  texture showcase/granite-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/granite-normal.png
+  occlusion-map showcase/granite-arm.png
+  metal-rough-map showcase/granite-arm.png
+
+object pillar 1
+  shape box
+  at -4.5 1.8 -4.2
+  size 0.6 3.6 0.6
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object pillar 2
+  shape box
+  at -1.5 1.8 -4.2
+  size 0.6 3.6 0.6
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object pillar 3
+  shape box
+  at 1.5 1.8 -4.2
+  size 0.6 3.6 0.6
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object pillar 4
+  shape box
+  at 4.5 1.8 -4.2
+  size 0.6 3.6 0.6
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object lintel
+  shape box
+  at 0 3.85 -4.2
+  size 9.9 0.5 0.7
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object roof
+  shape box
+  at 0 4.2 -5.1
+  size 10.6 0.2 2.3
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object wall left
+  shape box
+  at -7.8 1.1 0.6
+  size 0.6 2.2 14.4
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object wall right
+  shape box
+  at 7.8 1.1 0.6
+  size 0.6 2.2 14.4
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object coping left
+  shape box
+  at -7.8 2.26 0.6
+  size 0.76 0.12 14.56
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object coping right
+  shape box
+  at 7.8 2.26 0.6
+  size 0.76 0.12 14.56
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object coping back
+  shape box
+  at 0 4.86 -6.3
+  size 16.4 0.12 0.76
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+object back wall
+  shape box
+  at 0 2.4 -6.3
+  size 16.2 4.8 0.6
+  texture showcase/sandstone-color.png
+  tile 0.5
+  roughness 1
+  normal-map showcase/sandstone-normal.png
+  occlusion-map showcase/sandstone-arm.png
+  metal-rough-map showcase/sandstone-arm.png
+
+# Big objects that cover a lot draw last.
+object floor
+  shape box
+  at 0 -0.1 0.5
+  size 17 0.2 16
+  texture showcase/limestone-color.png
+  tile 0.4
+  roughness 1
+  normal-map showcase/limestone-normal.png
+  occlusion-map showcase/limestone-arm.png
+  metal-rough-map showcase/limestone-arm.png

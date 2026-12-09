@@ -1,0 +1,25 @@
+-- The courtyard's lamps work like photocells: each warms up as the sun sinks
+-- below its own height and fades as the sun climbs back past it, so they come
+-- on one after another at dusk and follow any change to the day track. The
+-- scene starts them off; here is how bright each gets (light, glow) and the
+-- sun height in degrees where it starts to come on.
+
+local lamps = []
+
+function on_start()
+  for spec in [["lamp left", 6, 16, 4], ["lamp right", 6, 16, 3], ["sconce left", 4, 10, 2], ["sconce right", 4, 10, 1]] do
+    push(lamps, {obj = find(spec[1]), light = spec[2], glow = spec[3], dusk = spec[4]})
+  end
+end
+
+-- From off at the lamp's own sun height to full six degrees lower, eased.
+function on_step()
+  local height = get_scene("sun_angle")[2]
+  for lamp in lamps do
+    local u = clamp((lamp.dusk - height) / 6, 0, 1)
+    u = u * u * (3 - 2 * u)
+    lamp.obj.shine = u > 0
+    lamp.obj.brightness = lamp.light * u
+    lamp.obj.emissive_brightness = lamp.glow * u
+  end
+end

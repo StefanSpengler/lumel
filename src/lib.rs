@@ -189,6 +189,11 @@
 //! - `far-shadows.scene`: an avenue of pillars from 2 m to 150 m under a low
 //!   sun, its `shadow-...` lines setting the sun's zones; `far-shadows-run.txt`
 //!   flies up it turning (`tests/cli.rs` pins it).
+//! - `showcase.scene` with `showcase/` (CC0 stone textures with every finish
+//!   map, credits in `CREDITS.txt`, a lathed urn, `lamps.script`): a courtyard
+//!   through an 80 s day, the sun keyed by a scene track, the lamps turned by
+//!   the sun's height; `showcase-run.txt` (`tests/cli.rs` pins it,
+//!   `tests/gpu.rs` matches its morning, evening and night on the card).
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

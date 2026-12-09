@@ -688,3 +688,46 @@ fn the_debug_layer_reports_nothing() {
         assert_eq!(gpu.debug_messages(), Vec::<String>::new(), "{}", world.name());
     }
 }
+
+/// `scenes/showcase.scene` stepped through its day: a morning, a golden
+/// evening and the night its script's lamps light. Textures with all their
+/// finish maps, metals, glazes, glowing glass, point lights and the moving
+/// sun's shadows, together, from its start.
+fn check_showcase(software: bool) {
+    use lumel::control::{Input, Player};
+    use lumel::game::{advance, Game};
+    let (file, problems) = lumel::scene_file::read("scenes/showcase.scene").unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut game = Game::from_scene_file(&file, std::path::Path::new("scenes")).unwrap();
+    let camera = file.start_camera();
+    let mut player = Player::new(camera, 0.0, false);
+    let s = settings(View::Lit, false);
+    let mut gpu = open(s, software);
+    let mut pictures = Vec::new();
+    for (name, seconds) in [("morning", 3.0), ("evening", 47.0), ("night", 64.0)] {
+        while player.time() < seconds {
+            advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
+        }
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(game.scene(), &camera, player.time());
+        gpu.render(game.scene(), &camera, player.time()).unwrap();
+        let card = gpu.pixels().unwrap();
+        let d = compare(cpu.pixels(), &card, W, 3);
+        let what = format!("{} showcase {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
+        eprintln!("{what}");
+        let (most, mean) = allowed(false);
+        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{what}");
+        pictures.push(card);
+    }
+    assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2], "the day moved");
+}
+
+#[test]
+fn the_showcase_through_its_day_matches_the_cpu_on_the_graphics_card() {
+    check_showcase(false);
+}
+
+#[test]
+fn the_showcase_through_its_day_matches_the_cpu_on_warp() {
+    check_showcase(true);
+}
