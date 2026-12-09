@@ -164,6 +164,28 @@ impl SkyLight {
                 Arc::new(build_view(&a, &tables, sun_mu, AMBIENT_VIEW, threads))
             }
         };
+        let white = Vec3::ONE * (1.0 / AMBIENT_FILL);
+        let mut unit = PhysicalSky {
+            atmosphere: a,
+            sun_dir,
+            sun_mu,
+            tables: tables.clone(),
+            ambient: ambient.clone(),
+            view: None,
+            ground_sky: kept.as_ref().map_or(Vec3::ZERO, |p| p.ground_sky),
+        };
+        if fresh {
+            // The ground's light from the sky: the sky without it, its irradiance straight up.
+            let haze = |d: Vec3x4| Vec3x4::new(std::array::from_fn(|i| unit.haze_unit(d.lane(i)) * white));
+            let up = irradiance_up(&project(PHYSICAL_GRID, haze));
+            unit.ground_sky = a.ground_albedo * up * AMBIENT_FILL;
+        }
+        if fresh || sun_moved {
+            // The light turns with the sun's azimuth: projected again (cheap) whenever the sun moves.
+            let haze = |d: Vec3x4| Vec3x4::new(std::array::from_fn(|i| unit.haze_unit(d.lane(i)) * white));
+            self.unit_sh = project(PHYSICAL_GRID, haze);
+        }
+        let ground_sky = unit.ground_sky;
         let view = match (drawn, kept.and_then(|p| p.view)) {
             (false, _) => None,
             (true, Some(v)) => Some(v),
@@ -172,25 +194,16 @@ impl SkyLight {
                 Some(Arc::new(build_view(&a, &tables, sun_mu, VIEW, threads)))
             }
         };
-        if fresh || sun_moved {
-            // The light turns with the sun's azimuth: projected again (cheap) whenever the sun moves.
-            let unit = PhysicalSky {
-                atmosphere: a,
-                sun_dir,
-                sun_mu,
-                tables: tables.clone(),
-                ambient: ambient.clone(),
-                view: None,
-            };
-            let white = Vec3::ONE * (1.0 / AMBIENT_FILL);
-            let haze = |d: Vec3x4| Vec3x4::new(std::array::from_fn(|i| unit.haze_unit(d.lane(i)) * white));
-            self.unit_sh = project(PHYSICAL_GRID, haze);
-        }
-        let physical = PhysicalSky { atmosphere: a, sun_dir, sun_mu, tables, ambient, view };
+        let physical = PhysicalSky { atmosphere: a, sun_dir, sun_mu, tables, ambient, view, ground_sky };
         let scale = physical.scale();
         self.sh = self.unit_sh.map(|c| c * scale);
         self.physical = Some(physical);
     }
+}
+
+/// Harmonics `sh` evaluated straight up ([`SkyLight::irradiance4`]'s sum at (0, 1, 0)).
+fn irradiance_up(sh: &[Vec3; 9]) -> Vec3 {
+    (sh[0] + sh[1] - sh[6] - sh[8]).max(Vec3::ZERO)
 }
 
 /// The sky `sky` (four unit directions at a time) projected onto the nine harmonics.

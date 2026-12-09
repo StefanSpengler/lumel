@@ -48,7 +48,7 @@ pub struct Lut {
 impl Lut {
     /// A `width` x `height` table whose texel at (u, v) in 0..=1 is `f(u, v)`,
     /// rows split over `threads` (the same texels for any count).
-    pub fn build(width: usize, height: usize, threads: usize, f: impl Fn(f32, f32) -> Vec3 + Sync) -> Lut {
+    pub fn build(width: usize, height: usize, threads: usize, f: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Lut {
         let mut texels = vec![[0.0f32; 4]; width * height];
         // At least 8 rows a thread: a thread costs more than a few rows take.
         let rows_each = height.div_ceil(threads.min(height / 8).max(1));
@@ -56,8 +56,7 @@ impl Lut {
         let fill = |k: usize, chunk: &mut [[f32; 4]]| {
             for (i, t) in chunk.iter_mut().enumerate() {
                 let (x, y) = (i % width, k * rows_each + i / width);
-                let c = f(x as f32 * du, y as f32 * dv);
-                *t = [c.x, c.y, c.z, 0.0];
+                *t = f(x as f32 * du, y as f32 * dv);
             }
         };
         if rows_each >= height {
@@ -76,13 +75,7 @@ impl Lut {
     /// The four texels around (u, v) (each clamped to 0..=1) blended by hand.
     #[inline(always)]
     pub fn sample(&self, u: f32, v: f32) -> Vec3 {
-        let (lx, ly) = ((self.width - 1) as f32, (self.height - 1) as f32);
-        let fx = u.max(0.0).min(1.0) * lx;
-        let fy = v.max(0.0).min(1.0) * ly;
-        let x0 = fx.floor().min(lx - 1.0);
-        let y0 = fy.floor().min(ly - 1.0);
-        let (tx, ty) = (fx - x0, fy - y0);
-        let at = y0 as usize * self.width + x0 as usize;
+        let (at, tx, ty) = self.corner(u, v);
         let t = |i: usize| {
             let c = self.texels[i];
             Vec3::new(c[0], c[1], c[2])
@@ -92,6 +85,33 @@ impl Lut {
         let bottom = c + (d - c) * tx;
         top + (bottom - top) * ty
     }
+
+    /// [`Lut::sample`] of the fourth channel, the same blend.
+    #[inline(always)]
+    pub fn sample_w(&self, u: f32, v: f32) -> f32 {
+        let (at, tx, ty) = self.corner(u, v);
+        let t = |i: usize| self.texels[i][3];
+        let (a, b, c, d) = (t(at), t(at + 1), t(at + self.width), t(at + self.width + 1));
+        let top = a + (b - a) * tx;
+        let bottom = c + (d - c) * tx;
+        top + (bottom - top) * ty
+    }
+
+    /// The first of the four texels around (u, v) and the blend weights.
+    #[inline(always)]
+    fn corner(&self, u: f32, v: f32) -> (usize, f32, f32) {
+        let (lx, ly) = ((self.width - 1) as f32, (self.height - 1) as f32);
+        let fx = u.max(0.0).min(1.0) * lx;
+        let fy = v.max(0.0).min(1.0) * ly;
+        let x0 = fx.floor().min(lx - 1.0);
+        let y0 = fy.floor().min(ly - 1.0);
+        (y0 as usize * self.width + x0 as usize, fx - x0, fy - y0)
+    }
+}
+
+/// A texel of three channels (the fourth 0).
+pub fn rgb(c: Vec3) -> [f32; 4] {
+    [c.x, c.y, c.z, 0.0]
 }
 
 /// The air at height `h` km: what scatters (Rayleigh per channel, Mie) and what dims.
@@ -209,11 +229,11 @@ impl Tables {
         let (w, h) = TRANSMITTANCE;
         let transmittance = Lut::build(w, h, threads, |u, v| {
             let (r, mu) = transmittance_ray(u, v, radii);
-            transmittance(a, r, mu)
+            rgb(transmittance(a, r, mu))
         });
         let mut tables =
             Tables { transmittance, multi: Lut { width: 0, height: 0, texels: Vec::new() }, key: a.medium_key() };
-        let multi = Lut::build(MULTI, MULTI, threads, |u, v| multi_texel(a, &tables, u * 2.0 - 1.0, v));
+        let multi = Lut::build(MULTI, MULTI, threads, |u, v| rgb(multi_texel(a, &tables, u * 2.0 - 1.0, v)));
         tables.multi = multi;
         tables
     }
@@ -237,6 +257,8 @@ impl Tables {
 pub struct March {
     pub light: Vec3,
     pub f_ms: Vec3,
+    /// For a ray that ends on the ground, the air's transmittance to it (gray: the channels' mean); else 0.
+    pub ground: f32,
 }
 
 /// How a march weighs the sun's light.
@@ -318,7 +340,8 @@ pub fn march(
         let sun = tables.sun(bottom, mu_g, radii) * mu_g.max(0.0);
         light += through * sun * a.ground_albedo * (1.0 / PI);
     }
-    March { light, f_ms }
+    let ground = if ground.is_some() { (through.x + through.y + through.z) * (1.0 / 3.0) } else { 0.0 };
+    March { light, f_ms, ground }
 }
 
 /// A multiple-scattering texel: sun cosine `mu_s`, height share `v`.

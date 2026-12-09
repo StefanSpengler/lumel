@@ -126,6 +126,9 @@
 //! - `ui_shapes.rs`: GpuShapes: the UI's rounded boxes, rings, shadows,
 //!   gradients and images (vs_ui_shape/ps_ui_shape, t28-t32), and group saves
 //!   and restores: `ui::shape`'s whole-number maths, to the bit
+//! - `atmosphere.rs`: GpuSky: the physical sky's constants (b10), the CPU's
+//!   transmittance and multiple-scattering tables (t71, t72) and the
+//!   sky-view table cs_sky_view marches when its inputs change (t70, u2)
 //!
 //! # When it goes wrong
 //!
@@ -143,6 +146,7 @@
 //!   itself (`adapter` says "Microsoft Basic Render Driver"); `--software`
 //!   forces it.
 
+mod atmosphere;
 mod constants;
 mod cull;
 mod foundations;
@@ -233,6 +237,8 @@ pub struct GpuRenderer {
     particles: Option<particles::GpuParticles>,
     /// The prepass, the sun's shadow mask, the per-pixel outputs (`foundations.rs`).
     found: foundations::Foundations,
+    /// The physical sky's constants and tables (`atmosphere.rs`).
+    sky: atmosphere::GpuSky,
 }
 
 impl GpuRenderer {
@@ -297,6 +303,7 @@ impl GpuRenderer {
             sprites: Default::default(),
             particles: None,
             found: Default::default(),
+            sky: atmosphere::GpuSky::new(&device)?,
             pipe,
             adapter,
             software,
@@ -374,6 +381,7 @@ impl GpuRenderer {
         let (w, h) = (self.scene_targets.width, self.scene_targets.height);
         self.textures.sync(&self.device, scene)?;
         self.materials.sync(&self.device, &self.ctx, scene)?;
+        self.sky.sync(&self.ctx, &self.materials.sky)?;
         let full = [0, 0, w as usize, h as usize];
         if panes.first().and_then(|p| p.viewport.pixels(w as usize, h as usize)) != Some(full) {
             let output = self.output.as_ref().expect("an output exists outside resize");

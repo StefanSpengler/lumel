@@ -116,9 +116,165 @@ float4 to_d3d_clip(float4 c) {
     return c;
 }
 
+// ---- atmosphere.rs, sky_view.rs: the physical sky (gpu/atmosphere.rs binds it) ----
+// The tables are the CPU's texels (transmittance, multiple scattering,
+// uploaded); cs_sky_view marches the sky-view table as sky_view.rs does;
+// sky_lut blends four texels by hand as Lut::sample does.
+
+cbuffer Sky : register(b10) {
+    float sky_physical;  float sky_bottom;  float sky_top;  float sky_eye;  // eye: its radius, km
+    float3 sky_scale;    float sky_mu_s;    // sun above the air times sky brightness; the views' sun height sine
+    float3 sky_sun;      float sky_disc;    // sun above the air; disc brightness
+    float3 sky_rayleigh; float sky_rayleigh_height;  // per km
+    float3 sky_ozone;    float sky_mie_height;       // per km
+    float3 sky_albedo;   float sky_mie_g;
+    float sky_mie_scattering; float sky_mie_extinction; float sky_disc_radius; float sky_pad;
+    float3 sky_ground;   float sky_pad2;    // the ground's light from the sky per unit sun
+};
+Buffer<float4> sky_view : register(t70);
+Buffer<float4> sky_transmittance : register(t71);
+Buffer<float4> sky_multi : register(t72);
+RWBuffer<float4> sky_view_out : register(u2);
+
+static const uint SKY_VIEW_W = 192;
+static const uint SKY_VIEW_H = 109;
+static const uint SKY_VIEW_STEPS = 20;
+static const uint SKY_TRANS_W = 256;
+static const uint SKY_TRANS_H = 64;
+static const uint SKY_MULTI = 32;
+static const float SKY_SEGMENT = 0.3;
+static const float SKY_DISC_EDGE = 0.001745;
+static const float SKY_PI = 3.14159265;
+static const float SKY_HALF_PI = 1.57079633;
+
+float4 sky_lut4(Buffer<float4> lut, uint w, uint h, float u, float v) {
+    float lx = w - 1.0, ly = h - 1.0;
+    float fx = min(max(u, 0.0), 1.0) * lx;
+    float fy = min(max(v, 0.0), 1.0) * ly;
+    float x0 = min(floor(fx), lx - 1.0);
+    float y0 = min(floor(fy), ly - 1.0);
+    float tx = fx - x0, ty = fy - y0;
+    uint at = (uint)y0 * w + (uint)x0;
+    float4 a = lut[at], b = lut[at + 1], c = lut[at + w], d = lut[at + w + 1];
+    float4 top = a + (b - a) * tx;
+    float4 bottom = c + (d - c) * tx;
+    return top + (bottom - top) * ty;
+}
+
+float3 sky_lut(Buffer<float4> lut, uint w, uint h, float u, float v) {
+    return sky_lut4(lut, w, h, u, v).xyz;
+}
+
+float sky_to_top(float r, float mu) {
+    return max(-r * mu + sqrt(max(r * r * (mu * mu - 1.0) + sky_top * sky_top, 0.0)), 0.0);
+}
+
+bool sky_shadowed(float r, float mu) {
+    return mu < 0.0 && r * r * (mu * mu - 1.0) + sky_bottom * sky_bottom >= 0.0;
+}
+
+float3 sky_sun_through(float r, float mu) {
+    float h = sqrt(sky_top * sky_top - sky_bottom * sky_bottom);
+    float rho = sqrt(max(r * r - sky_bottom * sky_bottom, 0.0));
+    float d = sky_to_top(r, mu);
+    float d_min = sky_top - r, d_max = rho + h;
+    return sky_lut(sky_transmittance, SKY_TRANS_W, SKY_TRANS_H, (d - d_min) / max(d_max - d_min, 1e-6), rho / h);
+}
+
+float sky_acos(float x) {
+    float a = abs(x);
+    float r = sqrt(max(1.0 - a, 0.0)) * (SKY_HALF_PI + a * (-0.2121144 + a * (0.074261 - 0.0187293 * a)));
+    return x < 0.0 ? SKY_PI - r : r;
+}
+
+float2 sky_view_uv(float3 dir, float3 sun) {
+    float e = SKY_HALF_PI - sky_acos(min(max(dir.y, -1.0), 1.0));
+    float k = sqrt(abs(e) * (1.0 / SKY_HALF_PI));
+    float v = e >= 0.0 ? 0.5 - 0.5 * k : 0.5 + 0.5 * k;
+    float along = dir.x * sun.x + dir.z * sun.z;
+    float lengths = sqrt((dir.x * dir.x + dir.z * dir.z) * (sun.x * sun.x + sun.z * sun.z));
+    float c = lengths > 1e-12 ? min(max(along / lengths, -1.0), 1.0) : 1.0;
+    return float2(sqrt(max(0.5 - 0.5 * c, 0.0)), v);
+}
+
+float3 physical_haze(float3 dir) {
+    float2 uv = sky_view_uv(dir, sun_dir);
+    float4 t = sky_lut4(sky_view, SKY_VIEW_W, SKY_VIEW_H, uv.x, uv.y);
+    float3 air = uv.y <= 0.5 ? t.xyz : t.xyz + sky_ground * t.w;  // PhysicalSky::haze_unit
+    return air * sky_scale;
+}
+
+// PhysicalSky::disc, per unit sun.
+float3 physical_disc(float3 dir) {
+    float theta = length(dir - sun_dir);
+    float fade = min(max((sky_disc_radius + SKY_DISC_EDGE - theta) * (1.0 / SKY_DISC_EDGE), 0.0), 1.0);
+    if (fade <= 0.0 || sky_disc_radius <= 0.0 || sky_shadowed(sky_eye, dir.y)) return 0.0;
+    float q = min(theta / sky_disc_radius, 1.0);
+    float limb = 1.0 - 0.6 * (1.0 - sqrt(1.0 - q * q));
+    return sky_sun_through(sky_eye, dir.y) * (fade * limb * sky_disc);
+}
+
+// atmosphere.rs's march with Phase::View, squared steps, the ground lit where it ends.
+float4 sky_march(float r, float mu, float mu_s, float nu) {
+    float disc_g = r * r * (mu * mu - 1.0) + sky_bottom * sky_bottom;
+    bool ground = mu < 0.0 && disc_g >= 0.0;
+    float t_max = ground ? max(-r * mu - sqrt(disc_g), 0.0) : sky_to_top(r, mu);
+    float pr = 3.0 / (16.0 * SKY_PI) * (1.0 + nu * nu);
+    float g = sky_mie_g;
+    float k = 3.0 / (8.0 * SKY_PI) * (1.0 - g * g) / (2.0 + g * g);
+    float dg = max(1.0 + g * g - 2.0 * g * nu, 1e-6);
+    float pm = k * (1.0 + nu * nu) / (dg * sqrt(dg));
+    float3 light = 0.0, through = 1.0;
+    float n = SKY_VIEW_STEPS;
+    for (uint s = 0; s < SKY_VIEW_STEPS; s++) {
+        float a0 = s / n, a1 = (s + 1.0) / n;
+        float t0 = a0 * a0 * t_max, t1 = a1 * a1 * t_max;
+        float t = t0 + (t1 - t0) * SKY_SEGMENT;
+        float dt = t1 - t0;
+        float rt = max(sqrt(r * r + t * t + 2.0 * r * t * mu), sky_bottom);
+        float mu_t = min(max((r * mu_s + t * nu) / rt, -1.0), 1.0);
+        float h = rt - sky_bottom;
+        float dr = exp(-h / sky_rayleigh_height);
+        float dm = exp(-h / sky_mie_height);
+        float ozone = max(1.0 - abs(h - 25.0) * (1.0 / 15.0), 0.0);
+        float3 rayleigh = sky_rayleigh * dr;
+        float mie = sky_mie_scattering * dm;
+        float3 ext = max(rayleigh + sky_mie_extinction * dm + sky_ozone * ozone, 1e-7);
+        float3 scattering = rayleigh + mie;
+        float3 step_t = exp(-ext * dt);
+        float3 sun = sky_shadowed(rt, mu_t) ? 0.0 : sky_sun_through(rt, mu_t);
+        float3 multi = sky_lut(sky_multi, SKY_MULTI, SKY_MULTI, mu_t * 0.5 + 0.5, (rt - sky_bottom) / (sky_top - sky_bottom));
+        float3 source = sun * (rayleigh * pr + mie * pm) + multi * scattering;
+        float3 share = (1.0 - step_t) * (1.0 / ext);
+        light += through * source * share;
+        through = through * step_t;
+    }
+    if (ground) {
+        float mu_g = min(max((r * mu_s + t_max * nu) / sky_bottom, -1.0), 1.0);
+        light += through * sky_sun_through(sky_bottom, mu_g) * max(mu_g, 0.0) * sky_albedo * (1.0 / SKY_PI);
+    }
+    return float4(light, ground ? (through.x + through.y + through.z) * (1.0 / 3.0) : 0.0);
+}
+
+// sky_view.rs's build_view: one thread per texel, for the sun height sky_mu_s.
+[numthreads(8, 8, 1)]
+void cs_sky_view(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= SKY_VIEW_W || id.y >= SKY_VIEW_H) return;
+    float u = id.x * (1.0 / (SKY_VIEW_W - 1.0)), v = id.y * (1.0 / (SKY_VIEW_H - 1.0));
+    float mu_s = min(max(sky_mu_s, -1.0), 1.0);
+    float sin_s = sqrt(max(1.0 - mu_s * mu_s, 0.0));
+    float side = 1.0 - 2.0 * v;
+    float e = side * abs(side) * SKY_HALF_PI;
+    float mu = sin(e), cos_e = cos(e);
+    float c = 1.0 - 2.0 * u * u;
+    float nu = cos_e * c * sin_s + mu * mu_s;
+    sky_view_out[id.y * SKY_VIEW_W + id.x] = sky_march(sky_eye, mu, mu_s, nu);
+}
+
 // ---- sky.rs ----
 
 float3 haze_color(float3 dir) {
+    if (sky_physical > 0.5) return physical_haze(dir);
     float3 base = dir.y >= 0.0 ? lerp(horizon, zenith, sqrt(dir.y)) : lerp(horizon, ground_bounce, min(-dir.y * 4.0, 1.0));
     float toward_sun = max(dot(dir, sun_dir), 0.0);
     float t2 = toward_sun * toward_sun;
@@ -128,6 +284,7 @@ float3 haze_color(float3 dir) {
 }
 
 float3 sky_color(float3 dir) {
+    if (sky_physical > 0.5) return physical_haze(dir) + physical_disc(dir) * sky_sun;
     float disc = saturate((dot(dir, sun_dir) - SUN_EDGE_COS) / (SUN_DISC_COS - SUN_EDGE_COS));
     return haze_color(dir) + sun_color * (disc * SUN_DISC_BRIGHTNESS);
 }

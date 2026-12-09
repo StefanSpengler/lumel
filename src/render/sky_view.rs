@@ -10,7 +10,13 @@
 //! on it, so the horizon has no seam. Only the sun's height matters: a sun
 //! that only turns round keeps the table. Below the horizon a ray ends on
 //! the ground, lit by the sun through the air, so reflections and the sky's
-//! light from below see lit ground (no `ground-color` here).
+//! light from below see lit ground (no `ground-color` here). The ground's
+//! light from the sky itself is added when the table is read: a texel's
+//! fourth channel is the air's transmittance to the ground (0 for a ray
+//! that meets none) and [`PhysicalSky::ground_sky`] the ground's light
+//! from the sky (albedo times the sky's irradiance over π, from the
+//! harmonics of the same sky without it), so the distant ground is never
+//! darker than the sky lights it, at twilight too.
 //!
 //! Elevation is `FRAC_PI_2 - acos_fast(y)`, a polynomial exact at the
 //! horizon and the zenith, the same operations as `shaders.hlsl`'s
@@ -83,7 +89,8 @@ pub fn build_view(a: &Atmosphere, tables: &Tables, mu_s: f32, size: (usize, usiz
         let (mu, cos_e) = (e.sin(), e.cos());
         let c = 1.0 - 2.0 * u * u;
         let nu = cos_e * c * sin_s + mu * mu_s;
-        march(a, tables, (r, mu, mu_s, nu), steps, true, Phase::View).light
+        let m = march(a, tables, (r, mu, mu_s, nu), steps, true, Phase::View);
+        [m.light.x, m.light.y, m.light.z, m.ground]
     })
 }
 
@@ -100,6 +107,9 @@ pub struct PhysicalSky {
     pub ambient: std::sync::Arc<Lut>,
     /// [`VIEW`], drawn by the CPU renderer (the card marches its own).
     pub view: Option<std::sync::Arc<Lut>>,
+    /// The ground's light from the sky per unit sun (albedo times the sky's
+    /// irradiance over π), added where a view ray meets the ground.
+    pub ground_sky: Vec3,
 }
 
 impl PhysicalSky {
@@ -120,7 +130,11 @@ impl PhysicalSky {
     pub fn haze_unit(&self, dir: Vec3) -> Vec3 {
         let lut = self.view.as_deref().unwrap_or(&self.ambient);
         let (u, v) = view_uv(dir, self.sun_dir);
-        lut.sample(u, v)
+        let air = lut.sample(u, v);
+        if v <= 0.5 {
+            return air; // above the horizon row no ray meets the ground
+        }
+        air + self.ground_sky * lut.sample_w(u, v)
     }
 
     /// The sky along unit `dir` with the sun's disc, dimmed and reddened by the air before it.
