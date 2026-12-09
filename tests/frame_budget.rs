@@ -21,9 +21,9 @@
 //! - The processor's part is wall time, every wait inside the frame
 //!   included (a file read, a lock, a sleep, a wait for the card), with the
 //!   batch started at high priority: other programs at normal priority (the
-//!   compilers, tests and windows of other work) can't hold the frame's
-//!   thread off a core, so the wall holds this frame's own running and own
-//!   waiting only. The main thread's own time (`busy_ms` in the times file)
+//!   compilers, tests and windows of other work) only rarely hold the
+//!   frame's thread off a core (when Windows boosts one for a moment), so
+//!   the wall holds this frame's own running and own waiting. The main thread's own time (`busy_ms` in the times file)
 //!   says, beside it, when a slow frame was pushed aside all the same.
 //! - The card's part is the frame's time on the card, at the card
 //!   scheduler's high priority too (`src/sys/card_priority.rs`). Drawn as
@@ -33,8 +33,9 @@
 //!   part runs again with `--card-alone` (`src/frames.rs`, "The card
 //!   alone"): the whole frame is sent before the card starts it, and its
 //!   time is the card's own work on it.
-//! - Each part keeps its fastest attempt, up to [`ATTEMPTS`] runs of a case
-//!   over its limit: the same input draws the same frames, so another
+//! - Each part keeps its fastest attempt, over up to [`ATTEMPTS`] rounds
+//!   for a case over its limit (a round after the first can run the case
+//!   twice: as the window runs and alone): the same input draws the same frames, so another
 //!   program slows a frame now and then, a real hitch slows the same frame
 //!   every time. The processor's part comes only from runs as the window
 //!   runs (alone, a wait for the card would wait for less).

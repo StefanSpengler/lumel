@@ -14,7 +14,7 @@ extern "system" {
 
 #[link(name = "gdi32")]
 extern "system" {
-    /// 0 on success; `STATUS_INVALID_PARAMETER` before the process has used the card.
+    /// 0 on success (`STATUS_INVALID_PARAMETER` was seen for a process that never touched the card).
     fn D3DKMTSetProcessSchedulingPriorityClass(process: *mut c_void, class: i32) -> i32;
 }
 
