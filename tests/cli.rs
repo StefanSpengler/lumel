@@ -166,6 +166,24 @@ fn bench_and_play_write_every_frames_times_when_asked() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--times only works with bench and play"));
 }
 
+#[test]
+fn batch_runs_each_line_and_names_the_line_that_fails() {
+    let list = TempFile::new("batch_list.txt");
+    std::fs::write(&list.0, "# two runs\nbench --frames 2 --size 32x18\n\nbench --frames 3 --size 32x18\n").unwrap();
+    let out = lumel(&["batch", list.path()]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let frames: Vec<bool> = [r#""frames":2,"#, r#""frames":3,"#].iter().map(|f| stdout.contains(f)).collect();
+    assert_eq!((stdout.lines().count(), frames), (2, vec![true, true]), "{stdout}");
+
+    std::fs::write(&list.0, "bench --frames 1 --size 32x18\nbench --nope\n").unwrap();
+    let out = lumel(&["batch", list.path()]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(":2: unknown argument '--nope'"));
+    std::fs::write(&list.0, "edit\n").unwrap();
+    assert!(String::from_utf8_lossy(&lumel(&["batch", list.path()]).stderr).contains("not the window, edit or batch"));
+}
+
 #[cfg(windows)]
 #[test]
 fn soak_runs_for_its_seconds_and_reports_memory_and_handles() {

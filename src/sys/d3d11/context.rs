@@ -6,6 +6,7 @@ use crate::sys::com::{check, HResult};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
+#[derive(Clone)]
 pub struct Context(pub Com);
 
 /// A mapped resource: CPU-visible memory and the bytes between rows.

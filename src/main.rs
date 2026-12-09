@@ -137,6 +137,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::MovePiece { from, to } => return Ok(piece_move::move_piece(from, to)?),
         Command::Export(options) => return Ok(export::export(options)?),
         Command::Edit { path } => return Ok(studio_window(path.as_deref(), cli)?),
+        Command::Batch { path } => return batch(path),
         Command::Shot { path } if cli.edit.is_some() => {
             return Ok(studio::headless::shot(cli.edit.as_deref().unwrap_or_default(), path, cli)?)
         }
@@ -284,6 +285,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Check { .. }
         | Command::Format { .. }
         | Command::MovePiece { .. }
+        | Command::Batch { .. }
         | Command::Export(_) => {
             unreachable!("handled above")
         }
@@ -300,6 +302,66 @@ fn studio_window(path: Option<&str>, cli: &Cli) -> Result<(), String> {
         let _ = (path, cli);
         Err("the studio's window needs Windows for now; shot --edit and studio run files work here".into())
     }
+}
+
+/// `lumel batch FILE`: each line is one headless command, run here one
+/// after another, so the graphics card's driver loads once (a new process
+/// spends 0.6-8 s on it; a second device in the same one 0.2 s). The frame
+/// budget check (`tests/frame_budget.rs`) runs every case this way.
+fn batch(path: &str) -> Result<(), Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    #[cfg(windows)]
+    return lumel::gpu::sharing_device(|| batch_lines(path, &text));
+    #[cfg(not(windows))]
+    return batch_lines(path, &text);
+}
+
+fn batch_lines(path: &str, text: &str) -> Result<(), Failure> {
+    let lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+    for (n, line) in lines {
+        let at = |e: String| format!("{path}:{}: {e}", n + 1);
+        let cli = cli::parse(words(line)).map_err(|e| Failure::Usage(at(e)))?;
+        if matches!(cli.command, Command::Window | Command::Edit { .. } | Command::Batch { .. }) {
+            return Err(Failure::Usage(at("batch runs headless commands: not the window, edit or batch".into())));
+        }
+        run(&cli).map_err(|f| match f {
+            Failure::Usage(e) => Failure::Usage(at(e)),
+            Failure::Runtime(e) => Failure::Runtime(at(e)),
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_batch_lines_quoted_words_keep_their_spaces() {
+    let w = words(r#"  play "C:\My Runs\a.txt"  --times x.txt "" "#);
+    assert_eq!(w, ["play", r"C:\My Runs\a.txt", "--times", "x.txt", ""]);
+}
+
+/// A batch line's words: split at spaces, except inside double quotes
+/// (a path with spaces), which are left out.
+fn words(line: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in line.chars() {
+        match c {
+            '"' => (quoted, any) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(word);
+    }
+    out
 }
 
 /// `lumel play RUN.txt` for a studio run file: exit 1 if an expect failed.

@@ -300,7 +300,7 @@ impl GpuRenderer {
     ) -> Result<Self, String> {
         assert!(width > 0 && height > 0, "the picture needs at least one pixel");
         // Started early by `warm_up` if the program asked for it (`warm.rs`).
-        let core = warm::take(options).unwrap_or_else(|| warm::Core::new(options))?;
+        let core = warm::take(options).unwrap_or_else(|| kept_core(options))?;
         let warm::Core { device, ctx, software, adapter, pipe, timer, textures, materials, tone } = core;
         Ok(GpuRenderer {
             settings,
@@ -1101,6 +1101,53 @@ enum Post {
     Fxaa,
     Copy,
     Upload,
+}
+
+/// A device kept for the next renderer: (asked for `software`, device, context, is WARP).
+type Kept = (bool, Device, Context, bool);
+
+thread_local! {
+    /// While [`sharing_device`] runs on this thread: the device the last
+    /// renderer made, if any.
+    static KEPT: std::cell::RefCell<Option<Option<Kept>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the renderers it makes on this thread on one device:
+/// opening one takes the driver about 200 ms (`warm.rs`), and `lumel
+/// batch` makes one per command. The device is let go before this
+/// returns: one still held as the process exits makes it exit with an error.
+pub fn sharing_device<T>(f: impl FnOnce() -> T) -> T {
+    struct LetGo;
+    impl Drop for LetGo {
+        fn drop(&mut self) {
+            KEPT.set(None);
+        }
+    }
+    KEPT.set(Some(None));
+    let _let_go = LetGo;
+    f()
+}
+
+/// A renderer's device and size-free parts: inside [`sharing_device`], on
+/// the last renderer's device while it works (not with the debug layer:
+/// its messages are per device); otherwise all new.
+fn kept_core(options: GpuOptions) -> Result<warm::Core, String> {
+    if options.debug || KEPT.with_borrow(Option::is_none) {
+        return warm::Core::new(options);
+    }
+    let kept = KEPT.with_borrow(|k| {
+        k.iter()
+            .flatten()
+            .find(|(software, device, ..)| *software == options.software && device.removed_reason() == 0)
+            .map(|(_, d, c, s)| (d.clone(), c.clone(), *s))
+    });
+    if let Some((device, ctx, software)) = kept {
+        ctx.clear_state();
+        return warm::Core::on(device, ctx, software);
+    }
+    let core = warm::Core::new(options)?;
+    KEPT.set(Some(Some((options.software, core.device.clone(), core.ctx.clone(), core.software))));
+    Ok(core)
 }
 
 /// A device on the graphics card, or on WARP when asked or when no card

@@ -71,10 +71,15 @@ impl Core {
     pub fn new(options: GpuOptions) -> Result<Core, String> {
         let table = std::thread::spawn(crate::render::brdf::dfg);
         let (device, ctx, software) = open_device(options)?;
+        let _ = table.join(); // a panic there panics again in `GpuMaterials::new`, on this thread
+        Core::on(device, ctx, software)
+    }
+
+    /// The parts on a device already open (`lumel batch` keeps one: `super::sharing_device`).
+    pub fn on(device: Device, ctx: Context, software: bool) -> Result<Core, String> {
         let adapter =
             crate::sys::dxgi::adapter_name(&device).map(|(name, _)| name).unwrap_or_else(|_| "unknown".into());
         let pipe = Pipeline::new(&device, std::mem::size_of::<super::constants::FrameConstants>())?;
-        let _ = table.join(); // a panic there panics again in `GpuMaterials::new`, on this thread
         Ok(Core {
             timer: Timer::new(&device)?,
             textures: GpuTextures::new(&device)?,

@@ -68,6 +68,7 @@ pub fn create_device(driver: DriverType, debug: bool) -> Result<(Device, Context
     }
 }
 
+#[derive(Clone)]
 pub struct Device {
     pub com: Com,
     info: Option<Com>,

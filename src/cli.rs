@@ -53,6 +53,10 @@ usage:
                                    path naming it under the current folder; one JSON line
   lumel export SCENE.scene OUT.exe  one .exe that plays the game on any Windows 10 or 11 PC,
                                    nothing else needed; one JSON line (lumel help export)
+  lumel batch FILE                run each line of FILE (a headless command, words split at
+                                   spaces but not inside \"quotes\"; # starts a comment) in this
+                                   one process, so the graphics card's driver loads once;
+                                   stops at the first error
   lumel help                      show this text
   lumel help scene|ui|play        every line a scene file, UI file or play script can have:
                                    its words, ranges and meaning
@@ -167,6 +171,10 @@ pub enum Command {
     /// The studio in a window, on this scene (none: the last one, else the demo scene).
     Edit {
         path: Option<String>,
+    },
+    /// Each line of a file run as one command, all in this process (`main.rs`: `batch`).
+    Batch {
+        path: String,
     },
     /// The usage text, or with a topic (one of [`HELP_TOPICS`]) that file format's lines.
     Help {
@@ -398,6 +406,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "move-piece" if no_command_yet => {
                 cli.command = Command::MovePiece { from: value("move-piece")?, to: value("move-piece")? }
             }
+            "batch" if no_command_yet => cli.command = Command::Batch { path: value("batch")? },
             "help" if no_command_yet => cli.command = Command::Help { topic: None },
             "edit" if no_command_yet => cli.command = Command::Edit { path: None },
             "--edit" => cli.edit = Some(value("--edit")?),
@@ -584,6 +593,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         cli.command = Command::Export(crate::export::Options { name, icon, version, ..o.clone() });
     } else if export != (None, None, None) {
         return Err("--name, --icon and --version only work with export".into());
+    }
+    if matches!(cli.command, Command::Batch { .. })
+        && (cli != (Cli { command: cli.command.clone(), ..Cli::default() }) || text.is_some() || font.is_some())
+    {
+        return Err("batch takes only its file; each line has its own options".into());
     }
     match (text, font) {
         (Some(text), Some(font)) => cli.text = Some(ShotText { text, font, ..shot_text }),
@@ -961,6 +975,8 @@ mod tests {
         let moved = Command::MovePiece { from: "a.piece".into(), to: "b/a.piece".into() };
         assert_eq!(parse_str("move-piece a.piece b/a.piece").unwrap().command, moved);
         assert!(parse_str("move-piece a.piece").unwrap_err().contains("move-piece needs a value"));
+        assert_eq!(parse_str("batch runs.txt").unwrap().command, Command::Batch { path: "runs.txt".into() });
+        assert!(parse_str("batch runs.txt --gpu").unwrap_err().contains("each line has its own options"));
         for (args, wanted) in [
             ("--scene a.scene --scene demo", "a scene file or a built-in, not both"),
             ("bench --scene stress --scene a.scene", "a scene file or a built-in, not both"),
