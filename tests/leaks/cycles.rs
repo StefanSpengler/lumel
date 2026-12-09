@@ -173,8 +173,12 @@ pub fn checks() -> Vec<Check> {
             reloading.game.reload_script(&script, &source).unwrap();
             reloading.steps(30);
         }),
-        Check::new("script values that hold themselves", move || self_held.steps(60))
-            .known("feat/script-api: src/script/value.rs:30 (Rc<List>/Rc<Map> cycles never free)"),
+        // The script's cycle collector runs once as many lists and maps were
+        // made as are noted (at least 4096): until then up to ~4096 cycles'
+        // lists wait, about 0.6 MB, so the heap saws up and down by that much
+        // (measured +108 KB at round 50, +79 KB at round 400); unfreed cycles
+        // (before 8bb9ff6) grew 1.18 MB in 25 rounds.
+        Check::new("script values that hold themselves", move || self_held.steps(60)).bounded(1 << 20),
         Check::new("tracks playing (running)", move || tracks.steps(300)),
         Check::new("scene switch back and forth, saving (running)", move || {
             for to in &rooms {
