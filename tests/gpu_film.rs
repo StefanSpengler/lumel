@@ -168,6 +168,23 @@ fn grid(columns: usize, rows: usize) -> Vec<Pane> {
 }
 
 #[test]
+fn each_pane_glows_from_its_own_corner() {
+    // Bloom at full strength in a 3x2 grid over a full view: a glow read
+    // from the wrong place in the window's light would move by a pane.
+    let scene = hot();
+    let mut panes = grid(3, 2);
+    for (k, pane) in panes.iter_mut().enumerate() {
+        pane.camera.film = Film { bloom: 1.0, bloom_radius: 0.3 + 0.1 * k as f32, ..pane.camera.film };
+        pane.camera.yaw = 0.0;
+    }
+    let mut cpu = Renderer::with_settings(W, H, settings());
+    cpu.render_panes(&scene, &panes, 1.0);
+    let mut gpu = open(false);
+    gpu.render_panes(&scene, &panes, 1.0).expect("the frame draws");
+    close(cpu.pixels(), &gpu.pixels().unwrap(), "6 panes at bloom 1");
+}
+
+#[test]
 fn panes_keep_their_own_auto_exposure_on_both() {
     let (lit, dark) = (World::Demo.build(None), dark());
     let mut cpu = Renderer::with_settings(W, H, settings());

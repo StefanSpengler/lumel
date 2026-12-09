@@ -79,6 +79,9 @@ impl Bloom {
         assert_eq!(hdr.len(), width * height, "bloom: the light has the wrong size");
         let n = level_count(width, height);
         self.levels.resize_with(n, Level::default);
+        // A thread per 32768 pixels at most: the small levels cost less than
+        // waking threads (the same pixels for any count).
+        let threads_for = |pixels: usize| threads.min(pixels.div_ceil(1 << 15)).max(1);
         let (mut w, mut h) = (width, height);
         for k in 0..n {
             let (done, rest) = self.levels.split_at_mut(k);
@@ -91,12 +94,14 @@ impl Bloom {
                 None => Source::Halves(hdr),
                 Some(fine) => Source::Floats(&fine.px),
             };
-            down(source, (w, h), level, threads);
+            let t = threads_for(level.width * level.height);
+            down(source, (w, h), level, t);
             (w, h) = (level.width, level.height);
         }
         for k in (0..n - 1).rev() {
             let (fine, coarse) = self.levels.split_at_mut(k + 1);
-            up(&coarse[0], &mut fine[k], radius, threads);
+            let t = threads_for(fine[k].width * fine[k].height);
+            up(&coarse[0], &mut fine[k], radius, t);
         }
     }
 
@@ -206,8 +211,11 @@ impl Source<'_> {
         match self {
             Source::Halves(h) => {
                 let [r, g, b] = out;
+                // A NaN or infinite pixel (a shading bug) glows not at all:
+                // spread, it would blank a square the size of the smallest level.
+                let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
                 for (((&p, r), g), b) in h[span].iter().zip(r.iter_mut()).zip(g.iter_mut()).zip(b.iter_mut()) {
-                    [*r, *g, *b] = half::unpack(p);
+                    [*r, *g, *b] = half::unpack(p).map(finite);
                 }
             }
             Source::Floats(f) => {
@@ -395,6 +403,27 @@ mod tests {
             out.extend((0..w).map(|x| row.quad(x / 4).lane(x % 4)));
         }
         out
+    }
+
+    #[test]
+    fn a_nan_or_infinite_pixel_glows_not_at_all() {
+        let (w, h) = (256, 144);
+        let px = vec![Vec3::splat(0.5); w * h];
+        let mut clean = Bloom::default();
+        clean.build(&halves(&px), (w, h), 0.75, 2);
+        let want = glow(&clean, (w, h));
+        // Half NaN and half infinity, as bits (packing rounds them away).
+        for bad in [0x7e00u64, 0x7c00] {
+            let mut stored = halves(&px);
+            stored[70 * w + 100] = bad | bad << 16 | bad << 32;
+            let mut b = Bloom::default();
+            b.build(&stored, (w, h), 0.75, 2);
+            let got = glow(&b, (w, h));
+            assert!(got.iter().all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite()), "{bad:x}");
+            // Read as black: a faint dip around it, nothing more.
+            let moved = (0..w * h).filter(|&i| (got[i] - want[i]).length() > 1e-3).count();
+            assert!(moved < 400, "{bad:x}: {moved} pixels moved");
+        }
     }
 
     fn total(px: &[Vec3]) -> f64 {

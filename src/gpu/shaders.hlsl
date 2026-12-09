@@ -1328,7 +1328,11 @@ Texture2D<float4> bloom_glow : register(t34);  // the first level, for ps_tone
 
 float3 bloom_texel(int x, int y) {
     int2 p = clamp(int2(x, y), int2(0, 0), int2(bloom_size) - 1);
-    return bloom_source.Load(int3(p + bloom_origin, 0)).rgb;
+    float3 c = bloom_source.Load(int3(p + bloom_origin, 0)).rgb;
+    // bloom.rs's Source::row: NaN or infinite light glows not at all (by the
+    // bits, which no compiler setting folds away).
+    uint3 exponent = asuint(c) & 0x7f800000;
+    return exponent == 0x7f800000 ? 0.0 : c;
 }
 
 float3 bloom_avg4(float3 a, float3 b, float3 c, float3 d) {
