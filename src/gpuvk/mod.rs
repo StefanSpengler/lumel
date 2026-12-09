@@ -24,7 +24,7 @@
 //! - `states.rs`: the resource table, each resource's last use, barriers from the declarations
 //! - `pipelines.rs`: every pass's pipeline, set layouts from reflection
 //! - `spirv.rs`, `reflect.rs`: compiling the shaders with dxc (cached), reading their bindings
-//! - `shadows.rs`, `sky.rs`, `passes.rs`, `bloom.rs`: the passes, as `gpu12`'s
+//! - `shadows.rs`, `sky.rs`, `passes.rs`, `bloom.rs`, `ao.rs`: the passes, as `gpu12`'s
 //! - `objects.rs`, `culling.rs`, `buffers.rs`: object rows, culling on the card, typed buffers
 //! - `meshes.rs`, `images.rs`, `tables.rs`, `targets.rs`: what the passes read and draw into
 //! - `accel.rs`, `ray_shadows.rs`: acceleration structures, the traced sun shadow
@@ -35,11 +35,13 @@
 //! - `frames.rs`: frames in flight, the timeline, the retire list
 //! - `ring.rs`: the upload ring
 //! - `swapchain.rs`: presenting to a window (a hidden one for checks)
-//! - `tests.rs`, `pictures.rs`, `rays.rs`, `leaks.rs`: tests on the card (device, ring and swap
-//!   chain; pictures against Direct3D 11 and 12; the traced shadow against Direct3D 12 and the
-//!   CPU; leak cycles, each in a process of its own)
+//! - `tests.rs`, `pictures.rs`, `pictures_screen.rs`, `rays.rs`, `leaks.rs`: tests on the card
+//!   (device, ring and swap chain; pictures against Direct3D 11 and 12; what Vulkan took over
+//!   later, against Direct3D 12, and what it costs; the traced shadow against Direct3D 12 and
+//!   the CPU; leak cycles, each in a process of its own)
 
 pub mod accel;
+mod ao;
 mod binds;
 mod bloom;
 mod buffers;
@@ -56,6 +58,8 @@ mod objects;
 mod passes;
 #[cfg(test)]
 mod pictures;
+#[cfg(test)]
+mod pictures_screen;
 mod pipelines;
 pub mod probe;
 mod ray_shadows;

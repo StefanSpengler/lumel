@@ -41,9 +41,16 @@ pub enum Pso {
     Tone,
     Fxaa,
     Copy,
+    /// Ambient occlusion and contact shadows (`ao.rs`): raw, blurred, multiplied into the mask, the views'.
+    Ao,
+    AoBlur,
+    Contact,
+    ContactView,
+    /// A debug view after the prepass (the `ao` and `contact` views).
+    DebugEqual,
 }
 
-pub const PSO_COUNT: usize = 20;
+pub const PSO_COUNT: usize = Pso::DebugEqual as usize + 1;
 pub const LIGHT_FORMAT: u32 = FORMAT_R16G16B16A16_FLOAT;
 pub const COLOR_FORMAT: u32 = FORMAT_R8G8B8A8_UNORM;
 pub const MASK_FORMAT: u32 = FORMAT_R8_UNORM;
@@ -81,6 +88,8 @@ enum Blend {
     None,
     Over,
     Premultiplied,
+    /// `dst * src`: contact shadows into the mask.
+    Multiply,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +112,7 @@ struct Fixed {
 fn fixed(p: Pso) -> Fixed {
     let f = |vs, ps, layout, cull, depth, blend, target| Fixed { vs, ps, layout, cull, depth, blend, target };
     let (light, color, scene) = (Some(LIGHT_FORMAT), Some(COLOR_FORMAT), Layout::Scene);
+    let mask = Some(MASK_FORMAT);
     let (none, back, front) = (CULL_NONE, CULL_BACK, CULL_FRONT);
     match p {
         Pso::SunZone => f("vs_sun_shadow", None, scene, none, Depth::Write, Blend::None, None),
@@ -129,11 +139,19 @@ fn fixed(p: Pso) -> Fixed {
         Pso::Tone => f("vs_full", Some("ps_tone"), Layout::None, none, Depth::Off, Blend::None, color),
         Pso::Fxaa => f("vs_full", Some("ps_fxaa"), Layout::None, none, Depth::Off, Blend::None, color),
         Pso::Copy => f("vs_full", Some("ps_copy"), Layout::None, none, Depth::Off, Blend::None, color),
+        Pso::Ao => f("vs_full", Some("ps_ao"), Layout::None, none, Depth::Off, Blend::None, mask),
+        Pso::AoBlur => f("vs_full", Some("ps_ao_blur"), Layout::None, none, Depth::Off, Blend::None, mask),
+        Pso::Contact => f("vs_full", Some("ps_contact"), Layout::None, none, Depth::Off, Blend::Multiply, mask),
+        Pso::ContactView => f("vs_full", Some("ps_contact"), Layout::None, none, Depth::Off, Blend::None, mask),
+        Pso::DebugEqual => f("vs_scene", Some("ps_debug"), scene, back, Depth::Equal, Blend::None, color),
     }
 }
 
 /// Every shader entry point the passes use (compiled together up front: `spirv::prepare`).
-pub const ENTRIES: [&str; 33] = [
+pub const ENTRIES: [&str; 36] = [
+    "ps_ao",
+    "ps_ao_blur",
+    "ps_contact",
     "vs_sun_shadow",
     "vs_shadow",
     "ps_shadow_cells",
@@ -493,6 +511,7 @@ fn graphics(
         Blend::None => (BLEND_ONE, BLEND_ZERO, BLEND_ONE, BLEND_ZERO),
         Blend::Over => (BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
         Blend::Premultiplied => (BLEND_ONE, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
+        Blend::Multiply => (BLEND_ZERO, BLEND_SRC_COLOR, BLEND_ZERO, BLEND_ONE),
     };
     let attachment = PipelineColorBlendAttachmentState {
         enable: (f.blend != Blend::None) as u32,

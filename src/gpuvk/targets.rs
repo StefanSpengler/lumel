@@ -27,6 +27,8 @@ pub struct Targets {
     pub output: Target,
     /// The sun's share per pixel, made the first time the prepass runs.
     pub mask: Option<Target>,
+    /// Ambient occlusion before and after its blur (R8, `ao.rs`), made the first time it draws.
+    pub ao: Option<(Target, Target)>,
 }
 
 fn image(gpu: &mut Gpu, s: &mut States, (w, h): (u32, u32), format: u32, usage: u32) -> Result<Target, String> {
@@ -59,7 +61,28 @@ impl Targets {
                 }
             }
         }
-        Ok(Targets { width, height, depth: made[0], light: made[1], colors: made[2], output: made[3], mask: None })
+        Ok(Targets {
+            width,
+            height,
+            depth: made[0],
+            light: made[1],
+            colors: made[2],
+            output: made[3],
+            mask: None,
+            ao: None,
+        })
+    }
+
+    /// Ambient occlusion's two pictures, made at this size if they aren't yet.
+    pub fn ao(&mut self, gpu: &mut Gpu, s: &mut States) -> Result<(Target, Target), String> {
+        if self.ao.is_none() {
+            let size = (self.width, self.height);
+            let usage = IMAGE_COLOR_ATTACHMENT | IMAGE_SAMPLED | IMAGE_TRANSFER_SRC;
+            let raw = image(gpu, s, size, MASK_FORMAT, usage)?;
+            let blurred = image(gpu, s, size, MASK_FORMAT, usage).inspect_err(|_| s.remove(raw.id, gpu))?;
+            self.ao = Some((raw, blurred));
+        }
+        Ok(self.ao.expect("made above"))
     }
 
     /// The mask, made at this size if it isn't yet: drawn by the shadow mask pass, or
@@ -74,7 +97,8 @@ impl Targets {
 
     /// Retires every target.
     pub fn release(self, s: &mut States, gpu: &mut Gpu) {
-        for t in [self.depth, self.light, self.colors, self.output].into_iter().chain(self.mask) {
+        let ao = self.ao.into_iter().flat_map(|(raw, ao)| [raw, ao]);
+        for t in [self.depth, self.light, self.colors, self.output].into_iter().chain(self.mask).chain(ao) {
             s.remove(t.id, gpu);
         }
     }

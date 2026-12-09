@@ -149,7 +149,10 @@ const SPIRV_FLAGS: [&str; 21] = [
     "140",
     "0",
 ];
-const SPIRV_ENTRIES: [&str; 33] = [
+const SPIRV_ENTRIES: [&str; 36] = [
+    "ps_ao",
+    "ps_ao_blur",
+    "ps_contact",
     "vs_sun_shadow",
     "vs_shadow",
     "ps_shadow_cells",

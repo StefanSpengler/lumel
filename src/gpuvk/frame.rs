@@ -137,8 +137,8 @@ impl VulkanRenderer {
             Target::Colors => Some(targets.colors.id),
             Target::Meter => self.meter.as_ref().map(|m| m.state.id),
             Target::Output => Some(targets.output.id),
-            // Vulkan draws no ambient occlusion yet.
-            Target::AoRaw | Target::Ao => None,
+            Target::AoRaw => targets.ao.map(|a| a.0.id),
+            Target::Ao => targets.ao.map(|a| a.1.id),
         }
     }
 
@@ -266,9 +266,14 @@ impl VulkanRenderer {
             lights: grid,
             sky: &self.tables.as_ref().expect("made with the renderer").sky,
         };
-        let prepass = (scene.env.depth_prepass || traced) && view == Shown::Lit;
-        let masked = prepass && zones.is_some();
-        let frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        // Ambient occlusion and contact shadows need it too (not contact with traced shadows: `gpu::ao`).
+        let screen = crate::gpu::ao::screen_passes(&scene.env, view, zones.is_some() && !traced);
+        let screened = screen.ao || screen.contact;
+        let prepass = ((scene.env.depth_prepass || traced) && view == Shown::Lit) || screened;
+        let masked = prepass && zones.is_some() && view == Shown::Lit;
+        let mut frame = FrameConstants { mask_on: masked as u32 as f32, ..FrameConstants::new(&inputs) };
+        frame.ambient[3] = (screen.ao && view == Shown::Lit) as u32 as f32;
+        let frame = frame;
         let frame_at = self.ring.constants(&mut self.gpu, &frame)?;
         if first {
             if !traced {
@@ -291,6 +296,10 @@ impl VulkanRenderer {
         if prepass {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;
         }
+        match screened {
+            true => self.screen_shadows((&scene.env, camera), [x, y, w, h], screen, masked)?,
+            false => self.binds.srv(super::ao::AO_SLOT, View::None),
+        }
         let lit = view == Shown::Lit;
         self.declare(if lit { passes::LIT } else { passes::DEBUG_VIEW }, sun_drawn, masked)?;
         let t = self.targets_ref();
@@ -305,7 +314,8 @@ impl VulkanRenderer {
         for i in 0..self.instances.scene.len() {
             let b = self.instances.scene[i];
             let pso = match (lit, b.textured, prepass) {
-                (false, _, _) => Pso::Debug,
+                (false, _, false) => Pso::Debug,
+                (false, _, true) => Pso::DebugEqual,
                 (true, false, false) => Pso::Lit,
                 (true, true, false) => Pso::Textured,
                 (true, false, true) => Pso::LitEqual,

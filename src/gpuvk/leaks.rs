@@ -34,10 +34,11 @@ const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 5] = [
+const CYCLES: [(&str, usize, bool); 6] = [
     ("device", 50, false),
     ("swap chain", 50, true),
     ("structures", 50, true),
+    ("screen shadows", 50, true),
     ("renderer", 20, false),
     ("planted", 50, true),
 ];
@@ -166,6 +167,24 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             r.render(&demo, &camera, TIME).unwrap();
             r.finish().unwrap();
         }),
+        // Ambient occlusion and contact shadows on, off, and the size changed under them.
+        "screen shadows" => {
+            let plain = demo.clone();
+            let shadowed = super::pictures_screen::on(demo.clone(), true, true);
+            let camera = World::Demo.default_camera();
+            let mut big = false;
+            let made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
+            growth(rounds, &mut Some(made), |r| {
+                let r = r.as_mut().unwrap();
+                for scene in [&shadowed, &plain, &shadowed] {
+                    r.render(scene, &camera, TIME).unwrap();
+                }
+                big = !big;
+                r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
+                r.render(&shadowed, &camera, TIME).unwrap();
+                r.finish().unwrap();
+            })
+        }
         "renderer" => growth(rounds, &mut None, |_| {
             let mut r = traced();
             r.render(&stress, &camera, TIME).unwrap();

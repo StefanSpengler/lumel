@@ -20,7 +20,12 @@ pub fn settings(view: View) -> RenderSettings {
 
 /// A Vulkan renderer, or `None` (and a note) where Vulkan can't open here.
 pub fn open(s: RenderSettings) -> Option<VulkanRenderer> {
-    match VulkanRenderer::headless(W, H, s) {
+    open_sized(s, (W, H))
+}
+
+/// [`open`] at another picture size.
+pub fn open_sized(s: RenderSettings, (w, h): (usize, usize)) -> Option<VulkanRenderer> {
+    match VulkanRenderer::headless(w, h, s) {
         Ok(r) => Some(r),
         Err(e) if std::env::var_os("LUMEL_EXPECT_GPU").is_some() => {
             panic!("LUMEL_EXPECT_GPU is set but Vulkan didn't open: {e}")
@@ -72,7 +77,7 @@ fn save(name: &str, pixels: &[u32]) {
 /// differs on 2 pixels of the horizon (max 13 levels). The limits leave room for a few such
 /// pixels per picture and catch any pass gone wrong (a missing pass moves thousands).
 const MOST_PIXELS: usize = W * H / 2000;
-const MOST_MEAN: f64 = 0.02;
+pub const MOST_MEAN: f64 = 0.02;
 
 #[test]
 fn vulkan_draws_what_direct3d_11_and_12_draw() {
