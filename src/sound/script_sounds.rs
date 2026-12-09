@@ -11,7 +11,7 @@
 //! cue of several sounds counts its longest.
 
 use super::GameSound;
-use crate::audio::{Bus, CueId, Event, Play, Source, VoiceId, RATE, STEP};
+use crate::audio::{Bus, Event, Play, Source, VoiceId, RATE, STEP};
 use crate::control::object_value::Ease;
 use crate::game::outside::SoundInfo;
 use crate::math::Vec3;
@@ -23,8 +23,9 @@ const MAX_SCRIPT_VOICES: usize = 256;
 #[derive(Clone, Debug)]
 pub(super) struct ScriptVoice {
     handle: u32,
-    voice: VoiceId,
-    cue: CueId,
+    pub(super) voice: VoiceId,
+    /// The cue's name as asked (two lines with the same files share a cue).
+    name: String,
     bus: Bus,
     looping: bool,
     pitch: f32,
@@ -33,17 +34,6 @@ pub(super) struct ScriptVoice {
     /// The step it ends at (`None`: it loops, or the music).
     ends: Option<u64>,
     stopped: bool,
-}
-
-/// A bus's volume blending to a script's `set_bus` (percent).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct BusFade {
-    pub(super) bus: Bus,
-    from: f32,
-    to: f32,
-    steps: u32,
-    done: u32,
-    ease: Ease,
 }
 
 /// A script sound's volume blending (to 0 and then stopped: `stop`).
@@ -59,22 +49,26 @@ pub(super) struct VoiceFade {
 }
 
 /// How a script sound starts (`play_sound`'s options, checked).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Start {
     pub at: Option<Vec3>,
-    pub bus: Option<Bus>,
+    /// A bus by name instead of the cue's own.
+    pub bus: Option<String>,
     pub looping: Option<bool>,
     pub volume: f32,
     pub pitch: f32,
     /// Steps its volume rises from 0 over.
     pub fade: u32,
     pub start: f32,
+    /// The UI file that started it: its own cue of that name comes first.
+    pub ui_file: Option<usize>,
 }
 
 impl GameSound {
     /// Starts cue `name` as sound `handle`. `Err` names the cues when none is so called.
     pub fn play_handle(&mut self, handle: u32, name: &str, s: Start) -> Result<(), String> {
-        let Some(cue) = self.named(name) else {
+        let own = s.ui_file.and_then(|f| self.cue(super::Scope::Ui(f), name));
+        let Some(cue) = own.or_else(|| self.named(name)) else {
             let names = self.cue_names();
             return Err(match names.is_empty() {
                 true => format!("there is no sound cue called {name} (the scene and its UI declare none)"),
@@ -89,11 +83,12 @@ impl GameSound {
         if self.script_voices.len() >= MAX_SCRIPT_VOICES {
             return Err(format!("at most {MAX_SCRIPT_VOICES} script sounds play at once (stop_sound ends one)"));
         }
+        let given = s.bus.as_deref().map(|b| self.named_bus(b)).transpose()?;
         let voice = self.voice();
         let c = self.bank.cues.get(cue.0 as usize).cloned();
         let (bus, looping) = match &c {
-            Some(c) => (s.bus.unwrap_or(c.bus), s.looping.unwrap_or(c.looping)),
-            None => (s.bus.unwrap_or(Bus::Effects), s.looping.unwrap_or(false)),
+            Some(c) => (given.unwrap_or(c.bus), s.looping.unwrap_or(c.looping)),
+            None => (given.unwrap_or(Bus::EFFECTS), s.looping.unwrap_or(false)),
         };
         // The longest of its sounds from where it starts, at its lowest pitch.
         let ends = match (&c, looping) {
@@ -112,7 +107,7 @@ impl GameSound {
             volume: first,
             pitch: s.pitch,
             position: s.at,
-            bus: s.bus,
+            bus: given,
             looping: s.looping,
             start: s.start,
             ..Play::new(voice, Source::Cue(cue))
@@ -121,7 +116,7 @@ impl GameSound {
         let v = ScriptVoice {
             handle,
             voice,
-            cue,
+            name: name.to_string(),
             bus,
             looping,
             pitch: s.pitch,
@@ -198,45 +193,33 @@ impl GameSound {
         true
     }
 
-    /// Bus `bus` goes to `percent` over `steps` steps with `ease` (0: now).
-    pub fn fade_bus(&mut self, bus: Bus, percent: f32, steps: u32, ease: Ease) {
-        self.bus_fades.retain(|f| f.bus != bus);
-        let from = self.volumes[bus.index()] as f32;
-        let fade = BusFade { bus, from, to: percent.clamp(0.0, 100.0), steps, done: 0, ease };
-        match steps {
-            0 => self.put_bus(bus, fade.to),
-            _ => self.bus_fades.push(fade),
+    /// Every live sound playing `cue` (scripts' and commands') fades out over `steps` and ends.
+    /// The music counts too; an object's emitter and touch sounds are the object's.
+    pub fn stop_cue(&mut self, cue: &str, steps: u32) {
+        // By name: two cue lines with the same files share one cue in the bank.
+        let mut handles: Vec<u32> = (self.script_voices.iter())
+            .filter(|v| !v.stopped && v.name.eq_ignore_ascii_case(cue))
+            .map(|v| v.handle)
+            .collect();
+        let music = self.music.filter(|m| self.cue_name(m.1).is_some_and(|n| n.eq_ignore_ascii_case(cue)));
+        if let Some((voice, _)) = music {
+            match self.music_handle() {
+                Some(handle) => handles.push(handle),
+                None => {
+                    self.fades.retain(|f| f.voice != voice);
+                    self.music = None;
+                    self.push(Event::Stop(voice));
+                }
+            }
         }
-    }
-
-    /// Bus `bus` mutes (silent, its volume kept) or sounds again.
-    pub fn mute_bus(&mut self, bus: Bus, muted: bool) {
-        self.muted[bus.index()] = muted;
-        let percent = self.volumes[bus.index()] as f32;
-        self.put_bus(bus, percent);
-    }
-
-    /// Whether bus `bus` is muted.
-    pub fn bus_muted(&self, bus: Bus) -> bool {
-        self.muted[bus.index()]
-    }
-
-    fn put_bus(&mut self, bus: Bus, percent: f32) {
-        self.volumes[bus.index()] = percent.round() as i32;
-        let volume = if self.muted[bus.index()] { 0.0 } else { percent / 100.0 };
-        self.push(Event::SetBusVolume(bus, volume));
+        for handle in handles {
+            self.fade_sound(handle, 0.0, steps, Ease::Linear, true);
+        }
     }
 
     /// One step of every bus and sound blend (from `end_step`).
     pub(super) fn step_script_sounds(&mut self) {
-        for i in 0..self.bus_fades.len() {
-            let f = &mut self.bus_fades[i];
-            f.done += 1;
-            let t = f.ease.apply(f.done as f32 / f.steps as f32);
-            let (bus, percent) = (f.bus, f.from + (f.to - f.from) * t);
-            self.put_bus(bus, percent);
-        }
-        self.bus_fades.retain(|f| f.done < f.steps);
+        self.step_buses();
         for i in 0..self.voice_fades.len() {
             let f = &mut self.voice_fades[i];
             f.done += 1;
@@ -308,7 +291,7 @@ impl GameSound {
             out.push(SoundInfo {
                 handle,
                 cue: self.cue_name(cue).unwrap_or("?").to_string(),
-                bus: c.map_or(Bus::Music, |c| c.bus),
+                bus: self.bus_name(c.map_or(Bus::MUSIC, |c| c.bus)).to_string(),
                 looping: c.is_some_and(|c| c.looping),
                 pitch: 1.0,
                 volume: self.music_volume,
@@ -319,8 +302,8 @@ impl GameSound {
         for v in &self.script_voices {
             out.push(SoundInfo {
                 handle: v.handle,
-                cue: self.cue_name(v.cue).unwrap_or("?").to_string(),
-                bus: v.bus,
+                cue: v.name.clone(),
+                bus: self.bus_name(v.bus).to_string(),
                 looping: v.looping,
                 pitch: v.pitch,
                 volume: v.volume,

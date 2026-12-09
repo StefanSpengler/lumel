@@ -8,10 +8,11 @@
 //! event), so nothing clicks. A stopped or stolen voice fades out over
 //! `voice::FADE` frames. Over the voice cap, the lowest priority voice is
 //! stolen, the oldest on ties; a start that ranks below every playing voice
-//! is refused. The master bus ends in the limiter (`voice::Limiter`). No
-//! allocation after `new`.
+//! is refused. Buses are a tree (the bank's): a voice is heard at its bus's
+//! volume times each bus above it, up to the master, which ends in the
+//! limiter (`voice::Limiter`). No allocation after `new`.
 
-use super::event::{Bank, Bus, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
+use super::event::{Bank, Bus, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId, MAX_BUSES};
 use super::spatial::{spatial, Spatial};
 use super::voice::{Limiter, Settings, Voice};
 use super::BLOCK;
@@ -64,7 +65,12 @@ pub struct Mixer {
     order: u64,
     random: u64,
     listener: Listener,
-    buses: [f32; 4],
+    /// Each bus's own volume, by [`Bus::index`].
+    buses: [f32; MAX_BUSES],
+    /// Each bus's volume times every bus above it (`tree`).
+    heard: [f32; MAX_BUSES],
+    /// Each bus's parent (the master's is itself).
+    parents: [u8; MAX_BUSES],
     limiter: Limiter,
     stats: MixerStats,
 }
@@ -87,7 +93,9 @@ impl Mixer {
             time: 0,
             order: 0,
             listener: Listener::default(),
-            buses: [1.0; 4],
+            buses: [1.0; MAX_BUSES],
+            heard: [1.0; MAX_BUSES],
+            parents: [0; MAX_BUSES],
             limiter: Limiter::default(),
             stats: MixerStats::default(),
         }
@@ -113,7 +121,7 @@ impl Mixer {
     }
 
     pub fn bus_volume(&self, bus: Bus) -> f32 {
-        self.buses[bus.index()]
+        self.buses.get(bus.index()).copied().unwrap_or(0.0)
     }
 
     /// The voices sounding now, in start order.
@@ -185,7 +193,19 @@ impl Mixer {
                 self.retarget_all();
             }
             Event::SetBusVolume(bus, volume) => {
-                self.buses[bus.index()] = sane(volume, 0.0, 16.0);
+                if let Some(b) = self.buses.get_mut(bus.index()) {
+                    *b = sane(volume, 0.0, 16.0);
+                    self.tree();
+                    self.retarget_all();
+                }
+            }
+            Event::SetBusParent(bus, parent) => {
+                let (b, p) = (bus.index(), parent.index());
+                if b == 0 || b >= MAX_BUSES || p >= MAX_BUSES || self.above(p).any(|up| up == b) {
+                    return;
+                }
+                self.parents[b] = p as u8;
+                self.tree();
                 self.retarget_all();
             }
         }
@@ -239,7 +259,7 @@ impl Mixer {
             priority: cue.priority,
             bus: p.bus.unwrap_or(cue.bus),
             looping: p.looping.unwrap_or(cue.looping),
-            distance: cue.distance,
+            distance: p.distance.or(cue.distance),
             position: position.unwrap_or(self.listener.position),
             cue_volume: sane(cue.volume, 0.0, 16.0),
             volume: sane(p.volume, 0.0, 16.0),
@@ -264,10 +284,30 @@ impl Mixer {
             Some(d) => spatial(&self.listener, v.position, d),
             None => Spatial { left: 1.0, right: 1.0, rate: 1.0 },
         };
-        let base = v.cue_volume * v.volume * self.buses[v.bus.index()] * self.buses[Bus::Master.index()];
+        let bus = self.heard.get(v.bus.index()).copied().unwrap_or(0.0);
+        let base = v.cue_volume * v.volume * bus;
         let v = &mut self.voices[i];
         v.doppler = s.rate;
         v.aim([base * s.left, base * s.right], ramp);
+    }
+
+    /// Bus `b` and every bus above it, up to the master (`SetBusParent`
+    /// refuses loops, so this ends; capped all the same).
+    fn above(&self, b: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut at = Some(b);
+        std::iter::from_fn(move || {
+            let now = at?;
+            at = (now != 0).then(|| self.parents[now] as usize);
+            Some(now)
+        })
+        .take(MAX_BUSES)
+    }
+
+    /// Each bus's heard volume: its own times its parent's, and so on up to the master.
+    fn tree(&mut self) {
+        for i in 0..MAX_BUSES {
+            self.heard[i] = self.above(i).map(|b| self.buses[b]).product();
+        }
     }
 
     fn retarget_all(&mut self) {

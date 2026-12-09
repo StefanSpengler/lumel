@@ -162,10 +162,11 @@ pub const SOUND_PROPS: [TableProp; 6] = [
     tp("pitch", Type::Number, false, false, "times the cue's own pitch"),
 ];
 
-/// A bus's properties (`bus_names()`: master, music, effects, ui).
-pub const BUS_PROPS: [TableProp; 3] = [
-    tp("volume", Type::Number, true, true, "0 to 1 (the UI's volume action says it in percent)"),
+/// A bus's properties (`bus_names()`: master, music, effects, ui and the game's own `bus` lines).
+pub const BUS_PROPS: [TableProp; 4] = [
+    tp("volume", Type::Number, true, true, "0 to 1, times every bus above it"),
     tp("muted", Type::Bool, true, false, "silent while true; its volume stays"),
+    tp("parent", Type::Any, false, false, "the bus above it (nil for master)"),
     tp("sounds", Type::List, false, false, "the handles of the sounds playing on it (the scene's music too)"),
 ];
 

@@ -146,6 +146,13 @@ pub const FRAMES: Section = Section {
             "spawn crate",
         ),
         line("destroy", "destroy NAME", "NAME goes at the end of the next step", "destroy door"),
+        line(
+            "play-sound",
+            "play-sound CUE [at X Y Z | at NAME] [volume V] [pitch P] [bus BUS] [loop on|off]",
+            "starts CUE before the next frame, as the command does in a scene",
+            "play-sound chime",
+        ),
+        line("stop-sound", "stop-sound CUE [SECONDS]", "every playing sound of CUE fades out and ends", "stop-sound hum"),
         line("attach", "attach NAME to PARENT", "NAME follows PARENT from now on", "attach lamp to cart"),
         line("detach", "detach NAME", "NAME moves on its own again", "detach lamp"),
         line("start", "start NAME", "NAME's mover slides on", "start lift"),

@@ -17,6 +17,9 @@ impl UiFile {
         for font in &self.fonts {
             line(&mut out, "", &format!("font {} {}", font.value.name, font.value.path), &font.notes);
         }
+        for bus in &self.buses {
+            line(&mut out, "", &format!("bus {}", bus.value.text()), &bus.notes);
+        }
         for cue in &self.sounds {
             line(&mut out, "", &format!("sound {}", cue.value.text()), &cue.notes);
         }
@@ -127,13 +130,9 @@ pub(super) fn prop_text(p: &Prop) -> String {
         Prop::Scroll(true) | Prop::Hidden(true) | Prop::View(true) | Prop::Focusable(true) => "on".into(),
         Prop::Scroll(false) | Prop::Hidden(false) | Prop::View(false) | Prop::Focusable(false) => "off".into(),
         Prop::Use(name) => name.clone(),
-        Prop::Font(name)
-        | Prop::HintFont(name)
-        | Prop::Neighbour(_, name)
-        | Prop::File(name)
-        | Prop::PressSound(name)
-        | Prop::FocusSound(name)
-        | Prop::Edit(name) => name.clone(),
+        Prop::Font(name) | Prop::HintFont(name) | Prop::Neighbour(_, name) | Prop::File(name) | Prop::Edit(name) => {
+            name.clone()
+        }
         Prop::Label(text) | Prop::Tip(text) => format!("\"{text}\""),
         Prop::TipDelay(seconds) | Prop::DoubleClick(seconds) => format!("{seconds}"),
         other => super::look::text(other)

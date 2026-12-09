@@ -12,7 +12,6 @@
 use super::outside::{Ask as Out, SoundInfo};
 use super::schema::SETTINGS;
 use super::{Ease, Game};
-use crate::audio::Bus;
 use crate::control::bind::{Button, Cursor};
 use crate::control::command::Command;
 use crate::math::Vec3;
@@ -22,14 +21,6 @@ use crate::ui::Action;
 
 /// Sounds the game's view keeps between the stepper's tells (as many as the sound keeps).
 const MAX_SOUNDS: usize = 256;
-
-fn bus(name: &str) -> Result<Bus, String> {
-    Bus::ALL.into_iter().find(|b| b.name() == name).ok_or_else(|| {
-        let names: Vec<&str> = Bus::ALL.iter().map(|b| b.name()).collect();
-        let hint = crate::script::did_you_mean(name, names.iter().copied());
-        format!("there is no sound bus called {name}{hint} (buses: {})", names.join(", "))
-    })
-}
 
 fn button(key: &str) -> Result<Button, String> {
     Button::from_name(key).ok_or_else(|| format!("no key or button called {key}"))
@@ -85,8 +76,23 @@ fn word_value(words: &[String]) -> Value {
 }
 
 impl Game {
+    /// A bus of the game's tree by name (lowercase), or the message listing
+    /// them (once the stepper said which exist; before, any bus name passes).
+    pub(super) fn known_bus(&self, name: &str) -> Result<String, String> {
+        let o = &self.around.outside;
+        if let Some(b) = o.buses.iter().find(|b| b.name.eq_ignore_ascii_case(name)) {
+            return Ok(b.name.clone());
+        }
+        if !o.known {
+            return crate::audio::bus_name(name).map_err(|e| e.1);
+        }
+        let names: Vec<&str> = o.buses.iter().map(|b| b.name.as_str()).collect();
+        let hint = crate::script::did_you_mean(name, names.iter().copied());
+        Err(format!("there is no sound bus called {name}{hint} (buses: {})", names.join(", ")))
+    }
+
     /// A cue a sound may play, or the message listing them (once the stepper said which exist).
-    fn known_cue(&self, cue: &str) -> Result<(), String> {
+    pub(super) fn known_cue(&self, cue: &str) -> Result<(), String> {
         let o = &self.around.outside;
         if !o.known || o.cues.iter().any(|c| c.eq_ignore_ascii_case(cue)) {
             return Ok(());
@@ -149,11 +155,6 @@ impl Game {
                 let i = setting("ui_scale");
                 o.settings[i] = shift(&o.settings[i], *percent, *relative, crate::ui::UI_SCALES);
             }
-            Action::Volume { bus, percent, relative } => {
-                let v = &mut o.buses[bus.index()].0;
-                let now = (*v * 100.0).round();
-                *v = (if *relative { now + *percent as f32 } else { *percent as f32 }).clamp(0.0, 100.0) / 100.0;
-            }
             Action::Sensitivity(d) => o.settings[setting("sensitivity")] = Value::Num(*d as f64),
             Action::InvertY(on) => o.settings[setting("invert_y")] = Value::Bool(*on),
             _ => {}
@@ -196,21 +197,29 @@ impl Game {
     }
 
     /// A new sound (`play_sound`): checked, told to the stepper, and readable at once.
-    fn start_sound(&mut self, handle: f64, cue: &str, o: SoundOptions) -> Result<(), String> {
+    pub(super) fn start_sound(
+        &mut self,
+        handle: f64,
+        cue: &str,
+        o: SoundOptions,
+        ui_file: Option<usize>,
+    ) -> Result<(), String> {
         self.known_cue(cue)?;
-        let bus = o.bus.as_deref().map(bus).transpose()?;
+        let bus = o.bus.as_deref().map(|b| self.known_bus(b)).transpose()?;
         let start = crate::sound::Start {
             at: o.at.map(point),
-            bus,
+            bus: bus.clone(),
             looping: o.looping,
             volume: o.volume as f32,
             pitch: o.pitch as f32,
             fade: (o.fade * crate::control::STEPS_PER_SECOND as f64).round() as u32,
             start: o.start as f32,
+            ui_file,
         };
         let outside = &self.around.outside;
         let i = outside.cues.iter().position(|c| c.eq_ignore_ascii_case(cue));
-        let (own_bus, own_loop) = i.and_then(|i| outside.cue_kinds.get(i).copied()).unwrap_or((Bus::Effects, false));
+        let (own_bus, own_loop) =
+            i.and_then(|i| outside.cue_kinds.get(i).cloned()).unwrap_or(("effects".to_string(), false));
         let info = SoundInfo {
             handle: handle as u32,
             cue: cue.to_string(),
@@ -270,21 +279,14 @@ impl Game {
                     _ => Err("a sound's at takes a vec".into()),
                 }
             }
-            Table::Bus => {
-                let b = bus(&name)?;
-                match (prop, value) {
-                    ("volume", Value::Num(v)) if (0.0..=1.0).contains(v) => {
-                        self.around.outside.buses[b.index()].0 = *v as f32;
-                        self.ask_outside(Out::BusVolume { bus: b, volume: *v as f32, seconds, ease })
-                    }
-                    ("volume", _) => Err("a bus's volume goes 0 to 1".into()),
-                    (_, Value::Bool(muted)) => {
-                        self.around.outside.buses[b.index()].1 = *muted;
-                        self.ask_outside(Out::BusMuted { bus: b, muted: *muted })
-                    }
-                    _ => Err("a bus's muted takes true or false".into()),
+            Table::Bus => match (prop, value) {
+                ("volume", Value::Num(v)) if (0.0..=1.0).contains(v) => {
+                    self.bus_volume(&name, *v as f32, false, seconds, ease)
                 }
-            }
+                ("volume", _) => Err("a bus's volume goes 0 to 1".into()),
+                (_, Value::Bool(muted)) => self.bus_muted(&name, *muted),
+                _ => Err("a bus's muted takes true or false".into()),
+            },
             Table::Ui => self.ui_set(&name, prop, value),
             Table::Timer => {
                 let steps = self.steps;
@@ -364,17 +366,19 @@ impl Game {
                     "volume" => Value::Num(s.volume as f64),
                     "at" => s.at.map_or(Value::Nil, vec_value),
                     "cue" => Value::text(&s.cue),
-                    "bus" => Value::text(s.bus.name()),
+                    "bus" => Value::text(&s.bus),
                     "loop" => Value::Bool(s.looping),
                     _ => Value::Num(s.pitch as f64),
                 }
             }
             Table::Bus => {
-                let b = bus(&name)?;
-                let (volume, muted) = o.buses[b.index()];
+                let b = self.known_bus(&name)?;
+                let info = o.buses.iter().find(|i| i.name == b);
+                let (volume, muted) = info.map_or((1.0, false), |i| (i.volume, i.muted));
                 match prop {
                     "volume" => Value::Num((volume as f64 * 100.0).round() / 100.0),
                     "muted" => Value::Bool(muted),
+                    "parent" => info.and_then(|i| i.parent.as_deref()).map_or(Value::Nil, Value::text),
                     _ => {
                         let on = o.sounds.iter().filter(|s| s.bus == b && s.playing);
                         Value::list(on.map(|s| Value::Num(s.handle as f64)).collect())
@@ -436,7 +440,7 @@ impl Game {
         let o = &self.around.outside;
         match table {
             Table::Sound => o.cues.clone(),
-            Table::Bus => Bus::ALL.iter().map(|b| b.name().to_string()).collect(),
+            Table::Bus => o.buses.iter().map(|b| b.name.clone()).collect(),
             Table::Ui => o.ui.paths.clone(),
             Table::Timer => self.rules.timer_names(),
             Table::Track => {
@@ -452,7 +456,7 @@ impl Game {
     /// Carries out a script's ask (see the module doc).
     pub(super) fn script_act(&mut self, ask: Ask) -> Result<(), String> {
         match ask {
-            Ask::Sound { handle, cue, options } => self.start_sound(handle, cue, options),
+            Ask::Sound { handle, cue, options } => self.start_sound(handle, cue, options, None),
             Ask::StopSound { handle, seconds } => {
                 if self.around.outside.known {
                     self.sound(handle)?;

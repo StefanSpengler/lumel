@@ -33,7 +33,7 @@ fn what_a_scene_asks_as_it_loads_is_done_before_its_scripts_read_it() {
         ("a.scene", scene("a.script")),
         ("b.scene", scene("b.script")),
         ("a.script", "set_bus(\"music\", \"volume\", 0.2)\nfunction on_start()\n  print(\"a music \" .. str(get_bus(\"music\", \"volume\")))\n  run(\"load-scene b.scene\")\nend\n".into()),
-        ("b.script", "ui(\"volume ui 40\")\nfunction on_start() print(\"b ui \" .. str(get_bus(\"ui\", \"volume\"))) end\n".into()),
+        ("b.script", "ui(\"set bus ui volume 0.4\")\nfunction on_start() print(\"b ui \" .. str(get_bus(\"ui\", \"volume\"))) end\n".into()),
         ("run.txt", "scene a.scene\nwait 3\nexpect log \"a music 0.2\"\nexpect log \"b ui 0.4\"\nexpect no-errors\n".into()),
     ];
     for (name, text) in files {

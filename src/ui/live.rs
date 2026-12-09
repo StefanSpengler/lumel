@@ -76,6 +76,8 @@ pub enum Event {
     Submit,
     /// A second click on the same element within [`DOUBLE_STEPS`] (its click runs too).
     DoubleClick,
+    /// The focus came to it (keys, the mouse or a script).
+    Focus,
 }
 
 /// Steps (60 a second) a second click may come after the first to make a
@@ -83,7 +85,7 @@ pub enum Event {
 pub const DOUBLE_STEPS: u64 = 30;
 
 impl Event {
-    pub const ALL: [Event; 9] = [
+    pub const ALL: [Event; 10] = [
         Event::Click,
         Event::RightClick,
         Event::Enter,
@@ -93,10 +95,12 @@ impl Event {
         Event::Change,
         Event::Submit,
         Event::DoubleClick,
+        Event::Focus,
     ];
 
     pub fn name(self) -> &'static str {
-        ["click", "right-click", "enter", "leave", "drag", "drop", "change", "submit", "double-click"][self as usize]
+        ["click", "right-click", "enter", "leave", "drag", "drop", "change", "submit", "double-click", "focus"]
+            [self as usize]
     }
 }
 

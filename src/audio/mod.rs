@@ -115,8 +115,10 @@ mod output;
 #[cfg(test)]
 mod tests;
 
-pub use cues::{is_sound_file, read_cue, CueBad, CueLine, HELP as CUE_HELP};
-pub use event::{Bank, Bus, Cue, CueId, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
+pub use cues::{
+    bus_name, is_sound_file, read_bus, read_cue, read_emitter, BusLine, CueBad, CueLine, EmitterLine, HELP as CUE_HELP,
+};
+pub use event::{Bank, Bus, Cue, CueId, Distance, Event, Listener, Play, SoundId, Source, Timed, VoiceId, MAX_BUSES};
 pub use mixer::{Mixer, MixerSettings, MixerStats, VoiceInfo};
 #[cfg(windows)]
 pub use output::{Output, OutputSettings, OutputStats};

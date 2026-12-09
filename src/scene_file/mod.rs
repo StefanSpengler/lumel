@@ -21,6 +21,8 @@
 //!                                      before the first object (`crate::ui` owns the format)
 //! sound NAME FILE.wav... [OPTIONS]     a sound cue (before the first object; options in
 //!                                      `crate::audio`'s cues notes: volume, pitch, bus, 3d, loop...)
+//! bus NAME [PARENT] [volume V] [muted] a bus of the sound tree under PARENT (default master;
+//!                                      master, music, effects, ui always there; before the first object)
 //! music CUE                            the cue the scene plays as music (before the first object)
 //! mouse X [Y] [invert-x] [invert-y]    degrees the view turns per mouse count (default about 0.29)
 //! blend SECONDS                        how long a switch between cameras takes (default 0.5; 0 cuts)
@@ -264,6 +266,7 @@ mod scene_line_tests;
 #[cfg(test)]
 mod sound_tests;
 mod sounds;
+pub use sounds::bus_checks;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -321,6 +324,8 @@ pub struct SceneFile {
     pub ui: Vec<Placed<String>>,
     /// The `sound` lines: cues, their files relative to the scene file.
     pub sounds: Vec<Placed<crate::audio::CueLine>>,
+    /// The `bus` lines: the game's own buses (and the defaults' starts), in file order.
+    pub buses: Vec<Placed<crate::audio::BusLine>>,
     /// The `music` line: the cue it plays as music.
     pub music: Option<Placed<String>>,
     /// The `mouse` line.
@@ -457,8 +462,8 @@ pub enum Property {
     Template,
     /// The cue played when it is touched (a collectible, kill or trigger).
     Sound(String),
-    /// A cue that plays from it, following it, while it lives.
-    Emitter(String),
+    /// A cue that plays from it, following it, while it lives (with its own volume, pitch, range, bus, loop).
+    Emitter(Box<crate::audio::EmitterLine>),
     /// A command touching it runs (`set ...`, `add ...`, `play-track`, `stop-track`).
     Do(crate::control::command::Command),
     /// It is a physics body: it falls, is pushed, bounces (`crate::physics`).
@@ -628,7 +633,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 88] = [
+    pub const KEYWORDS: [&'static str; 90] = [
         "shape",
         "at",
         "size",
@@ -721,6 +726,9 @@ impl Property {
         "touch-reach",
         "max-speed",
         "push-out-speed",
+        // Command lines added later (they rank as `set`).
+        "play-sound",
+        "stop-sound",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).

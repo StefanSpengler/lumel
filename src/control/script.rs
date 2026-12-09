@@ -346,7 +346,7 @@ impl Script {
                 "set" | "add" | "play-track" | "stop-track" | "spawn" | "destroy" => {
                     script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
                 }
-                "attach" | "detach" | "start" | "stop" | "emit" => {
+                "attach" | "detach" | "start" | "stop" | "emit" | "play-sound" | "stop-sound" => {
                     script.commands.push((script.steps.len(), command_line(&command, args).map_err(at)?));
                 }
                 "load-scene" | "restart-scene" => {

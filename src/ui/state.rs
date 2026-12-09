@@ -82,17 +82,6 @@ pub enum Request {
     Quit,
     /// Load this scene file (found from the UI file's folder).
     Scene(PathBuf),
-    /// Play the cue `cue` of UI file number `file` (in [`super::Ui::files`]).
-    Sound {
-        file: usize,
-        cue: String,
-    },
-    /// Set a bus's volume to `percent`, or change it by that (0 to 100).
-    Volume {
-        bus: crate::audio::Bus,
-        percent: i32,
-        relative: bool,
-    },
     /// Make the scene's camera with this name live.
     Camera(String),
     /// Degrees the view turns per mouse count, from now on.
@@ -516,7 +505,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             let hovers = !field(Some(b)) && !field(state.focus[s]);
             if state.focus[s] != Some(b) && (hovers || input.is_ui_pressed(UiKey::Click)) {
                 state.focus[s] = Some(b);
-                focused(ui, b, out);
+                focused(ui, state, b, out);
             }
             if input.is_ui_pressed(UiKey::Click) {
                 press(ui, state, b, out, values);
@@ -556,7 +545,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             super::live::set_scroll(state, list, rects[list].scrolled + by, max);
             let rects = laid(state);
             super::live::reveal(ui, state, &rects, from);
-            focused(ui, from, out);
+            focused(ui, state, from, out);
             continue;
         }
         if let Some(to) = to.filter(|&to| state.focus[s] != Some(to)) {
@@ -566,7 +555,7 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             // A window's rows show other items once it scrolls: the focus stays on the item.
             let to = follow_window(ui, &rects, &laid(state), to);
             state.focus[s] = Some(to);
-            focused(ui, to, out);
+            focused(ui, state, to, out);
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {
@@ -656,11 +645,11 @@ fn follow_window(ui: &Ui, before: &[super::Laid], after: &[super::Laid], to: usi
     to
 }
 
-/// Says focus came to button `b`, and plays its focus sound.
-fn focused(ui: &Ui, b: usize, out: &mut Stepped) {
+/// Says focus came to button `b`, and runs its `on focus` lines.
+fn focused(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped) {
     out.ui.push(format!("focus {}", ui.nodes[b].path));
-    if let Some(cue) = &ui.nodes[b].focus_sound {
-        out.requests.push(Request::Sound { file: ui.nodes[b].file, cue: cue.clone() });
+    for action in super::live::actions(ui, b, super::live::Event::Focus) {
+        run(ui, state, action, ui.nodes[b].screen, out);
     }
 }
 
@@ -669,9 +658,6 @@ fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped, values: &Val
         return;
     }
     out.ui.push(format!("pressed {}", ui.nodes[b].path));
-    if let Some(cue) = &ui.nodes[b].press_sound {
-        out.requests.push(Request::Sound { file: ui.nodes[b].file, cue: cue.clone() });
-    }
     for action in &ui.nodes[b].press {
         run(ui, state, action, ui.nodes[b].screen, out);
     }
@@ -679,10 +665,10 @@ fn press(ui: &Ui, state: &mut UiState, b: usize, out: &mut Stepped, values: &Val
 
 /// Runs a UI action from outside any screen (a script's), as a `bind`
 /// line's runs: from the top shown screen (the first if none is). Actions
-/// that need a screen of their own (back, scene, play) fail without one.
+/// that need a screen of their own (back, scene) fail without one.
 pub fn run_action(ui: &Ui, state: &mut UiState, action: &Action, out: &mut Stepped) -> Result<(), String> {
     let from = state.stack.last().copied().or((!ui.screens.is_empty()).then_some(0));
-    if from.is_none() && matches!(action, Action::Back | Action::Scene(_) | Action::Play(_)) {
+    if from.is_none() && matches!(action, Action::Back | Action::Scene(_)) {
         return Err("this game has no UI screens to run it from".into());
     }
     // A UI file's actions were checked as it loaded; a script's name a screen only now.
@@ -723,7 +709,7 @@ pub fn focus_path(ui: &Ui, state: &mut UiState, path: &str, out: &mut Stepped) -
     }
     if state.focus[s] != Some(b) {
         state.focus[s] = Some(b);
-        focused(ui, b, out);
+        focused(ui, state, b, out);
     }
     Ok(())
 }
@@ -774,13 +760,15 @@ fn run(ui: &Ui, state: &mut UiState, action: &Action, from: usize, out: &mut Ste
             let wanted = if *relative { state.ui_scale as i32 + percent } else { *percent };
             state.ui_scale = wanted.clamp(lo, hi) as u16;
         }
-        Action::Play(cue) => out.requests.push(Request::Sound { file: ui.screen_node(from).file, cue: cue.clone() }),
-        Action::Volume { bus, percent, relative } => {
-            out.requests.push(Request::Volume { bus: *bus, percent: *percent, relative: *relative })
-        }
         Action::Camera(name) => out.requests.push(Request::Camera(name.clone())),
         Action::Sensitivity(degrees) => out.requests.push(Request::Sensitivity(*degrees)),
         Action::InvertY(on) => out.requests.push(Request::InvertY(*on)),
+        // A UI file's play-sound plays its own cue first (`sound::GameSound::play_handle`).
+        Action::Do(crate::control::command::Command::PlaySound(s)) => {
+            let s =
+                crate::control::sound_command::SoundPlay { ui_file: Some(ui.screen_node(from).file), ..(**s).clone() };
+            out.requests.push(Request::Command(crate::control::command::Command::PlaySound(Box::new(s))))
+        }
         Action::Do(command) => out.requests.push(Request::Command(command.clone())),
     }
 }

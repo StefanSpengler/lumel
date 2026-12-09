@@ -33,6 +33,10 @@
 //! start-timer NAME SECONDS [repeat]            timer NAME sends `timer NAME` in SECONDS (every
 //!                                              SECONDS with repeat); one so called starts again
 //! stop-timer NAME                              it stops
+//! play-sound CUE [at X Y Z|NAME] [volume V] [pitch P] [bus BUS] [loop on|off]
+//! stop-sound CUE [SECONDS]                     a cue starts (as a script's play_sound), or every
+//! set bus NAME volume V [SECONDS [EASE]]       sound of it fades out and ends; a bus's volume
+//! set bus NAME muted on|off   add bus NAME volume AMOUNT   (0 to 1) or muted (`sound_command.rs`)
 //! ```
 //!
 //! THING is `camera` or `object`; the form is "set PROPERTY of THING" so
@@ -186,6 +190,23 @@ pub enum Command {
     },
     /// Timer `name` stops.
     StopTimer(String),
+    /// A cue starts, as a script's `play_sound` (`sound_command.rs`).
+    PlaySound(Box<super::sound_command::SoundPlay>),
+    /// Every playing sound of `cue` fades out over `seconds` and ends.
+    StopSound {
+        cue: String,
+        seconds: f32,
+    },
+    /// Bus `name`'s volume or muted.
+    SetBus {
+        name: String,
+        set: super::sound_command::BusSet,
+    },
+    /// Bus `name`'s volume goes up by `amount` (kept in 0 to 1).
+    AddBus {
+        name: String,
+        amount: f32,
+    },
 }
 
 /// Where `spawn` puts a copy.
@@ -291,7 +312,7 @@ pub enum Shape {
 }
 
 /// The keywords that start a command.
-pub const KEYWORDS: [&str; 18] = [
+pub const KEYWORDS: [&str; 20] = [
     "set",
     "add",
     "play-track",
@@ -310,6 +331,8 @@ pub const KEYWORDS: [&str; 18] = [
     "unbind",
     "start-timer",
     "stop-timer",
+    "play-sound",
+    "stop-sound",
 ];
 
 /// Longest a `start-timer` waits, in seconds.
@@ -578,6 +601,10 @@ impl Command {
             Command::Unbind(_) => "unbind",
             Command::StartTimer { .. } => "start-timer",
             Command::StopTimer(_) => "stop-timer",
+            Command::PlaySound(_) => "play-sound",
+            Command::StopSound { .. } => "stop-sound",
+            Command::SetBus { .. } => "set",
+            Command::AddBus { .. } => "add",
         }
     }
 
@@ -630,6 +657,11 @@ impl Command {
             "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("object")) => {
                 return super::object_command::set_or_add(&keyword, &args[1..]);
             }
+            "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("bus")) => {
+                return super::sound_command::bus(&keyword, &args[1..]);
+            }
+            "play-sound" => return super::sound_command::play(args),
+            "stop-sound" => return super::sound_command::stop(args),
             "set" | "add" if args.first().is_some_and(|t| t.eq_ignore_ascii_case("scene")) => {
                 return super::scene_command::set_or_add(&keyword, &args[1..]);
             }
@@ -806,6 +838,9 @@ impl std::fmt::Display for Command {
             Command::Bind(b) => write!(f, "bind {}", b.text()),
             Command::Unbind(u) => write!(f, "unbind {}", u.text()),
             Command::SetNoise { .. } | Command::AddNoise { .. } => super::noise_command::write(self, f),
+            Command::PlaySound(_) | Command::StopSound { .. } | Command::SetBus { .. } | Command::AddBus { .. } => {
+                super::sound_command::write(self, f)
+            }
             other => super::object_command::write(other, f),
         }
     }

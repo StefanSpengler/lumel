@@ -59,7 +59,7 @@ fn busy_scene() -> (Bank, Vec<Timed>) {
     b.cues.push(Cue { sounds: vec![SoundId(0), SoundId(1)], pitch: (0.8, 1.25), ..Cue::plain(SoundId(0)) });
     let d = Distance { reference: 1.0, max: 30.0, rolloff: 1.0 };
     b.cues.push(Cue { distance: Some(d), looping: true, priority: 200, ..Cue::plain(SoundId(1)) });
-    b.cues.push(Cue { bus: Bus::Music, looping: true, volume: 0.5, ..Cue::plain(SoundId(3)) });
+    b.cues.push(Cue { bus: Bus::MUSIC, looping: true, volume: 0.5, ..Cue::plain(SoundId(3)) });
     let mut events = vec![play(0, 9, 6)];
     for i in 0..40u64 {
         events.push(play(i * 1100 + 17, 0, 4));
@@ -74,7 +74,7 @@ fn busy_scene() -> (Bank, Vec<Timed>) {
         events
             .push(Timed { time: i * 1150 + 3, event: Event::SetPosition(VoiceId(100), Vec3::new(2.0, 0.0, i as f32)) });
     }
-    events.push(Timed { time: 20_000, event: Event::SetBusVolume(Bus::Music, 0.2) });
+    events.push(Timed { time: 20_000, event: Event::SetBusVolume(Bus::MUSIC, 0.2) });
     events.push(Timed { time: 25_000, event: Event::SetVolume(VoiceId(9), 3.0) });
     events.push(Timed { time: 30_000, event: Event::Stop(VoiceId(107)) });
     events.push(Timed { time: 41_000, event: Event::StopAll });
@@ -146,14 +146,43 @@ fn volume_changes_ramp_over_a_block() {
 #[test]
 fn buses_scale_their_own_voices() {
     let mut b = bank(vec![level(0.4, 48_000)]);
-    b.cues.push(Cue { bus: Bus::Music, ..Cue::plain(SoundId(0)) });
-    b.cues.push(Cue { bus: Bus::Ui, ..Cue::plain(SoundId(0)) });
+    b.cues.push(Cue { bus: Bus::MUSIC, ..Cue::plain(SoundId(0)) });
+    b.cues.push(Cue { bus: Bus::UI, ..Cue::plain(SoundId(0)) });
     let bus = |bus, v, t| Timed { time: t, event: Event::SetBusVolume(bus, v) };
-    let start = [bus(Bus::Music, 0.5, 0), bus(Bus::Master, 0.5, 0)];
+    let start = [bus(Bus::MUSIC, 0.5, 0), bus(Bus::MASTER, 0.5, 0)];
     let only = |cue| left(&mix(&b, &[start[0], start[1], play(0, 1, cue)], 1600))[1000];
     assert_eq!(only(1), 0.4 * 0.5 * 0.5); // music
     assert_eq!(only(0), 0.4 * 0.5); // effects
     assert_eq!(only(2), 0.4 * 0.5); // ui
+}
+
+#[test]
+fn a_bus_is_heard_through_every_bus_above_it() {
+    // master > music > voice > radio, and an effects voice beside them.
+    let mut b = bank(vec![level(0.4, 48_000)]);
+    b.cues.push(Cue { bus: Bus(5), ..Cue::plain(SoundId(0)) });
+    let bus = |bus, v| Timed { time: 0, event: Event::SetBusVolume(bus, v) };
+    let under = |bus, parent| Timed { time: 0, event: Event::SetBusParent(bus, parent) };
+    let start = [
+        under(Bus(4), Bus::MUSIC),
+        under(Bus(5), Bus(4)),
+        under(Bus(4), Bus(5)),      // a loop: ignored
+        under(Bus::MASTER, Bus(5)), // the master has no parent: ignored
+        bus(Bus::MASTER, 0.5),
+        bus(Bus::MUSIC, 0.5),
+        bus(Bus(4), 0.5),
+        bus(Bus(5), 0.5),
+    ];
+    let only = |b: &Bank, cue| {
+        let mut events = start.to_vec();
+        events.push(play(0, 1, cue));
+        left(&mix(b, &events, 1600))[1000]
+    };
+    assert_eq!(only(&b, 1), 0.4 * 0.5 * 0.5 * 0.5 * 0.5, "radio: its own, voice, music and master");
+    assert_eq!(only(&b, 0), 0.4 * 0.5, "effects: its own and master");
+    // A voice on the master itself is heard at the master's volume once.
+    b.cues[0].bus = Bus::MASTER;
+    assert_eq!(only(&b, 0), 0.4 * 0.5);
 }
 
 #[test]
@@ -226,7 +255,7 @@ fn bad_names_and_values_are_refused_or_tamed() {
         Timed { time: 0, event: Event::Play(Play::new(VoiceId(1), Source::Sound(SoundId(7)))) },
         play(0, 1, 1),
         Timed { time: 0, event: Event::Play(wild) },
-        Timed { time: 0, event: Event::SetBusVolume(Bus::Effects, f32::NAN) },
+        Timed { time: 0, event: Event::SetBusVolume(Bus::EFFECTS, f32::NAN) },
     ];
     m.render_block(&b, &events, &mut out);
     assert_eq!(m.stats().refused, 3);

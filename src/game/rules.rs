@@ -468,7 +468,12 @@ impl Game {
 
     /// The object `name` names (`self`, `other` or an object's name, any
     /// case), for a command whose self is `this` and other `other`.
-    fn target(&self, name: &str, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<ObjectId, String> {
+    pub(super) fn target(
+        &self,
+        name: &str,
+        this: Option<ObjectId>,
+        other: Option<ObjectId>,
+    ) -> Result<ObjectId, String> {
         let alive = |id: Option<ObjectId>, what: &str| {
             id.filter(|&id| self.get(id).is_some()).ok_or_else(|| format!("{what} is not there"))
         };
@@ -606,6 +611,9 @@ impl Game {
             Command::StopTimer(name) => {
                 self.rules.stop_timer(name);
                 Ok(())
+            }
+            Command::PlaySound(_) | Command::StopSound { .. } | Command::SetBus { .. } | Command::AddBus { .. } => {
+                self.run_sound(command, this, other)
             }
         }
     }

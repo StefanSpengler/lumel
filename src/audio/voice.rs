@@ -158,7 +158,7 @@ impl Settings {
             pitch: (1.0, 1.0),
             priority: 128,
             max_copies: 0,
-            bus: Bus::Effects,
+            bus: Bus::EFFECTS,
             distance,
             looping: false,
         }

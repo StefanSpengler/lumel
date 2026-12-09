@@ -42,6 +42,9 @@ impl SceneFile {
         for ui in &self.ui {
             write_line(&mut out, "", &format!("ui {}", ui.value), &ui.notes);
         }
+        for bus in &self.buses {
+            write_line(&mut out, "", &format!("bus {}", bus.value.text()), &bus.notes);
+        }
         for cue in &self.sounds {
             write_line(&mut out, "", &format!("sound {}", cue.value.text()), &cue.notes);
         }
@@ -239,6 +242,9 @@ sound {path}
         for cue in &mut bare.sounds {
             cue.notes = Notes::default();
         }
+        for bus in &mut bare.buses {
+            bus.notes = Notes::default();
+        }
         if let Some(music) = &mut bare.music {
             music.notes = Notes::default();
         }
@@ -411,7 +417,8 @@ pub fn property_text(p: &Property) -> String {
         Property::Collectible | Property::Kill | Property::Template => return keyword.into(),
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
-        Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),
+        Property::Sound(cue) => cue.clone(),
+        Property::Emitter(e) => e.text(),
         Property::Layer(names) | Property::Tag(names) => names.join(" "),
         Property::Do(command) => return command.to_string(),
         Property::Body => return keyword.into(),

@@ -23,11 +23,11 @@ screen menu
     label "Listen"
   button menu/play
     label "Play"
+    press play-sound click
     press hide menu
-    press-sound click
-    focus-sound tick
+    on focus play-sound tick
   button menu/quieter
     label "Music quieter"
-    press volume music -50
-    press-sound click
-    focus-sound tick
+    press play-sound click
+    press add bus music volume -0.5
+    on focus play-sound tick

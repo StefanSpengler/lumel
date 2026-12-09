@@ -43,6 +43,13 @@ pub const FILE: Section = Section {
             "a sound cue, files relative to the scene (several: one picked per play); options below",
             "sound chime chime.wav pitch 0.9 1.1",
         ),
+        line(
+            "bus",
+            "bus NAME [PARENT] [volume V] [muted]",
+            "a bus of the sound tree under PARENT (default master; master, music, effects and ui are always \
+             there), starting at volume V 0 to 1 (default 1); sound lines and commands name it",
+            "bus voice effects volume 0.8",
+        ),
         line("music", "music CUE", "the cue the scene plays as music, once", "music coin"),
         line(
             "mouse",
@@ -441,9 +448,11 @@ pub const OBJECT: Section = Section {
         ),
         line(
             "emitter",
-            "emitter CUE",
-            "a cue that plays from the object, following it, while it lives",
-            "emitter coin",
+            "emitter CUE [volume V] [pitch P] [range REF MAX] [bus BUS] [loop on|off]",
+            "a cue that plays from the object, following it, while it lives (a copy's too): volume 0 to 4 and \
+             pitch 0.25 to 4 times the cue's, range makes it 3D (full to REF m, quieter to MAX), on another bus, \
+             looping or not instead of as the cue says",
+            "emitter coin volume 0.5 range 2 20 loop on",
         ),
         line(
             "set",
@@ -469,6 +478,18 @@ pub const OBJECT: Section = Section {
         ),
         line("play-track", "play-track NAME", "touching it plays the track NAME from its start", "play-track sweep"),
         line("stop-track", "stop-track NAME", "touching it stops the track NAME where it is", "stop-track sweep"),
+        line(
+            "play-sound",
+            "play-sound CUE [at X Y Z | at NAME] [volume V] [pitch P] [bus BUS] [loop on|off]",
+            "touching it starts CUE (as a script's play_sound; at self: from the object)",
+            "play-sound coin at self",
+        ),
+        line(
+            "stop-sound",
+            "stop-sound CUE [SECONDS]",
+            "touching it fades every playing sound of CUE out over SECONDS (default 0) and ends it",
+            "stop-sound coin 0.5",
+        ),
         line(
             "body",
             "body",
@@ -673,7 +694,8 @@ pub const COMMANDS: Section = Section {
             "set",
             "set camera|object|noise NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... \
              [SECONDS [EASE]] | set value NAME [TEXT...] | set player at X Y Z | turn YAW PITCH | velocity X Y Z \
-             | mode walk|fly | start X Y Z YAW PITCH | start here",
+             | mode walk|fly | start X Y Z YAW PITCH | start here | set bus NAME volume V [SECONDS [EASE]] | set \
+             bus NAME muted on|off",
             "sets a property (camera and noise ones above, the scene's and objects' below) now, or over SECONDS (0 \
              to 600); \
              an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is; \
@@ -681,13 +703,14 @@ pub const COMMANDS: Section = Section {
              player acts at once: at puts the eyes there (a teleport), turn faces it (degrees), velocity is the \
              walking body's speed in m/s (upwards it leaves the ground), mode walks or flies, start is where a kill \
              or a fall sends it (here: where it is now, a checkpoint); how it moves is the scene's player-* \
-             properties",
+             properties; set bus sets a sound bus's volume 0 to 1 (as scripts' set_bus) or mutes it, keeping \
+             its volume",
             "set player start here",
         ),
         line(
             "add",
             "add camera|object|noise NAME PROPERTY AMOUNT... [from OBJECT INNER OUTER] | add scene PROPERTY \
-             AMOUNT... | add player at|turn|velocity AMOUNT...",
+             AMOUNT... | add player at|turn|velocity AMOUNT... | add bus NAME volume AMOUNT",
             "adds to a number property now, kept in its range (a bound wheel or mouse scales it); a camera's or \
              noise's from OBJECT INNER OUTER adds all of it within INNER m of the object, none past OUTER; add \
              player velocity 0 8 0 is a jump pad",
@@ -695,6 +718,20 @@ pub const COMMANDS: Section = Section {
         ),
         line("play-track", "play-track NAME", "plays the track NAME from its start", "play-track sweep"),
         line("stop-track", "stop-track NAME", "stops the track NAME where it is", "stop-track sweep"),
+        line(
+            "play-sound",
+            "play-sound CUE [at X Y Z | at NAME] [volume V] [pitch P] [bus BUS] [loop on|off]",
+            "starts CUE as a script's play_sound does (a handle scripts reach): from a point or where NAME is \
+             (else as the cue says), volume 0 to 4 and pitch 0.25 to 4 times the cue's, on another bus, looping \
+             or not",
+            "play-sound coin at self pitch 1.2",
+        ),
+        line(
+            "stop-sound",
+            "stop-sound CUE [SECONDS]",
+            "every playing sound of CUE fades out over SECONDS (0 to 600, default 0) and ends",
+            "stop-sound coin 1",
+        ),
         line(
             "spawn",
             "spawn TEMPLATE [at X Y Z | at NAME]",

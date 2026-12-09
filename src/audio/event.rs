@@ -24,24 +24,27 @@ pub struct CueId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct VoiceId(pub u32);
 
-/// Where a voice's volume is set from. Every voice also goes through Master.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bus {
-    Master,
-    Music,
-    Effects,
-    Ui,
-}
+/// A volume group in the game's bus tree, by its number (the game names
+/// them, `sound::GameSound`). Every bus but the master has a parent
+/// ([`Event::SetBusParent`], the master by default), and a voice is heard at
+/// its bus's volume times every bus above it up to the master. The first
+/// four are always there: master, music, effects, ui.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Bus(pub u8);
+
+/// The most buses a game may have (the mixer keeps them in fixed arrays).
+pub const MAX_BUSES: usize = 64;
 
 impl Bus {
-    pub const ALL: [Bus; 4] = [Bus::Master, Bus::Music, Bus::Effects, Bus::Ui];
+    pub const MASTER: Bus = Bus(0);
+    pub const MUSIC: Bus = Bus(1);
+    pub const EFFECTS: Bus = Bus(2);
+    pub const UI: Bus = Bus(3);
+    /// The buses every game has, in order, each under the master.
+    pub const DEFAULTS: [&'static str; 4] = ["master", "music", "effects", "ui"];
 
     pub fn index(self) -> usize {
-        self as usize
-    }
-
-    pub fn name(self) -> &'static str {
-        ["master", "music", "effects", "ui"][self.index()]
+        self.0 as usize
     }
 }
 
@@ -88,7 +91,7 @@ impl Cue {
             pitch: (1.0, 1.0),
             priority: 128,
             max_copies: 0,
-            bus: Bus::Effects,
+            bus: Bus::EFFECTS,
             distance: None,
             looping: false,
         }
@@ -138,11 +141,23 @@ pub struct Play {
     pub looping: Option<bool>,
     /// Seconds into the sound it starts at.
     pub start: f32,
+    /// How it fades with distance instead of its cue's (`Some` makes a flat cue 3D).
+    pub distance: Option<Distance>,
 }
 
 impl Play {
     pub fn new(voice: VoiceId, source: Source) -> Play {
-        Play { voice, source, volume: 1.0, pitch: 1.0, position: None, bus: None, looping: None, start: 0.0 }
+        Play {
+            voice,
+            source,
+            volume: 1.0,
+            pitch: 1.0,
+            position: None,
+            bus: None,
+            looping: None,
+            start: 0.0,
+            distance: None,
+        }
     }
 }
 
@@ -174,6 +189,9 @@ pub enum Event {
     SetListener(Listener),
     /// A bus's volume (1 = as is), ramped.
     SetBusVolume(Bus, f32),
+    /// A bus goes under another (ignored for the master, past [`MAX_BUSES`],
+    /// or if it would put a bus under itself).
+    SetBusParent(Bus, Bus),
     /// Fades out every voice.
     StopAll,
 }

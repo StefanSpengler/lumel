@@ -161,11 +161,25 @@ impl Session {
         self.carry_out(game, settings, &mut early);
         self.sound.react(&early, game);
         self.requests(&early.requests, player, game);
+        // What those commands asked (a script's ui("set bus ...")) is done before the scripts look.
+        let mut asked = Stepped::default();
+        self.carry_out(game, settings, &mut asked);
+        self.requests(&asked.requests, player, game);
+        early.events.append(&mut asked.events);
+        early.ui.append(&mut asked.ui);
+        early.requests.append(&mut asked.requests);
         self.tell(game, settings, player);
         let mut stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
         self.carry_out(game, settings, &mut stepped);
         self.sound.react(&stepped, game);
         self.requests(&stepped.requests, player, game);
+        // What the UI's own commands asked (a button's play-sound) is heard in the same step.
+        let mut late = Stepped::default();
+        self.carry_out(game, settings, &mut late);
+        self.requests(&late.requests, player, game);
+        stepped.events.append(&mut late.events);
+        stepped.ui.append(&mut late.ui);
+        stepped.requests.append(&mut late.requests);
         early.events.append(&mut stepped.events);
         early.ui.append(&mut stepped.ui);
         early.requests.append(&mut stepped.requests);
@@ -207,7 +221,6 @@ impl Session {
                     self.quit = true;
                     continue;
                 }
-                Request::Sound { .. } | Request::Volume { .. } => continue,
                 Request::Copy(text) => {
                     self.copied = Some(text.clone());
                     continue;

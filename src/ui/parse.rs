@@ -130,6 +130,11 @@ impl Parser {
                 self.file.sounds.push(Placed { line, notes, value });
                 Ok(())
             }
+            "bus" if self.file.elements.is_empty() => {
+                let value = crate::audio::read_bus(args)?;
+                self.file.buses.push(Placed { line, notes, value });
+                Ok(())
+            }
             "import" if self.file.elements.is_empty() => {
                 if args.is_empty() {
                     return Err(bad("syntax", "this import line doesn't read", "write it as import FILE.ui"));
@@ -372,7 +377,7 @@ fn checks(file: &UiFile, whole: bool) -> Vec<(usize, Bad, bool)> {
 
 /// Cue names inside one file: unique, and every sound or `play` naming one of them.
 fn sound_checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
-    let mut found = Vec::new();
+    let mut found = crate::scene_file::bus_checks(&file.buses, file.sounds.iter().map(|c| (c.line, &c.value)));
     let has = |name: &str| file.sounds.iter().any(|c| c.value.name.eq_ignore_ascii_case(name));
     for (i, cue) in file.sounds.iter().enumerate() {
         if let Some(first) = file.sounds[..i].iter().find(|c| c.value.name.eq_ignore_ascii_case(&cue.value.name)) {
@@ -381,18 +386,26 @@ fn sound_checks(file: &UiFile) -> Vec<(usize, Bad, bool)> {
         }
     }
     for p in file.elements.iter().flat_map(|e| &e.props) {
-        let cue = match &p.value {
-            Prop::PressSound(c) | Prop::FocusSound(c) | Prop::Press(super::Action::Play(c)) => c,
-            Prop::Back(super::Action::Play(c)) => c,
+        use crate::control::command::Command;
+        let (Prop::Press(super::Action::Do(c)) | Prop::Back(super::Action::Do(c)) | Prop::On(_, super::Action::Do(c))) =
+            &p.value
+        else {
+            continue;
+        };
+        let cue = match c {
+            Command::PlaySound(s) => &s.cue,
+            Command::StopSound { cue, .. } => cue,
             _ => continue,
         };
         if !has(cue) {
             let names: Vec<&str> = file.sounds.iter().map(|c| c.value.name.as_str()).collect();
+            let hint = crate::script::did_you_mean(cue, names.iter().copied());
             let fix = match names.is_empty() {
                 true => "declare it at the top of this file: sound NAME FILE.wav".to_string(),
                 false => format!("use one of: {}, or declare it at the top of this file", names.join(", ")),
             };
-            found.push((p.line, bad("unknown_cue", format!("there is no cue called '{cue}' in this file"), fix), true));
+            let what = format!("there is no cue called '{cue}' in this file{hint}");
+            found.push((p.line, bad("unknown_cue", what, fix), true));
         }
     }
     found

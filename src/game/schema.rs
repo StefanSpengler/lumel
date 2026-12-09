@@ -5,7 +5,7 @@
 //! `set_camera`) are [`CameraValue`], events are [`EVENTS`] (what the
 //! world sends, `EventKind::name` names each), eases are [`Ease`] and keys
 //! are `bind` lines' [`Button`] names, player settings are [`SETTINGS`] and
-//! sound buses `audio::Bus`'s names. `lumel check` and `lumel help script`
+//! sound buses the four every game has (`audio::Bus::DEFAULTS`; a game's own are known when it runs). `lumel check` and `lumel help script`
 //! read [`SCHEMA`]; the running game's host (`script_host.rs`) turns values
 //! between the two worlds with [`script_type`].
 //!
@@ -205,7 +205,7 @@ impl Schema for WorldSchema {
         SETTINGS.iter().map(|s| s.0).collect()
     }
     fn buses(&self) -> Vec<&str> {
-        crate::audio::Bus::ALL.iter().map(|b| b.name()).collect()
+        crate::audio::Bus::DEFAULTS.to_vec()
     }
     fn ui_property(&self, name: &str) -> bool {
         crate::script::host::UI_PROPS.iter().any(|p| p.name == name)

@@ -138,7 +138,8 @@ impl Sender {
                     buckets[bank.priority(p.source) as usize].push(i);
                     continue;
                 }
-                Event::Stop(_) | Event::StopAll => continue,
+                // The tree is never dropped: a later parent's loop check depends on the earlier ones.
+                Event::Stop(_) | Event::StopAll | Event::SetBusParent(..) => continue,
                 Event::SetVolume(v, _) => Key::Volume(v.0),
                 Event::SetPosition(v, _) => Key::Position(v.0),
                 Event::SetListener(_) => Key::Listener,

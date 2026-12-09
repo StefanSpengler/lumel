@@ -323,11 +323,11 @@ impl Compiler<'_> {
                 }
                 if table == Table::Bus {
                     let Some((bus, line)) = text(0) else { return };
-                    let buses = self.schema.buses();
-                    if !buses.contains(&bus.as_str()) {
-                        let hint = did_you_mean(&bus, buses.iter().copied());
-                        let what = format!("there is no sound bus called {bus}{hint}");
-                        self.error(line, "unknown_property", what, format!("buses: {}", buses.join(", ")));
+                    // A game declares its own buses: the name is checked against them
+                    // when it runs (with a guess); here only that it can be a bus name.
+                    if let Err((_, what, fix)) = crate::audio::bus_name(&bus) {
+                        let buses = self.schema.buses().join(", ");
+                        self.error(line, "unknown_property", what, format!("{fix} (every game has {buses})"));
                     }
                 }
             }

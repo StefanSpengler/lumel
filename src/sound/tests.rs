@@ -6,7 +6,7 @@ use crate::audio::{encode_wav, render, Bus, Event, Source};
 use crate::camera::Camera;
 use crate::game::{Event as GameEvent, Game};
 use crate::math::Vec3;
-use crate::ui::{Request, Stepped};
+use crate::ui::Stepped;
 
 const SCENE: &str = "\
 lumel scene 1
@@ -121,48 +121,77 @@ fn music_carries_on_for_the_same_cue_and_crossfades_to_another() {
 }
 
 #[test]
-fn ui_sounds_and_bus_volumes() {
+fn a_games_buses_join_the_tree_by_name_and_its_cues_play_in_them() {
     let (dir, _) = setup("ui");
-    std::fs::write(dir.join("m.ui"), "lumel ui 1\nsound click coin.wav bus ui\n").unwrap();
-    let ui = Ui::read(&[dir.join("m.ui").to_string_lossy().into_owned()]).unwrap();
+    let ui_file = "lumel ui 1\nbus menu ui volume 0.5\nbus voice\nbus loop menu\nsound click coin.wav bus menu\n";
+    std::fs::write(dir.join("m.ui"), ui_file).unwrap();
+    std::fs::write(dir.join("n.ui"), "lumel ui 1\nbus voice music muted\n").unwrap();
+    let files = ["m.ui", "n.ui"].map(|f| dir.join(f).to_string_lossy().into_owned());
+    let ui = Ui::read(&files).unwrap();
     let game = Game::from_scene(crate::scene::Scene::default(), Camera::new(Vec3::ZERO));
     let mut sound = GameSound::new();
     sound.load(None, &ui);
-    let requests = vec![
-        Request::Sound { file: 0, cue: "CLICK".into() },
-        Request::Sound { file: 1, cue: "click".into() }, // no such file: nothing
-        Request::Volume { bus: Bus::Music, percent: -30, relative: true },
-        Request::Volume { bus: Bus::Music, percent: -90, relative: true },
-    ];
-    let events = step(&mut sound, &Stepped { requests, ..Stepped::default() }, &game);
-    let cue = sound.cue(Scope::Ui(0), "click").unwrap();
-    assert!(matches!(events[0].event, Event::Play(p) if p.source == Source::Cue(cue)));
+    // A line that would hang a bus under one below it is left out (files can't, but a tree may grow).
+    sound.declare(&[crate::audio::read_bus(&["menu", "loop"]).unwrap()]);
+    let names: Vec<_> = sound.bus_list().into_iter().map(|b| (b.0, b.1)).collect();
+    let under = |n: &str, p: &str| (n.to_string(), Some(p.to_string()));
     assert_eq!(
-        (events[1].event, events[2].event),
-        (Event::SetBusVolume(Bus::Music, 0.7), Event::SetBusVolume(Bus::Music, 0.0))
+        names,
+        [
+            ("master".to_string(), None),
+            under("music", "master"),
+            under("effects", "master"),
+            under("ui", "master"),
+            under("menu", "ui"),
+            under("voice", "music"),
+            under("loop", "menu"),
+        ],
+        "voice moves under music; menu under loop would be a loop, so it stays"
     );
-    assert_eq!(sound.volume(Bus::Music), 0);
+    let menu = sound.bus("MENU").unwrap();
+    let events = step(&mut sound, &Stepped::default(), &game);
+    let tree: Vec<Event> = events.iter().map(|e| e.event).filter(|e| !matches!(e, Event::SetListener(_))).collect();
+    assert_eq!(
+        tree,
+        [
+            Event::SetBusParent(menu, Bus::UI),
+            Event::SetBusVolume(menu, 0.5),
+            Event::SetBusParent(Bus(6), menu),
+            Event::SetBusParent(Bus(5), Bus::MUSIC),
+        ],
+        "a declaration's start applies once: the second voice line moves it but doesn't mute it"
+    );
+    let cue = sound.cue(Scope::Ui(0), "click").unwrap();
+    assert_eq!(sound.bank().cues[cue.0 as usize].bus, menu);
+    // A new game keeps the tree and the volumes a player set.
+    sound.fade_bus("menu", 80.0, false, 0, crate::game::Ease::Linear).unwrap();
+    sound.load(None, &ui);
+    assert_eq!(sound.volume(menu), 80.0);
+    assert!(sound
+        .fade_bus("menus", 1.0, false, 0, crate::game::Ease::Linear)
+        .unwrap_err()
+        .contains("did you mean menu?"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn a_script_fade_moves_a_bus_and_the_players_own_change_stops_it() {
+fn a_bus_fade_moves_it_and_a_new_change_replaces_the_fade() {
     let (dir, scene_file) = setup("fade");
     let game = Game::from_scene_file(&scene_file, &dir).unwrap();
     let mut sound = GameSound::new();
     sound.load(Some((&scene_file, &dir)), &Ui::default());
-    sound.fade_bus(Bus::Music, 0.0, 4, crate::game::Ease::Linear);
+    sound.fade_bus("music", 0.0, false, 4, crate::game::Ease::Linear).unwrap();
     step(&mut sound, &Stepped::default(), &game);
-    assert_eq!(sound.volume(Bus::Music), 75, "a quarter of the way after one of four steps");
-    let set = Stepped {
-        requests: vec![Request::Volume { bus: Bus::Music, percent: 90, relative: false }],
-        ..Stepped::default()
-    };
-    step(&mut sound, &set, &game);
+    assert_eq!(sound.volume(Bus::MUSIC), 75.0, "a quarter of the way after one of four steps");
+    sound.fade_bus("music", 15.0, true, 0, crate::game::Ease::Linear).unwrap();
     for _ in 0..3 {
         step(&mut sound, &Stepped::default(), &game);
     }
-    assert_eq!(sound.volume(Bus::Music), 90, "the fade let go of the bus");
+    assert_eq!(sound.volume(Bus::MUSIC), 90.0, "the fade let go of the bus");
+    sound.mute_bus("music", true).unwrap();
+    let events = step(&mut sound, &Stepped::default(), &game);
+    assert!(events.iter().any(|e| e.event == Event::SetBusVolume(Bus::MUSIC, 0.0)));
+    assert_eq!(sound.volume(Bus::MUSIC), 90.0, "muted keeps its volume");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -397,7 +426,7 @@ fn switching_music_mid_crossfade_fades_from_where_it_is() {
 
 /// A script's sound start: `pitch`, from `start` seconds in, looping as `looping` says (else as its cue).
 fn start(pitch: f32, at: f32, looping: Option<bool>) -> Start {
-    Start { at: None, bus: None, looping, volume: 1.0, pitch, fade: 0, start: at }
+    Start { at: None, bus: None, looping, volume: 1.0, pitch, fade: 0, start: at, ui_file: None }
 }
 
 /// Whether sound `handle` plays, as scripts are told (an ended one is let go: not there).
@@ -447,7 +476,7 @@ fn ten_thousand_script_sounds_started_and_stopped_hold_nothing_more() {
             sound.play_handle(handle, "hum", start(1.0, 0.0, None)).unwrap();
             assert!(sound.fade_sound(handle, 0.0, i % 2 * 2, crate::game::Ease::Linear, true));
         }
-        sound.fade_bus(Bus::Music, (round % 2 * 100) as f32, 3, crate::game::Ease::Linear);
+        sound.fade_bus("music", (round % 2 * 100) as f32, false, 3, crate::game::Ease::Linear).unwrap();
         step(&mut sound, &Stepped::default(), &game);
         if round == 9 {
             after_warm_up = held(&sound);
@@ -494,7 +523,7 @@ fn the_music_by_handle_and_a_new_game_ends_the_old_games_sounds() {
     sound.name_music(7);
     assert!(!sound.music_wants_handle());
     let music = sound.script_sounds()[0].clone();
-    assert_eq!((music.handle, music.cue.as_str(), music.bus, music.looping), (7, "song", Bus::Music, true));
+    assert_eq!((music.handle, music.cue.as_str(), music.bus.as_str(), music.looping), (7, "song", "music", true));
     assert!(sound.fade_sound(7, 0.2, 0, crate::game::Ease::Linear, false));
     assert_eq!(sound.script_sounds()[0].volume, 0.2);
     sound.play_handle(8, "hum", start(1.0, 0.0, Some(true))).unwrap();

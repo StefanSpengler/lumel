@@ -13,15 +13,15 @@
 //! as it loaded at the next step's start, the step's after it;
 //! [`Game::take_asks`]) and carries them out the way the UI's own actions
 //! do, so a script's `set_ui("map", "shown", true)` and a button's `show
-//! map` are one path. A step clears what the last left untaken (headless
-//! commands step the game without a stepper), so nothing piles up. Asks
+//! map` are one path. A step drops what the last step asked and nobody took
+//! (headless commands step the game without a stepper), so nothing piles
+//! up; what a binding or a UI command asked just before it stays to be taken. Asks
 //! are checked when made (an unknown element, cue or setting is an error at
 //! the script's line) once the stepper has said what exists
 //! ([`Outside::known`]). Sound handles are the game's to give
 //! ([`Game::new_sound_handle`]), so `play_sound` returns one at once.
 
 use super::Game;
-use crate::audio::Bus;
 use crate::control::object_value::Ease;
 use crate::math::Vec3;
 use crate::script::Value;
@@ -49,16 +49,22 @@ pub enum Ask {
         handle: u32,
         at: Vec3,
     },
-    /// A bus's volume (0 to 1) blends there over `seconds`.
+    /// A bus's volume (0 to 1) blends there (or by it, `relative`) over `seconds`.
     BusVolume {
-        bus: Bus,
+        bus: String,
         volume: f32,
+        relative: bool,
         seconds: f32,
         ease: Ease,
     },
     BusMuted {
-        bus: Bus,
+        bus: String,
         muted: bool,
+    },
+    /// Every playing sound of `cue` fades out over `seconds` and ends (`stop-sound`).
+    StopCue {
+        cue: String,
+        seconds: f32,
     },
     /// A UI action (`show pause`, `text-size +25`).
     Ui(crate::ui::Action),
@@ -76,12 +82,32 @@ pub enum Ask {
     Quit,
 }
 
+/// One bus of the game's tree as scripts see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BusInfo {
+    pub name: String,
+    /// The bus above it (`None`: the master).
+    pub parent: Option<String>,
+    /// 0 to 1.
+    pub volume: f32,
+    pub muted: bool,
+}
+
+impl BusInfo {
+    /// A bus under the master at full volume.
+    pub fn new(name: &str) -> BusInfo {
+        let parent = (name != "master").then(|| "master".to_string());
+        BusInfo { name: name.to_string(), parent, volume: 1.0, muted: false }
+    }
+}
+
 /// A sound scripts can reach, as the stepper last said (its handle, what it plays, whether it still does).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundInfo {
     pub handle: u32,
     pub cue: String,
-    pub bus: Bus,
+    /// The bus it plays on, by name.
+    pub bus: String,
     pub looping: bool,
     pub pitch: f32,
     pub volume: f32,
@@ -115,10 +141,10 @@ pub struct Outside {
     /// Every cue a sound may play (the scene's and the UI files').
     pub cues: Vec<String>,
     /// Each cue's own bus and whether it loops (as `cues`), what a sound gets unless it says otherwise.
-    pub cue_kinds: Vec<(Bus, bool)>,
+    pub cue_kinds: Vec<(String, bool)>,
     pub sounds: Vec<SoundInfo>,
-    /// Each bus's volume (0 to 1) and whether it is muted, by [`Bus::index`].
-    pub buses: [(f32, bool); 4],
+    /// The bus tree, master first.
+    pub buses: Vec<BusInfo>,
     /// Each setting's value, in `schema::SETTINGS` order (`cursor` is the game's own: unused here).
     pub settings: Vec<Value>,
     /// Where the mouse pointer is, in pixels of the picture, and the ray from
@@ -147,7 +173,7 @@ impl Default for Outside {
             cues: Vec::new(),
             cue_kinds: Vec::new(),
             sounds: Vec::new(),
-            buses: [(1.0, false); 4],
+            buses: crate::audio::Bus::DEFAULTS.iter().map(|b| BusInfo::new(b)).collect(),
             settings,
             pointer: None,
             ray: None,
@@ -168,6 +194,8 @@ pub(super) struct Around {
     /// The last sound handle given (0: none yet).
     pub(super) handles: u32,
     pub(super) serial: Serial,
+    /// How many of `asks` the last step left (dropped as the next begins).
+    pub(super) stale: usize,
 }
 
 /// Which game this is: each new one has its own, so the stepper sees when
@@ -195,12 +223,22 @@ impl Game {
 
     /// What scripts asked since the last call, in order (the stepper does them).
     pub fn take_asks(&mut self) -> Vec<Ask> {
+        self.around.stale = 0;
         std::mem::take(&mut self.around.asks)
     }
 
-    /// The step begins: asks the last step left untaken are dropped.
+    /// The step begins: asks the last step made and nobody took are dropped.
+    /// Asks made since it ended (a binding's or a UI button's command, which
+    /// run before the step) stay for the stepper to take after this one.
     pub(super) fn clear_asks(&mut self) {
-        self.around.asks.clear();
+        let stale = self.around.stale.min(self.around.asks.len());
+        self.around.asks.drain(..stale);
+        self.around.stale = 0;
+    }
+
+    /// The step ends: what it asked is stale once the next one begins.
+    pub(super) fn settle_asks(&mut self) {
+        self.around.stale = self.around.asks.len();
     }
 
     /// Which game this is (its sound handles are its own).

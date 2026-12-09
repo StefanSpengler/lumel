@@ -42,7 +42,7 @@
 //!   label "TEXT {score}"              the text; values in braces are filled in while it runs
 //!   press ACTION                      a button's action (several lines run in order)
 //!   up NAME   down NAME   left NAME   right NAME   the button focus goes to (else the nearest)
-//!   press-sound CUE   focus-sound CUE  a button's sounds when pressed and when focus comes to it
+//!   on EVENT ACTION                   click, enter, focus...: `on focus play-sound tick` is a focus sound
 //!   file FILE.png                     an image's file, relative to this file
 //!   radius R | TL TR BR BL            rounded corners (pixels), smooth edges
 //!   border[-top|-right|-bottom|-left] WIDTH R G B [A]   a border inside the edge
@@ -81,11 +81,12 @@
 //! (also hides the shown screens that pause), `restart`, `quit`, `scene
 //! FILE.scene` (relative to this file), `text-size N|+N|-N` (percent, 100 to 200),
 //! `camera NAME` (the scene's camera goes live), `sensitivity DEGREES` (per
-//! mouse count), `invert-y on|off` (the mouse's up and down), `play CUE` (a
-//! cue of this file), `volume master|music|effects|ui N|+N|-N` (percent,
-//! 0 to 100; each bus starts at 100), and the game's commands (`set camera
-//! NAME PROPERTY VALUE... [SECONDS]`, `add camera ...`, `play-track NAME`,
-//! `stop-track NAME`; the forms are in `control::command`).
+//! mouse count), `invert-y on|off` (the mouse's up and down), and the
+//! game's commands (`set camera NAME PROPERTY VALUE... [SECONDS]`, `add
+//! camera ...`, `play-track NAME`, `play-sound CUE` (a cue of this file),
+//! `set bus NAME volume V`; the forms are in `control::command`). The old
+//! `play` and `volume` actions and `press-sound`/`focus-sound` lines are
+//! refused with the line that replaces them.
 //! Values: `{score}`, `{time}` (M:SS of the game's own clock; `{time:h:mm:ss.ff}`
 //! and the like for any other pattern, `layout::clock`), `{coins_left}`,
 //! `{fps}` (the window's; 0 in headless commands), `{text_size}` (like 125%),
@@ -124,9 +125,9 @@
 //! `text`: fonts read with `font::Font`, `text::layout` at the final px; a
 //! missing or broken font file draws boxes, a built-in no-glyph font stands
 //! in), `help.rs` (`lumel help ui`), `tests.rs` (round trip, every problem
-//! kind, layout, focus, routing, mouse), `sound_tests.rs` (sound lines,
-//! press-sound/focus-sound, play/volume actions, their problems, and the
-//! Request::Sound/Volume a step makes). `tests/ui_gpu.rs` draws a UI frame on
+//! kind, layout, focus, routing, mouse), `sound_tests.rs` (sound and bus
+//! lines, sound commands on press and on focus, their problems, the retired
+//! lines' messages, and the commands a step asks for). `tests/ui_gpu.rs` draws a UI frame on
 //! the card and WARP against the CPU: 0 differing pixels.
 //!
 //! # How to add a menu or HUD to a game (no engine code)
@@ -208,6 +209,8 @@ pub struct UiFile {
     pub fonts: Vec<Placed<FontLine>>,
     /// The `sound` lines: cues this file's buttons and actions play.
     pub sounds: Vec<Placed<crate::audio::CueLine>>,
+    /// The `bus` lines: buses this file's cues play in (as a scene file's).
+    pub buses: Vec<Placed<crate::audio::BusLine>>,
     /// The `import FILE.ui` lines: files whose fonts and styles this one uses (`styles.rs`).
     pub imports: Vec<Placed<String>>,
     /// The `style NAME` blocks, each an element-like list of lines (its path is its name).
@@ -407,14 +410,6 @@ pub enum Action {
         percent: i32,
         relative: bool,
     },
-    /// A cue of the same UI file.
-    Play(String),
-    /// A bus's volume in percent: set to it, or change by it.
-    Volume {
-        bus: crate::audio::Bus,
-        percent: i32,
-        relative: bool,
-    },
     /// Makes the scene's camera with this name live.
     Camera(String),
     /// Degrees the view turns per mouse count.
@@ -488,8 +483,6 @@ pub enum Prop {
     Press(Action),
     Neighbour(Side, String),
     File(String),
-    PressSound(String),
-    FocusSound(String),
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     Radius([f32; 4]),
     /// A border's width and color: on every side (`None`) or one (0 top .. 3 left).
@@ -558,7 +551,7 @@ pub enum Prop {
 
 impl Prop {
     /// Every keyword, in the order a saved element lists them.
-    pub const KEYWORDS: [&'static str; 75] = [
+    pub const KEYWORDS: [&'static str; 73] = [
         "use",
         "anchor",
         "pin",
@@ -630,8 +623,6 @@ impl Prop {
         "down",
         "left",
         "right",
-        "press-sound",
-        "focus-sound",
         "tip-delay",
         "double-click",
     ];
@@ -674,8 +665,6 @@ impl Prop {
             Prop::File(_) => "file",
             Prop::Press(_) => "press",
             Prop::Neighbour(side, _) => side.name(),
-            Prop::PressSound(_) => "press-sound",
-            Prop::FocusSound(_) => "focus-sound",
             Prop::Radius(_) => "radius",
             Prop::Border(None, ..) => "border",
             Prop::Border(Some(side), ..) => look::SIDES[*side],
@@ -749,13 +738,9 @@ impl Prop {
             | Prop::Grow(_)
             | Prop::Color(_) => &[Screen, Panel, Text, Button, Image],
             Prop::Padding(_) | Prop::Align(_) => &[Screen, Panel, Text, Button],
-            Prop::FocusColor(_)
-            | Prop::HintColor(_)
-            | Prop::HintFont(_)
-            | Prop::Press(_)
-            | Prop::Neighbour(..)
-            | Prop::PressSound(_)
-            | Prop::FocusSound(_) => &[Button],
+            Prop::FocusColor(_) | Prop::HintColor(_) | Prop::HintFont(_) | Prop::Press(_) | Prop::Neighbour(..) => {
+                &[Button]
+            }
             Prop::TextColor(_) | Prop::Font(_) | Prop::Size(_) => &[Screen, Panel, Text, Button],
             Prop::Label(_) => &[Text, Button],
             Prop::File(_) | Prop::Fit(_) | Prop::Tint(_) | Prop::Slice(_) => &[Image],

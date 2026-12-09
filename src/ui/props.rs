@@ -45,7 +45,7 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "back" | "press" => {
             "an action: show SCREEN, hide SCREEN, toggle SCREEN, back, pause, resume, restart, quit, \
                              scene FILE.scene, text-size N|+N|-N, camera NAME, sensitivity DEGREES, \
-                             invert-y on|off, play CUE or volume BUS N|+N|-N"
+                             invert-y on|off, or a command (play-sound CUE, set bus NAME volume V...)"
         }
         "layout" => "layout column or layout row",
         "width" | "height" | "min-width" | "min-height" | "gap" => "a number of pixels, like 24",
@@ -59,7 +59,6 @@ pub(super) fn usage(keyword: &str) -> &'static str {
         "label" => "label \"TEXT\" (values like {score} allowed)",
         "file" => "file FILE.png",
         "up" | "down" | "left" | "right" => "a button's name or path",
-        "press-sound" | "focus-sound" => "a sound line's name",
         other => super::look::usage(other).or(super::live::usage(other)).unwrap_or("the keyword alone"),
     }
 }
@@ -115,6 +114,22 @@ fn name(args: &[&str], keyword: &str) -> Result<String, Bad> {
 pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Result<Prop, Bad> {
     if let Some(dynamic) = super::live::prop(keyword, args, quoted) {
         return dynamic;
+    }
+    // Retired for the general lines (refused before the match, so not lines the help lists).
+    if keyword == "press-sound" || keyword == "focus-sound" {
+        let cue = args.join(" ");
+        return Err(match keyword {
+            "press-sound" => bad(
+                "retired",
+                "press-sound is now a press line that runs play-sound",
+                format!("write it as press play-sound {cue} (above the button's other press lines)"),
+            ),
+            _ => bad(
+                "retired",
+                "focus-sound is now an on focus line that runs play-sound",
+                format!("write it as on focus play-sound {cue}"),
+            ),
+        });
     }
     let alone = |p: Prop| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
     let one = || match args {
@@ -261,8 +276,6 @@ pub(super) fn property(keyword: &str, args: &[&str], quoted: Option<&str>) -> Re
         }
         "file" if !args.is_empty() => Prop::File(args.join(" ")),
         "file" => return Err(wrong(keyword)),
-        "press-sound" => Prop::PressSound(name(args, keyword)?),
-        "focus-sound" => Prop::FocusSound(name(args, keyword)?),
         "up" | "down" | "left" | "right" => {
             let side = Side::ALL.into_iter().find(|s| s.name() == keyword).expect("one of the four");
             Prop::Neighbour(side, name(args, keyword)?)
@@ -346,6 +359,23 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
     if word == "level" {
         return Err(bad("syntax", "levels are now scenes: this action is scene FILE", "write it as scene FILE.scene"));
     }
+    // Retired for the commands every file shares (`control::command`).
+    if word == "play" {
+        let fix = format!("write it as play-sound {}", rest.join(" "));
+        return Err(bad("retired", "the play action is now the play-sound command", fix.trim_end().to_string()));
+    }
+    if word == "volume" {
+        let general = "write it as set bus NAME volume V (0 to 1) or add bus NAME volume -0.1";
+        let fix = match rest {
+            [bus, n] => match n.parse::<f32>() {
+                Ok(p) if n.starts_with(['+', '-']) => format!("write it as add bus {bus} volume {}", p / 100.0),
+                Ok(p) => format!("write it as set bus {bus} volume {}", p / 100.0),
+                Err(_) => general.into(),
+            },
+            _ => general.into(),
+        };
+        return Err(bad("retired", "the volume action is now the set bus and add bus commands (volume 0 to 1)", fix));
+    }
     let screen = |make: fn(String) -> Action| match rest {
         [s] if !s.contains('/') => Ok(make(s.to_string())),
         _ => Err(bad("syntax", format!("{word} needs one screen name"), format!("write it as {word} SCREEN"))),
@@ -358,6 +388,7 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
         "set" | "add" | "play-track" | "stop-track" => command(&word, rest),
         "spawn" | "destroy" | "attach" | "detach" => command(&word, rest),
         "start" | "stop" | "use-camera" | "emit" => command(&word, rest),
+        "play-sound" | "stop-sound" => command(&word, rest),
         "show" => screen(Action::Show),
         "hide" => screen(Action::Hide),
         "toggle" => screen(Action::Toggle),
@@ -393,28 +424,6 @@ pub(super) fn action(args: &[&str]) -> Result<Action, Bad> {
                 return Err(bad("out_of_range", format!("ui-scale {n} is out of range"), usage));
             }
             Ok(Action::UiScale { percent, relative })
-        }
-        "play" => match rest {
-            [cue] => Ok(Action::Play(cue.to_string())),
-            _ => Err(bad("syntax", "play needs one cue name", "write it as play CUE")),
-        },
-        "volume" => {
-            let usage = "write it as volume BUS 80, +10 or -10 (BUS: master, music, effects or ui)";
-            let [bus, n] = rest else { return Err(bad("syntax", "volume needs a bus and a percent", usage)) };
-            let bus = crate::audio::Bus::ALL
-                .into_iter()
-                .find(|b| b.name().eq_ignore_ascii_case(bus))
-                .ok_or_else(|| bad("syntax", format!("'{bus}' is not a bus"), usage))?;
-            let relative = n.starts_with('+') || n.starts_with('-');
-            let percent: i32 = n.parse().map_err(|_| bad("syntax", format!("'{n}' is not a whole number"), usage))?;
-            if !(if relative { percent.abs() <= 100 } else { (0..=100).contains(&percent) }) {
-                return Err(bad(
-                    "out_of_range",
-                    format!("volume {n} is out of range"),
-                    "set 0 to 100, or change by at most 100",
-                ));
-            }
-            Ok(Action::Volume { bus, percent, relative })
         }
         "camera" => match rest {
             [name] => Ok(Action::Camera(name.to_string())),
@@ -462,9 +471,6 @@ impl std::fmt::Display for Action {
             Action::TextSize { percent, relative: false } => write!(f, "text-size {percent}"),
             Action::UiScale { percent, relative: true } => write!(f, "ui-scale {percent:+}"),
             Action::UiScale { percent, relative: false } => write!(f, "ui-scale {percent}"),
-            Action::Play(cue) => write!(f, "play {cue}"),
-            Action::Volume { bus, percent, relative: true } => write!(f, "volume {} {percent:+}", bus.name()),
-            Action::Volume { bus, percent, relative: false } => write!(f, "volume {} {percent}", bus.name()),
             Action::Camera(name) => write!(f, "camera {name}"),
             Action::Sensitivity(degrees) => write!(f, "sensitivity {degrees}"),
             Action::InvertY(on) => write!(f, "invert-y {}", if *on { "on" } else { "off" }),

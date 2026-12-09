@@ -29,6 +29,12 @@ pub const FILE: Section = Section {
             "sound click click.wav bus ui",
         ),
         line(
+            "bus",
+            "bus NAME [PARENT] [volume V] [muted]",
+            "a bus of the game's sound tree as in scene files, before the first screen; a cue names it",
+            "bus menu ui volume 0.8",
+        ),
+        line(
             "import",
             "import FILE.ui",
             "before the first screen: that file's fonts and styles are this file's too (a theme in one file)",
@@ -332,10 +338,11 @@ pub const ELEMENT: Section = Section {
         line("press", "press ACTION", "button: what pressing it does, several run in order", "press show options"),
         line(
             "on",
-            "on click|double-click|right-click|enter|leave|drag|drop|change|submit ACTION",
+            "on click|double-click|right-click|enter|leave|drag|drop|change|submit|focus ACTION",
             "any element: an action for a mouse event, several run in order; the step reports it as \
              'click PATH', 'drag PATH DX DY' (pixels from where the button went down); change: a text field's \
-             (edit); submit: Enter in a text field or on a focused element",
+             (edit); submit: Enter in a text field or on a focused element; focus: the focus came to it \
+             (on focus play-sound tick)",
             "on right-click show menu",
         ),
         line(
@@ -419,13 +426,6 @@ pub const ELEMENT: Section = Section {
         line("down", "down NAME|PATH", "button: the button focus goes to on down", "down play"),
         line("left", "left NAME|PATH", "button: the button focus goes to on left", "left play"),
         line("right", "right NAME|PATH", "button: the button focus goes to on right", "right play"),
-        line("press-sound", "press-sound CUE", "button: a cue of this file played when pressed", "press-sound tick"),
-        line(
-            "focus-sound",
-            "focus-sound CUE",
-            "button: a cue of this file played when focus comes to it",
-            "focus-sound tick",
-        ),
     ],
 };
 
@@ -485,12 +485,17 @@ pub const ACTIONS: Section = Section {
             "sensitivity 0.3",
         ),
         line("invert-y", "invert-y on|off", "swaps the mouse's up and down", "invert-y on"),
-        line("play", "play CUE", "plays a cue of this file", "play tick"),
         line(
-            "volume",
-            "volume master|music|effects|ui N|+N|-N",
-            "a bus's volume in percent: set 0 to 100, or change by up to 100 (each starts at 100)",
-            "volume music -10",
+            "play-sound",
+            "play-sound CUE [volume V] [pitch P] [bus BUS] [loop on|off]",
+            "starts a cue of this file (every option: lumel help scene)",
+            "play-sound tick",
+        ),
+        line(
+            "stop-sound",
+            "stop-sound CUE [SECONDS]",
+            "every playing sound of CUE fades out and ends",
+            "stop-sound tick",
         ),
     ],
 };
@@ -576,7 +581,7 @@ mod tests {
         for l in FILE.lines {
             let text = match l.key {
                 "lumel" => l.example.to_string(),
-                "font" | "sound" | "import" | "style" => format!("lumel ui 1\n{}\nscreen menu\n", l.example),
+                "font" | "sound" | "bus" | "import" | "style" => format!("lumel ui 1\n{}\nscreen menu\n", l.example),
                 _ => format!("{HEAD}{}\n", l.example),
             };
             assert!(errors(&text).is_empty(), "{text}: {:?}", errors(&text));

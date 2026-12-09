@@ -320,6 +320,7 @@ impl Game {
         self.scene.follow_all_parts(); // models' parts go where the step put them
         self.sync_lights();
         self.step_particles(time);
+        self.settle_asks();
         events
     }
 

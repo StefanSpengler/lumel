@@ -16,7 +16,11 @@ fn every_option_reads_and_writes_back() {
     let cue = read(line).unwrap();
     assert_eq!(cue.files, ["a.wav", "B.QOA"]);
     let c = &cue.cue;
-    assert_eq!((c.volume, c.pitch, c.priority, c.max_copies, c.bus), (0.5, (0.9, 1.1), 200, 3, Bus::Ui));
+    assert_eq!((c.volume, c.pitch, c.priority, c.max_copies, c.bus), (0.5, (0.9, 1.1), 200, 3, Bus::UI));
+    assert_eq!(cue.bus.as_deref(), Some("ui"));
+    // A game's own bus is kept by name (placed when the game loads).
+    assert_eq!(read("x a.wav bus Voice").unwrap().bus.as_deref(), Some("voice"));
+    assert_eq!(read("x a.wav bus Voice").unwrap().text(), "x a.wav bus voice");
     assert_eq!((c.distance.map(|d| (d.reference, d.max)), c.looping), (Some((2.0, 30.0)), true));
     assert_eq!(cue.text(), line);
     // Only what differs from the defaults is written; options in any order and case.
@@ -51,13 +55,37 @@ fn every_mistake_is_named() {
         ("coin a.wav pitch 0.1", "out_of_range"),
         ("coin a.wav priority 256", "out_of_range"),
         ("coin a.wav copies 65", "out_of_range"),
-        ("coin a.wav bus drums", "syntax"),
+        ("coin a.wav bus volume", "syntax"),
+        ("coin a.wav bus a.b", "syntax"),
         ("coin a.wav 3d 5", "syntax"),
         ("coin a.wav 3d 5 2", "out_of_range"),
         ("coin a.wav loop loop", "duplicate_property"),
         ("coin a.wav fast", "syntax"),
     ] {
         assert_eq!(read(line), Err(kind), "{line}");
+    }
+}
+
+#[test]
+fn a_bus_line_reads_writes_back_and_names_its_mistakes() {
+    use crate::audio::cues::read_bus;
+    let bus = |line: &str| read_bus(&line.split_whitespace().collect::<Vec<_>>());
+    let b = bus("Voice music volume 0.5 muted").unwrap();
+    assert_eq!((b.name.as_str(), b.parent.as_deref(), b.volume, b.muted), ("voice", Some("music"), 0.5, true));
+    assert_eq!(b.text(), "voice music volume 0.5 muted");
+    assert_eq!(bus("radio master volume 1").unwrap().text(), "radio", "only what differs is written");
+    assert_eq!(bus("master volume 0.8").unwrap().parent, None);
+    for (line, kind) in [
+        ("", "syntax"),
+        ("voice voice", "syntax"),
+        ("master music", "syntax"),
+        ("voice volume", "syntax"),
+        ("voice volume 2", "out_of_range"),
+        ("voice muted muted", "duplicate_property"),
+        ("voice music loud", "syntax"),
+        ("vo.ice", "syntax"),
+    ] {
+        assert_eq!(bus(line).map_err(|e| e.0), Err(kind), "{line}");
     }
 }
 

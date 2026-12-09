@@ -6,7 +6,7 @@ use crate::audio::{Bus, CueId, Event, Listener, Play, SoundId, Source, Timed, Vo
 use crate::camera::Camera;
 use crate::game::{Event as GameEvent, Game, ObjectId};
 use crate::math::Vec3;
-use crate::ui::{Request, Stepped};
+use crate::ui::Stepped;
 
 /// A looping voice following a live object.
 #[derive(Clone, Copy, Debug)]
@@ -60,24 +60,24 @@ impl GameSound {
         self.started.push((step, name));
     }
 
-    /// The object called `name`'s touch or emitter cue: its own lines, or
-    /// for a spawned copy ("T #N", no object of its own), its template's.
-    fn object_cue(&self, name: &str, emitter: bool) -> Option<CueId> {
+    /// The object called `name`'s sound lines: its own, or for a spawned
+    /// copy ("T #N", no object of its own), its template's.
+    fn object_sounds(&self, name: &str) -> Option<&super::ObjectSounds> {
         let find = |name: &str| self.objects.iter().find(|o| o.0.eq_ignore_ascii_case(name));
-        let o = match find(name) {
-            Some(o) => o,
-            None if self.names.iter().any(|n| n.eq_ignore_ascii_case(name)) => return None,
-            None => find(template_name(name))?,
-        };
-        if emitter {
-            o.2
-        } else {
-            o.1
+        match find(name) {
+            Some(o) => Some(o),
+            None if self.names.iter().any(|n| n.eq_ignore_ascii_case(name)) => None,
+            None => find(template_name(name)),
         }
     }
 
-    /// The step's sounds from what it did: touches, UI sounds and volumes.
-    /// Call it right after the step, before a restart or new scene replaces `game`.
+    /// The object called `name`'s touch cue.
+    fn object_cue(&self, name: &str) -> Option<CueId> {
+        self.object_sounds(name)?.1
+    }
+
+    /// The step's touch sounds. Call it right after the step, before a
+    /// restart or new scene replaces `game`.
     pub fn react(&mut self, stepped: &Stepped, game: &Game) {
         if !self.active() {
             return;
@@ -93,27 +93,9 @@ impl GameSound {
                 continue;
             }
             played.push(name);
-            if let Some(cue) = self.object_cue(name, false) {
+            if let Some(cue) = self.object_cue(name) {
                 let at = game.find(name).and_then(|id| position(game, id));
                 self.start(cue, VoiceId(0), 1.0, at);
-            }
-        }
-        for r in &stepped.requests {
-            match r {
-                Request::Sound { file, cue } => {
-                    if let Some(cue) = self.cue(Scope::Ui(*file), cue) {
-                        self.start(cue, VoiceId(0), 1.0, None);
-                    }
-                }
-                Request::Volume { bus, percent, relative } => {
-                    // The player's own change wins over a script's fade still running.
-                    self.bus_fades.retain(|f| f.bus != *bus);
-                    let v = &mut self.volumes[bus.index()];
-                    *v = if *relative { *v + percent } else { *percent }.clamp(0, 100);
-                    let volume = if self.muted[bus.index()] { 0.0 } else { *v as f32 / 100.0 };
-                    self.push(Event::SetBusVolume(*bus, volume));
-                }
-                _ => {}
             }
         }
     }
@@ -153,14 +135,28 @@ impl GameSound {
                 Some(_) => {}
             }
         }
-        let new: Vec<(ObjectId, CueId, Vec3)> = game
+        let new: Vec<(ObjectId, CueId, crate::audio::EmitterLine, Vec3)> = game
             .things()
             .filter(|(id, t)| !t.template && !self.emitters.iter().any(|e| e.object == *id))
-            .filter_map(|(id, t)| Some((id, self.object_cue(&t.name, true)?, position(game, id)?)))
+            .filter_map(|(id, t)| {
+                let (cue, line) = self.object_sounds(&t.name)?.2.clone()?;
+                Some((id, cue, line, position(game, id)?))
+            })
             .collect();
-        for (object, cue, at) in new {
+        for (object, cue, line, at) in new {
             let voice = self.voice();
-            self.start(cue, voice, 1.0, Some(at));
+            self.note_start(cue);
+            let bus = line.bus.as_deref().and_then(|b| self.bus(b));
+            let play = Play {
+                volume: line.volume,
+                pitch: line.pitch,
+                position: Some(at),
+                bus,
+                looping: line.looping,
+                distance: line.range,
+                ..Play::new(voice, Source::Cue(cue))
+            };
+            self.push(Event::Play(play));
             self.emitters.push(Emitter { object, cue, voice, at });
         }
     }
@@ -231,11 +227,6 @@ impl GameSound {
         }
     }
 
-    /// A bus's volume in percent.
-    pub fn volume(&self, bus: Bus) -> i32 {
-        self.volumes[bus.index()]
-    }
-
     /// The cue a script names: the scene's, else the first UI file's that has it.
     pub(super) fn named(&self, name: &str) -> Option<CueId> {
         let first_ui = self
@@ -262,10 +253,11 @@ impl GameSound {
     }
 
     /// Each of [`GameSound::cue_names`]' own bus and whether it loops.
-    pub fn cue_kinds(&self) -> Vec<(Bus, bool)> {
+    pub fn cue_kinds(&self) -> Vec<(String, bool)> {
         let kind = |name: &String| {
             let cue = self.named(name).and_then(|c| self.bank.cues.get(c.0 as usize));
-            cue.map_or((Bus::Effects, false), |c| (c.bus, c.looping))
+            let (bus, looping) = cue.map_or((Bus::EFFECTS, false), |c| (c.bus, c.looping));
+            (self.bus_name(bus).to_string(), looping)
         };
         self.cue_names().iter().map(kind).collect()
     }

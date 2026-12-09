@@ -41,7 +41,8 @@ fn sounds_read_and_write_back_the_same() {
     assert_eq!(scene_file.cue("COIN").map(|c| c.value.cue.max_copies), Some(4));
     assert_eq!(scene_file.music.as_ref().map(|m| m.value.as_str()), Some("song"));
     let engine = scene_file.find("engine").unwrap();
-    assert_eq!(engine.get(|p| if let Property::Emitter(c) = p { Some(c.clone()) } else { None }), Some("hum".into()));
+    let emitter = engine.get(|p| if let Property::Emitter(e) = p { Some(e.cue.clone()) } else { None });
+    assert_eq!(emitter, Some("hum".into()));
     let text = scene_file.to_text();
     assert_eq!(parse(&text).0.to_text(), text);
     assert!(text.contains("sound coin coin.wav pitch 0.9 1.1 copies 4  # picked up\n"), "{text}");

@@ -12,9 +12,8 @@
 //! (binary only; a part of `ui_run`)
 
 use super::Session;
-use lumel::audio::Bus;
 use lumel::control::Player;
-use lumel::game::outside::{Ask, Outside, UiInfo};
+use lumel::game::outside::{Ask, BusInfo, Outside, UiInfo};
 use lumel::game::{Event, Game};
 use lumel::render::RenderSettings;
 use lumel::scene_file::Mouse;
@@ -70,7 +69,12 @@ impl Session {
             cues: self.sound.cue_names(),
             cue_kinds: self.sound.cue_kinds(),
             sounds: self.sound.script_sounds(),
-            buses: Bus::ALL.map(|b| (self.sound.volume(b) as f32 / 100.0, self.sound.bus_muted(b))),
+            buses: self
+                .sound
+                .bus_list()
+                .into_iter()
+                .map(|(name, parent, volume, muted)| BusInfo { name, parent, volume, muted })
+                .collect(),
             settings: vec![
                 Value::Num(state.text_size as f64),
                 Value::Num(state.ui_scale as f64),
@@ -103,12 +107,12 @@ impl Session {
                     gone(self.sound.fade_sound(handle, volume, steps(seconds), ease, stop), handle)
                 }
                 Ask::SoundAt { handle, at } => gone(self.sound.move_sound(handle, at), handle),
-                Ask::BusVolume { bus, volume, seconds, ease } => {
-                    self.sound.fade_bus(bus, volume * 100.0, steps(seconds), ease);
-                    Ok(())
+                Ask::BusVolume { bus, volume, relative, seconds, ease } => {
+                    self.sound.fade_bus(&bus, volume * 100.0, relative, steps(seconds), ease)
                 }
-                Ask::BusMuted { bus, muted } => {
-                    self.sound.mute_bus(bus, muted);
+                Ask::BusMuted { bus, muted } => self.sound.mute_bus(&bus, muted),
+                Ask::StopCue { cue, seconds } => {
+                    self.sound.stop_cue(&cue, steps(seconds));
                     Ok(())
                 }
                 Ask::Ui(action) => lumel::ui::run_action(&self.ui, &mut self.state, &action, out),

@@ -50,7 +50,7 @@ fn usage(keyword: &str) -> &'static str {
         "trigger" => "trigger start NAME, trigger stop NAME, trigger remove NAME or trigger camera CAMERA",
         "spawner" => "spawner SECONDS MAX NAME",
         "sound" => "sound CUE (a sound line's name)",
-        "emitter" => "emitter CUE (a sound line's name)",
+        "emitter" => "emitter CUE [volume V] [pitch P] [range REF MAX] [bus BUS] [loop on|off]",
         "layer" => "layer NAME... (one or more layer names)",
         "tag" => "tag NAME... (one or more tag names)",
         "gravity" => "gravity X Y Z (metres a second squared, each within 1000)",
@@ -199,7 +199,7 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         return Err(bad("old_line", what, fix));
     }
     Ok(match keyword {
-        "set" | "add" | "play-track" | "stop-track" => {
+        "set" | "add" | "play-track" | "stop-track" | "play-sound" | "stop-sound" => {
             Property::Do(crate::control::command::Command::parse(keyword, args)?)
         }
         "shape" => Property::Shape(shape(args)?),
@@ -284,13 +284,11 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         "mass" => Property::Mass(amount(args, keyword, |v| v > 0.0 && v <= 1_000_000.0, "above 0, at most 1000000")?),
         "bounce" => Property::Bounce(amount(args, keyword, |v| (0.0..=1.0).contains(&v), "from 0 to 1")?),
         "friction" => Property::Friction(amount(args, keyword, |v| (0.0..=2.0).contains(&v), "from 0 to 2")?),
-        "sound" | "emitter" => {
+        "sound" => {
             let [cue] = args else { return Err(wrong(keyword)) };
-            match keyword {
-                "sound" => Property::Sound(cue.to_string()),
-                _ => Property::Emitter(cue.to_string()),
-            }
+            Property::Sound(cue.to_string())
         }
+        "emitter" => Property::Emitter(Box::new(crate::audio::read_emitter(args)?)),
         "trigger" => {
             let [action, name @ ..] = args else { return Err(wrong(keyword)) };
             let action = Action::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(action));

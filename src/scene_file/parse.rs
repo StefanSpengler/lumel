@@ -185,6 +185,11 @@ impl Parser {
                 let value = crate::audio::read_cue(args)?;
                 self.scene_file.sounds.push(Placed { line, notes, value });
             }
+            "bus" => {
+                before_objects(&self.scene_file, "bus")?;
+                let value = crate::audio::read_bus(args)?;
+                self.scene_file.buses.push(Placed { line, notes, value });
+            }
             "music" => {
                 if !self.scene_file.objects.is_empty() {
                     return Err(bad("syntax", "music must come before the first object", "move it under the header"));

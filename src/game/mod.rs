@@ -87,7 +87,8 @@
 //! `schema.rs`, `script_tests.rs` (scripts in the running world),
 //! `outside.rs` (the game around the world as scripts see it: UI, sound,
 //! settings; their asks for the stepper), `script_asks.rs` (a script's asks
-//! and questions of it carried out; `script_api_tests.rs`), `tracks.rs`
+//! and questions of it carried out; `script_api_tests.rs`), `sound_commands.rs`
+//! (`play-sound`, `stop-sound`, `set bus`: the scripts' asks), `tracks.rs`
 //! (object and scene tracks), `scene_props.rs` (the scene's sun, ambient
 //! light, sky and fog as properties, their blends; `scene_props_tests.rs`),
 //! `player.rs` (the scene's `player-*` values handed to the player, `set
@@ -206,6 +207,7 @@ mod script_host;
 #[cfg(test)]
 mod script_tests;
 mod scripts;
+mod sound_commands;
 mod step;
 pub mod switch;
 #[cfg(test)]

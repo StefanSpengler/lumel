@@ -47,7 +47,8 @@
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
 //! fog properties; `player_value.rs` its `player-*` rows, `options_value.rs`
 //! the window's and the `key-*` rows, `sky_value.rs` the physical sky's), `scene_command.rs`
-//! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`), `motion.rs` (the motion check: jump, snap, inside,
+//! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`),
+//! `sound_command.rs` (`play-sound`, `stop-sound`, `set bus`, `add bus`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
 //! walk, the only one, `scene_file` re-exports it; Walker: the walking body, feel
@@ -83,6 +84,7 @@ mod scene_command;
 pub mod scene_value;
 pub mod script;
 pub mod sky_value;
+pub mod sound_command;
 pub mod walk;
 pub mod walk_body;
 pub mod walking;

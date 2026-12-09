@@ -195,7 +195,7 @@ fn the_check_names_unknown_settings_buses_keys_eases_and_ui_actions() {
     for (source, kind, words) in [
         ("print(get_setting(\"brightnes\"))", "unknown_property", "no setting called brightnes"),
         ("set_setting(\"text_size\", true)", "type", "text_size takes a number, not a bool"),
-        ("set_bus(\"musik\", \"volume\", 0.5)", "unknown_property", "no sound bus called musik (did you mean music?)"),
+        ("set_bus(\"mu sic\", \"volume\", 0.5)", "unknown_property", "'mu sic' is not a bus name"),
         ("set_bus(\"music\", \"volume\", 0.5, 1, \"bounce\")", "unknown_ease", "no ease called bounce"),
         ("print(get_sound(1, \"volme\"))", "unknown_property", "a sound has no property volme (did you mean volume?)"),
         ("print(get_track(\"t\", \"sped\"))", "unknown_property", "a track has no property sped (did you mean speed?)"),

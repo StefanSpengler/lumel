@@ -276,7 +276,7 @@ fn a_new_sound_reads_its_cues_own_bus_and_loop_and_the_view_keeps_the_newest() {
              local c = play_sound(\"theme\", {bus = \"effects\", loop = false})\n  print(get_sound(c, \"bus\"), get_sound(c, \"loop\"))\nend\n\
              function on_step() for i = 1, 300 do play_sound(\"coin\") end end\n";
     let mut game = world("sound-kinds", "", s);
-    let kinds = vec![(crate::audio::Bus::Effects, false), (crate::audio::Bus::Music, true)];
+    let kinds = vec![("effects".to_string(), false), ("music".to_string(), true)];
     let outside =
         Outside { known: true, cues: vec!["coin".into(), "theme".into()], cue_kinds: kinds, ..Outside::default() };
     game.set_outside(outside);

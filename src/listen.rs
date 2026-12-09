@@ -69,7 +69,7 @@ pub fn voices_json(sound: &GameSound) -> String {
         };
         let line = JsonLine::start()
             .str("cue", cue)
-            .str("bus", v.bus.name())
+            .str("bus", sound.bus_name(v.bus))
             .nums("gains", &[v.gains[0] as f64, v.gains[1] as f64])
             .bool("fading", v.fading);
         match v.position {

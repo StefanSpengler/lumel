@@ -31,6 +31,8 @@ pub struct Ui {
     pub files: Vec<String>,
     /// Every file's `sound` lines, with the file's place in `files`.
     pub sounds: Vec<(usize, crate::audio::CueLine)>,
+    /// Every file's `bus` lines, in order.
+    pub buses: Vec<crate::audio::BusLine>,
     /// Text laid out so far: a label lays out once per change, not per frame.
     pub blocks: super::text_adapter::Blocks,
     /// Every image of the files and every icon drawn, packed in one texture (`images.rs`).
@@ -83,8 +85,6 @@ pub struct Node {
     pub label: Option<String>,
     pub press: Vec<Action>,
     pub neighbours: [Option<usize>; 4],
-    pub press_sound: Option<String>,
-    pub focus_sound: Option<String>,
     /// Corners, borders, shadows, gradient, opacity, clip and image lines.
     pub look: Look,
     /// An image's picture in [`Ui::images`] (x, y, width, height), if its file reads.
@@ -174,6 +174,7 @@ impl Ui {
             let file = &*super::repeat::expand(&styled);
             let dir = super::dir(path).to_path_buf();
             ui.sounds.extend(file.sounds.iter().map(|c| (number, c.value.clone())));
+            ui.buses.extend(file.buses.iter().map(|b| b.value.clone()));
             let first_font = ui.fonts.len();
             for f in &file.fonts {
                 ui.fonts.push(Font::load(&f.value.name, dir.join(&f.value.path)));
@@ -254,8 +255,6 @@ impl Ui {
                         .filter_map(|p| if let Prop::Press(a) = &p.value { Some(a.clone()) } else { None })
                         .collect(),
                     neighbours: [None; 4],
-                    press_sound: e.get(|p| if let Prop::PressSound(c) = p { Some(c.clone()) } else { None }),
-                    focus_sound: e.get(|p| if let Prop::FocusSound(c) = p { Some(c.clone()) } else { None }),
                     picture: e
                         .get(|p| if let Prop::File(f) = p { Some(f.clone()) } else { None })
                         .filter(|f| !is_svg(f))
