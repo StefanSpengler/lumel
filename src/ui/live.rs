@@ -142,6 +142,23 @@ const STATEFUL: [&str; 38] = [
     "layout",
 ];
 
+/// Whether a script may set line `keyword` on an element (`set_ui`): the
+/// lines a state may hold, which change an element while it shows.
+pub fn settable(keyword: &str) -> bool {
+    STATEFUL.contains(&keyword)
+}
+
+/// The line `keyword ARGS` a script sets on an element, read as a .ui file's
+/// line is (`quoted`: a label's text).
+pub fn script_line(keyword: &str, args: &[String], quoted: Option<&str>) -> Result<Prop, String> {
+    if !settable(keyword) {
+        let hint = crate::script::did_you_mean(keyword, STATEFUL);
+        return Err(format!("a UI element has no line {keyword}{hint} that changes while it shows"));
+    }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    super::props::property(keyword, &words, quoted).map_err(|(_, what, fix)| format!("{what} ({fix})"))
+}
+
 /// How the dynamic lines are written, for error messages.
 pub(super) fn usage(keyword: &str) -> Option<&'static str> {
     Some(match keyword {
@@ -500,6 +517,16 @@ pub fn nodes(ui: &Ui, state: &UiState, values: &Values) -> Vec<Option<Arc<Node>>
 fn node_now(ui: &Ui, state: &UiState, i: usize, values: &Values) -> Option<Arc<Node>> {
     let node = &ui.nodes[i];
     let mut now = moves(node).then(|| shown(ui, state, i, values));
+    // Lines scripts set (`set_ui`), over the element's own and its states'.
+    if state.lines.iter().any(|l| l.0 == i) {
+        let mut set = now.map_or_else(|| node.clone(), |n| (*n).clone());
+        for (_, keyword, args, quoted) in state.lines.iter().filter(|l| l.0 == i) {
+            if let Ok(p) = script_line(keyword, args, quoted.as_deref()) {
+                apply(&mut set, &p, values);
+            }
+        }
+        now = Some(Arc::new(set));
+    }
     if node.edit.is_some() {
         // A field shows its value, or what is being typed into it.
         let mut field = now.map_or_else(|| node.clone(), |n| (*n).clone());

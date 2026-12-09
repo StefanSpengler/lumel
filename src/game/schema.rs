@@ -165,7 +165,8 @@ impl Schema for WorldSchema {
         Button::all().map(Button::name).filter(|n| !n.is_empty()).collect()
     }
     fn taken_values(&self) -> Vec<&str> {
-        crate::ui::VALUES.to_vec()
+        // The score is the world's own value that set_value writes (`script_host.rs`).
+        crate::ui::VALUES.into_iter().filter(|v| *v != "score").collect()
     }
     fn command(&self, line: &str) -> Result<(), (String, String)> {
         Command::parse_line(line).map(|_| ()).map_err(|(_, what, fix)| (what, fix))
@@ -178,6 +179,10 @@ impl Schema for WorldSchema {
     }
     fn buses(&self) -> Vec<&str> {
         crate::audio::Bus::ALL.iter().map(|b| b.name()).collect()
+    }
+    fn ui_property(&self, name: &str) -> bool {
+        crate::script::host::UI_PROPS.iter().any(|p| p.name == name)
+            || crate::ui::live::settable(&name.replace('_', "-"))
     }
     fn ui_action(&self, words: &str) -> Result<(), (String, String)> {
         let words: Vec<&str> = words.split_whitespace().collect();

@@ -294,6 +294,17 @@ impl Host for World<'_> {
         self.game.impulse(gid(id), Vec3::new(x, y, z))
     }
     fn set_value(&mut self, name: &str, value: &Value) -> Result<(), String> {
+        // The score is the world's own value ({score}, collectibles add to it): one place.
+        if name == "score" {
+            return match value {
+                Value::Num(n) if *n == n.trunc() && (0.0..=u32::MAX as f64).contains(n) => {
+                    self.game.score = *n as u32;
+                    Ok(())
+                }
+                Value::Num(n) => Err(format!("the score is a whole number from 0, not {n}")),
+                _ => Err(format!("the score is a whole number from 0, not a {}", value.ty().name())),
+            };
+        }
         self.game.set_value(name, value.clone())
     }
     fn value(&mut self, name: &str) -> Value {

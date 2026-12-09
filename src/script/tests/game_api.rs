@@ -9,32 +9,36 @@ use crate::script::{check, Script};
 
 #[test]
 fn each_builtin_asks_the_world_once_with_its_values() {
-    let log = run("play_sound(\"coin\")
-play_sound(\"boom\", vec(1, 2, 3))
-play_sound(\"hum\", self)
-stop_sound(\"hum\")
-set_music(\"boss\")
-print(music())
-set_volume(\"music\", 40, 2, \"out\")
-set_volume(\"ui\", 0)
-print(get_volume(\"master\"))
+    let log = run("local a = play_sound(\"coin\")
+local b = play_sound(\"boom\", {at = vec(1, 2, 3), bus = \"music\", loop = true, volume = 0.5, pitch = 2, fade = 1, start = 0.25})
+play_sound(\"hum\", {at = self})
+print(a, b, playing(b), playing(9))
+set_sound(b, \"volume\", 0.2, 2, \"out\")
+print(get_sound(b, \"volume\"))
+stop_sound(a)
+stop_sound(b, 1.5)
+print(sound_names())
+set_bus(\"music\", \"volume\", 0.4, 2, \"out\")
+set_bus(\"ui\", \"muted\", true)
+print(get_bus(\"music\", \"volume\"), bus_names())
 ui(\"text-size +25\")
-show(\"pause\")
-print(shown(\"pause\"))
-hide(\"pause\")
-toggle(\"map\")
-print(shown(\"pause\"), shown(\"map\"))
-focus(\"map/close\")
-print(focus())
+set_ui(\"pause\", \"shown\", true)
+print(get_ui(\"pause\", \"shown\"))
+set_ui(\"map/close\", \"focused\", true)
+set_ui(\"hud/score\", \"text\", \"hi\")
+set_ui(\"hud/score\", \"color\", vec(1, 0, 0))
+print(ui_names())
 start_timer(\"wave\", 30, true)
 start_timer(\"fuse\", 0.5)
-print(timer_left(\"fuse\"), timer_left(\"none\"))
+print(get_timer(\"fuse\", \"left\"), get_timer(\"none\", \"left\"))
+set_timer(\"wave\", \"every\", 10)
+print(timer_names())
 stop_timer(\"wave\")
 play_track(\"intro\")
+set_track(\"intro\", \"speed\", 2)
+print(get_track(\"intro\", \"speed\"))
 stop_track(\"intro\")
-print(track_playing(\"intro\"))
-set_score(7)
-print(score())
+print(track_names())
 keep(\"coins\")
 set_setting(\"invert_y\", true)
 print(get_setting(\"text_size\"), len(setting_names()))
@@ -42,32 +46,36 @@ bind(\"m\", \"toggle map\")
 unbind(\"m\")
 watch(\"w\")
 quit()");
-    let want = "> sound coin
-> sound boom at vec(1, 2, 3)
-> sound hum at vec(0, 0, 0)
-> stop-sound hum
-> music boss
-boss
-> volume music 40 2 out
-> volume ui 0 0 linear
-100
+    let want = "> sound 1 coin volume 1 pitch 1 fade 0 start 0
+> sound 2 boom at vec(1, 2, 3) bus music loop true volume 0.5 pitch 2 fade 1 start 0.25
+> sound 3 hum at vec(0, 0, 0) volume 1 pitch 1 fade 0 start 0
+1 2 true false
+> set sound 2 volume 0.2 2 out
+0.2
+> stop-sound 1 0
+> stop-sound 2 1.5
+[\"sound\"]
+> set bus music volume 0.4 2 out
+> set bus ui muted true 0 linear
+0.4 [\"bus\"]
 > ui text-size +25
-> ui show pause
+> set ui pause shown true 0 linear
 true
-> ui hide pause
-> ui toggle map
-false true
-> focus map/close
-nil
+> set ui map/close focused true 0 linear
+> set ui hud/score text hi 0 linear
+> set ui hud/score color vec(1, 0, 0) 0 linear
+[\"ui\"]
 > start-timer wave 30 repeat
 > start-timer fuse 0.5
 0.5 nil
+> set timer wave every 10 0 linear
+[\"timer\"]
 > stop-timer wave
 > play-track intro
+> set track intro speed 2 0 linear
+2
 > stop-track intro
-false
-> score 7
-7
+[\"track\"]
 > keep coins
 > setting invert_y true
 100 6
@@ -81,14 +89,17 @@ false
 #[test]
 fn a_scripts_own_names_win_over_the_newer_builtins() {
     // Written before these built-ins came: a local, a function and a parameter of their names.
-    let log = run("local score = 2
-function show(n) return n * 10 end
-function bump(focus) return focus + score end
-print(show(bump(1)))
-set_score(4)");
-    assert_eq!(log, "30\n> score 4", "the script's own show, and set_score still the built-in");
+    let log = run("local playing = 2
+function get_ui(n) return n * 10 end
+function bump(set_bus) return set_bus + playing end
+print(get_ui(bump(1)))
+set_ui(\"map\", \"shown\", true)");
+    assert_eq!(log, "30\n> set ui map shown true 0 linear", "the script's own get_ui, and set_ui still the built-in");
     // Elsewhere the built-in is as before; the first built-ins stay reserved.
-    assert_eq!(run("function f() return 1 end\nshow(\"map\")"), "> ui show map");
+    assert_eq!(
+        run("function f() return 1 end\nset_ui(\"map\", \"shown\", false)"),
+        "> set ui map shown false 0 linear"
+    );
     let problems = check("local print = 1\n", &crate::script::host::SCHEMA);
     assert!(problems.iter().any(|p| p.error && p.what == "print is a built-in name"), "{problems:?}");
 }
@@ -129,17 +140,32 @@ print(axis(names[2], names[1]))";
 fn every_wrong_value_names_the_builtin_and_what_it_takes() {
     for (source, words) in [
         ("function f(a) play_sound(a) end\nf(1)", "play_sound needs a text as value 1, got number"),
-        ("function f(a) play_sound(\"x\", a) end\nf(1)", "play_sound needs a vec or an object as value 2"),
-        ("function f(a) set_volume(\"music\", a) end\nf(101)", "set_volume takes 0 to 100 percent, got 101"),
-        ("function f(a) set_volume(\"music\", 50, a) end\nf(-1)", "set_volume takes 0 to 3600 seconds, got -1"),
-        ("function f(a) set_volume(\"music\", 50, 1, a) end\nf(1)", "set_volume needs a text as value 4"),
-        ("function f(a) show(a) end\nf(\"two words\")", "show needs a screen's name (one word)"),
-        ("function f(a) hide(a) end\nf(\"\")", "hide needs a screen's name"),
+        ("function f(a) play_sound(\"x\", a) end\nf(1)", "play_sound needs a map of options"),
+        (
+            "function f(a) play_sound(\"x\", {volme = a}) end\nf(1)",
+            "play_sound has no option volme (did you mean volume?)",
+        ),
+        ("function f(a) play_sound(\"x\", {volume = a}) end\nf(5)", "play_sound's volume takes a number from 0 to 4"),
+        ("function f(a) play_sound(\"x\", {at = a}) end\nf(1)", "play_sound's at takes a vec or an object"),
+        ("function f(a) print(get_sound(a, \"volume\")) end\nf(\"coin\")", "get_sound needs a sound's handle"),
+        ("function f(a) set_sound(1, \"cue\", a) end\nf(\"x\")", "set_sound: a sound's cue is read-only"),
+        (
+            "function f(a) stop_sound(a) end\nf(\"coin\")",
+            "stop_sound needs a sound's handle (play_sound gives it) as value 1, got text",
+        ),
+        ("function f(a) set_bus(\"music\", \"volume\", a) end\nf(true)", "set_bus needs a number (volume) as value 3"),
+        ("function f(a) set_bus(\"music\", \"volume\", 0.5, a) end\nf(-1)", "set_bus takes 0 to 3600 seconds, got -1"),
+        ("function f(a) set_bus(\"music\", \"volume\", 0.5, 1, a) end\nf(1)", "set_bus needs a text as value 5"),
+        ("function f(a) set_bus(\"music\", \"muted\", true, a) end\nf(1)", "muted changes at once, it doesn't blend"),
+        ("function f(a) set_ui(a, \"shown\", true) end\nf(1)", "set_ui needs a text as value 1, got number"),
+        ("function f(a) set_ui(\"m\", \"color\", vec(1, 1, 1), a) end\nf(1)", "UI lines change at once"),
+        (
+            "function f(a) print(get_timer(\"t\", a)) end\nf(\"lfet\")",
+            "a timer has no property lfet (did you mean left?) (its properties: left, running, every, repeat)",
+        ),
         ("function f(a) start_timer(\"t\", a) end\nf(0)", "start_timer takes more than 0 and at most 3600 seconds"),
         ("function f(a) start_timer(\"t\", a) end\nf(4000)", "at most 3600 seconds, got 4000"),
         ("function f(a) start_timer(\"t\", 1, a) end\nf(1)", "start_timer needs a bool (repeat) as value 3"),
-        ("function f(a) set_score(a) end\nf(1.5)", "set_score needs a whole number from 0, got 1.5"),
-        ("function f(a) set_score(a) end\nf(-2)", "set_score needs a whole number from 0, got -2"),
         ("function f(a) set_setting(a, 1) end\nf(\"brightness\")", "there is no setting called brightness"),
         ("function f(a) print(get_setting(a)) end\nf(\"brightness\")", "there is no setting called brightness"),
         ("function f(a) bind(\"e\", a) end\nf(\" \")", "bind needs an action"),
@@ -149,7 +175,7 @@ fn every_wrong_value_names_the_builtin_and_what_it_takes() {
         ("function f(a) print(random_range(a, 1)) end\nf(2)", "random_range needs FROM <= TO, got 2 and 1"),
         ("function f(a) print(pick(a)) end\nf([])", "pick got an empty list"),
         ("function f(a) shuffle(a) end\nf(\"abc\")", "shuffle needs a list as value 1, got text"),
-        ("function f(a) print(timer_left(a)) end\nf(nil)", "timer_left needs a text as value 1, got nil"),
+        ("function f(a) print(get_timer(a, \"left\")) end\nf(nil)", "get_timer needs a text as value 1, got nil"),
         ("function f(a) draw_line(a, vec(0, 0, 0)) end\nf(1)", "draw_line needs a vec as value 1, got number"),
         (
             "function f(a) draw_line(vec(0, 0, 0), vec(1, 0, 0), a) end\nf(vec(2, 0, 0))",
@@ -169,8 +195,11 @@ fn the_check_names_unknown_settings_buses_keys_eases_and_ui_actions() {
     for (source, kind, words) in [
         ("print(get_setting(\"brightnes\"))", "unknown_property", "no setting called brightnes"),
         ("set_setting(\"text_size\", true)", "type", "text_size takes a number, not a bool"),
-        ("set_volume(\"musik\", 50)", "unknown_property", "no sound bus called musik (did you mean music?)"),
-        ("set_volume(\"music\", 50, 1, \"bounce\")", "unknown_ease", "no ease called bounce"),
+        ("set_bus(\"musik\", \"volume\", 0.5)", "unknown_property", "no sound bus called musik (did you mean music?)"),
+        ("set_bus(\"music\", \"volume\", 0.5, 1, \"bounce\")", "unknown_ease", "no ease called bounce"),
+        ("print(get_sound(1, \"volme\"))", "unknown_property", "a sound has no property volme (did you mean volume?)"),
+        ("print(get_track(\"t\", \"sped\"))", "unknown_property", "a track has no property sped (did you mean speed?)"),
+        ("set_ui(\"m\", \"colour\", 1)", "unknown_property", "a UI element has no property colour"),
         ("print(released(\"dance\"))", "unknown_input", "no key or button called dance"),
         ("print(axis(\"a\", \"rite\"))", "unknown_input", "no key or button called rite"),
         ("watch(\"spacebar\")", "unknown_input", "no key or button called spacebar"),

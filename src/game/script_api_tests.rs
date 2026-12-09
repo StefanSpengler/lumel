@@ -1,10 +1,11 @@
 //! The script API for the game around the world in the real game: timers
-//! and their command, tracks and `track_finished`, `scene_finished`, the
-//! score and the UI's own values, kept values, keys (names worked out while
+//! and tracks as tables (`get_timer`, `set_track`) and their commands,
+//! `track_finished`, `scene_finished`, the score and the UI's own values,
+//! kept values, keys (names worked out while
 //! running, `released`, `watch`, bindings made while running), and what
 //! scripts see of and ask of the stepper (`outside.rs`).
 
-use super::outside::{Ask, Outside};
+use super::outside::{Ask, Outside, UiInfo};
 use super::*;
 use crate::control::bind::{BindInput, Button};
 use crate::control::command::Command;
@@ -43,18 +44,40 @@ fn run(game: &mut Game, p: &mut Player, input: &Input, n: usize) -> Vec<String> 
 #[test]
 fn timers_start_stop_and_say_how_long_is_left_from_scripts_and_commands() {
     let s = "function on_start()\n  start_timer(\"once\", 0.05)\n  start_timer(\"every\", 0.05, true)\n\
-             print(timer_left(\"once\"), timer_left(\"never\"))\nend\n\
+             print(get_timer(\"once\", \"left\"), get_timer(\"once\", \"running\"), get_timer(\"every\", \"repeat\"))\n\
+             print(timer_names())\nend\n\
              function on_timer(name)\n  print(name .. \" at \" .. str(step()))\n\
-               if name == \"every\" and step() > 10 then stop_timer(\"every\") print(timer_left(\"every\")) end\nend\n";
+               if name == \"every\" and step() > 10 then stop_timer(\"every\") print(get_timer(\"every\", \"left\")) end\nend\n";
     let mut game = world("timers", "", s);
     let mut p = player();
     let lines = run(&mut game, &mut p, &Input::default(), 20);
-    assert_eq!(lines, ["0.05 nil", "once at 4", "every at 4", "every at 7", "every at 10", "every at 13", "nil"]);
+    let fired = ["once at 4", "every at 4", "every at 7", "every at 10", "every at 13", "nil"];
+    assert_eq!(lines[..2], ["0.05 true true", "[\"once\", \"every\"]"]);
+    assert_eq!(lines[2..], fired);
     // The command does the same, and one so called (the scene's too) starts again.
     game.run(&Command::parse_line("start-timer once 0.1").unwrap()).unwrap();
     assert_eq!(game.timer_left("once"), Some(0.1));
     let lines = run(&mut game, &mut p, &Input::default(), 6);
     assert_eq!(lines, ["once at 26"]);
+}
+
+#[test]
+fn set_timer_moves_when_it_fires_how_often_and_whether_again() {
+    let s = "function on_start()\n  start_timer(\"t\", 10)\n  set_timer(\"t\", \"left\", 0.05)\n\
+             set_timer(\"t\", \"every\", 0.1)\n  set_timer(\"t\", \"repeat\", true)\nend\n\
+             function on_timer(name) print(name .. \" at \" .. str(step()))\n\
+               if step() > 6 then set_timer(name, \"left\", nil) print(get_timer(name, \"running\")) end\nend\n";
+    let mut game = world("set-timer", "", s);
+    let mut p = player();
+    assert_eq!(run(&mut game, &mut p, &Input::default(), 20), ["t at 4", "t at 10", "false"]);
+    // Wrong names say which exist; a property not a timer's says the timer's.
+    // (Through a variable: the check stops a written-out wrong property before the script runs.)
+    let s = "local p = \"lfet\"\nfunction on_start() start_timer(\"t\", 1) print(get_timer(\"t\", p)) end\n\
+             function on_step() set_timer(\"nope\", \"left\", 1) end\n";
+    let mut game = world("set-timer-wrong", "", s);
+    let out = run(&mut game, &mut p, &Input::default(), 1);
+    assert!(out[0].contains("a timer has no property lfet (did you mean left?)"), "{out:?}");
+    assert!(out[1].contains("there is no timer called nope (start_timer makes one)"), "{out:?}");
 }
 
 #[test]
@@ -75,12 +98,23 @@ fn stopped_and_fired_timers_free_their_place_for_new_names() {
 #[test]
 fn tracks_play_stop_say_when_they_play_and_when_they_end() {
     let lines = "track up\n  moves lift\n  key 0 at 0 1 0\n  key 0.1 at 0 3 0\nobject lift\n  shape box\n";
-    let s = "function on_start() play_track(\"up\") print(track_playing(\"up\")) end\n\
-             function on_track_finished(track) print(\"done \" .. track .. \" \" .. str(track_playing(track))) end\n";
+    let s = "function on_start() play_track(\"up\") print(get_track(\"up\", \"playing\"), track_names()) end\n\
+             function on_track_finished(track)\n\
+               print(\"done \" .. track .. \" \" .. str(get_track(track, \"playing\")) .. \" \" .. str(get_track(track, \"time\")))\nend\n";
     let mut game = world("tracks", lines, s);
     let mut p = player();
     let out = run(&mut game, &mut p, &Input::default(), 10);
-    assert_eq!(out, ["true", "done up false"]);
+    assert_eq!(out, ["true [\"up\"]", "done up false 0.1"]);
+    // Time and speed: half speed, then moved to its middle; stopped, it stays there.
+    let s = "function on_start() play_track(\"up\") set_track(\"up\", \"speed\", 0.5) end\n\
+             function on_step()\n  if step() == 3 then print(get_track(\"up\", \"time\")) set_track(\"up\", \"time\", 0.05) end\n\
+               if step() == 4 then stop_track(\"up\") print(get_track(\"up\", \"time\"), get_track(\"up\", \"length\")) end\nend\n";
+    let mut game = world("tracks-time", lines, s);
+    let out = run(&mut game, &mut p, &Input::default(), 6);
+    // Two steps in at half speed: 1/60 of a second; one step after the move, 0.05 + 0.5/60.
+    assert_eq!(out, ["0.016667", "0.058333 0.1"]);
+    let lift = game.find("lift").unwrap();
+    assert!((game.get(lift).unwrap().at.y - 2.1666667).abs() < 1e-4, "{:?}", game.get(lift).unwrap().at);
     let mut game = world("tracks-missing", lines, "function on_start() play_track(\"down\") end\n");
     let out = run(&mut game, &mut p, &Input::default(), 2);
     assert!(out.iter().any(|l| l.contains("there is no track called 'down'")), "{out:?}");
@@ -106,11 +140,13 @@ fn new_engine_events_go_out_only_while_a_script_hears_them() {
 #[test]
 fn the_score_and_the_uis_own_values_read_and_kept_values_carry() {
     let s =
-        "function on_start()\n  set_score(5)\n  print(score(), value(\"score\"), value(\"time\"), value(\"nope\"))\n\
-             keep(\"coins\")\nend\n";
+        "function on_start()\n  set_value(\"score\", 5)\n  print(value(\"score\"), value(\"time\"), value(\"nope\"))\n\
+             keep(\"coins\")\n  set_value(\"score\", 1.5)\nend\n";
     let mut game = world("score", "", s);
     let mut p = player();
-    assert_eq!(run(&mut game, &mut p, &Input::default(), 1), ["5 5 0.016666666666666666 nil"]);
+    let out = run(&mut game, &mut p, &Input::default(), 1);
+    assert_eq!(out[0], "5 0.016666666666666666 nil");
+    assert!(out[1].contains("the score is a whole number from 0"), "{out:?}");
     assert_eq!(game.score(), 5);
     assert!(game.run.kept.contains("coins"));
 }
@@ -182,15 +218,30 @@ fn marks_last_the_step_they_were_drawn_in_and_have_a_cap() {
 
 #[test]
 fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
-    let s = "function on_start()\n  show(\"map\")\n  print(shown(\"map\"), shown(\"hud\"))\n\
+    let s = "function on_start()\n  set_ui(\"map\", \"shown\", true)\n  print(get_ui(\"map\", \"shown\"), get_ui(\"hud\", \"shown\"))\n\
              set_setting(\"text_size\", 150)\n  ui(\"text-size +25\")\n  print(get_setting(\"text_size\"))\n\
              set_setting(\"cursor\", \"locked\")\n  print(get_setting(\"cursor\"))\n\
-             set_volume(\"music\", 30, 1)\n  print(get_volume(\"music\"))\n  play_sound(\"coin\", vec(1, 2, 3))\n\
-             set_music(\"theme\")\n  print(music())\n  quit()\nend\n";
+             set_bus(\"music\", \"volume\", 0.3, 1)\n  set_bus(\"ui\", \"muted\", true)\n\
+             print(get_bus(\"music\", \"volume\"), get_bus(\"ui\", \"muted\"), get_bus(\"music\", \"sounds\"))\n\
+             local h = play_sound(\"coin\", {at = vec(1, 2, 3), volume = 0.5, bus = \"music\", loop = true, fade = 1})\n\
+             print(h, get_sound(h, \"volume\"), get_sound(h, \"cue\"), get_sound(h, \"bus\"), get_sound(h, \"loop\"), playing(h))\n\
+             set_sound(h, \"volume\", 1, 0.5, \"out\")\n  set_sound(h, \"at\", vec(0, 0, 0))\n\
+             print(get_sound(h, \"volume\"), get_sound(h, \"at\"), get_bus(\"music\", \"sounds\"))\n\
+             stop_sound(h)\n  print(playing(h), get_bus(\"music\", \"sounds\"))\n\
+             set_ui(\"hud/score\", \"text\", \"hi there\")\n  set_ui(\"hud/score\", \"color\", vec(1, 0, 0))\n\
+             print(get_ui(\"hud/score\", \"text\"), get_ui(\"hud/score\", \"color\"), get_ui(\"hud/coins\", \"text\"))\n\
+             set_ui(\"hud/name\", \"value\", \"ada\")\n  print(value(\"player_name\"), get_ui(\"hud/name\", \"value\"))\n\
+             print(ui_names(), sound_names(), bus_names())\n  quit()\nend\n";
     let mut game = world("outside", "", s);
+    let ui = UiInfo {
+        paths: ["hud", "map", "hud/score", "hud/coins", "hud/name"].map(String::from).to_vec(),
+        screens: vec!["hud".into(), "map".into()],
+        labels: vec![("hud/coins".into(), "coins".into())],
+        fields: vec![("hud/name".into(), "player_name".into())],
+    };
     let outside = Outside {
         known: true,
-        screens: vec!["hud".into(), "map".into()],
+        ui: std::rc::Rc::new(ui),
         shown: vec!["hud".into()],
         cues: vec!["coin".into(), "theme".into()],
         ..Outside::default()
@@ -200,20 +251,64 @@ fn scripts_see_the_outside_ask_it_and_read_back_what_they_set() {
     let mut settings = RenderSettings::default();
     let out: Vec<String> = advance(&mut p, &mut game, &Input::default(), &mut settings)
         .into_iter()
-        .filter_map(|e| if let Event::Log(l) = e { Some(l) } else { None })
+        .filter_map(|e| match e {
+            Event::Log(l) => Some(l),
+            Event::ScriptError(e) => Some(format!("error: {e}")),
+            _ => None,
+        })
         .collect();
-    assert_eq!(out, ["true true", "175", "locked", "30", "theme"]);
+    let names = "[\"hud\", \"map\", \"hud/score\", \"hud/coins\", \"hud/name\"] [\"coin\", \"theme\"] \
+                 [\"master\", \"music\", \"effects\", \"ui\"]";
+    let want = [
+        "true true",
+        "175",
+        "locked",
+        "0.3 true []",
+        "1 0.5 coin music true true",
+        "1 vec(0, 0, 0) [1]",
+        "false []",
+        "hi there [1, 0, 0] coins",
+        "ada ada",
+        names,
+    ];
+    assert_eq!(out, want);
     assert_eq!(game.cursor(), crate::control::bind::Cursor::Locked, "the cursor is the game's own");
     let asks: Vec<String> = game.take_asks().iter().map(|a| format!("{a:?}")).collect();
-    assert_eq!(asks.len(), 7, "{asks:?}");
-    assert!(asks[0].starts_with("Ui(Show(\"map\"))") && asks[6] == "Quit", "{asks:?}");
-    // Checked against what the stepper said exists.
-    let s = "function on_start() show(\"mpa\") end\nfunction on_step() play_sound(\"nope\") end\n";
+    assert_eq!(asks.len(), 12, "{asks:?}");
+    assert!(asks[0].starts_with("Ui(Show(\"map\"))") && asks[11] == "Quit", "{asks:?}");
+    assert!(asks.iter().any(|a| a.starts_with("UiLine { path: \"hud/score\", keyword: \"color\"")), "{asks:?}");
+    // Checked against what the stepper said exists, naming what does.
+    // (Names through variables: the check stops written-out wrong ones before the script runs.)
+    let s = "local w = [\"musik\", \"volme\", \"colour\", \"bounce\"]\n\
+             function on_start() set_ui(\"mpa\", \"shown\", true) end\nlocal n = 0\n\
+             function on_step()\n  n = n + 1\n  if n == 1 then play_sound(\"coni\") end\n\
+               if n == 2 then set_bus(w[1], \"volume\", 1) end\n  if n == 3 then get_sound(1, w[2]) end\n\
+               if n == 4 then set_sound(1, \"cue\", \"x\") end\n  if n == 5 then set_bus(\"music\", \"muted\", true, 1) end\n\
+               if n == 6 then set_ui(\"map\", w[3], vec(1, 1, 1)) end\n\
+               if n == 7 then set_ui(\"map\", \"color\", vec(1, 1, 1), 0, w[4]) end\nend\n";
     let mut game = world("outside-wrong", "", s);
-    game.set_outside(Outside { known: true, screens: vec!["map".into()], ..Outside::default() });
-    let out = run(&mut game, &mut p, &Input::default(), 1);
-    assert!(out[0].contains("the UI has no screen 'mpa' (screens: map)"), "{out:?}");
-    assert!(out[1].contains("there is no sound cue called nope (the scene and its UI declare none)"), "{out:?}");
+    let ui = UiInfo { paths: vec!["map".into()], screens: vec!["map".into()], ..UiInfo::default() };
+    let cues = vec!["coin".into()];
+    let outside = Outside { known: true, ui: std::rc::Rc::new(ui), cues, ..Outside::default() };
+    let mut out = Vec::new();
+    for _ in 0..7 {
+        game.set_outside(outside.clone());
+        out.extend(run(&mut game, &mut p, &Input::default(), 1));
+    }
+    let want = [
+        "the UI has no screen 'mpa' (did you mean map?) (screens: map)",
+        "there is no sound cue called coni (did you mean coin?) (cues: coin)",
+        "there is no sound bus called musik (did you mean music?) (buses: master, music, effects, ui)",
+        "a sound has no property volme (did you mean volume?) (its properties: volume, at, cue, bus, loop, pitch)",
+        "a sound's cue is read-only",
+        "muted changes at once, it doesn't blend over seconds (only volume does)",
+        "colour",
+        "bounce",
+    ];
+    assert_eq!(out.len(), want.len(), "{out:?}");
+    for (line, want) in out.iter().zip(want) {
+        assert!(line.contains(want), "{line} lacks {want}");
+    }
     // The mouse: nil until the stepper says where it is; asking makes the window send it.
     let s = "function on_step() local r = mouse_ray() print(mouse(), r and r.dir) end\n";
     let mut game = world("mouse", "", s);

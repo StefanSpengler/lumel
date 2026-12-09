@@ -1,107 +1,187 @@
-//! The built-ins for the game around the world: sound and music, the UI's
-//! screens and focus, timers, tracks, the score, values that carry over,
-//! player settings and quitting. Each asks the [`Host`](super::host::Host)
-//! with one [`Ask`] or [`Query`], and each mirrors a command word or a UI
-//! action that does the same (`play_track` is `play-track`, `start_timer`
-//! is `start-timer`, `show("pause")` is the UI action `show pause`), so a
-//! script, a UI button and a `bind` line share one path. [`GAME`] is their
-//! table (after `routes::ROUTES` in `builtins::all`), [`HELP`] their help.
-//!
-//! The shape every table follows: `get_T(WHICH, PROPERTY)`,
-//! `set_T(WHICH, PROPERTY, VALUE[, SECONDS[, EASE]])`, `T_names()`; which
-//! thing first, then the property, the value, the seconds (0 to
-//! `builtins::MAX_SECONDS`) and the ease (one list: linear, in, out, in-out).
+//! The built-ins for the game around the world. Every kind of thing in it is a
+//! [`Table`] with one shape: `get_T(WHICH, PROPERTY)`, `set_T(WHICH,
+//! PROPERTY, VALUE[, SECONDS[, EASE]])` and `T_names()` for sounds (WHICH:
+//! a handle from `play_sound`), buses, UI elements (WHICH: a path), timers
+//! and tracks. Which thing first, then the property, the value, the seconds
+//! (0 to `builtins::MAX_SECONDS`; only properties that blend take more than
+//! 0) and the ease (one list: linear, in, out, in-out). The verbs that start
+//! and stop things are the command words that do the same (`play_track` is
+//! `play-track`, `start_timer` is `start-timer`); `ui(ACTION)` runs any UI
+//! action. Each built-in asks the [`Host`](super::host::Host) with one
+//! [`Ask`] or [`Query`]. [`GAME`] is their table (after `routes::ROUTES` in
+//! `builtins::all`), [`HELP`] their help.
 
 use super::builtins::{num, seconds_ease, text, wrong, Builtin, Ctx};
-use super::host::{Ask, Query, Type};
-use super::value::Value;
+use super::host::{Ask, Query, SoundOptions, Table, Type};
+use super::types::did_you_mean;
+use super::value::{Key, Value};
 use crate::help::{line, Section};
 
 fn ask(c: &mut Ctx, ask: Ask) -> Result<Value, String> {
     c.host.act(ask).map(|_| Value::Nil)
 }
 
-/// The UI action `verb SCREEN` (`show`, `hide`, `toggle`).
-fn screen(c: &mut Ctx, a: &[Value], verb: &str) -> Result<Value, String> {
-    let name = text(a, 0, verb)?;
-    if name.trim().is_empty() || name.contains(char::is_whitespace) {
-        return Err(format!("{verb} needs a screen's name (one word), got \"{name}\""));
+/// The WHICH argument of `table`'s built-in `f`: a sound's handle, else a name.
+fn which<'v>(a: &'v [Value], table: Table, f: &str) -> Result<&'v Value, String> {
+    match (table, a.first()) {
+        (Table::Sound, Some(v @ Value::Num(_))) => Ok(v),
+        (Table::Sound, other) => {
+            Err(wrong(f, 0, "a sound's handle (play_sound gives it)", other.unwrap_or(&Value::Nil)))
+        }
+        (_, Some(v @ Value::Str(_))) => Ok(v),
+        (_, other) => Err(wrong(f, 0, "a text", other.unwrap_or(&Value::Nil))),
     }
-    ask(c, Ask::Ui(&format!("{verb} {name}")))
 }
 
-/// A whole number of points from 0 up.
-fn points(a: &[Value], f: &str) -> Result<f64, String> {
-    let n = num(a, 0, f)?;
-    if n != n.trunc() || !(0.0..=4_294_967_295.0).contains(&n) {
-        return Err(format!("{f} needs a whole number from 0, got {n}"));
+/// Property `name` of `table` checked for `f` (the UI's lines are the host's to check).
+fn prop(table: Table, name: &str, f: &str) -> Result<Option<&'static super::host::TableProp>, String> {
+    match table.prop(name) {
+        Some(p) => Ok(Some(p)),
+        None if table == Table::Ui => Ok(None),
+        None => {
+            let names: Vec<&str> = table.props().iter().map(|p| p.name).collect();
+            let hint = did_you_mean(name, names.iter().copied());
+            Err(format!("{f}: a {} has no property {name}{hint} (its properties: {})", table.noun(), names.join(", ")))
+        }
     }
-    Ok(n)
 }
 
-use Type::{Any, Bool, List as L, Nil, Number as N, Text as T};
+fn get(c: &mut Ctx, a: &[Value], table: Table, f: &str) -> Result<Value, String> {
+    let which = which(a, table, f)?;
+    let name = text(a, 1, f)?;
+    prop(table, name, f)?;
+    c.host.query(Query::Get { table, which, prop: name })
+}
+
+fn set(c: &mut Ctx, a: &[Value], table: Table, f: &str) -> Result<Value, String> {
+    let which = which(a, table, f)?;
+    let name = text(a, 1, f)?;
+    let value = a.get(2).unwrap_or(&Value::Nil);
+    let (seconds, ease) = seconds_ease(a, 3, f)?;
+    if let Some(p) = prop(table, name, f)? {
+        if !p.set {
+            return Err(format!("{f}: a {}'s {name} is read-only", table.noun()));
+        }
+        if seconds > 0.0 && !p.blends {
+            let blends: Vec<&str> = table.props().iter().filter(|p| p.blends).map(|p| p.name).collect();
+            let which =
+                if blends.is_empty() { "none do".to_string() } else { format!("only {} does", blends.join(", ")) };
+            return Err(format!("{f}: {name} changes at once, it doesn't blend over seconds ({which})"));
+        }
+        let fits = match p.ty {
+            Type::Number => matches!(value, Value::Num(_)),
+            Type::Bool => matches!(value, Value::Bool(_)),
+            Type::Text => matches!(value, Value::Str(_)),
+            _ => true,
+        };
+        if !fits {
+            return Err(wrong(f, 2, &format!("a {} ({name})", p.ty.name()), value));
+        }
+    } else if seconds > 0.0 {
+        return Err(format!("{f}: UI lines change at once; an element's transition line blends them"));
+    }
+    ask(c, Ask::Set { table, which, prop: name, value, seconds, ease: &ease })
+}
+
+fn names(c: &mut Ctx, table: Table) -> Result<Value, String> {
+    c.host.query(Query::Names(table))
+}
+
+/// `play_sound`'s OPTIONS map.
+fn options(c: &mut Ctx, a: &[Value], f: &str) -> Result<SoundOptions, String> {
+    let mut o = SoundOptions::default();
+    let map = match a.get(1) {
+        None | Some(Value::Nil) => return Ok(o),
+        Some(Value::Map(m)) => m,
+        Some(other) => return Err(wrong(f, 1, "a map of options ({at = self, loop = true})", other)),
+    };
+    let keys = ["at", "bus", "loop", "volume", "pitch", "fade", "start"];
+    for (key, v) in map.0.borrow().entries.iter() {
+        let Key::Str(k) = key else { return Err(format!("{f}'s options are named ({})", keys.join(", "))) };
+        let number = |lo: f64, hi: f64| match v {
+            Value::Num(n) if (lo..=hi).contains(n) => Ok(*n),
+            _ => Err(format!("{f}'s {k} takes a number from {lo} to {hi}")),
+        };
+        match &**k {
+            "at" => {
+                o.at = match v {
+                    Value::Vec(p) => Some(*p),
+                    Value::Obj(id) => match c.host.get(*id, "at")? {
+                        Value::Vec(p) => Some(p),
+                        _ => None,
+                    },
+                    _ => return Err(format!("{f}'s at takes a vec or an object")),
+                }
+            }
+            "loop" => match v {
+                Value::Bool(b) => o.looping = Some(*b),
+                _ => return Err(format!("{f}'s loop takes true or false")),
+            },
+            "volume" => o.volume = number(0.0, 4.0)?,
+            "pitch" => o.pitch = number(0.01, 16.0)?,
+            "fade" => o.fade = number(0.0, super::builtins::MAX_SECONDS)?,
+            "start" => o.start = number(0.0, super::builtins::MAX_SECONDS)?,
+            "bus" => match v {
+                Value::Str(b) => o.bus = Some(b.clone()),
+                _ => return Err(format!("{f}'s bus takes a bus's name")),
+            },
+            other => {
+                let hint = did_you_mean(other, keys);
+                return Err(format!("{f} has no option {other}{hint} (options: {})", keys.join(", ")));
+            }
+        }
+    }
+    Ok(o)
+}
+
+use Type::{Any, Bool, List as L, Nil, Number as N};
 
 /// The game's built-ins, in help order.
-pub const GAME: [Builtin; 25] = [
+pub const GAME: [Builtin; 28] = [
     Builtin {
         name: "play_sound",
-        params: "sa?",
-        ret: Nil,
+        params: "sm?",
+        ret: N,
         run: |c, a| {
-            let at = match a.get(1) {
-                None | Some(Value::Nil) => None,
-                Some(Value::Vec(v)) => Some(*v),
-                Some(Value::Obj(o)) => match c.host.get(*o, "at")? {
-                    Value::Vec(v) => Some(v),
-                    _ => None,
-                },
-                Some(other) => return Err(wrong("play_sound", 1, "a vec or an object", other)),
-            };
-            ask(c, Ask::Sound { cue: text(a, 0, "play_sound")?, at })
+            let f = "play_sound";
+            let cue = text(a, 0, f)?;
+            let options = options(c, a, f)?;
+            let handle = c.host.query(Query::NewSound)?;
+            let Value::Num(h) = handle else { return Err("the game gave no sound handle".into()) };
+            c.host.act(Ask::Sound { handle: h, cue, options })?;
+            Ok(handle)
         },
     },
     Builtin {
         name: "stop_sound",
-        params: "s",
-        ret: Nil,
-        run: |c, a| ask(c, Ask::StopSound(text(a, 0, "stop_sound")?)),
-    },
-    Builtin { name: "set_music", params: "s", ret: Nil, run: |c, a| ask(c, Ask::Music(text(a, 0, "set_music")?)) },
-    Builtin { name: "music", params: "", ret: T, run: |c, _| c.host.query(Query::Music) },
-    Builtin {
-        name: "get_volume",
-        params: "s",
-        ret: N,
-        run: |c, a| c.host.query(Query::Volume(text(a, 0, "get_volume")?)),
-    },
-    Builtin {
-        name: "set_volume",
-        params: "snn?s?",
+        params: "nn?",
         ret: Nil,
         run: |c, a| {
-            let f = "set_volume";
-            let percent = num(a, 1, f)?;
-            if !(0.0..=100.0).contains(&percent) {
-                return Err(format!("set_volume takes 0 to 100 percent, got {percent}"));
-            }
-            let (seconds, ease) = seconds_ease(a, 2, f)?;
-            ask(c, Ask::Volume { bus: text(a, 0, f)?, percent, seconds, ease: &ease })
+            let f = "stop_sound";
+            let Value::Num(handle) = which(a, Table::Sound, f)? else { unreachable!("a handle is a number") };
+            let (seconds, _) = seconds_ease(a, 1, f)?;
+            ask(c, Ask::StopSound { handle: *handle, seconds })
         },
     },
-    Builtin { name: "ui", params: "s", ret: Nil, run: |c, a| ask(c, Ask::Ui(text(a, 0, "ui")?)) },
-    Builtin { name: "show", params: "s", ret: Nil, run: |c, a| screen(c, a, "show") },
-    Builtin { name: "hide", params: "s", ret: Nil, run: |c, a| screen(c, a, "hide") },
-    Builtin { name: "toggle", params: "s", ret: Nil, run: |c, a| screen(c, a, "toggle") },
-    Builtin { name: "shown", params: "s", ret: Bool, run: |c, a| c.host.query(Query::Shown(text(a, 0, "shown")?)) },
     Builtin {
-        name: "focus",
-        params: "s?",
-        ret: Any,
-        run: |c, a| match a.is_empty() {
-            true => c.host.query(Query::Focus),
-            false => ask(c, Ask::Focus(text(a, 0, "focus")?)),
+        name: "playing",
+        params: "n",
+        ret: Bool,
+        run: |c, a| {
+            let Value::Num(handle) = which(a, Table::Sound, "playing")? else { unreachable!("a handle is a number") };
+            c.host.query(Query::Playing(*handle))
         },
     },
+    Builtin { name: "get_sound", params: "ns", ret: Any, run: |c, a| get(c, a, Table::Sound, "get_sound") },
+    Builtin { name: "set_sound", params: "nsan?s?", ret: Nil, run: |c, a| set(c, a, Table::Sound, "set_sound") },
+    Builtin { name: "sound_names", params: "", ret: L, run: |c, _| names(c, Table::Sound) },
+    Builtin { name: "get_bus", params: "ss", ret: Any, run: |c, a| get(c, a, Table::Bus, "get_bus") },
+    Builtin { name: "set_bus", params: "ssan?s?", ret: Nil, run: |c, a| set(c, a, Table::Bus, "set_bus") },
+    Builtin { name: "bus_names", params: "", ret: L, run: |c, _| names(c, Table::Bus) },
+    Builtin { name: "get_ui", params: "ss", ret: Any, run: |c, a| get(c, a, Table::Ui, "get_ui") },
+    Builtin { name: "set_ui", params: "ssan?s?", ret: Nil, run: |c, a| set(c, a, Table::Ui, "set_ui") },
+    Builtin { name: "ui_names", params: "", ret: L, run: |c, _| names(c, Table::Ui) },
+    Builtin { name: "ui", params: "s", ret: Nil, run: |c, a| ask(c, Ask::Ui(text(a, 0, "ui")?)) },
     Builtin {
         name: "start_timer",
         params: "sna?",
@@ -126,12 +206,9 @@ pub const GAME: [Builtin; 25] = [
         ret: Nil,
         run: |c, a| ask(c, Ask::StopTimer(text(a, 0, "stop_timer")?)),
     },
-    Builtin {
-        name: "timer_left",
-        params: "s",
-        ret: Any,
-        run: |c, a| c.host.query(Query::TimerLeft(text(a, 0, "timer_left")?)),
-    },
+    Builtin { name: "get_timer", params: "ss", ret: Any, run: |c, a| get(c, a, Table::Timer, "get_timer") },
+    Builtin { name: "set_timer", params: "ssan?s?", ret: Nil, run: |c, a| set(c, a, Table::Timer, "set_timer") },
+    Builtin { name: "timer_names", params: "", ret: L, run: |c, _| names(c, Table::Timer) },
     Builtin {
         name: "play_track",
         params: "s",
@@ -144,14 +221,9 @@ pub const GAME: [Builtin; 25] = [
         ret: Nil,
         run: |c, a| ask(c, Ask::Track { name: text(a, 0, "stop_track")?, play: false }),
     },
-    Builtin {
-        name: "track_playing",
-        params: "s",
-        ret: Bool,
-        run: |c, a| c.host.query(Query::TrackPlaying(text(a, 0, "track_playing")?)),
-    },
-    Builtin { name: "score", params: "", ret: N, run: |c, _| c.host.query(Query::Score) },
-    Builtin { name: "set_score", params: "n", ret: Nil, run: |c, a| ask(c, Ask::Score(points(a, "set_score")?)) },
+    Builtin { name: "get_track", params: "ss", ret: Any, run: |c, a| get(c, a, Table::Track, "get_track") },
+    Builtin { name: "set_track", params: "ssan?s?", ret: Nil, run: |c, a| set(c, a, Table::Track, "set_track") },
+    Builtin { name: "track_names", params: "", ret: L, run: |c, _| names(c, Table::Track) },
     Builtin { name: "keep", params: "s", ret: Nil, run: |c, a| ask(c, Ask::Keep(text(a, 0, "keep")?)) },
     Builtin {
         name: "get_setting",
@@ -179,51 +251,75 @@ pub const GAME: [Builtin; 25] = [
 
 /// Their help lines.
 pub const HELP: Section = Section {
-    title: "The game around the world (sound, UI, timers, tracks, score, settings; each is also a command \
-            word or a UI action)",
+    title: "The game around the world: sounds, buses, UI elements, timers and tracks are tables, each read \
+            with get_T(WHICH, PROPERTY), changed with set_T(WHICH, PROPERTY, VALUE[, SECONDS[, EASE]]) and \
+            listed with T_names() (properties below)",
     lines: &[
         line(
             "play_sound",
-            "play_sound(CUE[, AT])",
-            "plays the scene's (or a UI file's) cue once; AT, a vec or an object, places it in the world",
-            "play_sound(\"coin\", self)",
-        ),
-        line("stop_sound", "stop_sound(CUE)", "stops every voice of CUE a script started", "stop_sound(\"alarm\")"),
-        line(
-            "set_music",
-            "set_music(CUE)",
-            "the scene's music becomes CUE, crossfaded (\"\" for none); kept if it already plays",
-            "set_music(\"boss\")",
-        ),
-        line("music", "music() -> TEXT", "the music's cue (\"\" for none)", "print(music())"),
-        line(
-            "get_volume",
-            "get_volume(BUS) -> NUMBER",
-            "a bus's volume in percent; BUS: master, music, effects, ui",
-            "print(get_volume(\"music\"))",
+            "play_sound(CUE[, OPTIONS]) -> HANDLE",
+            "starts a cue, a new sound each time; OPTIONS: at (vec or object), bus, loop, volume (0 to 4), pitch, \
+             fade (seconds in), start (seconds into the sound)",
+            "local h = play_sound(\"coin\", {at = self, volume = 0.5})",
         ),
         line(
-            "set_volume",
-            "set_volume(BUS, PERCENT[, SECONDS[, EASE]])",
-            "sets a bus's volume (0 to 100), blended over SECONDS with EASE",
-            "set_volume(\"music\", 40, 2, \"out\")",
+            "stop_sound",
+            "stop_sound(HANDLE[, SECONDS])",
+            "the sound fades out over SECONDS and ends",
+            "stop_sound(play_sound(\"hum\"), 2)",
         ),
+        line(
+            "playing",
+            "playing(HANDLE) -> BOOL",
+            "whether the sound still plays",
+            "print(playing(play_sound(\"hum\")))",
+        ),
+        line(
+            "get_sound",
+            "get_sound(HANDLE, PROPERTY) -> VALUE",
+            "a sound's property",
+            "print(get_sound(play_sound(\"hum\"), \"cue\"))",
+        ),
+        line(
+            "set_sound",
+            "set_sound(HANDLE, PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "changes a sound's volume (blends) or where it is",
+            "set_sound(play_sound(\"hum\"), \"volume\", 0.2, 1)",
+        ),
+        line(
+            "sound_names",
+            "sound_names() -> LIST",
+            "every cue a sound can play (the scene's and its UI's)",
+            "print(sound_names())",
+        ),
+        line("get_bus", "get_bus(BUS, PROPERTY) -> VALUE", "a bus's property", "print(get_bus(\"music\", \"volume\"))"),
+        line(
+            "set_bus",
+            "set_bus(BUS, PROPERTY, VALUE[, SECONDS[, EASE]])",
+            "changes a bus's volume (blends) or mutes it",
+            "set_bus(\"music\", \"volume\", 0.3, 2, \"out\")",
+        ),
+        line("bus_names", "bus_names() -> LIST", "every bus: master, music, effects, ui", "print(bus_names())"),
+        line(
+            "get_ui",
+            "get_ui(PATH, PROPERTY) -> VALUE",
+            "a UI element's property (a line a script set reads back)",
+            "print(get_ui(\"hud\", \"shown\"))",
+        ),
+        line(
+            "set_ui",
+            "set_ui(PATH, PROPERTY, VALUE)",
+            "changes a UI element: shown, focused, text, value, or any line its .ui file may hold \
+             (color, width, opacity...: VALUE as that line's words, or a number, list or vec)",
+            "set_ui(\"hud\", \"shown\", true)",
+        ),
+        line("ui_names", "ui_names() -> LIST", "every UI element's path, screens first", "print(ui_names())"),
         line(
             "ui",
             "ui(ACTION)",
-            "runs a UI action as a UI file's on line writes it (show, hide, toggle, pause, resume, text-size, \
-             ui-scale, volume, play, sensitivity, invert-y, quit...), at this step's end",
+            "runs a UI action as a UI file's on line writes it (pause, resume, text-size, ui-scale, volume, play, \
+             quit...), at this step's end",
             "ui(\"text-size +25\")",
-        ),
-        line("show", "show(SCREEN)", "shows a UI screen on top (the UI action show SCREEN)", "show(\"pause\")"),
-        line("hide", "hide(SCREEN)", "hides a UI screen", "hide(\"pause\")"),
-        line("toggle", "toggle(SCREEN)", "shows a hidden screen, hides a shown one", "toggle(\"map\")"),
-        line("shown", "shown(SCREEN) -> BOOL", "whether the screen is shown now", "print(shown(\"pause\"))"),
-        line(
-            "focus",
-            "focus([PATH]) -> TEXT|nil",
-            "the focused button's path (nil: none); with PATH, moves the focus there (its screen shown)",
-            "print(focus())",
         ),
         line(
             "start_timer",
@@ -233,21 +329,33 @@ pub const HELP: Section = Section {
         ),
         line("stop_timer", "stop_timer(NAME)", "the timer stops (nothing if it isn't running)", "stop_timer(\"wave\")"),
         line(
-            "timer_left",
-            "timer_left(NAME) -> NUMBER|nil",
-            "seconds until the timer fires next (nil: not running)",
-            "print(timer_left(\"wave\"))",
+            "get_timer",
+            "get_timer(NAME, PROPERTY) -> VALUE",
+            "a timer's property",
+            "print(get_timer(\"wave\", \"left\"))",
         ),
+        line(
+            "set_timer",
+            "set_timer(NAME, PROPERTY, VALUE)",
+            "changes a timer that exists",
+            "set_timer(\"wave\", \"every\", 20)",
+        ),
+        line("timer_names", "timer_names() -> LIST", "every timer's name (stopped ones too)", "print(timer_names())"),
         line("play_track", "play_track(NAME)", "starts a scene track from its beginning", "play_track(\"intro\")"),
         line("stop_track", "stop_track(NAME)", "stops it where it is (its values stay)", "stop_track(\"intro\")"),
         line(
-            "track_playing",
-            "track_playing(NAME) -> BOOL",
-            "whether the scene track plays now",
-            "print(track_playing(\"intro\"))",
+            "get_track",
+            "get_track(NAME, PROPERTY) -> VALUE",
+            "a track's property",
+            "print(get_track(\"intro\", \"playing\"))",
         ),
-        line("score", "score() -> NUMBER", "the world's score ({score} in the UI)", "print(score())"),
-        line("set_score", "set_score(N)", "the score becomes N (a whole number from 0)", "set_score(score() + 10)"),
+        line(
+            "set_track",
+            "set_track(NAME, PROPERTY, VALUE)",
+            "moves an object or scene track to a time, or changes its speed",
+            "set_track(\"intro\", \"speed\", 2)",
+        ),
+        line("track_names", "track_names() -> LIST", "every track's name", "print(track_names())"),
         line(
             "keep",
             "keep(NAME)",

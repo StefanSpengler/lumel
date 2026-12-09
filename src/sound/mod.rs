@@ -68,7 +68,10 @@
 //! it. The window plays without sound with `--mute` (or `LUMEL_MUTE=1`): a
 //! silent device, the game's sound still runs the same.
 
+mod script_sounds;
 mod step;
+
+pub use script_sounds::Start;
 #[cfg(test)]
 mod tests;
 
@@ -156,10 +159,18 @@ pub struct GameSound {
     mixer: Option<Mixer>,
     /// Every mixed frame, stereo, when recording (`listen`).
     pub recording: Option<Vec<f32>>,
-    /// Voices scripts started (`play_sound`), newest last, so `stop_sound` can stop them.
-    script_voices: Vec<(VoiceId, CueId)>,
-    /// Bus volumes blending to a script's `set_volume` over steps.
-    bus_fades: Vec<step::BusFade>,
+    /// Sounds scripts started (`play_sound`) by handle, newest last (`script_sounds.rs`).
+    script_voices: Vec<script_sounds::ScriptVoice>,
+    /// Bus volumes blending to a script's `set_bus` over steps.
+    bus_fades: Vec<script_sounds::BusFade>,
+    /// Script sounds' volumes blending to `set_sound`, or fading out (`stop_sound`).
+    voice_fades: Vec<script_sounds::VoiceFade>,
+    /// Muted buses (`set_bus(B, "muted", true)`): silent, their volume kept.
+    muted: [bool; 4],
+    /// The handle scripts know the music by (`ui_run` asks the game for one).
+    music_handle: Option<(u32, VoiceId)>,
+    /// The music's volume as scripts set it (`set_sound` on its handle).
+    music_volume: f32,
 }
 
 impl GameSound {

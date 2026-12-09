@@ -267,6 +267,50 @@ impl Rules {
         c.next.map(|n| n.saturating_sub(now))
     }
 
+    /// Timer `name`'s property for `get_timer` at step `now` (`None`: no timer so called).
+    pub(super) fn timer_get(&self, name: &str, prop: &str, now: u64) -> Option<crate::script::Value> {
+        use crate::script::Value as V;
+        let c = self.clocks.iter().find(|c| c.name.eq_ignore_ascii_case(name))?;
+        let seconds = |steps: u64| V::Num(steps as f64 / crate::control::STEPS_PER_SECOND as f64);
+        Some(match prop {
+            "left" => c.next.map_or(V::Nil, |n| seconds(n.saturating_sub(now))),
+            "running" => V::Bool(c.next.is_some()),
+            "every" => seconds(c.every),
+            _ => V::Bool(c.repeat),
+        })
+    }
+
+    /// Changes timer `name`'s property for `set_timer` at step `now`.
+    pub(super) fn timer_set(
+        &mut self,
+        name: &str,
+        prop: &str,
+        value: &crate::script::Value,
+        now: u64,
+    ) -> Result<(), String> {
+        use crate::script::Value as V;
+        let c = self.clocks.iter_mut().find(|c| c.name.eq_ignore_ascii_case(name));
+        let c = c.ok_or_else(|| format!("there is no timer called {name} (start_timer makes one)"))?;
+        let steps = |n: f64| match n > 0.0 && n <= crate::control::command::MAX_TIMER as f64 {
+            true => Ok(((n * crate::control::STEPS_PER_SECOND as f64).round() as u64).max(1)),
+            false => Err(format!("a timer's {prop} takes more than 0 and at most 3600 seconds, not {n}")),
+        };
+        match (prop, value) {
+            ("left", V::Nil) => c.next = None,
+            ("left", V::Num(n)) => c.next = Some(now + steps(*n)?),
+            ("every", V::Num(n)) => c.every = steps(*n)?,
+            ("repeat", V::Bool(b)) => c.repeat = *b,
+            ("left", _) => return Err(format!("a timer's left takes seconds or nil, not a {}", value.ty().name())),
+            _ => return Err(format!("a timer's {prop} takes a {}", if prop == "repeat" { "bool" } else { "number" })),
+        }
+        Ok(())
+    }
+
+    /// Every timer's name, the scene's first.
+    pub(super) fn timer_names(&self) -> Vec<String> {
+        self.clocks.iter().map(|c| c.name.clone()).collect()
+    }
+
     pub(super) fn new(timers: &[Timer], scene: Vec<Rule>, listening: bool) -> Rules {
         let clocks = timers
             .iter()

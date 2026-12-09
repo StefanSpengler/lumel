@@ -69,6 +69,9 @@ pub struct UiState {
     pub keys: Option<usize>,
     /// The element the last click's `on double-click` line would run on, and the step it came.
     pub last_click: Option<(usize, u64)>,
+    /// Lines scripts set on elements (`set_ui`): the node, the keyword, its
+    /// words and a label's text, put over the element's own lines (`live.rs`).
+    pub lines: Vec<(usize, String, Vec<String>, Option<String>)>,
 }
 
 /// What the game around the UI must do: the UI can't do these itself.
@@ -141,6 +144,7 @@ impl UiState {
             typed: String::new(),
             keys: None,
             last_click: None,
+            lines: Vec::new(),
         };
         for s in 0..ui.screens.len() {
             if ui.screen_node(s).shown {
@@ -689,6 +693,23 @@ pub fn run_action(ui: &Ui, state: &mut UiState, action: &Action, out: &mut Stepp
     }
     // Without screens no action reads `from`.
     run(ui, state, action, from.unwrap_or(0), out);
+    Ok(())
+}
+
+/// Puts line `keyword ARGS` (a label's text in `quoted`) over element
+/// `path`'s own lines until the UI starts again (a script's `set_ui`).
+pub fn set_line(
+    ui: &Ui,
+    state: &mut UiState,
+    path: &str,
+    keyword: &str,
+    args: Vec<String>,
+    quoted: Option<String>,
+) -> Result<(), String> {
+    let node = ui.find(path).ok_or_else(|| format!("the UI has no element '{path}'"))?;
+    super::live::script_line(keyword, &args, quoted.as_deref())?;
+    state.lines.retain(|l| !(l.0 == node && l.1 == keyword));
+    state.lines.push((node, keyword.to_string(), args, quoted));
     Ok(())
 }
 

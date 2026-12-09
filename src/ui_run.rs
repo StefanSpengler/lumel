@@ -65,6 +65,8 @@ pub struct Session {
     pub copied: Option<String>,
     /// Where the mouse pointer last was in the steps' input (for scripts' `mouse`).
     pointer: Option<[i16; 2]>,
+    /// What the UI holds as scripts see it (`ui_around`), built again after the UI changes.
+    ui_info: Option<std::rc::Rc<lumel::game::outside::UiInfo>>,
 }
 
 impl Session {
@@ -98,6 +100,7 @@ impl Session {
             sound,
             copied: None,
             pointer: None,
+            ui_info: None,
         };
         session.load_sound();
         Ok(session)
@@ -258,6 +261,7 @@ impl Session {
         let (size, taken) = (self.state.size, self.state.taken);
         self.error = done.as_ref().err().and_then(|e| e.lines().next().map(str::to_string));
         self.ui = ui;
+        self.ui_info = None;
         self.state = UiState::start(&self.ui);
         (self.state.size, self.state.taken) = (size, taken);
         self.stamps = stamps(&wanted, &self.ui);
@@ -335,7 +339,7 @@ impl Session {
                 (state.paused, state.text_size, state.size, state.taken, state.ui_scale) =
                     (self.state.paused, self.state.text_size, self.state.size, self.state.taken, self.state.ui_scale);
                 state.dpi = self.state.dpi;
-                (self.ui, self.state, self.error) = (ui, state, None);
+                (self.ui, self.state, self.error, self.ui_info) = (ui, state, None, None);
                 self.stamps = stamps(&self.wanted, &self.ui);
                 true
             }

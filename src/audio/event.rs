@@ -132,11 +132,17 @@ pub struct Play {
     pub pitch: f32,
     /// Where it sounds from; used when the cue is 3D (`None` there: at the listener).
     pub position: Option<Vec3>,
+    /// The bus it plays on instead of its cue's (`None`: the cue's).
+    pub bus: Option<Bus>,
+    /// Whether it loops instead of as its cue says (`None`: as the cue says).
+    pub looping: Option<bool>,
+    /// Seconds into the sound it starts at.
+    pub start: f32,
 }
 
 impl Play {
     pub fn new(voice: VoiceId, source: Source) -> Play {
-        Play { voice, source, volume: 1.0, pitch: 1.0, position: None }
+        Play { voice, source, volume: 1.0, pitch: 1.0, position: None, bus: None, looping: None, start: 0.0 }
     }
 }
 

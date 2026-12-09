@@ -251,16 +251,34 @@ impl Compiler<'_> {
                     }
                 }
             }
-            "get_volume" | "set_volume" => {
-                if let Some((ease, line)) = text(3) {
+            "get_sound" | "set_sound" | "get_bus" | "set_bus" | "get_ui" | "set_ui" | "get_timer" | "set_timer"
+            | "get_track" | "set_track" => {
+                use super::host::Table;
+                let table = Table::ALL.into_iter().find(|t| name[4..] == *t.name()).expect("a table's built-in");
+                if let Some((ease, line)) = text(4) {
                     self.ease_name(&ease, line);
                 }
-                let Some((bus, line)) = text(0) else { return };
-                let buses = self.schema.buses();
-                if !buses.contains(&bus.as_str()) {
-                    let hint = did_you_mean(&bus, buses.iter().copied());
-                    let what = format!("there is no sound bus called {bus}{hint}");
-                    self.error(line, "unknown_property", what, format!("buses: {}", buses.join(", ")));
+                if let Some((prop, line)) = text(1) {
+                    let known = match table {
+                        Table::Ui => self.schema.ui_property(&prop),
+                        _ => table.prop(&prop).is_some(),
+                    };
+                    if !known {
+                        let names: Vec<&str> = table.props().iter().map(|p| p.name).collect();
+                        let hint = did_you_mean(&prop, names.iter().copied());
+                        let what = format!("a {} has no property {prop}{hint}", table.noun());
+                        let more = if table == Table::Ui { ", or a line a .ui file may hold" } else { "" };
+                        self.error(line, "unknown_property", what, format!("properties: {}{more}", names.join(", ")));
+                    }
+                }
+                if table == Table::Bus {
+                    let Some((bus, line)) = text(0) else { return };
+                    let buses = self.schema.buses();
+                    if !buses.contains(&bus.as_str()) {
+                        let hint = did_you_mean(&bus, buses.iter().copied());
+                        let what = format!("there is no sound bus called {bus}{hint}");
+                        self.error(line, "unknown_property", what, format!("buses: {}", buses.join(", ")));
+                    }
                 }
             }
             "ui" => {

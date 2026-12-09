@@ -24,11 +24,10 @@ pub struct FakeWorld {
     pub released: Vec<String>,
     pub log: Vec<String>,
     pub values: Vec<(String, Value)>,
-    /// What `act` changed that `query` reads back: shown screens, music, score, timers.
-    pub shown: Vec<String>,
-    pub music: String,
-    pub score: f64,
-    pub timers: Vec<(String, f64)>,
+    /// What `act` changed that `query` reads back: every table's set
+    /// properties (table, which, property, value), and the sounds started.
+    pub sets: Vec<(&'static str, String, String, Value)>,
+    pub sounds: u32,
 }
 
 impl FakeWorld {
@@ -168,39 +167,35 @@ impl Host for FakeWorld {
     }
     fn act(&mut self, ask: Ask) -> Result<(), String> {
         let line = match ask {
-            Ask::Sound { cue, at: None } => format!("sound {cue}"),
-            Ask::Sound { cue, at: Some(at) } => format!("sound {cue} at {}", self.show(&Value::Vec(at))),
-            Ask::StopSound(cue) => format!("stop-sound {cue}"),
-            Ask::Music(cue) => {
-                self.music = cue.to_string();
-                format!("music {cue}")
+            Ask::Sound { handle, cue, options } => {
+                let o = options;
+                let at = o.at.map_or(String::new(), |at| format!(" at {}", self.show(&Value::Vec(at))));
+                let bus = o.bus.map_or(String::new(), |b| format!(" bus {b}"));
+                let looping = o.looping.map_or(String::new(), |l| format!(" loop {l}"));
+                format!(
+                    "sound {handle} {cue}{at}{bus}{looping} volume {} pitch {} fade {} start {}",
+                    o.volume, o.pitch, o.fade, o.start
+                )
             }
-            Ask::Volume { bus, percent, seconds, ease } => format!("volume {bus} {percent} {seconds} {ease}"),
-            Ask::Ui(words) => {
-                if let Some((verb, screen)) = words.split_once(' ') {
-                    let was = self.shown.iter().any(|s| s == screen);
-                    self.shown.retain(|s| s != screen);
-                    if verb == "show" || verb == "toggle" && !was {
-                        self.shown.push(screen.to_string());
-                    }
-                }
-                format!("ui {words}")
+            Ask::StopSound { handle, seconds } => format!("stop-sound {handle} {seconds}"),
+            Ask::Set { table, which, prop, value, seconds, ease } => {
+                let (which, shown) = (self.show(which), self.show(value));
+                self.sets.retain(|s| !(s.0 == table.name() && s.1 == which && s.2 == prop));
+                self.sets.push((table.name(), which.clone(), prop.to_string(), value.clone()));
+                format!("set {} {which} {prop} {shown} {seconds} {ease}", table.name())
             }
-            Ask::Focus(path) => format!("focus {path}"),
+            Ask::Ui(words) => format!("ui {words}"),
             Ask::Timer { name, seconds, repeat } => {
-                self.timers.retain(|t| t.0 != name);
-                self.timers.push((name.to_string(), seconds));
+                let set = |p: &str, v: Value| ("timer", name.to_string(), p.to_string(), v);
+                self.sets.retain(|s| !(s.0 == "timer" && s.1 == name));
+                self.sets.push(set("left", Value::Num(seconds)));
                 format!("start-timer {name} {seconds}{}", if repeat { " repeat" } else { "" })
             }
             Ask::StopTimer(name) => {
-                self.timers.retain(|t| t.0 != name);
+                self.sets.retain(|s| !(s.0 == "timer" && s.1 == name));
                 format!("stop-timer {name}")
             }
             Ask::Track { name, play } => format!("{}-track {name}", if play { "play" } else { "stop" }),
-            Ask::Score(n) => {
-                self.score = n;
-                format!("score {n}")
-            }
             Ask::Keep(name) => format!("keep {name}"),
             Ask::Setting { name, value } => {
                 if SCHEMA.setting(name).is_none() {
@@ -219,15 +214,19 @@ impl Host for FakeWorld {
     }
     fn query(&mut self, q: Query) -> Result<Value, String> {
         Ok(match q {
-            Query::Shown(screen) => Value::Bool(self.shown.iter().any(|s| s == screen)),
-            Query::Focus => Value::Nil,
-            Query::Music => Value::text(&self.music),
-            Query::Volume(_) => Value::Num(100.0),
-            Query::TimerLeft(name) => self.timers.iter().find(|t| t.0 == name).map_or(Value::Nil, |t| Value::Num(t.1)),
-            Query::TrackPlaying(_) => Value::Bool(false),
+            Query::NewSound => {
+                self.sounds += 1;
+                Value::Num(self.sounds as f64)
+            }
+            Query::Get { table, which, prop } => {
+                let which = self.show(which);
+                let set = self.sets.iter().find(|s| s.0 == table.name() && s.1 == which && s.2 == prop);
+                set.map_or(Value::Nil, |s| s.3.clone())
+            }
+            Query::Names(table) => Value::list(vec![Value::text(table.name())]),
+            Query::Playing(handle) => Value::Bool(handle <= self.sounds as f64),
             Query::Mouse => Value::Vec([640.0, 360.0, 0.0]),
             Query::MouseRay => Value::Nil,
-            Query::Score => Value::Num(self.score),
             Query::Setting(name) => match SCHEMA.setting(name) {
                 Some(_) => Value::Num(100.0),
                 None => return Err(format!("there is no setting called {name}")),

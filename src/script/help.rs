@@ -267,6 +267,16 @@ const SETTING_NOTES: &str = "
 Settings (get_setting(\"NAME\") reads one, set_setting(\"NAME\", V) changes it, as the UI's own actions do)
 ";
 
+const TABLE_NOTES: &str = "
+Tables (get_T(WHICH, PROPERTY) reads, set_T(WHICH, PROPERTY, VALUE[, SECONDS[, EASE]]) changes, T_names()
+lists; WHICH is a sound's handle, a bus's or timer's or track's name, or a UI element's path)
+";
+
+const UI_LINE_NOTES: &str =
+    "    (and any line a .ui state may hold, with _ for - : color, text_color, width, opacity...;
+     set at once, an element's transition line blends it; get_ui reads back what a script set, else nil)
+";
+
 const SCENE_PROPERTY_NOTES: &str = "
 Scene properties (get_scene(\"NAME\") reads one, set_scene(\"NAME\", V, SECONDS, EASE) sets it; the scene
 file's words, with _ for - ; sun_angle is a list [TURN, HEIGHT])
@@ -310,6 +320,19 @@ pub fn text() -> String {
     for (name, ty, meaning) in crate::game::schema::SETTINGS {
         out.push_str(&format!("  {name:18} {:7} {meaning}\n", ty.name()));
     }
+    out.push_str(TABLE_NOTES);
+    for table in super::host::Table::ALL {
+        out.push_str(&format!("  {}:\n", table.noun()));
+        for p in table.props() {
+            let how = match (p.set, p.blends) {
+                (false, _) => " (read-only)",
+                (true, true) => " (blends over SECONDS)",
+                (true, false) => "",
+            };
+            out.push_str(&format!("    {:16} {:7} {}{how}\n", p.name, p.ty.name(), p.meaning));
+        }
+    }
+    out.push_str(UI_LINE_NOTES);
     out.push_str("\nHabits from other languages (check names the fix)\n");
     for (written, fix) in HABITS {
         out.push_str(&format!("  {written:14}  {fix}\n"));
@@ -378,6 +401,11 @@ mod tests {
         assert!(text.contains("see_through") && text.contains("velocity") && text.contains("on_hit("), "{text}");
         for p in crate::control::command::SceneValue::ALL {
             assert!(text.contains(&format!("  {:18} ", p.script_name())), "{}", p.script_name());
+        }
+        for table in crate::script::host::Table::ALL {
+            for p in table.props() {
+                assert!(text.contains(&format!("    {:16} ", p.name)), "{}: {}", table.name(), p.name);
+            }
         }
     }
 }

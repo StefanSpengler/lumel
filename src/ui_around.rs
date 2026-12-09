@@ -1,31 +1,53 @@
 //! The session's side of what scripts see and ask of the game around the
 //! world (`game::outside`): before a step it tells the game what the UI
-//! shows, what plays and the player settings ([`Session::tell`]); after it
-//! (and before the tell, for what a scene asked as it loaded, a switched-to
-//! one's too), it carries out the scripts' asks the way the UI's own actions run
-//! ([`Session::carry_out`]: UI actions through `ui::run_action`, cues,
-//! music and bus blends through [`GameSound`](lumel::sound::GameSound),
-//! settings into the UI state, the mouse and the renderer's settings), and
-//! hands the step's UI happenings to the scripts ([`Session::report_ui`]:
-//! `ui(what, path, data)`, `value_changed`). Only for scenes with scripts.
+//! holds and shows, what plays, the buses and the player settings
+//! ([`Session::tell`]); after it (and before the tell, for what a scene
+//! asked as it loaded, a switched-to one's too), it carries out the scripts'
+//! asks the way the UI's own actions run ([`Session::carry_out`]: UI actions
+//! through `ui::run_action`, element lines through `ui::set_line`, sounds
+//! and buses through [`GameSound`](lumel::sound::GameSound), settings into
+//! the UI state, the mouse and the renderer's settings), and hands the
+//! step's UI happenings to the scripts ([`Session::report_ui`]: `ui(what,
+//! path, data)`, `value_changed`). Only for scenes with scripts.
 //! (binary only; a part of `ui_run`)
 
 use super::Session;
 use lumel::audio::Bus;
 use lumel::control::Player;
-use lumel::game::outside::{Ask, Outside};
+use lumel::game::outside::{Ask, Outside, UiInfo};
 use lumel::game::{Event, Game};
 use lumel::render::RenderSettings;
 use lumel::scene_file::Mouse;
 use lumel::script::Value;
-use lumel::ui::{Request, Stepped};
+use lumel::ui::{Request, Stepped, Ui};
+use std::rc::Rc;
+
+/// What `ui` holds as scripts see it: every path (screens first), labels, fields.
+fn ui_info(ui: &Ui) -> UiInfo {
+    let screens: Vec<String> = ui.screens.iter().map(|&n| ui.nodes[n].path.clone()).collect();
+    let mut paths = screens.clone();
+    let others = ui.nodes.iter().enumerate().filter(|(i, _)| !ui.screens.contains(i));
+    paths.extend(others.map(|(_, n)| n.path.clone()));
+    let labels = ui.nodes.iter().filter_map(|n| Some((n.path.clone(), n.label.clone()?))).collect();
+    let fields = ui.nodes.iter().filter_map(|n| Some((n.path.clone(), n.edit.clone()?))).collect();
+    UiInfo { paths, screens, labels, fields }
+}
+
+/// Seconds as whole steps.
+fn steps(seconds: f32) -> u32 {
+    (seconds * lumel::control::STEPS_PER_SECOND as f32).round() as u32
+}
 
 impl Session {
     /// Tells `game` what is around it now (before its step).
-    pub(super) fn tell(&self, game: &mut Game, settings: &RenderSettings, player: &Player) {
+    pub(super) fn tell(&mut self, game: &mut Game, settings: &RenderSettings, player: &Player) {
         if !game.has_scripts() {
             return;
         }
+        if self.sound.music_wants_handle() {
+            self.sound.name_music(game.new_sound_handle());
+        }
+        let info = self.ui_info.get_or_insert_with(|| Rc::new(ui_info(&self.ui))).clone();
         let (ui, state) = (&self.ui, &self.state);
         let mouse = self.mouse(game);
         let pointer = self.pointer.map(|[x, y]| [x as f32, y as f32]);
@@ -35,14 +57,19 @@ impl Session {
             let (ndc_x, ndc_y) = ((x + 0.5) / w * 2.0 - 1.0, 1.0 - (y + 0.5) / h * 2.0);
             game.view(player).ray(w / h, ndc_x, ndc_y)
         });
+        let lines = state.lines.iter().map(|(node, keyword, args, quoted)| {
+            let words = quoted.as_ref().map_or_else(|| args.clone(), |q| vec![q.clone()]);
+            (ui.nodes[*node].path.clone(), keyword.clone(), words)
+        });
         let outside = Outside {
             known: true,
-            screens: ui.screens.iter().map(|&n| ui.nodes[n].path.clone()).collect(),
+            ui: info,
             shown: state.stack.iter().map(|&s| ui.screen_node(s).path.clone()).collect(),
             focus: state.focused(ui).map(|f| ui.nodes[f].path.clone()),
+            lines: lines.collect(),
             cues: self.sound.cue_names(),
-            music: self.sound.music_name().to_string(),
-            volumes: Bus::ALL.map(|b| self.sound.volume(b) as f32),
+            sounds: self.sound.script_sounds(),
+            buses: Bus::ALL.map(|b| (self.sound.volume(b) as f32 / 100.0, self.sound.bus_muted(b))),
             settings: vec![
                 Value::Num(state.text_size as f64),
                 Value::Num(state.ui_scale as f64),
@@ -60,19 +87,27 @@ impl Session {
     /// Carries out what the scripts asked (see the module doc); what the UI
     /// did goes into `out`, and what failed into its events as errors.
     pub(super) fn carry_out(&mut self, game: &mut Game, settings: &mut RenderSettings, out: &mut Stepped) {
-        let missing = |found: bool, cue: &str| found.then_some(()).ok_or(format!("there is no sound cue called {cue}"));
+        let gone = |found: bool, handle: u32| found.then_some(()).ok_or(format!("no sound has the handle {handle}"));
         for ask in game.take_asks() {
             let done = match ask {
-                Ask::Sound { cue, at } => missing(self.sound.play_named(&cue, at), &cue),
-                Ask::StopSound(cue) => missing(self.sound.stop_named(&cue), &cue),
-                Ask::Music(cue) => missing(self.sound.set_music(&cue), &cue),
-                Ask::Volume { bus, percent, seconds, ease } => {
-                    let steps = (seconds * lumel::control::STEPS_PER_SECOND as f32).round() as u32;
-                    self.sound.fade_bus(bus, percent, steps, ease);
+                Ask::Sound { handle, cue, start } => self.sound.play_handle(handle, &cue, start),
+                Ask::SoundVolume { handle, volume, seconds, ease, stop } => {
+                    gone(self.sound.fade_sound(handle, volume, steps(seconds), ease, stop), handle)
+                }
+                Ask::SoundAt { handle, at } => gone(self.sound.move_sound(handle, at), handle),
+                Ask::BusVolume { bus, volume, seconds, ease } => {
+                    self.sound.fade_bus(bus, volume * 100.0, steps(seconds), ease);
+                    Ok(())
+                }
+                Ask::BusMuted { bus, muted } => {
+                    self.sound.mute_bus(bus, muted);
                     Ok(())
                 }
                 Ask::Ui(action) => lumel::ui::run_action(&self.ui, &mut self.state, &action, out),
                 Ask::Focus(path) => lumel::ui::focus_path(&self.ui, &mut self.state, &path, out),
+                Ask::UiLine { path, keyword, args, quoted } => {
+                    lumel::ui::set_line(&self.ui, &mut self.state, &path, &keyword, args, quoted)
+                }
                 Ask::Setting(name, value) => {
                     self.set_setting(game, settings, name, &value);
                     Ok(())

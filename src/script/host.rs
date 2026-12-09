@@ -93,31 +93,151 @@ pub enum Input {
     Released,
 }
 
+/// A table of the game around the world: things of one kind, each named (a
+/// sound by its handle), each with the same properties, read with
+/// `get_T(WHICH, PROPERTY)`, changed with `set_T(WHICH, PROPERTY, VALUE[,
+/// SECONDS[, EASE]])`, listed with `T_names()` (`script::game_api`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Table {
+    Sound,
+    Bus,
+    Ui,
+    Timer,
+    Track,
+}
+
+impl Table {
+    pub const ALL: [Table; 5] = [Table::Sound, Table::Bus, Table::Ui, Table::Timer, Table::Track];
+
+    /// Its word in the built-ins' names (`get_sound`, `bus_names`).
+    pub fn name(self) -> &'static str {
+        ["sound", "bus", "ui", "timer", "track"][self as usize]
+    }
+
+    /// One of its things, in messages ("a UI element has no property ...").
+    pub fn noun(self) -> &'static str {
+        ["sound", "bus", "UI element", "timer", "track"][self as usize]
+    }
+
+    /// Its properties ([`Table::Ui`]: the ones every element has; any line
+    /// of its .ui file may be set too, `Schema::ui_property`).
+    pub fn props(self) -> &'static [TableProp] {
+        match self {
+            Table::Sound => &SOUND_PROPS,
+            Table::Bus => &BUS_PROPS,
+            Table::Ui => &UI_PROPS,
+            Table::Timer => &TIMER_PROPS,
+            Table::Track => &TRACK_PROPS,
+        }
+    }
+
+    /// Property `name` of this table.
+    pub fn prop(self, name: &str) -> Option<&'static TableProp> {
+        self.props().iter().find(|p| p.name == name)
+    }
+}
+
+/// One property of a [`Table`]: its name, its value's type, whether
+/// `set_T` changes it, whether it blends over SECONDS, and what it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableProp {
+    pub name: &'static str,
+    pub ty: Type,
+    pub set: bool,
+    pub blends: bool,
+    pub meaning: &'static str,
+}
+
+const fn tp(name: &'static str, ty: Type, set: bool, blends: bool, meaning: &'static str) -> TableProp {
+    TableProp { name, ty, set, blends, meaning }
+}
+
+/// A sound's properties (its handle from `play_sound`).
+pub const SOUND_PROPS: [TableProp; 6] = [
+    tp("volume", Type::Number, true, true, "times the cue's own volume, 0 to 4"),
+    tp("at", Type::Any, true, false, "where it sounds from (vec; nil: at the listener)"),
+    tp("cue", Type::Text, false, false, "the cue it plays"),
+    tp("bus", Type::Text, false, false, "the bus it plays on"),
+    tp("loop", Type::Bool, false, false, "whether it starts again at its end"),
+    tp("pitch", Type::Number, false, false, "times the cue's own pitch"),
+];
+
+/// A bus's properties (`bus_names()`: master, music, effects, ui).
+pub const BUS_PROPS: [TableProp; 3] = [
+    tp("volume", Type::Number, true, true, "0 to 1 (the UI's volume action says it in percent)"),
+    tp("muted", Type::Bool, true, false, "silent while true; its volume stays"),
+    tp("sounds", Type::List, false, false, "the handles of the sounds playing on it (the scene's music too)"),
+];
+
+/// What every UI element has; any line its .ui file may hold can be set too.
+pub const UI_PROPS: [TableProp; 4] = [
+    tp("shown", Type::Bool, true, false, "a screen: whether it is shown (on top when shown)"),
+    tp("focused", Type::Bool, true, false, "a button: whether it has the focus (its screen shown)"),
+    tp("text", Type::Text, true, false, "its label's text"),
+    tp("value", Type::Any, true, false, "a field: the named value it edits"),
+];
+
+/// A timer's properties (`start_timer` makes one).
+pub const TIMER_PROPS: [TableProp; 4] = [
+    tp("left", Type::Any, true, false, "seconds until it fires next (nil: not running)"),
+    tp("running", Type::Bool, false, false, "whether it will fire"),
+    tp("every", Type::Number, true, false, "seconds between firings"),
+    tp("repeat", Type::Bool, true, false, "whether it fires again after firing"),
+];
+
+/// A track's properties (the scene's `track` blocks).
+pub const TRACK_PROPS: [TableProp; 4] = [
+    tp("playing", Type::Bool, false, false, "whether it plays (play_track, stop_track)"),
+    tp("time", Type::Number, true, false, "seconds into it"),
+    tp("speed", Type::Number, true, false, "how fast it plays, 0 to 10 (1: as written)"),
+    tp("length", Type::Number, false, false, "its last key's time in seconds"),
+];
+
+/// `play_sound`'s options: where, which bus, looping, volume, pitch, a fade in, where in the sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundOptions {
+    pub at: Option<[f64; 3]>,
+    pub bus: Option<std::rc::Rc<str>>,
+    pub looping: Option<bool>,
+    pub volume: f64,
+    pub pitch: f64,
+    pub fade: f64,
+    pub start: f64,
+}
+
+impl Default for SoundOptions {
+    fn default() -> Self {
+        SoundOptions { at: None, bus: None, looping: None, volume: 1.0, pitch: 1.0, fade: 0.0, start: 0.0 }
+    }
+}
+
 /// Something a script asks of the game around the world (`script::game_api`,
-/// `script::input_api`): sound, the UI, timers, tracks, the score, settings, keys.
-/// Each mirrors a command word or a UI action, which does the same.
+/// `script::input_api`): sound, the UI, timers, tracks, settings, keys.
+/// Each mirrors a command word or a UI action where one exists.
 #[derive(Clone, Debug)]
 pub enum Ask<'a> {
-    /// Plays cue `cue` once (at a point: heard from there).
+    /// Starts sound `handle` playing cue `cue` (`play_sound`; the host gives the handle).
     Sound {
+        handle: f64,
         cue: &'a str,
-        at: Option<[f64; 3]>,
+        options: SoundOptions,
     },
-    /// Stops every voice of `cue` a script started.
-    StopSound(&'a str),
-    /// The scene's music becomes `cue` (crossfaded; "" for none).
-    Music(&'a str),
-    /// Bus `bus`'s volume goes to `percent` over `seconds` with `ease`.
-    Volume {
-        bus: &'a str,
-        percent: f64,
+    /// Sound `handle` fades out over `seconds` (0: at once) and ends.
+    StopSound {
+        handle: f64,
+        seconds: f64,
+    },
+    /// `set_T(which, prop, value, seconds, ease)` on table `table`.
+    Set {
+        table: Table,
+        which: &'a Value,
+        prop: &'a str,
+        value: &'a Value,
         seconds: f64,
         ease: &'a str,
     },
     /// A UI action, as a UI file's `on` line writes it (`show pause`, `text-size +25`).
     Ui(&'a str),
-    /// The focus goes to the UI button `path` (its screen must be shown).
-    Focus(&'a str),
     /// Timer `name` fires in `seconds` (again every `seconds` if `repeat`), sending `timer`.
     Timer {
         name: &'a str,
@@ -130,8 +250,6 @@ pub enum Ask<'a> {
         name: &'a str,
         play: bool,
     },
-    /// The world's score becomes this whole number.
-    Score(f64),
     /// The named value `name` carries over to every scene loaded after this one.
     Keep(&'a str),
     /// A player setting (`text_size`, `shadows`...) becomes `value`.
@@ -162,21 +280,16 @@ pub enum Ask<'a> {
 }
 
 /// Something a script asks about the game around the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Query<'a> {
-    /// Whether UI screen `name` is shown.
-    Shown(&'a str),
-    /// The focused UI button's path (nil: none).
-    Focus,
-    /// The music's cue ("" for none).
-    Music,
-    /// A bus's volume in percent.
-    Volume(&'a str),
-    /// Seconds until timer `name` fires next (nil: it isn't running).
-    TimerLeft(&'a str),
-    /// Whether track `name` plays now.
-    TrackPlaying(&'a str),
-    Score,
+    /// A handle for a new sound (`play_sound` asks for one, then [`Ask::Sound`]).
+    NewSound,
+    /// `get_T(which, prop)` on table `table`.
+    Get { table: Table, which: &'a Value, prop: &'a str },
+    /// Every name in table `table` (`T_names()`; sounds: the cues).
+    Names(Table),
+    /// Whether sound `handle` still plays.
+    Playing(f64),
     /// A player setting's value now.
     Setting(&'a str),
     /// Where the mouse pointer is, in pixels of the picture (nil: not known yet).
@@ -223,9 +336,14 @@ pub trait Schema {
     fn settings(&self) -> Vec<&str> {
         Vec::new()
     }
-    /// The sound buses `get_volume` and `set_volume` take.
+    /// The sound buses `get_bus` and `set_bus` take.
     fn buses(&self) -> Vec<&str> {
         Vec::new()
+    }
+    /// Whether `set_ui` may set `name` on an element: a [`UI_PROPS`] one or a
+    /// line a .ui file may hold (`color`, `width`, `opacity`...).
+    fn ui_property(&self, name: &str) -> bool {
+        UI_PROPS.iter().any(|p| p.name == name)
     }
     /// Whether a UI action (`ui("show pause")`) reads; `Err((what, fix))` when it doesn't.
     fn ui_action(&self, _words: &str) -> Result<(), (String, String)> {

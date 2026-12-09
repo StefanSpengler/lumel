@@ -1,70 +1,122 @@
-//! The game around the world, as scripts see it and ask of it: the UI's
-//! screens and focus, the sound (music, bus volumes, cues) and the player
-//! settings all belong to whoever steps the game (`ui_run::Session` in the
-//! binary, for the window, `play` and `listen`), not to the world.
+//! The game around the world, as scripts see it and ask of it: the UI, the
+//! sounds and buses, and the player settings all belong to whoever steps the
+//! game (`ui_run::Session` in the binary, for the window, `play` and
+//! `listen`), not to the world.
 //!
 //! # How it works
 //!
 //! Before each step the stepper hands the game an [`Outside`]: what it
-//! shows and plays now. Scripts read that (`shown`, `music`, `get_volume`,
-//! `get_setting`) and ask for changes, which the game queues as [`Ask`]s
-//! and also writes into its [`Outside`] at once, so a script reads back
-//! what it just set. The stepper takes the asks after the step
-//! ([`Game::take_asks`]) and carries them out the way the UI's own actions
-//! do, so a script's `show("map")` and a button's `show map` are one path.
-//! A step clears what the last left untaken (headless commands step the
-//! game without a stepper), so nothing piles up. Asks are checked when made
-//! (an unknown screen, cue or setting is an error at the script's line)
-//! once the stepper has said what exists ([`Outside::known`]).
+//! shows and plays now. Scripts read that (`get_ui`, `get_sound`,
+//! `get_bus`, `get_setting`) and ask for changes, which the game queues as
+//! [`Ask`]s and also writes into its [`Outside`] at once, so a script reads
+//! back what it just set. The stepper takes the asks (the ones a scene made
+//! as it loaded at the next step's start, the step's after it;
+//! [`Game::take_asks`]) and carries them out the way the UI's own actions
+//! do, so a script's `set_ui("map", "shown", true)` and a button's `show
+//! map` are one path. A step clears what the last left untaken (headless
+//! commands step the game without a stepper), so nothing piles up. Asks
+//! are checked when made (an unknown element, cue or setting is an error at
+//! the script's line) once the stepper has said what exists
+//! ([`Outside::known`]). Sound handles are the game's to give
+//! ([`Game::new_sound_handle`]), so `play_sound` returns one at once.
 
 use super::Game;
 use crate::audio::Bus;
 use crate::control::object_value::Ease;
 use crate::math::Vec3;
 use crate::script::Value;
+use std::rc::Rc;
 
 /// Something a script asked of the game around the world.
 #[derive(Clone, Debug)]
 pub enum Ask {
-    /// Play cue `cue` once (at a point: heard from there).
+    /// Start sound `handle` playing `cue`, as `start` says.
     Sound {
+        handle: u32,
         cue: String,
-        at: Option<Vec3>,
+        start: crate::sound::Start,
     },
-    StopSound(String),
-    /// The music becomes `cue` ("" for none).
-    Music(String),
-    Volume {
+    /// Sound `handle`'s volume goes to `volume` over `seconds` (`stop`: then it ends).
+    SoundVolume {
+        handle: u32,
+        volume: f32,
+        seconds: f32,
+        ease: Ease,
+        stop: bool,
+    },
+    /// Sound `handle` sounds from `at` from now on.
+    SoundAt {
+        handle: u32,
+        at: Vec3,
+    },
+    /// A bus's volume (0 to 1) blends there over `seconds`.
+    BusVolume {
         bus: Bus,
-        percent: f32,
+        volume: f32,
         seconds: f32,
         ease: Ease,
     },
+    BusMuted {
+        bus: Bus,
+        muted: bool,
+    },
     /// A UI action (`show pause`, `text-size +25`).
     Ui(crate::ui::Action),
-    /// The focus goes to this button.
+    /// Element `path` gets the focus (it must be a button on a shown screen).
     Focus(String),
+    /// Line `keyword ARGS` goes over element `path`'s own (`quoted`: a label's text).
+    UiLine {
+        path: String,
+        keyword: String,
+        args: Vec<String>,
+        quoted: Option<String>,
+    },
     /// Setting `name` (one of `schema::SETTINGS`) becomes `value` (checked).
     Setting(&'static str, Value),
     Quit,
 }
 
+/// A sound scripts can reach, as the stepper last said (its handle, what it plays, whether it still does).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundInfo {
+    pub handle: u32,
+    pub cue: String,
+    pub bus: Bus,
+    pub looping: bool,
+    pub pitch: f32,
+    pub volume: f32,
+    pub at: Option<Vec3>,
+    pub playing: bool,
+}
+
+/// What a UI file set holds, which changes only when the UI does: every
+/// element's path (screens first), the screens, each element's label and
+/// the named value each field edits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiInfo {
+    pub paths: Vec<String>,
+    pub screens: Vec<String>,
+    pub labels: Vec<(String, String)>,
+    pub fields: Vec<(String, String)>,
+}
+
 /// What the game around the world shows and plays now (see the module doc).
 #[derive(Clone, Debug)]
 pub struct Outside {
-    /// The stepper filled it in: screens and cues are known, asks are checked against them.
+    /// The stepper filled it in: elements and cues are known, asks are checked against them.
     pub known: bool,
-    /// Every UI screen's name, and the shown ones, bottom first.
-    pub screens: Vec<String>,
+    pub ui: Rc<UiInfo>,
+    /// The shown screens, bottom first.
     pub shown: Vec<String>,
-    /// The focused button's path.
+    /// The focused element's path.
     pub focus: Option<String>,
-    /// Every cue a script may play (the scene's and the UI files').
+    /// Lines scripts set on elements (`set_ui`): path, keyword, words.
+    pub lines: Vec<(String, String, Vec<String>)>,
+    /// Every cue a sound may play (the scene's and the UI files').
     pub cues: Vec<String>,
-    /// The music's cue ("" for none).
-    pub music: String,
-    /// Bus volumes in percent, by [`Bus::index`].
-    pub volumes: [f32; 4],
+    pub sounds: Vec<SoundInfo>,
+    /// Each bus's volume (0 to 1) and whether it is muted, by [`Bus::index`].
+    pub buses: [(f32, bool); 4],
     /// Each setting's value, in `schema::SETTINGS` order (`cursor` is the game's own: unused here).
     pub settings: Vec<Value>,
     /// Where the mouse pointer is, in pixels of the picture, and the ray from
@@ -82,17 +134,17 @@ impl Default for Outside {
             Value::Num(mouse.sensitivity as f64),
             Value::Bool(mouse.invert_y),
             Value::Bool(true),
-            Value::Bool(true),
             Value::text("free"),
         ];
         Outside {
             known: false,
-            screens: Vec::new(),
+            ui: Rc::default(),
             shown: Vec::new(),
             focus: None,
+            lines: Vec::new(),
             cues: Vec::new(),
-            music: String::new(),
-            volumes: [100.0; 4],
+            sounds: Vec::new(),
+            buses: [(1.0, false); 4],
             settings,
             pointer: None,
             ray: None,
@@ -110,6 +162,8 @@ pub(super) struct Around {
     pub(super) asks: Vec<Ask>,
     /// A script asked where the mouse is: the window sends its moves from then on.
     pub(super) pointer: bool,
+    /// The last sound handle given (0: none yet).
+    pub(super) handles: u32,
 }
 
 impl Game {
@@ -131,6 +185,12 @@ impl Game {
     /// The step begins: asks the last step left untaken are dropped.
     pub(super) fn clear_asks(&mut self) {
         self.around.asks.clear();
+    }
+
+    /// A new sound handle (a script's sound, or the music: the stepper asks for that one).
+    pub fn new_sound_handle(&mut self) -> u32 {
+        self.around.handles += 1;
+        self.around.handles
     }
 
     /// Whether a script asked where the mouse is (`mouse`, `mouse_ray`): the

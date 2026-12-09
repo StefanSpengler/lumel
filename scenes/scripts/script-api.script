@@ -1,12 +1,25 @@
 -- The script API at work (scenes/script-api.scene): each built-in for the
 -- game around the world once, printing what it gives, and a handler for
 -- each event that comes back. scenes/script-api-run.txt checks the lines.
+-- Sounds, buses, UI elements, timers and tracks all work the same way:
+-- get_T(WHICH, PROPERTY), set_T(WHICH, PROPERTY, VALUE[, SECONDS[, EASE]]), T_names().
 
 watch("q")                       -- Q keeps its job (nothing here), and the script hears it
 local order = ["a", "b", "c", "d"]
 local waves = 0
 set_value("waves", waves)
 local toggler = "t"               -- a key named while running: heard from its first use
+local drone = nil
+
+-- A list of names as one line: "wave fuse".
+function joined(names)
+  local out = ""
+  for n in names do
+    if out != "" then out = out .. " " end
+    out = out .. n
+  end
+  return out
+end
 
 function on_start()
   seed(7)
@@ -18,22 +31,26 @@ function on_start()
   print("chance repeats " .. str(str(again) == same) .. ", picked " .. pick(order))
   local r = random_range(2, 3)
   print("range " .. str(r >= 2 and r < 3))
-  set_score(3)
-  print("score " .. str(score()) .. " " .. str(value("score")))
+  set_value("score", 3)
+  print("score " .. str(value("score")))
   keep("player_name")
   start_timer("wave", 0.25, true)
   start_timer("fuse", 0.5)
-  print("fuse in " .. str(timer_left("fuse")))
+  print("fuse in " .. str(get_timer("fuse", "left")) .. ", timers " .. joined(timer_names()))
   play_track("rise")
-  print("rising " .. str(track_playing("rise")))
-  set_music("song")
-  print("music " .. music())
-  set_volume("music", 50, 0.5, "out")
-  play_sound("chime", self)
-  show("map")
-  print("map shown " .. str(shown("map")) .. ", panel shown " .. str(shown("panel")))
-  focus("map/close")
-  print("focus " .. focus())
+  print("rising " .. str(get_track("rise", "playing")) .. ", tracks " .. joined(track_names()))
+  -- The scene's music is a sound on the music bus like any other.
+  local music = get_bus("music", "sounds")
+  print("music " .. get_sound(music[1], "cue") .. " looping " .. str(get_sound(music[1], "loop")))
+  set_bus("music", "volume", 0.5, 0.5, "out")
+  play_sound("chime", {at = self})
+  set_ui("map", "shown", true)
+  print("map shown " .. str(get_ui("map", "shown")) .. ", panel shown " .. str(get_ui("panel", "shown")))
+  set_ui("map/close", "focused", true)
+  print("focus " .. str(get_ui("map/close", "focused")))
+  set_ui("panel/title", "text", "Panel (T hides it)")
+  set_ui("panel/title", "text_color", vec(1, 0.8, 0.2))
+  print("title " .. get_ui("panel/title", "text") .. " in " .. str(get_ui("panel/title", "text_color")))
   set_setting("text_size", 150)
   ui("text-size +25")
   print("text size " .. str(get_setting("text_size")) .. " of " .. str(len(setting_names())) .. " settings")
@@ -47,16 +64,23 @@ function on_timer(name)
     set_value("waves", waves)
     if waves == 3 then
       stop_timer("wave")
-      print("waves stopped, left " .. str(timer_left("wave")))
+      print("waves stopped, left " .. str(get_timer("wave", "left")))
     end
   elseif name == "fuse" then
-    play_sound("chime", vec(0, 1, 0))
-    print("fuse at step " .. str(step()) .. ", music at " .. str(get_volume("music")))
+    play_sound("chime", {at = vec(0, 1, 0)})
+    -- A crossfade: what plays on the music bus fades out over 2 s as the drone fades in.
+    for h in get_bus("music", "sounds") do stop_sound(h, 2) end
+    drone = play_sound("drone", {bus = "music", loop = true, fade = 2})
+    start_timer("faded", 2.1)
+    print("fuse at step " .. str(step()) .. ", music bus at " .. str(get_bus("music", "volume")))
+  elseif name == "faded" then
+    local now = get_bus("music", "sounds")
+    print("music bus plays " .. str(len(now)) .. ": " .. get_sound(now[1], "cue") .. " at " .. str(get_sound(drone, "volume")))
   end
 end
 
 function on_track_finished(track)
-  print("track " .. track .. " done, playing " .. str(track_playing(track)))
+  print("track " .. track .. " done, playing " .. str(get_track(track, "playing")))
 end
 
 function on_clip_finished(object, clip)
@@ -87,7 +111,7 @@ function on_step()
     local hit = raycast(r.from, r.dir, 100)
     print("mouse at " .. str(at) .. " points at " .. hit.object.name)
   end
-  if pressed(toggler) then toggle("panel") end
+  if pressed(toggler) then set_ui("panel", "shown", not get_ui("panel", "shown")) end
   if released("e") then print("e let go at step " .. str(step())) end
   if pressed("q") then print("q heard") end
   local dir = axis("j", "l")

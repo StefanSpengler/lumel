@@ -1,4 +1,4 @@
-# Every script built-in for the game around the world (sound and music,
+# Every script built-in for the game around the world (sounds and buses,
 # the UI, timers, tracks, the score, kept values, settings, keys, chance)
 # and the events that come back (track_finished, clip_finished,
 # scene_finished, ui, value_changed). The script prints what each one gives;
@@ -9,6 +9,8 @@ player walk
 ui script-api.ui
 sound chime sounds/chime.wav
 sound song sounds/song.qoa volume 0.4 bus music loop
+sound drone sounds/hum.wav volume 0.5 bus music loop
+music song
 script scripts/script-api.script
 
 track rise

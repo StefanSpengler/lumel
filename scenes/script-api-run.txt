@@ -3,16 +3,17 @@
 scene script-api.scene
 mode walk
 
-# The first step: chance, the score, timers, the track, music, the map and settings.
+# The first step: chance, the score, timers, the track, the music bus, the map and settings.
 wait 1
 expect log "chance repeats true, picked b"
 expect log "range true"
-expect log "score 3 3"
-expect log "fuse in 0.5"
-expect log "rising true"
-expect log "music song"
+expect log "score 3"
+expect log "fuse in 0.5, timers wave fuse"
+expect log "rising true, tracks rise"
+expect log "music song looping true"
 expect log "map shown true, panel shown false"
-expect log "focus map/close"
+expect log "focus true"
+expect log "title Panel (T hides it) in [1, 0.8, 0.2]"
 expect log "text size 175 of 6 settings"
 expect sound song
 expect sound chime
@@ -78,10 +79,12 @@ expect log "ui pressed map/close nil"
 wait 2
 expect log "scene fog_density blended"
 
-# The fuse at 0.5 s (step 31): a chime, and the music faded to half; the track ends then too.
+# The fuse at 0.5 s (step 31): a chime, the music bus faded to half, and the
+# song crossfading to the drone; the track ends then too.
 wait 15
-expect log "fuse at step 31, music at 50"
+expect log "fuse at step 31, music bus at 0.5"
 expect sound chime within 2
+expect sound drone within 2
 expect log "track rise done, playing false"
 
 # Three waves, then the timer stops itself (step 46); the clip plays to its end (step 62).
@@ -91,4 +94,8 @@ expect text hud/score "Score 3, wave 3"
 expect log "waves stopped, left nil"
 wait 16
 expect log "clip wave done on waver"
+
+# The crossfade is over 2.1 s after the fuse (step 157): only the drone plays on the music bus.
+wait 95
+expect log "music bus plays 1: drone at 1"
 expect no-errors

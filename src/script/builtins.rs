@@ -106,7 +106,7 @@ pub fn get(id: u16) -> &'static Builtin {
     }
 }
 
-/// The longest blend a built-in takes, in seconds (`set`, `set_scene`, `set_volume`; `set_clip` too).
+/// The longest blend a built-in takes, in seconds (`set`, `set_scene`, the tables' `set_T`; `set_clip` too).
 pub const MAX_SECONDS: f64 = 3600.0;
 
 /// The optional SECONDS and EASE at positions `i` and `i + 1` (0 and linear when left off).

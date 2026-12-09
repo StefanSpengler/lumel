@@ -26,13 +26,16 @@ use crate::scene_file::TrackRig;
 pub(super) struct ObjectTrack {
     rig: TrackRig,
     start: Option<u64>,
+    /// Seconds into it at `start` (a script's `set_track(T, "time")` moves it), and how fast it plays.
+    offset: f32,
+    speed: f32,
 }
 
 impl ObjectTrack {
     /// Seconds into the track at world step `step` (plus `fraction` of the
     /// next), and whether it has ended there.
     fn seconds(&self, start: u64, step: f32) -> (f32, bool) {
-        let seconds = (step - start as f32).max(0.0) / STEPS_PER_SECOND as f32;
+        let seconds = self.offset + (step - start as f32).max(0.0) / STEPS_PER_SECOND as f32 * self.speed;
         let length = self.rig.length;
         if self.rig.looping && length > 0.0 {
             (seconds.rem_euclid(length), false)
@@ -45,8 +48,11 @@ impl ObjectTrack {
 /// The object tracks of `tracks` (a scene's, in file order).
 pub(super) fn object_tracks(tracks: &[crate::scene_file::SceneFileTrack]) -> Vec<ObjectTrack> {
     let rigs = tracks.iter().map(|t| t.rig()).filter(|r| r.object.is_some() || r.scene);
-    rigs.map(|rig| ObjectTrack { start: rig.playing.then_some(0), rig }).collect()
+    rigs.map(|rig| ObjectTrack { start: rig.playing.then_some(0), rig, offset: 0.0, speed: 1.0 }).collect()
 }
+
+/// The fastest a script plays a track (`set_track(T, "speed", N)`).
+pub const MAX_TRACK_SPEED: f64 = 10.0;
 
 impl Game {
     /// Starts (`play`) or stops the object track `name`; false if the scene has no object track so called.
@@ -54,11 +60,66 @@ impl Game {
         let steps = self.steps;
         match self.rules.tracks.iter_mut().find(|t| t.rig.name.eq_ignore_ascii_case(name)) {
             Some(t) => {
+                // Stopped, its time stays where it stopped (`get_track`); played, it starts from 0.
+                t.offset = match (play, t.start) {
+                    (false, Some(s)) => t.seconds(s, steps as f32).0,
+                    (false, None) => t.offset,
+                    (true, _) => 0.0,
+                };
                 t.start = play.then_some(steps);
                 true
             }
             None => false,
         }
+    }
+
+    /// Object or scene track `name`'s property for `get_track` (`None`: no such track).
+    pub(super) fn object_track_get(&self, name: &str, prop: &str) -> Option<crate::script::Value> {
+        use crate::script::Value as V;
+        let t = self.rules.tracks.iter().find(|t| t.rig.name.eq_ignore_ascii_case(name))?;
+        // Kept in f32: read back to a millionth, so 0.1 reads 0.1.
+        let n = |x: f32| V::Num((x as f64 * 1e6).round() / 1e6);
+        Some(match prop {
+            "playing" => V::Bool(t.start.is_some()),
+            "time" => n(t.start.map_or(t.offset, |s| t.seconds(s, self.steps as f32).0)),
+            "speed" => n(t.speed),
+            _ => n(t.rig.length),
+        })
+    }
+
+    /// Moves object or scene track `name` to `seconds` in (it must play), or sets its speed.
+    pub(super) fn object_track_set(&mut self, name: &str, prop: &str, n: f64) -> Result<(), String> {
+        let steps = self.steps;
+        let t = self.rules.tracks.iter_mut().find(|t| t.rig.name.eq_ignore_ascii_case(name));
+        let t = t.ok_or_else(|| format!("there is no track called '{name}' in this scene"))?;
+        let now = t.start.map(|s| t.seconds(s, steps as f32).0);
+        match prop {
+            "time" => {
+                if !(0.0..=t.rig.length as f64).contains(&n) {
+                    return Err(format!(
+                        "track {name} is {} seconds long, so its time goes 0 to that, not {n}",
+                        t.rig.length
+                    ));
+                }
+                let Some(_) = now else { return Err(format!("track {name} isn't playing (play_track starts it)")) };
+                (t.start, t.offset) = (Some(steps), n as f32);
+            }
+            _ => {
+                if !(0.0..=MAX_TRACK_SPEED).contains(&n) {
+                    return Err(format!("a track's speed goes 0 to {MAX_TRACK_SPEED}, not {n}"));
+                }
+                if let Some(seconds) = now {
+                    (t.start, t.offset) = (Some(steps), seconds);
+                }
+                t.speed = n as f32;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every object and scene track's name, in file order.
+    pub(super) fn object_track_names(&self) -> Vec<String> {
+        self.rules.tracks.iter().map(|t| t.rig.name.clone()).collect()
     }
 
     /// Whether the object or scene track `name` plays now (`None`: the scene has no such track).
@@ -68,7 +129,8 @@ impl Game {
 
     /// A track played to its end: `track_finished` for the scripts that hear it.
     fn track_ended(&mut self, i: usize) {
-        self.rules.tracks[i].start = None;
+        let t = &mut self.rules.tracks[i];
+        (t.start, t.offset) = (None, t.rig.length);
         if self.rules.wants.track_finished {
             let name = self.rules.tracks[i].rig.name.clone();
             self.emit(EventKind::TrackFinished(name), None, None);

@@ -1,7 +1,7 @@
 //! The script API for the game around the world through the real binary:
 //! `scenes/script-api-run.txt` plays `scenes/script-api.scene`, whose script
 //! uses every such built-in and handles every event that comes back, and
-//! each of its 36 expect lines holds (sound, UI, values, printed results).
+//! each of its 39 expect lines holds (sound, UI, values, printed results).
 
 use std::process::Command;
 
@@ -14,7 +14,7 @@ fn the_script_api_run_passes_every_expect() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
-    assert!(stdout.contains(r#""expects":36,"expects_failed":0,"mode":"walk"}"#), "{stdout}");
+    assert!(stdout.contains(r#""expects":39,"expects_failed":0,"mode":"walk"}"#), "{stdout}");
 }
 
 /// A scene's top level asks before its first step, also in a scene switched
@@ -32,9 +32,9 @@ fn what_a_scene_asks_as_it_loads_is_done_before_its_scripts_read_it() {
     let files = [
         ("a.scene", scene("a.script")),
         ("b.scene", scene("b.script")),
-        ("a.script", "set_volume(\"music\", 20)\nfunction on_start()\n  print(\"a music \" .. str(get_volume(\"music\")))\n  run(\"load-scene b.scene\")\nend\n".into()),
-        ("b.script", "ui(\"volume ui 40\")\nfunction on_start() print(\"b ui \" .. str(get_volume(\"ui\"))) end\n".into()),
-        ("run.txt", "scene a.scene\nwait 3\nexpect log \"a music 20\"\nexpect log \"b ui 40\"\nexpect no-errors\n".into()),
+        ("a.script", "set_bus(\"music\", \"volume\", 0.2)\nfunction on_start()\n  print(\"a music \" .. str(get_bus(\"music\", \"volume\")))\n  run(\"load-scene b.scene\")\nend\n".into()),
+        ("b.script", "ui(\"volume ui 40\")\nfunction on_start() print(\"b ui \" .. str(get_bus(\"ui\", \"volume\"))) end\n".into()),
+        ("run.txt", "scene a.scene\nwait 3\nexpect log \"a music 0.2\"\nexpect log \"b ui 0.4\"\nexpect no-errors\n".into()),
     ];
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();

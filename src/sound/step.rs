@@ -4,7 +4,6 @@
 use super::{Fade, GameSound, Scope, CROSSFADE_STEPS};
 use crate::audio::{Bus, CueId, Event, Listener, Play, SoundId, Source, Timed, VoiceId};
 use crate::camera::Camera;
-use crate::control::object_value::Ease;
 use crate::game::{Event as GameEvent, Game, ObjectId};
 use crate::math::Vec3;
 use crate::ui::{Request, Stepped};
@@ -32,11 +31,11 @@ fn position(game: &Game, id: ObjectId) -> Option<Vec3> {
 }
 
 impl GameSound {
-    fn push(&mut self, event: Event) {
+    pub(super) fn push(&mut self, event: Event) {
         self.events.push(Timed::at_step(self.step, 0, event));
     }
 
-    fn voice(&mut self) -> VoiceId {
+    pub(super) fn voice(&mut self) -> VoiceId {
         self.next_voice += 1;
         VoiceId(self.next_voice - 1)
     }
@@ -98,7 +97,7 @@ impl GameSound {
                     self.bus_fades.retain(|f| f.bus != *bus);
                     let v = &mut self.volumes[bus.index()];
                     *v = if *relative { *v + percent } else { *percent }.clamp(0, 100);
-                    let volume = *v as f32 / 100.0;
+                    let volume = if self.muted[bus.index()] { 0.0 } else { *v as f32 / 100.0 };
                     self.push(Event::SetBusVolume(*bus, volume));
                 }
                 _ => {}
@@ -118,9 +117,7 @@ impl GameSound {
             self.emitters(game);
             self.fade();
         }
-        if !self.bus_fades.is_empty() {
-            self.fade_buses();
-        }
+        self.step_script_sounds();
         self.mix();
         self.step += 1;
     }
@@ -171,12 +168,14 @@ impl GameSound {
         }
     }
 
-    /// A new game: emitters stop (they start again with their objects), and
-    /// `music` plays: kept if it already does, else crossfaded in.
+    /// A new game: emitters stop (they start again with their objects), the
+    /// old game's script sounds end, and `music` plays: kept if it already
+    /// does (the new game gives it a new handle), else crossfaded in.
     pub(super) fn restart(&mut self, music: Option<CueId>) {
         for e in std::mem::take(&mut self.emitters) {
             self.push(Event::Stop(e.voice));
         }
+        self.end_script_sounds();
         if self.music.map(|m| m.1) == music {
             return;
         }
@@ -223,7 +222,7 @@ impl GameSound {
     }
 
     /// The cue a script names: the scene's, else the first UI file's that has it.
-    fn named(&self, name: &str) -> Option<CueId> {
+    pub(super) fn named(&self, name: &str) -> Option<CueId> {
         let first_ui = self
             .defs
             .iter()
@@ -236,45 +235,6 @@ impl GameSound {
         self.cue(Scope::Scene, name).or_else(|| self.cue(Scope::Ui(first_ui?), name))
     }
 
-    /// A script's `play_sound`: cue `name` once (at `at`: heard from there). False if no cue is so called.
-    pub fn play_named(&mut self, name: &str, at: Option<Vec3>) -> bool {
-        let Some(cue) = self.named(name) else { return false };
-        let voice = self.voice();
-        self.start(cue, voice, 1.0, at);
-        if self.script_voices.len() >= MAX_SCRIPT_VOICES {
-            self.script_voices.remove(0);
-        }
-        self.script_voices.push((voice, cue));
-        true
-    }
-
-    /// A script's `stop_sound`: every voice of cue `name` a script started stops. False if no cue is so called.
-    pub fn stop_named(&mut self, name: &str) -> bool {
-        let Some(cue) = self.named(name) else { return false };
-        let (stop, keep): (Vec<_>, Vec<_>) = self.script_voices.iter().partition(|v| v.1 == cue);
-        self.script_voices = keep;
-        for (voice, _) in stop {
-            self.push(Event::Stop(voice));
-        }
-        true
-    }
-
-    /// A script's `set_music`: the music becomes cue `name` ("" for none), as a
-    /// new scene's would (kept if it plays, else crossfaded). False if no cue is so called.
-    pub fn set_music(&mut self, name: &str) -> bool {
-        let cue = match name {
-            "" => None,
-            name => match self.named(name) {
-                Some(cue) => Some(cue),
-                None => return false,
-            },
-        };
-        let emitters = std::mem::take(&mut self.emitters);
-        self.restart(cue);
-        self.emitters = emitters;
-        true
-    }
-
     /// Every cue a script may name (the scene's, then the UI files'), each once.
     pub fn cue_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -285,51 +245,4 @@ impl GameSound {
         }
         names
     }
-
-    /// The music's cue name ("" for none).
-    pub fn music_name(&self) -> &str {
-        self.music.and_then(|m| self.cue_name(m.1)).unwrap_or("")
-    }
-
-    /// A script's `set_volume`: bus `bus` goes to `percent` over `steps` steps with `ease` (0: now).
-    pub fn fade_bus(&mut self, bus: Bus, percent: f32, steps: u32, ease: Ease) {
-        self.bus_fades.retain(|f| f.bus != bus);
-        let from = self.volumes[bus.index()] as f32;
-        let fade = BusFade { bus, from, to: percent.clamp(0.0, 100.0), steps, done: 0, ease };
-        match steps {
-            0 => self.put_bus(bus, fade.to),
-            _ => self.bus_fades.push(fade),
-        }
-    }
-
-    fn put_bus(&mut self, bus: Bus, percent: f32) {
-        self.volumes[bus.index()] = percent.round() as i32;
-        self.push(Event::SetBusVolume(bus, percent / 100.0));
-    }
-
-    /// One step of every bus blend (from `end_step`).
-    fn fade_buses(&mut self) {
-        for i in 0..self.bus_fades.len() {
-            let f = &mut self.bus_fades[i];
-            f.done += 1;
-            let t = f.ease.apply(f.done as f32 / f.steps as f32);
-            let (bus, percent) = (f.bus, f.from + (f.to - f.from) * t);
-            self.put_bus(bus, percent);
-        }
-        self.bus_fades.retain(|f| f.done < f.steps);
-    }
-}
-
-/// Script voices kept for `stop_sound` (the oldest are let go; they have long ended).
-const MAX_SCRIPT_VOICES: usize = 256;
-
-/// A bus volume blending to a script's `set_volume`.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct BusFade {
-    bus: Bus,
-    from: f32,
-    to: f32,
-    steps: u32,
-    done: u32,
-    ease: Ease,
 }
