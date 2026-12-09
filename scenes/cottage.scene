@@ -15,9 +15,13 @@
 lumel scene 1
 start 5 1.6 12 look -1.5 2.2 2
 sun-angle -146 11
-fog-density 0.002
+fog-density 0.03
 sky-model physical
 aerial-scale 3
+fog-falloff 0.25
+fog-light 1
+fog-noise 0.4
+fog-noise-size 6
 script cottage/lights.script
 
 camera eyes

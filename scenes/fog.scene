@@ -1,0 +1,118 @@
+# A misty clearing at dawn, for judging fog and the light in it. Ground fog
+# lies thick by the grass and thins upward (fog-height, fog-falloff); a low
+# sun ahead shines through a row of standing stones and a slatted fence,
+# and the fog scatters it toward the camera as shafts, the stones' shadows
+# cut into the air (fog-light, fog-anisotropy). A lantern on a post glows
+# in the mist and a shadowed spot over a doorway throws a beam onto the
+# ground (each light's volumetric line sets how much it shows in the fog).
+# fog-noise makes the mist uneven, the same pattern every frame. Past
+# fog-distance the fog only fades things into the horizon.
+lumel scene 1
+start 0 1.7 9 0 -6
+player fly
+sun-angle 8 9
+fog-density 0.05
+sky-model physical
+fog-height 0
+fog-falloff 0.35
+fog-anisotropy 0.7
+fog-light 1.5
+fog-distance 60
+fog-quality medium
+fog-noise 0.5
+fog-noise-size 5
+
+object ground
+  shape box
+  at 0 -0.5 -10
+  size 80 1 80
+  color 0.32 0.36 0.24
+  roughness 0.9
+
+object stone left
+  shape box
+  at -4 2 -8
+  size 1 4 0.8
+  color 0.55 0.53 0.5
+
+object stone middle
+  shape box
+  at -0.5 2.5 -10
+  size 1.2 5 0.9
+  color 0.55 0.53 0.5
+
+object stone right
+  shape box
+  at 3 1.8 -9
+  size 0.9 3.6 0.8
+  color 0.55 0.53 0.5
+
+object fence 1
+  shape box
+  at 6 1.1 -7
+  size 0.15 2.2 0.15
+  color 0.4 0.3 0.2
+
+object fence 2
+  shape box
+  at 6.6 1.1 -7
+  size 0.15 2.2 0.15
+  color 0.4 0.3 0.2
+
+object fence 3
+  shape box
+  at 7.2 1.1 -7
+  size 0.15 2.2 0.15
+  color 0.4 0.3 0.2
+
+object fence 4
+  shape box
+  at 7.8 1.1 -7
+  size 0.15 2.2 0.15
+  color 0.4 0.3 0.2
+
+object fence rail
+  shape box
+  at 6.9 1.9 -7
+  size 2.2 0.12 0.12
+  color 0.4 0.3 0.2
+
+object hut
+  shape box
+  at -7 1.5 -2
+  size 3
+  color 0.5 0.42 0.35
+
+object door light
+  at -5.4 2.6 -2
+  light spot
+  light-color 1 0.75 0.45
+  brightness 30
+  range 9
+  aim 1 -1.2 0.4
+  cone 20 32
+  light-shadows on
+  volumetric 1.5
+
+object post
+  shape box
+  at 2 0.9 2
+  size 0.12 1.8 0.12
+  color 0.3 0.25 0.2
+
+object lantern
+  shape ball
+  at 2 1.95 2
+  size 0.22
+  color 1 0.8 0.5
+  emissive 1 0.7 0.4
+  emissive-brightness 4
+  shadow off
+
+object lantern light
+  at 2 1.95 2.3
+  light point
+  light-color 1 0.7 0.4
+  brightness 3
+  range 6
+  volumetric 2
