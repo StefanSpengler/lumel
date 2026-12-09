@@ -81,6 +81,41 @@ fn every_film_matches_the_cpu_on_warp() {
     check(true);
 }
 
+/// The demo with a lamp of 200 just off the red ball: a hot spot far above 1 to glow.
+fn hot() -> Scene {
+    let text = "lumel scene 1\nstart 0 3.2 9.5 look 0 1 0\nambient-brightness 0.3\n\nobject lamp\n  at 0.6 1.6 1.2\n  \
+                light point\n  light-color 1 0.4 0.2\n  brightness 200\n  range 3\n\nobject ball\n  shape ball\n  \
+                at 0 1 0\n  size 2\n  color 0.9 0.2 0.1\n\nobject floor\n  shape box\n  at 0 -0.1 0\n  size 20 0.2 20\n";
+    let (file, problems) = lumel::scene_file::parse(text);
+    assert!(problems.is_empty(), "{problems:?}");
+    file.build(std::path::Path::new(".")).expect("the scene builds")
+}
+
+#[test]
+fn bloom_matches_the_cpu_and_off_is_off() {
+    let scene = hot();
+    let film = |bloom: f32, bloom_radius: f32| Film { bloom, bloom_radius, ..Film::default() };
+    let mut cpu_off = Renderer::with_settings(W, H, settings());
+    cpu_off.render(&scene, &camera(film(0.0, 0.75)), 1.0);
+    for software in [false, true] {
+        let mut gpu = open(software);
+        for (bloom, radius) in [(0.0, 0.75), (0.04, 0.75), (0.3, 0.0), (0.3, 1.0), (1.0, 0.75)] {
+            let what = format!("{} bloom {bloom} radius {radius}", gpu.adapter());
+            let mut cpu = Renderer::with_settings(W, H, settings());
+            cpu.render(&scene, &camera(film(bloom, radius)), 1.0);
+            gpu.render(&scene, &camera(film(bloom, radius)), 1.0).expect("the frame draws");
+            close(cpu.pixels(), &gpu.pixels().unwrap(), &what);
+            let glowing = compare(cpu_off.pixels(), cpu.pixels(), W, 3).different;
+            if bloom == 0.0 {
+                assert!(cpu.pixels() == cpu_off.pixels(), "{what}: off is off");
+            } else if bloom >= 0.3 {
+                // Measured: 4.5% of the pixels move by more than 3 levels at radius 0, more when wider.
+                assert!(glowing > W * H / 50, "{what}: the hot spot glows ({glowing} pixels)");
+            }
+        }
+    }
+}
+
 /// The demo with its sun and sky light turned down 16 times: walking into the dark.
 fn dark() -> Scene {
     let mut scene = World::Demo.build(None);

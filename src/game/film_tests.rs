@@ -28,7 +28,8 @@ fn scene(camera: &str) -> String {
 }
 
 const FILM: &str = "  exposure -1.5\n  tonemap neutral\n  white-balance 3200\n  tint -10\n  auto-exposure on\n  \
-                    exposure-min 8\n  exposure-max 10\n  adapt-up 2\n  adapt-down 4\n  meter-target 0.25\n";
+                    exposure-min 8\n  exposure-max 10\n  adapt-up 2\n  adapt-down 4\n  meter-target 0.25\n  \
+                    bloom 0.2\n  bloom-radius 0.5\n";
 
 #[test]
 fn film_lines_reach_the_camera_the_frame_draws_with() {
@@ -40,6 +41,8 @@ fn film_lines_reach_the_camera_the_frame_draws_with() {
         white_balance: 3200.0,
         tint: -10.0,
         auto: Auto { on: true, min: 8.0, max: 10.0, up: 2.0, down: 4.0, target: 0.25 },
+        bloom: 0.2,
+        bloom_radius: 0.5,
     };
     assert_eq!(game.view(&player).film, want, "a min above the default max still goes in");
     let (plain, player) = start(&scene(""));

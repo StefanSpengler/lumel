@@ -427,7 +427,8 @@ pub const OBJECT: Section = Section {
             "touching it sets a property (an object's: below; self is this one), eased over SECONDS; a camera's: (fov, distance, offset, rotate, at, look, \
              smooth, collide, ease-out, hold, fade-near, target, look-at, turn-with, projection, ortho-size, near, \
              far, viewport, show, order, hide, exposure, tonemap, white-balance, tint, auto-exposure, \
-             exposure-min, exposure-max, adapt-up, adapt-down, meter-target; values as its camera line takes \
+             exposure-min, exposure-max, adapt-up, adapt-down, meter-target, bloom, bloom-radius; values as its \
+             camera line takes \
              them); repeatable",
             "set camera follow fov 40 0.5",
         ),

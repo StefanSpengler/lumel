@@ -1,9 +1,9 @@
 // Lumel's graphics card shaders. The lighting, surface patterns and images,
-// sky, shadow lookup, debug colors, tone map, auto exposure and anti-aliasing
-// are the CPU renderer's, written again in HLSL: src/render/shading.rs,
-// brdf.rs, ambient.rs, materials.rs (the table's layout),
-// surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
-// spot_shadows.rs, debug.rs, tone.rs, meter.rs and post.rs.
+// sky, shadow lookup, debug colors, tone map, auto exposure, bloom and
+// anti-aliasing are the CPU renderer's, written again in HLSL:
+// src/render/shading.rs, brdf.rs, ambient.rs, materials.rs (the table's
+// layout), surface.rs, sample.rs, sky.rs, shadow.rs, lights.rs, clusters.rs,
+// spot_shadows.rs, debug.rs, tone.rs, curves.rs, meter.rs, bloom.rs and post.rs.
 // Change one side, change the other; the gpu tests compare their pictures.
 // The Frame constant buffer and the Instance input match FrameConstants and
 // Instance in src/gpu/constants.rs byte for byte. Objects are drawn instanced:
@@ -1253,7 +1253,8 @@ cbuffer Tone : register(b3) {
     uint meter_slot;       // this view's place in exposure_state
     uint meter_steps;      // world steps since its last frame; 0xffffffff snaps to the target
     float ev_min;          float ev_max;     float step_up;     float step_down;
-    float log_target;      int pre_stops;    float2 tone_pad;  // pre_stops: Film::pre_stops
+    float log_target;      int pre_stops;    float tone_bloom;  float tone_pad;  // pre_stops: Film::pre_stops
+    uint2 glow_size;       float2 tone_pad2;  // tone_bloom above 0: the glow (t34) of this size is mixed in
 };
 
 Buffer<float> exposure_state : register(t25);
@@ -1313,8 +1314,92 @@ float3 agx(float3 c) {
     return saturate(mul(REC2020_TO_SRGB, c));
 }
 
+// ---- bloom.rs: the glow's levels. Each pass draws one level (the viewport
+// is its size at the corner of its texture) from the one above or below it,
+// reading pixels by number and stopping at the source's last pixel, as the
+// CPU does; the same sums in the same order.
+
+cbuffer Bloom : register(b7) {
+    int2 bloom_origin;     uint2 bloom_size;   // the source's corner in its texture, and its size
+    float bloom_radius;    float3 bloom_pad;   // up passes: the share the wider level hands on
+};
+Texture2D<float4> bloom_source : register(t33);
+Texture2D<float4> bloom_glow : register(t34);  // the first level, for ps_tone
+
+float3 bloom_texel(int x, int y) {
+    int2 p = clamp(int2(x, y), int2(0, 0), int2(bloom_size) - 1);
+    return bloom_source.Load(int3(p + bloom_origin, 0)).rgb;
+}
+
+float3 bloom_avg4(float3 a, float3 b, float3 c, float3 d) {
+    precise float3 s = ((a + b) + (c + d)) * 0.25;
+    return s;
+}
+
+// The 13 taps: half a [1 2 1] tent over the 2x2 averages on the new grid
+// (d) plus half the box over those half a pixel off it (e).
+float4 ps_bloom_down(float4 pos : SV_Position) : SV_Target {
+    int2 c = int2(pos.xy);
+    float3 f[6][6]; // fine pixels 2c - 2 to 2c + 3, row by row
+    [unroll] for (int v = 0; v < 6; v++) {
+        [unroll] for (int u = 0; u < 6; u++) {
+            f[v][u] = bloom_texel(2 * c.x - 2 + u, 2 * c.y - 2 + v);
+        }
+    }
+    // Each 2x2 average adds its two columns' pairs first, as bloom.rs does.
+    float3 h[3];
+    [unroll] for (int r = 0; r < 3; r++) {
+        float3 d0 = bloom_avg4(f[2 * r][0], f[2 * r + 1][0], f[2 * r][1], f[2 * r + 1][1]);
+        float3 d1 = bloom_avg4(f[2 * r][2], f[2 * r + 1][2], f[2 * r][3], f[2 * r + 1][3]);
+        float3 d2 = bloom_avg4(f[2 * r][4], f[2 * r + 1][4], f[2 * r][5], f[2 * r + 1][5]);
+        precise float3 hr = (d0 + d2) + d1 * 2.0;
+        h[r] = hr;
+    }
+    float3 e00 = bloom_avg4(f[1][1], f[2][1], f[1][2], f[2][2]);
+    float3 e10 = bloom_avg4(f[1][3], f[2][3], f[1][4], f[2][4]);
+    float3 e01 = bloom_avg4(f[3][1], f[4][1], f[3][2], f[4][2]);
+    float3 e11 = bloom_avg4(f[3][3], f[4][3], f[3][4], f[4][4]);
+    precise float3 tent = ((h[0] + h[2]) + h[1] * 2.0) * (1.0 / 16.0);
+    precise float3 edge = ((e00 + e10) + (e01 + e11)) * 0.125;
+    precise float3 o = tent * 0.5 + edge;
+    return float4(o, 1.0);
+}
+
+// bloom.rs's tap4 with UP[o]: fine pixel 2j + o reads coarse j - 2 + o to j + 1 + o.
+float3 bloom_tap4(uint o, float3 a, float3 b, float3 c, float3 d) {
+    float4 w = o == 0 ? float4(1.0, 5.0, 7.0, 3.0) / 16.0 : float4(3.0, 7.0, 5.0, 1.0) / 16.0;
+    precise float3 s = (a * w.x + b * w.y) + (c * w.z + d * w.w);
+    return s;
+}
+
+// A coarse level `t` (size `size`, at its texture's corner) read at fine pixel `p`:
+// each of the four columns down first, then across.
+float3 bloom_read(Texture2D<float4> t, int2 size, int2 p) {
+    int2 first = (p >> 1) - 2 + (p & 1);
+    float3 col[4];
+    [unroll] for (int i = 0; i < 4; i++) {
+        int x = clamp(first.x + i, 0, size.x - 1);
+        float3 r[4];
+        [unroll] for (int k = 0; k < 4; k++) {
+            r[k] = t.Load(int3(x, clamp(first.y + k, 0, size.y - 1), 0)).rgb;
+        }
+        col[i] = bloom_tap4((uint)p.y & 1, r[0], r[1], r[2], r[3]);
+    }
+    return bloom_tap4((uint)p.x & 1, col[0], col[1], col[2], col[3]);
+}
+
+// Blended SRC_ALPHA / INV_SRC_ALPHA over the level: up * radius + level * (1 - radius).
+float4 ps_bloom_up(float4 pos : SV_Position) : SV_Target {
+    return float4(bloom_read(bloom_source, int2(bloom_size), int2(pos.xy)), bloom_radius);
+}
+
 float4 ps_tone(float4 pos : SV_Position) : SV_Target {
-    float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
+    precise float3 c = scene_color.Load(int3(int2(pos.xy), 0)).rgb;
+    [branch] if (tone_bloom > 0.0) {
+        // bloom.rs's step 3: the first level read at full size, mixed in.
+        float3 glow = bloom_read(bloom_glow, int2(glow_size), int2(pos.xy - origin));
+        c = c * (1.0 - tone_bloom) + glow * tone_bloom;
+    }
     precise float3 m = float3(
         c.r * tone_row0.x + c.g * tone_row0.y + c.b * tone_row0.z,
         c.r * tone_row1.x + c.g * tone_row1.y + c.b * tone_row1.z,

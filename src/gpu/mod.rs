@@ -16,8 +16,9 @@
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
 //!    then the see-through objects, one draw per object and side, blended over the light,
 //!    with the particles between them (`particles.rs`); then the composite slot (`foundations.rs`)
-//! 4. tone map: auto exposure's meter if on, then the light into 8-bit colors (`tone.rs`);
-//!    the normals, roughness and motion views draw their numbers instead (`gbuffer.rs`)
+//! 4. tone map: auto exposure's meter if on, the bloom's levels if on (`bloom.rs`),
+//!    then the light into 8-bit colors (`tone.rs`); the normals, roughness
+//!    and motion views draw their numbers instead (`gbuffer.rs`)
 //! 5. post: FXAA (or a plain copy) into the output: a window or an offscreen texture
 //! 6. overlay: the boxes and labels, if on
 //! 7. UI: menus and HUD rectangles, when asked ([`GpuRenderer::draw_ui`], `ui.rs`)
@@ -148,6 +149,7 @@
 //!   forces it.
 
 mod atmosphere;
+mod bloom;
 mod constants;
 mod cull;
 mod foundations;
@@ -230,6 +232,8 @@ pub struct GpuRenderer {
     spots: Option<spot_shadows::GpuSpotShadows>,
     /// The tone map pass and each view's auto exposure (`tone.rs`).
     tone: tone::GpuTone,
+    /// The glow's levels, made the first time a film has bloom (`bloom.rs`).
+    bloom: Option<bloom::GpuBloom>,
     /// The pane's see-through objects in drawing order (`render::translucent::order`), kept.
     see_order: Vec<crate::render::translucent::Translucent>,
     /// The pane's particles as the CPU works them out (`render::particles`), kept.
@@ -300,6 +304,7 @@ impl GpuRenderer {
             lights: lights::ViewLights::default(),
             spots: None,
             tone: tone::GpuTone::new(&device)?,
+            bloom: None,
             see_order: Vec::new(),
             sprites: Default::default(),
             particles: None,
@@ -860,20 +865,34 @@ impl GpuRenderer {
     /// into the display colors with `film` (pane `index`'s auto exposure at `time`).
     fn tone_map(&mut self, film: &crate::render::Film, index: usize, time: f32, area: [u32; 4]) -> Result<(), String> {
         let [x, y, w, h] = area;
+        let window = (self.scene_targets.width, self.scene_targets.height);
+        if film.bloom > 0.0 && !self.bloom.as_ref().is_some_and(|b| b.fits(window)) {
+            self.bloom = None; // the old levels go before the new ones are made
+            self.bloom = Some(bloom::GpuBloom::new(&self.device, window)?);
+        }
         let (ctx, targets) = (&self.ctx, &self.scene_targets);
         // The light is read from here on: it must not stay bound as a target.
         ctx.render_targets(&[&targets.color_target], None);
-        let shader = self.tone.prepare(ctx, &self.pipe.frame, &targets.light_view, (film, index, time), (w, h))?;
-        ctx.viewport_at(x, y, w, h);
-        ctx.ps_shader_views(1, &[Some(&targets.light_view)]);
         ctx.depth_state(&self.pipe.depth_off);
         ctx.rasterizer_state(&self.pipe.cull_none);
         ctx.input_layout(None);
         ctx.topology(TOPOLOGY_TRIANGLELIST);
         ctx.vs_shader(&self.pipe.vs_full);
+        // Bloom 0 (or below) draws no glow and mixes none in.
+        let glow = match self.bloom.as_ref().filter(|_| film.bloom > 0.0) {
+            Some(b) => Some(b.draw(ctx, &targets.light_view, ((x, y), (w, h)), film.bloom_radius)?),
+            None => None,
+        };
+        ctx.render_targets(&[&targets.color_target], None);
+        let frame_and_light = (&self.pipe.frame, &targets.light_view);
+        let shader = self.tone.prepare(ctx, frame_and_light, (film, index, time), (w, h), glow.map(|g| g.1))?;
+        ctx.viewport_at(x, y, w, h);
+        ctx.ps_shader_views(1, &[Some(&targets.light_view)]);
+        ctx.ps_shader_views(bloom::GLOW_SLOT, &[glow.map(|g| g.0)]);
         ctx.ps_shader(Some(shader));
         ctx.draw(3, 0);
         ctx.ps_shader_views(1, &[None]);
+        ctx.ps_shader_views(bloom::GLOW_SLOT, &[None]);
         ctx.ps_shader_views(tone::STATE_SLOT, &[None]);
         Ok(())
     }

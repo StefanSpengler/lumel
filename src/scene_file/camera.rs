@@ -95,7 +95,7 @@ pub enum CameraProp {
     Order(i32),
     /// Layer names it doesn't draw, as written.
     Hide(Vec<String>),
-    /// Exposure, tone curve, white balance or auto exposure, as written (`control::film_value`).
+    /// Exposure, tone curve, white balance, auto exposure or bloom, as written (`control::film_value`).
     Film(FilmValue, Value),
 }
 
@@ -104,7 +104,7 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 37] = [
+    pub const KEYWORDS: [&'static str; 39] = [
         "mode",
         "target",
         "turn-with",
@@ -143,6 +143,8 @@ impl CameraProp {
         "adapt-up",
         "adapt-down",
         "meter-target",
+        "bloom",
+        "bloom-radius",
     ];
 
     /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).

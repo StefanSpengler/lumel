@@ -31,10 +31,11 @@
 //!    the composite slot (`composite`, empty for now). The normals,
 //!    roughness and motion views draw each pixel's stored numbers (`gbuffer`).
 //! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
-//!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), the
-//!    white balance and exposure matrix (`film`), the curve. A debug view's
-//!    colors are copied as they are. **From here on the image is 8-bit
-//!    sRGB**: effects that need real light values (bloom) go before this step.
+//!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), with
+//!    bloom on its glow's levels (`bloom`) mixed in, the white balance and
+//!    exposure matrix (`film`), the curve. A debug view's colors are copied
+//!    as they are. **From here on the image is 8-bit sRGB**: effects that
+//!    need real light values (like bloom) go before the curve.
 //! 6. `post`: `fxaa` reads the display colors and writes the output image, or a
 //!    plain copy when anti-aliasing is off or a debug view is on
 //! 7. `overlay`: if boxes are on, every object's box and index on top
@@ -95,6 +96,7 @@
 //!   (Kelvin to the locus, Bradford); public
 //! - `tone.rs`: tone_map, Look, encode4: light -> matrix -> curve -> 8-bit sRGB pixel
 //! - `curves.rs`: the tone curves four colors at once (Neutral, AgX, ACES), their sources
+//! - `bloom.rs`: Bloom: the glow's levels (13-tap down, tent up), level_count, UP; read by `tone`
 //! - `meter.rs`: auto exposure: histogram, target_ev, adapt, Meter (per pane, kept between frames)
 //! - `sky.rs`: sky_color4 / haze_color4 (and test-only one-pixel versions), background pass;
 //!   haze4 / sky4 pick the gradient or the physical sky
@@ -192,6 +194,7 @@ pub(crate) mod ambient;
 pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
+pub mod bloom;
 pub(crate) mod brdf;
 pub(crate) mod cascades;
 pub(crate) mod casters;
@@ -332,6 +335,8 @@ pub struct Renderer {
     rows: Vec<materials::MaterialRow>,
     /// The frame before, for the motion view (`gbuffer`).
     motion: gbuffer::Motion,
+    /// The glow's levels, reused by every camera and frame (`bloom`).
+    bloom: bloom::Bloom,
 }
 
 impl Renderer {
@@ -357,6 +362,7 @@ impl Renderer {
             sky: ambient::SkyLight::default(),
             rows: Vec::new(),
             motion: gbuffer::Motion::default(),
+            bloom: bloom::Bloom::default(),
         }
     }
 
@@ -438,6 +444,8 @@ pub(crate) struct Work<'a> {
     translucent: &'a mut translucent::TranslucentPass,
     /// The motion view: the frame before's placements and shapes, and this camera then (`gbuffer`).
     before: Option<(std::sync::Arc<gbuffer::Before>, Mat4)>,
+    /// The glow's levels (`bloom`).
+    bloom: &'a mut bloom::Bloom,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -452,7 +460,7 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before } = work;
+    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -555,7 +563,13 @@ fn draw_view(
         if view == View::Lit {
             *meter = meter::meter(&camera.film, *meter, time, &frame.hdr, width, threads);
             let look = tone::Look::new(&camera.film, meter.map(|m| m.ev));
-            tone::tone_map(&frame.hdr, &mut frame.color, width, height, threads, &look);
+            // Bloom 0 (or below) skips the glow entirely: the same pixels and time as without it.
+            let film = &camera.film;
+            let glow = (film.bloom > 0.0).then(|| {
+                bloom.build(&frame.hdr, (width, height), film.bloom_radius, threads);
+                (&*bloom, film.bloom.min(1.0))
+            });
+            tone::tone_map(&frame.hdr, &mut frame.color, (width, height), threads, &look, glow);
         } else {
             for (c, &h) in frame.color.iter_mut().zip(&frame.hdr) {
                 *c = h as u32;

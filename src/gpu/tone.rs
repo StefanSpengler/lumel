@@ -37,13 +37,17 @@ pub struct ToneConstants {
     step_down: f32,
     log_target: f32,
     pre_stops: i32,
-    pad: [f32; 2],
+    bloom: f32,
+    pad: f32,
+    glow_size: [u32; 2],
+    pad2: [f32; 2],
 }
 
 impl ToneConstants {
     /// `film`'s numbers for view `slot`, `steps` world steps after its last
-    /// frame (`SNAP`: snap), its light pre-exposed (`Film::pre_stops`).
-    fn new(film: &Film, slot: usize, steps: u32) -> ToneConstants {
+    /// frame (`SNAP`: snap), its light pre-exposed (`Film::pre_stops`), and
+    /// the glow's size if bloom is drawn (`None`: no bloom).
+    fn new(film: &Film, slot: usize, steps: u32, glow: Option<(u32, u32)>) -> ToneConstants {
         let m = film.matrix_after(film.pre_stops()).unwrap_or(IDENTITY);
         let a = &film.auto;
         ToneConstants {
@@ -58,7 +62,10 @@ impl ToneConstants {
             step_down: meter::step_factor(a.down),
             log_target: a.target.log2(),
             pre_stops: film.pre_stops(),
-            pad: [0.0; 2],
+            bloom: if glow.is_some() { film.bloom.min(1.0) } else { 0.0 },
+            pad: 0.0,
+            glow_size: glow.map_or([0, 0], |(w, h)| [w, h]),
+            pad2: [0.0; 2],
         }
     }
 }
@@ -113,14 +120,15 @@ impl GpuTone {
     /// Fills the Tone constants for view `pane` at `time` and, with auto
     /// exposure on, meters `light` inside the view (its size and corner are
     /// in the frame constants, `frame`) and adapts its ev. Then binds what
-    /// `ps_tone` reads; the caller draws the screen-sized triangle with it.
+    /// `ps_tone` reads but the glow (`glow`: its size, if bloom is drawn);
+    /// the caller draws the screen-sized triangle with it.
     pub fn prepare(
         &mut self,
         ctx: &Context,
-        frame: &Buffer,
-        light: &ShaderView,
+        (frame, light): (&Buffer, &ShaderView),
         (film, pane, time): (&Film, usize, f32),
         (width, height): (u32, u32),
+        glow: Option<(u32, u32)>,
     ) -> Result<&PixelShader, String> {
         // Panes past MAX_METERS come with auto exposure off (`meter::film_of`)
         // and leave every slot as it is.
@@ -130,7 +138,7 @@ impl GpuTone {
         if let Some(last) = self.last.get_mut(pane) {
             *last = film.auto.on.then(|| meter::step_of(time));
         }
-        ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps)))?;
+        ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps, glow)))?;
         if film.auto.on {
             ctx.clear_unordered(&self.bins, 0);
             ctx.cs_constant_buffers(0, &[frame]);
@@ -166,14 +174,18 @@ mod tests {
 
     #[test]
     fn the_constants_match_the_hlsl_layout() {
-        // 3 float4 rows, 4 uints, 4 floats, then log_target and 3 floats of padding.
-        assert_eq!(std::mem::size_of::<ToneConstants>(), 96);
+        // 3 float4 rows, 4 uints, 4 floats, log_target, pre_stops, bloom, a
+        // float of padding, then the glow's size and 2 more floats.
+        assert_eq!(std::mem::size_of::<ToneConstants>(), 112);
         let film = Film { exposure: 1.5, auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
-        let c = ToneConstants::new(&film, 3, SNAP);
+        let c = ToneConstants::new(&film, 3, SNAP, Some((640, 360)));
         // 1.5 stops: two stored with the light (pre-exposure), half a stop down here.
         assert_eq!(c.pre_stops, 2);
         assert_eq!(c.rows[0], [0.5f32.sqrt(), 0.0, 0.0, 0.0]);
         assert_eq!((c.auto_on, c.slot, c.steps), (1, 3, SNAP));
-        assert_eq!(ToneConstants::new(&Film::default(), 0, 0).rows[2], [0.0, 0.0, 1.0, 0.0], "no matrix: the identity");
+        assert_eq!((c.bloom, c.glow_size), (0.04, [640, 360]));
+        let plain = ToneConstants::new(&Film::default(), 0, 0, None);
+        assert_eq!(plain.rows[2], [0.0, 0.0, 1.0, 0.0], "no matrix: the identity");
+        assert_eq!(plain.bloom, 0.0, "no glow drawn: none mixed in");
     }
 }

@@ -1,5 +1,5 @@
-//! A camera's film properties: exposure, tone curve, white balance and auto
-//! exposure ([`crate::render::Film`]), as [`FilmValue`]s inside
+//! A camera's film properties: exposure, tone curve, white balance, auto
+//! exposure and bloom ([`crate::render::Film`]), as [`FilmValue`]s inside
 //! [`CameraValue::Film`]. This is the one list of them: a camera block's
 //! lines (`exposure 1.5`), `set camera` and `add camera` with their blends,
 //! a track's camera keys, `expect camera`, scripts' commands, `check` and
@@ -30,6 +30,8 @@ pub enum FilmValue {
     AdaptUp,
     AdaptDown,
     MeterTarget,
+    Bloom,
+    BloomRadius,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -45,7 +47,7 @@ const fn n(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 1, lo, hi }
 }
 
-const INFO: [Info; 10] = [
+const INFO: [Info; 12] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -122,10 +124,26 @@ const INFO: [Info; 10] = [
         meaning: "the brightness auto exposure brings the middle of the picture to, 0.01 to 1 (default 0.18: mid gray)",
         example: "meter-target 0.25",
     },
+    Info {
+        name: "bloom",
+        shape: n(0.0, 1.0),
+        form: "bloom N",
+        meaning: "how much bright light glows into its surroundings, 0 to 1 (default 0.04); the glow keeps the \
+                  picture's light, so nothing gets brighter overall; 0 turns it off and costs nothing",
+        example: "bloom 0.1",
+    },
+    Info {
+        name: "bloom-radius",
+        shape: n(0.0, 1.0),
+        form: "bloom-radius N",
+        meaning: "how far the glow reaches, 0 to 1 (default 0.75): 0 a tight halo of a few pixels, 1 most of \
+                  it out to a tenth of the picture",
+        example: "bloom-radius 0.9",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 10] = [
+    pub const ALL: [FilmValue; 12] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -136,6 +154,8 @@ impl FilmValue {
         FilmValue::AdaptUp,
         FilmValue::AdaptDown,
         FilmValue::MeterTarget,
+        FilmValue::Bloom,
+        FilmValue::BloomRadius,
     ];
 
     fn info(self) -> &'static Info {
@@ -181,6 +201,8 @@ impl FilmValue {
             AdaptUp => num(a.up),
             AdaptDown => num(a.down),
             MeterTarget => num(a.target),
+            Bloom => num(film.bloom),
+            BloomRadius => num(film.bloom_radius),
         }
     }
 
@@ -204,6 +226,8 @@ impl FilmValue {
                     AdaptUp => a.up = v,
                     AdaptDown => a.down = v,
                     MeterTarget => a.target = v,
+                    Bloom => film.bloom = v,
+                    BloomRadius => film.bloom_radius = v,
                     _ => {}
                 }
             }
@@ -253,6 +277,8 @@ mod tests {
             Value::numbers(&[3.0]),
             Value::numbers(&[1.0]),
             Value::numbers(&[0.18]),
+            Value::numbers(&[0.04]),
+            Value::numbers(&[0.75]),
         ];
         assert_eq!(got, want);
     }

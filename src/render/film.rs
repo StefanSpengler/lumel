@@ -68,7 +68,7 @@ impl Default for Auto {
     }
 }
 
-/// A camera's exposure, tone curve and white balance.
+/// A camera's exposure, tone curve, white balance and bloom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Film {
     /// Stops: light times 2^exposure before the curve (with auto exposure, on top of it).
@@ -79,6 +79,10 @@ pub struct Film {
     /// Across the locus, -100 to 100 (1 = 1/3000 in CIE 1960 uv).
     pub tint: f32,
     pub auto: Auto,
+    /// How much of the glow (`bloom`) is mixed into the light, 0 to 1; 0 skips it.
+    pub bloom: f32,
+    /// How far the glow reaches, 0 to 1: the share each level hands to the wider one below it.
+    pub bloom_radius: f32,
 }
 
 /// White balance that changes nothing.
@@ -86,7 +90,15 @@ pub const NEUTRAL_KELVIN: f32 = 6500.0;
 
 impl Default for Film {
     fn default() -> Self {
-        Film { exposure: 0.0, curve: Curve::Neutral, white_balance: NEUTRAL_KELVIN, tint: 0.0, auto: Auto::default() }
+        Film {
+            exposure: 0.0,
+            curve: Curve::Neutral,
+            white_balance: NEUTRAL_KELVIN,
+            tint: 0.0,
+            auto: Auto::default(),
+            bloom: 0.04,
+            bloom_radius: 0.75,
+        }
     }
 }
 

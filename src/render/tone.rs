@@ -1,9 +1,11 @@
 //! The tone map pass. The pixel pass leaves light in the scene buffer as
 //! halves (`half`); this pass turns each pixel into a display color: the
 //! film's matrix (white balance and exposure, `film`), times 2^ev of auto
-//! exposure if on (`meter`), then the curve, then sRGB, 8 bits. FXAA
+//! exposure if on (`meter`), then the curve, then sRGB, 8 bits; with bloom
+//! on, the glow (`bloom`) is mixed into the light before all that. FXAA
 //! (`post`) reads what it writes. The card does the same in `ps_tone`.
 
+use super::bloom::{Bloom, GlowRow};
 use super::curves::{aces4, agx4, neutral4};
 use super::film::{Curve, Film, Matrix};
 use super::half;
@@ -30,10 +32,39 @@ impl Look {
     }
 }
 
-/// Turns the halves in `hdr` into display pixels in `out` (both `width` x `height`).
-pub fn tone_map(hdr: &[u64], out: &mut [u32], width: usize, height: usize, threads: usize, look: &Look) {
+/// Turns the halves in `hdr` into display pixels in `out` (both `width` x
+/// `height`), first mixing in `glow`'s light at its strength if given (`bloom`).
+pub fn tone_map(
+    hdr: &[u64],
+    out: &mut [u32],
+    (width, height): (usize, usize),
+    threads: usize,
+    look: &Look,
+    glow: Option<(&Bloom, f32)>,
+) {
     assert!(hdr.len() == width * height && out.len() == hdr.len(), "tone map buffers have the wrong size");
     let chunks: Vec<_> = row_chunks(out, width, rows_per_band(height, threads)).collect();
+    if let Some((bloom, strength)) = glow {
+        let keep = F4::splat(1.0 - strength);
+        let strength = F4::splat(strength);
+        parallel::run_each(chunks, threads, |(y0, out)| {
+            let mut row = GlowRow::default();
+            for (i, out) in out.chunks_exact_mut(width).enumerate() {
+                let y = y0 + i;
+                bloom.row(y, &mut row);
+                let src = &hdr[y * width..(y + 1) * width];
+                for (q, o) in out.chunks_mut(4).enumerate() {
+                    let n = o.len();
+                    let at = |k: usize| src[q * 4 + k.min(n - 1)];
+                    let light = gather(&[at(0), at(1), at(2), at(3)]);
+                    // As ps_tone: light * (1 - bloom) + glow * bloom.
+                    let mixed = light * keep + row.quad(q) * strength;
+                    o.copy_from_slice(&encode4(mixed, look)[..n]);
+                }
+            }
+        });
+        return;
+    }
     parallel::run_each(chunks, threads, |(y0, out)| {
         let src = &hdr[y0 * width..y0 * width + out.len()];
         let mut quads = out.chunks_exact_mut(4);
@@ -174,6 +205,36 @@ mod tests {
     }
 
     #[test]
+    fn bloom_mixes_in_by_its_strength_and_none_changes_nothing() {
+        let (w, h) = (29, 11);
+        let light: Vec<Vec3> = (0..w * h).map(|i| Vec3::new((i % 17) as f32 * 0.3, 0.2, (i % 5) as f32)).collect();
+        let hdr: Vec<u64> = light.iter().map(|&c| half::pack4(Vec3x4::splat(c))[0]).collect();
+        let mut bloom = Bloom::default();
+        bloom.build(&hdr, (w, h), 0.75, 3);
+        let look = plain();
+        let tone = |glow: Option<(&Bloom, f32)>| {
+            let mut out = vec![0; w * h];
+            tone_map(&hdr, &mut out, (w, h), 3, &look, glow);
+            out
+        };
+        let none = tone(None);
+        assert_eq!(tone(Some((&bloom, 0.0))), none, "strength 0: light * 1 + glow * 0, the same bits");
+        let some = tone(Some((&bloom, 0.5)));
+        assert_ne!(some, none);
+        // Each pixel is the light and the glow mixed half and half.
+        let mut row = GlowRow::default();
+        for y in 0..h {
+            bloom.row(y, &mut row);
+            for x in 0..w {
+                let p = y * w + x;
+                let glow = Vec3x4::splat(row.quad(x / 4).lane(x % 4));
+                let mixed = gather(&[hdr[p]; 4]) * F4::splat(0.5) + glow * F4::splat(0.5);
+                assert_eq!(some[p], encode4(mixed, &look)[0], "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
     fn pre_exposure_changes_no_pixel() {
         // Any exposure, white balance and curve: the light stored pre-exposed
         // (whole stops, so the halves only move their exponent) tones to the
@@ -207,7 +268,7 @@ mod tests {
         let want: Vec<u32> = hdr.iter().map(|&p| encode4(gather(&[p; 4]), &look)[0]).collect();
         for threads in [1, 3, 8] {
             let mut out = vec![0; w * h];
-            tone_map(&hdr, &mut out, w, h, threads, &look);
+            tone_map(&hdr, &mut out, (w, h), threads, &look, None);
             assert_eq!(out, want, "{threads} threads");
         }
     }
