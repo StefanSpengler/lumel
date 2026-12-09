@@ -44,7 +44,8 @@
 //! camera's exposure, tone curve, white balance, auto exposure), `object_value.rs` (ObjectValue:
 //! every object property; Ease), `object_command.rs` (the object commands'
 //! text), `scene_value.rs` (SceneValue: the scene's sun, ambient, sky and
-//! fog properties; `player_value.rs` its `player-*` rows), `scene_command.rs`
+//! fog properties; `player_value.rs` its `player-*` rows, `options_value.rs`
+//! the window's and the `key-*` rows), `scene_command.rs`
 //! (`set scene`, `add scene`), `player_command.rs` (`set player`, `add player`), `motion.rs` (the motion check: jump, snap, inside,
 //! through), `walk.rs` + `walk/tests.rs` (how walking feels, pure:
 //! WalkSettings, step; one test per behaviour), `walking.rs` (Mode: fly,
