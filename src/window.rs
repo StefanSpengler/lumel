@@ -31,6 +31,7 @@
 //! Changed sound files reload with the scene's live reload.
 
 use crate::cli::{Backend, Cli};
+use crate::frames::Histogram;
 use crate::json::JsonLine;
 use crate::live::SceneFileWatch;
 use crate::mouse_look::{Look, Turns};
@@ -512,6 +513,7 @@ pub fn run(
             // swap chain only throttles a frame queue that someone waits on.
             gpu.wait_for_window();
         }
+        report.worked(qpc_ms(input_at, qpc_now()));
         visible = gpu.present(vsync)?;
         waited = false;
         if cli.seconds.is_some() {
@@ -866,18 +868,27 @@ impl TitleClock {
     }
 }
 
-/// What `--seconds` reports: frame rate, frame-time spread, and how much of
-/// the processor this process used while the window ran.
+/// What `--seconds` reports: frame rate, frame-time spread and pacing, how
+/// much of each frame the work took, input lag, and how much of the
+/// processor this process used while the window ran. Every time goes into
+/// a fixed histogram (`frames::Histogram`), so a long run stays the same size.
 struct Report {
     start: Instant,
     cpu_start: f64,
     last: Instant,
-    frame_ms: Vec<f64>,
+    /// Present to present.
+    frame_ms: Histogram,
+    /// How much one frame's length differs from the one before: even pacing is near 0,
+    /// alternating 8 and 16 ms frames show as 8.
+    jitter_ms: Histogram,
+    last_frame_ms: Option<f64>,
+    /// From reading input to handing the frame to `present`: the frame's work, without the wait for the monitor.
+    work_ms: Histogram,
     started: bool,
     /// Frames presented but not yet seen on screen: (present number, when input was read).
     waiting: VecDeque<(u32, i64)>,
     /// Input lag of each frame seen on screen: input read to the refresh that showed it.
-    lag_ms: Vec<f64>,
+    lag_ms: Histogram,
 }
 
 impl Report {
@@ -887,10 +898,20 @@ impl Report {
             start: now,
             cpu_start: process_cpu_seconds(),
             last: now,
-            frame_ms: Vec::new(),
+            frame_ms: Histogram::default(),
+            jitter_ms: Histogram::default(),
+            last_frame_ms: None,
+            work_ms: Histogram::default(),
             started: false,
             waiting: VecDeque::new(),
-            lag_ms: Vec::new(),
+            lag_ms: Histogram::default(),
+        }
+    }
+
+    /// The frame's work took `ms`, input to present.
+    fn worked(&mut self, ms: f64) {
+        if self.started {
+            self.work_ms.add(ms);
         }
     }
 
@@ -913,7 +934,7 @@ impl Report {
             }
             // Only the newest one's refresh time is known; older ones were replaced or shown earlier.
             if n == newest {
-                self.lag_ms.push(qpc_ms(input_at, at));
+                self.lag_ms.add(qpc_ms(input_at, at));
             }
             self.waiting.pop_front();
         }
@@ -926,26 +947,31 @@ impl Report {
             *self = Report { started: true, ..Report::new() };
             return;
         }
-        self.frame_ms.push((now - self.last).as_secs_f64() * 1000.0);
-        self.last = now;
+        let ms = (now - self.last).as_secs_f64() * 1000.0;
+        self.frame_ms.add(ms);
+        if let Some(before) = self.last_frame_ms {
+            self.jitter_ms.add((ms - before).abs());
+        }
+        (self.last, self.last_frame_ms) = (now, Some(ms));
     }
 
     fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
 
-    fn finish(mut self, renderer: &str, adapter: &str, size: (usize, usize), vsync: bool) -> String {
+    /// The `--seconds` line. After the keys it always had: `frame_ms_worst`,
+    /// `frames_late` (frames over 1.5 times the median: a missed refresh),
+    /// `frame_jitter_ms_p99` (how much a frame's length differs from the one
+    /// before, near 0 when evenly paced), and `work_ms_p99` and
+    /// `work_ms_worst` (input read to present: the frame's own work, the budget's share).
+    fn finish(self, renderer: &str, adapter: &str, size: (usize, usize), vsync: bool) -> String {
         let seconds = self.elapsed();
         let cpu = process_cpu_seconds() - self.cpu_start;
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
         let frames = self.frame_ms.len();
-        let pick = |list: &mut Vec<f64>, q: f64| {
-            list.sort_by(f64::total_cmp);
-            list.get(((list.len() as f64 * q) as usize).min(list.len().saturating_sub(1))).copied()
-        };
         let (median, p99) =
-            (pick(&mut self.frame_ms, 0.5).unwrap_or(0.0), pick(&mut self.frame_ms, 0.99).unwrap_or(0.0));
-        let (lag_median, lag_p99) = (pick(&mut self.lag_ms, 0.5), pick(&mut self.lag_ms, 0.99));
+            (self.frame_ms.percentile(0.5).unwrap_or(0.0), self.frame_ms.percentile(0.99).unwrap_or(0.0));
+        let (lag_median, lag_p99) = (self.lag_ms.percentile(0.5), self.lag_ms.percentile(0.99));
         let line = JsonLine::start()
             .str("command", "window")
             .str("renderer", renderer)
@@ -965,7 +991,13 @@ impl Report {
             (Some(m), Some(p)) => line.num("input_lag_ms_median", m).num("input_lag_ms_p99", p),
             _ => line.null("input_lag_ms_median").null("input_lag_ms_p99"),
         };
-        line.int("input_lag_frames", self.lag_ms.len()).finish()
+        line.int("input_lag_frames", self.lag_ms.len())
+            .num("frame_ms_worst", self.frame_ms.max())
+            .int("frames_late", self.frame_ms.above(median * 1.5))
+            .num("frame_jitter_ms_p99", self.jitter_ms.percentile(0.99).unwrap_or(0.0))
+            .num("work_ms_p99", self.work_ms.percentile(0.99).unwrap_or(0.0))
+            .num("work_ms_worst", self.work_ms.max())
+            .finish()
     }
 }
 

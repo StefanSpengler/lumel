@@ -74,20 +74,66 @@ impl Parts {
     }
 }
 
-/// Every frame's length as a histogram, plus the worst frame whole.
-pub struct FrameTimes {
+/// Times in milliseconds, counted in 0.01 ms steps up to 100 ms (longer
+/// ones share the last step), and the longest exactly: the same size
+/// however many are added.
+pub struct Histogram {
     counts: Vec<u32>,
-    frames: usize,
+    n: usize,
+    max: f64,
+}
+
+impl Default for Histogram {
+    fn default() -> Self {
+        Histogram { counts: vec![0; STEPS], n: 0, max: 0.0 }
+    }
+}
+
+impl Histogram {
+    pub fn add(&mut self, ms: f64) {
+        self.counts[((ms.max(0.0) / STEP_MS) as usize).min(STEPS - 1)] += 1;
+        self.n += 1;
+        self.max = self.max.max(ms);
+    }
+
+    pub fn len(&self) -> usize {
+        self.n
+    }
+
+    pub fn max(&self) -> f64 {
+        self.max
+    }
+
+    /// The time that fraction `q` of them stay at or under (to the next
+    /// 0.01 ms; never past the longest), `None` when empty.
+    pub fn percentile(&self, q: f64) -> Option<f64> {
+        let rank = ((q * self.n as f64).ceil() as usize).clamp(1, self.n.max(1));
+        let mut seen = 0;
+        for (i, &n) in self.counts.iter().enumerate() {
+            seen += n as usize;
+            if seen >= rank {
+                // The last step holds every longer one: only the longest is known there.
+                return Some(if i + 1 == STEPS { self.max } else { ((i + 1) as f64 * STEP_MS).min(self.max) });
+            }
+        }
+        None
+    }
+
+    /// How many are longer than `ms` (to the 0.01 ms step).
+    pub fn above(&self, ms: f64) -> usize {
+        let from = ((ms / STEP_MS) as usize + 1).min(STEPS);
+        self.counts[from..].iter().map(|&n| n as usize).sum()
+    }
+}
+
+/// Every frame's length as a histogram, plus the worst frame whole.
+#[derive(Default)]
+pub struct FrameTimes {
+    lengths: Histogram,
     /// (frame number, what it cost).
     worst: Option<(usize, Parts)>,
     /// Every frame, only for `--times` (a run of a set length).
     each: Option<Vec<(usize, Parts)>>,
-}
-
-impl Default for FrameTimes {
-    fn default() -> Self {
-        FrameTimes { counts: vec![0; STEPS], frames: 0, worst: None, each: None }
-    }
 }
 
 impl FrameTimes {
@@ -98,8 +144,7 @@ impl FrameTimes {
 
     pub fn add(&mut self, frame: usize, parts: Parts) {
         let ms = parts.ms();
-        self.counts[((ms / STEP_MS) as usize).min(STEPS - 1)] += 1;
-        self.frames += 1;
+        self.lengths.add(ms);
         if self.worst.map_or(true, |(_, w)| ms > w.ms()) {
             self.worst = Some((frame, parts));
         }
@@ -123,20 +168,9 @@ impl FrameTimes {
         std::fs::write(path, text).map_err(|e| format!("can't write {path}: {e}"))
     }
 
-    /// The frame length that fraction `q` of frames stay at or under (to the
-    /// next 0.01 ms; never past the worst), 0 with no frames.
+    /// The frame length that fraction `q` of frames stay at or under, 0 with no frames.
     pub fn percentile(&self, q: f64) -> f64 {
-        let worst = self.worst_ms();
-        let rank = ((q * self.frames as f64).ceil() as usize).clamp(1, self.frames.max(1));
-        let mut seen = 0;
-        for (i, &n) in self.counts.iter().enumerate() {
-            seen += n as usize;
-            if seen >= rank {
-                // The last step holds every longer frame: only the worst is known there.
-                return if i + 1 == STEPS { worst } else { ((i + 1) as f64 * STEP_MS).min(worst) };
-            }
-        }
-        worst
+        self.lengths.percentile(q).unwrap_or(0.0)
     }
 
     pub fn worst_ms(&self) -> f64 {
@@ -263,13 +297,25 @@ mod tests {
     #[test]
     fn a_long_run_keeps_the_same_memory() {
         let mut t = FrameTimes::default();
-        let before = t.counts.capacity();
+        let before = t.lengths.counts.capacity();
         for i in 0..200_000 {
             t.add(i, frame((i % 37) as f64 * 0.3, 0.1, Some(1.0)));
         }
-        assert_eq!(t.counts.capacity(), before);
-        assert_eq!(t.frames, 200_000);
+        assert_eq!(t.lengths.counts.capacity(), before);
+        assert_eq!(t.lengths.len(), 200_000);
         assert!(t.each.is_none(), "every frame is kept only for --times");
+    }
+
+    #[test]
+    fn a_histogram_counts_the_ones_over_a_line() {
+        let mut h = Histogram::default();
+        for ms in [8.3, 8.4, 16.7, 8.2, 16.6] {
+            h.add(ms);
+        }
+        assert_eq!((h.above(12.5), h.above(8.35)), (2, 3));
+        assert_eq!(h.max(), 16.7);
+        assert!((h.percentile(0.5).unwrap() - 8.4).abs() < 0.011);
+        assert_eq!(Histogram::default().percentile(0.5), None);
     }
 
     #[test]

@@ -57,7 +57,12 @@
 //!   the monitor refresh that showed the frame (from DXGI frame statistics,
 //!   measured only in `--seconds` runs; null if Windows gives none).
 //!   Processor use of an idle-looking window swings between about 0.3% and
-//!   3% with what else the PC is doing: compare builds back to back.
+//!   3% with what else the PC is doing: compare builds back to back. Then
+//!   `frame_ms_worst`, `frames_late` (over 1.5 times the median: a missed
+//!   refresh), `frame_jitter_ms_p99` (one frame's length against the one
+//!   before: near 0 when evenly paced, 8 for frames alternating 8 and 16
+//!   ms) and `work_ms_p99`, `work_ms_worst` (input read to present: the
+//!   frame's own work, without the wait for the monitor).
 //! - In `play`, `score` is the world's at the end and `expects_failed`
 //!   counts failed `expect` lines (each also goes to stderr as
 //!   "step N: expect ..., but ...", and the exit code is 1); each `--trace`
