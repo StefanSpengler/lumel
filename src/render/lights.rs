@@ -36,6 +36,8 @@ pub struct Lamp {
     pub shadow: Option<u8>,
     /// Its place in `Scene::lights`.
     pub index: u32,
+    /// How strongly it lights the fog (`Light::volumetric`).
+    pub volume: f32,
 }
 
 /// Every light of `scene` that can light anything, where it is at `time`,
@@ -70,6 +72,7 @@ pub fn place(scene: &Scene, time: f32, lamps: &mut Vec<Lamp>) {
             inv_range2: 1.0 / (l.range * l.range),
             shadow: None,
             index: index as u32,
+            volume: l.volumetric,
         });
     }
 }

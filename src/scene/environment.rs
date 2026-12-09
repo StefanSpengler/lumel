@@ -6,7 +6,7 @@
 //!
 //! Colors are linear RGB and may go above 1 (the renderer tone-maps them).
 
-use super::Atmosphere;
+use super::{Atmosphere, Fog};
 use crate::math::Vec3;
 
 /// The default sun's color and brightness (`sun_color` is one times the other).
@@ -37,6 +37,8 @@ pub struct Environment {
     pub sky_reflect: Vec3,
     /// How quickly distant things fade into the sky (per world unit).
     pub fog_density: f32,
+    /// The rest of the fog: height, scattered light, its light volume (`fog.rs`).
+    pub fog: Fog,
     /// Sun shadows reach this far from the camera, in metres along its view
     /// (`render::cascades` splits it into zones).
     pub shadow_distance: f32,
@@ -92,6 +94,7 @@ impl Default for Environment {
             ambient: Vec3::splat(AMBIENT_FILL),
             sky_reflect: Vec3::splat(1.0),
             fog_density: 0.009,
+            fog: Fog::default(),
             shadow_distance: 150.0,
             shadow_cascades: 4,
             shadow_split: 0.5,

@@ -173,7 +173,15 @@ mod tests {
 
     fn ctx(env: &Environment) -> ShadeContext<'_> {
         static SKY: crate::render::ambient::SkyLight = crate::render::ambient::SkyLight::NONE;
-        ShadeContext { env, sky: &SKY, eye: Vec3::new(0.0, 0.0, 10.0), shadow: None, parallel: None, lights: None }
+        ShadeContext {
+            env,
+            sky: &SKY,
+            eye: Vec3::new(0.0, 0.0, 10.0),
+            shadow: None,
+            parallel: None,
+            lights: None,
+            fog: None,
+        }
     }
 
     #[test]

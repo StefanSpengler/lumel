@@ -311,7 +311,8 @@ fn shine(
     let color = color * (Vec3::ONE * (1.0 - e.lit) + lit * e.lit);
     let to_eye = camera.eye_of(at) - at;
     let dist = to_eye.length().max(1e-6);
-    let fog = 1.0 - (-dist * env.fog_density).exp();
+    // The fog's height counts (`fog`); its light volume is the surfaces' and the sky's only.
+    let fog = 1.0 - (-super::fog::optical_depth(env, at + to_eye, at, dist)).exp();
     let away = to_eye * (-1.0 / dist);
     let haze = match &sky.physical {
         Some(p) => p.haze_coarse(away),

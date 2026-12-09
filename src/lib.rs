@@ -216,6 +216,9 @@
 //!   through an 80 s day, the sun keyed by a scene track, the lamps turned by
 //!   the sun's height; `showcase-run.txt` (`tests/cli.rs` pins it,
 //!   `tests/gpu.rs` matches its morning, evening and night on the card).
+//! - `fog.scene`: a misty clearing at dawn with every `fog-*` line: a ground
+//!   fog, sun shafts between standing stones, a lantern and a shadowed spot
+//!   glowing in it (`volumetric`); `tests/gpu12.rs` matches it on the cards.
 //!
 //! `build.rs` compiles `gpu/shaders.hlsl` at build time (Windows; in
 //! parallel, through its own d3dcompiler bindings).

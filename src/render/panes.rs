@@ -101,6 +101,7 @@ impl Renderer {
                 before,
                 bloom: &mut self.bloom,
                 grades: &mut self.grades,
+                fog: &mut self.fog,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {

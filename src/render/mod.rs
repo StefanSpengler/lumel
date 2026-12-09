@@ -23,7 +23,9 @@
 //!    (`Film::pre_stops`), so sunlight in real units fits. An object showing an
 //!    image takes `raster::fill_textured` and `surface::textured` instead
 //!    (images read by `sample`; see the `texture` module). A debug [`View`]
-//!    swaps shading for `debug::color`. Then `sky::fill_background` paints
+//!    swaps shading for `debug::color`. Before them, when the fog scatters
+//!    light, `fog_volume` builds this view's light volume, which shading
+//!    and the sky read. Then `sky::fill_background` paints
 //!    the pixels nothing covered, four at a time (black in a debug view).
 //!    Then, lit, the see-through objects (opacity below 1), sorted far to
 //!    near, blended over the light (`translucent`; listed with the geometry in step 3),
@@ -109,6 +111,10 @@
 //!   `sky_view.rs`: the sky-view table, PhysicalSky (haze, sun disc);
 //!   `aerial.rs`: aerial perspective (the air between eye and surface);
 //!   `atmosphere_tests.rs`, `aerial_tests.rs`
+//! - `fog.rs`: the fog as one medium (height, noise, phase, optical depth)
+//!   and a surface seen through it; `fog_volume.rs`: FogVolume, the light
+//!   the fog scatters toward the eye per column and slice (shafts);
+//!   `fog_tests.rs`
 //! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
 //!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
 //!   `cascades_tests.rs`
@@ -211,6 +217,10 @@ pub(crate) mod composite;
 pub(crate) mod curves;
 pub(crate) mod debug;
 pub mod film;
+pub(crate) mod fog;
+#[cfg(test)]
+mod fog_tests;
+pub(crate) mod fog_volume;
 pub(crate) mod gbuffer;
 pub(crate) mod geometry;
 pub mod grade;
@@ -351,6 +361,8 @@ pub struct Renderer {
     bloom: bloom::Bloom,
     /// The grades' tables, baked again only when a value changes (`grade`).
     grades: grade::Luts,
+    /// The fog's light volume of the camera being drawn (`fog_volume`).
+    fog: fog_volume::FogVolume,
 }
 
 impl Renderer {
@@ -378,6 +390,7 @@ impl Renderer {
             motion: gbuffer::Motion::default(),
             bloom: bloom::Bloom::default(),
             grades: grade::Luts::default(),
+            fog: fog_volume::FogVolume::default(),
         }
     }
 
@@ -399,6 +412,12 @@ impl Renderer {
     /// times its film's `pre_scale`.
     pub fn light(&self) -> &[u64] {
         &self.frame.hdr
+    }
+
+    /// The fog's light volume of the last camera drawn (`fog_volume`; empty until one is built).
+    #[cfg(test)]
+    pub(crate) fn fog_volume(&self) -> &fog_volume::FogVolume {
+        &self.fog
     }
 
     /// Depth of the last frame: 0 = near plane, 1 = far plane, infinity = sky.
@@ -464,6 +483,8 @@ pub(crate) struct Work<'a> {
     bloom: &'a mut bloom::Bloom,
     /// The grades' tables (`grade`).
     grades: &'a mut grade::Luts,
+    /// The fog's light volume (`fog_volume`).
+    fog: &'a mut fog_volume::FogVolume,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -478,8 +499,21 @@ fn draw_view(
     time: f32,
     ms: &mut PassTimes,
 ) -> (usize, usize) {
-    let Work { geometry, shadow, settings, sky, rows: table, lamps, grid, spots, translucent, before, bloom, grades } =
-        work;
+    let Work {
+        geometry,
+        shadow,
+        settings,
+        sky,
+        rows: table,
+        lamps,
+        grid,
+        spots,
+        translucent,
+        before,
+        bloom,
+        grades,
+        fog,
+    } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
     let mut clock = Instant::now();
@@ -514,8 +548,18 @@ fn draw_view(
             grid.build(lamps, camera, aspect);
             Some((&*grid, spots))
         };
-        let ctx =
-            ShadeContext { env: &scene.env, sky, eye: camera.position, shadow, parallel: camera.parallel(), lights };
+        // 4a. The fog's light volume, lit by the sun's zones and the lamps (`fog_volume`).
+        let fog_lights = fog_volume::FogLights { sun: shadow, lamps: lights };
+        let fog = (lit && fog.build(&scene.env, camera, (width, height), fog_lights, threads)).then_some(&*fog);
+        let ctx = ShadeContext {
+            env: &scene.env,
+            sky,
+            eye: camera.position,
+            shadow,
+            parallel: camera.parallel(),
+            lights,
+            fog,
+        };
         let rays = camera.ray_basis(aspect);
         let (geometry, translucent) = (&*geometry, &*translucent);
         let view = settings.view;
@@ -564,7 +608,7 @@ fn draw_view(
                 };
             }
             match view {
-                View::Lit => sky::fill_background(&mut band, &scene.env, sky, &rays, pre),
+                View::Lit => sky::fill_background(&mut band, (&scene.env, sky, fog), &rays, pre),
                 _ => debug::fill_background(&mut band),
             }
             if see_through {

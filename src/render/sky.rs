@@ -10,6 +10,7 @@
 //! forms to them bit for bit, so change both together.
 
 use super::ambient::SkyLight;
+use super::fog_volume::FogVolume;
 use super::half;
 use super::lanes::{Vec3x4, F4};
 use super::target::Band;
@@ -102,7 +103,12 @@ pub fn sky4(env: &Environment, light: &SkyLight, dir: Vec3x4) -> Vec3x4 {
 /// of the band that no surface covered (depth still infinite), as light in
 /// halves, times the pre-exposure `pre` (`Film::pre_scale`). Four sky pixels
 /// at a time; the colors are the same as one at a time.
-pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight, rays: &RayBasis, pre: F4) {
+pub fn fill_background(
+    band: &mut Band<u64>,
+    (env, light, fog): (&Environment, &SkyLight, Option<&FogVolume>),
+    rays: &RayBasis,
+    pre: F4,
+) {
     let (width, height) = (band.width, band.image_height as f32);
     let Some(color) = band.color.as_deref_mut() else { return };
     // Sky pixels waiting for their color: index into the band, ndc x, ndc y.
@@ -112,7 +118,18 @@ pub fn fill_background(band: &mut Band<u64>, env: &Environment, light: &SkyLight
         let (nx, ny) = (F4::new(queue.map(|q| q.1)), F4::new(queue.map(|q| q.2)));
         // RayBasis::dir: (forward + right * ndc_x + up * ndc_y).normalize()
         let dir = Vec3x4::splat(rays.forward) + Vec3x4::splat(rays.right) * nx + Vec3x4::splat(rays.up) * ny;
-        let pixels = half::pack4(sky4(env, light, dir.normalize()) * pre);
+        let dir = dir.normalize();
+        let mut sky = sky4(env, light, dir);
+        if let Some(v) = fog {
+            // The fog of the whole light volume in front of the sky (`fog::fogged`).
+            let around = light.irradiance4(dir);
+            sky = Vec3x4::new(std::array::from_fn(|k| {
+                let (scattered, through) = v.far_light(queue[k].1, queue[k].2);
+                let part = super::fog::sky_part(env, around.lane(k));
+                sky.lane(k) * through + part * (1.0 - through) + scattered
+            }));
+        }
+        let pixels = half::pack4(sky * pre);
         for (q, p) in queue.iter().zip(pixels).take(count) {
             color[q.0] = p;
         }

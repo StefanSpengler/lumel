@@ -7,7 +7,8 @@
 //! with its name, MeshId, object_bounds, label, find), `material.rs`
 //! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
 //! Missing; Checker), `environment.rs` (sun, sky, fog, how far the sun's
-//! shadows reach: `shadow_distance` and its zones), `atmosphere.rs` (the
+//! shadows reach: `shadow_distance` and its zones), `fog.rs` (the fog as
+//! one medium: height, how it scatters light, its light volume), `atmosphere.rs` (the
 //! physical sky's air: planet, Rayleigh, Mie, ozone, the sun's disc), `light.rs` (Light: point lights and
 //! spotlights, placed in the world or on a drawn object; the caps),
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
@@ -37,6 +38,7 @@
 
 mod atmosphere;
 mod environment;
+mod fog;
 mod light;
 mod marks;
 mod material;
@@ -45,6 +47,7 @@ mod rigged;
 
 pub use atmosphere::Atmosphere;
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
+pub use fog::{Fog, FogQuality};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};
 pub use marks::{Marks, MAX_MARKS};
 pub use material::{

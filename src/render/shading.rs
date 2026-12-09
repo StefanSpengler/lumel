@@ -47,6 +47,8 @@ pub struct ShadeContext<'a> {
     /// pixel then looks along it from the camera's plane, so the way to the
     /// eye is `eye - world` cut down to its part along `forward`.
     pub parallel: Option<Vec3>,
+    /// The fog's light volume of this view (`fog_volume`), when it scatters light.
+    pub fog: Option<&'a super::fog_volume::FogVolume>,
 }
 
 impl ShadeContext<'_> {
@@ -188,6 +190,17 @@ pub fn shade4(ctx: &ShadeContext, row: &MaterialRow, world: Vec3x4, normal: Vec3
     color = color + reflected * (occluded * (horizon * horizon)) + s.glow;
 
     let color = super::aerial::apply4(ctx.sky, color, -v, dist);
+    if ctx.fog.is_some() || env.fog.falloff != 0.0 {
+        // The fog's height or its light volume (`fog`), one pixel at a time.
+        let haze = sky::haze4(env, ctx.sky, -v);
+        let around = ctx.fog.map(|_| ctx.sky.irradiance4(-v));
+        let d = dist.to_array();
+        return Vec3x4::new(std::array::from_fn(|k| {
+            let (w, e) = (world.lane(k), world.lane(k) + to_eye.lane(k));
+            let lit = ctx.fog.zip(around).map(|(f, a)| (f, super::fog::sky_part(env, a.lane(k))));
+            super::fog::fogged(env, lit, (color.lane(k), haze.lane(k)), e, w, d[k])
+        }));
+    }
     let fog = one - (-dist * F4::splat(env.fog_density)).map(f32::exp);
     color.lerp(sky::haze4(env, ctx.sky, -v), fog)
 }
@@ -248,9 +261,9 @@ pub fn shade(ctx: &ShadeContext, mat: &Material, frag: &Fragment) -> Vec3 {
         Some(p) => super::aerial::apply(p, color, -v, dist),
         None => color,
     };
-    let fog = 1.0 - (-dist * env.fog_density).exp();
     let haze = sky::haze4(env, ctx.sky, one(-v)).lane(0);
-    color.lerp(haze, fog)
+    let lit = ctx.fog.map(|f| (f, super::fog::sky_part(env, ctx.sky.irradiance(-v))));
+    super::fog::fogged(env, lit, (color, haze), frag.world + to_eye, frag.world, dist)
 }
 
 #[cfg(test)]

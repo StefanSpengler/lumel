@@ -159,6 +159,15 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::SunDiscBrightness => n(sky.disc_brightness),
         SceneValue::SkyBrightness => n(sky.brightness),
         SceneValue::AerialScale => n(sky.aerial_scale),
+        SceneValue::FogHeight => n(env.fog.height),
+        SceneValue::FogFalloff => n(env.fog.falloff),
+        SceneValue::FogAnisotropy => n(env.fog.anisotropy),
+        SceneValue::FogLight => n(env.fog.light),
+        SceneValue::FogAlbedo => color(env.fog.albedo),
+        SceneValue::FogDistance => n(env.fog.distance),
+        SceneValue::FogQuality => Value::Name("medium".into()),
+        SceneValue::FogNoise => n(env.fog.noise),
+        SceneValue::FogNoiseSize => n(env.fog.noise_size),
     }
 }
 
@@ -251,6 +260,18 @@ impl SceneProps {
             HorizonColor => env.horizon = self.vec(HorizonColor),
             GroundColor => env.ground_bounce = self.vec(GroundColor),
             FogDensity => env.fog_density = self.number(FogDensity),
+            FogHeight => env.fog.height = self.number(p),
+            FogFalloff => env.fog.falloff = self.number(p),
+            FogAnisotropy => env.fog.anisotropy = self.number(p),
+            FogLight => env.fog.light = self.number(p),
+            FogAlbedo => env.fog.albedo = self.vec(p),
+            FogDistance => env.fog.distance = self.number(p),
+            FogQuality => {
+                let word = if let Value::Name(w) = self.get(p) { w.as_str() } else { "" };
+                env.fog.quality = crate::scene::FogQuality::from_name(word).unwrap_or(env.fog.quality);
+            }
+            FogNoise => env.fog.noise = self.number(p),
+            FogNoiseSize => env.fog.noise_size = self.number(p),
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
             SunShadowRays => env.sun_shadow_rays = self.on(SunShadowRays),
             OcclusionCulling => env.occlusion_culling = self.on(OcclusionCulling),

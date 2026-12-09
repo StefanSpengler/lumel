@@ -133,6 +133,7 @@ fn every_field_is_a_property_or_says_why_not() {
         at: _,         // not a property: its object's at
         aim: _,        // aim
         on: _,         // not a property: the drawn object it rides
+        volumetric: _, // volumetric
     } = light;
     // An object's particle part, kept by slot (`particles.rs`).
     let crate::particles::Emitter {
@@ -170,6 +171,7 @@ fn every_field_is_a_property_or_says_why_not() {
         "aim",
         "cone",
         "light-shadows",
+        "volumetric",
         "name",
         "at",
         "collectible",
@@ -287,6 +289,7 @@ fn every_settable_property_reads_back_what_was_set() {
         ("aim", "0 -1 0.5"),
         ("cone", "20 35"),
         ("light-shadows", "on"),
+        ("volumetric", "2.5"),
         ("at", "4 5 6"),
         ("turn", "10 20 30"),
         ("size", "2 3 4"),

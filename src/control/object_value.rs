@@ -51,6 +51,7 @@ pub enum ObjectValue {
     Aim,
     Cone,
     LightShadows,
+    Volumetric,
     Walk,
     Grounded,
     Ground,
@@ -138,7 +139,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 33] = [
+const INFO: [Info; 34] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -395,6 +396,16 @@ const INFO: [Info; 33] = [
         &["light-shadow", "spot-shadows", "casts-light-shadows"],
     ),
     info(
+        "volumetric",
+        1,
+        &[(0.0, 100.0)],
+        true,
+        "volumetric N",
+        "how strongly its light shows in the fog (where the scene's fog-light is above 0): beams and glow in the \
+         air, with its shadows, 0 to 100; 0 none (default 1)",
+        &["light-volumetric", "volume-light", "fog-strength"],
+    ),
+    info(
         "walk",
         3,
         &[(-1000.0, 1000.0)],
@@ -434,7 +445,7 @@ const INFO: [Info; 33] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 70] = [
+    pub const ALL: [ObjectValue; 71] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -464,6 +475,7 @@ impl ObjectValue {
         ObjectValue::Aim,
         ObjectValue::Cone,
         ObjectValue::LightShadows,
+        ObjectValue::Volumetric,
         ObjectValue::Walk,
         ObjectValue::Grounded,
         ObjectValue::Ground,
