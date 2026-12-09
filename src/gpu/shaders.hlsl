@@ -3251,8 +3251,8 @@ float ps_contact(float4 pos : SV_Position) : SV_Target {
 }
 
 // Which surfaces cast shadows, drawn after the prepass's depth (EQUAL) into the
-// raw occlusion's picture once the blur is done with it: 1 where the object
-// shows casts one (its row's flags, gpu/objects.rs), 0 where it is `shadow off`.
+// raw occlusion's picture (cleared to 1) once the blur is done with it: 0 where
+// the object shown is `shadow off` (its row's flags, gpu/objects.rs).
 struct CasterOut {
     float4 clip : SV_Position;
     nointerpolation float casts : CASTS;
@@ -3265,6 +3265,11 @@ CasterOut vs_casters(SceneIn i, uint id : OBJECT) {
     return o;
 }
 
+// Only a `shadow off` surface writes (0) into the picture cleared to 1, so where one lies exactly on
+// a casting surface it wins whichever was drawn last, as the CPU's tie rule has it (screen_shadows.rs).
 float ps_casters(CasterOut i) : SV_Target {
-    return i.casts;
+    if (i.casts > 0.5) {
+        discard;
+    }
+    return 0.0;
 }

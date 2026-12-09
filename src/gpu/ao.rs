@@ -11,9 +11,10 @@
 //! - contact shadows: `ps_contact` multiplied into the sun's shadow mask
 //!   (blend: mask times its output), so the lit pass needs nothing new. A
 //!   scene with `shadow off` objects first draws which surfaces cast
-//!   (`vs_casters`, `ps_casters`: the scene again with depth EQUAL, 1 where
-//!   the object's row says it casts, into the raw occlusion's picture once the
-//!   blur is done with it); the march steps over the rest.
+//!   (`vs_casters`, `ps_casters`: a picture cleared to 1, then the `shadow
+//!   off` objects drawn with depth EQUAL writing 0, into the raw occlusion's
+//!   picture once the blur is done with it); the march steps over the 0s. A
+//!   `shadow off` surface exactly on a casting one wins, as on the CPU.
 //!
 //! The `ao` and `contact` debug views draw their picture into the second
 //! R8 picture and `ps_debug` shows it. The pictures are the size of the
