@@ -52,6 +52,30 @@ fn the_sound_run_hears_every_cue_at_its_step() {
 }
 
 #[test]
+fn the_bus_and_emitter_run_hears_rules_binds_commands_and_emitters() {
+    let out = stdout(&lumel(&["play", "scenes/sound-buses-run.txt"]));
+    assert!(out.contains(r#""expects":6,"expects_failed":0,"#), "{out}");
+    let wav = Folder::new("buses");
+    let out = stdout(&lumel(&[
+        "listen",
+        "scenes/sound-buses.scene",
+        "--script",
+        "scenes/sound-buses-run.txt",
+        "--out",
+        &wav.path("run.wav"),
+    ]));
+    // The engine and the drone hum on the game's own bus, each from where it is.
+    assert!(
+        out.contains(
+            r#"{"cue":"hum","bus":"machines","gains":[0.03,0.06],"fading":false,"position":[5.00,0.75,-2.00]}"#
+        ),
+        "{out}"
+    );
+    assert!(out.contains(r#""position":[0.00,2.00,-4.00]"#), "{out}");
+    assert!(out.contains(r#""hash":"6310c8f6ec5ad165""#), "the pinned render: {out}");
+}
+
+#[test]
 fn listen_runs_a_script_exactly_as_play_does() {
     let dir = Folder::new("same");
     let scene = format!("{}/scenes/sound.scene", env!("CARGO_MANIFEST_DIR"));

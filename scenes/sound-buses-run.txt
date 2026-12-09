@@ -1,0 +1,35 @@
+# Through sound-buses.scene: the rule's chime, the engine's emitter, the
+# drone's emitter when the timer spawns it, a key and a play line that
+# chime, the machines bus muted and back, and a sound stopped by name.
+# Hear it: lumel listen scenes/sound-buses.scene --script scenes/sound-buses-run.txt --out run.wav
+scene sound-buses.scene
+mode walk
+
+# The first step: the music, the rule's chime and the engine.
+wait 1
+expect sound song
+expect sound chime
+expect sound hum
+
+# The timer at 0.5 s spawns the drone: its emitter starts with it.
+wait 30
+expect sound hum within 2
+
+# G chimes (a bind), and so does a play line.
+key-down g
+wait 1
+expect sound chime
+key-up g
+play-sound chime at 0 1 -4 pitch 1.2
+wait 1
+expect sound chime
+
+# B mutes the machines for a step; a set line turns the music up again,
+# and a command stops the chime by name.
+key-down b
+wait 10
+key-up b
+wait 1
+set bus music volume 1 0.5
+stop-sound chime 0.2
+wait 20

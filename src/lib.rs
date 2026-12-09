@@ -145,6 +145,10 @@
 //! - `sound.scene` with `sound.ui` and `sounds/` (music, a 3D humming engine,
 //!   chiming coins, menu ticks and clicks) and `sound-run.txt` (`expect sound`
 //!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).
+//! - `sound-buses.scene` and `sound-buses-run.txt`: the game's own bus tree,
+//!   `emitter` lines with their own volume, pitch, range and bus (on a
+//!   spawned copy too), and `play-sound`, `stop-sound`, `set bus` from a
+//!   rule, a binding and play lines (pinned in `tests/sound_cli.rs`).
 //! - `camera.scene` (every camera mode on one walk: shoulder, tunnel pull-in, a
 //!   room's fixed camera, a top-down plaza) and `camera-run.txt` (pinned).
 //! - `camera-motion.scene`: the camera building blocks on a fast cart

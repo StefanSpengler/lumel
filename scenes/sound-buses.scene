@@ -1,0 +1,45 @@
+# Sound buses and emitters from files: the game's own buses in a tree
+# (machines under world under effects), an engine and a spawned drone that
+# each carry their own positional sound, a chime a rule plays, and the music
+# turned down by a command. Keys: G chimes, holding B mutes the machines.
+# A run through it: sound-buses-run.txt.
+# Hear it: lumel listen scenes/sound-buses.scene --script scenes/sound-buses-run.txt --out run.wav
+lumel scene 1
+start 0 1.6 8 0 -8
+player walk
+bus world effects
+bus machines world volume 0.8
+sound chime sounds/chime.wav pitch 0.95 1.05 bus world
+sound hum sounds/hum.wav volume 0.6 3d 2 30 loop
+sound song sounds/song.qoa volume 0.4 bus music loop
+music song
+bind g play-sound chime at 0 1 0
+bind b set bus machines muted on
+bind b release set bus machines muted off
+timer drone 0.5
+on start play-sound chime
+on timer drone spawn drone at 0 2 -4
+on timer drone set bus music volume 0.25 1 out
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 16 1 16
+  color 0.3 0.45 0.32
+
+object engine
+  shape box
+  at 5 0.75 -2
+  size 1.5
+  color 0.45 0.47 0.55
+  metallic 1
+  roughness 0.5
+  emitter hum volume 0.8 range 2 20 bus machines
+
+object drone
+  shape ball
+  size 0.4
+  color 0.9 0.5 0.2
+  spin 0 3 0
+  template
+  emitter hum pitch 1.5 range 1 12 bus machines
