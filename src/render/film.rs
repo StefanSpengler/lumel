@@ -93,6 +93,12 @@ pub struct Film {
     pub dither: f32,
     /// Vignetting, chromatic aberration, grain, distortion and Panini (`lens`); the default is none.
     pub lens: Lens,
+    /// How edges are smoothed (`taa`): FXAA (the default), temporal or none.
+    pub antialiasing: super::taa::Method,
+    /// Temporal: the history's share once it has settled, 0 to 0.98.
+    pub taa_feedback: f32,
+    /// Temporal: how much the resolved picture is sharpened, 0 to 1.
+    pub taa_sharpen: f32,
 }
 
 /// White balance that changes nothing.
@@ -111,6 +117,9 @@ impl Default for Film {
             grade: Grade::default(),
             dither: 0.0,
             lens: Lens::default(),
+            antialiasing: Default::default(),
+            taa_feedback: 0.9,
+            taa_sharpen: 0.2,
         }
     }
 }

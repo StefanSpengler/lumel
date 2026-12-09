@@ -107,7 +107,7 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 70] = [
+    pub const KEYWORDS: [&'static str; 73] = [
         "mode",
         "target",
         "turn-with",
@@ -179,6 +179,9 @@ impl CameraProp {
         "distortion-scale",
         "panini",
         "panini-squeeze",
+        "anti-aliasing",
+        "taa-feedback",
+        "taa-sharpen",
     ];
 
     /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).

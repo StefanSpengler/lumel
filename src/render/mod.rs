@@ -31,7 +31,9 @@
 //!    Then, lit, the see-through objects (opacity below 1), sorted far to
 //!    near, blended over the light (`translucent`; listed with the geometry in step 3),
 //!    with the particles between them by the same keys (`particles`), then
-//!    the composite slot (`composite`, empty for now). The normals,
+//!    the composite slot (`composite`, empty for now), then, for a temporal
+//!    camera, its anti-aliasing (`taa`; the camera was jittered for the
+//!    frame). The normals,
 //!    roughness and motion views draw each pixel's stored numbers (`gbuffer`).
 //! 5. `tone`: the camera's [`Film`] turns light into 8-bit sRGB
 //!    (`Framebuffer::color`): auto exposure's meter if on (`meter`), with
@@ -141,6 +143,7 @@
 //!   8), plan (which spot gets which tile, its view, casters and key), drawn
 //!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
+//! - `taa.rs`: temporal anti-aliasing: Method, jitter, History (per pane, kept), Plan, resolve; `taa_tests.rs`
 //! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades, roughness, motion): debug pixel colors, object palette
 //! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
 //!   stores them (octahedral normal, float16 motion), the frame before (Motion, Before), their views
@@ -251,6 +254,9 @@ pub(crate) mod still_plan;
 pub(crate) mod sun_grid;
 pub(crate) mod sun_shadows;
 pub(crate) mod surface;
+pub mod taa;
+#[cfg(test)]
+mod taa_tests;
 pub(crate) mod target;
 pub(crate) mod tone;
 pub(crate) mod translucent;
@@ -364,6 +370,8 @@ pub struct Renderer {
     grades: grade::Luts,
     /// Ambient occlusion's and contact shadows' pictures, reused by every camera and frame.
     screen: screen_shadows::ScreenShadows,
+    /// Temporal anti-aliasing's history per pane (in the order given), kept between frames (`taa`).
+    taa: Vec<taa::History>,
 }
 
 impl Renderer {
@@ -392,7 +400,13 @@ impl Renderer {
             bloom: bloom::Bloom::default(),
             grades: grade::Luts::default(),
             screen: screen_shadows::ScreenShadows::default(),
+            taa: Vec::new(),
         }
+    }
+
+    /// Pane `index`'s temporal anti-aliasing history, if it has one (`taa`).
+    pub fn taa_history(&self, index: usize) -> Option<&taa::History> {
+        self.taa.get(index)
     }
 
     pub fn width(&self) -> usize {
@@ -480,6 +494,8 @@ pub(crate) struct Work<'a> {
     grades: &'a mut grade::Luts,
     /// Ambient occlusion's and contact shadows' pictures (`screen_shadows`).
     screen: &'a mut screen_shadows::ScreenShadows,
+    /// A temporal camera's plan and history (`taa`).
+    taa: Option<(taa::Plan, &'a mut taa::History)>,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -508,6 +524,7 @@ fn draw_view(
         bloom,
         grades,
         screen,
+        taa,
     } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
@@ -644,6 +661,10 @@ fn draw_view(
         if view == View::Lit {
             composite::apply(&mut frame.hdr);
         }
+        // 4c. Temporal anti-aliasing: this frame into the history, the result into the light (`taa`).
+        if let Some((plan, history)) = taa {
+            taa::resolve(&mut frame.hdr, &frame.depth, history, &plan, threads);
+        }
         ms.pixels += lap();
 
         // 5. Tone map: light to display colors (a debug view's colors as they are).
@@ -669,7 +690,7 @@ fn draw_view(
         }
 
         // 6. Full-image effects.
-        if settings.antialias && view == View::Lit {
+        if settings.antialias && view == View::Lit && camera.film.antialiasing == taa::Method::Fxaa {
             post::fxaa(&frame.color, output, width, height, threads);
         } else {
             output.copy_from_slice(&frame.color);

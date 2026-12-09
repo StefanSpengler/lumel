@@ -15,6 +15,7 @@
 //! [`CameraValue::Film`]: super::command::CameraValue::Film
 
 use super::command::{Shape, Value};
+use crate::render::taa::Method;
 use crate::render::{Curve, Film};
 
 /// One of a camera's film properties.
@@ -63,6 +64,9 @@ pub enum FilmValue {
     DistortionScale,
     Panini,
     PaniniSqueeze,
+    AntiAliasing,
+    TaaFeedback,
+    TaaSharpen,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -83,7 +87,7 @@ const fn n3(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 3, lo, hi }
 }
 
-const INFO: [Info; 43] = [
+const INFO: [Info; 46] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -401,10 +405,34 @@ const INFO: [Info; 43] = [
                   middle stay straight; below 0 shows black corners)",
         example: "panini-squeeze 0.3",
     },
+    // Anti-aliasing (`render::taa`); the window's `antialias off` turns every kind off.
+    Info {
+        name: "anti-aliasing",
+        shape: Shape::Word(&["fxaa", "taa", "none"]),
+        form: "anti-aliasing fxaa|taa|none",
+        meaning: "how edges are smoothed: fxaa one frame at a time (default), taa temporal (jittered frames \
+                  blended over time: steadier thin lines, leaves and highlights), none",
+        example: "anti-aliasing taa",
+    },
+    Info {
+        name: "taa-feedback",
+        shape: n(0.0, 0.98),
+        form: "taa-feedback N",
+        meaning: "temporal: the history's share of each new frame once settled, 0 to 0.98 (default 0.9); higher \
+                  is smoother and slower to follow change",
+        example: "taa-feedback 0.94",
+    },
+    Info {
+        name: "taa-sharpen",
+        shape: n(0.0, 1.0),
+        form: "taa-sharpen N",
+        meaning: "temporal: sharpens the blended picture, 0 to 1 (default 0.2; 0 none)",
+        example: "taa-sharpen 0.4",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 43] = [
+    pub const ALL: [FilmValue; 46] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -448,6 +476,9 @@ impl FilmValue {
         FilmValue::DistortionScale,
         FilmValue::Panini,
         FilmValue::PaniniSqueeze,
+        FilmValue::AntiAliasing,
+        FilmValue::TaaFeedback,
+        FilmValue::TaaSharpen,
     ];
 
     fn info(self) -> &'static Info {
@@ -528,6 +559,9 @@ impl FilmValue {
             MeterTarget => num(a.target),
             Bloom => num(film.bloom),
             BloomRadius => num(film.bloom_radius),
+            AntiAliasing => Value::Name(film.antialiasing.name().into()),
+            TaaFeedback => num(film.taa_feedback),
+            TaaSharpen => num(film.taa_sharpen),
         }
     }
 
@@ -539,6 +573,9 @@ impl FilmValue {
         use FilmValue::*;
         match (self, value) {
             (Tonemap, Value::Name(name)) => film.curve = Curve::from_name(name).unwrap_or(film.curve),
+            (AntiAliasing, Value::Name(name)) => {
+                film.antialiasing = Method::from_name(name).unwrap_or(film.antialiasing)
+            }
             (AutoExposure, Value::Switch(on)) => a.on = *on,
             (NaturalVignette, Value::Switch(on)) => film.lens.natural_vignette = *on,
             (_, Value::Numbers(n)) => {
@@ -586,6 +623,8 @@ impl FilmValue {
                     MeterTarget => a.target = v,
                     Bloom => film.bloom = v,
                     BloomRadius => film.bloom_radius = v,
+                    TaaFeedback => film.taa_feedback = v,
+                    TaaSharpen => film.taa_sharpen = v,
                     _ => {}
                 }
             }
@@ -668,6 +707,9 @@ mod tests {
             Value::numbers(&[1.0]),
             Value::numbers(&[0.0]),
             Value::numbers(&[0.0]),
+            Value::Name("fxaa".into()),
+            Value::numbers(&[0.9]),
+            Value::numbers(&[0.2]),
         ];
         assert_eq!(got, want);
     }

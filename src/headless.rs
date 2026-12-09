@@ -74,6 +74,9 @@ pub fn shot(
     if renderer.settings.view == View::Motion {
         renderer.render_panes(scene, panes, before(time));
     }
+    for _ in 0..warm_frames(panes) {
+        renderer.render_panes(scene, panes, time);
+    }
     let stats = renderer.render_panes(scene, panes, time);
     let mut glyphs = Glyphs::default();
     draw_ui(renderer, ui, &mut glyphs);
@@ -85,6 +88,12 @@ pub fn shot(
     let size = (renderer.width(), renderer.height());
     shot_line(scene, camera, time, path, describe(size, &renderer.settings, None), stats, true, ms);
     Ok(())
+}
+
+/// Frames drawn at the shot's time before it, so a temporal camera's
+/// picture has settled (`render::taa::warm_frames`).
+fn warm_frames(panes: &[Pane]) -> usize {
+    lumel::render::taa::warm_frames(panes.iter().map(|p| &p.camera))
 }
 
 /// The motion view's frame before a shot at `time`: one step earlier, so
@@ -131,6 +140,9 @@ pub fn shot_gpu(
     let start = Instant::now();
     if gpu.settings().view == View::Motion {
         gpu.render_panes(scene, panes, before(time))?;
+    }
+    for _ in 0..warm_frames(panes) {
+        gpu.render_panes(scene, panes, time)?;
     }
     let mut stats = gpu.render_panes(scene, panes, time)?;
     let mut glyphs = Glyphs::default();

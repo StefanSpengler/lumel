@@ -1,0 +1,69 @@
+//! Temporal anti-aliasing on the graphics card against the CPU reference
+//! (`render::taa`, `gpu/taa.rs`): the same frames, still and turning, give
+//! the same picture within a few levels, on the card and on WARP.
+
+#![cfg(windows)]
+
+use lumel::camera::Camera;
+use lumel::compare::compare;
+use lumel::demo::World;
+use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::render::taa::Method;
+use lumel::render::{RenderSettings, Renderer};
+
+const W: usize = 320;
+const H: usize = 180;
+
+fn temporal(turn: f32) -> Camera {
+    let mut c = World::Demo.default_camera();
+    c.yaw += turn;
+    c.film.antialiasing = Method::Taa;
+    c
+}
+
+/// The share of pixels off by more than 3 levels and the mean difference
+/// after `frames` frames, the camera turning `turn` radians a frame.
+fn difference(software: bool, frames: usize, turn: f32) -> (f64, f64, String) {
+    let scene = World::Demo.build(None);
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let mut cpu = Renderer::with_settings(W, H, settings);
+    let mut gpu = GpuRenderer::headless(W, H, settings, GpuOptions { software, debug: false }).expect("a device opens");
+    for i in 0..frames {
+        let camera = temporal(turn * i as f32);
+        cpu.render(&scene, &camera, 1.0);
+        gpu.render(&scene, &camera, 1.0).expect("the frame draws");
+    }
+    let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
+    (d.different as f64 / (W * H) as f64, d.mean, gpu.adapter().to_string())
+}
+
+#[test]
+fn temporal_frames_match_the_cpu_on_the_card_and_on_warp() {
+    for software in [false, true] {
+        // Measured: at most 0.18% of pixels and a mean of 0.064 (settled, and turning). A single
+        // frame is left out: one jitter can put the demo's far ground edge right on a row of
+        // pixel centres, which the two rasterizers round differently (0.5% of pixels on one card).
+        for (frames, turn) in [(8, 0.0), (10, 0.004)] {
+            let (share, mean, adapter) = difference(software, frames, turn);
+            assert!(
+                share <= 0.005 && mean <= 0.5,
+                "{adapter}, {frames} frames turning {turn}: {share} differ, mean {mean}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_temporal_camera_changes_the_cards_picture() {
+    let scene = World::Demo.build(None);
+    let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
+    let options = GpuOptions { software: true, debug: false };
+    let mut taa = GpuRenderer::headless(W, H, settings, options).expect("a device opens");
+    let mut fxaa = GpuRenderer::headless(W, H, settings, options).expect("a device opens");
+    for _ in 0..8 {
+        taa.render(&scene, &temporal(0.0), 1.0).expect("the frame draws");
+    }
+    fxaa.render(&scene, &World::Demo.default_camera(), 1.0).expect("the frame draws");
+    let d = compare(&taa.pixels().unwrap(), &fxaa.pixels().unwrap(), W, 3);
+    assert!(d.different > 100, "only {} pixels differ", d.different);
+}

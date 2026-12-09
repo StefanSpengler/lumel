@@ -83,6 +83,16 @@ impl Renderer {
             } else {
                 None
             };
+            // A temporal camera draws jittered (`taa`); its sun zones above came from the camera as it is.
+            let temporal = self.settings.antialias
+                && self.settings.view == super::View::Lit
+                && camera.film.antialiasing == super::taa::Method::Taa;
+            if self.taa.len() <= index {
+                self.taa.resize_with(index + 1, Default::default);
+            }
+            let plan = temporal.then(|| self.taa[index].plan(&camera, (area[2], area[3])));
+            let camera = plan.map_or(camera, |p| super::taa::jittered(&camera, p.jitter, (area[2], area[3])));
+            let taa = plan.map(|p| (p, &mut self.taa[index]));
             // This camera the frame before, for the motion view (`gbuffer`).
             let before = outputs.then(|| {
                 let view_proj = camera.projection(area[2] as f32 / area[3] as f32) * camera.view();
@@ -102,6 +112,7 @@ impl Renderer {
                 bloom: &mut self.bloom,
                 grades: &mut self.grades,
                 screen: &mut self.screen,
+                taa,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {

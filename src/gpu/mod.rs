@@ -16,7 +16,8 @@
 //!    each pixel's normal, roughness and motion (`gbuffer.rs`)
 //! 3. sky: one screen-sized triangle at the far plane, only where nothing was drawn;
 //!    then the see-through objects, one draw per object and side, blended over the light,
-//!    with the particles between them (`particles.rs`); then the composite slot (`foundations.rs`)
+//!    with the particles between them (`particles.rs`); then the composite slot (`foundations.rs`);
+//!    then a temporal camera's anti-aliasing (`taa.rs`; it drew jittered)
 //! 4. tone map: auto exposure's meter if on, the bloom's levels if on (`bloom.rs`),
 //!    then the light into 8-bit colors (`tone.rs`); the normals, roughness
 //!    and motion views draw their numbers instead (`gbuffer.rs`)
@@ -113,6 +114,8 @@
 //!   and each view's ev (u1 / t25), the meter and tone map passes
 //! - `materials.rs`: GpuMaterials: every object's material row
 //!   (`render::materials`, t40) and the split-sum table (`render::brdf`, t41)
+//! - `taa.rs`, `taa.hlsl`: temporal anti-aliasing: each pane's two history
+//!   textures, the resolve and sharpen passes (b9; `render::taa` plans them)
 //! - `foundations.rs`: what the lighting's building blocks keep (the mask,
 //!   the outputs, the frame before) and the composite slot
 //! - `shadow_mask.rs`: the depth prepass and the sun's shadow mask (R8, t60)
@@ -183,6 +186,7 @@ mod shadow_mask;
 pub(crate) mod spin;
 pub(crate) mod spot_shadows;
 pub(crate) mod sun_shadows;
+mod taa;
 mod targets;
 mod text;
 pub(crate) mod textures;
@@ -271,6 +275,8 @@ pub struct GpuRenderer {
     found: foundations::Foundations,
     /// The physical sky's constants and tables (`atmosphere.rs`).
     sky: atmosphere::GpuSky,
+    /// Temporal anti-aliasing's history per pane (`taa.rs`).
+    taa: taa::GpuTaa,
 }
 
 impl GpuRenderer {
@@ -338,6 +344,7 @@ impl GpuRenderer {
             particles: None,
             found: Default::default(),
             sky: atmosphere::GpuSky::new(&device)?,
+            taa: Default::default(),
             pipe,
             adapter,
             software,
@@ -496,14 +503,24 @@ impl GpuRenderer {
         (first, last): (bool, bool),
     ) -> Result<(), String> {
         // Past the first panes, without auto exposure (as on the CPU), which also sets the pre-exposure.
-        let camera =
+        let base =
             &crate::camera::Camera { film: crate::render::meter::film_of(&pane.camera.film, index), ..pane.camera };
         let [x, y, w, h] = area.map(|v| v as u32);
+        // A temporal camera draws jittered (`taa.rs`); its sun zones come from the camera as it is.
+        let temporal = self.settings.antialias
+            && self.settings.view == View::Lit
+            && base.film.antialiasing == crate::render::taa::Method::Taa;
+        let taa_plan = match temporal {
+            true => Some(self.taa_plan(index, base, (w as usize, h as usize))?),
+            false => None,
+        };
+        let seen = taa_plan.map(|p| crate::render::taa::jittered(base, p.jitter, (w as usize, h as usize)));
+        let camera = seen.as_ref().unwrap_or(base);
         let view_proj = camera.projection(w as f32 / h as f32) * camera.view();
         // The sun's zones follow this pane's camera: the CPU's plan, as it is,
         // and the same zones kept from earlier steps (`render::zone_keep`).
         let mut zones = (self.settings.shadows && scene.env.sun_shadows)
-            .then(|| Zones::plan(&scene.env, camera, w as f32 / h as f32));
+            .then(|| Zones::plan(&scene.env, base, w as f32 / h as f32));
         let mut redraw = [true; crate::render::cascades::MAX_CASCADES];
         if let Some(z) = &mut zones {
             if !matches!(&self.sun, Some(s) if s.size as usize == z.size) {
@@ -692,6 +709,10 @@ impl GpuRenderer {
         if view == View::Lit {
             self.composite();
         }
+        // 3d. Temporal anti-aliasing: the light into the history and back (`taa.rs`).
+        if let Some(plan) = &taa_plan {
+            self.taa_resolve(index, plan, [x, y, w, h])?;
+        }
 
         // 4. Tone map: the light (and auto exposure's meter) into display colors;
         // the outputs' views show their numbers instead (`gbuffer.rs`).
@@ -704,7 +725,9 @@ impl GpuRenderer {
         }
 
         // 5. Anti-aliasing (or a copy) into the output.
-        let fxaa = self.settings.antialias && view == View::Lit;
+        let fxaa = self.settings.antialias
+            && view == View::Lit
+            && camera.film.antialiasing == crate::render::taa::Method::Fxaa;
         self.post(if fxaa { Post::Fxaa } else { Post::Copy }, [x, y, w, h]);
 
         // 6. Boxes (the viewport is still the pane's).

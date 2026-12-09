@@ -71,8 +71,16 @@ const ENTRIES: [(&str, &str); 57] = [
 
 const SOURCE: &str = "src/gpu/shaders.hlsl";
 
+/// Entry points in shader files of their own (a pass with its own file):
+/// file, entry, shader model; compiled the same way into `OUT_DIR/<entry>.cso`.
+const OWN_FILES: [(&str, &str, &str); 2] =
+    [("src/gpu/taa.hlsl", "ps_taa_resolve", "ps_5_0"), ("src/gpu/taa.hlsl", "ps_taa_sharpen", "ps_5_0")];
+
 fn main() {
     println!("cargo:rerun-if-changed={SOURCE}");
+    for (file, ..) in OWN_FILES {
+        println!("cargo:rerun-if-changed={file}");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {
         return; // the graphics card renderer is Windows only
@@ -89,6 +97,13 @@ fn main() {
         match code {
             Ok(bytes) => std::fs::write(out.join(format!("{entry}.cso")), bytes).expect("OUT_DIR is writable"),
             Err(e) => panic!("{e}"),
+        }
+    }
+    for (file, entry, target) in OWN_FILES {
+        let source = std::fs::read_to_string(file).expect("the shader file is readable");
+        match compile(&source, entry, target) {
+            Ok(bytes) => std::fs::write(out.join(format!("{entry}.cso")), bytes).expect("OUT_DIR is writable"),
+            Err(e) => panic!("{file}: {e}"),
         }
     }
     dxil(&out);
