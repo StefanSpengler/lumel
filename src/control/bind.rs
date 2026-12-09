@@ -7,6 +7,10 @@
 //!
 //! ```text
 //! bind KEY [release] ACTION...     on the press (or the release) of KEY
+//! bind KEY move MOVE               while KEY is held, the player makes MOVE: forward, back,
+//!                                  left, right, jump (flying: up), down, run, turn-left,
+//!                                  turn-right, look-up, look-down
+//! bind KEY none                    KEY does nothing (its default job is off)
 //! bind wheel add ...               scaled by the notches turned (up is +1 a notch)
 //! bind mouse-x add ...             scaled by the mouse's counts (right +, down + for mouse-y)
 //! cursor locked|free               locked: hidden, kept in the window, every move turns the
@@ -22,9 +26,17 @@
 //! takes only `add`. A bound key does only what its bind lines say: its
 //! default job (W walks, F flips shadows...) is off. A scene without bind
 //! lines keeps every default control. Recordings store the bound presses,
-//! notches and counts, so replays fire the same bindings.
+//! notches and counts, so replays fire the same bindings; moves are stored
+//! as the keys that make them by default ([`MOVES`]: `hold W` is forward
+//! whichever button was held), so a replay moves the same however it is bound.
+//!
+//! `bind` and `unbind` are commands too, so an options screen remaps a move
+//! while the game runs: `unbind move jump` (no button jumps, the default
+//! Space included), then `bind e move jump`. `unbind KEY` drops KEY's lines
+//! and gives it back its default job. A new scene starts from its own lines.
 
 use super::command::{Command, Wrong};
+use super::Key;
 
 /// A key or mouse button a scene can bind. Its index is its bit in [`super::Input`]'s masks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +217,88 @@ pub enum BindAction {
     Camera(String),
     /// A UI action's words, as written (the UI reads and runs them).
     Ui(Vec<String>),
+    /// While the button is held, the player makes this move (`move forward`...).
+    Move(Key),
+    /// Nothing: the button's default job is off (`none`).
+    None,
+}
+
+/// The moves a button can make, by name, and the key that makes each by
+/// default (a recording holds these keys, so it replays the same however
+/// the buttons are bound). `jump` rises while flying, `down` sinks, `run`
+/// flies fast.
+pub const MOVES: [(&str, Key, &str); 11] = [
+    ("forward", Key::W, "w"),
+    ("back", Key::S, "s"),
+    ("left", Key::A, "a"),
+    ("right", Key::D, "d"),
+    ("jump", Key::Space, "space"),
+    ("down", Key::Q, "q"),
+    ("run", Key::Shift, "shift"),
+    ("turn-left", Key::Left, "left"),
+    ("turn-right", Key::Right, "right"),
+    ("look-up", Key::Up, "up"),
+    ("look-down", Key::Down, "down"),
+];
+
+/// The move called `name`, ignoring case.
+pub fn move_named(name: &str) -> Option<Key> {
+    MOVES.iter().find(|m| m.0.eq_ignore_ascii_case(name)).map(|m| m.1)
+}
+
+/// The name of the move key `key` makes.
+pub fn move_name(key: Key) -> &'static str {
+    MOVES.iter().find(|m| m.1 == key).map_or("?", |m| m.0)
+}
+
+/// The button that makes move `key` when nothing binds it.
+pub fn default_button(key: Key) -> Button {
+    let name = MOVES.iter().find(|m| m.1 == key).map_or("w", |m| m.2);
+    Button::from_name(name).expect("every default is a button")
+}
+
+/// What an `unbind` command takes away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unbind {
+    /// Every bind line of this input: it does its default job again.
+    Input(BindInput),
+    /// Every `move` line of this move, and its default button's job: no button makes it.
+    Move(Key),
+}
+
+impl Unbind {
+    /// The words after `unbind`.
+    pub fn parse(args: &[&str]) -> Result<Unbind, Wrong> {
+        let usage = "write unbind KEY, or unbind move MOVE";
+        match args {
+            [m, name] if m.eq_ignore_ascii_case("move") => move_named(name).map(Unbind::Move).ok_or_else(|| {
+                let names: Vec<&str> = MOVES.iter().map(|m| m.0).collect();
+                wrong("unknown_move", format!("'{name}' is not a move"), format!("use one of: {}", names.join(", ")))
+            }),
+            [input] => Ok(Unbind::Input(input_named(input)?)),
+            _ => Err(wrong("syntax", "unbind needs one input, or move and a move", usage)),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Unbind::Input(i) => i.name().to_string(),
+            Unbind::Move(k) => format!("move {}", move_name(*k)),
+        }
+    }
+}
+
+/// The input called `name`: a button, `wheel`, `mouse-x` or `mouse-y`.
+fn input_named(name: &str) -> Result<BindInput, Wrong> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "wheel" => BindInput::Wheel,
+        "mouse-x" => BindInput::MouseX,
+        "mouse-y" => BindInput::MouseY,
+        lower => BindInput::Button(Button::from_name(lower).ok_or_else(|| {
+            let what = format!("'{name}' is not a key, mouse button, mouse-x, mouse-y or wheel");
+            wrong("unknown_input", what, format!("use one of: {}, wheel, mouse-x, mouse-y", NAMES.join(" ")))
+        })?),
+    })
 }
 
 /// One `bind` line.
@@ -253,15 +347,7 @@ impl Binding {
         let Some((input, rest)) = args.split_first() else {
             return Err(wrong("syntax", "bind needs an input and an action", usage));
         };
-        let input = match input.to_ascii_lowercase().as_str() {
-            "wheel" => BindInput::Wheel,
-            "mouse-x" => BindInput::MouseX,
-            "mouse-y" => BindInput::MouseY,
-            name => BindInput::Button(Button::from_name(name).ok_or_else(|| {
-                let what = format!("'{input}' is not a key, mouse button, mouse-x, mouse-y or wheel");
-                wrong("unknown_input", what, format!("use one of: {}, wheel, mouse-x, mouse-y", NAMES.join(" ")))
-            })?),
-        };
+        let input = input_named(input)?;
         let (release, rest) = match rest {
             [r, rest @ ..] if r.eq_ignore_ascii_case("release") => (true, rest),
             _ => (false, rest),
@@ -274,6 +360,20 @@ impl Binding {
             return Err(wrong("syntax", "levels are now scenes: this action is scene FILE", fix));
         }
         let action = match word.to_ascii_lowercase().as_str() {
+            "move" | "none" if input.is_axis() || release => {
+                let what = format!("{word} is for a key or button held, not {}", describe(input, release));
+                return Err(wrong("syntax", what, "write bind KEY move MOVE, or bind KEY none"));
+            }
+            "move" => match words {
+                [name] => BindAction::Move(move_named(name).ok_or_else(|| {
+                    let names: Vec<&str> = MOVES.iter().map(|m| m.0).collect();
+                    let what = format!("'{name}' is not a move");
+                    wrong("unknown_move", what, format!("use one of: {}", names.join(", ")))
+                })?),
+                _ => return Err(wrong("syntax", "move needs one move", "write bind KEY move forward")),
+            },
+            "none" if words.is_empty() => BindAction::None,
+            "none" => return Err(wrong("syntax", "none takes nothing after it", "write bind KEY none")),
             k if super::command::KEYWORDS.contains(&k) => BindAction::Command(Command::parse(k, words)?),
             "camera" => match words {
                 [name] => BindAction::Camera(name.to_string()),
@@ -302,8 +402,19 @@ impl Binding {
             BindAction::Command(c) => c.to_string(),
             BindAction::Camera(name) => format!("camera {name}"),
             BindAction::Ui(words) => words.join(" "),
+            BindAction::Move(key) => format!("move {}", move_name(*key)),
+            BindAction::None => "none".into(),
         };
         format!("{}{} {action}", self.input.name(), if self.release { " release" } else { "" })
+    }
+}
+
+/// An input as the error for `move` and `none` names it.
+fn describe(input: BindInput, release: bool) -> String {
+    match input.is_axis() {
+        true => input.name().to_string(),
+        false if release => "a release".into(),
+        false => input.name().to_string(),
     }
 }
 
@@ -348,6 +459,11 @@ mod tests {
             "c camera top",
             "tab toggle map",
             "f5 play-track sweep",
+            "e move forward",
+            "mouse-right move jump",
+            "up move look-up",
+            "space none",
+            "f1 unbind move jump",
         ] {
             let words: Vec<&str> = line.split_whitespace().collect();
             let b = Binding::parse(&words).unwrap_or_else(|e| panic!("{line}: {e:?}"));
@@ -368,6 +484,13 @@ mod tests {
             ("e set camera c fov 999", "out_of_range"),
             ("e camera", "syntax"),
             ("e jump", "unknown_action"),
+            ("e move", "syntax"),
+            ("e move fly", "unknown_move"),
+            ("e move jump run", "syntax"),
+            ("wheel move forward", "syntax"),
+            ("e release move jump", "syntax"),
+            ("e none now", "syntax"),
+            ("mouse-x none", "syntax"),
         ] {
             let words: Vec<&str> = line.split_whitespace().collect();
             let (k, what, fix) = Binding::parse(&words).unwrap_err();
@@ -379,6 +502,24 @@ mod tests {
             (what.as_str(), fix.as_str()),
             ("levels are now scenes: this action is scene FILE", "write bind INPUT scene FILE.scene")
         );
+    }
+
+    #[test]
+    fn moves_have_names_default_buttons_and_unbind_reads_back() {
+        for (name, key, button) in MOVES {
+            assert_eq!((move_named(&name.to_uppercase()), move_name(key)), (Some(key), name));
+            assert_eq!(default_button(key).name(), button);
+        }
+        for line in ["space", "mouse-left", "wheel", "move jump", "move turn-left"] {
+            let u = Unbind::parse(&line.split_whitespace().collect::<Vec<_>>()).unwrap();
+            assert_eq!(u.text(), line);
+        }
+        for (line, kind) in
+            [("", "syntax"), ("escape", "unknown_input"), ("move fly", "unknown_move"), ("a b", "syntax")]
+        {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(Unbind::parse(&words).unwrap_err().0, kind, "{line}");
+        }
     }
 
     #[test]

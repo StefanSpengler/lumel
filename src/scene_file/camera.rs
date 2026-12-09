@@ -488,7 +488,7 @@ pub(super) fn problems(scene_file: &super::SceneFile) -> Vec<(usize, Bad, bool)>
                 let fix = "add 'ui FILE.ui' above, or bind a command (set, add, play-track) or camera NAME";
                 found.push((b.line, bad("unused_bind", what, fix), false));
             }
-            BindAction::Ui(_) => {}
+            BindAction::Ui(_) | BindAction::Move(_) | BindAction::None => {}
         }
     }
     found

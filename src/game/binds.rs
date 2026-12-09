@@ -4,12 +4,15 @@
 //! an `add` scaled by the wheel's notches or the mouse's counts), `camera
 //! NAME` asks for that camera, and a UI action waits for the UI, which
 //! takes it after the step (`Game::take_ui_actions`). Only the step's input
-//! counts, so a replay fires the same bindings.
+//! counts, so a replay fires the same bindings. `move` lines are held, not
+//! fired: the window asks [`Game::held_moves`] which move keys the held
+//! buttons make, and the step's input holds those. `bind` and `unbind`
+//! commands change the list while the game runs.
 
 use super::Game;
-use crate::control::bind::{fired, BindAction, BindInput, Binding, Cursor};
+use crate::control::bind::{default_button, fired, BindAction, BindInput, Binding, Button, Cursor, Unbind, MOVES};
 use crate::control::command::Command;
-use crate::control::Input;
+use crate::control::{Input, Key};
 
 /// What the game keeps of a scene's bindings.
 #[derive(Clone, Debug, Default)]
@@ -62,6 +65,43 @@ impl Game {
                     let _ = self.use_camera(&name);
                 }
                 BindAction::Ui(words) => self.binds.asked.push(words),
+                // Held, not fired: the window asks `held_moves`.
+                BindAction::Move(_) | BindAction::None => {}
+            }
+        }
+    }
+
+    /// The move keys the player holds when the buttons in `down` ([`Button`]
+    /// bits) are held: each held button's `move` lines, and the default move
+    /// ([`MOVES`]: W forward...) of a held button no bind line names.
+    pub fn held_moves(&self, down: u64) -> Vec<Key> {
+        let mut keys = Vec::new();
+        for (_, key, name) in MOVES {
+            let button = Button::from_name(name).expect("every default is a button");
+            if down & button.bit() != 0 && !self.binds(BindInput::Button(button)) {
+                keys.push(key);
+            }
+        }
+        for b in &self.binds.list {
+            if let (BindInput::Button(button), BindAction::Move(key)) = (b.input, &b.action) {
+                if down & button.bit() != 0 && !keys.contains(key) {
+                    keys.push(*key);
+                }
+            }
+        }
+        keys
+    }
+
+    /// Takes bindings away (`unbind`): an input's lines, or every way to make a move.
+    pub(super) fn unbind(&mut self, what: Unbind) {
+        match what {
+            Unbind::Input(input) => self.binds.list.retain(|b| b.input != input),
+            Unbind::Move(key) => {
+                self.binds.list.retain(|b| b.action != BindAction::Move(key));
+                let button = BindInput::Button(default_button(key));
+                if !self.binds(button) {
+                    self.binds.list.push(Binding { input: button, release: false, action: BindAction::None });
+                }
             }
         }
     }

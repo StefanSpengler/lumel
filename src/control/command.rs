@@ -18,6 +18,8 @@
 //!                                              player's feel and size are `player-*` ones)
 //! set player at|turn|velocity|mode|start ...   move, turn, launch the player, walk or fly,
 //! add player at|turn|velocity AMOUNT...        its checkpoint (`player_command.rs`)
+//! bind KEY ACTION...   unbind KEY|move MOVE    a binding joins or goes, as a scene's bind
+//!                                              lines (`bind.rs`): an options screen remaps
 //! set value NAME [TEXT...]                     a named value (scripts' value(NAME), UI {NAME});
 //!                                              a number if TEXT reads as one
 //! spawn TEMPLATE [at X Y Z | at NAME]          a copy, "TEMPLATE #N", now (at the template's place)
@@ -132,6 +134,10 @@ pub enum Command {
         prop: PlayerValue,
         amount: [f32; 5],
     },
+    /// A binding joins the scene's, as a `bind` line would (`bind.rs`).
+    Bind(Box<super::bind::Binding>),
+    /// Bindings go (`unbind KEY`, `unbind move MOVE`).
+    Unbind(super::bind::Unbind),
 }
 
 /// Where `spawn` puts a copy.
@@ -234,7 +240,7 @@ pub enum Shape {
 }
 
 /// The keywords that start a command.
-pub const KEYWORDS: [&str; 14] = [
+pub const KEYWORDS: [&str; 16] = [
     "set",
     "add",
     "play-track",
@@ -249,6 +255,8 @@ pub const KEYWORDS: [&str; 14] = [
     "emit",
     "load-scene",
     "restart-scene",
+    "bind",
+    "unbind",
 ];
 
 /// Longest blend a `set` takes, in seconds.
@@ -438,6 +446,8 @@ impl Command {
             Command::SetValue { .. } => "set",
             Command::SetPlayer { .. } => "set",
             Command::AddPlayer { .. } => "add",
+            Command::Bind(_) => "bind",
+            Command::Unbind(_) => "unbind",
         }
     }
 
@@ -512,6 +522,8 @@ impl Command {
                 return Err(wrong("syntax", "load-scene needs a scene", fix));
             }
             "load-scene" => return Ok(Command::LoadScene(args.join(" "))),
+            "bind" => return super::bind::Binding::parse(args).map(|b| Command::Bind(Box::new(b))),
+            "unbind" => return super::bind::Unbind::parse(args).map(Command::Unbind),
             "restart-scene" if args.is_empty() => return Ok(Command::RestartScene),
             "restart-scene" => {
                 return Err(wrong("syntax", "restart-scene takes nothing after it", "write it as restart-scene"))
@@ -596,6 +608,8 @@ impl std::fmt::Display for Command {
                 let text = super::player_command::text(*prop, &PlayerSet::Numbers(*amount));
                 write!(f, "add player {text}")
             }
+            Command::Bind(b) => write!(f, "bind {}", b.text()),
+            Command::Unbind(u) => write!(f, "unbind {}", u.text()),
             other => super::object_command::write(other, f),
         }
     }
@@ -633,6 +647,10 @@ mod tests {
             "set value picked 3",
             "set value title Hello there",
             "set value title",
+            "bind e move jump",
+            "bind mouse-left set scene fog-density 0.1",
+            "unbind space",
+            "unbind move jump",
         ] {
             let c = Command::parse_line(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             assert_eq!(c.to_string(), line);

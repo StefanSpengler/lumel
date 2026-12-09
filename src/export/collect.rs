@@ -208,7 +208,7 @@ impl Walk {
                         self.bound_scene(&at(bind.line), &ui_dirs, &to);
                     }
                 }
-                BindAction::Camera(_) => {}
+                BindAction::Camera(_) | BindAction::Move(_) | BindAction::None => {}
             }
         }
         for ui in &scene.ui {

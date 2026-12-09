@@ -406,6 +406,14 @@ impl Game {
                 self.player_asks.push(command.clone());
                 Ok(())
             }
+            Command::Bind(b) => {
+                self.binds.list.push((**b).clone());
+                Ok(())
+            }
+            Command::Unbind(u) => {
+                self.unbind(*u);
+                Ok(())
+            }
             Command::Spawn { template, at } => {
                 let piece = crate::scene_file::parse_piece::is_piece(template);
                 let source = if piece { None } else { Some(self.target(template, this, other)?) };

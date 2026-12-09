@@ -59,12 +59,14 @@ pub const FILE: Section = Section {
         ),
         line(
             "bind",
-            "bind INPUT [release] ACTION...",
+            "bind INPUT [release] ACTION... | bind KEY move MOVE | bind KEY none",
             "INPUT (a key a-z 0-9 f1-f12 space enter tab backspace shift ctrl alt up down left right, mouse-left \
              mouse-right mouse-middle mouse-4 mouse-5, wheel, mouse-x, mouse-y) runs ACTION: a command (object \
              lines set to stop-track), camera NAME, or a UI action; axes take only add (scaled by notches or \
-             counts); a bound key loses its default job; repeatable",
-            "bind wheel add camera follow fov -2",
+             counts); move: while KEY is held the player makes MOVE (forward back left right jump down run \
+             turn-left turn-right look-up look-down; by default W S A D Space Q Shift and the arrows; jump rises \
+             while flying); none: KEY does nothing; a bound key loses its default job; repeatable",
+            "bind e move jump",
         ),
         line(
             "cursor",
@@ -639,16 +641,23 @@ pub const COMMANDS: Section = Section {
         line(
             "set",
             "set camera|object NAME PROPERTY VALUE... [SECONDS [EASE]] | set scene PROPERTY VALUE... [SECONDS [EASE]] \
-             | set value NAME [TEXT...]",
+             | set value NAME [TEXT...] | set player at X Y Z | turn YAW PITCH | velocity X Y Z | mode walk|fly \
+             | start X Y Z YAW PITCH | start here",
             "sets a property (camera ones above, the scene's and objects' below) now, or over SECONDS (0 to 600); \
              an object's or the scene's with EASE linear (default), in, out or in-out, starting from where it is; \
-             set value sets a named value (scripts' value(NAME), UI {NAME}), a number if TEXT reads as one",
-            "set object door at 0 4 -6 1.5 in-out",
+             set value sets a named value (scripts' value(NAME), UI {NAME}), a number if TEXT reads as one; set \
+             player acts at once: at puts the eyes there (a teleport), turn faces it (degrees), velocity is the \
+             walking body's speed in m/s (upwards it leaves the ground), mode walks or flies, start is where a kill \
+             or a fall sends it (here: where it is now, a checkpoint); how it moves is the scene's player-* \
+             properties",
+            "set player start here",
         ),
         line(
             "add",
-            "add camera|object NAME PROPERTY AMOUNT... | add scene PROPERTY AMOUNT...",
-            "adds to a number property now, kept in its range (a bound wheel or mouse scales it)",
+            "add camera|object NAME PROPERTY AMOUNT... | add scene PROPERTY AMOUNT... | add player \
+             at|turn|velocity AMOUNT...",
+            "adds to a number property now, kept in its range (a bound wheel or mouse scales it); add player \
+             velocity 0 8 0 is a jump pad",
             "add object door turn 0 15 0",
         ),
         line("play-track", "play-track NAME", "plays the track NAME from its start", "play-track sweep"),
@@ -693,6 +702,20 @@ pub const COMMANDS: Section = Section {
             "restart-scene",
             "at the end of the step, this scene starts again from its file; only keep values carry over",
             "restart-scene",
+        ),
+        line(
+            "bind",
+            "bind INPUT [release] ACTION...",
+            "a binding joins the scene's bind lines from now on (until the scene changes), as one would: an \
+             options screen remaps a move with unbind move MOVE, then bind KEY move MOVE",
+            "bind e move jump",
+        ),
+        line(
+            "unbind",
+            "unbind INPUT | unbind move MOVE",
+            "INPUT's bind lines go and it does its default job again; move MOVE: no button makes MOVE, its default \
+             one included",
+            "unbind move jump",
         ),
     ],
 };

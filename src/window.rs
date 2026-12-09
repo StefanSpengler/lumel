@@ -40,7 +40,7 @@ use lumel::audio::{Output, OutputSettings};
 use lumel::camera::Camera;
 use lumel::control::bind::{BindInput, Button, Cursor};
 use lumel::control::script::{Script, StartSettings, MAX_FRAMES};
-use lumel::control::{milli_degrees_to_radians, Input, Key, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
+use lumel::control::{milli_degrees_to_radians, Input, Mode, Player, Toggle, UiKey, STEP, STEPS_PER_SECOND};
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
@@ -56,20 +56,6 @@ const SCREENSHOT_FILE: &str = "screenshot.png";
 const RECORDING_FILE: &str = "recording.txt";
 /// Longest stall (in seconds) that is caught up on afterwards; longer ones are skipped.
 const MAX_CATCH_UP: f32 = 0.25;
-
-const HELD: [(u32, Key); 11] = [
-    (vk::letter(b'W'), Key::W),
-    (vk::letter(b'A'), Key::A),
-    (vk::letter(b'S'), Key::S),
-    (vk::letter(b'D'), Key::D),
-    (vk::SPACE, Key::Space),
-    (vk::letter(b'Q'), Key::Q),
-    (vk::SHIFT, Key::Shift),
-    (vk::UP, Key::Up),
-    (vk::DOWN, Key::Down),
-    (vk::LEFT, Key::Left),
-    (vk::RIGHT, Key::Right),
-];
 
 const TOGGLES: [(u32, Toggle); 6] = [
     (vk::letter(b'F'), Toggle::Shadows),
@@ -269,7 +255,8 @@ pub fn run(
                 }
                 Event::Key { code, down, .. } => {
                     if !down {
-                        if let Some(b) = bound_key(&game, code).filter(|b| bound_held & b.bit() != 0) {
+                        // Bound when pressed, so its release fires (a binding taken away meanwhile too).
+                        if let Some(b) = Button::from_virtual_key(code).filter(|b| bound_held & b.bit() != 0) {
                             pending.bound_up |= b.bit();
                             bound_held &= !b.bit();
                         }
@@ -311,7 +298,7 @@ pub fn run(
                         pending = pending.press_ui(key);
                     }
                     let b = if right { Button::MOUSE_RIGHT } else { Button::MOUSE_LEFT };
-                    if game.binds(BindInput::Button(b)) {
+                    if game.binds(BindInput::Button(b)) || (!down && bound_held & b.bit() != 0) {
                         // A bound button does what its bind lines say, not drag the view.
                         bound_button(&mut pending, &mut bound_held, b, down);
                         continue;
@@ -324,7 +311,7 @@ pub fn run(
                 }
                 Event::OtherButton { button, down } => {
                     let b = [Button::MOUSE_MIDDLE, Button::MOUSE_4, Button::MOUSE_5][(button - 2).min(2) as usize];
-                    if game.binds(BindInput::Button(b)) {
+                    if game.binds(BindInput::Button(b)) || (!down && bound_held & b.bit() != 0) {
                         bound_button(&mut pending, &mut bound_held, b, down);
                     }
                 }
@@ -413,7 +400,9 @@ pub fn run(
         let now = Instant::now();
         lag += (now - last_frame).as_secs_f32().min(MAX_CATCH_UP);
         last_frame = now;
-        let keys: Vec<Key> = HELD.iter().filter(|(k, _)| held.contains(k)).map(|&(_, key)| key).collect();
+        // The move keys the held buttons make (W forward unless the scene binds W otherwise).
+        let down = held.iter().filter_map(|&c| Button::from_virtual_key(c)).fold(bound_held, |d, b| d | b.bit());
+        let keys = game.held_moves(down);
         while lag >= STEP {
             let input = keys.iter().fold(std::mem::take(&mut pending), |input, &key| input.hold(key));
             // A menu taking the mouse: the step drops the turn, so the frames show none.
@@ -963,6 +952,7 @@ fn save_recording(script: &Script) {
 mod tests {
     use super::*;
     use lumel::control::script::WorldTag;
+    use lumel::control::Key;
 
     #[test]
     fn an_exported_game_has_no_dev_keys() {

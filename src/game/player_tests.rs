@@ -81,6 +81,25 @@ fn a_new_eye_height_keeps_the_feet_and_sizes_the_body() {
 }
 
 #[test]
+fn moves_follow_their_buttons_and_an_options_screen_can_remap_them() {
+    use crate::control::bind::Button;
+    let bits = |names: &[&str]| names.iter().fold(0u64, |m, n| m | Button::from_name(n).unwrap().bit());
+    let (mut game, _) = world("bind e move jump\nbind w emit forward-pressed");
+    assert_eq!(game.held_moves(bits(&["a", "shift", "left"])), [Key::A, Key::Shift, Key::Left], "the defaults");
+    assert_eq!(game.held_moves(bits(&["w", "e"])), [Key::Space], "W is bound, so it walks no more; E jumps");
+    assert_eq!(game.held_moves(bits(&["space"])), [Key::Space], "Space still jumps: nothing binds it");
+    // Remapping jump to F: no button jumps, then F does.
+    run(&mut game, "unbind move jump");
+    assert!(game.held_moves(bits(&["space", "e"])).is_empty(), "neither the default nor the old binding");
+    run(&mut game, "bind f move jump");
+    assert_eq!(game.held_moves(bits(&["f"])), [Key::Space]);
+    run(&mut game, "unbind w");
+    assert_eq!(game.held_moves(bits(&["w"])), [Key::W], "unbound, W walks again");
+    run(&mut game, "unbind space");
+    assert_eq!(game.held_moves(bits(&["space", "f"])), [Key::Space], "Space's none line went: it jumps again");
+}
+
+#[test]
 fn set_player_teleports_launches_turns_and_moves_the_checkpoint() {
     let (mut game, mut player) = world("player-fall-limit -5");
     step(&mut game, &mut player, Input::default());
