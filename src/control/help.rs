@@ -225,7 +225,7 @@ pub const EXPECT: Section = Section {
         line(
             "target-visible",
             "target-visible",
-            "nothing solid (and not see-through) is between the live camera and its target",
+            "nothing solid in the live camera's collides-with layers is between it and its target",
             "expect target-visible",
         ),
         line(

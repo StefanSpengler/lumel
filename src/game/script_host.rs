@@ -156,7 +156,13 @@ fn noise_prop(name: &str) -> Result<NoiseValue, String> {
 
 fn unknown(name: &str) -> String {
     let names = SCHEMA.properties().join(", ");
-    format!("objects have no property {name} (properties: {names})")
+    match name {
+        // A property that is gone says what replaced it.
+        "see_through" | "see-through" => {
+            format!("objects have no property {name}: {}", ObjectValue::did_you_mean(name))
+        }
+        _ => format!("objects have no property {name} (properties: {names})"),
+    }
 }
 
 /// The game while one script runs: who it is (`me`) and the event's `other`.

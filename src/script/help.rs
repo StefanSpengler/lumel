@@ -425,7 +425,7 @@ mod tests {
         }
         let text = text();
         assert!(text.contains("on_touched(object object, other object)") && text.contains("pairs"), "{text}");
-        assert!(text.contains("see_through") && text.contains("velocity") && text.contains("on_hit("), "{text}");
+        assert!(text.contains("light_color") && text.contains("velocity") && text.contains("on_hit("), "{text}");
         for p in crate::control::command::SceneValue::ALL {
             assert!(text.contains(&format!("  {:18} ", p.script_name())), "{}", p.script_name());
         }

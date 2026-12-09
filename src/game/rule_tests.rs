@@ -72,7 +72,6 @@ fn every_field_is_a_property_or_says_why_not() {
         spawner: _,     // not a property: a spawner's timer (spawner lines)
         template: _,    // not a property: templates are not in the world
         solid: _,       // solid
-        see_through: _, // see-through
         local_box: _,   // not a property: the mesh's box
         touching: _,    // not a property: the touch state of the last step
         rules: _,       // not a property: the on lines
@@ -176,7 +175,6 @@ fn every_field_is_a_property_or_says_why_not() {
         "collectible",
         "kill",
         "solid",
-        "see-through",
         "visible",
         "parent",
         "turn",
@@ -306,7 +304,6 @@ fn every_settable_property_reads_back_what_was_set() {
         ("order", "-3"),
         ("visible", "off"),
         ("solid", "off"),
-        ("see-through", "on"),
         ("spin", "0 1 0"),
         ("collectible", "on"),
         ("kill", "on"),

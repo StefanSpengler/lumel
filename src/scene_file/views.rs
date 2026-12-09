@@ -10,6 +10,7 @@ use super::{Property, SceneFile};
 use crate::camera::{Projection, Viewport};
 use crate::control::command::Value;
 use crate::control::object_value::takes_layers;
+use crate::control::rig_value::RigValue;
 use crate::scene::{Layers, ALL_LAYERS, DEFAULT_LAYER, MAX_LAYERS};
 
 /// The camera lines this file owns: every mode uses them.
@@ -215,6 +216,12 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
                 found.push((hide.line, bad("unknown_layer", what, fix), false));
             }
         }
+        for p in &c.properties {
+            if let CameraProp::Rig(RigValue::CollidesWith, Value::Name(words)) = &p.value {
+                let unknown = words.split_whitespace().filter(|n| !pieces && unknown_layer(&inside, n, true));
+                found.extend(unknown.map(|n| (p.line, unknown_mask_layer(&c.name, n, &inside), false)));
+            }
+        }
         if v.near >= v.far {
             let at = line("far").or(line("near")).map_or(c.line, |p| p.line);
             let what = format!("camera '{}' draws from {} m to {} m: near must be below far", c.name, v.near, v.far);
@@ -226,4 +233,19 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
         }
     }
     found
+}
+
+/// The names objects' `layer` lines put them in (not names only a mask uses).
+pub(super) fn names_inside(scene_file: &SceneFile) -> Vec<String> {
+    let lines = scene_file.objects.iter().flat_map(|o| &o.properties);
+    lines.filter_map(|p| if let Property::Layer(l) = &p.value { Some(l.clone()) } else { None }).flatten().collect()
+}
+
+/// Camera `camera`'s `collides-with` names `word`, which no object is in
+/// (`inside`: the names they are in), with the nearest name it may mean.
+pub(super) fn unknown_mask_layer(camera: &str, word: &str, inside: &[String]) -> Bad {
+    let what = format!("camera '{camera}' collides with layer '{word}', but no object is in it, so it never meets it");
+    let known = inside.iter().map(String::as_str).chain(["default", "all", "none"]);
+    let near = crate::script::did_you_mean(word, known);
+    bad("unknown_layer", what, format!("write a name from an object's layer line, default, all or none{near}"))
 }

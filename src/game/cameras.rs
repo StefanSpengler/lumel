@@ -11,8 +11,8 @@
 //! look limits to the player. Then the live camera places itself
 //! ([`super::view::Pose`]): its pivot follows the target (critically damped
 //! by `smooth`), and a sphere of radius `collide` is swept from the pivot
-//! to where it wants to be against the solid objects that are not
-//! `see-through` (the walking body's exact sweeps). A wall closer than the
+//! to where it wants to be against the solid objects in its `collides-with`
+//! layers (the walking body's exact sweeps). A wall closer than the
 //! camera pulls it in at once and holds it there `hold` seconds; then it
 //! moves back out over `ease-out` seconds. Being sent back to the start
 //! cuts.
@@ -43,8 +43,8 @@
 //!   (`Player::pitch_limits`; the default, ±1.5, changes nothing) and an
 //!   optional start pitch on going live.
 //! - **Walls**: a ball of `collide` radius swept from the pivot to the wanted
-//!   spot (`collision::sweep` against `Solids`, skipping `see-through`
-//!   objects and the target itself): in at once, held `hold` s, out at full
+//!   spot (`collision::sweep` against `Solids`, skipping objects in no layer
+//!   of its `collides-with` and the target itself): in at once, held `hold` s, out at full
 //!   length per `ease-out` s.
 //! - **Following**: `smooth` is a critically damped follow of the pivot, a
 //!   half-life per axis of the view (right, up, back); `smooth-lead` aims it
@@ -94,6 +94,7 @@ use super::{Game, ObjectId};
 use crate::collision::{sweep, Capsule, Ground};
 use crate::control::{Player, MAX_PITCH, STEP, STEPS_PER_SECOND};
 use crate::math::Vec3;
+use crate::scene::{Layers, ALL_LAYERS};
 use crate::scene_file::{BlendCurve, CameraMode, CameraSetup, Look, Rig};
 
 /// The cameras and the view they give. See the module doc.
@@ -178,7 +179,7 @@ pub struct Report {
     pub distance: f32,
     /// How far a switch has blended, 0 to 1 (1: no switch going on).
     pub blend: f32,
-    /// Nothing solid and not see-through is between the camera and the target.
+    /// Nothing solid in its `collides-with` layers is between the camera and the target.
     pub target_visible: bool,
     /// The player's body is hidden (the camera is within `fade-near` of it).
     pub body_hidden: bool,
@@ -345,7 +346,7 @@ impl Cameras {
                 // a wall (into a room): keep it on the pivot's side.
                 let (rig, own) = (&self.setup.rigs[self.live], self.states[self.live].object.map(|id| id.index));
                 let radius = if rig.collide > 0.0 { rig.collide } else { BLEND_COLLIDE };
-                pose.pulled(clear(game, pose.pivot, pose.offset(), radius, player.time(), own))
+                pose.pulled(clear(game, pose.pivot, pose.offset(), radius, player.time(), own, mask(game, rig)))
             }
             None => to,
         };
@@ -498,8 +499,9 @@ impl Cameras {
         let to_target = self.now.pivot - camera.position;
         // The target's own box doesn't hide it.
         let own = self.states[self.live].object.map(|id| id.index);
-        let visible =
-            to_target.length() < 1e-4 || clear(game, camera.position, to_target, 0.0, player.time(), own) >= 1.0;
+        let blocks = mask(game, rig);
+        let visible = to_target.length() < 1e-4
+            || clear(game, camera.position, to_target, 0.0, player.time(), own, blocks) >= 1.0;
         Report {
             name: rig.name.clone(),
             mode: rig.mode,
@@ -584,7 +586,7 @@ fn pull_in(st: &mut RigState, rig: &Rig, wanted: Pose, game: &Game, time: f32) -
     }
     // The object it follows never pulls it in (the pivot may be inside it).
     let own = st.object.map(|id| id.index);
-    let mut free = len * clear(game, wanted.pivot, offset, rig.collide, time, own);
+    let mut free = len * clear(game, wanted.pivot, offset, rig.collide, time, own, mask(game, rig));
     // A block shorter than occlude-time keeps the camera where it is.
     if rig.tune.occlude_time > 0.0 {
         st.blocked = if free < len && !st.fresh { st.blocked.saturating_add(1) } else { 0 };
@@ -604,16 +606,23 @@ fn pull_in(st: &mut RigState, rig: &Rig, wanted: Pose, game: &Game, time: f32) -
     wanted.pulled((st.reach / len).min(1.0))
 }
 
+/// The layers `rig`'s camera pulls in for (its `collides-with`), as bits.
+fn mask(game: &Game, rig: &Rig) -> Layers {
+    crate::scene_file::views::mask_bits(&game.scene.layers, &rig.tune.collides_with)
+}
+
 /// How far (0 to 1) a ball of `radius` gets moving from `from` by `motion`
-/// before it touches a solid object that is not see-through (not `skip`, a slot).
-fn clear(game: &Game, from: Vec3, motion: Vec3, radius: f32, time: f32, skip: Option<u32>) -> f32 {
-    if motion == Vec3::ZERO {
+/// before it touches a solid object in a layer of `mask` (not `skip`, a
+/// slot). A question with only a mask, as rays and overlaps are (`queries.rs`).
+fn clear(game: &Game, from: Vec3, motion: Vec3, radius: f32, time: f32, skip: Option<u32>, mask: Layers) -> f32 {
+    if motion == Vec3::ZERO || mask == 0 {
         return 1.0;
     }
     let ball = Capsule { a: from, b: from, radius };
     let shape = |slot: u32| {
         let thing = game.slots.get(slot as usize)?.thing.as_ref()?;
-        (!thing.see_through && Some(slot) != skip).then(|| game.shape(slot, time)).flatten()
+        let meets = mask == ALL_LAYERS || thing.filter().layers & mask != 0;
+        (meets && Some(slot) != skip).then(|| game.shape(slot, time)).flatten()
     };
     let near = game.solids().near(&ball.swept_bounds(motion), &shape);
     near.iter().filter_map(|(_, s)| sweep(&ball, motion, s)).fold(1.0, |first, hit| first.min(hit.time))

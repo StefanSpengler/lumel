@@ -10,7 +10,7 @@
 //! between the two worlds with [`script_type`].
 //!
 //! Property names are the scene file's words; a script may write `_` for
-//! `-` (`obj.see_through`), since a field name can't hold a dash.
+//! `-` (`obj.light_color`), since a field name can't hold a dash.
 
 use crate::control::bind::Button;
 use crate::control::command::{CameraValue, Command, Ease, ObjectValue, SceneValue, Shape};
@@ -90,7 +90,7 @@ pub struct WorldSchema;
 /// The one schema: what `lumel check FILE.script` and the running game use.
 pub const SCHEMA: WorldSchema = WorldSchema;
 
-/// The property a script name means (`see_through` is `see-through`).
+/// The property a script name means (`light_color` is `light-color`).
 pub fn property_of(name: &str) -> Option<ObjectValue> {
     let p = ObjectValue::from_name(name).or_else(|| ObjectValue::from_name(&name.replace('_', "-")))?;
     // Exact case, as scripts compare names.
@@ -100,7 +100,6 @@ pub fn property_of(name: &str) -> Option<ObjectValue> {
 /// A property's name as a script writes it (no dashes).
 pub fn script_name(p: ObjectValue) -> &'static str {
     match p {
-        ObjectValue::SeeThrough => "see_through",
         ObjectValue::LightColor => "light_color",
         ObjectValue::LightShadows => "light_shadows",
         ObjectValue::ShadowOpacity => "shadow_opacity",
@@ -273,7 +272,7 @@ mod tests {
             let got = SCHEMA.property(name).unwrap_or_else(|| panic!("{name}"));
             assert_eq!((got.ty, got.writable), (script_type(p), p.settable()));
         }
-        assert_eq!(property_of("see-through"), Some(ObjectValue::SeeThrough));
+        assert_eq!(property_of("light-color"), Some(ObjectValue::LightColor));
         assert_eq!(property_of("AT"), None, "exact case, as the check says");
         assert_eq!(script_type(ObjectValue::Cone), Type::List);
         assert_eq!(script_type(ObjectValue::Emissive), Type::Vec);

@@ -2,7 +2,8 @@
 # shoulder through a low tunnel (the roof pulls the camera in), into a room
 # a fixed camera watches from its corner (the mat at the door switches), out
 # onto a plaza seen from above, and back to the shoulder at the plaza's end.
-# The hedge behind the start is see-through: the camera stands in it.
+# The hedge behind the start is in its own layer, which the shoulder camera
+# doesn't collide with: the camera stands in it.
 # A run with expect lines: camera-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -15
@@ -18,6 +19,7 @@ camera follow
   smooth 0.05
   collide 0.2
   priority 10
+  collides-with default
 
 camera room
   mode fixed
@@ -40,7 +42,7 @@ object hedge
   at 0 1.5 13.5
   size 6 3 1
   color 0.2 0.5 0.2
-  see-through
+  layer hedge
 
 # The tunnel: 2.4 m wide and high.
 object tunnel left

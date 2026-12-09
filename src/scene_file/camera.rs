@@ -679,6 +679,14 @@ pub(super) fn command_problems(
             found.push((bad("unknown_layer", what, "give an object 'layer NAME', or fix the name"), false));
         }
     }
+    if let Command::Set { prop: CameraValue::Rig(RigValue::CollidesWith), name, value: Value::Name(words), .. } =
+        command
+    {
+        let layers = super::views::names_inside(scene_file);
+        for n in words.split_whitespace().filter(|n| super::views::unknown_layer(&layers, n, true)) {
+            found.push((super::views::unknown_mask_layer(name, n, &layers), false));
+        }
+    }
     found
 }
 

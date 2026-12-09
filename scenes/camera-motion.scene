@@ -100,7 +100,6 @@ object yard
   at 0 4 -2
   size 24 8 24
   solid off
-  see-through
   visible off
 
 object floor

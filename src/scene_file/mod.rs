@@ -84,9 +84,10 @@
 //!   shadow on|off
 //!   opacity AMOUNT   shadow-opacity AMOUNT   order N   (see-through objects: each the object
 //!                                      property of the same name, read by the property table)
-//!   solid off|box   see-through (cameras look through it and never pull in for it)
+//!   solid off|box
 //!   layer NAME...   (any names, at most 15 in a scene; without one it is in `default`): the
-//!                                      layers it is in; a camera's `hide` leaves them out
+//!                                      layers it is in; a camera's `hide` leaves them out, and a
+//!                                      camera's `collides-with` without them looks through them
 //!   collides-with LAYER...|all|none   touched-by LAYER...|all|none   (default all): two things
 //!                                      collide only when each one's layers are in the other's
 //!                                      collides-with (`collision::Filter`); touched-by: whose touch
@@ -431,8 +432,6 @@ pub enum Property {
     },
     /// `solid off` or `solid box`: what a walking player collides with.
     Solid(Solid),
-    /// Cameras see through it: it never pulls a camera in or hides its target.
-    SeeThrough,
     /// The layers it is in, as written (any names): a camera's `hide` line leaves them out.
     Layer(Vec<String>),
     /// Radians a second.
@@ -629,7 +628,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 89] = [
+    pub const KEYWORDS: [&'static str; 88] = [
         "shape",
         "at",
         "size",
@@ -657,7 +656,6 @@ impl Property {
         "shadow-opacity",
         "order",
         "solid",
-        "see-through",
         "layer",
         "spin",
         "mover",
@@ -748,38 +746,37 @@ impl Property {
             Property::Shadow(_) => F + 10,
             Property::Look { prop, .. } => F + 11 + LOOK_LINES.iter().position(|p| p == prop).unwrap_or(0),
             Property::Solid(_) => F + 14,
-            Property::SeeThrough => F + 15,
-            Property::Layer(_) => F + 16,
-            Property::Spin(_) => F + 17,
-            Property::Mover { .. } => F + 18,
-            Property::Collectible => F + 19,
-            Property::Kill => F + 20,
-            Property::Trigger { .. } => F + 21,
-            Property::Spawner { .. } => F + 22,
-            Property::Template => F + 23,
-            Property::Sound(_) => F + 24,
-            Property::Emitter(_) => F + 25,
-            Property::Do(_) => F + 26,
-            // F + 27 to F + 29 are the other command keywords (they rank as `set`).
-            Property::Body => F + 30,
-            Property::Mass(_) => F + 31,
-            Property::Bounce(_) => F + 32,
-            Property::Friction(_) => F + 33,
-            Property::On(_) => F + 34,
-            Property::Script(_) => F + 35,
-            Property::Tag(_) => F + 36,
-            Property::Light { prop, .. } => F + 37 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
+            Property::Layer(_) => F + 15,
+            Property::Spin(_) => F + 16,
+            Property::Mover { .. } => F + 17,
+            Property::Collectible => F + 18,
+            Property::Kill => F + 19,
+            Property::Trigger { .. } => F + 20,
+            Property::Spawner { .. } => F + 21,
+            Property::Template => F + 22,
+            Property::Sound(_) => F + 23,
+            Property::Emitter(_) => F + 24,
+            Property::Do(_) => F + 25,
+            // F + 26 to F + 28 are the other command keywords (they rank as `set`).
+            Property::Body => F + 29,
+            Property::Mass(_) => F + 30,
+            Property::Bounce(_) => F + 31,
+            Property::Friction(_) => F + 32,
+            Property::On(_) => F + 33,
+            Property::Script(_) => F + 34,
+            Property::Tag(_) => F + 35,
+            Property::Light { prop, .. } => F + 36 + LIGHT_LINES.iter().position(|p| p == prop).unwrap_or(0),
             Property::Particle { prop, .. } => {
-                F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
+                F + 44 + crate::control::object_value::PARTICLE_PROPERTIES.iter().position(|p| p == prop).unwrap_or(0)
             }
-            Property::Clip(_) => F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Walker(_) => F + 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Visible(_) => F + 47 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Parent(_) => F + 48 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
-            Property::Use(_) => F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Clip(_) => F + 44 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Walker(_) => F + 45 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Visible(_) => F + 46 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Parent(_) => F + 47 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Use(_) => F + 48 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
             Property::Collide { prop, .. } => {
                 let at = COLLIDE_LINES.iter().position(|p| p == prop).unwrap_or(0);
-                F + 50 + crate::control::object_value::PARTICLE_PROPERTIES.len() + at
+                F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len() + at
             }
             Property::Override { .. } => Property::KEYWORDS.len(),
         }
@@ -1015,7 +1012,7 @@ pub struct Problem {
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
     /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model",
     /// "missing_piece", "broken_piece", "missing_part", "piece_cycle", "piece_depth",
-    /// "piece_line", "piece_name", "no_piece", "parent_loop"; warnings: "unused_template", "same_as_piece",
+    /// "piece_line", "piece_name", "no_piece", "parent_loop", "old_line"; warnings: "unused_template", "same_as_piece",
     /// "model_ignores", "model_image", "model_flat_normals", "model_heavy",
     /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
     /// "unused_particle_line", "many_particles",

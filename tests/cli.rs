@@ -1093,7 +1093,10 @@ fn inspect_and_shot_look_through_a_scenes_cameras() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     let live = stdout.split(r#","live_camera":"#).nth(1).expect("the live camera comes last");
     let keys = ["name", "mode", "position", "target", "fov", "wanted_distance", "distance", "blend"];
-    assert_eq!(json_keys(live), [&keys[..], &["target_visible", "body_hidden"]].concat());
+    // The hedge's layer and the camera's collides-with line add the block and view fields.
+    let blocks = ["offset", "rotate", "turn_with", "follows", "tracks"];
+    let view = ["projection", "ortho_size", "near", "far", "viewport", "show", "order", "hide"];
+    assert_eq!(json_keys(live), [&keys[..], &["target_visible", "body_hidden"], &blocks, &view].concat());
     assert!(live.starts_with(r#"{"name":"follow","mode":"orbit","position":[0.50,2.64,13.86]"#), "{live}");
     assert!(stdout.contains(r#""camera":[0.50,2.64,13.86]"#) && stdout.contains(r#""name":"player""#), "{stdout}");
     let out = lumel(&["inspect", "--scene", "scenes/camera.scene", "--size", "320x180", "--camera", "room"]);

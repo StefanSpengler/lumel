@@ -85,6 +85,8 @@ pub struct Tuning {
     pub confine: Option<String>,
     /// Seconds the line to the camera must stay blocked before it pulls in.
     pub occlude_time: f32,
+    /// The layers it pulls in for (and that hide its target), as written: a mask (`all`, `none` or names).
+    pub collides_with: Vec<String>,
 }
 
 /// How a group camera keeps its group at `framing-size` (`game::group`).
@@ -191,6 +193,8 @@ impl Default for Tuning {
             confine: None,
             // At once: what walls always did.
             occlude_time: 0.0,
+            // Every layer: every solid object always pulled cameras in.
+            collides_with: vec!["all".into()],
         }
     }
 }

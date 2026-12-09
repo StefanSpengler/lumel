@@ -27,6 +27,7 @@ camera follow
   hold 0.25
   fade-near 0.5
   priority 10
+  collides-with default
 
 camera room
   mode fixed
@@ -50,7 +51,7 @@ object statue
 object glass
   shape box
   at 0 1 0
-  see-through
+  layer glass
 
 object mat
   shape box
@@ -79,7 +80,7 @@ fn camera_lines_read_and_save_back_byte_for_byte() {
     assert_eq!(again.to_text(), text, "and the same bytes");
     assert!(text.contains("  look-at statue\n") && text.contains("  pitch -15 -70 70\n"), "{text}");
     assert!(text.contains("blend * room 0  # cut into the room"), "{text}");
-    assert!(scene_file.find("glass").unwrap().has("see-through"));
+    assert!(text.contains("  collides-with default\n") && scene_file.find("glass").unwrap().has("layer"));
 }
 
 #[test]
@@ -144,7 +145,14 @@ fn every_camera_problem_names_its_line_kind_and_fix() {
         ("mouse 1 sideways\n", 2, "syntax", true),
         ("object a\n  shape box\ncamera b\n", 4, "syntax", true),
         ("object a\n  shape box\n  trigger camera nowhere\n", 4, "missing_camera", true),
-        ("object a\n  shape box\n  see-through 3\n", 4, "syntax", true),
+        ("object a\n  shape box\n  see-through\n", 4, "old_line", true),
+        (
+            "camera a\n  mode orbit\n  collides-with glas\nobject g\n  shape box\n  layer glass\n",
+            4,
+            "unknown_layer",
+            false,
+        ),
+        ("camera a\n  mode first-person\n  collides-with default\n", 4, "unused_camera_line", false),
     ] {
         let problems = parse(&format!("{head}{text}")).1;
         let p = problems.iter().find(|p| (p.kind, p.line) == (kind, line));

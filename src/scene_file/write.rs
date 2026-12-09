@@ -408,7 +408,7 @@ pub fn property_text(p: &Property) -> String {
         Property::Mover { to, seconds, waiting } => {
             format!("{} {}{}", vec3(*to), number(*seconds), if *waiting { " waiting" } else { "" })
         }
-        Property::Collectible | Property::Kill | Property::Template | Property::SeeThrough => return keyword.into(),
+        Property::Collectible | Property::Kill | Property::Template => return keyword.into(),
         Property::Trigger { action, target } => format!("{} {target}", action.name()),
         Property::Spawner { seconds, max, template } => format!("{} {max} {template}", number(*seconds)),
         Property::Sound(cue) | Property::Emitter(cue) => cue.clone(),

@@ -90,6 +90,18 @@ impl Cameras {
                 return Err(format!("there is no path called '{path}' in this scene"));
             }
         }
+        // A layer the scene doesn't have would quietly turn the camera's walls off: as objects' masks, an error.
+        if let (CameraValue::Rig(crate::control::command::RigValue::CollidesWith), Value::Name(words)) = (prop, &to) {
+            let layers = &self.setup.layers;
+            if let Some(w) = words.split_whitespace().find(|w| crate::scene_file::views::unknown_layer(layers, w, true))
+            {
+                let known: Vec<&str> = layers.iter().map(String::as_str).chain(["default", "all", "none"]).collect();
+                return Err(format!("collides-with has no layer '{w}' (use: {})", known.join(", ")));
+            }
+            if words.split_whitespace().next().is_none() {
+                return Err("collides-with needs layer names, all or none".into());
+            }
+        }
         // A newer change of the same property takes over.
         self.moves.ramps.retain(|r| !(r.rig == rig && r.prop == prop));
         let steps = (seconds * STEPS_PER_SECOND as f32).round() as u64;

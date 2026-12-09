@@ -339,12 +339,12 @@ impl Compiler<'_> {
             None => {
                 let props = self.schema.properties().iter().map(|s| s.to_string()).collect::<Vec<_>>();
                 let hint = did_you_mean(name, props.iter().map(String::as_str));
-                self.error(
-                    line,
-                    "unknown_property",
-                    format!("objects have no property {name}{hint}"),
-                    format!("properties: {}", props.join(", ")),
-                );
+                // A property that is gone says what replaced it.
+                let fix = match name {
+                    "see_through" => crate::control::command::ObjectValue::did_you_mean(name),
+                    _ => format!("properties: {}", props.join(", ")),
+                };
+                self.error(line, "unknown_property", format!("objects have no property {name}{hint}"), fix);
                 Type::Any
             }
         }

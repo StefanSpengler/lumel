@@ -28,7 +28,7 @@ pub struct Built {
     pub at: Vec3,
     /// `None` without a shape: it is not drawn and can't be touched.
     pub object: Option<Object>,
-    /// Collectible, kill, trigger, spawner, template and see-through lines, in file order.
+    /// Collectible, kill, trigger, spawner and template lines, in file order.
     pub parts: Vec<Property>,
     /// What a walking player collides with it as; `None` if it isn't solid.
     /// A template has its copies' (it is never in the world itself).
@@ -87,8 +87,8 @@ impl SceneFile {
             };
             let mut at = object.get(|p| if let Property::At(v) = p { Some(*v) } else { None }).unwrap_or(Vec3::ZERO);
             let parts = object.properties.iter().map(|p| &p.value);
-            let acts = |p: &&Property| p.is_part() || **p == Property::SeeThrough;
-            let parts = parts.filter(acts).filter(|p| !matches!(p, Property::Spin(_) | Property::Mover { .. }));
+            let parts =
+                parts.filter(|p| p.is_part()).filter(|p| !matches!(p, Property::Spin(_) | Property::Mover { .. }));
             let parts = parts.cloned().collect();
             let mut drawn = mesh.map(|m| {
                 let worn = wearing(object_of(object, m), object, textures.objects[index]);

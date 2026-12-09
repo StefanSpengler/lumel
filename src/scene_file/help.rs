@@ -353,7 +353,6 @@ pub const OBJECT: Section = Section {
              collectibles, templates not)",
             "solid off",
         ),
-        line("see-through", "see-through", "cameras look through it and never pull in for it", "see-through"),
         line(
             "layer",
             "layer NAME...",
@@ -970,8 +969,10 @@ mod tests {
     fn with(section: &Section, example: &str) -> String {
         let head = "lumel scene 1\nsound coin coin.wav\ntimer clock 1\npath rail\npoint 0 1 0\npoint 4 1 0\n\
                     camera follow\nmode orbit\n";
-        let (tracks, objects) =
-            ("track sweep\ncamera follow\nkey 0 fov 60\n", "object door\nshape box\nobject cart\nobject statue\nobject yard\n");
+        let (tracks, objects) = (
+            "track sweep\ncamera follow\nkey 0 fov 60\n",
+            "object door\nshape box\nobject cart\nobject statue\nobject yard\n",
+        );
         let tail = format!("{tracks}{objects}");
         let mode = if example.starts_with("mode") { "" } else { "mode orbit\n" };
         match section.title {

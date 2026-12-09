@@ -58,6 +58,7 @@ pub enum RigValue {
     LookaheadSmooth,
     Confine,
     OccludeTime,
+    CollidesWith,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -339,7 +340,7 @@ const INFO: [Info; RigValue::ALL.len()] = [
         shape: Shape::Name { many: false },
         form: "confine NAME",
         meaning: "an object whose box the camera stays inside: past a side it slides along it, still facing the \
-                  same way (give the object visible off, solid off and see-through); none ends it (default none)",
+                  same way (give the object visible off and solid off); none ends it (default none)",
         example: "confine yard",
         also: &["confiner", "bounds", "bounding-box", "clamp"],
     },
@@ -352,10 +353,19 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "occlude-time 0.3",
         also: &["min-occlusion", "occlusion-time", "occlusion-delay"],
     },
+    Info {
+        name: "collides-with",
+        shape: Shape::Name { many: true },
+        form: "collides-with LAYER...|all|none",
+        meaning: "the layers whose solid objects pull the camera in and hide its target (object layer lines; \
+                  default all): leave a layer out and the camera looks through it, as through a hedge or glass",
+        example: "collides-with default",
+        also: &["see-through", "collision-mask", "collide-layers", "ignore-layers"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 30] = [
+    pub const ALL: [RigValue; 31] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -386,6 +396,7 @@ impl RigValue {
         RigValue::LookaheadSmooth,
         RigValue::Confine,
         RigValue::OccludeTime,
+        RigValue::CollidesWith,
     ];
 
     fn info(self) -> &'static Info {
@@ -440,7 +451,7 @@ impl RigValue {
                 mode != CameraMode::FirstPerson
             }
             // First person is at the eyes: no target to aim ahead of, no line to the camera to block.
-            Lookahead | LookaheadSmooth | OccludeTime => mode != CameraMode::FirstPerson,
+            Lookahead | LookaheadSmooth | OccludeTime | CollidesWith => mode != CameraMode::FirstPerson,
             _ => true,
         }
     }
@@ -518,6 +529,7 @@ impl RigValue {
             LookaheadSmooth => num(t.lookahead_smooth),
             Confine => Value::Name(t.confine.clone().unwrap_or_else(|| "none".into())),
             OccludeTime => num(t.occlude_time),
+            CollidesWith => Value::Name(t.collides_with.join(" ")),
         }
     }
 
@@ -540,6 +552,9 @@ impl RigValue {
             }
             (FovFit, Value::Name(word)) => t.fit_width = word.eq_ignore_ascii_case("horizontal"),
             (Confine, Value::Name(word)) => t.confine = (!word.eq_ignore_ascii_case("none")).then(|| word.clone()),
+            (CollidesWith, Value::Name(words)) => {
+                t.collides_with = words.split_whitespace().map(String::from).collect()
+            }
             _ => {}
         }
         if let Value::Numbers(v) = value {
@@ -580,7 +595,7 @@ impl RigValue {
                 Lookahead => t.lookahead = v[0],
                 LookaheadSmooth => t.lookahead_smooth = v[0],
                 OccludeTime => t.occlude_time = v[0],
-                Confine => {}
+                Confine | CollidesWith => {}
             }
         }
         // A focal length sets the fov from the sensor's side the fov spans.

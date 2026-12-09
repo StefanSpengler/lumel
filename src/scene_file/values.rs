@@ -191,6 +191,13 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         number(s).and_then(|v| limit(v, v > 0.0 && v <= max, what, &format!("above 0 and at most {max}")))
     };
     let alone = |p: Property| if args.is_empty() { Ok(p) } else { Err(wrong(keyword)) };
+    // A line that is gone says what replaced it.
+    if keyword == "see-through" {
+        let what = "see-through is no longer a line: cameras pull in for the layers in their collides-with";
+        let fix = "give it 'layer NAME' and the cameras a collides-with line listing every layer but NAME \
+                   ('collides-with default' when the rest are in default)";
+        return Err(bad("old_line", what, fix));
+    }
     Ok(match keyword {
         "set" | "add" | "play-track" | "stop-track" => {
             Property::Do(crate::control::command::Command::parse(keyword, args)?)
@@ -257,7 +264,6 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             let to = vec3(&[x, y, z], keyword, MAX_DISTANCE)?;
             Property::Mover { to, seconds: positive(s, "a mover's time", MAX_SECONDS)?, waiting }
         }
-        "see-through" => alone(Property::SeeThrough)?,
         "layer" if args.iter().any(|a| a.eq_ignore_ascii_case("all") || a.eq_ignore_ascii_case("none")) => {
             let what = "all and none are mask words, not layer names";
             return Err(bad("syntax", what, "write layer NAME... (default is the layer of objects without one)"));

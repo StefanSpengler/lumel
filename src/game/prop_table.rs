@@ -103,9 +103,6 @@ pub fn row(prop: ObjectValue) -> Row {
             |t, _| t.object.as_ref().map(|_| Value::Switch(t.solid.is_some())),
             |t, v| t.solid = on(v).then_some(t.solid_as),
         ),
-        ObjectValue::SeeThrough => {
-            switch(Effect::Looks, |t, _| Some(Value::Switch(t.see_through)), |t, v| t.see_through = on(v))
-        }
         ObjectValue::Spin => drawn(
             Effect::Place,
             |t, _| t.object.as_ref().map(|o| numbers(o.spin)),

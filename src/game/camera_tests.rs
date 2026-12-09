@@ -2,12 +2,14 @@
 //! blending, the body, and the same views for the same inputs.
 
 use super::*;
+use crate::control::command::{CameraValue, Command, RigValue, Value};
 use crate::control::{Input, Key, Player};
 use crate::render::RenderSettings;
 use crate::scene_file::CameraMode;
 
 /// A floor, a wall 3 m behind the start (the start faces -z), a glass wall
-/// (see-through) to the left, a mat that switches to the room camera.
+/// (layer glass, which the follow camera doesn't collide with) to the left,
+/// a mat that switches to the room camera.
 const SCENE: &str = "\
 lumel scene 1
 start 0 1.601 0 0 0
@@ -20,6 +22,7 @@ camera follow
   distance 4
   pitch 0 -30 30
   priority 5
+  collides-with default
 
 camera room
   mode fixed
@@ -47,7 +50,7 @@ object glass
   shape box
   at -3 1.5 -6
   size 0.2 3 12
-  see-through
+  layer glass
 
 object mat
   shape box
@@ -127,16 +130,29 @@ fn a_pull_in_snaps_in_holds_then_eases_out_over_its_time() {
 }
 
 #[test]
-fn see_through_objects_never_pull_the_camera_in() {
+fn a_camera_looks_through_layers_its_collides_with_leaves_out() {
     // Turned to look along +x: the glass at x = -3 is behind the player.
-    let (mut game, mut player) = start(&SCENE.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0"));
+    let turned = SCENE.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0");
+    let (mut game, mut player) = start(&turned);
     run(&mut game, &mut player, Input::default(), 1);
     let r = report(&game, &player);
-    assert!((r.distance - 4.0).abs() < 1e-4, "{r:?}");
-    let solid = SCENE.replace("start 0 1.601 0 0 0", "start 0 1.601 -6 90 0").replace("  see-through\n", "");
-    let (mut game, mut player) = start(&solid);
+    assert!((r.distance - 4.0).abs() < 1e-4 && r.target_visible, "{r:?}");
+    // The same glass pulls in a camera that collides with every layer: by default, or set.
+    let (mut game, mut player) = start(&turned.replace("  collides-with default\n", ""));
     run(&mut game, &mut player, Input::default(), 1);
-    assert!(report(&game, &player).distance < 3.0, "the same wall, solid, pulls in");
+    assert!(report(&game, &player).distance < 3.0, "the default is all");
+    let (mut game, mut player) = start(&turned);
+    run(&mut game, &mut player, Input::default(), 1);
+    let set = |game: &mut Game, line: &str| game.run(&Command::parse_line(line).unwrap()).unwrap();
+    set(&mut game, "set camera follow collides-with glass default");
+    run(&mut game, &mut player, Input::default(), 1);
+    assert!(report(&game, &player).distance < 3.0, "set at run time");
+    let mask = game.cameras().unwrap().value("follow", CameraValue::Rig(RigValue::CollidesWith));
+    assert_eq!(mask, Some(Value::Name("glass default".into())));
+    // `none`: nothing pulls it in; it eases back out after its hold.
+    set(&mut game, "set camera follow collides-with none");
+    run(&mut game, &mut player, Input::default(), 60);
+    assert!((report(&game, &player).distance - 4.0).abs() < 1e-4);
 }
 
 #[test]

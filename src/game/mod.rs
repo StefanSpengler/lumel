@@ -73,7 +73,7 @@
 //! (attached objects, carrying a rider; a scene file's parent lines),
 //! `pieces.rs` (placed parts linked at load, spawning a piece by file;
 //! `piece_tests.rs`), `rule_tests.rs`, `cameras.rs` (Cameras: the live camera, switches,
-//! blends, follow, wall pull-in with hold and ease-out, see-through, look
+//! blends, follow, wall pull-in with hold and ease-out, collides-with, look
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
 //! a half-life per axis, lead, lag-max; pure), `compose.rs` (screen composition:
@@ -81,7 +81,7 @@
 //! any number property: shake, flicker, sway; impulses), `yaw_hold.rs` (yaw limits, recentring), `camera_motion_tests.rs`
 //! (the camera building blocks and scripts' get_camera/set_camera), `body.rs` (the player's body in scenes with cameras:
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
-//! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
+//! collides-with, switches, cuts, same views), `tests.rs` (IDs, every part,
 //! each tie-break, same inputs same world), `scripts.rs`, `script_host.rs`,
 //! `schema.rs`, `script_tests.rs` (scripts in the running world),
 //! `outside.rs` (the game around the world as scripts see it: UI, sound,
@@ -277,8 +277,6 @@ pub struct Thing {
     pub template: bool,
     /// What a walking body collides with it as (for a template, its copies); `None`: not solid.
     pub solid: Option<CollideAs>,
-    /// Cameras see through it (it never pulls one in).
-    pub see_through: bool,
     /// Its physics lines (`body`, `mass`, `bounce`, `friction`), if any.
     pub physics: Option<crate::physics::Part>,
     /// The box around its mesh before it is placed.
@@ -340,7 +338,6 @@ impl Thing {
             spawner: None,
             template: false,
             solid: None,
-            see_through: false,
             physics: None,
             local_box,
             touching: false,
@@ -366,7 +363,6 @@ impl Thing {
                 Property::Collectible => thing.collectible = true,
                 Property::Kill => thing.kill = true,
                 Property::Template => thing.template = true,
-                Property::SeeThrough => thing.see_through = true,
                 Property::Visible(on) => thing.hidden = !on,
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
                 Property::Do(command) => thing.commands.push(command.clone()),

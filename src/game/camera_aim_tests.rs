@@ -29,7 +29,7 @@ fn lookahead_aims_ahead_of_a_moving_target_by_its_velocity() {
 
 #[test]
 fn confine_keeps_the_camera_in_a_box_facing_the_same_way() {
-    let room = "object room\n  shape box\n  at 0 2 2\n  size 6 4 6\n  visible off\n  solid off\n  see-through\n";
+    let room = "object room\n  shape box\n  at 0 2 2\n  size 6 4 6\n  visible off\n  solid off\n";
     let base = "  mode orbit\n  collide 0\n  distance 8\n";
     let text = |camera: &str| format!("{}{room}", scene_text(camera));
     let view = |text: &str| {
@@ -89,4 +89,22 @@ fn check_knows_the_new_lines() {
     }
     let warned = crate::scene_file::parse(&scene_text("  mode first-person\n  lookahead 0.3\n")).1;
     assert!(warned.iter().any(|p| !p.error), "first person doesn't use it: {warned:?}");
+    // A layer name no object is in, in a line or a command: a warning with the name it may mean.
+    let glass = "object pane\n  shape box\n  layer glass\n";
+    let typo = format!("{}{glass}", scene_text("  mode orbit\n  collides-with glas default\n"));
+    let problems = crate::scene_file::parse(&typo).1;
+    assert!(problems.iter().any(|p| !p.error && p.fix.contains("did you mean glass?")), "{problems:?}");
+    let line = format!("{}{glass}  set camera c collides-with glas\n", scene_text("  mode orbit\n"));
+    let found = crate::scene_file::parse(&line).1;
+    assert!(found.iter().any(|p| !p.error && p.fix.contains("did you mean glass?")), "{found:?}");
+    // At run time (a command or a script) it is an error, not walls quietly gone.
+    let (mut game, _) = start(&format!("{}{glass}", scene_text("  mode orbit\n")));
+    let typo = game.run(&Command::parse_line("set camera c collides-with glas").unwrap());
+    assert!(typo.is_err_and(|e| e.contains("'glas'")), "an unknown layer");
+    game.run(&Command::parse_line("set camera c collides-with glass").unwrap()).unwrap();
+    // The old object line says what replaced it, as a command does.
+    let old = crate::scene_file::parse(&format!("{}object hedge\n  shape box\n  see-through\n", scene_text(""))).1;
+    assert!(old.iter().any(|p| p.error && p.kind == "old_line" && p.fix.contains("collides-with")), "{old:?}");
+    let set = Command::parse_line("set object hedge see-through on");
+    assert!(set.is_err_and(|(_, _, fix)| fix.contains("collides-with")), "a command says it too");
 }

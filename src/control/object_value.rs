@@ -33,7 +33,6 @@ pub enum ObjectValue {
     Order,
     Visible,
     Solid,
-    SeeThrough,
     Spin,
     Collectible,
     Kill,
@@ -139,7 +138,7 @@ const fn info(
     Info { name, ranges, count, above: false, settable, form, meaning, also }
 }
 
-const INFO: [Info; 34] = [
+const INFO: [Info; 33] = [
     info("name", 0, SWITCH, false, "name", "its name (read-only; copies are \"TEMPLATE #N\")", &["called"]),
     info(
         "at",
@@ -228,15 +227,6 @@ const INFO: [Info; 34] = [
         "whether it blocks the walking player, walkers and physics bodies whose layers meet its collides-with \
          (on: as its scene-file shape, or its turned box)",
         &["collide", "collides", "collision"],
-    ),
-    info(
-        "see-through",
-        0,
-        SWITCH,
-        true,
-        "see-through on|off",
-        "cameras look through it and never pull in for it",
-        &["seethrough", "transparent"],
     ),
     info(
         "spin",
@@ -444,7 +434,7 @@ const INFO: [Info; 34] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 71] = [
+    pub const ALL: [ObjectValue; 70] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -456,7 +446,6 @@ impl ObjectValue {
         ObjectValue::Order,
         ObjectValue::Visible,
         ObjectValue::Solid,
-        ObjectValue::SeeThrough,
         ObjectValue::Spin,
         ObjectValue::Collectible,
         ObjectValue::Kill,
@@ -698,6 +687,12 @@ impl ObjectValue {
 
     /// The fix for an unknown property `word`: "did you mean X?" and every name.
     pub fn did_you_mean(word: &str) -> String {
+        if word.eq_ignore_ascii_case("see-through") || word.eq_ignore_ascii_case("see_through") {
+            return "see-through is gone: give the object a layer (layers NAME) and the cameras that should look \
+                    through it a collides-with listing every layer but NAME (set camera C collides-with default, \
+                    when the rest are in default)"
+                .into();
+        }
         let names = ObjectValue::ALL.map(|p| p.name()).join(", ");
         match ObjectValue::closest(word) {
             Some(p) => format!("did you mean {}? (properties: {names})", p.name()),
