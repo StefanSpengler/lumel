@@ -5,10 +5,12 @@
 //! no rebuilding. A query asks the tree, then works out the exact shape of
 //! each candidate at the step's time (the caller's job, so a mover started by
 //! a trigger or a removed object is always current). Objects added later
-//! (spawned copies) are kept in a short list tested every time, and physics
+//! (spawned copies, walkers, things a command moved) are kept by slot and
+//! found by place (`cells.rs`), and physics
 //! bodies (which go anywhere) in a list of their boxes now, set after each
 //! physics step.
 
+use super::cells::Cells;
 use super::{boxes_meet, Broadphase, Bvh, Shape};
 use crate::math::{Aabb, Vec3};
 use crate::scene::Object;
@@ -17,8 +19,10 @@ pub struct Solids {
     /// The slot of each box in the tree, by its position.
     slots: Vec<u32>,
     tree: Bvh,
-    /// Solids added after the tree was built, tested on every query.
+    /// Solids added after the tree was built, by slot.
     extra: Vec<(u32, Aabb)>,
+    /// The same, found by place (`cells.rs`), so many moving every step stay cheap to ask.
+    cells: Cells,
     /// Physics bodies and their boxes now, replaced after every physics step.
     bodies: Vec<(u32, Aabb)>,
     /// Test every solid instead of asking the tree (only to show the tree's worth).
@@ -56,7 +60,8 @@ impl Solids {
     pub fn new(solids: Vec<(u32, Aabb)>) -> Solids {
         let slots = solids.iter().map(|(slot, _)| *slot).collect();
         let boxes = solids.iter().enumerate().map(|(i, (_, b))| (i as u32, *b)).collect();
-        Solids { slots, tree: Bvh::build(boxes), extra: Vec::new(), bodies: Vec::new(), every: false }
+        let (extra, cells) = (Vec::new(), Cells::default());
+        Solids { slots, tree: Bvh::build(boxes), extra, cells, bodies: Vec::new(), every: false }
     }
 
     /// Sets the physics bodies, each a slot and its box now (they move every
@@ -77,8 +82,14 @@ impl Solids {
     /// are kept by slot, so finding one is quick when many move each step.
     pub fn add(&mut self, slot: u32, reach: Aabb) {
         match self.extra.binary_search_by_key(&slot, |(s, _)| *s) {
-            Ok(i) => self.extra[i].1 = reach,
-            Err(i) => self.extra.insert(i, (slot, reach)),
+            Ok(i) => {
+                self.cells.put(slot, Some(&self.extra[i].1), reach);
+                self.extra[i].1 = reach;
+            }
+            Err(i) => {
+                self.cells.put(slot, None, reach);
+                self.extra.insert(i, (slot, reach));
+            }
         }
     }
 
@@ -116,7 +127,9 @@ impl Solids {
             }
         }
         let meets = |(_, b): &&(u32, Aabb)| self.every || boxes_meet(b, area);
-        out.extend(self.extra.iter().filter(meets).map(|(slot, _)| *slot));
+        if self.every || !self.cells.near(area, out) {
+            out.extend(self.extra.iter().filter(meets).map(|(slot, _)| *slot));
+        }
         if bodies {
             out.extend(self.bodies.iter().filter(meets).map(|(slot, _)| *slot));
         }

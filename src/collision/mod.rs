@@ -29,6 +29,7 @@
 //! `grid.rs` (Grid: cells over x/z; both are a Broadphase), `solids.rs`
 //! (Solids: one Bvh over each solid's reach, the box it can never leave
 //! while spinning or sliding; exact shapes per query at the step's time),
+//! `cells.rs` (Cells: the solids added later, by place on wrapped x/z cells),
 //! `slide.rs` (move-and-slide, pure: first_hit, slide with an across and an
 //! up-down pass, step_up, ground: the 0.05 m probe, footing: the most upward
 //! face at edges), `carry.rs` (what a moving or spinning platform does to a
@@ -55,6 +56,7 @@ pub mod cast;
 mod cast_random_tests;
 #[cfg(test)]
 mod cast_tests;
+mod cells;
 mod distance;
 mod grid;
 mod push;
