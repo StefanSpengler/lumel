@@ -52,6 +52,7 @@ pub fn dressed(look: &Material, tint: &Material) -> Material {
     pick(&mut f.emissive_brightness, t.emissive_brightness, d.emissive_brightness);
     pick(&mut f.normal_scale, t.normal_scale, d.normal_scale);
     pick(&mut f.occlusion_strength, t.occlusion_strength, d.occlusion_strength);
+    pick(&mut f.cutout, t.cutout, d.cutout);
     if t.emissive != d.emissive {
         f.emissive = t.emissive;
     }

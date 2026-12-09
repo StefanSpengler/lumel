@@ -77,7 +77,7 @@
 //!   at X Y Z      size S | size X Y Z      turn X Y Z (degrees)
 //!   color R G B   checker R G B R G B TILE   texture FILE.png   tile N | tile U V
 //!   metallic N   roughness N   reflectance N   emissive R G B   emissive-brightness N
-//!   normal-scale N   occlusion-strength N   (the finish: each the object property of the
+//!   normal-scale N   occlusion-strength N   cutout N   (the finish: each the object property of the
 //!                                      same name, read by the property table; `scene::Finish`)
 //!   normal-map FILE.png   occlusion-map FILE.png   metal-rough-map FILE.png
 //!   emissive-map FILE.png              images that vary the finish (`textures.rs`)
@@ -633,7 +633,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 90] = [
+    pub const KEYWORDS: [&'static str; 91] = [
         "shape",
         "at",
         "size",
@@ -652,6 +652,7 @@ impl Property {
         "emissive-brightness",
         "normal-scale",
         "occlusion-strength",
+        "cutout",
         "normal-map",
         "occlusion-map",
         "metal-rough-map",

@@ -47,6 +47,7 @@ pub fn row(prop: ObjectValue) -> Row {
         P::OcclusionStrength => {
             field!(|f| Value::numbers(&[f.occlusion_strength]), |f, v| f.occlusion_strength = first(v))
         }
+        P::Cutout => field!(|f| Value::numbers(&[f.cutout]), |f, v| f.cutout = first(v)),
         other => unreachable!("{} is not a finish property", other.name()),
     }
 }

@@ -97,6 +97,10 @@ pub struct Finish {
     pub normal_scale: f32,
     /// How much the occlusion map darkens the sky's light, 0 to 1.
     pub occlusion_strength: f32,
+    /// Alpha cutout: where the base image's alpha is below this (0 to 1)
+    /// the surface isn't there: no color, no depth, no shadow. 0 is off
+    /// ([`Material::cutout`]).
+    pub cutout: f32,
     pub maps: Maps,
 }
 
@@ -110,6 +114,7 @@ pub const DEFAULT_FINISH: Finish = Finish {
     emissive_brightness: 1.0,
     normal_scale: 1.0,
     occlusion_strength: 1.0,
+    cutout: 0.0,
     maps: Maps { tile: [1.0, 1.0], normal: None, occlusion: None, metal_rough: None, emissive: None },
 };
 
@@ -201,6 +206,15 @@ impl Material {
     /// Its finish to change: stored first if it had none, copied first if shared.
     pub fn finish_mut(&mut self) -> &mut Finish {
         Arc::make_mut(self.finish.get_or_insert_with(|| Arc::new(DEFAULT_FINISH)))
+    }
+
+    /// Its cutout threshold when it can cut anything: above 0 on an image
+    /// (plain colors and the missing checker have no alpha, so they stay
+    /// whole). Every pass that draws or casts it tests the image's alpha
+    /// against it (`render::surface::coverage`).
+    pub fn cutout(&self) -> Option<f32> {
+        let t = self.finish().cutout;
+        (t > 0.0 && matches!(self.pattern, Pattern::Texture(_))).then_some(t)
     }
 
     /// The checker, if the pattern is one.

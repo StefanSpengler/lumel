@@ -13,7 +13,7 @@ use crate::control::object_value::MATERIAL_PROPERTIES;
 use crate::help::{line, Section};
 
 /// An example of each finish line, in `MATERIAL_PROPERTIES` order, then each map line's.
-const EXAMPLES: [&str; 11] = [
+const EXAMPLES: [&str; 12] = [
     "metallic 1",
     "roughness 0.35",
     "reflectance 0.35",
@@ -21,6 +21,7 @@ const EXAMPLES: [&str; 11] = [
     "emissive-brightness 12",
     "normal-scale 0.8",
     "occlusion-strength 1",
+    "cutout 0.5",
     "normal-map bricks-normal.png",
     "occlusion-map bricks-ao.png",
     "metal-rough-map panel-mr.png",

@@ -270,6 +270,22 @@ fn notes_say_what_was_read_past() {
 }
 
 #[test]
+fn mask_becomes_a_cutout_and_its_cutoff_must_be_a_share() {
+    let base = r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}"#;
+    for (extra, want) in [("", 0.0), (r#","alphaMode":"MASK""#, 0.5), (r#","alphaMode":"MASK","alphaCutoff":0.3"#, 0.3)] {
+        let mut w = textured_cube();
+        w.materials[0] = format!("{base}{extra}}}");
+        let model = read(&w.glb(), None).unwrap();
+        assert_eq!(model.looks[model.parts[0].look].cutout, want, "{extra}");
+        assert!(model.notes.is_empty(), "{extra}: {:?}", model.notes);
+    }
+    let mut w = textured_cube();
+    w.materials[0] = format!(r#"{base},"alphaMode":"MASK","alphaCutoff":1.5}}"#);
+    let error = read(&w.glb(), None).err().unwrap();
+    assert!(error.contains("alphaCutoff: 1.5 must be from 0 to 1"), "{error}");
+}
+
+#[test]
 fn errors_name_the_json_path() {
     let cases: [(&str, &str, &str); 7] = [
         (

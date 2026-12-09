@@ -8,7 +8,7 @@ use super::{info, Info, ObjectValue};
 
 /// The finish properties, in the order of [`ObjectValue::ALL`] (after the
 /// main rows, before the particle ones) and of a saved object's lines.
-pub const MATERIAL_PROPERTIES: [ObjectValue; 7] = [
+pub const MATERIAL_PROPERTIES: [ObjectValue; 8] = [
     ObjectValue::Metallic,
     ObjectValue::Roughness,
     ObjectValue::Reflectance,
@@ -16,6 +16,7 @@ pub const MATERIAL_PROPERTIES: [ObjectValue; 7] = [
     ObjectValue::EmissiveBrightness,
     ObjectValue::NormalScale,
     ObjectValue::OcclusionStrength,
+    ObjectValue::Cutout,
 ];
 
 /// A finish property's name as scripts write it (no dashes), or `None` for any other.
@@ -28,7 +29,7 @@ pub fn script_name(p: ObjectValue) -> Option<&'static str> {
     })
 }
 
-pub(super) const INFO: [Info; 7] = [
+pub(super) const INFO: [Info; 8] = [
     info(
         "metallic",
         1,
@@ -96,6 +97,16 @@ pub(super) const INFO: [Info; 7] = [
         "occlusion-strength AMOUNT",
         "how much the occlusion map darkens the sky's light in creases, 0 to 1 (default 1)",
         &["ao", "ambient-occlusion", "occlusion"],
+    ),
+    info(
+        "cutout",
+        1,
+        &[(0.0, 1.0)],
+        true,
+        "cutout THRESHOLD",
+        "alpha cutout: where the texture's alpha is below THRESHOLD the surface isn't there (no color, depth \
+         or shadow), for leaves, grass, fences and hair; 0.5 suits most images, 0 is off (the default)",
+        &["alpha-cutoff", "alpha-test", "alpha-clip", "alphacutoff", "alpha-mask", "cutoff", "clip-alpha"],
     ),
 ];
 

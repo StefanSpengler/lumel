@@ -138,6 +138,7 @@ pub fn material(look: &gltf::Look, first: u32) -> Material {
         (f.metallic, f.roughness, f.reflectance) = (look.metallic, look.roughness, look.reflectance);
         (f.emissive, f.emissive_brightness) = (Vec3::new(er, eg, eb), look.emissive_strength);
         (f.normal_scale, f.occlusion_strength) = (look.normal_scale, look.occlusion_strength);
+        f.cutout = look.cutout;
         let [normal, occlusion, metal_rough, emissive] = look.maps.map(image);
         (f.maps.normal, f.maps.occlusion, f.maps.metal_rough, f.maps.emissive) =
             (normal, occlusion, metal_rough, emissive);

@@ -117,7 +117,8 @@ fn every_field_is_a_property_or_says_why_not() {
         emissive_brightness: _, // emissive-brightness
         normal_scale: _,        // normal-scale
         occlusion_strength: _,  // occlusion-strength
-        maps: _,                // not a property: the map images are chosen when the scene loads
+        cutout: _,              // cutout
+        maps: _,               // not a property: the map images are chosen when the scene loads
     } = *material.finish();
     // An object's light part, kept by slot (`lights.rs`).
     let super::lights::LightPart { light, shine: _ /* shine */ } =
@@ -192,6 +193,7 @@ fn every_field_is_a_property_or_says_why_not() {
         "emissive-brightness",
         "normal-scale",
         "occlusion-strength",
+        "cutout",
         "mass",           // physics (and its body's)
         "bounce",         // physics
         "friction",       // physics
@@ -298,6 +300,7 @@ fn every_settable_property_reads_back_what_was_set() {
         ("emissive-brightness", "12.5"),
         ("normal-scale", "0.75"),
         ("occlusion-strength", "0.5"),
+        ("cutout", "0.25"),
         ("shadow", "off"),
         ("opacity", "0.25"),
         ("shadow-opacity", "0.5"),

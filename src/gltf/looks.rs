@@ -44,6 +44,8 @@ pub struct Look {
     /// `normalTexture.scale` and `occlusionTexture.strength`.
     pub normal_scale: f32,
     pub occlusion_strength: f32,
+    /// `alphaMode` MASK's `alphaCutoff` (default 0.5): Lumel's `cutout`; 0 for OPAQUE and BLEND.
+    pub cutout: f32,
     /// Both sides are drawn (the part gets a back copy of every triangle).
     pub double_sided: bool,
 }
@@ -67,6 +69,7 @@ pub const DEFAULT_LOOK: Look = Look {
     maps: [None; 4],
     normal_scale: 1.0,
     occlusion_strength: 1.0,
+    cutout: 0.0,
     double_sided: false,
 };
 
@@ -180,7 +183,14 @@ pub fn looks(
         }
         match string(material, "alphaMode", &path)?.unwrap_or("OPAQUE") {
             "OPAQUE" => {}
-            "MASK" | "BLEND" => notes.add("see-through materials (alphaMode MASK and BLEND are drawn opaque)".into()),
+            // §3.9.4: alpha below the cutoff is not there (Lumel's cutout).
+            "MASK" => match number(material, "alphaCutoff", &path)? {
+                Some(c) if !(0.0..=1.0).contains(&c) => {
+                    return Err(format!("{path}.alphaCutoff: {c} must be from 0 to 1"))
+                }
+                c => look.cutout = c.map_or(0.5, |c| c as f32),
+            },
+            "BLEND" => notes.add("see-through blended materials (alphaMode BLEND is drawn opaque)".into()),
             other => return Err(format!("{path}.alphaMode: '{other}' must be OPAQUE, MASK or BLEND")),
         }
         look.double_sided = super::fields::boolean(material, "doubleSided", &path)?.unwrap_or(false);

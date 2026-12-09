@@ -63,6 +63,7 @@ pub enum ObjectValue {
     EmissiveBrightness,
     NormalScale,
     OcclusionStrength,
+    Cutout,
     // The particle properties, last (`is_particle`): their rows are in `particle_value.rs`.
     Particles,
     ParticleRate,
@@ -434,7 +435,7 @@ const INFO: [Info; 33] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 70] = [
+    pub const ALL: [ObjectValue; 71] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -475,6 +476,7 @@ impl ObjectValue {
         ObjectValue::EmissiveBrightness,
         ObjectValue::NormalScale,
         ObjectValue::OcclusionStrength,
+        ObjectValue::Cutout,
         ObjectValue::Particles,
         ObjectValue::ParticleRate,
         ObjectValue::ParticleBurst,
@@ -529,9 +531,9 @@ impl ObjectValue {
         self >= ObjectValue::Layers
     }
 
-    /// One of the finish properties (`metallic` to `occlusion-strength`).
+    /// One of the finish properties (`metallic` to `cutout`).
     pub fn is_material(self) -> bool {
-        (ObjectValue::Metallic..=ObjectValue::OcclusionStrength).contains(&self)
+        (ObjectValue::Metallic..=ObjectValue::Cutout).contains(&self)
     }
 
     pub fn name(self) -> &'static str {
