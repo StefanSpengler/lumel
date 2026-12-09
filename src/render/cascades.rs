@@ -216,12 +216,14 @@ impl Lens {
     fn of(camera: &Camera, aspect: f32) -> Lens {
         match camera.projection {
             Projection::Perspective => {
-                let ty = (camera.fov_y * 0.5).tan();
-                let tx = ty * aspect;
+                // Wide enough for a lens's fit and shift (`Camera::covering_tangents`).
+                let (tx, ty) = camera.covering_tangents(aspect);
                 Lens::Perspective(tx * tx + ty * ty)
             }
             Projection::Orthographic => {
                 let (hy, hx) = (camera.ortho_size * 0.5, camera.ortho_size * 0.5 * aspect);
+                let [sx, sy] = camera.shift.map(|s| 1.0 + 2.0 * s.abs());
+                let (hx, hy) = if camera.shift == [0.0; 2] { (hx, hy) } else { (hx * sx, hy * sy) };
                 Lens::Orthographic(hx * hx + hy * hy)
             }
         }

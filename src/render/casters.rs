@@ -57,10 +57,19 @@ impl Slice {
         // Half the view's width and height at depth d: (sx * d + ox, sy * d + oy).
         let (sx, sy, ox, oy) = match camera.projection {
             Projection::Perspective => {
-                let t = (camera.fov_y * 0.5).tan();
-                (t * aspect, t, 0.0, 0.0)
+                // Wide enough for a lens's fit and shift (`Camera::covering_tangents`).
+                let (tx, ty) = camera.covering_tangents(aspect);
+                (tx, ty, 0.0, 0.0)
             }
-            Projection::Orthographic => (0.0, 0.0, camera.ortho_size * 0.5 * aspect, camera.ortho_size * 0.5),
+            Projection::Orthographic => {
+                let [sx, sy] = camera.shift.map(|s| 1.0 + 2.0 * s.abs());
+                let (hx, hy) = (camera.ortho_size * 0.5 * aspect, camera.ortho_size * 0.5);
+                if camera.shift == [0.0; 2] {
+                    (0.0, 0.0, hx, hy)
+                } else {
+                    (0.0, 0.0, hx * sx, hy * sy)
+                }
+            }
         };
         // A side: (p - eye) . side + s * (p - eye) . f + o >= 0, made a unit plane.
         let side = |side: Vec3, s: f32, o: f32| {

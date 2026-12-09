@@ -105,10 +105,11 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// `camera` with this rig's lens (projection, ortho-size, near, far) and film.
+    /// `camera` with this rig's lens (projection, ortho-size, near, far, fov-fit, lens-shift) and film.
     pub fn lens(&self, mut camera: Camera) -> Camera {
         (camera.projection, camera.ortho_size, camera.near, camera.far, camera.film) =
             (self.projection, self.ortho_size, self.near, self.far, self.film);
+        (camera.fit_width, camera.shift) = (self.tune.fit_width, self.tune.lens_shift);
         camera
     }
 }

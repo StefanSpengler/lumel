@@ -82,6 +82,14 @@ pub struct Tuning {
     pub dolly_range: [f32; 2],
     /// The narrowest and widest fov framing uses (radians).
     pub fov_range: [f32; 2],
+    /// The fov is the picture's width's angle, not its height's.
+    pub fit_width: bool,
+    /// The picture's middle moved right and up, shares of its width and height.
+    pub lens_shift: [f32; 2],
+    /// Millimetres; above 0 it sets the fov with `sensor` (fov = 2 atan(sensor / (2 focal))).
+    pub focal_length: f32,
+    /// The sensor's width and height, millimetres.
+    pub sensor: [f32; 2],
 }
 
 /// How a group camera keeps its group at `framing-size` (`game::group`).
@@ -186,6 +194,14 @@ impl Default for Tuning {
             dolly_range: [1.0, 100.0],
             // A wide-angle to a long lens, past where pictures distort or flatten badly.
             fov_range: [radians(10.0), radians(90.0)],
+            // Vertical: what fov always meant, and what keeps a wide window from cutting the top off.
+            fit_width: false,
+            // Centred.
+            lens_shift: [0.0; 2],
+            // Off: the fov line decides.
+            focal_length: 0.0,
+            // Full frame 35 mm, the sensor focal lengths are usually quoted for.
+            sensor: [36.0, 24.0],
         }
     }
 }

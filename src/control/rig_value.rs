@@ -56,6 +56,10 @@ pub enum RigValue {
     FramingAdjust,
     DollyRange,
     FovRange,
+    FovFit,
+    LensShift,
+    FocalLength,
+    Sensor,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -335,10 +339,47 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "fov-range 30 70",
         also: &["zoom-range"],
     },
+    Info {
+        name: "fov-fit",
+        shape: Shape::Word(&["vertical", "horizontal"]),
+        form: "fov-fit vertical|horizontal",
+        meaning: "which of the picture's sides the fov (and a focal-length's sensor side) spans: vertical, its \
+                  height (default); horizontal, its width, so a wider window shows less up and down instead of \
+                  more to the sides",
+        example: "fov-fit horizontal",
+        also: &["gate-fit", "fov-axis", "sensor-fit"],
+    },
+    Info {
+        name: "lens-shift",
+        shape: n(2, -1.0, 1.0),
+        form: "lens-shift X Y",
+        meaning: "moves the picture's middle right and up by these shares of its width and height, -1 to 1 each, \
+                  without turning the camera: verticals stay straight looking up at a tower (default 0 0)",
+        example: "lens-shift 0 0.2",
+        also: &["shift", "off-axis", "tilt-shift"],
+    },
+    Info {
+        name: "focal-length",
+        shape: n(1, 0.0, 10_000.0),
+        form: "focal-length MM",
+        meaning: "sets the fov as a real lens on the sensor would: 2 atan(sensor / (2 focal-length)), millimetres \
+                  (default 0: the fov line decides)",
+        example: "focal-length 35",
+        also: &["focal", "lens", "mm"],
+    },
+    Info {
+        name: "sensor",
+        shape: n(2, 0.1, 1000.0),
+        form: "sensor W H",
+        meaning: "the sensor's width and height a focal-length is measured on, millimetres, 0.1 to 1000 each \
+                  (default 36 24, full frame)",
+        example: "sensor 24.9 18.7",
+        also: &["sensor-size", "film-back", "gate"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 29] = [
+    pub const ALL: [RigValue; 33] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -368,6 +409,10 @@ impl RigValue {
         RigValue::FramingAdjust,
         RigValue::DollyRange,
         RigValue::FovRange,
+        RigValue::FovFit,
+        RigValue::LensShift,
+        RigValue::FocalLength,
+        RigValue::Sensor,
     ];
 
     fn info(self) -> &'static Info {
@@ -500,6 +545,10 @@ impl RigValue {
             FramingAdjust => Value::Name(t.framing_adjust.name().into()),
             DollyRange => Value::numbers(&t.dolly_range),
             FovRange => Value::numbers(&t.fov_range.map(degrees)),
+            FovFit => Value::Name((if t.fit_width { "horizontal" } else { "vertical" }).into()),
+            LensShift => Value::numbers(&t.lens_shift),
+            FocalLength => num(t.focal_length),
+            Sensor => Value::numbers(&t.sensor),
         }
     }
 
@@ -520,6 +569,7 @@ impl RigValue {
             (FramingAdjust, Value::Name(word)) => {
                 t.framing_adjust = crate::scene_file::FramingAdjust::from_name(word).unwrap_or(t.framing_adjust);
             }
+            (FovFit, Value::Name(word)) => t.fit_width = word.eq_ignore_ascii_case("horizontal"),
             _ => {}
         }
         if let Value::Numbers(v) = value {
@@ -560,7 +610,17 @@ impl RigValue {
                 DollyRange if v[0] <= v[1] => t.dolly_range = two,
                 FovRange if v[0] <= v[1] => t.fov_range = [radians(v[0]), radians(v[1])],
                 DollyRange | FovRange => {}
+                FovFit => {}
+                LensShift => t.lens_shift = two,
+                FocalLength => t.focal_length = v[0],
+                Sensor => t.sensor = two,
             }
+        }
+        // A focal length sets the fov from the sensor's side the fov spans.
+        if matches!(self, FocalLength | Sensor | FovFit) && rig.tune.focal_length > 0.0 {
+            let t = &rig.tune;
+            let side = if t.fit_width { t.sensor[0] } else { t.sensor[1] };
+            rig.fov = (2.0 * (side as f64 / (2.0 * t.focal_length as f64)).atan()) as f32;
         }
     }
 }
@@ -569,6 +629,22 @@ impl RigValue {
 mod tests {
     use super::*;
     use crate::control::command::CameraValue;
+
+    #[test]
+    fn a_focal_length_sets_the_fov_from_the_sensor_side_it_spans() {
+        let setup = crate::scene_file::parse("lumel scene 1\ncamera c\n  mode orbit\n  focal-length 35\n")
+            .0
+            .camera_setup()
+            .unwrap();
+        let mut rig = setup.rigs[0].clone();
+        assert!((rig.fov.to_degrees() - 2.0 * (12f32 / 35.0).atan().to_degrees()).abs() < 1e-4, "24 mm high");
+        RigValue::FovFit.put(&mut rig, &Value::Name("horizontal".into()));
+        assert!((rig.fov.to_degrees() - 2.0 * (18f32 / 35.0).atan().to_degrees()).abs() < 1e-4, "36 mm wide");
+        RigValue::Sensor.put(&mut rig, &Value::numbers(&[24.0, 16.0]));
+        assert!((rig.fov.to_degrees() - 2.0 * (12f32 / 35.0).atan().to_degrees()).abs() < 1e-4, "a smaller sensor");
+        let camera = rig.lens(crate::camera::Camera::new(crate::math::Vec3::ZERO));
+        assert!(camera.fit_width && camera.shift == [0.0; 2]);
+    }
 
     #[test]
     fn every_property_reads_back_what_it_puts_and_defaults_change_nothing() {

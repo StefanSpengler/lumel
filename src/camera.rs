@@ -29,8 +29,14 @@ pub struct Camera {
     /// Radians around the view direction; positive banks right (the camera's
     /// top leans right, so the world in the picture turns the other way).
     pub roll: f32,
-    /// Vertical field of view in radians.
+    /// Field of view in radians: vertical, or across when `fit_width` is set.
     pub fov_y: f32,
+    /// `fov_y` is the picture's width's angle (the height's follows the aspect).
+    pub fit_width: bool,
+    /// Lens shift: the picture's middle moved right and up by these shares
+    /// of its width and height, the view's direction kept (an architect's
+    /// straight verticals, a horizon off centre).
+    pub shift: [f32; 2],
     pub near: f32,
     pub far: f32,
     pub projection: Projection,
@@ -98,6 +104,8 @@ impl Camera {
             pitch: 0.0,
             roll: 0.0,
             fov_y: 60f32.to_radians(),
+            fit_width: false,
+            shift: [0.0; 2],
             near: 0.1,
             far: 500.0,
             projection: Projection::Perspective,
@@ -160,13 +168,45 @@ impl Camera {
     }
 
     pub fn projection(&self, aspect: f32) -> Mat4 {
-        match self.projection {
+        let mut m = match self.projection {
+            Projection::Perspective if self.fit_width => {
+                Mat4::perspective(2.0 * self.half_tangents(aspect).1.atan(), aspect, self.near, self.far)
+            }
             Projection::Perspective => Mat4::perspective(self.fov_y, aspect, self.near, self.far),
             Projection::Orthographic => {
                 let (h, w) = (self.ortho_size * 0.5, self.ortho_size * 0.5 * aspect);
                 Mat4::orthographic(-w, w, -h, h, self.near, self.far)
             }
+        };
+        // Shifted: what was 2 * shift across in clip space is the middle now
+        // (in the column w comes from: -z for perspective, 1 for orthographic).
+        if self.shift != [0.0; 2] {
+            let (col, sign) = if self.projection == Projection::Perspective { (2, 1.0) } else { (3, -1.0) };
+            m.m[0][col] += sign * 2.0 * self.shift[0];
+            m.m[1][col] += sign * 2.0 * self.shift[1];
         }
+        m
+    }
+
+    /// The tangents of half the view's angle across and up (perspective):
+    /// the picture's edges at depth 1 before any shift.
+    pub fn half_tangents(&self, aspect: f32) -> (f32, f32) {
+        let t = (self.fov_y * 0.5).tan();
+        if self.fit_width {
+            (t, t / aspect)
+        } else {
+            (t * aspect, t)
+        }
+    }
+
+    /// Half tangents wide enough for the shifted picture too, about the view's
+    /// axis (what shadow fitting and culling around the axis use).
+    pub fn covering_tangents(&self, aspect: f32) -> (f32, f32) {
+        let (x, y) = self.half_tangents(aspect);
+        if self.shift == [0.0; 2] {
+            return (x, y);
+        }
+        (x * (1.0 + 2.0 * self.shift[0].abs()), y * (1.0 + 2.0 * self.shift[1].abs()))
     }
 
     /// The unit `forward` when the camera is orthographic (its rays' one direction).
@@ -190,6 +230,9 @@ impl Camera {
             Projection::Perspective => (self.position, self.ray_basis(aspect).dir(ndc_x, ndc_y)),
             Projection::Orthographic => {
                 let h = self.ortho_size * 0.5;
+                let [x, y] = self.shift;
+                let (ndc_x, ndc_y) =
+                    if self.shift == [0.0; 2] { (ndc_x, ndc_y) } else { (ndc_x + 2.0 * x, ndc_y + 2.0 * y) };
                 let at = self.position + self.right() * (ndc_x * h * aspect) + self.up() * (ndc_y * h);
                 (at, self.forward())
             }
@@ -209,8 +252,13 @@ impl Camera {
 
     /// Everything needed to find the view direction through any pixel.
     pub fn ray_basis(&self, aspect: f32) -> RayBasis {
-        let t = (self.fov_y * 0.5).tan();
-        RayBasis { forward: self.forward(), right: self.right() * (t * aspect), up: self.up() * t }
+        let (tx, ty) = self.half_tangents(aspect);
+        let (right, up) = (self.right() * tx, self.up() * ty);
+        // Shifted, the middle pixel looks where 2 * shift across used to.
+        let [x, y] = self.shift;
+        let forward =
+            if self.shift == [0.0; 2] { self.forward() } else { self.forward() + right * (2.0 * x) + up * (2.0 * y) };
+        RayBasis { forward, right, up }
     }
 }
 
@@ -284,6 +332,32 @@ mod tests {
         let world = Vec3::new(0.3, 0.0, 1.0);
         assert!((cam.eye_of(world) - cam.position).dot(cam.forward()).abs() < 1e-4);
         assert_eq!(Camera::new(Vec3::ZERO).eye_of(world), Vec3::ZERO, "perspective: the position");
+    }
+
+    #[test]
+    fn a_shifted_or_width_fitted_lens_projects_where_its_rays_look() {
+        let aspect = 16.0 / 9.0;
+        let mut cam = Camera::new(Vec3::new(1.0, 2.0, 3.0)).looking_at(Vec3::new(0.0, 1.0, -4.0));
+        (cam.shift, cam.fit_width) = ([0.1, -0.2], true);
+        let m = cam.projection(aspect) * cam.view();
+        for (x, y) in [(0.0, 0.0), (0.5, -0.25), (-0.9, 0.8)] {
+            let dir = cam.ray_basis(aspect).dir(x, y);
+            let clip = m.transform(Vec4::point(cam.position + dir * 7.0));
+            assert!((clip.x / clip.w - x).abs() < 1e-4 && (clip.y / clip.w - y).abs() < 1e-4, "{x} {y}: {clip:?}");
+        }
+        // The middle pixel looks right of and below the view's axis.
+        let middle = cam.ray_basis(aspect).dir(0.0, 0.0);
+        assert!(middle.dot(cam.right()) > 0.0 && middle.dot(cam.up()) < 0.0);
+        // fit_width: fov_y spans the width; the height's angle follows the aspect.
+        let (tx, ty) = cam.half_tangents(aspect);
+        assert!((tx - (cam.fov_y * 0.5).tan()).abs() < 1e-6 && (ty - tx / aspect).abs() < 1e-6);
+        let (cx, cy) = cam.covering_tangents(aspect);
+        assert!((cx - tx * 1.2).abs() < 1e-6 && (cy - ty * 1.4).abs() < 1e-6, "covers the shifted picture");
+        // Orthographic: shifted rays still land where the projection puts them.
+        (cam.projection, cam.ortho_size) = (Projection::Orthographic, 6.0);
+        let (from, dir) = cam.ray(aspect, 0.5, -0.25);
+        let clip = (cam.projection(aspect) * cam.view()).transform(Vec4::point(from + dir * 4.0));
+        assert!((clip.x / clip.w - 0.5).abs() < 1e-4 && (clip.y / clip.w + 0.25).abs() < 1e-4, "{clip:?}");
     }
 
     #[test]

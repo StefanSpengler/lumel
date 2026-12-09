@@ -3,7 +3,8 @@
 # rail: a dolly alongside the yard that stays level with the cart as it
 # slides (path-follow nearest).
 # crane: a crane move round the statue, rising, then banking and coming
-# down (path-follow speed, rolled by its points).
+# down (path-follow speed, rolled by its points), through a 24 mm lens
+# shifted up so the statue sits low in the picture with more sky above.
 # A run with expect lines: camera-paths-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -10
@@ -34,6 +35,8 @@ camera crane
   path crane
   path-follow speed
   path-speed 3
+  lens-shift 0 0.15
+  focal-length 24
 
 object floor
   shape box
