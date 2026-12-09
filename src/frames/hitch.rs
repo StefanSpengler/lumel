@@ -56,7 +56,7 @@ fn busy_for(time: Duration) {
 /// Frame `frame`'s planted hitch, if any, on `card` (the frame's card,
 /// after its drawing is sent).
 #[cfg(windows)]
-pub fn plant(frame: usize, card: &mut impl lumel::gpu12::Card) -> Result<(), String> {
+pub fn plant(frame: usize, card: &mut (impl lumel::gpu12::Card + ?Sized)) -> Result<(), String> {
     for (kind, _) in planted().iter().filter(|(_, f)| *f == frame) {
         match kind.as_str() {
             "cpu" => {
@@ -99,7 +99,7 @@ pub fn plant(frame: usize, card: &mut impl lumel::gpu12::Card) -> Result<(), Str
 
 /// [`CARD_QUADS`] nearly clear rectangles over the whole picture: work for the card, little for the processor.
 #[cfg(windows)]
-fn heavy(card: &impl lumel::gpu12::Card) -> lumel::ui::Frame {
+fn heavy(card: &(impl lumel::gpu12::Card + ?Sized)) -> lumel::ui::Frame {
     let (w, h) = (card.width() as i32, card.height() as i32);
     let quad = lumel::ui::Quad { x0: 0, y0: 0, x1: w, y1: h, rgba: [0, 0, 0, 1] };
     lumel::ui::Frame { parts: vec![lumel::ui::Part::Panels(vec![quad; CARD_QUADS])], atlas: Default::default() }

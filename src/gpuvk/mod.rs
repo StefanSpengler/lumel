@@ -461,9 +461,6 @@ impl Drop for VulkanRenderer {
 }
 
 impl crate::gpu12::WindowCard for VulkanRenderer {
-    fn set_settings(&mut self, settings: RenderSettings) {
-        self.settings = settings;
-    }
     fn wait_for_window(&self) {
         VulkanRenderer::wait_for_window(self)
     }
@@ -475,9 +472,6 @@ impl crate::gpu12::WindowCard for VulkanRenderer {
     }
     fn last_shown(&self) -> Option<(u32, i64)> {
         VulkanRenderer::last_shown(self)
-    }
-    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
-        VulkanRenderer::resize(self, width, height)
     }
     fn times(&self) -> Option<PassTimes> {
         VulkanRenderer::times(self)
@@ -506,6 +500,12 @@ impl crate::gpu12::Card for VulkanRenderer {
     }
     fn api_name(&self) -> &'static str {
         "Vulkan"
+    }
+    fn set_settings(&mut self, settings: RenderSettings) {
+        self.settings = settings;
+    }
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        VulkanRenderer::resize(self, width, height)
     }
     fn settings(&self) -> &RenderSettings {
         &self.settings

@@ -83,7 +83,7 @@ impl RunFrames {
             gpu.render_panes(game.scene(), &panes, player.time())?;
             let ui = ui(&panes, (gpu.width(), gpu.height()));
             gpu.draw_ui(&ui, glyphs)?;
-            super::plant(frame, gpu)?;
+            super::plant(frame, &mut **gpu)?;
             let parts = Parts { step, draw: ms(drawing), gpu: None, busy: self.busy.lap(), load };
             self.waiting.push((gpu.frames_drawn(), frame, parts));
             // At most one frame in flight, as the window runs (none when
