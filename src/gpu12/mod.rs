@@ -22,8 +22,8 @@
 //! the prepass and shadow mask if on, the lit pass (or a debug view), the
 //! sky, see-through objects with particles between them, auto exposure and
 //! the tone map, FXAA or a copy into the output. Not here yet: the boxes
-//! overlay, UI, text, the normals/roughness/motion views and a window; they
-//! answer with an error naming what is missing.
+//! overlay, UI, text and the normals/roughness/motion views; they answer
+//! with an error naming what is missing (the window draws the world without its UI).
 //!
 //! # Files
 //!
@@ -50,7 +50,8 @@
 //! - `ray_shadows.rs` (+ `.hlsl`, built by dxc): the sun's shadow traced into the mask
 //! - `ray_reference.rs`: the same rays traced on the CPU, to check the card's
 //! - `probe.rs`: `lumel gpu`: binding tier, shader model, ray tracing tier
-//! - `card.rs`: Card: the calls `shot` and `bench` make, on either renderer
+//! - `card.rs`: Card: the calls `shot` and `bench` make, on either renderer; WindowCard: the window's
+//! - `swap.rs`: drawing into a window: the swap chain, presenting, resizing
 
 pub mod accel;
 mod accel_card;
@@ -73,12 +74,13 @@ mod ring;
 mod shadows;
 mod sky;
 mod states;
+mod swap;
 mod tables;
 mod targets;
 mod timer;
 pub mod usage;
 
-pub use card::Card;
+pub use card::{Card, WindowCard};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
@@ -151,6 +153,10 @@ pub struct D3d12Renderer {
     accel: Option<accel::Accel>,
     /// The top level's instance descriptions, placed on the card (`accel_card.rs`).
     card_instances: Option<accel_card::CardInstances>,
+    /// The window's swap chain, when drawing into one (`swap.rs`).
+    swap: Option<swap::Swap>,
+    /// Whether the last frame traced the sun's shadow (the window's title says so).
+    pub traced: bool,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
     rays: Option<ray_shadows::RayShadows>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
@@ -204,6 +210,8 @@ impl D3d12Renderer {
             pane_views,
             accel: None,
             card_instances: None,
+            swap: None,
+            traced: false,
             rays: None,
             force_rays: false,
             cull: true,
@@ -371,7 +379,7 @@ impl D3d12Renderer {
         let fresh = Targets::new(&self.device, &mut self.states, &mut self.descriptors, &mut self.frames, (w, h))?;
         let old = self.targets.replace(fresh).expect("targets exist outside resize");
         old.release(&mut self.states, &mut self.descriptors, &mut self.frames);
-        Ok(())
+        self.resize_window((w, h))
     }
 
     /// Whether the sun's zones have been made (traced frames make them only for see-through objects).

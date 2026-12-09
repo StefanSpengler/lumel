@@ -113,9 +113,9 @@ options:
                       play: also draw every frame on the card, to time whole frames
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
-  --d3d12             shot, bench and soak: draw on the graphics card through Direct3D 12
-                      instead of 11 (implies --gpu)
-  --ray-shadows       shot, bench and soak: trace the sun's shadow with the card's ray tracing
+  --d3d12             window, shot, bench and soak: draw on the graphics card through Direct3D 12
+                      instead of 11 (implies --gpu; the window draws no UI on it yet)
+  --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
                       whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
                       says if this PC can)
   --no-vsync          window: don't wait for the monitor; draw as fast as possible
@@ -678,9 +678,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         return Err("--gpu and --software only work with shot, bench, soak, play and the window".into());
     }
     if cli.d3d12
-        && (!matches!(cli.command, Command::Shot { .. } | Command::Bench | Command::Soak) || cli.edit.is_some())
+        && (!matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak)
+            || cli.edit.is_some())
     {
-        return Err("--d3d12 and --ray-shadows only work with shot, bench and soak for now".into());
+        return Err("--d3d12 and --ray-shadows only work with shot, bench, soak and the window for now".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
@@ -950,7 +951,10 @@ mod tests {
         let cli = parse_str("shot x.png --ray-shadows").unwrap();
         assert_eq!((cli.ray_shadows, cli.d3d12, cli.backend()), (true, true, Backend::Gpu { software: false }));
         assert!(parse_str("soak --d3d12").unwrap().d3d12);
-        for args in ["inspect --d3d12", "--d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--ray-shadows"] {
+        // The window too.
+        let cli = parse_str("--ray-shadows --scene scenes/showcase.scene").unwrap();
+        assert_eq!((cli.command, cli.d3d12, cli.ray_shadows), (Command::Window, true, true));
+        for args in ["inspect --d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--d3d12 --cpu", "play x --d3d12"] {
             assert!(parse_str(args).is_err(), "{args}");
         }
     }

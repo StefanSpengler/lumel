@@ -45,6 +45,8 @@ use lumel::control::{milli_degrees_to_radians, Input, Mode, Player, Toggle, UiKe
 use lumel::demo::World;
 use lumel::game::{self, Game};
 use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::{D3d12Renderer, WindowCard};
+use lumel::render::RenderSettings;
 use lumel::render::Renderer;
 use lumel::scene_file::SceneFileTextures;
 use lumel::sound::GameSound;
@@ -123,13 +125,38 @@ fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32
 
 /// Runs `game` in a window; `textures` are the images of the scene file
 /// (`cli.scene_file`) as already read, which live reload keeps current.
+/// Draws through Direct3D 11, or 12 with `--d3d12` (the world without UI).
 pub fn run(
-    mut game: Game,
+    game: Game,
     cpu: Renderer,
     camera: Camera,
     cli: &Cli,
     textures: Option<SceneFileTextures>,
-    mut session: Session,
+    session: Session,
+) -> Result<(), String> {
+    let software = matches!(cli.backend(), Backend::Gpu { software: true });
+    let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
+    let place = (game, cpu, camera, textures, session);
+    // SAFETY (both): the window outlives the renderer: `run_on` drops the renderer before the window.
+    match cli.d3d12 {
+        true => run_on(place, cli, |hwnd, (w, h), settings| {
+            let mut gpu = unsafe { D3d12Renderer::for_window(hwnd, w, h, settings, software)? };
+            if cli.ray_shadows {
+                gpu.set_ray_traced_shadows(true)?;
+            }
+            Ok(gpu)
+        }),
+        false => run_on(place, cli, |hwnd, (w, h), settings| unsafe {
+            GpuRenderer::for_window(hwnd, w, h, settings, GpuOptions { software, debug })
+        }),
+    }
+}
+
+/// The window's whole run on the renderer `make` makes for the window.
+fn run_on<G: WindowCard>(
+    (mut game, cpu, camera, textures, mut session): (Game, Renderer, Camera, Option<SceneFileTextures>, Session),
+    cli: &Cli,
+    make: impl FnOnce(*mut std::ffi::c_void, (usize, usize), RenderSettings) -> Result<G, String>,
 ) -> Result<(), String> {
     // A game made by `lumel export` has its name in the title and no dev
     // tools: no debug keys, recording, screenshots, live reload or stats.
@@ -151,10 +178,10 @@ pub fn run(
     let mut glyphs = lumel::text::Glyphs::default();
     let mut settings = cpu.settings;
     settings.antialias &= game.take_antialias().unwrap_or(true);
-    let software = matches!(cli.backend(), Backend::Gpu { software: true });
-    let options = GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
-    // SAFETY: `window` outlives `gpu`: both live until this function returns, and `gpu` is declared later, so it drops first.
-    let mut gpu = unsafe { GpuRenderer::for_window(window.hwnd(), width.max(1), height.max(1), settings, options)? };
+    // `window` outlives `gpu`: both live until this function returns, and `gpu` is declared later, so it drops first.
+    let mut gpu = make(window.hwnd(), (width.max(1), height.max(1)), settings)?;
+    // The UI isn't drawn on every renderer yet: said once, and the world is drawn without it.
+    let mut said_no_ui = false;
     let mut cpu =
         (cli.backend() == Backend::Cpu).then(|| Renderer::with_settings(width.max(1), height.max(1), settings));
 
@@ -495,9 +522,14 @@ pub fn run(
                 stats.triangles
             }
             None => {
-                gpu.settings = settings;
+                gpu.set_settings(settings);
                 let triangles = gpu.render_panes(scene, &panes, time)?.triangles;
-                gpu.draw_ui(&ui, &mut glyphs)?;
+                if gpu.draws_ui() {
+                    gpu.draw_ui(&ui, &mut glyphs)?;
+                } else if !ui.parts.is_empty() && !said_no_ui {
+                    eprintln!("warning: --d3d12 doesn't draw UI yet; the window shows the world without it");
+                    said_no_ui = true;
+                }
                 triangles
             }
         };
@@ -533,7 +565,7 @@ pub fn run(
             if !dev {
                 continue;
             }
-            let what = if cpu.is_some() { "CPU".to_string() } else { format!("GPU {}", gpu.adapter()) };
+            let what = if cpu.is_some() { "CPU".to_string() } else { gpu.label() };
             let gpu_ms = gpu
                 .times()
                 .filter(|_| cpu.is_none())

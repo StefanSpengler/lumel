@@ -97,6 +97,8 @@ impl D3d12Renderer {
         }
         self.timer.mark(&self.frames, 4);
         self.timer.end(&self.frames);
+        self.copy_to_window()?;
+        self.traced = traced;
         self.frames.submit(&self.device)?;
         self.timer.collect(&self.frames);
         let triangles = self.instances.triangles;

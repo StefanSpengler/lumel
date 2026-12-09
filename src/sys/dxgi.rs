@@ -13,6 +13,9 @@ const IID_FACTORY2: Guid =
 const IID_SWAP_CHAIN2: Guid =
     Guid { data1: 0xa8be2ac4, data2: 0x199f, data3: 0x4946, data4: [0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7] };
 
+const IID_SWAP_CHAIN3: Guid =
+    Guid { data1: 0x94d99bdb, data2: 0xf1f8, data3: 0x4ab0, data4: [0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1] };
+
 const USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
 const SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
 /// The swap chain gives a handle that is signaled when it can take a new frame.
@@ -107,6 +110,32 @@ impl SwapChain {
         format: u32,
     ) -> Result<Self, String> {
         let (_, factory) = adapter_and_factory(device)?;
+        unsafe { Self::made_by(&factory, &device.com, hwnd, (width, height), format) }
+    }
+
+    /// The same on Direct3D 12: made by `factory` (an `IDXGIFactory2` or later)
+    /// for the command `queue` that presents.
+    ///
+    /// # Safety
+    /// `hwnd` must be a window that stays open as long as the swap chain.
+    pub unsafe fn for_queue(
+        factory: &Com,
+        queue: &Com,
+        hwnd: *mut c_void,
+        size: (u32, u32),
+        format: u32,
+    ) -> Result<Self, String> {
+        unsafe { Self::made_by(factory, queue, hwnd, size, format) }
+    }
+
+    /// `owner` is the Direct3D 11 device or the Direct3D 12 queue.
+    unsafe fn made_by(
+        factory: &Com,
+        owner: &Com,
+        hwnd: *mut c_void,
+        (width, height): (u32, u32),
+        format: u32,
+    ) -> Result<Self, String> {
         let desc = SwapChainDesc1 {
             width,
             height,
@@ -132,7 +161,7 @@ impl SwapChain {
                     *mut c_void,
                     *mut *mut c_void,
                 ) -> HResult,
-                device.com.as_raw(),
+                owner.as_raw(),
                 hwnd,
                 &desc,
                 std::ptr::null(),
@@ -174,6 +203,19 @@ impl SwapChain {
     /// (it may never signal while the window can't be seen).
     pub fn wait(&self, timeout_ms: u32) {
         unsafe { WaitForSingleObjectEx(self.ready, timeout_ms, 1) };
+    }
+
+    /// Buffer `index` as the interface `iid` (Direct3D 12 draws into each by index).
+    pub fn buffer(&self, index: u32, iid: &Guid) -> Result<Com, String> {
+        create("IDXGISwapChain::GetBuffer", |out| unsafe {
+            com_call!(self.com, 9, fn(u32, *const Guid, *mut *mut c_void) -> HResult, index, iid, out)
+        })
+    }
+
+    /// The buffer the next `present` shows (`IDXGISwapChain3::GetCurrentBackBufferIndex`).
+    pub fn current_buffer(&self) -> Result<u32, String> {
+        let chain3 = self.com.query(&IID_SWAP_CHAIN3)?;
+        Ok(unsafe { com_call!(chain3, 36, fn() -> u32) })
     }
 
     /// The buffer to draw the next frame into.

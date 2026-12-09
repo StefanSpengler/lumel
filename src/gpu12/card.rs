@@ -78,3 +78,74 @@ macro_rules! card {
 
 card!(GpuRenderer);
 card!(D3d12Renderer);
+
+/// What the window needs besides [`Card`]: settings changed by keys, the
+/// swap chain's pacing and presenting, resizing, and what the title says.
+pub trait WindowCard: Card {
+    fn set_settings(&mut self, settings: RenderSettings);
+    fn wait_for_window(&self);
+    fn present(&mut self, vsync: bool) -> Result<bool, String>;
+    fn present_count(&self) -> Option<u32>;
+    fn last_shown(&self) -> Option<(u32, i64)>;
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String>;
+    fn times(&self) -> Option<PassTimes>;
+    /// Shows a picture drawn on the processor (`--cpu`).
+    fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String>;
+    /// False where UI isn't drawn yet (the window then draws the world alone).
+    fn draws_ui(&self) -> bool;
+    /// The renderer as the title names it.
+    fn label(&self) -> String;
+}
+
+macro_rules! window_card {
+    ($t:ty) => {
+        fn set_settings(&mut self, settings: RenderSettings) {
+            self.settings = settings;
+        }
+        fn wait_for_window(&self) {
+            <$t>::wait_for_window(self)
+        }
+        fn present(&mut self, vsync: bool) -> Result<bool, String> {
+            <$t>::present(self, vsync)
+        }
+        fn present_count(&self) -> Option<u32> {
+            <$t>::present_count(self)
+        }
+        fn last_shown(&self) -> Option<(u32, i64)> {
+            <$t>::last_shown(self)
+        }
+        fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+            <$t>::resize(self, width, height)
+        }
+        fn times(&self) -> Option<PassTimes> {
+            <$t>::times(self)
+        }
+    };
+}
+
+impl WindowCard for GpuRenderer {
+    window_card!(GpuRenderer);
+    fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
+        GpuRenderer::show_pixels(self, pixels, width, height)
+    }
+    fn draws_ui(&self) -> bool {
+        true
+    }
+    fn label(&self) -> String {
+        format!("GPU {}", self.adapter())
+    }
+}
+
+impl WindowCard for D3d12Renderer {
+    window_card!(D3d12Renderer);
+    fn show_pixels(&mut self, _: &[u32], _: usize, _: usize) -> Result<(), String> {
+        Err("--cpu shows its pictures through Direct3D 11; leave out --d3d12".into())
+    }
+    fn draws_ui(&self) -> bool {
+        false
+    }
+    fn label(&self) -> String {
+        let rays = if self.traced { ", ray shadows" } else { "" };
+        format!("GPU {} | D3D12{rays}", self.adapter())
+    }
+}
