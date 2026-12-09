@@ -106,7 +106,7 @@ impl Default for Film {
             white_balance: NEUTRAL_KELVIN,
             tint: 0.0,
             auto: Auto::default(),
-            bloom: 0.04,
+            bloom: 0.0,
             bloom_radius: 0.75,
             grade: Grade::default(),
             dither: 0.0,

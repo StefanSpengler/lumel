@@ -164,8 +164,8 @@ const INFO: [Info; 43] = [
         name: "bloom",
         shape: n(0.0, 1.0),
         form: "bloom N",
-        meaning: "how much bright light glows into its surroundings, 0 to 1 (default 0.04); the glow keeps the \
-                  picture's light, so nothing gets brighter overall; 0 turns it off and costs nothing",
+        meaning: "how much bright light glows into its surroundings, 0 to 1 (default 0: off, costs nothing; \
+                  0.04 is a subtle glow); the glow keeps the picture's light, so nothing gets brighter overall",
         example: "bloom 0.1",
     },
     Info {
@@ -635,7 +635,7 @@ mod tests {
             Value::numbers(&[3.0]),
             Value::numbers(&[1.0]),
             Value::numbers(&[0.18]),
-            Value::numbers(&[0.04]),
+            Value::numbers(&[0.0]),
             Value::numbers(&[0.75]),
             Value::numbers(&[1.0; 3]),
             Value::numbers(&[0.0; 3]),

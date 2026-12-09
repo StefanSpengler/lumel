@@ -89,7 +89,8 @@ fn films() -> Vec<(&'static str, Film)> {
         // Stored 6 stops down, binned 6 back up (meter.rs's window_stops 0).
         ("auto, a wide range", Film { auto: Auto { min: -16.0, max: 4.0, ..auto().auto }, ..auto() }),
         ("graded", Film { grade: graded(), ..Film::default() }),
-        ("lens: everything", Film { lens: everything(), ..Film::default() }),
+        // With bloom: the glow is read where the lens moves the light.
+        ("lens: everything", Film { lens: everything(), bloom: 0.2, ..Film::default() }),
         ("lens: vignettes", Film { lens: Lens { vignette: 0.5, natural_vignette: true, ..Lens::default() }, ..auto() }),
         ("lens: grain", Film { lens: Lens { grain: 0.4, grain_size: 2.0, ..Lens::default() }, ..Film::default() }),
         ("lens: barrel", Film { lens: Lens { distortion: [-0.3, 0.05], ..Lens::default() }, ..Film::default() }),
@@ -380,10 +381,10 @@ fn the_debug_layer_reports_nothing_with_auto_exposure() {
 #[ignore]
 fn film_step_costs() {
     let (w, h) = (1920, 1080);
-    let off = Film { bloom: 0.0, ..Film::default() };
+    let off = Film::default();
     let films = [
         ("nothing new", off),
-        ("bloom 0.04", Film::default()),
+        ("bloom 0.04", Film { bloom: 0.04, ..off }),
         ("grade", Film { grade: graded(), ..off }),
         ("dither 1.5", Film { dither: 1.5, ..off }),
         ("vignette and grain", Film { lens: Lens { vignette: 0.3, grain: 0.1, ..Lens::default() }, ..off }),
