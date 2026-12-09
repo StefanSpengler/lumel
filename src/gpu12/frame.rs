@@ -219,6 +219,10 @@ impl D3d12Renderer {
         // The fog's light volume reads the maps too (`fog.rs`).
         let fog = crate::gpu::constants::fog_volume_on(&scene.env, camera, view);
         let need_zones = !traced || !self.see_order.is_empty() || (fog && scene.env.fog.lit());
+        if traced && self.see_order.is_empty() && need_zones {
+            // Only the fog reads them: its own few small zones (`fog::shadow_env`).
+            zones = zones.map(|_| Zones::plan(&super::fog::shadow_env(&scene.env), camera, aspect));
+        }
         let mut redraw = [true; MAX_CASCADES];
         match zones.as_mut() {
             Some(z) if need_zones => {

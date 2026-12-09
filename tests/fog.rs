@@ -142,6 +142,23 @@ fn the_cards_hold_the_volume_only_while_drawn_and_only_as_big_as_the_picture_nee
 }
 
 #[test]
+fn with_the_sun_traced_the_fog_draws_only_a_small_map_of_its_own() {
+    let s = RenderSettings { shadows: true, antialias: false, threads: 4, view: View::Lit, boxes: false };
+    let Ok(mut d12) = D3d12Renderer::headless(320, 180, s, false) else { return };
+    if d12.set_ray_traced_shadows(true).is_err() {
+        return; // no ray tracing here: the maps are the scene's own
+    }
+    let fogged = ground(
+        "fog-density 0.05\nfog-light 1\nshadow-resolution 4096\n\
+         object post\n  shape box\n  at 0 2 -10\n  size 0.5 4 0.5\n",
+    );
+    let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.0, -10.0));
+    d12.render(&fogged, &camera, 1.0).unwrap();
+    // The scene asks for 4096-texel zones; the fog alone needs one of 1024 (`gpu12::fog::shadow_env`).
+    assert_eq!(d12.sun_map_size(), Some(1024));
+}
+
+#[test]
 fn lit_fog_hides_everything_behind_one_colour_up_down_near_and_past_its_reach() {
     // Two grey walls in a thick lit fog that hides them all but entirely: on
     // the left 30 m away (inside the volume's 64 m reach), on the right 100 m

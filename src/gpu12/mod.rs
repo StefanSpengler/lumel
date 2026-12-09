@@ -414,6 +414,11 @@ impl D3d12Renderer {
         self.sun.is_some()
     }
 
+    /// The side of the sun's zone maps, in texels, once made.
+    pub fn sun_map_size(&self) -> Option<usize> {
+        self.sun.as_ref().map(|s| s.size as usize)
+    }
+
     /// How many texels each of the fog volume's two buffers holds (0: none on the card).
     pub fn fog_held(&self) -> usize {
         self.fog.held()
