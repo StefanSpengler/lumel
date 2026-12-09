@@ -110,9 +110,9 @@ pub struct Inspection {
     pub origin: (usize, usize),
     /// Its lights, if the scene has any.
     pub lights: Option<ViewLights>,
-    /// The see-through objects' triangles (front faces), and each object's owner.
-    glass: Vec<ScreenTriangle>,
-    owner: Vec<usize>,
+    /// Each see-through object on screen, with the pixels (row by row) where it is
+    /// in front of the opaque picture and its nearest depth there (a cutout's holes left out).
+    glass: Vec<(usize, Vec<(u32, f32)>)>,
 }
 
 impl Inspection {
@@ -130,26 +130,12 @@ impl Inspection {
         if x >= self.width || y >= self.height || self.glass.is_empty() {
             return Vec::new();
         }
-        let behind = &self.depth[y * self.width..(y + 1) * self.width];
-        let mut row = behind.to_vec();
-        let mut hits: Vec<(f32, usize)> = Vec::new();
-        for t in self.glass.iter().filter(|t| (t.x0..t.x1).contains(&x) && (t.y0..t.y1).contains(&y)) {
-            row[x] = behind[x];
-            let mut band =
-                Band { width: self.width, image_height: self.height, y0: y, y1: y + 1, color: None, depth: &mut row };
-            raster::fill(&mut band, t, |_| 0);
-            if row[x] < behind[x] {
-                hits.push((row[x], self.owner[t.object]));
-            }
-        }
+        let i = (y * self.width + x) as u32;
+        let mut hits: Vec<(f32, usize)> = (self.glass.iter())
+            .filter_map(|(o, front)| front.binary_search_by_key(&i, |p| p.0).ok().map(|k| (front[k].1, *o)))
+            .collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut seen: Vec<usize> = Vec::new();
-        for (_, o) in hits {
-            if !seen.contains(&o) {
-                seen.push(o);
-            }
-        }
-        seen
+        hits.into_iter().map(|(_, o)| o).collect()
     }
 
     /// What window pixel (x, y) shows, or `None` for sky or a pixel outside the camera's picture.
@@ -208,7 +194,6 @@ pub(crate) fn inspect(
     // A cutout counts only where its image keeps it, as the picture draws it.
     let surfaces = super::surfaces(scene, time);
     let cut = |o: usize| surfaces.get(o).and_then(Option::as_ref).filter(|s| s.cut().is_some());
-    let glass: Vec<ScreenTriangle> = list.iter().filter(|t| see(t.object) && drawn(t.object)).cloned().collect();
     let bands = split_bands(width, height, Some(&mut ids), &mut depth, threads);
     parallel::run_each(bands, threads, |mut band| {
         for (t, uvs) in list.iter_with_uvs().filter(|(t, _)| !see(t.object)) {
@@ -238,7 +223,8 @@ pub(crate) fn inspect(
     }
 
     // A see-through object shows where it is in front of the opaque picture.
-    let mut glassy: Vec<usize> = glass.iter().map(|t| owner[t.object]).collect();
+    let mut glassy: Vec<usize> =
+        list.iter().filter(|t| see(t.object) && drawn(t.object)).map(|t| owner[t.object]).collect();
     glassy.sort_unstable();
     glassy.dedup();
     let fronts = parallel::run_each(glassy.clone(), threads, |index| {
@@ -248,7 +234,9 @@ pub(crate) fn inspect(
             .collect();
         in_front(&mine, &depth, (width, height), (&sun, &cut))
     });
-    for (index, (visible, sunlit, screen_box)) in glassy.into_iter().zip(fronts) {
+    let mut glass = Vec::with_capacity(glassy.len());
+    for (index, (visible, sunlit, screen_box, front)) in glassy.into_iter().zip(fronts) {
+        glass.push((index, front));
         let report = &mut objects[index];
         report.visible_pixels += visible;
         report.sunlit_pixels += sunlit;
@@ -265,8 +253,7 @@ pub(crate) fn inspect(
     for (report, unblocked) in objects.iter_mut().zip(alone) {
         report.unblocked_pixels = unblocked;
     }
-    let owner = owner.clone();
-    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None, glass, owner }
+    Inspection { width, height, objects, ids, depth, camera: *camera, origin: (0, 0), lights: None, glass }
 }
 
 /// Fills `t` (with its corner UVs) into `band`: through its alpha test when
@@ -293,15 +280,16 @@ fn fill_kept<P>(
 }
 
 /// Where triangles `tris` (one see-through object) are in front of the
-/// opaque `depth`: pixel count, sunlit count and screen box.
+/// opaque `depth`: pixel count, sunlit count, screen box, and those pixels
+/// (indices into `depth`, in order) with the object's nearest depth there.
 fn in_front<'s, 'a: 's>(
     tris: &[(&ScreenTriangle, Option<&[[f32; 2]; 3]>)],
     depth: &[f32],
     (width, image_height): (usize, usize),
     (sun, cut): (&impl Fn(&Fragment) -> u32, &impl Fn(usize) -> Option<&'s Surface<'a>>),
-) -> (usize, usize, Option<[usize; 4]>) {
+) -> (usize, usize, Option<[usize; 4]>, Vec<(u32, f32)>) {
     let (Some(y0), Some(y1)) = (tris.iter().map(|t| t.0.y0).min(), tris.iter().map(|t| t.0.y1).max()) else {
-        return (0, 0, None);
+        return (0, 0, None, Vec::new());
     };
     let behind = &depth[y0 * width..y1 * width];
     let mut near = behind.to_vec();
@@ -310,15 +298,16 @@ fn in_front<'s, 'a: 's>(
     for &(t, uvs) in tris {
         fill_kept(&mut band, (t, uvs), cut(t.object), sun);
     }
-    let (mut visible, mut sunlit, mut screen_box) = (0, 0, None::<[usize; 4]>);
-    for (i, _) in near.iter().zip(behind).enumerate().filter(|(_, (n, b))| n < b) {
+    let (mut visible, mut sunlit, mut screen_box, mut front) = (0, 0, None::<[usize; 4]>, Vec::new());
+    for (i, (&n, _)) in near.iter().zip(behind).enumerate().filter(|(_, (n, b))| n < b) {
         let (x, y) = (i % width, y0 + i / width);
         visible += 1;
         sunlit += usize::from(sunny[i] >= SUNLIT);
         let b = screen_box.get_or_insert([x, y, x, y]);
         *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        front.push(((y0 * width + i) as u32, n));
     }
-    (visible, sunlit, screen_box)
+    (visible, sunlit, screen_box, front)
 }
 
 /// Pixels an object covers when its triangles (those whose object `mine`

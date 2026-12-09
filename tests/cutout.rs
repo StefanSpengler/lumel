@@ -66,11 +66,18 @@ fn inspect_sees_through_the_holes() {
         let camera = Camera::new(Vec3::new(9.0, 1.0, -6.0)).looking_at(Vec3::new(0.0, 1.0, -6.0));
         let mut cpu = Renderer::with_settings(W, H, settings());
         let r = cpu.inspect(&scene, &camera, TIME);
-        let target = r.objects.iter().find(|o| o.name == "target").unwrap().clone();
-        (target, r.objects[fence].clone())
+        let target = r.objects.iter().position(|o| o.name == "target").unwrap();
+        // The target's pixels, and how many of them list the fence in front.
+        let (mut shown, mut behind_fence) = (0, 0);
+        for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))) {
+            let Some(hit) = r.at(x, y).filter(|h| h.object == target) else { continue };
+            shown += 1;
+            behind_fence += usize::from(hit.through.contains(&fence));
+        }
+        (r.objects[target].clone(), r.objects[fence].clone(), (shown, behind_fence))
     };
-    let (seen, wires) = look(true, 1.0);
-    let (hidden, whole) = look(false, 1.0);
+    let (seen, wires, _) = look(true, 1.0);
+    let (hidden, whole, _) = look(false, 1.0);
     eprintln!(
         "target {} of {} px seen through the cut fence, {} behind the whole one; fence {} px cut, {} whole",
         seen.visible_pixels, seen.unblocked_pixels, hidden.visible_pixels, wires.visible_pixels, whole.visible_pixels
@@ -80,8 +87,13 @@ fn inspect_sees_through_the_holes() {
     assert!(wires.visible_pixels * 2 < whole.visible_pixels, "{wires:?} {whole:?}");
     assert!(wires.unblocked_pixels * 2 < whole.unblocked_pixels, "{wires:?} {whole:?}");
     // See-through and cut: its own count is only its wires in front of the box.
-    let (_, glass) = look(true, 0.5);
+    let (_, glass, (shown, wired)) = look(true, 0.5);
     assert!(glass.visible_pixels > 0 && glass.visible_pixels * 2 < whole.visible_pixels, "{glass:?}");
+    // A pixel's `through` lists it over its wires, not over its holes.
+    let (_, _, (all, listed)) = look(false, 0.5);
+    eprintln!("the see-through fence is listed over {wired} of the box's {shown} px cut, {listed} of {all} whole");
+    assert!(all > 0 && listed == all, "a whole see-through fence is in front of every pixel of the box");
+    assert!(wired > 0 && wired * 2 < shown, "the cut one only over its wires");
 }
 
 #[cfg(windows)]
