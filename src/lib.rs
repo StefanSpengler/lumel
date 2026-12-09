@@ -137,6 +137,11 @@
 //! - `menu.scene` with `menu.ui` (start menu, options, pause) and `hud.ui`, both
 //!   in strokes.ttf, and `menu-run.txt` (through every screen; `tests/cli.rs`
 //!   pins it).
+//! - `script-api.scene` with `script-api.ui` and `scripts/script-api.script`:
+//!   every script built-in for the game around the world (sound, music, UI
+//!   screens and focus, timers, tracks, score, settings, keys, chance) and
+//!   the events that come back; `script-api-run.txt` checks each
+//!   (`tests/script_api_cli.rs` pins it).
 //! - `sound.scene` with `sound.ui` and `sounds/` (music, a 3D humming engine,
 //!   chiming coins, menu ticks and clicks) and `sound-run.txt` (`expect sound`
 //!   at every cue; `tests/sound_cli.rs` pins it and its listen hash).

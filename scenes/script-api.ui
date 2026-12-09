@@ -1,0 +1,53 @@
+# The screens of scenes/script-api.scene, all driven by its script: a HUD with
+# the score and the wave count, a map the script shows and focuses, with a
+# close button and a name field, and a panel a key toggles.
+lumel ui 1
+font body fonts/SourceSans3-Regular.ttf
+
+screen hud
+  shown
+  anchor top-left 32 32
+  padding 12 16
+  color 0.098 0.098 0.098 0.9
+  font body
+  size 26
+  text-color 0.937 0.937 0.937
+  text hud/score
+    height 36
+    label "Score {score}, wave {waves}"
+
+screen map
+  input both
+  anchor top-right -32 32
+  width 480
+  padding 16
+  gap 12
+  color 0.098 0.098 0.098 0.9
+  font body
+  size 26
+  text-color 0.937 0.937 0.937
+  button map/close
+    height 48
+    color 0.231 0.231 0.231
+    focus-color 0.251 0.251 0.251
+    label "Close map"
+    press hide map
+  button map/name
+    height 48
+    padding 0 16
+    align start
+    color 0.188 0.188 0.188
+    focus-color 0.208 0.208 0.208
+    label "Name"
+    edit player_name
+
+screen panel
+  anchor bottom-left 32 -32
+  padding 12 16
+  color 0.098 0.098 0.098 0.9
+  font body
+  size 26
+  text-color 0.937 0.937 0.937
+  text panel/title
+    height 36
+    label "Panel"

@@ -1,0 +1,35 @@
+# Every script built-in for the game around the world (sound and music,
+# the UI, timers, tracks, the score, kept values, settings, keys, chance)
+# and the events that come back (track_finished, clip_finished,
+# scene_finished, ui, value_changed). The script prints what each one gives;
+# script-api-run.txt checks every line. Try: lumel play scenes/script-api-run.txt
+lumel scene 1
+start 0 1.6 8 0 -8
+player walk
+ui script-api.ui
+script scripts/script-api.script
+sound chime sounds/chime.wav
+sound song sounds/song.qoa volume 0.4 bus music loop
+
+track rise
+  moves lift
+  key 0 at 2 0.5 0
+  key 0.5 at 2 1.5 0
+
+object floor
+  shape box
+  at 0 -0.5 0
+  size 16 1 16
+  color 0.3 0.45 0.32
+
+object lift
+  shape box
+  at 2 0.5 0
+  size 1 0.2 1
+  color 0.6 0.6 0.65
+
+object waver
+  shape model models/figure.gltf
+  at -2 0 0
+  solid off
+  clip wave loop off

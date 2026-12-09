@@ -1,0 +1,89 @@
+# script-api.scene: every built-in for the game around the world, checked
+# through what its script prints, its values, the UI and the sound.
+scene script-api.scene
+mode walk
+
+# The first step: chance, the score, timers, the track, music, the map and settings.
+wait 1
+expect log "chance repeats true, picked b"
+expect log "range true"
+expect log "score 3 3"
+expect log "fuse in 0.5"
+expect log "rising true"
+expect log "music song"
+expect log "map shown true, panel shown false"
+expect log "focus map/close"
+expect log "text size 175 of 7 settings"
+expect sound song
+expect sound chime
+expect visible map
+expect focus map/close
+expect score 3
+
+# A key named while running (t), a released one (e), a watched one (q), a
+# binding the script made (m) and an axis (j, l).
+key-down t
+wait 1
+expect visible panel
+key-up t
+key-down e
+wait 1
+key-up e
+wait 1
+expect log "e let go at step 4"
+key-down q
+wait 1
+expect log "q heard"
+key-up q
+key-down m
+wait 1
+expect hidden panel
+key-up m
+key-down l
+wait 1
+expect value dir "1"
+key-up l
+
+# The name field: typing changes the value it edits, Enter submits it. The
+# UI's events reach the scripts at the start of the next step.
+click map/name
+press release
+wait 1
+type "Ann"
+wait 1
+expect value player_name "Ann"
+edit enter
+wait 1
+expect log "ui pressed map/name nil"
+expect log "value player_name = Ann from map/name"
+wait 1
+expect log "ui submit map/name Ann"
+
+# The close button: its press reaches the script with its path.
+press up
+wait 1
+expect focus map/close
+press enter
+wait 1
+expect hidden map
+wait 1
+expect log "ui pressed map/close nil"
+
+# The scene's blend ends at 0.25 s (step 16).
+wait 3
+expect log "scene fog_density blended"
+
+# The fuse at 0.5 s (step 31): a chime, and the music faded to half; the track ends then too.
+wait 15
+expect log "fuse at step 31, music at 50"
+expect sound chime within 2
+expect log "track rise done, playing false"
+
+# Three waves, then the timer stops itself (step 46); the clip plays to its end (step 62).
+wait 15
+expect value waves "3"
+expect text hud/score "Score 3, wave 3"
+expect log "waves stopped, left nil"
+wait 16
+expect log "clip wave done on waver"
+expect no-errors
