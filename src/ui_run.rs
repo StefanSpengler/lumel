@@ -146,21 +146,56 @@ impl Session {
         input: &Input,
         settings: &mut RenderSettings,
     ) -> Stepped {
-        // What scripts see of the UI, sound and settings; what they asked as their scene loaded.
+        // What scripts asked as their scene loaded (this one's, or one just switched to),
+        // then what they see of the UI, sound and settings, those asks done.
         if input.pointer.is_some() {
             self.pointer = input.pointer;
         }
-        self.tell(game, settings, player);
         let mut early = Stepped::default();
         self.carry_out(game, settings, &mut early);
+        self.sound.react(&early, game);
+        self.requests(&early.requests, player, game);
+        self.tell(game, settings, player);
         let mut stepped = ui::advance(&self.ui, &mut self.state, player, game, input, settings);
         self.carry_out(game, settings, &mut stepped);
+        self.sound.react(&stepped, game);
+        self.requests(&stepped.requests, player, game);
         early.events.append(&mut stepped.events);
         early.ui.append(&mut stepped.ui);
         early.requests.append(&mut stepped.requests);
         let mut stepped = early;
-        self.sound.react(&stepped, game);
-        for request in &stepped.requests {
+        match game.switch() {
+            Some(Ok(switched)) => {
+                let path = switched.path.to_string_lossy().into_owned();
+                stepped.events.extend(switched.events);
+                if let Err(e) = self.switch_ui(&path) {
+                    eprintln!("error: {e}");
+                }
+                to_start(player, game);
+                self.load_sound();
+                // What the new scene's scripts asked as they loaded is done at the next step's start.
+                // The window and play treat it as the restart it is: the player is at a new start.
+                stepped.requests.push(Request::Scene(switched.path));
+            }
+            Some(Err(failed)) => {
+                eprintln!("error: {}", failed.error);
+                stepped.events.extend(failed.events);
+                stepped.events.push(lumel::game::Event::Error(failed.error));
+            }
+            None => {}
+        }
+        // (Not into a scene that just replaced the one whose UI did it.)
+        if !stepped.requests.iter().any(|r| matches!(r, Request::Scene(_))) {
+            self.report_ui(game, &stepped);
+        }
+        // Heard from the camera that is seen: a scene's live camera, or the player's eyes.
+        self.sound.end_step(game, &game.view(player));
+        stepped
+    }
+
+    /// Does what the UI and scripts asked for that is the session's to do (sounds and volumes are the sound's).
+    fn requests(&mut self, requests: &[Request], player: &mut Player, game: &mut Game) {
+        for request in requests {
             let done = match request {
                 Request::Quit => {
                     self.quit = true;
@@ -203,38 +238,6 @@ impl Session {
                 Err(e) => eprintln!("error: {e}"),
             }
         }
-        match game.switch() {
-            Some(Ok(switched)) => {
-                let path = switched.path.to_string_lossy().into_owned();
-                stepped.events.extend(switched.events);
-                if let Err(e) = self.switch_ui(&path) {
-                    eprintln!("error: {e}");
-                }
-                to_start(player, game);
-                self.load_sound();
-                // The new scene's scripts asked as they loaded.
-                self.tell(game, settings, player);
-                let mut asked = Stepped::default();
-                self.carry_out(game, settings, &mut asked);
-                stepped.events.append(&mut asked.events);
-                stepped.ui.append(&mut asked.ui);
-                // The window and play treat it as the restart it is: the player is at a new start.
-                stepped.requests.push(Request::Scene(switched.path));
-            }
-            Some(Err(failed)) => {
-                eprintln!("error: {}", failed.error);
-                stepped.events.extend(failed.events);
-                stepped.events.push(lumel::game::Event::Error(failed.error));
-            }
-            None => {}
-        }
-        // (Not into a scene that just replaced the one whose UI did it.)
-        if !stepped.requests.iter().any(|r| matches!(r, Request::Scene(_))) {
-            self.report_ui(game, &stepped);
-        }
-        // Heard from the camera that is seen: a scene's live camera, or the player's eyes.
-        self.sound.end_step(game, &game.view(player));
-        stepped
     }
 
     /// A fresh game of the built-in world that runs now.

@@ -216,6 +216,19 @@ fn focus(ui: &Ui, state: &UiState) -> String {
 }
 
 #[test]
+fn a_scripts_action_runs_and_one_naming_no_screen_says_so() {
+    let (ui, mut state) = grid();
+    let mut out = Stepped::default();
+    run_action(&ui, &mut state, &Action::Show("pause".into()), &mut out).unwrap();
+    assert_eq!(out.ui, ["show pause"]);
+    let err = run_action(&ui, &mut state, &Action::Toggle("paus".into()), &mut out).unwrap_err();
+    assert_eq!(err, "the UI has no screen 'paus'");
+    focus_path(&ui, &mut state, "pause/top/b", &mut out).unwrap();
+    assert_eq!(focus(&ui, &state), "pause/top/b");
+    assert!(focus_path(&ui, &mut state, "pause/nope", &mut out).is_err());
+}
+
+#[test]
 fn escape_opens_the_pause_screen_which_stops_the_game_and_takes_the_keys() {
     let (ui, mut state) = grid();
     let mut w = world();

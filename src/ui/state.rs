@@ -681,6 +681,12 @@ pub fn run_action(ui: &Ui, state: &mut UiState, action: &Action, out: &mut Stepp
     if from.is_none() && matches!(action, Action::Back | Action::Scene(_) | Action::Play(_)) {
         return Err("this game has no UI screens to run it from".into());
     }
+    // A UI file's actions were checked as it loaded; a script's name a screen only now.
+    if let Action::Show(name) | Action::Hide(name) | Action::Toggle(name) = action {
+        if ui.screen(name).is_none() {
+            return Err(format!("the UI has no screen '{name}'"));
+        }
+    }
     // Without screens no action reads `from`.
     run(ui, state, action, from.unwrap_or(0), out);
     Ok(())
