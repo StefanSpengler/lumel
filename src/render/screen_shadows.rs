@@ -107,15 +107,17 @@ impl ScreenShadows {
         let n = w * h;
         let (ao_on, contact_on) = (env.ao.drawn(), env.contact.drawn());
         if ao_on {
-            self.raw.resize(n, 0);
-            self.ao.resize(n, 0);
             let ao = env.ao;
-            fill_rows(&mut self.raw, w, h, threads, |x, y| {
-                super::ao::to_byte(super::ao::raw(space, depth, (x, y), &ao))
+            let scale = ao.scale();
+            let (rw, rh) = super::ao::raw_size(space, scale);
+            self.raw.resize(rw * rh, 0);
+            self.ao.resize(n, 0);
+            fill_rows(&mut self.raw, rw, rh, threads, |x, y| {
+                super::ao::to_byte(super::ao::raw(space, depth, (x * scale, y * scale), (x, y), &ao))
             });
             let raw = &self.raw;
             fill_rows(&mut self.ao, w, h, threads, |x, y| {
-                super::ao::to_byte(super::ao::blur(space, depth, raw, (x, y), ao.intensity))
+                super::ao::to_byte(super::ao::blur(space, depth, (raw, scale), (x, y), ao.intensity))
             });
         }
         if contact_on {

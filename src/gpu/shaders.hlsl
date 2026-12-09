@@ -3117,7 +3117,8 @@ uint ss_bits(float a, float b) {
     return span == 0u ? 0u : (0xffffffffu >> (32u - span)) << start;
 }
 
-float ss_raw(uint2 q) {
+// The occlusion of full-size pixel q; nq is the raw picture's pixel it is (the noise turns by it).
+float ss_raw(uint2 q, uint2 nq) {
     float d = ss_depth(q);
     if (d >= 1.0) {
         return 1.0;
@@ -3130,7 +3131,7 @@ float ss_raw(uint2 q) {
     if (radius < NEAREST) {
         return 1.0;
     }
-    float2 noise = ss_noise(q);
+    float2 noise = ss_noise(nq);
     uint slices = max((uint)ss_ao.w, 1u), steps = max((uint)ss_ao_steps.x, 1u);
     float sum = 0.0, weight = 0.0;
     [loop] for (uint i = 0; i < slices; i++) {
@@ -3171,8 +3172,10 @@ float ss_raw(uint2 q) {
     return weight > 0.0 ? sum / weight : 1.0;
 }
 
+// ss_ao_steps.y: pixels per side of one raw sample (1 or 2); at 2 this draws a half-size picture.
 float ps_ao(float4 pos : SV_Position) : SV_Target {
-    return ss_raw((uint2)(pos.xy - origin));
+    uint2 nq = (uint2)(pos.xy - origin);
+    return ss_raw(nq * (uint)ss_ao_steps.y, nq);
 }
 
 float ps_ao_blur(float4 pos : SV_Position) : SV_Target {
@@ -3184,13 +3187,17 @@ float ps_ao_blur(float4 pos : SV_Position) : SV_Target {
     float z = ss_z(d);
     float scale = 10.0 / max(abs(z), 1e-3);
     float sum = 0.0, weight = 0.0;
+    // ao.rs's blur: the raw picture's block of samples, each standing for the pixel at its scale.
+    int s = (int)ss_ao_steps.y;
+    int2 base = (q + s / 2) / s;
+    int2 raw_size = ((int2)ss_p2.zw + s - 1) / s;
     [unroll] for (int dy = -2; dy < 2; dy++) {
         [unroll] for (int dx = -2; dx < 2; dx++) {
-            int2 o = q + int2(dx, dy);
-            if (o.x < 0 || o.y < 0 || o.x >= (int)ss_p2.z || o.y >= (int)ss_p2.w) {
+            int2 o = base + int2(dx, dy);
+            if (o.x < 0 || o.y < 0 || o.x >= raw_size.x || o.y >= raw_size.y) {
                 continue;
             }
-            float dd = ss_depth(o);
+            float dd = ss_depth(o * s);
             if (dd >= 1.0) {
                 continue;
             }

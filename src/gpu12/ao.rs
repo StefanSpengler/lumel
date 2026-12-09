@@ -43,10 +43,14 @@ impl D3d12Renderer {
         self.frames.list.viewport(x, y, w, h);
         if screen.ao {
             self.declare(passes::SCREEN_AO, false, masked);
+            // The raw picture is a block of samples per `scale` pixels: its viewport is that much smaller.
+            let scale = env.ao.scale() as u32;
+            self.frames.list.viewport(x, y, w.div_ceil(scale), h.div_ceil(scale));
             self.frames.list.render_targets(&[raw.0], None);
             self.flush()?;
             self.pso(Pso::Ao)?;
             self.frames.list.draw(3, 1, 0, 0);
+            self.frames.list.viewport(x, y, w, h);
             self.declare(passes::SCREEN_BLUR, false, masked);
             self.binds.srv(&self.descriptors, RAW_SLOT, Some(raw.1));
             self.frames.list.render_targets(&[ao.0], None);
@@ -109,7 +113,8 @@ mod tests {
         let space = ScreenSpace::new(&camera.projection(w as f32 / h as f32), (w, h));
         let s = scene.env.sun_dir;
         let sun = camera.view().transform(crate::math::Vec4::new(s.x, s.y, s.z, 0.0)).xyz().normalize();
-        for view in [View::Ao, View::Contact] {
+        for (view, resolution) in [(View::Ao, 1), (View::Ao, 2), (View::Contact, 1)] {
+            scene.env.ao.resolution = resolution;
             let settings = RenderSettings { view, threads: 4, ..RenderSettings::default() };
             let Ok(mut gpu) = D3d12Renderer::headless(w, h, settings, false) else { return };
             gpu.render(&scene, &camera, 1.0).unwrap();
@@ -119,9 +124,15 @@ mod tests {
             let at = |i: usize| (i % w, i / w);
             let expected: Vec<u8> = match view {
                 View::Ao => {
-                    let raw: Vec<u8> =
-                        (0..w * h).map(|i| ao::to_byte(ao::raw(&space, &depth, at(i), &scene.env.ao))).collect();
-                    (0..w * h).map(|i| ao::to_byte(ao::blur(&space, &depth, &raw, at(i), 1.0))).collect()
+                    let scale = scene.env.ao.scale();
+                    let (rw, rh) = ao::raw_size(&space, scale);
+                    let raw: Vec<u8> = (0..rw * rh)
+                        .map(|i| {
+                            let (x, y) = (i % rw, i / rw);
+                            ao::to_byte(ao::raw(&space, &depth, (x * scale, y * scale), (x, y), &scene.env.ao))
+                        })
+                        .collect();
+                    (0..w * h).map(|i| ao::to_byte(ao::blur(&space, &depth, (&raw, scale), at(i), 1.0))).collect()
                 }
                 _ => (0..w * h)
                     .map(|i| ao::to_byte(contact::share(&space, (&depth, None), at(i), &scene.env.contact, sun)))
@@ -129,7 +140,10 @@ mod tests {
             };
             let drawn = (0..w * h).filter(|&i| depth[i].is_finite());
             let off = drawn.filter(|&i| ((pixels[i] & 255) as i32 - expected[i] as i32).abs() > 3).count();
-            assert_eq!(off, 0, "{view:?}: {off} drawn pixels differ from the CPU's math on the card's depth");
+            assert_eq!(
+                off, 0,
+                "{view:?} at {resolution}: {off} drawn pixels differ from the CPU's math on the card's depth"
+            );
         }
     }
 }

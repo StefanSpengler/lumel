@@ -26,6 +26,9 @@ pub struct Ao {
     pub slices: u32,
     /// Samples along each direction and way, 1 to 8.
     pub steps: u32,
+    /// The pixels per side of one occlusion sample: 1 one per pixel, 2 one
+    /// per 2x2 block (a quarter of the work, spread back depth-aware).
+    pub resolution: u32,
 }
 
 impl Ao {
@@ -33,11 +36,16 @@ impl Ao {
     pub fn drawn(&self) -> bool {
         self.on && self.intensity > 0.0 && self.radius > 0.0
     }
+
+    /// [`Ao::resolution`] as the passes take it: 1 or 2.
+    pub fn scale(&self) -> usize {
+        self.resolution.clamp(1, 2) as usize
+    }
 }
 
 impl Default for Ao {
     fn default() -> Self {
-        Ao { on: false, intensity: 1.0, radius: 1.0, thickness: 0.5, slices: 2, steps: 4 }
+        Ao { on: false, intensity: 1.0, radius: 1.0, thickness: 0.5, slices: 2, steps: 4, resolution: 1 }
     }
 }
 

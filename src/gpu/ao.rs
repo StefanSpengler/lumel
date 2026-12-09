@@ -49,7 +49,7 @@ pub struct ScreenConstants {
     pub p2: [f32; 4],
     /// Radius, thickness, intensity, directions.
     pub ao: [f32; 4],
-    /// Steps, then unused.
+    /// Steps, pixels per side of one raw sample, then unused.
     pub ao_steps: [f32; 4],
     /// The unit way to the sun in view space, the march's length.
     pub sun: [f32; 4],
@@ -69,7 +69,7 @@ impl ScreenConstants {
             p1: space.p1,
             p2: space.p2,
             ao: [a.radius, a.thickness, a.intensity, a.slices as f32],
-            ao_steps: [a.steps as f32, 0.0, 0.0, 0.0],
+            ao_steps: [a.steps as f32, a.scale() as f32, 0.0, 0.0],
             sun: [sun.x, sun.y, sun.z, c.length],
             contact: [c.thickness, c.intensity, c.steps as f32, 0.0],
         }
@@ -209,9 +209,13 @@ impl GpuRenderer {
         ctx.topology(TOPOLOGY_TRIANGLELIST);
         ctx.vs_shader(&self.pipe.vs_full);
         if passes.ao {
+            // The raw picture is a block of samples per `scale` pixels: its viewport is that much smaller.
+            let scale = env.ao.scale() as u32;
+            ctx.viewport_at(x, y, w.div_ceil(scale), h.div_ceil(scale));
             ctx.render_targets(&[&raw.target], None);
             ctx.ps_shader(Some(&pipe.ps_ao));
             ctx.draw(3, 0);
+            ctx.viewport_at(x, y, w, h);
             ctx.render_targets(&[&ao.target], None);
             ctx.ps_shader_views(RAW_SLOT, &[Some(&raw.view)]);
             ctx.ps_shader(Some(&pipe.ps_blur));
