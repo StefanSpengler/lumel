@@ -132,7 +132,7 @@ fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32
 /// Runs `game` in a window; `textures` are the images of the scene file
 /// (`cli.scene_file`) as already read, which live reload keeps current.
 /// Draws through the scene's `renderer` (Direct3D 11 unless it says
-/// otherwise; `--d3d12` and `--vulkan` start on theirs, which draw the world without UI) and
+/// otherwise; `--d3d12` and `--vulkan` start on theirs; Vulkan draws the world without UI) and
 /// switches when that property changes (`card_switch`).
 pub fn run(
     mut game: Game,

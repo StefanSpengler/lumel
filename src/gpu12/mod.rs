@@ -22,9 +22,9 @@
 //! the prepass and shadow mask if on, the lit pass (or a debug view), the
 //! sky, see-through objects with particles between them, temporal
 //! anti-aliasing for a temporal camera, auto exposure and
-//! the tone map, FXAA or a copy into the output. Not here yet: the boxes
-//! overlay, UI, text and the normals/roughness/motion views; they answer
-//! with an error naming what is missing (the window draws the world without its UI).
+//! the tone map, FXAA or a copy into the output; then, over the output, the
+//! boxes and marks, the UI and text, until the frame is read, shown or the
+//! next one starts (`close_frame`).
 //!
 //! # Files
 //!
@@ -49,6 +49,9 @@
 //! - `pipelines.rs`: the root signature and every pass's pipeline state
 //! - `meshes.rs`, `images.rs`, `tables.rs`: meshes, images, material and split-sum tables
 //! - `targets.rs`: light, colors, depth, mask, output; reading pixels back
+//! - `ui.rs`: what goes over the output (boxes, marks, UI rectangles) and those passes' pipelines
+//! - `ui_shapes.rs`: the UI's shapes and groups; `text.rs`: text and its glyph atlases
+//! - `views.rs`: a processor's picture shown in the output, the light read back
 //! - `timer.rs`: pass times from timestamps
 //! - `accel.rs`: ray tracing acceleration structures (one per mesh, one over the scene)
 //! - `accel_card.rs`: a traced frame's top level, its instances placed on the card from the rows
@@ -87,8 +90,12 @@ mod swap;
 mod taa;
 mod tables;
 mod targets;
+mod text;
 mod timer;
+mod ui;
+mod ui_shapes;
 pub mod usage;
+mod views;
 
 pub use card::{depth_of_field_warning, Card, WindowCard};
 
@@ -185,6 +192,11 @@ pub struct D3d12Renderer {
     zeros: crate::sys::d3d12::Resource,
     /// Whether the last frame traced the sun's shadow (the window's title says so).
     pub traced: bool,
+    /// A picture is in the output and not yet ended: UI and text still go over it
+    /// (`close_frame`); true when it is a frame whose timestamps are open.
+    frame_open: Option<bool>,
+    /// The UI's and text's passes and what they keep (`ui.rs`, `ui_shapes.rs`, `text.rs`).
+    ui: ui::Ui,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
     rays: Option<ray_shadows::RayShadows>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
@@ -243,6 +255,8 @@ impl D3d12Renderer {
             swap: None,
             zeros: zeros(&device)?,
             traced: false,
+            frame_open: None,
+            ui: Default::default(),
             rays: None,
             force_rays: false,
             cull: true,
@@ -289,8 +303,26 @@ impl D3d12Renderer {
         self.timer.last
     }
 
+    /// Ends the drawn frame, if one is open: its post time ran from the tone map through the UI
+    /// and text drawn over it, up to here; then the copy into the window, and the frame is sent.
+    /// Also sends whatever else was recorded since the last send.
+    fn close_frame(&mut self) -> Result<(), String> {
+        if let Some(timed) = self.frame_open.take() {
+            self.ready()?;
+            if timed {
+                self.timer.mark(&self.frames, 4);
+                self.timer.end(&self.frames);
+            }
+            self.copy_to_window()?;
+        }
+        self.frames.submit(&self.device)?;
+        self.timer.collect(&self.frames);
+        Ok(())
+    }
+
     /// Waits for the card to finish every frame; the last one's times.
     pub fn finish(&mut self) -> Result<Option<PassTimes>, String> {
+        self.close_frame()?;
         self.frames.wait_idle(&self.device)?;
         self.timer.collect(&self.frames);
         Ok(self.timer.last)
@@ -309,6 +341,7 @@ impl D3d12Renderer {
     /// ones), so a timed run keeps at most one frame in flight, as
     /// `GpuRenderer::wait_for_frame` does. Every frame is sent when it ends.
     pub fn wait_for_frame(&mut self, frame: u64) -> Result<(), String> {
+        self.close_frame()?;
         if let Some(value) = self.timer.fence_of(frame) {
             self.frames.wait_for(&self.device, value)?;
         }
@@ -325,6 +358,7 @@ impl D3d12Renderer {
 
     /// The first `bytes` of buffer `id`, copied out through a one-off readback buffer (checks, not frames). Waits.
     fn read_buffer(&mut self, id: usage::ResourceId, bytes: u64) -> Result<Vec<u8>, String> {
+        self.close_frame()?;
         self.ready()?;
         if bytes == 0 {
             return Ok(Vec::new());
@@ -391,6 +425,7 @@ impl D3d12Renderer {
 
     /// The output's pixels, `0x00RRGGBB`, row by row from the top. Waits for the card.
     pub fn pixels(&mut self) -> Result<Vec<u32>, String> {
+        self.close_frame()?;
         self.ready()?;
         let (w, h) = (self.targets().width, self.targets().height);
         if !matches!(&self.readback, Some(r) if r.size == (w, h)) {
@@ -413,6 +448,7 @@ impl D3d12Renderer {
         if (w, h) == (self.targets().width, self.targets().height) {
             return Ok(());
         }
+        self.close_frame()?;
         // The new targets first: if they can't be made, the renderer keeps drawing at the old size.
         let fresh = Targets::new(&self.device, &mut self.states, &mut self.descriptors, &mut self.frames, (w, h))?;
         let old = self.targets.replace(fresh).expect("targets exist outside resize");
@@ -437,31 +473,12 @@ impl D3d12Renderer {
             structures: self.accel.as_ref().map_or(0, accel::Accel::count),
         }
     }
-
-    /// Draws UI over the output: not on Direct3D 12 yet, unless there is nothing to draw.
-    pub fn draw_ui(&mut self, frame: &crate::ui::Frame, _glyphs: &mut crate::text::Glyphs) -> Result<(), String> {
-        match frame.parts.is_empty() {
-            true => Ok(()),
-            false => Err("--d3d12 doesn't draw UI yet; leave out --d3d12 for scenes with UI".into()),
-        }
-    }
-
-    /// Draws text over the output: not on Direct3D 12 yet, unless there is none.
-    pub fn draw_text(
-        &mut self,
-        _glyphs: &mut crate::text::Glyphs,
-        items: &[crate::text::TextDraw],
-    ) -> Result<(), String> {
-        match items.is_empty() {
-            true => Ok(()),
-            false => Err("--d3d12 doesn't draw text yet".into()),
-        }
-    }
 }
 
 impl Drop for D3d12Renderer {
     fn drop(&mut self) {
         // Nothing may be released while the card still reads it.
+        let _ = self.close_frame();
         let _ = self.frames.wait_idle(&self.device);
     }
 }

@@ -84,6 +84,26 @@ impl CommandList {
         }
     }
 
+    /// Copies `area` (left, top, right, bottom) of level 0 of `from` to the same place in `to` (formats alike).
+    pub fn copy_area(&self, to: &Resource, from: &Resource, area: [u32; 4]) {
+        // D3D12_BOX: left, top, front, right, bottom, back.
+        let b = [area[0], area[1], 0, area[2], area[3], 1];
+        let (to_at, from_at) = (CopyLocation::level(to, 0), CopyLocation::level(from, 0));
+        unsafe {
+            com_call!(
+                self.0,
+                16,
+                fn(*const CopyLocation, u32, u32, u32, *const CopyLocation, *const c_void) -> (),
+                &to_at,
+                area[0],
+                area[1],
+                0,
+                &from_at,
+                b.as_ptr().cast::<c_void>()
+            )
+        }
+    }
+
     pub fn topology(&self, topology: u32) {
         unsafe { com_call!(self.0, 20, fn(u32) -> (), topology) }
     }

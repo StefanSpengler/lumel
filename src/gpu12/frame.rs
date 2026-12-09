@@ -48,9 +48,7 @@ impl D3d12Renderer {
         if crate::gpu::gbuffer::wanted(self.settings.view) {
             return Err(format!("--d3d12 doesn't draw the {:?} view yet", self.settings.view));
         }
-        if self.settings.boxes {
-            return Err("--d3d12 doesn't draw --boxes yet".into());
-        }
+        self.close_frame()?;
         self.frames.begin(&self.device)?;
         self.list_state();
         self.ring.begin(self.frames.slot);
@@ -97,12 +95,9 @@ impl D3d12Renderer {
             }
             (1..4).for_each(|m| self.timer.mark(&self.frames, m));
         }
-        self.timer.mark(&self.frames, 4);
-        self.timer.end(&self.frames);
-        self.copy_to_window()?;
         self.traced = traced;
-        self.frames.submit(&self.device)?;
-        self.timer.collect(&self.frames);
+        // The post time stays open for the UI and text drawn over it (`close_frame`).
+        self.frame_open = Some(true);
         let triangles = self.instances.triangles;
         Ok(FrameStats { triangles, on_screen: 0, pixels_shaded: 0, ms: self.timer.last.unwrap_or_default() })
     }
@@ -407,7 +402,9 @@ impl D3d12Renderer {
         }
         // 5. FXAA or a copy into the output.
         let fxaa = self.settings.antialias && lit && camera.film.antialiasing == crate::render::taa::Method::Fxaa;
-        self.post(if fxaa { Pso::Fxaa } else { Pso::Copy }, [x, y, w, h])
+        self.post(if fxaa { Pso::Fxaa } else { Pso::Copy }, [x, y, w, h])?;
+        // 6. The boxes and marks over the pane (`ui.rs`).
+        self.pane_overlay(scene, &view_proj, time, [x, y, w, h])
     }
 
     /// Binds what every scene pass reads: the sun's zones, the spot tiles, images, tables, lights.

@@ -108,8 +108,10 @@ pub trait WindowCard: Card {
     fn times(&self) -> Option<PassTimes>;
     /// Shows a picture drawn on the processor (`--cpu`).
     fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String>;
-    /// False where UI isn't drawn yet (the window then draws the world alone).
-    fn draws_ui(&self) -> bool;
+    /// False where UI isn't drawn yet (the window then draws the world alone): Vulkan.
+    fn draws_ui(&self) -> bool {
+        true
+    }
     /// The renderer as the title names it.
     fn label(&self) -> String;
     /// Draws into window `hwnd` from now on (`card_switch`).
@@ -158,9 +160,6 @@ impl WindowCard for GpuRenderer {
     fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
         GpuRenderer::show_pixels(self, pixels, width, height)
     }
-    fn draws_ui(&self) -> bool {
-        true
-    }
     fn label(&self) -> String {
         format!("GPU {}", self.adapter())
     }
@@ -168,11 +167,8 @@ impl WindowCard for GpuRenderer {
 
 impl WindowCard for D3d12Renderer {
     window_card!(D3d12Renderer);
-    fn show_pixels(&mut self, _: &[u32], _: usize, _: usize) -> Result<(), String> {
-        Err("--cpu shows its pictures through Direct3D 11; leave out --d3d12".into())
-    }
-    fn draws_ui(&self) -> bool {
-        false
+    fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
+        D3d12Renderer::show_pixels(self, pixels, width, height)
     }
     fn label(&self) -> String {
         let rays = if self.traced { ", ray shadows" } else { "" };

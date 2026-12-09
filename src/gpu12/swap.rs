@@ -2,8 +2,9 @@
 //! made and paced as Direct3D 11's (`sys::dxgi::SwapChain`: two buffers,
 //! at most one frame waiting, a handle to wait on before reading input, no
 //! Alt+Enter exclusive mode). The frame still ends in the offscreen output
-//! (so `pixels` and screenshots read it as headless); its last command
-//! copies the output into the buffer the next present shows. A resize waits
+//! (so `pixels` and screenshots read it as headless); its last command, once
+//! the UI and text are drawn over it (`close_frame`), copies the output into
+//! the buffer the next present shows. A resize waits
 //! for the card, lets go of the buffers, resizes them and the targets. A
 //! switch of renderer (`card_switch`) attaches a headless one to the window
 //! and releases the swap chain of the one it replaces.
@@ -96,6 +97,8 @@ impl D3d12Renderer {
     /// Shows the frame; `vsync` waits for the monitor. `Ok(false)` when the
     /// window can't be seen. Offscreen: nothing to do.
     pub fn present(&mut self, vsync: bool) -> Result<bool, String> {
+        // The frame ends here: the UI and text drawn over it are in, then its copy into the window.
+        self.close_frame()?;
         let Some(swap) = &self.swap else { return Ok(true) };
         match swap.chain.present(vsync as u32, 0) {
             STATUS_OCCLUDED => Ok(false),

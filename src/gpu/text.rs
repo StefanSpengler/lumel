@@ -262,8 +262,8 @@ fn area(quads: &[Quad], width: u32, height: u32) -> Option<TexelBox> {
 }
 
 /// Six vertices per quad, as raw 4-byte words: clip x and y (floats), the
-/// offset from picture pixel to atlas texel (ints), and opacity + color.
-fn vertices(quads: &[Quad], items: &[TextDraw], width: u32, height: u32) -> Vec<u32> {
+/// offset from picture pixel to atlas texel (ints), and opacity + color (`gpu12::text` too).
+pub(crate) fn vertices(quads: &[Quad], items: &[TextDraw], width: u32, height: u32) -> Vec<u32> {
     let (w, h) = (width as f32, height as f32);
     let mut out = Vec::with_capacity(quads.len() * 30);
     for q in quads {

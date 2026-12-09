@@ -109,7 +109,7 @@ pub enum Pso {
 pub const PSO_COUNT: usize = 39;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Depth {
+pub(super) enum Depth {
     Off,
     Write,
     Equal,
@@ -120,7 +120,7 @@ enum Depth {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Blend {
+pub(super) enum Blend {
     None,
     /// `src * a + dst * (1 - a)`, the target's alpha kept.
     Over,
@@ -130,6 +130,10 @@ enum Blend {
     Multiply,
     /// `src + dst * a`: depth of field's layers over the light it keeps.
     Keep,
+    /// `src * a + dst * (1 - a)`, the target's alpha replaced by the source's (the UI's).
+    Ui,
+    /// `src + dst` (text coverage added up).
+    Add,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -262,6 +266,32 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         Layout::Scene => &scene,
         Layout::Particles => &particles,
     };
+    // Depth of field's gather writes its far and near layers at once.
+    let two = [f.target.unwrap_or(0); 2];
+    let targets: &[u32] = match &f.target {
+        Some(_) if p == Pso::DofGather => &two,
+        Some(t) => std::slice::from_ref(t),
+        None => &[],
+    };
+    let desc = Desc { vs: f.vs, ps: f.ps, input, cull: f.cull, depth: f.depth, blend: f.blend, targets };
+    build(device, root, &desc).map_err(|e| format!("{e} (pass {p:?})"))
+}
+
+/// A graphics pipeline's fixed settings, for passes outside [`Pso`] (`ui.rs`, `views.rs`).
+pub(super) struct Desc<'a> {
+    pub vs: &'static str,
+    pub ps: Option<&'static str>,
+    pub input: &'a [InputElementDesc],
+    pub cull: u32,
+    pub depth: Depth,
+    pub blend: Blend,
+    /// The color targets' formats, in order (the same blend on each).
+    pub targets: &'a [u32],
+}
+
+/// Makes a graphics pipeline state from `f`.
+pub(super) fn build(device: &Device, root: &RootSignature, f: &Desc) -> Result<PipelineState, String> {
+    let input = f.input;
     let keep = d11::STENCIL_OP_KEEP;
     let faces = [keep, keep, keep, d11::COMPARISON_ALWAYS, keep, keep, keep, d11::COMPARISON_ALWAYS];
     let (enable, write, func) = match f.depth {
@@ -279,6 +309,8 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         Blend::Premultiplied => (d11::BLEND_ONE, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
         Blend::Multiply => (d11::BLEND_ZERO, d11::BLEND_SRC_COLOR, d11::BLEND_ZERO, d11::BLEND_ONE),
         Blend::Keep => (d11::BLEND_ONE, d11::BLEND_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
+        Blend::Ui => (d11::BLEND_SRC_ALPHA, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ONE, d11::BLEND_ZERO),
+        Blend::Add => (d11::BLEND_ONE, d11::BLEND_ONE, d11::BLEND_ONE, d11::BLEND_ONE),
     };
     blend[0] = TargetBlend {
         blend_enable: (f.blend != Blend::None) as i32,
@@ -292,14 +324,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         ..blend[0]
     };
     let mut target_formats = [0; 8];
-    if let Some(t) = f.target {
-        target_formats[0] = t;
-    }
-    // Depth of field's gather writes its far and near layers at once.
-    let targets = if p == Pso::DofGather { 2 } else { f.target.is_some() as u32 };
-    if targets == 2 {
-        target_formats[1] = target_formats[0];
-    }
+    target_formats[..f.targets.len()].copy_from_slice(f.targets);
     // Every pass with a depth test binds the scene's depth or a shadow map; the rest bind none.
     let depth_format = if f.depth == Depth::Off { 0 } else { DEPTH_FORMAT };
     let desc = GraphicsDesc {
@@ -341,7 +366,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         input_pad: 0,
         strip_cut: 0,
         topology: TOPOLOGY_TYPE_TRIANGLE,
-        target_count: targets,
+        target_count: f.targets.len() as u32,
         target_formats,
         depth_format,
         sample_count: 1,
@@ -350,7 +375,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         cached: [0; 2],
         flags: 0,
     };
-    device.graphics_pipeline(&desc).map_err(|e| format!("{e} (pass {p:?})"))
+    device.graphics_pipeline(&desc)
 }
 
 /// Every pass's pipeline state, made on first use.

@@ -54,8 +54,8 @@ fn pack(c: [u8; 4]) -> u32 {
     u32::from_le_bytes(c)
 }
 
-/// A shape's rows; image maps go on the end of `maps`.
-fn rows(s: &Shape, maps: &mut Vec<u32>, out: &mut Vec<u32>) {
+/// A shape's rows; image maps go on the end of `maps` (Direct3D 12 writes the same, `gpu12::ui_shapes`).
+pub(crate) fn rows(s: &Shape, maps: &mut Vec<u32>, out: &mut Vec<u32>) {
     let i = |v: [i32; 4]| v.map(|x| x as u32);
     let paint = match s.paint {
         Paint::Solid(_) => 0,

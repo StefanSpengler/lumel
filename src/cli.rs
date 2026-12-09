@@ -117,7 +117,7 @@ options:
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
   --d3d12             window, shot, bench and soak: draw on the graphics card through Direct3D 12
-                      instead of 11 (implies --gpu; the window draws no UI on it yet)
+                      instead of 11 (implies --gpu)
   --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
                       whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
                       says if this PC can)
