@@ -38,6 +38,9 @@ pub struct Tile {
     pub light_vp: Mat4,
     /// A texel's width in world units, per unit of distance from the spot.
     pub texel: f32,
+    /// The view's near and far planes (an area light's soft shadow turns a stored depth back into metres).
+    pub near: f32,
+    pub far: f32,
     /// The objects drawn into it (indices into `scene.objects`, in scene order).
     pub casters: Vec<usize>,
     /// Everything the tile's picture depends on; drawn again when it changes.
@@ -65,6 +68,13 @@ pub fn plan(scene: &Scene, time: f32, lamps: &mut [Lamp], tiles: &mut Vec<Tile>)
     tiles.truncate(used);
 }
 
+impl Tile {
+    /// The distance from the spot (along its aim) of a stored depth `0..1`.
+    pub fn linear(&self, depth: f32) -> f32 {
+        self.near * self.far / (self.far - depth * (self.far - self.near))
+    }
+}
+
 fn bits(m: &Mat4) -> impl Iterator<Item = u32> + '_ {
     m.m.iter().flatten().map(|v| v.to_bits())
 }
@@ -79,6 +89,7 @@ fn plan_tile(scene: &Scene, time: f32, lamp: &Lamp, on: Option<u32>, outer: f32,
     let view = Mat4::look_at(lamp.at, lamp.at + lamp.dir, up);
     tile.light_vp = Mat4::perspective(2.0 * half, 1.0, near, lamp.range) * view;
     tile.texel = 2.0 * half.tan() / TILE_SIZE as f32;
+    (tile.near, tile.far) = (near, lamp.range);
     tile.casters.clear();
     tile.key.clear();
     tile.key.extend(bits(&tile.light_vp));
@@ -104,8 +115,8 @@ fn plan_tile(scene: &Scene, time: f32, lamp: &Lamp, on: Option<u32>, outer: f32,
 /// The CPU's tiles: one depth map per shadowed spot, kept between frames.
 #[derive(Default)]
 pub struct SpotShadows {
-    tiles: Vec<Tile>,
-    maps: Vec<ShadowMap>,
+    pub(super) tiles: Vec<Tile>,
+    pub(super) maps: Vec<ShadowMap>,
     /// The key each map was last drawn with.
     drawn: Vec<Vec<u32>>,
     /// How many tiles the last update drew.

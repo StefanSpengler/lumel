@@ -12,6 +12,7 @@
 //! Diffuse light is `color * light * n·l` and the highlight is the
 //! surface model's (`brdf`), as the sun's.
 
+use super::area::Area;
 use super::brdf::{d_ggx_pi, schlick_weight, v_smith};
 use super::shading::Spec;
 use super::spot_shadows::SpotShadows;
@@ -38,6 +39,8 @@ pub struct Lamp {
     pub index: u32,
     /// How strongly it lights the fog (`Light::volumetric`).
     pub volume: f32,
+    /// Its size and shape, if it has a size (`area`); the fog still sees a point.
+    pub area: Option<Area>,
 }
 
 /// Every light of `scene` that can light anything, where it is at `time`,
@@ -73,6 +76,7 @@ pub fn place(scene: &Scene, time: f32, lamps: &mut Vec<Lamp>) {
             shadow: None,
             index: index as u32,
             volume: l.volumetric,
+            area: Area::of(l, dir),
         });
     }
 }
@@ -98,9 +102,14 @@ pub fn cone([inner, outer]: [f32; 2]) -> (f32, f32) {
 /// How much of a light's brightness reaches `d2` (the distance squared)
 /// away: the windowed inverse square. 0 at and past the range.
 pub fn falloff(d2: f32, inv_range2: f32) -> f32 {
+    falloff_window(d2, inv_range2) / d2.max(1e-4)
+}
+
+/// The window alone: 1 at the light, fading to exactly 0 at the range.
+pub fn falloff_window(d2: f32, inv_range2: f32) -> f32 {
     let x = d2 * inv_range2;
     let w = (1.0 - x * x).clamp(0.0, 1.0);
-    w * w / d2.max(1e-4)
+    w * w
 }
 
 /// How much of a spot reaches a direction `cos` (the cosine from its aim).
@@ -115,6 +124,9 @@ pub fn spot(cos: f32, scale: f32, offset: f32) -> f32 {
 /// applies). `None` when it adds nothing (out of range, facing away,
 /// outside the cone or in its shadow), so the caller adds nothing.
 pub fn shine(lamp: &Lamp, world: Vec3, n: Vec3, v: Vec3, spec: &Spec, spots: &SpotShadows) -> Option<(Vec3, Vec3)> {
+    if let Some(area) = &lamp.area {
+        return super::area::shine((lamp, area), world, (n, v), spec, spots);
+    }
     let to = lamp.at - world;
     let d2 = to.dot(to);
     if d2 * lamp.inv_range2 >= 1.0 {

@@ -216,6 +216,7 @@
 //! - A shape is invisible: see the `mesh` module.
 
 pub(crate) mod aerial;
+pub(crate) mod area;
 #[cfg(test)]
 mod aerial_tests;
 pub(crate) mod ambient;
@@ -249,6 +250,7 @@ pub(crate) mod inspect;
 pub(crate) mod lanes;
 pub mod lens;
 pub(crate) mod lights;
+pub(crate) mod ltc;
 pub(crate) mod materials;
 pub mod meter;
 pub(crate) mod overlay;
@@ -266,6 +268,7 @@ pub(crate) mod shadow_wrap;
 pub(crate) mod sky;
 pub(crate) mod sky_view;
 pub(crate) mod spot_shadows;
+pub(crate) mod spot_soft;
 pub(crate) mod still;
 pub(crate) mod still_layer;
 pub(crate) mod still_plan;
