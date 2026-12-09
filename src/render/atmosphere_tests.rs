@@ -115,8 +115,8 @@ fn view_texels_read_back_where_they_were_built() {
     }
     let sun = dir(0.0, 30.0);
     let (w, h, _) = VIEW;
-    for j in [0, 10, 53, 54, 55, 80, 108] {
-        for i in [0, 1, 95, 191] {
+    for j in [0, 10, h / 2 - 1, h / 2, h / 2 + 1, h - 20, h - 1] {
+        for i in [0, 1, w / 2 - 1, w - 1] {
             let (u, v) = (i as f32 / (w - 1) as f32, j as f32 / (h - 1) as f32);
             let side = 1.0 - 2.0 * v;
             let e = side * side.abs() * std::f32::consts::FRAC_PI_2;

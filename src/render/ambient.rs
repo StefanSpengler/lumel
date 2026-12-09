@@ -161,7 +161,8 @@ impl SkyLight {
             Some(p) => p.ambient.clone(),
             None => {
                 self.builds.ambient += 1;
-                Arc::new(build_view(&a, &tables, sun_mu, AMBIENT_VIEW, threads))
+                // Tens of microseconds of work: starting threads would cost more (and far more on a busy machine).
+                Arc::new(build_view(&a, &tables, sun_mu, AMBIENT_VIEW, 1))
             }
         };
         let white = Vec3::ONE * (1.0 / AMBIENT_FILL);
