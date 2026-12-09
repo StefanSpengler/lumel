@@ -57,6 +57,17 @@ pub struct Quad {
 /// Every glyph of `items` that has pixels, in order, baking any glyph not
 /// yet in its atlas. Both renderers draw from this list.
 pub fn quads(glyphs: &mut Glyphs, items: &[TextDraw]) -> Vec<Quad> {
+    glyphs.start_draw();
+    let out = quads_once(glyphs, items);
+    // An atlas that filled up during this draw starts again empty and holds
+    // only this draw's glyphs (once: if they alone don't fit, the rest draw nothing).
+    if glyphs.empty_full() {
+        return quads_once(glyphs, items);
+    }
+    out
+}
+
+fn quads_once(glyphs: &mut Glyphs, items: &[TextDraw]) -> Vec<Quad> {
     let mut out = Vec::new();
     for (item, d) in items.iter().enumerate() {
         let atlas = glyphs.atlas(&d.layout.font, d.layout.px);

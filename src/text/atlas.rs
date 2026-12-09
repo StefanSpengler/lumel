@@ -40,6 +40,10 @@ pub struct Atlas {
     shelf_x: u32,
     shelf_y: u32,
     shelf_height: u32,
+    /// The last draw ([`Glyphs`]' count) that used it.
+    used: u64,
+    /// A glyph didn't fit since it was last emptied.
+    full: bool,
 }
 
 /// Space between glyphs in the atlas.
@@ -71,7 +75,14 @@ impl Atlas {
             shelf_x: 0,
             shelf_y: 0,
             shelf_height: 0,
+            used: 0,
+            full: false,
         }
+    }
+
+    /// Bytes its pixels hold.
+    pub fn bytes(&self) -> usize {
+        self.pixels.len()
     }
 
     /// Glyph `glyph` (or [`MISSING`]), baked the first time it is asked for.
@@ -116,7 +127,9 @@ impl Atlas {
         let shelf_height = if new_shelf { h + GAP } else { self.shelf_height.max(h + GAP) };
         let needed = shelf_y + shelf_height;
         if needed > MAX_HEIGHT {
-            // Full (only with many huge glyphs): this glyph draws nothing, on both renderers.
+            // Full: this glyph draws nothing for now, on both renderers; the
+            // draw then starts the atlas again with only its own glyphs (`text::quads`).
+            self.full = true;
             return Entry { left: bitmap.left, top: bitmap.top, ..Entry::default() };
         }
         if new_shelf {
@@ -170,18 +183,59 @@ fn missing_box(font: &Font, scale: f32) -> Outline {
 
 /// Every atlas in use, one per (font, pixel size). Keep one for as long as
 /// the fonts are in use: each glyph is baked once, the first time it is drawn.
+///
+/// Memory stays bounded however many texts, sizes and fonts come and go:
+/// at the start of each draw (`text::quads`, before any atlas index is
+/// handed out) the atlases least recently drawn are dropped while there are
+/// more than [`MOST_ATLASES`] or they hold more than [`MOST_TOTAL_BYTES`]
+/// (one the draw needs again is simply baked again); an atlas that reaches
+/// [`MAX_HEIGHT`] starts again empty with only the glyphs of the draw that
+/// filled it. One atlas holds at most 4096 x 16384 bytes.
 #[derive(Clone, Debug, Default)]
 pub struct Glyphs {
     pub atlases: Vec<Atlas>,
+    /// Draws started so far.
+    draws: u64,
 }
+
+/// Most atlases kept between draws.
+pub const MOST_ATLASES: usize = 64;
+/// Most bytes all atlases hold between draws (unless one alone holds more).
+pub const MOST_TOTAL_BYTES: usize = 64 << 20;
 
 impl Glyphs {
     /// The index of the atlas for `font` at `px` in [`Glyphs::atlases`], made if new.
     pub fn atlas(&mut self, font: &Font, px: f32) -> usize {
         let found = self.atlases.iter().position(|a| a.font.id() == font.id() && a.px.to_bits() == px.to_bits());
-        found.unwrap_or_else(|| {
+        let i = found.unwrap_or_else(|| {
             self.atlases.push(Atlas::new(font, px));
             self.atlases.len() - 1
-        })
+        });
+        self.atlases[i].used = self.draws;
+        i
+    }
+
+    /// Bytes all atlases hold.
+    pub fn bytes(&self) -> usize {
+        self.atlases.iter().map(Atlas::bytes).sum()
+    }
+
+    /// Starts a draw: drops the least recently drawn atlases past the caps.
+    pub(super) fn start_draw(&mut self) {
+        self.draws += 1;
+        while self.atlases.len() > MOST_ATLASES || (self.atlases.len() > 1 && self.bytes() > MOST_TOTAL_BYTES) {
+            let oldest = (0..self.atlases.len()).min_by_key(|&i| self.atlases[i].used).expect("not empty");
+            self.atlases.remove(oldest);
+        }
+    }
+
+    /// Empties every atlas this draw filled up; whether there was one.
+    pub(super) fn empty_full(&mut self) -> bool {
+        let mut any = false;
+        for a in self.atlases.iter_mut().filter(|a| a.full && a.used == self.draws) {
+            *a = Atlas { used: self.draws, ..Atlas::new(&a.font, a.px) };
+            any = true;
+        }
+        any
     }
 }

@@ -157,6 +157,33 @@ fn a_full_atlas_stops_at_the_cards_limit_and_skips_the_glyph() {
     assert_eq!(glyphs.atlases[huge].entry(1).width, 0);
 }
 
+#[test]
+fn atlas_memory_stays_bounded_however_many_sizes_come_and_go() {
+    // Text at 500 different sizes (an animated size, say): the atlases kept
+    // never pass the caps, and a size drawn every frame is never dropped.
+    let f = font();
+    let mut glyphs = Glyphs::default();
+    let steady = layout(&f, 24.0, "AVxo", None, Align::Left);
+    let mut most = (0, 0);
+    for i in 0..500 {
+        let px = 8.0 + i as f32 * 0.75;
+        let moving = layout(&f, px, "AVxo-\u{263A}", None, Align::Left);
+        let q = quads(&mut glyphs, &[TextDraw::new(&steady, 0, 0, 0xffffff), TextDraw::new(&moving, 0, 40, 0xffffff)]);
+        assert!(q.len() >= 8, "both texts draw: {}", q.len());
+        most = (most.0.max(glyphs.atlases.len()), most.1.max(glyphs.bytes()));
+    }
+    assert!(most.0 <= atlas::MOST_ATLASES + 1, "{} atlases at most", most.0);
+    assert!(most.1 <= atlas::MOST_TOTAL_BYTES + (4096 << 14), "{} bytes at most", most.1);
+    let a = glyphs.atlas(&f, 24.0);
+    assert!(glyphs.atlases[a].get(1).is_some(), "the steady size kept its glyphs");
+    // An atlas a draw fills up starts again with only that draw's glyphs.
+    let huge = layout(&f, 5800.0, "AVxo\u{263A}", None, Align::Left);
+    let q = quads(&mut glyphs, &[TextDraw::new(&huge, 0, 0, 0xffffff)]);
+    assert_eq!(q.len(), 4, "four fit, the box doesn't (a_full_atlas_stops_at_the_cards_limit...)");
+    let q = quads(&mut glyphs, &[TextDraw::new(&layout(&f, 5800.0, "\u{263A}", None, Align::Left), 0, 0, 0)]);
+    assert_eq!(q.len(), 1, "a full atlas made room for the next draw's glyph");
+}
+
 fn picture(w: usize, h: usize, color: u32) -> Vec<u32> {
     vec![color; w * h]
 }

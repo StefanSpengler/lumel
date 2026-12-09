@@ -169,6 +169,9 @@ impl GpuText {
     /// Uploads every atlas `quads` use that is new or has grown; returns,
     /// per atlas of `glyphs`, its place in `self.atlases` (None if not drawn now).
     fn sync_atlases(&mut self, device: &Device, glyphs: &Glyphs, quads: &[Quad]) -> Result<Vec<Option<usize>>, String> {
+        // Atlases `glyphs` dropped (past its caps) release their textures here.
+        let kept = |font: u64, px: u32| glyphs.atlases.iter().any(|a| (a.font.id(), a.px.to_bits()) == (font, px));
+        self.atlases.retain(|u| kept(u.font, u.px));
         let mut places = Vec::with_capacity(glyphs.atlases.len());
         for (i, a) in glyphs.atlases.iter().enumerate() {
             if !quads.iter().any(|q| q.atlas == i) {
