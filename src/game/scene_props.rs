@@ -160,6 +160,16 @@ pub fn default_value(p: SceneValue) -> Value {
         SceneValue::SunDiscBrightness => n(sky.disc_brightness),
         SceneValue::SkyBrightness => n(sky.brightness),
         SceneValue::AerialScale => n(sky.aerial_scale),
+        SceneValue::Ao => Value::Switch(env.ao.on),
+        SceneValue::AoIntensity => n(env.ao.intensity),
+        SceneValue::AoRadius => n(env.ao.radius),
+        SceneValue::AoThickness => n(env.ao.thickness),
+        SceneValue::AoSamples => Value::numbers(&[env.ao.slices as f32, env.ao.steps as f32]),
+        SceneValue::ContactShadows => Value::Switch(env.contact.on),
+        SceneValue::ContactShadowIntensity => n(env.contact.intensity),
+        SceneValue::ContactShadowLength => n(env.contact.length),
+        SceneValue::ContactShadowThickness => n(env.contact.thickness),
+        SceneValue::ContactShadowSteps => n(env.contact.steps as f32),
     }
 }
 
@@ -255,6 +265,19 @@ impl SceneProps {
             DepthPrepass => env.depth_prepass = self.on(DepthPrepass),
             SunShadowRays => env.sun_shadow_rays = self.on(SunShadowRays),
             OcclusionCulling => env.occlusion_culling = self.on(OcclusionCulling),
+            Ao => env.ao.on = self.on(p),
+            AoIntensity => env.ao.intensity = self.number(p),
+            AoRadius => env.ao.radius = self.number(p),
+            AoThickness => env.ao.thickness = self.number(p),
+            AoSamples => {
+                let [slices, steps, ..] = self.four(p);
+                (env.ao.slices, env.ao.steps) = (slices.round() as u32, steps.round() as u32);
+            }
+            ContactShadows => env.contact.on = self.on(p),
+            ContactShadowIntensity => env.contact.intensity = self.number(p),
+            ContactShadowLength => env.contact.length = self.number(p),
+            ContactShadowThickness => env.contact.thickness = self.number(p),
+            ContactShadowSteps => env.contact.steps = self.number(p).round() as u32,
             // The cameras and the mouse read them; nothing drawn changes.
             NoiseScale | MouseSensitivity | MouseInvertX | MouseInvertY => {}
             PlayerColor => self.player_color = self.vec(p),

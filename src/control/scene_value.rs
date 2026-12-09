@@ -3,7 +3,8 @@
 //! finely its shadows reach (and, per zone, the opt-in trades of detail for
 //! speed: map size, smallest caster, refresh steps), the light from the surroundings (ambient), the
 //! sky's colors, the fog, how the player moves and looks (`player-*`,
-//! their rows in `player_value.rs`) and the physical sky (`sky_value.rs`). This is the one
+//! their rows in `player_value.rs`), the physical sky (`sky_value.rs`) and
+//! ambient occlusion and contact shadows (`ao_value.rs`). This is the one
 //! list of them: a scene file's top-level lines (`sun-color 1 0.9 0.8`),
 //! `set scene` and `add scene` commands and their blends, scene tracks'
 //! keys, scripts' `get_scene` and `set_scene`, `inspect`, `expect scene`,
@@ -110,6 +111,16 @@ pub enum SceneValue {
     SunDiscBrightness,
     SkyBrightness,
     AerialScale,
+    Ao,
+    AoIntensity,
+    AoRadius,
+    AoThickness,
+    AoSamples,
+    ContactShadows,
+    ContactShadowIntensity,
+    ContactShadowLength,
+    ContactShadowThickness,
+    ContactShadowSteps,
 }
 
 /// What a property takes and means.
@@ -329,7 +340,7 @@ const INFO: [Info; 28] = [
 ];
 
 impl SceneValue {
-    pub const ALL: [SceneValue; 81] = [
+    pub const ALL: [SceneValue; 91] = [
         SceneValue::Sun,
         SceneValue::SunAngle,
         SceneValue::SunColor,
@@ -411,6 +422,16 @@ impl SceneValue {
         SceneValue::SunDiscBrightness,
         SceneValue::SkyBrightness,
         SceneValue::AerialScale,
+        SceneValue::Ao,
+        SceneValue::AoIntensity,
+        SceneValue::AoRadius,
+        SceneValue::AoThickness,
+        SceneValue::AoSamples,
+        SceneValue::ContactShadows,
+        SceneValue::ContactShadowIntensity,
+        SceneValue::ContactShadowLength,
+        SceneValue::ContactShadowThickness,
+        SceneValue::ContactShadowSteps,
     ];
 
     fn info(self) -> &'static Info {
@@ -418,11 +439,14 @@ impl SceneValue {
         let player = &super::player_value::ROWS;
         let options = &super::options_value::ROWS;
         let sky = &super::sky_value::ROWS;
+        let ao = &super::ao_value::ROWS;
         let after_player = i.saturating_sub(INFO.len() + player.len());
+        let after_options = after_player.saturating_sub(options.len());
         INFO.get(i)
             .or_else(|| player.get(i - INFO.len()))
             .or_else(|| options.get(after_player))
-            .unwrap_or_else(|| &sky[after_player - options.len()])
+            .or_else(|| sky.get(after_options))
+            .unwrap_or_else(|| &ao[after_options - sky.len()])
     }
 
     /// The move a `key-*` property names the button of (`key-jump`: [`Key::Space`]).

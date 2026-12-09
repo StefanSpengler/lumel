@@ -8,7 +8,8 @@
 //! (Material, Pattern: Plain, Checker, `Texture(TextureUse: index, tile)`,
 //! Missing; Checker), `environment.rs` (sun, sky, fog, how far the sun's
 //! shadows reach: `shadow_distance` and its zones), `atmosphere.rs` (the
-//! physical sky's air: planet, Rayleigh, Mie, ozone, the sun's disc), `light.rs` (Light: point lights and
+//! physical sky's air: planet, Rayleigh, Mie, ozone, the sun's disc), `ao.rs` (ambient
+//! occlusion and contact shadows from the screen's depth), `light.rs` (Light: point lights and
 //! spotlights, placed in the world or on a drawn object; the caps),
 //! `model.rs` (models with parts: a carrier mesh, a drawn object per part
 //! after it that follows it, `dressed` materials), `rigged.rs` (models that
@@ -35,6 +36,7 @@
 //!    the size in `layouts_match_the_hlsl_constant_buffers`. `tests/gpu.rs`
 //!    must still pass.
 
+mod ao;
 mod atmosphere;
 mod environment;
 mod light;
@@ -43,6 +45,7 @@ mod material;
 mod model;
 mod rigged;
 
+pub use ao::{Ao, Contact};
 pub use atmosphere::Atmosphere;
 pub use environment::{Environment, AMBIENT_FILL, SUN_BRIGHTNESS, SUN_COLOR};
 pub use light::{Light, LightKind, MAX_CLUSTER_LIGHTS, MAX_SHADOWED_SPOTS, MAX_SHADOW_CONE, MAX_VIEW_LIGHTS};

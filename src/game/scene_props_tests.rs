@@ -257,3 +257,26 @@ fn the_physical_sky_is_scene_lines_and_set_scene_and_the_air_dims_the_sun() {
     let b = number(&game, SceneValue::SkyBrightness);
     assert!(b > 1.5 && b < 3.0, "{b}");
 }
+
+#[test]
+fn ambient_occlusion_and_contact_shadows_are_scene_lines_and_set_scene() {
+    let mut game = world(
+        "ao on\nao-intensity 1.5\nao-radius 2\nao-thickness 0.3\nao-samples 3 6\ncontact-shadows on\n\
+         contact-shadow-length 0.8\ncontact-shadow-thickness 0.1\ncontact-shadow-intensity 0.7\ncontact-shadow-steps 16\n",
+    );
+    let (ao, c) = (game.scene().env.ao, game.scene().env.contact);
+    assert!(ao.on && ao.drawn() && (ao.intensity, ao.radius, ao.thickness) == (1.5, 2.0, 0.3));
+    assert_eq!((ao.slices, ao.steps), (3, 6));
+    assert!(c.on && (c.length, c.thickness, c.intensity, c.steps) == (0.8, 0.1, 0.7, 16));
+    // Off, or intensity 0: not drawn.
+    run(&mut game, "set scene ao-intensity 0");
+    run(&mut game, "set scene contact-shadows off");
+    steps(&mut game, 1);
+    assert!(!game.scene().env.ao.drawn() && !game.scene().env.contact.drawn());
+    // A blend moves them like any number; a world without the lines has them off.
+    run(&mut game, "set scene ao-radius 4 1");
+    steps(&mut game, 30);
+    let r = number(&game, SceneValue::AoRadius);
+    assert!(r > 2.0 && r < 4.0, "{r}");
+    assert!(!world("").scene().env.ao.on && !world("").scene().env.contact.on);
+}
