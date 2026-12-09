@@ -268,3 +268,62 @@ fn bad_settings_and_huge_maps_say_why() {
     let huge = Aabb::new(Vec3::ZERO, Vec3::splat(5000.0));
     assert!(WalkMap::build(Settings::default(), huge, &Boxes::floor()).unwrap_err().contains("bigger cell"));
 }
+
+/// Straightening by walking every line, as it was before the quick look at flat columns.
+fn straightened_by_walking(map: &WalkMap, path: &[u32], avoid: &dyn Fn(u32) -> bool) -> Vec<Vec3> {
+    let Some((&first, rest)) = path.split_first() else { return Vec::new() };
+    let mut points = vec![map.point(first)];
+    let (mut anchor, mut most) = (first, map.cell(first).cost);
+    for (i, &n) in rest.iter().enumerate() {
+        let Some(&next) = rest.get(i + 1) else { break };
+        let dearest = most.max(map.cell(n).cost).max(map.cell(next).cost);
+        if map.sees(anchor, next, dearest, avoid) {
+            most = dearest;
+            continue;
+        }
+        points.push(map.point(n));
+        (anchor, most) = (n, map.cell(n).cost.max(map.cell(next).cost));
+    }
+    if let Some(&last) = rest.last() {
+        points.push(map.point(last));
+    }
+    points
+}
+
+#[test]
+fn straightening_with_flat_columns_known_gives_the_same_points_as_walking_every_line() {
+    // Walls with gaps, a step up and a ramp of steps (other heights), a
+    // table with floor under and on it, a dear floor and an avoided one.
+    let mut boxes = wall_with_gap(-1.0, 1.0)
+        .with(Vec3::new(3.0, 0.0, -6.0), Vec3::new(6.0, 0.2, -3.0))
+        .with(Vec3::new(-8.0, 0.0, 2.0), Vec3::new(-6.0, 0.1, 8.0))
+        .with(Vec3::new(-6.0, 0.0, 2.0), Vec3::new(-4.0, 0.2, 8.0))
+        .with(Vec3::new(4.0, 2.4, 3.0), Vec3::new(8.0, 2.6, 7.0))
+        .with(Vec3::new(-9.0, 0.0, -9.0), Vec3::new(-5.0, 0.05, -5.0))
+        .with(Vec3::new(1.0, 0.0, 6.0), Vec3::new(3.0, 0.05, 9.0))
+        .with(Vec3::new(-4.0, 0.0, -2.0), Vec3::new(-2.6, 3.0, -0.6));
+    boxes.costs = vec![(6, Some(4))];
+    let map = boxes.map();
+    let avoids: [&dyn Fn(u32) -> bool; 2] = [NONE, &|slot| slot == 7];
+    let mut seed = 3u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32 * 19.0 - 9.5
+    };
+    let (mut room, mut quick, mut asked) = (Vec::new(), 0, 0);
+    let mut map = map;
+    for k in 0..400 {
+        let (from, to) = (Vec3::new(next(), 0.0, next()), Vec3::new(next(), 0.3, next()));
+        let avoid = avoids[k % 2];
+        let (Some(a), Some(b)) = (map.closest(from), map.closest(to)) else { continue };
+        let (path, _, _) = map.search(a, b, avoid);
+        asked += 1;
+        assert_eq!(
+            map.straighten(&path, avoid, &mut room),
+            straightened_by_walking(&map, &path, avoid),
+            "{from:?} to {to:?}"
+        );
+        quick += usize::from(room.iter().any(|&m| m >= 2));
+    }
+    assert!(asked > 300 && quick > 200, "{asked} asked, {quick} looked at flat columns");
+}

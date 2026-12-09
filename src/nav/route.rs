@@ -26,6 +26,8 @@ pub(super) struct Scratch {
     notes: Vec<Vec<Note>>,
     /// Whether the last search left out a cell its avoid named.
     avoided: bool,
+    /// Straightening's notes on columns (`smooth.rs`).
+    flat: Vec<u8>,
 }
 
 /// A route: its points (the first where the walker starts, the last where it
@@ -237,7 +239,9 @@ impl WalkMap {
             (None, None) => (vec![start], false, 1),
         };
         let reached = reached && goal.is_some();
-        let points = self.straighten(&path, avoid);
+        let mut room = std::mem::take(&mut self.scratch.flat);
+        let points = self.straighten(&path, avoid, &mut room);
+        self.scratch.flat = room;
         Route { points, reached, looked }
     }
 
