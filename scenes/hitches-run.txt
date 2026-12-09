@@ -1,0 +1,28 @@
+# The moments of hitches.scene, half a second apart, so each one's frame
+# stands alone in `lumel play scenes/hitches-run.txt --gpu --times T.txt`:
+# shadows come on (they start off), 1,000 crates in one step, new text, a
+# panel opening, a sound starting, a restart from the file.
+scene hitches.scene
+shadows off
+wait 30
+press F
+wait 30
+emit burst
+wait 1
+expect object crate #1000 at 16 0.2 -20
+wait 29
+emit words
+wait 1
+expect text hud/words "Quartz glyphs vex, jumbling 0123456789 %&@ ~ !?"
+wait 29
+set value closed 0
+wait 1
+expect visible panel
+wait 29
+spawn bell at 0 1 0
+wait 1
+expect sound chime within 2
+wait 29
+emit again
+wait 30
+expect no-errors

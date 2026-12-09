@@ -1,0 +1,38 @@
+# One-frame spikes, each in its own moment of hitches-run.txt, so the frame
+# budget (tests/frame_budget.rs) times the frame each one lands in: 1,000
+# objects spawned in one step, shadows coming on, new text, a panel
+# opening, a sound starting, a restart from the file.
+lumel scene 1
+start 0 6 18 0 -18
+ui hitches.ui
+script scripts/hitches.script
+sound chime sounds/chime.wav
+value words ""
+value closed 1
+
+object floor
+  shape box
+  at 0 -0.5 -10
+  size 60 1 60
+  color 0.5 0.5 0.48
+
+object pillar
+  shape box
+  at 4 2 -4
+  size 1 4 1
+  color 0.6 0.55 0.5
+
+# Copied a thousand times by the script's burst.
+object crate
+  shape box
+  size 0.4
+  color 0.55 0.35 0.15
+  template
+
+# Plays the chime from where it is made, while it lives.
+object bell
+  shape ball 8 16
+  size 0.3
+  color 0.9 0.8 0.2
+  emitter chime
+  template
