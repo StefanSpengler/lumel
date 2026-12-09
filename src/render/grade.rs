@@ -137,7 +137,10 @@ impl Grade {
             for i in 0..3 {
                 let shadows = 0.5 + (g(self.split_shadows, i) - 0.5) * (1.0 - t);
                 let highlights = 0.5 + (g(self.split_highlights, i) - 0.5) * t;
-                p[i] = soft_light(soft_light(p[i], shadows), highlights);
+                // Soft light holds 1 at 1 but turns back down above it: tone
+                // the part up to 1 and carry the rest through as it is.
+                let (low, over) = (p[i].min(1.0), (p[i] - 1.0).max(0.0));
+                p[i] = soft_light(soft_light(low, shadows), highlights) + over;
             }
             c = p.map(|v| v.max(0.0).powf(2.2));
         }
@@ -316,6 +319,23 @@ mod tests {
         // Split toning warms the highlights.
         let warm = g(Grade { split_highlights: [0.8, 0.5, 0.3], ..Grade::default() }, [0.7; 3]);
         assert!(warm[0] > 0.7 && warm[2] < 0.7, "{warm:?}");
+    }
+
+    #[test]
+    fn split_toning_never_darkens_or_flips_bright_light() {
+        let warm = Grade { split_highlights: [0.8, 0.5, 0.3], ..Grade::default() };
+        let mut last = [0.0; 3];
+        for k in 0..400 {
+            let v = k as f64 * 0.05;
+            let c = warm.apply([v; 3]);
+            for i in 0..3 {
+                assert!(c[i] >= last[i] - 1e-12, "channel {i} fell at {v}: {c:?} after {last:?}");
+            }
+            if v > 1.0 {
+                assert!(c[0] >= c[2], "warm highlights went cold at {v}: {c:?}");
+            }
+            last = c;
+        }
     }
 
     #[test]
