@@ -11,10 +11,13 @@ const MAX_MATCH: usize = 258;
 const HASH_BITS: u32 = 15;
 /// Earlier positions tried per match; more compresses a little better, slower.
 const MAX_CHAIN: usize = 32;
-const NONE: usize = usize::MAX;
+/// No earlier position. Positions are kept as u32 (half the memory, so the
+/// chains stay in cache); a PNG's data is far below 4 GB.
+const NONE: u32 = u32::MAX;
 
 /// Compresses `data` into one raw deflate block.
 pub fn deflate(data: &[u8]) -> Vec<u8> {
+    assert!(data.len() < NONE as usize, "deflate takes less than 4 GB");
     let mut out = BitWriter::default();
     out.write(1, 1); // the last block
     out.write(1, 2); // fixed Huffman codes
@@ -42,9 +45,9 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
 /// Earlier positions, chained by the hash of the 3 bytes starting there.
 struct Seen {
     /// The latest position for each hash.
-    head: Vec<usize>,
+    head: Vec<u32>,
     /// For a position (modulo the window), the position before it with the same hash.
-    prev: Vec<usize>,
+    prev: Vec<u32>,
 }
 
 impl Seen {
@@ -52,7 +55,7 @@ impl Seen {
         if i + MIN_MATCH <= data.len() {
             let h = hash(&data[i..]);
             self.prev[i % WINDOW] = self.head[h];
-            self.head[h] = i;
+            self.head[h] = i as u32;
         }
     }
 
@@ -62,24 +65,46 @@ impl Seen {
             return (0, 0);
         }
         let limit = MAX_MATCH.min(data.len() - i);
+        let here = &data[i..i + limit];
         let (mut best, mut best_distance) = (0, 0);
-        let mut candidate = self.head[hash(&data[i..])];
+        let mut next = self.head[hash(here)];
         for _ in 0..MAX_CHAIN {
             // Only positions inside the window; their `prev` entries are still theirs.
-            if candidate == NONE || i - candidate > WINDOW {
+            let candidate = next as usize;
+            if next == NONE || i - candidate > WINDOW {
                 break;
             }
-            let length = data[candidate..].iter().zip(&data[i..i + limit]).take_while(|(a, b)| a == b).count();
-            if length > best {
-                (best, best_distance) = (length, i - candidate);
-                if length == limit {
-                    break;
+            // A longer run must also match at `best` (`candidate < i`, so
+            // `there` is longer than `here`): most candidates stop at that one byte.
+            let there = &data[candidate..];
+            if there[best] == here[best] {
+                let length = common(there, here);
+                if length > best {
+                    (best, best_distance) = (length, i - candidate);
+                    if length == limit {
+                        break;
+                    }
                 }
             }
-            candidate = self.prev[candidate % WINDOW];
+            next = self.prev[candidate % WINDOW];
         }
         (best, best_distance)
     }
+}
+
+/// How many bytes `there` and `here` share from their starts (at most
+/// `here.len()`; `there` is at least as long), eight at a time.
+fn common(there: &[u8], here: &[u8]) -> usize {
+    let mut n = 0;
+    while n + 8 <= here.len() {
+        let word = |s: &[u8]| u64::from_le_bytes(s[n..n + 8].try_into().expect("eight bytes"));
+        let differ = word(there) ^ word(here);
+        if differ != 0 {
+            return n + (differ.trailing_zeros() / 8) as usize;
+        }
+        n += 8;
+    }
+    n + there[n..].iter().zip(&here[n..]).take_while(|(a, b)| a == b).count()
 }
 
 fn hash(bytes: &[u8]) -> usize {
@@ -123,13 +148,14 @@ impl BitWriter {
     }
 
     fn length(&mut self, length: usize) {
-        let i = LENGTH_BASE.iter().rposition(|&base| base as usize <= length).expect("length of at least 3");
+        // The last code whose shortest length fits (the table is sorted).
+        let i = LENGTH_BASE.partition_point(|&base| base as usize <= length) - 1;
         self.symbol(257 + i as u16);
         self.write((length - LENGTH_BASE[i] as usize) as u32, LENGTH_EXTRA[i] as u32);
     }
 
     fn distance(&mut self, distance: usize) {
-        let i = DIST_BASE.iter().rposition(|&base| base as usize <= distance).expect("distance of at least 1");
+        let i = DIST_BASE.partition_point(|&base| base as usize <= distance) - 1;
         self.code(i as u32, 5);
         self.write((distance - DIST_BASE[i] as usize) as u32, DIST_EXTRA[i] as u32);
     }

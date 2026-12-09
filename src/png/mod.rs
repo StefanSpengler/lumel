@@ -48,7 +48,10 @@ pub struct Image {
 
 /// Saves `0x00RRGGBB` pixels (row by row from the top) as a PNG file.
 pub fn save(path: &str, width: usize, height: usize, pixels: &[u32]) -> Result<(), String> {
-    let rgb: Vec<u8> = pixels.iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8]).collect();
+    let mut rgb = Vec::with_capacity(pixels.len() * 3);
+    for &p in pixels {
+        rgb.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+    }
     std::fs::write(path, encode_rgb(width as u32, height as u32, &rgb)).map_err(|e| format!("can't write {path}: {e}"))
 }
 
