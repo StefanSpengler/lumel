@@ -179,6 +179,28 @@ mod gpu {
     }
 
     #[test]
+    fn the_card_lets_go_of_atlases_the_glyph_cache_dropped() {
+        // 100 text sizes, each drawn once: the card holds no more atlases
+        // than the cache keeps, and the last draw still matches the CPU.
+        let font = Font::load(FONT).unwrap();
+        let mut glyphs = Glyphs::default();
+        let mut gpu = open(false);
+        for i in 0..100 {
+            let l = text::layout(&font, 14.0 + i as f32 * 0.25, "Score 42", None, Align::Left);
+            let item = [TextDraw::new(&l, 5, 5, 0xffffff)];
+            gpu.show_pixels(&backdrop(), W, H).unwrap();
+            gpu.draw_text(&mut glyphs, &item).unwrap();
+            assert!(gpu.text_atlases() <= glyphs.atlases.len(), "{i}: {} on the card", gpu.text_atlases());
+            if i == 99 {
+                let mut cpu = backdrop();
+                text::draw(&mut cpu, W, H, &mut glyphs.clone(), &item);
+                assert_eq!(compare(&cpu, &gpu.pixels().unwrap(), W, 0).different, 0);
+            }
+        }
+        assert!(glyphs.atlases.len() <= text::MOST_ATLASES + 1, "{}", glyphs.atlases.len());
+    }
+
+    #[test]
     fn an_atlas_that_grew_is_uploaded_again() {
         let font = Font::load(FONT).unwrap();
         let mut glyphs = Glyphs::default();

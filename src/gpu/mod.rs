@@ -674,6 +674,11 @@ impl GpuRenderer {
         text.draw(&self.device, &self.ctx, (output.texture(), output.view()), size, states, glyphs, items)
     }
 
+    /// How many glyph atlases the card holds (no more than the `Glyphs` drawn last keeps).
+    pub fn text_atlases(&self) -> usize {
+        self.text.as_ref().map_or(0, text::GpuText::atlases)
+    }
+
     /// Waits until the window can take another frame (at most 100 ms), so the
     /// next frame starts, and reads input, as late as possible: one frame of
     /// lag, not three. Returns at once for a headless renderer.

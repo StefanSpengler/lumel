@@ -45,6 +45,11 @@ pub struct GpuText {
 }
 
 impl GpuText {
+    /// How many atlas textures it holds.
+    pub fn atlases(&self) -> usize {
+        self.atlases.len()
+    }
+
     pub fn new(device: &Device) -> Result<Self, String> {
         let elements = [
             element(b"POSITION\0", 0, FORMAT_R32G32_FLOAT, 0, 0),

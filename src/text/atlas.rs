@@ -198,10 +198,11 @@ pub struct Glyphs {
     draws: u64,
 }
 
-/// Most atlases kept between draws.
-pub const MOST_ATLASES: usize = 64;
+/// Most atlases kept between draws (a game's fonts times its text sizes
+/// rarely pass a dozen; an animated size makes a new one each frame).
+pub const MOST_ATLASES: usize = 32;
 /// Most bytes all atlases hold between draws (unless one alone holds more).
-pub const MOST_TOTAL_BYTES: usize = 64 << 20;
+pub const MOST_TOTAL_BYTES: usize = 32 << 20;
 
 impl Glyphs {
     /// The index of the atlas for `font` at `px` in [`Glyphs::atlases`], made if new.

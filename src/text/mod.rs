@@ -70,7 +70,7 @@ mod atlas;
 mod draw;
 pub mod shape;
 
-pub use atlas::{Atlas, Entry, Glyphs};
+pub use atlas::{Atlas, Entry, Glyphs, MOST_ATLASES, MOST_TOTAL_BYTES};
 pub(crate) use draw::clip;
 pub use draw::{draw, quads, Quad, TextDraw};
 pub use shape::MISSING;
