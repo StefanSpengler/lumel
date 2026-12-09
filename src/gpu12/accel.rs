@@ -6,12 +6,15 @@
 //! `REBUILD_EVERY`th pose of a mesh builds it whole again in the same buffer,
 //! so the tree's quality, which a refit only keeps from the pose it was
 //! built in, comes back (the count is of poses, never of time, and staggered
-//! by mesh index). Refits and builds share one batch and one barrier.
-//! Measured on scenes/anim-crowd.scene at 1080p: traced-shadow pass 11 ms to
-//! 0.46 ms. And one top-level structure (TLAS) over the scene's objects,
-//! built again every frame from the instance list (or refit, when only
-//! placements moved), each instance's ID the object's index, so a hit reads
-//! its row of the material table (t40) directly.
+//! by mesh index). Refits and builds share one batch, a barrier before it
+//! (an earlier frame may still trace what is updated in place) and one after.
+//! Measured on scenes/anim-crowd.scene at 1080p: a frame went from about 155
+//! ms to 10 ms, the shadow pass from 11 ms to 0.46 ms.
+//!
+//! One top-level structure (TLAS) covers the scene's objects, built again
+//! every frame from the instance list (or refit, when only placements
+//! moved), each instance's ID the object's index, so a hit reads its row of
+//! the material table (t40) directly.
 //!
 //! Memory: build scratch is one pooled buffer, grown by doubling, shared by
 //! a batch of builds at separate 256-byte-aligned offsets; the TLAS buffer
@@ -119,9 +122,16 @@ pub struct Accel {
     /// The last top-level build's instance count, for a refit.
     built: Option<usize>,
     refit_last: bool,
+    /// Posed meshes' structures refit in place, and built whole again in place, so far.
+    posed: (u64, u64),
 }
 
 impl Accel {
+    /// How many posed structures were refit and how many rebuilt in place so far.
+    pub fn posed_builds(&self) -> (u64, u64) {
+        self.posed
+    }
+
     pub fn new(device: &Device) -> Result<Accel, String> {
         let device5 = device.com.query(&IID_DEVICE5)?;
         let timer = (
@@ -139,6 +149,7 @@ impl Accel {
             instances: Vec::new(),
             built: None,
             refit_last: false,
+            posed: (0, 0),
         })
     }
 
@@ -229,6 +240,11 @@ impl D3d12Renderer {
         let result = accel.bottom(&self.device, (&mut self.frames, &self.meshes), scene);
         self.accel = Some(accel);
         result.map(|_| ())
+    }
+
+    /// Posed structures refit and rebuilt in place so far (`None` before any structure).
+    pub fn posed_builds(&self) -> Option<(u64, u64)> {
+        self.accel.as_ref().map(Accel::posed_builds)
     }
 
     /// Whether the last frame's top level was refit rather than built (`None` before one).
@@ -344,6 +360,13 @@ impl Accel {
         let scratch = self.scratch.at_least(device, frames, scratch_need.max(1), STATE_UNORDERED_ACCESS)?;
         let sizes = self.sizes.at_least(device, frames, (builds.len() as u64 * 8).max(8), STATE_UNORDERED_ACCESS)?;
         frames.list.end_query(&self.timer.0, QUERY_TIMESTAMP, 0);
+        if modes.iter().any(|m| *m != Mode::Fresh) {
+            // An earlier frame's list may still trace a structure about to be updated in place,
+            // and still use the shared scratch: nothing orders them without this.
+            frames.list.barriers(&[uav_barrier()]);
+        }
+        self.posed.0 += modes.iter().filter(|m| **m == Mode::Update).count() as u64;
+        self.posed.1 += modes.iter().filter(|m| **m == Mode::Rebuild).count() as u64;
         let mut offset = 0;
         let mut fresh: Vec<(usize, Resource, bool, u64)> = Vec::with_capacity(builds.len());
         for (k, (i, geometry, pre, still)) in builds.iter().enumerate() {
