@@ -401,8 +401,15 @@ pub fn scene_props_json(game: &Game) -> Option<String> {
 /// running tweens.
 pub fn rules_json(game: &Game, time: f32) -> String {
     use lumel::control::command::ObjectValue;
-    let physics =
-        [ObjectValue::Velocity, ObjectValue::Mass, ObjectValue::Bounce, ObjectValue::Friction, ObjectValue::Asleep];
+    let physics = [
+        ObjectValue::Velocity,
+        ObjectValue::Mass,
+        ObjectValue::Bounce,
+        ObjectValue::Friction,
+        ObjectValue::Asleep,
+        ObjectValue::MaxSpeed,
+        ObjectValue::PushOutSpeed,
+    ];
     let objects = game.things().filter(|(_, t)| !t.template).map(|(id, t)| {
         let mut line = JsonLine::start();
         // Physics values only for objects with physics lines (the rest feel the defaults).

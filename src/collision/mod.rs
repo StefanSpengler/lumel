@@ -44,7 +44,8 @@
 //! `cast.rs` (moving balls and boxes against shapes and triangles, still
 //! overlaps, the nearest point of a triangle): what `game::queries` asks;
 //! `cast_tests.rs` (its awkward cases: flat shapes, faces of no area),
-//! `cast_random_tests.rs` (3,000 random casts against stepping along).
+//! `cast_random_tests.rs` (3,000 random casts against stepping along),
+//! `filter.rs` (Filter: which pairs collide, by layers and masks).
 //! Query speed per
 //! broadphase: `cargo test --release --test collision_speed -- --ignored --nocapture`.
 
@@ -58,6 +59,7 @@ mod cast_random_tests;
 mod cast_tests;
 mod cells;
 mod distance;
+mod filter;
 mod grid;
 mod push;
 pub mod ray;
@@ -72,6 +74,7 @@ mod walk_tests;
 pub use body::{Body, Ground, NoGround, Stepped};
 pub use bvh::Bvh;
 pub use carry::{carry, Carry};
+pub use filter::Filter;
 pub use grid::Grid;
 pub use push::{push_out, Squeezed};
 pub use slide::{first_hit, footing, ground, slide, step_up, Near, Pass, Settings, Touched, ITERATIONS};

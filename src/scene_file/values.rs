@@ -258,6 +258,10 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
             Property::Mover { to, seconds: positive(s, "a mover's time", MAX_SECONDS)?, waiting }
         }
         "see-through" => alone(Property::SeeThrough)?,
+        "layer" if args.iter().any(|a| a.eq_ignore_ascii_case("all") || a.eq_ignore_ascii_case("none")) => {
+            let what = "all and none are mask words, not layer names";
+            return Err(bad("syntax", what, "write layer NAME... (default is the layer of objects without one)"));
+        }
         "layer" if !args.is_empty() => Property::Layer(args.iter().map(|s| s.to_string()).collect()),
         "layer" => return Err(wrong(keyword)),
         "tag" if !args.is_empty() => {
@@ -300,6 +304,11 @@ pub(super) fn property(keyword: &str, args: &[&str]) -> Result<Property, Bad> {
         k if crate::control::command::ObjectValue::from_name(k).is_some_and(|p| p.is_material()) => {
             let prop = crate::control::command::ObjectValue::from_name(k).expect("a material property");
             Property::Look { prop, value: prop.read(args)? }
+        }
+        // `collides-with`, `touched-by`, `touch-reach`, `max-speed`, `push-out-speed`.
+        k if super::COLLIDE_LINES.iter().any(|p| p.name() == k) => {
+            let prop = crate::control::command::ObjectValue::from_name(k).expect("a contact property");
+            Property::Collide { prop, value: prop.read(args)? }
         }
         "opacity" | "shadow-opacity" | "order" => {
             let prop = crate::control::command::ObjectValue::from_name(keyword).expect("a look property");

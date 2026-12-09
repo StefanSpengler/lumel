@@ -45,7 +45,8 @@ impl Game {
         let light = self.light_of(id.index);
         let particles = self.particles_of(id.index);
         let walker = self.walk_now(id.index);
-        let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles, walker };
+        let layers = &self.scene.layers;
+        let now = Now { time, parent, body, tags: &self.tags, slot: id.index, light, particles, walker, layers };
         let walking = [ObjectValue::Walk, ObjectValue::Grounded, ObjectValue::Ground, ObjectValue::Blocked];
         (row(prop).get)(t, &now).ok_or_else(|| match row(prop).set {
             _ if prop.is_particle() => {
@@ -106,6 +107,10 @@ impl Game {
         if let (ObjectValue::Tags, Value::Name(words)) = (prop, &value) {
             return self.set_tags(id, words);
         }
+        // So do layers (`layers.rs`).
+        if let (true, Value::Name(words)) = (crate::control::object_value::takes_layers(prop), &value) {
+            return self.set_layers(id, prop, words);
+        }
         self.tween(id, prop, value, seconds, ease)
     }
 
@@ -136,9 +141,12 @@ impl Game {
             ObjectValue::At => self.teleport(id.index, Some(super::prop_table::vec3(value)), None),
             ObjectValue::Size => self.teleport(id.index, at, None),
             ObjectValue::Turn => self.teleport(id.index, None, Some(super::prop_table::radians(value))),
-            ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction => {
-                self.set_body(id.index, prop, value)
-            }
+            ObjectValue::Velocity
+            | ObjectValue::Mass
+            | ObjectValue::Bounce
+            | ObjectValue::Friction
+            | ObjectValue::MaxSpeed
+            | ObjectValue::PushOutSpeed => self.set_body(id.index, prop, value),
             ObjectValue::Walk => self.set_walk(id.index, super::prop_table::vec3(value)),
             _ => {}
         }
@@ -176,7 +184,7 @@ impl Game {
         let drawn = &mut self.scene.objects[i as usize];
         (drawn.position, drawn.rotation, drawn.scale, drawn.spin) = (o.position, o.rotation, o.scale, o.spin);
         drawn.material.clone_from(&o.material);
-        drawn.casts_shadow = o.casts_shadow;
+        (drawn.casts_shadow, drawn.layers) = (o.casts_shadow, o.layers);
         (drawn.opacity, drawn.shadow_opacity, drawn.order) = (o.opacity, o.shadow_opacity, o.order);
         drawn.slide.clone_from(&o.slide);
         self.scene.follow_parts(i as usize);

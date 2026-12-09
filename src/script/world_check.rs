@@ -71,7 +71,7 @@ pub(super) fn check(c: &mut Compiler, name: &str, args: &[Expr]) {
 
 pub const HELP: Section = Section {
     title: "Tags and questions about the world (a hit is a map: object, point, normal, distance, inside; \
-            FILTER is {tags = [..], without = [..], solid = BOOL, ignore = [..]})",
+            FILTER is {tags = [..], without = [..], solid = BOOL, ignore = [..], layers = [..]})",
     lines: &[
         line(
             "tag",

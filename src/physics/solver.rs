@@ -2,7 +2,7 @@
 //! each step is cut into [`SUBSTEPS`] small steps, and each small step
 //! integrates velocities, warm starts (applies last time's impulses), solves
 //! every contact once with a soft spring (stiff but damped, so overlap is
-//! pushed out at most [`PUSH_SPEED`] without bouncing), moves the bodies,
+//! pushed out at most its bodies' `push_out_speed` without bouncing), moves the bodies,
 //! and relaxes (solves once more without the push, so the push leaves no
 //! speed behind). After the small steps one restitution pass gives bounces
 //! their speed back. Contacts keep their anchors for the whole step and
@@ -21,12 +21,9 @@ pub const SUBSTEPS: usize = 4;
 /// How stiff contacts are (Hz) and how damped (ratio; 10 is far past critical).
 const CONTACT_HERTZ: f32 = 30.0;
 const DAMPING_RATIO: f32 = 10.0;
-/// The fastest overlap is pushed out, metres a second.
-pub const PUSH_SPEED: f32 = 3.0;
 /// Slower than this (m/s) an impact doesn't bounce.
 pub const BOUNCE_THRESHOLD: f32 = 1.0;
-/// Fastest a body may go, metres a second, and turn, radians a small step.
-const MAX_SPEED: f32 = 200.0;
+/// Fastest a body may turn, radians a small step (how fast it may go is its own `max_speed`).
 const MAX_TURN: f32 = 0.25 * std::f32::consts::PI;
 
 /// A soft constraint's coefficients for a small step of `h` seconds.
@@ -79,6 +76,8 @@ pub struct Constraint {
     tangents: [Vec3; 2],
     pub friction: f32,
     pub bounce: f32,
+    /// The fastest its overlap is pushed out, metres a second (its bodies' `push_out_speed`).
+    pub push_out: f32,
     /// Most normal impulse per small step (the player's push), else infinite.
     pub cap: f32,
     /// The solid side keeps moving at its point velocity through the step
@@ -92,8 +91,15 @@ pub struct Constraint {
 
 impl Constraint {
     /// From a manifold between body index `a` and `b`; `anchors` carry the
-    /// warm-start impulses and the solid side's point velocity.
-    pub fn new(a: u32, b: u32, m: &Manifold, anchors: [Anchor; 4], friction: f32, bounce: f32) -> Constraint {
+    /// warm-start impulses and the solid side's point velocity; `push_out`
+    /// the fastest its overlap is pushed out.
+    pub fn new(
+        a: u32,
+        b: u32,
+        m: &Manifold,
+        anchors: [Anchor; 4],
+        (friction, bounce, push_out): (f32, f32, f32),
+    ) -> Constraint {
         let n = m.normal;
         let t1 = if n.x.abs() >= 0.57735 { Vec3::new(n.y, -n.x, 0.0) } else { Vec3::new(0.0, n.z, -n.y) }.normalize();
         let t2 = n.cross(t1);
@@ -105,6 +111,7 @@ impl Constraint {
             tangents: [t1, t2],
             friction,
             bounce,
+            push_out,
             cap: f32::INFINITY,
             presses: false,
             anchors,
@@ -194,8 +201,8 @@ pub fn solve(bodies: &mut [Body], awake: &[u32], constraints: &mut [Constraint],
         for &i in awake {
             let b = &mut bodies[i as usize];
             let speed = b.velocity.length();
-            if speed > MAX_SPEED {
-                b.velocity = b.velocity * (MAX_SPEED / speed);
+            if speed > b.max_speed {
+                b.velocity = b.velocity * (b.max_speed / speed);
             }
             let turn = b.spin.length() * h;
             if turn > MAX_TURN {
@@ -247,7 +254,7 @@ fn solve_one(bodies: &mut [Body], c: &mut Constraint, h: f32, elapsed: f32, use_
         let (bias, mass_scale, impulse_scale) = if s > 0.0 {
             (s / h, 1.0, 0.0) // not touching yet: may close the gap, no more
         } else if use_bias {
-            ((c.soft.bias_rate * s).max(-PUSH_SPEED), c.soft.mass_scale, c.soft.impulse_scale)
+            ((c.soft.bias_rate * s).max(-c.push_out), c.soft.mass_scale, c.soft.impulse_scale)
         } else {
             (0.0, 1.0, 0.0)
         };

@@ -135,7 +135,9 @@ impl Walked {
         let eyes = player.camera.position;
         let body = player.feel.body(eyes);
         let time = player.time();
-        let shape = |slot: u32| game.shape(slot, time);
+        // What the walking body collides with (solid, and its layers meet the player's).
+        let ground = lumel::game::layers::PlayerGround(game);
+        let shape = |slot: u32| ground.shape(slot, time);
         let name = |slot: u32| game.slot_name(slot).map(str::to_string);
         let inside = game
             .solids()
@@ -365,9 +367,11 @@ fn motion_of(still: &Scene, solid: &[bool], frames: &[Frame]) -> Vec<Flag> {
     flags
 }
 
-/// For each object of `still`, whether the walking body collides with it.
+/// For each object of `still`, whether the walking body collides with it
+/// (solid, and its layers and mask meet the player's).
 fn solid_in(game: &Game, still: &Scene) -> Vec<bool> {
-    let solid = |name: &str| game.find(name).and_then(|id| game.get(id)).is_some_and(|t| t.solid.is_some());
+    let meets = |t: &lumel::game::Thing| t.solid.is_some() && lumel::game::layers::PLAYER.meets(t.filter());
+    let solid = |name: &str| game.find(name).and_then(|id| game.get(id)).is_some_and(meets);
     still.objects.iter().map(|o| solid(&o.name)).collect()
 }
 

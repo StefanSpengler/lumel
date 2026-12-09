@@ -43,11 +43,13 @@
 //! # How to tune
 //!
 //! - Stiffer or softer contacts: `CONTACT_HERTZ` and `DAMPING_RATIO`
-//!   (`solver.rs`); overlap is pushed out at most `PUSH_SPEED`.
+//!   (`solver.rs`).
 //! - Steadier tall stacks: more `SUBSTEPS` (each costs one solve and relax).
 //! - Bodies fall asleep sooner or later: `SLEEP_SPEED`, `SLEEP_TIME`.
-//! - Games set gravity, push, mass, bounce and friction in their scene
-//!   files (`lumel help scene`), never here.
+//! - Games set gravity, push, mass, bounce, friction, each body's
+//!   `max-speed` and `push-out-speed` (an overlap is pushed out at most the
+//!   lower of the pair's) and which pairs collide (layers and masks,
+//!   [`Filter`]) in their scene files (`lumel help scene`), never here.
 //!
 //! # How to add a body shape
 //!
@@ -79,7 +81,7 @@ pub use body::{mass_of, Desc, Form, Part};
 pub use collide::{collide, Manifold, Point};
 pub use quat::Quat;
 
-use crate::collision::{Capsule, Shape};
+use crate::collision::{Capsule, Filter, Shape};
 use crate::math::{Aabb, Vec3};
 use body::Body;
 use collide::Manifold as Contacted;
@@ -92,6 +94,10 @@ pub const DEFAULT_PUSH: f32 = 800.0;
 pub const DEFAULT_DENSITY: f32 = 100.0;
 pub const DEFAULT_FRICTION: f32 = 0.6;
 pub const DEFAULT_BOUNCE: f32 = 0.0;
+/// Fastest a body may go, metres a second (its `max-speed` line).
+pub const DEFAULT_MAX_SPEED: f32 = 200.0;
+/// Fastest an overlap is pushed out, metres a second (its `push-out-speed` line).
+pub const DEFAULT_PUSH_OUT_SPEED: f32 = 3.0;
 /// Overlap allowed to stay (metres): contacts keep bodies this close.
 pub const LINEAR_SLOP: f32 = 0.005;
 /// Contacts are found this far apart before they touch (plus each step's travel).
@@ -113,6 +119,11 @@ pub trait Statics {
     fn velocity(&self, slot: u32, point: Vec3) -> Vec3;
     /// The boxes of solids that moved this step, into `out` (they wake sleeping bodies they meet).
     fn moving(&self, out: &mut Vec<Aabb>);
+    /// Its layers and what it collides with (a body meets it only if both
+    /// sides want each other: [`Filter::meets`]).
+    fn filter(&self, _slot: u32) -> Filter {
+        Filter::DEFAULT
+    }
 }
 
 /// A world without solids (for tests and for bodies alone).
@@ -140,6 +151,8 @@ impl Statics for Empty {
 pub struct Pusher {
     pub capsule: Capsule,
     pub velocity: Vec3,
+    /// Its layers and mask: it pushes only bodies it collides with.
+    pub filter: Filter,
 }
 
 /// Two objects that started touching this step: the lower slot first, the
@@ -291,6 +304,15 @@ impl World {
         b.inv_mass = inv(mass);
         b.inv_inertia = Vec3::new(inv(inertia.x), inv(inertia.y), inv(inertia.z));
         (b.friction, b.bounce) = (part.friction, part.bounce);
+        (b.max_speed, b.push_out_speed) = (part.max_speed, part.push_out_speed);
+        self.wake_body(i);
+    }
+
+    /// Sets which layers the body in `slot` is in and collides with (from
+    /// the next step), awake; nothing if `slot` has no body.
+    pub fn set_filter(&mut self, slot: u32, filter: Filter) {
+        let Some(i) = self.find(slot) else { return };
+        self.bodies[i].filter = filter;
         self.wake_body(i);
     }
 

@@ -8,7 +8,7 @@
 //! A hit is a map `{object, point, normal, distance, inside}`; a question
 //! that finds nothing gives nil (lists: an empty list). The last value of
 //! a question is an optional filter map `{tags = [..], without = [..],
-//! solid = true, ignore = [..]}`; any other key is an error (the check
+//! solid = true, ignore = [..], layers = [..]}`; any other key is an error (the check
 //! names it before the game runs, `world_check.rs`). A question costs one
 //! instruction plus one for every 4 exact tests (a shape is one, a mesh one
 //! per triangle) and one for every answer.
@@ -37,6 +37,8 @@ pub struct Filter {
     pub without: Vec<String>,
     pub solid: Option<bool>,
     pub ignore: Vec<ObjectId>,
+    /// Layer names: keep only objects in any of them.
+    pub layers: Vec<String>,
 }
 
 /// One answer.
@@ -57,7 +59,7 @@ pub struct Answer {
 }
 
 /// The keys a filter map may have.
-pub const FILTER_KEYS: [&str; 4] = ["tags", "without", "solid", "ignore"];
+pub const FILTER_KEYS: [&str; 5] = ["tags", "without", "solid", "ignore", "layers"];
 
 fn text(f: &str, a: &[Value], i: usize) -> Result<Rc<str>, String> {
     match a.get(i) {
@@ -96,7 +98,7 @@ fn num(f: &str, a: &[Value], i: usize) -> Result<f64, String> {
 fn names(f: &str, key: &str, v: &Value) -> Result<Vec<String>, String> {
     let one = |v: &Value| match v {
         Value::Str(s) => Ok(s.to_string()),
-        other => Err(format!("{f}'s filter {key} takes tag names (texts), got a {}", other.ty().name())),
+        other => Err(format!("{f}'s filter {key} takes names (texts), got a {}", other.ty().name())),
     };
     match v {
         Value::List(l) => l.0.borrow().iter().map(one).collect(),
@@ -119,6 +121,7 @@ fn filter(f: &str, a: &[Value], i: usize) -> Result<Filter, String> {
         match (key.as_str(), v) {
             ("tags", v) => out.tags = names(f, "tags", v)?,
             ("without", v) => out.without = names(f, "without", v)?,
+            ("layers", v) => out.layers = names(f, "layers", v)?,
             ("solid", Value::Bool(b)) => out.solid = Some(*b),
             ("solid", other) => {
                 return Err(format!("{f}'s filter solid takes true or false, got a {}", other.ty().name()))

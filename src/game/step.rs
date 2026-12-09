@@ -2,13 +2,15 @@
 //! 0. (before) the scene's input bindings fire (`binds`);
 //! 1. (before) the player gets the scene's `player-*` values and any
 //!    `set player` asked for (`player.rs`), then moves (`Player::advance_on`,
-//!    a walking body against the solid objects); a walking body that fell
+//!    a walking body against the solid objects its layers meet,
+//!    `layers.rs`); a walking body that fell
 //!    below `player-fall-limit` starts again;
 //! 2. rules: the scripts' budget refills, `start` (first step), `step`
 //!    (while a script handles it), due timers, then tweens move and object
 //!    tracks play (`rules.rs`, `tweens.rs`, `tracks.rs`);
 //! 3. touches: every object whose box the player's touch sphere (walking:
-//!    the body grown by `BODY_TOUCH`) entered
+//!    the body grown by `BODY_TOUCH`; both grown by its `touch-reach`, and
+//!    only if its `touched-by` has the player's layer) entered
 //!    this step (outside at the last step, inside now), in slot order, with
 //!    positions at this step's time (and `left` for those it left);
 //! 4. their effects, object by object in that order: collect (score +1, the
@@ -119,7 +121,7 @@ pub fn advance(player: &mut Player, game: &mut Game, input: &Input, settings: &m
     if let Some(on) = game.take_antialias() {
         settings.antialias = on; // a scene's `antialias` line, or set from a menu or a script
     }
-    let walked = player.advance_on(input, settings, game);
+    let walked = player.advance_on(input, settings, &super::layers::PlayerGround(game));
     game.touched = walked.touched;
     game.wanted = walked.wanted;
     // The clock ran unless paused (its f32 time may not show a step at late times).

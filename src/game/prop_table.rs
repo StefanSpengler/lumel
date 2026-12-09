@@ -166,6 +166,7 @@ pub fn row(prop: ObjectValue) -> Row {
             blend: None,
         },
         p if p.is_particle() => super::particle_props::row(p),
+        p if p.is_collide() => super::layers::row(p),
         // A walker's own values (`None`, so an error, on anything else; `walkers.rs`).
         ObjectValue::Walk => Row {
             effect: Effect::None,

@@ -80,7 +80,13 @@
 //!   opacity AMOUNT   shadow-opacity AMOUNT   order N   (see-through objects: each the object
 //!                                      property of the same name, read by the property table)
 //!   solid off|box   see-through (cameras look through it and never pull in for it)
-//!   layer NAME...   (any names, at most 16 in a scene; a camera's `hide` leaves them out)
+//!   layer NAME...   (any names, at most 15 in a scene; without one it is in `default`): the
+//!                                      layers it is in; a camera's `hide` leaves them out
+//!   collides-with LAYER...|all|none   touched-by LAYER...|all|none   (default all): two things
+//!                                      collide only when each one's layers are in the other's
+//!                                      collides-with (`collision::Filter`); touched-by: whose touch
+//!                                      it feels   touch-reach METRES   max-speed M/S   push-out-speed M/S
+//!                                      (each the object property of the same name: `game::layers`)
 //!   spin X Y Z (radians a second)   mover X Y Z SECONDS [waiting]   collectible   kill
 //!   trigger start|stop|remove NAME   trigger camera CAMERA   spawner SECONDS MAX NAME   template
 //!   sound CUE (played when a collectible, kill or trigger is touched)   emitter CUE (plays while it lives)
@@ -486,10 +492,27 @@ pub enum Property {
         path: String,
         line: Box<Property>,
     },
+    /// A contact line (`collides-with`, `touched-by`, `touch-reach`,
+    /// `max-speed`, `push-out-speed`): the object property of the same name
+    /// and its value, read and checked by the property table (`game::layers`).
+    Collide {
+        prop: ObjectValue,
+        value: crate::control::command::Value,
+    },
 }
 
 /// The look lines the property table reads, in their save order (after `shadow`).
 pub const LOOK_LINES: [ObjectValue; 3] = [ObjectValue::Opacity, ObjectValue::ShadowOpacity, ObjectValue::Order];
+
+/// The contact lines the property table reads, in their save order (last; the
+/// layers an object is in are its `layer` lines).
+pub const COLLIDE_LINES: [ObjectValue; 5] = [
+    ObjectValue::CollidesWith,
+    ObjectValue::TouchedBy,
+    ObjectValue::TouchReach,
+    ObjectValue::MaxSpeed,
+    ObjectValue::PushOutSpeed,
+];
 
 /// Which finish image a map line names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -591,7 +614,7 @@ pub const RING_DETAIL: (u32, u32) = (64, 32);
 impl Property {
     /// Every keyword, in the order a saved object lists them.
     /// The commands (`set` to `stop-track`) all rank as `set` and keep their file order.
-    pub const KEYWORDS: [&'static str; 84] = [
+    pub const KEYWORDS: [&'static str; 89] = [
         "shape",
         "at",
         "size",
@@ -679,6 +702,12 @@ impl Property {
         "visible",
         "parent",
         "use",
+        // The contact lines, in `COLLIDE_LINES` order.
+        "collides-with",
+        "touched-by",
+        "touch-reach",
+        "max-speed",
+        "push-out-speed",
     ];
 
     /// Where this property goes in a saved object (its place in [`Property::KEYWORDS`]).
@@ -733,6 +762,10 @@ impl Property {
             Property::Visible(_) => F + 47 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
             Property::Parent(_) => F + 48 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
             Property::Use(_) => F + 49 + crate::control::object_value::PARTICLE_PROPERTIES.len(),
+            Property::Collide { prop, .. } => {
+                let at = COLLIDE_LINES.iter().position(|p| p == prop).unwrap_or(0);
+                F + 50 + crate::control::object_value::PARTICLE_PROPERTIES.len() + at
+            }
             Property::Override { .. } => Property::KEYWORDS.len(),
         }
     }

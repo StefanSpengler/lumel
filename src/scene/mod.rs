@@ -124,8 +124,10 @@ pub struct Object {
     pub slide: Option<Box<Slide>>,
     pub material: Material,
     pub casts_shadow: bool,
-    /// The layers it is in, a bit each (a scene file's `layer` names): a camera
-    /// that hides one of them doesn't draw it (`render::Pane::hide`). 0: none.
+    /// The layers it is in, a bit each (a scene file's `layer` names, else
+    /// [`DEFAULT_LAYER`]): a camera that hides one of them doesn't draw it
+    /// (`render::Pane::hide`), and every system that collides, touches or
+    /// asks the world reads the same bits (`collision::Filter`).
     pub layers: Layers,
     /// How much it covers what is behind it, 0 to 1 (default 1). Below 1 it
     /// is drawn see-through, after the opaque objects (`render::translucent`).
@@ -138,11 +140,16 @@ pub struct Object {
     pub order: f32,
 }
 
-/// A set of layers, one bit each: at most [`MAX_LAYERS`] (16 bits keep
+/// A set of layers, one bit each: the scene's named layers from bit 0 up
+/// (at most [`MAX_LAYERS`]) and [`DEFAULT_LAYER`] on top (16 bits keep
 /// [`Object`] at 128 bytes; a wider set made it 136).
 pub type Layers = u16;
-/// How many layer names one world can have.
-pub const MAX_LAYERS: usize = Layers::BITS as usize;
+/// The layer every object is in until a `layer` line says otherwise (named `default`).
+pub const DEFAULT_LAYER: Layers = 1 << (Layers::BITS - 1);
+/// Every layer: what a mask meets when nothing narrows it (`all`).
+pub const ALL_LAYERS: Layers = Layers::MAX;
+/// How many layer names one world can have besides `default`.
+pub const MAX_LAYERS: usize = Layers::BITS as usize - 1;
 
 /// A slide from the object's `position` to `to`: back and forth for ever
 /// (`repeat`), or once and then it stays. Where it is depends only on the
@@ -235,7 +242,7 @@ impl Object {
             slide: None,
             material,
             casts_shadow: true,
-            layers: 0,
+            layers: DEFAULT_LAYER,
             opacity: 1.0,
             shadow_opacity: SHADOW_FOLLOWS_OPACITY,
             order: 0.0,

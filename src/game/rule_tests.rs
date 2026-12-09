@@ -86,6 +86,9 @@ fn every_field_is_a_property_or_says_why_not() {
         felt: _,    // not a property: whether a script listens for touching it
         anim: _,    // clip values, per clip: set_clip and get_clip, clip lines (`anim.rs`)
         walker: _,  // not a property: its walker line (walk, grounded, ground, blocked are its body's)
+        collides: _, // collides-with
+        touched_by: _, // touched-by
+        touch_reach: _, // touch-reach
     } = t; // tags: the game keeps them by slot (`tags.rs`)
     let crate::scene::Object {
         name: _,           // name
@@ -97,7 +100,7 @@ fn every_field_is_a_property_or_says_why_not() {
         slide: _,          // not a property: the mover (start and stop commands drive it)
         material,          // below
         casts_shadow: _,   // shadow
-        layers: _,         // not a property: layer names become one mask for the whole scene when it loads
+        layers: _,         // layers
         opacity: _,        // opacity
         shadow_opacity: _, // shadow-opacity
         order: _,          // order
@@ -191,16 +194,22 @@ fn every_field_is_a_property_or_says_why_not() {
         "emissive-brightness",
         "normal-scale",
         "occlusion-strength",
-        "mass",     // physics (and its body's)
-        "bounce",   // physics
-        "friction", // physics
-        "velocity", // its body's
-        "asleep",   // its body's
-        "tags",     // the thing's tags
-        "walk",     // its walker body's (`walkers.rs`)
-        "grounded", // its walker body's
-        "ground",   // its walker body's
-        "blocked",  // its walker body's
+        "mass",           // physics (and its body's)
+        "bounce",         // physics
+        "friction",       // physics
+        "velocity",       // its body's
+        "asleep",         // its body's
+        "tags",           // the thing's tags
+        "walk",           // its walker body's (`walkers.rs`)
+        "grounded",       // its walker body's
+        "ground",         // its walker body's
+        "blocked",        // its walker body's
+        "layers",         // the object's layers
+        "collides-with",  // the thing's
+        "touched-by",     // the thing's
+        "touch-reach",    // the thing's
+        "max-speed",      // physics (and its body's)
+        "push-out-speed", // physics (and its body's)
     ];
     let mut table: Vec<&str> = ObjectValue::ALL.iter().map(|p| p.name()).collect();
     table.sort_unstable();
@@ -234,9 +243,17 @@ fn the_table_is_consistent() {
     for p in ObjectValue::ALL {
         let r = row(p);
         // Physics and walker values aren't drawn: frames between steps have nothing to show of them.
+        // Nor are contact values (how far a touch reaches, a body's limits).
         let physics = matches!(
             p,
-            ObjectValue::Velocity | ObjectValue::Mass | ObjectValue::Bounce | ObjectValue::Friction | ObjectValue::Walk
+            ObjectValue::Velocity
+                | ObjectValue::Mass
+                | ObjectValue::Bounce
+                | ObjectValue::Friction
+                | ObjectValue::Walk
+                | ObjectValue::TouchReach
+                | ObjectValue::MaxSpeed
+                | ObjectValue::PushOutSpeed
         );
         // Light values live in the game's light parts, not on the drawn object:
         // they change once a step (`lights.rs`), so they have no frame blend.
@@ -322,6 +339,12 @@ fn every_settable_property_reads_back_what_was_set() {
         ("particle-stretch", "0.05"),
         ("particle-soft", "0.5"),
         ("walk", "1 0 -2.5"),
+        ("layers", "default"),
+        ("collides-with", "default"),
+        ("touched-by", "none"),
+        ("touch-reach", "0.5"),
+        ("max-speed", "50"),
+        ("push-out-speed", "1.5"),
     ];
     for (name, text) in samples {
         let p = prop(name);

@@ -47,6 +47,7 @@ fn cube(center: Vec3, half: f32) -> Desc {
         velocity: Vec3::ZERO,
         spin: Vec3::ZERO,
         part: Part { body: true, ..Part::default() },
+        filter: Filter::DEFAULT,
     }
 }
 
@@ -185,7 +186,11 @@ fn the_player_pushes_up_to_its_cap_and_a_heavy_box_holds() {
         let mut feet = Vec3::new(-0.5 - 0.35 - 0.001, 0.0, 0.0);
         for _ in 0..60 {
             let capsule = Capsule::standing(feet, 0.35, 1.8);
-            world.step(DT, &solids, Some(Pusher { capsule, velocity: Vec3::new(4.0, 0.0, 0.0) }));
+            world.step(
+                DT,
+                &solids,
+                Some(Pusher { capsule, velocity: Vec3::new(4.0, 0.0, 0.0), filter: Filter::DEFAULT }),
+            );
             // The player follows the box (it is blocked by it in its own step).
             feet.x = world.state(0).unwrap().center.x - 0.5 - 0.35 - 0.001;
         }

@@ -332,7 +332,8 @@ pub const OBJECT: Section = Section {
         line(
             "layer",
             "layer NAME...",
-            "the layers it is in (any names, at most 16 in a scene); a camera's hide line leaves them out",
+            "the layers it is in (any names, at most 15 in a scene; without one it is in default): a camera's \
+             hide line leaves them out, and collides-with, touched-by and queries read them",
             "layer roof",
         ),
         line(
@@ -791,6 +792,7 @@ pub fn text() -> String {
     let (props, scene, camera) = (properties(), scene_properties(), camera());
     let particles = super::particles::help();
     let finish = super::finish::help();
+    let contact = super::views::contact_help();
     let sections = [
         &FILE,
         &camera,
@@ -798,6 +800,7 @@ pub fn text() -> String {
         &OBJECT,
         &finish,
         &particles,
+        &contact,
         &EVENTS,
         &COMMANDS,
         &scene,
@@ -843,8 +846,13 @@ mod tests {
         same_words("object lines", &keys(&OBJECT), &arms(include_str!("values.rs"), "property"));
         same_words("shapes", &keys(&SHAPES), &arms(include_str!("values.rs"), "shape"));
         let saved: Vec<String> = crate::scene_file::Property::KEYWORDS.iter().map(|k| k.to_string()).collect();
-        let object_lines =
-            [keys(&OBJECT), keys(&super::super::finish::help()), keys(&super::super::particles::help())].concat();
+        let object_lines = [
+            keys(&OBJECT),
+            keys(&super::super::finish::help()),
+            keys(&super::super::particles::help()),
+            keys(&super::super::views::contact_help()),
+        ]
+        .concat();
         same_words("object keywords", &object_lines, &saved);
         let saved: Vec<String> = crate::scene_file::CameraProp::KEYWORDS.iter().map(|k| k.to_string()).collect();
         same_words("camera keywords", &keys(&camera()), &saved);
@@ -903,7 +911,8 @@ mod tests {
     #[test]
     fn every_example_reads_without_an_error() {
         let (particles, finish) = (super::super::particles::help(), super::super::finish::help());
-        for section in [&FILE, &camera(), &TRACK, &OBJECT, &finish, &particles, &EVENTS, &COMMANDS, &SHAPES] {
+        let contact = super::super::views::contact_help();
+        for section in [&FILE, &camera(), &TRACK, &OBJECT, &finish, &particles, &contact, &EVENTS, &COMMANDS, &SHAPES] {
             for l in section.lines {
                 assert!(l.form.split(['|', ' ', '[']).any(|w| w == l.key), "{}: the form shows the key", l.form);
                 assert!(l.example.split(' ').any(|w| w.eq_ignore_ascii_case(l.key)), "{}: shows {}", l.example, l.key);

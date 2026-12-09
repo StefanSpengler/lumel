@@ -352,6 +352,7 @@ impl Host for World<'_> {
             without: f.without.clone(),
             solid: f.solid,
             ignore: f.ignore.iter().map(|&o| gid(o)).collect(),
+            layers: f.layers.clone(),
         };
         let answer = self.game.ask(&ask, &filter)?;
         let w = |p: Vec3| [wide(p.x), wide(p.y), wide(p.z)];

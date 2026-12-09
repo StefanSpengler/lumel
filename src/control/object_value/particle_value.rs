@@ -323,14 +323,18 @@ mod tests {
 
     #[test]
     fn the_particle_rows_line_up_with_the_list_and_script_names() {
-        let first = ObjectValue::ALL.len() - PARTICLE_PROPERTIES.len() - 1;
+        let collide = super::super::COLLIDE_PROPERTIES;
+        let first = ObjectValue::ALL.len() - collide.len() - PARTICLE_PROPERTIES.len() - 1;
         let lines = &ObjectValue::ALL[first..first + PARTICLE_PROPERTIES.len()];
-        assert_eq!(lines, &PARTICLE_PROPERTIES, "the particle properties come last");
-        assert_eq!(ObjectValue::ALL.last(), Some(&ObjectValue::ParticleCount), "then the read-only count");
+        assert_eq!(lines, &PARTICLE_PROPERTIES, "the particle properties come after the finish");
+        let count = first + PARTICLE_PROPERTIES.len();
+        assert_eq!(ObjectValue::ALL[count], ObjectValue::ParticleCount, "then the read-only count");
+        assert_eq!(&ObjectValue::ALL[count + 1..], &collide, "then the layer and contact properties, last");
         assert!(!ObjectValue::ParticleCount.settable() && PARTICLE_PROPERTIES.iter().all(|p| p.settable()));
         for (i, p) in ObjectValue::ALL.into_iter().enumerate() {
             assert_eq!(p as usize, i, "ALL is in declaration order");
-            assert_eq!(p.is_particle(), i >= first);
+            assert_eq!(p.is_particle(), (first..=count).contains(&i));
+            assert_eq!(p.is_collide(), i > count);
         }
         for p in PARTICLE_PROPERTIES {
             assert!(p.name().starts_with("particle"), "{}", p.name());

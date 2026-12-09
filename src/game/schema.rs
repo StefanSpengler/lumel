@@ -78,6 +78,7 @@ pub fn script_name(p: ObjectValue) -> &'static str {
         ObjectValue::ShadowOpacity => "shadow_opacity",
         p => crate::control::object_value::particle_script_name(p)
             .or_else(|| crate::control::object_value::material_script_name(p))
+            .or_else(|| crate::control::object_value::collide_script_name(p))
             .unwrap_or(p.name()),
     }
 }

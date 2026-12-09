@@ -69,6 +69,9 @@ pub enum Setter {
     Particles(fn(&mut Option<crate::particles::Swarm>, &Value)),
     /// A walker's own state (`walkers.rs`): `Game::put` sets it.
     Walker,
+    /// `layers`, `collides-with`, `touched-by`: `Game::set_layers` sets them
+    /// through the scene's layer names (`layers.rs`).
+    Layers,
 }
 
 /// How the game reads and changes one property.
@@ -97,6 +100,8 @@ pub struct Now<'a> {
     pub particles: Option<&'a crate::particles::Swarm>,
     /// Its walking body, if it is a walker.
     pub walker: Option<super::walkers::WalkNow<'a>>,
+    /// The scene's layer names (bit `i` is name `i`; `default` is the top bit).
+    pub layers: &'a [String],
 }
 
 impl Row {
@@ -108,7 +113,8 @@ impl Row {
             | Setter::Tags
             | Setter::Light(_)
             | Setter::Particles(_)
-            | Setter::Walker => {}
+            | Setter::Walker
+            | Setter::Layers => {}
             Setter::Object(f) => {
                 if let Some(o) = t.object.as_mut() {
                     f(o, value, time);

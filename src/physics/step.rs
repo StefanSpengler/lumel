@@ -2,7 +2,8 @@
 //! 1. wake: sleeping bodies that a moving solid or a moving player reaches;
 //!    with nothing awake the step ends here (a world asleep costs nothing);
 //! 2. find contacts: pairs of bodies (sort and sweep, at least one awake)
-//!    and each awake body against the solids near it, each box grown by how
+//!    and each awake body against the solids near it, only pairs whose
+//!    layers and masks meet (`collision::Filter`), each box grown by how
 //!    far it may go this step; points carry last step's impulses by their
 //!    ids; sleeping bodies keep the contacts they fell asleep with;
 //! 3. a sleeping body touched by an awake one wakes, with its group;
@@ -67,6 +68,9 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
     let mut new = Vec::with_capacity(old.len() + 8);
     for &(i, j) in &s.pairs {
         let (a, b) = (&w.bodies[i as usize], &w.bodies[j as usize]);
+        if !a.filter.meets(b.filter) {
+            continue;
+        }
         let margin = SPECULATIVE + (a.velocity - b.velocity).length() * dt;
         let m = collide(&a.shape(), &b.shape(), margin);
         if m.count > 0 {
@@ -77,6 +81,9 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
         statics.near(&s.boxes[i].0, &mut s.slots);
         let shape = b.shape();
         for &slot in &s.slots {
+            if !b.filter.meets(statics.filter(slot)) {
+                continue;
+            }
             let Some(other) = statics.shape(slot) else { continue };
             let m = collide(&shape, &other, s.margins[i]);
             if m.count > 0 {
@@ -127,11 +134,12 @@ fn solve(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<Pusher>) 
         if !a.awake {
             continue;
         }
-        let (ib, surface) = if c.b_body {
+        let (ib, surface, push_out) = if c.b_body {
             let ib = w.find(c.b).expect("contacts name live bodies");
-            (ib as u32, (w.bodies[ib].friction, w.bodies[ib].bounce))
+            let other = &w.bodies[ib];
+            (ib as u32, (other.friction, other.bounce), a.push_out_speed.min(other.push_out_speed))
         } else {
-            (NONE, statics.surface(c.b))
+            (NONE, statics.surface(c.b), a.push_out_speed)
         };
         let mut anchors = [Anchor::default(); 4];
         for (p, (anchor, &(normal, tangent))) in c.manifold.points().iter().zip(anchors.iter_mut().zip(&c.impulses)) {
@@ -142,7 +150,7 @@ fn solve(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<Pusher>) 
         }
         let friction = (a.friction * surface.0).sqrt();
         let bounce = a.bounce.max(surface.1);
-        constraints.push(Constraint::new(ia as u32, ib, &c.manifold, anchors, friction, bounce));
+        constraints.push(Constraint::new(ia as u32, ib, &c.manifold, anchors, (friction, bounce, push_out)));
         from.push(k);
     }
     let contacts = constraints.len();
@@ -150,7 +158,7 @@ fn solve(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<Pusher>) 
         let reach = grown(p.capsule.bounds(), SPECULATIVE);
         for &i in &awake {
             let b = &w.bodies[i as usize];
-            if !crate::collision::boxes_meet(&b.bounds(), &reach) {
+            if !p.filter.meets(b.filter) || !crate::collision::boxes_meet(&b.bounds(), &reach) {
                 continue;
             }
             let sep = separation(&p.capsule, &b.shape());
@@ -163,7 +171,7 @@ fn solve(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<Pusher>) 
             let mut anchors = [Anchor::default(); 4];
             (anchors[0].ra, anchors[0].separation, anchors[0].kinematic) = (ra, sep.gap, p.velocity);
             let m = Manifold { normal: sep.normal, count: 1, ..Manifold::default() };
-            let mut c = Constraint::new(i, NONE, &m, anchors, 0.0, 0.0);
+            let mut c = Constraint::new(i, NONE, &m, anchors, (0.0, 0.0, b.push_out_speed));
             (c.cap, c.presses) = (w.push * dt / SUBSTEPS as f32, true);
             constraints.push(c);
         }

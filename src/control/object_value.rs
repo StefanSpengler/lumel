@@ -89,10 +89,19 @@ pub enum ObjectValue {
     ParticleStretch,
     ParticleSoft,
     ParticleCount,
+    // The layer and contact properties, last: their rows are in `collide_value.rs`.
+    Layers,
+    CollidesWith,
+    TouchedBy,
+    TouchReach,
+    MaxSpeed,
+    PushOutSpeed,
 }
 
+mod collide_value;
 mod material_value;
 mod particle_value;
+pub use collide_value::{script_name as collide_script_name, takes_layers, COLLIDE_PROPERTIES};
 pub use material_value::{script_name as material_script_name, MATERIAL_PROPERTIES};
 pub use particle_value::{script_name as particle_script_name, PARTICLE_PROPERTIES, PARTICLE_WORDS};
 
@@ -434,7 +443,7 @@ const INFO: [Info; 34] = [
 ];
 
 impl ObjectValue {
-    pub const ALL: [ObjectValue; 65] = [
+    pub const ALL: [ObjectValue; 71] = [
         ObjectValue::Name,
         ObjectValue::At,
         ObjectValue::Turn,
@@ -500,19 +509,34 @@ impl ObjectValue {
         ObjectValue::ParticleStretch,
         ObjectValue::ParticleSoft,
         ObjectValue::ParticleCount,
+        ObjectValue::Layers,
+        ObjectValue::CollidesWith,
+        ObjectValue::TouchedBy,
+        ObjectValue::TouchReach,
+        ObjectValue::MaxSpeed,
+        ObjectValue::PushOutSpeed,
     ];
 
     fn info(self) -> &'static Info {
-        let i = self as usize;
-        let j = i.saturating_sub(INFO.len());
-        INFO.get(i)
-            .or_else(|| material_value::INFO.get(j))
-            .unwrap_or_else(|| &particle_value::INFO[j - material_value::INFO.len()])
+        let tables: [&'static [Info]; 4] = [&INFO, &material_value::INFO, &particle_value::INFO, &collide_value::INFO];
+        let mut i = self as usize;
+        for table in tables {
+            match table.get(i) {
+                Some(info) => return info,
+                None => i -= table.len(),
+            }
+        }
+        unreachable!("every property has a row")
     }
 
     /// One of the particle properties (`particles` and `particle-...`).
     pub fn is_particle(self) -> bool {
-        self >= ObjectValue::Particles
+        (ObjectValue::Particles..=ObjectValue::ParticleCount).contains(&self)
+    }
+
+    /// One of the layer and contact properties (`layers` to `push-out-speed`).
+    pub fn is_collide(self) -> bool {
+        self >= ObjectValue::Layers
     }
 
     /// One of the finish properties (`metallic` to `occlusion-strength`).
@@ -535,7 +559,7 @@ impl ObjectValue {
             (0, ObjectValue::Light) => Shape::Word(LIGHT_KINDS),
             (0, p) if particle_value::words(p).is_some() => Shape::Word(particle_value::words(p).unwrap_or(&[])),
             (0, ObjectValue::Name | ObjectValue::Parent | ObjectValue::Ground) => Shape::Name { many: false },
-            (0, ObjectValue::Tags) => Shape::Name { many: true },
+            (0, p) if p == ObjectValue::Tags || takes_layers(p) => Shape::Name { many: true },
             (0, _) => Shape::Switch,
             (count, _) => {
                 let lo = i.ranges.iter().map(|r| r.0).fold(f32::INFINITY, f32::min);

@@ -2,13 +2,13 @@
 //! object's physics lines ([`Part`]) say about it.
 
 use super::quat::{Mat3, Quat};
-use super::{DEFAULT_BOUNCE, DEFAULT_DENSITY, DEFAULT_FRICTION};
-use crate::collision::{Obb, Shape};
+use super::{DEFAULT_BOUNCE, DEFAULT_DENSITY, DEFAULT_FRICTION, DEFAULT_MAX_SPEED, DEFAULT_PUSH_OUT_SPEED};
+use crate::collision::{Filter, Obb, Shape};
 use crate::math::{Aabb, Vec3};
 
 /// The physics lines of one scene object (`body`, `mass`, `bounce`,
-/// `friction`). An object without `body` but with `bounce` or `friction`
-/// is a still collider with that surface.
+/// `friction`, `max-speed`, `push-out-speed`). An object without `body` but
+/// with `bounce` or `friction` is a still collider with that surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     /// It moves: falls, is pushed, bounces.
@@ -19,11 +19,22 @@ pub struct Part {
     pub bounce: f32,
     /// How hard it is to slide along: the Coulomb coefficient.
     pub friction: f32,
+    /// Fastest it may go, metres a second.
+    pub max_speed: f32,
+    /// Fastest an overlap pushes it out, metres a second (a pair of bodies: the lower).
+    pub push_out_speed: f32,
 }
 
 impl Default for Part {
     fn default() -> Self {
-        Part { body: false, mass: None, bounce: DEFAULT_BOUNCE, friction: DEFAULT_FRICTION }
+        Part {
+            body: false,
+            mass: None,
+            bounce: DEFAULT_BOUNCE,
+            friction: DEFAULT_FRICTION,
+            max_speed: DEFAULT_MAX_SPEED,
+            push_out_speed: DEFAULT_PUSH_OUT_SPEED,
+        }
     }
 }
 
@@ -46,6 +57,8 @@ pub struct Desc {
     pub velocity: Vec3,
     pub spin: Vec3,
     pub part: Part,
+    /// The layers it is in and collides with ([`Filter::DEFAULT`]: as every body always did).
+    pub filter: Filter,
 }
 
 /// One moving body, kept in slot order.
@@ -63,6 +76,10 @@ pub(super) struct Body {
     pub mass: f32,
     pub friction: f32,
     pub bounce: f32,
+    pub max_speed: f32,
+    pub push_out_speed: f32,
+    /// Its layers and mask (`World::set_filter`; every layer until set).
+    pub filter: Filter,
     pub awake: bool,
     /// Seconds it has been nearly still.
     pub still_for: f32,
@@ -94,6 +111,9 @@ impl Body {
             mass,
             friction: d.part.friction,
             bounce: d.part.bounce,
+            max_speed: d.part.max_speed,
+            push_out_speed: d.part.push_out_speed,
+            filter: d.filter,
             awake: true,
             still_for: 0.0,
             group: 0,

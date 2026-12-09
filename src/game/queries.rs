@@ -12,7 +12,9 @@
 //! object ID, so the same world gives the same answers in the same order:
 //! hits nearest first then by ID, overlaps by ID. A [`Filter`] keeps
 //! objects with any of `tags`, drops those with any of `without`, keeps
-//! only solid (or not solid) ones, and leaves out `ignore`.
+//! only solid (or not solid) ones and only those in any of `layers` (a
+//! question's mask against each object's layers, `layers.rs`; a layer name
+//! the scene doesn't have is an error), and leaves out `ignore`.
 //!
 //! The index is made at the first question ([`Game::ask`]), so a game that
 //! never asks pays for nothing.
@@ -24,7 +26,9 @@ use crate::collision::cast::{
 };
 use crate::collision::ray::{ray_shape, ray_triangle, Touch};
 use crate::collision::Shape;
+use crate::control::command::ObjectValue;
 use crate::math::{Aabb, Vec3};
+use crate::scene::{Layers, ALL_LAYERS};
 
 /// One question.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +59,9 @@ pub struct Filter {
     /// Keep only solid objects (`Some(true)`) or only not solid ones.
     pub solid: Option<bool>,
     pub ignore: Vec<ObjectId>,
+    /// Keep only objects in any of these layers (none given: any layer;
+    /// `default` and the scene's layer names, `layers.rs`).
+    pub layers: Vec<String>,
 }
 
 /// One answer (see the module doc).
@@ -148,14 +155,19 @@ impl Game {
     /// doc); an error for a zero direction or numbers out of range.
     pub fn ask(&mut self, ask: &Ask, filter: &Filter) -> Result<Answer, String> {
         let ask = checked(ask)?;
+        let layers = match filter.layers.is_empty() {
+            true => ALL_LAYERS,
+            false => super::layers::bits_of(&self.scene.layers, ObjectValue::CollidesWith, &filter.layers.join(" "))
+                .map_err(|e| e.replacen("collides-with", "the filter's layers", 1))?,
+        };
         let mut index = self.queries.take().unwrap_or_else(|| Box::new(Index::new(self)));
         index.refresh(self);
-        let answer = self.answer(&index, &ask, filter);
+        let answer = self.answer(&index, &ask, filter, layers);
         self.queries = Some(index);
         Ok(answer)
     }
 
-    fn answer(&self, index: &Index, ask: &Ask, filter: &Filter) -> Answer {
+    fn answer(&self, index: &Index, ask: &Ask, filter: &Filter, layers: Layers) -> Answer {
         let tags = self.tags_named(&filter.tags);
         let without = self.tags_named(&filter.without);
         let going = self.going();
@@ -165,6 +177,7 @@ impl Game {
             let has = self.tags.set_of(slot);
             (filter.tags.is_empty() || has.meets(&tags))
                 && !has.meets(&without)
+                && (layers == ALL_LAYERS || t.filter().layers & layers != 0)
                 && filter.solid.map_or(true, |s| s == t.solid.is_some())
                 && !filter.ignore.contains(&id)
                 && going.binary_search(&slot).is_err()

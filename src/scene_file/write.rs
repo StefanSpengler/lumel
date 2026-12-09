@@ -388,9 +388,10 @@ pub fn property_text(p: &Property) -> String {
         Property::Mass(v) | Property::Bounce(v) | Property::Friction(v) => number(*v),
         Property::On(rule) => rule.to_string(),
         Property::Script(path) | Property::Map { path, .. } => path.clone(),
-        Property::Light { prop, value } | Property::Look { prop, value } | Property::Particle { prop, value } => {
-            prop.text(value)
-        }
+        Property::Light { prop, value }
+        | Property::Look { prop, value }
+        | Property::Particle { prop, value }
+        | Property::Collide { prop, value } => prop.text(value),
         Property::Clip(c) => super::clips::text(c),
         Property::Walker(part) if part.text().is_empty() => return keyword.into(),
         Property::Walker(part) => part.text(),

@@ -11,11 +11,13 @@
 //! Bodies are solid to the walking player as their shape now (outside the
 //! still solids' tree, `Solids::set_bodies`). A body carries what stands on
 //! it by its last step's move (`Ground::carry`); the player pushes bodies
-//! with the velocity it wanted, capped by the scene's `push`.
+//! with the velocity it wanted, capped by the scene's `push`. Every pair
+//! (body and body, body and solid, the player and a body) collides only
+//! if their layers and masks meet (`layers.rs`).
 
 use super::{Game, ObjectId, Thing};
 use crate::collision::{carry, Carry, CollideAs, Shape};
-use crate::control::command::Value;
+use crate::control::command::{ObjectValue, Value};
 use crate::control::{Mode, Player, STEP};
 use crate::math::{Aabb, Vec3};
 use crate::physics::{Desc, Form, Part, Pusher, Quat, State, Statics, World, DEFAULT_BOUNCE, DEFAULT_FRICTION};
@@ -53,6 +55,10 @@ pub(super) fn with_line(part: Option<Part>, line: &Property) -> Option<Part> {
         Property::Mass(m) => p.mass = Some(*m),
         Property::Bounce(b) => p.bounce = *b,
         Property::Friction(f) => p.friction = *f,
+        Property::Collide { prop: ObjectValue::MaxSpeed, value } => p.max_speed = super::prop_table::first(value),
+        Property::Collide { prop: ObjectValue::PushOutSpeed, value } => {
+            p.push_out_speed = super::prop_table::first(value)
+        }
         _ => return None,
     }
     Some(p)
@@ -77,7 +83,7 @@ impl Thing {
             _ => Form::Box(local.size() * 0.5 * Vec3::new(s.x.abs(), s.y.abs(), s.z.abs())),
         };
         let center = object.position + turn.rotate(self.body_offset());
-        Some(Desc { form, center, turn, velocity: Vec3::ZERO, spin: object.spin, part })
+        Some(Desc { form, center, turn, velocity: Vec3::ZERO, spin: object.spin, part, filter: self.filter() })
     }
 
     /// From its object's position to its body's centre, before turning.
@@ -203,6 +209,17 @@ impl Game {
         Ok(())
     }
 
+    /// The object in `slot` (with its solid's box `area` now) changed its
+    /// layers or mask: its body takes them, and bodies around it wake (a
+    /// sleeping body keeps its contacts until it wakes).
+    pub(super) fn physics_filter(&mut self, slot: u32, filter: crate::collision::Filter, area: Option<Aabb>) {
+        let Some(b) = self.physics.as_mut() else { return };
+        b.world.set_filter(slot, filter);
+        if let Some(a) = area {
+            b.world.wake_where(&Aabb::new(a.min - Vec3::splat(0.05), a.max + Vec3::splat(0.05)));
+        }
+    }
+
     /// The object in `slot` is gone (what it touched wakes up).
     pub(super) fn physics_removed(&mut self, slot: u32) {
         let Some(b) = self.physics.as_mut() else { return };
@@ -221,7 +238,7 @@ impl Game {
         let since = bodies.last.unwrap_or(time - STEP);
         let pusher = (player.mode == Mode::Walk).then(|| {
             let velocity = Vec3::new(self.wanted.x, player.walker.motion.velocity.y, self.wanted.z);
-            Pusher { capsule: player.body(), velocity }
+            Pusher { capsule: player.body(), velocity, filter: super::layers::PLAYER }
         });
         let around = Around { game: self, time, since, movers: &bodies.movers };
         bodies.world.step(STEP, &around, pusher);
@@ -365,6 +382,10 @@ impl Statics for Around<'_> {
         // A removed solid's slot stays in the tree; a body that took it
         // since is not a solid to the bodies (nor to itself).
         self.thing(slot).filter(|t| !t.is_body())?.shape(self.time)
+    }
+
+    fn filter(&self, slot: u32) -> crate::collision::Filter {
+        self.thing(slot).map_or(crate::collision::Filter::DEFAULT, Thing::filter)
     }
 
     fn surface(&self, slot: u32) -> (f32, f32) {

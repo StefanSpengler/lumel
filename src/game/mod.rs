@@ -103,7 +103,8 @@
 //! `walkers.rs` (objects that walk: their bodies, their step, solid to each
 //! other and the player; `walker_tests.rs`), `walkmap.rs` (the walk map of
 //! the world: built at load, following blockers, route questions, drawn for
-//! `--view walkmap`; `walkmap_tests.rs`).
+//! `--view walkmap`; `walkmap_tests.rs`), `layers.rs` (one layer set for
+//! drawing, colliding, touching and asking; masks; `layer_tests.rs`).
 
 pub mod anim;
 #[cfg(test)]
@@ -122,6 +123,9 @@ mod carry;
 pub mod clip_values;
 #[cfg(test)]
 mod film_tests;
+#[cfg(test)]
+mod layer_tests;
+pub mod layers;
 mod light_props;
 #[cfg(test)]
 mod light_tests;
@@ -195,15 +199,18 @@ pub use tweens::{Ease, Tween};
 
 use crate::camera::Camera;
 use crate::collision::{boxes_meet, reach, separation, CollideAs, Ground, Shape, Solids};
+use crate::control::command::{ObjectValue, Value};
 use crate::control::{Mode, Player};
 use crate::math::{Aabb, Vec3};
 use crate::scene::{Object, Scene};
 use crate::scene_file::{Action, Built, Property, SceneFile, SceneFileTextures};
 use std::path::Path;
 
-/// Radius of the player's touch sphere around the camera, in metres.
+/// Radius of the player's touch sphere around the camera, in metres (an
+/// object's `touch-reach` adds to it).
 pub const TOUCH_RADIUS: f32 = 0.4;
-/// How far past its surface a walking body touches things, in metres.
+/// How far past its surface a walking body touches things, in metres (an
+/// object's `touch-reach` adds to it).
 pub const BODY_TOUCH: f32 = 0.05;
 
 fn grown(b: Aabb, by: f32) -> Aabb {
@@ -264,6 +271,11 @@ pub struct Thing {
     anim: Option<Box<anim::Animated>>,
     /// Its walker line's kind + 1 (0: it does not walk; `walkers.rs`), which its copies get too.
     walker: u16,
+    /// The layers it collides with and whose touch it feels (`layers.rs`; default all).
+    pub collides: crate::scene::Layers,
+    pub touched_by: crate::scene::Layers,
+    /// How far outside its box a touch still counts, metres, on top of the toucher's own reach.
+    pub touch_reach: f32,
     // Its tags are the game's, by slot (`tags.rs`): 8 bytes more here made
     // 1000 tweens 5% slower (each slot no longer a whole number of cache lines).
 }
@@ -307,6 +319,9 @@ impl Thing {
             script: None,
             felt: false,
             walker: 0,
+            collides: crate::scene::ALL_LAYERS,
+            touched_by: crate::scene::ALL_LAYERS,
+            touch_reach: 0.0,
         };
         for part in parts {
             if let Some(physics) = physics::with_line(thing.physics, part) {
@@ -322,6 +337,17 @@ impl Thing {
                 Property::Visible(on) => thing.hidden = !on,
                 Property::Trigger { action, target } => thing.triggers.push((*action, target.clone())),
                 Property::Do(command) => thing.commands.push(command.clone()),
+                Property::Collide { prop, value: Value::Name(words) } => {
+                    // The names were checked when the scene was read; unknown ones meet nothing.
+                    let bits = layers::bits_of(&scene.layers, *prop, words).unwrap_or(0);
+                    match prop {
+                        ObjectValue::CollidesWith => thing.collides = bits,
+                        _ => thing.touched_by = bits,
+                    }
+                }
+                Property::Collide { prop: ObjectValue::TouchReach, value } => {
+                    thing.touch_reach = prop_table::first(value)
+                }
                 Property::Spawner { seconds, max, template } => {
                     let every = ((seconds * crate::control::STEPS_PER_SECOND as f32).round() as u64).max(1);
                     thing.spawner =
@@ -375,20 +401,24 @@ impl Thing {
     /// Whether the player touches it: while flying the touch sphere around
     /// the camera, while walking the body grown by [`BODY_TOUCH`], against its box at `time`.
     fn touched_by(&self, player: &Player, time: f32) -> bool {
+        if self.touched_by & layers::PLAYER.layers == 0 {
+            return false;
+        }
         match player.mode {
             Mode::Fly => self.touches(player.camera.position, time),
             Mode::Walk => {
                 let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
                 let body = player.body();
                 let placed = Shape::of(object, local, CollideAs::Box, time);
-                boxes_meet(&body.bounds(), &grown(placed.bounds(), BODY_TOUCH))
-                    && separation(&body, &placed).gap <= BODY_TOUCH
+                let reach = BODY_TOUCH + self.touch_reach;
+                boxes_meet(&body.bounds(), &grown(placed.bounds(), reach)) && separation(&body, &placed).gap <= reach
             }
         }
     }
 
-    /// Whether the touch sphere around `point` reaches its box at `time`.
+    /// Whether the touch sphere around `point` (grown by its `touch-reach`) reaches its box at `time`.
     fn touches(&self, point: Vec3, time: f32) -> bool {
+        let radius = TOUCH_RADIUS + self.touch_reach;
         let (Some(local), Some(object)) = (self.local_box, &self.object) else { return false };
         // Far from it: no need to place the box (turning it costs sines and cosines).
         // The placed box stays inside a cube of half-size `reach` around its
@@ -400,11 +430,11 @@ impl Thing {
         );
         let s = object.scale;
         let reach = corner.length() * s.x.abs().max(s.y.abs()).max(s.z.abs());
-        if (object.position_at(time) - point).length() > reach * 3f32.sqrt() + TOUCH_RADIUS {
+        if (object.position_at(time) - point).length() > reach * 3f32.sqrt() + radius {
             return false;
         }
         let b = local.transformed(&object.model_matrix(time));
-        (b.closest_point(point) - point).length() <= TOUCH_RADIUS
+        (b.closest_point(point) - point).length() <= radius
     }
 }
 

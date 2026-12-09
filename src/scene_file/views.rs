@@ -8,7 +8,9 @@ use super::camera::{CameraProp, SceneFileCamera};
 use super::values::{bad, Bad};
 use super::{Property, SceneFile};
 use crate::camera::{Projection, Viewport};
-use crate::scene::{Layers, MAX_LAYERS};
+use crate::control::command::Value;
+use crate::control::object_value::takes_layers;
+use crate::scene::{Layers, ALL_LAYERS, DEFAULT_LAYER, MAX_LAYERS};
 
 /// The camera lines this file owns: every mode uses them.
 pub const KEYWORDS: [&str; 8] = ["projection", "ortho-size", "near", "far", "viewport", "show", "order", "hide"];
@@ -43,26 +45,77 @@ pub struct CameraView {
 
 impl SceneFile {
     /// Every layer name its objects use, each once (any case; the first
-    /// spelling), in file order: name `i` is bit `i`. At most [`MAX_LAYERS`].
+    /// spelling): the `layer` lines' in file order, then names only the
+    /// contact lines (`collides-with`, `touched-by`) use. Name `i` is bit
+    /// `i`; `default` is no name here (it is [`DEFAULT_LAYER`]). At most [`MAX_LAYERS`].
     pub fn layer_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        for p in self.objects.iter().flat_map(|o| &o.properties) {
-            if let Property::Layer(list) = &p.value {
-                for n in list {
-                    if names.len() < MAX_LAYERS && !names.iter().any(|k| k.eq_ignore_ascii_case(n)) {
-                        names.push(n.clone());
-                    }
-                }
+        let lines = || self.objects.iter().flat_map(|o| &o.properties).map(|p| &p.value);
+        let layers = lines().filter_map(|p| if let Property::Layer(l) = p { Some(l.clone()) } else { None });
+        let masks = lines().filter_map(mask_names);
+        for n in layers.chain(masks).flatten() {
+            let special = ["default", "all", "none"].iter().any(|s| s.eq_ignore_ascii_case(&n));
+            if !special && names.len() < MAX_LAYERS && !names.iter().any(|k| k.eq_ignore_ascii_case(&n)) {
+                names.push(n);
             }
         }
         names
     }
 }
 
-/// The bits of `wanted` among `names` (from [`SceneFile::layer_names`]); unknown names add nothing.
+/// The contact lines of `lumel help scene`: each the object property of the same name.
+pub fn contact_help() -> crate::help::Section {
+    let examples =
+        ["collides-with default", "touched-by default", "touch-reach 0.5", "max-speed 50", "push-out-speed 1"];
+    let lines: Vec<crate::help::Line> = super::COLLIDE_LINES
+        .iter()
+        .zip(examples)
+        .map(|(p, example)| crate::help::line(p.name(), p.form(), p.meaning(), example))
+        .collect();
+    let title = "Contact lines (inside object NAME; each the object property of the same name: set, add, tracks \
+                 and scripts change them; the layers it is in are its layer lines, the property layers)";
+    crate::help::Section { title, lines: Box::leak(lines.into_boxed_slice()) }
+}
+
+/// The layer names a contact line (`collides-with`, `touched-by`) names, as written.
+fn mask_names(p: &Property) -> Option<Vec<String>> {
+    match p {
+        Property::Collide { prop, value: Value::Name(words) } if takes_layers(*prop) => {
+            Some(words.split_whitespace().map(String::from).collect())
+        }
+        _ => None,
+    }
+}
+
+/// The bits of `wanted` among `names` (from [`SceneFile::layer_names`]);
+/// `default` is [`DEFAULT_LAYER`]; unknown names add nothing.
 pub fn layer_bits(names: &[String], wanted: &[String]) -> Layers {
-    let bit = |w: &String| names.iter().position(|n| n.eq_ignore_ascii_case(w)).map_or(0, |i| 1 << i);
+    let bit = |w: &String| match names.iter().position(|n| n.eq_ignore_ascii_case(w)) {
+        Some(i) => 1 << i,
+        None if w.eq_ignore_ascii_case("default") => DEFAULT_LAYER,
+        None => 0,
+    };
     wanted.iter().fold(0, |bits, w| bits | bit(w))
+}
+
+/// A mask's bits from its words: `all` is every layer, `none` (or nothing) no layer, else as [`layer_bits`].
+pub fn mask_bits(names: &[String], wanted: &[String]) -> Layers {
+    if wanted.iter().any(|w| w.eq_ignore_ascii_case("all")) {
+        return ALL_LAYERS;
+    }
+    layer_bits(names, wanted)
+}
+
+/// The names of the layers in `bits`, in bit order (`default` last), as `names` spells them.
+pub fn layer_names_of(names: &[String], bits: Layers) -> Vec<String> {
+    let named = names.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, n)| n.clone());
+    named.chain((bits & DEFAULT_LAYER != 0).then(|| "default".to_string())).collect()
+}
+
+/// A layer word no object can be in: not a name the scene uses, `default`, or (for a mask) `all`/`none`.
+pub fn unknown_layer(names: &[String], word: &str, mask: bool) -> bool {
+    let special: &[&str] = if mask { &["default", "all", "none"] } else { &["default"] };
+    !special.iter().any(|s| s.eq_ignore_ascii_case(word)) && !names.iter().any(|n| n.eq_ignore_ascii_case(word))
 }
 
 /// Camera `c`'s drawing settings; `names` are the scene's layer names.
@@ -100,15 +153,30 @@ pub fn view(c: &SceneFileCamera, names: &[String]) -> CameraView {
 /// camera. (line, problem, error).
 pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
     let mut found = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
-    for p in scene_file.objects.iter().flat_map(|o| &o.properties) {
-        let Property::Layer(list) = &p.value else { continue };
+    let mut seen: Vec<String> = Vec::new();
+    let lines = || scene_file.objects.iter().flat_map(|o| &o.properties);
+    let layer_lines = lines().filter_map(|p| match &p.value {
+        Property::Layer(list) => Some((p.line, list.clone(), false)),
+        _ => None,
+    });
+    let mask_lines = lines().filter_map(|p| mask_names(&p.value).map(|list| (p.line, list, true)));
+    // The names objects are in (a mask naming another one meets nothing).
+    let mut inside: Vec<String> = Vec::new();
+    for (line, list, mask) in layer_lines.chain(mask_lines) {
         for n in list {
-            if !seen.iter().any(|k| k.eq_ignore_ascii_case(n)) {
-                seen.push(n);
+            if !mask {
+                inside.push(n.clone());
+            } else if unknown_layer(&inside, &n, true) {
+                let what = format!("'{n}' is a layer no object is in, so this mask never meets it");
+                let fix = "write a name from an object's layer line, default, all or none";
+                found.push((line, bad("unknown_layer", what, fix), false));
+            }
+            let special = ["default", "all", "none"].iter().any(|s| s.eq_ignore_ascii_case(&n));
+            if !special && !seen.iter().any(|k| k.eq_ignore_ascii_case(&n)) {
+                seen.push(n.clone());
                 if seen.len() == MAX_LAYERS + 1 {
                     let what = format!("'{n}' is a {}th layer name, but a scene can have {MAX_LAYERS}", seen.len());
-                    found.push((p.line, bad("too_many_layers", what, "reuse a layer name"), true));
+                    found.push((line, bad("too_many_layers", what, "reuse a layer name"), true));
                 }
             }
         }
@@ -118,7 +186,7 @@ pub(super) fn problems(scene_file: &SceneFile) -> Vec<(usize, Bad, bool)> {
         let line = |k: &str| c.properties.iter().find(|p| p.value.keyword() == k);
         let v = view(c, &names);
         if let Some(hide) = line("hide") {
-            for n in v.hide.iter().filter(|n| layer_bits(&names, std::slice::from_ref(n)) == 0) {
+            for n in v.hide.iter().filter(|n| unknown_layer(&inside, n, false)) {
                 let what = format!("camera '{}' hides layer '{n}', but no object has that layer", c.name);
                 let fix = "write a name from an object's layer line, or add it to one";
                 found.push((hide.line, bad("unknown_layer", what, fix), false));

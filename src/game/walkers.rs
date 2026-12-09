@@ -12,7 +12,8 @@
 //! can't walk into the walking player either: its body's box counts as a
 //! solid for them (the player itself is pushed out of a walker that moved
 //! into it, as from any solid). Carrying works for every walker as for the
-//! player: what it stands on carries it (`Game::carry_on`).
+//! player: what it stands on carries it (`Game::carry_on`). Each pair
+//! collides only if their layers and masks meet (`layers.rs`).
 //!
 //! Each move is drawn as a one-step slide from where the step began to
 //! where it ended, as physics bodies are, so a frame between two steps
@@ -21,7 +22,7 @@
 //! (`Game::walkers` is `None`).
 
 use super::{Game, ObjectId};
-use crate::collision::{Carry, Ground, Obb, Shape, Solids};
+use crate::collision::{Carry, Filter, Ground, Obb, Shape, Solids};
 use crate::control::walk_body::{WalkBody, WalkerPart};
 use crate::control::{Mode, Player, STEP};
 use crate::math::Vec3;
@@ -70,11 +71,13 @@ pub(super) fn kinds(lines: &[Option<WalkerPart>]) -> (Vec<WalkerPart>, Vec<u16>)
     (kinds, numbers)
 }
 
-/// The world as one walker meets it: every solid but itself, and the player.
+/// The world as one walker meets it: every solid but itself, and the
+/// player, each only if their layers and masks meet its own (`filter`).
 struct Others<'a> {
     game: &'a Game,
     me: u32,
     player: Option<Shape>,
+    filter: Filter,
 }
 
 impl Ground for Others<'_> {
@@ -83,9 +86,12 @@ impl Ground for Others<'_> {
     }
     fn shape(&self, slot: u32, time: f32) -> Option<Shape> {
         match slot {
-            PLAYER_SLOT => self.player,
+            PLAYER_SLOT => self.player.filter(|_| self.filter.meets(super::layers::PLAYER)),
             s if s == self.me => None,
-            s => Ground::shape(self.game, s, time),
+            s => {
+                let other = self.game.slots.get(s as usize)?.thing.as_ref()?;
+                self.filter.meets(other.filter()).then(|| Ground::shape(self.game, s, time)).flatten()
+            }
         }
     }
     fn object(&self, slot: u32) -> Option<&Object> {
@@ -210,7 +216,7 @@ impl Game {
             let Some(t) = self.slots[slot as usize].thing.as_ref() else { continue };
             let (Some(o), Some(part)) = (t.object.as_ref(), w.kinds.get(t.walker as usize - 1)) else { continue };
             let centre = o.position_at(time);
-            let others = Others { game: self, me: slot, player: w.player };
+            let others = Others { game: self, me: slot, player: w.player, filter: t.filter() };
             let (to, _) = body.step(part, centre, &others, (since, time));
             w.list[i].1 = body;
             let o = self.slots[slot as usize].thing.as_mut().and_then(|t| t.object.as_mut()).expect("checked above");

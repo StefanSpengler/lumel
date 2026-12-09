@@ -96,7 +96,7 @@ impl SceneFile {
             }
             let layers =
                 object.get(|p| if let Property::Layer(l) = p { Some(layer_bits(&layer_names, l)) } else { None });
-            let drawn = drawn.map(|o| Object { layers: layers.unwrap_or(0), ..o });
+            let drawn = drawn.map(|o| Object { layers: layers.unwrap_or(crate::scene::DEFAULT_LAYER), ..o });
             built.push(Built {
                 name: object.name.clone(),
                 at,

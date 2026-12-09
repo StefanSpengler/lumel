@@ -4,7 +4,7 @@
 //! median of 5 runs. Ignored (a timing, not a check):
 //! `cargo test --release --test physics_speed -- --ignored --nocapture`.
 
-use lumel::collision::{boxes_meet, Obb, Shape};
+use lumel::collision::{boxes_meet, Filter, Obb, Shape};
 use lumel::math::{Aabb, Vec3};
 use lumel::physics::{Desc, Form, Part, Quat, Statics, World};
 use std::time::Instant;
@@ -41,7 +41,8 @@ fn run(n: u32) -> (f64, f64, f64) {
         let center = Vec3::new(x as f32 * 0.6 - 3.0, 1.0 + y as f32 * 0.6, z as f32 * 0.6 - 3.0);
         let turn = Quat::from_euler(Vec3::new(0.0, 0.1 * (i % 7) as f32, 0.05 * (i % 5) as f32));
         let part = Part { body: true, ..Part::default() };
-        let d = Desc { form: Form::Box(Vec3::splat(0.25)), center, turn, velocity: Vec3::ZERO, spin: Vec3::ZERO, part };
+        let (velocity, spin, filter) = (Vec3::ZERO, Vec3::ZERO, Filter::DEFAULT);
+        let d = Desc { form: Form::Box(Vec3::splat(0.25)), center, turn, velocity, spin, part, filter };
         world.add(i, &d);
     }
     let (mut total, mut worst, start) = (0.0f64, 0.0f64, cycles());

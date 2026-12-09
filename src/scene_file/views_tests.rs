@@ -109,12 +109,23 @@ fn every_view_problem_names_its_line_kind_and_fix() {
         assert_eq!(p.error, error, "{text:?}: {p:?}");
         assert!(!p.fix.is_empty(), "{text:?}");
     }
-    // A 17th layer name is one too many; reusing names is fine.
-    let names: String = (0..17).map(|i| format!("object o{i}\n  shape box\n  layer l{i} L0\n")).collect();
+    // A 16th layer name is one too many (the 16th bit is `default`); reusing names is fine.
+    let names: String = (0..16).map(|i| format!("object o{i}\n  shape box\n  layer l{i} L0 default\n")).collect();
     let problems = parse(&format!("{head}{names}")).1;
     let too_many: Vec<_> = problems.iter().filter(|p| p.kind == "too_many_layers").collect();
     assert_eq!(too_many.len(), 1, "{problems:?}");
-    assert!(too_many[0].error && too_many[0].line == 4 + 16 * 3 + 2, "{too_many:?}");
+    assert!(too_many[0].error && too_many[0].line == 4 + 15 * 3 + 2, "{too_many:?}");
+    // Names only a mask uses take bits too, and a mask naming a layer no object is in is a warning.
+    let masks: String = (0..15).map(|i| format!("object o{i}\n  shape box\n  layer l{i}\n")).collect();
+    let extra = "object x\n  shape box\n  collides-with ghosts\n";
+    let problems = parse(&format!("{head}{masks}{extra}")).1;
+    let kinds: Vec<_> = problems.iter().map(|p| (p.kind, p.line, p.error)).collect();
+    assert!(kinds.contains(&("too_many_layers", 4 + 15 * 3 + 2, true)), "{kinds:?}");
+    assert!(kinds.contains(&("unknown_layer", 4 + 15 * 3 + 2, false)), "{kinds:?}");
+    let fine = "object x\n  shape box\n  collides-with all\n  touched-by none\n  layer default\n";
+    assert!(parse(&format!("{head}{fine}")).1.iter().all(|p| p.kind != "unknown_layer" && !p.error));
+    let words = parse(&format!("{head}object x\n  shape box\n  layer all\n")).1;
+    assert!(words.iter().any(|p| p.kind == "syntax" && p.error), "all and none are mask words: {words:?}");
 }
 
 #[test]
