@@ -60,6 +60,19 @@ fn several_cameras_keep_no_layers_one_camera_does() {
 }
 
 #[test]
+fn a_layer_is_made_only_once_casters_hold_still() {
+    // A single frame (a shot, a picture test) has nothing still: no layer to fill and copy.
+    let (scene, models, camera) = row_of_boxes();
+    let mut sun = SunShadows::default();
+    for _ in 0..super::super::still::STILL_AFTER {
+        sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 2);
+        assert!(sun.layers.iter().all(Option::is_none), "nothing still yet: no layers");
+    }
+    sun.build(&scene, &models, (&camera, 16.0 / 9.0), 0.0, 2);
+    assert!(sun.layers.iter().any(Option::is_some), "the boxes hold still: layers");
+}
+
+#[test]
 fn maps_are_the_same_bits_for_any_thread_count() {
     let (mut scene, _, camera) = row_of_boxes();
     scene.env.shadow_resolution = 512;

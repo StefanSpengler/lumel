@@ -249,9 +249,11 @@ impl Cache {
         self.zones.iter_mut().for_each(|z| z.note(&self.still));
     }
 
-    /// Plans zone `i` of `zones` for this frame: with a layer if `on`, the
-    /// scene's meshes being `meshes`.
+    /// Plans zone `i` of `zones` for this frame: with a layer if `on` and
+    /// something holds still (else a layer would hold nothing: a single
+    /// frame, a shot, fills and copies none), the scene's meshes being `meshes`.
     pub fn draw(&mut self, i: usize, zones: &Zones, on: bool, meshes: u64) -> Draw {
+        let on = on && self.still.any();
         let was = std::mem::replace(&mut self.from_layer[i], on);
         if !on {
             self.zones[i].forget();

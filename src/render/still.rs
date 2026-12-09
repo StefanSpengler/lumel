@@ -44,6 +44,8 @@ pub struct Still {
     pub changed: Vec<(Vec3, f32)>,
     /// The last update saw another list of meshes: nothing kept is any use.
     pub reset: bool,
+    /// Casters still as of the last update.
+    count: usize,
 }
 
 impl Still {
@@ -83,6 +85,12 @@ impl Still {
                 None => self.tracks.push(Track { look, sphere: bound(model, scene.mesh_radius(o.mesh)), age: 0 }),
             }
         }
+        self.count = self.tracks.iter().filter(|t| t.age >= STILL_AFTER && t.look.cells > 0).count();
+    }
+
+    /// Whether any caster is still (as of the last update): a layer would hold nothing otherwise.
+    pub fn any(&self) -> bool {
+        self.count > 0
     }
 
     /// Whether object `i` is still (as of the last update).
