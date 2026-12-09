@@ -470,6 +470,7 @@ impl GpuRenderer {
         let views = Views {
             camera: &Frustum::new(&view_proj),
             sun: zones.as_ref(),
+            redraw,
             cull: self.cull,
             hide: pane.hide,
             spots: &spots,

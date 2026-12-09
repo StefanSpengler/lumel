@@ -74,6 +74,9 @@ pub struct Views<'a> {
     pub camera: &'a Frustum,
     /// The sun's zones (each its own shadow pass), or `None` without sun shadows.
     pub sun: Option<&'a Zones>,
+    /// The zones drawn again this frame: a kept zone (`render::zone_keep`)
+    /// draws nothing, so no caster is listed for it.
+    pub redraw: [bool; MAX_CASCADES],
     /// Off draws everything (the same picture, slower).
     pub cull: bool,
     /// Layers the camera doesn't show: their objects stay out of the scene
@@ -268,7 +271,8 @@ impl Instances {
             }
             let cells = object.shadow_cells();
             let (object_index, batch) = (i as u32, single(m));
-            if let Some(zones) = views.sun.filter(|_| cells > 0) {
+            let any_zone = views.redraw.iter().any(|&r| r);
+            if let Some(zones) = views.sun.filter(|_| cells > 0 && any_zone) {
                 // The CPU's sphere and test, so both draw the same casters into each zone.
                 let (center, reach) = casters::sphere(scene, i, time).unwrap_or((position, radius));
                 // Culling off still leaves out casters below a zone's smallest size: that changes pixels.
@@ -276,7 +280,7 @@ impl Instances {
                     true => zones.casts(z, center, reach),
                     false => zones.big_enough(z, reach),
                 };
-                for z in (0..zones.count).filter(|&z| keep(z)) {
+                for z in (0..zones.count).filter(|&z| views.redraw[z] && keep(z)) {
                     match cells {
                         SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
                         _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),
