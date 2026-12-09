@@ -32,12 +32,49 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQueryInformationProcess(process: isize, class: u32, info: *mut u8, len: u32, written: *mut u32) -> i32;
+    fn NtQueryObject(handle: usize, class: u32, info: *mut u8, len: u32, written: *mut u32) -> i32;
+}
+
+/// This process's open handles: (semaphores and timers, every other kind).
+/// The engine opens neither of the first two kinds; the card's driver does.
+fn handles() -> (i64, i64) {
+    // ProcessHandleInformation (51) of this process (-1): a count, a reserved
+    // word, then 40 bytes a handle, the handle's value first.
+    let mut list = vec![0u64; 1 << 16];
+    let mut written = 0;
+    let status = unsafe { NtQueryInformationProcess(-1, 51, list.as_mut_ptr().cast(), 1 << 19, &mut written) };
+    assert!(status >= 0, "listing this process's handles: status {status:#x}");
+    let (mut driver, mut rest) = (0, 0);
+    for entry in list[2..].chunks(5).take(list[0] as usize) {
+        // ObjectTypeInformation (2): the kind's name, a UTF-16 string, first.
+        let mut kind = [0u64; 128];
+        let named = unsafe { NtQueryObject(entry[0] as usize, 2, kind.as_mut_ptr().cast(), 1024, &mut written) } >= 0;
+        let name = named.then(|| {
+            let len = (kind[0] & 0xffff) as usize / 2;
+            String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(kind[1] as *const u16, len) })
+        });
+        match name.as_deref() {
+            Some("Semaphore" | "Timer") => driver += 1,
+            _ => rest += 1,
+        }
+    }
+    (driver, rest)
+}
+
 /// 50 rounds of resizing, turning occlusion off and on, and switching
 /// worlds under one renderer: after the first 5, the COM references, the
 /// handles and the heap stay where they were, and dropping the renderer
 /// releases every reference. The process's private bytes and video memory
 /// are printed, not judged: the driver's pools grow by a few MB now and then
-/// over resizes with occlusion off too, then settle.
+/// over resizes, then settle (seen: flat from round 120 to 300).
+///
+/// Semaphores and timers are printed, not judged: the card's driver opens
+/// them a few at a time whenever it likes (NVIDIA: up to 22 of each, the
+/// same every run; in the first round, at round 30, or never). Every other
+/// kind of handle is judged: a file or an event kept per round shows as 45.
 #[test]
 fn resizing_toggling_and_switching_worlds_leaves_nothing_behind() {
     let make =
@@ -68,15 +105,21 @@ fn resizing_toggling_and_switching_worlds_leaves_nothing_behind() {
         let m = memory::now().expect("the process's memory");
         let mb = |b: f64| (b / 1048576.0 * 10.0).round() / 10.0;
         let video = mb(memory::video_memory().unwrap_or(0) as f64);
-        (com::live(), m.handles, LIVE_BYTES.load(Ordering::Relaxed), mb(m.private_bytes as f64), video)
+        let h = handles();
+        // The list is the whole count, so leaving two kinds out of it hides nothing else.
+        assert!((h.0 + h.1 - m.handles as i64).abs() <= 8, "listed {h:?}, counted {}", m.handles);
+        (com::live(), h, LIVE_BYTES.load(Ordering::Relaxed), mb(m.private_bytes as f64), video)
     };
     (0..5).for_each(&mut round);
     let start = held();
     (5..50).for_each(&mut round);
     let end = held();
-    println!("after 5 rounds {start:?}, after 50 {end:?} (COM references, handles, heap bytes, private MB, video MB)");
+    println!(
+        "after 5 rounds {start:?}, after 50 {end:?} (COM references, (semaphores and timers, other handles), \
+         heap bytes, private MB, video MB)"
+    );
     assert_eq!(end.0, start.0, "COM references held");
-    assert!(end.1 <= start.1 + 4, "handles: {start:?} then {end:?}");
+    assert!(end.1 .1 <= start.1 .1 + 4, "handles other than semaphores and timers: {start:?} then {end:?}");
     assert!(end.2 - start.2 < 64 * 1024, "the heap grew by {} bytes over 45 rounds", end.2 - start.2);
     drop(gpu);
     assert_eq!(com::live(), 0, "dropping the renderer releases every reference it held");
