@@ -146,6 +146,27 @@ fn ui_sounds_and_bus_volumes() {
 }
 
 #[test]
+fn a_script_fade_moves_a_bus_and_the_players_own_change_stops_it() {
+    let (dir, scene_file) = setup("fade");
+    let game = Game::from_scene_file(&scene_file, &dir).unwrap();
+    let mut sound = GameSound::new();
+    sound.load(Some((&scene_file, &dir)), &Ui::default());
+    sound.fade_bus(Bus::Music, 0.0, 4, crate::game::Ease::Linear);
+    step(&mut sound, &Stepped::default(), &game);
+    assert_eq!(sound.volume(Bus::Music), 75, "a quarter of the way after one of four steps");
+    let set = Stepped {
+        requests: vec![Request::Volume { bus: Bus::Music, percent: 90, relative: false }],
+        ..Stepped::default()
+    };
+    step(&mut sound, &set, &game);
+    for _ in 0..3 {
+        step(&mut sound, &Stepped::default(), &game);
+    }
+    assert_eq!(sound.volume(Bus::Music), 90, "the fade let go of the bus");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_changed_file_is_read_again_and_the_mix_matches_the_offline_render() {
     let (dir, scene_file) = setup("reload");
     let game = Game::from_scene_file(&scene_file, &dir).unwrap();

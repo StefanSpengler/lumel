@@ -94,6 +94,8 @@ impl GameSound {
                     }
                 }
                 Request::Volume { bus, percent, relative } => {
+                    // The player's own change wins over a script's fade still running.
+                    self.bus_fades.retain(|f| f.bus != *bus);
                     let v = &mut self.volumes[bus.index()];
                     *v = if *relative { *v + percent } else { *percent }.clamp(0, 100);
                     let volume = *v as f32 / 100.0;
