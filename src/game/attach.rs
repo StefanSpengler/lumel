@@ -4,7 +4,9 @@
 //! the rules, every child's world place is worked out from its parent's,
 //! parents first (`Rules::linked` holds that order), at the step's time, so
 //! a child follows a mover or a spinner too; frames between steps do the
-//! same at their own time ([`Game::blend_frame`]). A child's own mover stops
+//! same at their own time ([`Game::blend_frame`]). Only children that may
+//! have moved are worked out again ([`LinkState`]): the rest would get the
+//! same numbers, so a still world of thousands of parts costs next to nothing. A child's own mover stops
 //! when it is attached (its slide is in world space); its own spin goes on.
 //! Scale passes down along each axis, which is exact unless a parent is
 //! both turned and stretched (then the child is not skewed, as it would be
@@ -42,6 +44,22 @@ pub struct Link {
     scale: Vec3,
     /// The parent's bone it rides (`anim.rs`), whose pose of the step moves it.
     pub bone: Option<u16>,
+}
+
+/// What one attached object needs to be placed again. A child is placed
+/// again when its parent or itself was moved since the last placing (a
+/// parent placed this step counts: its children follow, down the links in
+/// order), when its place changes with time, or when a frame moved its drawn
+/// copy. Otherwise placing it would give the same numbers, so it is left
+/// alone and a still world of many parts costs next to nothing.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LinkState {
+    parent: u32,
+    /// Its place changes with time: the parent spins or slides (a mover, a
+    /// physics body, a walker), it rides a bone, or it spins itself.
+    moves: bool,
+    /// A frame between steps moved its drawn copy.
+    drawn_moved: bool,
 }
 
 /// A bone's place in its model (a node's global matrix) as a link from the object.
@@ -290,30 +308,97 @@ impl Game {
             }
         }
         linked.sort_unstable();
+        // Each keeps what it knew if it hangs where it did; one new here is
+        // placed by every frame and step until a step has placed it once.
+        let before: std::collections::HashMap<u32, LinkState> =
+            self.rules.linked.iter().copied().zip(self.rules.link_state.iter().copied()).collect();
+        let mut state = Vec::with_capacity(linked.len());
+        for &(_, slot) in &linked {
+            let parent = self.slots[slot as usize].thing.as_ref().and_then(|t| t.link.as_ref()).expect("linked").parent;
+            match before.get(&slot).filter(|s| s.parent == parent.index) {
+                Some(&s) => state.push(s),
+                None => {
+                    state.push(LinkState { parent: parent.index, moves: true, drawn_moved: false });
+                }
+            }
+        }
         self.rules.linked = linked.into_iter().map(|(_, slot)| slot).collect();
+        self.rules.link_state = state;
     }
 
-    /// Moves every attached object to where its parent has it now, parents first.
+    /// Makes the next step and frame place every attached object, as all were
+    /// placed before only what moved was: what the tests compare with.
+    #[cfg(test)]
+    pub(super) fn place_all_next(&mut self) {
+        for s in &mut self.rules.link_state {
+            s.moves = true;
+        }
+    }
+
+    /// Marks `slot` as maybe moved: what hangs from it is placed again at the
+    /// next step ([`LinkState`]).
+    pub(super) fn shift(&mut self, slot: u32) {
+        let r = &mut self.rules;
+        let i = slot as usize;
+        if r.shifted.len() <= i {
+            r.shifted.resize(i + 1, false);
+        }
+        if !r.shifted[i] {
+            r.shifted[i] = true;
+            r.shifted_list.push(slot);
+        }
+    }
+
+    /// Moves every attached object to where its parent has it now, parents
+    /// first: those whose parent or self moved, or whose place changes with
+    /// time ([`LinkState`]).
     pub(super) fn place_children(&mut self) {
         let time = self.rules.time;
         for i in 0..self.rules.linked.len() {
             let slot = self.rules.linked[i];
+            let state = self.rules.link_state[i];
+            let shifted = |s: u32| self.rules.shifted.get(s as usize).copied().unwrap_or(false);
+            if !(state.moves || state.drawn_moved || shifted(state.parent) || shifted(slot)) {
+                continue;
+            }
             let Some(child) = self.slots[slot as usize].thing.as_ref() else { continue };
             let link = child.link.as_deref().expect("linked slots have a link").clone();
             let Some(parent) = self.frame(link.parent, link.bone, time) else { continue };
             let pose = parent.child(&link);
+            let parent_moves = self.get(link.parent).and_then(|p| p.object.as_ref()).is_some_and(|o| o.moves());
             let thing = self.slots[slot as usize].thing.as_mut().expect("checked above");
             thing.at = pose.at;
+            let mut spins = false;
             if let Some(o) = thing.object.as_mut() {
                 pose.place(o, time);
+                spins = o.spin != Vec3::ZERO; // its rotation is written for the time
             }
+            let moves = parent_moves || link.bone.is_some() || spins;
+            self.rules.link_state[i] = LinkState { moves, drawn_moved: false, ..state };
             self.moved(slot);
+        }
+        for slot in std::mem::take(&mut self.rules.shifted_list) {
+            self.rules.shifted[slot as usize] = false;
         }
     }
 
-    /// [`Game::place_children`] for the drawn scene only, at a frame's `time`.
+    /// [`Game::place_children`] for the drawn scene only, at a frame's
+    /// `time`: those whose place changes with time, and those whose own or
+    /// parent's drawn copy this frame moved (a tween, a track, or placed here).
     pub(super) fn place_children_drawn(&mut self, time: f32) {
-        for &slot in &self.rules.linked {
+        let mut moving = vec![false; self.slots.len()];
+        for t in &self.rules.tweens {
+            moving[t.id.index as usize] = true;
+        }
+        for id in self.tracked_objects() {
+            moving[id.index as usize] = true;
+        }
+        for i in 0..self.rules.linked.len() {
+            let (slot, state) = (self.rules.linked[i], self.rules.link_state[i]);
+            // A tweened or tracked child is put back on its parent too, as every frame did.
+            if !(state.moves || moving[state.parent as usize] || moving[slot as usize]) {
+                continue;
+            }
             let Some(link) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.link.as_deref()) else { continue };
             let drawn = |slot: u32| self.drawn.get(slot as usize).copied().filter(|&i| i != super::rules::NOT_DRAWN);
             let (Some(c), Some(p)) = (drawn(slot), drawn(link.parent.index)) else { continue };
@@ -323,6 +408,8 @@ impl Game {
             }
             let pose = frame.child(link);
             pose.place(&mut self.scene.objects[c as usize], time);
+            moving[slot as usize] = true;
+            self.rules.link_state[i].drawn_moved = true;
         }
     }
 

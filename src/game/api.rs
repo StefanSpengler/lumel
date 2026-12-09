@@ -184,6 +184,7 @@ impl Game {
 
     /// A slot moved, turned or changed size or solidness: its solid's reach and its drawn object.
     pub(super) fn moved(&mut self, slot: u32) {
+        self.shift(slot);
         if let Some(reach) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.reach()) {
             self.solids.add(slot, reach);
         }

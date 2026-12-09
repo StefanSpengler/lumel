@@ -229,6 +229,7 @@ impl Game {
         let seconds = (time - since).max(f32::MIN_POSITIVE);
         for st in bodies.world.moved() {
             bodies.moved.push(st.slot);
+            self.shift(st.slot);
             let slot = st.slot as usize;
             let thing = self.slots[slot].thing.as_mut().expect("bodies are live objects");
             let offset = thing.body_offset();

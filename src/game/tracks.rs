@@ -14,7 +14,7 @@
 
 use super::props::{row, Value};
 use super::rules::EventKind;
-use super::Game;
+use super::{Game, ObjectId};
 use crate::control::STEPS_PER_SECOND;
 use crate::scene_file::track::TrackProp;
 use crate::scene_file::TrackRig;
@@ -126,6 +126,12 @@ impl Game {
 
     /// A frame `blend` of the way to the next step: playing tracks' drawn
     /// properties at that fraction, from the last step's values.
+    /// The objects playing tracks move between steps ([`Game::blend_tracks`]).
+    pub(super) fn tracked_objects(&self) -> Vec<ObjectId> {
+        let tracks = self.rules.tracks.iter().filter(|t| t.start.is_some());
+        tracks.filter_map(|t| t.rig.object.as_deref().and_then(|name| self.find(name))).collect()
+    }
+
     pub(super) fn blend_tracks(&mut self, blend: f32, time: f32) {
         if self.dirty {
             return;

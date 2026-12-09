@@ -72,6 +72,52 @@ fn a_part_hangs_from_its_parent_and_turns_with_it() {
 }
 
 #[test]
+fn placing_only_what_moved_gives_the_same_world_bit_for_bit() {
+    // A door whose hinge swings, one spinning, one on a mover, a box hanging
+    // from a falling body, and two that stand still: each step and each frame
+    // between steps must match placing every attached object every time.
+    let lines = "object floor\n  shape box\n  at 0 -0.5 0\n  size 40 1 40\n\n\
+        object d\n  use door.piece\n  at 2 0 0\n\n\
+        object s\n  use door.piece\n  at -3 0 0\n  spin 0 1 0\n\n\
+        object m\n  use door.piece\n  at 0 0 -4\n  mover 0 0 -8 2\n\n\
+        object still\n  use door.piece\n  at 8 0 0\n\n\
+        object c\n  shape box\n  at 6 3 0\n  size 0.5\n  body\n\n\
+        object rider\n  parent c\n  shape box\n  at 0 0.5 0\n  size 0.2\n";
+    let (mut fast, _) = world("same", lines, &[("door.piece", DOOR)]);
+    let (mut all, _) = world("same-all", lines, &[("door.piece", DOOR)]);
+    let bits = |game: &Game| -> Vec<(String, [u32; 9])> {
+        let v = |v: Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+        let one = |o: &crate::scene::Object| {
+            let [p, r, s] = [v(o.position), v(o.rotation), v(o.scale)];
+            [p[0], p[1], p[2], r[0], r[1], r[2], s[0], s[1], s[2]]
+        };
+        let mut out: Vec<_> = game.scene().objects.iter().map(|o| (format!("drawn {}", o.name), one(o))).collect();
+        out.extend(game.things().filter_map(|(_, t)| Some((t.name.clone(), one(t.object.as_ref()?)))));
+        out
+    };
+    for step in 0..120 {
+        if step == 10 {
+            for game in [&mut fast, &mut all] {
+                let hinge = game.find("d.hinge").unwrap();
+                game.set_property(hinge, ObjectValue::Turn, Value::numbers(&[0.0, -90.0, 0.0]), 1.0, Ease::Linear)
+                    .unwrap();
+            }
+        }
+        all.place_all_next();
+        steps(&mut fast, 1);
+        steps(&mut all, 1);
+        assert_eq!(bits(&fast), bits(&all), "after step {step}");
+        let time = (step + 1) as f32 / 60.0 + 0.5 / 60.0;
+        all.place_all_next();
+        fast.blend_frame(0.5, time);
+        all.blend_frame(0.5, time);
+        assert_eq!(bits(&fast), bits(&all), "in the frame after step {step}");
+    }
+    assert!(at(&fast, "c").y < 2.5, "the body fell, carrying its rider");
+    assert!(at(&fast, "d.panel").z > 0.4, "the door swung");
+}
+
+#[test]
 fn a_world_made_from_the_scene_as_written_holds_every_part() {
     // An editor or a reload hands over the scene as written, its use lines unplaced.
     let lines = "script s.script\nobject d\n  use door.piece\n  at 2 0 0\n";

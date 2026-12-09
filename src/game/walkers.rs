@@ -215,6 +215,7 @@ impl Game {
             w.list[i].1 = body;
             let o = self.slots[slot as usize].thing.as_mut().and_then(|t| t.object.as_mut()).expect("checked above");
             place(o, centre, to, since, time);
+            self.shift(slot);
             self.refresh(slot);
             self.query_changed(slot);
             if let Some(shape) = self.slots[slot as usize].thing.as_ref().and_then(|t| t.shape(time)) {

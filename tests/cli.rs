@@ -205,6 +205,19 @@ fn inspect_reports_every_object_and_the_pixel_asked_for() {
 }
 
 #[test]
+fn inspect_says_where_each_placed_parts_lines_come_from_however_the_path_is_written() {
+    for scene in ["scenes/pieces.scene", r"scenes\pieces.scene", "./scenes/pieces.scene"] {
+        let out = lumel(&["inspect", "--scene", scene, "--size", "64x36", "--threads", "2"]);
+        assert!(out.status.success(), "{scene}: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let plain = r#""pieces":[{"name":"plain","piece":"scenes/pieces/door.piece","line":20,"parts":[{"name":"plain","lines":[{"text":"shape box","from":"piece","file":"scenes/pieces/door.piece","line":7}"#;
+        assert!(stdout.contains(plain), "{scene}: {stdout}");
+        let blue = r#"{"text":"color 0.18 0.32 0.62","from":"override","file":""#;
+        assert!(stdout.contains(blue), "{scene}: the scene's own override");
+    }
+}
+
+#[test]
 fn doctor_finds_nothing_in_the_demo_and_explains_what_it_finds() {
     let out = lumel(&["doctor"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));

@@ -166,6 +166,12 @@ pub(super) struct Rules {
     pub(super) doomed: Vec<(ObjectId, Option<ObjectId>, u8)>,
     /// Attached objects' slots, parents before children.
     pub(super) linked: Vec<u32>,
+    /// What each of `linked` needs to be placed again (`attach.rs`).
+    pub(super) link_state: Vec<super::attach::LinkState>,
+    /// Slots whose place may have changed since attached objects were last
+    /// placed: a flag by slot, and the same slots as a list (to clear them).
+    pub(super) shifted: Vec<bool>,
+    pub(super) shifted_list: Vec<u32>,
     listener: Option<Box<dyn Listener>>,
     /// Events are recorded (there are rules or a listener).
     pub(super) listening: bool,
