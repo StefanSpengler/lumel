@@ -225,7 +225,8 @@ const INFO: [Info; 34] = [
         SWITCH,
         true,
         "solid on|off",
-        "whether a walking player collides with it (on: as its scene-file shape, or its turned box)",
+        "whether it blocks the walking player, walkers and physics bodies whose layers meet its collides-with \
+         (on: as its scene-file shape, or its turned box)",
         &["collide", "collides", "collision"],
     ),
     info(

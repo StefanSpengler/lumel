@@ -683,8 +683,8 @@ fn object_json(o: &ObjectReport, scene: &Scene) -> String {
         return line.finish();
     }
     let bits = scene.objects.get(o.index).map_or(0, |object| object.layers);
-    let names: Vec<&str> =
-        scene.layers.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, n)| n.as_str()).collect();
+    let names = lumel::scene_file::views::layer_names_of(&scene.layers, bits);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     line.strs("layers", &names).finish()
 }
 

@@ -99,7 +99,7 @@ fn inspect_reports_each_view_its_layers_and_what_it_hides() {
     assert!(out.contains(r#"{"name":"map","pixels":[240,0,80,90],"projection":"orthographic","ortho_size":20.00"#));
     assert!(out.contains(r#""show":true,"order":1.00,"hide":["roof"]}]"#), "{out}");
     assert!(out.contains(r#""name":"roof","#) && out.contains(r#""layers":["roof"]}"#), "{out}");
-    assert!(out.contains(r#""name":"table","#) && out.contains(r#""layers":[]}"#), "{out}");
+    assert!(out.contains(r#""name":"table","#) && out.contains(r#""layers":["default"]}"#), "{out}");
 
     // Through the map: its own corner, the roof hidden, window pixels outside it show nothing.
     // The map follows the player (in its middle); the table is 8 m ahead, near its top.
