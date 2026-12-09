@@ -154,7 +154,7 @@ fn a_window_renderer_runs_as_the_window_loop_drives_it() {
     for (i, vsync) in [true, true, false, false, true].into_iter().enumerate() {
         if i == 3 {
             window.resize(400, 240);
-            WindowCard::resize(&mut r, 400, 240).unwrap();
+            crate::gpu12::Card::resize(&mut r, 400, 240).unwrap();
         }
         r.wait_for_window();
         r.render_panes(&scene, &[Pane::full(world.orbit_camera(i as f32))], 1.0).unwrap();
