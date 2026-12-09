@@ -7,9 +7,9 @@ lumel scene 1
 start 0 1.6 8 0 -8
 player walk
 ui script-api.ui
-script scripts/script-api.script
 sound chime sounds/chime.wav
 sound song sounds/song.qoa volume 0.4 bus music loop
+script scripts/script-api.script
 
 track rise
   moves lift
