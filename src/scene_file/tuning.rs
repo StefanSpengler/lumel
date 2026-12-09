@@ -46,6 +46,13 @@ pub struct Tuning {
     pub shake_frequency: f32,
     /// 0 to 1: a shake always there (hand-held), added to the trauma's.
     pub noise_level: f32,
+    /// The lowest and highest yaw the player can turn to (radians; relative to
+    /// the target's heading with turn-with); the full circle limits nothing.
+    pub yaw: [f32; 2],
+    /// The yaw it sets on going live and recentres to, if any.
+    pub yaw_start: Option<f32>,
+    /// Seconds without turning before the yaw recentres, and its half-life (0 0: never).
+    pub recenter: [f32; 2],
 }
 
 impl Default for Tuning {
@@ -79,6 +86,12 @@ impl Default for Tuning {
             shake_frequency: 12.0,
             // No hand-held drift unless asked for.
             noise_level: 0.0,
+            // The full circle: the player turns anywhere, as always.
+            yaw: [radians(-180.0), radians(180.0)],
+            // No start: the yaw stays where the player had it.
+            yaw_start: None,
+            // Off: the view stays where the player left it.
+            recenter: [0.0; 2],
         }
     }
 }

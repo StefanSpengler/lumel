@@ -41,6 +41,8 @@ pub enum RigValue {
     ShakeOffset,
     ShakeFrequency,
     NoiseLevel,
+    Yaw,
+    Recenter,
 }
 
 /// What a property takes and means, for `lumel help scene` and `check`.
@@ -180,10 +182,30 @@ const INFO: [Info; RigValue::ALL.len()] = [
         example: "noise-level 0.15",
         also: &["noise", "handheld", "amplitude-gain"],
     },
+    Info {
+        name: "yaw",
+        shape: n(2, -180.0, 180.0),
+        form: "yaw [START] MIN MAX",
+        meaning: "the lowest and highest yaw the player can turn to, degrees, -180 to 180, MIN at most MAX \
+                  (default -180 180: anywhere); relative to the target's heading with turn-with on, else to the \
+                  world (0 looks down -Z); START is set on going live and is where recenter turns back to; set \
+                  camera takes MIN MAX",
+        example: "yaw 0 -60 60",
+        also: &["yaw-limits", "yaw-range", "horizontal-limits", "clamp-yaw"],
+    },
+    Info {
+        name: "recenter",
+        shape: n(2, 0.0, 60.0),
+        form: "recenter WAIT HALF-LIFE",
+        meaning: "once the player hasn't turned for WAIT seconds, the yaw turns back to the yaw line's START (or \
+                  0), closing half the gap every HALF-LIFE seconds (0: at once), 0 to 60 each (default 0 0: off)",
+        example: "recenter 1.5 0.4",
+        also: &["recentre", "recentering", "auto-center", "auto-centre"],
+    },
 ];
 
 impl RigValue {
-    pub const ALL: [RigValue; 14] = [
+    pub const ALL: [RigValue; 16] = [
         RigValue::SmoothTurn,
         RigValue::LagMax,
         RigValue::SmoothLead,
@@ -198,6 +220,8 @@ impl RigValue {
         RigValue::ShakeOffset,
         RigValue::ShakeFrequency,
         RigValue::NoiseLevel,
+        RigValue::Yaw,
+        RigValue::Recenter,
     ];
 
     fn info(self) -> &'static Info {
@@ -243,18 +267,46 @@ impl RigValue {
         match self {
             // First person looks from its own look point: there is nothing to place on the picture.
             Screen | DeadZone | SoftZone | LookOffset => mode != CameraMode::FirstPerson,
+            // A fixed camera looks where its file says: the player doesn't turn it.
+            Yaw | Recenter => mode.follows_turns(),
             _ => true,
         }
     }
 
     /// Reads its camera line's words (a scene file's line).
     pub fn read_line(self, words: &[&str]) -> Result<Value, Wrong> {
-        CameraValue::Rig(self).read(words)
+        // `yaw START MIN MAX`: START rides along as numbers 3 and 4 (4 is 1: there is one).
+        let (start, rest) = match (self, words) {
+            (RigValue::Yaw, [start, rest @ ..]) if rest.len() == 2 => (Some(*start), rest),
+            _ => (None, words),
+        };
+        let Value::Numbers(mut v) = CameraValue::Rig(self).read(rest)? else {
+            return CameraValue::Rig(self).read(rest);
+        };
+        if self == RigValue::Yaw {
+            let out = |what: &str, fix: &str| Err(("out_of_range", what.to_string(), fix.to_string()));
+            if v[0] > v[1] {
+                return out("the lowest yaw is above the highest", "write MIN before MAX");
+            }
+            if let Some(start) = start {
+                let Ok(s) = start.parse::<f32>() else {
+                    return Err(("syntax", "this yaw line doesn't read".into(), format!("write {}", self.form())));
+                };
+                if !(v[0]..=v[1]).contains(&s) {
+                    return out("the start yaw is outside MIN to MAX", "start between them");
+                }
+                (v[2], v[3]) = (s, 1.0);
+            }
+        }
+        Ok(Value::Numbers(v))
     }
 
     /// Its camera line's words after the keyword, as a saved scene writes them.
     pub fn text(self, value: &Value) -> String {
-        CameraValue::Rig(self).text(value)
+        match (self, value) {
+            (RigValue::Yaw, Value::Numbers(v)) if v[3] == 1.0 => format!("{} {} {}", v[2], v[0], v[1]),
+            _ => CameraValue::Rig(self).text(value),
+        }
     }
 
     /// Its value on `rig`, in file units.
@@ -281,6 +333,8 @@ impl RigValue {
             ShakeOffset => v3(t.shake_offset),
             ShakeFrequency => num(t.shake_frequency),
             NoiseLevel => num(t.noise_level),
+            Yaw => Value::numbers(&[degrees(t.yaw[0]), degrees(t.yaw[1])]),
+            Recenter => Value::numbers(&t.recenter),
         }
     }
 
@@ -306,6 +360,15 @@ impl RigValue {
                 ShakeOffset => t.shake_offset = three,
                 ShakeFrequency => t.shake_frequency = v[0],
                 NoiseLevel => t.noise_level = v[0],
+                // A MIN above MAX stays out (as near and far do); a line's START comes as numbers 3 and 4.
+                Yaw if v[0] <= v[1] => {
+                    t.yaw = [radians(v[0]), radians(v[1])];
+                    if v[3] == 1.0 {
+                        t.yaw_start = Some(radians(v[2]));
+                    }
+                }
+                Yaw => {}
+                Recenter => t.recenter = two,
             }
         }
     }

@@ -77,7 +77,8 @@
 //! limits; before/now views; Report), `view.rs` (Pose: orbit space, pivot,
 //! yaw, pitch, distance, shoulder, fov, blend; Follow: critically damped, as
 //! a half-life per axis, lead, lag-max; pure), `compose.rs` (screen composition:
-//! screen point, dead and soft zones, look-offset), `camera_motion_tests.rs`
+//! screen point, dead and soft zones, look-offset), `shake.rs` (trauma, noise,
+//! impulses), `yaw_hold.rs` (yaw limits, recentring), `camera_motion_tests.rs`
 //! (the camera building blocks and scripts' get_camera/set_camera), `body.rs` (the player's body in scenes with cameras:
 //! drawn last, hidden when close), `camera_tests.rs` (placing, pull-in,
 //! see-through, switches, cuts, same views), `tests.rs` (IDs, every part,
@@ -128,6 +129,8 @@ mod camera_motion_tests;
 pub mod camera_set;
 #[cfg(test)]
 mod camera_tests;
+#[cfg(test)]
+mod camera_turn_tests;
 pub mod cameras;
 mod carry;
 pub mod clip_values;
@@ -203,6 +206,7 @@ mod walkers;
 pub mod walkmap;
 #[cfg(test)]
 mod walkmap_tests;
+mod yaw_hold;
 
 pub use walkers::WalkNow;
 

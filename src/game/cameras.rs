@@ -55,6 +55,8 @@
 //!   (`compose.rs`); shake and noise go on last, after walls and blends, and
 //!   never feed back (`shake.rs`; an `add ... from OBJECT` impulse is felt by
 //!   distance there).
+//! - **Yaw**: a live camera the player turns keeps the player's yaw within
+//!   its `yaw` limits and recentres it (`yaw_hold.rs`), before it places itself.
 //! - **Body**: the player's body (`body.rs`, a ball stretched to the walking
 //!   capsule, the scene's last object, never solid) is hidden while the view
 //!   is within `fade-near` of it: hiding is exact on both renderers, a fade
@@ -109,6 +111,8 @@ pub struct Cameras {
     begun: bool,
     /// The other cameras drawn every frame (`show on`), placed each step (`panes.rs`).
     pub(super) shown: Vec<super::panes::Shown>,
+    /// The player's yaw as the live camera's limits and recentring left it (`yaw_hold.rs`).
+    pub(super) rest: Option<super::yaw_hold::YawRest>,
 }
 
 /// A switch in progress: from where the view was when it began.
@@ -209,6 +213,7 @@ impl Cameras {
             now: pose,
             begun: false,
             shown: Vec::new(),
+            rest: None,
         }
     }
 
@@ -235,7 +240,9 @@ impl Cameras {
     /// turns and no switch is blending): frames may then show turns not yet stepped.
     pub fn turns_with_mouse(&self) -> bool {
         // A view that trails its turn (smooth-turn) shows the stepped poses blended instead.
-        self.live().mode.follows_turns() && self.blend.is_none() && self.live().tune.smooth_turn == 0.0
+        // Held at a yaw limit, the mouse's turn ahead of the step would show past it.
+        let held = self.rest.is_some_and(|r| r.held);
+        self.live().mode.follows_turns() && self.blend.is_none() && self.live().tune.smooth_turn == 0.0 && !held
     }
 
     /// The first view: the camera asked for, else the highest priority (the
@@ -251,6 +258,7 @@ impl Cameras {
         });
         self.live = self.asked.take().unwrap_or(best);
         self.go_live(player);
+        self.hold_yaw(player);
         let placed = self.place(game, player);
         self.now = self.shaken(self.live, placed, game);
         self.before = self.now;
@@ -285,6 +293,7 @@ impl Cameras {
             // Back at the start, as it began: its start pitch again.
             self.go_live(player);
         }
+        self.hold_yaw(player);
         let to = self.place(game, player);
         self.now = match &mut self.blend {
             Some(b) if b.done + 1 >= b.steps => {
@@ -323,6 +332,7 @@ impl Cameras {
         player.pitch_limits = rig.pitch_limits;
         let pitch = rig.pitch.unwrap_or(player.camera.pitch);
         player.camera.pitch = pitch.clamp(rig.pitch_limits[0], rig.pitch_limits[1]);
+        self.start_yaw(player);
     }
 
     /// Where the live camera puts itself this step (and its state moves on).

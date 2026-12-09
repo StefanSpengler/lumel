@@ -42,3 +42,11 @@ set scene shake-scale 0.5
 add camera chase trauma 1 from cart 10 30
 wait 60
 expect camera chase trauma 0
+# The seat: a 150 degree turn stops at 70, then recentres after a second.
+use-camera seat
+wait 40
+turn 150 0 10
+wait 20
+expect camera seat yaw -70 70
+wait 120
+expect camera seat recenter 1 0.3

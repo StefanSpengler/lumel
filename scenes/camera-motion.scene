@@ -8,6 +8,8 @@
 # eases back into it, swaying a little like a hand-held camera.
 # The run shakes the chase camera with a hit from the cart (trauma that
 # falls off with distance and dies down), half as much at shake-scale 0.5.
+# seat: rides behind the cart; the player looks at most 70 degrees either
+# way, and a second after letting go the view turns back to the front.
 # A run with expect lines: camera-motion-run.txt.
 lumel scene 1
 start 0 1.601 10 0 -10
@@ -37,6 +39,14 @@ camera watch
   look-offset 0 0.6 0
   shake-frequency 1.5
   noise-level 0.08
+
+camera seat
+  mode orbit
+  target cart
+  turn-with on
+  distance 3.5
+  yaw 0 -70 70
+  recenter 1 0.3
 
 object floor
   shape box
