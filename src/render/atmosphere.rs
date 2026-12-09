@@ -98,7 +98,9 @@ impl Lut {
     }
 
     /// The first of the four texels around (u, v) and the blend weights.
+    /// `max` then `min`, not `clamp`: a NaN coordinate reads the first texel instead of spreading.
     #[inline(always)]
+    #[allow(clippy::manual_clamp)]
     fn corner(&self, u: f32, v: f32) -> (usize, f32, f32) {
         let (lx, ly) = ((self.width - 1) as f32, (self.height - 1) as f32);
         let fx = u.max(0.0).min(1.0) * lx;

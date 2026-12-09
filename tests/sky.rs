@@ -28,7 +28,7 @@ fn scene(turn: f32, height: f32) -> Scene {
     env.sun_dir = Vec3::new(ch * st, sh, -ch * ct);
     env.atmosphere.physical = true;
     env.atmosphere.sun = Vec3::splat(1.6);
-    env.sun_color = Vec3::splat(1.6) * height.max(0.0).min(1.0);
+    env.sun_color = Vec3::splat(1.6) * height.clamp(0.0, 1.0);
     scene
 }
 

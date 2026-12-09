@@ -60,12 +60,12 @@ pub fn acos_fast(x: f32) -> f32 {
 /// The (u, v) in the sky-view table of unit view direction `dir` with the sun along `sun`.
 #[inline(always)]
 pub fn view_uv(dir: Vec3, sun: Vec3) -> (f32, f32) {
-    let e = FRAC_PI_2 - acos_fast(dir.y.max(-1.0).min(1.0));
+    let e = FRAC_PI_2 - acos_fast(dir.y.clamp(-1.0, 1.0));
     let k = (e.abs() * (1.0 / FRAC_PI_2)).sqrt();
     let v = if e >= 0.0 { 0.5 - 0.5 * k } else { 0.5 + 0.5 * k };
     let along = dir.x * sun.x + dir.z * sun.z;
     let lengths = ((dir.x * dir.x + dir.z * dir.z) * (sun.x * sun.x + sun.z * sun.z)).sqrt();
-    let c = if lengths > 1e-12 { (along / lengths).max(-1.0).min(1.0) } else { 1.0 };
+    let c = if lengths > 1e-12 { (along / lengths).clamp(-1.0, 1.0) } else { 1.0 };
     ((0.5 - 0.5 * c).max(0.0).sqrt(), v)
 }
 
@@ -163,7 +163,7 @@ impl PhysicalSky {
         let a = &self.atmosphere;
         let radius = a.sun_size.max(0.0) * (0.5 * std::f32::consts::PI / 180.0);
         let theta = (dir - self.sun_dir).length();
-        let fade = ((radius + DISC_EDGE - theta) * (1.0 / DISC_EDGE)).max(0.0).min(1.0);
+        let fade = ((radius + DISC_EDGE - theta) * (1.0 / DISC_EDGE)).clamp(0.0, 1.0);
         let r = eye_radius(a);
         if fade <= 0.0 || radius <= 0.0 || shadowed(r, dir.y, a.planet_radius) {
             return Vec3::ZERO;
