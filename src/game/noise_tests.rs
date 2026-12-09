@@ -123,6 +123,53 @@ fn noise_moves_any_object_number_on_top_of_its_own_value() {
 }
 
 #[test]
+fn two_noises_on_one_property_and_commands_between_steps_leave_its_own_value_alone() {
+    // A second block on the sign's turn: both on, then both off, and it is exactly where it was.
+    let both = "noise gust\n  drives object sign turn\n  scale 0 0 4\n  frequency 3\n  seed 5";
+    let (mut game, mut player) = start(&lamp_scene(both));
+    let sign = game.find("sign").unwrap();
+    run_with(&mut game, &mut player, 300, &Input::default());
+    assert_ne!(numbers(game.property_now(sign, ObjectValue::Turn).unwrap()), [0.0; 4], "it sways");
+    for line in ["set noise sway amount 0", "set noise gust amount 0"] {
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+    }
+    run_with(&mut game, &mut player, 2, &Input::default());
+    assert_eq!(numbers(game.property_now(sign, ObjectValue::Turn).unwrap()), [0.0; 4]);
+    // The same on a camera, with an add between steps (a bound wheel): it adds to the plain value.
+    let two = format!(
+        "{ORBIT}noise hit\n  drives camera c fov\n  scale 3\n  frequency 5\nnoise sway\n  drives camera c fov\n  \
+         scale 2\n  frequency 2\n  seed 4\n"
+    );
+    let (mut game, mut player) = start(&scene_text(&two));
+    run_with(&mut game, &mut player, 200, &Input::default());
+    let shown = game.cameras().unwrap().value("c", crate::control::command::CameraValue::Fov);
+    assert_ne!(shown, Some(Value::numbers(&[60.0])), "the fov wobbles");
+    game.run(&Command::parse_line("add camera c fov -5").unwrap()).unwrap();
+    run_with(&mut game, &mut player, 100, &Input::default());
+    for line in ["set noise hit amount 0", "set noise sway amount 0"] {
+        game.run(&Command::parse_line(line).unwrap()).unwrap();
+    }
+    run_with(&mut game, &mut player, 2, &Input::default());
+    let fov = game.cameras().unwrap().value("c", crate::control::command::CameraValue::Fov);
+    assert_eq!(fov, Some(Value::numbers(&[55.0])), "60 less 5, no noise kept");
+}
+
+#[test]
+fn a_still_noise_block_leaves_a_falling_body_alone() {
+    let fall = |noise: &str| {
+        let text =
+            format!("lumel scene 1\nstart 0 1.6 9 0 0\n{noise}\nobject crate\n  shape box\n  at 0 5 0\n  body\n");
+        let (mut game, mut player) = start(&text);
+        run_with(&mut game, &mut player, 30, &Input::default());
+        let id = game.find("crate").unwrap();
+        numbers(game.property_now(id, ObjectValue::At).unwrap())
+    };
+    let plain = fall("");
+    assert!(plain[1] < 4.0, "it falls: {plain:?}");
+    assert_eq!(fall("noise hit\n  drives object crate at\n  amount 0"), plain);
+}
+
+#[test]
 fn set_noise_eases_and_a_script_reads_and_sets_it() {
     let (mut game, mut player) = start(&lamp_scene(""));
     game.run(&Command::parse_line("set noise flicker amount 0 1 linear").unwrap()).unwrap();

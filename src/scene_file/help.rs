@@ -840,7 +840,7 @@ fn noise() -> Section {
         "drives",
         "drives camera NAME PROPERTY | drives object NAME PROPERTY | drives scene PROPERTY",
         "the number property it moves (its first three numbers at most); the noise goes on top of whatever sets \
-         that property, so set, tracks and scripts still move it",
+         that property, so set, tracks and scripts still move it; on a body's at or turn it places it as set does",
         "drives camera follow rotate",
     );
     let example = |p: NoiseValue| match p {

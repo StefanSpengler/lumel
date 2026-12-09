@@ -172,8 +172,9 @@ impl Game {
     }
 
     /// Takes every noise off its property, so the step sees the plain values.
+    /// Last on, first off: two blocks on one property each find what they left.
     pub(super) fn noise_off(&mut self) {
-        for i in 0..self.noises.len() {
+        for i in (0..self.noises.len()).rev() {
             let Some((base, shown)) = self.noises[i].on.take() else { continue };
             if self.noised(i) == Some(shown) {
                 self.put_noised(i, base);
@@ -200,8 +201,13 @@ impl Game {
             if matches!(self.noises[i].rig.target, NoiseTarget::Camera(..)) {
                 continue;
             }
+            // No noise, no write: a still block leaves its property (and a body's motion) alone.
+            let offset = self.noises[i].offset(scale);
+            if offset == [0.0; 4] {
+                continue;
+            }
             let Some(base) = self.noised(i) else { continue };
-            let shown = plus(base, self.noises[i].offset(scale));
+            let shown = plus(base, offset);
             self.put_noised(i, shown);
             // What the property holds now (a put may keep it in range).
             self.noises[i].on = self.noised(i).map(|now| (base, now));
@@ -324,7 +330,7 @@ impl Game {
 impl Cameras {
     /// Takes the cameras' noise off their properties (unless something set them since).
     pub(super) fn noise_off(&mut self) {
-        for (rig, prop, base, shown) in std::mem::take(&mut self.noise) {
+        for (rig, prop, base, shown) in std::mem::take(&mut self.noise).into_iter().rev() {
             if numbers(&super::camera_set::get(&self.setup.rigs[rig], prop)) == Some(shown) {
                 self.put(rig, prop, &Value::Numbers(base));
             }

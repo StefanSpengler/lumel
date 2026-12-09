@@ -484,6 +484,9 @@ impl Game {
     /// Carries out `command` (a rule's, or one touching `this` runs) whose
     /// self is `this` and other `other`; camera commands go to the cameras.
     pub fn run_in(&mut self, command: &Command, this: Option<ObjectId>, other: Option<ObjectId>) -> Result<(), String> {
+        // A command between steps (a bind, the UI, a play line) sees and changes the
+        // plain values, as the step's rules do; the noise goes back on after the next step.
+        self.noise_off();
         let time = self.rules.time;
         match command {
             Command::PlayTrack(name) | Command::StopTrack(name)

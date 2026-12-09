@@ -167,6 +167,11 @@ impl NoiseTarget {
                     wrong("unknown_property", format!("cameras have no property '{prop}'"), fix)
                 })?;
                 numeric(p.count(), p.name())?;
+                // The camera moves path-at on by itself (path-follow), so noise on it couldn't come off again.
+                if p == CameraValue::Rig(super::rig_value::RigValue::PathAt) {
+                    let fix = "drive offset or rotate instead, or set path-follow none and tween path-at";
+                    return Err(wrong("syntax", "path-at is moved by the camera itself, so it takes no noise", fix));
+                }
                 Ok(NoiseTarget::Camera(name.to_string(), p))
             }
             [kind, name @ .., prop] if kind.eq_ignore_ascii_case("object") && !name.is_empty() => {
@@ -232,7 +237,9 @@ pub(super) fn set_or_add(keyword: &str, args: &[&str]) -> Result<Command, Wrong>
         wrong("unknown_property", format!("noise blocks have no property '{prop}'"), format!("use one of: {names}"))
     })?;
     let name = name.to_string();
-    let count = prop.count();
+    // A scale of one number is all three, as in a noise block (fewer than three numbers lead).
+    let leading = rest.iter().take(3).take_while(|w| w.parse::<f32>().is_ok()).count();
+    let count = if prop == NoiseValue::Scale && leading < 3 { 1 } else { prop.count() };
     if rest.len() < count {
         return Err(wrong("syntax", format!("{} needs other values", prop.name()), format!("write {}", prop.form())));
     }
@@ -312,7 +319,7 @@ mod tests {
             ("set noise shake", "syntax"),
             ("set noise shake loudness 1", "unknown_property"),
             ("set noise shake amount 500", "out_of_range"),
-            ("set noise shake scale 1 2", "syntax"),
+            ("set noise shake scale 1 2 3 4 5 6", "syntax"),
             ("set noise shake amount 1 2 bouncy", "syntax"),
             ("add noise shake amount 1 from cart", "syntax"),
         ] {
@@ -326,5 +333,13 @@ mod tests {
         assert_eq!(target.text(), "object post 1 at");
         assert!(NoiseTarget::read(&["camera", "c", "turn-with"]).is_err(), "a switch can't wobble");
         assert!(NoiseTarget::read(&["scene", "sun-angle"]).is_ok());
+        assert!(NoiseTarget::read(&["camera", "c", "path-at"]).is_err(), "the camera moves path-at itself");
+        // One number is a whole scale, in a command as in a block: then seconds and an ease may follow.
+        for (line, seconds) in [("set noise sway scale 2", 0.0), ("set noise sway scale 2 1.5 out", 1.5)] {
+            let Command::SetNoise { value, seconds: s, .. } = Command::parse_line(line).unwrap() else { panic!() };
+            assert_eq!((value, s), ([2.0, 2.0, 2.0, 0.0], seconds), "{line}");
+        }
+        let Command::AddNoise { amount, .. } = Command::parse_line("add noise sway scale 1").unwrap() else { panic!() };
+        assert_eq!(amount, [1.0, 1.0, 1.0, 0.0]);
     }
 }

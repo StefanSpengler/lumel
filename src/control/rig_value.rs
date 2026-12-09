@@ -244,7 +244,8 @@ const INFO: [Info; RigValue::ALL.len()] = [
         name: "framing-size",
         shape: n(1, 0.05, 1.0),
         form: "framing-size 0.05..1",
-        meaning: "the share of the picture's height the group's bounding sphere fills (default 0.8)",
+        meaning: "the share of the picture's height (its width with fov-fit horizontal) the group's bounding \
+                  sphere fills (default 0.8)",
         example: "framing-size 0.6",
         also: &["group-size", "frame-size"],
     },
