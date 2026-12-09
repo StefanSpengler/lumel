@@ -386,7 +386,10 @@ impl Accel {
             ..info
         };
         // The instances were written by the processor; the build reads them after this barrier.
-        gpu.barrier(&[MemoryBarrier2::new((STAGE2_HOST, ACCESS2_HOST_WRITE), BUILT)], &[])?;
+        // One top level serves every frame in flight: the build also waits for the traces of
+        // earlier frames (compute) still reading it, or it would rewrite it under them.
+        let before = (STAGE2_HOST | STAGE2_COMPUTE_SHADER, ACCESS2_HOST_WRITE);
+        gpu.barrier(&[MemoryBarrier2::new(before, BUILT)], &[])?;
         self.stamp(gpu, 2)?;
         let range = AccelerationStructureBuildRangeInfo { primitive_count: n as u32, ..Default::default() };
         let ranges = [&range as *const AccelerationStructureBuildRangeInfo];

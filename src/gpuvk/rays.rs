@@ -129,6 +129,48 @@ fn tracing_grows_nothing_and_turns_off_cleanly() {
 }
 
 #[test]
+fn every_frame_in_flight_traces_its_own_moment() {
+    // Frames go out back to back (the card up to FRAMES behind) while the crates spin, so
+    // each frame refits the one top-level structure an earlier frame may still be tracing.
+    // Each frame's mask and depth are copied out without waiting, then checked at the end.
+    use super::memory::Usage;
+    use crate::sys::vulkan::BUFFER_TRANSFER_DST;
+    let _apart = super::tests::apart(false);
+    let Some(mut gpu) = open() else { return };
+    let world = World::Stress { objects: 600 };
+    let scene = world.build(None);
+    let camera = world.default_camera();
+    let mut kept = Vec::new();
+    for i in 0..8 {
+        let time = TIME + i as f32 * 0.37;
+        gpu.render(&scene, &camera, time).unwrap();
+        let rays = gpu.last_rays().expect("a pane was traced");
+        let (mask, depth) =
+            (gpu.targets_ref().mask.expect("the lit view uses the mask").id, gpu.targets_ref().depth.id);
+        let mask_back = gpu.gpu.buffer((W * H) as u64, BUFFER_TRANSFER_DST, Usage::Readback).unwrap();
+        let depth_back = gpu.gpu.buffer((W * H * 4) as u64, BUFFER_TRANSFER_DST, Usage::Readback).unwrap();
+        gpu.copy_image_out(mask, mask_back.handle).unwrap();
+        gpu.copy_image_out(depth, depth_back.handle).unwrap();
+        kept.push((time, rays, mask_back, depth_back));
+    }
+    gpu.finish().unwrap();
+    let mut masks: Vec<Vec<u8>> = Vec::new();
+    for (time, rays, mask_back, depth_back) in kept {
+        // SAFETY: both readback buffers hold what their copies wrote (the card finished above).
+        let mask = unsafe { std::slice::from_raw_parts(mask_back.mapped(), W * H) }.to_vec();
+        let depth = unsafe { std::slice::from_raw_parts(depth_back.mapped().cast::<f32>(), W * H) }.to_vec();
+        gpu.gpu.free_buffer(mask_back);
+        gpu.gpu.free_buffer(depth_back);
+        let cpu = TracedScene::new(&scene, time).mask(&rays, &depth, W);
+        let differ = mask.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        assert!(differ * 500 <= W * H, "time {time}: {differ} pixels differ from the CPU");
+        masks.push(mask);
+    }
+    assert!(masks.windows(2).all(|m| m[0] != m[1]), "the shadows move from frame to frame");
+    assert_eq!(gpu.debug_messages(), Vec::<String>::new());
+}
+
+#[test]
 fn a_build_reports_its_structures() {
     let _apart = super::tests::apart(false);
     let Some(mut gpu) = open() else { return };
