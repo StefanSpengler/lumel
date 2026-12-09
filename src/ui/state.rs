@@ -550,6 +550,8 @@ fn keys(ui: &Ui, state: &mut UiState, input: &Input, values: &Values, out: &mut 
             // Keys move the focus out of a scrolled list's view: scroll it in.
             let rects = laid(state);
             super::live::reveal(ui, state, &rects, to);
+            // A window's rows show other items once it scrolls: the focus stays on the item.
+            state.focus[s] = Some(follow_window(ui, &rects, &laid(state), to));
         }
     }
     if input.is_ui_pressed(UiKey::Accept) {
@@ -591,6 +593,32 @@ fn nearest(ui: &Ui, laid: &[super::Laid], s: usize, from: usize, side: Side) -> 
     };
     let shows = |b: &usize| *b != from && laid[*b].visible;
     ui.buttons(s).filter(shows).filter_map(|b| score(b).map(|d| (d, b))).min().map(|(_, b)| b)
+}
+
+/// Row `to` of a `window` list (or what is in it) after the list scrolled from `before` to
+/// `after`: the pool row now showing the same item (`to` when the list didn't pass a row).
+fn follow_window(ui: &Ui, before: &[super::Laid], after: &[super::Laid], to: usize) -> usize {
+    let Some((_, k)) = &ui.nodes[to].row else { return to };
+    let mut at = ui.nodes[to].parent;
+    while let Some(p) = at {
+        if let Some([_, row]) = ui.nodes[p].window {
+            let first = |laid: &[super::Laid]| super::layout::first_row(laid[p].scrolled, row) as i64;
+            let slot = *k as i64 - (first(after) - first(before));
+            if slot == *k as i64 || slot < 1 {
+                return to;
+            }
+            // The row's own `@K` (a part inside it ends `@K/...`).
+            let path = &ui.nodes[to].path;
+            let (mark, next) = (format!("@{k}"), format!("@{slot}"));
+            let moved = match path.strip_suffix(&mark) {
+                Some(head) => format!("{head}{next}"),
+                None => path.replacen(&format!("{mark}/"), &format!("{next}/"), 1),
+            };
+            return ui.find(&moved).unwrap_or(to);
+        }
+        at = ui.nodes[p].parent;
+    }
+    to
 }
 
 /// Says focus came to button `b`, and plays its focus sound.

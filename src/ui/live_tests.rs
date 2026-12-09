@@ -165,6 +165,36 @@ fn a_window_scrolls_the_whole_list_with_only_its_pool_built() {
 }
 
 #[test]
+fn the_arrows_keep_the_focus_on_its_item_while_a_window_scrolls() {
+    let ui = ui("lumel ui 1\nscreen s\n  anchor top-left\n  input ui\n  shown\npanel s/list\n  width 200\n  \
+         height 100\n  scroll on\n  repeat items 8\n  window {total} 20\npanel s/list/row\n  height 20\n  \
+         focusable on\n");
+    let mut state = UiState::start(&ui);
+    state.size = (1920, 1080);
+    let mut w = world();
+    let items: Vec<crate::script::Value> = (1..=8).map(|k| crate::script::Value::text(&format!("{k}"))).collect();
+    w.0.set_value("items", crate::script::Value::list(items)).unwrap();
+    w.0.set_value("total", crate::script::Value::Num(50.0)).unwrap();
+    let down = Input::default().press_ui(UiKey::Down);
+    // Item K (from 1) sits in pool row K - first.
+    let item = |state: &UiState, w: &(Game, Player)| {
+        let first = match w.0.value("items_first") {
+            Some(crate::script::Value::Num(n)) => *n as usize,
+            _ => 0,
+        };
+        let row = &ui.nodes[state.focus[0].unwrap()].row.as_ref().unwrap().1;
+        first + row
+    };
+    step(&ui, &mut state, &mut w, Input::default());
+    assert_eq!(item(&state, &w), 1, "the first row has the focus when the screen shows");
+    for k in 2..=12 {
+        step(&ui, &mut state, &mut w, down);
+        step(&ui, &mut state, &mut w, Input::default());
+        assert_eq!(item(&state, &w), k, "one item further each time");
+    }
+}
+
+#[test]
 fn a_scroll_panel_scrolls_by_wheel_drag_and_focus_and_cuts_its_children() {
     let rows: String = (1..=5).map(|k| format!("button s/list/b{k}\n  height 40\n  label \"{k}\"\n")).collect();
     let ui = ui(&format!(
