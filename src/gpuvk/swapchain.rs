@@ -1,0 +1,337 @@
+//! Presenting to a window: a Win32 surface (`VK_KHR_win32_surface`) and a
+//! swap chain on it, the renderer's output blitted into each image (the
+//! blit converts RGBA to whatever order the surface wants). One acquire
+//! semaphore per frame in flight (reused only once its frame is done) and
+//! one "copied" semaphore per image, which the present waits on. A size
+//! change or an out-of-date answer waits for the device, destroys the old
+//! chain and its semaphores, and makes a new one, so nothing of ours piles
+//! up across resizes. (NVIDIA's driver 576.02 still keeps about 30 KB of
+//! process memory per chain made, measured over 1,500 remakes; it never
+//! shows in a 50-round leak cycle's 8 MB slack, and a window is remade only
+//! when its size changes.)
+//!
+//! [`Window`] is a hidden window of its own class for headless checks; the
+//! engine's own window can hand its handle to [`Swapchain::new`] the same way.
+
+use super::context::Gpu;
+use super::frames::FRAMES;
+use super::VulkanRenderer;
+use crate::gpu12::usage::Use;
+use crate::sys::vulkan::*;
+use crate::sys::win32::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetModuleHandleW, Hwnd, RegisterClassExW, SetWindowPos, WndClassExW,
+};
+use std::ffi::c_void;
+
+/// `VK_ERROR_OUT_OF_DATE_KHR` and `VK_SUBOPTIMAL_KHR`: the chain no longer fits its window.
+const OUT_OF_DATE: i32 = -1_000_001_004;
+const SUBOPTIMAL: i32 = 1_000_001_003;
+const WS_POPUP: u32 = 0x8000_0000;
+/// `SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE`: only the size changes; a hidden window stays hidden.
+const SIZE_ONLY: u32 = 0x2 | 0x4 | 0x10;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// A window that is never shown, to present into without touching the screen.
+pub struct Window {
+    pub hwnd: Hwnd,
+    pub instance: *mut c_void,
+}
+
+impl Window {
+    pub fn hidden(width: u32, height: u32) -> Result<Window, String> {
+        let class = wide("LumelVulkanSurface");
+        // SAFETY: plain Win32 calls with valid strings; registering twice fails harmlessly.
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let wc = WndClassExW {
+                size: std::mem::size_of::<WndClassExW>() as u32,
+                style: 0,
+                wnd_proc: DefWindowProcW,
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance,
+                icon: std::ptr::null_mut(),
+                cursor: std::ptr::null_mut(),
+                background: std::ptr::null_mut(),
+                menu_name: std::ptr::null(),
+                class_name: class.as_ptr(),
+                icon_small: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&wc);
+            let title = wide("Lumel Vulkan");
+            let (w, h) = (width as i32, height as i32);
+            let null = std::ptr::null_mut();
+            let hwnd =
+                CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, w, h, null, null, instance, null);
+            if hwnd.is_null() {
+                return Err("CreateWindowExW failed".into());
+            }
+            Ok(Window { hwnd, instance })
+        }
+    }
+
+    /// Changes the client size (the window stays hidden).
+    pub fn resize(&self, width: u32, height: u32) {
+        // SAFETY: a live window of ours.
+        unsafe { SetWindowPos(self.hwnd, std::ptr::null_mut(), 0, 0, width as i32, height as i32, SIZE_ONLY) };
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: a window this thread made.
+        unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+pub struct Swapchain {
+    surface: Handle,
+    chain: Handle,
+    images: Vec<Handle>,
+    /// One per image: the blit into it is done (the present waits on it).
+    copied: Vec<Handle>,
+    /// One per frame in flight: the image is free to write (the blit waits on it).
+    acquired: [Handle; FRAMES],
+    pub format: u32,
+    pub size: (u32, u32),
+    /// Chains made so far (a test counts them).
+    pub made: u32,
+}
+
+impl Swapchain {
+    /// A swap chain on `window` (an `HWND` and its module), sized to it.
+    pub fn new(gpu: &mut Gpu, (instance, hwnd): (*mut c_void, Hwnd)) -> Result<Swapchain, String> {
+        if !gpu.can_present() {
+            return Err("this Vulkan device can't present (no VK_KHR_swapchain or surface extensions)".into());
+        }
+        let surface = gpu.instance.create_surface(instance, hwnd)?;
+        let mut s = Swapchain {
+            surface,
+            chain: NULL,
+            images: Vec::new(),
+            copied: Vec::new(),
+            acquired: [NULL; FRAMES],
+            format: 0,
+            size: (0, 0),
+            made: 0,
+        };
+        let made = (|| {
+            let fns = gpu.instance.surface.as_ref().expect("checked by can_present");
+            let mut ok = FALSE;
+            // SAFETY: a live surface and the device's family.
+            check(
+                unsafe {
+                    (fns.vkGetPhysicalDeviceSurfaceSupportKHR)(gpu.device.physical, gpu.family, surface, &mut ok)
+                },
+                "vkGetPhysicalDeviceSurfaceSupportKHR",
+            )?;
+            if ok == FALSE {
+                return Err("the graphics queue can't present to this window".to_string());
+            }
+            for a in &mut s.acquired {
+                *a = gpu.device.semaphore(None)?;
+            }
+            s.create(gpu)
+        })();
+        match made {
+            Ok(()) => Ok(s),
+            Err(e) => {
+                s.release(gpu);
+                Err(e)
+            }
+        }
+    }
+
+    /// Makes the chain for the window's size now, from the old one if there is one.
+    fn create(&mut self, gpu: &mut Gpu) -> Result<(), String> {
+        let fns = gpu.instance.surface.as_ref().expect("checked by new");
+        let pd = gpu.device.physical;
+        let mut caps = SurfaceCapabilities::default();
+        // SAFETY: a live surface.
+        check(
+            unsafe { (fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(pd, self.surface, &mut caps) },
+            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+        )?;
+        let formats = enumerate(SurfaceFormat::default(), |n, p| unsafe {
+            (fns.vkGetPhysicalDeviceSurfaceFormatsKHR)(pd, self.surface, n, p)
+        })?;
+        // Plain 8-bit colour, as the output holds it (already display-encoded by the tone map).
+        let unorm = [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8A8_UNORM];
+        let format = (formats.iter())
+            .find(|f| unorm.contains(&f.format) && f.color_space == COLOR_SPACE_SRGB)
+            .or(formats.first())
+            .copied()
+            .ok_or("the surface offers no formats")?;
+        let extent = match caps.current_extent.width {
+            u32::MAX => Extent2d { width: self.size.0.max(1), height: self.size.1.max(1) },
+            _ => caps.current_extent,
+        };
+        if extent.width == 0 || extent.height == 0 {
+            return Err("the window has no area to present to".into());
+        }
+        // The old chain goes first and isn't handed over as `oldSwapchain`: the queue is idle
+        // anyway, and NVIDIA's driver (576.02) keeps one kernel handle for good per chain made
+        // from an old one (measured: +503 handles over 500 remakes, none this way).
+        self.drop_chain(gpu);
+        let count = if caps.max_image_count == 0 {
+            caps.min_image_count + 1
+        } else {
+            (caps.min_image_count + 1).min(caps.max_image_count)
+        };
+        let info = SwapchainCreateInfo {
+            s_type: ST_SWAPCHAIN_CREATE_INFO,
+            next: std::ptr::null(),
+            flags: 0,
+            surface: self.surface,
+            min_image_count: count,
+            format: format.format,
+            color_space: format.color_space,
+            extent,
+            array_layers: 1,
+            usage: IMAGE_TRANSFER_DST | IMAGE_COLOR_ATTACHMENT,
+            sharing_mode: 0,
+            family_count: 0,
+            families: std::ptr::null(),
+            transform: caps.current_transform,
+            composite_alpha: COMPOSITE_OPAQUE,
+            present_mode: PRESENT_FIFO,
+            clipped: TRUE,
+            old_swapchain: NULL,
+        };
+        let d = &gpu.device;
+        let sc = d.swapchain.as_ref().expect("checked by can_present");
+        // SAFETY: a valid info.
+        let chain = d.create(Kind::Swapchain, "vkCreateSwapchainKHR", |h| unsafe {
+            (sc.vkCreateSwapchainKHR)(d.handle, &info, std::ptr::null(), h)
+        })?;
+        self.chain = chain;
+        let d = &gpu.device;
+        let sc = d.swapchain.as_ref().expect("checked by can_present");
+        // SAFETY: the count-then-fill protocol on a live chain.
+        self.images = enumerate(NULL, |n, p| unsafe { (sc.vkGetSwapchainImagesKHR)(d.handle, chain, n, p) })?;
+        for _ in 0..self.images.len() {
+            let s = gpu.device.semaphore(None)?;
+            self.copied.push(s);
+        }
+        (self.format, self.size, self.made) = (format.format, (extent.width, extent.height), self.made + 1);
+        Ok(())
+    }
+
+    /// Destroys the chain and its per-image semaphores (the queue must be idle).
+    fn drop_chain(&mut self, gpu: &Gpu) {
+        for s in self.copied.drain(..) {
+            gpu.device.destroy(Kind::Semaphore, s);
+        }
+        self.images.clear();
+        gpu.device.destroy(Kind::Swapchain, std::mem::replace(&mut self.chain, NULL));
+    }
+
+    /// Makes the chain again for the window's size now (after a resize or an out-of-date answer).
+    pub fn recreate(&mut self, gpu: &mut Gpu) -> Result<(), String> {
+        gpu.wait_idle()?;
+        // Presents in flight count too: the whole device goes idle before the old chain goes.
+        gpu.device.wait_idle()?;
+        self.create(gpu)
+    }
+
+    /// Destroys everything (waits for the device).
+    pub fn release(mut self, gpu: &mut Gpu) {
+        let _ = gpu.wait_idle();
+        let _ = gpu.device.wait_idle();
+        self.drop_chain(gpu);
+        for s in self.acquired {
+            gpu.device.destroy(Kind::Semaphore, s);
+        }
+        gpu.instance.destroy_surface(self.surface);
+    }
+}
+
+impl VulkanRenderer {
+    /// Shows the last frame's output in `chain`'s window, stretched to it. False when the
+    /// chain was out of date and made again (nothing shown this time).
+    pub fn present(&mut self, chain: &mut Swapchain) -> Result<bool, String> {
+        self.end_rendering();
+        let slot = self.gpu.frames.slot;
+        let acquired = chain.acquired[slot];
+        let sc = self.gpu.device.swapchain.as_ref().ok_or("no swap chain on this device")?;
+        let mut index = 0;
+        // SAFETY: a live chain; the slot's semaphore is unsignaled (its last frame is done).
+        let r = unsafe {
+            (sc.vkAcquireNextImageKHR)(self.gpu.device.handle, chain.chain, u64::MAX, acquired, NULL, &mut index)
+        };
+        if r == OUT_OF_DATE {
+            chain.recreate(&mut self.gpu)?;
+            return Ok(false);
+        }
+        if r != SUBOPTIMAL {
+            check(r, "vkAcquireNextImageKHR")?;
+        }
+        let image = chain.images[index as usize];
+        let output = self.targets_ref().output;
+        let (w, h) = (self.targets_ref().width, self.targets_ref().height);
+        self.need(&[(output.id, Use::CopySource)])?;
+        let cmd = self.cmd()?;
+        let to_copy = ImageMemoryBarrier2::new(
+            image,
+            ASPECT_COLOR,
+            (LAYOUT_UNDEFINED, LAYOUT_TRANSFER_DST),
+            (STAGE2_TRANSFER, ACCESS2_NONE),
+            (STAGE2_TRANSFER, ACCESS2_TRANSFER_WRITE),
+        );
+        self.gpu.barrier(&[], &[to_copy])?;
+        let layer = ImageSubresourceLayers { aspect: ASPECT_COLOR, mip: 0, base_layer: 0, layer_count: 1 };
+        let blit = ImageBlit {
+            src: layer,
+            src_corners: [[0, 0, 0], [w as i32, h as i32, 1]],
+            dst: layer,
+            dst_corners: [[0, 0, 0], [chain.size.0 as i32, chain.size.1 as i32, 1]],
+        };
+        let source = self.states.image(output.id).handle;
+        // SAFETY: the output is a copy source and the image a copy target (barriers above).
+        unsafe {
+            (self.gpu.device.fns.vkCmdBlitImage)(
+                cmd,
+                source,
+                LAYOUT_TRANSFER_SRC,
+                image,
+                LAYOUT_TRANSFER_DST,
+                1,
+                &blit,
+                FILTER_LINEAR,
+            )
+        };
+        let to_present = ImageMemoryBarrier2::new(
+            image,
+            ASPECT_COLOR,
+            (LAYOUT_TRANSFER_DST, LAYOUT_PRESENT_SRC),
+            (STAGE2_TRANSFER, ACCESS2_TRANSFER_WRITE),
+            (STAGE2_NONE, ACCESS2_NONE),
+        );
+        self.gpu.barrier(&[], &[to_present])?;
+        let copied = chain.copied[index as usize];
+        let gpu = &mut self.gpu;
+        gpu.frames.submit(&gpu.device, &mut gpu.memory, &[(acquired, STAGE2_TRANSFER)], &[copied])?;
+        let present = PresentInfo {
+            s_type: ST_PRESENT_INFO,
+            next: std::ptr::null(),
+            wait_count: 1,
+            waits: &copied,
+            swapchain_count: 1,
+            swapchains: &chain.chain,
+            image_indices: &index,
+            results: std::ptr::null_mut(),
+        };
+        let sc = gpu.device.swapchain.as_ref().expect("checked above");
+        // SAFETY: the image was acquired and its blit waits on `copied`.
+        let r = unsafe { (sc.vkQueuePresentKHR)(gpu.queue, &present) };
+        if r == OUT_OF_DATE || r == SUBOPTIMAL {
+            chain.recreate(gpu)?;
+            return Ok(r == SUBOPTIMAL);
+        }
+        check(r, "vkQueuePresentKHR")?;
+        Ok(true)
+    }
+}

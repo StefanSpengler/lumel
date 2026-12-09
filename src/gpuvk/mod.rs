@@ -34,8 +34,10 @@
 //! - `memory.rs`: big blocks of device memory cut into pieces
 //! - `frames.rs`: frames in flight, the timeline, the retire list
 //! - `ring.rs`: the upload ring
-//! - `tests.rs`, `pictures.rs`, `rays.rs`: tests on the card (device and ring, pictures against
-//!   Direct3D 11 and 12, the traced shadow against Direct3D 12 and the CPU)
+//! - `swapchain.rs`: presenting to a window (a hidden one for checks)
+//! - `tests.rs`, `pictures.rs`, `rays.rs`, `leaks.rs`: tests on the card (device, ring and swap
+//!   chain; pictures against Direct3D 11 and 12; the traced shadow against Direct3D 12 and the
+//!   CPU; leak cycles, each in a process of its own)
 
 pub mod accel;
 mod binds;
@@ -46,6 +48,8 @@ mod culling;
 mod frame;
 pub mod frames;
 mod images;
+#[cfg(test)]
+mod leaks;
 pub mod memory;
 mod meshes;
 mod objects;
@@ -64,6 +68,7 @@ mod shadows;
 mod sky;
 pub mod spirv;
 mod states;
+pub mod swapchain;
 mod tables;
 mod targets;
 #[cfg(test)]

@@ -90,6 +90,31 @@ fn limits_read_as_the_spec_bounds_them() {
 }
 
 #[test]
+fn a_hidden_window_shows_frames_and_follows_its_size() {
+    use super::pictures::{settings, TIME};
+    use crate::render::View;
+    let Some(mut r) = super::pictures::open(settings(View::Lit)) else { return };
+    let window = super::swapchain::Window::hidden(320, 180).unwrap();
+    let mut chain = super::swapchain::Swapchain::new(&mut r.gpu, (window.instance, window.hwnd)).unwrap();
+    assert_eq!(chain.size, (320, 180));
+    let world = crate::demo::World::Demo;
+    let scene = world.build(None);
+    for i in 0..5 {
+        r.render(&scene, &world.orbit_camera(i as f32), TIME).unwrap();
+        assert!(r.present(&mut chain).unwrap(), "frame {i}");
+    }
+    window.resize(400, 240);
+    chain.recreate(&mut r.gpu).unwrap();
+    assert_eq!((chain.size, chain.made), ((400, 240), 2));
+    r.render(&scene, &world.default_camera(), TIME).unwrap();
+    r.present(&mut chain).unwrap();
+    r.finish().unwrap();
+    assert_eq!(r.debug_messages(), Vec::<String>::new());
+    chain.release(&mut r.gpu);
+    assert_eq!(r.gpu.device.live()[Kind::Swapchain as usize], 0);
+}
+
+#[test]
 fn frames_in_flight_keep_the_card_busy_without_waiting_each_frame() {
     let Some(mut gpu) = open() else { return };
     for _ in 0..20 {

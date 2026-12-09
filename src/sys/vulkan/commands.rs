@@ -301,6 +301,16 @@ pub struct BufferImageCopy {
     pub extent: Extent3d,
 }
 
+/// One region of `vkCmdBlitImage`: corners as (x, y, z) from and to.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ImageBlit {
+    pub src: ImageSubresourceLayers,
+    pub src_corners: [[i32; 3]; 2],
+    pub dst: ImageSubresourceLayers,
+    pub dst_corners: [[i32; 3]; 2],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Rect2d {

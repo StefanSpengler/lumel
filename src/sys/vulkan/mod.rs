@@ -175,6 +175,7 @@ mod tests {
         assert_eq!(size_of::<PhysicalDeviceVulkan12Features>(), 208);
         assert_eq!(size_of::<PhysicalDeviceVulkan13Features>(), 80);
         assert_eq!(size_of::<ImageMemoryBarrier2>(), 96);
+        assert_eq!(size_of::<ImageBlit>(), 80);
         assert_eq!(size_of::<AccelerationStructureGeometry>(), 96);
         assert_eq!(size_of::<AccelerationStructureBuildGeometryInfo>(), 80);
         assert_eq!(size_of::<AccelerationStructureInstance>(), 64);

@@ -124,6 +124,7 @@ table!(
         vkCmdCopyBuffer: fn(Cmd, Handle, Handle, u32, *const BufferCopy);
         vkCmdCopyBufferToImage: fn(Cmd, Handle, Handle, u32, u32, *const BufferImageCopy);
         vkCmdCopyImageToBuffer: fn(Cmd, Handle, u32, Handle, u32, *const BufferImageCopy);
+        vkCmdBlitImage: fn(Cmd, Handle, u32, Handle, u32, u32, *const ImageBlit, u32);
         vkCmdFillBuffer: fn(Cmd, Handle, u64, u64, u32);
         vkCmdClearColorImage: fn(Cmd, Handle, u32, *const ClearColor, u32, *const SubresourceRange);
         vkCmdBeginRendering: fn(Cmd, *const RenderingInfo);
