@@ -17,6 +17,9 @@ use lumel::math::Vec3;
 use lumel::render::{Pane, RenderSettings};
 use lumel::scene::Scene;
 use lumel::sys::com::live;
+use lumel::text::{self, Glyphs};
+use lumel::ui::{self, Ui, UiState, Values};
+use std::sync::Arc;
 
 fn settings() -> RenderSettings {
     RenderSettings { shadows: true, antialias: true, ..RenderSettings::default() }
@@ -90,6 +93,63 @@ fn windowed(run: &Running, software: bool) {
     drop(gpu);
 }
 
+/// The menu and HUD (every screen shown) at three sizes, with a text block at
+/// 40 sizes over the round: more than `Glyphs` keeps (32), so atlases are made,
+/// grown and dropped every round, and the text targets made again per size.
+fn ui_rounds() -> impl FnMut(&mut D3d12Renderer) {
+    let running = Running::new(game("scenes/menu.scene"));
+    let ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
+    let mut state = UiState::start(&ui);
+    for s in 0..ui.screens.len() {
+        state.show(&ui, s);
+    }
+    let laid = ui::layout(&ui, &state, (320, 180), &Values::default());
+    let font = (ui::frame(&ui, &state, &laid).parts.iter())
+        .find_map(|p| match p {
+            ui::Part::Text(t) => t.first().map(|t| t.layout.font.clone()),
+            _ => None,
+        })
+        .expect("the menu has text");
+    let texts: Vec<ui::Text> = (0..40)
+        .map(|k| {
+            let layout = Arc::new(text::layout(&font, 9.0 + k as f32 * 1.5, "Leak 0123", None, text::Align::Left));
+            let ink = ui::text_adapter::ink(&layout);
+            ui::Text { layout, x: 8, y: 8, color: 0xffffff, alpha: 255, ink, clip: None }
+        })
+        .collect();
+    let mut glyphs = Glyphs::default();
+    move |gpu| {
+        for (k, extra) in texts.iter().enumerate() {
+            let size = [(320, 180), (400, 240), (256, 144)][k % 3];
+            gpu.resize(size.0, size.1).unwrap();
+            frame(gpu, &running);
+            let laid = ui::layout(&ui, &state, size, &Values::default());
+            let mut drawn = ui::frame(&ui, &state, &laid);
+            drawn.parts.push(ui::Part::Text(vec![extra.clone()]));
+            gpu.draw_ui(&drawn, &mut glyphs).unwrap();
+        }
+        gpu.finish().unwrap();
+    }
+}
+
+/// The city with occlusion culling on, its depth pyramid made again at each of two sizes.
+fn occlusion_rounds() -> impl FnMut(&mut D3d12Renderer) {
+    let run = Running::new(game("scenes/city.scene"));
+    let mut scene = run.game.scene().clone();
+    scene.env.occlusion_culling = true;
+    let camera = run.game.view(&run.player);
+    move |gpu| {
+        for k in 0..8 {
+            if k % 4 == 0 {
+                let size = [(320, 180), (400, 240)][k / 4];
+                gpu.resize(size.0, size.1).unwrap();
+            }
+            gpu.render_panes(&scene, &[Pane::full(camera)], k as f32 * 0.1).unwrap();
+        }
+        gpu.finish().unwrap();
+    }
+}
+
 /// The stress world (culled on the card) with every object spinning (turned on the card).
 fn spinning() -> Scene {
     let mut scene = World::Stress { objects: 1_500 }.build(None);
@@ -123,6 +183,8 @@ pub fn checks() -> Vec<Check> {
     let mut round = 0usize;
     let mut cutting = traced(320, 180);
     let (cutouts, plain) = (Running::new(game("scenes/cutout.scene")), Running::new(game("scenes/demo.scene")));
+    let (mut ui_round, mut ui_gpu) = (ui_rounds(), renderer(320, 180).expect("checked above"));
+    let (mut occl_round, mut occl_gpu) = (occlusion_rounds(), renderer(320, 180).expect("checked above"));
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -194,6 +256,8 @@ pub fn checks() -> Vec<Check> {
             }
             temporal.finish().unwrap();
         }),
+        Check::new("gpu12 UI and text: atlases made and dropped, resizes", move || ui_round(&mut ui_gpu)).rounds(2, 6),
+        Check::new("gpu12 occlusion culling: the pyramid made again on resizes", move || occl_round(&mut occl_gpu)),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }
@@ -244,5 +308,30 @@ pub fn held_checks() -> Vec<(&'static str, Result<String, String>)> {
         end_usage.ring_bytes >> 10
     );
     let flat = end == start && end_usage == warm;
-    vec![lives, ("gpu12 COM references and card objects while drawing", if flat { Ok(line) } else { Err(line) })]
+    let drawing = ("gpu12 COM references and card objects while drawing", if flat { Ok(line) } else { Err(line) });
+    vec![lives, drawing, ui_and_occlusion_held()]
+}
+
+/// The same for the UI's and text's objects and the occlusion pyramid: after
+/// three warm rounds of [`ui_rounds`] and [`occlusion_rounds`], four more change nothing.
+fn ui_and_occlusion_held() -> (&'static str, Result<String, String>) {
+    let mut gpu = renderer(320, 180).expect("checked above");
+    let (mut ui_round, mut occl_round) = (ui_rounds(), occlusion_rounds());
+    let mut round = |_| {
+        ui_round(&mut gpu);
+        occl_round(&mut gpu);
+        (gpu.usage(), gpu.text_atlases())
+    };
+    // Warm: the ring doubles until the biggest frame fits (measured: 128 KB, 4 MB, then 8 MB from round 3 on).
+    let warm = (0..3).map(&mut round).last().unwrap();
+    let start = live();
+    let end_usage = (3..7).map(&mut round).last().unwrap();
+    let end = live();
+    let line = format!(
+        "{start} COM references, {:?}, {} text atlases held; after 4 rounds of 40 UI frames and 8 occlusion \
+         frames {end}, {:?}, {}",
+        warm.0, warm.1, end_usage.0, end_usage.1
+    );
+    let flat = end == start && end_usage == warm;
+    ("gpu12 COM references and card objects with UI, text and occlusion", if flat { Ok(line) } else { Err(line) })
 }
