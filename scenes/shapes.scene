@@ -9,21 +9,21 @@ object blue box
   size 1.5
   turn 0 30 0
   color 0.1 0.35 0.85
-  shiny 0.6 40
+  roughness 0.45
 
 object white ball
   shape ball
   at 0 1 0
   color 0.9 0.9 0.9
-  shiny 1 80
-  reflect 0.3
+  metallic 1
+  roughness 0.15
 
 object green ring
   shape ring 0.25
   at 2.6 1.2 0
   turn 90 0 0
   color 0.2 0.7 0.3
-  shiny 0.8 50
+  roughness 0.45
   spin 0 1 0
 
 object tower

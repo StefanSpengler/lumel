@@ -27,7 +27,8 @@ object rod
   shape box
   size 0.035 0.7 0.035
   color 0.75 0.62 0.3
-  shiny 2 60
+  metallic 1
+  roughness 0.35
   solid off
 
 object idler

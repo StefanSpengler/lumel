@@ -135,14 +135,15 @@ pub fn build_stress(objects: usize) -> Scene {
     let side = (objects as f32).sqrt().ceil().max(1.0) as usize;
     let half = side as f32 * STRESS_SPACING * 0.5;
     let floor = s.add_mesh(Mesh::grid(half + 20.0, 64));
+    // The demo's materials, and two more.
     let materials = [
-        Material::shiny(Vec3::new(0.85, 0.28, 0.05), 0.4, 40.0),
-        Material::shiny(Vec3::new(0.62, 0.03, 0.05), 1.2, 120.0).reflective(0.06),
-        Material::shiny(Vec3::new(0.95, 0.58, 0.1), 1.5, 60.0).reflective(0.18),
-        Material::shiny(Vec3::splat(0.05), 2.0, 200.0).reflective(0.75),
-        Material::shiny(Vec3::new(0.45, 0.46, 0.5), 0.1, 16.0),
-        Material::matte(Vec3::new(0.2, 0.5, 0.25)),
-        Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0),
+        rough(Vec3::new(0.85, 0.28, 0.05), 0.45),
+        rough(Vec3::new(0.62, 0.03, 0.05), 0.3),
+        Material::matte(GOLD).metal(0.3),
+        Material::matte(CHROME).metal(0.08),
+        rough(Vec3::new(0.45, 0.46, 0.5), 0.7),
+        rough(Vec3::new(0.2, 0.5, 0.25), 0.8),
+        rough(Vec3::new(0.1, 0.35, 0.85), 0.45),
     ];
     for i in 0..objects {
         let n = i as u32;
@@ -152,7 +153,7 @@ pub fn build_stress(objects: usize) -> Scene {
         let z = (gz + 0.5) * STRESS_SPACING - half + (unit(n, 2) - 0.5) * 1.2;
         let size = 0.6 + unit(n, 3) * 0.6;
         let turn = unit(n, 4) * TAU;
-        let material = materials[(hash(n, 5) % materials.len() as u32) as usize];
+        let material = materials[(hash(n, 5) % materials.len() as u32) as usize].clone();
         let object = match hash(n, 6) % 8 {
             // Crates: a third of them float and spin.
             0..=2 if hash(n, 7) % 3 == 0 => {
@@ -172,9 +173,18 @@ pub fn build_stress(objects: usize) -> Scene {
         s.add(object.rotated(0.0, turn, 0.0));
     }
     let floor_material =
-        Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
+        Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).with(|f| f.roughness = 0.7);
     s.add(Object::new(floor, floor_material).named("floor").no_shadow());
     s
+}
+
+/// Gold's and polished chrome's colors as metals (what they reflect head-on, linear).
+const GOLD: Vec3 = Vec3::new(1.0, 0.77, 0.34);
+const CHROME: Vec3 = Vec3::new(0.8, 0.8, 0.82);
+
+/// A non-metal of `color` and `roughness`.
+fn rough(color: Vec3, roughness: f32) -> Material {
+    Material::matte(color).with(|f| f.roughness = roughness)
 }
 
 /// A well-mixed 32-bit hash of an object number and a salt.
@@ -210,7 +220,7 @@ pub fn build_scene(extra: Option<Mesh>) -> Scene {
     if let Some(mesh) = extra {
         let floor = s.objects.pop().expect("the demo world ends with its floor");
         let id = s.add_mesh(mesh.fit(2.2));
-        let blue = Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0);
+        let blue = rough(Vec3::new(0.1, 0.35, 0.85), 0.45);
         s.add(Object::new(id, blue).named("loaded model").at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
         s.objects.push(floor);
     }
@@ -247,8 +257,8 @@ mod tests {
         let sphere = s.add_mesh(Mesh::uv_sphere(1.0, 32, 64));
         let torus = s.add_mesh(Mesh::torus(1.0, 0.35, 64, 32));
         let floor = s.add_mesh(Mesh::grid(120.0, 48));
-        let stone = Material::shiny(Vec3::new(0.45, 0.46, 0.5), 0.1, 16.0);
-        let orange = Material::shiny(Vec3::new(0.85, 0.28, 0.05), 0.4, 40.0);
+        let stone = rough(Vec3::new(0.45, 0.46, 0.5), 0.7);
+        let orange = rough(Vec3::new(0.85, 0.28, 0.05), 0.45);
         s.add(
             Object::new(cube, orange)
                 .named("orange cube")
@@ -256,28 +266,28 @@ mod tests {
                 .scaled(1.6, 1.6, 1.6)
                 .spinning(0.5, 0.8, 0.0),
         );
-        let red = Material::shiny(Vec3::new(0.62, 0.03, 0.05), 1.2, 120.0).reflective(0.06);
+        let red = rough(Vec3::new(0.62, 0.03, 0.05), 0.3);
         s.add(Object::new(sphere, red).named("red sphere").at(0.0, 1.2, -1.8).scaled(1.2, 1.2, 1.2));
-        let gold = Material::shiny(Vec3::new(0.95, 0.58, 0.1), 1.5, 60.0).reflective(0.18);
+        let gold = Material::matte(GOLD).metal(0.3);
         s.add(Object::new(torus, gold).named("gold ring").at(3.4, 1.6, 0.0).spinning(0.9, 0.3, 0.0));
-        let chrome = Material::shiny(Vec3::splat(0.05), 2.0, 200.0).reflective(0.75);
+        let chrome = Material::matte(CHROME).metal(0.08);
         s.add(Object::new(sphere, chrome).named("chrome ball").at(1.6, 0.55, 1.9).scaled(0.55, 0.55, 0.55));
         for i in 0..10 {
             let a = i as f32 / 10.0 * TAU;
             let (x, z) = (a.cos() * 11.0, a.sin() * 11.0);
-            let pillar = Object::new(cube, stone).named(&format!("pillar {i}"));
+            let pillar = Object::new(cube, stone.clone()).named(&format!("pillar {i}"));
             s.add(pillar.at(x, 2.0, z).scaled(0.9, 4.0, 0.9).rotated(0.0, -a, 0.0));
-            let top = Material::shiny(rainbow(i as f32 / 10.0), 0.6, 48.0);
+            let top = rough(rainbow(i as f32 / 10.0), 0.45);
             let top = Object::new(cube, top).named(&format!("pillar {i} top"));
             s.add(top.at(x, 4.6, z).scaled(0.6, 0.6, 0.6).spinning(0.0, 1.2, 0.0));
         }
         if let Some(mesh) = extra {
             let id = s.add_mesh(mesh.fit(2.2));
-            let blue = Material::shiny(Vec3::new(0.1, 0.35, 0.85), 0.6, 40.0);
+            let blue = rough(Vec3::new(0.1, 0.35, 0.85), 0.45);
             s.add(Object::new(id, blue).named("loaded model").at(-1.4, 1.3, 2.4).spinning(0.0, 0.6, 0.0));
         }
         let floor_material =
-            Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).reflective(0.02);
+            Material::checker(Vec3::new(0.5, 0.48, 0.45), Vec3::new(0.11, 0.12, 0.14), 2.0).with(|f| f.roughness = 0.7);
         s.add(Object::new(floor, floor_material).named("floor").no_shadow());
         s
     }

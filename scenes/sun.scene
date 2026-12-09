@@ -64,8 +64,8 @@ object ball
   at 2 0.8 2
   size 0.8
   color 0.85 0.85 0.9
-  shiny 1 60
-  reflect 0.25
+  metallic 1
+  roughness 0.2
 
 object post
   shape box

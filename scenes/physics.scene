@@ -102,7 +102,7 @@ object ball red
   at 1.8 2.6 -4.8
   size 0.3
   color 0.85 0.2 0.15
-  shiny 0.6 40
+  roughness 0.45
   body
   bounce 0.4
 
@@ -111,7 +111,7 @@ object ball yellow
   at 2.2 2.6 -4
   size 0.3
   color 0.9 0.75 0.15
-  shiny 0.6 40
+  roughness 0.45
   body
   bounce 0.4
 
@@ -120,7 +120,7 @@ object ball blue
   at 1.8 2.6 -3.2
   size 0.3
   color 0.2 0.4 0.85
-  shiny 0.6 40
+  roughness 0.45
   body
   bounce 0.4
 

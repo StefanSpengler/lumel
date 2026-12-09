@@ -10,8 +10,8 @@ object coin 1
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -21,8 +21,8 @@ object coin 2
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -32,8 +32,8 @@ object coin 3
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -42,7 +42,7 @@ object button
   at 0 0.2 -2
   size 1 0.4 1
   color 0.2 0.6 0.9
-  shiny 0.6 40
+  roughness 0.45
   trigger start door
 
 object door
@@ -70,8 +70,8 @@ object coin 4
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -80,8 +80,8 @@ object coin template
   size 0.3
   turn 90 0 0
   color 1 0.8 0.2
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
   template
@@ -95,7 +95,7 @@ object lava
   at 3 0.2 -9
   size 2 0.4 2
   color 1 0.25 0.05
-  shiny 1 30
+  roughness 0.5
   kill
 
 object back wall

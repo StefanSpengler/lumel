@@ -32,7 +32,7 @@ object plate
   at 0 -0.04 -1.5
   size 2.4 0.1 2.4
   color 0.8 0.5 0.05
-  shiny 0.8 40
+  roughness 0.45
   script scripts/plate.script
 
 object crate
@@ -66,8 +66,8 @@ object gem
   shape ball 16 32
   size 0.3
   color 0.1 0.6 1
-  shiny 2 80
-  reflect 0.3
+  roughness 0.15
+  reflectance 1
   solid off
   spin 0 2 0
   template

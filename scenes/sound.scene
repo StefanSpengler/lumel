@@ -24,7 +24,8 @@ object coin 1
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
   sound chime
@@ -35,7 +36,8 @@ object coin 2
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
   sound chime
@@ -45,5 +47,6 @@ object engine
   at 5 0.75 -2
   size 1.5
   color 0.45 0.47 0.55
-  shiny 1 30
+  metallic 1
+  roughness 0.5
   emitter hum

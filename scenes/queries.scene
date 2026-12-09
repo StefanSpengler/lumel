@@ -84,7 +84,8 @@ object coin
   shape ball
   size 0.18
   color 1 0.8 0.1
-  shiny 1 40
+  metallic 1
+  roughness 0.35
   collectible
   template
   tag coin

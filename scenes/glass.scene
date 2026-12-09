@@ -39,7 +39,7 @@ object red ball
   shape ball
   at 3.4 1 2.3
   color 0.9 0.08 0.05
-  shiny 1 60
+  roughness 0.4
 
 object frosted ball
   shape ball
@@ -54,7 +54,7 @@ object clear ball
   at -5.4 0.9 -1.4
   size 0.9
   color 0.8 1 0.85
-  shiny 1 80
+  roughness 0.1
   opacity 0.2
   shadow-opacity 0
 
@@ -65,7 +65,7 @@ object blue pane
   size 1.8 2.6 0.08
   turn 0 18 0
   color 0.12 0.35 1
-  shiny 1.5 90
+  roughness 0.1
   opacity 0.35
 
 object green pane
@@ -74,7 +74,7 @@ object green pane
   size 1.8 2.6 0.08
   turn 0 18 0
   color 0.3 1 0.45
-  shiny 1.5 90
+  roughness 0.1
   opacity 0.5
 
 object amber pane
@@ -83,7 +83,7 @@ object amber pane
   size 1.8 2.6 0.08
   turn 0 18 0
   color 1 0.6 0.15
-  shiny 1.5 90
+  roughness 0.1
   opacity 0.7
 
 # The tank: an opaque floor and walls, and the water in it.
@@ -122,8 +122,8 @@ object water
   at 0 0.65 -2
   size 4 1 2.5
   color 0.1 0.35 0.42
-  shiny 1 120
-  reflect 0.35
+  roughness 0.05
+  reflectance 0.35
   opacity 0.55
   shadow-opacity 0
   order 1

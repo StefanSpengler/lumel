@@ -35,6 +35,6 @@ object door
   at 0 1.25 -4.6
   size 1.6 2.5 0.4
   color 0.45 0.24 0.1
-  shiny 0.5 30
+  roughness 0.6
   solid off
   on touched load-scene room

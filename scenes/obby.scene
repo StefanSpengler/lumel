@@ -13,7 +13,7 @@ object lava pool
   at -5 0.05 13
   size 2 0.1 2
   color 1 0.25 0.05
-  shiny 1 30
+  roughness 0.5
   kill
 
 # Steps of 0.25 m walk up without a jump.
@@ -74,7 +74,7 @@ object button
   at 3.2 2.55 -7.2
   size 1 0.1 1
   color 0.2 0.6 0.9
-  shiny 0.6 40
+  roughness 0.45
   solid off
   trigger start door
 
@@ -84,7 +84,7 @@ object lift
   at 6.8 2.3 -7.2
   size 3 0.4 3
   color 0.95 0.8 0.2
-  shiny 0.5 30
+  roughness 0.5
   mover 8.8 2.3 -7.2 2
 
 object platform 4
@@ -119,7 +119,7 @@ object lava strip
   at 13.4 2.55 6
   size 3 0.1 1
   color 1 0.25 0.05
-  shiny 1 30
+  roughness 0.5
   kill
 
 # The button lifts it.
@@ -136,8 +136,8 @@ object coin
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
-  reflect 0.18
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 

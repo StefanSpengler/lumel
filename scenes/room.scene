@@ -38,7 +38,8 @@ object coin
   size 0.5
   turn 90 0 0
   color 1 0.8 0.2
-  shiny 1 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 

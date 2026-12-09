@@ -80,8 +80,8 @@ object chrome ball
   at 3 0.8 3.5
   size 0.8
   color 0.9 0.9 0.92
-  shiny 1 80
-  reflect 0.5
+  metallic 1
+  roughness 0.1
 
 # The room: walls and a roof the sun can't get through, a door in front.
 object front left
@@ -137,7 +137,7 @@ object vase
   at 1.6 1.05 -9.5
   size 0.25 0.35 0.25
   color 0.2 0.45 0.8
-  shiny 0.6 40
+  roughness 0.45
   solid box
 
 object lamp

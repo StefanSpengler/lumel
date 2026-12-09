@@ -19,7 +19,8 @@ object coin 1
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -29,7 +30,8 @@ object coin 2
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -39,7 +41,8 @@ object coin 3
   size 0.3
   turn 90 0 0
   color 0.95 0.58 0.1
-  shiny 1.5 60
+  metallic 1
+  roughness 0.3
   spin 0 2 0
   collectible
 
@@ -53,4 +56,4 @@ object ball
   shape ball
   at 4 1 -5
   color 0.8 0.3 0.28
-  shiny 1 40
+  roughness 0.45

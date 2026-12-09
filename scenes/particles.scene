@@ -81,7 +81,8 @@ object anvil
   at 2.2 0.4 0.5
   size 0.8 0.8 0.5
   color 0.2 0.2 0.22
-  shiny 2 40
+  metallic 1
+  roughness 0.45
   particles off
   particle-burst 60
   particle-life 0.4 0.9
@@ -124,7 +125,7 @@ object pane
   at -2 1.2 2.4
   size 2.2 2.4 0.06
   color 0.6 0.85 1
-  shiny 1.5 90
+  roughness 0.1
   opacity 0.3
   shadow-opacity 0.2
 

@@ -18,7 +18,7 @@ object plank ball
   at 0 1 0
   texture planks.png
   tile 2
-  shiny 0.4 30
+  roughness 0.6
 
 object ring of rings
   shape ring 0.25
