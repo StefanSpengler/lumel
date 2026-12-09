@@ -53,7 +53,13 @@ fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
     let (mut from, mut said) = (0, String::new());
     while from < lines.len() {
         std::fs::write(&list, lines[from..].join("\n")).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_lumel")).args(["batch", list.to_str().unwrap()]).output().unwrap();
+        // Bounce light's probes on the processor in both, as `tests/gpu12.rs` does: the same
+        // numbers in, the same bits out (the card's own tracer is held to it in `gpu12_bounce.rs`).
+        let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
+            .args(["batch", list.to_str().unwrap()])
+            .env("LUMEL_BOUNCE_ON_PROCESSOR", "1")
+            .output()
+            .unwrap();
         if out.status.success() {
             break;
         }

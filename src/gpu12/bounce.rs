@@ -99,6 +99,11 @@ fn atlas(device: &Device, d: &mut Descriptors, [w, h, layers]: [usize; 3], forma
 }
 
 impl Bounce {
+    /// With the probes traced on the processor when `processor`.
+    pub fn new(processor: bool) -> Bounce {
+        Bounce { processor, ..Default::default() }
+    }
+
     /// Plans the probes for `scene` at `time` (lit by `sky`): traces them
     /// here, or with `on_card` leaves them for [`super::D3d12Renderer`]'s
     /// trace after the top level. Copies what changed (recorded on `frames`'

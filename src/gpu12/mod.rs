@@ -256,7 +256,9 @@ impl D3d12Renderer {
             sky: sky::Sky::new(&device, &mut descriptors)?,
             fog: Default::default(),
             sun_maps_made: 0,
-            bounce: Default::default(),
+            // `LUMEL_BOUNCE_ON_PROCESSOR`: probes traced on the processor, so the command-line
+            // checks against Direct3D 11 (`tests/gpu12_scenes.rs`) compare the same numbers.
+            bounce: bounce::Bounce::new(std::env::var_os("LUMEL_BOUNCE_ON_PROCESSOR").is_some()),
             instances: Instances::default(),
             lights: Default::default(),
             sun: None,
