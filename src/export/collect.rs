@@ -229,7 +229,7 @@ impl Walk {
                 other => other,
             };
             match value {
-                Property::Texture(name) => {
+                Property::Texture(name) | Property::Map { path: name, .. } => {
                     self.add(&at(p.line), dir, name);
                 }
                 Property::Shape(Shape::Model(name)) => {

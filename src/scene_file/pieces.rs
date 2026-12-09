@@ -331,9 +331,11 @@ pub fn stem(path: &str) -> &str {
 /// image, script, use, a spawn command's piece) are relative to the scene's folder.
 pub(super) fn rebase(line: &mut Property, dir: &str) {
     match line {
-        Property::Shape(super::Shape::Model(p)) | Property::Texture(p) | Property::Script(p) | Property::Use(p) => {
-            *p = join(dir, p)
-        }
+        Property::Shape(super::Shape::Model(p))
+        | Property::Texture(p)
+        | Property::Map { path: p, .. }
+        | Property::Script(p)
+        | Property::Use(p) => *p = join(dir, p),
         Property::Override { line, .. } => rebase(line, dir),
         Property::Do(command) | Property::On(super::Rule { command, .. }) => {
             if let crate::control::command::Command::Spawn { template, .. } = command {

@@ -98,8 +98,11 @@ fn edits(path: &str, file: &SceneFile, old: &str, new: &str) -> Vec<(usize, Stri
                 Property::Override { line, .. } => line.as_ref(),
                 other => other,
             };
-            if let Property::Shape(Shape::Model(w)) | Property::Texture(w) | Property::Script(w) | Property::Use(w) =
-                line
+            if let Property::Shape(Shape::Model(w))
+            | Property::Texture(w)
+            | Property::Map { path: w, .. }
+            | Property::Script(w)
+            | Property::Use(w) = line
             {
                 paths.push((p.line, w));
             }

@@ -292,6 +292,15 @@ fn names_of_parts_are_checked_once_the_pieces_are_read() {
 }
 
 #[test]
+fn a_pieces_finish_maps_are_relative_to_the_piece() {
+    let piece = "lumel piece 1\nobject p\n  shape box\n  normal-map n.png\n  tile 2\n";
+    let dir = folder("maps", &[("parts/m.piece", piece)]);
+    let (out, problems) = expanded(&dir, "object d\n  use parts/m.piece\n");
+    assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+    assert_eq!(line(&out, "d", "normal-map").as_deref(), Some("normal-map parts/n.png"));
+}
+
+#[test]
 fn a_missing_piece_to_spawn_is_reported_once() {
     // Making door.piece's templates takes a second look for more; gone.piece is still said once.
     let dir = folder("spawn-once", &[("door.piece", DOOR)]);
