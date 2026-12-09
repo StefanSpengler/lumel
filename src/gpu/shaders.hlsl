@@ -941,6 +941,8 @@ static const uint LAMP_ROWS = 5;
 static const uint LTC_SIZE = 32;
 static const float AREA_PI = 3.14159265;
 static const float AREA_DISK_RADIUS = 1.0540188;
+static const float AREA_SQUARE_RADIUS = 1.2533141;
+static const float AREA_SMALL = 0.0625;
 static const float SOFT_GOLDEN = 2.3999633;
 static const float SOFT_GRAIN = 512.0;
 static const uint SOFT_SEARCH_TAPS = 16;
@@ -1003,9 +1005,9 @@ float3 ltc_edge(float3 v1, float3 v2) {
     return cross(v1, v2) * t;
 }
 
-// area.rs's above: the form factor of the part of the polygon above z = 0.
-float ltc_above(float3 p[8], uint n) {
-    float3 cut[10];
+// area.rs's clip: the part of the polygon above z = 0, and how many corners it has.
+uint ltc_clip(float3 p[8], uint n, out float3 cut[10]) {
+    cut = (float3[10])0;
     uint m = 0;
     [loop] for (uint i = 0; i < n; i++) {
         float3 a = p[i], b = p[(i + 1) % n];
@@ -1018,9 +1020,11 @@ float ltc_above(float3 p[8], uint n) {
             m++;
         }
     }
-    if (m < 3) {
-        return 0.0;
-    }
+    return m;
+}
+
+// area.rs's form: the form factor of a polygon already above z = 0.
+float ltc_form(float3 cut[10], uint m) {
     float3 sum = 0.0;
     float3 prev = cut[m - 1] * (1.0 / max(length(cut[m - 1]), 1e-12));
     [loop] for (uint k = 0; k < m; k++) {
@@ -1031,14 +1035,24 @@ float ltc_above(float3 p[8], uint n) {
     return abs(sum.z);
 }
 
-void area_ring(float3 c, float3 e1, float3 e2, float r, out float3 p[8]) {
+// area.rs's ring: a round light's outline, an octagon or (looking small) a square.
+uint area_ring(float3 c, float3 e1, float3 e2, float r, float d, out float3 p[8]) {
     static const float2 cs[8] = {
         float2(1.0, 0.0), float2(0.7071068, 0.7071068), float2(0.0, 1.0), float2(-0.7071068, 0.7071068),
         float2(-1.0, 0.0), float2(-0.7071068, -0.7071068), float2(0.0, -1.0), float2(0.7071068, -0.7071068)
     };
-    [unroll] for (uint k = 0; k < 8; k++) {
-        p[k] = c + e1 * (cs[k].x * r) + e2 * (cs[k].y * r);
+    p = (float3[8])0;
+    if (r * r < AREA_SMALL * d * d) {
+        [unroll] for (uint k = 0; k < 4; k++) {
+            float2 q = cs[k * 2 + 1];
+            p[k] = c + e1 * (q.x * r * AREA_SQUARE_RADIUS) + e2 * (q.y * r * AREA_SQUARE_RADIUS);
+        }
+        return 4;
     }
+    [unroll] for (uint j = 0; j < 8; j++) {
+        p[j] = c + e1 * (cs[j].x * r * AREA_DISK_RADIUS) + e2 * (cs[j].y * r * AREA_DISK_RADIUS);
+    }
+    return 8;
 }
 
 // area.rs's outline: the light's corners relative to the lit point; how many.
@@ -1055,16 +1069,14 @@ uint area_outline(uint shape, float3 dir, float3 right, float2 half_size, float3
         return 4;
     }
     if (shape == 2) {
-        area_ring(to, right, up, hw * AREA_DISK_RADIUS, p);
-        return 8;
+        return area_ring(to, right, up, hw, d, p);
     }
     float3 w = to * (1.0 / max(d, 1e-6));
     if (shape == 1) {
         float3 e2;
         float3 e1 = ltc_across(w, e2);
         float wide = hw * (1.0 / sqrt(max(1.0 - (hw * hw) / max(d * d, 1e-6), 0.04)));
-        area_ring(to, e1, e2, min(wide, hw * 5.0) * AREA_DISK_RADIUS, p);
-        return 8;
+        return area_ring(to, e1, e2, min(wide, hw * 5.0), d, p);
     }
     float3 side = cross(right, w);
     if (dot(side, side) < 1e-8) {
@@ -1189,16 +1201,21 @@ void area_shine(float4 a, float4 b, float4 c, float4 e, float4 f, float3 world, 
     [unroll] for (uint i = 0; i < 8; i++) {
         local[i] = float3(dot(corners[i], t1), dot(corners[i], t2), dot(corners[i], n));
     }
-    float diffuse = ltc_above(local, count);
+    float3 cut[10];
+    uint kept = ltc_clip(local, count, cut);
+    if (kept < 3) {
+        return;
+    }
+    float diffuse = ltc_form(cut, kept);
     if (diffuse <= 0.0) {
         return;
     }
     LtcFit fit = ltc_lookup(s.nov, sqrt(s.a));
-    float3 turned[8];
-    [unroll] for (uint m = 0; m < 8; m++) {
-        turned[m] = float3(fit.a * local[m].x + fit.b * local[m].z, local[m].y, fit.d * local[m].z);
+    float3 turned[10];
+    [unroll] for (uint m = 0; m < 10; m++) {
+        turned[m] = float3(fit.a * cut[m].x + fit.b * cut[m].z, cut[m].y, fit.d * cut[m].z);
     }
-    float shiny = ltc_above(turned, count);
+    float shiny = ltc_form(turned, kept);
     float area = shape <= 2 ? AREA_PI * hw * hw : 4.0 * hw * hh;
     float scale = k * AREA_PI * (1.0 / area);
     light += c.xyz * (scale * diffuse);

@@ -38,6 +38,10 @@ const MAX_CORNERS: usize = 10;
 /// A disk's corners, and the radius that gives them the circle's area.
 const DISK_CORNERS: usize = 8;
 const DISK_RADIUS: f32 = 1.054_018_8;
+/// A square's circumradius for the circle's area, and how small (radius over
+/// distance, squared) a round light must look to be drawn as one.
+const SQUARE_RADIUS: f32 = 1.253_314_1;
+const SMALL: f32 = 0.0625;
 
 /// What a lamp with a size is, as `lights::place` works it out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,13 +127,12 @@ fn outline(lamp: &Lamp, a: &Area, to: Vec3, d: f32) -> ([Vec3; DISK_CORNERS], us
             p[3] = to - x + y;
             (p, 4)
         }
-        LightShape::Disk => (ring(to, a.right, up, hw * DISK_RADIUS), DISK_CORNERS),
+        LightShape::Disk => ring(to, (a.right, up), hw, d),
         LightShape::Sphere => {
             // The disk facing the point that the ball covers as much of the sky as.
             let w = to * (1.0 / d.max(1e-6));
-            let (e1, e2) = across(w);
             let wide = hw * (1.0 / (1.0 - (hw * hw) / (d * d).max(1e-6)).max(0.04).sqrt());
-            (ring(to, e1, e2, wide.min(hw * 5.0) * DISK_RADIUS), DISK_CORNERS)
+            ring(to, across(w), wide.min(hw * 5.0), d)
         }
         LightShape::Tube => {
             let w = to * (1.0 / d.max(1e-6));
@@ -155,8 +158,11 @@ fn across(w: Vec3) -> (Vec3, Vec3) {
     (e1, w.cross(e1))
 }
 
-/// A regular octagon of circumradius `r` round `c` in the plane of `e1`, `e2`.
-fn ring(c: Vec3, e1: Vec3, e2: Vec3, r: f32) -> [Vec3; DISK_CORNERS] {
+/// The outline of a round light of radius `r` (`d` away) round `c` in the plane
+/// of `e1`, `e2`, with the area of the circle: a regular octagon, or when it
+/// looks small (under about 14 degrees across) a square, which costs half as much
+/// and shows no difference at that size.
+fn ring(c: Vec3, (e1, e2): (Vec3, Vec3), r: f32, d: f32) -> ([Vec3; DISK_CORNERS], usize) {
     const CS: [(f32, f32); DISK_CORNERS] = [
         (1.0, 0.0),
         (0.707_106_8, 0.707_106_8),
@@ -167,7 +173,15 @@ fn ring(c: Vec3, e1: Vec3, e2: Vec3, r: f32) -> [Vec3; DISK_CORNERS] {
         (0.0, -1.0),
         (0.707_106_8, -0.707_106_8),
     ];
-    CS.map(|(c1, s1)| c + e1 * (c1 * r) + e2 * (s1 * r))
+    let mut p = [Vec3::ZERO; DISK_CORNERS];
+    if r * r < SMALL * d * d {
+        for k in 0..4 {
+            let (c1, s1) = CS[k * 2 + 1];
+            p[k] = c + e1 * (c1 * r * SQUARE_RADIUS) + e2 * (s1 * r * SQUARE_RADIUS);
+        }
+        return (p, 4);
+    }
+    (CS.map(|(c1, s1)| c + e1 * (c1 * r * DISK_RADIUS) + e2 * (s1 * r * DISK_RADIUS)), DISK_CORNERS)
 }
 
 /// `θ / sin θ` times `v1 × v2`, over 2 pi: one edge's share of the polygon's
@@ -182,9 +196,9 @@ fn edge(v1: Vec3, v2: Vec3) -> Vec3 {
     v1.cross(v2) * t
 }
 
-/// The form factor of the part of the polygon above the horizon (`z > 0`):
-/// the clamped cosine's integral over it, over pi; 0 when nothing is above.
-fn above(corners: &[Vec3], n: usize) -> f32 {
+/// The part of the polygon above the horizon (`z > 0`) and how many corners
+/// it has (under 3: nothing).
+fn clip(corners: &[Vec3], n: usize) -> ([Vec3; MAX_CORNERS], usize) {
     let mut cut = [Vec3::ZERO; MAX_CORNERS];
     let mut m = 0;
     for i in 0..n {
@@ -198,9 +212,12 @@ fn above(corners: &[Vec3], n: usize) -> f32 {
             m += 1;
         }
     }
-    if m < 3 {
-        return 0.0;
-    }
+    (cut, m)
+}
+
+/// The form factor of a polygon already above the horizon: the clamped
+/// cosine's integral over it, over pi.
+fn form(cut: &[Vec3; MAX_CORNERS], m: usize) -> f32 {
     let unit = |v: Vec3| v * (1.0 / v.length().max(1e-12));
     let mut sum = Vec3::ZERO;
     let mut prev = unit(cut[m - 1]);
@@ -251,14 +268,19 @@ pub fn shine(
     let t1 = t1.normalize();
     let t2 = n.cross(t1);
     let local = corners.map(|c| Vec3::new(c.dot(t1), c.dot(t2), c.dot(n)));
-    let diffuse = above(&local, count);
+    let (cut, m) = clip(&local, count);
+    if m < 3 {
+        return None;
+    }
+    let diffuse = form(&cut, m);
     if diffuse <= 0.0 {
         return None;
     }
-    // The highlight: the corners through the table's matrix for this view and roughness.
+    // The highlight: the cut corners through the table's matrix for this view and roughness
+    // (it keeps z's sign, so the horizon is where it was).
     let fit = ltc::lookup(spec.nov, spec.a.sqrt());
-    let turned = local.map(|c| Vec3::new(fit.a * c.x + fit.b * c.z, c.y, fit.d * c.z));
-    let shiny = above(&turned, count);
+    let turned = cut.map(|c| Vec3::new(fit.a * c.x + fit.b * c.z, c.y, fit.d * c.z));
+    let shiny = form(&turned, m);
     // Radiance is pi * brightness / area, and the sums are form factors (the integral over pi).
     let scale = k * std::f32::consts::PI * (1.0 / a.area());
     let lit = lamp.color * (scale * diffuse);
