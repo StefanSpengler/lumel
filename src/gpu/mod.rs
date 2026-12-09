@@ -142,7 +142,8 @@
 //!   transmittance and multiple-scattering tables (t71, t72) and the
 //!   sky-view table cs_sky_view marches when its inputs change (t70, u2)
 //! - `bounce.rs`: GpuBounce: bounce light's probes (traced on the processor,
-//!   `render::bounce`), the slice that changed uploaded (t80, t81)
+//!   `render::bounce`), the slice that changed uploaded (t80, t83) and made
+//!   into the tiles the lit shading reads (t81, t82, `cs_bounce_atlas`)
 //!
 //! # When it goes wrong
 //!

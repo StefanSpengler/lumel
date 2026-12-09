@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 48] = [
+pub const SHADERS: [(&str, &[u8]); 49] = [
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -63,6 +63,7 @@ pub const SHADERS: [(&str, &[u8]); 48] = [
     ("cs_cull_args", shader!("cs_cull_args")),
     ("cs_occl_hiz", shader!("cs_occl_hiz")),
     ("cs_aerial", shader!("cs_aerial")),
+    ("cs_bounce_atlas", shader!("cs_bounce_atlas")),
 ];
 
 /// The bytecode of one entry point in [`SHADERS`].

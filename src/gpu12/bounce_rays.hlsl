@@ -7,8 +7,9 @@
 // with shadow rays for those that cast shadows, and the volume as it was or
 // the plain sky light); then the probe's harmonics and distance map are
 // summed in a fixed order and written to the next copy of the volume. The
-// lit shading reads the other copy (t80, t81), which also lights the rays'
-// ends here; the processor copies the slice over after this pass.
+// lit shading reads the other copy (t80, its tiles t81, t82), which also
+// lights the rays' ends here; after this pass the slice is copied over and
+// its tiles made again (cs_bounce_atlas).
 
 cbuffer BounceRays : register(b0) {
     float4 sky_sh[9];       // render::ambient::SkyLight::sh (irradiance over pi), xyz
@@ -27,8 +28,10 @@ Buffer<float4> ray_dirs : register(t1);
 Buffer<float4> objects : register(t2);      // per object: diffuse color, first triangle (as bits); glow, 0
 Buffer<float4> tri_normals : register(t3);  // per triangle, in its mesh's space, by its winding
 Buffer<float4> lamps : register(t4);        // gpu::lights::rows: four per lamp; .x of the fourth >= 0: shadowed
-Buffer<float4> bounce_light : register(t80);
-Buffer<float2> bounce_depth : register(t81);
+Buffer<float4> bounce_head : register(t80);          // the volume as it was: header and harmonics (shaders.hlsl's)
+Texture2DArray<float4> bounce_light : register(t81); // its light tiles
+Texture2DArray<float2> bounce_depth : register(t82); // its distance tiles
+SamplerState image_sampler : register(s0);           // between texels, as shaders.hlsl's
 RWBuffer<float4> out_light : register(u0);
 RWBuffer<float2> out_depth : register(u1);
 
@@ -97,28 +100,15 @@ float2 bounce_oct(float3 d) {
     return e;
 }
 
-// Volume::distance: probe `probe`'s map between texels along unit d.
-float2 bounce_distance(uint probe, float3 d) {
-    float2 e = bounce_oct(d);
-    float u = clamp((e.x * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
-    float v = clamp((e.y * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
-    float x0 = min(floor(u), 6.0), y0 = min(floor(v), 6.0);
-    float fx = u - x0, fy = v - y0;
-    uint at = probe * 64 + (uint)y0 * 8 + (uint)x0;
-    float2 p = bounce_depth[at], q = bounce_depth[at + 1], r = bounce_depth[at + 8], s = bounce_depth[at + 9];
-    float2 top = p + (q - p) * fx;
-    float2 bottom = r + (s - r) * fx;
-    return top + (bottom - top) * fy;
-}
-
 // The light from around at a surface (shade's fill before occlusion): the sky light `sky`, or inside
-// the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order).
+// the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order):
+// per probe one filtered read of its light tile toward n and one of its distance tile toward p.
 float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
-    float4 h0 = bounce_light[0];
+    float4 h0 = bounce_head[0];
     if (h0.w <= 0.0) {
         return sky;
     }
-    float4 h1 = bounce_light[1], h2 = bounce_light[2], h3 = bounce_light[3];
+    float4 h1 = bounce_head[1], h2 = bounce_head[2], h3 = bounce_head[3], h4 = bounce_head[4];
     float3 origin = h0.xyz, step = h3.xyz, counts = h2.xyz;
     float3 biased = p + (geo * 0.3 + v * 0.7) * h1.w;
     float3 g = (biased - origin) * h1.xyz;
@@ -132,51 +122,33 @@ float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
     }
     float3 base = clamp(floor(g), 0.0, counts - 2.0);
     float3 t = saturate(g - base);
-    // Each probe's light at n right away (one color kept, not 27 numbers): the same sum, regrouped.
-    float x = n.x, y = n.y, z = n.z;
-    float poly[9] = { 1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y };
+    // Where n falls in a light tile, from the tile's corner (texels): the same for every probe.
+    float2 toward = 1.0 + (bounce_oct(n) * 0.5 + 0.5) * 8.0;
     float3 sum = 0.0;
     float total = 0.0;
-    [loop] for (uint corner = 0; corner < 8; corner++) {
+    [unroll] for (uint corner = 0; corner < 8; corner++) {
         float3 off = float3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
         float3 cell = base + off;
-        uint index = (uint)cell.x + (uint)counts.x * ((uint)cell.y + (uint)counts.y * (uint)cell.z);
-        uint at = 4 + index * 7;
-        float4 q6 = bounce_light[at + 6];
-        if (q6.w <= 0.0) {
-            continue;
-        }
+        float2 tile = cell.xy * 10.0;
+        float4 light = bounce_light.SampleLevel(image_sampler, float3((tile + toward) * h4.xy, cell.z), 0.0);
         float3 pos = origin + step * cell;
         float3 tw = lerp(1.0 - t, t, off);
         float trilinear = max(tw.x * tw.y * tw.z, 0.001);
-        float wrap = (dot(normalize(pos - p), geo) + 1.0) * 0.5;
-        float w = wrap * wrap + 0.2;
         float3 to = pos - biased;
         float dist = max(length(to), 1e-6);
-        float2 m = bounce_distance(index, to * (-1.0 / dist));
-        if (dist > m.x) {
-            float variance = abs(m.x * m.x - m.y);
-            float d = dist - m.x;
-            float chebyshev = variance / (variance + d * d);
-            w *= max(chebyshev * chebyshev * chebyshev, 0.05);
-        }
+        float3 dir = to * (1.0 / dist);
+        float wrap = (dot(dir, geo) + 1.0) * 0.5;
+        float w = wrap * wrap + 0.2;
+        float2 along = 1.0 + (bounce_oct(-dir) * 0.5 + 0.5) * 8.0;
+        float2 m = bounce_depth.SampleLevel(image_sampler, float3((tile + along) * h4.xy, cell.z), 0.0);
+        float variance = abs(m.x * m.x - m.y);
+        float d = max(dist - m.x, 0.0);
+        float chebyshev = variance / (variance + d * d);
+        w *= dist > m.x ? max(chebyshev * chebyshev * chebyshev, 0.05) : 1.0;
         w = max(w, 1e-6);
-        if (w < 0.2) {
-            w *= w * w * 25.0;
-        }
-        w *= trilinear;
-        float4 q0 = bounce_light[at], q1 = bounce_light[at + 1], q2 = bounce_light[at + 2];
-        float4 q3 = bounce_light[at + 3], q4 = bounce_light[at + 4], q5 = bounce_light[at + 5];
-        float3 e = q0.xyz * poly[0];
-        e += float3(q0.w, q1.xy) * poly[1];
-        e += float3(q1.zw, q2.x) * poly[2];
-        e += q2.yzw * poly[3];
-        e += q3.xyz * poly[4];
-        e += float3(q3.w, q4.xy) * poly[5];
-        e += float3(q4.zw, q5.x) * poly[6];
-        e += q5.yzw * poly[7];
-        e += q6.xyz * poly[8];
-        sum += e * w;
+        w = w < 0.2 ? w * w * w * 25.0 : w;
+        w *= light.w > 0.5 ? trilinear : 0.0;
+        sum += light.rgb * w;
         total += w;
     }
     if (total <= 0.0) {
@@ -300,7 +272,7 @@ void cs_bounce_rays(uint3 group : SV_GroupID, uint tid : SV_GroupIndex) {
             uint f = tid * 4 + c;
             o[c] = f < 27 ? o[c] * sh_factor[f / 3].x : ((float)backs < 0.25 * (float)n ? 1.0 : 0.0);
         }
-        out_light[4 + index * 7 + tid] = o;
+        out_light[5 + index * 7 + tid] = o;  // after volume.rs's HEADER
     }
     // The distance map: thread i its texel, rays weighted toward its middle.
     float3 c = texel_direction(tid);

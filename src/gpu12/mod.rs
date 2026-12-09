@@ -35,7 +35,7 @@
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
 //! - `bloom.rs`: the glow's chain of levels, down and up
-//! - `bounce.rs`: bounce light's probes for the lit shading (t80, t81): planned, traced here or on the processor
+//! - `bounce.rs`: bounce light's probes for the lit shading (t80..t83): planned, traced here or on the processor, made into tiles
 //! - `bounce_rays.rs`, `bounce_rays.hlsl`: the probes' rays traced on the card (DXR 1.1 ray queries)
 //! - `bounce_inputs.rs`: what those rays read and write (normals, looks, outputs)
 //! - `buffers.rs`: typed buffers with a read and a write view

@@ -1,8 +1,9 @@
 //! The probe volume: where its probes sit ([`Layout`]), what each holds
 //! and how a surface reads them ([`Volume::sample`]). `shaders.hlsl`'s
 //! `bounce_fill` is the same lookup in the same order, from the same
-//! numbers (`gpu/bounce.rs` uploads them), so both renderers draw the same
-//! bounce light.
+//! numbers made into the same tiles (`atlas.rs`; `gpu/bounce.rs` uploads
+//! the numbers, `cs_bounce_atlas` makes the tiles), so both renderers draw
+//! the same bounce light.
 //!
 //! A probe holds the light arriving at it from every side as nine
 //! spherical harmonics per color, already turned into irradiance over π
@@ -19,6 +20,7 @@
 //! quarter of their rays met back faces) count nothing. Past the volume's
 //! box the lookup fades to the plain sky light over one spacing.
 
+use super::atlas::{Tiles, IRR_TILE};
 use crate::math::Vec3;
 use crate::scene::{Bounce, MAX_PROBES};
 
@@ -26,6 +28,9 @@ use crate::scene::{Bounce, MAX_PROBES};
 pub const OCT: usize = 8;
 /// Floats per probe: nine harmonics times three colors, then 1 if the probe counts (0 inside geometry).
 pub const FLOATS: usize = 28;
+/// Probes along any one side at most: the card's textures of tiles are that many tiles wide
+/// and high (16,384 texels, Direct3D's limit) and that many layers deep.
+pub const MAX_SIDE: usize = 16_384 / IRR_TILE;
 
 /// Where the probes sit: a box cut into equal cells, a probe in the middle of each.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,7 +60,7 @@ impl Layout {
         let mut spacing = b.spacing.max(0.05);
         let counts = loop {
             let n = [size.x, size.y, size.z].map(|s| ((s / spacing).round() as usize).clamp(2, MAX_PROBES));
-            if n[0] * n[1] * n[2] <= MAX_PROBES {
+            if n[0] * n[1] * n[2] <= MAX_PROBES && n.iter().all(|&c| c <= MAX_SIDE) {
                 break n;
             }
             spacing *= 1.1;
@@ -123,17 +128,12 @@ pub struct Volume {
     pub light: Vec<[f32; FLOATS]>,
     /// Per probe: its distance map, mean and mean squared, row by row.
     pub depth: Vec<[[f32; 2]; OCT * OCT]>,
-}
-
-/// The nine polynomials of the unit `n` a probe's harmonics are summed with
-/// (`SkyLight::irradiance4`'s, in its order).
-fn polynomials(n: Vec3) -> [f32; 9] {
-    let (x, y, z) = (n.x, n.y, n.z);
-    [1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y]
+    /// Per probe: what a surface reads of it, made from the two above ([`Volume::set`]).
+    pub tiles: Vec<Tiles>,
 }
 
 /// Float4s before the first probe in the card's copy (`gpu/bounce.rs`).
-pub const HEADER: usize = 4;
+pub const HEADER: usize = 5;
 /// Float4s per probe there: the [`FLOATS`] numbers.
 pub const PROBE_FLOAT4S: usize = FLOATS / 4;
 
@@ -141,34 +141,50 @@ impl Volume {
     /// Every probe of `layout` dark and seeing nothing (counting nothing until traced).
     pub fn dark(layout: Layout) -> Volume {
         let n = layout.count();
-        Volume { layout, light: vec![[0.0; FLOATS]; n], depth: vec![[[0.0; 2]; OCT * OCT]; n] }
+        Volume {
+            layout,
+            light: vec![[0.0; FLOATS]; n],
+            depth: vec![[[0.0; 2]; OCT * OCT]; n],
+            tiles: vec![Tiles::dark(); n],
+        }
+    }
+
+    /// The probes of `layout` holding `light` and `depth`.
+    pub fn new(layout: Layout, light: Vec<[f32; FLOATS]>, depth: Vec<[[f32; 2]; OCT * OCT]>) -> Volume {
+        let tiles = light.iter().zip(&depth).map(|(l, d)| Tiles::of(l, d)).collect();
+        Volume { layout, light, depth, tiles }
+    }
+
+    /// Probe `i` now holds `light` and `depth`.
+    pub fn set(&mut self, i: usize, light: [f32; FLOATS], depth: [[f32; 2]; OCT * OCT]) {
+        self.tiles[i] = Tiles::of(&light, &depth);
+        self.light[i] = light;
+        self.depth[i] = depth;
+    }
+
+    /// The size of the card's two textures of tiles (light and distance, both
+    /// alike): texels across and down, and layers. Probe (x, y, z)'s tiles
+    /// are tile (x, y) of layer z.
+    pub fn atlas_size(&self) -> [usize; 3] {
+        let [x, y, z] = self.layout.counts;
+        [x * IRR_TILE, y * IRR_TILE, z]
     }
 
     /// The card's header (`shaders.hlsl`'s `bounce_fill`): the first probe
-    /// and 1 (on); one over the cell's size and the bias; the counts; the cell's size.
+    /// and 1 (on); one over the cell's size and the bias; the counts; the
+    /// cell's size; one over the textures' width and height.
     pub fn header(&self) -> [[f32; 4]; HEADER] {
         let l = &self.layout;
         let (o, s) = (l.origin, l.step);
         let [x, y, z] = l.counts.map(|c| c as f32);
-        [[o.x, o.y, o.z, 1.0], [1.0 / s.x, 1.0 / s.y, 1.0 / s.z, l.bias], [x, y, z, 0.0], [s.x, s.y, s.z, 0.0]]
-    }
-
-    /// Probe `probe`'s distance map read between texels along the unit `d`.
-    fn distance(&self, probe: usize, d: Vec3) -> [f32; 2] {
-        let (a, b) = oct_encode(d);
-        let last = (OCT - 1) as f32;
-        let u = ((a * 0.5 + 0.5) * OCT as f32 - 0.5).clamp(0.0, last);
-        let v = ((b * 0.5 + 0.5) * OCT as f32 - 0.5).clamp(0.0, last);
-        let (x0, y0) = (u.floor().min(last - 1.0), v.floor().min(last - 1.0));
-        let (fx, fy) = (u - x0, v - y0);
-        let at = y0 as usize * OCT + x0 as usize;
-        let m = &self.depth[probe];
-        let (p, q, r, s) = (m[at], m[at + 1], m[at + OCT], m[at + OCT + 1]);
-        std::array::from_fn(|k| {
-            let top = p[k] + (q[k] - p[k]) * fx;
-            let bottom = r[k] + (s[k] - r[k]) * fx;
-            top + (bottom - top) * fy
-        })
+        let [w, h, _] = self.atlas_size().map(|v| v as f32);
+        [
+            [o.x, o.y, o.z, 1.0],
+            [1.0 / s.x, 1.0 / s.y, 1.0 / s.z, l.bias],
+            [x, y, z, 0.0],
+            [s.x, s.y, s.z, 0.0],
+            [1.0 / w, 1.0 / h, 0.0, 0.0],
+        ]
     }
 
     /// The light at `p` on a surface with unit normal `geo` (the shading
@@ -192,28 +208,28 @@ impl Volume {
         }
         let base: [usize; 3] = std::array::from_fn(|k| g[k].floor().clamp(0.0, (l.counts[k] - 2) as f32) as usize);
         let t: [f32; 3] = std::array::from_fn(|k| (g[k] - base[k] as f32).clamp(0.0, 1.0));
-        // Each probe's light at `n` right away: one color kept, not 27 numbers (the card's
-        // registers), the same sum regrouped.
-        let poly = polynomials(n);
+        // Each probe's light toward `n` from its tile: one filtered read, one color kept.
         let mut sum = Vec3::ZERO;
         let mut total = 0.0f32;
         for corner in 0..8 {
             let off = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
             let cell: [usize; 3] = std::array::from_fn(|k| base[k] + off[k]);
             let index = cell[0] + l.counts[0] * (cell[1] + l.counts[1] * cell[2]);
-            let probe = &self.light[index];
-            if probe[27] <= 0.0 {
+            let tiles = &self.tiles[index];
+            let [r, g, b, counts] = tiles.light_toward(n);
+            if counts <= 0.5 {
                 continue;
             }
             let at = l.position(cell);
             let trilinear = (0..3).map(|k| if off[k] == 1 { t[k] } else { 1.0 - t[k] }).product::<f32>().max(0.001);
-            // In front of the surface counts most; behind it, a little (wrap shading).
-            let wrap = ((at - p).normalize().dot(geo) + 1.0) * 0.5;
-            let mut w = wrap * wrap + 0.2;
-            // Can the probe see the point? Chebyshev's bound on its distances that way.
             let to = at - biased;
             let dist = to.length().max(1e-6);
-            let [mean, mean2] = self.distance(index, to * (-1.0 / dist));
+            let toward = to * (1.0 / dist);
+            // In front of the surface counts most; behind it, a little (wrap shading).
+            let wrap = (toward.dot(geo) + 1.0) * 0.5;
+            let mut w = wrap * wrap + 0.2;
+            // Can the probe see the point? Chebyshev's bound on its distances that way.
+            let [mean, mean2] = tiles.distance(-toward);
             if dist > mean {
                 let variance = (mean * mean - mean2).abs();
                 let d = dist - mean;
@@ -226,11 +242,7 @@ impl Volume {
                 w *= w * w * 25.0;
             }
             w *= trilinear;
-            let mut e = Vec3::ZERO;
-            for (k, p) in poly.iter().enumerate() {
-                e += Vec3::new(probe[3 * k], probe[3 * k + 1], probe[3 * k + 2]) * *p;
-            }
-            sum += e * w;
+            sum += Vec3::new(r, g, b) * w;
             total += w;
         }
         if total <= 0.0 {
@@ -277,7 +289,7 @@ mod tests {
         let mut probe = [0.0; FLOATS];
         probe[..3].copy_from_slice(&[e; 3]);
         probe[27] = 1.0;
-        Volume { light: vec![probe; l.count()], depth: vec![[[100.0, 10_000.0]; OCT * OCT]; l.count()], layout: l }
+        Volume::new(l, vec![probe; l.count()], vec![[[100.0, 10_000.0]; OCT * OCT]; l.count()])
     }
 
     #[test]
@@ -302,8 +314,9 @@ mod tests {
         let mut v = even(l, 1.0);
         for i in 0..l.count() {
             if l.cell(i)[0] == 1 {
-                v.light[i][..3].copy_from_slice(&[0.0; 3]);
-                v.depth[i] = [[0.2, 0.04]; OCT * OCT];
+                let mut dark = v.light[i];
+                dark[..3].copy_from_slice(&[0.0; 3]);
+                v.set(i, dark, [[0.2, 0.04]; OCT * OCT]);
             }
         }
         let (e, _) = v.sample(Vec3::new(0.0, 0.0, 0.0), Vec3::UP, Vec3::UP, Vec3::UP).unwrap();

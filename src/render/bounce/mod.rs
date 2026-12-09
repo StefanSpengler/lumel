@@ -38,6 +38,7 @@
 //! bake), in that frame's light; with `bounce-light-count` above 1 their rays' ends read
 //! the volume as it was before the frame, so light keeps bouncing.
 
+pub(crate) mod atlas;
 mod trace;
 mod tree;
 pub(crate) mod volume;
@@ -52,8 +53,14 @@ use crate::render::ambient::SkyLight;
 use crate::render::lights;
 use crate::scene::{Bounce, Scene};
 
-/// Probes traced per task (enough work to share between threads).
+/// Probes traced per task at most (enough work to share between threads).
 const PER_TASK: usize = 8;
+
+/// Rays the processor traces in a frame after the first, at most: `bounce-light-update`
+/// probes, cut to this many rays' worth (16 probes at 128 rays: about a millisecond on
+/// 8 threads of a 2020 desktop), so a frame stays in its budget where the card can't
+/// trace. The cut is the same on every renderer that traces on the processor.
+pub const PROCESSOR_RAYS: usize = 2048;
 
 /// What a frame's update traces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -136,8 +143,14 @@ impl Probes {
 
     /// Works out what this frame updates of `scene` at `time` and moves on
     /// to the next slice; the volume's layout follows the settings. A new
-    /// volume starts with every probe dark.
+    /// volume starts with every probe dark. For the card: the slice is
+    /// `bounce-light-update` probes.
     pub fn plan(&mut self, scene: &Scene, time: f32) -> Plan {
+        self.plan_within(scene, time, usize::MAX)
+    }
+
+    /// [`Probes::plan`] with a slice of at most `most` probes.
+    fn plan_within(&mut self, scene: &Scene, time: f32, most: usize) -> Plan {
         let b = scene.env.bounce;
         if !b.active() {
             if self.volume.is_some() || self.key.is_some() {
@@ -166,7 +179,7 @@ impl Probes {
             self.dirty = std::iter::once(0..count).collect();
             return Plan::Full { passes: b.bounces.max(1) };
         }
-        let n = (b.update as usize).min(count);
+        let n = (b.update as usize).min(count).min(most);
         if n == 0 {
             return Plan::Nothing;
         }
@@ -181,9 +194,11 @@ impl Probes {
     }
 
     /// Plans this frame and traces it on the processor: `scene` at `time`,
-    /// lit by `sky` (already up to date), on `threads` threads.
+    /// lit by `sky` (already up to date), on `threads` threads; a slice is
+    /// at most [`PROCESSOR_RAYS`] rays' worth of probes.
     pub fn update(&mut self, scene: &Scene, sky: &SkyLight, time: f32, threads: usize) {
-        let plan = self.plan(scene, time);
+        let most = (PROCESSOR_RAYS / scene.env.bounce.rays.max(1) as usize).max(1);
+        let plan = self.plan_within(scene, time, most);
         if plan == Plan::Nothing {
             return;
         }
@@ -199,7 +214,7 @@ impl Probes {
                     let before = self.volume.as_ref().filter(|_| pass > 0);
                     let light = trace::Light { env: &scene.env, sky, lamps: &lamps, before, dirs: &self.dirs };
                     let (light_out, depth) = traced(&self.world, &light, &layout, &all, threads);
-                    self.volume = Some(Volume { layout, light: light_out, depth });
+                    self.volume = Some(Volume::new(layout, light_out, depth));
                     self.traced += count;
                 }
             }
@@ -211,8 +226,7 @@ impl Probes {
                 self.traced += n;
                 let volume = self.volume.as_mut().expect("checked above");
                 for (k, &i) in picked.iter().enumerate() {
-                    volume.light[i] = light_out[k];
-                    volume.depth[i] = depth[k];
+                    volume.set(i, light_out[k], depth[k]);
                 }
             }
             Plan::Nothing => {}
@@ -225,7 +239,9 @@ type Traced = (Vec<[f32; volume::FLOATS]>, Vec<[[f32; 2]; volume::OCT * volume::
 
 /// Probes `picked` of `layout` traced in `light`, on `threads` threads, in order.
 fn traced(world: &world::World, light: &trace::Light, layout: &Layout, picked: &[usize], threads: usize) -> Traced {
-    let runs: Vec<&[usize]> = picked.chunks(PER_TASK).collect();
+    // A small slice still spreads over every thread (16 probes: one each), a big one in runs of PER_TASK.
+    let per = picked.len().div_ceil(threads.max(1)).clamp(1, PER_TASK);
+    let runs: Vec<&[usize]> = picked.chunks(per).collect();
     let done = crate::render::parallel::run_each(runs, threads, |run| {
         run.iter().map(|&i| trace::probe(world, light, layout, i)).collect::<Vec<_>>()
     });

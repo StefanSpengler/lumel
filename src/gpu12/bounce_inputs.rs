@@ -86,19 +86,21 @@ fn output(device: &Device, d: &mut Descriptors, format: u32, size: usize, count:
 
 impl CardRays {
     /// The pipeline of shader `dxil` with its root signature: b0 the constants, t0 the
-    /// top-level structure by address, then a table of t1..t4, t80, t81, u0, u1.
+    /// top-level structure by address, then a table of t1..t4, t80..t82, u0, u1; s0 the
+    /// lit shading's sampler (the volume's tiles are read between texels as there).
     pub fn new(device: &Device, d: &mut Descriptors, dxil: &[u8]) -> Result<CardRays, String> {
         let ranges = [
             DescriptorRange { kind: RANGE_SRV, count: 4, base_register: 1, space: 0, offset: 0 },
-            DescriptorRange { kind: RANGE_SRV, count: 2, base_register: 80, space: 0, offset: 4 },
-            DescriptorRange { kind: RANGE_UAV, count: 2, base_register: 0, space: 0, offset: 6 },
+            DescriptorRange { kind: RANGE_SRV, count: 3, base_register: 80, space: 0, offset: 4 },
+            DescriptorRange { kind: RANGE_UAV, count: 2, base_register: 0, space: 0, offset: 7 },
         ];
         let params = [RootParameter::constants(0), RootParameter::resource(0), RootParameter::table(&ranges)];
+        let sampler = super::pipelines::image_sampler();
         let desc = RootSignatureDesc {
             parameter_count: params.len() as u32,
             parameters: params.as_ptr(),
-            sampler_count: 0,
-            samplers: std::ptr::null(),
+            sampler_count: 1,
+            samplers: &sampler,
             flags: 0,
         };
         let root = device.root_signature(&desc)?;

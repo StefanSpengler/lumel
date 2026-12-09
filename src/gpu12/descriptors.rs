@@ -69,7 +69,7 @@ impl CpuHeap {
 /// What kind of null view a register gets, by what the shader declares there.
 fn null_kind(register: usize) -> u32 {
     match register {
-        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=73 | 80..=81 | 96..=100 => SRV_BUFFER,
+        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=73 | 80 | 83 | 96..=100 => SRV_BUFFER,
         1 | 18..=20 | 26 | 31..=34 | 36 | 60..=62 => SRV_TEXTURE2D,
         _ => SRV_TEXTURE2DARRAY,
     }
@@ -103,7 +103,8 @@ impl Descriptors {
             SRV_TEXTURE2D => kinds[1],
             _ => kinds[2],
         });
-        // u3 is bloom's texture; every other storage register a typed buffer.
+        // u3 is bloom's texture; every other storage register a typed buffer (bounce light's
+        // tiles at u1 and u2 are always bound while their pass runs).
         let (buffer_uav, texture_uav) = (views.take()?, views.take()?);
         let desc = UavDesc { format: FORMAT_R32_FLOAT, dimension: UAV_BUFFER, ..Default::default() };
         device.unordered_view(None, &desc, buffer_uav);

@@ -4,8 +4,9 @@
 //! plan its own tracer follows); after the first pane built the top-level
 //! structure, one group of 64 threads per probe traces its rays and writes
 //! the probe's next numbers into buffers of their own, copied over the
-//! slice of the volume the lit shading reads (t80, t81), so every probe
-//! this frame reads the volume as it was before it (as on the processor).
+//! slice of the volume's numbers (t80, t83) and made into its tiles the lit
+//! shading reads (t81, t82: `gpu12/bounce.rs`), so every probe this frame
+//! reads the volume as it was before it (as on the processor).
 //! What the rays read is kept in `bounce_inputs.rs`. Where the card can't
 //! trace, or this build has no dxc, the processor traces (`gpu12/bounce.rs`).
 
@@ -103,7 +104,7 @@ impl D3d12Renderer {
         let tlas = self.accel.as_ref().and_then(super::accel::Accel::tlas).ok_or("no structure to trace")?;
         let total = layout.count();
         let count = count.unwrap_or(total);
-        let [Some(read_light), Some(read_depth)] = self.bounce.views() else { return Ok(()) };
+        let [Some(read_head), Some(read_light), Some(read_depth)] = self.bounce.views() else { return Ok(()) };
         let (to_light, to_depth) =
             self.bounce.read_buffers().map(|(l, z)| (l.clone(), z.clone())).expect("views mean buffers");
         let (to_light, to_depth) = (&to_light, &to_depth);
@@ -124,13 +125,15 @@ impl D3d12Renderer {
             let desc = SrvDesc::buffer(FORMAT_R32G32B32A32_FLOAT, written / 16, n.max(1) as u32);
             device.shader_view(Some(ring.buffer()), &desc, view);
         }
-        let (_, out_light, out_depth) = card.out.as_ref().expect("made above");
         let mut c = constants(scene, &self.tables.sky, &layout, dirs.len());
         c.lamp_count = lamps.len() as u32;
         c.first = first as u32;
         // The probes traced, wrapping round: one run or two.
         let ranges = [first..(first + count).min(total), 0..(first + count).saturating_sub(total)];
         for pass in 0..passes {
+            let (device, frames, ring, d) = (&self.device, &mut self.frames, &mut self.ring, &mut self.descriptors);
+            let card = self.bounce.card.as_ref().expect("made above");
+            let (_, out_light, out_depth) = card.out.as_ref().expect("made above");
             c.bounce_again = again.unwrap_or(pass > 0) as u32;
             let at = ring.constants(device, frames, &c)?;
             let views = [
@@ -138,6 +141,7 @@ impl D3d12Renderer {
                 card.objects.as_ref().expect("synced").view,
                 card.normals.as_ref().expect("synced").view,
                 card.lamps,
+                read_head,
                 read_light,
                 read_depth,
                 out_light.view,
@@ -171,12 +175,14 @@ impl D3d12Renderer {
                 transition(to_light, STATE_COPY_DEST, READ),
                 transition(to_depth, STATE_COPY_DEST, READ),
             ]);
-        }
-        // The other compute passes bind their tables and constants on the shared root again.
-        let list = &self.frames.list;
-        list.compute_root(&self.pipes.root);
-        for b in 0..super::pipelines::CONSTANT_BUFFERS {
-            list.compute_constants(b, self.zeros.address());
+            // Back on the shared root (the other compute passes bind their tables and constants
+            // there), the traced probes' tiles: what the lit shading and the next pass read.
+            let list = &self.frames.list;
+            list.compute_root(&self.pipes.root);
+            for b in 0..super::pipelines::CONSTANT_BUFFERS {
+                list.compute_constants(b, self.zeros.address());
+            }
+            self.bounce_tiles(&ranges)?;
         }
         self.bounce.traced_on_card += count * passes as usize;
         Ok(())
@@ -242,7 +248,8 @@ mod tests {
             s[start..end].to_string()
         };
         let (lit, rays) = (block(include_str!("../gpu/shaders.hlsl")), block(include_str!("bounce_rays.hlsl")));
-        assert!(lit.len() > 3000, "{} bytes", lit.len());
+        // That both blocks were found: the lookup is about 2,900 bytes.
+        assert!(lit.len() > 2500, "{} bytes", lit.len());
         assert_eq!(lit, rays);
     }
 }

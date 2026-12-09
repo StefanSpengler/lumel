@@ -476,8 +476,10 @@ float3 specular_sky(float3 n, float3 v, float a, out float3 r) {
 
 // ---- render/bounce/volume.rs: bounce light's probes (gpu/bounce.rs uploads them) ----
 
-Buffer<float4> bounce_light : register(t80);  // 4 header float4s, then 7 per probe (Volume::sample's numbers)
-Buffer<float2> bounce_depth : register(t81);  // 64 per probe: mean and mean squared distance, octahedral 8x8
+Buffer<float4> bounce_head : register(t80);          // Volume::header's 5 float4s, then 7 per probe (its harmonics)
+Texture2DArray<float4> bounce_light : register(t81); // atlas.rs: probe (x, y, z)'s light tile, 10x10 at (x, y) of layer z
+Texture2DArray<float2> bounce_depth : register(t82); // and its distance tile: mean and mean squared (cs_bounce_atlas)
+Buffer<float2> bounce_maps : register(t83);          // 64 per probe: the distance maps as traced (cs_bounce_atlas)
 
 // volume::oct_encode: y up, the lower half folded out to the corners.
 float2 bounce_oct(float3 d) {
@@ -490,28 +492,15 @@ float2 bounce_oct(float3 d) {
     return e;
 }
 
-// Volume::distance: probe `probe`'s map between texels along unit d.
-float2 bounce_distance(uint probe, float3 d) {
-    float2 e = bounce_oct(d);
-    float u = clamp((e.x * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
-    float v = clamp((e.y * 0.5 + 0.5) * 8.0 - 0.5, 0.0, 7.0);
-    float x0 = min(floor(u), 6.0), y0 = min(floor(v), 6.0);
-    float fx = u - x0, fy = v - y0;
-    uint at = probe * 64 + (uint)y0 * 8 + (uint)x0;
-    float2 p = bounce_depth[at], q = bounce_depth[at + 1], r = bounce_depth[at + 8], s = bounce_depth[at + 9];
-    float2 top = p + (q - p) * fx;
-    float2 bottom = r + (s - r) * fx;
-    return top + (bottom - top) * fy;
-}
-
 // The light from around at a surface (shade's fill before occlusion): the sky light `sky`, or inside
-// the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order).
+// the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order):
+// per probe one filtered read of its light tile toward n and one of its distance tile toward p.
 float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
-    float4 h0 = bounce_light[0];
+    float4 h0 = bounce_head[0];
     if (h0.w <= 0.0) {
         return sky;
     }
-    float4 h1 = bounce_light[1], h2 = bounce_light[2], h3 = bounce_light[3];
+    float4 h1 = bounce_head[1], h2 = bounce_head[2], h3 = bounce_head[3], h4 = bounce_head[4];
     float3 origin = h0.xyz, step = h3.xyz, counts = h2.xyz;
     float3 biased = p + (geo * 0.3 + v * 0.7) * h1.w;
     float3 g = (biased - origin) * h1.xyz;
@@ -525,57 +514,98 @@ float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
     }
     float3 base = clamp(floor(g), 0.0, counts - 2.0);
     float3 t = saturate(g - base);
-    // Each probe's light at n right away (one color kept, not 27 numbers): the same sum, regrouped.
-    float x = n.x, y = n.y, z = n.z;
-    float poly[9] = { 1.0, y, z, x, x * y, y * z, 3.0 * z * z - 1.0, x * z, x * x - y * y };
+    // Where n falls in a light tile, from the tile's corner (texels): the same for every probe.
+    float2 toward = 1.0 + (bounce_oct(n) * 0.5 + 0.5) * 8.0;
     float3 sum = 0.0;
     float total = 0.0;
-    [loop] for (uint corner = 0; corner < 8; corner++) {
+    [unroll] for (uint corner = 0; corner < 8; corner++) {
         float3 off = float3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
         float3 cell = base + off;
-        uint index = (uint)cell.x + (uint)counts.x * ((uint)cell.y + (uint)counts.y * (uint)cell.z);
-        uint at = 4 + index * 7;
-        float4 q6 = bounce_light[at + 6];
-        if (q6.w <= 0.0) {
-            continue;
-        }
+        float2 tile = cell.xy * 10.0;
+        float4 light = bounce_light.SampleLevel(image_sampler, float3((tile + toward) * h4.xy, cell.z), 0.0);
         float3 pos = origin + step * cell;
         float3 tw = lerp(1.0 - t, t, off);
         float trilinear = max(tw.x * tw.y * tw.z, 0.001);
-        float wrap = (dot(normalize(pos - p), geo) + 1.0) * 0.5;
-        float w = wrap * wrap + 0.2;
         float3 to = pos - biased;
         float dist = max(length(to), 1e-6);
-        float2 m = bounce_distance(index, to * (-1.0 / dist));
-        if (dist > m.x) {
-            float variance = abs(m.x * m.x - m.y);
-            float d = dist - m.x;
-            float chebyshev = variance / (variance + d * d);
-            w *= max(chebyshev * chebyshev * chebyshev, 0.05);
-        }
+        float3 dir = to * (1.0 / dist);
+        float wrap = (dot(dir, geo) + 1.0) * 0.5;
+        float w = wrap * wrap + 0.2;
+        float2 along = 1.0 + (bounce_oct(-dir) * 0.5 + 0.5) * 8.0;
+        float2 m = bounce_depth.SampleLevel(image_sampler, float3((tile + along) * h4.xy, cell.z), 0.0);
+        float variance = abs(m.x * m.x - m.y);
+        float d = max(dist - m.x, 0.0);
+        float chebyshev = variance / (variance + d * d);
+        w *= dist > m.x ? max(chebyshev * chebyshev * chebyshev, 0.05) : 1.0;
         w = max(w, 1e-6);
-        if (w < 0.2) {
-            w *= w * w * 25.0;
-        }
-        w *= trilinear;
-        float4 q0 = bounce_light[at], q1 = bounce_light[at + 1], q2 = bounce_light[at + 2];
-        float4 q3 = bounce_light[at + 3], q4 = bounce_light[at + 4], q5 = bounce_light[at + 5];
-        float3 e = q0.xyz * poly[0];
-        e += float3(q0.w, q1.xy) * poly[1];
-        e += float3(q1.zw, q2.x) * poly[2];
-        e += q2.yzw * poly[3];
-        e += q3.xyz * poly[4];
-        e += float3(q3.w, q4.xy) * poly[5];
-        e += float3(q4.zw, q5.x) * poly[6];
-        e += q5.yzw * poly[7];
-        e += q6.xyz * poly[8];
-        sum += e * w;
+        w = w < 0.2 ? w * w * w * 25.0 : w;
+        w *= light.w > 0.5 ? trilinear : 0.0;
+        sum += light.rgb * w;
         total += w;
     }
     if (total <= 0.0) {
         return sky;
     }
     return lerp(sky, max(sum * (1.0 / total), 0.0), keep);
+}
+
+// ---- atlas.rs's Tiles::of on the card: the probes updated, their tiles made from their numbers ----
+
+cbuffer BounceAtlas : register(b9) {
+    uint atlas_first;  // the first probe: group k makes probe first + k's tiles (wrapping round)
+    uint3 atlas_pad;
+};
+RWTexture2DArray<float4> bounce_light_out : register(u1);  // bound only while this pass runs
+RWTexture2DArray<float2> bounce_depth_out : register(u2);
+
+// atlas::inner: the texel inside an n x n map (t counts from the border) border texel t stands for.
+int2 bounce_inner(int2 t, int n) {
+    int x = t.x - 1, y = t.y - 1;
+    if (y < 0 || y >= n) {
+        y = clamp(y, 0, n - 1);
+        x = n - 1 - x;
+    }
+    if (x < 0 || x >= n) {
+        x = clamp(x, 0, n - 1);
+        y = n - 1 - y;
+    }
+    return int2(x, y);
+}
+
+[numthreads(64, 1, 1)]
+void cs_bounce_atlas(uint3 group : SV_GroupID, uint tid : SV_GroupIndex) {
+    float4 h2 = bounce_head[2];
+    uint nx = (uint)h2.x, ny = (uint)h2.y, total = nx * ny * (uint)h2.z;
+    uint probe = (atlas_first + group.x) % total;
+    uint at = 5 + probe * 7;
+    float4 q0 = bounce_head[at], q1 = bounce_head[at + 1], q2 = bounce_head[at + 2], q3 = bounce_head[at + 3];
+    float4 q4 = bounce_head[at + 4], q5 = bounce_head[at + 5], q6 = bounce_head[at + 6];
+    float counts = q6.w > 0.0 ? 1.0 : 0.0;
+    // Layout::cell: x fastest, then y, then z (the layer).
+    uint3 corner = uint3(probe % nx * 10, probe / nx % ny * 10, probe / (nx * ny));
+    for (uint k = tid; k < 100; k += 64) {
+        int2 t = int2(k % 10, k / 10);
+        int2 i = bounce_inner(t, 8);
+        // volume::oct_decode of the texel's middle.
+        float2 e = (float2(i) + 0.5) / 8.0 * 2.0 - 1.0;
+        float y = 1.0 - abs(e.x) - abs(e.y);
+        if (y < 0.0) {
+            float2 sign_e = float2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+            e = float2((1.0 - abs(e.y)) * sign_e.x, (1.0 - abs(e.x)) * sign_e.y);
+        }
+        float3 d = normalize(float3(e.x, y, e.y));
+        float3 l = q0.xyz;
+        l += float3(q0.w, q1.xy) * d.y;
+        l += float3(q1.zw, q2.x) * d.z;
+        l += q2.yzw * d.x;
+        l += q3.xyz * (d.x * d.y);
+        l += float3(q3.w, q4.xy) * (d.y * d.z);
+        l += float3(q4.zw, q5.x) * (3.0 * d.z * d.z - 1.0);
+        l += q5.yzw * (d.x * d.z);
+        l += q6.xyz * (d.x * d.x - d.y * d.y);
+        bounce_light_out[corner + uint3(t, 0)] = float4(max(l, 0.0), counts);
+        bounce_depth_out[corner + uint3(t, 0)] = bounce_maps[probe * 64 + i.y * 8 + i.x];
+    }
 }
 
 // ---- cascades.rs, sun_shadows.rs, shadow.rs: the sun's zones ----

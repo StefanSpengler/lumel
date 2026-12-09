@@ -11,6 +11,8 @@ use lumel::render::{RenderSettings, View};
 const W: usize = 320;
 const H: usize = 180;
 const TIME: f32 = 24.0;
+/// Numbers before the first probe: the volume's header, 5 float4s.
+const HEAD: usize = 20;
 
 fn open(processor: bool) -> Option<D3d12Renderer> {
     let settings = RenderSettings { shadows: true, antialias: true, threads: 8, view: View::Lit, boxes: false };
@@ -45,13 +47,14 @@ fn the_card_traces_the_probes_the_processor_traces() {
     let (a, a_depth) = card.bounce_numbers().unwrap().expect("bounce light is on");
     let (b, b_depth) = cpu.bounce_numbers().unwrap().expect("bounce light is on");
     assert_eq!((a.len(), a_depth.len()), (b.len(), b_depth.len()));
-    assert_eq!(a[..16], b[..16], "the same header");
+    assert_eq!(a[..HEAD], b[..HEAD], "the same header");
     // Per probe: 27 harmonic numbers and whether it counts; the first (the light from all round)
     // carries most of it. Rays that graze an edge can meet a different triangle in f32.
-    let probes = (a.len() - 16) / 28;
+    let probes = (a.len() - HEAD) / 28;
     let (mut valid_differ, mut far, mut worst) = (0, 0, 0.0f32);
     for p in 0..probes {
-        let (x, y) = (&a[16 + p * 28..16 + p * 28 + 28], &b[16 + p * 28..16 + p * 28 + 28]);
+        let at = HEAD + p * 28;
+        let (x, y) = (&a[at..at + 28], &b[at..at + 28]);
         if x[27] != y[27] {
             valid_differ += 1;
             continue;
@@ -70,6 +73,21 @@ fn the_card_traces_the_probes_the_processor_traces() {
     assert!(valid_differ * 100 <= probes, "{valid_differ} of {probes} probes differ in whether they count");
     assert!(far * 100 <= probes, "{far} of {probes} probes differ by over 5%");
     assert!(depth_far * 100 <= a_depth.len(), "{depth_far} distance numbers differ by over 2%");
+}
+
+#[test]
+fn the_card_traced_picture_is_the_processor_traced_one() {
+    let Some(mut card) = open(false) else { return };
+    let mut cpu = open(true).expect("a card that traces also opens without");
+    let (game, camera) = showcase();
+    card.render(game.scene(), &camera, TIME).unwrap();
+    cpu.render(game.scene(), &camera, TIME).unwrap();
+    let d = lumel::compare::compare(&cpu.pixels().unwrap(), &card.pixels().unwrap(), W, 3);
+    let share = d.different as f64 / (W * H) as f64;
+    eprintln!("{} of {} pixels differ by over 3 levels, max {}, mean {:.3}", d.different, W * H, d.max, d.mean);
+    // The probes' numbers differ in the last bits (rays grazing an edge): a pixel where a
+    // probe's weight sits on a threshold can move, nothing more.
+    assert!(share <= 0.001 && d.mean <= 0.05, "{} pixels differ, mean {}", d.different, d.mean);
 }
 
 #[test]

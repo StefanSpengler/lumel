@@ -145,6 +145,22 @@ fn later_frames_update_a_slice_in_order_and_a_new_spacing_starts_again() {
 }
 
 #[test]
+fn the_processor_traces_at_most_its_rays_a_frame_and_the_card_the_whole_slice() {
+    let mut scene = floor_scene();
+    scene.env.bounce.update = 64;
+    scene.env.bounce.rays = 256;
+    let sky = SkyLight::of(&scene.env);
+    let mut probes = Probes::default();
+    probes.update(&scene, &sky, 0.0, 2);
+    let full = probes.traced;
+    probes.update(&scene, &sky, 0.0, 2);
+    assert_eq!(probes.traced - full, super::PROCESSOR_RAYS / 256, "8 probes of 256 rays");
+    let mut card = Probes::default();
+    card.plan(&scene, 0.0);
+    assert_eq!(card.plan(&scene, 0.0), Plan::Slice { first: 0, count: 64, bounce_again: true });
+}
+
+#[test]
 fn a_brighter_intensity_brightens_only_the_bounced_part() {
     let mut scene = floor_scene();
     let down = Vec3::new(0.0, -1.0, 0.0);

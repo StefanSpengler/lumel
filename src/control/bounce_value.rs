@@ -57,8 +57,9 @@ pub(super) const ROWS: [Info; 9] = [
         &[(0.0, 32768.0)],
         "bounce-light-update N",
         "probes updated each frame after the first, in turn, so moving light and objects follow: the whole \
-         volume over count / N frames; each frame's tracing time grows with N (default 64; 0: never again, a \
-         bake)",
+         volume over count / N frames; each frame's tracing time grows with N. Where the processor traces, at \
+         most 2,048 rays' worth a frame (16 probes at 128 rays), to keep the frame in budget (default 64; 0: \
+         never again, a bake)",
     ),
     info(
         "bounce-light-count",
