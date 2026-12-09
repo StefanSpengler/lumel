@@ -46,5 +46,6 @@ pub mod d3d12;
 pub mod dxgi;
 pub mod files;
 pub mod memory;
+pub mod vulkan;
 pub mod wasapi;
 pub mod win32;
