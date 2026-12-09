@@ -41,6 +41,19 @@ macro_rules! com_call {
 /// One owned reference to a COM interface.
 pub struct Com(NonNull<c_void>);
 
+/// References this process holds through [`Com`] right now (leak tests watch it).
+static LIVE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// How many [`Com`] references are held right now: devices, resources, views,
+/// shaders and the rest. A number that climbs while nothing new is kept is a leak.
+pub fn live() -> isize {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn count(n: isize) {
+    LIVE.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+}
+
 // Direct3D 11 devices, resources and views may be used from any thread.
 unsafe impl Send for Com {}
 
@@ -50,7 +63,10 @@ impl Com {
     /// # Safety
     /// `raw` must be null or a COM interface pointer whose reference the caller owns.
     pub unsafe fn from_raw(raw: *mut c_void) -> Option<Com> {
-        NonNull::new(raw).map(Com)
+        NonNull::new(raw).map(|p| {
+            count(1);
+            Com(p)
+        })
     }
 
     pub fn as_raw(&self) -> *mut c_void {
@@ -80,6 +96,7 @@ impl Com {
 impl Clone for Com {
     fn clone(&self) -> Self {
         unsafe { com_call!(self, 1, fn() -> u32) };
+        count(1);
         Com(self.0)
     }
 }
@@ -87,6 +104,7 @@ impl Clone for Com {
 impl Drop for Com {
     fn drop(&mut self) {
         unsafe { com_call!(self, 2, fn() -> u32) };
+        count(-1);
     }
 }
 
