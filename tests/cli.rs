@@ -30,7 +30,7 @@ const SHOT_KEYS: [&str; 23] = [
     "ms_post",
 ];
 
-const BENCH_KEYS: [&str; 27] = [
+const BENCH_KEYS: [&str; 28] = [
     "command",
     "frames",
     "width",
@@ -54,6 +54,7 @@ const BENCH_KEYS: [&str; 27] = [
     "scene",
     "objects",
     "ms_step",
+    "startup_ms",
     "working_set_mb",
     "peak_working_set_mb",
     "private_mb",

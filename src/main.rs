@@ -68,6 +68,7 @@ impl From<String> for Failure {
 }
 
 fn main() {
+    headless::mark_start();
     // A game made by `lumel export` plays its game instead (a damaged one says so).
     if let Ok(me) = std::env::current_exe() {
         match lumel::assets::find(&me) {

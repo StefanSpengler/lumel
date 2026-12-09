@@ -21,7 +21,21 @@ use lumel::scene::Scene;
 use lumel::scene_file::{Problem, Rig, SceneFile};
 use lumel::text::{self, Glyphs, Layout, TextDraw};
 use lumel::ui::{Frame, Values};
+use std::sync::OnceLock;
 use std::time::Instant;
+
+/// When the program started ([`mark_start`]): `bench`'s `startup_ms` counts from here.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// Notes the program's start; `main` calls it first thing.
+pub fn mark_start() {
+    STARTED.get_or_init(Instant::now);
+}
+
+/// Milliseconds since [`mark_start`] (since the first call, if it never ran).
+fn since_start() -> f64 {
+    STARTED.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+}
 
 /// `--text` laid out in its font, ready to draw over a shot.
 pub struct Caption {
@@ -160,7 +174,7 @@ impl Stepper {
 pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: usize, session: &Session) {
     let mut stepper = Stepper::new(place);
     let clock = Clock::start();
-    let (mut triangles, mut total) = (0, PassTimes::default());
+    let (mut triangles, mut total, mut startup) = (0, PassTimes::default(), 0.0);
     let size = (renderer.width(), renderer.height());
     // Kept across frames, as the window keeps it: each glyph is baked once.
     let mut glyphs = Glyphs::default();
@@ -174,12 +188,15 @@ pub fn bench(game: &mut Game, place: &Place, renderer: &mut Renderer, frames: us
         }
         triangles = stats.triangles;
         total += stats.ms;
+        if i == 0 {
+            startup = since_start();
+        }
     }
     let spent = clock.per_frame(frames);
     let size = (renderer.width(), renderer.height());
     let settings = describe(size, &renderer.settings, None);
-    let ms_step = stepper.ms / frames as f64;
-    bench_line(frames, settings, game.scene(), place, triangles, spent, total.divided(frames as f32), ms_step);
+    let ms = (stepper.ms / frames as f64, startup);
+    bench_line(frames, settings, game.scene(), place, triangles, spent, total.divided(frames as f32), ms);
 }
 
 /// `bench` on the graphics card: frames go out as fast as the card takes
@@ -200,6 +217,8 @@ pub fn bench_gpu(
     let mut glyphs = Glyphs::default();
     gpu.draw_ui(&session.frame(size, &Values::of(game)), &mut glyphs)?;
     gpu.finish()?;
+    // From the program's start to this first frame finished on the card.
+    let startup = since_start();
     gpu.take_average_times();
     let clock = Clock::start();
     let mut triangles = 0;
@@ -217,8 +236,8 @@ pub fn bench_gpu(
     let size = (gpu.width(), gpu.height());
     let times = gpu.take_average_times().unwrap_or_default();
     let settings = describe(size, &gpu.settings, Some(gpu.adapter()));
-    let ms_step = stepper.ms / frames as f64;
-    bench_line(frames, settings, game.scene(), place, triangles, spent, times, ms_step);
+    let ms = (stepper.ms / frames as f64, startup);
+    bench_line(frames, settings, game.scene(), place, triangles, spent, times, ms);
     Ok(())
 }
 
@@ -256,7 +275,8 @@ fn process_cpu_seconds() -> Option<f64> {
     return None;
 }
 
-/// `ms_step`: the world's step per frame (one thread, wall time), apart from the render times.
+/// `ms_step`: the world's step per frame (one thread, wall time), apart from
+/// the render times; `startup_ms`: from the program's start to its first frame done.
 #[allow(clippy::too_many_arguments)]
 fn bench_line(
     frames: usize,
@@ -266,7 +286,7 @@ fn bench_line(
     triangles: usize,
     spent: Spent,
     times: PassTimes,
-    ms_step: f64,
+    (ms_step, startup_ms): (f64, f64),
 ) {
     let line = JsonLine::start()
         .str("command", "bench")
@@ -281,7 +301,7 @@ fn bench_line(
         None => line.null("cpu_ms_per_frame"),
     };
     let line = line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len());
-    println!("{}", memory_fields(line.num("ms_step", ms_step)).finish());
+    println!("{}", memory_fields(line.num("ms_step", ms_step).num("startup_ms", startup_ms)).finish());
 }
 
 /// This process's memory at the end of a run, in MB, and its open handles
