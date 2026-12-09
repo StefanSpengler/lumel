@@ -215,7 +215,14 @@ impl VulkanRenderer {
         // The traced shadow fills the mask, so the sun's zones are drawn only for the
         // see-through objects, which still sample them.
         let traced = self.traces(scene);
-        let need_zones = !traced || !self.see_order.is_empty();
+        // The fog's light volume reads the maps too (`fog.rs`).
+        let fog = crate::gpu::constants::fog_volume_on(&scene.env, camera, view);
+        let need_zones = !traced || !self.see_order.is_empty() || (fog && scene.env.fog.lit());
+        if traced && self.see_order.is_empty() && need_zones {
+            // Only the fog reads them: its own few small zones (`gpu12::fog::shadow_zones`).
+            let held = self.sun.as_ref().map(|s| s.size as usize);
+            zones = zones.map(|_| crate::gpu12::fog::shadow_zones(&scene.env, camera, aspect, held));
+        }
         let mut redraw = [true; MAX_CASCADES];
         match zones.as_mut() {
             Some(z) if need_zones => {
@@ -224,6 +231,7 @@ impl VulkanRenderer {
                         old.release(&mut self.states, &mut self.gpu);
                     }
                     self.sun = Some(super::shadows::SunMaps::new(&mut self.gpu, &mut self.states, z.size as u32)?);
+                    self.sun_maps_made += 1;
                     self.kept.forget();
                 }
                 redraw = self.kept.plan(z, scene.env.step);
@@ -305,6 +313,16 @@ impl VulkanRenderer {
         self.binds.cbv(FRAME_B, Some(Constants::ring(frame_at)));
         self.binds.cbv(IMAGES_B, self.images.sizes());
         self.bind_scene_views(sun_drawn);
+        // 2a. The fog's light volume, lit by the zones just drawn and the lamps (`fog.rs`).
+        if fog {
+            self.declare(passes::FOG, sun_drawn, masked)?;
+            let grid = crate::render::fog_volume::grid(&scene.env, (w as usize, h as usize));
+            let whole = crate::render::fog_volume::grid(&scene.env, (self.width(), self.height()));
+            self.build_fog((grid.0, grid.1, grid.2), whole.0 * whole.1 * (whole.2 + 1))?;
+        } else if !scene.env.fog.volume(scene.env.fog_density) {
+            // No volume for this fog: its buffers go back (`fog.rs`).
+            self.release_fog();
+        }
         if prepass {
             self.prepass((masked, traced.then_some(&frame)), [x, y, w, h], &pane_instances)?;
         }

@@ -80,7 +80,7 @@ mod culling;
 mod cutout;
 mod descriptors;
 pub(crate) mod dof;
-mod fog;
+pub(crate) mod fog;
 mod frame;
 mod frames;
 mod images;

@@ -34,8 +34,9 @@ const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 8] = [
+const CYCLES: [(&str, usize, bool); 9] = [
     ("temporal and lens", 50, true),
+    ("fog", 50, true),
     ("cutouts", 50, true),
     ("device", 50, false),
     ("swap chain", 50, true),
@@ -184,6 +185,25 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 big = !big;
                 r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
                 r.render(&shadowed, &camera, TIME).unwrap();
+                r.finish().unwrap();
+            })
+        }
+        // The fog's volume on, off, with the sun's shadow traced (its small map) and not,
+        // and the size changed under it.
+        "fog" => {
+            let foggy = super::pictures_fog::foggy_demo();
+            let mut traced_fog = foggy.clone();
+            traced_fog.env.sun_shadow_rays = true;
+            let camera = World::Demo.default_camera();
+            let mut big = false;
+            growth(rounds, &mut Some(traced()), |r| {
+                let r = r.as_mut().unwrap();
+                for scene in [&foggy, &demo, &traced_fog, &demo, &foggy] {
+                    r.render(scene, &camera, TIME).unwrap();
+                }
+                big = !big;
+                r.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 }).unwrap();
+                r.render(&foggy, &camera, TIME).unwrap();
                 r.finish().unwrap();
             })
         }

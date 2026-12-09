@@ -152,7 +152,7 @@ const SPIRV_FLAGS: [&str; 21] = [
     "140",
     "0",
 ];
-const SPIRV_ENTRIES: [&str; 49] = [
+const SPIRV_ENTRIES: [&str; 51] = [
     "ps_taa_resolve",
     "ps_taa_sharpen",
     "ps_dof_focus",
@@ -202,6 +202,8 @@ const SPIRV_ENTRIES: [&str; 49] = [
     "cs_cull_write",
     "cs_cull_args",
     "cs_ray_shadow",
+    "cs_fog_light",
+    "cs_fog_sum",
 ];
 
 fn spirv(out: &std::path::Path) {

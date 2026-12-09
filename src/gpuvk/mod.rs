@@ -36,7 +36,8 @@
 //! - `frames.rs`: frames in flight, the timeline, the retire list
 //! - `ring.rs`: the upload ring
 //! - `swapchain.rs`: presenting to a window (a hidden one for checks)
-//! - `tests.rs`, `pictures.rs`, `pictures_screen.rs`, `rays.rs`, `leaks.rs`: tests on the card
+//! - `fog.rs`: the fog's light volume (two compute passes, as `gpu12/fog.rs`)
+//! - `tests.rs`, `pictures.rs`, `pictures_screen.rs`, `pictures_fog.rs`, `rays.rs`, `leaks.rs`: tests on the card
 //!   (device, ring and swap chain; pictures against Direct3D 11 and 12; what Vulkan took over
 //!   later, against Direct3D 12, and what it costs; the traced shadow against Direct3D 12 and
 //!   the CPU; leak cycles, each in a process of its own)
@@ -50,6 +51,7 @@ pub mod context;
 mod culling;
 mod cutout;
 mod dof;
+mod fog;
 mod frame;
 pub mod frames;
 mod images;
@@ -63,6 +65,8 @@ mod passes;
 mod pictures;
 #[cfg(test)]
 mod pictures_cutout;
+#[cfg(test)]
+mod pictures_fog;
 #[cfg(test)]
 mod pictures_lens;
 #[cfg(test)]
@@ -158,6 +162,10 @@ pub struct VulkanRenderer {
     cuts: ray_cutout::RayCuts,
     /// Per pane: the temporal history and its targets (`taa.rs`).
     taa: Vec<taa::PaneTaa>,
+    /// The fog's light volume (`fog.rs`), made the first time a view builds one.
+    fog: fog::Fog,
+    /// How many times the sun's zone maps were made (a leak and churn check).
+    sun_maps_made: u32,
     /// Depth of field's half-resolution targets (`dof.rs`).
     dof: Option<dof::DofTargets>,
     last_rays: Option<RayConstants>,
@@ -231,6 +239,8 @@ impl VulkanRenderer {
             accel: None,
             cuts: Default::default(),
             taa: Vec::new(),
+            fog: Default::default(),
+            sun_maps_made: 0,
             dof: None,
             last_rays: None,
             force_rays: false,
@@ -389,6 +399,16 @@ impl VulkanRenderer {
         self.resize_window()
     }
 
+    /// The side of the sun's zone maps, in texels, once made.
+    pub fn sun_map_size(&self) -> Option<usize> {
+        self.sun.as_ref().map(|s| s.size as usize)
+    }
+
+    /// How many times the sun's zone maps have been made so far.
+    pub fn sun_maps_made(&self) -> u32 {
+        self.sun_maps_made
+    }
+
     /// Whether the sun's zones have been made (traced frames make them only for see-through objects).
     pub fn has_sun_maps(&self) -> bool {
         self.sun.is_some()
@@ -463,6 +483,7 @@ impl Drop for VulkanRenderer {
         if let Some(b) = self.cuts.buffer.take() {
             b.release(&mut self.states, &mut self.gpu);
         }
+        self.release_fog();
         for pane in &mut self.taa {
             pane.release(&mut self.states, &mut self.gpu);
         }
@@ -530,7 +551,7 @@ impl crate::gpu12::Card for VulkanRenderer {
         true
     }
     fn draws_fog(&self) -> bool {
-        false
+        true
     }
     fn draws_bounce(&self) -> bool {
         false

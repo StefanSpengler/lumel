@@ -190,7 +190,7 @@ fn fixed(p: Pso) -> Fixed {
 }
 
 /// Every shader entry point the passes use (compiled together up front: `spirv::prepare`).
-pub const ENTRIES: [&str; 49] = [
+pub const ENTRIES: [&str; 51] = [
     "ps_taa_resolve",
     "ps_taa_sharpen",
     "ps_dof_focus",
@@ -240,6 +240,8 @@ pub const ENTRIES: [&str; 49] = [
     "cs_cull_write",
     "cs_cull_args",
     "cs_ray_shadow",
+    "cs_fog_light",
+    "cs_fog_sum",
 ];
 
 /// A set layout and pipeline layout, by the bindings they serve.
