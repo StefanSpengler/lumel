@@ -13,19 +13,33 @@
 //! function of what is lit: no frame number, no clock, nothing that crawls
 //! when the camera moves, and the card reads the same maps the same way
 //! (`spot_soft` in `shaders.hlsl`). The map has no more detail than
-//! its 512 texels: a wider light takes a wider filter, not more taps.
+//! its 512 texels: a wider light takes a wider filter and a few more taps
+//! (`filter_taps`), and every tap compares bilinearly (the card's comparison
+//! sampler, done by hand so both read the same weights). A stored depth only
+//! counts as a blocker when it is in front by more than the lit surface's own
+//! slope across the tap's reach, so a tilted floor doesn't shadow itself.
 
+use super::shadow::ShadowMap;
 use super::spot_shadows::SpotShadows;
 use super::spot_shadows::{NORMAL_TEXELS, TOWARD_TEXELS};
 use crate::math::{Vec3, Vec4};
 
 /// Taps in the blocker search and in the filter.
-pub const SEARCH_TAPS: u32 = 16;
-pub const FILTER_TAPS: u32 = 32;
+pub const SEARCH_TAPS: u32 = 24;
+/// The filter's taps: `BASE + PER_TEXEL * radius`, between the least and the most. Each
+/// tap is a bilinear comparison (2x2 texels).
+pub const FILTER_BASE_TAPS: f32 = 8.0;
+pub const FILTER_TAPS_PER_TEXEL: f32 = 2.0;
+pub const FILTER_MIN_TAPS: f32 = 16.0;
+pub const FILTER_MAX_TAPS: f32 = 48.0;
+/// The blocker search reaches this many light radii from the lit point.
+pub const SEARCH_REACH: f32 = 2.5;
 /// The widest the search and the filter go, in texels.
 pub const MAX_RADIUS: f32 = 40.0;
-/// The narrowest filter, in texels.
-pub const MIN_RADIUS: f32 = 1.0;
+/// The narrowest filter, in texels: a caster thinner than a texel still gives a faint, smooth shadow.
+pub const MIN_RADIUS: f32 = 1.5;
+/// The smallest cosine between normal and light the surface's tilt is taken at (a grazing surface).
+pub const MIN_COS: f32 = 0.1;
 /// The golden angle, which spreads a spiral's taps evenly.
 const GOLDEN: f32 = 2.399_963_3;
 /// Places per metre the noise changes at.
@@ -75,13 +89,19 @@ impl SpotShadows {
         let turn = std::f32::consts::TAU * hash_at(world);
         // The texel's width at the lit point's depth.
         let texel = p.w * t.texel;
-        let search = (1.5 * soft / texel.max(1e-6)).clamp(MIN_RADIUS, MAX_RADIUS);
+        let search = (SEARCH_REACH * soft / texel.max(1e-6)).clamp(MIN_RADIUS, MAX_RADIUS);
+        // How fast the lit surface's own depth changes across the map, per texel: the tangent of the angle
+        // between its normal and the light.
+        let cos = n.dot(l).clamp(MIN_COS, 1.0);
+        let tilt = (1.0 - cos * cos).sqrt() / cos;
         let (mut sum, mut found) = (0.0, 0u32);
         for i in 0..SEARCH_TAPS {
             let (dx, dy) = tap(i, SEARCH_TAPS, turn);
             let stored = read(u + dx * search, v + dy * search);
-            if depth > stored {
-                sum += t.linear(stored);
+            // Only a caster clearly in front counts: the receiver's own surface, tilted across the search, is not one.
+            let gap = p.w - t.linear(stored);
+            if depth > stored && gap > texel * (1.0 + (dx * dx + dy * dy).sqrt() * search * tilt) {
+                sum += p.w - gap;
                 found += 1;
             }
         }
@@ -91,14 +111,41 @@ impl SpotShadows {
         let blocker = sum / found as f32;
         let width = soft * (p.w - blocker).max(0.0) / (blocker * p.w * t.texel).max(1e-6);
         let radius = width.clamp(MIN_RADIUS, MAX_RADIUS);
+        let count = filter_taps(radius);
         let mut lit = 0.0;
-        for i in 0..FILTER_TAPS {
-            let (dx, dy) = tap(i, FILTER_TAPS, turn);
-            if depth <= read(u + dx * radius, v + dy * radius) {
-                lit += 1.0;
-            }
+        for i in 0..count {
+            let (dx, dy) = tap(i, count, turn);
+            lit += map.compare(u + dx * radius, v + dy * radius, depth);
         }
-        lit / FILTER_TAPS as f32
+        lit / count as f32
+    }
+}
+
+/// How many filter taps a filter `radius` texels wide takes: more as it widens, so
+/// a wide penumbra has as little grain as a narrow one.
+pub fn filter_taps(radius: f32) -> u32 {
+    (FILTER_BASE_TAPS + FILTER_TAPS_PER_TEXEL * radius).clamp(FILTER_MIN_TAPS, FILTER_MAX_TAPS) as u32
+}
+
+impl ShadowMap {
+    /// What the card's comparison sampler gives at map pixel (`x`, `y`): the
+    /// share of the four texels around it (bilinear weights) that `depth` is not behind.
+    fn compare(&self, x: f32, y: f32, depth: f32) -> f32 {
+        let last = (self.size() - 1) as isize;
+        let (fx, fy) = (x - 0.5, y - 0.5);
+        let (x0, y0) = (fx.floor(), fy.floor());
+        let (tx, ty) = (fx - x0, fy - y0);
+        let at = |dx: isize, dy: isize| {
+            let (i, j) = ((x0 as isize + dx).clamp(0, last) as usize, (y0 as isize + dy).clamp(0, last) as usize);
+            if depth <= self.depth[j * self.size() + i] {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let top = at(0, 0) * (1.0 - tx) + at(1, 0) * tx;
+        let bottom = at(0, 1) * (1.0 - tx) + at(1, 1) * tx;
+        top * (1.0 - ty) + bottom * ty
     }
 }
 

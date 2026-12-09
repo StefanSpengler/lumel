@@ -945,10 +945,15 @@ static const float AREA_SQUARE_RADIUS = 1.2533141;
 static const float AREA_SMALL = 0.0625;
 static const float SOFT_GOLDEN = 2.3999633;
 static const float SOFT_GRAIN = 512.0;
-static const uint SOFT_SEARCH_TAPS = 16;
-static const uint SOFT_FILTER_TAPS = 32;
+static const uint SOFT_SEARCH_TAPS = 24;
+static const float SOFT_BASE_TAPS = 8.0;
+static const float SOFT_TAPS_PER_TEXEL = 2.0;
+static const float SOFT_MIN_TAPS = 16.0;
+static const float SOFT_MAX_TAPS = 48.0;
+static const float SOFT_SEARCH_REACH = 2.5;
+static const float SOFT_MIN_COS = 0.1;
 static const float SOFT_MAX_RADIUS = 40.0;
-static const float SOFT_MIN_RADIUS = 1.0;
+static const float SOFT_MIN_RADIUS = 1.5;
 
 struct LtcFit {
     float a;
@@ -1106,6 +1111,24 @@ float soft_depth(uint t, float depth) {
     return n * f / (f - depth * (f - n));
 }
 
+// shadow.rs's compare (spot_soft.rs): the comparison sampler's bilinear share of the four texels
+// round map pixel (x, y) that depth is not behind, blended by hand.
+float soft_compare(uint t, float x, float y, float depth) {
+    int last = (int)SPOT_SIZE - 1;
+    float fx = x - 0.5, fy = y - 0.5;
+    float x0 = floor(fx), y0 = floor(fy);
+    float tx = fx - x0, ty = fy - y0;
+    int i0 = clamp((int)x0, 0, last), i1 = clamp((int)x0 + 1, 0, last);
+    int j0 = clamp((int)y0, 0, last), j1 = clamp((int)y0 + 1, 0, last);
+    float a = depth <= spot_maps.Load(int4(i0, j0, t, 0)) ? 1.0 : 0.0;
+    float b = depth <= spot_maps.Load(int4(i1, j0, t, 0)) ? 1.0 : 0.0;
+    float c = depth <= spot_maps.Load(int4(i0, j1, t, 0)) ? 1.0 : 0.0;
+    float d = depth <= spot_maps.Load(int4(i1, j1, t, 0)) ? 1.0 : 0.0;
+    float top = a * (1.0 - tx) + b * tx;
+    float bottom = c * (1.0 - tx) + d * tx;
+    return top * (1.0 - ty) + bottom * ty;
+}
+
 // spot_soft.rs's lit_soft: how much of the area light with tile t reaches world.
 float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
     float nudge = d * spot_texel[t].x;
@@ -1124,7 +1147,9 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
     int3 q = (int3)floor(world * SOFT_GRAIN);
     float turn = 6.2831853 * soft_hash(q.x, q.y, q.z);
     float texel = p.w * spot_texel[t].x;
-    float search = clamp(1.5 * soft / max(texel, 1e-6), SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    float search = clamp(SOFT_SEARCH_REACH * soft / max(texel, 1e-6), SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    float cs = clamp(dot(n, l), SOFT_MIN_COS, 1.0);
+    float tilt = sqrt(1.0 - cs * cs) / cs;
     float sum = 0.0;
     uint found = 0;
     [loop] for (uint i = 0; i < SOFT_SEARCH_TAPS; i++) {
@@ -1133,8 +1158,9 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
         sincos((float)i * SOFT_GOLDEN + turn, s, c);
         int x = clamp((int)floor(u + c * r * search), 0, last), y = clamp((int)floor(v + s * r * search), 0, last);
         float stored = spot_maps.Load(int4(x, y, t, 0));
-        if (depth > stored) {
-            sum += soft_depth(t, stored);
+        float gap = p.w - soft_depth(t, stored);
+        if (depth > stored && gap > texel * (1.0 + r * search * tilt)) {
+            sum += p.w - gap;
             found++;
         }
     }
@@ -1144,17 +1170,15 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
     float blocker = sum / (float)found;
     float width = soft * max(p.w - blocker, 0.0) / max(blocker * p.w * spot_texel[t].x, 1e-6);
     float radius = clamp(width, SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    uint count = (uint)clamp(SOFT_BASE_TAPS + SOFT_TAPS_PER_TEXEL * radius, SOFT_MIN_TAPS, SOFT_MAX_TAPS);
     float lit = 0.0;
-    [loop] for (uint j = 0; j < SOFT_FILTER_TAPS; j++) {
-        float r = sqrt(((float)j + 0.5) / (float)SOFT_FILTER_TAPS);
+    [loop] for (uint j = 0; j < count; j++) {
+        float r = sqrt(((float)j + 0.5) / (float)count);
         float s, c;
         sincos((float)j * SOFT_GOLDEN + turn, s, c);
-        int x = clamp((int)floor(u + c * r * radius), 0, last), y = clamp((int)floor(v + s * r * radius), 0, last);
-        if (depth <= spot_maps.Load(int4(x, y, t, 0))) {
-            lit += 1.0;
-        }
+        lit += soft_compare(t, u + c * r * radius, v + s * r * radius, depth);
     }
-    return lit / (float)SOFT_FILTER_TAPS;
+    return lit / (float)count;
 }
 
 // area.rs's shine: what an area lamp adds at world.
