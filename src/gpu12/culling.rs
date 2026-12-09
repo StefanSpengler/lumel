@@ -39,6 +39,11 @@ impl CardCulling {
         self.buffers.as_ref().map(|b| (b.rw[2].id, b.rw[2].bytes, b.rw[3].id))
     }
 
+    /// The block sums (occlusion reads two totals from them: `occlusion.rs`).
+    pub fn sums(&self) -> Option<ResourceId> {
+        self.buffers.as_ref().map(|b| b.rw[1].id)
+    }
+
     /// Every buffer, to give back (a new device, a dropped renderer: nothing else holds them).
     fn take(&mut self) -> Option<Buffers> {
         self.buffers.take()
@@ -73,10 +78,18 @@ impl D3d12Renderer {
                 self.states.need(&self.frames.list, &[(id, Use::CopyTarget)]);
                 self.frames.list.copy_buffer(self.states.get(id), 0, self.ring.buffer(), written.offset, written.bytes);
             }
+            // What each object showed last frame (occlusion's bits) starts as nothing.
+            let bits = rw[4].0;
+            let zeros = self.ring.write_with::<u32>(&self.device, &mut self.frames, n.max(1), |z| z.fill(0))?;
+            self.states.need(&self.frames.list, &[(bits, Use::CopyTarget)]);
+            self.frames.list.copy_buffer(self.states.get(bits), 0, self.ring.buffer(), zeros.offset, zeros.bytes);
             self.instances.culling.stale = false;
         }
         let blocks = n.div_ceil(BLOCK).max(1);
-        let constants = culling::constants(&against, n, blocks, g);
+        let mut constants = culling::constants(&against, n, blocks, g);
+        // Occlusion's stage, if the pane culls with it (`occlusion.rs`).
+        let occlusion = culling::with_occlusion(&mut constants, self.occl.plan.pane).is_some();
+        self.bind_pyramid(occlusion);
         let at = self.ring.constants(&self.device, &mut self.frames, &constants)?;
         let mut accesses = [(sorted.0, Use::ShaderRead); 7];
         accesses[1] = (table.0, Use::ShaderRead);
@@ -112,6 +125,7 @@ impl D3d12Renderer {
         }
         self.binds.srv(&self.descriptors, culling::SORTED_SLOT as usize, None);
         self.binds.srv(&self.descriptors, culling::SORTED_SLOT as usize + 1, None);
+        self.bind_pyramid(false);
         self.states.need(&self.frames.list, &[(rw[2].0, Use::Vertices), (rw[3].0, Use::Indirect)]);
         Ok(())
     }

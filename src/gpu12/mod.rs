@@ -37,6 +37,7 @@
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
 //! - `cutout.rs`: alpha cutout: depth passes through the alpha-testing pipelines
+//! - `occlusion.rs`: occlusion culling on top of it (the early list, the depth pyramid, the counts' ring)
 //! - `bloom.rs`: the glow's chain of levels, down and up
 //! - `taa.rs`: temporal anti-aliasing: each pane's history targets, resolve and sharpen
 //! - `dof.rs`: depth of field: the half-resolution targets, setup, tiles, gather, combine
@@ -77,6 +78,7 @@ mod frames;
 mod images;
 mod meshes;
 mod objects;
+mod occlusion;
 mod outputs;
 mod passes;
 mod pipelines;
@@ -201,6 +203,8 @@ pub struct D3d12Renderer {
     ui: ui::Ui,
     /// Each pixel's normal, roughness and motion, for the views that show them (`outputs.rs`).
     outputs: outputs::Outputs,
+    /// Occlusion culling on top of the card's culling (`occlusion.rs`).
+    occl: occlusion::Occlusion,
     /// The ray traced sun shadow's pipeline, made the first time a frame traces.
     rays: Option<ray_shadows::RayShadows>,
     /// `--ray-shadows`: trace whatever the scene says (`set_ray_traced_shadows`).
@@ -262,6 +266,7 @@ impl D3d12Renderer {
             frame_open: None,
             ui: Default::default(),
             outputs: Default::default(),
+            occl: Default::default(),
             rays: None,
             force_rays: false,
             cull: true,

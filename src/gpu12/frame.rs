@@ -243,6 +243,7 @@ impl D3d12Renderer {
             None => {}
         }
         let sun_drawn = need_zones && zones.is_some();
+        self.occlusion_plan(scene, (index, first), &view_proj, [x, y, w, h])?;
         let frustum = Frustum::new(&view_proj);
         let sun = zones.as_ref().filter(|_| need_zones);
         let views = Views {
@@ -321,6 +322,9 @@ impl D3d12Renderer {
         if first {
             self.timer.mark(&self.frames, 1);
         }
+        // 1b. Occlusion: the early list's depth, its pyramid, the scene culled again (`occlusion.rs`).
+        let against = || Against { planes: frustum.planes(), zones: sun, redraw, hide: pane.hide };
+        self.occlusion_early(([x, y, w, h], frame_at), against(), &pane_instances)?;
         // 2. The scene: every register the lit shaders read.
         let list = &self.frames.list;
         list.graphics_constants(FRAME_B, frame_at);
@@ -390,6 +394,8 @@ impl D3d12Renderer {
             self.frames.list.draw(3, 1, 0, 0);
             self.draw_see_through(&pane_instances, sun_drawn)?;
         }
+        // 3b. Occlusion's probe while it is off: what shows, and is it worth it (`occlusion.rs`).
+        self.occlusion_after(against())?;
         if last {
             self.timer.mark(&self.frames, 3);
         }
