@@ -235,10 +235,11 @@ mod tests {
         // bounce_rays.hlsl lights its rays' ends with the lookup the lit shading uses: the same text,
         // from the octahedral mapping to bounce_fill's closing brace.
         let block = |s: &str| {
+            let s = s.replace("\r\n", "\n");
             let start = s.find("// volume::oct_encode").expect("the lookup starts");
             let fill = start + s[start..].find("float3 bounce_fill(").expect("bounce_fill follows");
             let end = fill + s[fill..].find("\n}\n").expect("bounce_fill ends") + 2;
-            s[start..end].replace("\r\n", "\n")
+            s[start..end].to_string()
         };
         let (lit, rays) = (block(include_str!("../gpu/shaders.hlsl")), block(include_str!("bounce_rays.hlsl")));
         assert!(lit.len() > 3000, "{} bytes", lit.len());
