@@ -393,6 +393,10 @@ impl D3d12Renderer {
         if let Some(plan) = &taa_plan {
             self.taa_resolve(index, plan, [x, y, w, h])?;
         }
+        // 3c. Depth of field (`dof.rs`).
+        if let Some(plan) = crate::render::dof::Plan::of(camera, (w as usize, h as usize)).filter(|_| lit) {
+            self.dof(&plan, [x, y, w, h])?;
+        }
         // 4. Tone map (auto exposure's meter and the bloom's levels first).
         if lit {
             let film = camera.film;

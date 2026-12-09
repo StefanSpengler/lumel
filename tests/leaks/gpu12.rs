@@ -180,8 +180,8 @@ pub fn checks() -> Vec<Check> {
             cutting.finish().unwrap();
         })
         .rounds(2, 8),
-        Check::new("gpu12 temporal anti-aliasing on, off, resized", move || {
-            // Its history targets are made again at each size and kept while it is off.
+        Check::new("gpu12 temporal anti-aliasing and depth of field on, off, resized", move || {
+            // Their targets are made again at each size and kept while they are off.
             round += 1;
             let size = [(320, 180), (400, 240)][round % 2];
             temporal.resize(size.0, size.1).unwrap();
@@ -189,6 +189,7 @@ pub fn checks() -> Vec<Check> {
             for on in [true, true, true, false] {
                 camera.film.antialiasing =
                     if on { lumel::render::taa::Method::Taa } else { lumel::render::taa::Method::Fxaa };
+                camera.film.dof.on = on;
                 temporal.render(&temporal_world, &camera, 1.0).unwrap();
             }
             temporal.finish().unwrap();

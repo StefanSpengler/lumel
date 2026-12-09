@@ -75,8 +75,14 @@ pub const SHADERS: [(&str, &[u8]); 57] = [
 ];
 
 /// The shaders of passes with a file of their own (`OWN_FILES` in `build.rs`).
-pub const OWN_SHADERS: [(&str, &[u8]); 2] =
-    [("ps_taa_resolve", shader!("ps_taa_resolve")), ("ps_taa_sharpen", shader!("ps_taa_sharpen"))];
+pub const OWN_SHADERS: [(&str, &[u8]); 6] = [
+    ("ps_taa_resolve", shader!("ps_taa_resolve")),
+    ("ps_taa_sharpen", shader!("ps_taa_sharpen")),
+    ("ps_dof_setup", shader!("ps_dof_setup")),
+    ("ps_dof_tiles", shader!("ps_dof_tiles")),
+    ("ps_dof_gather", shader!("ps_dof_gather")),
+    ("ps_dof_combine", shader!("ps_dof_combine")),
+];
 
 /// The bytecode of one entry point in [`SHADERS`] or [`OWN_SHADERS`].
 pub fn bytecode(entry: &str) -> &'static [u8] {

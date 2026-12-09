@@ -96,9 +96,14 @@ pub enum Pso {
     /// Temporal anti-aliasing (`taa.rs`): the light into a history target, then back.
     TaaResolve,
     TaaSharpen,
+    /// Depth of field (`dof.rs`): half resolution, tiles, the gather into two layers, blended back.
+    DofSetup,
+    DofTiles,
+    DofGather,
+    DofCombine,
 }
 
-pub const PSO_COUNT: usize = 34;
+pub const PSO_COUNT: usize = 38;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Depth {
@@ -120,6 +125,8 @@ enum Blend {
     Premultiplied,
     /// `dst * src`: contact shadows into the mask.
     Multiply,
+    /// `src + dst * a`: depth of field's layers over the light it keeps.
+    Keep,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -204,6 +211,11 @@ fn fixed(p: Pso) -> Fixed {
         }
         Pso::TaaResolve => f("vs_full", Some("ps_taa_resolve"), Layout::None, NONE, Depth::Off, Blend::None, light),
         Pso::TaaSharpen => f("vs_full", Some("ps_taa_sharpen"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::DofSetup => f("vs_full", Some("ps_dof_setup"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::DofTiles => f("vs_full", Some("ps_dof_tiles"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        // Two targets of the light's format (`make`).
+        Pso::DofGather => f("vs_full", Some("ps_dof_gather"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::DofCombine => f("vs_full", Some("ps_dof_combine"), Layout::None, NONE, Depth::Off, Blend::Keep, light),
     }
 }
 
@@ -259,6 +271,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         Blend::Over => (d11::BLEND_SRC_ALPHA, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
         Blend::Premultiplied => (d11::BLEND_ONE, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
         Blend::Multiply => (d11::BLEND_ZERO, d11::BLEND_SRC_COLOR, d11::BLEND_ZERO, d11::BLEND_ONE),
+        Blend::Keep => (d11::BLEND_ONE, d11::BLEND_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
     };
     blend[0] = TargetBlend {
         blend_enable: (f.blend != Blend::None) as i32,
@@ -274,6 +287,11 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
     let mut target_formats = [0; 8];
     if let Some(t) = f.target {
         target_formats[0] = t;
+    }
+    // Depth of field's gather writes its far and near layers at once.
+    let targets = if p == Pso::DofGather { 2 } else { f.target.is_some() as u32 };
+    if targets == 2 {
+        target_formats[1] = target_formats[0];
     }
     // Every pass with a depth test binds the scene's depth or a shadow map; the rest bind none.
     let depth_format = if f.depth == Depth::Off { 0 } else { DEPTH_FORMAT };
@@ -316,7 +334,7 @@ pub fn make(device: &Device, root: &RootSignature, p: Pso) -> Result<PipelineSta
         input_pad: 0,
         strip_cut: 0,
         topology: TOPOLOGY_TYPE_TRIANGLE,
-        target_count: f.target.is_some() as u32,
+        target_count: targets,
         target_formats,
         depth_format,
         sample_count: 1,

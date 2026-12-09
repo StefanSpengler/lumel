@@ -110,6 +110,8 @@ impl Rig {
         (camera.projection, camera.ortho_size, camera.near, camera.far, camera.film) =
             (self.projection, self.ortho_size, self.near, self.far, self.film);
         (camera.fit_width, camera.shift) = (self.tune.fit_width, self.tune.lens_shift);
+        // Depth of field measures its blur on the sensor side the fov spans (`render::dof`).
+        camera.film.dof.sensor = if self.tune.fit_width { self.tune.sensor[0] } else { self.tune.sensor[1] };
         camera
     }
 }

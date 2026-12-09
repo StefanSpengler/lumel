@@ -67,6 +67,15 @@ pub enum FilmValue {
     AntiAliasing,
     TaaFeedback,
     TaaSharpen,
+    DepthOfField,
+    FStop,
+    FocusDistance,
+    Autofocus,
+    AutofocusPoint,
+    ApertureBlades,
+    BladeRotation,
+    MaxBlur,
+    DofRings,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -87,7 +96,7 @@ const fn n3(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 3, lo, hi }
 }
 
-const INFO: [Info; 46] = [
+const INFO: [Info; 55] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -429,10 +438,75 @@ const INFO: [Info; 46] = [
         meaning: "temporal: sharpens the blended picture, 0 to 1 (default 0.2; 0 none)",
         example: "taa-sharpen 0.4",
     },
+    // Depth of field (`render::dof`): off by default, and then no work.
+    Info {
+        name: "depth-of-field",
+        shape: Shape::Switch,
+        form: "depth-of-field on|off",
+        meaning: "blurs what is out of focus as a real lens would, from the fov, the sensor, f-stop and focus \
+                  (default off)",
+        example: "depth-of-field on",
+    },
+    Info {
+        name: "f-stop",
+        shape: n(0.7, 64.0),
+        form: "f-stop N",
+        meaning: "the aperture as a lens's f-number, 0.7 to 64 (default 2.8); lower blurs more",
+        example: "f-stop 1.8",
+    },
+    Info {
+        name: "focus-distance",
+        shape: n(0.05, 100000.0),
+        form: "focus-distance METRES",
+        meaning: "how far from the camera things are sharp, 0.05 to 100000 metres (default 10)",
+        example: "focus-distance 4.5",
+    },
+    Info {
+        name: "autofocus",
+        shape: Shape::Switch,
+        form: "autofocus on|off",
+        meaning: "focus on whatever is under autofocus-point instead of focus-distance, every frame (default off)",
+        example: "autofocus on",
+    },
+    Info {
+        name: "autofocus-point",
+        shape: Shape::Numbers { count: 2, lo: 0.0, hi: 1.0 },
+        form: "autofocus-point X Y",
+        meaning: "where autofocus looks, 0 to 1 across and down the picture (default 0.5 0.5: the middle)",
+        example: "autofocus-point 0.5 0.6",
+    },
+    Info {
+        name: "aperture-blades",
+        shape: n(0.0, 16.0),
+        form: "aperture-blades N",
+        meaning: "the aperture's blades, which shape out-of-focus highlights, 3 to 16 (default 0: round)",
+        example: "aperture-blades 6",
+    },
+    Info {
+        name: "blade-rotation",
+        shape: n(-180.0, 180.0),
+        form: "blade-rotation DEGREES",
+        meaning: "turns the aperture's shape, -180 to 180 degrees (default 0)",
+        example: "blade-rotation 15",
+    },
+    Info {
+        name: "max-blur",
+        shape: n(0.0, 0.05),
+        form: "max-blur N",
+        meaning: "the largest blur radius, as a share of the picture's height, 0 to 0.05 (default 0.015)",
+        example: "max-blur 0.02",
+    },
+    Info {
+        name: "dof-rings",
+        shape: n(1.0, 5.0),
+        form: "dof-rings N",
+        meaning: "rings of samples in the blur, 1 to 5 (default 3): more is smoother bokeh and slower",
+        example: "dof-rings 4",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 46] = [
+    pub const ALL: [FilmValue; 55] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -479,6 +553,15 @@ impl FilmValue {
         FilmValue::AntiAliasing,
         FilmValue::TaaFeedback,
         FilmValue::TaaSharpen,
+        FilmValue::DepthOfField,
+        FilmValue::FStop,
+        FilmValue::FocusDistance,
+        FilmValue::Autofocus,
+        FilmValue::AutofocusPoint,
+        FilmValue::ApertureBlades,
+        FilmValue::BladeRotation,
+        FilmValue::MaxBlur,
+        FilmValue::DofRings,
     ];
 
     fn info(self) -> &'static Info {
@@ -562,6 +645,15 @@ impl FilmValue {
             AntiAliasing => Value::Name(film.antialiasing.name().into()),
             TaaFeedback => num(film.taa_feedback),
             TaaSharpen => num(film.taa_sharpen),
+            DepthOfField => Value::Switch(film.dof.on),
+            FStop => num(film.dof.f_stop),
+            FocusDistance => num(film.dof.focus_distance),
+            Autofocus => Value::Switch(film.dof.autofocus),
+            AutofocusPoint => Value::numbers(&film.dof.autofocus_point),
+            ApertureBlades => num(film.dof.blades),
+            BladeRotation => num(film.dof.blade_rotation),
+            MaxBlur => num(film.dof.max_blur),
+            DofRings => num(film.dof.rings),
         }
     }
 
@@ -578,6 +670,8 @@ impl FilmValue {
             }
             (AutoExposure, Value::Switch(on)) => a.on = *on,
             (NaturalVignette, Value::Switch(on)) => film.lens.natural_vignette = *on,
+            (DepthOfField, Value::Switch(on)) => film.dof.on = *on,
+            (Autofocus, Value::Switch(on)) => film.dof.autofocus = *on,
             (_, Value::Numbers(n)) => {
                 let (v, two, rgb) = (n[0], [n[0], n[1]], [n[0], n[1], n[2]]);
                 let g = &mut film.grade;
@@ -625,6 +719,13 @@ impl FilmValue {
                     BloomRadius => film.bloom_radius = v,
                     TaaFeedback => film.taa_feedback = v,
                     TaaSharpen => film.taa_sharpen = v,
+                    FStop => film.dof.f_stop = v,
+                    FocusDistance => film.dof.focus_distance = v,
+                    AutofocusPoint => film.dof.autofocus_point = two,
+                    ApertureBlades => film.dof.blades = v,
+                    BladeRotation => film.dof.blade_rotation = v,
+                    MaxBlur => film.dof.max_blur = v,
+                    DofRings => film.dof.rings = v,
                     _ => {}
                 }
             }
@@ -710,6 +811,15 @@ mod tests {
             Value::Name("fxaa".into()),
             Value::numbers(&[0.9]),
             Value::numbers(&[0.2]),
+            Value::Switch(false),
+            Value::numbers(&[2.8]),
+            Value::numbers(&[10.0]),
+            Value::Switch(false),
+            Value::numbers(&[0.5, 0.5]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[0.015]),
+            Value::numbers(&[3.0]),
         ];
         assert_eq!(got, want);
     }

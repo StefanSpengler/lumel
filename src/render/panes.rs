@@ -113,6 +113,7 @@ impl Renderer {
                 grades: &mut self.grades,
                 screen: &mut self.screen,
                 taa,
+                dof: &mut self.dof,
             };
             let what = (&camera, pane.hide);
             let (seen, shaded) = if area == full {

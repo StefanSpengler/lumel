@@ -99,6 +99,8 @@ pub struct Film {
     pub taa_feedback: f32,
     /// Temporal: how much the resolved picture is sharpened, 0 to 1.
     pub taa_sharpen: f32,
+    /// Depth of field (`dof`); off by default.
+    pub dof: super::dof::Dof,
 }
 
 /// White balance that changes nothing.
@@ -120,6 +122,7 @@ impl Default for Film {
             antialiasing: Default::default(),
             taa_feedback: 0.9,
             taa_sharpen: 0.2,
+            dof: Default::default(),
         }
     }
 }

@@ -143,6 +143,7 @@
 //!   8), plan (which spot gets which tile, its view, casters and key), drawn
 //!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
+//! - `dof.rs`: depth of field: Dof, Plan (the lens, the samples), the half-resolution gather; `dof_tests.rs`
 //! - `taa.rs`: temporal anti-aliasing: Method, jitter, History (per pane, kept), Plan, resolve; `taa_tests.rs`
 //! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades, roughness, motion): debug pixel colors, object palette
 //! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
@@ -222,6 +223,9 @@ pub(crate) mod composite;
 pub(crate) mod contact;
 pub(crate) mod curves;
 pub(crate) mod debug;
+pub mod dof;
+#[cfg(test)]
+mod dof_tests;
 pub mod film;
 pub(crate) mod gbuffer;
 pub(crate) mod geometry;
@@ -372,6 +376,8 @@ pub struct Renderer {
     screen: screen_shadows::ScreenShadows,
     /// Temporal anti-aliasing's history per pane (in the order given), kept between frames (`taa`).
     taa: Vec<taa::History>,
+    /// Depth of field's buffers, reused by every camera and frame (`dof`).
+    dof: dof::Buffers,
 }
 
 impl Renderer {
@@ -401,6 +407,7 @@ impl Renderer {
             grades: grade::Luts::default(),
             screen: screen_shadows::ScreenShadows::default(),
             taa: Vec::new(),
+            dof: dof::Buffers::default(),
         }
     }
 
@@ -496,6 +503,8 @@ pub(crate) struct Work<'a> {
     screen: &'a mut screen_shadows::ScreenShadows,
     /// A temporal camera's plan and history (`taa`).
     taa: Option<(taa::Plan, &'a mut taa::History)>,
+    /// Depth of field's buffers (`dof`).
+    dof: &'a mut dof::Buffers,
 }
 
 /// Steps 3 to 7 for one camera into `target`, the objects in its hidden
@@ -525,6 +534,7 @@ fn draw_view(
         grades,
         screen,
         taa,
+        dof,
     } = work;
     let Target { frame, output, meter } = target;
     let threads = settings.threads.max(1);
@@ -664,6 +674,10 @@ fn draw_view(
         // 4c. Temporal anti-aliasing: this frame into the history, the result into the light (`taa`).
         if let Some((plan, history)) = taa {
             taa::resolve(&mut frame.hdr, &frame.depth, history, &plan, threads);
+        }
+        // 4d. Depth of field (`dof`).
+        if let Some(plan) = dof::Plan::of(camera, (width, height)).filter(|_| view == View::Lit) {
+            dof::apply(&mut frame.hdr, &frame.depth, (width, height), &plan, dof, threads);
         }
         ms.pixels += lap();
 

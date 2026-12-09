@@ -465,7 +465,9 @@ pub const OBJECT: Section = Section {
              shadows-end, highlights-start, split-shadows, split-highlights, split-balance, saturation, dither, \
              vignette, vignette-smoothness, vignette-roundness, vignette-center, natural-vignette, \
              chromatic-aberration, grain, grain-response, grain-size, distortion, distortion-tangential, \
-             distortion-scale, panini, panini-squeeze, and every building-block line after the film lines; \
+             distortion-scale, panini, panini-squeeze, anti-aliasing, taa-feedback, taa-sharpen, depth-of-field, \
+             f-stop, focus-distance, autofocus, autofocus-point, aperture-blades, blade-rotation, max-blur, \
+             dof-rings, and every building-block line after the film lines; \
              values as its camera line takes them; a number set may end SECONDS EASE, EASE linear, in, out or \
              in-out, else smooth); repeatable",
             "set camera follow fov 40 0.5",

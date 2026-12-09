@@ -39,6 +39,7 @@
 //! - `cutout.rs`: alpha cutout: depth passes through the alpha-testing pipelines
 //! - `bloom.rs`: the glow's chain of levels, down and up
 //! - `taa.rs`: temporal anti-aliasing: each pane's history targets, resolve and sharpen
+//! - `dof.rs`: depth of field: the half-resolution targets, setup, tiles, gather, combine
 //! - `buffers.rs`: typed buffers with a read and a write view
 //! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
 //! - `states.rs`: the resource table, each resource's state, barriers from the declarations
@@ -66,6 +67,7 @@ mod card;
 mod culling;
 mod cutout;
 mod descriptors;
+mod dof;
 mod frame;
 mod frames;
 mod images;
@@ -167,6 +169,8 @@ pub struct D3d12Renderer {
     particles: Option<passes::Particles>,
     /// Temporal anti-aliasing's history and targets per pane (`taa.rs`).
     taa: Vec<taa::PaneTaa>,
+    /// Depth of field's half-resolution targets, made the first time a camera has it (`dof.rs`).
+    dof: Option<dof::DofTargets>,
     see_order: Vec<crate::render::translucent::Translucent>,
     sprites: crate::render::particles::Prepared,
     timer: timer::Timer,
@@ -229,6 +233,7 @@ impl D3d12Renderer {
             meter_last: [None; crate::gpu::tone::MAX_METERS],
             particles: None,
             taa: Vec::new(),
+            dof: None,
             see_order: Vec::new(),
             sprites: Default::default(),
             timer: timer::Timer::new(&device, &frames)?,
