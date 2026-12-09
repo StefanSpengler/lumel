@@ -279,6 +279,9 @@ fn fill_kept<P>(
     };
 }
 
+/// What [`in_front`] finds: pixels, sunlit pixels, screen box, and each pixel with its depth.
+type Front = (usize, usize, Option<[usize; 4]>, Vec<(u32, f32)>);
+
 /// Where triangles `tris` (one see-through object) are in front of the
 /// opaque `depth`: pixel count, sunlit count, screen box, and those pixels
 /// (indices into `depth`, in order) with the object's nearest depth there.
@@ -287,7 +290,7 @@ fn in_front<'s, 'a: 's>(
     depth: &[f32],
     (width, image_height): (usize, usize),
     (sun, cut): (&impl Fn(&Fragment) -> u32, &impl Fn(usize) -> Option<&'s Surface<'a>>),
-) -> (usize, usize, Option<[usize; 4]>, Vec<(u32, f32)>) {
+) -> Front {
     let (Some(y0), Some(y1)) = (tris.iter().map(|t| t.0.y0).min(), tris.iter().map(|t| t.0.y1).max()) else {
         return (0, 0, None, Vec::new());
     };
