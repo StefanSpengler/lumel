@@ -119,7 +119,7 @@ pub fn ms(since: Instant) -> f64 {
 /// no frame is left waiting forever.
 #[cfg(windows)]
 pub fn card_times(
-    gpu: &mut lumel::gpu::GpuRenderer,
+    gpu: &mut impl lumel::gpu12::Card,
     waiting: &mut Vec<(u64, usize, Parts)>,
     each: &mut FrameTimes,
     through: u64,

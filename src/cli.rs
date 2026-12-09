@@ -37,6 +37,8 @@ usage:
                                    handles; exit code 1 if they keep growing, one JSON line
   lumel inspect [options]         what the camera sees of every object, as one JSON line
   lumel doctor [options]          warnings for things that will draw wrong, as one JSON line
+  lumel gpu [--software]          what the graphics card supports through Direct3D 12 (binding
+                                   tier, shader model, ray tracing), as one JSON line
   lumel play SCRIPT [options]     run an input script (its format: lumel help play),
                                    check the camera path for jumps and clipping, one JSON line
   lumel listen SCENE.scene --out FILE.wav [--script SCRIPT]
@@ -111,6 +113,11 @@ options:
                       play: also draw every frame on the card, to time whole frames
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
+  --d3d12             shot, bench and soak: draw on the graphics card through Direct3D 12
+                      instead of 11 (implies --gpu)
+  --ray-shadows       shot, bench and soak: trace the sun's shadow with the card's ray tracing
+                      whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
+                      says if this PC can)
   --no-vsync          window: don't wait for the monitor; draw as fast as possible
   --seconds N         window: close after N seconds and print one JSON line with the
                       frame rate and processor use; soak: how long to run (default 60)
@@ -146,6 +153,8 @@ pub enum Command {
     Soak,
     Inspect,
     Doctor,
+    /// What the graphics card supports through Direct3D 12 (`gpu12::probe`).
+    Gpu,
     Play {
         script: String,
     },
@@ -278,6 +287,10 @@ pub struct Cli {
     pub walkmap: bool,
     /// `--route X,Y,Z,X,Y,Z`: with `--view walkmap`, the route drawn on it.
     pub route: Option<(Vec3, Vec3)>,
+    /// `--d3d12`: draw on the graphics card through Direct3D 12 (implies `--gpu`).
+    pub d3d12: bool,
+    /// `--ray-shadows`: trace the sun's shadow whatever the scene says (implies `--d3d12`).
+    pub ray_shadows: bool,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -345,6 +358,8 @@ impl Default for Cli {
             edit: None,
             walkmap: false,
             route: None,
+            d3d12: false,
+            ray_shadows: false,
         }
     }
 }
@@ -402,6 +417,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "soak" if no_command_yet => cli.command = Command::Soak,
             "inspect" if no_command_yet => cli.command = Command::Inspect,
             "doctor" if no_command_yet => cli.command = Command::Doctor,
+            "gpu" if no_command_yet => cli.command = Command::Gpu,
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
@@ -521,7 +537,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 cli.tolerance =
                     Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
             }
-            "--gpu" | "--software" | "--cpu" => {
+            "--gpu" | "--software" | "--cpu" | "--d3d12" | "--ray-shadows" => {
+                if arg == "--d3d12" || arg == "--ray-shadows" {
+                    cli.d3d12 = true;
+                }
+                cli.ray_shadows |= arg == "--ray-shadows";
                 let wanted = match arg.as_str() {
                     "--cpu" => Backend::Cpu,
                     other => Backend::Gpu { software: other == "--software" },
@@ -653,8 +673,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             cli.command,
             Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. } | Command::Soak
         )
+        && !(cli.command == Command::Gpu && !cli.d3d12)
     {
         return Err("--gpu and --software only work with shot, bench, soak, play and the window".into());
+    }
+    if cli.d3d12
+        && (!matches!(cli.command, Command::Shot { .. } | Command::Bench | Command::Soak) || cli.edit.is_some())
+    {
+        return Err("--d3d12 and --ray-shadows only work with shot, bench and soak for now".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());
@@ -911,6 +937,22 @@ mod tests {
         assert_eq!((cli.view, cli.boxes), (View::Shadow, true));
         let err = parse_str("--view xray").unwrap_err();
         assert!(err.contains("lit, depth, normals, shadow, objects, cascades"), "{err}");
+    }
+
+    #[test]
+    fn the_gpu_probe_and_direct3d_12() {
+        assert_eq!(parse_str("gpu").unwrap().command, Command::Gpu);
+        assert_eq!(parse_str("gpu --software").unwrap().backend(), Backend::Gpu { software: true });
+        let cli = parse_str("bench --d3d12").unwrap();
+        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: false }));
+        let cli = parse_str("shot x.png --d3d12 --software").unwrap();
+        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: true }));
+        let cli = parse_str("shot x.png --ray-shadows").unwrap();
+        assert_eq!((cli.ray_shadows, cli.d3d12, cli.backend()), (true, true, Backend::Gpu { software: false }));
+        assert!(parse_str("soak --d3d12").unwrap().d3d12);
+        for args in ["inspect --d3d12", "--d3d12", "gpu --d3d12", "shot x.png --d3d12 --cpu", "--ray-shadows"] {
+            assert!(parse_str(args).is_err(), "{args}");
+        }
     }
 
     #[test]

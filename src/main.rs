@@ -132,6 +132,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let tolerance = cli.tolerance.unwrap_or(cli::DEFAULT_TOLERANCE);
             return Ok(headless::diff(a, b, cli.out.as_deref(), tolerance)?);
         }
+        Command::Gpu => return gpu_probe(cli),
         Command::Check { path } => return Ok(file_check::check(path)?),
         Command::Format { path } => return Ok(file_check::format(path)?),
         Command::MovePiece { from, to } => return Ok(piece_move::move_piece(from, to)?),
@@ -292,6 +293,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Help { .. }
         | Command::Edit { .. }
         | Command::Diff { .. }
+        | Command::Gpu
         | Command::Check { .. }
         | Command::Format { .. }
         | Command::MovePiece { .. }
@@ -372,6 +374,44 @@ fn words(line: &str) -> Vec<String> {
         out.push(word);
     }
     out
+}
+
+/// `lumel gpu`: what the card supports through Direct3D 12, one JSON line.
+fn gpu_probe(cli: &Cli) -> Result<(), Failure> {
+    #[cfg(windows)]
+    {
+        // A PC without Direct3D 12 answers "d3d12": false and why: that is an answer, not an error.
+        let software = matches!(cli.backend(), cli::Backend::Gpu { software: true });
+        let line = json::JsonLine::start().str("command", "gpu");
+        let line = match lumel::gpu12::probe::probe(software) {
+            Ok(p) => {
+                let compiled = lumel::gpu12::ray_shadows::compiled();
+                // `sun-shadow-rays` needs both: the card's ray queries and this build's dxc-compiled shader.
+                let why = match (p.ray_queries(), compiled) {
+                    (true, true) => "",
+                    (false, _) => "the card has no DXR 1.1 ray queries",
+                    (true, false) => "built without dxc (Windows SDK), so the ray query shader is missing",
+                };
+                line.bool("d3d12", true)
+                    .str("adapter", &p.adapter)
+                    .int("binding_tier", p.features.binding_tier as usize)
+                    .str("shader_model", &p.features.shader_model_name())
+                    .str("raytracing", &p.features.raytracing_name())
+                    .bool("ray_queries", p.ray_queries())
+                    .bool("bindless", p.bindless())
+                    .bool("ray_shadows", why.is_empty())
+                    .str("ray_shadows_why", why)
+            }
+            Err(e) => line.bool("d3d12", false).str("error", &e),
+        };
+        println!("{}", line.finish());
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cli;
+        Err(Failure::Runtime("Direct3D 12 needs Windows".into()))
+    }
 }
 
 /// `lumel play RUN.txt` for a studio run file: exit 1 if an expect failed.
@@ -599,7 +639,29 @@ fn run_gpu(
     caption: Option<&headless::Caption>,
 ) -> Result<(), String> {
     let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
+    if cli.d3d12 {
+        let mut gpu = lumel::gpu12::D3d12Renderer::headless(cli.width, cli.height, settings, software)?;
+        // `--ray-shadows` traces whatever the scene says; a card without ray queries says why.
+        if cli.ray_shadows {
+            gpu.set_ray_traced_shadows(true)?;
+        }
+        return gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu);
+    }
     let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
+    gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu)
+}
+
+/// `shot`, `soak` or `bench` on either graphics card renderer.
+#[cfg(windows)]
+fn gpu_command(
+    cli: &Cli,
+    place: &Place,
+    game: &mut Game,
+    (camera, panes): (Camera, &[Pane]),
+    session: &ui_run::Session,
+    caption: Option<&headless::Caption>,
+    gpu: &mut impl lumel::gpu12::Card,
+) -> Result<(), String> {
     match &cli.command {
         Command::Shot { path } => {
             let aspect = cli.width as f32 / cli.height.max(1) as f32;
@@ -607,7 +669,7 @@ fn run_gpu(
             let values = lumel::ui::Values { pins, ..lumel::ui::Values::of(game) };
             let ui = session.frame((cli.width, cli.height), &values);
             let panes = &session.fit(panes.to_vec(), (cli.width, cli.height), &values)[..];
-            headless::shot_gpu(game.scene(), &mut gpu, (&camera, panes), cli.time, path, &ui, caption)
+            headless::shot_gpu(game.scene(), gpu, (&camera, panes), cli.time, path, &ui, caption)
         }
         Command::Soak => {
             let mut glyphs = lumel::text::Glyphs::default();
@@ -620,7 +682,7 @@ fn run_gpu(
             })?;
             soak_result(steady)
         }
-        _ => headless::bench_gpu(game, place, &mut gpu, (cli.frames, cli.times.as_deref()), session),
+        _ => headless::bench_gpu(game, place, gpu, (cli.frames, cli.times.as_deref()), session),
     }
 }
 

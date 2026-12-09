@@ -16,7 +16,7 @@ use lumel::doctor::{self, Warning};
 use lumel::font::Font;
 use lumel::game::{self, Cameras, Game, Report};
 #[cfg(windows)]
-use lumel::gpu::GpuRenderer;
+use lumel::gpu12::Card;
 use lumel::math::Vec3;
 use lumel::png;
 use lumel::render::{FrameStats, Inspection, ObjectReport, Pane, PassTimes, RenderSettings, Renderer, View};
@@ -121,7 +121,7 @@ fn shot_line(
 #[cfg(windows)]
 pub fn shot_gpu(
     scene: &Scene,
-    gpu: &mut GpuRenderer,
+    gpu: &mut impl Card,
     (camera, panes): (&Camera, &[Pane]),
     time: f32,
     path: &str,
@@ -129,7 +129,7 @@ pub fn shot_gpu(
     caption: Option<&Caption>,
 ) -> Result<(), String> {
     let start = Instant::now();
-    if gpu.settings.view == View::Motion {
+    if gpu.settings().view == View::Motion {
         gpu.render_panes(scene, panes, before(time))?;
     }
     let mut stats = gpu.render_panes(scene, panes, time)?;
@@ -144,7 +144,7 @@ pub fn shot_gpu(
     report_debug_messages(gpu);
     png::save(path, gpu.width(), gpu.height(), &pixels)?;
     let size = (gpu.width(), gpu.height());
-    shot_line(scene, camera, time, path, describe(size, &gpu.settings, Some(gpu.adapter())), stats, false, ms);
+    shot_line(scene, camera, time, path, describe(size, gpu.settings(), Some(gpu.adapter())), stats, false, ms);
     Ok(())
 }
 
@@ -230,7 +230,7 @@ pub fn bench(
 pub fn bench_gpu(
     game: &mut Game,
     place: &Place,
-    gpu: &mut GpuRenderer,
+    gpu: &mut impl Card,
     (frames, times): (usize, Option<&str>),
     session: &Session,
 ) -> Result<(), String> {
@@ -273,7 +273,7 @@ pub fn bench_gpu(
     report_debug_messages(gpu);
     let size = (gpu.width(), gpu.height());
     let passes = gpu.take_average_times().unwrap_or_default();
-    let settings = describe(size, &gpu.settings, Some(gpu.adapter()));
+    let settings = describe(size, gpu.settings(), Some(gpu.adapter()));
     let ms_step = stepper.ms / frames as f64;
     let line = bench_line(frames, settings, game.scene(), place, triangles, spent, passes);
     println!("{}", each.json(memory_fields(line.num("ms_step", ms_step).num("startup_ms", startup))).finish());
@@ -342,25 +342,33 @@ fn bench_line(
     line.num("wall_ms_per_frame", spent.wall).str("scene", place.name()).int("objects", scene.objects.len())
 }
 
-/// This process's memory at the end of a run, in MB, and its open handles
-/// (`sys::memory`; null where they can't be read). Private bytes is what
-/// a leak grows; the working set is only what sits in RAM right now.
+/// This process's memory at the end of a run, in MB, its open handles and
+/// its video memory on the default card (`sys::memory`; null where they
+/// can't be read). Private bytes is what a leak grows; the working set is
+/// only what sits in RAM right now.
 pub fn memory_fields(line: JsonLine) -> JsonLine {
+    let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
     #[cfg(windows)]
-    if let Some(m) = lumel::sys::memory::now() {
-        let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
-        return line
+    let line = match lumel::sys::memory::now() {
+        Some(m) => line
             .num("working_set_mb", mb(m.working_set))
             .num("peak_working_set_mb", mb(m.peak_working_set))
             .num("private_mb", mb(m.private_bytes))
-            .int("handles", m.handles as usize);
-    }
-    line.null("working_set_mb").null("peak_working_set_mb").null("private_mb").null("handles")
+            .int("handles", m.handles as usize),
+        None => line.null("working_set_mb").null("peak_working_set_mb").null("private_mb").null("handles"),
+    };
+    #[cfg(windows)]
+    return match lumel::sys::memory::video_memory() {
+        Ok(bytes) => line.num("gpu_memory_mb", mb(bytes as usize)),
+        Err(_) => line.null("gpu_memory_mb"),
+    };
+    #[cfg(not(windows))]
+    line.null("working_set_mb").null("peak_working_set_mb").null("private_mb").null("handles").null("gpu_memory_mb")
 }
 
 /// The debug layer's messages go to stderr for a person; none is the normal case.
 #[cfg(windows)]
-pub fn report_debug_messages(gpu: &GpuRenderer) {
+pub fn report_debug_messages(gpu: &impl Card) {
     for m in gpu.debug_messages() {
         eprintln!("gpu {m}");
     }
