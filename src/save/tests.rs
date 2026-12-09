@@ -25,8 +25,10 @@ fn a_new_save_keeps_the_old_one_as_its_backup() {
     let s = folder("bak");
     assert_eq!((s.has("a").unwrap(), s.read("a").unwrap()), (false, None));
     s.write("a", &save(1.0)).unwrap();
+    s.flush(); // the writer thread has it on the disk
     assert!(!s.dir().join("a.save.bak").exists(), "nothing to keep the first time");
     s.write("a", &save(2.0)).unwrap();
+    s.flush();
     let bak = text::read(&std::fs::read_to_string(s.dir().join("a.save.bak")).unwrap()).unwrap();
     assert_eq!((coins(&s, "a"), bak.values[0].1.clone()), (Some(2.0), Saved::Num(1.0)));
     assert!(!s.dir().join("a.save.tmp").exists());
@@ -38,6 +40,7 @@ fn a_broken_save_falls_back_to_its_backup_then_to_none_with_an_error() {
     let s = folder("broken");
     s.write("a", &save(1.0)).unwrap();
     s.write("a", &save(2.0)).unwrap();
+    s.flush();
     let file = s.dir().join("a.save");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, text.replace("coins 2", "coins 7")).unwrap();
@@ -77,4 +80,40 @@ fn delete_removes_the_file_and_its_backup() {
     assert!(s.delete("a").unwrap());
     assert!(!s.delete("a").unwrap(), "gone already");
     assert_eq!((s.list(), s.read("a").unwrap()), (vec!["b".to_string()], None));
+}
+
+#[test]
+fn how_a_save_went_is_told_the_same_number_of_ticks_later_however_fast_the_disk() {
+    let s = folder("told");
+    s.write("a", &save(1.0)).unwrap();
+    s.write("b", &save(2.0)).unwrap();
+    s.flush(); // the disk is done long before they are told
+    for _ in 1..TOLD_AFTER {
+        assert!(s.tick().is_empty());
+    }
+    assert_eq!(s.tick(), [("a".to_string(), Ok(())), ("b".to_string(), Ok(()))]);
+    assert!(s.tick().is_empty(), "told once");
+
+    // A folder that can't be made: the save fails on the thread, told with why.
+    let blocked = folder("told-blocked");
+    std::fs::write(blocked.dir(), "a file where the folder goes").unwrap();
+    blocked.write("a", &save(1.0)).unwrap();
+    let told: Vec<_> = (0..TOLD_AFTER).flat_map(|_| blocked.tick()).collect();
+    assert!(matches!(&told[..], [(slot, Err(e))] if slot == "a" && e.contains("can't make the folder")), "{told:?}");
+    std::fs::remove_file(blocked.dir()).unwrap();
+}
+
+#[test]
+fn more_saves_than_the_queue_holds_all_land_in_order_and_go_with_the_folder() {
+    let s = folder("queue");
+    for i in 0..3 * writer::QUEUE {
+        s.write("a", &save(i as f64)).unwrap();
+        s.write(&format!("s{i}"), &save(i as f64)).unwrap();
+    }
+    assert_eq!(coins(&s, "a"), Some((3 * writer::QUEUE - 1) as f64), "the last one asked wins");
+    assert_eq!(s.list().len(), 3 * writer::QUEUE + 1);
+    let dir = s.dir().to_path_buf();
+    s.write("last", &save(9.0)).unwrap();
+    drop(s); // joins the thread after the queued save, then removes the throwaway folder
+    assert!(!dir.exists());
 }

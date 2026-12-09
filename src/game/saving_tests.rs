@@ -77,6 +77,7 @@ fn a_save_cant_name_a_scene_outside_the_games_folder() {
     for (slot, scene) in [("up", format!("../{name}")), ("deep", format!("rooms/../../{name}")), ("abs", absolute)] {
         let save = crate::save::Save { game: "test".into(), version: 3, scene: scene.clone(), values: vec![] };
         saves.write(slot, &save).unwrap();
+        saves.flush(); // another folder object: its thread must have written it
         let e = game.load(slot).unwrap_err();
         assert!(e.contains("inside the game's folder"), "{scene}: {e}");
         assert!(!game.switch_pending());
@@ -90,12 +91,36 @@ fn a_broken_save_and_backup_give_no_save_and_a_script_error() {
     let (mut game, mut player) = folder.start();
     step(&mut game, &mut player);
     game.save("a", None).unwrap();
-    // One save so far: no backup to fall back to.
+    game.run.saves.as_ref().unwrap().flush(); // on the disk before it is broken
+                                              // One save so far: no backup to fall back to.
     std::fs::write(folder.0.join("saves").join("a.save"), "lumel save 1\ngame test\n").unwrap();
     assert!(!game.load("a").unwrap());
     let errors = &game.script_lines().errors;
     assert!(errors.last().is_some_and(|e| e.contains("broken")), "{errors:?}");
     assert_eq!(game.scene_name(), "hub", "nothing loads");
+}
+
+#[test]
+fn a_save_failed_on_the_disk_is_a_script_error_a_fixed_number_of_steps_later() {
+    let folder = Folder::new("told");
+    let (mut game, mut player) = folder.start();
+    step(&mut game, &mut player);
+    game.save("a", None).unwrap();
+    let steps = crate::save::TOLD_AFTER as usize;
+    let told: Vec<String> = (0..steps).flat_map(|_| step(&mut game, &mut player)).collect();
+    assert!(told.iter().all(|e| !e.contains("failed")), "{told:?}");
+    assert!(game.script_lines().errors.is_empty());
+    assert!(game.load("a").unwrap(), "read back while or after the disk takes it");
+    step(&mut game, &mut player);
+
+    // The save folder can't be made: the step that tells it says why.
+    std::fs::remove_dir_all(folder.0.join("saves")).unwrap();
+    std::fs::write(folder.0.join("saves"), "a file where the folder goes").unwrap();
+    game.save("b", None).unwrap();
+    let told: Vec<String> = (0..steps).flat_map(|_| step(&mut game, &mut player)).collect();
+    assert!(told.iter().any(|e| e == "save b failed"), "{told:?}");
+    let errors = &game.script_lines().errors;
+    assert!(errors.last().is_some_and(|e| e.contains("can't make the folder for save 'b'")), "{errors:?}");
 }
 
 #[test]

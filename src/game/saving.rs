@@ -11,7 +11,10 @@
 //! scene loads, the keep values carry over, then the saved values are set
 //! on top, and the first step sends `save_loaded(version)` after
 //! `scene_loaded`. The step reports each save and load (play traces show
-//! them, with every loaded value, so a replay can be checked).
+//! them, with every loaded value, so a replay can be checked). The file is
+//! written on another thread; one the disk failed to take is told
+//! `crate::save::TOLD_AFTER` steps later as "save SLOT failed" and a script
+//! error saying why.
 
 use super::switch::Request;
 use super::{Event, Game};
@@ -64,6 +67,19 @@ impl Game {
         self.saves().write(slot, &save)?;
         self.rules.report.push(Event::Save(format!("saved {slot}")));
         Ok(())
+    }
+
+    /// Each step: a save the disk failed to take, told
+    /// `crate::save::TOLD_AFTER` steps after `save` ("save SLOT failed" and
+    /// a script error saying why, which `expect no-errors` catches).
+    pub(super) fn tell_saves(&mut self) {
+        let Some(saves) = self.run.saves.clone() else { return };
+        for (slot, result) in saves.tick() {
+            if let Err(e) = result {
+                self.rules.report.push(Event::Save(format!("save {slot} failed")));
+                self.script_note(Event::ScriptError(e));
+            }
+        }
     }
 
     /// Reads `slot` and, if there is a good save, asks for it to load at the

@@ -168,6 +168,7 @@ impl Game {
             self.begin(player);
         }
         self.steps += 1;
+        self.tell_saves();
         self.scene.env.step = self.steps;
         self.clear_asks();
         // Marks last one step: the scripts draw this step's anew.

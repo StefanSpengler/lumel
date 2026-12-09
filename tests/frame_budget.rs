@@ -53,13 +53,6 @@ const OVER: &[(&str, f64, &str)] = &[
          perf/speed-2); the start's 1,000 spawns and first draw 10-20 ms",
     ),
     (
-        "hub-run.txt",
-        10.0,
-        "a save flushed to the disk in the step (src/save: write's sync_all and write-through renames, \
-         frame 163; the load at 195 waits too): 2.3 ms of the thread's own time, 4-60 ms on a busy \
-         disk, once 4.5 s",
-    ),
-    (
         "hitches-run.txt",
         10.0,
         "1,000 spawned in one step (frame 61): 3-3.9 ms of step (perf/speed-2) and 3.2-4.7 ms of \
