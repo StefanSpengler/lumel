@@ -43,7 +43,7 @@ mod tree;
 pub(crate) mod volume;
 mod world;
 
-pub use trace::{directions, sky_radiance};
+pub use trace::directions;
 pub use volume::{Layout, Volume};
 pub use world::{albedo, takes_part};
 
@@ -56,8 +56,9 @@ use crate::scene::{Bounce, Scene};
 const PER_TASK: usize = 8;
 
 /// What a frame's update traces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Plan {
+    #[default]
     Nothing,
     /// Every probe, `passes` times over (light bounces that many times).
     Full { passes: u32 },
@@ -123,6 +124,11 @@ impl Probes {
         }
     }
 
+    /// Drops the volume: the next plan lays it out again and updates every probe.
+    pub fn restart(&mut self) {
+        *self = Probes { revision: self.revision + 1, traced: self.traced, ..Probes::default() };
+    }
+
     /// The rays every probe sends (fixed directions, `bounce-rays` of them).
     pub fn directions(&self) -> &[Vec3] {
         &self.dirs
@@ -135,7 +141,7 @@ impl Probes {
         let b = scene.env.bounce;
         if !b.active() {
             if self.volume.is_some() || self.key.is_some() {
-                *self = Probes { revision: self.revision + 1, traced: self.traced, ..Probes::default() };
+                self.restart();
             }
             return Plan::Nothing;
         }

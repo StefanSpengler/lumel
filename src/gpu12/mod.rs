@@ -35,7 +35,9 @@
 //! - `objects.rs`: object rows on the card (t96): changes scattered, spinners turned
 //! - `culling.rs`: culling on the card into lists and indirect draw arguments
 //! - `bloom.rs`: the glow's chain of levels, down and up
-//! - `bounce.rs`: bounce light's probes (traced on the processor), the changed slice copied up (t80, t81)
+//! - `bounce.rs`: bounce light's probes for the lit shading (t80, t81): planned, traced here or on the processor
+//! - `bounce_rays.rs`, `bounce_rays.hlsl`: the probes' rays traced on the card (DXR 1.1 ray queries)
+//! - `bounce_inputs.rs`: what those rays read and write (normals, looks, outputs)
 //! - `buffers.rs`: typed buffers with a read and a write view
 //! - `usage.rs`: what each pass reads and writes, API-neutral (a Vulkan backend would take it as is)
 //! - `states.rs`: the resource table, each resource's state, barriers from the declarations
@@ -58,6 +60,8 @@ pub mod accel;
 mod accel_card;
 mod bloom;
 mod bounce;
+mod bounce_inputs;
+mod bounce_rays;
 mod buffers;
 mod card;
 mod culling;
@@ -142,7 +146,7 @@ pub struct D3d12Renderer {
     images: images::Images,
     tables: tables::Tables,
     sky: sky::Sky,
-    /// Bounce light's probes, traced on the processor and copied up (`bounce.rs`).
+    /// Bounce light's probes, traced on the card or the processor (`bounce.rs`).
     bounce: bounce::Bounce,
     instances: Instances,
     lights: crate::gpu::lights::ViewLights,
