@@ -254,6 +254,78 @@ fn after_a_jump_in_the_light_the_card_updates_faster_until_every_probe_is_new() 
     assert!(matches!(card.plan(&scene, 0.0), Plan::Slice { count: n, .. } if n == update), "back to steady");
 }
 
+/// The card's next slice in `scene`.
+fn slice(card: &mut Probes, scene: &Scene) -> usize {
+    let Plan::Slice { count, .. } = card.plan(scene, 0.0) else { panic!("a slice") };
+    count
+}
+
+#[test]
+fn one_lamp_of_many_turning_on_swapping_or_moving_boosts_the_update() {
+    // Eight equal lamps, the last off: as one summed light, one more lamp is only an eighth more.
+    let mut scene = floor_scene();
+    for i in 0..8 {
+        let mut lamp = crate::scene::Light::point(Vec3::new(-1.5 + i as f32 * 0.4, 1.0, 0.0));
+        lamp.brightness = if i == 7 { 0.0 } else { 10.0 };
+        scene.lights.push(lamp);
+    }
+    let mut card = Probes::default();
+    card.plan(&scene, 0.0);
+    let layout = card.volume().unwrap().layout;
+    let (count, update) = (layout.count(), scene.env.bounce.update as usize);
+    let boosted = (update * BOOST).min(count);
+    assert_eq!(slice(&mut card, &scene), update);
+    // Runs the boost out and a round more, then the light is steady again.
+    let settle = |card: &mut Probes, scene: &Scene| {
+        let mut done = 0;
+        while done < 2 * count {
+            done += slice(card, scene);
+        }
+        assert_eq!(slice(card, scene), update, "back to steady");
+    };
+    scene.lights[7].brightness = 10.0;
+    assert_eq!(slice(&mut card, &scene), boosted, "one lamp of eight turned on");
+    settle(&mut card, &scene);
+    scene.lights[7].brightness = 0.0;
+    assert_eq!(slice(&mut card, &scene), boosted, "one lamp of eight turned off");
+    settle(&mut card, &scene);
+    // Which lamp is off swaps: the sum stays the same.
+    scene.lights[7].brightness = 10.0;
+    scene.lights[3].brightness = 0.0;
+    assert_eq!(slice(&mut card, &scene), boosted, "a different lamp off");
+    settle(&mut card, &scene);
+    // One lamp moves by half the probe spacing, or reaches twice as far: the sum stays the same.
+    scene.lights[1].at.x += 0.5 * layout.step.x;
+    assert_eq!(slice(&mut card, &scene), boosted, "a lamp moved");
+    settle(&mut card, &scene);
+    scene.lights[2].range *= 2.0;
+    assert_eq!(slice(&mut card, &scene), boosted, "a lamp reaches further");
+    settle(&mut card, &scene);
+    // A lamp drifting a little each frame is not a jump.
+    scene.lights[1].at.x += 0.05 * layout.step.x;
+    assert_eq!(slice(&mut card, &scene), update, "a small drift");
+}
+
+#[test]
+fn a_lamp_flickering_every_frame_keeps_the_card_near_its_steady_update() {
+    let mut scene = floor_scene();
+    scene.env.bounce.size = Vec3::new(16.0, 4.0, 16.0);
+    scene.env.bounce.update = 64;
+    scene.lights.push(crate::scene::Light::point(Vec3::new(0.0, 1.0, 0.0)));
+    let mut card = Probes::default();
+    card.plan(&scene, 0.0);
+    let count = card.volume().unwrap().layout.count();
+    assert!(count > 64 * BOOST, "a volume a boost takes frames to cover ({count} probes)");
+    // Half its light one frame, all of it the next: a jump every frame, for 300 frames.
+    let mut total = 0;
+    for frame in 0..300 {
+        scene.lights[0].brightness = if frame % 2 == 0 { 5.0 } else { 10.0 };
+        total += slice(&mut card, &scene);
+    }
+    let average = total as f32 / 300.0;
+    assert!(average < 64.0 * 1.25, "the card's average slice {average:.1} (steady 64, boosted {})", 64 * BOOST);
+}
+
 #[test]
 fn bounce_light_follows_a_jump_of_the_sun_within_one_round_of_updates() {
     // After the sun jumps, a volume updated in turn matches one traced fresh in the new light

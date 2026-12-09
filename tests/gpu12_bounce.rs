@@ -157,7 +157,7 @@ fn after_the_light_jumps_the_card_and_the_processor_agree_again() {
     let (b, _) = cpu.bounce_numbers().unwrap().unwrap();
     let (_, far_after_one, probes) = probe_gap(&a, &b);
     // render::bounce::PROCESSOR_RAYS (2,048) a frame at the showcase's rays.
-    let rounds = 3 * probes.div_ceil(2048 / scene.env.bounce.rays as usize);
+    let rounds = 3 * probes.div_ceil(lumel::render::PROCESSOR_RAYS / scene.env.bounce.rays as usize);
     for _ in 1..rounds {
         card.render(scene, &camera, evening).unwrap();
         cpu.render(scene, &camera, evening).unwrap();

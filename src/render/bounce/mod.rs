@@ -98,28 +98,62 @@ pub const BOOST: usize = 8;
 /// when it could shrink by more than `2 * MARGIN` spacings on a side.
 const MARGIN: f32 = 1.0;
 
-/// What lights the probes, to tell a jump from the slow change of a day.
+/// One lamp as the probes see it: which light it is, where, how far it
+/// reaches, its color times brightness, which way it shines.
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct LampKey {
+    index: u32,
+    at: Vec3,
+    range: f32,
+    color: Vec3,
+    dir: Vec3,
+}
+
+/// What lights the probes, to tell a jump from the slow change of a day.
+#[derive(Clone, Debug, PartialEq)]
 struct LightKey {
     sun: Vec3,
-    sun_color: f32,
-    ambient: f32,
-    lamps: f32,
+    sun_color: Vec3,
+    ambient: Vec3,
+    lamps: Vec<LampKey>,
+}
+
+/// More than 5 degrees apart (zero vectors count as the same way).
+fn turned(a: Vec3, b: Vec3) -> bool {
+    let (la, lb) = (a.length(), b.length());
+    la > 0.0 && lb > 0.0 && a.dot(b) < 5f32.to_radians().cos() * la * lb
+}
+
+/// A color changed by over a quarter of the brighter in any channel (light under 0.02 counts as none).
+fn changed(a: Vec3, b: Vec3) -> bool {
+    let far = |a: f32, b: f32| (a - b).abs() > 0.25 * a.max(b) && a.max(b) > 0.02;
+    far(a.x, b.x) || far(a.y, b.y) || far(a.z, b.z)
 }
 
 impl LightKey {
     fn of(scene: &Scene, time: f32) -> LightKey {
-        let luma = |c: Vec3| c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722;
         let env = &scene.env;
-        let lamps = placed_lamps(scene, time).iter().map(|l| luma(l.color)).sum();
-        LightKey { sun: env.sun_dir, sun_color: luma(env.sun_color), ambient: luma(env.ambient), lamps }
+        let lamps = placed_lamps(scene, time)
+            .iter()
+            .map(|l| LampKey { index: l.index, at: l.at, range: l.range, color: l.color, dir: l.dir })
+            .collect();
+        LightKey { sun: env.sun_dir, sun_color: env.sun_color, ambient: env.ambient, lamps }
     }
 
-    /// The sun turned more than 5 degrees, or its light, the sky's or the lamps' changed by over a quarter.
-    fn jumped(&self, to: &LightKey) -> bool {
-        let far = |a: f32, b: f32| (a - b).abs() > 0.25 * a.max(b) && a.max(b) > 0.02;
-        let turned = self.sun.normalize().dot(to.sun.normalize()) < 5f32.to_radians().cos();
-        turned || far(self.sun_color, to.sun_color) || far(self.ambient, to.ambient) || far(self.lamps, to.lamps)
+    /// The sun turned more than 5 degrees, or its light or the sky's changed by over a
+    /// quarter; or any lamp came or went, changed its light or reach by over a quarter,
+    /// turned more than 5 degrees or moved more than a quarter of `spacing`.
+    fn jumped(&self, to: &LightKey, spacing: f32) -> bool {
+        let sky =
+            turned(self.sun, to.sun) || changed(self.sun_color, to.sun_color) || changed(self.ambient, to.ambient);
+        let lamp = |a: &LampKey, b: &LampKey| {
+            a.index != b.index
+                || (a.at - b.at).length() > 0.25 * spacing
+                || (a.range - b.range).abs() > 0.25 * a.range.max(b.range)
+                || changed(a.color, b.color)
+                || turned(a.dir, b.dir)
+        };
+        sky || self.lamps.len() != to.lamps.len() || self.lamps.iter().zip(&to.lamps).any(|(a, b)| lamp(a, b))
     }
 }
 
@@ -138,6 +172,12 @@ pub struct Probes {
     /// The light the last plan saw, and probes still to update at the boosted rate.
     light: Option<LightKey>,
     boost: usize,
+    /// Probes updated since the light last jumped. A jump boosts only after a
+    /// whole round with no jump: a lamp that flickers every frame gets one
+    /// boost, then the plain rate, never `BOOST` times forever; lights that
+    /// change now and then still get every boost. Counted in probes, not
+    /// frames, so it holds at any frame rate.
+    calm: usize,
     /// The next probe to update.
     cursor: usize,
     dirs: Vec<Vec3>,
@@ -247,8 +287,12 @@ impl Probes {
         }
         let count = layout.count();
         let light = LightKey::of(scene, time);
-        if self.light.is_some_and(|l| l.jumped(&light)) {
-            self.boost = count;
+        let spacing = layout.step.x.min(layout.step.y).min(layout.step.z);
+        if self.light.as_ref().is_some_and(|l| l.jumped(&light, spacing)) {
+            if self.calm >= count {
+                self.boost = count;
+            }
+            self.calm = 0;
         }
         self.light = Some(light);
         let scene_id = scene.revisions().first().map_or(0, |r| r[0]);
@@ -268,6 +312,7 @@ impl Probes {
             if kept * 2 < count {
                 self.cursor = 0;
                 self.boost = 0;
+                self.calm = count;
                 return Plan::Full { passes: b.bounces.max(1) };
             }
             self.boost = count;
@@ -278,6 +323,7 @@ impl Probes {
             return Plan::Nothing;
         }
         self.boost = self.boost.saturating_sub(n);
+        self.calm = self.calm.saturating_add(n);
         let first = self.cursor;
         self.dirty = match first + n > count {
             true => vec![first..count, 0..first + n - count],

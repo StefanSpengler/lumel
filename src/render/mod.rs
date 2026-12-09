@@ -249,6 +249,7 @@ pub(crate) mod tone;
 pub(crate) mod translucent;
 pub(crate) mod zone_keep;
 
+pub use bounce::PROCESSOR_RAYS;
 pub use debug::View;
 pub use film::{Auto, Curve, Film};
 pub use grade::Grade;
@@ -404,6 +405,11 @@ impl Renderer {
     /// Bounce light's probes traced so far (tests hold the update rules to it).
     pub fn bounce_traced(&self) -> usize {
         self.bounce.traced
+    }
+
+    /// Bounce light's probes in its volume now (0 with it off).
+    pub fn bounce_probes(&self) -> usize {
+        self.bounce.volume().map_or(0, |v| v.layout.count())
     }
 
     /// The light of the last frame's last full-window view before the tone

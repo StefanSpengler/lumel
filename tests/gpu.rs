@@ -779,8 +779,11 @@ fn check_showcase(software: bool) {
             advance(&mut player, &mut game, &Input::default(), &mut RenderSettings::default());
         }
         // Jumped there in one go: the frames a game would draw meanwhile, so bounce light
-        // follows (the showcase's 1,360 probes at 16 a frame on the processor: 85 frames).
-        for _ in 0..=1360 / 16 {
+        // follows: a round of every probe at the processor's slice (the card's is larger).
+        let slice = lumel::render::PROCESSOR_RAYS / game.scene().env.bounce.rays.max(1) as usize;
+        cpu.render(game.scene(), &camera, player.time());
+        gpu.render(game.scene(), &camera, player.time()).unwrap();
+        for _ in 0..cpu.bounce_probes().div_ceil(slice) {
             cpu.render(game.scene(), &camera, player.time());
             gpu.render(game.scene(), &camera, player.time()).unwrap();
         }
