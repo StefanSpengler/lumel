@@ -44,14 +44,15 @@ pub const EVENTS: [(&str, &[(&str, Type)]); 19] = [
 /// The player settings `get_setting` and `set_setting` take: name, script
 /// type and meaning, in help order. Whoever steps the game keeps them
 /// (`ui_run::Session`: the UI's text size and scale, the mouse, the
-/// renderer's settings); the game sees them through `outside.rs`.
-pub const SETTINGS: [(&str, Type, &str); 7] = [
+/// renderer's settings); the game sees them through `outside.rs`. The
+/// window's (window_size, fullscreen, vsync, antialias) are scene values
+/// (`get_scene`/`set_scene`): one place each.
+pub const SETTINGS: [(&str, Type, &str); 6] = [
     ("text_size", Type::Number, "the UI's text size in percent, 100 to 200 (the UI action text-size)"),
     ("ui_scale", Type::Number, "every UI screen's size in percent, 50 to 300 (ui-scale)"),
     ("sensitivity", Type::Number, "degrees the view turns per mouse count, above 0 up to 100 (sensitivity)"),
     ("invert_y", Type::Bool, "the mouse's up and down swapped (invert-y)"),
     ("shadows", Type::Bool, "shadows drawn"),
-    ("antialias", Type::Bool, "edges smoothed"),
     ("cursor", Type::Text, "locked (hidden, every move turns the view) or free (the scene's cursor line)"),
 ];
 

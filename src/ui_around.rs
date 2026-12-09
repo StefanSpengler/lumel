@@ -49,7 +49,6 @@ impl Session {
                 Value::Num(mouse.sensitivity as f64),
                 Value::Bool(mouse.invert_y),
                 Value::Bool(settings.shadows),
-                Value::Bool(settings.antialias),
                 Value::text(game.cursor().name()),
             ],
             pointer,
@@ -97,7 +96,6 @@ impl Session {
             ("sensitivity", Value::Num(n)) => self.mouse = Some(Mouse { sensitivity: *n as f32, ..mouse }),
             ("invert_y", Value::Bool(on)) => self.mouse = Some(Mouse { invert_y: *on, ..mouse }),
             ("shadows", Value::Bool(on)) => settings.shadows = *on,
-            ("antialias", Value::Bool(on)) => settings.antialias = *on,
             _ => {}
         }
     }

@@ -13,7 +13,7 @@ expect log "rising true"
 expect log "music song"
 expect log "map shown true, panel shown false"
 expect log "focus map/close"
-expect log "text size 175 of 7 settings"
+expect log "text size 175 of 6 settings"
 expect sound song
 expect sound chime
 expect visible map

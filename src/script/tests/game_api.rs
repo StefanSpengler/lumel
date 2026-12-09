@@ -70,7 +70,7 @@ false
 7
 > keep coins
 > setting invert_y true
-100 7
+100 6
 > bind m toggle map
 > bind m
 > watch w
