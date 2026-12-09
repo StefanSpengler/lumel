@@ -287,6 +287,27 @@ impl Context {
         }
     }
 
+    /// Copies `bytes` bytes of the buffer `src` from byte `from` into the
+    /// buffer `dst` at byte `to` (CopySubresourceRegion, slot 46).
+    pub fn copy_bytes(&self, dst: &Com, to: u32, src: &Com, from: u32, bytes: u32) {
+        let area = TexelBox { left: from, top: 0, front: 0, right: from + bytes, bottom: 1, back: 1 };
+        unsafe {
+            com_call!(
+                self.0,
+                46,
+                fn(*mut c_void, u32, u32, u32, u32, *mut c_void, u32, *const TexelBox) -> (),
+                dst.as_raw(),
+                0,
+                to,
+                0,
+                0,
+                src.as_raw(),
+                0,
+                &area
+            )
+        }
+    }
+
     pub fn copy_resource(&self, dst: &Com, src: &Com) {
         unsafe { com_call!(self.0, 47, fn(*mut c_void, *mut c_void) -> (), dst.as_raw(), src.as_raw()) }
     }
