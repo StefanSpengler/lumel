@@ -348,6 +348,10 @@ impl D3d12Renderer {
         for i in 0..self.instances.scene.len() {
             let b = self.instances.scene[i];
             let pso = match (lit, b.textured, prepass) {
+                (false, _, false) if b.cutout => Pso::DebugCut,
+                (false, _, true) if b.cutout => Pso::DebugCutEqual,
+                (true, _, false) if b.cutout => Pso::TexturedCut,
+                (true, _, true) if b.cutout => Pso::TexturedCutEqual,
                 (false, _, false) => Pso::Debug,
                 (false, _, true) => Pso::DebugEqual,
                 (true, false, false) => Pso::Lit,

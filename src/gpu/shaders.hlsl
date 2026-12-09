@@ -78,6 +78,7 @@ struct Material {
     float3 glow;                                 // the light it gives off
     float2 tile;           float layer;  int group;
     bool uv;
+    float cutout;          // the alpha below which an image isn't there (0: none; materials.rs row 3.w)
 };
 
 Buffer<float4> materials : register(t40);
@@ -679,6 +680,50 @@ float3 surface_albedo(float3 world, float3 c, float3 n, float3 dx, float3 dy, Ma
     return m.albedo * rgb;
 }
 
+// ---- surface.rs's keeps and Cut: alpha cutout ----
+
+float read_alpha(Material m, float2 uv, float2 dx, float2 dy) {
+    float4 size = image_size[m.group];
+    float2 a = dx * size.xy, b = dy * size.xy;
+    float lod = 0.5 * log2(max(dot(a, a), dot(b, b)));
+    lod = min(max(lod, 0.0), size.z - 1.0);
+    return read_group(m.group, float3(uv, m.layer), lod).a;
+}
+
+// The image's alpha where surface_albedo reads its color (zero steps: its full size).
+float image_alpha(Material m, float3 c, float3 n, float3 dx, float3 dy) {
+    float2 t = m.tile;
+    if (m.uv) {
+        return read_alpha(m, c.xy * t, dx.xy * t, dy.xy * t);
+    }
+    float3 w = n * n;
+    w = w * w;
+    float sum = w.x + w.y + w.z;
+    w = sum > 0.0 ? w / sum : 1.0 / 3.0;
+    float a = 0.0;
+    if (w.x > 0.0) {
+        float s = n.x >= 0.0 ? 1.0 : -1.0;
+        a += read_alpha(m, float2(-s * c.z, -c.y) * t, float2(dx.z, dx.y) * t, float2(dy.z, dy.y) * t) * w.x;
+    }
+    if (w.y > 0.0) {
+        float s = n.y >= 0.0 ? 1.0 : -1.0;
+        a += read_alpha(m, float2(c.x, s * c.z) * t, float2(dx.x, dx.z) * t, float2(dy.x, dy.z) * t) * w.y;
+    }
+    if (w.z > 0.0) {
+        float s = n.z >= 0.0 ? 1.0 : -1.0;
+        a += read_alpha(m, float2(s * c.x, -c.y) * t, float2(dx.x, dx.y) * t, float2(dy.x, dy.y) * t) * w.z;
+    }
+    return a;
+}
+
+// Throws the pixel away where a cutout's image is clear: its alpha below
+// m.cutout. Only an image cuts (the missing checker is whole, as on the CPU).
+void cut_away(Material m, float3 c, float3 n, float3 dx, float3 dy) {
+    if (m.cutout > 0.0 && m.checker_tile == IMAGE) {
+        clip(image_alpha(m, c, m.uv ? float3(0.0, 0.0, 1.0) : n, dx, dy) - m.cutout);
+    }
+}
+
 // ---- lights.rs and clusters.rs: point lights and spotlights, by cluster ----
 // lamps: 4 float4 each (gpu/lights.rs): place and 1/range², aim and cone
 // scale, color times brightness and cone offset, shadow tile.
@@ -1172,11 +1217,61 @@ cbuffer SunGrid : register(b6) {
     float4 grid;       // x, y: whole texels from the anchor to the map's corner; z: texels along its side
 };
 
-float4 vs_sun_shadow(SceneIn i, uint id : OBJECT) : SV_Position {
-    float4 g = mul(light_vp, place(instance_of(id), i.pos));
+float4 sun_grid_position(Instance o, float3 p) {
+    float4 g = mul(light_vp, place(o, p));
     float2 s = round(g.xy * 256.0) / 256.0 - grid.xy;
     float k = 2.0 / grid.z;
     return float4(s.x * k - 1.0, 1.0 - s.y * k, g.z, 1.0);
+}
+
+float4 vs_sun_shadow(SceneIn i, uint id : OBJECT) : SV_Position {
+    return sun_grid_position(instance_of(id), i.pos);
+}
+
+// A cutout caster in the shadow passes (render/raster/depth.rs's
+// CutCorners): where its image lies at each corner, as textured_out has it,
+// for ps_shadow_cut's alpha test at the image's full size.
+struct ShadowCutOut {
+    float4 pos : SV_Position;
+    float3 local : LOCAL;                  // object-frame position times its size, or the UV
+    float3 local_normal : LOCALNORMAL;
+    nointerpolation float4 image : IMAGE;  // tile U, V, layer, group
+    nointerpolation uint object : OBJECT;
+    nointerpolation float2 look : LOOK;    // the pattern, and 1 if UVs place the image
+};
+
+ShadowCutOut shadow_cut_out(SceneIn i, Instance o, float4 pos) {
+    ShadowCutOut s;
+    float3 size = float3(length(float3(o.model0.x, o.model1.x, o.model2.x)),
+        length(float3(o.model0.y, o.model1.y, o.model2.y)), length(float3(o.model0.z, o.model1.z, o.model2.z)));
+    s.pos = pos;
+    s.local = o.pick.w > 0.5 ? float3(i.uv, 0.0) : i.pos * size;
+    s.local_normal = i.normal * float3(size.y * size.z, size.x * size.z, size.x * size.y);
+    s.image = o.checker;
+    s.object = (uint)o.normal0.w;
+    s.look = float2(o.albedo.w, o.pick.w);
+    return s;
+}
+
+ShadowCutOut vs_shadow_cut(SceneIn i, uint id : OBJECT) {
+    Instance o = instance_of(id);
+    return shadow_cut_out(i, o, to_d3d_clip(mul(light_vp, place(o, i.pos))));
+}
+
+ShadowCutOut vs_sun_shadow_cut(SceneIn i, uint id : OBJECT) {
+    Instance o = instance_of(id);
+    return shadow_cut_out(i, o, sun_grid_position(o, i.pos));
+}
+
+void ps_shadow_cut(ShadowCutOut s) {
+    Material m = (Material)0;
+    m.checker_tile = s.look.x;
+    m.tile = s.image.xy;
+    m.layer = s.image.z;
+    m.group = (int)s.image.w;
+    m.uv = s.look.y > 0.5;
+    m.cutout = materials[s.object * 6 + 3].w;
+    cut_away(m, s.local, s.local_normal, 0.0, 0.0);
 }
 
 Material material_of(SceneOut i) {
@@ -1195,6 +1290,7 @@ Material material_of(SceneOut i) {
     m.layer = 0.0;
     m.group = 0;
     m.uv = false;
+    m.cutout = r3.w;
     return m;
 }
 
@@ -1250,6 +1346,30 @@ float4 ps_textured(TexturedOut t) : SV_Target {
     return float4(shade(t.s.world, t.s.normal, material_of(t.s), s, mask_at(t.s.clip)) * pre_exposure, 1.0);
 }
 
+// A cutout's alpha test (surface.rs's keeps), first thing: its steps as
+// textured_surface takes them, so its alpha is read at its color's level.
+void cut_textured(TexturedOut t) {
+    float3 dx = ddx_fine(t.local), dy = ddy_fine(t.local);
+    Material m = material_of(t.s);
+    m.tile = t.image.xy;
+    m.layer = t.image.z;
+    m.group = (int)t.image.w;
+    m.uv = t.uv > 0.5;
+    cut_away(m, m.uv ? float3(t.local.xy, 0.0) : t.local, t.local_normal, dx, dy);
+}
+
+// Cutouts draw in groups of their own (instances.rs), after the rest:
+// their test costs only them the card's early depth test.
+float4 ps_textured_cut(TexturedOut t) : SV_Target {
+    cut_textured(t);
+    return ps_textured(t);
+}
+
+// The depth prepass and occlusion's early depth for a cutout (with vs_textured).
+void ps_cut(TexturedOut t) {
+    cut_textured(t);
+}
+
 // ---- translucent.rs: see-through objects, one draw per object and side,
 // blended over the light (SRC_ALPHA, INV_SRC_ALPHA); and shadow casters with
 // a lighter shadow, which write only the cells of the 3x3 pattern they cover.
@@ -1270,6 +1390,7 @@ float4 ps_lit_see(SceneOut i, bool front : SV_IsFrontFace) : SV_Target {
 }
 
 float4 ps_textured_see(TexturedOut t, bool front : SV_IsFrontFace) : SV_Target {
+    cut_textured(t);
     Surf s = textured_surface(t, !front);
     float3 n = front ? t.s.normal : -t.s.normal;
     return float4(shade(t.s.world, n, material_of(t.s), s, -1.0) * pre_exposure, draw_opacity);
@@ -1309,6 +1430,12 @@ float4 ps_debug(SceneOut i) : SV_Target {
         c = screen_ao.Load(int3(i.clip.xy, 0)); // ao, contact: the picture gpu/ao.rs drew for the view
     }
     return float4(saturate(c), 1.0);
+}
+
+// A debug view of a cutout (with vs_textured): the same colors where it is there.
+float4 ps_debug_cut(TexturedOut t) : SV_Target {
+    cut_textured(t);
+    return ps_debug(t.s);
 }
 
 // One triangle that covers the screen, at the far plane.
@@ -2418,6 +2545,7 @@ Outputs ps_lit_gbuffer(SceneMotionOut i) {
 }
 
 Outputs ps_textured_gbuffer(TexturedMotionOut i) {
+    cut_textured(i.t);
     Surf s = with_ao(textured_surface(i.t, false), i.t.s.clip);
     float3 light = shade(i.t.s.world, i.t.s.normal, material_of(i.t.s), s, mask_at(i.t.s.clip));
     return outputs_of(light, s, i.t.s.clip, i.before);

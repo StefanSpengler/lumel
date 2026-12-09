@@ -97,6 +97,7 @@
 //!   layouts, fixed states, buffers
 //! - `cull.rs`: Frustum (sphere against view-volume planes), object_radius
 //! - `culling.rs`: culling on the card for big worlds: groups, `cs_cull_*` passes, indirect draw arguments
+//! - `cutout.rs`: alpha cutout: the shaders each pass draws cutout groups with, depth draws that switch to them
 //! - `occlusion.rs`: occlusion culling on top of it: the early list, the depth pyramid, two phases
 //! - `instances_card.rs`: a frame culled on the card: the single draws the CPU still lists
 //! - `instances.rs`: per frame: cull, group by mesh, upload every instance in one map
@@ -166,6 +167,7 @@ pub(crate) mod bloom;
 pub(crate) mod constants;
 pub(crate) mod cull;
 pub(crate) mod culling;
+mod cutout;
 mod foundations;
 pub(crate) mod gbuffer;
 pub(crate) mod instances;
@@ -641,17 +643,21 @@ impl GpuRenderer {
         ctx.ps_shader_views(textures::DATA_SLOT, &self.textures.data_views());
         ctx.ps_constant_buffers(1, &[&self.textures.sizes]);
         ctx.ps_samplers(0, &[&self.textures.sampler]);
-        // Textured groups switch to the textured shaders and back (debug views draw all alike).
-        let mut textured = false;
+        // Textured and cutout groups switch to their shaders and back (debug
+        // views draw all alike, but cutouts through their alpha test).
+        let mut kind = (false, false);
         if outputs {
             self.draw_with_outputs();
         }
         for b in self.instances.scene.iter().filter(|_| !outputs) {
-            if view == View::Lit && b.textured != textured {
-                textured = b.textured;
-                let (vs, ps) = match textured {
-                    true => (&self.pipe.vs_textured, &self.pipe.ps_textured),
-                    false => (&self.pipe.vs_scene, &self.pipe.ps_lit),
+            let wants = (b.textured && view == View::Lit, b.cutout);
+            if wants != kind {
+                kind = wants;
+                let (pipe, lit) = (&self.pipe, view == View::Lit);
+                let (vs, ps) = match kind {
+                    (_, true) => (&pipe.vs_textured, if lit { &pipe.cut.ps_lit } else { &pipe.cut.ps_debug }),
+                    (true, false) => (&pipe.vs_textured, &pipe.ps_textured),
+                    (false, false) => (&pipe.vs_scene, if lit { &pipe.ps_lit } else { &pipe.ps_debug }),
                 };
                 self.ctx.vs_shader(vs);
                 self.ctx.ps_shader(Some(ps));
@@ -862,12 +868,13 @@ impl GpuRenderer {
         ctx.depth_state(&self.pipe.depth_write);
         ctx.vs_shader(&self.pipe.vs_shadow);
         ctx.ps_shader(None);
+        let cut = (&self.pipe.cut.vs_shadow, &self.pipe.cut.ps_shadow);
         for t in stale {
             let constants = FrameConstants { light_vp: constants::flat(&tiles[t].light_vp), ..Default::default() };
             ctx.write_buffer(&self.pipe.frame, bytes_of(&constants))?;
             ctx.render_targets(&[], Some(spots.slice(t)));
             ctx.clear_depth(spots.slice(t), 1.0);
-            self.instances.spot.iter().for_each(|b| self.draw_batch(b));
+            self.draw_depth(&self.instances.spot, &self.pipe.vs_shadow, cut);
             self.draw_cells(&self.instances.spot_cells)?;
         }
         Ok(true)

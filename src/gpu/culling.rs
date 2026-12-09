@@ -5,7 +5,7 @@
 //! (`cs_cull_mark`: `cull.rs`'s `Frustum::touches`, `render::casters`'
 //! `Zones::casts`, on the sphere each object's row carries, `objects.rs`)
 //! and packs each pass's survivors by a prefix sum, in the CPU's group order
-//! (mesh by first use, plain then textured, scene order within: the same
+//! (mesh by first use, plain then textured, every mesh's cutouts last, scene order within: the same
 //! winner on equal depths), so each group is one `DrawIndexedInstancedIndirect`
 //! whose numbers the card wrote (`cs_cull_args`). The CPU only lists the
 //! groups again when an object's mesh, layers or look changes ([`Culling::group`]).
@@ -18,7 +18,7 @@
 //! Occlusion (`occlusion.rs`) adds a pass, the early list, and runs the
 //! passes a second time for the scene alone ([`Culling::occlusion`]).
 
-use super::instances::MeshInfo;
+use super::instances::{group, group_order, MeshInfo, CUTOUT, KINDS, PLAIN};
 use super::objects::Objects;
 use super::occlusion::{Occlusion, Stage};
 use crate::render::cascades::{Zones, MAX_CASCADES};
@@ -61,11 +61,12 @@ pub struct CullConstants {
     occl_size: [u32; 4],
 }
 
-/// One group: a mesh, plain or textured.
+/// One group: a mesh, plain, textured or a cutout (`instances::kind_of`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Group {
     pub mesh: usize,
     pub textured: bool,
+    pub cutout: bool,
     /// How many objects are in it (in view or not); empty groups aren't drawn.
     pub size: u32,
 }
@@ -128,22 +129,20 @@ impl Culling {
                 order.push(m);
             }
         }
-        // Each group's place in the list, by (mesh, textured).
-        let mut slot = vec![usize::MAX; meshes.count() * 2];
+        // Each group's place in the list, by (mesh, kind), in the CPU's group order.
+        let mut slot = vec![usize::MAX; meshes.count() * KINDS];
         self.groups.clear();
-        for &m in &order {
-            for textured in [false, true] {
-                slot[m * 2 + textured as usize] = self.groups.len();
-                self.groups.push(Group { mesh: m, textured, size: 0 });
-            }
+        for (m, kind) in group_order(&order) {
+            slot[group(m, kind)] = self.groups.len();
+            self.groups.push(Group { mesh: m, textured: kind != PLAIN, cutout: kind == CUTOUT, size: 0 });
         }
         self.singles.clear();
         for (i, o) in scene.objects.iter().enumerate() {
             if meshes.shape(o.mesh.index()).is_none() {
                 continue;
             }
-            if let Some((m, textured)) = objects.plain(i) {
-                self.groups[slot[m * 2 + textured as usize]].size += 1;
+            if let Some((m, kind)) = objects.plain(i) {
+                self.groups[slot[group(m, kind)]].size += 1;
             }
             if objects.alone(i) {
                 self.singles.push(i as u32);
@@ -162,8 +161,8 @@ impl Culling {
         self.sorted.clear();
         self.sorted.resize(next as usize, 0);
         for (i, o) in scene.objects.iter().enumerate() {
-            if let (Some(_), Some((m, textured))) = (meshes.shape(o.mesh.index()), objects.plain(i)) {
-                let g = slot[m * 2 + textured as usize];
+            if let (Some(_), Some((m, kind))) = (meshes.shape(o.mesh.index()), objects.plain(i)) {
+                let g = slot[group(m, kind)];
                 self.sorted[cursor[g] as usize] = i as u32;
                 cursor[g] += 1;
             }

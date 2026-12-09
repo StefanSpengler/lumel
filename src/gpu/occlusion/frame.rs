@@ -5,7 +5,6 @@
 
 use super::{read, Pane, Stage, MAX_PANES, PROBE, RING};
 use crate::gpu::culling::{self, Against};
-use crate::gpu::instances::Batch;
 use crate::gpu::GpuRenderer;
 
 impl GpuRenderer {
@@ -71,11 +70,12 @@ impl GpuRenderer {
         ctx.viewport_at(x, y, w, h);
         ctx.rasterizer_state(&self.pipe.cull_back);
         ctx.depth_state(&self.pipe.depth_write);
-        ctx.vs_shader(culling.occlusion.vs_depth.as_ref().expect("made by occlusion_plan"));
+        let vs = culling.occlusion.vs_depth.as_ref().expect("made by occlusion_plan");
+        ctx.vs_shader(vs);
         ctx.ps_shader(None);
-        for b in &self.instances.scene {
-            self.draw_batch(&Batch { indirect: b.indirect.map(|o| o + shift), ..*b });
-        }
+        // Cutouts through their alpha test: their holes must not hide what is behind them.
+        let cut = (&self.pipe.vs_textured, &self.pipe.cut.ps_depth);
+        self.draw_depth_shifted(&self.instances.scene, shift, vs, cut);
         ctx.render_targets(&[], None);
         culling.occlusion.build(ctx, &self.scene_targets.depth_texture)?;
         self.occlusion_late(pane, against)

@@ -2,7 +2,8 @@
 //! up in the scene pass and in each sun zone's shadow pass
 //! (`cascades::Zones::casts`, the CPU's own test and sphere); those are grouped by mesh
 //! (one instanced draw per mesh and pass; in the scene pass a mesh shown
-//! both plain and with images is two, as those take other shaders) and
+//! plain, with images and as a cutout is three, as those take other
+//! shaders; the cutouts' groups come after all the rest, [`group_order`]) and
 //! their numbers go into one instance stream, written with one map per
 //! frame: each object's row (placement and material) stays on the card
 //! (`objects.rs`) and the vertex shaders read it by that number.
@@ -43,6 +44,9 @@ pub struct Batch {
     /// They show images (or the missing checker): the scene pass draws them
     /// with the textured shaders. Always false in the shadow pass.
     pub textured: bool,
+    /// Cutouts (`Material::cutout`; textured too): every pass draws them
+    /// with its alpha-testing shaders, the shadow passes included.
+    pub cutout: bool,
     /// Culled on the card (`culling.rs`): its draw arguments' byte offset,
     /// its instances in the card's lists (`start` and `count` unused).
     pub indirect: Option<u32>,
@@ -67,10 +71,42 @@ pub struct CellsDraw {
     pub cells: u8,
 }
 
-/// Which group an object is drawn in: two per mesh, plain then textured.
-/// The shadow pass doesn't tell them apart.
-fn group(mesh: usize, textured: bool) -> usize {
-    mesh * 2 + textured as usize
+/// Group kinds: three per mesh. The shadow passes tell only cutouts apart.
+pub const PLAIN: usize = 0;
+pub const TEXTURED: usize = 1;
+pub const CUTOUT: usize = 2;
+/// Groups per mesh.
+pub const KINDS: usize = 3;
+
+/// Which group an object is drawn in: [`KINDS`] per mesh.
+pub fn group(mesh: usize, kind: usize) -> usize {
+    mesh * KINDS + kind
+}
+
+/// The kind of group a material draws in: a cutout, one with images, or plain.
+pub fn kind_of(material: &crate::scene::Material) -> usize {
+    match (material.cutout().is_some(), material.is_textured()) {
+        (true, _) => CUTOUT,
+        (false, true) => TEXTURED,
+        (false, false) => PLAIN,
+    }
+}
+
+/// The kind of group a material casts its shadow in: a cutout or plain.
+pub fn shadow_kind(material: &crate::scene::Material) -> usize {
+    if material.cutout().is_some() {
+        CUTOUT
+    } else {
+        PLAIN
+    }
+}
+
+/// The groups in drawing order, as (mesh, kind), for meshes in `order`:
+/// each mesh's plain and textured, then every mesh's cutouts, so the
+/// alpha-tested draws (which cost the card its early depth test) come after
+/// everything that covers. `Scene::draw_order` is the same order.
+pub fn group_order(order: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    order.iter().flat_map(|&m| [(m, PLAIN), (m, TEXTURED)]).chain(order.iter().map(|&m| (m, CUTOUT)))
 }
 
 /// What culling and grouping need to know of a mesh on whichever card holds it.
@@ -153,8 +189,8 @@ impl Picked {
         self.objects.clear();
         self.objects.reserve(objects);
         self.per_group.clear();
-        self.per_group.resize(meshes * 2, 0);
-        self.cursor.resize(meshes * 2, 0);
+        self.per_group.resize(meshes * KINDS, 0);
+        self.cursor.resize(meshes * KINDS, 0);
     }
 
     fn add(&mut self, object: usize, group: usize) {
@@ -251,15 +287,14 @@ impl Instances {
         let passes = [(&mut self.scene_picked, &mut self.scene), (&mut self.spot_picked, &mut self.spot)];
         for (picked, batches) in passes.into_iter().chain(self.shadow_picked.iter_mut().zip(&mut self.shadow)) {
             batches.clear();
-            for &mesh in &self.order {
-                for textured in [false, true] {
-                    let g = group(mesh, textured);
-                    let count = picked.per_group[g];
-                    picked.cursor[g] = next;
-                    if count > 0 {
-                        batches.push(Batch { mesh, start: next, count, textured, indirect: None });
-                        next += count;
-                    }
+            for (mesh, kind) in group_order(&self.order) {
+                let g = group(mesh, kind);
+                let count = picked.per_group[g];
+                picked.cursor[g] = next;
+                if count > 0 {
+                    let (textured, cutout) = (kind != PLAIN, kind == CUTOUT);
+                    batches.push(Batch { mesh, start: next, count, textured, cutout, indirect: None });
+                    next += count;
                 }
             }
         }
@@ -311,8 +346,11 @@ impl Instances {
         for (picked, pass_tells_apart) in passes.into_iter().chain(zones) {
             for &i in &picked.objects {
                 let object = &scene.objects[i as usize];
-                let next =
-                    &mut picked.cursor[group(object.mesh.index(), pass_tells_apart && object.material.is_textured())];
+                let kind = match pass_tells_apart {
+                    true => kind_of(&object.material),
+                    false => shadow_kind(&object.material),
+                };
+                let next = &mut picked.cursor[group(object.mesh.index(), kind)];
                 if pass_tells_apart {
                     self.scene_objects[*next as usize] = i;
                 }
@@ -344,7 +382,7 @@ impl Instances {
         self.see.clear();
         self.shadow_cells.iter_mut().for_each(Vec::clear);
         self.spot_cells.clear();
-        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, indirect: None };
+        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, cutout: false, indirect: None };
         for (i, object) in scene.objects.iter().enumerate() {
             let m = object.mesh.index();
             let Some(mesh) = meshes.shape(m) else { continue };
@@ -360,9 +398,10 @@ impl Instances {
                 && object.layers & views.hide == 0
                 && (!views.cull || views.camera.touches(position, radius))
             {
-                self.scene_picked.add(i, group(m, object.material.is_textured()));
+                self.scene_picked.add(i, group(m, kind_of(&object.material)));
             }
             let cells = object.shadow_cells();
+            let shadow_group = group(m, shadow_kind(&object.material));
             let (object_index, batch) = (i as u32, single(m));
             let any_zone = views.redraw.iter().any(|&r| r);
             if let Some(zones) = views.sun.filter(|_| cells > 0 && any_zone) {
@@ -375,7 +414,7 @@ impl Instances {
                 };
                 for z in (0..zones.count).filter(|&z| views.redraw[z] && keep(z)) {
                     match cells {
-                        SHADOW_CELLS => self.shadow_picked[z].add(i, group(m, false)),
+                        SHADOW_CELLS => self.shadow_picked[z].add(i, shadow_group),
                         _ => self.shadow_cells[z].push(CellsDraw { object: object_index, batch, cells }),
                     }
                 }
@@ -383,7 +422,7 @@ impl Instances {
             let near_spot = |&(at, range): &(Vec3, f32)| (position - at).length() <= radius + range;
             if cells > 0 && !views.spots.is_empty() && (!views.cull || views.spots.iter().any(near_spot)) {
                 match cells {
-                    SHADOW_CELLS => self.spot_picked.add(i, group(m, false)),
+                    SHADOW_CELLS => self.spot_picked.add(i, shadow_group),
                     _ => self.spot_cells.push(CellsDraw { object: object_index, batch, cells }),
                 }
             }

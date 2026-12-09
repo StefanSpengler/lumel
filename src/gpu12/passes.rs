@@ -59,8 +59,7 @@ impl D3d12Renderer {
         list.clear_depth(depth, 1.0);
         list.viewport(x, y, w, h);
         self.flush()?;
-        self.pso(Pso::Prepass)?;
-        self.draw_scene(instances);
+        self.draw_depth(super::cutout::DepthList::Scene, (Pso::Prepass, Pso::PrepassCut), instances)?;
         if !mask {
             return Ok(());
         }

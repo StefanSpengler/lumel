@@ -5,6 +5,7 @@
 //! (`Sun` b5, `Spots` b2, `SunGrid` b6, and the frame's with each slice's
 //! matrix) go through the upload ring, so nothing is rewritten in place.
 
+use super::cutout::DepthList;
 use super::descriptors::Descriptors;
 use super::frame::{PaneInstances, DRAW_B, FRAME_B, GRID_B};
 use super::frames::Frames;
@@ -120,11 +121,7 @@ impl D3d12Renderer {
             list.clear_depth(slices[i], 1.0);
             list.viewport(0, 0, c.size as u32, c.size as u32);
             self.flush()?;
-            self.pso(Pso::SunZone)?;
-            for k in 0..self.instances.shadow[i].len() {
-                let b = self.instances.shadow[i][k];
-                self.draw_batch(instances, &b);
-            }
+            self.draw_depth(DepthList::Zone(i), (Pso::SunZone, Pso::SunZoneCut), instances)?;
             self.draw_cells(Pso::SunCells, Some(i), instances)?;
         }
         Ok(())
@@ -181,11 +178,7 @@ impl D3d12Renderer {
             list.clear_depth(slices[t], 1.0);
             list.viewport(0, 0, size, size);
             self.flush()?;
-            self.pso(Pso::SpotTile)?;
-            for k in 0..self.instances.spot.len() {
-                let b = self.instances.spot[k];
-                self.draw_batch(instances, &b);
-            }
+            self.draw_depth(DepthList::Spots, (Pso::SpotTile, Pso::SpotTileCut), instances)?;
             self.draw_cells(Pso::SpotCells, None, instances)?;
         }
         Ok(())

@@ -84,9 +84,18 @@ pub enum Pso {
     ContactView,
     /// A debug view after the prepass (the `ao` and `contact` views).
     DebugEqual,
+    /// Cutouts (`gpu/cutout.rs`): the same passes through their alpha test.
+    SunZoneCut,
+    SpotTileCut,
+    PrepassCut,
+    TexturedCut,
+    TexturedCutEqual,
+    DebugCut,
+    /// The same after the prepass (the `ao` and `contact` views).
+    DebugCutEqual,
 }
 
-pub const PSO_COUNT: usize = 25;
+pub const PSO_COUNT: usize = 32;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Depth {
@@ -173,6 +182,23 @@ fn fixed(p: Pso) -> Fixed {
             f("vs_full", Some("ps_contact"), Layout::None, NONE, Depth::Off, Blend::None, Some(MASK_FORMAT))
         }
         Pso::DebugEqual => f("vs_scene", Some("ps_debug"), Layout::Scene, BACK, Depth::Equal, Blend::None, color),
+        Pso::SunZoneCut => {
+            f("vs_sun_shadow_cut", Some("ps_shadow_cut"), Layout::Scene, NONE, Depth::Write, Blend::None, None)
+        }
+        Pso::SpotTileCut => {
+            f("vs_shadow_cut", Some("ps_shadow_cut"), Layout::Scene, NONE, Depth::Write, Blend::None, None)
+        }
+        Pso::PrepassCut => f("vs_textured", Some("ps_cut"), Layout::Scene, BACK, Depth::Write, Blend::None, None),
+        Pso::TexturedCut => {
+            f("vs_textured", Some("ps_textured_cut"), Layout::Scene, BACK, Depth::Write, Blend::None, light)
+        }
+        Pso::TexturedCutEqual => {
+            f("vs_textured", Some("ps_textured_cut"), Layout::Scene, BACK, Depth::Equal, Blend::None, light)
+        }
+        Pso::DebugCut => f("vs_textured", Some("ps_debug_cut"), Layout::Scene, BACK, Depth::Write, Blend::None, color),
+        Pso::DebugCutEqual => {
+            f("vs_textured", Some("ps_debug_cut"), Layout::Scene, BACK, Depth::Equal, Blend::None, color)
+        }
     }
 }
 

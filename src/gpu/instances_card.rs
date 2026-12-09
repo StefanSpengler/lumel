@@ -33,7 +33,7 @@ impl Instances {
         self.see.clear();
         self.shadow_cells.iter_mut().for_each(Vec::clear);
         self.spot_cells.clear();
-        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, indirect: None };
+        let single = |mesh: usize| Batch { mesh, start: 0, count: 1, textured: false, cutout: false, indirect: None };
         // Casters drawn alone (see-through or with a lighter shadow), in each zone they reach.
         if let Some(zones) = views.sun {
             for &i in &self.culling.singles {
@@ -67,6 +67,7 @@ impl Instances {
             start: 0,
             count: 0,
             textured: group.textured,
+            cutout: group.cutout,
             indirect: Some(culling.args_offset(0, g)),
         }));
         for z in 0..MAX_CASCADES {
@@ -77,6 +78,7 @@ impl Instances {
                     start: 0,
                     count: 0,
                     textured: false,
+                    cutout: group.cutout,
                     indirect: Some(culling.args_offset(1 + z, g)),
                 };
                 self.shadow[z].extend(drawn().map(batch));

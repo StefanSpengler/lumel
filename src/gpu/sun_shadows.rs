@@ -165,7 +165,8 @@ impl super::GpuRenderer {
             sun.write_grid(ctx, c)?;
             ctx.render_targets(&[], Some(sun.slice(i)));
             ctx.clear_depth(sun.slice(i), 1.0);
-            self.instances.shadow[i].iter().for_each(|b| self.draw_batch(b));
+            let cut = (&self.pipe.cut.vs_sun_shadow, &self.pipe.cut.ps_shadow);
+            self.draw_depth(&self.instances.shadow[i], &self.pipe.vs_sun_shadow, cut);
             self.draw_cells(&self.instances.shadow_cells[i])?;
         }
         ctx.write_buffer(&self.pipe.frame, bytes_of(frame))

@@ -114,7 +114,7 @@ impl GpuRenderer {
         ctx.depth_state(&self.pipe.depth_write);
         ctx.vs_shader(&pipe.vs_depth);
         ctx.ps_shader(None);
-        self.instances.scene.iter().for_each(|b| self.draw_batch(b));
+        self.draw_depth(&self.instances.scene, &pipe.vs_depth, (&self.pipe.vs_textured, &self.pipe.cut.ps_depth));
         let Some(target) = self.found.mask.as_ref().filter(|_| mask) else { return Ok(()) };
         // The sun's share of each pixel that shows: the zones (t0, b5) are bound by the caller.
         ctx.render_targets(&[&target.target], Some(depth));

@@ -62,7 +62,8 @@ struct Look {
     layers: u16,
     cells: u8,
     see_through: bool,
-    textured: bool,
+    /// Its group kind (`instances::kind_of`): plain, textured or cutout.
+    kind: usize,
 }
 
 impl Look {
@@ -81,8 +82,8 @@ impl Look {
     /// What decides its place in the card's groups (`culling.rs`): its
     /// mesh, images, whether it is in the groups and whether its shadow is
     /// drawn alone. A new color or pattern changes its row, not the groups.
-    pub fn group(&self) -> (usize, bool, bool, bool) {
-        (self.mesh.0, self.textured, self.plain(), self.alone())
+    pub fn group(&self) -> (usize, usize, bool, bool) {
+        (self.mesh.0, self.kind, self.plain(), self.alone())
     }
 }
 
@@ -155,11 +156,11 @@ impl Objects {
         self.store.as_ref().map(|s| &s.view)
     }
 
-    /// Object `i`'s mesh and whether it shows images, if it is drawn in the
-    /// groups the card culls (see [`Look::plain`]).
-    pub fn plain(&self, i: usize) -> Option<(usize, bool)> {
+    /// Object `i`'s mesh and group kind (`instances::kind_of`), if it is
+    /// drawn in the groups the card culls (see [`Look::plain`]).
+    pub fn plain(&self, i: usize) -> Option<(usize, usize)> {
         let look = self.placed.get(i)?.look?;
-        look.plain().then_some((look.mesh.0, look.textured))
+        look.plain().then_some((look.mesh.0, look.kind))
     }
 
     /// Whether object `i` casts a shadow drawn alone (see [`Look::alone`]).
@@ -220,7 +221,7 @@ impl Objects {
                 layers: object.layers,
                 cells: object.shadow_cells(),
                 see_through: object.translucent(),
-                textured: object.material.is_textured(),
+                kind: super::instances::kind_of(&object.material),
             };
             let placed = &mut self.placed[i];
             // A spinner turned on the card (`spin.rs`) that kept its look and

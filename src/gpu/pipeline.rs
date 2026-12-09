@@ -14,7 +14,13 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 51] = [
+pub const SHADERS: [(&str, &[u8]); 57] = [
+    ("ps_textured_cut", shader!("ps_textured_cut")),
+    ("ps_cut", shader!("ps_cut")),
+    ("ps_debug_cut", shader!("ps_debug_cut")),
+    ("vs_shadow_cut", shader!("vs_shadow_cut")),
+    ("vs_sun_shadow_cut", shader!("vs_sun_shadow_cut")),
+    ("ps_shadow_cut", shader!("ps_shadow_cut")),
     ("vs_scene", shader!("vs_scene")),
     ("vs_textured", shader!("vs_textured")),
     ("ps_textured", shader!("ps_textured")),
@@ -115,6 +121,8 @@ pub struct Pipeline {
     pub ui: UiPipeline,
     /// See-through objects and lighter shadows (`render::translucent`).
     pub see: SeePipeline,
+    /// Cutouts' alpha-testing shaders (`gpu/cutout.rs`).
+    pub cut: super::cutout::CutPipeline,
 }
 
 /// What the see-through pass and the lighter shadows bind.
@@ -242,6 +250,7 @@ impl Pipeline {
             frame: constant_buffer(device, frame_bytes)?,
             ui: UiPipeline::new(device, code)?,
             see: SeePipeline::new(device, code)?,
+            cut: super::cutout::CutPipeline::new(device)?,
         })
     }
 }
