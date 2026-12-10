@@ -1,0 +1,72 @@
+# Motion blur: a camera with a 180 degree shutter (half a frame) in a yard of
+# fast spinners and the walking figure of anim.scene. Between 1 s and 1.6 s
+# the camera swings 50 degrees to the right and back, so the whole picture
+# smears, sharpest on what the camera follows. Still frames (before 1 s,
+# after 2.6 s) are exactly the unblurred picture. `blur-source objects`
+# keeps only what moves in the world, `blur-source camera` only the swing;
+# `shutter-angle 0` is off and costs nothing.
+# Try: lumel shot out.png --scene scenes/motion-blur.scene --time 1.3
+lumel scene 1
+start 0 1.4 7 look 0 1.1 0
+sun-angle 215 38
+
+camera eye
+  mode fixed
+  at 0 1.4 7
+  look 0 1.1 0
+  fov 55
+  anti-aliasing taa
+  shutter-angle 180
+  blur-samples 15
+  blur-source both
+
+track sweep
+  camera eye
+  playing
+  key 0 rotate 0 0 0
+  key 1 rotate 0 0 0
+  key 1.3 rotate -50 0 0 in-out
+  key 1.6 rotate 0 0 0 in-out
+
+object orange cube
+  shape box
+  at -3.2 1.5 0
+  size 1.4
+  color 0.85 0.28 0.05
+  roughness 0.45
+  spin 0.5 3 0
+
+object gold ring
+  shape ring
+  at 3.2 1.5 0
+  color 1 0.77 0.34
+  metallic 1
+  roughness 0.3
+  spin 2.5 0.4 0
+
+object red sphere
+  shape ball
+  at 0 1.1 -2.5
+  size 1.2
+  color 0.62 0.03 0.05
+  roughness 0.3
+
+object walker
+  shape model models/figure.gltf
+  at -0.7 0 1.5
+  turn 0 25 0
+  script scripts/walker.script
+  clip walk
+  clip wave weight 0
+
+object rod
+  shape box
+  size 0.035 0.7 0.035
+  color 0.75 0.62 0.3
+  metallic 1
+  roughness 0.35
+  solid off
+
+object floor
+  shape grid 8 16
+  checker 0.42 0.44 0.46 0.36 0.38 0.4 0.5
