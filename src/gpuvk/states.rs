@@ -32,8 +32,9 @@ pub fn access_of(usage: Use, depth: bool) -> (u64, u64, u32) {
     let shaders = STAGE2_VERTEX_SHADER | STAGE2_FRAGMENT_SHADER | STAGE2_COMPUTE_SHADER;
     let tests = STAGE2_EARLY_FRAGMENT_TESTS | STAGE2_LATE_FRAGMENT_TESTS;
     match usage {
-        Use::ShaderRead if depth => (shaders, ACCESS2_SHADER_READ, LAYOUT_DEPTH_READ_ONLY),
-        Use::ShaderRead => (shaders, ACCESS2_SHADER_READ, LAYOUT_SHADER_READ_ONLY),
+        // A pixel-only read keeps every stage here: reads in a row get no barrier between them.
+        Use::ShaderRead | Use::PixelRead if depth => (shaders, ACCESS2_SHADER_READ, LAYOUT_DEPTH_READ_ONLY),
+        Use::ShaderRead | Use::PixelRead => (shaders, ACCESS2_SHADER_READ, LAYOUT_SHADER_READ_ONLY),
         Use::ColorTarget => (
             STAGE2_COLOR_ATTACHMENT_OUTPUT,
             ACCESS2_COLOR_ATTACHMENT_READ | ACCESS2_COLOR_ATTACHMENT_WRITE,

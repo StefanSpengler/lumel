@@ -14,11 +14,15 @@
 pub enum Use {
     /// Read by shaders (any stage): textures, typed buffers.
     ShaderRead,
+    /// Read only by pixel shaders: a target a later pass samples. Saying so
+    /// lets the card keep it compressed (a read by any stage may unpack it).
+    PixelRead,
     /// Drawn into as a color target.
     ColorTarget,
     /// Depth tested and written.
     DepthWrite,
-    /// Depth tested without writing, and may be sampled at the same time.
+    /// Depth tested without writing, and may be sampled by pixel shaders at the
+    /// same time (compute reads it as [`Use::ShaderRead`]).
     DepthRead,
     /// Read and written by compute shaders, in any order between dispatches.
     Storage,
@@ -78,35 +82,35 @@ pub mod passes {
     /// The fog's light volume: reads the sun's zones and the spot tiles (its own buffers keep their states).
     pub const FOG: &[(Target, Use)] = &[(SunMaps, ShaderRead), (SpotMaps, ShaderRead)];
     pub const SHADOW_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (SunMaps, ShaderRead), (Mask, ColorTarget)];
-    /// The ray traced sun shadow: reads the prepass's depth, writes the mask.
-    pub const RAY_MASK: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, Storage)];
+    /// The ray traced sun shadow: reads the prepass's depth (compute), writes the mask.
+    pub const RAY_MASK: &[(Target, Use)] = &[(Depth, ShaderRead), (Mask, Storage)];
     /// Ambient occlusion and contact shadows from the prepass's depth (`gpu::ao`): the raw
     /// occlusion, its blur, contact multiplied into the mask, or into the views' picture.
     pub const SCREEN_AO: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ColorTarget)];
-    pub const SCREEN_BLUR: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ShaderRead), (Ao, ColorTarget)];
+    pub const SCREEN_BLUR: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, PixelRead), (Ao, ColorTarget)];
     /// Which surfaces cast shadows, into the raw occlusion's picture (contact shadows skip the rest).
     pub const SCREEN_CASTERS: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ColorTarget)];
     pub const SCREEN_CONTACT: &[(Target, Use)] = &[(Depth, DepthRead), (Mask, ColorTarget)];
     pub const SCREEN_CONTACT_VIEW: &[(Target, Use)] = &[(Depth, DepthRead), (Ao, ColorTarget)];
     /// The same two, reading which surfaces cast.
-    pub const SCREEN_CONTACT_CASTS: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, ShaderRead), (Mask, ColorTarget)];
+    pub const SCREEN_CONTACT_CASTS: &[(Target, Use)] = &[(Depth, DepthRead), (AoRaw, PixelRead), (Mask, ColorTarget)];
     pub const SCREEN_CONTACT_VIEW_CASTS: &[(Target, Use)] =
-        &[(Depth, DepthRead), (AoRaw, ShaderRead), (Ao, ColorTarget)];
+        &[(Depth, DepthRead), (AoRaw, PixelRead), (Ao, ColorTarget)];
     pub const LIT: &[(Target, Use)] = &[
         (Depth, DepthWrite),
         (SunMaps, ShaderRead),
         (SpotMaps, ShaderRead),
-        (Mask, ShaderRead),
-        (Ao, ShaderRead),
+        (Mask, PixelRead),
+        (Ao, PixelRead),
         (Light, ColorTarget),
     ];
     pub const DEBUG_VIEW: &[(Target, Use)] =
-        &[(Depth, DepthWrite), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Ao, ShaderRead), (Colors, ColorTarget)];
+        &[(Depth, DepthWrite), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Ao, PixelRead), (Colors, ColorTarget)];
     /// The sky, the see-through objects and the particles (which sample the depth they are tested against).
     pub const OVER_LIGHT: &[(Target, Use)] =
         &[(Depth, DepthRead), (SunMaps, ShaderRead), (SpotMaps, ShaderRead), (Light, ColorTarget)];
     pub const METER: &[(Target, Use)] = &[(Light, ShaderRead), (Meter, Storage)];
     pub const TONE: &[(Target, Use)] = &[(Light, ShaderRead), (Meter, ShaderRead), (Colors, ColorTarget)];
-    pub const POST: &[(Target, Use)] = &[(Colors, ShaderRead), (Output, ColorTarget)];
+    pub const POST: &[(Target, Use)] = &[(Colors, PixelRead), (Output, ColorTarget)];
     pub const READ_BACK: &[(Target, Use)] = &[(Output, CopySource)];
 }

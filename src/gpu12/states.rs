@@ -16,9 +16,11 @@ use crate::sys::d3d12::*;
 pub fn state_of(usage: Use) -> u32 {
     match usage {
         Use::ShaderRead => STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE,
+        // Only the stage that reads: a target also readable by other stages may be unpacked first.
+        Use::PixelRead => STATE_PIXEL_SHADER_RESOURCE,
         Use::ColorTarget => STATE_RENDER_TARGET,
         Use::DepthWrite => STATE_DEPTH_WRITE,
-        Use::DepthRead => STATE_DEPTH_READ | STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE,
+        Use::DepthRead => STATE_DEPTH_READ | STATE_PIXEL_SHADER_RESOURCE,
         Use::Storage => STATE_UNORDERED_ACCESS,
         Use::CopySource => STATE_COPY_SOURCE,
         Use::CopyTarget => STATE_COPY_DEST,

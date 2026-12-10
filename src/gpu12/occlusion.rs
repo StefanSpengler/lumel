@@ -164,7 +164,7 @@ impl D3d12Renderer {
         let (id, write, targets) = (pyramid.id, pyramid.write, *targets);
         let depth = (self.targets().depth.id, self.targets().depth.read);
         self.frames.list.render_targets(&[], None);
-        self.states.need(&self.frames.list, &[(depth.0, Use::DepthRead), (id, Use::Storage)]);
+        self.states.need(&self.frames.list, &[(depth.0, Use::ShaderRead), (id, Use::Storage)]);
         self.binds.srv(&self.descriptors, DEPTH_SLOT as usize, Some(depth.1));
         self.binds.uav(&self.descriptors, LEVELS_SLOT as usize, write);
         let t = self.binds.tables(&self.device, &mut self.descriptors, &mut self.frames)?;
