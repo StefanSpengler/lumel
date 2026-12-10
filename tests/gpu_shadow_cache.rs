@@ -92,6 +92,8 @@ fn the_cpus_cached_frames_match_the_card() {
         gpu.render(&scene, &camera, time).unwrap();
         cpu.render(&scene, &camera, time);
         let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-        assert!(d.different as f64 / (W * H) as f64 <= 0.005 && d.mean <= 0.5, "step {step}: {d:?}");
+        println!("step {step}: {} pixels differ, mean {:.3}", d.different, d.mean);
+        // Measured on the RTX 3060 Ti (2026-12-10): at worst 17 pixels, a mean of 0.025.
+        assert!(d.different <= 20 && d.mean <= 0.03, "step {step}: {d:?}");
     }
 }

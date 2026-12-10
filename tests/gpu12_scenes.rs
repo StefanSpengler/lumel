@@ -2,20 +2,29 @@
 //! reference draws it, UI and text included: each scene's `shot` (its start
 //! camera, its own UI), and each run's filmstrip (`play --film`, twelve
 //! frames of the run with its UI), and the studio editing four of them
-//! (`shot --edit`). Within `tests/gpu.rs`'s limits: at most [`MOST`] of the
-//! pixels off by more than [`TOLERANCE`] levels, a mean under [`MEAN`]. One
-//! `lumel batch` per renderer, both at once. Only on a graphics card with
-//! Direct3D 12. The studio's run files (`scenes/studio/`) save no pictures,
-//! so they are not compared.
+//! (`shot --edit`). Against the CPU: at most [`MOST`] of the pixels off by
+//! more than [`TOLERANCE`] levels, a mean under [`MEAN`]. And each drawn
+//! again at half the size (to keep the saved pictures small) against what
+//! the card drew before (`saved/mod.rs`): no pixel more than 3 levels off,
+//! the check Direct3D 11 did until it was retired. One `lumel batch` per
+//! renderer and size, all at once. Only on a graphics card with Direct3D 12.
+//! The studio's run files (`scenes/studio/`) save no pictures, so they are
+//! not compared.
 
 #![cfg(windows)]
+
+#[path = "saved/mod.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TOLERANCE: u8 = 3;
-const MOST: f64 = 0.005;
-const MEAN: f64 = 0.5;
+/// The worst against the CPU on the RTX 3060 Ti (2026-12-10), with 10% over: `showcase.scene`'s
+/// shot, 0.438% of its pixels; a mean of 0.276 (`camera-blocks.scene`'s shot). Both renderers
+/// draw the same input the same way every time, so this moves only when a picture does.
+const MOST: f64 = 0.0048;
+const MEAN: f64 = 0.30;
 const SIZE: &str = "960x540";
 
 /// Known differences from the CPU, each capped just above what it measures:
@@ -48,19 +57,24 @@ fn cases() -> Vec<(String, String, &'static str)> {
     out
 }
 
-/// Runs every case on one renderer (`--gpu`, or `--cpu`: no flag) in
-/// batches, each picture into `dir`. A batch stops at a line that fails (a
-/// run whose expect line fails still draws its film first), so the next
-/// batch starts after it.
-fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
+/// Runs every case on one renderer (`--gpu`, or `--cpu`: no flag), at half
+/// the size with `half`, in batches, each picture into `dir`. A batch stops at
+/// a line that fails (a run whose expect line fails still draws its film
+/// first), so the next batch starts after it.
+fn draw_all(cases: &[(String, String, &str)], (renderer, half): (&str, bool), dir: &Path) {
     let flag = if renderer == "--cpu" { "" } else { renderer };
+    let label = format!("{renderer}{}", if half { "-half" } else { "" });
     let lines: Vec<String> = (cases.iter().enumerate())
         .map(|(i, (_, command, _))| {
-            let out = dir.join(format!("{i}{renderer}.png"));
+            let out = dir.join(format!("{i}{label}.png"));
+            let command = match half {
+                true => command.replace(SIZE, "480x270").replace("1600x900", "800x450"),
+                false => command.clone(),
+            };
             format!("{} {flag}", command.replace("{OUT}", &format!("\"{}\"", out.display())))
         })
         .collect();
-    let list = dir.join(format!("batch{renderer}.txt"));
+    let list = dir.join(format!("batch{label}.txt"));
     let (mut from, mut said) = (0, String::new());
     while from < lines.len() {
         std::fs::write(&list, lines[from..].join("\n")).unwrap();
@@ -77,37 +91,38 @@ fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
             break;
         }
         let err = String::from_utf8_lossy(&out.stderr).to_string();
-        let at = format!("batch{renderer}.txt:");
+        let at = format!("batch{label}.txt:");
         let line: usize = (err.split(&at).nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse().ok()))
-            .unwrap_or_else(|| panic!("{renderer}: the batch failed without a line\n{err}"));
+            .unwrap_or_else(|| panic!("{label}: the batch failed without a line\n{err}"));
         said += &err;
         from += line;
     }
     for (i, (name, ..)) in cases.iter().enumerate() {
-        let made = dir.join(format!("{i}{renderer}.png")).exists();
-        assert!(made, "{name} {renderer}: no picture\n{said}");
+        let made = dir.join(format!("{i}{label}.png")).exists();
+        assert!(made, "{name} {label}: no picture\n{said}");
     }
 }
 
 #[test]
-fn every_scene_and_run_draws_on_direct3d_12_as_on_the_cpu() {
-    match lumel::gpu12::D3d12Renderer::headless(16, 16, Default::default(), false) {
-        Ok(gpu) if !gpu.software() => {}
+fn every_scene_and_run_draws_on_direct3d_12_as_on_the_cpu_and_as_before() {
+    let adapter = match lumel::gpu12::D3d12Renderer::headless(16, 16, Default::default(), false) {
+        Ok(gpu) if !gpu.software() => gpu.adapter().to_string(),
         _ => {
             eprintln!("skipped: no graphics card with Direct3D 12 here");
             return;
         }
-    }
+    };
     let dir = std::env::temp_dir().join(format!("lumel_gpu12_scenes_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cases = cases();
     assert!(cases.len() > 60, "the scenes and runs were found: {}", cases.len());
-    // Both at once: most of a run's time is its steps and waits, not the card.
+    // All at once: most of a run's time is its steps and waits, not the card.
     std::thread::scope(|s| {
-        s.spawn(|| draw_all(&cases, "--cpu", &dir));
-        draw_all(&cases, "--gpu", &dir);
+        s.spawn(|| draw_all(&cases, ("--cpu", false), &dir));
+        s.spawn(|| draw_all(&cases, ("--gpu", true), &dir));
+        draw_all(&cases, ("--gpu", false), &dir);
     });
-    let mut failed = Vec::new();
+    let (mut failed, mut changed) = (Vec::new(), Vec::new());
     for (i, (name, _, kind)) in cases.iter().enumerate() {
         let load = |r: &str| lumel::png::load(dir.join(format!("{i}{r}.png")).to_str().unwrap()).unwrap();
         let (a, b) = (load("--cpu"), load("--gpu"));
@@ -118,7 +133,10 @@ fn every_scene_and_run_draws_on_direct3d_12_as_on_the_cpu() {
         if share > most || d.mean > MEAN {
             failed.push(format!("{name} ({kind}): {} pixels, mean {:.3}, at {:?}", d.different, d.mean, d.area));
         }
+        let half = load("--gpu-half");
+        changed.extend(saved::CARD.check(&adapter, &format!("scenes-{name}-{kind}"), &half.pixels, half.width).err());
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "drawn differently on Direct3D 12:\n{}", failed.join("\n"));
+    saved::assert_none(&changed, "gpu12_scenes");
 }

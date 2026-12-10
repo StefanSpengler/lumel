@@ -91,11 +91,15 @@ fn check_frames(name: &str, scene: &Scene, camera: &Camera, software: bool, time
         cpu.render(scene, camera, time);
         gpu.render(scene, camera, time).unwrap();
         let name = if frame == 0 { name.to_string() } else { format!("{name} frame {frame}") };
-        compare_frames(&name, &cpu, &mut gpu, software);
+        // The worst view measured on the RTX 3060 Ti (156 pixels, mean 0.185) and WARP (158,
+        // 0.206), 2026-12-10, with about 10% over.
+        let most = if software { (174, 0.227) } else { (172, 0.204) };
+        compare_frames(&name, &cpu, &mut gpu, software, most);
     }
 }
 
-fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut D3d12Renderer, software: bool) {
+/// At most `most.0` pixels (of 57,600) off by more than 3 levels and a mean difference of at most `most.1`.
+fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut D3d12Renderer, software: bool, most: (usize, f64)) {
     let card = gpu.pixels().unwrap();
     // LUMEL_LIGHT_PICTURES=DIR saves both pictures of each view there, to look at.
     if let Some(dir) = std::env::var_os("LUMEL_LIGHT_PICTURES") {
@@ -105,12 +109,10 @@ fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut D3d12Renderer, software:
         }
     }
     let d = compare(cpu.pixels(), &card, W, 3);
-    let share = d.different as f64 / (W * H) as f64;
-    eprintln!("{} {name}: {:.3}% of pixels differ, mean {:.3}", gpu.adapter(), share * 100.0, d.mean);
-    // The tolerance of tests/gpu.rs, unchanged.
+    println!("{} {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
     assert!(
-        share <= 0.005 && d.mean <= 0.5,
-        "{} {name}: {} pixels differ, mean {:.3}",
+        d.different <= most.0 && d.mean <= most.1,
+        "{} {name}: {} pixels differ, mean {:.3} (at most {most:?})",
         gpu.adapter(),
         d.different,
         d.mean
@@ -151,12 +153,13 @@ fn a_still_view_lists_its_lights_again_only_when_something_changed() {
     for (k, (scene, camera)) in frames.into_iter().enumerate() {
         cpu.render(scene, &camera, TIME);
         gpu.render(scene, &camera, TIME).unwrap();
-        compare_frames(&format!("still view frame {k}"), &cpu, &mut gpu, false);
+        // Measured on the RTX 3060 Ti (2026-12-10): at worst 26 pixels, a mean of 0.089.
+        compare_frames(&format!("still view frame {k}"), &cpu, &mut gpu, false, (29, 0.098));
     }
     scene.lights.clear();
     cpu.render(&scene, &still, TIME);
     gpu.render(&scene, &still, TIME).unwrap();
-    compare_frames("still view, lights gone", &cpu, &mut gpu, false);
+    compare_frames("still view, lights gone", &cpu, &mut gpu, false, (29, 0.098));
 }
 
 #[test]

@@ -99,7 +99,14 @@ fn fog_noise_makes_the_fog_uneven_without_fog_light_and_the_cards_agree() {
         let changed = lumel::compare::compare(&p[0], &p[1], W, 3).different;
         assert!(changed > W * H / 10, "{name}: the noise changed only {changed} pixels");
         let off = lumel::compare::compare(&cpu, &p[1], W, 3);
-        assert!(off.different < W * H / 100 && off.mean < 0.5, "{name}: {} pixels off the CPU", off.different);
+        println!("{name}: {} pixels off the CPU, mean {:.3}", off.different, off.mean);
+        // Measured on the RTX 3060 Ti (2026-12-10): no pixel more than 3 levels off, a mean of 0.024.
+        assert!(
+            off.different <= 3 && off.mean <= 0.029,
+            "{name}: {} pixels off the CPU, mean {}",
+            off.different,
+            off.mean
+        );
     }
 }
 

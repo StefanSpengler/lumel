@@ -21,8 +21,8 @@ fn lens(autofocus: bool, blades: f32) -> Camera {
     c
 }
 
-/// The share of pixels off by more than 3 levels and the mean difference, on a `w` x `h` picture.
-fn difference(software: bool, camera: &Camera, (w, h): (usize, usize)) -> (f64, f64, String) {
+/// The pixels off by more than 3 levels and the mean difference, on a `w` x `h` picture.
+fn difference(software: bool, camera: &Camera, (w, h): (usize, usize)) -> (usize, f64, String) {
     let scene = World::Demo.build(None);
     let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
     let mut cpu = Renderer::with_settings(w, h, settings);
@@ -30,7 +30,7 @@ fn difference(software: bool, camera: &Camera, (w, h): (usize, usize)) -> (f64, 
     cpu.render(&scene, camera, 1.0);
     gpu.render(&scene, camera, 1.0).expect("the frame draws");
     let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), w, 3);
-    (d.different as f64 / (w * h) as f64, d.mean, format!("Direct3D 12 {}", gpu.adapter()))
+    (d.different, d.mean, format!("Direct3D 12 {}", gpu.adapter()))
 }
 
 #[test]
@@ -39,21 +39,23 @@ fn depth_of_field_matches_the_cpu_on_direct3d_12() {
         for (camera, size) in
             [(lens(false, 0.0), (320, 180)), (lens(true, 6.0), (320, 180)), (lens(false, 5.0), (321, 181))]
         {
-            let (share, mean, adapter) = difference(software, &camera, size);
-            // Against the same picture without depth of field: WARP's Direct3D 12 rasterizer
-            // draws sun casters a texel apart at some silhouettes (measured 2.4% of pixels,
-            // mean 1.17, without it; tests/gpu12.rs allows 4%). Measured with it: at most 0.04
-            // percentage points more on the card, 0.25 on WARP, and no higher mean.
+            let (different, mean, adapter) = difference(software, &camera, size);
+            // Against the same picture without depth of field: what blurring adds to the
+            // difference the two already have. Measured (2026-12-10): at most 22 pixels and 0.005
+            // of mean more on the RTX 3060 Ti, 20 and 0.002 on WARP.
             let mut sharp = camera;
             sharp.film.dof.on = false;
             let (base, base_mean, _) = difference(software, &sharp, size);
             let d = camera.film.dof;
+            let what = format!("{adapter}, {size:?} autofocus {} blades {}", d.autofocus, d.blades);
+            println!(
+                "{what}: {different} pixels differ, mean {mean:.3} (without depth of field {base}, {base_mean:.3})"
+            );
+            let more = if software { (23, 0.007) } else { (25, 0.01) };
             assert!(
-                share <= base + 0.005 && mean <= base_mean + 0.1,
-                "{adapter}, {size:?} autofocus {} blades {}: {share} differ, mean {mean} \
-                 (without depth of field {base}, {base_mean})",
-                d.autofocus,
-                d.blades
+                different <= base + more.0 && mean <= base_mean + more.1,
+                "{what}: {different} differ, mean {mean} (without depth of field {base}, {base_mean}; at most \
+                 {more:?} more)",
             );
         }
     }

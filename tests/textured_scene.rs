@@ -48,7 +48,8 @@ fn the_textured_scene_shows_its_images_and_the_missing_checker() {
         let mut gpu = lumel::gpu12::D3d12Renderer::headless(320, 180, cpu.settings, false).unwrap();
         gpu.render(&scene, &camera, 1.0).unwrap();
         let d = lumel::compare::compare(cpu.pixels(), &gpu.pixels().unwrap(), 320, 3);
-        let share = d.different as f64 / (320.0 * 180.0);
-        assert!(share <= 0.005 && d.mean <= 0.5, "{} pixels differ, mean {}", d.different, d.mean);
+        println!("{}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
+        // Measured on the RTX 3060 Ti (2026-12-10): 75 pixels, a mean of 0.112; about 10% over.
+        assert!(d.different <= 83 && d.mean <= 0.124, "{} pixels differ, mean {}", d.different, d.mean);
     }
 }

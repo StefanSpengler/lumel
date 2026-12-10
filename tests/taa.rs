@@ -28,9 +28,9 @@ fn temporal(turn: f32) -> Camera {
     c
 }
 
-/// The share of pixels off by more than 3 levels and the mean difference
-/// after `frames` frames, the camera turning `turn` radians a frame.
-fn difference(software: bool, frames: usize, turn: f32) -> (f64, f64, String) {
+/// The pixels off by more than 3 levels and the mean difference after
+/// `frames` frames, the camera turning `turn` radians a frame.
+fn difference(software: bool, frames: usize, turn: f32) -> (usize, f64, String) {
     let scene = World::Demo.build(None);
     let settings = RenderSettings { threads: 4, ..RenderSettings::default() };
     let mut cpu = Renderer::with_settings(W, H, settings);
@@ -41,21 +41,25 @@ fn difference(software: bool, frames: usize, turn: f32) -> (f64, f64, String) {
         gpu.render(&scene, &camera, 1.0).expect("the frame draws");
     }
     let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
-    (d.different as f64 / (W * H) as f64, d.mean, format!("Direct3D 12 {}", gpu.adapter()))
+    (d.different, d.mean, format!("Direct3D 12 {}", gpu.adapter()))
 }
 
 #[test]
 fn temporal_frames_match_the_cpu_on_the_card_and_on_warp() {
     let _warp = warp_alone();
     for software in [false, true] {
-        // Measured: at most 0.18% of pixels and a mean of 0.064 (settled, and turning). A single
-        // frame is left out: one jitter can put the demo's far ground edge right on a row of
-        // pixel centres, which the two rasterizers round differently (0.5% of pixels on one card).
+        // A single frame is left out: one jitter can put the demo's far ground edge right on a
+        // row of pixel centres, which the two rasterizers round differently (0.5% of pixels on
+        // one card).
+        // Measured (2026-12-10), settled and turning: at worst 105 pixels, mean 0.055 on the
+        // RTX 3060 Ti; 103, 0.064 on WARP. About 10% over.
+        let most = if software { (114, 0.071) } else { (116, 0.061) };
         for (frames, turn) in [(8, 0.0), (10, 0.004)] {
-            let (share, mean, adapter) = difference(software, frames, turn);
+            let (different, mean, adapter) = difference(software, frames, turn);
+            println!("{adapter}, {frames} frames turning {turn}: {different} pixels differ, mean {mean:.3}");
             assert!(
-                share <= 0.005 && mean <= 0.5,
-                "{adapter}, {frames} frames turning {turn}: {share} differ, mean {mean}"
+                different <= most.0 && mean <= most.1,
+                "{adapter}, {frames} frames turning {turn}: {different} differ, mean {mean} (at most {most:?})"
             );
         }
     }

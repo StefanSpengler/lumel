@@ -1,12 +1,16 @@
 //! Ambient occlusion and contact shadows (`scene::ao`): Direct3D 12 against
-//! the CPU reference within `tests/gpu12.rs`'s limits, in the lit view and their own `ao` and
-//! `contact` views; they change only what they should (occlusion only the
+//! the CPU reference within the worst this test measured, in the lit view and their own `ao` and
+//! `contact` views, and against what the card drew before (`saved/mod.rs`: no
+//! pixel more than 3 levels off); they change only what they should (occlusion only the
 //! sky's light, never the sun; nothing at all when off or at intensity 0);
 //! they really darken a corner; and with the sun traced (`sun-shadow-rays`)
 //! contact shadows are not drawn. Runs on the graphics card, or skips
 //! quietly where Direct3D 12 can't open.
 
 #![cfg(windows)]
+
+#[path = "saved/mod.rs"]
+mod saved;
 
 use lumel::camera::Camera;
 use lumel::compare::compare;
@@ -47,10 +51,16 @@ fn cpu(scene: &Scene, camera: &Camera, view: View) -> Vec<u32> {
     r.pixels().to_vec()
 }
 
-fn d12(scene: &Scene, camera: &Camera, s: RenderSettings) -> Option<Vec<u32>> {
+/// The card's picture and its adapter.
+fn d12(scene: &Scene, camera: &Camera, s: RenderSettings) -> Option<(Vec<u32>, String)> {
     let mut gpu = D3d12Renderer::headless(W, H, s, false).ok()?;
     gpu.render(scene, camera, TIME).unwrap();
-    Some(gpu.pixels().unwrap())
+    Some((gpu.pixels().unwrap(), gpu.adapter().to_string()))
+}
+
+/// A file name for a saved picture: letters, digits and dashes.
+fn file_name(what: &str) -> String {
+    what.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
 /// (name, scene, camera, views): the demo with each on and the views; scene files with both.
@@ -95,34 +105,46 @@ fn the_cottage_with_half_size_occlusion_adds_little_to_the_cards_difference() {
     assert_eq!(scene.env.ao.resolution, 2);
     let plain = on(scene.clone(), false, false);
     let s = settings(View::Lit);
-    let Some(card) = d12(&scene, &camera, s) else { return };
-    let card_plain = d12(&plain, &camera, s).unwrap();
+    let Some((card, adapter)) = d12(&scene, &camera, s) else { return };
+    let (card_plain, _) = d12(&plain, &camera, s).unwrap();
     let (a, b) = (
         compare(&cpu(&scene, &camera, View::Lit), &card, W, 3),
         compare(&cpu(&plain, &camera, View::Lit), &card_plain, W, 3),
     );
     eprintln!("cottage: {} pixels differ from the CPU with them on, {} without", a.different, b.different);
     assert!(a.different <= b.different + W * H / 500, "{} on, {} without", a.different, b.different);
+    saved::assert_none(
+        &saved::CARD.check(&adapter, "ao-cottage", &card, W).err().into_iter().collect::<Vec<_>>(),
+        "ao",
+    );
 }
 
+/// Against the CPU, the worst measured on the RTX 3060 Ti (2026-12-10) with about 10% over:
+/// (pixels more than 3 levels off of the 57,600, mean). The lit view: 129 (showcase at half size),
+/// mean 0.258. The `ao` and `contact` views show the raw signal, where the two rasterizers' depths
+/// (up to ~100 float steps apart on far, steep walls) tip a sector at a wall's edge: 759 pixels
+/// (showcase's `ao` view at half size), mean 0.267. The shaders themselves match the CPU's math on
+/// the card's own depth to 3 levels at every pixel (`gpu12::ao`'s test).
+const LIT: (usize, f64) = (142, 0.29);
+const RAW: (usize, f64) = (835, 0.30);
+
 #[test]
-fn direct3d_12_draws_what_the_cpu_draws() {
+fn direct3d_12_draws_what_the_cpu_draws_and_what_it_drew_before() {
+    let mut changed = Vec::new();
     for (name, scene, camera, views) in cases() {
         for &view in views {
             let s = settings(view);
-            let Some(b) = d12(&scene, &camera, s) else { return };
+            let Some((b, adapter)) = d12(&scene, &camera, s) else { return };
             let a = cpu(&scene, &camera, view);
             let c = compare(&a, &b, W, 3);
             eprintln!("{name} {view:?}: {} pixels differ from the CPU, mean {:.3}", c.different, c.mean);
-            let share = c.different as f64 / (W * H) as f64;
-            // The `ao` and `contact` views show the raw signal, where the two rasterizers' depths
-            // (up to ~100 float steps apart on far, steep walls) tip a sector at a wall's edge:
-            // showcase's `ao` view, 677 pixels (1.2%). The shaders themselves match the CPU's math
-            // on the card's own depth to 3 levels at every pixel (`gpu12::ao`'s test).
-            let most = if view == View::Lit { 0.005 } else { 0.015 };
-            assert!(share <= most && c.mean <= 0.5, "{name} {view:?}: {} pixels differ from the CPU", c.different);
+            let most = if view == View::Lit { LIT } else { RAW };
+            let fits = c.different <= most.0 && c.mean <= most.1;
+            assert!(fits, "{name} {view:?}: {} pixels differ from the CPU, mean {}", c.different, c.mean);
+            changed.extend(saved::CARD.check(&adapter, &file_name(&format!("ao {name} {view:?}")), &b, W).err());
         }
     }
+    saved::assert_none(&changed, "ao");
 }
 
 #[test]
@@ -133,8 +155,8 @@ fn off_or_at_intensity_zero_changes_no_pixel() {
     zero.env.ao.intensity = 0.0;
     zero.env.contact.intensity = 0.0;
     assert_eq!(cpu(&zero, &camera, View::Lit), plain, "CPU");
-    let Some(a) = d12(&scene, &camera, settings(View::Lit)) else { return };
-    let b = d12(&zero, &camera, settings(View::Lit)).unwrap();
+    let Some((a, _)) = d12(&scene, &camera, settings(View::Lit)) else { return };
+    let (b, _) = d12(&zero, &camera, settings(View::Lit)).unwrap();
     assert_eq!(compare(&a, &b, W, 0).different, 0, "Direct3D 12");
 }
 
@@ -150,8 +172,8 @@ fn occlusion_dims_only_the_sky_light_and_darkens_corners() {
     // keeps the sun's share in 8 bits, a level or two off the in-shader lookup.
     let mut prepass = scene.clone();
     prepass.env.depth_prepass = true;
-    if let Some(a) = d12(&prepass, &camera, settings(View::Lit)) {
-        let b = d12(&on(scene, true, false), &camera, settings(View::Lit)).unwrap();
+    if let Some((a, _)) = d12(&prepass, &camera, settings(View::Lit)) {
+        let (b, _) = d12(&on(scene, true, false), &camera, settings(View::Lit)).unwrap();
         assert_eq!(compare(&a, &b, W, 0).different, 0, "Direct3D 12");
     }
     // With it, the picture only gets darker, and visibly somewhere.

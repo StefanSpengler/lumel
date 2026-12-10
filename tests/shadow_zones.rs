@@ -117,10 +117,12 @@ fn the_card_draws_the_zone_settings_as_the_cpu_does_step_after_step() {
         });
         for (step, (a, b)) in cpu.iter().zip(&card).enumerate() {
             let d = compare(a, b, W, 3);
-            let share = d.different as f64 / (W * H) as f64;
-            // The same bounds as tests/gpu.rs: edges the two round differently.
+            println!("{} step {}: {} pixels differ, mean {:.3}", gpu.adapter(), step + 1, d.different, d.mean);
+            // Edges the two round differently. Measured (2026-12-10): at worst 167 pixels, mean
+            // 0.074 on the RTX 3060 Ti; 167, 0.092 on WARP. About 10% over.
+            let most = if software { (184, 0.102) } else { (184, 0.082) };
             assert!(
-                share <= 0.005 && d.mean <= 0.5,
+                d.different <= most.0 && d.mean <= most.1,
                 "{} step {}: {} differ, mean {}",
                 gpu.adapter(),
                 step + 1,

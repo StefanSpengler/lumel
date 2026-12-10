@@ -107,11 +107,13 @@ fn vulkan_draws_what_direct3d_12_and_the_cpu_draw() {
             if d.different > MOST_PIXELS || d.mean > MOST_MEAN {
                 bad.push(format!("{name} {view:?} vs Direct3D 12: {} pixels, mean {:.4}", d.different, d.mean));
             }
-            // And the CPU reference within `tests/gpu.rs`'s limits.
+            // And the CPU reference: measured on the RTX 3060 Ti (2026-12-10), at worst 129 pixels
+            // (the showcase) and a mean of 0.396 (the demo's cascades); about 10% over.
             let mut cpu = crate::render::Renderer::with_settings(W, H, s);
             cpu.render(&scene, &camera, TIME);
             let c = compare(cpu.pixels(), &b, W, 3);
-            if c.different as f64 > 0.005 * (W * H) as f64 || c.mean > 0.5 {
+            eprintln!("{name} {view:?}: {} pixels differ from the CPU, mean {:.4}", c.different, c.mean);
+            if c.different > 142 || c.mean > 0.436 {
                 bad.push(format!("{name} {view:?} vs the CPU: {} pixels, mean {:.4}", c.different, c.mean));
             }
             assert_eq!(vk.debug_messages(), Vec::<String>::new());

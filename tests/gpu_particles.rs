@@ -1,8 +1,8 @@
 //! Particles on the graphics card against the CPU: `scenes/particles.scene`
 //! (fire and sparks that add light, lit smoke, stretched rain, local motes,
 //! a glass pane in front of the fire) stepped 1, 2 and 3.5 seconds, from its
-//! camera and from inside the smoke, within the same tolerance as every
-//! other view (`tests/gpu.rs`). On the card and on WARP.
+//! camera and from inside the smoke, within what it measured (as every
+//! other view, `tests/gpu.rs`). On the card and on WARP.
 //! `PARTICLE_PICTURES=DIR` also saves each pair there to look at.
 
 #![cfg(windows)]
@@ -70,10 +70,13 @@ fn check(software: bool) {
                 lumel::png::save(&at(if software { "warp" } else { "gpu" }), w, h, &card.pixels().unwrap()).unwrap();
             }
             let d = compare(&a, &b, W, 3);
-            let share = d.different as f64 / (W * H) as f64;
             let what =
                 format!("{} {name} at {seconds} s: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
-            assert!(share <= 0.005 && d.mean <= 0.5, "{what}");
+            println!("{what}");
+            // Measured (2026-12-10): at worst 8 pixels, mean 0.088 on the RTX 3060 Ti; 12, 0.081
+            // on WARP. About 10% over.
+            let most = if software { (15, 0.09) } else { (11, 0.097) };
+            assert!(d.different <= most.0 && d.mean <= most.1, "{what} (at most {most:?})");
         }
     }
 }

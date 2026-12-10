@@ -1,0 +1,1 @@
+frame 3 pane 0: OcclusionCounts { drawn: 1, shown: 1, hidden: 1, on: true, total: 1102 }

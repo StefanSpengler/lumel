@@ -4,6 +4,10 @@
 //! shadow; the processor and Direct3D 12 draw it alike, and the
 //! traced sun shadow alpha-tests the same corners the CPU tracer does.
 
+#[cfg(windows)]
+#[path = "saved/mod.rs"]
+mod saved;
+
 use lumel::camera::Camera;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::Scene;
@@ -103,16 +107,22 @@ mod card {
     use lumel::gpu12::ray_reference::TracedScene;
     use lumel::gpu12::D3d12Renderer;
 
+    /// Against the CPU, and bit for bit what the card drew before (as it matched Direct3D 11).
     #[test]
-    fn the_card_draws_the_cutouts_as_the_processor_does() {
+    fn the_card_draws_the_cutouts_as_the_processor_does_and_as_before() {
         let (scene, camera) = cutout_scene(true);
         let cpu = cpu_picture(&scene, &camera);
         let mut gpu = D3d12Renderer::headless(W, H, settings(), false).expect("a device opens");
         gpu.render(&scene, &camera, TIME).unwrap();
-        let d = compare(&cpu, &gpu.pixels().unwrap(), W, 3);
+        let card = gpu.pixels().unwrap();
+        let d = compare(&cpu, &card, W, 3);
         eprintln!("CPU against Direct3D 12: {} pixels differ, mean {:.3}", d.different, d.mean);
-        // Edges of cut texels round either way (the same rule as textured_scene.rs).
-        assert!(d.different as f64 <= 0.005 * (W * H) as f64 && d.mean <= 0.5, "{d:?}");
+        // Edges of cut texels round either way. Measured on the RTX 3060 Ti (2026-12-10):
+        // 37 pixels, mean 0.048; the limit is that with about 10% over.
+        assert!(d.different <= 41 && d.mean <= 0.053, "{d:?}");
+        let adapter = gpu.adapter().to_string();
+        let changed = saved::CARD_EXACT.check(&adapter, "cutout", &card, W).err();
+        saved::assert_none(&Vec::from_iter(changed), "cutout");
     }
 
     /// Direct3D 12 tracing the sun's shadow, or `None` where it can't (see `gpu12_rays.rs`).

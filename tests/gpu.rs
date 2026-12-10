@@ -54,17 +54,16 @@ fn open(settings: RenderSettings, software: bool) -> D3d12Renderer {
     gpu
 }
 
-/// How far the card may be from the CPU: the share of pixels off by more
-/// than 3 levels, and the average difference. Measured at 320x180: at most
-/// 0.02% of pixels (edges the two round differently), and 0.8% with the boxes
-/// on (the ends of the box lines). Leaving out the shadows, the smoothing or
-/// the boxes changes 4-8% of the pixels, so each of those fails here.
-fn allowed(boxes: bool) -> (f64, f64) {
-    if boxes {
-        (0.015, 1.5)
-    } else {
-        (0.005, 0.5)
-    }
+/// How far the card may be from the CPU: `most` is how many pixels (of
+/// 57,600) may be off by more than 3 levels, and the most mean difference.
+/// Each test's is the worst it measured, on the RTX 3060 Ti and on WARP
+/// (2026-12-10), with about 10% over: edges the two round differently, and the
+/// ends of the box lines. Leaving out the shadows, the smoothing or the boxes
+/// changes 4-8% of the pixels, so each of those fails here by far.
+fn within(d: &Difference, most: (usize, f64), what: &str) {
+    println!("{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+    let ok = d.different <= most.0 && d.mean <= most.1;
+    assert!(ok, "{what}: {} pixels differ, mean {:.3} (at most {most:?})", d.different, d.mean);
 }
 
 fn check(software: bool) {
@@ -75,16 +74,14 @@ fn check(software: bool) {
         let s = settings(view, boxes);
         let mut gpu = open(s, software);
         let d: Difference = compare(&cpu_picture(world, s), &gpu_picture(world, &mut gpu), W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        let what = format!(
-            "{} {} {view:?} boxes={boxes}: {} pixels differ, mean {:.3}",
-            gpu.adapter(),
-            world.name(),
-            d.different,
-            d.mean
-        );
-        let (most, mean) = allowed(boxes);
-        assert!(share <= most && d.mean <= mean, "{what}");
+        let what = format!("{} {} {view:?} boxes={boxes}", gpu.adapter(), world.name());
+        let most = match (boxes, software) {
+            (false, false) => (93, 0.436),
+            (false, true) => (113, 0.406),
+            (true, false) => (515, 1.318),
+            (true, true) => (521, 1.292),
+        };
+        within(&d, most, &what);
     }
 }
 
@@ -154,16 +151,7 @@ fn check_textured(software: bool) {
             }
         }
         let d = compare(cpu.pixels(), &card, W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        eprintln!("{} {name}: {:.3}% of pixels differ, mean {:.3}", gpu.adapter(), share * 100.0, d.mean);
-        let (most, mean) = allowed(false);
-        assert!(
-            share <= most && d.mean <= mean,
-            "{} {name}: {} pixels differ, mean {:.3}",
-            gpu.adapter(),
-            d.different,
-            d.mean
-        );
+        within(&d, if software { (117, 0.112) } else { (112, 0.103) }, &format!("{} {name}", gpu.adapter()));
     }
 }
 
@@ -240,9 +228,7 @@ fn two_objects_in_the_same_place_show_the_same_one_on_both() {
         let mut cpu = Renderer::with_settings(W, H, s);
         cpu.render(&scene, &camera, TIME);
         let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-        let (most, mean) = allowed(false);
-        let what = format!("{first} first: {} pixels differ, mean {:.3}", d.different, d.mean);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{what}");
+        within(&d, (3, 0.204), &format!("{first} first"));
     }
 }
 
@@ -259,8 +245,7 @@ fn an_image_size_past_the_cards_arrays_draws_as_missing_on_both() {
     let mut cpu = Renderer::with_settings(W, H, s);
     cpu.render(&scene, &camera, TIME);
     let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-    let (most, mean) = allowed(false);
-    assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{} differ", d.different);
+    within(&d, (136, 0.115), "17 sizes");
     let mut missing = Renderer::with_settings(W, H, s);
     scene.objects[near].material.pattern = Pattern::Missing;
     missing.render(&scene, &camera, TIME);
@@ -286,8 +271,7 @@ fn finish_maps_past_the_cards_arrays_are_left_out_on_both() {
     let mut cpu = Renderer::with_settings(W, H, s);
     cpu.render(&scene, &camera, TIME);
     let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-    let (most, mean) = allowed(false);
-    assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{d:?}");
+    within(&d, (60, 0.091), "maps of the 17th size");
     // The same as without the maps (the emissive color alone glows, as with an unreadable map).
     scene.objects[near].material = plain.with(|f| f.emissive = Vec3::ONE);
     let mut without = Renderer::with_settings(W, H, s);
@@ -333,11 +317,7 @@ fn check_see_through(software: bool) {
         let mut gpu = open(s, software);
         gpu.render(&scene, &camera, TIME).unwrap();
         let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        let what = format!("{} {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
-        eprintln!("{what}");
-        let (most, mean) = allowed(false);
-        assert!(share <= most && d.mean <= mean, "{what}");
+        within(&d, if software { (18, 0.2) } else { (15, 0.209) }, &format!("{} {name}", gpu.adapter()));
         // The light, channel by channel, in float16 steps (all of it is 0 or above).
         let (a, b) = (cpu.light().to_vec(), gpu.light().unwrap());
         // Steps the CPU is below (-) or above (+) the card, -12 or less to 4 or more.
@@ -417,11 +397,7 @@ fn check_materials(software: bool) {
         let mut gpu = open(s, software);
         gpu.render(&scene, &camera, TIME).unwrap();
         let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        let what = format!("{} {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
-        eprintln!("{what}");
-        let (most, mean) = allowed(false);
-        assert!(share <= most && d.mean <= mean, "{what}");
+        within(&d, if software { (57, 0.124) } else { (58, 0.147) }, &format!("{} {name}", gpu.adapter()));
     }
 }
 
@@ -458,8 +434,7 @@ fn physics_bodies_match_the_cpu_between_steps_and_move_on_the_card() {
         gpu.render(game.scene(), &camera, time).unwrap();
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
-        let (most, mean) = allowed(false);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "after {steps} steps: {d:?}");
+        within(&d, (13, 0.038), &format!("after {steps} steps"));
         pictures.push(card);
     }
     assert!(pictures[0] != pictures[1], "they moved");
@@ -487,8 +462,7 @@ fn a_body_turning_in_place_turns_on_the_card() {
         gpu.render(game.scene(), &camera, player.time()).unwrap();
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
-        let (most, mean) = allowed(false);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{d:?}");
+        within(&d, (11, 0.108), &format!("turning, at {}", player.time()));
         pictures.push(card);
     }
     assert!(pictures[0] != pictures[1], "it turned");
@@ -540,8 +514,7 @@ fn skinned_figures_match_the_cpu_shadows_too_and_bend_on_the_card() {
             gpu.render(game.scene(), &camera, player.time()).unwrap();
             let card = gpu.pixels().unwrap();
             let d = compare(cpu.pixels(), &card, W, 3);
-            let (most, mean) = allowed(false);
-            assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{view:?} after {steps}: {d:?}");
+            within(&d, (16, 0.03), &format!("{view:?} after {steps}"));
             pictures.push(card);
         }
         assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2], "{view:?}: the figures moved");
@@ -565,8 +538,7 @@ fn sliding_objects_match_the_cpu_and_move_on_the_card() {
         gpu.render(&scene, &camera, time).unwrap();
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
-        let (most, mean) = allowed(false);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "at {time}: {d:?}");
+        within(&d, (65, 0.052), &format!("at {time}"));
         pictures.push(card);
     }
     assert!(pictures[0] != pictures[1], "they moved");
@@ -588,8 +560,7 @@ fn a_rolled_camera_matches_the_cpu_and_tilts_the_picture() {
         gpu.render(&scene, &camera, TIME).unwrap();
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
-        let (most, mean) = allowed(false);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "roll {roll}: {d:?}");
+        within(&d, (80, 0.055), &format!("roll {roll}"));
         pictures.push(cpu.pixels().to_vec());
     }
     assert_eq!(pictures[0], cpu_picture(world, s), "roll 0 is the old picture exactly");
@@ -782,10 +753,7 @@ fn check_showcase(software: bool) {
         }
         let card = gpu.pixels().unwrap();
         let d = compare(cpu.pixels(), &card, W, 3);
-        let what = format!("{} showcase {name}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
-        eprintln!("{what}");
-        let (most, mean) = allowed(false);
-        assert!(d.different as f64 / (W * H) as f64 <= most && d.mean <= mean, "{what}");
+        within(&d, if software { (125, 0.343) } else { (120, 0.31) }, &format!("{} showcase {name}", gpu.adapter()));
         pictures.push(card);
     }
     assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2], "the day moved");

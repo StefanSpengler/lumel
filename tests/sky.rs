@@ -44,20 +44,22 @@ fn pictures(scene: &Scene, gpu: &mut D3d12Renderer) -> (Vec<u32>, Vec<u32>) {
     (cpu.pixels().to_vec(), gpu.pixels().expect("the pixels read back"))
 }
 
+/// At most `most.0` pixels (of 57,600) off by more than 3 levels and a mean difference of at
+/// most `most.1`: each test's is the worst it measured on the RTX 3060 Ti or WARP (2026-12-10),
+/// with about 10% over.
+fn within(d: &lumel::compare::Difference, most: (usize, f64), what: &str) {
+    println!("{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+    let ok = d.different <= most.0 && d.mean <= most.1;
+    assert!(ok, "{what}: {} pixels differ, mean {:.3} (at most {most:?})", d.different, d.mean);
+}
+
 #[test]
 fn the_card_draws_the_physical_sky_as_the_cpu_does_at_every_sun_height() {
-    // The same limits as tests/gpu.rs: at most 0.5% of pixels off by more than 3 levels, mean 0.5.
     let mut gpu = open(false);
     for (turn, height) in [(-30.0, -4.0), (-40.0, 0.5), (-130.0, 5.0), (170.0, 20.0), (-90.0, 60.0)] {
         let (cpu, card) = pictures(&scene(turn, height), &mut gpu);
         let d = compare(&cpu, &card, W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        assert!(
-            share <= 0.005 && d.mean <= 0.5,
-            "sun {turn} {height}: {} pixels differ, mean {:.3}",
-            d.different,
-            d.mean
-        );
+        within(&d, (91, 0.252), &format!("sun {turn} {height}"));
     }
 }
 
@@ -75,7 +77,7 @@ fn the_card_follows_a_change_of_air_as_the_cpu_does() {
     a.ground_albedo = Vec3::splat(0.6);
     let (cpu, card) = pictures(&thin, &mut gpu);
     let d = compare(&cpu, &card, W, 3);
-    assert!(d.different as f64 / ((W * H) as f64) <= 0.005 && d.mean <= 0.5, "{} differ, mean {}", d.different, d.mean);
+    within(&d, (70, 0.195), "thin air");
     // And it does draw something else than Earth's air.
     let (_, earth) = pictures(&scene(-40.0, 8.0), &mut gpu);
     assert!(compare(&earth, &card, W, 3).different > W * H / 10);
@@ -90,8 +92,7 @@ fn the_card_lays_the_air_over_far_surfaces_as_the_cpu_does() {
         thick.env.atmosphere.aerial_scale = 1000.0;
         let (cpu, card) = pictures(&thick, &mut gpu);
         let d = compare(&cpu, &card, W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        assert!(share <= 0.005 && d.mean <= 0.5, "sun {turn} {height}: {} differ, mean {:.3}", d.different, d.mean);
+        within(&d, (39, 0.3), &format!("thick air, sun {turn} {height}"));
         // And the air shows (in daylight; at twilight it is too dark to tell): the same scene without it differs.
         if height < 0.0 {
             continue;
@@ -108,7 +109,7 @@ fn warp_draws_it_too() {
     let mut gpu = open(true);
     let (cpu, card) = pictures(&scene(-40.0, 3.0), &mut gpu);
     let d = compare(&cpu, &card, W, 3);
-    assert!(d.different as f64 / ((W * H) as f64) <= 0.005 && d.mean <= 0.5, "{} differ, mean {}", d.different, d.mean);
+    within(&d, (68, 0.29), "WARP");
 }
 
 #[test]

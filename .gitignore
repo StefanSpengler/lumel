@@ -2,6 +2,8 @@
 *.png
 !/docs/*.png
 !/tests/pictures/*.png
+!/tests/pictures/card/*.png
+!/tests/pictures/warp/*.png
 !/scenes/*.png
 !/tests/jpeg/*.png
 !/scenes/showcase/*.png

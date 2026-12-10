@@ -85,9 +85,10 @@ fn the_normals_and_roughness_views_match_the_cpu() {
             let mut card = gpu(view);
             card.render_panes(&scene, &panes, 1.0).expect("the frame draws");
             let d = compare(cpu.pixels(), &card.pixels().unwrap(), W, 3);
-            let share = d.different as f64 / (W * H) as f64;
-            println!("{name} {view:?}: {:.3}% of pixels differ, mean {:.3}", share * 100.0, d.mean);
-            assert!(share <= 0.005 && d.mean <= 0.5, "{name} {view:?}: {} pixels differ, mean {}", d.different, d.mean);
+            println!("{name} {view:?}: {} pixels differ, mean {:.3}", d.different, d.mean);
+            // Measured on the RTX 3060 Ti (2026-12-10): at worst 8 pixels, a mean of 0.248.
+            let ok = d.different <= 11 && d.mean <= 0.273;
+            assert!(ok, "{name} {view:?}: {} pixels differ, mean {}", d.different, d.mean);
         }
     }
 }

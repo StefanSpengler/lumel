@@ -107,11 +107,14 @@ fn films() -> Vec<(&'static str, Film)> {
     ]
 }
 
-/// Share of pixels off by more than 3 levels, and the mean difference (as tests/gpu.rs).
-fn close(a: &[u32], b: &[u32], what: &str) {
+/// At most `most.0` pixels (of 57,600) off by more than 3 levels, and a mean difference of at
+/// most `most.1`: each test's is the worst it measured, on the RTX 3060 Ti and on WARP
+/// (2026-12-10), with about 10% over.
+fn close(a: &[u32], b: &[u32], what: &str, most: (usize, f64)) {
     let d = compare(a, b, W, 3);
-    let share = d.different as f64 / (W * H) as f64;
-    assert!(share <= 0.005 && d.mean <= 0.5, "{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+    println!("{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+    let ok = d.different <= most.0 && d.mean <= most.1;
+    assert!(ok, "{what}: {} pixels differ, mean {:.3} (at most {most:?})", d.different, d.mean);
 }
 
 fn check(software: bool) {
@@ -123,7 +126,8 @@ fn check(software: bool) {
         cpu.render(&scene, &camera(film), 1.0);
         let mut gpu = open(software);
         gpu.render(&scene, &camera(film), 1.0).expect("the frame draws");
-        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("{} {name}", gpu.adapter()));
+        let most = if software { (52, 0.213) } else { (49, 0.181) };
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("{} {name}", gpu.adapter()), most);
         let changed = compare(plain.pixels(), cpu.pixels(), W, 3).different;
         assert!(changed > W * H / 10, "{name} changes the picture ({changed} pixels)");
     }
@@ -164,7 +168,7 @@ fn bloom_matches_the_cpu_and_off_is_off() {
             let mut cpu = Renderer::with_settings(W, H, settings());
             cpu.render(&scene, &camera(film(bloom, radius)), 1.0);
             gpu.render(&scene, &camera(film(bloom, radius)), 1.0).expect("the frame draws");
-            close(cpu.pixels(), &gpu.pixels().unwrap(), &what);
+            close(cpu.pixels(), &gpu.pixels().unwrap(), &what, if software { (4, 0.154) } else { (4, 0.193) });
             let glowing = compare(cpu_off.pixels(), cpu.pixels(), W, 3).different;
             if bloom == 0.0 {
                 assert!(cpu.pixels() == cpu_off.pixels(), "{what}: off is off");
@@ -196,7 +200,7 @@ fn auto_exposure_adapts_the_same_way_on_both() {
         let scene = if frame == 0 { &lit } else { &dark };
         cpu.render(scene, &cam, time);
         gpu.render(scene, &cam, time).expect("the frame draws");
-        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("frame {frame} at {time} s"));
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("frame {frame} at {time} s"), (150, 0.218));
         pictures.push(cpu.pixels().to_vec());
     }
     let brightness = |p: &[u32]| p.iter().map(|&c| ((c >> 8) & 0xff) as u64).sum::<u64>();
@@ -206,7 +210,7 @@ fn auto_exposure_adapts_the_same_way_on_both() {
     // A fresh renderer snaps: the same as the last frame only once adapted.
     let mut fresh = Renderer::with_settings(W, H, settings());
     fresh.render(&dark, &cam, 3.0);
-    close(fresh.pixels(), &pictures[5], "three seconds in, it has caught up with a fresh shot");
+    close(fresh.pixels(), &pictures[5], "three seconds in, it has caught up with a fresh shot", (3, 0.01));
 }
 
 /// Small panes in a grid of `columns` by `rows`, each with auto exposure on and
@@ -240,7 +244,8 @@ fn dither_matches_the_cpu_on_both_cards() {
         let mut gpu = open(software);
         gpu.render(&scene, &camera(film(2.0)), 1.0).expect("the frame draws");
         let card = gpu.pixels().unwrap();
-        close(cpu.pixels(), &card, &format!("{} dither 2", gpu.adapter()));
+        let most = if software { (18, 0.011) } else { (20, 0.048) };
+        close(cpu.pixels(), &card, &format!("{} dither 2", gpu.adapter()), most);
         // The noise itself lines up: far fewer pixels differ than between dithered and plain.
         let off = compare(cpu.pixels(), &card, W, 0).different;
         assert!(off < moved / 4, "{}: {off} of {moved}", gpu.adapter());
@@ -261,7 +266,7 @@ fn each_pane_glows_from_its_own_corner() {
     cpu.render_panes(&scene, &panes, 1.0);
     let mut gpu = open(false);
     gpu.render_panes(&scene, &panes, 1.0).expect("the frame draws");
-    close(cpu.pixels(), &gpu.pixels().unwrap(), "6 panes at bloom 1");
+    close(cpu.pixels(), &gpu.pixels().unwrap(), "6 panes at bloom 1", (3, 0.061));
 }
 
 #[test]
@@ -285,7 +290,8 @@ fn panes_keep_their_own_auto_exposure_on_both() {
     for (frame, (scene, panes, time)) in frames.into_iter().enumerate() {
         cpu.render_panes(scene, panes, time);
         gpu.render_panes(scene, panes, time).expect("the frame draws");
-        close(cpu.pixels(), &gpu.pixels().unwrap(), &format!("frame {frame}: {} panes at {time} s", panes.len()));
+        let what = format!("frame {frame}: {} panes at {time} s", panes.len());
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &what, (307, 0.198));
     }
 }
 
@@ -361,7 +367,7 @@ fn light_past_the_halves_fits_once_the_film_brings_it_down() {
     assert!(d.different * 1000 <= W * H, "auto exposure meters the same light: {} pixels differ", d.different);
     let mut gpu = open(false);
     gpu.render(&bright, &auto_down, 1.0).expect("the frame draws");
-    close(&gpu.pixels().unwrap(), auto_cpu.pixels(), "auto exposure on the card");
+    close(&gpu.pixels().unwrap(), auto_cpu.pixels(), "auto exposure on the card", (37, 0.104));
     for software in [false, true] {
         let mut gpu = open(software);
         gpu.render(&plain, &camera(Film::default()), 1.0).expect("the frame draws");
@@ -369,7 +375,8 @@ fn light_past_the_halves_fits_once_the_film_brings_it_down() {
         gpu.render(&bright, &down, 1.0).expect("the frame draws");
         let card = gpu.pixels().unwrap();
         assert!(card == card_plain, "{}: the card's picture is its plain one", gpu.adapter());
-        close(&card, want.pixels(), &format!("{} pre-exposed", gpu.adapter()));
+        let most = if software { (29, 0.062) } else { (23, 0.043) };
+        close(&card, want.pixels(), &format!("{} pre-exposed", gpu.adapter()), most);
     }
 }
 

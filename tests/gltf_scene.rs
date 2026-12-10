@@ -31,8 +31,9 @@ fn the_models_scene_checks_clean_and_draws_the_same_on_both_renderers() {
         let mut gpu = lumel::gpu12::D3d12Renderer::headless(W, H, cpu.settings, false).unwrap();
         gpu.render(&scene, &camera, 1.0).unwrap();
         let d = lumel::compare::compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-        let share = d.different as f64 / (W * H) as f64;
-        assert!(share <= 0.005 && d.mean <= 0.5, "{} pixels differ, mean {}", d.different, d.mean);
+        println!("{}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
+        // Measured on the RTX 3060 Ti (2026-12-10): 64 pixels, a mean of 0.047; about 10% over.
+        assert!(d.different <= 71 && d.mean <= 0.052, "{} pixels differ, mean {}", d.different, d.mean);
     }
 }
 

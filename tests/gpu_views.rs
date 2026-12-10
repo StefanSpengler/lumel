@@ -59,9 +59,9 @@ fn open(software: bool) -> D3d12Renderer {
     D3d12Renderer::headless(W, H, settings(View::Lit), software).expect("a device opens")
 }
 
-/// The same limits as every other view (tests/gpu.rs `allowed`): at most
-/// 0.5% of pixels off by more than 3 levels, mean under 0.5; with the boxes
-/// on, 1.5% and 1.5 (the ends of the box lines). The boxes go on per pane.
+/// Against the CPU within the worst each measured, as every other view
+/// (`tests/gpu.rs` `within`); with the boxes on, the ends of the box lines
+/// differ too. The boxes go on per pane.
 fn check(software: bool) {
     let views = [View::Lit, View::Depth, View::Objects].map(|v| (v, false));
     for (view, boxes) in views.into_iter().chain([(View::Lit, true)]) {
@@ -73,11 +73,17 @@ fn check(software: bool) {
             gpu.settings = s;
             gpu.render_panes(&scene, &panes, TIME).expect("the frame draws");
             let d = compare(cpu.pixels(), &gpu.pixels().expect("the pixels read back"), W, 3);
-            let share = d.different as f64 / (W * H) as f64;
             let what = format!("{} {name} {view:?} boxes={boxes}", gpu.adapter());
-            println!("{what}: {:.3}% of pixels differ, mean {:.3}", share * 100.0, d.mean);
-            let (most, mean) = if boxes { (0.015, 1.5) } else { (0.005, 0.5) };
-            assert!(share <= most && d.mean <= mean, "{what}: {} pixels differ, mean {}", d.different, d.mean);
+            println!("{what}: {} pixels differ, mean {:.3}", d.different, d.mean);
+            // The worst measured (2026-12-10), with about 10% over: 20 pixels, mean 0.151 on the
+            // RTX 3060 Ti, 106 and 0.165 on WARP; with the boxes 488 and 0.882, 491 and 0.912.
+            let (most, mean) = match (boxes, software) {
+                (false, false) => (23, 0.167),
+                (false, true) => (117, 0.182),
+                (true, false) => (537, 0.971),
+                (true, true) => (541, 1.004),
+            };
+            assert!(d.different <= most && d.mean <= mean, "{what}: {} pixels differ, mean {}", d.different, d.mean);
         }
     }
 }

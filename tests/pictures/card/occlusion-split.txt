@@ -1,0 +1,2 @@
+frame 15 pane 0: OcclusionCounts { drawn: 609, shown: 624, hidden: 1954, on: true, total: 14461 }
+frame 15 pane 1: OcclusionCounts { drawn: 609, shown: 609, hidden: 2009, on: true, total: 14461 }

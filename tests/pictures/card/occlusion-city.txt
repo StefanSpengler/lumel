@@ -1,0 +1,8 @@
+frame 2 pane 0: OcclusionCounts { drawn: 971, shown: 971, hidden: 3849, on: true, total: 14461 }
+frame 3 pane 0: OcclusionCounts { drawn: 834, shown: 834, hidden: 3889, on: true, total: 14461 }
+frame 4 pane 0: OcclusionCounts { drawn: 810, shown: 810, hidden: 3855, on: true, total: 14461 }
+frame 5 pane 0: OcclusionCounts { drawn: 827, shown: 827, hidden: 3795, on: true, total: 14461 }
+frame 6 pane 0: OcclusionCounts { drawn: 823, shown: 823, hidden: 3786, on: true, total: 14461 }
+frame 7 pane 0: OcclusionCounts { drawn: 857, shown: 857, hidden: 3757, on: true, total: 14461 }
+frame 8 pane 0: OcclusionCounts { drawn: 840, shown: 840, hidden: 3791, on: true, total: 14461 }
+frame 9 pane 0: OcclusionCounts { drawn: 827, shown: 827, hidden: 3854, on: true, total: 14461 }

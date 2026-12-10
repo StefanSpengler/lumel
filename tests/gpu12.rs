@@ -1,10 +1,16 @@
 //! The Direct3D 12 renderer against the CPU reference: the same scene,
-//! camera and settings must stay within `tests/gpu.rs`'s limits of the CPU's
-//! picture. Also: no allocation per frame, nothing alive grows over many
-//! resizes and scene switches (the debug layer: `tests/gpu12_debug.rs`). Runs on
-//! the graphics card and on WARP; a PC without Direct3D 12 skips quietly.
+//! camera and settings must stay within each test's limits of the CPU's
+//! picture (the worst it measured, with a margin), and draw on the card what
+//! it drew before (`saved/mod.rs`: no pixel more than 3 levels off), WARP
+//! without shadows bit for bit. Also: no allocation per frame, nothing alive
+//! grows over many resizes and scene switches (the debug layer:
+//! `tests/gpu12_debug.rs`). Runs on the graphics card and on WARP; a PC
+//! without Direct3D 12 skips quietly.
 
 #![cfg(windows)]
+
+#[path = "saved/mod.rs"]
+mod saved;
 
 use lumel::camera::Camera;
 use lumel::compare::compare;
@@ -59,16 +65,39 @@ fn scenes() -> Vec<(String, Scene, Camera)> {
     out
 }
 
-/// `card` against the CPU reference within `tests/gpu.rs`'s limits: at most
-/// 0.5% of pixels off by more than 3 levels, a mean under 0.5.
-fn close(cpu: &[u32], card: &[u32], what: &str) {
+/// Each test's limit against the CPU: (pixels more than 3 levels off, mean), the
+/// worst it measured on the RTX 3060 Ti and WARP (2026-12-10) with about 10% over,
+/// of the 57,600 at 320x180 (`tests/gpu.rs`'s old blanket was 288 pixels, mean 0.5).
+/// The card: 138 pixels (showcase), mean 0.396 (demo's cascades view).
+const CARD_VIEWS: (usize, f64) = (152, 0.44);
+/// WARP: 143 pixels (showcase), mean 0.369 (demo's cascades view).
+const WARP_VIEWS: (usize, f64) = (158, 0.41);
+/// WARP without shadows: 65 pixels, mean 0.209 (the physical sky, sun 5 and -2).
+const WARP_PLAIN: (usize, f64) = (72, 0.23);
+/// Two panes over twelve frames: 169 pixels (frame 1), mean 0.078.
+const PANES: (usize, f64) = (186, 0.09);
+/// Films and spinners: 167 pixels (spinners frame 1), mean 0.101 (lens and bloom).
+const FILMS: (usize, f64) = (184, 0.12);
+
+/// `card` against the CPU reference within `most` (pixels more than 3 levels off, mean).
+fn close(cpu: &[u32], card: &[u32], what: &str, most: (usize, f64)) {
     let c = compare(cpu, card, W, 3);
-    let share = c.different as f64 / (W * H) as f64;
     eprintln!("{what}: {} pixels differ from the CPU, mean {:.3}", c.different, c.mean);
-    assert!(share <= 0.005 && c.mean <= 0.5, "{what}: {} pixels differ from the CPU, mean {}", c.different, c.mean);
+    assert!(
+        c.different <= most.0 && c.mean <= most.1,
+        "{what}: {} pixels differ from the CPU, mean {}",
+        c.different,
+        c.mean
+    );
+}
+
+/// A file name for a saved picture: letters, digits and dashes.
+fn file_name(what: &str) -> String {
+    what.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
 fn check(software: bool) {
+    let mut changed = Vec::new();
     for (name, scene, camera) in scenes() {
         let views: &[View] = match name.as_str() {
             "demo" | "stress" => &[View::Lit, View::Depth, View::Shadow, View::Objects, View::Cascades],
@@ -83,14 +112,34 @@ fn check(software: bool) {
             d12.render(&scene, &camera, TIME).unwrap();
             let mut cpu = Renderer::with_settings(W, H, s);
             cpu.render(&scene, &camera, TIME);
-            close(cpu.pixels(), &d12.pixels().unwrap(), &format!("{} {name} {view:?}", d12.adapter()));
+            let (card, most) = (d12.pixels().unwrap(), if software { WARP_VIEWS } else { CARD_VIEWS });
+            close(cpu.pixels(), &card, &format!("{} {name} {view:?}", d12.adapter()), most);
+            if !software {
+                let what = file_name(&format!("gpu12 {name} {view:?}"));
+                changed.extend(saved::CARD.check(d12.adapter(), &what, &card, W).err());
+            }
         }
     }
+    saved::assert_none(&changed, "gpu12");
 }
 
 #[test]
 fn direct3d_12_draws_what_the_cpu_draws_on_the_graphics_card() {
     check(false);
+}
+
+/// The card's saved pictures see a small change: a ball moved 5 cm.
+#[test]
+fn a_five_centimetre_move_on_the_card_differs_from_what_was_saved() {
+    let Some(mut d12) = open12(settings(View::Lit), false) else { return };
+    let mut scene = World::Demo.build(None);
+    let ball = scene.find("red sphere").unwrap();
+    scene.objects[ball].position.x += 0.05;
+    d12.render(&scene, &World::Demo.default_camera(), TIME).unwrap();
+    let (moved, adapter) = (d12.pixels().unwrap(), d12.adapter().to_string());
+    if std::env::var_os("UPDATE_PICTURES").is_none() && saved::CARD.for_adapter(&adapter) {
+        assert!(saved::CARD.check(&adapter, "gpu12-demo-lit", &moved, W).is_err(), "3 levels see a 5 cm move");
+    }
 }
 
 /// One WARP Direct3D 12 renderer drawing at a time in this process: two
@@ -109,20 +158,26 @@ fn direct3d_12_draws_what_the_cpu_draws_on_warp() {
     check(true);
 }
 
+/// Without shadows WARP draws the same bits every time: held to what it drew before bit for bit.
 #[test]
-fn without_shadows_warp_draws_what_the_cpu_draws() {
+fn without_shadows_warp_draws_what_the_cpu_draws_and_the_same_bits_as_before() {
     let _alone = warp_alone();
     let s = RenderSettings { shadows: false, ..settings(View::Lit) };
     let Some(mut d12) = open12(s, true) else { return };
     let physical = scenes().into_iter().filter(|s| s.0.starts_with("physical sky") || s.0 == "fog");
     let worlds =
         [World::Demo, World::Textured { objects: 600 }].map(|w| (w.name().into(), w.build(None), w.default_camera()));
+    let mut changed = Vec::new();
     for (name, scene, camera) in worlds.into_iter().chain(physical) {
         d12.render(&scene, &camera, TIME).unwrap();
         let mut cpu = Renderer::with_settings(W, H, s);
         cpu.render(&scene, &camera, TIME);
-        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("WARP without shadows {name}"));
+        let warp = d12.pixels().unwrap();
+        close(cpu.pixels(), &warp, &format!("WARP without shadows {name}"), WARP_PLAIN);
+        let what = file_name(&format!("gpu12 no shadows {name}"));
+        changed.extend(saved::WARP.check(d12.adapter(), &what, &warp, W).err());
     }
+    saved::assert_none(&changed, "gpu12");
 }
 
 #[test]
@@ -147,6 +202,7 @@ fn several_panes_and_a_moving_world_match_the_cpu() {
     let Some(mut d12) = open12(s, false) else { return };
     let mut cpu = Renderer::with_settings(W, H, s);
     let scene = STRESS.build(None);
+    let mut changed = Vec::new();
     for i in 0..12 {
         let time = i as f32 / 3.0;
         let (a, b) = (STRESS.orbit_camera(time), STRESS.orbit_camera(time + 5.0));
@@ -155,8 +211,11 @@ fn several_panes_and_a_moving_world_match_the_cpu() {
         let panes = [Pane::full(a), right];
         d12.render_panes(&scene, &panes, time).unwrap();
         cpu.render_panes(&scene, &panes, time);
-        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("frame {i}"));
+        let card = d12.pixels().unwrap();
+        close(cpu.pixels(), &card, &format!("frame {i}"), PANES);
+        changed.extend(saved::CARD.check(d12.adapter(), &format!("gpu12-panes-{i}"), &card, W).err());
     }
+    saved::assert_none(&changed, "gpu12");
 }
 
 #[test]
@@ -176,13 +235,19 @@ fn films_and_spinners_match_the_cpu() {
         ("lens and bloom", Film { lens, bloom: 0.2, ..auto }),
     ];
     let demo = World::Demo.build(None);
+    let mut changed = Vec::new();
+    let mut held = |d12: &mut D3d12Renderer, cpu: &Renderer, what: String| {
+        let card = d12.pixels().unwrap();
+        close(cpu.pixels(), &card, &what, FILMS);
+        changed.extend(saved::CARD.check(d12.adapter(), &file_name(&format!("gpu12 {what}")), &card, W).err());
+    };
     for (name, film) in films {
         // A few frames: auto exposure adapts from the first, so every frame must agree.
         for i in 0..3 {
             let camera = Camera { film, ..World::Demo.default_camera() };
             d12.render(&demo, &camera, i as f32).unwrap();
             cpu.render(&demo, &camera, i as f32);
-            close(cpu.pixels(), &d12.pixels().unwrap(), &format!("{name} frame {i}"));
+            held(&mut d12, &cpu, format!("{name} frame {i}"));
         }
     }
     // Every object of a world big enough to cull on the card turning on the card.
@@ -194,8 +259,9 @@ fn films_and_spinners_match_the_cpu() {
         let (camera, time) = (STRESS.orbit_camera(i as f32), i as f32 * 0.7);
         d12.render(&spinning, &camera, time).unwrap();
         cpu.render(&spinning, &camera, time);
-        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("spinners frame {i}"));
+        held(&mut d12, &cpu, format!("spinners frame {i}"));
     }
+    saved::assert_none(&changed, "gpu12");
 }
 
 mod counting {

@@ -1,8 +1,8 @@
 //! The scene's sun, ambient light, sky and fog properties on the graphics
 //! card against the CPU: the demo world under a low tinted sun, a dimmed sun
 //! with a tinted dim sky light (reflections too), a sun without shadows and
-//! no sun at all, lit and in the shadow view, within the same tolerance as
-//! every other view (`tests/gpu.rs`). On the card and on WARP.
+//! no sun at all, lit and in the shadow view, within what it measured (as
+//! every other view, `tests/gpu.rs`). On the card and on WARP.
 
 #![cfg(windows)]
 
@@ -48,10 +48,13 @@ fn check(software: bool) {
             let mut cpu = Renderer::with_settings(W, H, s);
             cpu.render(&scene, &camera, TIME);
             let d = compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
-            // The tolerance of tests/gpu.rs without boxes.
             let what =
                 format!("{} {view:?} {look:?}: {} pixels differ, mean {:.3}", gpu.adapter(), d.different, d.mean);
-            assert!(d.different as f64 / (W * H) as f64 <= 0.005 && d.mean <= 0.5, "{what}");
+            println!("{what}");
+            // Measured (2026-12-10): at worst 22 pixels, mean 0.111 on the RTX 3060 Ti; 26, 0.137
+            // on WARP. About 10% over.
+            let most = if software { (29, 0.151) } else { (25, 0.123) };
+            assert!(d.different <= most.0 && d.mean <= most.1, "{what} (at most {most:?})");
         }
     }
 }
