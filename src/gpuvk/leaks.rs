@@ -322,6 +322,10 @@ fn vulkan_cycles_leave_nothing_behind() {
     if super::pictures::open(settings(View::Lit)).is_none() {
         return;
     }
+    // The cycles run in processes of their own: the driver's locks that make Direct3D 12 and
+    // Vulkan side by side hang are per process, so the other tests here need not wait for them
+    // (under load the eight cycles took minutes, and every Direct3D 12 test waited behind them).
+    drop(_apart);
     let me = std::env::current_exe().unwrap();
     for (name, _, _) in CYCLES {
         let out = std::process::Command::new(&me)
