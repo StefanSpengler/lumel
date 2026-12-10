@@ -186,30 +186,36 @@ mod tests {
 
     #[test]
     fn the_card_builds_the_same_light_volume_as_the_cpu() {
-        let (w, h) = (96, 54);
-        let settings = crate::render::RenderSettings { threads: 4, ..Default::default() };
-        // A Direct3D 12 device on the card: kept apart from the Vulkan tests (the driver hangs).
-        let _apart = crate::gpuvk::tests::apart(true);
-        let mut gpu = super::super::D3d12Renderer::headless(w, h, settings, false).expect("a device");
-        let mut cpu = crate::render::Renderer::with_settings(w, h, settings);
-        let scene = foggy_demo();
-        let camera = crate::demo::World::Demo.default_camera();
-        cpu.render(&scene, &camera, 1.0);
-        gpu.render(&scene, &camera, 1.0).unwrap();
-        let v = cpu.fog_volume();
-        assert!(!v.texels.is_empty(), "the CPU built a volume");
-        let card = gpu.fog_texels(v.texels.len()).unwrap();
-        assert_eq!(card.len(), v.texels.len(), "the card built as big a volume");
-        let (mut worst, mut at) = (0.0f32, 0);
-        for (i, (a, b)) in v.texels.iter().zip(&card).enumerate() {
-            for k in 0..4 {
-                let d = (a[k] - b[k]).abs() / a[k].abs().max(0.05);
-                if d > worst {
-                    (worst, at) = (d, i);
+        // 96x54: 10 columns, inside one light group. 650x370: 65 columns by
+        // 37 rows, three groups across (the last with 5 of its 30) and ten
+        // down (the last with 1 of its 4), so every seam the gather crosses
+        // between groups is compared.
+        for (w, h) in [(96, 54), (650, 370)] {
+            let settings = crate::render::RenderSettings { threads: 4, ..Default::default() };
+            // A Direct3D 12 device on the card: kept apart from the Vulkan tests (the driver hangs).
+            let _apart = crate::gpuvk::tests::apart(true);
+            let mut gpu = super::super::D3d12Renderer::headless(w, h, settings, false).expect("a device");
+            let mut cpu = crate::render::Renderer::with_settings(w, h, settings);
+            let scene = foggy_demo();
+            let camera = crate::demo::World::Demo.default_camera();
+            cpu.render(&scene, &camera, 1.0);
+            gpu.render(&scene, &camera, 1.0).unwrap();
+            let v = cpu.fog_volume();
+            assert!(!v.texels.is_empty(), "the CPU built a volume");
+            let card = gpu.fog_texels(v.texels.len()).unwrap();
+            assert_eq!(card.len(), v.texels.len(), "the card built as big a volume");
+            let (mut worst, mut at) = (0.0f32, 0);
+            for (i, (a, b)) in v.texels.iter().zip(&card).enumerate() {
+                for k in 0..4 {
+                    let d = (a[k] - b[k]).abs() / a[k].abs().max(0.05);
+                    if d > worst {
+                        (worst, at) = (d, i);
+                    }
                 }
             }
+            println!("{w}x{h}: worst texel {worst}");
+            // Measured: under 1% (exp and the shadow lookups' rounding).
+            assert!(worst < 0.02, "{w}x{h}: texel {at} off by {worst}: cpu {:?} card {:?}", v.texels[at], card[at]);
         }
-        // Measured: under 1% (exp and the shadow lookups' rounding).
-        assert!(worst < 0.02, "texel {at} off by {worst}: cpu {:?} card {:?}", v.texels[at], card[at]);
     }
 }

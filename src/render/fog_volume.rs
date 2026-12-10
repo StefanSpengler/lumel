@@ -269,7 +269,7 @@ impl FogVolume {
 }
 
 /// The lamps' light at `p` in the fog, seen along `dir` (anisotropy `g`).
-fn lamps_at(lights: &FogLights, p: Vec3, dir: Vec3, g: f32) -> Vec3 {
+pub(super) fn lamps_at(lights: &FogLights, p: Vec3, dir: Vec3, g: f32) -> Vec3 {
     let Some((grid, spots)) = lights.lamps else { return Vec3::ZERO };
     let mut sum = Vec3::ZERO;
     for &i in grid.lights_at(p) {

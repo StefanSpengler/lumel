@@ -3,7 +3,7 @@
 //! a lit uniform fog, shadows and lamps, and the same texels on any thread count.
 
 use super::fog::{density, fogged, noise_term, optical_depth, phase};
-use super::fog_volume::{interleave, slice_depth, slice_of, FogLights, FogVolume};
+use super::fog_volume::{column_ndc, interleave, lamps_at, slice_depth, slice_of, FogLights, FogVolume};
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::scene::{Environment, Fog};
@@ -24,10 +24,15 @@ fn built(env: &Environment, threads: usize) -> FogVolume {
 
 /// The volume with the sky's light `sky` (`fog::ambient`), of a 640x360
 /// picture: each slice's light is gathered over the columns beside it, so
-/// a much coarser grid would mix in the sun's phase from far other ways.
+/// a much coarser grid mixes in the sun's phase from other ways (bounded
+/// on its own in `a_small_picture_s_gather_mixes_in_little_of_other_ways`).
 fn built_under(env: &Environment, sky: Vec3, threads: usize) -> FogVolume {
+    built_at(env, sky, (640, 360), threads)
+}
+
+fn built_at(env: &Environment, sky: Vec3, size: (usize, usize), threads: usize) -> FogVolume {
     let mut v = FogVolume::default();
-    assert!(v.build(env, &camera(), (640, 360), FogLights { sun: None, lamps: None, sky }, threads));
+    assert!(v.build(env, &camera(), size, FogLights { sun: None, lamps: None, sky }, threads));
     v
 }
 
@@ -124,6 +129,36 @@ fn a_lit_uniform_fog_lets_through_and_scatters_what_the_closed_form_says() {
     // In front of the camera nothing yet; the whole way for the sky.
     let (near, t0) = v.sample(cam.position + cam.forward() * 1e-4);
     assert!(near.length() < 1e-3 && t0 > 0.999, "{near:?} {t0}");
+}
+
+#[test]
+fn a_small_picture_s_gather_mixes_in_little_of_other_ways() {
+    // A pane 64x36 has 7 columns by 4 rows on the medium grid: each column's
+    // light comes from rays up to two columns, about 24 degrees, apart, and
+    // the sun's phase differs between them. Looking toward the sun the
+    // phase peaks, so the gather dulls that glow most. Points between column
+    // centres are off as well, gathered or not (the texels are blended).
+    let mut env = lit_env();
+    let cam = camera();
+    let worst = |env: &Environment| {
+        let v = built_at(env, Vec3::ZERO, (64, 36), 2);
+        let (t, mut worst) = ((-0.05f32 * 30.0).exp(), 0.0f32);
+        for (x, y) in [(0.0f32, 0.0f32), (0.5, 0.0), (-0.6, 0.3), (0.3, -0.4)] {
+            let d = (cam.forward() + Vec3::new(x, y, 0.0)).normalize();
+            let p = cam.position + d * (30.0 / d.dot(cam.forward()));
+            let sun = env.sun_color * phase(env.fog.anisotropy, d.dot(env.sun_dir));
+            let expect = sun * (std::f32::consts::PI * (1.0 - t)); // fog::scatter
+            worst = worst.max((v.sample(p).0 - expect).length() / expect.length());
+        }
+        worst
+    };
+    let away = worst(&env);
+    // The sun ahead, a little up: forward scattering (g 0.6) at its strongest.
+    env.sun_dir = Vec3::new(0.0, 0.2, -1.0).normalize();
+    let toward = worst(&env);
+    println!("worst share off: {:.2}% the default sun, {:.2}% looking into it", away * 100.0, toward * 100.0);
+    // Measured: 9.88% and 22.28%; without the gather 8.56% and 7.01%.
+    assert!(away < 0.11 && toward < 0.245, "{away} {toward}");
 }
 
 #[test]
@@ -239,16 +274,16 @@ fn any_three_columns_side_by_side_sample_their_slice_a_third_apart() {
     }
 }
 
-/// A uniform fog lit only by a spot with a hard cone edge, shining across
-/// the view from 16 m to the right and 10 m ahead (out of the picture), built with `grid`.
-fn hard_beam(grid: (usize, usize, usize, usize)) -> FogVolume {
+/// A uniform fog lit only by a spot at `at` shining along `dir` with a hard
+/// cone edge, full inside 20 degrees and nothing past it, in a 320x180 picture.
+fn hard_beam(at: Vec3, dir: Vec3) -> (Environment, super::clusters::LightGrid) {
     let mut env = lit_env();
     env.sun_color = Vec3::ZERO;
-    let (scale, offset) = (2000.0, -0.94 * 2000.0); // full inside 20 degrees, nothing past it
+    let (scale, offset) = (2000.0, -0.94 * 2000.0);
     let lamp = super::lights::Lamp {
-        at: Vec3::new(16.0, 2.0, -10.0),
+        at,
         range: 40.0,
-        dir: Vec3::new(-1.0, 0.0, 0.0),
+        dir,
         scale,
         color: Vec3::splat(100.0),
         offset,
@@ -257,44 +292,93 @@ fn hard_beam(grid: (usize, usize, usize, usize)) -> FogVolume {
         index: 0,
         volume: 1.0,
     };
-    let size = (320, 180);
     let mut lamps = super::clusters::LightGrid::default();
-    lamps.build(&[lamp], &camera(), size.0 as f32 / size.1 as f32);
+    lamps.build(&[lamp], &camera(), BEAM_SIZE.0 as f32 / BEAM_SIZE.1 as f32);
+    (env, lamps)
+}
+
+const BEAM_SIZE: (usize, usize) = (320, 180);
+
+/// Each column's light, the whole way through the volume built with `grid`.
+fn beam_volume(env: &Environment, lamps: &super::clusters::LightGrid, grid: (usize, usize, usize, usize)) -> Vec<f32> {
     let spots = super::spot_shadows::SpotShadows::default();
-    let lights = FogLights { sun: None, lamps: Some((&lamps, &spots)), sky: Vec3::ZERO };
+    let lights = FogLights { sun: None, lamps: Some((lamps, &spots)), sky: Vec3::ZERO };
     let mut v = FogVolume::default();
-    assert!(v.build_grid(&env, (&camera(), size), grid, lights, 4));
-    v
+    assert!(v.build_grid(env, (&camera(), BEAM_SIZE), grid, lights, 4));
+    let (cols, rows, slices, _) = grid;
+    (0..cols * rows).map(|i| v.texels[i * (slices + 1) + slices][0]).collect()
+}
+
+/// The same columns' light by a plain sum along each centre ray, 4,000
+/// steps to the reach: no slices and no gather, so the truth the grid is held to.
+fn beam_marched(env: &Environment, lamps: &super::clusters::LightGrid, (cols, rows): (usize, usize)) -> Vec<f32> {
+    let spots = super::spot_shadows::SpotShadows::default();
+    let lights = FogLights { sun: None, lamps: Some((lamps, &spots)), sky: Vec3::ZERO };
+    let cam = camera();
+    let rays = cam.ray_basis(BEAM_SIZE.0 as f32 / BEAM_SIZE.1 as f32);
+    let (n, tint) = (4000, super::fog::scatter(&env.fog));
+    let dz = env.fog.distance / n as f32;
+    (0..cols * rows)
+        .map(|i| {
+            let (x, y) = (column_ndc(i % cols, cols), -column_ndc(i / cols, rows));
+            let d = rays.forward + rays.right * x + rays.up * y;
+            let (len, dir) = (d.length(), d.normalize());
+            let (mut light, mut kept) = (0.0f32, 1.0f32);
+            for j in 0..n {
+                let p = cam.position + d * ((j as f32 + 0.5) * dz);
+                let e = (-density(env, p) * dz * len).exp();
+                light += lamps_at(&lights, p, dir, env.fog.anisotropy).x * kept * (1.0 - e);
+                kept *= e;
+            }
+            light * tint.x
+        })
+        .collect()
+}
+
+/// The medium grid's columns against the marched truth, as shares of the
+/// brightest column: the error's root mean square, and how far each
+/// column's error stands off the mean of its two neighbours' along the row
+/// (stripes a column wide; a smooth spread barely moves it).
+fn beam_errors(at: Vec3, dir: Vec3, grid: (usize, usize, usize, usize)) -> (f32, f32) {
+    let (env, lamps) = hard_beam(at, dir);
+    let (cols, rows) = (grid.0, grid.1);
+    let (fast, truth) = (beam_volume(&env, &lamps, grid), beam_marched(&env, &lamps, (cols, rows)));
+    let brightest = truth.iter().fold(0.0, |a: f32, &b| a.max(b));
+    assert!(brightest > 0.05, "the beam lights the fog: {brightest}");
+    let errs: Vec<f32> = fast.iter().zip(&truth).map(|(f, t)| (f - t) / brightest).collect();
+    let rms = (errs.iter().map(|e| e * e).sum::<f32>() / errs.len() as f32).sqrt();
+    let flips = (0..rows)
+        .flat_map(|r| (1..cols - 1).map(move |c| r * cols + c))
+        .map(|i| (errs[i] - (errs[i - 1] + errs[i + 1]) * 0.5).abs())
+        .sum::<f32>()
+        / (rows * (cols - 2)) as f32;
+    (rms, flips)
 }
 
 #[test]
-fn a_hard_edged_beam_across_the_view_leaves_no_stripes() {
-    // Each column's ray crosses the beam's edges somewhere inside a slice.
+fn hard_edged_beams_leave_no_stripes_and_little_light_beside_them() {
+    // Each column's ray crosses a beam's edges somewhere inside a slice.
     // Points at the same depths in every column caught an edge or missed it
-    // by turns: stripes a column wide (the cottage's windows at dusk).
-    // Interleaved and gathered, the medium grid's columns err far less, and
-    // far less from one column to the next, against the same grid sampled
-    // 64 times a slice.
-    let (cols, rows, slices) = (32, 18, 48);
-    let (fast, exact) = (hard_beam((cols, rows, slices, 2)), hard_beam((cols, rows, slices, 64)));
-    let whole = |v: &FogVolume, col: usize, row: usize| v.texels[(row * cols + col) * (slices + 1) + slices][0];
-    let brightest = (0..cols * rows).map(|i| whole(&exact, i % cols, i / cols)).fold(0.0, f32::max);
-    assert!(brightest > 0.05, "the beam lights the fog: {brightest}");
-    // Each column's error, as a share of the brightest column's light.
-    let errs: Vec<f32> = (0..cols * rows)
-        .map(|i| (whole(&fast, i % cols, i / cols) - whole(&exact, i % cols, i / cols)) / brightest)
-        .collect();
-    let rms = (errs.iter().map(|e| e * e).sum::<f32>() / errs.len() as f32).sqrt();
-    // Stripes: the error changing from one column to the next.
-    let flips = (0..rows)
-        .flat_map(|r| (1..cols).map(move |c| r * cols + c))
-        .map(|i| (errs[i] - errs[i - 1]).abs())
-        .sum::<f32>()
-        / (rows * (cols - 1)) as f32;
-    println!("rms {:.3}%, column to column {:.3}%", rms * 100.0, flips * 100.0);
-    // Measured: rms 0.255%, column to column 0.083%. The same points without
-    // the gather: 0.435% and 0.232%; the old fixed points: 0.405% and 0.231%.
-    assert!(rms < 0.0033 && flips < 0.0012, "rms {rms}, column to column {flips}");
+    // by turns: stripes a column wide (the cottage's windows at dusk). The
+    // gather that evens them out spreads light sideways by a column, which
+    // a shaft standing up in the view shows at its sides. Both against a
+    // plain sum along each column's ray, on the medium grid of a 320x180
+    // picture, a beam across the view and a shaft down through it.
+    let grid = (32, 18, 48, 2);
+    let across = beam_errors(Vec3::new(16.0, 2.0, -10.0), Vec3::new(-1.0, 0.0, 0.0), grid);
+    let down = beam_errors(Vec3::new(1.5, 12.0, -12.0), Vec3::new(0.0, -1.0, 0.0), grid);
+    println!("across: rms {:.3}%, stripes {:.3}%", across.0 * 100.0, across.1 * 100.0);
+    println!("down: rms {:.3}%, stripes {:.3}%", down.0 * 100.0, down.1 * 100.0);
+    // Measured (rms, stripes, in % of the brightest column), across then down:
+    //   this grid:                         0.842, 0.168   2.185, 0.712
+    //   five columns gathered, not three:  1.635, 0.185   4.337, 0.928 (fails: twice the spread)
+    //   the old fixed points, 64 even slices, 12-pixel columns:
+    //                                      0.333, 0.195   0.632, 0.265 (fails: stripes across)
+    //   these points without the gather:   0.436, 0.182   0.497, 0.136
+    // The old grid errs less here by root mean square: on these razor-edged
+    // beams the gather's spread costs more than the stripes it takes away.
+    assert!(across.0 < 0.0093 && down.0 < 0.024, "spread sideways: rms {across:?} {down:?}");
+    assert!(across.1 < 0.00185 && down.1 < 0.0079, "stripes: {across:?} {down:?}");
 }
 
 #[test]
