@@ -19,8 +19,8 @@ use super::frames::{Frames, FRAMES};
 use crate::sys::d3d11::{FORMAT_R32_FLOAT, FORMAT_R8G8B8A8_UNORM};
 use crate::sys::d3d12::*;
 
-/// Shader registers t0..t100 (the highest `shaders.hlsl` uses is t100, the card culling's groups).
-pub const SRVS: usize = 101;
+/// Shader registers t0..t101 (the highest `shaders.hlsl` uses is t101, motion blur's placements the frame before).
+pub const SRVS: usize = 102;
 /// Storage registers u0..u7 (meter, bloom, object rows, culling, the sky's tables, the fog's volume).
 pub const UAVS: usize = 8;
 /// The UI's shader registers: text t18..t20 and shapes t28..t32. Their own
@@ -77,7 +77,7 @@ impl CpuHeap {
 /// What kind of null view a register gets, by what the shader declares there.
 fn null_kind(register: usize) -> u32 {
     match register {
-        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=75 | 80 | 83 | 96..=100 => SRV_BUFFER,
+        21..=23 | 25 | 28..=30 | 35 | 40..=42 | 70..=75 | 80 | 83 | 96..=101 => SRV_BUFFER,
         1 | 18..=20 | 26 | 31..=34 | 36 | 60..=65 => SRV_TEXTURE2D,
         _ => SRV_TEXTURE2DARRAY,
     }

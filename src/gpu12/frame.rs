@@ -281,7 +281,7 @@ impl D3d12Renderer {
             spots: &spots,
             see: &self.see_order,
             lit: view == View::Lit,
-            outputs: crate::gpu::gbuffer::wanted(view) || blur_plan.is_some(),
+            outputs: crate::gpu::gbuffer::wanted(view),
         };
         let plan = self.instances.plan(scene, &self.meshes, &self.images.slots, time, &views);
         // Every object's row on the card first: the numbers below point at them.

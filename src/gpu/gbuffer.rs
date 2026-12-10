@@ -201,6 +201,16 @@ impl Motion {
         &self.bytes
     }
 
+    /// The placements the frame before of every object, by object number (three float4 rows each): for
+    /// shaders that find an instance's by its number (`vs_blur_object`), whatever order the instances are in.
+    pub(crate) fn before_rows(&mut self) -> &[u8] {
+        self.bytes.clear();
+        for rows in &self.before {
+            self.bytes.extend(rows.iter().flatten().flat_map(|f| f.to_le_bytes()));
+        }
+        &self.bytes
+    }
+
     /// Whether anything moved since the frame before (see the field).
     pub(crate) fn moved(&self) -> bool {
         self.moved

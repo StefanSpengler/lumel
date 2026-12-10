@@ -2890,6 +2890,21 @@ struct TexturedMotionOut {
     float4 before : BEFORECLIP;
 };
 
+Buffer<float4> before_rows : register(t101);  // gpu12/blur.rs: every object's placement the frame before, three float4s each
+
+// Motion blur's objects pass: the placement the frame before by the object's number (instance
+// order doesn't matter, so the card's culling can pick the instances), each vertex's place then.
+SceneMotionOut vs_blur_object(SceneIn i, uint id : OBJECT, float3 before_pos : BEFOREPOS) {
+    Before b;
+    b.model0 = before_rows[id * 3];
+    b.model1 = before_rows[id * 3 + 1];
+    b.model2 = before_rows[id * 3 + 2];
+    SceneMotionOut m;
+    m.s = scene_out(i, instance_of(id));
+    m.before = before_clip(b, before_pos);
+    return m;
+}
+
 SceneMotionOut vs_scene_motion(SceneIn i, uint id : OBJECT, Before b, float3 before_pos : BEFOREPOS) {
     SceneMotionOut m;
     m.s = scene_out(i, instance_of(id));

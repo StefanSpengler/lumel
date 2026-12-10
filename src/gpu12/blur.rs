@@ -13,11 +13,12 @@
 //! A frame with a still camera and nothing moved draws none of it. The
 //! targets are the window's size, made the first time a camera has motion
 //! blur and again at a new window size; every pane uses them from its corner.
-//! The frame before's placements are tracked while any pane has motion blur,
-//! which draws the scene from the CPU's lists (no culling on the card).
+//! The frame before's placements are tracked while any pane has motion blur
+//! and read by object number (t101), so the card's culling still picks the
+//! instances of a big world.
 
 use super::frame::PaneInstances;
-use super::outputs::{before_input, BEFORE_SLOT, BEFORE_STRIDE, MOTION_B};
+use super::outputs::{BEFORE_SLOT, MOTION_B};
 use super::pipelines::{build, Blend, Depth, Desc, Pso, LIGHT_FORMAT, PAIR_FORMAT};
 use super::targets::{color, Target};
 use super::usage::passes::Target as Role;
@@ -25,6 +26,7 @@ use super::usage::Use;
 use super::D3d12Renderer;
 use crate::camera::Camera;
 use crate::gpu::constants::flat;
+use crate::gpu::pipeline::{element, object_element, UV_SLOT};
 use crate::render::blur::{Plan, Source, TILE};
 use crate::render::blur_apply::tile_count;
 use crate::sys::d3d11 as d11;
@@ -93,6 +95,21 @@ pub struct State {
     targets: Option<BlurTargets>,
     objects: Option<PipelineState>,
     eyes: Vec<Option<Camera>>,
+    /// A view onto the ring's copy of every object's placement the frame before (t101), written again each frame.
+    rows: Option<CpuHandle>,
+}
+
+/// The scene's inputs and each vertex's place the frame before (what `vs_blur_object` reads; the
+/// placement then comes from the object's number).
+fn objects_input() -> [d11::InputElementDesc; 5] {
+    let f3 = d11::FORMAT_R32G32B32_FLOAT;
+    [
+        element(b"POSITION\0", 0, f3, 0, 0),
+        element(b"NORMAL\0", 0, f3, 0, 12),
+        element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
+        object_element(),
+        element(b"BEFOREPOS\0", 0, f3, BEFORE_SLOT, 0),
+    ]
 }
 
 impl D3d12Renderer {
@@ -144,9 +161,9 @@ impl D3d12Renderer {
     ) -> Result<(), String> {
         self.blur_targets()?;
         if self.blur.objects.is_none() {
-            let input = before_input();
+            let input = objects_input();
             let desc = Desc {
-                vs: "vs_scene_motion",
+                vs: "vs_blur_object",
                 ps: Some("ps_blur_object"),
                 input: &input,
                 cull: d11::CULL_BACK,
@@ -159,9 +176,19 @@ impl D3d12Renderer {
         let objects = self.blur.targets.as_ref().expect("made above").made[0].id;
         let draw = self.blur.targets.as_ref().expect("made above").made[0].draw;
         let was = self.ring.constants(&self.device, &mut self.frames, &flat(&plan.was))?;
-        let bytes = self.outputs.motion.before_bytes(&self.instances.scene_objects);
-        let w = self.ring.write(&self.device, &mut self.frames, bytes, 16)?;
-        let placements = VertexBufferView { location: w.address, size: w.bytes.max(1) as u32, stride: BEFORE_STRIDE };
+        // Every object's placement the frame before, found by object number: the card's culling may
+        // pick the instances in any order.
+        let bytes = self.outputs.motion.before_rows();
+        let (count, empty) = (bytes.len() / 16, [0u8; 48]);
+        let w = self.ring.write(&self.device, &mut self.frames, if bytes.is_empty() { &empty } else { bytes }, 16)?;
+        let view = match self.blur.rows {
+            Some(v) => v,
+            None => *self.blur.rows.insert(self.descriptors.views.take()?),
+        };
+        let desc = SrvDesc::buffer(d11::FORMAT_R32G32B32A32_FLOAT, w.offset / 16, count.max(3) as u32);
+        self.device.shader_view(Some(self.ring.buffer()), &desc, view);
+        self.binds.changed();
+        self.binds.srv(&self.descriptors, 101, Some(view));
         self.declare(&[(Role::Depth, Use::DepthRead)], false, false);
         self.states.need(&self.frames.list, &[(objects, Use::ColorTarget)]);
         let depth = self.targets().depth_read_only;
@@ -185,9 +212,10 @@ impl D3d12Renderer {
                 size: then.bytes as u32,
                 stride: super::meshes::VERTEX_STRIDE,
             };
-            self.frames.list.vertex_buffers(BEFORE_SLOT, &[placements, then]);
+            self.frames.list.vertex_buffers(BEFORE_SLOT, &[then]);
             self.draw_batch(instances, &b);
         }
+        self.binds.srv(&self.descriptors, 101, None);
         Ok(())
     }
 

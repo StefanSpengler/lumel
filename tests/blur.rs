@@ -172,6 +172,48 @@ fn direct3d_12_matches_the_cpu() {
     }
 }
 
+/// A world big enough for the card's culling (1024 objects and up), every object turning, the camera too.
+#[test]
+fn a_big_world_culled_on_the_card_blurs_as_the_cpu_does() {
+    let (w, h) = (320, 180);
+    let world = World::Stress { objects: 1500 };
+    let scene = {
+        let mut s = world.build(None);
+        s.objects.iter_mut().for_each(|o| o.spin = lumel::math::Vec3::new(0.0, 6.0, 0.0));
+        s
+    };
+    let draw = |shutter: f32, on_card: bool| -> Vec<u32> {
+        let mut c = world.default_camera();
+        c.film.blur.shutter = shutter;
+        let turn = 0.02;
+        if on_card {
+            let mut g = D3d12Renderer::headless(w, h, settings(), false).expect("a device opens");
+            g.render(&scene, &c, THEN).expect("the frame draws");
+            c.yaw += turn;
+            g.render(&scene, &c, 1.0).expect("the frame draws");
+            g.pixels().expect("the pixels read back")
+        } else {
+            let mut r = Renderer::with_settings(w, h, settings());
+            r.render(&scene, &c, THEN);
+            c.yaw += turn;
+            r.render(&scene, &c, 1.0);
+            r.pixels().to_vec()
+        }
+    };
+    let (card, cpu_pixels) = (draw(360.0, true), draw(360.0, false));
+    let (sharp_card, sharp_cpu) = (draw(0.0, true), draw(0.0, false));
+    let (d, base) = (compare(&cpu_pixels, &card, w, 3), compare(&sharp_cpu, &sharp_card, w, 3));
+    let (share, base_share) = (d.different as f64 / (w * h) as f64, base.different as f64 / (w * h) as f64);
+    let smeared = compare(&sharp_card, &card, w, 3).different;
+    eprintln!("big world: {share:.4} differ from the CPU (without blur {base_share:.4}), {smeared} smeared");
+    assert!(smeared > 500, "the card blurs a culled world: {smeared}");
+    assert!(
+        share <= base_share + 0.01 && d.mean <= base.mean + 0.2,
+        "{share} differ (without blur {base_share}), mean {}",
+        d.mean
+    );
+}
+
 #[test]
 fn the_cards_that_draw_no_motion_blur_say_so() {
     let settings = settings();
