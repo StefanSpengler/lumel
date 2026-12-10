@@ -986,9 +986,11 @@ mod tests {
         let card = Backend::Gpu { software: false };
         assert_eq!(parse_str("gpu").unwrap().command, Command::Gpu);
         assert_eq!(parse_str("gpu --software").unwrap().backend(), Backend::Gpu { software: true });
-        // --d3d12 is --gpu: Direct3D 12 is the card renderer.
-        assert_eq!(parse_str("bench --d3d12").unwrap().backend(), card);
-        assert_eq!(parse_str("bench --d3d12").unwrap(), parse_str("bench --gpu").unwrap());
+        // --d3d12 is --gpu (Direct3D 12 is the card renderer) that also names the renderer, so
+        // the window opens on it whatever the scene's `renderer` line says.
+        let named = parse_str("bench --d3d12").unwrap();
+        assert_eq!((named.backend(), named.d3d12), (card, true));
+        assert_eq!(Cli { d3d12: false, ..named }, parse_str("bench --gpu").unwrap());
         assert_eq!(parse_str("shot x.png --d3d12 --software").unwrap().backend(), Backend::Gpu { software: true });
         let cli = parse_str("shot x.png --ray-shadows").unwrap();
         assert_eq!((cli.ray_shadows, cli.backend()), (true, card));
