@@ -46,6 +46,9 @@
 //!                               hidden PATH, text PATH "TEXT", camera NAME,
 //!                               camera-distance MIN MAX, target-visible
 //! always ...                    an expect true here and after every step to the end
+//! engine VERSION                the lumel that recorded it (recordings write it; at the top)
+//! check                         a saved play-through `lumel checks` replays (at the top)
+//! hashes FRAME HEX...           each step's state hash from FRAME on (recordings write them)
 //! ```
 
 use super::expect::{Expect, Expectation};
@@ -94,6 +97,13 @@ pub struct Script {
     /// `type` and `edit` lines: the step whose input types them, and the
     /// characters (edit keys as `ui::field::Edit` characters).
     pub typed: Vec<(usize, String)>,
+    /// The lumel version that recorded it (`engine` line; `None` by hand).
+    pub engine: Option<String>,
+    /// A saved play-through `lumel checks` replays (`check` line).
+    pub check: bool,
+    /// The game state's hash after each step, frame 1 first (`hashes` lines;
+    /// `Game::state_hash`); may stop short of the steps.
+    pub hashes: Vec<u32>,
 }
 
 /// A built-in world named in a script's `world` line (`demo::World` builds it;
@@ -164,6 +174,8 @@ impl Script {
                 "boxes",
                 "ui",
                 "ui-state",
+                "engine",
+                "check",
             ];
             if !at_the_top && start_only.contains(&command.as_str()) {
                 return Err(at(format!("'{command}' must come before the first frame")));
@@ -356,6 +368,10 @@ impl Script {
                 "ui" if args.is_empty() => return Err(at("ui needs a UI file's path".into())),
                 "ui" => script.ui.push(args.join(" ")),
                 "ui-state" => script.ui_state = Some(args.join(" ")),
+                // A recording's own lines (`record.rs`): who made it, a check, each step's state hash.
+                "engine" => script.engine = Some(one("the version that recorded it")?.to_string()),
+                "check" => script.check = true,
+                "hashes" => script.read_hashes(args).map_err(at)?,
                 "expect" | "always" => {
                     if last_press_line.is_some() {
                         return Err(at(format!("{command} can't come between press and its frame")));
@@ -393,7 +409,7 @@ impl Script {
                          use-camera, expect, always, \
                          world, scene, camera, time, paused, mode, walk-state, view, shadows, antialias, boxes, ui, \
                          ui-state, set, add, play-track, stop-track, key-down, key-up, wheel, mouse-move, \
-                         load-scene, restart-scene)"
+                         load-scene, restart-scene, engine, check, hashes)"
                 )))
                 }
             }

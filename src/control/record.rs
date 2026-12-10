@@ -9,7 +9,13 @@ use super::Key;
 impl Script {
     /// The script as text. Frames that repeat the same input become one line.
     pub fn to_text(&self) -> String {
-        let mut out = String::from("# lumel input script (60 frames a second). Replay: lumel play FILE\n");
+        let mut out = String::from("# lumel input script (60 frames a second). Replay: lumel replay FILE\n");
+        if let Some(engine) = &self.engine {
+            out += &format!("engine {engine}\n");
+        }
+        if self.check {
+            out += "check\n";
+        }
         match self.world {
             Some(WorldTag::Demo) => out += "world demo\n",
             Some(WorldTag::Stress { objects }) => out += &format!("world stress {objects}\n"),
@@ -113,9 +119,33 @@ impl Script {
             i += n;
         }
         expects_at(&mut out, self.steps.len());
+        for (row, chunk) in self.hashes.chunks(HASHES_PER_LINE).enumerate() {
+            let words: Vec<String> = chunk.iter().map(|h| format!("{h:08x}")).collect();
+            out += &format!("hashes {} {}\n", row * HASHES_PER_LINE + 1, words.join(" "));
+        }
         out
     }
+
+    /// Reads a `hashes FRAME HEX...` line: FRAME is the next one not hashed yet.
+    pub(super) fn read_hashes(&mut self, args: &[&str]) -> Result<(), String> {
+        let next = self.hashes.len() + 1;
+        let Some((first, hexes)) = args.split_first().filter(|(_, h)| !h.is_empty()) else {
+            return Err("hashes needs FRAME and one or more 8-digit hex hashes".into());
+        };
+        if first.parse::<usize>().ok() != Some(next) {
+            return Err(format!("hashes must go on from frame {next}, got '{first}'"));
+        }
+        for h in hexes {
+            let ok = h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit());
+            let hash = u32::from_str_radix(h, 16).ok().filter(|_| ok);
+            self.hashes.push(hash.ok_or_else(|| format!("hashes needs 8-digit hex hashes, got '{h}'"))?);
+        }
+        Ok(())
+    }
 }
+
+/// Step hashes per `hashes` line: one second of steps.
+const HASHES_PER_LINE: usize = 60;
 
 /// A step's typed text as `type "TEXT"` lines for its runs of characters and `edit KEY` lines for its edit keys.
 fn typed_lines(text: &str, out: &mut String) {
@@ -364,6 +394,27 @@ mod tests {
         assert!(text.ends_with("wait 1\nui-dpi 144\nwait 2\n"), "{text}");
         assert_eq!(Script::parse(&text).unwrap(), script);
         assert!(Script::parse("ui-dpi 9\nwait 1").unwrap_err().contains("line 1: ui-dpi needs 48 to 480"));
+    }
+
+    #[test]
+    fn the_engine_the_check_mark_and_step_hashes_read_back() {
+        let hashes: Vec<u32> = (0..130).map(|i: u32| i.wrapping_mul(0x9e37_79b9)).collect();
+        let engine = Some("0.1.0".to_string());
+        let steps = vec![Input::default(); 130];
+        let script = Script { engine, check: true, hashes, steps, ..Script::default() };
+        let text = script.to_text();
+        assert!(text.contains("\nengine 0.1.0\ncheck\n"), "{text}");
+        assert!(text.contains("\nhashes 61 "), "a line a second: {text}");
+        assert_eq!(Script::parse(&text).unwrap(), script);
+        for (bad, wanted) in [
+            ("wait 1\nhashes 2 00000000", "line 2: hashes must go on from frame 1"),
+            ("wait 1\nhashes 1 xyz", "8-digit hex"),
+            ("wait 1\nhashes 1", "needs FRAME"),
+            ("wait 1\ncheck", "must come before the first frame"),
+        ] {
+            let err = Script::parse(bad).unwrap_err();
+            assert!(err.contains(wanted), "{bad}: {err}");
+        }
     }
 
     #[test]

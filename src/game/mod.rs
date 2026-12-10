@@ -119,7 +119,8 @@
 //! drawing, colliding, touching and asking; masks; `layer_tests.rs`,
 //! `layer_life_tests.rs`: pushes, copies, flat counts over spawns),
 //! `drawn.rs` (patching the drawn scene for a few spawned or removed
-//! objects instead of rebuilding it).
+//! objects instead of rebuilding it), `state.rs` (the state a replay checks
+//! each step: one walk into a hash or named fields).
 
 pub mod anim;
 #[cfg(test)]
@@ -216,6 +217,7 @@ mod script_host;
 mod script_tests;
 mod scripts;
 mod sound_commands;
+pub mod state;
 mod step;
 pub mod switch;
 #[cfg(test)]

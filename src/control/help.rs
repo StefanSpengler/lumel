@@ -7,7 +7,8 @@ use crate::help::{line, Section};
 pub const NOTES: &str = "\
 An input script says what is held, turned and pressed, frame by frame (60 frames a second);
 `lumel play SCRIPT` runs it, checks its expect lines and the camera path, and the window's R
-records one. `#` starts a comment (a `#` right before a digit is part of a name: `coin #3`).
+records one (`lumel replay FILE` replays a recording, checks each frame's state hash, jumps to
+a frame; `lumel checks` replays every saved check). `#` starts a comment (a `#` right before a digit is part of a name: `coin #3`).
 Start lines go at the top, before the first frame. A press, mouse, click or ui-size lands on the
 next frame, so a wait, hold or turn line must follow it. Angles are degrees, kept to thousandths.
 W moves where the camera looks and D to its right (yaw 0 looks down -Z, so D goes to +X), at
@@ -54,6 +55,19 @@ pub const START: Section = Section {
         line("boxes", "boxes on|off", "start with object boxes on or off", "boxes on"),
         line("ui", "ui FILE.ui", "also run this UI file, relative to the script", "ui hud.ui"),
         line("ui-state", "ui-state ...", "the UI's state at the start (recordings write it)", "ui-state shown menu"),
+        line(
+            "engine",
+            "engine VERSION",
+            "the lumel that recorded it (recordings write it; replay warns when another one plays it)",
+            "engine 0.1.0",
+        ),
+        line(
+            "check",
+            "check",
+            "a saved play-through: lumel checks replays it and compares state and pictures with what it kept \
+             (replay FILE --make-check writes this line and what it keeps)",
+            "check",
+        ),
     ],
 };
 
@@ -78,6 +92,13 @@ pub const FRAMES: Section = Section {
             "press G",
         ),
         line("mouse", "mouse X Y", "the mouse moves to pixel X Y on the next frame (menus: hover)", "mouse 640 360"),
+        line(
+            "hashes",
+            "hashes FRAME HEX...",
+            "the game state's hash after each frame from FRAME on, 8 hex digits each (recordings write them, \
+             60 a line; replay names the first frame whose state differs)",
+            "hashes 1 0a1b2c3d",
+        ),
         line("click", "click PATH", "on the next frame, click the middle of the UI element PATH", "click menu/play"),
         line(
             "ui-size",
