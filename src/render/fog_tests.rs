@@ -22,12 +22,9 @@ fn built(env: &Environment, threads: usize) -> FogVolume {
     built_under(env, Vec3::ZERO, threads)
 }
 
-/// The volume with the sky's light `sky` (`fog::ambient`), of a 640x360
-/// picture: each slice's light is gathered over the columns beside it, so
-/// a much coarser grid mixes in the sun's phase from other ways (bounded
-/// on its own in `a_small_picture_s_gather_mixes_in_little_of_other_ways`).
+/// The volume with the sky's light `sky` (`fog::ambient`).
 fn built_under(env: &Environment, sky: Vec3, threads: usize) -> FogVolume {
-    built_at(env, sky, (640, 360), threads)
+    built_at(env, sky, (64, 36), threads)
 }
 
 fn built_at(env: &Environment, sky: Vec3, size: (usize, usize), threads: usize) -> FogVolume {
@@ -132,12 +129,10 @@ fn a_lit_uniform_fog_lets_through_and_scatters_what_the_closed_form_says() {
 }
 
 #[test]
-fn a_small_picture_s_gather_mixes_in_little_of_other_ways() {
-    // A pane 64x36 has 7 columns by 4 rows on the medium grid: each column's
-    // light comes from rays up to two columns, about 24 degrees, apart, and
-    // the sun's phase differs between them. Looking toward the sun the
-    // phase peaks, so the gather dulls that glow most. Points between column
-    // centres are off as well, gathered or not (the texels are blended).
+fn a_small_pane_s_columns_stay_close_between_their_centres() {
+    // A pane 64x36 has 7 columns by 4 rows on the medium grid, about 12
+    // degrees apart: points between column centres blend texels whose rays
+    // see the sun's phase differently.
     let mut env = lit_env();
     let cam = camera();
     let worst = |env: &Environment| {
@@ -157,8 +152,9 @@ fn a_small_picture_s_gather_mixes_in_little_of_other_ways() {
     env.sun_dir = Vec3::new(0.0, 0.2, -1.0).normalize();
     let toward = worst(&env);
     println!("worst share off: {:.2}% the default sun, {:.2}% looking into it", away * 100.0, toward * 100.0);
-    // Measured: 9.88% and 22.28%; without the gather 8.56% and 7.01%.
-    assert!(away < 0.11 && toward < 0.245, "{away} {toward}");
+    // Measured: 8.56% and 7.01% (gathered over three columns, it was 9.88%
+    // and 22.28%: the glow toward the sun dulled).
+    assert!(away < 0.095 && toward < 0.078, "{away} {toward}");
 }
 
 #[test]
@@ -310,7 +306,7 @@ fn beam_volume(env: &Environment, lamps: &super::clusters::LightGrid, grid: (usi
 }
 
 /// The same columns' light by a plain sum along each centre ray, 4,000
-/// steps to the reach: no slices and no gather, so the truth the grid is held to.
+/// steps to the reach: no slices, so the truth the grid is held to.
 fn beam_marched(env: &Environment, lamps: &super::clusters::LightGrid, (cols, rows): (usize, usize)) -> Vec<f32> {
     let spots = super::spot_shadows::SpotShadows::default();
     let lights = FogLights { sun: None, lamps: Some((lamps, &spots)), sky: Vec3::ZERO };
@@ -359,26 +355,28 @@ fn beam_errors(at: Vec3, dir: Vec3, grid: (usize, usize, usize, usize)) -> (f32,
 fn hard_edged_beams_leave_no_stripes_and_little_light_beside_them() {
     // Each column's ray crosses a beam's edges somewhere inside a slice.
     // Points at the same depths in every column caught an edge or missed it
-    // by turns: stripes a column wide (the cottage's windows at dusk). The
-    // gather that evens them out spreads light sideways by a column, which
-    // a shaft standing up in the view shows at its sides. Both against a
-    // plain sum along each column's ray, on the medium grid of a 320x180
-    // picture, a beam across the view and a shaft down through it.
+    // by turns: stripes a column wide (the cottage's windows at dusk). Each
+    // column's own sum along its ray is the truth here: light spread to the
+    // columns beside a shaft standing up in the view is an error too. The
+    // medium grid of a 320x180 picture, a beam across the view and a shaft
+    // down through it.
     let grid = (32, 18, 48, 2);
     let across = beam_errors(Vec3::new(16.0, 2.0, -10.0), Vec3::new(-1.0, 0.0, 0.0), grid);
     let down = beam_errors(Vec3::new(1.5, 12.0, -12.0), Vec3::new(0.0, -1.0, 0.0), grid);
     println!("across: rms {:.3}%, stripes {:.3}%", across.0 * 100.0, across.1 * 100.0);
     println!("down: rms {:.3}%, stripes {:.3}%", down.0 * 100.0, down.1 * 100.0);
     // Measured (rms, stripes, in % of the brightest column), across then down:
-    //   this grid:                         0.842, 0.168   2.185, 0.712
-    //   five columns gathered, not three:  1.635, 0.185   4.337, 0.928 (fails: twice the spread)
-    //   the old fixed points, 64 even slices, 12-pixel columns:
-    //                                      0.333, 0.195   0.632, 0.265 (fails: stripes across)
-    //   these points without the gather:   0.436, 0.182   0.497, 0.136
-    // The old grid errs less here by root mean square: on these razor-edged
-    // beams the gather's spread costs more than the stripes it takes away.
-    assert!(across.0 < 0.0093 && down.0 < 0.024, "spread sideways: rms {across:?} {down:?}");
-    assert!(across.1 < 0.00185 && down.1 < 0.0079, "stripes: {across:?} {down:?}");
+    //   this grid:                                   0.436, 0.182   0.497, 0.136
+    //   the old one (12-pixel columns, 64 slices ending at squares, every
+    //   column's points in the middle of their stretch):
+    //                                                0.331, 0.128   0.555, 0.218 (fails down)
+    //   each slice's light shared with the columns beside it in its row
+    //   (three):                                     0.842, 0.168   2.185, 0.712 (fails)
+    //   (five):                                      1.635, 0.185   4.337, 0.928 (fails)
+    // The old grid errs less on the beam across the view, by both measures;
+    // on the standing shaft it errs more, and striped.
+    assert!(across.0 < 0.0048 && down.0 < 0.0055, "rms {across:?} {down:?}");
+    assert!(across.1 < 0.0020 && down.1 < 0.0015, "stripes: {across:?} {down:?}");
 }
 
 #[test]

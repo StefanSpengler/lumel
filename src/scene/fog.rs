@@ -31,9 +31,7 @@ impl FogQuality {
         Some([FogQuality::Low, FogQuality::Medium, FogQuality::High][i])
     }
 
-    /// Pixels per column side, slices, samples per slice. Each slice's
-    /// light is gathered over the three columns around it in its row, three
-    /// times the samples (`render::fog_volume`).
+    /// Pixels per column side, slices, samples per slice.
     pub fn grid(self) -> (usize, usize, usize) {
         match self {
             FogQuality::Low => (16, 32, 1),

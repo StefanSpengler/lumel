@@ -981,10 +981,10 @@ void shine(uint i, float3 world, float3 n, float3 v, Spec s, inout float3 light,
 // ---- fog.rs and fog_volume.rs: the fog as one medium, its light volume (gpu/fog.rs) ----
 // The volume: per column (fog_cols x fog_rows) fog_slices + 1 texels, the
 // light scattered toward the eye (rgb) and what the fog lets through (a).
-// cs_fog_light writes each slice's own share hidden and its light gathered
-// over the 3 columns around it through u7 (slice by slice), cs_fog_sum reads
-// them (t75) and sums each column front to back into the volume (u7),
-// which the lit, see-through and sky shaders read (t74).
+// cs_fog_light writes each slice's light and the share it hides through u7
+// (slice by slice), cs_fog_sum reads them (t75) and sums each column front
+// to back into the volume (u7), which the lit, see-through and sky shaders
+// read (t74).
 
 Buffer<float4> fog_volume : register(t74);
 Buffer<float4> fog_segments : register(t75);
@@ -1107,69 +1107,46 @@ float fog_interleave(uint x, uint y) {
     return (FOG_TILE[(y % 3) * 3 + x % 3] + 0.5) / 9.0;
 }
 
-// cs_fog_light's group: FOG_GROUP_X columns side by side of which all but
-// the two at the ends are its own, FOG_GROUP_Y rows (gpu12/fog.rs: LIGHT_GROUP).
-#define FOG_GROUP_X 32
-#define FOG_GROUP_Y 4
-
-// Each thread's slice of its column: its own light and share hidden (0 off
-// the picture), for its row's neighbours to gather.
-groupshared float4 fog_row[FOG_GROUP_Y][FOG_GROUP_X];
-
-// FogVolume::march and sum's gather, one slice of one column: its own share
-// hidden, and the light per share hidden of the three columns around it in
-// its row. The columns at the group's ends are worked out for the gather
-// only (one in 15 more): a gather pass of its own cost 0.22 ms more.
-[numthreads(FOG_GROUP_X, FOG_GROUP_Y, 1)]
-void cs_fog_light(uint3 gt : SV_GroupThreadID, uint3 group : SV_GroupID) {
-    uint cols = (uint)fog_cols, rows = (uint)fog_rows, slices = (uint)fog_slices, samples = (uint)fog_samples;
-    int cx = (int)(group.x * (FOG_GROUP_X - 2) + gt.x) - 1;
-    uint cy = group.y * FOG_GROUP_Y + gt.y, k = group.z;
-    bool on = cx >= 0 && cx < (int)cols && cy < rows;
-    float4 own = 0.0;
-    if (on) {
-        float x = ((float)cx + 0.5) / (float)cols * 2.0 - 1.0;
-        float y = -(((float)cy + 0.5) / (float)rows * 2.0 - 1.0);
-        float3 d = ray_forward + ray_right * x + ray_up * y;
-        float len = length(d);
-        float3 dir = d * (1.0 / len);
-        float3 sun = sun_color * fog_phase(fog_g, dot(dir, sun_dir));
-        // A sun that sends nothing this way (below the horizon) needs no shadow.
-        bool sunlit = shadows_on > 0.5 && any(sun != 0.0);
-        float z0 = fog_slice_depth(k), z1 = fog_slice_depth(k + 1);
-        float n = (float)samples;
-        float dz = (z1 - z0) / n;
-        float h = dz * len;
-        float offset = fog_interleave((uint)cx, cy);
-        float3 seg = 0.0;
-        float kept = 1.0;
-        [loop] for (uint j = 0; j < samples; j++) {
-            float3 p = eye + d * (z0 + ((float)j + offset) * dz);
-            float sigma = fog_density_at(p);
-            float3 lit = 0.0;
-            if (fog_lit()) {   // unlit (only uneven) it scatters nothing
-                float shadow = sunlit ? shadow_lit(p, sun_dir) : 1.0;
-                lit = sun * shadow + fog_lamps(p, dir);
-            }
-            float e = exp(-sigma * h);
-            seg = seg + lit * (kept * (1.0 - e));
-            kept *= e;
-        }
-        own = float4(seg * fog_scatter, 1.0 - kept);
-    }
-    fog_row[gt.y][gt.x] = own;
-    GroupMemoryBarrierWithGroupSync();
-    if (!on || gt.x == 0 || gt.x == FOG_GROUP_X - 1) {
+// FogVolume::march, one slice of one column: its light and the share it hides.
+[numthreads(8, 8, 1)]
+void cs_fog_light(uint3 id : SV_DispatchThreadID) {
+    uint cols = (uint)fog_cols, rows = (uint)fog_rows, samples = (uint)fog_samples;
+    if (id.x >= cols || id.y >= rows) {
         return;
     }
-    float4 left = fog_row[gt.y][gt.x - 1], right = fog_row[gt.y][gt.x + 1];
-    float3 sum = left.rgb + own.rgb + right.rgb;
-    float hidden = left.a + own.a + right.a;
-    // Slice by slice, as cs_fog_sum reads them.
-    fog_out[(k * rows + cy) * cols + (uint)cx] = float4(hidden > 0.0 ? sum * (own.a / hidden) : 0.0, own.a);
+    uint k = id.z;
+    float x = ((float)id.x + 0.5) / (float)cols * 2.0 - 1.0;
+    float y = -(((float)id.y + 0.5) / (float)rows * 2.0 - 1.0);
+    float3 d = ray_forward + ray_right * x + ray_up * y;
+    float len = length(d);
+    float3 dir = d * (1.0 / len);
+    float3 sun = sun_color * fog_phase(fog_g, dot(dir, sun_dir));
+    // A sun that sends nothing this way (below the horizon) needs no shadow.
+    bool sunlit = shadows_on > 0.5 && any(sun != 0.0);
+    float z0 = fog_slice_depth(k), z1 = fog_slice_depth(k + 1);
+    float n = (float)samples;
+    float dz = (z1 - z0) / n;
+    float h = dz * len;
+    float offset = fog_interleave(id.x, id.y);
+    float3 seg = 0.0;
+    float kept = 1.0;
+    [loop] for (uint j = 0; j < samples; j++) {
+        float3 p = eye + d * (z0 + ((float)j + offset) * dz);
+        float sigma = fog_density_at(p);
+        float3 lit = 0.0;
+        if (fog_lit()) {   // unlit (only uneven) it scatters nothing
+            float shadow = sunlit ? shadow_lit(p, sun_dir) : 1.0;
+            lit = sun * shadow + fog_lamps(p, dir);
+        }
+        float e = exp(-sigma * h);
+        seg = seg + lit * (kept * (1.0 - e));
+        kept *= e;
+    }
+    // Slice by slice (neighbouring columns side by side, as cs_fog_sum's group reads them).
+    fog_out[(k * rows + id.y) * cols + id.x] = float4(seg * fog_scatter, 1.0 - kept);
 }
 
-// FogVolume::sum: each column's gathered slices front to back.
+// FogVolume::march's sum: each column's slices front to back.
 [numthreads(8, 8, 1)]
 void cs_fog_sum(uint3 id : SV_DispatchThreadID) {
     uint cols = (uint)fog_cols, rows = (uint)fog_rows, slices = (uint)fog_slices;

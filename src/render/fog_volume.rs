@@ -10,35 +10,31 @@
 //! cost depends on the grid, not the picture. A shadow's edge inside a
 //! beam is far thinner than a slice, so where one point per slice lands
 //! decides whether a column sees it: points at the same depths in every
-//! column turned that into stripes a column wide, and too few slices let
-//! light behind a wall into the slice in front of it. So the slices are
-//! exponential, and each column's points sit at one of three offsets a
-//! third of their stretch apart, shifted from row to row ([`interleave`]);
-//! each slice then takes its light from the three columns around it in
-//! its row (interleaved sampling, Keller and Heidrich 2001): three times
-//! the points for the cost of one, spread over about a column. Only the
-//! light is gathered, per share of the light hidden: the density is smooth
-//! and stays each column's own. Only along the row: the rows below the
-//! horizon run into the ground, where the sun's maps say shadow, and
-//! gathered across rows that darkened the fog over far ground. Every
-//! number is a fixed function of the column, so one picture is as clean
-//! as the thousandth, nothing flickers or ghosts, and no history is kept
-//! (a reprojected volume needs one, ghosts behind moving lamps and gives a
-//! single picture nothing).
+//! column turned that into stripes a column wide, and slices that grew
+//! too thick by the walls a view looks at let the light behind a wall into
+//! the slice in front of it. So the slices are exponential, and each
+//! column's points sit at one of three offsets a third of their stretch
+//! apart, shifted from row to row ([`interleave`]; interleaved sampling,
+//! Keller and Heidrich 2001), so neighbouring columns catch an edge at
+//! different depths instead of all at once. Each column keeps its own
+//! light: sharing it with the columns beside it evened out what is left
+//! but spread every shaft's side by a column and dulled the glow toward
+//! the sun in small panes. Every number is a fixed function of the
+//! column, so one picture is as clean as the thousandth, nothing flickers
+//! or ghosts, and no history is kept (a reprojected volume needs one,
+//! ghosts behind moving lamps and gives a single picture nothing).
 //!
-//! Per column: a slice `k` from [`slice_depth`] `k` to `k + 1`; at each of
+//! Per column: a slice `k` from [`slice_depth`] `k - 1` to `k`; at each of
 //! its points the density (`fog::density`), the sun times its phase and
 //! shadow, each lamp of that point's cluster times its falloff, cone,
 //! phase, spot shadow and `volumetric` strength; integrated over the
-//! point's stretch in closed form (light `L (1 - e^-σh)`): the slice's own
-//! light (times `light` and the albedo) and the share it hides. With the
-//! light gathered, they sum front to back: texel `k` holds the light
-//! scattered between the eye and slice end `k`, and what the fog lets
-//! through to there (texel 0: none, all).
+//! point's stretch in closed form (light `L (1 - e^-σh)`). The slice's
+//! light (times `light` and the albedo) and the share it hides then sum
+//! front to back: texel `k` holds the light scattered between the eye and
+//! slice end `k`, and what the fog lets through to there (texel 0: none, all).
 //!
 //! The card builds the same texels (`gpu12/fog.rs`: `cs_fog_light` per
-//! slice with the gather, `cs_fog_sum` per column) and samples them the
-//! same way.
+//! slice, `cs_fog_sum` per column) and samples them the same way.
 
 pub use super::fog_grid::{column_ndc, grid, interleave, slice_depth, slice_of};
 
@@ -66,8 +62,6 @@ pub struct FogVolume {
     pub far: f32,
     /// Light scattered (xyz) and let through (w), per column `slices + 1` texels.
     pub texels: Vec<[f32; 4]>,
-    /// Each slice's own light (xyz) and share hidden (w), per column `slices`.
-    segments: Vec<[f32; 4]>,
     /// The sky's light the fog scatters, per unit it hides (`fog::ambient`).
     pub ambient: Vec3,
     /// How far the sky is: the camera's far plane (`fog::sky_seen`).
@@ -117,28 +111,22 @@ impl FogVolume {
         (self.ambient, self.sky_far) = (lights.sky, camera.far);
         self.view_proj = camera.projection(aspect) * camera.view();
         let rays = camera.ray_basis(aspect);
-        let (mut segments, mut texels) = (std::mem::take(&mut self.segments), std::mem::take(&mut self.texels));
-        segments.resize(cols * slices * rows, [0.0; 4]);
-        texels.resize(cols * (slices + 1) * rows, [0.0; 4]);
+        let per_row = cols * (slices + 1);
+        let mut texels = std::mem::take(&mut self.texels);
+        texels.resize(per_row * rows, [0.0; 4]);
         let this = &*self;
-        let work: Vec<(usize, &mut [[f32; 4]])> = segments.chunks_mut(cols * slices).enumerate().collect();
+        let work: Vec<(usize, &mut [[f32; 4]])> = texels.chunks_mut(per_row).enumerate().collect();
         super::parallel::run_each(work, threads, |(row, out)| {
-            for (col, column) in out.chunks_mut(slices).enumerate() {
+            for (col, column) in out.chunks_mut(slices + 1).enumerate() {
                 this.march(env, &rays, (col, row), &lights, column);
             }
         });
-        let work: Vec<(usize, &mut [[f32; 4]])> = texels.chunks_mut(cols * (slices + 1)).enumerate().collect();
-        super::parallel::run_each(work, threads, |(row, out)| {
-            for (col, column) in out.chunks_mut(slices + 1).enumerate() {
-                this.sum(&segments, (col, row), column);
-            }
-        });
-        (self.segments, self.texels) = (segments, texels);
+        self.texels = texels;
         true
     }
 
-    /// Each column's slices: the light each scatters toward the eye, and the
-    /// share of what comes through it that it hides (`1 - e^-τ`).
+    /// One column's texels, front to back: each slice's light and the share
+    /// of what comes through it that it hides (`1 - e^-τ`), summed.
     fn march(
         &self,
         env: &Environment,
@@ -157,8 +145,10 @@ impl FogVolume {
         let lit_by = fog.lit().then_some(lights);
         let n = self.samples as f32;
         let offset = interleave(col, row);
-        for (k, segment) in out.iter_mut().enumerate() {
-            let (z0, z1) = (slice_depth(k, self.slices, self.far), slice_depth(k + 1, self.slices, self.far));
+        let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
+        out[0] = [0.0, 0.0, 0.0, 1.0];
+        for (k, texel) in out.iter_mut().enumerate().skip(1) {
+            let (z0, z1) = (slice_depth(k - 1, self.slices, self.far), slice_depth(k, self.slices, self.far));
             let dz = (z1 - z0) / n;
             let h = dz * len;
             let (mut seg, mut kept) = (Vec3::ZERO, 1.0f32);
@@ -177,32 +167,8 @@ impl FogVolume {
                 seg += lit * (kept * (1.0 - e));
                 kept *= e;
             }
-            let seg = seg * tint;
-            *segment = [seg.x, seg.y, seg.z, 1.0 - kept];
-        }
-    }
-
-    /// One column's texels, front to back. Each slice keeps its own share
-    /// hidden (the fog's density is smooth: it needs no more points) and
-    /// takes its light per share hidden from its row's three columns around
-    /// it (on the picture), whose points sit a third of their stretch apart
-    /// ([`interleave`]): the shadows' and lamps' edges are what need them.
-    fn sum(&self, segments: &[[f32; 4]], (col, row): (usize, usize), out: &mut [[f32; 4]]) {
-        let (c0, c1) = (col.saturating_sub(1), (col + 1).min(self.cols - 1));
-        let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
-        out[0] = [0.0, 0.0, 0.0, 1.0];
-        for (k, texel) in out.iter_mut().enumerate().skip(1) {
-            let at = |c: usize| segments[(row * self.cols + c) * self.slices + k - 1];
-            let (mut sum, mut hidden) = (Vec3::ZERO, 0.0f32);
-            for c in c0..=c1 {
-                let t = at(c);
-                sum += Vec3::new(t[0], t[1], t[2]);
-                hidden += t[3];
-            }
-            let own = at(col)[3];
-            let seg = if hidden > 0.0 { sum * (own / hidden) } else { Vec3::ZERO };
-            light += seg * through;
-            through *= 1.0 - own;
+            light += seg * tint * through;
+            through *= kept;
             *texel = [light.x, light.y, light.z, through];
         }
     }
