@@ -39,7 +39,11 @@ impl Writer {
             .name("lumel saves".into())
             .spawn(move || {
                 for (id, dir, slot, text) in inbox {
-                    let _ = sent.send((id, super::write_file(&dir, &slot, &text)));
+                    let result = super::write_file(&dir, &slot, &text);
+                    // Let go of the job before telling: whoever waits for this
+                    // save then sees none of its memory still held.
+                    drop((dir, slot, text));
+                    let _ = sent.send((id, result));
                 }
             })
             .map_err(|e| format!("can't start the thread that writes saves: {e}"))?;

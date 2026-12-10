@@ -91,8 +91,9 @@ fn a_broken_save_and_backup_give_no_save_and_a_script_error() {
     let (mut game, mut player) = folder.start();
     step(&mut game, &mut player);
     game.save("a", None).unwrap();
-    game.run.saves.as_ref().unwrap().flush(); // on the disk before it is broken
-                                              // One save so far: no backup to fall back to.
+    game.flush_saves(); // on the disk before it is broken
+    assert!(folder.0.join("saves").join("a.save").exists(), "flushed: the file is there");
+    // One save so far: no backup to fall back to.
     std::fs::write(folder.0.join("saves").join("a.save"), "lumel save 1\ngame test\n").unwrap();
     assert!(!game.load("a").unwrap());
     let errors = &game.script_lines().errors;

@@ -119,4 +119,12 @@ impl Game {
     pub fn save_slots(&mut self) -> Vec<String> {
         self.saves().list()
     }
+
+    /// Waits until every save asked for is on the disk (before quitting, or
+    /// before measuring what the game holds: a save on its way holds its text).
+    pub fn flush_saves(&mut self) {
+        if let Some(saves) = &self.run.saves {
+            saves.flush();
+        }
+    }
 }

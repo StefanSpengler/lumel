@@ -187,6 +187,10 @@ pub fn checks() -> Vec<Check> {
                 assert!(matches!(switching.game.switch(), Some(Ok(_))), "switch to {to:?}");
                 switching.steps(5);
             }
+            // The last save is written on the save thread: one still on its
+            // way holds its text, folder and slot (3 blocks, ~340 B), so a
+            // round measured before the disk has it differs by that much.
+            switching.game.flush_saves();
         }),
         ui_screens(),
         Check::new("ui files read and dropped", || {
