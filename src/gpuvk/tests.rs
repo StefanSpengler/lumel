@@ -50,6 +50,22 @@ pub(super) fn open() -> Option<Gpu> {
 /// tests ([`Apart`]): one that didn't (gpu12's ambient occlusion test) hung the lib tests.
 #[test]
 fn tests_that_make_direct3d_12_devices_keep_apart_from_vulkan() {
+    /// The braced block that starts after `at` (braces counted, enough for this source).
+    fn block(text: &str, at: usize) -> &str {
+        let Some(open) = text[at..].find('{').map(|o| at + o) else { return "" };
+        let mut depth = 0;
+        for (i, c) in text[open..].char_indices() {
+            depth += match c {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+            if depth == 0 {
+                return &text[open..open + i];
+            }
+        }
+        &text[open..]
+    }
     fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -57,8 +73,10 @@ fn tests_that_make_direct3d_12_devices_keep_apart_from_vulkan() {
                 walk(&path, bad);
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
-                let tests = text.contains("#[test]") && text.contains("D3d12Renderer::headless(");
-                if tests && !text.contains("apart(true)") {
+                // The tests: each `mod tests` block and each `#[test]` function's body.
+                let starts = text.match_indices("mod tests {").chain(text.match_indices("#[test]"));
+                let makes = starts.map(|(at, _)| block(&text, at)).any(|b| b.contains("D3d12Renderer::headless("));
+                if makes && !text.contains("apart(true)") {
                     bad.push(path.display().to_string());
                 }
             }
