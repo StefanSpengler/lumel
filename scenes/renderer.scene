@@ -1,12 +1,12 @@
 # The renderer switched while the game runs, with no restart: 1 draws
-# with Direct3D 11, 2 with Direct3D 12, F9 flips between them
+# with Direct3D 12, 2 with Vulkan, F9 flips between them
 # (scripts/renderer.script). The crate keeps falling and the ring keeps
 # turning through every switch. renderer-run.txt checks each way.
 lumel scene 1
 start 0 2 8 0 -8
-renderer d3d11
-bind 1 set scene renderer d3d11
-bind 2 set scene renderer d3d12
+renderer d3d12
+bind 1 set scene renderer d3d12
+bind 2 set scene renderer vulkan
 script scripts/renderer.script
 
 object floor

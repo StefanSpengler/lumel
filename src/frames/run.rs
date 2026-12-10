@@ -1,6 +1,5 @@
 //! A run's frames (`play`): each step's time, plus with `--gpu` each frame
-//! drawn on the card at the run's size (`--d3d12`: through Direct3D 12), as
-//! the window would show it; and
+//! drawn on the card at the run's size, as the window would show it; and
 //! joining the card's frame times to the processor's (`bench` too).
 
 use super::{Busy, FrameTimes, Parts};
@@ -26,19 +25,18 @@ pub struct RunFrames {
 }
 
 impl RunFrames {
-    /// With `gpu`, frames are drawn at `size` on the card (software: on
-    /// WARP; d3d12: through Direct3D 12); `times` keeps every frame for
-    /// `--times`; `alone`: `--card-alone`.
+    /// With `gpu`, frames are drawn at `size` on the card (`Some(true)`: on
+    /// WARP); `times` keeps every frame for `--times`; `alone`: `--card-alone`.
     pub fn new(
-        gpu: Option<(bool, bool)>,
+        gpu: Option<bool>,
         size: (usize, usize),
         settings: RenderSettings,
         (times, alone): (Option<&str>, bool),
     ) -> Result<Self, String> {
         #[cfg(windows)]
         let gpu = match gpu {
-            Some((software, d3d12)) => {
-                let card = lumel::gpu12::headless_card(d3d12, size, settings, software)?;
+            Some(software) => {
+                let card = lumel::gpu12::headless_card(size, settings, software)?;
                 lumel::sys::card_priority::match_card_priority();
                 Some((card, lumel::text::Glyphs::default()))
             }

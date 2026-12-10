@@ -1,5 +1,5 @@
 //! Switching a window's renderer while the game runs (`card_switch`): on a
-//! hidden window (never shown), Direct3D 11 -> 12 -> 11 mid-run leaves the
+//! hidden window (never shown), Direct3D 12 -> Vulkan -> 12 mid-run leaves the
 //! world exactly as a run that never switched (step count, every object, the
 //! camera), and each switched-to renderer's first frames are the same pixels
 //! as a fresh one's on the same world (0 differ). A renderer made to fail,
@@ -117,9 +117,9 @@ fn switching_mid_run_keeps_the_world_and_draws_as_a_fresh_start() {
     // The physics stack falls and settles: a world whose every step depends on the last.
     let (mut switched, mut plain) = (Run::new("scenes/physics.scene"), Run::new("scenes/physics.scene"));
     // SAFETY: `window` is closed only after the renderer drops (declared after it).
-    let mut card = unsafe { open.for_window(Kind::D3d11, window.0, (W, H), settings()) }.unwrap();
-    let mut alone = open.headless(Kind::D3d11, (W, H), settings()).unwrap();
-    let plan = [(40, Kind::D3d12), (80, Kind::D3d11)];
+    let mut card = unsafe { open.for_window(Kind::D3d12, window.0, (W, H), settings()) }.unwrap();
+    let mut alone = open.headless(Kind::D3d12, (W, H), settings()).unwrap();
+    let plan = [(40, Kind::Vulkan), (80, Kind::D3d12)];
     for step in 1..=120 {
         switched.step();
         plain.step();
@@ -160,24 +160,24 @@ fn a_renderer_that_fails_leaves_the_old_one_drawing() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let window = Hidden::new();
     let run = Run::new("scenes/demo.scene");
-    let mut card = unsafe { opener().for_window(Kind::D3d11, window.0, (W, H), settings()) }.unwrap();
+    let mut card = unsafe { opener().for_window(Kind::D3d12, window.0, (W, H), settings()) }.unwrap();
     run.frame(card.as_mut());
     let before = card.pixels().unwrap();
     card.present(false).unwrap();
     let label = card.label();
     for stage in [Stage::Open, Stage::Window] {
-        let failing = Opener { fail: Some((Kind::D3d12, stage)), ..opener() };
-        let failed = unsafe { switch(&mut card, window.0, Kind::D3d12, &failing) }.unwrap_err();
+        let failing = Opener { fail: Some((Kind::Vulkan, stage)), ..opener() };
+        let failed = unsafe { switch(&mut card, window.0, Kind::Vulkan, &failing) }.unwrap_err();
         assert!(!failed.window_lost && failed.why.contains("made to fail"), "{stage:?}: {failed:?}");
-        // Still Direct3D 11, still on the window, still the same picture.
+        // Still Direct3D 12, still on the window, still the same picture.
         assert_eq!(card.label(), label, "{stage:?}");
         run.frame(card.as_mut());
         assert_eq!(differ(&card.pixels().unwrap(), &before), 0, "{stage:?}: the same picture as before");
         assert!(card.present(false).is_ok() && card.present_count().is_some(), "{stage:?}: it presents to the window");
     }
     // Asked again without the failure, it switches.
-    unsafe { switch(&mut card, window.0, Kind::D3d12, &opener()) }.unwrap();
-    assert!(card.label().contains("D3D12"), "{}", card.label());
+    unsafe { switch(&mut card, window.0, Kind::Vulkan, &opener()) }.unwrap();
+    assert!(card.label().contains("Vulkan"), "{}", card.label());
     run.frame(card.as_mut());
     card.present(false).unwrap();
     drop(card);
@@ -190,13 +190,13 @@ fn the_freeze_of_a_switch_on_the_showcase() {
     let open = opener();
     let mut run = Run::new("scenes/showcase.scene");
     let (w, h) = (1280, 720);
-    let mut card = unsafe { open.for_window(Kind::D3d11, window.0, (w, h), settings()) }.unwrap();
+    let mut card = unsafe { open.for_window(Kind::D3d12, window.0, (w, h), settings()) }.unwrap();
     run.frame(card.as_mut());
     card.present(false).unwrap();
     let mut times = Vec::new();
     for i in 0..7 {
         run.step();
-        let to = [Kind::D3d12, Kind::D3d11][i % 2];
+        let to = [Kind::Vulkan, Kind::D3d12][i % 2];
         // From the ask to the new renderer's first frame shown and finished on the card.
         let asked = qpc_now();
         let parts = unsafe { switch(&mut card, window.0, to, &open) }.unwrap();
@@ -218,7 +218,8 @@ fn the_freeze_of_a_switch_on_the_showcase() {
     }
     times.sort_by(f64::total_cmp);
     println!("switch freeze on the showcase: median {:.0} ms, {:.0} to {:.0}", times[3], times[0], times[6]);
-    // Aimed under 250 ms (measured: median 210 on an RTX 3060 Ti). Other programs on the card
+    // Aimed under 250 ms (measured: median 458 Direct3D 12 <-> Vulkan on an RTX 3060 Ti, Vulkan's
+    // side the slower; 210 when it was Direct3D 11 <-> 12). Other programs on the card
     // stretch single switches to seconds, so only the fastest is held, loosely.
     assert!(times[0] < 1000.0, "the fastest of 7 took {:.0} ms", times[0]);
 }

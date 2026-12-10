@@ -1,4 +1,4 @@
--- F9 flips the window between Direct3D 11 and 12 (renderer.scene). The
+-- F9 flips the window between Direct3D 12 and Vulkan (renderer.scene). The
 -- engine gives the knob, the scene property `renderer`; the game picks the
 -- key, menu or rule that turns it. The world runs on through a switch.
 
@@ -6,10 +6,10 @@ watch("f9")
 
 function on_step()
   if pressed("f9") then
-    if get_scene("renderer") == "d3d11" then
-      set_scene("renderer", "d3d12")
+    if get_scene("renderer") == "d3d12" then
+      set_scene("renderer", "vulkan")
     else
-      set_scene("renderer", "d3d11")
+      set_scene("renderer", "d3d12")
     end
     print("renderer " .. get_scene("renderer"))
   end

@@ -263,7 +263,7 @@ fn a_window_switches_from_direct3d_11_to_vulkan_and_back() {
     let open = Opener::default();
     let settings = super::pictures::settings(View::Lit);
     // SAFETY: the window outlives every renderer here (dropped after them, below).
-    let mut card = unsafe { open.for_window(Kind::D3d11, window.hwnd, (320, 180), settings) }.unwrap();
+    let mut card = unsafe { open.for_window(Kind::D3d12, window.hwnd, (320, 180), settings) }.unwrap();
     frames(&mut card);
     unsafe { switch(&mut card, window.hwnd, Kind::Vulkan, &open) }.unwrap();
     assert!(card.label().contains("Vulkan"), "{}", card.label());
@@ -275,7 +275,7 @@ fn a_window_switches_from_direct3d_11_to_vulkan_and_back() {
     fresh.render_panes(&scene, &panes, 1.0).unwrap();
     assert!(card.pixels().unwrap() == fresh.pixels().unwrap(), "the same pixels as a fresh Vulkan");
     drop(fresh);
-    unsafe { switch(&mut card, window.hwnd, Kind::D3d11, &open) }.unwrap();
+    unsafe { switch(&mut card, window.hwnd, Kind::D3d12, &open) }.unwrap();
     assert!(!card.label().contains("Vulkan"), "{}", card.label());
     frames(&mut card);
     card.finish().unwrap();

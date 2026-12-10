@@ -1,5 +1,5 @@
 //! `lumel edit`: the studio in its own window, drawn on the graphics card
-//! (through Direct3D 11, or 12 with `--d3d12`; its play window too).
+//! through Direct3D 12 (its play window too).
 //! Window messages become one [`Input`] per fixed step (60 a second, the
 //! same steps a run file makes); each frame draws the studio once. With no
 //! scene named it opens the last one with its view camera and panel sizes
@@ -15,7 +15,6 @@ use super::Studio;
 use crate::cli::{Backend, Cli};
 use crate::os_window::{Event, Window};
 use lumel::control::STEP;
-use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::gpu12::{D3d12Renderer, WindowCard};
 use lumel::render::RenderSettings;
 use lumel::sys::win32::vk;
@@ -144,16 +143,10 @@ pub fn run(path: Option<&str>, cli: &Cli) -> Result<(), String> {
     let mut studio = Studio::open(&scene, super::UI_FILE, (width.max(1), height.max(1)), prefs)?;
     studio.state.dpi = window.dpi().clamp(48, 480);
     let software = matches!(cli.backend(), Backend::Gpu { software: true });
-    let debug = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
-    // SAFETY (both): `run_on` drops every renderer it makes before its window.
-    match cli.d3d12 {
-        true => run_on(window, studio, &|hwnd, (w, h), settings| unsafe {
-            D3d12Renderer::for_window(hwnd, w, h, settings, software)
-        }),
-        false => run_on(window, studio, &|hwnd, (w, h), settings| unsafe {
-            GpuRenderer::for_window(hwnd, w, h, settings, GpuOptions { software, debug })
-        }),
-    }
+    // SAFETY: `run_on` drops every renderer it makes before its window.
+    run_on(window, studio, &|hwnd, (w, h), settings| unsafe {
+        D3d12Renderer::for_window(hwnd, w, h, settings, software)
+    })
 }
 
 /// The studio's whole run in `window`, on renderers `make` makes (one for the window, one per play window).

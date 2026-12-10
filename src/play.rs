@@ -223,7 +223,7 @@ pub fn run(
     let mut segments = vec![(0, solid_in(&game, &still), still)];
     // Each frame's time: the step, and with --gpu the frame drawn on the card (the film too).
     let card = match cli.backend() {
-        crate::cli::Backend::Gpu { software } if listen.is_none() => Some((software, cli.d3d12)),
+        crate::cli::Backend::Gpu { software } if listen.is_none() => Some(software),
         _ => None,
     };
     let mut film = match &cli.film {
@@ -634,7 +634,7 @@ fn film_frames(count: usize) -> Vec<usize> {
 
 /// A filmstrip shot while the run goes (the world changes, so each frame is
 /// drawn when it happens): the chosen frames, each a quarter of the size.
-/// Drawn on the processor, or with `--gpu` on the card (`--d3d12` too).
+/// Drawn on the processor, or with `--gpu` on the card.
 struct Film {
     picks: Vec<usize>,
     renderer: Renderer,
@@ -646,20 +646,13 @@ struct Film {
 }
 
 impl Film {
-    /// `card`: draw on the graphics card (software: on WARP; d3d12: through Direct3D 12).
-    fn new(
-        frames: usize,
-        size: (usize, usize),
-        settings: RenderSettings,
-        card: Option<(bool, bool)>,
-    ) -> Result<Film, String> {
+    /// `card`: draw on the graphics card (`Some(true)`: on WARP).
+    fn new(frames: usize, size: (usize, usize), settings: RenderSettings, card: Option<bool>) -> Result<Film, String> {
         let (w, h) = (size.0 / 4, size.1 / 4);
         let renderer = Renderer::with_settings(w, h, settings);
         #[cfg(windows)]
         let card = match card {
-            Some((software, d3d12)) => {
-                Some(lumel::gpu12::headless_card(d3d12, (w.max(1), h.max(1)), settings, software)?)
-            }
+            Some(software) => Some(lumel::gpu12::headless_card((w.max(1), h.max(1)), settings, software)?),
             None => None,
         };
         #[cfg(not(windows))]

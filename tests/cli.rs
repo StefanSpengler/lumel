@@ -219,6 +219,22 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
     assert!(stdout.contains(r#""renderer":"gpu","adapter":"Microsoft Basic Render Driver""#), "{stdout}");
 }
 
+#[cfg(windows)]
+#[test]
+fn the_card_failing_to_start_draws_on_the_processor_and_says_so() {
+    let path = TempFile::new("fallback.png");
+    let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
+        .args(["shot", path.path(), "--size", "64x36", "--gpu"])
+        .env("LUMEL_RENDERER_FAIL", "d3d12")
+        .output()
+        .expect("binary runs");
+    let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("Direct3D 12 couldn't start") && stderr.contains("processor"), "{stderr}");
+    assert!(stdout.contains(r#""renderer":"cpu","adapter":null"#), "{stdout}");
+    assert_eq!(&std::fs::read(&path.0).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+}
+
 #[test]
 fn a_big_world_keeps_stderr_short_but_counts_every_warning() {
     // 2,000 stress objects seen from 2 km: all beyond the camera's far limit, each one a warning.
@@ -1034,7 +1050,7 @@ fn the_renderer_run_turns_the_renderer_property_by_binds_and_a_script() {
     let bad = TempFile::new("renderer-bad.scene");
     std::fs::write(&bad.0, "lumel scene 1\nrenderer opengl\n").unwrap();
     let out = lumel(&["check", bad.path()]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("renderer d3d11|d3d12"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("renderer d3d12|vulkan"));
 }
 
 #[test]

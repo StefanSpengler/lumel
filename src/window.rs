@@ -25,8 +25,9 @@
 //! (present reports occluded), it sleeps 16 ms between frames. The scene's
 //! live-reload poll is in this loop, never in the step.
 //!
-//! The renderer: the scene's `renderer` (Direct3D 11 or 12; `--d3d12` wins
-//! at the start, and the property then says d3d12). When it changes, after the steps and before the frame, the
+//! The renderer: the scene's `renderer` (Direct3D 12 or Vulkan; `--vulkan` wins
+//! at the start, and the property then says vulkan; one that can't start
+//! gives way to the other). When it changes, after the steps and before the frame, the
 //! window switches (`card_switch`): the world is not touched, the old
 //! renderer keeps drawing if the new one can't start, and the property says
 //! so again. `--cpu` draws on the processor whatever it says.
@@ -131,8 +132,8 @@ fn bound_axes(game: &Game, input: &mut Input, (dx, dy): (i32, i32)) -> (i32, i32
 
 /// Runs `game` in a window; `textures` are the images of the scene file
 /// (`cli.scene_file`) as already read, which live reload keeps current.
-/// Draws through the scene's `renderer` (Direct3D 11 unless it says
-/// otherwise; `--d3d12` and `--vulkan` start on theirs; Vulkan draws the world without UI) and
+/// Draws through the scene's `renderer` (Direct3D 12 unless it says
+/// otherwise; `--vulkan` starts on Vulkan, which draws the world without UI) and
 /// switches when that property changes (`card_switch`).
 pub fn run(
     mut game: Game,
@@ -144,7 +145,6 @@ pub fn run(
 ) -> Result<(), String> {
     let opener = Opener {
         software: matches!(cli.backend(), Backend::Gpu { software: true }),
-        debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some(),
         ray_shadows: cli.ray_shadows,
         fail: Opener::fail_from_env(),
     };
@@ -159,21 +159,20 @@ pub fn run(
     session.state.size = (width.max(1), height.max(1));
     let mut settings = cpu.settings;
     settings.antialias &= game.take_antialias().unwrap_or(true);
-    // `--vulkan` first: with `--ray-shadows` (which implies `--d3d12`), Vulkan traces them.
-    let flag = [(cli.vulkan, Kind::Vulkan), (cli.d3d12, Kind::D3d12)].into_iter().find(|f| f.0).map(|f| f.1);
-    let mut kind = first_renderer(&mut game, flag);
+    // `--vulkan` (with `--ray-shadows`, Vulkan traces them), else the scene's.
+    let mut kind = first_renderer(&mut game, cli.vulkan.then_some(Kind::Vulkan));
     let size = (width.max(1), height.max(1));
     // SAFETY (both): `window` outlives the renderer: `run_on` drops the renderer before returning.
     let gpu = match unsafe { opener.for_window(kind, window.hwnd(), size, settings) } {
         Ok(gpu) => gpu,
-        // A scene's (or --d3d12's) renderer that can't start: Direct3D 11 draws, the property says so.
-        Err(e) if kind != Kind::D3d11 => {
-            eprintln!("warning: {} couldn't start ({e}); drawing with {}", kind.name(), Kind::D3d11.name());
-            kind = Kind::D3d11;
+        // The renderer asked for can't start (Direct3D 12 falls back to WARP by itself first):
+        // the other one draws, and the property says so.
+        Err(e) => {
+            eprintln!("warning: {} couldn't start ({e}); drawing with {}", kind.name(), kind.other().name());
+            kind = kind.other();
             say_renderer(&mut game, kind);
             unsafe { opener.for_window(kind, window.hwnd(), size, settings)? }
         }
-        Err(e) => return Err(e),
     };
     let seen = WindowOptions::of(&game);
     let start = Start { window, seen, settings, gpu: (gpu, kind, opener) };
@@ -188,8 +187,7 @@ struct Start {
     gpu: (Box<dyn WindowCard>, Kind, Opener),
 }
 
-/// The renderer the window starts on: the command line's (`--d3d12`,
-/// `--vulkan`), else the scene's `renderer`, which then names it (scripts
+/// The renderer the window starts on: the command line's (`--vulkan`), else the scene's `renderer`, which then names it (scripts
 /// read what draws, and the scene's own value set again is a change that switches).
 fn first_renderer(game: &mut Game, flag: Option<Kind>) -> Kind {
     let scene = WindowOptions::of(game).renderer;
@@ -207,10 +205,9 @@ fn switch_to(seen: &WindowOptions, wanted: &WindowOptions, kind: Kind, cpu: bool
 }
 
 /// Said once when the renderer drawing has no UI yet, whether it came from
-/// `--d3d12`, `--vulkan` or the scene's `renderer`.
+/// `--vulkan` or the scene's `renderer`.
 fn no_ui_warning(kind: Kind) -> String {
     let api = match kind {
-        Kind::D3d11 => "Direct3D 11",
         Kind::D3d12 => "Direct3D 12",
         Kind::Vulkan => "Vulkan",
     };
@@ -246,7 +243,7 @@ fn run_on(
     let mut switching: Option<(i64, Times)> = None;
     // The UI isn't drawn on every renderer yet: said once, and the world is drawn without it.
     let mut said_no_ui = false;
-    // Nor depth of field (not on Direct3D 11): said once too.
+    // Nor depth of field, on a renderer without it: said once too.
     let mut said_no_dof = false;
     // Nor fog (Vulkan): said once too.
     let mut said_no_fog = false;
@@ -719,8 +716,8 @@ impl WindowOptions {
             _ => (1280, 720),
         };
         let renderer = match game.scene_property(SceneValue::Renderer) {
-            Value::Name(name) => Kind::from_name(&name).unwrap_or(Kind::D3d11),
-            _ => Kind::D3d11,
+            Value::Name(name) => Kind::from_name(&name).unwrap_or(Kind::D3d12),
+            _ => Kind::D3d12,
         };
         WindowOptions { size, fullscreen: on(SceneValue::Fullscreen), vsync: on(SceneValue::Vsync), renderer }
     }
@@ -1322,32 +1319,34 @@ mod tests {
     }
 
     #[test]
-    fn starting_on_d3d12_by_flag_says_so_and_the_scenes_d3d11_then_switches() {
+    fn starting_on_vulkan_by_flag_says_so_and_the_scenes_d3d12_then_switches() {
         use lumel::control::command::{Ease, SceneValue, Value};
-        let scene_file = lumel::scene_file::parse("lumel scene 1\nrenderer d3d11\n").0;
+        let scene_file = lumel::scene_file::parse("lumel scene 1\nrenderer d3d12\n").0;
         let mut game = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
-        // `--d3d12`: 12 draws, and the property says it, so scripts read what draws.
-        let kind = first_renderer(&mut game, Some(Kind::D3d12));
-        assert_eq!(kind, Kind::D3d12);
-        assert_eq!(game.scene_property(SceneValue::Renderer), Value::Name("d3d12".into()));
+        // `--vulkan`: Vulkan draws, and the property says it, so scripts read what draws.
+        let kind = first_renderer(&mut game, Some(Kind::Vulkan));
+        assert_eq!(kind, Kind::Vulkan);
+        assert_eq!(game.scene_property(SceneValue::Renderer), Value::Name("vulkan".into()));
         let seen = WindowOptions::of(&game);
-        // Setting the scene's own d3d11 (a bind, a script) is a change, and switches.
-        game.set_scene(SceneValue::Renderer, Value::Name("d3d11".into()), 0.0, Ease::Linear).unwrap();
+        // Setting the scene's own d3d12 (a bind, a script) is a change, and switches.
+        game.set_scene(SceneValue::Renderer, Value::Name("d3d12".into()), 0.0, Ease::Linear).unwrap();
         let wanted = WindowOptions::of(&game);
-        assert_eq!(switch_to(&seen, &wanted, kind, false), Some(Kind::D3d11));
+        assert_eq!(switch_to(&seen, &wanted, kind, false), Some(Kind::D3d12));
         assert_eq!(switch_to(&seen, &wanted, kind, true), None, "--cpu never switches");
-        // Without the flag: the scene's, and nothing to say.
+        // Without the flag: the scene's (Direct3D 12 when it says none), and nothing to say.
         let scene_file = lumel::scene_file::parse("lumel scene 1\n").0;
         let mut plain = Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap();
-        assert_eq!(first_renderer(&mut plain, None), Kind::D3d11);
+        assert_eq!(first_renderer(&mut plain, None), Kind::D3d12);
         assert!(plain.scene_props().is_none(), "the property was left as the file has it");
+        // A renderer that can't start gives way to the other.
+        assert_eq!((Kind::D3d12.other(), Kind::Vulkan.other()), (Kind::Vulkan, Kind::D3d12));
     }
 
     #[test]
-    fn the_no_ui_warning_names_direct3d_12_not_the_flag() {
-        // D3D12 may come from the scene's `renderer`, not only `--d3d12`.
-        let said = no_ui_warning(Kind::D3d12);
-        assert_eq!(said, "Direct3D 12 doesn't draw UI yet; the window shows the world without it");
+    fn the_no_ui_warning_names_the_api_not_the_flag() {
+        // Vulkan may come from the scene's `renderer`, not only `--vulkan`.
+        let said = no_ui_warning(Kind::Vulkan);
+        assert_eq!(said, "Vulkan doesn't draw UI yet; the window shows the world without it");
     }
 
     #[test]

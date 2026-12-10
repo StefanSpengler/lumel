@@ -70,7 +70,7 @@ impl From<String> for Failure {
 
 /// Starts making the graphics card's device now, while the scene loads,
 /// for the commands that will draw on it (the window always shows its
-/// frames through the card): `lumel::gpu`'s `warm.rs`.
+/// frames through the card): `lumel::gpu12`'s `warm.rs`. Not for `--vulkan`.
 fn warm_up_card(cli: &Cli) {
     let software = matches!(cli.backend(), Backend::Gpu { software: true });
     let card = match &cli.command {
@@ -79,10 +79,8 @@ fn warm_up_card(cli: &Cli) {
         _ => false,
     };
     #[cfg(windows)]
-    if card && cli.d3d12 {
+    if card && !cli.vulkan {
         lumel::gpu12::warm_up(software);
-    } else if card && !cli.vulkan {
-        lumel::gpu::warm_up(lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() });
     }
     #[cfg(not(windows))]
     let _ = (card, software);
@@ -108,8 +106,6 @@ fn main() {
     warm_up_card(&cli);
     let result = run(&cli);
     // A warm-up nobody took (the command failed first) ends before the process does.
-    #[cfg(windows)]
-    lumel::gpu::settle_warm_up();
     #[cfg(windows)]
     lumel::gpu12::settle_warm_up();
     match result {
@@ -209,7 +205,10 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         (cli.backend(), &cli.command)
     {
         let view = (camera, &panes[..]);
-        return Ok(run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())?);
+        // No card renderer at all (not even WARP): the processor draws, as without --gpu.
+        if run_gpu(cli, &place, &mut game, settings, view, software, &session, caption.as_ref())? {
+            return Ok(());
+        }
     }
     // The window takes only the settings from this one (it makes its own CPU
     // renderer, at the window's size, for --cpu): no picture-sized buffers for it.
@@ -327,7 +326,7 @@ fn studio_window(path: Option<&str>, cli: &Cli) -> Result<(), String> {
 fn batch(path: &str) -> Result<(), Failure> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     #[cfg(windows)]
-    return lumel::gpu::sharing_device(|| batch_lines(path, &text));
+    return lumel::gpu12::sharing_device(|| batch_lines(path, &text));
     #[cfg(not(windows))]
     return batch_lines(path, &text);
 }
@@ -424,7 +423,7 @@ fn studio_run(script: &str, cli: &Cli) -> Result<(), Failure> {
     let passed = match cli.backend() {
         #[cfg(windows)]
         cli::Backend::Gpu { software } => {
-            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (cli.width, cli.height), settings, software)?;
+            let mut gpu = lumel::gpu12::headless_card((cli.width, cli.height), settings, software)?;
             studio::run::run(script, studio::run::Painter::Gpu(&mut *gpu))?
         }
         _ => studio::run::run(script, studio::run::Painter::Cpu(settings))?,
@@ -628,7 +627,9 @@ fn same_file(a: &str, b: &str) -> bool {
     }
 }
 
-/// `shot --gpu` and `bench --gpu`.
+/// `shot --gpu` and `bench --gpu`: on Direct3D 12 (WARP when the card has
+/// none), or Vulkan with `--vulkan`. False when Direct3D 12 can't start at
+/// all, after a warning: the caller draws on the processor instead.
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn run_gpu(
@@ -640,25 +641,34 @@ fn run_gpu(
     software: bool,
     session: &ui_run::Session,
     caption: Option<&headless::Caption>,
-) -> Result<(), String> {
-    let options = lumel::gpu::GpuOptions { software, debug: std::env::var_os("LUMEL_GPU_DEBUG").is_some() };
+) -> Result<bool, String> {
+    use lumel::card_switch::{Kind, Opener, Stage};
     if cli.vulkan {
         let mut gpu = lumel::gpuvk::VulkanRenderer::headless(cli.width, cli.height, settings)?;
         if cli.ray_shadows {
             gpu.set_ray_traced_shadows(true)?;
         }
-        return gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu);
+        gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu)?;
+        return Ok(true);
     }
-    if cli.d3d12 {
-        let mut gpu = lumel::gpu12::D3d12Renderer::headless(cli.width, cli.height, settings, software)?;
-        // `--ray-shadows` traces whatever the scene says; a card without ray queries says why.
-        if cli.ray_shadows {
-            gpu.set_ray_traced_shadows(true)?;
+    // `LUMEL_RENDERER_FAIL=d3d12` makes it fail here too, to try the fallback.
+    let opener = Opener { fail: Opener::fail_from_env(), ..Opener::default() };
+    let made = opener
+        .check(Kind::D3d12, Stage::Open)
+        .and_then(|()| lumel::gpu12::D3d12Renderer::headless(cli.width, cli.height, settings, software));
+    let mut gpu = match made {
+        Ok(gpu) => gpu,
+        Err(e) => {
+            eprintln!("warning: Direct3D 12 couldn't start ({e}); drawing on the processor");
+            return Ok(false);
         }
-        return gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu);
+    };
+    // `--ray-shadows` traces whatever the scene says; a card without ray queries says why.
+    if cli.ray_shadows {
+        gpu.set_ray_traced_shadows(true)?;
     }
-    let mut gpu = lumel::gpu::GpuRenderer::headless(cli.width, cli.height, settings, options)?;
-    gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu)
+    gpu_command(cli, place, game, (camera, panes), session, caption, &mut gpu)?;
+    Ok(true)
 }
 
 /// `shot`, `soak` or `bench` on either graphics card renderer.
@@ -720,7 +730,7 @@ fn run_gpu(
     _: bool,
     _: &ui_run::Session,
     _: Option<&headless::Caption>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     Err("drawing on the graphics card needs Windows for now; leave out --gpu".into())
 }
 

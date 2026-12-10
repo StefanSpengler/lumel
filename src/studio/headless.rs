@@ -43,7 +43,7 @@ pub fn shot(scene: &str, path: &str, cli: &Cli) -> Result<(), String> {
     match cli.backend() {
         #[cfg(windows)]
         Backend::Gpu { software } => {
-            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (w, h), settings(cli), software)?;
+            let mut gpu = lumel::gpu12::headless_card((w, h), settings(cli), software)?;
             s.draw_gpu(&mut *gpu, &mut glyphs)?;
             gpu.finish()?;
             lumel::png::save(path, w, h, &gpu.pixels()?)?;
@@ -73,7 +73,7 @@ pub fn bench(scene: &str, cli: &Cli) -> Result<(), String> {
         #[cfg(windows)]
         Backend::Gpu { software } => {
             backend = "gpu";
-            let mut gpu = lumel::gpu12::headless_card(cli.d3d12, (w, h), settings(cli), software)?;
+            let mut gpu = lumel::gpu12::headless_card((w, h), settings(cli), software)?;
             s.draw_gpu(&mut *gpu, &mut glyphs)?;
             gpu.finish()?;
             (step_ms, start) = (0.0, Instant::now());

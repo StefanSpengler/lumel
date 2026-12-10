@@ -3,28 +3,28 @@
 # Try: lumel play scenes/renderer-run.txt
 scene renderer.scene
 wait 30
-expect scene renderer d3d11
+expect scene renderer d3d12
 
 key-down 2
 wait 1
 key-up 2
 wait 1
-expect scene renderer d3d12
-
-key-down f9
-wait 1
-key-up f9
-wait 1
-expect scene renderer d3d11
+expect scene renderer vulkan
 
 key-down f9
 wait 1
 key-up f9
 wait 1
 expect scene renderer d3d12
+
+key-down f9
+wait 1
+key-up f9
+wait 1
+expect scene renderer vulkan
 
 key-down 1
 wait 1
 key-up 1
 wait 1
-expect scene renderer d3d11
+expect scene renderer d3d12

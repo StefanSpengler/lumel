@@ -124,20 +124,13 @@ macro_rules! card {
 card!(GpuRenderer, false);
 card!(D3d12Renderer, true);
 
-/// A renderer whose frames stay on the card: Direct3D 12 with `d3d12`, else 11 (`software`: on WARP).
+/// A renderer whose frames stay on the card (`software`: on WARP).
 pub fn headless(
-    d3d12: bool,
     (width, height): (usize, usize),
     settings: RenderSettings,
     software: bool,
 ) -> Result<Box<dyn Card>, String> {
-    Ok(match d3d12 {
-        true => Box::new(D3d12Renderer::headless(width, height, settings, software)?),
-        false => {
-            let options = crate::gpu::GpuOptions { software, debug: false };
-            Box::new(GpuRenderer::headless(width, height, settings, options)?)
-        }
-    })
+    Ok(Box::new(D3d12Renderer::headless(width, height, settings, software)?))
 }
 
 /// What the window needs besides [`Card`]: the swap chain's pacing and

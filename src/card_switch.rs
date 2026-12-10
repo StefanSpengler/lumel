@@ -1,6 +1,6 @@
 //! Which graphics card renderer draws a window, and switching it while the
-//! game runs, with no restart. The scene property `renderer` (`d3d11`,
-//! `d3d12`, `vulkan`; scene lines, `set scene`, scripts, binds) names it; the window
+//! game runs, with no restart. The scene property `renderer` (`d3d12`,
+//! `vulkan`; scene lines, `set scene`, scripts, binds) names it; the window
 //! (`src/window.rs`) calls [`switch`] when it changes. The game world never
 //! sees a switch: objects, scripts, physics, the player and the clock live
 //! outside the renderer, and every mesh, image and table on the card is sent
@@ -11,9 +11,8 @@
 //! window, so a renderer that can't start (no Direct3D 12, a missing feature,
 //! [`Opener::fail`]) changes nothing. Then the old one waits for its card
 //! and lets go of the window's swap chain at once (a window holds one
-//! flip-model swap chain at a time, and Direct3D 11 destroys objects late
-//! unless flushed: `GpuRenderer::release_window`), and the new one makes its
-//! own. If that fails, the old one takes the window back.
+//! flip-model swap chain at a time), and the new one makes its own. If that
+//! fails, the old one takes the window back.
 //!
 //! # How to add a renderer (as Vulkan was)
 //!
@@ -22,7 +21,6 @@
 //! (with `attach_window` and `release_window`).
 
 use crate::control::options_value::RENDERERS;
-use crate::gpu::{GpuOptions, GpuRenderer};
 use crate::gpu12::{D3d12Renderer, WindowCard};
 use crate::render::RenderSettings;
 use crate::sys::win32::{qpc_ms, qpc_now};
@@ -31,13 +29,20 @@ use std::ffi::c_void;
 /// A renderer a window can draw with, in [`RENDERERS`] order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    D3d11,
     D3d12,
     Vulkan,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::D3d11, Kind::D3d12, Kind::Vulkan];
+    pub const ALL: [Kind; 2] = [Kind::D3d12, Kind::Vulkan];
+
+    /// The other renderer, the window's fallback when this one can't start.
+    pub fn other(self) -> Kind {
+        match self {
+            Kind::D3d12 => Kind::Vulkan,
+            Kind::Vulkan => Kind::D3d12,
+        }
+    }
 
     /// Its word in the `renderer` property.
     pub fn name(self) -> &'static str {
@@ -63,8 +68,6 @@ pub enum Stage {
 pub struct Opener {
     /// `--software`: WARP instead of the card.
     pub software: bool,
-    /// `LUMEL_GPU_DEBUG`: Direct3D 11's debug layer.
-    pub debug: bool,
     /// `--ray-shadows`: Direct3D 12 and Vulkan trace the sun's shadow whatever the scene says.
     pub ray_shadows: bool,
     /// Opening this renderer fails at this stage, to try the fallback:
@@ -82,7 +85,8 @@ impl Opener {
         }
     }
 
-    fn check(&self, kind: Kind, stage: Stage) -> Result<(), String> {
+    /// Fails when this renderer is made to fail at `stage` ([`Opener::fail`]).
+    pub fn check(&self, kind: Kind, stage: Stage) -> Result<(), String> {
         match self.fail == Some((kind, stage)) {
             true => Err(format!("{} was made to fail (LUMEL_RENDERER_FAIL)", kind.name())),
             false => Ok(()),
@@ -99,10 +103,6 @@ impl Opener {
         self.check(kind, Stage::Open)?;
         let size = (width.max(1), height.max(1));
         Ok(match kind {
-            Kind::D3d11 => {
-                let options = GpuOptions { software: self.software, debug: self.debug };
-                Box::new(GpuRenderer::headless(size.0, size.1, settings, options)?)
-            }
             Kind::D3d12 => {
                 let mut gpu = D3d12Renderer::headless(size.0, size.1, settings, self.software)?;
                 if self.ray_shadows {

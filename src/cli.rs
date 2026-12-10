@@ -112,14 +112,15 @@ options:
                       ao, contact (ambient occlusion, contact shadows; on even if the scene's are off),
                       walkmap (the scene's walk map drawn over it; --route X,Y,Z,X,Y,Z adds a route)
   --boxes             draw every object's box with its index number on top
-  --gpu               shot and bench: draw on the graphics card (the window always does);
-                      play: also draw every frame on the card, to time whole frames (and --film)
+  --gpu               shot, bench and soak: draw on the graphics card through Direct3D 12 (the window
+                      and the studio always do; WARP where the card has none, the processor where
+                      neither starts); play: also draw every frame on the card, to time whole frames
+                      (and --film)
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
-  --d3d12             window, shot, bench, soak, play and edit (the studio): draw on the graphics card
-                      through Direct3D 12 instead of 11 (implies --gpu)
+  --d3d12             the same as --gpu
   --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
-                      whatever the scene says (`sun-shadow-rays`; implies --d3d12; `lumel gpu`
+                      whatever the scene says (`sun-shadow-rays`; implies --gpu; `lumel gpu`
                       says if this PC can)
   --vulkan            window, shot, bench and soak: draw on the graphics card through Vulkan
                       (implies --gpu; no UI yet; with --ray-shadows, Vulkan traces them)
@@ -294,9 +295,7 @@ pub struct Cli {
     pub walkmap: bool,
     /// `--route X,Y,Z,X,Y,Z`: with `--view walkmap`, the route drawn on it.
     pub route: Option<(Vec3, Vec3)>,
-    /// `--d3d12`: draw on the graphics card through Direct3D 12 (implies `--gpu`).
-    pub d3d12: bool,
-    /// `--ray-shadows`: trace the sun's shadow whatever the scene says (implies `--d3d12`).
+    /// `--ray-shadows`: trace the sun's shadow whatever the scene says (implies `--gpu`).
     pub ray_shadows: bool,
     /// `--vulkan`: draw on the graphics card through Vulkan (implies `--gpu`; with
     /// `--ray-shadows`, Vulkan traces them).
@@ -369,7 +368,6 @@ impl Default for Cli {
             edit: None,
             walkmap: false,
             route: None,
-            d3d12: false,
             ray_shadows: false,
             vulkan: false,
         }
@@ -551,9 +549,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                     Some(n.parse().map_err(|_| format!("--tolerance needs a whole number from 0 to 255, got '{n}'"))?);
             }
             "--gpu" | "--software" | "--cpu" | "--d3d12" | "--ray-shadows" | "--vulkan" => {
-                if arg == "--d3d12" || arg == "--ray-shadows" {
-                    cli.d3d12 = true;
-                }
                 cli.vulkan |= arg == "--vulkan";
                 cli.ray_shadows |= arg == "--ray-shadows";
                 let wanted = match arg.as_str() {
@@ -685,30 +680,23 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
         && !matches!(
             cli.command,
-            Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. } | Command::Soak
-        )
-        && !(cli.command == Command::Gpu && !cli.d3d12)
-        && !(matches!(cli.command, Command::Edit { .. }) && cli.d3d12)
-    {
-        return Err("--gpu and --software only work with shot, bench, soak, play and the window".into());
-    }
-    if cli.d3d12
-        && !matches!(
-            cli.command,
             Command::Window
                 | Command::Shot { .. }
                 | Command::Bench
-                | Command::Soak
                 | Command::Play { .. }
+                | Command::Soak
                 | Command::Edit { .. }
+                | Command::Gpu
         )
     {
-        return Err("--d3d12 and --ray-shadows only work with shot, bench, soak, play, edit and the window".into());
-    }
-    if cli.ray_shadows && (matches!(cli.command, Command::Play { .. } | Command::Edit { .. }) || cli.edit.is_some()) {
         return Err(
-            "--ray-shadows only works with shot, bench, soak and the window; play and the studio take --d3d12".into()
+            "--gpu, --d3d12 and --software only work with shot, bench, soak, play, edit, gpu and the window".into()
         );
+    }
+    if cli.ray_shadows
+        && (matches!(cli.command, Command::Play { .. } | Command::Edit { .. } | Command::Gpu) || cli.edit.is_some())
+    {
+        return Err("--ray-shadows only works with shot, bench, soak and the window".into());
     }
     if cli.vulkan
         && (!matches!(cli.command, Command::Window | Command::Shot { .. } | Command::Bench | Command::Soak)
@@ -987,27 +975,28 @@ mod tests {
 
     #[test]
     fn the_gpu_probe_and_direct3d_12() {
+        let card = Backend::Gpu { software: false };
         assert_eq!(parse_str("gpu").unwrap().command, Command::Gpu);
         assert_eq!(parse_str("gpu --software").unwrap().backend(), Backend::Gpu { software: true });
-        let cli = parse_str("bench --d3d12").unwrap();
-        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: false }));
-        let cli = parse_str("shot x.png --d3d12 --software").unwrap();
-        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: true }));
+        // --d3d12 is --gpu: Direct3D 12 is the card renderer.
+        assert_eq!(parse_str("bench --d3d12").unwrap().backend(), card);
+        assert_eq!(parse_str("bench --d3d12").unwrap(), parse_str("bench --gpu").unwrap());
+        assert_eq!(parse_str("shot x.png --d3d12 --software").unwrap().backend(), Backend::Gpu { software: true });
         let cli = parse_str("shot x.png --ray-shadows").unwrap();
-        assert_eq!((cli.ray_shadows, cli.d3d12, cli.backend()), (true, true, Backend::Gpu { software: false }));
-        assert!(parse_str("soak --d3d12").unwrap().d3d12);
+        assert_eq!((cli.ray_shadows, cli.backend()), (true, card));
+        assert_eq!(parse_str("soak --gpu").unwrap().backend(), card);
         // The window too.
         let cli = parse_str("--ray-shadows --scene scenes/showcase.scene").unwrap();
-        assert_eq!((cli.command, cli.d3d12, cli.ray_shadows), (Command::Window, true, true));
-        // play draws its timed frames and its film on Direct3D 12 (no ray traced shadows there).
-        let cli = parse_str("play x --d3d12").unwrap();
-        assert_eq!((cli.d3d12, cli.backend()), (true, Backend::Gpu { software: false }));
-        // The studio too, in its window and headless.
-        assert!(parse_str("edit --d3d12").unwrap().d3d12);
-        assert!(parse_str("shot x.png --edit scenes/demo.scene --d3d12").unwrap().d3d12);
+        assert_eq!((cli.command, cli.ray_shadows), (Command::Window, true));
+        // play draws its timed frames and its film on the card (no ray traced shadows there).
+        assert_eq!(parse_str("play x --gpu").unwrap().backend(), card);
+        // The studio too, in its window (--software: on WARP) and headless.
+        assert_eq!(parse_str("edit --software").unwrap().backend(), Backend::Gpu { software: true });
+        assert_eq!(parse_str("shot x.png --edit scenes/demo.scene --gpu").unwrap().backend(), card);
         for args in [
             "inspect --d3d12",
-            "gpu --d3d12",
+            "inspect --gpu",
+            "gpu --ray-shadows",
             "shot x.png --d3d12 --cpu",
             "--d3d12 --cpu",
             "play x --ray-shadows",
@@ -1029,7 +1018,7 @@ mod tests {
     #[test]
     fn vulkan() {
         let cli = parse_str("bench --vulkan").unwrap();
-        assert_eq!((cli.vulkan, cli.d3d12, cli.backend()), (true, false, Backend::Gpu { software: false }));
+        assert_eq!((cli.vulkan, cli.backend()), (true, Backend::Gpu { software: false }));
         let cli = parse_str("shot x.png --vulkan --ray-shadows").unwrap();
         assert!(cli.vulkan && cli.ray_shadows);
         assert!(parse_str("--vulkan").unwrap().vulkan, "the window");
@@ -1053,7 +1042,7 @@ mod tests {
         for (args, wanted) in [
             ("--cpu --gpu", "can't go with"),
             ("--software --cpu", "can't go with"),
-            ("inspect --gpu", "only work with shot, bench, soak, play and the window"),
+            ("inspect --gpu", "only work with shot, bench, soak, play, edit, gpu and the window"),
             ("shot x.png --cpu", "--cpu only works with the window"),
             ("bench --no-vsync", "only work with the window"),
             ("shot x.png --seconds 3", "only work with the window"),
