@@ -19,6 +19,16 @@ use super::scene_value::{info, word_info, Info, SWITCH};
 /// The renderers `renderer` names, in `card_switch::Kind` order (a new backend adds its word here).
 pub const RENDERERS: [&str; 2] = ["d3d12", "vulkan"];
 
+/// `renderer`'s word for a renderer that was removed: `d3d11` (Direct3D 11) reads as `d3d12`, so
+/// old scenes and scripts still open (a scene file says so in a warning, `old_renderer`).
+pub fn renderer_word(word: &str) -> &str {
+    if word.eq_ignore_ascii_case("d3d11") {
+        "d3d12"
+    } else {
+        word
+    }
+}
+
 /// The rows, in [`SceneValue::ALL`](super::scene_value::SceneValue::ALL) order after the player's.
 pub(super) const ROWS: [Info; 16] = [
     info(
@@ -57,3 +67,25 @@ pub(super) const ROWS: [Info; 16] = [
     word_info("key-look-up", &KEY_WORDS, "key-look-up KEY|none", "the button that looks up (default up)"),
     word_info("key-look-down", &KEY_WORDS, "key-look-down KEY|none", "the button that looks down (default down)"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::control::command::{SceneValue, Value};
+
+    #[test]
+    fn an_old_scenes_d3d11_opens_on_direct3d_12_with_a_note() {
+        let d3d12 = Value::Name("d3d12".into());
+        // A script's or a command's `renderer d3d11` reads as d3d12.
+        assert_eq!(SceneValue::Renderer.read(&["D3D11"]).unwrap(), d3d12);
+        let (file, problems) = crate::scene_file::parse("lumel scene 1\nrenderer d3d11\n");
+        assert_eq!(file.scene_lines[0].value, (SceneValue::Renderer, d3d12));
+        let [note] = &problems[..] else { panic!("one note: {problems:?}") };
+        assert!(
+            !note.error && note.kind == "old_renderer" && note.what.contains("Direct3D 11 was removed"),
+            "{note:?}"
+        );
+        // The words of today stay as they are, without a note.
+        assert!(crate::scene_file::parse("lumel scene 1\nrenderer vulkan\n").1.is_empty());
+        assert!(SceneValue::Renderer.read(&["d3d10"]).is_err(), "no other old words");
+    }
+}

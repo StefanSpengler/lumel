@@ -571,6 +571,7 @@ impl SceneValue {
         let ranges = self.info().ranges;
         if let Some(list) = self.info().words {
             let [w] = words else { return Err(usage()) };
+            let w = if self == SceneValue::Renderer { super::options_value::renderer_word(w) } else { w };
             return match list.iter().find(|n| n.eq_ignore_ascii_case(w)) {
                 Some(n) => Ok(Value::Name(n.to_string())),
                 None => {

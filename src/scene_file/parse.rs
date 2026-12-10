@@ -306,6 +306,12 @@ impl Parser {
                     return Err(bad("duplicate_property", what, format!("keep one {word} line")));
                 }
                 let value = p.read(args)?;
+                if let (SceneValue::Renderer, [w]) = (p, args) {
+                    if !w.eq_ignore_ascii_case(crate::control::options_value::renderer_word(w)) {
+                        let what = format!("renderer {w}: Direct3D 11 was removed, so Direct3D 12 draws");
+                        self.report(line, bad("old_renderer", what, "write renderer d3d12"), false);
+                    }
+                }
                 self.scene_file.scene_lines.push(Placed { line, notes, value: (p, value) });
             }
             "game" | "save-version" | "value" => {

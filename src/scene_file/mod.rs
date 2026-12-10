@@ -1023,7 +1023,7 @@ pub struct Problem {
     /// "out_of_range", "version", "missing_ui", "missing_camera", "missing_track", "unknown_cue", "missing_sound",
     /// "broken_sound", "missing_timer", "too_many_shadowed_spots", "broken_model",
     /// "missing_piece", "broken_piece", "missing_part", "piece_cycle", "piece_depth",
-    /// "piece_line", "piece_name", "no_piece", "parent_loop", "old_line"; warnings: "unused_template", "same_as_piece",
+    /// "piece_line", "piece_name", "no_piece", "parent_loop", "old_line"; warnings: "old_renderer", "unused_template", "same_as_piece",
     /// "model_ignores", "model_image", "model_flat_normals", "model_heavy",
     /// "shared_template", "does_nothing", "unused_light_line", "too_many_lights",
     /// "unused_particle_line", "many_particles",
