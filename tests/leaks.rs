@@ -336,8 +336,11 @@ impl Check {
 /// driver's pool hands it out in chunks, and the next chunk after the one
 /// the window judged saw can land past a second window as long (32 MB every
 /// 30 rounds: one at round 50 of 29-53, the next at 80, past 54-78). Twice
-/// as long holds every chunk interval up to 50 rounds, and a steady leak
-/// gains twice its first window's gain there, so noise can't pull it under.
+/// as long holds every chunk interval up to twice the judged window (50
+/// rounds in a 50-round check, only 8 to 10 in the short checks that run
+/// `.rounds(2, 8)`), and a steady leak gains twice its first window's gain
+/// there, so noise can't pull it under. A pool that doubles (64 MB, then 64
+/// more rounds) still escapes.
 /// Not a cap on both windows together: that would fail one driver step
 /// bigger than the cap (Vulkan's 32 MB), the very thing this rule lets be.
 /// The limit, as before this rule: chunks further apart than the window
