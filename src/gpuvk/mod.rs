@@ -1,5 +1,5 @@
-//! The Vulkan renderer, a third backend beside `gpu` (Direct3D 11) and
-//! `gpu12` (Direct3D 12), written against `vulkan-1.dll` through the
+//! The Vulkan renderer, the second backend beside `gpu12` (Direct3D 12),
+//! sharing `gpu`'s CPU side, written against `vulkan-1.dll` through the
 //! hand-written bindings in `sys::vulkan`. The end state: Direct3D 12 and
 //! Vulkan side by side, the faster one picked per card, and Linux later
 //! (only the loader, the surface and the window are Windows-specific).
@@ -37,7 +37,7 @@
 //! - `ring.rs`: the upload ring
 //! - `swapchain.rs`: presenting to a window (a hidden one for checks)
 //! - `tests.rs`, `pictures.rs`, `pictures_screen.rs`, `rays.rs`, `leaks.rs`: tests on the card
-//!   (device, ring and swap chain; pictures against Direct3D 11 and 12; what Vulkan took over
+//!   (device, ring and swap chain; pictures against Direct3D 12; what Vulkan took over
 //!   later, against Direct3D 12, and what it costs; the traced shadow against Direct3D 12 and
 //!   the CPU; leak cycles, each in a process of its own)
 

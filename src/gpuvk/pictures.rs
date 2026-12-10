@@ -1,4 +1,4 @@
-//! Pictures: the Vulkan renderer against Direct3D 12 and Direct3D 11 on the
+//! Pictures: the Vulkan renderer against Direct3D 12 on the
 //! same scenes, cameras and settings as `tests/gpu12.rs`. Skips where Vulkan
 //! can't open (a failure with `LUMEL_EXPECT_GPU`).
 
