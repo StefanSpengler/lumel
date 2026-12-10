@@ -9,17 +9,21 @@ use super::ring::Ring;
 use super::*;
 use crate::sys::vulkan::*;
 
-/// Keeps tests that draw with Direct3D 12 apart from the other Vulkan tests: Direct3D 12
+/// Keeps tests that use Direct3D 12 on the card apart from the Vulkan tests: Direct3D 12
 /// drawing on one thread while another makes or destroys a Vulkan device hangs both inside
-/// the driver (NVIDIA 576.02; Direct3D 11 beside Vulkan doesn't). The game runs one renderer
-/// at a time, so only tests running side by side meet it. A test that uses both APIs passes
-/// `alone`; the rest share. Hold the guard for the whole test: dropping a device counts too.
-pub(super) struct Apart {
+/// the driver (NVIDIA 576.02; Direct3D 11 beside Vulkan doesn't). So does making a Direct3D
+/// 12 device while another thread makes a Vulkan one (NVIDIA 576.02, 2026-12-10: the lib
+/// tests hung with no processor use; the Direct3D 12 thread held the driver's CUDA lock and
+/// waited for its Vulkan lock, the Vulkan thread the other way round). The game runs one
+/// renderer at a time, so only tests running side by side meet it. Any test that makes a
+/// Direct3D 12 device on the card, in any module, passes `alone`; Vulkan-only tests share.
+/// Hold the guard for the whole test: dropping a device counts too.
+pub(crate) struct Apart {
     _shared: Option<std::sync::RwLockReadGuard<'static, ()>>,
     _alone: Option<std::sync::RwLockWriteGuard<'static, ()>>,
 }
 
-pub(super) fn apart(alone: bool) -> Apart {
+pub(crate) fn apart(alone: bool) -> Apart {
     static LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
     // A failed test poisons the lock; the next one still only needs it held.
     match alone {
@@ -40,6 +44,29 @@ pub(super) fn open() -> Option<Gpu> {
             None
         }
     }
+}
+
+/// Every source file whose tests make a Direct3D 12 renderer keeps them apart from the Vulkan
+/// tests ([`Apart`]): one that didn't (gpu12's ambient occlusion test) hung the lib tests.
+#[test]
+fn tests_that_make_direct3d_12_devices_keep_apart_from_vulkan() {
+    fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, bad);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let tests = text.contains("#[test]") && text.contains("D3d12Renderer::headless(");
+                if tests && !text.contains("apart(true)") {
+                    bad.push(path.display().to_string());
+                }
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut bad);
+    assert!(bad.is_empty(), "tests make a Direct3D 12 device without gpuvk::tests::apart(true): {bad:?}");
 }
 
 /// No validation message, and every object of the device destroyed but what `gpu` itself holds.

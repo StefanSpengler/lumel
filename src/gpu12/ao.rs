@@ -105,6 +105,8 @@ mod tests {
     /// surfaces, which tips a few sectors at the edges of walls.
     #[test]
     fn the_cards_pictures_are_the_cpus_math_on_the_cards_depth() {
+        // Its Direct3D 12 devices must not be made beside the Vulkan tests' (the driver hangs).
+        let _apart = crate::gpuvk::tests::apart(true);
         let (file, _) = crate::scene_file::read("scenes/showcase.scene").unwrap();
         let mut scene = file.build(std::path::Path::new("scenes")).unwrap();
         scene.env.ao = Ao { on: true, ..Ao::default() };

@@ -85,7 +85,7 @@ mod taa;
 mod tables;
 mod targets;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod timer;
 
 pub use context::{Buffer, Gpu, GpuOptions, Image};
