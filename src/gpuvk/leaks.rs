@@ -13,8 +13,8 @@
 //!   256 bytes;
 //! - kernel handles gain at most 8, and private bytes (the heaps settled
 //!   first, `sys::memory::settle`) at most 8 MB where one device lives
-//!   through the cycle; a gain past that fails only if as many rounds again
-//!   gain past it too ([`Grown`]): a leak gains in every window, a driver's
+//!   through the cycle; a gain past that fails only if twice as many rounds
+//!   again gain past it too ([`Grown`]): a leak gains again, a driver's
 //!   pool growing once (32 MB host-memory steps were seen on NVIDIA with
 //!   ray queries) comes once. Where every round makes a device, NVIDIA's driver pools what a
 //!   dropped device held (it climbs about 8 MB a device for the first 20,
@@ -37,8 +37,10 @@ const CYCLE: &str = "LUMEL_VK_LEAK_CYCLE";
 const HEAP_SLACK: isize = 256;
 const COMMIT_SLACK: isize = 8 << 20;
 const HANDLE_SLACK: isize = 8;
+/// How many times longer the second window is than the one judged ([`Grown`]).
+const CONFIRM: usize = 2;
 /// Each cycle, its rounds, and whether private bytes are judged (one device lives through it).
-const CYCLES: [(&str, usize, bool); 8] = [
+const CYCLES: [(&str, usize, bool); 12] = [
     ("temporal and lens", 50, true),
     ("cutouts", 50, true),
     ("device", 50, false),
@@ -46,8 +48,38 @@ const CYCLES: [(&str, usize, bool); 8] = [
     ("structures", 50, true),
     ("screen shadows", 50, true),
     ("renderer", 20, false),
-    ("planted", 50, true),
+    ("planted heap", 50, true),
+    ("planted private bytes", 50, true),
+    ("planted handles", 50, true),
+    ("planted chunks", 50, true),
+    ("planted step", 50, true),
 ];
+
+/// What each planted cycle must end in: the failure it must cause, or none
+/// (a step that comes once must pass), so a check that can't see a leak
+/// can't pass, and the step-and-trend rule ([`Grown`]) is held both ways.
+fn planted(name: &str) -> Option<Option<&'static str>> {
+    match name {
+        "planted heap" => Some(Some("the heap grew")),
+        "planted private bytes" | "planted chunks" => Some(Some("private bytes grew")),
+        "planted handles" => Some(Some("handles grew")),
+        "planted step" => Some(None),
+        _ => None,
+    }
+}
+
+/// `bytes` of fresh private pages, written to, never freed: outside the
+/// heap, so only private bytes see them (as a driver's pool would be).
+fn commit_outside_the_heap(bytes: usize) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualAlloc(at: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
+    }
+    // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE.
+    let p = unsafe { VirtualAlloc(std::ptr::null_mut(), bytes, 0x3000, 4) };
+    assert!(!p.is_null(), "VirtualAlloc");
+    unsafe { std::ptr::write_bytes(p, 1, bytes) };
+}
 
 /// Counts this test binary's live heap (only the leak child reads it: one test, one thread).
 struct Counting;
@@ -118,10 +150,11 @@ fn traced() -> VulkanRenderer {
 }
 
 /// What was held after the middle round, after the last, and, when private
-/// bytes or handles gained past their slack in between, after as many
+/// bytes or handles gained past their slack in between, after twice as many
 /// rounds again: a gain that comes again is a trend (a leak), one that
-/// doesn't is a step (a driver's pool growing once). `tests/leaks.rs`,
-/// `Seen`, has the rule and the planted leaks and step that prove it.
+/// doesn't is a step (a driver's pool growing once). Twice, so a leak handed
+/// out in chunks up to 50 rounds apart shows again. `tests/leaks.rs`, `Seen`,
+/// has the reasoning; the planted cycles here prove it on this code.
 struct Grown {
     middle: Held,
     last: Held,
@@ -161,7 +194,7 @@ fn growth(
     let over =
         (judge_private && private_gain(&last, &middle) > COMMIT_SLACK) || handle_gain(&last, &middle) > HANDLE_SLACK;
     let again = over.then(|| {
-        for _ in rounds / 2..rounds {
+        for _ in 0..CONFIRM * (rounds - rounds / 2) {
             cycle(r);
         }
         held(r.as_ref())
@@ -283,10 +316,37 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             drop(r);
             assert_eq!((live_devices(), live_instances()), (0, 0), "a renderer's device outlived it");
         }),
-        // A leak on purpose, so a check that can't see one can't pass.
-        "planted" => growth(rounds, judge_private, &mut None, |_| {
+        // Leaks on purpose (see `planted`), counted from the first round: 3 warm-up and 25 come
+        // before the window judged (rounds 29-53), and the second window is rounds 54-103.
+        "planted heap" => growth(rounds, judge_private, &mut None, |_| {
             Box::leak(Box::new([0u8; 48]));
         }),
+        "planted private bytes" => growth(rounds, judge_private, &mut None, |_| commit_outside_the_heap(1 << 20)),
+        // No heap kept, only a handle: only the handle count can see it.
+        "planted handles" => {
+            let me = std::env::current_exe().unwrap();
+            growth(rounds, judge_private, &mut None, |_| std::mem::forget(std::fs::File::open(&me).unwrap()))
+        }
+        // A pool's chunks: 32 MB at rounds 20, 50, 80; a second window only as long would miss 80.
+        "planted chunks" => {
+            let mut round = 0;
+            growth(rounds, judge_private, &mut None, |_| {
+                round += 1;
+                if round % 30 == 20 {
+                    commit_outside_the_heap(32 << 20);
+                }
+            })
+        }
+        // One 16 MB step, twice the slack, in the window judged: a step, not a leak.
+        "planted step" => {
+            let mut round = 0;
+            growth(rounds, judge_private, &mut None, |_| {
+                round += 1;
+                if round == 31 {
+                    commit_outside_the_heap(16 << 20);
+                }
+            })
+        }
         _ => panic!("no cycle {name}"),
     };
     let (middle, last) = (grown.middle, grown.last);
@@ -295,7 +355,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
     let judged = if judge_private { "" } else { " (the driver's, not judged)" };
     let again = grown.again.map_or(String::new(), |a| {
         let (p, h) = (private_gain(&a, &last), handle_gain(&a, &last));
-        format!("; then over as many rounds again: private bytes {p:+}, handles {h:+}")
+        format!("; then over twice as many rounds again: private bytes {p:+}, handles {h:+}")
     });
     println!(
         "vulkan leak cycle {name}: {rounds} rounds; middle to last: heap {bytes:+} bytes in {blocks:+} blocks, \
@@ -336,11 +396,12 @@ fn vulkan_cycles_leave_nothing_behind() {
         let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
         let line = text.lines().find(|l| l.contains("vulkan leak cycle")).unwrap_or("(no result line)");
         eprintln!("{}", line.trim_start_matches("test gpuvk::leaks::vulkan_cycles_leave_nothing_behind ... "));
-        match name {
-            "planted" => {
-                assert!(!out.status.success() && text.contains("the heap grew"), "the planted leak went unseen")
+        match planted(name) {
+            Some(Some(failure)) => {
+                assert!(!out.status.success() && text.contains(failure), "{name}: the leak went unseen:\n{text}")
             }
-            _ => assert!(out.status.success(), "{name}:\n{text}"),
+            Some(None) => assert!(out.status.success(), "{name}: one step failed, as a leak would:\n{text}"),
+            None => assert!(out.status.success(), "{name}:\n{text}"),
         }
     }
 }
