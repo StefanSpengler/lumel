@@ -174,6 +174,8 @@ const COMMIT_SLACK: isize = 8 << 20;
 /// run at least 20 rounds, so one leaked a round shows as 10 or more, in
 /// both windows ([`Seen`]).
 const HANDLE_SLACK: isize = 8;
+/// How many times longer the second window is than the one judged ([`Seen`]).
+const CONFIRM: usize = 2;
 
 /// What the process holds at one moment: heap bytes and blocks (this
 /// binary's allocator), private bytes and kernel handles (Windows).
@@ -275,9 +277,9 @@ impl Check {
         if tracing {
             trace::report();
         }
-        // Windows' counts past their slack: as many rounds again, to tell a step from a trend.
+        // Windows' counts past their slack: twice as many rounds again, to tell a step from a trend.
         let over = !self.driver && (self.private_over(first) || self.handles_over(first));
-        let again = over.then(|| self.window(Held::now(), half));
+        let again = over.then(|| self.window(Held::now(), CONFIRM * half));
         Seen { first, again }
     }
 
@@ -319,7 +321,7 @@ impl Check {
 
 /// What a check saw: what the process gained from the middle round to the
 /// last (`first`), and, only when private bytes or handles gained more than
-/// their slack there, what it gained over as many rounds again (`again`).
+/// their slack there, what it gained over twice as many rounds again (`again`).
 ///
 /// # Steps and trends
 ///
@@ -328,13 +330,21 @@ impl Check {
 /// live makes: a heap keeps freed pages depending on the order threads freed
 /// them in (settled before each sample, [`lumel::sys::memory::settle`]),
 /// Windows starts and ends its own worker threads, a driver grows a pool
-/// once. Such a step comes once; a leak comes every round. So a gain past
-/// the slack fails only if the next window, as long, gains past it too: a
-/// leak big enough to pass the slack in one window passes it in every one,
-/// so nothing a single window caught is let through, and a step that came
-/// once is shown, not failed. The planted checks in `main` hold both sides:
-/// a megabyte and a handle a round outside the heap are caught, one 16 MB
-/// step is not.
+/// once. Such a step comes once; a leak comes again. So a gain past the
+/// slack fails only if the next window, [`CONFIRM`] times as long, gains
+/// past it too. Twice as long, because a leak need not come every round: a
+/// driver's pool hands it out in chunks, and the next chunk after the one
+/// the window judged saw can land past a second window as long (32 MB every
+/// 30 rounds: one at round 50 of 29-53, the next at 80, past 54-78). Twice
+/// as long holds every chunk interval up to 50 rounds, and a steady leak
+/// gains twice its first window's gain there, so noise can't pull it under.
+/// Not a cap on both windows together: that would fail one driver step
+/// bigger than the cap (Vulkan's 32 MB), the very thing this rule lets be.
+/// The limit, as before this rule: chunks further apart than the window
+/// judged (25 rounds) can fall outside it altogether, so such a leak fails
+/// only in some runs; `LEAKS_ROUNDS` widens both windows. The planted checks
+/// in `main` hold both sides: a megabyte and a handle a round and 32 MB
+/// chunks every 30 rounds outside the heap are caught, one 16 MB step is not.
 pub struct Seen {
     pub first: Held,
     pub again: Option<Held>,
@@ -366,7 +376,7 @@ fn commit_outside_the_heap(bytes: usize) {
 /// that comes once must not be (see [`Seen`]).
 fn planted() -> Vec<(Check, bool)> {
     #[cfg(windows)]
-    let mut round = 0;
+    let (mut round, mut chunked) = (0, 0);
     vec![
         (
             Check::new("planted: one 48-byte block a round", || {
@@ -390,6 +400,19 @@ fn planted() -> Vec<(Check, bool)> {
         ),
         #[cfg(windows)]
         (Check::new("planted: 1 MB a round outside the heap", || commit_outside_the_heap(1 << 20)), true),
+        // A leak a driver's pool hands out in 32 MB chunks, one every 30 rounds, placed against
+        // the windows: rounds 20, 50, 80, 110. The window judged (rounds 29-53) sees the one at
+        // 50; a second window only as long (54-78) would see none.
+        #[cfg(windows)]
+        (
+            Check::new("planted: 32 MB chunks, every 30 rounds", move || {
+                chunked += 1;
+                if chunked % 30 == 20 {
+                    commit_outside_the_heap(32 << 20);
+                }
+            }),
+            true,
+        ),
         // Twice the commit slack, once, in the window judged (3 warm-up + 25 rounds come first).
         #[cfg(windows)]
         (
@@ -450,7 +473,7 @@ fn main() {
         );
         if let Some(a) = seen.again {
             let trend = if leaked { "grew again: a trend" } else { "a step, not a trend" };
-            let (p, h, n) = (a.private / 1024, a.handles, check.rounds - check.rounds / 2);
+            let (p, h, n) = (a.private / 1024, a.handles, CONFIRM * (check.rounds - check.rounds / 2));
             println!("       then {p:+} KB commit {h:+} handles over {n} rounds more: {trend}");
         }
         match (leaked, check.known) {
