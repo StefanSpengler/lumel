@@ -166,7 +166,11 @@ impl FogVolume {
                 let p = self.eye + d * (z0 + (j as f32 + offset) * dz);
                 let sigma = density(env, p);
                 let lit = lit_by.map_or(Vec3::ZERO, |lights| {
-                    let shadow = lights.sun.map_or(1.0, |s| s.sample(p, env.sun_dir));
+                    // A sun that sends nothing this way (below the horizon) needs no shadow.
+                    let shadow = match lights.sun {
+                        Some(s) if sun != Vec3::ZERO => s.sample(p, env.sun_dir),
+                        _ => 1.0,
+                    };
                     sun * shadow + lamps_at(lights, p, dir, fog.anisotropy)
                 });
                 let e = (-sigma * h).exp();

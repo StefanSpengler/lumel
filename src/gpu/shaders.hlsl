@@ -1134,6 +1134,8 @@ void cs_fog_light(uint3 gt : SV_GroupThreadID, uint3 group : SV_GroupID) {
         float len = length(d);
         float3 dir = d * (1.0 / len);
         float3 sun = sun_color * fog_phase(fog_g, dot(dir, sun_dir));
+        // A sun that sends nothing this way (below the horizon) needs no shadow.
+        bool sunlit = shadows_on > 0.5 && any(sun != 0.0);
         float z0 = fog_slice_depth(k), z1 = fog_slice_depth(k + 1);
         float n = (float)samples;
         float dz = (z1 - z0) / n;
@@ -1146,7 +1148,7 @@ void cs_fog_light(uint3 gt : SV_GroupThreadID, uint3 group : SV_GroupID) {
             float sigma = fog_density_at(p);
             float3 lit = 0.0;
             if (fog_lit()) {   // unlit (only uneven) it scatters nothing
-                float shadow = shadows_on > 0.5 ? shadow_lit(p, sun_dir) : 1.0;
+                float shadow = sunlit ? shadow_lit(p, sun_dir) : 1.0;
                 lit = sun * shadow + fog_lamps(p, dir);
             }
             float e = exp(-sigma * h);
