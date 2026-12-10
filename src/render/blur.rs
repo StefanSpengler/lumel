@@ -280,6 +280,7 @@ pub fn gather(
     }
     let [vx, vy, zx] = vel(x, y);
     let own = len([vx, vy]);
+    let near = blend(near, [vx, vy]);
     let s = plan.samples;
     let j = jitter(x as u32, y as u32);
     let mut total = s as f32 / (CENTRE * own.max(1.0));
@@ -299,6 +300,29 @@ pub fn gather(
         total += k;
     }
     sum.map(|v| v / total)
+}
+
+/// The tile `(x, y)` of a `(w, h)` picture takes its vector from: the pixel's own tile moved by a fixed
+/// jitter of the pixel (up to half a tile each way), so where the tiles' vectors differ the edge between
+/// them is dithered instead of a straight step.
+pub fn near_tile((x, y): (usize, usize), (w, h): (usize, usize)) -> (usize, usize) {
+    let (jx, jy) = (jitter(x as u32 ^ 0x5A5A, y as u32 + 0x1234), jitter(y as u32 ^ 0x3C3C, x as u32 + 0x4321));
+    let at = |p: usize, j: f32, n: usize| {
+        (((p as f32 + 0.5 + (j - 0.5) * TILE as f32).max(0.0) as usize) / TILE).min(n.div_ceil(TILE) - 1)
+    };
+    (at(x, jx, w), at(y, jy, h))
+}
+
+/// The vector the taps follow: the tile's, turned into the pixel's own where that is nearly as long
+/// (and goes the same way), so a surface smears along its own movement and not its neighbours'.
+pub fn blend(near: [f32; 2], own: [f32; 2]) -> [f32; 2] {
+    let (ln, lo) = (len(near), len(own));
+    if ln <= 0.0 || lo <= 0.0 {
+        return near;
+    }
+    let cos = ((near[0] * own[0] + near[1] * own[1]) / (ln * lo)).max(0.0);
+    let s = smooth(0.5, 0.9, lo / ln) * cos * cos;
+    [near[0] + (own[0] - near[0]) * s, near[1] + (own[1] - near[1]) * s]
 }
 
 /// Whether a tile's vector is too short to smear anything.

@@ -122,6 +122,18 @@ float smooth_of(float a, float b, float x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
+// The vector the taps follow: the tile's, turned into the pixel's own where that is nearly as long and goes the same way.
+float2 blend_of(float2 near, float2 own) {
+    float ln = sqrt(near.x * near.x + near.y * near.y);
+    float lo = sqrt(own.x * own.x + own.y * own.y);
+    if (ln <= 0.0 || lo <= 0.0) {
+        return near;
+    }
+    float c = max((near.x * own.x + near.y * own.y) / (ln * lo), 0.0);
+    float s = smooth_of(0.5, 0.9, lo / ln) * c * c;
+    return near + (own - near) * s;
+}
+
 float weight_of(float d, float lx, float zx, float ly, float zy) {
     lx = max(lx, FLOOR);
     ly = max(ly, FLOOR);
@@ -139,12 +151,16 @@ float weight_of(float d, float lx, float zx, float ly, float zy) {
 float4 ps_blur_gather(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy);
     float4 centre = light.Load(int3(p + int2(origin), 0));
-    float2 near = second.Load(int3(p / 16, 0)).xy;
+    float2 jt = float2(jitter_of((uint)p.x ^ 0x5A5Au, (uint)p.y + 0x1234u), jitter_of((uint)p.y ^ 0x3C3Cu, (uint)p.x + 0x4321u));
+    int2 tc = int2(tile_count);
+    int2 tile = min(int2(max(float2(p) + 0.5 + (jt - 0.5) * TILE, float2(0.0, 0.0))) / 16, tc - 1);
+    float2 near = second.Load(int3(tile, 0)).xy;
     if (sqrt(near.x * near.x + near.y * near.y) < MIN_SMEAR) {
         return centre;
     }
     float3 v0 = first.Load(int3(p, 0)).xyz;
     float own = sqrt(v0.x * v0.x + v0.y * v0.y);
+    near = blend_of(near, v0.xy);
     int s = (int)samples;
     float j = jitter_of((uint)p.x, (uint)p.y);
     precise float total = (float)s / (CENTRE * max(own, 1.0));

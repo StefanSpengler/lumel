@@ -2,7 +2,7 @@
 //! velocity of every pixel, the tiles, the gather. The buffers are kept
 //! between frames and shared by every camera.
 
-use super::blur::{gather, longer, still, velocity, Plan, TILE};
+use super::blur::{gather, longer, near_tile, still, velocity, Plan, TILE};
 use super::gbuffer::{pack_motion, unpack_motion};
 use super::half::{self, to_f32, to_half};
 use super::parallel;
@@ -125,7 +125,8 @@ pub fn apply(
         parallel::run_each(row_chunks(&mut buf.out, w, rows).collect(), threads, |(y0, chunk)| {
             for (i, out) in chunk.iter_mut().enumerate() {
                 let (x, y) = (i % w, y0 + i / w);
-                let n = vector(near[(y / TILE) * tw + x / TILE]);
+                let (jx, jy) = near_tile((x, y), size);
+                let n = vector(near[jy * tw + jx]);
                 // A tile with no smear keeps its light as it is, bit for bit.
                 *out = if still(n) { src[y * w + x] } else { pack3(gather(plan, (x, y), size, n, lit, vs)) };
             }

@@ -110,3 +110,30 @@ fn source_names_round_trip() {
     assert_eq!(Source::from_name("nonsense"), None);
     assert_eq!(Blur::default().shutter, 0.0, "off by default");
 }
+
+#[test]
+fn the_tile_a_pixel_reads_stays_within_one_tile_of_its_own_and_in_the_picture() {
+    let (w, h) = (100usize, 70usize);
+    let (tw, th) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut other = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let (tx, ty) = near_tile((x, y), (w, h));
+            let (ox, oy) = (x / TILE, y / TILE);
+            assert!(
+                tx < tw && ty < th && tx.abs_diff(ox) <= 1 && ty.abs_diff(oy) <= 1,
+                "({x}, {y}) reads ({tx}, {ty})"
+            );
+            other += usize::from((tx, ty) != (ox, oy));
+        }
+    }
+    assert!(other > w * h / 4, "the jitter moves a good share of the pixels to a neighbour's tile: {other}");
+}
+
+#[test]
+fn the_taps_follow_the_pixels_own_motion_where_it_is_as_long_as_the_tiles() {
+    assert_eq!(blend([8.0, 0.0], [1.0, 0.0]), [8.0, 0.0], "a nearly still pixel follows the tile");
+    let same = blend([8.0, 0.0], [7.9, 0.5]);
+    assert!((same[0] - 7.9).abs() < 0.2 && (same[1] - 0.5).abs() < 0.2, "{same:?}");
+    assert_eq!(blend([8.0, 0.0], [-8.0, 0.0]), [8.0, 0.0], "the other way round: the tile's");
+}
