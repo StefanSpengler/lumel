@@ -117,6 +117,7 @@ mod tests {
         use Use::*;
         let all = [
             ShaderRead,
+            PixelRead,
             ColorTarget,
             DepthWrite,
             DepthRead,

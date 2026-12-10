@@ -32,7 +32,8 @@ pub fn access_of(usage: Use, depth: bool) -> (u64, u64, u32) {
     let shaders = STAGE2_VERTEX_SHADER | STAGE2_FRAGMENT_SHADER | STAGE2_COMPUTE_SHADER;
     let tests = STAGE2_EARLY_FRAGMENT_TESTS | STAGE2_LATE_FRAGMENT_TESTS;
     match usage {
-        // A pixel-only read keeps every stage here: reads in a row get no barrier between them.
+        // A pixel-only read takes every shader stage here, as a plain read does: the same layout and
+        // access, so going from one to the other is a barrier that changes nothing (harmless).
         Use::ShaderRead | Use::PixelRead if depth => (shaders, ACCESS2_SHADER_READ, LAYOUT_DEPTH_READ_ONLY),
         Use::ShaderRead | Use::PixelRead => (shaders, ACCESS2_SHADER_READ, LAYOUT_SHADER_READ_ONLY),
         Use::ColorTarget => (
@@ -231,6 +232,7 @@ mod tests {
         use Use::*;
         for u in [
             ShaderRead,
+            PixelRead,
             ColorTarget,
             DepthWrite,
             DepthRead,
