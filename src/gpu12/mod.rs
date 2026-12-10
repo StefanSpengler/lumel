@@ -112,7 +112,7 @@ pub mod usage;
 mod views;
 mod warm;
 
-pub use warm::{settle as settle_warm_up, sharing_device, warm_up};
+pub use warm::{pending as warm_up_pending, settle as settle_warm_up, sharing_device, warm_up};
 
 pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
 

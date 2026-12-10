@@ -224,8 +224,14 @@ fn take_from(slot: &Mutex<Option<Started>>, asked: (bool, bool)) -> Option<Resul
     (with == asked).then_some(core)
 }
 
+/// True while a warm-up started and nobody took or settled it.
+pub fn pending() -> bool {
+    STARTED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// Waits for a warm-up nobody took and drops what it made. Call it before
-/// the program exits: a thread killed inside the driver could leave it locked.
+/// the program exits (a thread killed inside the driver could leave it locked)
+/// and before Vulkan makes a device (`card_switch.rs`).
 pub fn settle() {
     let job = STARTED.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((_, job)) = job {

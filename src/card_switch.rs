@@ -100,6 +100,12 @@ impl Opener {
         (width, height): (usize, usize),
         settings: RenderSettings,
     ) -> Result<Box<dyn WindowCard>, String> {
+        if kind == Kind::Vulkan {
+            // The window starts a Direct3D 12 warm-up before the scene can say `renderer vulkan`:
+            // it finishes and its device goes first, as a Direct3D 12 device made while Vulkan
+            // makes one hangs NVIDIA's driver (`gpuvk/tests.rs`, `apart`).
+            crate::gpu12::settle_warm_up();
+        }
         self.check(kind, Stage::Open)?;
         let size = (width.max(1), height.max(1));
         Ok(match kind {

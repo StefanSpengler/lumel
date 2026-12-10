@@ -183,6 +183,19 @@ fn a_renderer_that_fails_leaves_the_old_one_drawing() {
     drop(card);
 }
 
+/// The window starts a Direct3D 12 warm-up before it reads the scene; a scene saying
+/// `renderer vulkan` must not make Vulkan's device while that warm-up still makes its own.
+#[test]
+fn a_direct3d_12_warm_up_is_over_before_vulkan_opens() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // On WARP (no driver lock to meet), made to fail right after the warm-up is settled.
+    lumel::gpu12::warm_up(true);
+    assert!(lumel::gpu12::warm_up_pending(), "the warm-up started");
+    let failing = Opener { fail: Some((Kind::Vulkan, Stage::Open)), ..opener() };
+    assert!(failing.headless(Kind::Vulkan, (W, H), settings()).is_err());
+    assert!(!lumel::gpu12::warm_up_pending(), "finished and dropped before Vulkan's device");
+}
+
 #[test]
 fn the_freeze_of_a_switch_on_the_showcase() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
