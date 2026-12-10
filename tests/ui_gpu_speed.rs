@@ -11,7 +11,7 @@
 
 use lumel::camera::Camera;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::RenderSettings;
 use lumel::text::Glyphs;
@@ -20,7 +20,7 @@ use std::time::Instant;
 
 const SIZE: (usize, usize) = (2560, 1440);
 
-fn run(gpu: &mut GpuRenderer, ui: &Ui, state: &UiState, glyphs: &mut Glyphs) -> String {
+fn run(gpu: &mut D3d12Renderer, ui: &Ui, state: &UiState, glyphs: &mut Glyphs) -> String {
     let scene = World::Demo.build(None);
     let camera = Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(Vec3::new(0.0, 1.0, 0.0));
     let values = Values { score: 2, steps: 600, coins_left: 1, fps: 60, ..Values::default() };
@@ -56,7 +56,7 @@ fn ui_gpu_time_after_text_size_changes() {
         size: SIZE,
         ..UiState::start(&ui)
     };
-    let mut gpu = GpuRenderer::headless(SIZE.0, SIZE.1, RenderSettings::default(), GpuOptions::default()).unwrap();
+    let mut gpu = D3d12Renderer::headless(SIZE.0, SIZE.1, RenderSettings::default(), false).unwrap();
     run(&mut gpu, &ui, &screen("none", 100), &mut Glyphs::default()); // warm up
     println!("no UI: {}", run(&mut gpu, &ui, &screen("none", 100), &mut Glyphs::default()));
     println!("options, fresh at 150%: {}", run(&mut gpu, &ui, &screen("options", 150), &mut Glyphs::default()));
@@ -76,7 +76,7 @@ fn ui_gpu_time_after_text_size_changes() {
 #[test]
 #[ignore]
 fn scene_gpu_time_at_sixty_frames_a_second() {
-    let mut gpu = GpuRenderer::headless(SIZE.0, SIZE.1, RenderSettings::default(), GpuOptions::default()).unwrap();
+    let mut gpu = D3d12Renderer::headless(SIZE.0, SIZE.1, RenderSettings::default(), false).unwrap();
     let scene = World::Demo.build(None);
     let camera = Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(Vec3::new(0.0, 1.0, 0.0));
     for second in 0..12 {

@@ -13,8 +13,9 @@ fn num(line: &str, key: &str) -> f64 {
 
 #[test]
 #[cfg(windows)]
-fn bench_draws_through_the_scene_cameras_film() {
-    // Direct3D 11 says when a camera's film asks for depth of field: only if bench uses that film.
+fn bench_draws_a_scene_cameras_depth_of_field_on_the_card() {
+    // A scene camera's film with depth of field, benched on the card (which film bench takes:
+    // `headless.rs`'s own test).
     let dir = std::env::temp_dir().join(format!("lumel-taa-cli-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let scene = dir.join("dof.scene");
@@ -28,7 +29,7 @@ fn bench_draws_through_the_scene_cameras_film() {
     let _ = std::fs::remove_dir_all(&dir);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    assert!(err.contains("draws no depth of field"), "bench left out the scene camera's film: {err}");
+    assert!(!err.contains("depth of field"), "Direct3D 12 draws it: {err}");
 }
 
 #[test]

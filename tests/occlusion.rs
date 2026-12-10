@@ -1,4 +1,4 @@
-//! Occlusion culling (`src/gpu/occlusion.rs`) only skips work: every scene
+//! Occlusion culling (`src/gpu12/occlusion.rs`) only skips work: every scene
 //! in `scenes/` and the big built-in worlds draw the same pixels, frame after
 //! frame while the camera moves, with it on and off; an object that comes
 //! into view as the camera turns, or out from behind an occluder that moves
@@ -11,18 +11,16 @@ use lumel::camera::{Camera, Viewport};
 use lumel::control::{Input, Player};
 use lumel::demo::World;
 use lumel::game::{advance, Game};
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{Pane, RenderSettings};
 use lumel::scene::{Material, Object, Scene};
 use std::path::Path;
 
-fn open(width: usize, height: usize) -> GpuRenderer {
-    let make = |software| {
-        GpuRenderer::headless(width, height, RenderSettings::default(), GpuOptions { software, debug: false })
-    };
-    let gpu = make(false).or_else(|_| make(true)).expect("a device opens");
+fn open(width: usize, height: usize) -> D3d12Renderer {
+    // Direct3D 12 opens WARP itself where the card can't.
+    let gpu = D3d12Renderer::headless(width, height, RenderSettings::default(), false).expect("a device opens");
     if std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
         assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
     }
@@ -31,8 +29,8 @@ fn open(width: usize, height: usize) -> GpuRenderer {
 
 /// Two renderers, one with occlusion and one without, fed the same frames.
 struct Pair {
-    on: GpuRenderer,
-    off: GpuRenderer,
+    on: D3d12Renderer,
+    off: D3d12Renderer,
     frames: usize,
 }
 

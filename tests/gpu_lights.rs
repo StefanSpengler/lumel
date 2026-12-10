@@ -9,7 +9,7 @@
 use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::{Light, Scene};
@@ -83,7 +83,7 @@ fn check(name: &str, scene: &Scene, camera: &Camera, software: bool) {
 fn check_frames(name: &str, scene: &Scene, camera: &Camera, software: bool, times: &[f32]) {
     let s = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
     let mut cpu = Renderer::with_settings(W, H, s);
-    let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, s, software).expect("a device opens");
     if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
         assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
     }
@@ -95,7 +95,7 @@ fn check_frames(name: &str, scene: &Scene, camera: &Camera, software: bool, time
     }
 }
 
-fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut GpuRenderer, software: bool) {
+fn compare_frames(name: &str, cpu: &Renderer, gpu: &mut D3d12Renderer, software: bool) {
     let card = gpu.pixels().unwrap();
     // LUMEL_LIGHT_PICTURES=DIR saves both pictures of each view there, to look at.
     if let Some(dir) = std::env::var_os("LUMEL_LIGHT_PICTURES") {
@@ -141,7 +141,7 @@ fn views(software: bool) {
 fn a_still_view_lists_its_lights_again_only_when_something_changed() {
     let s = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
     let mut cpu = Renderer::with_settings(W, H, s);
-    let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions::default()).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, s, false).expect("a device opens");
     let (still, moved) = (World::Demo.default_camera(), World::Demo.orbit_camera(2.0));
     let mut scene = few_lights();
     let mut brighter = few_lights();

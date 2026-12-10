@@ -31,9 +31,9 @@
 {"frame":30,"time":1.50,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
 {"frame":31,"time":1.52,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
 {"frame":32,"time":1.53,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
-{"frame":33,"time":1.55,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":["log renderer d3d11"],"changed":["scene renderer"]}
+{"frame":33,"time":1.55,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":["log renderer d3d12"],"changed":["scene renderer"]}
 {"frame":34,"time":1.57,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
-{"frame":35,"time":1.58,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":["log renderer d3d12"],"changed":["scene renderer"]}
+{"frame":35,"time":1.58,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":["log renderer vulkan"],"changed":["scene renderer"]}
 {"frame":36,"time":1.60,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
 {"frame":37,"time":1.62,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}
 {"frame":38,"time":1.63,"camera":[0.00,2.00,8.00],"looking":[0.00,-0.14,-0.99],"yaw":0.00,"pitch":-8.00,"keys":[],"pressed":[],"score":0,"events":[]}

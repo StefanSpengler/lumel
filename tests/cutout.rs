@@ -1,7 +1,7 @@
 //! Alpha cutout (`cutout THRESHOLD`) on `scenes/cutout.scene`: leaf cards
 //! from a glTF `MASK` material, a leaf panel and a chain-link fence. The
 //! cut leaves holes where the images are clear, in the picture and in every
-//! shadow; the processor, Direct3D 11 and Direct3D 12 draw it alike, and the
+//! shadow; the processor and Direct3D 12 draw it alike, and the
 //! traced sun shadow alpha-tests the same corners the CPU tracer does.
 
 use lumel::camera::Camera;
@@ -100,29 +100,19 @@ fn inspect_sees_through_the_holes() {
 mod card {
     use super::*;
     use lumel::compare::compare;
-    use lumel::gpu::{GpuOptions, GpuRenderer};
     use lumel::gpu12::ray_reference::TracedScene;
     use lumel::gpu12::D3d12Renderer;
-
-    fn d3d11(scene: &Scene, camera: &Camera) -> Vec<u32> {
-        let mut gpu = GpuRenderer::headless(W, H, settings(), GpuOptions::default()).unwrap();
-        gpu.render(scene, camera, TIME).unwrap();
-        gpu.pixels().unwrap()
-    }
 
     #[test]
     fn the_card_draws_the_cutouts_as_the_processor_does() {
         let (scene, camera) = cutout_scene(true);
         let cpu = cpu_picture(&scene, &camera);
-        let d11 = d3d11(&scene, &camera);
-        let d = compare(&cpu, &d11, W, 3);
-        eprintln!("CPU against Direct3D 11: {} pixels differ, mean {:.3}", d.different, d.mean);
+        let mut gpu = D3d12Renderer::headless(W, H, settings(), false).expect("a device opens");
+        gpu.render(&scene, &camera, TIME).unwrap();
+        let d = compare(&cpu, &gpu.pixels().unwrap(), W, 3);
+        eprintln!("CPU against Direct3D 12: {} pixels differ, mean {:.3}", d.different, d.mean);
         // Edges of cut texels round either way (the same rule as textured_scene.rs).
         assert!(d.different as f64 <= 0.005 * (W * H) as f64 && d.mean <= 0.5, "{d:?}");
-        let Ok(mut gpu12) = D3d12Renderer::headless(W, H, settings(), false) else { return };
-        gpu12.render(&scene, &camera, TIME).unwrap();
-        let d = compare(&d11, &gpu12.pixels().unwrap(), W, 0);
-        assert_eq!(d.different, 0, "Direct3D 12 draws what Direct3D 11 draws");
     }
 
     /// Direct3D 12 tracing the sun's shadow, or `None` where it can't (see `gpu12_rays.rs`).

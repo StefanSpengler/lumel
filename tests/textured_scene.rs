@@ -45,8 +45,7 @@ fn the_textured_scene_shows_its_images_and_the_missing_checker() {
 
     #[cfg(windows)]
     {
-        use lumel::gpu::{GpuOptions, GpuRenderer};
-        let mut gpu = GpuRenderer::headless(320, 180, cpu.settings, GpuOptions::default()).unwrap();
+        let mut gpu = lumel::gpu12::D3d12Renderer::headless(320, 180, cpu.settings, false).unwrap();
         gpu.render(&scene, &camera, 1.0).unwrap();
         let d = lumel::compare::compare(cpu.pixels(), &gpu.pixels().unwrap(), 320, 3);
         let share = d.different as f64 / (320.0 * 180.0);

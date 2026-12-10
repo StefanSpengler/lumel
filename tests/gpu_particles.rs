@@ -11,7 +11,7 @@ use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::control::{Input, Player};
 use lumel::game::{advance, Game};
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
 
@@ -42,7 +42,7 @@ fn views() -> [(&'static str, Camera); 2] {
 
 fn check(software: bool) {
     let settings = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
-    let mut gpu = GpuRenderer::headless(W, H, settings, GpuOptions { software, debug: false }).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, settings, software).expect("a device opens");
     let mut cpu = Renderer::with_settings(W, H, settings);
     let save = std::env::var("PARTICLE_PICTURES").ok();
     for seconds in [1.0, 2.0, 3.5] {
@@ -65,7 +65,7 @@ fn check(software: bool) {
                 let mut big = Renderer::with_settings(w, h, settings);
                 big.render(scene, &camera, time);
                 lumel::png::save(&at("cpu"), w, h, big.pixels()).unwrap();
-                let mut card = GpuRenderer::headless(w, h, settings, GpuOptions { software, debug: false }).unwrap();
+                let mut card = D3d12Renderer::headless(w, h, settings, software).unwrap();
                 card.render(scene, &camera, time).unwrap();
                 lumel::png::save(&at(if software { "warp" } else { "gpu" }), w, h, &card.pixels().unwrap()).unwrap();
             }

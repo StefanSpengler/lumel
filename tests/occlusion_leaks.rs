@@ -1,4 +1,4 @@
-//! Occlusion culling's card resources (`src/gpu/occlusion.rs`) come and go
+//! Occlusion culling's card resources (`src/gpu12/occlusion.rs`) come and go
 //! with what they serve: the pyramid is made again at each new size, the
 //! read-back ring once, nothing per frame, and all of it goes with a world.
 //! Its own test binary, so nothing else in the process moves the numbers.
@@ -7,7 +7,7 @@
 
 use lumel::demo::World;
 use lumel::game::Game;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::RenderSettings;
 use lumel::sys::{com, memory};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -81,9 +81,8 @@ fn kinds() -> std::collections::BTreeMap<String, i64> {
 /// kind of handle is judged: a file or an event kept per round shows as 45.
 #[test]
 fn resizing_toggling_and_switching_worlds_leaves_nothing_behind() {
-    let make =
-        |software| GpuRenderer::headless(320, 180, RenderSettings::default(), GpuOptions { software, debug: false });
-    let mut gpu = make(false).or_else(|_| make(true)).expect("a device opens");
+    // Direct3D 12 opens WARP itself where the card can't.
+    let mut gpu = D3d12Renderer::headless(320, 180, RenderSettings::default(), false).expect("a device opens");
     let (file, _, textures) = lumel::scene_file::read_with_images("scenes/city.scene").unwrap();
     let game = Game::from_scene_file_with(&file, std::path::Path::new("scenes"), &textures).unwrap();
     let mut city = game.scene().clone();

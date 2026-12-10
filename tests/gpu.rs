@@ -8,7 +8,7 @@
 use lumel::camera::Camera;
 use lumel::compare::{compare, Difference};
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer, View};
@@ -32,13 +32,20 @@ fn cpu_picture(world: World, settings: RenderSettings) -> Vec<u32> {
     r.pixels().to_vec()
 }
 
-fn gpu_picture(world: World, gpu: &mut GpuRenderer) -> Vec<u32> {
+fn gpu_picture(world: World, gpu: &mut D3d12Renderer) -> Vec<u32> {
     gpu.render(&world.build(None), &world.default_camera(), TIME).expect("the frame draws");
     gpu.pixels().expect("the pixels read back")
 }
 
-fn open(settings: RenderSettings, software: bool) -> GpuRenderer {
-    let gpu = GpuRenderer::headless(W, H, settings, GpuOptions { software, debug: false }).expect("a device opens");
+/// One WARP renderer drawing at a time in this process: two drawing at once
+/// from two threads crash WARP's Direct3D 12 (`tests/gpu12.rs`, `warp_alone`).
+fn warp_alone() -> std::sync::MutexGuard<'static, ()> {
+    static WARP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    WARP.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn open(settings: RenderSettings, software: bool) -> D3d12Renderer {
+    let gpu = D3d12Renderer::headless(W, H, settings, software).expect("a device opens");
     // Without a working graphics card the hardware tests quietly run on WARP;
     // LUMEL_EXPECT_GPU=1 (set by verify.ps1 on a PC with one) makes that a failure.
     if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
@@ -88,6 +95,7 @@ fn every_view_matches_the_cpu_on_the_graphics_card() {
 
 #[test]
 fn every_view_matches_the_cpu_on_warp() {
+    let _alone = warp_alone();
     check(true);
 }
 
@@ -359,6 +367,7 @@ fn see_through_objects_and_lighter_shadows_match_the_cpu_on_the_graphics_card() 
 
 #[test]
 fn see_through_objects_and_lighter_shadows_match_the_cpu_on_warp() {
+    let _alone = warp_alone();
     check_see_through(true);
 }
 
@@ -369,6 +378,7 @@ fn textured_views_match_the_cpu_on_the_graphics_card() {
 
 #[test]
 fn textured_views_match_the_cpu_on_warp() {
+    let _alone = warp_alone();
     check_textured(true);
 }
 
@@ -422,6 +432,7 @@ fn finish_lines_and_maps_match_the_cpu_on_the_graphics_card() {
 
 #[test]
 fn finish_lines_and_maps_match_the_cpu_on_warp() {
+    let _alone = warp_alone();
     check_materials(true);
 }
 
@@ -728,32 +739,11 @@ fn the_same_frame_twice_gives_the_same_pixels() {
 #[test]
 fn a_resized_renderer_draws_like_a_new_one() {
     let s = settings(View::Lit, false);
-    let mut resized = GpuRenderer::headless(64, 36, s, GpuOptions::default()).unwrap();
+    let mut resized = D3d12Renderer::headless(64, 36, s, false).unwrap();
     gpu_picture(World::Demo, &mut resized);
     resized.resize(W, H).unwrap();
     assert_eq!((resized.width(), resized.height()), (W, H));
     assert!(gpu_picture(World::Demo, &mut resized) == gpu_picture(World::Demo, &mut open(s, false)));
-}
-
-#[test]
-fn the_debug_layer_reports_nothing() {
-    // Without the Windows "Graphics Tools" feature the layer is missing, the
-    // device opens without it, and there is simply nothing to report.
-    // More frames than the timer keeps in flight, so reused queries are covered too.
-    // The stress world too: many objects, most of them culled; boxes only on the demo.
-    // And the textured world: its arrays, sampler and sizes bound.
-    let options = GpuOptions { software: false, debug: true };
-    for (world, boxes) in [(World::Demo, true), (STRESS, false), (World::Textured { objects: 300 }, false)] {
-        let mut gpu = GpuRenderer::headless(W, H, settings(View::Lit, boxes), options).unwrap();
-        let scene = world.build(None);
-        for i in 0..20 {
-            let time = i as f32 / 2.0;
-            gpu.render(&scene, &world.orbit_camera(time), time).unwrap();
-        }
-        gpu.finish().unwrap();
-        gpu_picture(world, &mut gpu);
-        assert_eq!(gpu.debug_messages(), Vec::<String>::new(), "{}", world.name());
-    }
 }
 
 /// `scenes/showcase.scene` stepped through its day: a morning, a golden
@@ -770,6 +760,9 @@ fn check_showcase(software: bool) {
     let mut player = Player::new(camera, 0.0, false);
     let s = settings(View::Lit, false);
     let mut gpu = open(s, software);
+    // Bounce light's probes traced on the processor, as the CPU traces them: the same numbers
+    // in (the card's own tracer is held to the processor's in tests/gpu12_bounce.rs).
+    gpu.set_bounce_on_processor(true);
     // Both renderers draw the same frames in turn: bounce light's probes update a slice a frame,
     // so a renderer's light depends on the frames it drew before.
     let mut cpu = Renderer::with_settings(W, H, s);
@@ -805,5 +798,6 @@ fn the_showcase_through_its_day_matches_the_cpu_on_the_graphics_card() {
 
 #[test]
 fn the_showcase_through_its_day_matches_the_cpu_on_warp() {
+    let _alone = warp_alone();
     check_showcase(true);
 }

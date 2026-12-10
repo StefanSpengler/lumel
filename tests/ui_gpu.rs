@@ -5,7 +5,7 @@
 
 #![cfg(windows)]
 
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::RenderSettings;
 use lumel::text::Glyphs;
 use lumel::ui::{self, Frame, Part, Quad, Ui, UiState, Values};
@@ -57,8 +57,7 @@ fn check(software: bool) {
     let (picture, frame) = (background(), frame());
     let mut cpu = picture.clone();
     ui::draw_frame(&frame, &mut cpu, W, H, &mut Glyphs::default());
-    let mut gpu = GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions { software, debug: false })
-        .expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, RenderSettings::default(), software).expect("a device opens");
     gpu.show_pixels(&picture, W, H).expect("the picture uploads");
     gpu.draw_ui(&frame, &mut Glyphs::default()).expect("the frame draws");
     let card = gpu.pixels().expect("the pixels read back");
@@ -87,7 +86,7 @@ fn the_frames_post_time_takes_in_the_ui_drawn_after_it() {
     heavy.parts.push(Part::Panels(vec![quad; 200]));
     let world = lumel::demo::World::Demo;
     let (scene, camera) = (world.build(None), world.default_camera());
-    let mut gpu = GpuRenderer::headless(w, h, RenderSettings::default(), GpuOptions::default()).unwrap();
+    let mut gpu = D3d12Renderer::headless(w, h, RenderSettings::default(), false).unwrap();
     let mut post = |ui: Option<&Frame>| {
         gpu.finish().unwrap();
         gpu.take_average_times();

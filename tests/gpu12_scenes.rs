@@ -1,13 +1,12 @@
-//! Every scene and run file in `scenes/` draws the same on Direct3D 12 as on
-//! Direct3D 11, UI and text included: each scene's `shot` (its start camera,
-//! its own UI), and each run's filmstrip (`play --film`, twelve frames of the
-//! run with its UI, drawn on the card), and the studio editing four of them
-//! (`shot --edit`). Pixels may differ by at most
-//! [`TOLERANCE`] levels (the same shaders give the same bits; the limit is
-//! the one `tests/gpu12.rs` uses against Direct3D 11). One `lumel batch` per
-//! renderer, both at once. Only on a graphics card with Direct3D 12 (WARP's Direct3D 12
-//! draws shadow edges a texel apart: `tests/gpu12.rs`). The studio's run
-//! files (`scenes/studio/`) save no pictures, so they are not compared.
+//! Every scene and run file in `scenes/` draws on Direct3D 12 as the CPU
+//! reference draws it, UI and text included: each scene's `shot` (its start
+//! camera, its own UI), and each run's filmstrip (`play --film`, twelve
+//! frames of the run with its UI), and the studio editing four of them
+//! (`shot --edit`). Within `tests/gpu.rs`'s limits: at most [`MOST`] of the
+//! pixels off by more than [`TOLERANCE`] levels, a mean under [`MEAN`]. One
+//! `lumel batch` per renderer, both at once. Only on a graphics card with
+//! Direct3D 12. The studio's run files (`scenes/studio/`) save no pictures,
+//! so they are not compared.
 
 #![cfg(windows)]
 
@@ -15,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TOLERANCE: u8 = 3;
+const MOST: f64 = 0.005;
+const MEAN: f64 = 0.5;
 const SIZE: &str = "960x540";
 
 /// The cases: (name, the command without its renderer and output).
@@ -39,14 +40,16 @@ fn cases() -> Vec<(String, String, &'static str)> {
     out
 }
 
-/// Runs every case on one renderer (`--gpu` or `--d3d12`) in batches, each
-/// picture into `dir`. A batch stops at a line that fails (a run whose expect
-/// line fails still draws its film first), so the next batch starts after it.
+/// Runs every case on one renderer (`--gpu`, or `--cpu`: no flag) in
+/// batches, each picture into `dir`. A batch stops at a line that fails (a
+/// run whose expect line fails still draws its film first), so the next
+/// batch starts after it.
 fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
+    let flag = if renderer == "--cpu" { "" } else { renderer };
     let lines: Vec<String> = (cases.iter().enumerate())
         .map(|(i, (_, command, _))| {
             let out = dir.join(format!("{i}{renderer}.png"));
-            format!("{} {renderer}", command.replace("{OUT}", &format!("\"{}\"", out.display())))
+            format!("{} {flag}", command.replace("{OUT}", &format!("\"{}\"", out.display())))
         })
         .collect();
     let list = dir.join(format!("batch{renderer}.txt"));
@@ -77,7 +80,7 @@ fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
 }
 
 #[test]
-fn every_scene_and_run_draws_the_same_on_direct3d_12_as_on_11() {
+fn every_scene_and_run_draws_on_direct3d_12_as_on_the_cpu() {
     match lumel::gpu12::D3d12Renderer::headless(16, 16, Default::default(), false) {
         Ok(gpu) if !gpu.software() => {}
         _ => {
@@ -91,17 +94,18 @@ fn every_scene_and_run_draws_the_same_on_direct3d_12_as_on_11() {
     assert!(cases.len() > 60, "the scenes and runs were found: {}", cases.len());
     // Both at once: most of a run's time is its steps and waits, not the card.
     std::thread::scope(|s| {
-        s.spawn(|| draw_all(&cases, "--gpu", &dir));
-        draw_all(&cases, "--d3d12", &dir);
+        s.spawn(|| draw_all(&cases, "--cpu", &dir));
+        draw_all(&cases, "--gpu", &dir);
     });
     let mut failed = Vec::new();
     for (i, (name, _, kind)) in cases.iter().enumerate() {
         let load = |r: &str| lumel::png::load(dir.join(format!("{i}{r}.png")).to_str().unwrap()).unwrap();
-        let (a, b) = (load("--gpu"), load("--d3d12"));
+        let (a, b) = (load("--cpu"), load("--gpu"));
         let d = lumel::compare::compare(&a.pixels, &b.pixels, a.width, TOLERANCE);
-        println!("{name} ({kind}): {} pixels differ, max {}", d.different, d.max);
-        if d.different > 0 {
-            failed.push(format!("{name} ({kind}): {} pixels, max {}, at {:?}", d.different, d.max, d.area));
+        let share = d.different as f64 / a.pixels.len() as f64;
+        println!("{name} ({kind}): {:.3}% of pixels differ, mean {:.3}, max {}", share * 100.0, d.mean, d.max);
+        if share > MOST || d.mean > MEAN {
+            failed.push(format!("{name} ({kind}): {} pixels, mean {:.3}, at {:?}", d.different, d.mean, d.area));
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

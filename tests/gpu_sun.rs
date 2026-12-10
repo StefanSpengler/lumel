@@ -8,7 +8,7 @@
 
 use lumel::camera::Camera;
 use lumel::compare::compare;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
 
@@ -43,7 +43,7 @@ fn check(software: bool) {
         let camera = Camera::new(Vec3::new(0.0, 3.2, 9.5)).looking_at(Vec3::new(0.0, 1.0, 0.0));
         for view in [View::Lit, View::Shadow] {
             let s = RenderSettings { shadows: true, antialias: true, threads: 4, view, boxes: false };
-            let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).unwrap();
+            let mut gpu = D3d12Renderer::headless(W, H, s, software).unwrap();
             gpu.render(&scene, &camera, TIME).unwrap();
             let mut cpu = Renderer::with_settings(W, H, s);
             cpu.render(&scene, &camera, TIME);

@@ -9,7 +9,7 @@
 
 use lumel::camera::Camera;
 use lumel::compare::compare;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::mesh::Mesh;
 use lumel::render::{RenderSettings, Renderer, View};
@@ -84,8 +84,7 @@ fn story(step: usize, scene: &mut Scene) -> Camera {
 
 #[test]
 fn the_cpus_cached_frames_match_the_card() {
-    let options = GpuOptions { software: false, debug: false };
-    let mut gpu = GpuRenderer::headless(W, H, settings(View::Shadow), options).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, settings(View::Shadow), false).expect("a device opens");
     let mut cpu = Renderer::with_settings(W, H, settings(View::Shadow));
     let mut scene = city(7);
     for step in 0..60 {

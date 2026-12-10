@@ -92,6 +92,11 @@ impl D3d12Renderer {
         self.bounce.traced_on_card
     }
 
+    /// Probes the processor traced so far for this renderer ([`Self::set_bounce_on_processor`]).
+    pub fn bounce_traced_on_processor(&self) -> usize {
+        self.bounce.probes.traced
+    }
+
     /// Traces the probes this frame's plan left for the card, through the top level just built.
     pub(super) fn trace_bounce(&mut self, scene: &Scene, time: f32) -> Result<(), String> {
         let plan = std::mem::replace(&mut self.bounce.pending, Plan::Nothing);

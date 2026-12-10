@@ -1,15 +1,14 @@
 //! The window's path on Direct3D 12 shows the menus: a window of our own, far
 //! off every screen (never focused, not on the taskbar), gets the menu world
 //! with its UI and text presented into it, and what Windows prints of that
-//! window (`PrintWindow`, this window alone, never the screen) is Direct3D
-//! 11's headless picture of the same. A PC without a graphics card with
-//! Direct3D 12 skips.
+//! window (`PrintWindow`, this window alone, never the screen) is the
+//! headless picture of the same with the CPU's UI over it. A PC without a
+//! graphics card with Direct3D 12 skips.
 
 #![cfg(windows)]
 
 use lumel::control::Player;
 use lumel::game::Game;
-use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::gpu12::D3d12Renderer;
 use lumel::render::{Pane, RenderSettings};
 use lumel::sys::win32::{CreateWindowExW, DestroyWindow, GetModuleHandleW, Hwnd, WS_POPUP};
@@ -111,7 +110,7 @@ fn menu() -> (Game, Pane, ui::Frame) {
 }
 
 #[test]
-fn a_direct3d_12_window_shows_the_menus_as_direct3d_11_draws_them() {
+fn a_direct3d_12_window_shows_the_menus_as_drawn_headless() {
     match D3d12Renderer::headless(16, 16, RenderSettings::default(), false) {
         Ok(gpu) if !gpu.software() => {}
         _ => {
@@ -121,10 +120,12 @@ fn a_direct3d_12_window_shows_the_menus_as_direct3d_11_draws_them() {
     }
     let (game, pane, frame) = menu();
     assert!(frame.parts.iter().any(|p| matches!(p, ui::Part::Text(_))), "the menu has text");
-    let mut d11 = GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions::default()).unwrap();
-    d11.render_panes(game.scene(), &[pane], 0.0).unwrap();
-    d11.draw_ui(&frame, &mut Glyphs::default()).unwrap();
-    let expected = d11.pixels().unwrap();
+    // The headless frame, with the CPU's UI rule (`ui/draw.rs`) over it.
+    let mut headless = D3d12Renderer::headless(W, H, RenderSettings::default(), false).unwrap();
+    headless.render_panes(game.scene(), &[pane], 0.0).unwrap();
+    let mut expected = headless.pixels().unwrap();
+    drop(headless);
+    ui::draw_frame(&frame, &mut expected, W, H, &mut Glyphs::default());
 
     let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };

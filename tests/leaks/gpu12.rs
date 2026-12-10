@@ -192,6 +192,14 @@ pub fn checks() -> Vec<Check> {
     let bouncing = Running::new(game("scenes/showcase.scene"));
     let (mut lit, bounce_camera) = (bouncing.game.scene().clone(), bouncing.game.view(&bouncing.player));
     let mut bounce = renderer(320, 180).expect("checked above");
+    let mut menu = Running::new(game("scenes/menu.scene"));
+    let menu_ui = Ui::read(&["scenes/menu.ui".to_string(), "scenes/hud.ui".to_string()]).unwrap();
+    let mut menu_state = UiState::start(&menu_ui);
+    for s in 0..menu_ui.screens.len() {
+        menu_state.show(&menu_ui, s);
+    }
+    let (mut menu_glyphs, mut menu_gpu) = (Glyphs::default(), renderer(320, 180).expect("checked above"));
+    let (mut sky, mut sky_gpu) = (Running::new(game("scenes/demo.scene")), renderer(320, 180).expect("checked above"));
     let checks = vec![
         Check::new("gpu12 renderer made, drawn, resized, dropped", move || lifetime(&showcase)).rounds(2, 10),
         Check::new("gpu12 window swap chain made, resized, dropped", move || windowed(&window_world, !card))
@@ -303,6 +311,36 @@ pub fn checks() -> Vec<Check> {
             bounce.finish().unwrap();
         })
         .rounds(2, 10),
+        Check::new("gpu12 frames with UI (running)", move || {
+            for _ in 0..10 {
+                menu.steps(1);
+                frame(&mut menu_gpu, &menu);
+                let laid = ui::layout(&menu_ui, &menu_state, (320, 180), &Values::default());
+                menu_gpu.draw_ui(&ui::frame(&menu_ui, &menu_state, &laid), &mut menu_glyphs).unwrap();
+            }
+            menu_gpu.finish().unwrap();
+        }),
+        Check::new("gpu12 physical sky and aerial perspective changed, resized", move || {
+            // The same 6 changes each round: the sun climbs, the air and aerial-scale change, the gradient once.
+            for k in 0..6 {
+                let set = |run: &mut Running, name: &str, words: &[&str]| {
+                    let p = SceneValue::ALL.into_iter().find(|p| p.name() == name).expect("a scene property");
+                    let value = p.read(words).expect("in range");
+                    run.game.set_scene(p, value, 0.0, Ease::Linear).unwrap();
+                };
+                let model = if k == 5 { "gradient" } else { "physical" };
+                set(&mut sky, "sky-model", &[model]);
+                set(&mut sky, "sun-angle", &["-40", &format!("{}", 3 + 7 * k)]);
+                set(&mut sky, "aerial-scale", &[["1", "300", "0"][k % 3]]);
+                set(&mut sky, "mie-anisotropy", &[["0.8", "0.6"][k % 2]]);
+                set(&mut sky, "rayleigh-scattering", &[["5.802", "11"][k / 3], "13.558", "33.1"]);
+                let size = [(320, 180), (400, 240)][k % 2];
+                sky_gpu.resize(size.0, size.1).unwrap();
+                frame(&mut sky_gpu, &sky);
+            }
+            sky_gpu.finish().unwrap();
+        })
+        .rounds(2, 8),
     ];
     checks.into_iter().map(|c| c.driver(card)).collect()
 }

@@ -10,7 +10,7 @@
 use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::{Mat4, Vec3, Vec4};
 use lumel::mesh::Mesh;
 use lumel::render::{Pane, RenderSettings, Renderer, View};
@@ -24,8 +24,8 @@ fn settings(view: View) -> RenderSettings {
     RenderSettings { shadows: true, antialias: true, threads: 4, view, boxes: false }
 }
 
-fn gpu(view: View) -> GpuRenderer {
-    GpuRenderer::headless(W, H, settings(view), GpuOptions::default()).expect("a device opens")
+fn gpu(view: View) -> D3d12Renderer {
+    D3d12Renderer::headless(W, H, settings(view), false).expect("a device opens")
 }
 
 /// The materials scene (normal maps, metal and roughness maps) from its start.
@@ -58,7 +58,7 @@ fn cases() -> Vec<(&'static str, Scene, Vec<Pane>)> {
 #[test]
 fn the_shadow_mask_gives_the_picture_the_shader_lookup_gives() {
     // Without smoothing: a level's change can tip an edge's smoothing, which is not the mask's doing.
-    let sharp = |gpu: &mut GpuRenderer| gpu.settings.antialias = false;
+    let sharp = |gpu: &mut D3d12Renderer| gpu.settings.antialias = false;
     for (name, mut scene, panes) in cases() {
         let mut looked_up = gpu(View::Lit);
         sharp(&mut looked_up);

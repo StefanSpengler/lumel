@@ -1,6 +1,5 @@
 //! Ambient occlusion and contact shadows (`scene::ao`): Direct3D 12 against
-//! the CPU reference (and Direct3D 11, which draws the same shaders) within
-//! `tests/gpu12.rs`'s limits, in the lit view and their own `ao` and
+//! the CPU reference within `tests/gpu12.rs`'s limits, in the lit view and their own `ao` and
 //! `contact` views; they change only what they should (occlusion only the
 //! sky's light, never the sun; nothing at all when off or at intensity 0);
 //! they really darken a corner; and with the sun traced (`sun-shadow-rays`)
@@ -12,7 +11,6 @@
 use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::gpu12::D3d12Renderer;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::{Ao, Contact, Scene};
@@ -88,7 +86,7 @@ fn cases() -> Vec<(String, Scene, Camera, &'static [View])> {
 
 /// The cottage as its file has it (half-size occlusion, contact shadows, a `shadow off` path): the
 /// cards differ from the CPU on its leaves and cutouts whatever is on (`tests/cutout.rs`), so the
-/// check is that the occlusion and contact shadows add next to nothing to that, on both cards.
+/// check is that the occlusion and contact shadows add next to nothing to that.
 #[test]
 fn the_cottage_with_half_size_occlusion_adds_little_to_the_cards_difference() {
     // (Its heavy tree is a warning of the file's, which `file` would refuse.)
@@ -105,13 +103,10 @@ fn the_cottage_with_half_size_occlusion_adds_little_to_the_cards_difference() {
     );
     eprintln!("cottage: {} pixels differ from the CPU with them on, {} without", a.different, b.different);
     assert!(a.different <= b.different + W * H / 500, "{} on, {} without", a.different, b.different);
-    let mut d11 = GpuRenderer::headless(W, H, s, GpuOptions::default()).unwrap();
-    d11.render(&scene, &camera, TIME).unwrap();
-    assert_eq!(compare(&d11.pixels().unwrap(), &card, W, 3).different, 0, "Direct3D 11 and 12 differ");
 }
 
 #[test]
-fn direct3d_12_and_11_draw_what_the_cpu_draws() {
+fn direct3d_12_draws_what_the_cpu_draws() {
     for (name, scene, camera, views) in cases() {
         for &view in views {
             let s = settings(view);
@@ -126,10 +121,6 @@ fn direct3d_12_and_11_draw_what_the_cpu_draws() {
             // on the card's own depth to 3 levels at every pixel (`gpu12::ao`'s test).
             let most = if view == View::Lit { 0.005 } else { 0.015 };
             assert!(share <= most && c.mean <= 0.5, "{name} {view:?}: {} pixels differ from the CPU", c.different);
-            let mut d11 = GpuRenderer::headless(W, H, s, GpuOptions::default()).unwrap();
-            d11.render(&scene, &camera, TIME).unwrap();
-            let d = compare(&d11.pixels().unwrap(), &b, W, 3);
-            assert_eq!(d.different, 0, "{name} {view:?}: Direct3D 11 and 12 differ");
         }
     }
 }

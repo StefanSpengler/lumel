@@ -68,12 +68,11 @@ fn the_cpu_draws_every_block() {
 mod gpu {
     use super::*;
     use lumel::compare::compare;
-    use lumel::gpu::{GpuOptions, GpuRenderer};
+    use lumel::gpu12::D3d12Renderer;
     use lumel::render::RenderSettings;
 
-    fn open(software: bool) -> GpuRenderer {
-        let gpu =
-            GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions { software, debug: false }).unwrap();
+    fn open(software: bool) -> D3d12Renderer {
+        let gpu = D3d12Renderer::headless(W, H, RenderSettings::default(), software).unwrap();
         if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
             assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
         }
@@ -138,28 +137,6 @@ mod gpu {
         let mut plain = open(false);
         plain.render(&scene, &camera, 1.0).unwrap();
         assert!(gpu.pixels().unwrap() == plain.pixels().unwrap());
-    }
-
-    #[test]
-    fn the_debug_layer_reports_nothing_for_text() {
-        // Frames with text, then without, then with again: every bind and unbind is clean.
-        // (Without the Windows "Graphics Tools" feature there is nothing to report.)
-        let font = Font::load(FONT).unwrap();
-        let blocks = blocks(&font);
-        let options = GpuOptions { software: false, debug: true };
-        let mut gpu = GpuRenderer::headless(W, H, RenderSettings::default(), options).unwrap();
-        let world = lumel::demo::World::Demo;
-        let scene = world.build(None);
-        let mut glyphs = Glyphs::default();
-        for i in 0..6 {
-            gpu.render(&scene, &world.orbit_camera(i as f32), i as f32).unwrap();
-            if i != 3 {
-                gpu.draw_text(&mut glyphs, &draws(&blocks)).unwrap();
-            }
-        }
-        gpu.pixels().unwrap();
-        let messages = gpu.debug_messages();
-        assert!(messages.is_empty(), "{messages:#?}");
     }
 
     #[test]

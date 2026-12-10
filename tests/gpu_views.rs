@@ -8,7 +8,7 @@
 use lumel::camera::{Camera, Projection, Viewport};
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{Pane, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
@@ -55,8 +55,8 @@ fn cases() -> Vec<(&'static str, Scene, Vec<Pane>)> {
     ]
 }
 
-fn open(software: bool) -> GpuRenderer {
-    GpuRenderer::headless(W, H, settings(View::Lit), GpuOptions { software, debug: false }).expect("a device opens")
+fn open(software: bool) -> D3d12Renderer {
+    D3d12Renderer::headless(W, H, settings(View::Lit), software).expect("a device opens")
 }
 
 /// The same limits as every other view (tests/gpu.rs `allowed`): at most
@@ -123,19 +123,5 @@ fn a_hidden_layer_is_gone_from_that_camera_only() {
     let [x, y, w, h] = CORNER.pixels(W, H).unwrap();
     for row in y..y + h {
         assert!(with_layer[row * W + x..row * W + x + w] == without[row * W + x..row * W + x + w], "row {row}");
-    }
-}
-
-#[test]
-fn the_debug_layer_reports_nothing_with_several_panes() {
-    let options = GpuOptions { software: false, debug: true };
-    for (name, scene, panes) in cases() {
-        let mut gpu = GpuRenderer::headless(W, H, settings(View::Lit), options).unwrap();
-        for _ in 0..3 {
-            gpu.render_panes(&scene, &panes, TIME).unwrap();
-        }
-        gpu.pixels().unwrap();
-        let messages = gpu.debug_messages();
-        assert!(messages.is_empty(), "{name}: {messages:?}");
     }
 }

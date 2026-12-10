@@ -90,12 +90,12 @@ fn inspecting_between_frames_changes_no_later_frame() {
 #[cfg(windows)]
 #[test]
 fn culling_off_on_the_card_draws_the_zone_settings_the_same() {
-    use lumel::gpu::{GpuOptions, GpuRenderer};
+    use lumel::gpu12::D3d12Renderer;
     let scene = tuned();
     let camera = STRESS.orbit_camera(3.0);
     let mut pictures = Vec::new();
     for cull in [true, false] {
-        let mut gpu = GpuRenderer::headless(W, H, settings(), GpuOptions::default()).expect("a device");
+        let mut gpu = D3d12Renderer::headless(W, H, settings(), false).expect("a device");
         gpu.set_culling(cull);
         gpu.render(&scene, &camera, 3.0).expect("the frame draws");
         pictures.push(gpu.pixels().expect("the pixels read back"));
@@ -107,10 +107,10 @@ fn culling_off_on_the_card_draws_the_zone_settings_the_same() {
 #[test]
 fn the_card_draws_the_zone_settings_as_the_cpu_does_step_after_step() {
     use lumel::compare::compare;
-    use lumel::gpu::{GpuOptions, GpuRenderer};
+    use lumel::gpu12::D3d12Renderer;
     let cpu = cpu_run(&mut tuned());
     for software in [false, true] {
-        let mut gpu = GpuRenderer::headless(W, H, settings(), GpuOptions { software, debug: false }).expect("a device");
+        let mut gpu = D3d12Renderer::headless(W, H, settings(), software).expect("a device");
         let card = run(&mut tuned(), |scene, time| {
             gpu.render(scene, &STRESS.orbit_camera(2.0 + time * 0.05), time).expect("the frame draws");
             gpu.pixels().expect("the pixels read back")

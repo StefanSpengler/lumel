@@ -83,7 +83,7 @@ const MOST_PIXELS: usize = W * H / 2000;
 pub const MOST_MEAN: f64 = 0.02;
 
 #[test]
-fn vulkan_draws_what_direct3d_11_and_12_draw() {
+fn vulkan_draws_what_direct3d_12_and_the_cpu_draw() {
     let _apart = super::tests::apart(true);
     let mut bad = Vec::new();
     for (name, scene, camera) in scenes() {
@@ -95,22 +95,24 @@ fn vulkan_draws_what_direct3d_11_and_12_draw() {
             let s = settings(view);
             let Some(mut vk) = open(s) else { return };
             let Ok(mut d12) = D3d12Renderer::headless(W, H, s, false) else { return };
-            let options = crate::gpu::GpuOptions { software: false, debug: false };
-            let mut d11 = crate::gpu::GpuRenderer::headless(W, H, s, options).unwrap();
             vk.render(&scene, &camera, TIME).unwrap();
             d12.render(&scene, &camera, TIME).unwrap();
-            d11.render(&scene, &camera, TIME).unwrap();
             let b = vk.pixels().unwrap();
             save(&format!("{name}-{view:?}-vk"), &b);
-            for (api, a) in [("Direct3D 12", d12.pixels().unwrap()), ("Direct3D 11", d11.pixels().unwrap())] {
-                let d = compare(&a, &b, W, 3);
-                eprintln!(
-                    "{name} {view:?}: {} pixels differ from {api} by more than 3, max {}, mean {:.4}, in {:?}",
-                    d.different, d.max, d.mean, d.area
-                );
-                if d.different > MOST_PIXELS || d.mean > MOST_MEAN {
-                    bad.push(format!("{name} {view:?} vs {api}: {} pixels, mean {:.4}", d.different, d.mean));
-                }
+            let d = compare(&d12.pixels().unwrap(), &b, W, 3);
+            eprintln!(
+                "{name} {view:?}: {} pixels differ from Direct3D 12 by more than 3, max {}, mean {:.4}, in {:?}",
+                d.different, d.max, d.mean, d.area
+            );
+            if d.different > MOST_PIXELS || d.mean > MOST_MEAN {
+                bad.push(format!("{name} {view:?} vs Direct3D 12: {} pixels, mean {:.4}", d.different, d.mean));
+            }
+            // And the CPU reference within `tests/gpu.rs`'s limits.
+            let mut cpu = crate::render::Renderer::with_settings(W, H, s);
+            cpu.render(&scene, &camera, TIME);
+            let c = compare(cpu.pixels(), &b, W, 3);
+            if c.different as f64 > 0.005 * (W * H) as f64 || c.mean > 0.5 {
+                bad.push(format!("{name} {view:?} vs the CPU: {} pixels, mean {:.4}", c.different, c.mean));
             }
             assert_eq!(vk.debug_messages(), Vec::<String>::new());
         }

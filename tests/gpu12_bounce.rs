@@ -88,10 +88,16 @@ fn clips_and_spinners_keep_every_renderer_at_its_steady_update() {
     let mut player = lumel::control::Player::new(camera, 0.0, false);
     let settings = RenderSettings { shadows: true, antialias: true, threads: 8, view: View::Lit, boxes: false };
     let mut card = open(false);
-    let mut d11 = lumel::gpu::GpuRenderer::headless(W, H, settings, Default::default()).unwrap();
+    // Direct3D 12 with its probes traced on the processor, as where the card can't trace them.
+    let mut processor = D3d12Renderer::headless(W, H, settings, false).unwrap();
+    processor.set_bounce_on_processor(true);
     let mut cpu = lumel::render::Renderer::with_settings(W, H, settings);
-    let traced = |card: &Option<D3d12Renderer>, d11: &lumel::gpu::GpuRenderer, cpu: &lumel::render::Renderer| {
-        [card.as_ref().map_or(0, |c| c.bounce_traced_on_card()), d11.bounce_traced(), cpu.bounce_traced()]
+    let traced = |card: &Option<D3d12Renderer>, processor: &D3d12Renderer, cpu: &lumel::render::Renderer| {
+        [
+            card.as_ref().map_or(0, |c| c.bounce_traced_on_card()),
+            processor.bounce_traced_on_processor(),
+            cpu.bounce_traced(),
+        ]
     };
     let mut before = [0; 3];
     for step in 0..=60 {
@@ -102,9 +108,9 @@ fn clips_and_spinners_keep_every_renderer_at_its_steady_update() {
         if let Some(c) = card.as_mut() {
             c.render(scene, &camera, time).unwrap();
         }
-        d11.render(scene, &camera, time).unwrap();
+        processor.render(scene, &camera, time).unwrap();
         cpu.render(scene, &camera, time);
-        let now = traced(&card, &d11, &cpu);
+        let now = traced(&card, &processor, &cpu);
         if step > 0 {
             let card_step = if card.is_some() { 64 } else { 0 };
             assert_eq!(

@@ -7,7 +7,7 @@
 #![cfg(windows)]
 
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::Scene;
@@ -89,11 +89,10 @@ const SIZES: [(usize, usize); 4] = [(320, 180), (200, 120), (480, 270), (96, 64)
 #[test]
 fn the_sky_settings_and_resizes_leave_no_memory_behind() {
     let camera = World::Demo.default_camera();
-    let mut gpu = GpuRenderer::headless(320, 180, SETTINGS, GpuOptions { software: false, debug: false })
-        .expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(320, 180, SETTINGS, false).expect("a device opens");
     let mut cpu = Renderer::with_settings(160, 90, SETTINGS);
     let scenes: Vec<Scene> = (0..12).map(sky).collect();
-    let round = |gpu: &mut GpuRenderer, cpu: &mut Renderer| {
+    let round = |gpu: &mut D3d12Renderer, cpu: &mut Renderer| {
         for (k, scene) in scenes.iter().enumerate() {
             let (w, h) = SIZES[k % SIZES.len()];
             gpu.resize(w, h).expect("the card resizes");

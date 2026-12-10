@@ -7,7 +7,7 @@
 #![cfg(windows)]
 
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, View};
 use lumel::scene::{Light, Scene};
@@ -46,7 +46,7 @@ fn lit() -> Scene {
 }
 
 /// One round: every scene for a few frames, each at another picture size.
-fn round(gpu: &mut GpuRenderer, scenes: &[(Scene, World)]) {
+fn round(gpu: &mut D3d12Renderer, scenes: &[(Scene, World)]) {
     for (k, (scene, world)) in scenes.iter().enumerate() {
         gpu.resize(160 + 32 * k, 90 + 18 * k).expect("resizes");
         for f in 0..3 {
@@ -63,7 +63,7 @@ fn switching_scenes_and_resizing_leaves_nothing_behind() {
     let mut scenes: Vec<(Scene, World)> = worlds.iter().map(|w| (w.build(None), *w)).collect();
     scenes[3].0 = lit();
     let settings = RenderSettings { shadows: true, antialias: true, threads: 2, view: View::Lit, boxes: false };
-    let mut gpu = GpuRenderer::headless(160, 90, settings, GpuOptions::default()).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(160, 90, settings, false).expect("a device opens");
     for _ in 0..3 {
         round(&mut gpu, &scenes);
     }

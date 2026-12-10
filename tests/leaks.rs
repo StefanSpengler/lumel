@@ -4,7 +4,7 @@
 //! times; the heap after the last run must be no bigger than after warm-up.
 //! A cache may fill once; anything that grows with each run is a leak
 //! (Windows' own counts, private bytes and handles: [`Seen`]). The
-//! graphics card's part (`leaks/gpu.rs`) also counts the COM references the
+//! graphics card's part (`leaks/gpu12.rs`) also counts the COM references the
 //! engine holds (`sys::com::live`), which must come back to where they were.
 //! `cargo test --release --test leaks` (a name after it runs only the
 //! checks whose names contain it).
@@ -24,9 +24,6 @@
 
 #[path = "leaks/cycles.rs"]
 mod cycles;
-#[cfg(windows)]
-#[path = "leaks/gpu.rs"]
-mod gpu;
 #[cfg(windows)]
 #[path = "leaks/gpu12.rs"]
 mod gpu12;
@@ -226,7 +223,7 @@ pub struct Check {
     pub known: Option<&'static str>,
     /// Private bytes and handles are the graphics driver's to keep (a card's
     /// driver pools freed memory and keeps two handles per device made):
-    /// shown, not judged. On WARP they are judged (`leaks/gpu.rs`).
+    /// shown, not judged. On WARP they are judged (`leaks/gpu12.rs`, `LEAKS_WARP`).
     pub driver: bool,
     pub cycle: Box<dyn FnMut()>,
 }
@@ -355,7 +352,7 @@ pub struct Seen {
 
 fn gpu_checks() -> Vec<Check> {
     #[cfg(windows)]
-    return gpu::checks().into_iter().chain(gpu12::checks()).chain(posed::checks()).chain(switch::checks()).collect();
+    return gpu12::checks().into_iter().chain(posed::checks()).chain(switch::checks()).collect();
     #[cfg(not(windows))]
     Vec::new()
 }
@@ -498,7 +495,7 @@ fn main() {
         }
     }
     #[cfg(windows)]
-    let held = gpu::held_checks().into_iter().chain(gpu12::held_checks()).chain(switch::held_checks());
+    let held = gpu12::held_checks().into_iter().chain(switch::held_checks());
     for (name, result) in held.filter(|(n, _)| wanted(n)) {
         match result {
             Ok(line) => println!("leaks: {name:<44} ok   {line}"),

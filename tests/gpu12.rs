@@ -1,7 +1,6 @@
-//! The Direct3D 12 renderer against Direct3D 11 and the CPU: the same
-//! scene, camera and settings must give the same picture as Direct3D 11 (no
-//! pixel more than 3 levels off) and stay within `tests/gpu.rs`'s limits of
-//! the CPU. Also: no allocation per frame, nothing alive grows over many
+//! The Direct3D 12 renderer against the CPU reference: the same scene,
+//! camera and settings must stay within `tests/gpu.rs`'s limits of the CPU's
+//! picture. Also: no allocation per frame, nothing alive grows over many
 //! resizes and scene switches (the debug layer: `tests/gpu12_debug.rs`). Runs on
 //! the graphics card and on WARP; a PC without Direct3D 12 skips quietly.
 
@@ -10,7 +9,6 @@
 use lumel::camera::Camera;
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::gpu12::D3d12Renderer;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::Scene;
@@ -31,10 +29,6 @@ fn open12(s: RenderSettings, software: bool) -> Option<D3d12Renderer> {
         assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but Direct3D 12 opened on WARP");
     }
     Some(gpu)
-}
-
-fn open11(s: RenderSettings, software: bool) -> GpuRenderer {
-    GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).expect("a Direct3D 11 device opens")
 }
 
 /// The scenes compared: built-in worlds and scene files, each from its start camera.
@@ -65,96 +59,69 @@ fn scenes() -> Vec<(String, Scene, Camera)> {
     out
 }
 
+/// `card` against the CPU reference within `tests/gpu.rs`'s limits: at most
+/// 0.5% of pixels off by more than 3 levels, a mean under 0.5.
+fn close(cpu: &[u32], card: &[u32], what: &str) {
+    let c = compare(cpu, card, W, 3);
+    let share = c.different as f64 / (W * H) as f64;
+    eprintln!("{what}: {} pixels differ from the CPU, mean {:.3}", c.different, c.mean);
+    assert!(share <= 0.005 && c.mean <= 0.5, "{what}: {} pixels differ from the CPU, mean {}", c.different, c.mean);
+}
+
 fn check(software: bool) {
     for (name, scene, camera) in scenes() {
         let views: &[View] = match name.as_str() {
-            "demo" | "stress" if !software => &[View::Lit, View::Depth, View::Shadow, View::Objects, View::Cascades],
-            // WARP: the views that show the sun's shadow alone enlarge its silhouette texels (see below).
-            "demo" | "stress" => &[View::Lit, View::Depth, View::Objects],
-            // WARP's Direct3D 12 sun shadows in these scenes differ more than its edges (measured
-            // 2192 px at sun 45, 8528 px at sun 5, open); the card matches exactly, and WARP's sky
-            // alone is checked bit for bit with shadows off below.
-            n if software && n.starts_with("physical sky") => &[],
-            // The same WARP shadow texels, carried through every column of the fog's light
-            // volume (measured 2880 px, max 12, at sun-shadows on; 0 with them off): the card
-            // matches exactly, and WARP's fog is checked bit for bit with shadows off below.
-            "fog" if software => &[],
+            "demo" | "stress" => &[View::Lit, View::Depth, View::Shadow, View::Objects, View::Cascades],
             _ => &[View::Lit],
         };
         for &view in views {
             let s = settings(view);
             let Some(mut d12) = open12(s, software) else { return };
-            let mut d11 = open11(s, software);
-            // Bounce light's probes from the processor, as Direct3D 11 traces them: the same
-            // numbers in, so the same shaders give the same bits. The card's own tracer is
-            // held to the processor's in tests/gpu12_bounce.rs, numbers and picture.
+            // Bounce light's probes from the processor: the same numbers in as the CPU's.
+            // The card's own tracer is held to the processor's in tests/gpu12_bounce.rs.
             d12.set_bounce_on_processor(true);
             d12.render(&scene, &camera, TIME).unwrap();
-            d11.render(&scene, &camera, TIME).unwrap();
-            let (a, b) = (d11.pixels().unwrap(), d12.pixels().unwrap());
-            let d = compare(&a, &b, W, 3);
-            let what = format!(
-                "{} {name} {view:?}: {} pixels differ from Direct3D 11, max {}",
-                d12.adapter(),
-                d.different,
-                d.max
-            );
-            eprintln!("{what}");
             let mut cpu = Renderer::with_settings(W, H, s);
             cpu.render(&scene, &camera, TIME);
-            let c = compare(cpu.pixels(), &b, W, 3);
-            let share = c.different as f64 / (W * H) as f64;
-            if !d12.software() {
-                // On the graphics card the same shaders give the same bits as Direct3D 11.
-                assert_eq!(d.different, 0, "{what}");
-                assert!(share <= 0.005 && c.mean <= 0.5, "{name} {view:?}: {} pixels differ from the CPU", c.different);
-            } else {
-                // WARP's Direct3D 12 rasterizer draws the sun's casters a texel apart from its
-                // Direct3D 11 one at some silhouettes (measured: up to 3.5% of pixels on stress,
-                // all on shadow edges; 0 with shadows off, see the test below). The card's own
-                // check above stays exact.
-                let mean = d.mean.max(c.mean);
-                assert!(d.different as f64 / (W * H) as f64 <= 0.04 && mean <= 0.5, "{what}");
-            }
+            close(cpu.pixels(), &d12.pixels().unwrap(), &format!("{} {name} {view:?}", d12.adapter()));
         }
     }
 }
 
 #[test]
-fn direct3d_12_draws_what_direct3d_11_draws_on_the_graphics_card() {
+fn direct3d_12_draws_what_the_cpu_draws_on_the_graphics_card() {
     check(false);
 }
 
 /// One WARP Direct3D 12 renderer drawing at a time in this process: two
 /// drawing at once from two threads crash WARP (a segfault, or a frame that
 /// never ends) within a few runs, on this branch and before the port alike;
-/// one at a time (43 runs), on the card at once (25 runs) and Direct3D 11's
-/// WARP at once (8 runs) never did. The engine draws from one thread.
+/// one at a time (43 runs) and on the card at once (25 runs) never did. The
+/// engine draws from one thread.
 fn warp_alone() -> std::sync::MutexGuard<'static, ()> {
     static WARP: std::sync::Mutex<()> = std::sync::Mutex::new(());
     WARP.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[test]
-fn direct3d_12_draws_what_direct3d_11_draws_on_warp() {
+fn direct3d_12_draws_what_the_cpu_draws_on_warp() {
     let _alone = warp_alone();
     check(true);
 }
 
 #[test]
-fn without_shadows_warp_draws_the_same_bits_on_both() {
+fn without_shadows_warp_draws_what_the_cpu_draws() {
     let _alone = warp_alone();
     let s = RenderSettings { shadows: false, ..settings(View::Lit) };
     let Some(mut d12) = open12(s, true) else { return };
-    let mut d11 = open11(s, true);
     let physical = scenes().into_iter().filter(|s| s.0.starts_with("physical sky") || s.0 == "fog");
     let worlds =
         [World::Demo, World::Textured { objects: 600 }].map(|w| (w.name().into(), w.build(None), w.default_camera()));
     for (name, scene, camera) in worlds.into_iter().chain(physical) {
         d12.render(&scene, &camera, TIME).unwrap();
-        d11.render(&scene, &camera, TIME).unwrap();
-        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 0);
-        assert_eq!(d.different, 0, "{name}: {} pixels differ", d.different);
+        let mut cpu = Renderer::with_settings(W, H, s);
+        cpu.render(&scene, &camera, TIME);
+        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("WARP without shadows {name}"));
     }
 }
 
@@ -174,11 +141,11 @@ fn the_sky_view_table_is_marched_only_when_the_sun_moves() {
 }
 
 #[test]
-fn several_panes_and_a_moving_world_match_direct3d_11() {
+fn several_panes_and_a_moving_world_match_the_cpu() {
     use lumel::render::Pane;
     let s = settings(View::Lit);
     let Some(mut d12) = open12(s, false) else { return };
-    let mut d11 = open11(s, false);
+    let mut cpu = Renderer::with_settings(W, H, s);
     let scene = STRESS.build(None);
     for i in 0..12 {
         let time = i as f32 / 3.0;
@@ -187,18 +154,17 @@ fn several_panes_and_a_moving_world_match_direct3d_11() {
         right.viewport = lumel::camera::Viewport { x: 0.5, y: 0.25, width: 0.5, height: 0.5 };
         let panes = [Pane::full(a), right];
         d12.render_panes(&scene, &panes, time).unwrap();
-        d11.render_panes(&scene, &panes, time).unwrap();
-        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
-        assert_eq!(d.different, 0, "frame {i}: {} pixels differ", d.different);
+        cpu.render_panes(&scene, &panes, time);
+        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("frame {i}"));
     }
 }
 
 #[test]
-fn films_and_spinners_match_direct3d_11() {
+fn films_and_spinners_match_the_cpu() {
     use lumel::render::{Auto, Film, Grade, Lens};
     let s = settings(View::Lit);
     let Some(mut d12) = open12(s, false) else { return };
-    let mut d11 = open11(s, false);
+    let mut cpu = Renderer::with_settings(W, H, s);
     // The film's passes: the meter, the glow's chain, the grade's table and the lens.
     let auto = Film { auto: Auto { on: true, ..Auto::default() }, ..Film::default() };
     let graded = Grade { contrast: 1.25, gain: [1.1, 1.0, 0.9], saturation: 1.3, ..Grade::default() };
@@ -215,9 +181,8 @@ fn films_and_spinners_match_direct3d_11() {
         for i in 0..3 {
             let camera = Camera { film, ..World::Demo.default_camera() };
             d12.render(&demo, &camera, i as f32).unwrap();
-            d11.render(&demo, &camera, i as f32).unwrap();
-            let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
-            assert_eq!(d.different, 0, "{name} frame {i}: {} pixels differ", d.different);
+            cpu.render(&demo, &camera, i as f32);
+            close(cpu.pixels(), &d12.pixels().unwrap(), &format!("{name} frame {i}"));
         }
     }
     // Every object of a world big enough to cull on the card turning on the card.
@@ -228,9 +193,8 @@ fn films_and_spinners_match_direct3d_11() {
     for i in 0..6 {
         let (camera, time) = (STRESS.orbit_camera(i as f32), i as f32 * 0.7);
         d12.render(&spinning, &camera, time).unwrap();
-        d11.render(&spinning, &camera, time).unwrap();
-        let d = compare(&d11.pixels().unwrap(), &d12.pixels().unwrap(), W, 3);
-        assert_eq!(d.different, 0, "spinners frame {i}: {} pixels differ", d.different);
+        cpu.render(&spinning, &camera, time);
+        close(cpu.pixels(), &d12.pixels().unwrap(), &format!("spinners frame {i}"));
     }
 }
 

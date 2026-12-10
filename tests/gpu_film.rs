@@ -10,9 +10,10 @@
 use lumel::camera::{Camera, Viewport};
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::{Auto, Curve, Film, Grade, Lens, Pane, RenderSettings, Renderer, View};
 use lumel::scene::Scene;
+use std::sync::{Mutex, MutexGuard};
 
 const W: usize = 320;
 const H: usize = 180;
@@ -21,8 +22,14 @@ fn settings() -> RenderSettings {
     RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false }
 }
 
-fn open(software: bool) -> GpuRenderer {
-    let gpu = GpuRenderer::headless(W, H, settings(), GpuOptions { software, debug: false }).expect("a device opens");
+/// Held by every test that draws on WARP: two WARP Direct3D 12 renderers drawing at once crash it.
+fn warp_alone() -> MutexGuard<'static, ()> {
+    static WARP: Mutex<()> = Mutex::new(());
+    WARP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn open(software: bool) -> D3d12Renderer {
+    let gpu = D3d12Renderer::headless(W, H, settings(), software).expect("a device opens");
     if !software && std::env::var_os("LUMEL_EXPECT_GPU").is_some() {
         assert!(!gpu.software(), "LUMEL_EXPECT_GPU is set but the graphics card didn't open; got WARP");
     }
@@ -129,6 +136,7 @@ fn every_film_matches_the_cpu_on_the_graphics_card() {
 
 #[test]
 fn every_film_matches_the_cpu_on_warp() {
+    let _warp = warp_alone();
     check(true);
 }
 
@@ -144,6 +152,7 @@ fn hot() -> Scene {
 
 #[test]
 fn bloom_matches_the_cpu_and_off_is_off() {
+    let _warp = warp_alone();
     let scene = hot();
     let film = |bloom: f32, bloom_radius: f32| Film { bloom, bloom_radius, ..Film::default() };
     let mut cpu_off = Renderer::with_settings(W, H, settings());
@@ -218,6 +227,7 @@ fn grid(columns: usize, rows: usize) -> Vec<Pane> {
 fn dither_matches_the_cpu_on_both_cards() {
     // The same noise in the same pixels: CPU and card within the usual
     // tolerance, most pixels moved off the plain picture by a level or two.
+    let _warp = warp_alone();
     let scene = World::Demo.build(None);
     let film = |dither: f32| Film { dither, ..Film::default() };
     let mut plain = Renderer::with_settings(W, H, settings());
@@ -299,6 +309,7 @@ fn half_steps(cpu: &[u64], card: &[u64]) -> [usize; 4] {
 
 #[test]
 fn the_light_is_rounded_toward_zero_on_both() {
+    let _warp = warp_alone();
     let scene = World::Demo.build(None);
     let mut cpu = Renderer::with_settings(W, H, settings());
     cpu.render(&scene, &camera(Film::default()), 1.0);
@@ -331,6 +342,7 @@ fn blazing() -> Scene {
 fn light_past_the_halves_fits_once_the_film_brings_it_down() {
     // Pre-exposure: 16 stops down are stored with the light, so nothing
     // overflows and the picture is the plain demo's, to the bit, on both.
+    let _warp = warp_alone();
     let (plain, bright) = (World::Demo.build(None), blazing());
     let down = camera(Film { exposure: -16.0, ..Film::default() });
     let mut want = Renderer::with_settings(W, H, settings());
@@ -361,18 +373,6 @@ fn light_past_the_halves_fits_once_the_film_brings_it_down() {
     }
 }
 
-#[test]
-fn the_debug_layer_reports_nothing_with_auto_exposure() {
-    let options = GpuOptions { software: false, debug: true };
-    let mut gpu = GpuRenderer::headless(W, H, settings(), options).expect("a device opens");
-    let scene = World::Demo.build(None);
-    for time in [0.0, 0.5, 1.0] {
-        gpu.render(&scene, &camera(auto()), time).expect("the frame draws");
-    }
-    gpu.pixels().unwrap();
-    assert_eq!(gpu.debug_messages(), Vec::<String>::new());
-}
-
 /// The tone pass's time (post: tone map and FXAA) at 1080p for each new
 /// film step alone, on the card and the CPU, the films taking turns: median
 /// and spread of 9 rounds. `cargo test --release --test gpu_film
@@ -393,7 +393,7 @@ fn film_step_costs() {
     let scene = World::Demo.build(None);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let settings = RenderSettings { threads, ..settings() };
-    let mut gpu = GpuRenderer::headless(w, h, settings, GpuOptions::default()).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(w, h, settings, false).expect("a device opens");
     let mut cpu = Renderer::with_settings(w, h, settings);
     let (mut card, mut processor) = (vec![Vec::new(); films.len()], vec![Vec::new(); films.len()]);
     for _ in 0..9 {

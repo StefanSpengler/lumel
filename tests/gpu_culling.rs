@@ -1,4 +1,4 @@
-//! Culling on the card (worlds of 1,024 objects or more, `gpu/culling.rs`)
+//! Culling on Direct3D 12 (worlds of 1,024 objects or more, `gpu12/culling.rs`)
 //! against no culling at all: the same pixels, with see-through objects,
 //! lighter shadows and objects that cast none, a layer hidden from one of
 //! two cameras, sun zones kept between steps, and objects changing their
@@ -8,7 +8,7 @@
 
 use lumel::camera::{Camera, Viewport};
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{Pane, RenderSettings, View};
 use lumel::scene::Scene;
@@ -39,9 +39,9 @@ fn panes(time: f32) -> Vec<Pane> {
     vec![Pane { hide: 1, ..Pane::full(WORLD.orbit_camera(time)) }, Pane { camera: top, viewport: corner, hide: 0 }]
 }
 
-fn open(culling: bool, software: bool) -> GpuRenderer {
+fn open(culling: bool, software: bool) -> D3d12Renderer {
     let s = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
-    let mut gpu = GpuRenderer::headless(W, H, s, GpuOptions { software, debug: false }).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(W, H, s, software).expect("a device opens");
     gpu.set_culling(culling);
     gpu
 }

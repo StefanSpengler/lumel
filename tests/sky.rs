@@ -6,7 +6,7 @@
 
 use lumel::compare::compare;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
 use lumel::scene::Scene;
@@ -32,11 +32,11 @@ fn scene(turn: f32, height: f32) -> Scene {
     scene
 }
 
-fn open(software: bool) -> GpuRenderer {
-    GpuRenderer::headless(W, H, settings(), GpuOptions { software, debug: false }).expect("a device opens")
+fn open(software: bool) -> D3d12Renderer {
+    D3d12Renderer::headless(W, H, settings(), software).expect("a device opens")
 }
 
-fn pictures(scene: &Scene, gpu: &mut GpuRenderer) -> (Vec<u32>, Vec<u32>) {
+fn pictures(scene: &Scene, gpu: &mut D3d12Renderer) -> (Vec<u32>, Vec<u32>) {
     let camera = World::Demo.default_camera();
     let mut cpu = Renderer::with_settings(W, H, settings());
     cpu.render(scene, &camera, TIME);
@@ -148,10 +148,10 @@ fn the_card_marches_its_sky_view_only_when_the_sun_climbs() {
 }
 
 #[test]
+// The march's own cost is the climbing sun's frames less the still sun's.
 #[ignore = "prints every frame's time at 1920x1080 with the sun climbing; run with --ignored --nocapture"]
 fn frame_times_with_a_climbing_sun_and_thick_air() {
-    let mut gpu =
-        GpuRenderer::headless(1920, 1080, settings(), GpuOptions { software: false, debug: false }).expect("a device");
+    let mut gpu = D3d12Renderer::headless(1920, 1080, settings(), false).expect("a device");
     let camera = World::Demo.default_camera();
     let cases = [("gradient, still sun", 0.0, false, false), ("gradient, climbing sun", 0.0, false, true)];
     let cases = cases.into_iter().chain([
@@ -187,14 +187,4 @@ fn frame_times_with_a_climbing_sun_and_thick_air() {
             );
         }
     }
-}
-
-#[test]
-#[ignore = "prints the card's time per sky-view march; run with --ignored --nocapture"]
-fn sky_view_march_time() {
-    let mut gpu = open(false);
-    gpu.render(&scene(-40.0, 20.0), &World::Demo.default_camera(), TIME).unwrap();
-    gpu.time_sky_march(10).unwrap();
-    let ms: Vec<f64> = (0..7).map(|_| gpu.time_sky_march(100).unwrap()).collect();
-    println!("{}: sky-view march {:?} ms", gpu.adapter(), ms);
 }

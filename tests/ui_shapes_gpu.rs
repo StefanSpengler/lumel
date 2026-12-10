@@ -7,7 +7,7 @@
 
 #![cfg(windows)]
 
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::RenderSettings;
 use lumel::text::Glyphs;
 use lumel::ui::{self, Frame, Part, Ui, UiState, Values};
@@ -44,8 +44,10 @@ fn check(name: &str, frame: &Frame) {
         let picture = background();
         let mut cpu = picture.clone();
         ui::draw_frame(frame, &mut cpu, W, H, &mut Glyphs::default());
-        let mut gpu = GpuRenderer::headless(W, H, RenderSettings::default(), GpuOptions { software, debug: false })
-            .expect("a device opens");
+        // Two WARP Direct3D 12 renderers drawing at once crash it: the tests take turns on WARP.
+        static WARP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _warp = software.then(|| WARP.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut gpu = D3d12Renderer::headless(W, H, RenderSettings::default(), software).expect("a device opens");
         gpu.show_pixels(&picture, W, H).expect("the picture uploads");
         gpu.draw_ui(frame, &mut Glyphs::default()).expect("the frame draws");
         let card = gpu.pixels().expect("the pixels read back");

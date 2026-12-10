@@ -1,4 +1,4 @@
-//! Fog on every renderer (the CPU, Direct3D 11 and 12), checked by how it
+//! Fog on every renderer (the CPU and Direct3D 12), checked by how it
 //! looks rather than against another renderer:
 //! - Height fog seen from far above: the eye hundreds of metres over the
 //!   fog's height once made the closed form inf (the ground fully hazed) or
@@ -13,7 +13,6 @@
 #![cfg(windows)]
 
 use lumel::camera::Camera;
-use lumel::gpu::{GpuOptions, GpuRenderer};
 use lumel::gpu12::D3d12Renderer;
 use lumel::math::Vec3;
 use lumel::render::{RenderSettings, Renderer, View};
@@ -34,7 +33,7 @@ fn ground(fog: &str) -> Scene {
     scene(&format!("{fog}\nobject ground\n  shape box\n  at 0 -0.5 0\n  size 400 1 400\n  color 0.2 0.6 0.2\n"))
 }
 
-/// Each renderer's pictures of `scenes` from `camera`: the CPU, Direct3D 11, and 12 where it opens.
+/// Each renderer's pictures of `scenes` from `camera`: the CPU and Direct3D 12.
 fn pictures(scenes: &[&Scene], camera: &Camera) -> Vec<(&'static str, Vec<Vec<u32>>)> {
     let s = RenderSettings { shadows: false, antialias: false, threads: 4, view: View::Lit, boxes: false };
     let mut out = Vec::new();
@@ -44,19 +43,12 @@ fn pictures(scenes: &[&Scene], camera: &Camera) -> Vec<(&'static str, Vec<Vec<u3
         cpu.pixels().to_vec()
     });
     out.push(("cpu", drawn.collect()));
-    let mut d11 = GpuRenderer::headless(W, H, s, GpuOptions { software: false, debug: false }).unwrap();
+    let mut d12 = D3d12Renderer::headless(W, H, s, false).expect("a device opens");
     let drawn = scenes.iter().map(|sc| {
-        d11.render(sc, camera, 1.0).unwrap();
-        d11.pixels().unwrap()
+        d12.render(sc, camera, 1.0).unwrap();
+        d12.pixels().unwrap()
     });
-    out.push(("direct3d 11", drawn.collect()));
-    if let Ok(mut d12) = D3d12Renderer::headless(W, H, s, false) {
-        let drawn = scenes.iter().map(|sc| {
-            d12.render(sc, camera, 1.0).unwrap();
-            d12.pixels().unwrap()
-        });
-        out.push(("direct3d 12", drawn.collect()));
-    }
+    out.push(("direct3d 12", drawn.collect()));
     out
 }
 
@@ -120,25 +112,17 @@ fn the_cards_hold_the_volume_only_while_drawn_and_only_as_big_as_the_picture_nee
     let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.0, -10.0));
     // High: 8-pixel columns, 96 slices (97 texels a column).
     let texels = |w: usize, h: usize| w.div_ceil(8) * h.div_ceil(8) * 97;
-    let mut d11 = GpuRenderer::headless(640, 360, s, GpuOptions { software: false, debug: false }).unwrap();
-    let mut d12 = D3d12Renderer::headless(640, 360, s, false).ok();
-    let has12 = d12.is_some();
-    let expect = |n: usize| (n, has12.then_some(n));
+    let mut d12 = D3d12Renderer::headless(640, 360, s, false).expect("a device opens");
     let mut draw = |scene: &Scene, (w, h): (usize, usize)| {
-        d11.resize(w, h).unwrap();
-        d11.render(scene, &camera, 1.0).unwrap();
-        let held12 = d12.as_mut().map(|d| {
-            d.resize(w, h).unwrap();
-            d.render(scene, &camera, 1.0).unwrap();
-            d.fog_held()
-        });
-        (d11.fog_held(), held12)
+        d12.resize(w, h).unwrap();
+        d12.render(scene, &camera, 1.0).unwrap();
+        d12.fog_held()
     };
-    assert_eq!(draw(&lit, (640, 360)), expect(texels(640, 360)), "lit fog: the picture's grid");
-    assert_eq!(draw(&lit, (160, 90)), expect(texels(160, 90)), "a much smaller picture gives memory back");
-    assert_eq!(draw(&unlit, (160, 90)), expect(0), "fog-light off: nothing held");
-    assert_eq!(draw(&lit, (160, 90)), expect(texels(160, 90)), "and on again");
-    assert_eq!(draw(&empty, (160, 90)), expect(0), "fog-light on a fog of density 0: nothing built or held");
+    assert_eq!(draw(&lit, (640, 360)), texels(640, 360), "lit fog: the picture's grid");
+    assert_eq!(draw(&lit, (160, 90)), texels(160, 90), "a much smaller picture gives memory back");
+    assert_eq!(draw(&unlit, (160, 90)), 0, "fog-light off: nothing held");
+    assert_eq!(draw(&lit, (160, 90)), texels(160, 90), "and on again");
+    assert_eq!(draw(&empty, (160, 90)), 0, "fog-light on a fog of density 0: nothing built or held");
 }
 
 #[test]

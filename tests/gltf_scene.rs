@@ -28,8 +28,7 @@ fn the_models_scene_checks_clean_and_draws_the_same_on_both_renderers() {
     cpu.render(&scene, &camera, 1.0);
     #[cfg(windows)]
     {
-        use lumel::gpu::{GpuOptions, GpuRenderer};
-        let mut gpu = GpuRenderer::headless(W, H, cpu.settings, GpuOptions::default()).unwrap();
+        let mut gpu = lumel::gpu12::D3d12Renderer::headless(W, H, cpu.settings, false).unwrap();
         gpu.render(&scene, &camera, 1.0).unwrap();
         let d = lumel::compare::compare(cpu.pixels(), &gpu.pixels().unwrap(), W, 3);
         let share = d.different as f64 / (W * H) as f64;

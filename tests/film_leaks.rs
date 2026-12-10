@@ -6,14 +6,14 @@
 
 use lumel::camera::Camera;
 use lumel::demo::World;
-use lumel::gpu::{GpuOptions, GpuRenderer};
+use lumel::gpu12::D3d12Renderer;
 use lumel::render::{Film, Grade, Lens, RenderSettings, View};
 use lumel::sys::com;
 
 #[test]
 fn changing_the_film_and_the_size_leaks_nothing() {
     let settings = RenderSettings { shadows: true, antialias: true, threads: 4, view: View::Lit, boxes: false };
-    let mut gpu = GpuRenderer::headless(320, 180, settings, GpuOptions::default()).expect("a device opens");
+    let mut gpu = D3d12Renderer::headless(320, 180, settings, false).expect("a device opens");
     let scene = World::Demo.build(None);
     // Each round another size every other time, bloom on or off, a grade
     // never seen before (a new table) and the lens on or off.

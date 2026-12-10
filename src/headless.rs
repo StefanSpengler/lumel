@@ -933,3 +933,26 @@ fn pass_times(line: JsonLine, ms: PassTimes) -> JsonLine {
         .num("ms_pixels", ms.pixels as f64)
         .num("ms_post", ms.post as f64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bench_draws_through_the_scene_cameras_film() {
+        let text = "lumel scene 1\nstart 0 1.6 6 look 0 1 0\ncamera eyes\n  mode first-person\n  \
+                    depth-of-field on\nobject box\n  shape box\n  at 0 0.5 0\n";
+        let (file, problems) = lumel::scene_file::parse(text);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        let game = Game::from_scene_file(&file, std::path::Path::new(".")).unwrap();
+        let place = Place::World(lumel::demo::World::Demo);
+        let player = Stepper::new(&place).player;
+        let camera = bench_view(&game, &place, &player, 1.0);
+        assert!(camera.film.dof.on, "the scene camera's film");
+        assert_eq!(camera.position, place.orbit_camera(1.0).position, "through the orbit camera");
+        // A world without cameras of its own keeps the orbit camera's film.
+        let world = lumel::demo::World::Demo;
+        let plain = Game::from_scene(world.build(None), world.default_camera());
+        assert!(!bench_view(&plain, &place, &player, 1.0).film.dof.on);
+    }
+}
