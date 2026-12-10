@@ -68,6 +68,14 @@ pub struct Device {
 /// while a device exists removes that device, so a process that made a device
 /// without the layer gets no layer later either (an error, and the caller goes on without).
 pub fn create_device(warp: bool, debug: bool) -> Result<Device, String> {
+    // The lib's tests: on the card, only with the Vulkan tests kept away, or the driver can hang
+    // (`gpuvk::tests::apart`). WARP is exempt: making its device loads none of NVIDIA's
+    // driver files whose locks hang (nvwgf2umx, nvcuda64, nvoglv64; seen 2026-12-10).
+    #[cfg(test)]
+    assert!(
+        warp || crate::gpuvk::tests::alone(),
+        "a Direct3D 12 device on the card in a test without gpuvk::tests::apart(true): beside a Vulkan test it can hang"
+    );
     use std::sync::atomic::{AtomicU8, Ordering};
     // 0: no device yet; 1: the layer is on; 2: a device was made without it.
     static LAYER: AtomicU8 = AtomicU8::new(0);

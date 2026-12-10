@@ -17,19 +17,44 @@ use crate::sys::vulkan::*;
 /// waited for its Vulkan lock, the Vulkan thread the other way round). The game runs one
 /// renderer at a time, so only tests running side by side meet it. Any test that makes a
 /// Direct3D 12 device on the card, in any module, passes `alone`; Vulkan-only tests share.
-/// Hold the guard for the whole test: dropping a device counts too.
+/// Hold the guard for the whole test: dropping a device counts too. Making a device on the
+/// card without it panics in the lib's tests (`sys::d3d12::create_device`, [`alone`]).
 pub(crate) struct Apart {
     _shared: Option<std::sync::RwLockReadGuard<'static, ()>>,
     _alone: Option<std::sync::RwLockWriteGuard<'static, ()>>,
+}
+
+thread_local! {
+    /// How many `apart(true)` guards this thread holds.
+    static ALONE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn apart(alone: bool) -> Apart {
     static LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
     // A failed test poisons the lock; the next one still only needs it held.
     match alone {
-        true => Apart { _shared: None, _alone: Some(LOCK.write().unwrap_or_else(|e| e.into_inner())) },
+        true => {
+            let guard = LOCK.write().unwrap_or_else(|e| e.into_inner());
+            ALONE.with(|a| a.set(a.get() + 1));
+            Apart { _shared: None, _alone: Some(guard) }
+        }
         false => Apart { _shared: Some(LOCK.read().unwrap_or_else(|e| e.into_inner())), _alone: None },
     }
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        if self._alone.is_some() {
+            ALONE.with(|a| a.set(a.get() - 1));
+        }
+    }
+}
+
+/// Whether this thread holds `apart(true)`: every Direct3D 12 device on the card a lib test
+/// makes, by whatever path (`D3d12Renderer`, `card_switch`, `gpu12::card`, the probe), comes
+/// through `sys::d3d12::create_device`, which asks this first.
+pub(crate) fn alone() -> bool {
+    ALONE.with(|a| a.get() > 0)
 }
 
 /// A device, or `None` (and a note) where Vulkan can't open here.
@@ -46,45 +71,16 @@ pub(super) fn open() -> Option<Gpu> {
     }
 }
 
-/// Every source file whose tests make a Direct3D 12 renderer keeps them apart from the Vulkan
-/// tests ([`Apart`]): one that didn't (gpu12's ambient occlusion test) hung the lib tests.
+/// A test that makes a Direct3D 12 device on the card without [`Apart`] (gpu12's ambient
+/// occlusion test did, and hung the lib tests) panics before the driver is touched. Asked on
+/// a thread of its own while this one holds the guard, so no Vulkan test runs meanwhile even
+/// if the check were gone.
 #[test]
-fn tests_that_make_direct3d_12_devices_keep_apart_from_vulkan() {
-    /// The braced block that starts after `at` (braces counted, enough for this source).
-    fn block(text: &str, at: usize) -> &str {
-        let Some(open) = text[at..].find('{').map(|o| at + o) else { return "" };
-        let mut depth = 0;
-        for (i, c) in text[open..].char_indices() {
-            depth += match c {
-                '{' => 1,
-                '}' => -1,
-                _ => 0,
-            };
-            if depth == 0 {
-                return &text[open..open + i];
-            }
-        }
-        &text[open..]
-    }
-    fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, bad);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                // The tests: each `mod tests` block and each `#[test]` function's body.
-                let starts = text.match_indices("mod tests {").chain(text.match_indices("#[test]"));
-                let makes = starts.map(|(at, _)| block(&text, at)).any(|b| b.contains("D3d12Renderer::headless("));
-                if makes && !text.contains("apart(true)") {
-                    bad.push(path.display().to_string());
-                }
-            }
-        }
-    }
-    let mut bad = Vec::new();
-    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut bad);
-    assert!(bad.is_empty(), "tests make a Direct3D 12 device without gpuvk::tests::apart(true): {bad:?}");
+fn a_direct3d_12_device_on_the_card_needs_the_guard() {
+    let _apart = apart(true);
+    assert!(alone());
+    let made = std::thread::spawn(|| crate::sys::d3d12::create_device(false, false).is_ok()).join();
+    assert!(made.is_err(), "a Direct3D 12 device was made on the card without apart(true)");
 }
 
 /// No validation message, and every object of the device destroyed but what `gpu` itself holds.
