@@ -25,7 +25,7 @@
 //! structures); everywhere else the processor does (`trace.rs` through the
 //! scene's own triangles, `world.rs`, `tree.rs`, on every thread), the CPU
 //! renderer's reference and the fallback for cards without ray tracing
-//! (Direct3D 11 uploads its numbers: `gpu/bounce.rs`). Both follow the
+//! (`gpu12/bounce.rs` uploads its numbers). Both follow the
 //! same rules and the same steps, so the first frame is the same light;
 //! after it the card updates `bounce-light-update` probes a frame and the
 //! processor at most [`PROCESSOR_RAYS`] rays' worth, so when the light

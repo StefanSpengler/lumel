@@ -13,14 +13,14 @@ use super::descriptors::{Binds, Descriptors};
 use super::frames::Frames;
 use super::meshes::transition;
 use super::pipelines::Pipelines;
-use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32G32B32A32_FLOAT;
 
 const READ: u32 = STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE;
 /// The volume's register for every shader, the segments' for `cs_fog_sum`, both passes' output.
 const SLOT: usize = crate::gpu::fog::SLOT as usize;
-const SEGMENTS: usize = SLOT + 1;
-const OUT: usize = 7;
+const SEGMENTS: usize = crate::gpu::fog::SEGMENTS_SLOT as usize;
+const OUT: usize = crate::gpu::fog::OUT_SLOT as usize;
 
 /// A buffer of float4s: the resource, its shader view, its storage view.
 struct Table(Resource, CpuHandle, CpuHandle);
@@ -137,6 +137,11 @@ impl Fog {
         self.tables.as_ref().map_or(0, |t| t.2)
     }
 
+    /// The volume's buffer, once made.
+    pub fn volume(&self) -> Option<&Resource> {
+        self.tables.as_ref().map(|t| &t.1 .0)
+    }
+
     /// Hands the buffers to the retire list and their views back.
     pub fn release(&mut self, frames: &mut Frames, d: &mut Descriptors) {
         if let Some((a, b, _)) = self.tables.take() {
@@ -146,5 +151,58 @@ impl Fog {
                 frames.retire(t.0 .0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::Vec3;
+    use crate::scene::{Light, Scene};
+
+    /// The demo in a thick, uneven, lit ground fog, with a shadowed spot and a point light.
+    fn foggy_demo() -> Scene {
+        let mut scene = crate::demo::World::Demo.build(None);
+        scene.env.fog_density = 0.06;
+        scene.env.fog.light = 2.0;
+        scene.env.fog.falloff = 0.2;
+        scene.env.fog.noise = 0.5;
+        scene.env.fog.noise_size = 3.0;
+        scene.env.fog.distance = 30.0;
+        let spot = Light::spot(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -1.0, -0.2));
+        scene.lights.push(Light { brightness: 40.0, range: 12.0, cone: [20.0, 30.0], shadows: true, ..spot });
+        scene.lights.push(Light {
+            brightness: 8.0,
+            range: 6.0,
+            volumetric: 3.0,
+            ..Light::point(Vec3::new(-3.0, 1.5, 1.0))
+        });
+        scene
+    }
+
+    #[test]
+    fn the_card_builds_the_same_light_volume_as_the_cpu() {
+        let (w, h) = (96, 54);
+        let settings = crate::render::RenderSettings { threads: 4, ..Default::default() };
+        let mut gpu = super::super::D3d12Renderer::headless(w, h, settings, false).expect("a device");
+        let mut cpu = crate::render::Renderer::with_settings(w, h, settings);
+        let scene = foggy_demo();
+        let camera = crate::demo::World::Demo.default_camera();
+        cpu.render(&scene, &camera, 1.0);
+        gpu.render(&scene, &camera, 1.0).unwrap();
+        let v = cpu.fog_volume();
+        assert!(!v.texels.is_empty(), "the CPU built a volume");
+        let card = gpu.fog_texels(v.texels.len()).unwrap();
+        assert_eq!(card.len(), v.texels.len(), "the card built as big a volume");
+        let (mut worst, mut at) = (0.0f32, 0);
+        for (i, (a, b)) in v.texels.iter().zip(&card).enumerate() {
+            for k in 0..4 {
+                let d = (a[k] - b[k]).abs() / a[k].abs().max(0.05);
+                if d > worst {
+                    (worst, at) = (d, i);
+                }
+            }
+        }
+        // Measured: under 1% (exp and the shadow lookups' rounding).
+        assert!(worst < 0.02, "texel {at} off by {worst}: cpu {:?} card {:?}", v.texels[at], card[at]);
     }
 }

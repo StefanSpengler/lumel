@@ -38,7 +38,7 @@
 //!
 //! For other passes (denoising ambient occlusion, bounce light, fog):
 //! [`jitter`] is the frame's offset, [`History::frames`] how many frames the
-//! history holds, and the card's history texture is `GpuRenderer::taa_history`.
+//! history holds; the card keeps each pane's history in `gpu12/taa.rs`.
 
 use super::half;
 use super::parallel;
@@ -213,7 +213,7 @@ impl History {
 }
 
 /// Tells the processor renderer of another scene as the card's meshes do
-/// (`gpu/meshes.rs`): a mesh's shape changed or meshes went. Posed vertices
+/// (`gpu12/meshes.rs`): a mesh's shape changed or meshes went. Posed vertices
 /// and meshes added after the others don't count.
 #[derive(Default)]
 pub struct Shapes {

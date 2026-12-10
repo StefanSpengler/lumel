@@ -1,5 +1,5 @@
-//! Each pixel's normal, roughness and motion on Direct3D 12, as
-//! `gpu::gbuffer` makes them on 11: when a view wants them (`normals`,
+//! Each pixel's normal, roughness and motion on Direct3D 12 (`gpu::gbuffer`'s
+//! notes): when a view wants them (`normals`,
 //! `roughness`, `motion`), the scene pass draws with `vs_scene_motion` /
 //! `vs_textured_motion` and `ps_lit_gbuffer` / `ps_textured_gbuffer` into the
 //! light, the normal picture (R10G10B10A2, t61) and the motion picture (RG16F,
@@ -19,11 +19,11 @@ use crate::gpu::constants::flat;
 use crate::gpu::gbuffer::Motion;
 use crate::gpu::pipeline::{element, object_element, UV_SLOT};
 use crate::math::Mat4;
-use crate::sys::d3d11::{self as d11, InputElementDesc};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi;
 
-const NORMAL_FORMAT: u32 = d11::FORMAT_R10G10B10A2_UNORM;
-const MOTION_FORMAT: u32 = d11::FORMAT_R16G16_FLOAT;
+const NORMAL_FORMAT: u32 = dxgi::FORMAT_R10G10B10A2_UNORM;
+const MOTION_FORMAT: u32 = dxgi::FORMAT_R16G16_FLOAT;
 const NORMAL_SLOT: usize = 61;
 const MOTION_B: u32 = 7;
 /// Vertex slots of the placements the frame before (three float4 rows) and of the vertices then.
@@ -43,15 +43,15 @@ pub(super) const PASSES: usize = 3;
 /// Makes pass `k`'s pipeline state.
 pub(super) fn make(device: &Device, root: &RootSignature, k: usize) -> Result<PipelineState, String> {
     let instance = |name: &'static [u8], index, slot, offset| InputElementDesc {
-        input_slot_class: d11::INPUT_PER_INSTANCE,
+        input_slot_class: INPUT_PER_INSTANCE,
         instance_data_step_rate: 1,
-        ..element(name, index, d11::FORMAT_R32G32B32A32_FLOAT, slot, offset)
+        ..element(name, index, dxgi::FORMAT_R32G32B32A32_FLOAT, slot, offset)
     };
-    let f3 = d11::FORMAT_R32G32B32_FLOAT;
+    let f3 = dxgi::FORMAT_R32G32B32_FLOAT;
     let scene = [
         element(b"POSITION\0", 0, f3, 0, 0),
         element(b"NORMAL\0", 0, f3, 0, 12),
-        element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
+        element(b"TEXCOORD\0", 0, dxgi::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
         object_element(),
         instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
         instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
@@ -63,7 +63,7 @@ pub(super) fn make(device: &Device, root: &RootSignature, k: usize) -> Result<Pi
         vs,
         ps: Some(ps),
         input: &scene,
-        cull: d11::CULL_BACK,
+        cull: CULL_BACK,
         depth: Depth::Write,
         blend: Blend::None,
         targets: &three,
@@ -75,7 +75,7 @@ pub(super) fn make(device: &Device, root: &RootSignature, k: usize) -> Result<Pi
             vs: "vs_full",
             ps: Some("ps_show_gbuffer"),
             input: &[],
-            cull: d11::CULL_NONE,
+            cull: CULL_NONE,
             depth: Depth::Off,
             blend: Blend::None,
             targets: &[COLOR_FORMAT],

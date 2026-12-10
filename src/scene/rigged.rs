@@ -7,7 +7,7 @@
 //!
 //! Each mesh has a pair of revisions: its shape (new when it is added) and
 //! its vertices (new when it is added or posed), unique across scenes. A
-//! renderer that keeps meshes (the card, `gpu::meshes`) uploads a mesh again
+//! renderer that keeps meshes (the card, `gpu12::meshes`) uploads a mesh again
 //! only when its shape revision changed and writes only the vertices when
 //! only those did. Posing also gives the scene a new `meshes_id`, so
 //! anything kept by it (spot shadow tiles) is drawn again.

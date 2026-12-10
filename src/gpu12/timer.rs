@@ -1,7 +1,7 @@
 //! How long each pass took on the card, from timestamps written into a
 //! query heap and resolved into a readback buffer at the end of each frame,
-//! as `gpu::timer` does on Direct3D 11 (the same marks: start, after
-//! shadows, after the scene, after the sky, after post). A frame's times are
+//! (the marks: start, after shadows, after the scene, after the sky, after
+//! post). A frame's times are
 //! read once the fence says the card finished it.
 
 use super::frames::Frames;
@@ -12,7 +12,7 @@ const MARKS: usize = 5;
 /// Frames whose times can be waiting at once.
 const RING: usize = 8;
 
-/// Finished frames' whole times kept for [`Timer::take_done`], as `gpu::timer` keeps them.
+/// Finished frames' whole times kept for [`Timer::take_done`].
 const DONE_KEPT: usize = 64;
 
 pub struct Timer {

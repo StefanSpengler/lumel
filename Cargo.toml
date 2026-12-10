@@ -4,13 +4,13 @@ version = "0.8.0"
 edition = "2021"
 # Oldest Rust this builds with. Clippy flags newer standard-library calls.
 rust-version = "1.80"
-description = "A 3D engine written from scratch: a GPU renderer on Direct3D 11 and an exact CPU reference renderer"
+description = "A 3D engine written from scratch: a GPU renderer on Direct3D 12 and an exact CPU reference renderer"
 license = "MIT"
 repository = "https://github.com/StefanSpengler/lumel"
 keywords = ["3d", "renderer", "rasterizer", "direct3d", "graphics"]
 categories = ["graphics", "rendering"]
 
-# No dependencies: the window, Direct3D 11 and the shader compiler are reached
+# No dependencies: the window, Direct3D 12, Vulkan and the shader compiler are reached
 # through hand-written bindings to Windows itself (src/sys).
 [dependencies]
 

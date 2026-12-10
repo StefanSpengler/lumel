@@ -1,7 +1,6 @@
 //! The scene's meshes in the card's own memory: per mesh a vertex buffer
 //! (position and normal), an index buffer and, with UVs, a UV stream; a mesh
-//! without UVs reads one shared pair of zeros (stride 0), as on Direct3D 11
-//! (`gpu::meshes`). Uploaded once through a staging buffer the card copies
+//! without UVs reads one shared pair of zeros (stride 0). Uploaded once through a staging buffer the card copies
 //! from (released when the copy is done), following the scene's mesh
 //! revisions: a new shape is uploaded whole, a new pose rewrites the vertices.
 //!
@@ -43,7 +42,7 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
-    /// Its vertices as they were the frame before frame `frame`, as `gpu::meshes`' `before`.
+    /// Its vertices as they were the frame before frame `frame`.
     pub fn before(&self, frame: u64) -> &Buffer {
         match &self.before {
             Some(old) if self.posed_at == frame && self.posed_before => old,

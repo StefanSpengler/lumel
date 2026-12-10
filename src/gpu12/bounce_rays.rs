@@ -19,8 +19,8 @@ use crate::render::ambient::{SkyLight, BAND, BASIS};
 use crate::render::bounce::volume::{HEADER, OCT, PROBE_FLOAT4S};
 use crate::render::bounce::{placed_lamps, Plan};
 use crate::scene::Scene;
-use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32G32B32A32_FLOAT;
 
 pub(super) const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_bounce_rays.dxil"));
 

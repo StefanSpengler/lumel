@@ -70,7 +70,7 @@ const OVER: &[(&str, f64, &str)] = &[
         "anim-crowd.scene",
         30.0,
         "the first frames after 99 figures spawn: 7-21 ms of drawing (each posed copy's first upload, \
-         src/gpu/meshes.rs: perf/gpu-1); steady 2.4 ms",
+         src/gpu12/meshes.rs: perf/gpu-1); steady 2.4 ms",
     ),
     (
         "stress-game-run.txt",

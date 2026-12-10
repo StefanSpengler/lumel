@@ -21,8 +21,8 @@ use crate::gpu::sun_shadows::{GridConstants, SunConstants};
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::spot_shadows::TILE_SIZE;
 use crate::scene::MAX_SHADOWED_SPOTS;
-use crate::sys::d3d11::{FORMAT_R32_FLOAT, FORMAT_R32_TYPELESS};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32_FLOAT, FORMAT_R32_TYPELESS};
 
 /// The most slices an array has (the spot tiles; the sun has 4).
 const MAX_SLICES: usize = if MAX_SHADOWED_SPOTS > MAX_CASCADES { MAX_SHADOWED_SPOTS } else { MAX_CASCADES };

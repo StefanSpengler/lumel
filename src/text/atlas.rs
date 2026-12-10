@@ -51,7 +51,7 @@ pub struct Atlas {
 /// Space between glyphs in the atlas.
 const GAP: u32 = 1;
 
-/// The tallest an atlas gets: the biggest texture Direct3D 11 makes. Glyphs
+/// The tallest an atlas gets: the biggest texture Direct3D makes. Glyphs
 /// are at most `font::raster::MAX_SIDE` (4096) wide, so the width always fits.
 pub const MAX_HEIGHT: u32 = 16384;
 

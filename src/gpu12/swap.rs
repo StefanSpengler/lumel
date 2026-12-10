@@ -1,5 +1,5 @@
 //! Drawing into a window: a flip-model swap chain on the command queue,
-//! made and paced as Direct3D 11's (`sys::dxgi::SwapChain`: two buffers,
+//! made and paced by `sys::dxgi::SwapChain` (two buffers,
 //! at most one frame waiting, a handle to wait on before reading input, no
 //! Alt+Enter exclusive mode). The frame still ends in the offscreen output
 //! (so `pixels` and screenshots read it as headless); its last command, once
@@ -12,9 +12,8 @@
 use super::usage::Use;
 use super::D3d12Renderer;
 use crate::render::RenderSettings;
-use crate::sys::d3d11::FORMAT_R8G8B8A8_UNORM;
 use crate::sys::d3d12::*;
-use crate::sys::dxgi::{SwapChain, STATUS_OCCLUDED};
+use crate::sys::dxgi::{SwapChain, FORMAT_R8G8B8A8_UNORM, STATUS_OCCLUDED};
 use std::ffi::c_void;
 
 /// `D3D12_RESOURCE_STATE_PRESENT` (the same as COMMON).

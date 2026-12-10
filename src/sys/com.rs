@@ -54,7 +54,7 @@ fn count(n: isize) {
     LIVE.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
 }
 
-// Direct3D 11 devices, resources and views may be used from any thread.
+// Direct3D 12 devices and resources, and DXGI objects, may be used from any thread.
 unsafe impl Send for Com {}
 
 impl Com {

@@ -4,20 +4,11 @@
 //! numbers; every group is a draw whose numbers the card writes.
 //! [`Instances::plan_on_card`] is the CPU's part, the same for any card.
 
-use super::{Batch, CellsDraw, Instances, MeshInfo, SeeDraw, Views, INSTANCE_STRIDE};
+use super::{Batch, CellsDraw, Instances, MeshInfo, SeeDraw, Views};
 use crate::gpu::cull::object_radius;
-use crate::gpu::culling::Against;
 use crate::render::cascades::MAX_CASCADES;
 use crate::render::casters;
 use crate::scene::Scene;
-use crate::sys::d3d11::*;
-
-impl Views<'_> {
-    /// What the card culls against for this pane.
-    pub fn against(&self) -> Against<'_> {
-        Against { planes: self.camera.planes(), zones: self.sun, redraw: self.redraw, hide: self.hide }
-    }
-}
 
 impl Instances {
     /// Lists the groups again if a look changed, the single draws, and
@@ -98,31 +89,5 @@ impl Instances {
             out[next] = i;
             batch.start = next as u32;
         }
-    }
-
-    /// Streams the numbers of the single draws into the CPU's instance buffer.
-    pub(super) fn write_singles(&mut self, device: &Device, ctx: &Context) -> Result<(), String> {
-        let total = self.singles();
-        if total == 0 {
-            return Ok(());
-        }
-        if !matches!(&self.buffer, Some((_, capacity)) if *capacity >= total) {
-            let capacity = total.next_power_of_two().max(1024);
-            let desc = BufferDesc {
-                byte_width: (capacity * INSTANCE_STRIDE as usize) as u32,
-                usage: USAGE_DYNAMIC,
-                bind_flags: BIND_VERTEX_BUFFER,
-                cpu_access_flags: CPU_ACCESS_WRITE,
-                ..Default::default()
-            };
-            self.buffer = Some((device.buffer(&desc, None)?, capacity));
-        }
-        let (buffer, capacity) = self.buffer.as_ref().map(|(b, c)| (b.0.clone(), *c)).expect("made above");
-        let mapped = ctx.map(&buffer, MAP_WRITE_DISCARD)?;
-        // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
-        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), capacity) };
-        self.write_singles_into(out);
-        ctx.unmap(&buffer);
-        Ok(())
     }
 }

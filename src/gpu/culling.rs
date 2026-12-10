@@ -16,13 +16,14 @@
 //! shadowed spots, culling off and small worlds keep the CPU's culling.
 //!
 //! Occlusion (`occlusion.rs`) adds a pass, the early list, and runs the
-//! passes a second time for the scene alone ([`Culling::occlusion`]).
+//! passes a second time for the scene alone. Here: the groups, the
+//! constants and the counts' places; the renderers run the passes
+//! (`gpu12::culling`, `gpuvk::culling`).
 
 use super::instances::{group, group_order, MeshInfo, CUTOUT, KINDS, PLAIN};
 use super::objects::Objects;
-use super::occlusion::{Occlusion, Pane, Stage};
+use super::occlusion::{Pane, Stage};
 use crate::render::cascades::{Zones, MAX_CASCADES};
-use crate::sys::d3d11::*;
 
 /// Worlds with at least this many objects cull on the card.
 pub const FROM: usize = 1024;
@@ -35,7 +36,6 @@ pub const BLOCK: usize = 256;
 /// Bytes of one group's draw arguments.
 pub const ARGS_BYTES: u32 = 20;
 pub const SORTED_SLOT: u32 = 99;
-const FIRST_UAV: u32 = 0;
 pub const CONSTANTS_SLOT: u32 = 11;
 
 /// The `Cull` constants in `shaders.hlsl`.
@@ -79,20 +79,6 @@ pub struct Against<'a> {
     pub hide: crate::scene::Layers,
 }
 
-/// The card's buffers, sized for `objects` objects and `groups` groups.
-struct Buffers {
-    objects: usize,
-    groups: usize,
-    sorted: (Buffer, ShaderView),
-    table: (Buffer, ShaderView),
-    /// Prefix, block sums, lists, arguments, bits: the five unordered views.
-    views: [UnorderedView; 5],
-    lists: Buffer,
-    args: Buffer,
-    /// Prefix, block sums (occlusion reads two totals: [`Culling::keep_counts`]), bits.
-    rest: [Buffer; 3],
-}
-
 #[derive(Default)]
 pub struct Culling {
     /// Objects in group order, and each group's (start, end, index count, 0).
@@ -105,11 +91,6 @@ pub struct Culling {
     pub triangles: usize,
     /// The groups changed since they were uploaded.
     pub stale: bool,
-    buffers: Option<Buffers>,
-    shaders: Option<[ComputeShader; 4]>,
-    constants: Option<Buffer>,
-    /// Occlusion culling's state; its pane, when set, joins the next [`Culling::run`].
-    pub occlusion: Occlusion,
 }
 
 impl Culling {
@@ -175,100 +156,9 @@ impl Culling {
         self.stale = true;
     }
 
-    /// The packed survivors (the instance stream of the culled draws) and
-    /// their draw arguments; `None` before the first [`Culling::run`].
-    pub fn lists(&self) -> Option<(&Buffer, &Buffer)> {
-        self.buffers.as_ref().map(|b| (&b.lists, &b.args))
-    }
-
     /// Group `g`'s draw arguments' byte offset in pass `pass` (0 the scene, 1 + zone).
     pub fn args_offset(&self, pass: usize, g: usize) -> u32 {
         ((pass * self.groups.len() + g) as u32) * ARGS_BYTES
-    }
-
-    /// Culls every grouped object on the card for one pane; `rows` is the
-    /// objects' rows (`objects.rs`). The draws after it read the lists.
-    pub fn run(&mut self, device: &Device, ctx: &Context, rows: &ShaderView, against: Against) -> Result<(), String> {
-        let (n, g) = (self.sorted.len(), self.groups.len());
-        if !matches!(&self.buffers, Some(b) if b.objects >= n.max(1) && b.groups >= g.max(1)) {
-            self.buffers = None;
-            self.buffers =
-                Some(buffers(device, n.max(1).next_power_of_two().max(BLOCK), g.max(1).next_power_of_two())?);
-            self.stale = true;
-        }
-        if self.shaders.is_none() {
-            let cs = |e: &str| device.compute_shader(super::pipeline::bytecode(e));
-            self.shaders =
-                Some([cs("cs_cull_mark")?, cs("cs_cull_blocks")?, cs("cs_cull_write")?, cs("cs_cull_args")?]);
-            self.constants = Some(super::pipeline::constant_buffer(device, std::mem::size_of::<CullConstants>())?);
-        }
-        let b = self.buffers.as_ref().expect("made above");
-        if self.stale {
-            ctx.write_buffer(&b.sorted.0, words(&self.sorted))?;
-            ctx.write_buffer(&b.table.0, words(self.table.as_flattened()))?;
-            // What each object showed last frame starts as nothing.
-            ctx.clear_unordered(&b.views[4], 0);
-            self.stale = false;
-        }
-        let blocks = n.div_ceil(BLOCK).max(1);
-        let mut c = constants(&against, n, blocks, g);
-        let occlusion = with_occlusion(&mut c, self.occlusion.plan.pane);
-        let constants = self.constants.as_ref().expect("made above");
-        ctx.write_buffer(constants, super::constants::bytes_of(&c))?;
-        // The lists are the instance stream of the last pane's draws: not while written.
-        ctx.unbind_vertex_buffer(super::pipeline::INSTANCE_SLOT);
-        ctx.cs_constant_buffers(CONSTANTS_SLOT, &[constants]);
-        ctx.cs_shader_views(super::objects::SLOT, &[Some(rows)]);
-        ctx.cs_shader_views(SORTED_SLOT, &[Some(&b.sorted.1), Some(&b.table.1)]);
-        ctx.cs_unordered_views(FIRST_UAV, &b.views.each_ref().map(Some));
-        if let Some(pyramid) = self.occlusion.pyramid().filter(|_| occlusion.is_some()) {
-            ctx.cs_shader_views(super::occlusion::PYRAMID_SLOT, &[Some(pyramid)]);
-        }
-        let [mark, sums, write, args] = self.shaders.as_ref().expect("made above");
-        let groups_of = |items: usize, size: usize| items.div_ceil(size).max(1) as u32;
-        for (shader, groups) in
-            [(mark, blocks as u32), (sums, PASSES as u32), (write, blocks as u32), (args, groups_of(PASSES * g, 64))]
-        {
-            ctx.cs_shader(Some(shader));
-            ctx.dispatch(groups, 1, 1);
-        }
-        ctx.cs_unordered_views(FIRST_UAV, &[None, None, None, None, None]);
-        ctx.cs_shader_views(SORTED_SLOT, &[None, None]);
-        if occlusion.is_some() {
-            ctx.cs_shader_views(super::occlusion::PYRAMID_SLOT, &[None]);
-        }
-        ctx.cs_shader_views(super::objects::SLOT, &[None]);
-        ctx.cs_shader(None);
-        Ok(())
-    }
-
-    /// After occlusion's late run: its totals of pass 0 and of the early
-    /// pass (what showed, what was hidden) kept as the pane's counts (`occlusion.rs`).
-    pub fn keep_counts(&mut self, ctx: &Context) {
-        let (Some(b), Some(pane)) = (&self.buffers, self.occlusion.plan.pane) else { return };
-        self.occlusion.keep(ctx, &b.rest[1], count_offsets(self.sorted.len()), pane.index);
-    }
-
-    /// The scene pass's drawn objects (pass 0's survivors), read back from
-    /// the card; for tests and measuring. Waits for the card.
-    pub fn drawn(&self, device: &Device, ctx: &Context) -> Result<u32, String> {
-        let Some(b) = &self.buffers else { return Ok(0) };
-        let bytes = (self.groups.len() * ARGS_BYTES as usize).max(4);
-        let desc = BufferDesc {
-            byte_width: bytes as u32,
-            usage: USAGE_STAGING,
-            cpu_access_flags: CPU_ACCESS_READ,
-            ..Default::default()
-        };
-        let staging = device.buffer(&desc, None)?;
-        let area = TexelBox { left: 0, top: 0, front: 0, right: bytes as u32, bottom: 1, back: 1 };
-        ctx.copy_area(&staging.0, &b.args.0, &area);
-        let mapped = ctx.map(&staging.0, MAP_READ)?;
-        // SAFETY: the staging buffer holds `bytes` bytes and stays mapped until `unmap` below.
-        let args = unsafe { std::slice::from_raw_parts(mapped.data.cast::<u32>(), bytes / 4) };
-        let drawn = args.chunks_exact(5).map(|a| a[1]).sum();
-        ctx.unmap(&staging.0);
-        Ok(drawn)
     }
 }
 
@@ -331,62 +221,6 @@ pub fn count_offsets(n: usize) -> [u32; 2] {
 pub fn words(w: &[u32]) -> &[u8] {
     // SAFETY: u32s are plain bytes.
     unsafe { std::slice::from_raw_parts(w.as_ptr().cast::<u8>(), std::mem::size_of_val(w)) }
-}
-
-/// Every buffer the culling passes use, for `objects` objects and `groups` groups.
-fn buffers(device: &Device, objects: usize, groups: usize) -> Result<Buffers, String> {
-    let blocks = objects.div_ceil(BLOCK) + 1;
-    let typed = |count: usize, bind: u32, misc: u32, usage: u32| -> Result<Buffer, String> {
-        let dynamic = usage == USAGE_DYNAMIC;
-        let desc = BufferDesc {
-            byte_width: (count * 4) as u32,
-            usage,
-            bind_flags: bind,
-            cpu_access_flags: if dynamic { CPU_ACCESS_WRITE } else { 0 },
-            misc_flags: misc,
-            ..Default::default()
-        };
-        device.buffer(&desc, None)
-    };
-    let srv = |b: &Buffer, format: u32, count: usize| {
-        let d = ShaderViewDesc { format, view_dimension: SRV_DIMENSION_BUFFER, union: [0, count as u32, 0, 0] };
-        device.shader_view(&b.0, Some(&d))
-    };
-    let uav = |b: &Buffer, count: usize| {
-        let d = UnorderedViewDesc {
-            format: FORMAT_R32_UINT,
-            view_dimension: UAV_DIMENSION_BUFFER,
-            union: [0, count as u32, 0],
-        };
-        device.unordered_view(&b.0, &d)
-    };
-    let sorted = typed(objects, BIND_SHADER_RESOURCE, 0, USAGE_DYNAMIC)?;
-    let table = typed(groups * 4, BIND_SHADER_RESOURCE, 0, USAGE_DYNAMIC)?;
-    let rw = BIND_UNORDERED_ACCESS;
-    let prefix = typed(PASSES * objects, rw, 0, USAGE_DEFAULT)?;
-    let sums = typed(PASSES * blocks, rw, 0, USAGE_DEFAULT)?;
-    let lists = typed(PASSES * objects, rw | BIND_VERTEX_BUFFER, 0, USAGE_DEFAULT)?;
-    let args = typed(PASSES * groups * 5, rw, MISC_DRAWINDIRECT_ARGS, USAGE_DEFAULT)?;
-    let bits = typed(objects, rw, 0, USAGE_DEFAULT)?;
-    let views = [
-        uav(&prefix, PASSES * objects)?,
-        uav(&sums, PASSES * blocks)?,
-        uav(&lists, PASSES * objects)?,
-        uav(&args, PASSES * groups * 5)?,
-        uav(&bits, objects)?,
-    ];
-    let (sorted_view, table_view) =
-        (srv(&sorted, FORMAT_R32_UINT, objects)?, srv(&table, FORMAT_R32G32B32A32_UINT, groups)?);
-    Ok(Buffers {
-        objects,
-        groups,
-        sorted: (sorted, sorted_view),
-        table: (table, table_view),
-        views,
-        lists,
-        args,
-        rest: [prefix, sums, bits],
-    })
 }
 
 #[cfg(test)]

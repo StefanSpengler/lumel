@@ -1,10 +1,10 @@
-//! The Direct3D 12 renderer, a second full backend beside `gpu` (Direct3D
-//! 11): the same frame, the same shaders (the same DXBC from `build.rs`), the
-//! same pictures, with memory, barriers and descriptors in its own hands.
-//! Chosen with `--d3d12`; Direct3D 11 stays the default until this one
-//! matches it on every test and bench. Hardware ray tracing builds on it.
+//! The Direct3D 12 renderer, the graphics card's default: the same frame as
+//! the CPU's, from the shaders in `gpu/shaders.hlsl` (shader model 5 DXBC
+//! from `build.rs`), with memory, barriers and descriptors in its own hands.
+//! A card that can't start it falls back to WARP (`warm.rs`), and failing
+//! that the commands draw on the processor. Hardware ray tracing builds on it.
 //!
-//! It shares the CPU side with `gpu`: the plan of each pane (`gpu::instances`,
+//! It shares the CPU side with Vulkan (`gpuvk`) through `gpu`: the plan of each pane (`gpu::instances`,
 //! through `MeshInfo`: culled on the CPU, or grouped for the card's culling),
 //! the object rows and their changes (`gpu::objects`, `gpu::spin`), the
 //! culling's sorted list and table (`gpu::culling`), the constants' layouts
@@ -12,13 +12,12 @@
 //! and spot tile plan (`gpu::lights`), and every plan `render` makes (zones,
 //! kept zones, see-through order, particles, auto exposure, grade tables). It
 //! runs the same compute shaders on the same registers (scatter u4, spin u4,
-//! culling u0-u4, bloom u3, sky u5/u6, meter u0/u1). What differs is how
-//! the card is told: an upload ring instead of renamed buffers, root
-//! constant views instead of bound buffers, one descriptor heap and tables
-//! instead of slots, pipeline states made once, barriers from each pass's
-//! declaration (`usage.rs`), and frames in flight with a fence.
+//! culling u0-u4, bloom u3, sky u5/u6, meter u0/u1). The card is told through
+//! an upload ring, root constant views, one descriptor heap and tables,
+//! pipeline states made once, barriers from each pass's declaration
+//! (`usage.rs`), and frames in flight with a fence.
 //!
-//! A frame, as on Direct3D 11 (`gpu`'s notes): spot tiles, the sun's zones,
+//! A frame (`gpu`'s notes): spot tiles, the sun's zones,
 //! the prepass and shadow mask if on, the lit pass (or a debug view), the
 //! sky, see-through objects with particles between them, temporal
 //! anti-aliasing for a temporal camera, auto exposure and
@@ -257,7 +256,7 @@ impl D3d12Renderer {
             fog: Default::default(),
             sun_maps_made: 0,
             // `LUMEL_BOUNCE_ON_PROCESSOR`: probes traced on the processor, so the command-line
-            // checks against Direct3D 11 (`tests/gpu12_scenes.rs`) compare the same numbers.
+            // checks against the CPU (`tests/gpu12_scenes.rs`) compare the same numbers.
             bounce: bounce::Bounce::new(std::env::var_os("LUMEL_BOUNCE_ON_PROCESSOR").is_some()),
             instances: Instances::default(),
             lights: Default::default(),
@@ -367,8 +366,8 @@ impl D3d12Renderer {
     }
 
     /// Waits until the card has finished frame number `frame` (and older
-    /// ones), so a timed run keeps at most one frame in flight, as
-    /// `GpuRenderer::wait_for_frame` does. Every frame is sent when it ends.
+    /// ones), so a timed run keeps at most one frame in flight. Every frame
+    /// is sent when it ends.
     pub fn wait_for_frame(&mut self, frame: u64) -> Result<(), String> {
         self.close_frame()?;
         if let Some(value) = self.timer.fence_of(frame) {
@@ -405,6 +404,32 @@ impl D3d12Renderer {
         let mut out = vec![0u8; bytes as usize];
         // SAFETY: the mapped readback buffer holds `bytes` bytes.
         unsafe { std::ptr::copy_nonoverlapping(data, out.as_mut_ptr(), out.len()) };
+        back.unmap();
+        Ok(out)
+    }
+
+    /// The first `texels` float4s of the table `pick` names (a buffer kept readable by every
+    /// shader: the sky's, the fog volume), copied out as `read_buffer` does. Waits.
+    fn read_float4s(
+        &mut self,
+        pick: fn(&Self) -> Option<&crate::sys::d3d12::Resource>,
+        texels: usize,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        use crate::sys::d3d12::*;
+        const READ: u32 = STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE;
+        self.close_frame()?;
+        self.ready()?;
+        let bytes = texels as u64 * 16;
+        let Some(table) = pick(self).filter(|_| bytes > 0) else { return Ok(Vec::new()) };
+        let back = self.device.resource(HEAP_READBACK, &ResourceDesc::buffer(bytes, 0), STATE_COPY_DEST, None)?;
+        let list = &self.frames.list;
+        list.barriers(&[meshes::transition(table, READ, STATE_COPY_SOURCE)]);
+        list.copy_buffer(&back, 0, table, 0, bytes);
+        list.barriers(&[meshes::transition(table, STATE_COPY_SOURCE, READ)]);
+        self.frames.wait_idle(&self.device)?;
+        let data = back.map(true)?;
+        // SAFETY: the mapped readback buffer holds `texels` float4s.
+        let out = unsafe { std::slice::from_raw_parts(data.cast::<[f32; 4]>(), texels) }.to_vec();
         back.unmap();
         Ok(out)
     }
@@ -453,7 +478,7 @@ impl D3d12Renderer {
         list.descriptor_heap(&self.descriptors.visible);
         list.graphics_root(&self.pipes.root);
         list.compute_root(&self.pipes.root);
-        // Every constant buffer starts as zeros, as an unbound one reads on Direct3D 11: a
+        // Every constant buffer starts as zeros, as an unbound one reads elsewhere: a
         // shader may load one its pass didn't set (the sun's when no zones are drawn).
         let zeros = self.zeros.address();
         for b in 0..pipelines::CONSTANT_BUFFERS {
@@ -513,6 +538,11 @@ impl D3d12Renderer {
     /// How many texels each of the fog volume's two buffers holds (0: none on the card).
     pub fn fog_held(&self) -> usize {
         self.fog.held()
+    }
+
+    /// The last light volume the card built, column by column (at most `count` texels). Waits.
+    pub fn fog_texels(&mut self, count: usize) -> Result<Vec<[f32; 4]>, String> {
+        self.read_float4s(|r| r.fog.volume(), count.min(self.fog.held()))
     }
 
     /// What is alive on the card's side: flat after warm-up, or something leaks.

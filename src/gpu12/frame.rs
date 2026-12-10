@@ -17,8 +17,8 @@ use crate::gpu::instances::{Batch, Instances, Plan, Views, INSTANCE_STRIDE};
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::{FrameStats, Pane, View};
 use crate::scene::Scene;
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_UINT, FORMAT_R32_UINT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_UINT, FORMAT_R32_UINT};
 
 /// Registers of the frame's shared views (as `shaders.hlsl` names them).
 const SUN_SLOT: usize = 0;
@@ -43,7 +43,7 @@ pub struct PaneInstances {
 }
 
 impl D3d12Renderer {
-    /// Draws one frame through every pane in order, as `GpuRenderer::render_panes`.
+    /// Draws one frame through every pane in order.
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         self.close_frame()?;
         self.begin_frame()?;
@@ -201,7 +201,7 @@ impl D3d12Renderer {
         }
     }
 
-    /// One pane, as `GpuRenderer::draw_pane`.
+    /// One pane.
     fn draw_pane(
         &mut self,
         scene: &Scene,

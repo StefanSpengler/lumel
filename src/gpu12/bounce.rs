@@ -25,8 +25,8 @@ use crate::render::ambient::SkyLight;
 use crate::render::bounce::volume::{HEADER, OCT, PROBE_FLOAT4S};
 use crate::render::bounce::{Plan, Probes};
 use crate::scene::Scene;
-use crate::sys::d3d11::{FORMAT_R16G16B16A16_FLOAT, FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R16G16B16A16_FLOAT, FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 use std::ops::Range;
 
 /// The register of the header and harmonics; the light tiles, the distance tiles and the distance maps are the next three.

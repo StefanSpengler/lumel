@@ -1,4 +1,4 @@
-//! The textures a frame is drawn into, as `gpu::targets` has them: the
+//! The textures a frame is drawn into: the
 //! scene's light (RGBA16F), its display colors (RGBA8), its depth (D32, also
 //! read by the particles), the sun's shadow mask (R8, with the prepass), and
 //! the output (an offscreen RGBA8 texture). All are in the state table
@@ -10,8 +10,8 @@ use super::frames::Frames;
 use super::pipelines::{COLOR_FORMAT, DEPTH_FORMAT, LIGHT_FORMAT, MASK_FORMAT};
 use super::states::States;
 use super::usage::ResourceId;
-use crate::sys::d3d11::{FORMAT_R32_FLOAT, FORMAT_R32_TYPELESS};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32_FLOAT, FORMAT_R32_TYPELESS};
 
 /// A texture with the views passes use: a target (render or depth) and a shader view.
 pub struct Target {

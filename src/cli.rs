@@ -24,7 +24,7 @@ use lumel::render::View;
 use lumel::text::Align;
 
 pub const USAGE: &str = "\
-lumel - a 3D engine written from scratch: draws on the graphics card (Direct3D 11),
+lumel - a 3D engine written from scratch: draws on the graphics card (Direct3D 12),
 with an exact processor renderer as the reference
 
 usage:

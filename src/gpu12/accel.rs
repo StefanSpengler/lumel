@@ -33,9 +33,9 @@ use super::D3d12Renderer;
 use crate::gpu::constants::placement;
 use crate::scene::Scene;
 use crate::sys::com::Com;
-use crate::sys::d3d11::{FORMAT_R32G32B32_FLOAT, FORMAT_R32_UINT};
 use crate::sys::d3d12::rt::{self, BuildDesc, Inputs, InstanceDesc, List4, TrianglesDesc};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32_FLOAT, FORMAT_R32_UINT};
 
 /// The state a structure's buffer lives in, and its flags.
 const AS_STATE: u32 = STATE_RAYTRACING_ACCELERATION_STRUCTURE;

@@ -1,6 +1,6 @@
 //! Drawing particles (`crate::particles`): the part both renderers share,
 //! worked out once per view on the processor, then the CPU's pixels
-//! (`particles/draw.rs`; the card's are `gpu/particles.rs`).
+//! (`particles/draw.rs`; the card's are `gpu12/passes.rs`).
 //!
 //! [`Prepared::prepare`] turns every shown swarm into [`Sprite`]s: each
 //! particle where it is at the frame's time (moved along its velocity
@@ -39,7 +39,7 @@ use crate::math::{Mat4, Vec3, Vec4};
 use crate::particles::{keys, place, Particle, Space, Swarm};
 use crate::scene::{Layers, Scene};
 
-/// One particle as drawn: 64 bytes, the card's instance layout (`gpu/particles.rs`).
+/// One particle as drawn: 64 bytes, the card's instance layout (`gpu12/pipelines.rs`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sprite {

@@ -1,8 +1,7 @@
 //! The passes after the scene's opaque objects, and the prepass before
-//! them, as `gpu` draws them: the depth prepass and the sun's shadow mask
-//! (`gpu::shadow_mask`), see-through objects with the particles between them
-//! by rank (`draw_see_through` in `gpu`), auto exposure's meter and the tone
-//! map (`gpu::tone`), and FXAA or a copy into the output.
+//! them: the depth prepass and the sun's shadow mask, see-through objects
+//! with the particles between them by rank, auto exposure's meter and the
+//! tone map (`gpu::tone`), and FXAA or a copy into the output.
 
 use super::frame::{PaneInstances, DRAW_B, FRAME_B, LIGHT_SLOT};
 use super::pipelines::Pso;
@@ -13,8 +12,8 @@ use crate::gpu::bloom::GLOW_SLOT;
 use crate::gpu::tone::{LensConstants, ToneConstants, GRADE_SLOT, MAX_METERS, SNAP};
 use crate::render::grade::{self, Grade, Lut};
 use crate::render::meter::{self, Meter as Last, BINS};
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32_FLOAT, FORMAT_R32_UINT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32_FLOAT, FORMAT_R32_UINT};
 
 const TONE_B: u32 = 3;
 const STATE_SLOT: usize = 25;
@@ -186,7 +185,7 @@ impl D3d12Renderer {
     }
 
     /// Auto exposure (if on), the bloom's levels (if on) and the tone map over
-    /// `area`, with pane `index`'s film and lens at `time`, as `GpuRenderer::tone_map`.
+    /// `area`, with pane `index`'s film and lens at `time`.
     pub(super) fn tone_map(
         &mut self,
         film: &crate::render::Film,

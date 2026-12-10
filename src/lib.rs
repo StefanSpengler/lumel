@@ -1,5 +1,5 @@
 //! lumel: a small 3D engine written from scratch, with no dependencies. The
-//! graphics card draws the window through Direct3D 11 (`gpu`, Windows); the CPU
+//! graphics card draws the window through Direct3D 12 (`gpu12`, Windows); the CPU
 //! renderer ([`render`]) draws the same pictures exactly and on any machine,
 //! and is the reference the card is tested against.
 //!
@@ -40,12 +40,14 @@
 //!   timed events), offline renders to WAV, and the live device (Windows)
 //! - [`compare`] how two pictures differ, for picture tests and `diff`
 //! - [`demo`]   the demo world used by the app and the tests
-//! - `gpu`      the graphics card renderer (Windows): the same frame as `render`,
-//!   as Direct3D 11 passes with shaders in `gpu/shaders.hlsl`
-//! - `gpu12`    the same passes on Direct3D 12 (`--d3d12`), plus hardware ray
-//!   tracing: acceleration structures and the traced sun shadow (`sun-shadow-rays`)
-//! - `sys`     hand-written bindings to Windows: the window, Direct3D 11, DXGI
-//!   and the shader compiler (Windows)
+//! - `gpu`      what the graphics card renderers share on the processor (Windows):
+//!   plans, constant layouts, and the shaders in `gpu/shaders.hlsl`
+//! - `gpu12`    the graphics card renderer on Direct3D 12 (Windows): the same frame
+//!   as `render`, plus hardware ray tracing: acceleration structures and the
+//!   traced sun shadow (`sun-shadow-rays`)
+//! - `gpuvk`    the same passes on Vulkan (`--vulkan`)
+//! - `sys`     hand-written bindings to Windows: the window, Direct3D 12, Vulkan,
+//!   DXGI and the shader compiler (Windows)
 //! - [`help`]   the shape of `lumel help TOPIC`; each file format's table lives
 //!   next to its parser
 //! - [`script`] game rules in `.script` files: the language, its check and its VM
@@ -217,7 +219,7 @@
 //!   the sun's height; `showcase-run.txt` (`tests/cli.rs` pins it,
 //!   `tests/gpu.rs` matches its morning, evening and night on the card).
 //! - `renderer.scene` with `scripts/renderer.script`: the window's renderer
-//!   switched while it runs (bindings for Direct3D 11 and 12, a script's F9
+//!   switched while it runs (bindings for Direct3D 12 and Vulkan, a script's F9
 //!   flipping them; `card_switch`); `renderer-run.txt` expects each (`tests/cli.rs` pins it).
 //! - `fog.scene`: a misty clearing at dawn with every `fog-*` line: a ground
 //!   fog, sun shafts between standing stones, a lantern and a shadowed spot

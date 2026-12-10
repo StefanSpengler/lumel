@@ -1,6 +1,5 @@
-//! Culling on the card for big worlds, as `gpu::culling` does it on
-//! Direct3D 11 (the same CPU half: `Culling::group` lists the groups, and
-//! the same four passes and constants): `cs_cull_mark` tests each grouped
+//! Culling on the card for big worlds (`gpu::culling`'s notes; its CPU half:
+//! `Culling::group` lists the groups, the constants): `cs_cull_mark` tests each grouped
 //! object's sphere (its row, t96) against the camera and each sun zone,
 //! `cs_cull_blocks` and `cs_cull_write` pack each pass's survivors in the
 //! CPU's group order, `cs_cull_args` writes each group's draw arguments.
@@ -13,8 +12,8 @@ use super::buffers::{Shape, Typed};
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
 use crate::gpu::culling::{self, Against, ARGS_BYTES, BLOCK, PASSES};
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_UINT, FORMAT_R32_UINT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_UINT, FORMAT_R32_UINT};
 
 /// The card's buffers, sized for `objects` objects and `groups` groups.
 pub struct Buffers {

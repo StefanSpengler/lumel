@@ -1,5 +1,4 @@
-//! Bloom on Direct3D 12, as `gpu::bloom` draws it on Direct3D 11 (its
-//! notes): one RGBA16F texture per level going down and one per level
+//! Bloom on Direct3D 12 (`gpu::bloom`'s notes): one RGBA16F texture per level going down and one per level
 //! coming back up, made for the whole picture's size, and one dispatch per
 //! level and direction (`cs_bloom_down`, `cs_bloom_up`, `cs_bloom_last`)
 //! with the same constants (b7), registers (t33, t36, u3) and level sizes

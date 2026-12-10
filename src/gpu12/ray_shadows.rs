@@ -131,12 +131,12 @@ impl RayShadows {
         let params = [RootParameter::constants(0), RootParameter::resource(0), RootParameter::table(&ranges)];
         // The scene's image sampler (`pipelines.rs`): its full size is all a shadow reads.
         let sampler = StaticSampler {
-            filter: crate::sys::d3d11::FILTER_TRILINEAR,
-            address_u: crate::sys::d3d11::ADDRESS_WRAP,
-            address_v: crate::sys::d3d11::ADDRESS_WRAP,
-            address_w: crate::sys::d3d11::ADDRESS_WRAP,
+            filter: FILTER_TRILINEAR,
+            address_u: ADDRESS_WRAP,
+            address_v: ADDRESS_WRAP,
+            address_w: ADDRESS_WRAP,
             max_anisotropy: 1,
-            comparison: crate::sys::d3d11::COMPARISON_NEVER,
+            comparison: COMPARISON_NEVER,
             max_lod: f32::MAX,
             ..Default::default()
         };
@@ -242,7 +242,7 @@ impl D3d12Renderer {
     /// The sun's mask (one byte a pixel, 255 lit) and the depth (0 near to 1 far) as the
     /// last frame left them, row by row; `None` for the mask when no pane used it. Waits.
     pub fn mask_and_depth(&mut self) -> Result<(Option<Vec<u8>>, Vec<f32>), String> {
-        let depth = self.read_back(self.targets().depth.id, crate::sys::d3d11::FORMAT_R32_TYPELESS, 4)?;
+        let depth = self.read_back(self.targets().depth.id, crate::sys::dxgi::FORMAT_R32_TYPELESS, 4)?;
         let depth = depth.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         let mask = match self.targets().mask.as_ref().map(|m| m.id) {
             Some(id) => Some(self.read_back(id, super::pipelines::MASK_FORMAT, 1)?),

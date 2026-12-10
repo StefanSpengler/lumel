@@ -11,16 +11,13 @@
 //! sine is as close as the CPU's. Spinners that slide or are flat
 //! ([`on_card`] false) stay on the CPU.
 
-use super::constants::bytes_of;
 use crate::math::Vec3;
 use crate::scene::Object;
-use crate::sys::d3d11::*;
 
 /// The compute slots of `cs_spin`: the list (t), the time and count (b). The
 /// rows are written at `objects.rs`'s slot (u4).
 pub const LIST_SLOT: u32 = 98;
 pub const CONSTANTS_SLOT: u32 = 13;
-const ROWS_SLOT: u32 = 4;
 /// Threads per `cs_spin` group.
 pub const GROUP: u32 = 64;
 /// Bytes of one spinner's entry (five float4s).
@@ -56,12 +53,9 @@ pub struct Spinners {
     place: Vec<u32>,
     /// The span of `list` changed since it was last uploaded.
     stale: (usize, usize),
-    /// The list on the card, its view and its capacity in spinners.
-    buffer: Option<(Buffer, ShaderView, usize)>,
-    shader: Option<(ComputeShader, Buffer)>,
-    /// Spinners sent up by the last [`Spinners::turn`] (for tests).
+    /// Spinners sent up by the last [`Spinners::take_changed`] (for tests).
     uploaded: usize,
-    /// Entries on the card as of the last [`Spinners::turn`].
+    /// Entries on the card as of the last [`Spinners::take_changed`].
     on_card: usize,
 }
 
@@ -135,62 +129,6 @@ impl Spinners {
             std::slice::from_raw_parts(entries.as_ptr().cast::<u8>(), std::mem::size_of_val(entries))
         }))
     }
-
-    /// Writes every spinner's placement at `time` into the rows (`rows`, the store's view).
-    pub fn turn(&mut self, device: &Device, ctx: &Context, rows: &UnorderedView, time: f32) -> Result<(), String> {
-        let n = self.list.len();
-        self.uploaded = 0;
-        if n == 0 {
-            return Ok(());
-        }
-        if !matches!(&self.buffer, Some((_, _, capacity)) if *capacity >= n) {
-            let capacity = n.next_power_of_two().max(64);
-            let desc = BufferDesc {
-                byte_width: (capacity * std::mem::size_of::<Entry>()) as u32,
-                usage: USAGE_DEFAULT,
-                bind_flags: BIND_SHADER_RESOURCE,
-                ..Default::default()
-            };
-            let buffer = device.buffer(&desc, None)?;
-            let view = ShaderViewDesc {
-                format: FORMAT_R32G32B32A32_FLOAT,
-                view_dimension: SRV_DIMENSION_BUFFER,
-                union: [0, (capacity * 5) as u32, 0, 0],
-            };
-            let view = device.shader_view(&buffer.0, Some(&view))?;
-            match self.buffer.take() {
-                // The entries already up move over on the card; only the changed ones still go up.
-                Some((old, _, _)) => {
-                    let bytes = self.on_card.min(n) * std::mem::size_of::<Entry>();
-                    super::materials::copy_start(ctx, &buffer, &old, bytes);
-                }
-                None => self.restale(),
-            }
-            self.buffer = Some((buffer, view, capacity));
-        }
-        let buffer = self.buffer.as_ref().map(|b| b.0.clone()).expect("made above");
-        if let Some((first, bytes)) = self.take_changed() {
-            ctx.update_buffer_range(&buffer, first * ENTRY_BYTES, bytes)?;
-        }
-        if self.shader.is_none() {
-            let shader = device.compute_shader(super::pipeline::bytecode("cs_spin"))?;
-            self.shader = Some((shader, super::pipeline::constant_buffer(device, 16)?));
-        }
-        let (shader, constants) = self.shader.as_ref().expect("made above");
-        let (_, view, _) = self.buffer.as_ref().expect("made when the list was");
-        ctx.write_buffer(constants, bytes_of(&[n as f32, time, 0.0, 0.0]))?;
-        // The rows can't be read by the vertex shaders while written here.
-        ctx.vs_shader_views(super::objects::SLOT, &[None]);
-        ctx.cs_shader(Some(shader));
-        ctx.cs_constant_buffers(CONSTANTS_SLOT, &[constants]);
-        ctx.cs_shader_views(LIST_SLOT, &[Some(view)]);
-        ctx.cs_unordered_views(ROWS_SLOT, &[Some(rows)]);
-        ctx.dispatch((n as u32).div_ceil(GROUP), 1, 1);
-        ctx.cs_unordered_views(ROWS_SLOT, &[None]);
-        ctx.cs_shader_views(LIST_SLOT, &[None]);
-        ctx.cs_shader(None);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -216,9 +154,8 @@ mod tests {
 
     #[test]
     fn a_spawn_sends_only_the_new_spinners_and_a_stop_moves_one_entry() {
-        let (device, ctx, _) =
-            super::super::open_device(super::super::GpuOptions { software: true, debug: false }).expect("WARP opens");
-        let rows = super::super::objects::test_rows(&device, 2048);
+        // What a card sends each frame (`gpu12::objects`): the entries changed since the last.
+        let send = |s: &mut Spinners| s.take_changed().map(|(first, bytes)| (first, bytes.len() / ENTRY_BYTES));
         let mut scene = Scene::default();
         let cube = scene.add_mesh(Mesh::cube(1.0));
         let spinner = |k: usize| Object::new(cube, Material::matte(Vec3::ONE)).spinning(0.0, 1.0 + k as f32, 0.0);
@@ -231,17 +168,17 @@ mod tests {
             }
         };
         add(&mut s, &mut scene, 1000);
-        s.turn(&device, &ctx, &rows, 1.0).unwrap();
-        assert_eq!(s.uploaded, 1000, "the first frame sends every spinner");
+        assert_eq!(send(&mut s), Some((0, 1000)), "the first frame sends every spinner");
+        assert_eq!(s.uploaded, 1000);
         (0..1000).for_each(|i| s.spin(i, &scene.objects[i]));
-        s.turn(&device, &ctx, &rows, 2.0).unwrap();
-        assert_eq!(s.uploaded, 0, "unchanged spinners send nothing");
+        assert_eq!(send(&mut s), None, "unchanged spinners send nothing");
+        assert_eq!(s.uploaded, 0);
         add(&mut s, &mut scene, 30);
-        s.turn(&device, &ctx, &rows, 3.0).unwrap();
-        assert_eq!(s.uploaded, 30, "a spawn sends only the new spinners");
+        assert_eq!(send(&mut s), Some((1000, 30)), "a spawn sends only the new spinners");
+        assert_eq!((s.uploaded, s.on_card()), (30, 1030));
         s.stop(10);
-        s.turn(&device, &ctx, &rows, 4.0).unwrap();
-        assert_eq!((s.uploaded, s.list.len()), (1, 1029), "the last entry moved into the stopped one's place");
+        assert_eq!(send(&mut s), Some((10, 1)), "the last entry moved into the stopped one's place");
+        assert_eq!((s.uploaded, s.list.len()), (1, 1029));
         // Every spinner but 10 is listed once, where its place says.
         for (i, &p) in s.place.iter().enumerate() {
             match i {

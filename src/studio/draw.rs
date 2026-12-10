@@ -1,5 +1,5 @@
 //! One studio frame: the scene drawn into the view panel's box (`view on`)
-//! by any renderer (the processor, Direct3D 11 or 12), then the studio's UI over the whole picture. The
+//! by any renderer (the processor, Direct3D 12 or Vulkan), then the studio's UI over the whole picture. The
 //! window, `shot --edit`, run files and `bench --edit` all draw through here.
 
 use super::{look, Studio};

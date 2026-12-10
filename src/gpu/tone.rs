@@ -10,16 +10,10 @@
 //! baked on the CPU (`render::grade`, the same numbers) and uploaded once
 //! per grade (t35). No allocation per frame unless a grade changes.
 
-use super::constants::bytes_of;
-use super::pipeline::{bytecode, constant_buffer};
 use crate::render::film::{Film, IDENTITY};
-use crate::render::grade::{self, Grade, Lut};
 use crate::render::lens;
-use crate::render::meter::{self, Meter, BINS};
-use crate::sys::d3d11::*;
+use crate::render::meter;
 
-/// `exposure_state`'s texture slot and the Tone constants' slot.
-pub const STATE_SLOT: u32 = 25;
 /// The grade's table (`grade_nodes`).
 pub const GRADE_SLOT: u32 = 35;
 /// The Lens constants' slot.
@@ -77,7 +71,7 @@ impl LensConstants {
         }
     }
 }
-pub const CONSTANTS_SLOT: u32 = 3;
+
 /// Views with an ev of their own (later panes have no auto exposure, as on the CPU).
 pub const MAX_METERS: usize = meter::METERED_PANES;
 /// `meter_steps` that snaps to the target.
@@ -131,153 +125,6 @@ impl ToneConstants {
             glow_size: glow.map_or([0, 0], |(w, h)| [w, h]),
             grade: !film.grade.is_none() as u32,
             dither: film.dither,
-        }
-    }
-}
-
-pub struct GpuTone {
-    ps_tone: PixelShader,
-    cs_meter: ComputeShader,
-    cs_adapt: ComputeShader,
-    constants: Buffer,
-    lens: Buffer,
-    bins: UnorderedView,
-    state: UnorderedView,
-    state_view: ShaderView,
-    /// The world step of each view's last frame with auto exposure on.
-    last: [Option<i64>; MAX_METERS],
-    /// Uploaded grade tables, the last used at the end ([`grade::KEEP`] of them).
-    grades: Vec<(Grade, Buffer, ShaderView)>,
-    /// Tables uploaded so far.
-    pub grade_uploads: usize,
-}
-
-impl GpuTone {
-    pub fn new(device: &Device) -> Result<GpuTone, String> {
-        let buffer = |count: usize, bind: u32| {
-            let desc = BufferDesc {
-                byte_width: (count * 4) as u32,
-                usage: USAGE_DEFAULT,
-                bind_flags: bind,
-                ..Default::default()
-            };
-            device.buffer(&desc, None)
-        };
-        let typed = |format, count: usize| UnorderedViewDesc {
-            format,
-            view_dimension: UAV_DIMENSION_BUFFER,
-            union: [0, count as u32, 0],
-        };
-        let bins = buffer(BINS, BIND_UNORDERED_ACCESS)?;
-        let state = buffer(MAX_METERS, BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE)?;
-        let state_desc = ShaderViewDesc {
-            format: FORMAT_R32_FLOAT,
-            view_dimension: SRV_DIMENSION_BUFFER,
-            union: [0, MAX_METERS as u32, 0, 0],
-        };
-        Ok(GpuTone {
-            ps_tone: device.pixel_shader(bytecode("ps_tone"))?,
-            cs_meter: device.compute_shader(bytecode("cs_meter"))?,
-            cs_adapt: device.compute_shader(bytecode("cs_adapt"))?,
-            constants: constant_buffer(device, std::mem::size_of::<ToneConstants>())?,
-            lens: constant_buffer(device, std::mem::size_of::<LensConstants>())?,
-            bins: device.unordered_view(&bins.0, &typed(FORMAT_R32_UINT, BINS))?,
-            state: device.unordered_view(&state.0, &typed(FORMAT_R32_FLOAT, MAX_METERS))?,
-            state_view: device.shader_view(&state.0, Some(&state_desc))?,
-            last: [None; MAX_METERS],
-            grades: Vec::new(),
-            grade_uploads: 0,
-        })
-    }
-
-    /// The view of `grade`'s table on the card, baked and uploaded only if
-    /// it isn't kept already; `None` for no grade.
-    fn grade_view(&mut self, device: &Device, grade: &Grade) -> Result<Option<&ShaderView>, String> {
-        if grade.is_none() {
-            return Ok(None);
-        }
-        let kept = match self.grades.iter().position(|g| g.0 == *grade) {
-            Some(i) => self.grades.remove(i),
-            None => {
-                let lut = Lut::bake(grade);
-                let data: Vec<u8> =
-                    lut.nodes.iter().flat_map(|n| [n[0], n[1], n[2], 0.0]).flat_map(f32::to_ne_bytes).collect();
-                let desc = BufferDesc {
-                    byte_width: data.len() as u32,
-                    usage: USAGE_IMMUTABLE,
-                    bind_flags: BIND_SHADER_RESOURCE,
-                    ..Default::default()
-                };
-                let buffer = device.buffer(&desc, Some(&data))?;
-                let view_desc = ShaderViewDesc {
-                    format: FORMAT_R32G32B32A32_FLOAT,
-                    view_dimension: SRV_DIMENSION_BUFFER,
-                    union: [0, lut.nodes.len() as u32, 0, 0],
-                };
-                let view = device.shader_view(&buffer.0, Some(&view_desc))?;
-                self.grade_uploads += 1;
-                (*grade, buffer, view)
-            }
-        };
-        self.grades.push(kept);
-        if self.grades.len() > grade::KEEP {
-            self.grades.remove(0);
-        }
-        Ok(self.grades.last().map(|g| &g.2))
-    }
-
-    /// Fills the Tone constants for view `pane` at `time` and, with auto
-    /// exposure on, meters `light` inside the view (its size and corner are
-    /// in the frame constants, `frame`) and adapts its ev. Then binds what
-    /// `ps_tone` reads but the glow (`glow`: its size, if bloom is drawn),
-    /// the grade's table among them (uploaded with `device` when new); the
-    /// caller draws the screen-sized triangle with it.
-    pub fn prepare(
-        &mut self,
-        device: &Device,
-        ctx: &Context,
-        (frame, light): (&Buffer, &ShaderView),
-        (film, lens, pane, time): (&Film, Option<&lens::View>, usize, f32),
-        (width, height): (u32, u32),
-        glow: Option<(u32, u32)>,
-    ) -> Result<&PixelShader, String> {
-        // Panes past MAX_METERS come with auto exposure off (`meter::film_of`)
-        // and leave every slot as it is.
-        let slot = pane.min(MAX_METERS - 1);
-        let last = self.last[slot].map(|step| Meter { ev: 0.0, step });
-        let steps = meter::steps_since(last, time).unwrap_or(SNAP);
-        if let Some(last) = self.last.get_mut(pane) {
-            *last = film.auto.on.then(|| meter::step_of(time));
-        }
-        ctx.write_buffer(&self.constants, bytes_of(&ToneConstants::new(film, slot, steps, glow)))?;
-        ctx.write_buffer(&self.lens, bytes_of(&LensConstants::new(lens)))?;
-        ctx.ps_constant_buffers(LENS_SLOT, &[&self.lens]);
-        let grade = self.grade_view(device, &film.grade)?;
-        ctx.ps_shader_views(GRADE_SLOT, &[grade]);
-        if film.auto.on {
-            ctx.clear_unordered(&self.bins, 0);
-            ctx.cs_constant_buffers(0, &[frame]);
-            ctx.cs_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
-            ctx.cs_shader_views(1, &[Some(light)]);
-            ctx.cs_unordered_views(0, &[Some(&self.bins), Some(&self.state)]);
-            ctx.cs_shader(Some(&self.cs_meter));
-            ctx.dispatch(width.div_ceil(16), height.div_ceil(16), 1);
-            ctx.cs_shader(Some(&self.cs_adapt));
-            ctx.dispatch(1, 1, 1);
-            ctx.cs_unordered_views(0, &[None, None]);
-            ctx.cs_shader_views(1, &[None]);
-            ctx.cs_shader(None);
-        }
-        ctx.ps_constant_buffers(CONSTANTS_SLOT, &[&self.constants]);
-        ctx.ps_shader_views(STATE_SLOT, &[Some(&self.state_view)]);
-        Ok(&self.ps_tone)
-    }
-
-    /// Forgets the views from `panes` on (the frame's list got shorter), so a
-    /// pane that comes back snaps, as on the CPU.
-    pub fn keep(&mut self, panes: usize) {
-        for last in self.last.iter_mut().skip(panes) {
-            *last = None;
         }
     }
 }

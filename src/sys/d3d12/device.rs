@@ -3,9 +3,9 @@
 //! things (slots from `d3d12.h`; the header lists struct-returning methods
 //! twice, once per calling convention, and only one of each counts).
 
+use super::Message;
 use super::*;
 use crate::sys::com::{check, create, Com, HResult};
-use crate::sys::d3d11::Message;
 use std::ffi::{c_void, CStr};
 use std::ptr::null;
 

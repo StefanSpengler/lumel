@@ -34,7 +34,7 @@
 //! Every read is a whole-texel load and every stored number a half (the
 //! card's RGBA16F, rounded toward zero), so the card (`gpu12/dof.rs`,
 //! `gpu/dof.hlsl`) and this agree. Orthographic cameras have no depth of
-//! field. Not on Direct3D 11.
+//! field.
 
 use super::half::{to_f32, to_half};
 use super::parallel;

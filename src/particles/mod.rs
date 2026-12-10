@@ -3,7 +3,7 @@
 //! knobs in scene files; none is built in). An [`Emitter`] is what an
 //! object's `particles` and `particle-...` lines say; a [`Swarm`] is one
 //! emitter's live particles, which the game steps and the renderers draw
-//! (`render::particles` on the CPU, `gpu/particles.rs` on the card).
+//! (`render::particles` on the CPU, `gpu12/passes.rs` on the card).
 //!
 //! # The design, and why (research 2026-12-08)
 //!

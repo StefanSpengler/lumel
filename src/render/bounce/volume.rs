@@ -1,7 +1,7 @@
 //! The probe volume: where its probes sit ([`Layout`]), what each holds
 //! and how a surface reads them ([`Volume::sample`]). `shaders.hlsl`'s
 //! `bounce_fill` is the same lookup in the same order, from the same
-//! numbers made into the same tiles (`atlas.rs`; `gpu/bounce.rs` uploads
+//! numbers made into the same tiles (`atlas.rs`; `gpu12/bounce.rs` uploads
 //! the numbers, `cs_bounce_atlas` makes the tiles), so both renderers draw
 //! the same bounce light.
 //!
@@ -132,7 +132,7 @@ pub struct Volume {
     pub tiles: Vec<Tiles>,
 }
 
-/// Float4s before the first probe in the card's copy (`gpu/bounce.rs`).
+/// Float4s before the first probe in the card's copy (`gpu12/bounce.rs`).
 pub const HEADER: usize = 5;
 /// Float4s per probe there: the [`FLOATS`] numbers.
 pub const PROBE_FLOAT4S: usize = FLOATS / 4;

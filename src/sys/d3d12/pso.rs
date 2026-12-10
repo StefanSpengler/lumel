@@ -2,9 +2,9 @@
 //! and root signatures (what a shader's registers are bound to): their
 //! descriptions as `d3d12.h` lays them out, and the calls that make them.
 
+use super::InputElementDesc;
 use super::*;
 use crate::sys::com::{create, Com, HResult};
-use crate::sys::d3d11::InputElementDesc;
 use std::ffi::c_void;
 
 #[link(name = "d3d12")]

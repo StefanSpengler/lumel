@@ -1,11 +1,11 @@
 //! The root signature and the pipeline states. One root signature serves
-//! every pass, graphics and compute: the shaders are the Direct3D 11 ones
+//! every pass, graphics and compute: the shaders are `gpu/shaders.hlsl`'s
 //! (shader model 5.0 DXBC from `build.rs`), which name registers b0..b13,
 //! t0..t100, u0..u7 and s0 in space 0, so one layout fits all of them:
 //! b0..b13 as root constant views (an address in the upload ring each, no
 //! descriptor), t0..t100 as two descriptor tables (the UI's few registers
 //! apart) and u0..u7 as one, s0 a static sampler (trilinear, wrapping:
-//! `gpu::textures`). 31 of the 64 root words.
+//! `render::sample`). 31 of the 64 root words.
 //!
 //! A pipeline state is every fixed setting of a draw: its shaders, vertex
 //! layout, culling, depth test, blending and target formats. Each pass has
@@ -14,8 +14,8 @@
 //! and one a frame asks for before that (or that failed there) is made then.
 
 use crate::gpu::pipeline::{bytecode, element, object_element, UV_SLOT};
-use crate::sys::d3d11::{self as d11, InputElementDesc};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi;
 
 /// Constant buffers b0..b13: the root parameter of b`i` is `i`; then the two tables.
 pub const CONSTANT_BUFFERS: u32 = 14;
@@ -25,22 +25,22 @@ pub const UAV_TABLE: u32 = CONSTANT_BUFFERS + 1;
 pub const UI_TABLE: u32 = CONSTANT_BUFFERS + 2;
 /// The root parameter of the sky's constants (b10, `gpu::atmosphere`).
 pub const SKY_ROOT: u32 = 10;
-pub const LIGHT_FORMAT: u32 = d11::FORMAT_R16G16B16A16_FLOAT;
+pub const LIGHT_FORMAT: u32 = dxgi::FORMAT_R16G16B16A16_FLOAT;
 /// Depth of field's focus distance, metres, as the CPU keeps it (`dof.rs`).
-pub const FOCUS_FORMAT: u32 = d11::FORMAT_R32_FLOAT;
-pub const COLOR_FORMAT: u32 = d11::FORMAT_R8G8B8A8_UNORM;
-pub const MASK_FORMAT: u32 = d11::FORMAT_R8_UNORM;
-pub const DEPTH_FORMAT: u32 = d11::FORMAT_D32_FLOAT;
+pub const FOCUS_FORMAT: u32 = dxgi::FORMAT_R32_FLOAT;
+pub const COLOR_FORMAT: u32 = dxgi::FORMAT_R8G8B8A8_UNORM;
+pub const MASK_FORMAT: u32 = dxgi::FORMAT_R8_UNORM;
+pub const DEPTH_FORMAT: u32 = dxgi::FORMAT_D32_FLOAT;
 
 /// `image_sampler` (s0): trilinear, wrapping.
 pub fn image_sampler() -> StaticSampler {
     StaticSampler {
-        filter: d11::FILTER_TRILINEAR,
-        address_u: d11::ADDRESS_WRAP,
-        address_v: d11::ADDRESS_WRAP,
-        address_w: d11::ADDRESS_WRAP,
+        filter: FILTER_TRILINEAR,
+        address_u: ADDRESS_WRAP,
+        address_v: ADDRESS_WRAP,
+        address_w: ADDRESS_WRAP,
         max_anisotropy: 1,
-        comparison: d11::COMPARISON_NEVER,
+        comparison: COMPARISON_NEVER,
         max_lod: f32::MAX,
         ..Default::default()
     }
@@ -98,7 +98,7 @@ pub enum Pso {
     Casters,
     /// A debug view after the prepass (the `ao` and `contact` views).
     DebugEqual,
-    /// Cutouts (`gpu/cutout.rs`): the same passes through their alpha test.
+    /// Cutouts (`cutout.rs`): the same passes through their alpha test.
     SunZoneCut,
     SpotTileCut,
     PrepassCut,
@@ -215,7 +215,7 @@ struct Fixed {
 }
 
 fn fixed(p: Pso) -> Fixed {
-    use d11::{CULL_BACK as BACK, CULL_FRONT as FRONT, CULL_NONE as NONE};
+    use crate::sys::d3d12::{CULL_BACK as BACK, CULL_FRONT as FRONT, CULL_NONE as NONE};
     let f = |vs, ps, layout, cull, depth, blend, target| Fixed { vs, ps, layout, cull, depth, blend, target };
     let (light, color) = (Some(LIGHT_FORMAT), Some(COLOR_FORMAT));
     match p {
@@ -294,15 +294,15 @@ fn fixed(p: Pso) -> Fixed {
     }
 }
 
-/// The particles' inputs: slot 0 a corner, slot 1 one sprite per instance (`gpu::particles`).
+/// The particles' inputs: slot 0 a corner, slot 1 one sprite per instance (`render::particles`).
 fn particle_elements() -> [InputElementDesc; 5] {
     let instance = |name: &'static [u8], offset| InputElementDesc {
-        input_slot_class: d11::INPUT_PER_INSTANCE,
+        input_slot_class: INPUT_PER_INSTANCE,
         instance_data_step_rate: 1,
-        ..element(name, 0, d11::FORMAT_R32G32B32A32_FLOAT, 1, offset)
+        ..element(name, 0, dxgi::FORMAT_R32G32B32A32_FLOAT, 1, offset)
     };
     [
-        element(b"CORNER\0", 0, d11::FORMAT_R32G32_FLOAT, 0, 0),
+        element(b"CORNER\0", 0, dxgi::FORMAT_R32G32_FLOAT, 0, 0),
         instance(b"PLACE\0", 0),
         instance(b"AXES\0", 16),
         instance(b"COLOR\0", 32),
@@ -314,9 +314,9 @@ fn particle_elements() -> [InputElementDesc; 5] {
 /// object number (its row is read from t96, `gpu::objects`), slot 2 UVs.
 fn scene_elements() -> [InputElementDesc; 4] {
     [
-        element(b"POSITION\0", 0, d11::FORMAT_R32G32B32_FLOAT, 0, 0),
-        element(b"NORMAL\0", 0, d11::FORMAT_R32G32B32_FLOAT, 0, 12),
-        element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
+        element(b"POSITION\0", 0, dxgi::FORMAT_R32G32B32_FLOAT, 0, 0),
+        element(b"NORMAL\0", 0, dxgi::FORMAT_R32G32B32_FLOAT, 0, 12),
+        element(b"TEXCOORD\0", 0, dxgi::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
         object_element(),
     ]
 }
@@ -356,34 +356,34 @@ pub(super) struct Desc<'a> {
 /// Makes a graphics pipeline state from `f`.
 pub(super) fn build(device: &Device, root: &RootSignature, f: &Desc) -> Result<PipelineState, String> {
     let input = f.input;
-    let keep = d11::STENCIL_OP_KEEP;
-    let faces = [keep, keep, keep, d11::COMPARISON_ALWAYS, keep, keep, keep, d11::COMPARISON_ALWAYS];
+    let keep = STENCIL_OP_KEEP;
+    let faces = [keep, keep, keep, COMPARISON_ALWAYS, keep, keep, keep, COMPARISON_ALWAYS];
     let (enable, write, func) = match f.depth {
-        Depth::Off => (0, 0, d11::COMPARISON_ALWAYS),
-        Depth::Write => (1, 1, d11::COMPARISON_LESS),
-        Depth::Equal => (1, 0, d11::COMPARISON_EQUAL),
-        Depth::Test => (1, 0, d11::COMPARISON_LESS),
-        Depth::Empty => (1, 0, d11::COMPARISON_LESS_EQUAL),
+        Depth::Off => (0, 0, COMPARISON_ALWAYS),
+        Depth::Write => (1, 1, COMPARISON_LESS),
+        Depth::Equal => (1, 0, COMPARISON_EQUAL),
+        Depth::Test => (1, 0, COMPARISON_LESS),
+        Depth::Empty => (1, 0, COMPARISON_LESS_EQUAL),
     };
-    let mut blend = [TargetBlend { write_mask: d11::COLOR_WRITE_ALL, ..Default::default() }; 8];
-    let one = (d11::BLEND_ONE, d11::BLEND_ZERO);
+    let mut blend = [TargetBlend { write_mask: COLOR_WRITE_ALL, ..Default::default() }; 8];
+    let one = (BLEND_ONE, BLEND_ZERO);
     let (src, dest, src_alpha, dest_alpha) = match f.blend {
         Blend::None => (one.0, one.1, one.0, one.1),
-        Blend::Over => (d11::BLEND_SRC_ALPHA, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
-        Blend::Premultiplied => (d11::BLEND_ONE, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
-        Blend::Multiply => (d11::BLEND_ZERO, d11::BLEND_SRC_COLOR, d11::BLEND_ZERO, d11::BLEND_ONE),
-        Blend::Keep => (d11::BLEND_ONE, d11::BLEND_SRC_ALPHA, d11::BLEND_ZERO, d11::BLEND_ONE),
-        Blend::Ui => (d11::BLEND_SRC_ALPHA, d11::BLEND_INV_SRC_ALPHA, d11::BLEND_ONE, d11::BLEND_ZERO),
-        Blend::Add => (d11::BLEND_ONE, d11::BLEND_ONE, d11::BLEND_ONE, d11::BLEND_ONE),
+        Blend::Over => (BLEND_SRC_ALPHA, BLEND_INV_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
+        Blend::Premultiplied => (BLEND_ONE, BLEND_INV_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
+        Blend::Multiply => (BLEND_ZERO, BLEND_SRC_COLOR, BLEND_ZERO, BLEND_ONE),
+        Blend::Keep => (BLEND_ONE, BLEND_SRC_ALPHA, BLEND_ZERO, BLEND_ONE),
+        Blend::Ui => (BLEND_SRC_ALPHA, BLEND_INV_SRC_ALPHA, BLEND_ONE, BLEND_ZERO),
+        Blend::Add => (BLEND_ONE, BLEND_ONE, BLEND_ONE, BLEND_ONE),
     };
     blend[0] = TargetBlend {
         blend_enable: (f.blend != Blend::None) as i32,
         src,
         dest,
-        op: d11::BLEND_OP_ADD,
+        op: BLEND_OP_ADD,
         src_alpha,
         dest_alpha,
-        op_alpha: d11::BLEND_OP_ADD,
+        op_alpha: BLEND_OP_ADD,
         logic_op: 4, // D3D12_LOGIC_OP_NOOP, unused
         ..blend[0]
     };
@@ -404,7 +404,7 @@ pub(super) fn build(device: &Device, root: &RootSignature, f: &Desc) -> Result<P
         blend,
         sample_mask: u32::MAX,
         rasterizer: Rasterizer {
-            fill: d11::FILL_SOLID,
+            fill: FILL_SOLID,
             cull: f.cull,
             front_counter_clockwise: 1,
             depth_bias: 0,

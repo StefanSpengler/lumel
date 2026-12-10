@@ -1,5 +1,4 @@
-//! The scene's images on the card, as `gpu::textures` lays them out (one
-//! texture array per size group, `render::sample::arrays`), uploaded
+//! The scene's images on the card (one texture array per size group, `render::sample::arrays`), uploaded
 //! through one staging buffer the card copies from. Each group gets two
 //! views: sRGB colors (t2..t17) and the same bytes as numbers (t43..t58);
 //! each scene image's place is a typed buffer (t42) and the groups' sizes
@@ -12,10 +11,10 @@ use super::meshes::transition;
 use crate::gpu::constants::Slot;
 use crate::render::sample::{arrays, MAX_ARRAYS};
 use crate::scene::Scene;
-use crate::sys::d3d11::{
+use crate::sys::d3d12::*;
+use crate::sys::dxgi::{
     FORMAT_R32G32_FLOAT, FORMAT_R8G8B8A8_TYPELESS, FORMAT_R8G8B8A8_UNORM, FORMAT_R8G8B8A8_UNORM_SRGB,
 };
-use crate::sys::d3d12::*;
 use crate::texture::Texture;
 use std::sync::Arc;
 

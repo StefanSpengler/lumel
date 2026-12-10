@@ -101,7 +101,7 @@ const IID_ADAPTER3: Guid =
 
 /// The video memory this process uses on the default adapter (adapter 0),
 /// in bytes (`IDXGIAdapter3::QueryVideoMemoryInfo`, local segment group,
-/// `dxgi1_4.h`): whatever API made it, so Direct3D 11 and 12 compare on equal terms.
+/// `dxgi1_4.h`): whatever API made it, so the renderers compare on equal terms.
 pub fn video_memory() -> Result<u64, String> {
     let factory = create("CreateDXGIFactory2", |out| unsafe { CreateDXGIFactory2(0, &IID_FACTORY4, out) })?;
     // IDXGIFactory1::EnumAdapters1 (12).

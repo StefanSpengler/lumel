@@ -18,7 +18,6 @@ use super::instances::MeshInfo;
 use super::spin;
 use crate::math::Vec3;
 use crate::scene::{Object, Pattern, Scene, SHADOW_CELLS};
-use crate::sys::d3d11::*;
 
 /// The vertex shader slot the rows are read from (`object_rows` in `shaders.hlsl`).
 pub const SLOT: u32 = 96;
@@ -124,14 +123,6 @@ const NOT_PLACED: Placed = Placed {
     spun: false,
 };
 
-/// The rows on the card: the buffer, read as float4s and written by `cs_scatter`.
-struct Store {
-    _buffer: Buffer,
-    view: ShaderView,
-    write: UnorderedView,
-    capacity: usize,
-}
-
 #[derive(Default)]
 pub struct Objects {
     /// What the card holds, per object.
@@ -142,20 +133,11 @@ pub struct Objects {
     pub reshaped: bool,
     /// This frame's changed rows.
     patches: Vec<Patch>,
-    store: Option<Store>,
-    /// The pairs' buffer and its view, and its capacity in pairs.
-    upload: Option<(Buffer, ShaderView, usize)>,
-    scatter: Option<(ComputeShader, Buffer)>,
     /// The objects turned on the card.
     pub spin: spin::Spinners,
 }
 
 impl Objects {
-    /// The rows' view, for the vertex shaders at [`SLOT`] (`None` before the first sync).
-    pub fn view(&self) -> Option<&ShaderView> {
-        self.store.as_ref().map(|s| &s.view)
-    }
-
     /// Object `i`'s mesh and group kind (`instances::kind_of`), if it is
     /// drawn in the groups the card culls (see [`Look::plain`]).
     pub fn plain(&self, i: usize) -> Option<(usize, usize)> {
@@ -168,7 +150,7 @@ impl Objects {
         self.placed.get(i).and_then(|p| p.look).is_some_and(|look| look.alone())
     }
 
-    /// Every object's row as the card holds it (once [`Objects::upload`] has run).
+    /// Every object's row as the card holds it (once the card sent the patches).
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -184,7 +166,7 @@ impl Objects {
     }
 
     /// Brings the rows up to date with `scene` at `time` on the CPU (nothing
-    /// sent yet: [`Objects::upload`], or another card's own); `images` says
+    /// sent yet: the card sends [`Objects::patches`]); `images` says
     /// where each scene image is on the card.
     pub fn update(&mut self, scene: &Scene, meshes: &impl MeshInfo, images: &[Slot], time: f32) {
         let count = scene.objects.len();
@@ -264,103 +246,6 @@ impl Objects {
             }
         }
     }
-
-    /// Sends what [`Objects::update`] changed: the store made again (whole)
-    /// if the scene outgrew it, else the changed rows scattered into place,
-    /// then the spinners turned to `time`. Unbinds the rows from the vertex
-    /// shaders when it writes them: bind [`Objects::view`] after.
-    pub fn upload(&mut self, device: &Device, ctx: &Context, time: f32) -> Result<(), String> {
-        let count = self.rows.len();
-        if !matches!(&self.store, Some(s) if s.capacity >= count.max(1)) {
-            // Made whole with every row, nothing left to scatter.
-            self.store = None;
-            self.store = Some(store(device, &self.rows, count.max(1).next_power_of_two().max(1024))?);
-            self.patches.clear();
-        }
-        if !self.patches.is_empty() {
-            self.scatter(device, ctx)?;
-        }
-        // After the scatter: the spinners' placements over whatever it wrote.
-        let store = self.store.as_ref().expect("made above");
-        self.spin.turn(device, ctx, &store.write, time)
-    }
-
-    /// Writes this frame's changed rows into place on the card.
-    fn scatter(&mut self, device: &Device, ctx: &Context) -> Result<(), String> {
-        let n = self.patches.len();
-        if !matches!(&self.upload, Some((_, _, capacity)) if *capacity >= n) {
-            let capacity = n.next_power_of_two().max(256);
-            let desc = BufferDesc {
-                byte_width: (capacity * std::mem::size_of::<Patch>()) as u32,
-                usage: USAGE_DYNAMIC,
-                bind_flags: BIND_SHADER_RESOURCE,
-                cpu_access_flags: CPU_ACCESS_WRITE,
-                ..Default::default()
-            };
-            let buffer = device.buffer(&desc, None)?;
-            let view = buffer_view(device, &buffer, FORMAT_R32G32B32A32_UINT, capacity * (ROW + 1))?;
-            self.upload = Some((buffer, view, capacity));
-        }
-        if self.scatter.is_none() {
-            let shader = device.compute_shader(super::pipeline::bytecode("cs_scatter"))?;
-            self.scatter = Some((shader, super::pipeline::constant_buffer(device, 16)?));
-        }
-        let (upload, upload_view, _) = self.upload.as_ref().expect("made above");
-        let mapped = ctx.map(&upload.0, MAP_WRITE_DISCARD)?;
-        // SAFETY: the mapped buffer holds at least `n` pairs and stays mapped until `unmap`.
-        unsafe { std::ptr::copy_nonoverlapping(self.patches.as_ptr(), mapped.data.cast::<Patch>(), n) };
-        ctx.unmap(&upload.0);
-        let (shader, constants) = self.scatter.as_ref().expect("made above");
-        ctx.write_buffer(constants, bytes_of(&[n as u32, 0, 0, 0]))?;
-        let store = self.store.as_ref().expect("made by sync");
-        // The rows can't be read by the vertex shaders while written here.
-        ctx.vs_shader_views(SLOT, &[None]);
-        ctx.cs_shader(Some(shader));
-        ctx.cs_constant_buffers(COUNT_SLOT, &[constants]);
-        ctx.cs_shader_views(PATCH_SLOT, &[Some(upload_view)]);
-        ctx.cs_unordered_views(ROWS_SLOT, &[Some(&store.write)]);
-        ctx.dispatch((n as u32).div_ceil(GROUP), 1, 1);
-        ctx.cs_unordered_views(ROWS_SLOT, &[None]);
-        ctx.cs_shader_views(PATCH_SLOT, &[None]);
-        ctx.cs_shader(None);
-        Ok(())
-    }
-}
-
-/// A store of `capacity` rows holding `rows` first.
-fn store(device: &Device, rows: &[Row], capacity: usize) -> Result<Store, String> {
-    let bytes = capacity * std::mem::size_of::<Row>();
-    let mut initial = vec![0u8; bytes];
-    // SAFETY: `Row` is plain f32s; `rows` fits in `initial` (capacity >= its length).
-    let from = unsafe { std::slice::from_raw_parts(rows.as_ptr().cast::<u8>(), std::mem::size_of_val(rows)) };
-    initial[..from.len()].copy_from_slice(from);
-    let desc = BufferDesc {
-        byte_width: bytes as u32,
-        usage: USAGE_DEFAULT,
-        bind_flags: BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS,
-        ..Default::default()
-    };
-    let buffer = device.buffer(&desc, Some(&initial))?;
-    let elements = capacity * ROW;
-    let view = buffer_view(device, &buffer, FORMAT_R32G32B32A32_FLOAT, elements)?;
-    let uav = UnorderedViewDesc {
-        format: FORMAT_R32G32B32A32_FLOAT,
-        view_dimension: UAV_DIMENSION_BUFFER,
-        union: [0, elements as u32, 0],
-    };
-    let write = device.unordered_view(&buffer.0, &uav)?;
-    Ok(Store { _buffer: buffer, view, write, capacity })
-}
-
-/// An empty store's rows for `capacity` objects, as `cs_spin` writes them (for tests).
-#[cfg(test)]
-pub fn test_rows(device: &Device, capacity: usize) -> UnorderedView {
-    store(device, &[], capacity).expect("the store is made").write
-}
-
-fn buffer_view(device: &Device, buffer: &Buffer, format: u32, count: usize) -> Result<ShaderView, String> {
-    let desc = ShaderViewDesc { format, view_dimension: SRV_DIMENSION_BUFFER, union: [0, count as u32, 0, 0] };
-    device.shader_view(&buffer.0, Some(&desc))
 }
 
 /// Brings `placed.rows` to the object's placement at `time`; true if they

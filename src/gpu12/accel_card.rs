@@ -15,8 +15,8 @@ use super::usage::Use;
 use super::D3d12Renderer;
 use crate::gpu::objects::ROW;
 use crate::scene::Scene;
-use crate::sys::d3d11::FORMAT_R32G32B32A32_UINT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32G32B32A32_UINT;
 
 pub(super) const DXIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cs_ray_instances.dxil"));
 /// The shader's registers (the scene root signature's).

@@ -14,8 +14,8 @@ use super::usage::Use;
 use super::D3d12Renderer;
 use crate::gpu::objects::{self as rows, Row, ROW};
 use crate::gpu::spin::{self, ENTRY_BYTES};
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32B32A32_UINT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32B32A32_UINT};
 
 /// The rows' store and how many objects it holds; the spinners' list and how many it holds.
 #[derive(Default)]

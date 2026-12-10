@@ -19,15 +19,15 @@ use crate::render::aerial::AERIAL;
 use crate::render::ambient::SkyLight;
 use crate::render::atmosphere::{Tables, MULTI, TRANSMITTANCE};
 use crate::render::sky_view::VIEW;
-use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32G32B32A32_FLOAT;
 use std::sync::Arc;
 
 const READ: u32 = STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE;
 /// The marches' storage registers (u5, u6: u0-u4 are the meter's, bloom's,
 /// the object scatter's and the card culling's).
-const OUT: usize = 5;
-const AERIAL_OUT: usize = 6;
+const OUT: usize = crate::gpu::atmosphere::OUT_SLOT as usize;
+const AERIAL_OUT: usize = crate::gpu::atmosphere::AERIAL_OUT_SLOT as usize;
 
 pub struct Sky {
     /// The sky-view table: the buffer, its shader view and its storage view.
@@ -161,5 +161,81 @@ impl super::D3d12Renderer {
     /// How many times the card has marched the sky-view table.
     pub fn sky_marches(&self) -> u32 {
         self.sky.marches
+    }
+
+    /// The card's sky-view table as it is now, row by row (tests hold it to the CPU's). Waits.
+    pub fn sky_view_texels(&mut self) -> Result<Vec<[f32; 4]>, String> {
+        self.read_float4s(|r| Some(&r.sky.view.0), VIEW.0 * VIEW.1)
+    }
+
+    /// The card's aerial-perspective table as it is now, column by column. Waits.
+    pub fn sky_aerial_texels(&mut self) -> Result<Vec<[f32; 4]>, String> {
+        self.read_float4s(|r| Some(&r.sky.aerial.0), AERIAL.0 * AERIAL.1 * AERIAL.2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The largest difference of `card` from `cpu`, relative (with `floor` for values near
+    /// zero), and where.
+    fn worst(cpu: &[[f32; 4]], card: &[[f32; 4]], floor: f32) -> (f32, usize) {
+        assert_eq!(cpu.len(), card.len(), "the whole table came back");
+        let mut worst = (0.0f32, 0);
+        for (i, (a, b)) in cpu.iter().zip(card).enumerate() {
+            for k in 0..4 {
+                let d = (a[k] - b[k]).abs() / a[k].abs().max(floor);
+                if d > worst.0 {
+                    worst = (d, i);
+                }
+            }
+        }
+        worst
+    }
+
+    /// The demo with the physical sky, the sun `height` degrees up.
+    fn sky_scene(height: f32) -> crate::scene::Scene {
+        let mut scene = crate::demo::World::Demo.build(None);
+        let (s, c) = height.to_radians().sin_cos();
+        scene.env.sun_dir = crate::math::Vec3::new(-0.67 * c, s, 0.74 * c).normalize();
+        scene.env.atmosphere.physical = true;
+        scene
+    }
+
+    #[test]
+    fn the_card_marches_the_same_sky_view_table_as_the_cpu() {
+        use crate::render::sky_view::build_view;
+        let mut gpu = super::super::D3d12Renderer::headless(64, 36, Default::default(), false).expect("a device");
+        let camera = crate::demo::World::Demo.default_camera();
+        for height in [5.0f32, -3.0, 0.5, 9.0, 45.0] {
+            gpu.render(&sky_scene(height), &camera, 1.0).unwrap();
+            let card = gpu.sky_view_texels().unwrap();
+            let p = gpu.tables.sky.physical.clone().expect("physical");
+            let cpu = build_view(&p.atmosphere, &p.tables, p.sun_mu, VIEW, 4);
+            let (off, i) = worst(&cpu.texels, &card, 1e-4);
+            let (x, y) = (i % VIEW.0, i / VIEW.0);
+            // Measured: at most 1.6% (a grazing ray just under the horizon), elsewhere far less.
+            let (a, b) = (cpu.texels[i], card[i]);
+            assert!(off < 0.03, "sun {height}: texel ({x}, {y}) off by {off:.4}: cpu {a:?} card {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_card_marches_the_same_aerial_table_as_the_cpu() {
+        use crate::render::aerial::{build_aerial, AERIAL_FAR};
+        let hlsl = include_str!("../gpu/shaders.hlsl");
+        assert!(hlsl.contains(&format!("static const float SKY_AERIAL_FAR = {AERIAL_FAR:.1};")));
+        let mut gpu = super::super::D3d12Renderer::headless(64, 36, Default::default(), false).expect("a device");
+        let camera = crate::demo::World::Demo.default_camera();
+        for height in [5.0f32, -3.0, 40.0] {
+            gpu.render(&sky_scene(height), &camera, 1.0).unwrap();
+            let card = gpu.sky_aerial_texels().unwrap();
+            let p = gpu.tables.sky.physical.clone().expect("physical");
+            let cpu = build_aerial(&p.atmosphere, &p.tables, p.sun_mu, AERIAL, 4);
+            let (off, i) = worst(&cpu.texels, &card, 1e-4);
+            let (a, b) = (cpu.texels[i], card[i]);
+            assert!(off < 0.01, "sun {height}: texel {i} off by {off:.5}: cpu {a:?} card {b:?}");
+        }
     }
 }

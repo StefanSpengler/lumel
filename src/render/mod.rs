@@ -50,7 +50,7 @@
 //!    screens into a `Frame` (runs of rectangles and of text, in element
 //!    order) and `ui::draw_frame` draws it on the picture (`pixels_mut`, text
 //!    through `text::draw`); the card draws the same frame with
-//!    `GpuRenderer::draw_ui`, same pixels.
+//!    `D3d12Renderer::draw_ui`, same pixels.
 //!
 //! Steps 1 and 2 are the frame's; 3 to 7 are one camera's. Several cameras
 //! in one frame (viewports, hidden layers) are `panes` ([`Renderer::render_panes`]).
@@ -179,9 +179,9 @@
 //! 4. A `PassTimes` field, added in `PassTimes::divided` and `AddAssign`, in
 //!    `pass_times` in `src/headless.rs`, in `SHOT_KEYS` and `BENCH_KEYS` in
 //!    `tests/cli.rs`, and in the JSON examples in `src/json.rs`.
-//! 5. The same step on the graphics card: a pass in `GpuRenderer::render`,
+//! 5. The same step on the graphics card: a pass in `gpu12/frame.rs`,
 //!    its shader in `shaders.hlsl` (its entry in `ENTRIES` in `build.rs` and
-//!    `SHADERS` in `gpu/pipeline.rs`), and a timestamp mark in `gpu/timer.rs`
+//!    `SHADERS` in `gpu/pipeline.rs`), and a timestamp mark in `gpu12/timer.rs`
 //!    if it gets its own time.
 //!
 //! # How to add a debug view

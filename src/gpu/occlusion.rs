@@ -41,17 +41,10 @@
 //! pane of the culling's bits (u4); the pyramid (built at u0, read at t25) is one buffer of floats,
 //! level by level, made again when the targets change size.
 //!
-//! The frame's steps: `occlusion/frame.rs`; the choices, shared with
-//! Direct3D 12 (`gpu12::occlusion`): `occlusion/plan.rs`. The design and
-//! the numbers behind it: `brainstorms/occlusion.md`.
+//! The frame's steps: `gpu12::occlusion`; the choices: `occlusion/plan.rs`.
+//! The design and the numbers behind it: `brainstorms/occlusion.md`.
 
-mod frame;
 pub(crate) mod plan;
-
-pub use frame::OcclusionCounts;
-
-use crate::sys::d3d11::*;
-use plan::{shape, steps, Plan, Step};
 
 /// Panes with occlusion of their own (bits 16-23 of the culling's bits).
 pub const MAX_PANES: usize = 8;
@@ -92,124 +85,17 @@ pub struct Pane {
     pub size: [u32; 4],
 }
 
-/// The depth pyramid for one size of targets.
-struct Pyramid {
-    targets: (u32, u32),
-    write: UnorderedView,
-    read: ShaderView,
-    _buffer: Buffer,
-}
-
-impl Pyramid {
-    fn new(device: &Device, targets: (u32, u32)) -> Result<Self, String> {
-        let (_, _, texels) = shape(targets);
-        let desc = BufferDesc {
-            byte_width: (texels * 4) as u32,
-            usage: USAGE_DEFAULT,
-            bind_flags: BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE,
-            ..Default::default()
-        };
-        let buffer = device.buffer(&desc, None)?;
-        let d = UnorderedViewDesc {
-            format: FORMAT_R32_FLOAT,
-            view_dimension: UAV_DIMENSION_BUFFER,
-            union: [0, texels as u32, 0],
-        };
-        let write = device.unordered_view(&buffer.0, &d)?;
-        let s = ShaderViewDesc {
-            format: FORMAT_R32_FLOAT,
-            view_dimension: SRV_DIMENSION_BUFFER,
-            union: [0, texels as u32, 0, 0],
-        };
-        let read = device.shader_view(&buffer.0, Some(&s))?;
-        Ok(Pyramid { targets, write, read, _buffer: buffer })
-    }
-}
-
-/// Occlusion's buffers, shaders and choices, made the first time a pane asks for it.
-#[derive(Default)]
-pub struct Occlusion {
-    /// The choices (shared with Direct3D 12); its pane joins the culling passes.
-    pub plan: Plan,
-    pyramid: Option<Pyramid>,
-    hiz: Option<ComputeShader>,
-    step: Option<Buffer>,
-    vs_depth: Option<VertexShader>,
-    /// The read-back slots: (shown, hidden) per pane.
-    ring: Vec<Buffer>,
-}
-
-impl Occlusion {
-    /// The pyramid's view, for the culling passes to bind at [`PYRAMID_SLOT`].
-    pub fn pyramid(&self) -> Option<&ShaderView> {
-        self.pyramid.as_ref().map(|p| &p.read)
-    }
-
-    /// Makes what is missing; the pyramid again for targets of another size
-    /// (the old one goes first).
-    fn ready(&mut self, device: &Device, targets: (u32, u32)) -> Result<(), String> {
-        if !matches!(&self.pyramid, Some(p) if p.targets == targets) {
-            self.pyramid = None;
-            self.pyramid = Some(Pyramid::new(device, targets)?);
-        }
-        if self.hiz.is_none() {
-            let code = super::pipeline::bytecode;
-            self.hiz = Some(device.compute_shader(code("cs_occl_hiz"))?);
-            self.step = Some(super::pipeline::constant_buffer(device, std::mem::size_of::<Step>())?);
-            self.vs_depth = Some(device.vertex_shader(code("vs_depth"))?);
-            let desc = BufferDesc {
-                byte_width: (MAX_PANES * 8) as u32,
-                usage: USAGE_STAGING,
-                cpu_access_flags: CPU_ACCESS_READ,
-                ..Default::default()
-            };
-            for _ in 0..RING {
-                self.ring.push(device.buffer(&desc, None)?);
-            }
-        }
-        Ok(())
-    }
-
-    /// A new frame: reads the counts made [`RING`] - 1 frames ago and turns
-    /// each pane that counted on or off by them (`plan.rs`).
-    fn begin(&mut self, ctx: &Context) -> Result<(), String> {
-        let ring = &self.ring;
-        self.plan.begin(|s| read(ctx, &ring[s]))
-    }
-
-    /// Copies a late run's counts (`sums`: the culling's block sums, `at`:
-    /// the byte offsets of pass 0's and the early pass's totals) for pane `pane`.
-    pub fn keep(&mut self, ctx: &Context, sums: &Buffer, at: [u32; 2], pane: u32) {
-        let Some(slot) = self.plan.keep(pane).and_then(|s| self.ring.get(s)) else { return };
-        ctx.copy_bytes(&slot.0, pane * 8, &sums.0, at[0], 4);
-        ctx.copy_bytes(&slot.0, pane * 8 + 4, &sums.0, at[1], 4);
-    }
-
-    /// Builds the pyramid of `depth` (the targets' depth, not bound as a target), level by level.
-    fn build(&self, ctx: &Context, depth: &ShaderView) -> Result<(), String> {
-        let (Some(p), Some(hiz), Some(step)) = (&self.pyramid, &self.hiz, &self.step) else { return Ok(()) };
-        ctx.cs_shader(Some(hiz));
-        ctx.cs_shader_views(DEPTH_SLOT, &[Some(depth)]);
-        ctx.cs_unordered_views(LEVELS_SLOT, &[Some(&p.write)]);
-        ctx.cs_constant_buffers(STEP_SLOT, &[step]);
-        // Up to TILE_LEVELS levels a dispatch, each group a TILE x TILE tile of its first.
-        for (s, groups) in steps(p.targets) {
-            ctx.write_buffer(step, super::constants::bytes_of(&s))?;
-            ctx.dispatch(groups.0, groups.1, 1);
-        }
-        ctx.cs_unordered_views(LEVELS_SLOT, &[None]);
-        ctx.cs_shader_views(DEPTH_SLOT, &[None]);
-        ctx.cs_shader(None);
-        Ok(())
-    }
-}
-
-/// The (shown, hidden) counts of every pane in a read-back slot. Waits for the card.
-fn read(ctx: &Context, buffer: &Buffer) -> Result<[(u32, u32); MAX_PANES], String> {
-    let mapped = ctx.map(&buffer.0, MAP_READ)?;
-    // SAFETY: the buffer holds MAX_PANES pairs of numbers and stays mapped until `unmap` below.
-    let n = unsafe { std::slice::from_raw_parts(mapped.data.cast::<u32>(), MAX_PANES * 2) };
-    let counts = std::array::from_fn(|p| (n[p * 2], n[p * 2 + 1]));
-    ctx.unmap(&buffer.0);
-    Ok(counts)
+/// What `D3d12Renderer::occlusion_counts` reads back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OcclusionCounts {
+    /// Objects the last scene pass drew from its groups.
+    pub drawn: u32,
+    /// Objects in view the last count found showing.
+    pub shown: u32,
+    /// Objects in view it found hidden.
+    pub hidden: u32,
+    /// On for the coming frames.
+    pub on: bool,
+    /// Objects in groups (everything but see-through ones).
+    pub total: u32,
 }

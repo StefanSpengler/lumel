@@ -1,4 +1,4 @@
-//! The UI's shapes on Direct3D 12, as `gpu::ui_shapes` draws them on 11: a
+//! The UI's shapes on Direct3D 12 (their rows: `gpu::ui_shapes`): a
 //! quad per shape whose `ps_ui_shape` runs the CPU's whole-number maths,
 //! reading the same 11 rows per shape (t28, written into the ring with the
 //! image maps, t30), the shared tables (t29, uploaded once) and the image
@@ -11,10 +11,10 @@ use super::ui::Pass;
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
 use crate::gpu::ui_shapes::{rows, ROWS};
-use crate::sys::d3d11::{
+use crate::sys::d3d12::*;
+use crate::sys::dxgi::{
     FORMAT_R32G32B32A32_UINT, FORMAT_R32_SINT, FORMAT_R32_UINT, FORMAT_R8G8B8A8_UINT, FORMAT_R8G8B8A8_UNORM,
 };
-use crate::sys::d3d12::*;
 use crate::ui::shape::{tables, Atlas, Shape, ShapeKind};
 
 const SLOT: usize = 28;

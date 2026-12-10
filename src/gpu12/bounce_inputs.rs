@@ -15,8 +15,8 @@ use super::ring::Ring;
 use crate::render::bounce::volume::{HEADER, OCT, PROBE_FLOAT4S};
 use crate::render::bounce::{albedo, takes_part};
 use crate::scene::Scene;
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 
 pub const READ: u32 = STATE_NON_PIXEL_SHADER_RESOURCE | STATE_PIXEL_SHADER_RESOURCE;
 

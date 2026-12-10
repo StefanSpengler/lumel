@@ -13,8 +13,8 @@ use super::images::upload_buffer;
 use super::usage::Use;
 use super::D3d12Renderer;
 use crate::scene::{Object, Scene};
-use crate::sys::d3d11::FORMAT_R32G32B32A32_FLOAT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32G32B32A32_FLOAT;
 
 /// The t-register `ray_shadows.hlsl` reads the corners at.
 pub const SLOT: u32 = 98;

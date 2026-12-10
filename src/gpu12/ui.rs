@@ -1,8 +1,8 @@
-//! What goes over the finished picture on Direct3D 12, as `gpu` draws it on
-//! 11: the boxes and marks (`gpu::overlay`'s quads), the UI's rectangles
-//! (`gpu::ui`), shapes and groups (`ui_shapes.rs`) and text (`text.rs`). The
-//! vertices and rows are the same CPU-side lists as on Direct3D 11, written
-//! into the upload ring; the shaders are the same; the pixels the same.
+//! What goes over the finished picture on Direct3D 12: the boxes and marks
+//! (`gpu::overlay`'s quads), the UI's rectangles (`gpu::ui`), shapes and
+//! groups (`ui_shapes.rs`) and text (`text.rs`). The vertices and rows are
+//! the shared CPU-side lists (`gpu`), written into the upload ring; the
+//! pixels are the CPU's.
 //!
 //! These passes draw into the output after post, so a frame stays open after
 //! `render_panes` until it is read, shown or the next one starts
@@ -13,8 +13,8 @@ use super::pipelines::{build, Blend, Depth, Desc, COLOR_FORMAT};
 use super::usage::Use;
 use super::D3d12Renderer;
 use crate::gpu::pipeline::element;
-use crate::sys::d3d11::{self as d11, InputElementDesc};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi;
 
 /// The passes drawn over the output, each with its own pipeline state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub struct Ui {
 }
 
 fn desc(pass: Pass, input: &mut Vec<InputElementDesc>) -> (&'static str, &'static str, Blend, u32) {
-    use d11::{FORMAT_R32G32B32A32_FLOAT as F4, FORMAT_R32G32B32_FLOAT as F3, FORMAT_R32G32_FLOAT as F2};
+    use dxgi::{FORMAT_R32G32B32A32_FLOAT as F4, FORMAT_R32G32B32_FLOAT as F3, FORMAT_R32G32_FLOAT as F2};
     let mut add = |name: &'static [u8], format, offset| input.push(element(name, 0, format, 0, offset));
     match pass {
         Pass::Overlay => {
@@ -60,16 +60,16 @@ fn desc(pass: Pass, input: &mut Vec<InputElementDesc>) -> (&'static str, &'stati
         }
         Pass::Shapes => {
             add(b"POSITION\0", F2, 0);
-            add(b"INDEX\0", d11::FORMAT_R32_UINT, 8);
+            add(b"INDEX\0", dxgi::FORMAT_R32_UINT, 8);
             ("vs_ui_shape", "ps_ui_shape", Blend::Ui, COLOR_FORMAT)
         }
         Pass::TextZero | Pass::TextAdd | Pass::TextBlend => {
             add(b"POSITION\0", F2, 0);
-            add(b"ATLAS\0", d11::FORMAT_R32G32_SINT, 8);
-            add(b"COLOR\0", d11::FORMAT_R32_UINT, 16);
+            add(b"ATLAS\0", dxgi::FORMAT_R32G32_SINT, 8);
+            add(b"COLOR\0", dxgi::FORMAT_R32_UINT, 16);
             match pass {
-                Pass::TextZero => ("vs_text", "ps_text_zero", Blend::None, d11::FORMAT_R32_FLOAT),
-                Pass::TextAdd => ("vs_text", "ps_text_add", Blend::Add, d11::FORMAT_R32_FLOAT),
+                Pass::TextZero => ("vs_text", "ps_text_zero", Blend::None, dxgi::FORMAT_R32_FLOAT),
+                Pass::TextAdd => ("vs_text", "ps_text_add", Blend::Add, dxgi::FORMAT_R32_FLOAT),
                 _ => ("vs_text", "ps_text", Blend::None, COLOR_FORMAT),
             }
         }
@@ -81,7 +81,7 @@ pub(super) fn make(device: &Device, root: &RootSignature, pass: Pass) -> Result<
     let mut input = Vec::new();
     let (vs, ps, blend, target) = desc(pass, &mut input);
     let targets = [target];
-    let d = Desc { vs, ps: Some(ps), input: &input, cull: d11::CULL_NONE, depth: Depth::Off, blend, targets: &targets };
+    let d = Desc { vs, ps: Some(ps), input: &input, cull: CULL_NONE, depth: Depth::Off, blend, targets: &targets };
     build(device, root, &d).map_err(|e| format!("{e} (pass {pass:?})"))
 }
 
@@ -113,7 +113,7 @@ impl D3d12Renderer {
         list.viewport(area[0], area[1], area[2], area[3]);
     }
 
-    /// A pane's boxes (`--boxes`) and the scene's marks over `area`, as `GpuRenderer::draw_pane` draws them.
+    /// A pane's boxes (`--boxes`) and the scene's marks over `area`.
     pub(super) fn pane_overlay(
         &mut self,
         scene: &crate::scene::Scene,
@@ -150,7 +150,7 @@ impl D3d12Renderer {
 
     /// Draws a UI frame over the picture in the output, its parts in order (after
     /// `render` or `show_pixels`, before `pixels` or `present`): the same pixels as
-    /// `ui::draw_frame` on the CPU and `GpuRenderer::draw_ui`.
+    /// `ui::draw_frame` on the CPU.
     pub fn draw_ui(&mut self, frame: &crate::ui::Frame, glyphs: &mut crate::text::Glyphs) -> Result<(), String> {
         glyphs.next_frame();
         self.forget_dropped_atlases(glyphs);

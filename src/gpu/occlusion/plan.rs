@@ -1,5 +1,5 @@
-//! Occlusion's choices, the same on every card renderer (Direct3D 11 here,
-//! Direct3D 12 in `gpu12::occlusion`): which stage each pane runs at, when
+//! Occlusion's choices, the same on every card renderer (Direct3D 12 in
+//! `gpu12::occlusion`): which stage each pane runs at, when
 //! a pane turns on or off by its counts read back [`RING`] - 1 frames later,
 //! which read-back slot a frame's counts go to, and the pyramid's shape and
 //! `OcclStep` constants. Plain CPU code: a renderer owns the buffers and

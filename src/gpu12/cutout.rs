@@ -1,5 +1,4 @@
-//! Alpha cutout on Direct3D 12, as `gpu::cutout` does it on Direct3D 11:
-//! the depth-only passes (sun zones, spot tiles, the prepass) draw their
+//! Alpha cutout on Direct3D 12: the depth-only passes (sun zones, spot tiles, the prepass) draw their
 //! cutout groups through the alpha-testing pipelines (`Pso::SunZoneCut`,
 //! `SpotTileCut`, `PrepassCut`), with the images and the material table
 //! bound first; the lit pass and debug views pick `TexturedCut`,

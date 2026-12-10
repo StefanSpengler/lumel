@@ -1,15 +1,48 @@
-//! DXGI: the graphics card's name, and the swap chain that puts finished
-//! frames on a window (slots from `dxgi.h`, `dxgi1_2.h` and `dxgi1_3.h`).
+//! DXGI: the texel formats (`dxgiformat.h`), and the swap chain that puts
+//! finished frames on a window (slots from `dxgi.h`, `dxgi1_2.h` and `dxgi1_3.h`).
 
 use super::com::{check, create, Com, Guid, HResult};
-use super::d3d11::{Device, SampleDesc, Texture2d, IID_TEXTURE2D};
 use super::win32::{CloseHandle, WaitForSingleObjectEx};
 use std::ffi::c_void;
 
-const IID_DXGI_DEVICE: Guid =
-    Guid { data1: 0x54ec77fa, data2: 0x1377, data3: 0x44e6, data4: [0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c] };
-const IID_FACTORY2: Guid =
-    Guid { data1: 0x50c83a1c, data2: 0xe072, data3: 0x4c48, data4: [0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0] };
+// Formats (DXGI_FORMAT).
+pub const FORMAT_UNKNOWN: u32 = 0;
+pub const FORMAT_R32G32B32A32_FLOAT: u32 = 2;
+pub const FORMAT_R32G32B32_FLOAT: u32 = 6;
+pub const FORMAT_R32G32_FLOAT: u32 = 16;
+/// Four float16 channels: the scene's light, before the tone map.
+pub const FORMAT_R16G16B16A16_FLOAT: u32 = 10;
+/// Four bytes a texel with no meaning yet: views read them as sRGB colors or as numbers.
+pub const FORMAT_R8G8B8A8_TYPELESS: u32 = 27;
+pub const FORMAT_R8G8B8A8_UNORM: u32 = 28;
+/// The same bytes, read as sRGB: shaders get linear light, converted before filtering.
+pub const FORMAT_R8G8B8A8_UNORM_SRGB: u32 = 29;
+pub const FORMAT_B8G8R8A8_UNORM: u32 = 87;
+pub const FORMAT_R32_TYPELESS: u32 = 39;
+pub const FORMAT_D32_FLOAT: u32 = 40;
+pub const FORMAT_R32_FLOAT: u32 = 41;
+pub const FORMAT_R32_UINT: u32 = 42;
+pub const FORMAT_R32_SINT: u32 = 43;
+pub const FORMAT_R32G32B32A32_UINT: u32 = 3;
+pub const FORMAT_R8G8B8A8_UINT: u32 = 30;
+pub const FORMAT_R32G32_UINT: u32 = 17;
+pub const FORMAT_R32G32_SINT: u32 = 18;
+pub const FORMAT_R8_UINT: u32 = 62;
+/// One byte a texel read as 0 to 1: the sun's shadow mask.
+pub const FORMAT_R8_UNORM: u32 = 61;
+/// 10 + 10 + 10 + 2 bits read as 0 to 1: the per-pixel normal and roughness.
+pub const FORMAT_R10G10B10A2_UNORM: u32 = 24;
+/// Two float16 channels: the per-pixel motion.
+pub const FORMAT_R16G16_FLOAT: u32 = 34;
+
+/// `DXGI_SAMPLE_DESC`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SampleDesc {
+    pub count: u32,
+    pub quality: u32,
+}
+
 const IID_SWAP_CHAIN2: Guid =
     Guid { data1: 0xa8be2ac4, data2: 0x199f, data3: 0x4946, data4: [0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7] };
 
@@ -25,19 +58,6 @@ const MWA_NO_ALT_ENTER: u32 = 1 << 1;
 pub const PRESENT_TEST: u32 = 1;
 /// `Present` result when the window can't be seen (minimized).
 pub const STATUS_OCCLUDED: HResult = 0x087A_0001;
-
-#[repr(C)]
-struct AdapterDesc {
-    description: [u16; 128],
-    vendor_id: u32,
-    device_id: u32,
-    sub_sys_id: u32,
-    revision: u32,
-    dedicated_video_memory: usize,
-    dedicated_system_memory: usize,
-    shared_system_memory: usize,
-    luid: [u32; 2],
-}
 
 #[repr(C)]
 struct SwapChainDesc1 {
@@ -65,27 +85,6 @@ struct FrameStatistics {
     sync_gpu_time: i64,
 }
 
-/// The adapter (graphics card) a device runs on, and the factory that made it.
-fn adapter_and_factory(device: &Device) -> Result<(Com, Com), String> {
-    let dxgi_device = device.com.query(&IID_DXGI_DEVICE)?;
-    let adapter = create("IDXGIDevice::GetAdapter", |out| unsafe {
-        com_call!(dxgi_device, 7, fn(*mut *mut c_void) -> HResult, out)
-    })?;
-    let factory = create("IDXGIAdapter::GetParent", |out| unsafe {
-        com_call!(adapter, 6, fn(*const Guid, *mut *mut c_void) -> HResult, &IID_FACTORY2, out)
-    })?;
-    Ok((adapter, factory))
-}
-
-/// The graphics card's name and its own memory in MB, e.g. ("NVIDIA GeForce RTX 3060 Ti", 8031).
-pub fn adapter_name(device: &Device) -> Result<(String, usize), String> {
-    let (adapter, _) = adapter_and_factory(device)?;
-    let mut desc: AdapterDesc = unsafe { std::mem::zeroed() };
-    check(unsafe { com_call!(adapter, 8, fn(*mut AdapterDesc) -> HResult, &mut desc) }, "IDXGIAdapter::GetDesc")?;
-    let end = desc.description.iter().position(|&c| c == 0).unwrap_or(desc.description.len());
-    Ok((String::from_utf16_lossy(&desc.description[..end]), desc.dedicated_video_memory / (1024 * 1024)))
-}
-
 /// Frames shown on a window, flip model: the GPU draws into one buffer
 /// while the window shows the other. At most one frame waits to be shown,
 /// and [`SwapChain::wait`] blocks until there is room for the next, so the
@@ -100,38 +99,14 @@ pub struct SwapChain {
 unsafe impl Send for SwapChain {}
 
 impl SwapChain {
-    /// # Safety
-    /// `hwnd` must be a window that stays open as long as the swap chain.
-    pub unsafe fn for_window(
-        device: &Device,
-        hwnd: *mut c_void,
-        width: u32,
-        height: u32,
-        format: u32,
-    ) -> Result<Self, String> {
-        let (_, factory) = adapter_and_factory(device)?;
-        unsafe { Self::made_by(&factory, &device.com, hwnd, (width, height), format) }
-    }
-
-    /// The same on Direct3D 12: made by `factory` (an `IDXGIFactory2` or later)
-    /// for the command `queue` that presents.
+    /// Made by `factory` (an `IDXGIFactory2` or later) for the Direct3D 12
+    /// command `queue` that presents.
     ///
     /// # Safety
     /// `hwnd` must be a window that stays open as long as the swap chain.
     pub unsafe fn for_queue(
         factory: &Com,
         queue: &Com,
-        hwnd: *mut c_void,
-        size: (u32, u32),
-        format: u32,
-    ) -> Result<Self, String> {
-        unsafe { Self::made_by(factory, queue, hwnd, size, format) }
-    }
-
-    /// `owner` is the Direct3D 11 device or the Direct3D 12 queue.
-    unsafe fn made_by(
-        factory: &Com,
-        owner: &Com,
         hwnd: *mut c_void,
         (width, height): (u32, u32),
         format: u32,
@@ -161,7 +136,7 @@ impl SwapChain {
                     *mut c_void,
                     *mut *mut c_void,
                 ) -> HResult,
-                owner.as_raw(),
+                queue.as_raw(),
                 hwnd,
                 &desc,
                 std::ptr::null(),
@@ -216,14 +191,6 @@ impl SwapChain {
     pub fn current_buffer(&self) -> Result<u32, String> {
         let chain3 = self.com.query(&IID_SWAP_CHAIN3)?;
         Ok(unsafe { com_call!(chain3, 36, fn() -> u32) })
-    }
-
-    /// The buffer to draw the next frame into.
-    pub fn back_buffer(&self) -> Result<Texture2d, String> {
-        create("IDXGISwapChain::GetBuffer", |out| unsafe {
-            com_call!(self.com, 9, fn(u32, *const Guid, *mut *mut c_void) -> HResult, 0, &IID_TEXTURE2D, out)
-        })
-        .map(Texture2d)
     }
 
     /// Shows the frame. `sync_interval` 1 waits for the monitor's next refresh

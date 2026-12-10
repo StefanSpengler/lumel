@@ -1,5 +1,6 @@
 //! The HLSL shader compiler that ships with Windows (`d3dcompiler_47.dll`):
-//! turns shader source text into bytecode for Direct3D 11. The engine's own
+//! turns shader source text into shader model 5 bytecode (DXBC), which
+//! Direct3D 12 takes as it is. The engine's own
 //! shaders are compiled when lumel is built (`build.rs`, same compiler and
 //! flags); this is for compiling at run time, and a test checks the two agree.
 

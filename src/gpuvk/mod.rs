@@ -508,7 +508,7 @@ impl crate::gpu12::WindowCard for VulkanRenderer {
         VulkanRenderer::times(self)
     }
     fn show_pixels(&mut self, _: &[u32], _: usize, _: usize) -> Result<(), String> {
-        Err("--cpu shows its pictures through Direct3D 11; leave out --vulkan".into())
+        Err("--cpu shows its pictures through Direct3D 12; leave out --vulkan".into())
     }
     fn draws_ui(&self) -> bool {
         false

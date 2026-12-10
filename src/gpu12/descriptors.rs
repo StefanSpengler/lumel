@@ -9,15 +9,15 @@
 //! copied there as three tables when they change: the shader views, the
 //! UI's few ([`UI_SRVS`]), and the storage views. Registers nothing is bound
 //! to hold a null view of the kind the shader declares, so a read gives
-//! zeros as on Direct3D 11.
+//! zeros.
 //!
 //! Callers say "register 21 reads this view", never where a table is: when
 //! shader model 6.6 is allowed (`ResourceDescriptorHeap`), the same calls
 //! can hand out heap indices instead and the tables go, with no caller changed.
 
 use super::frames::{Frames, FRAMES};
-use crate::sys::d3d11::{FORMAT_R32_FLOAT, FORMAT_R8G8B8A8_UNORM};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32_FLOAT, FORMAT_R8G8B8A8_UNORM};
 
 /// Shader registers t0..t100 (the highest `shaders.hlsl` uses is t100, the card culling's groups).
 pub const SRVS: usize = 101;

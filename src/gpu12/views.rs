@@ -1,14 +1,14 @@
 //! Pictures in and out besides a frame's own: a picture drawn on the
 //! processor shown in the output (`--cpu` in the window, text over a given
 //! backdrop), and the light read back before the tone map (tests compare it
-//! with the CPU's), as `GpuRenderer::show_pixels` and `GpuRenderer::light` do.
+//! with the CPU's).
 
 use super::frame::LIGHT_SLOT;
 use super::pipelines::{Pso, LIGHT_FORMAT};
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
-use crate::sys::d3d11::FORMAT_B8G8R8A8_UNORM;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_B8G8R8A8_UNORM;
 
 /// Copies from a buffer into a texture start on 512-byte boundaries, each row on 256.
 const PLACEMENT: u64 = 512;

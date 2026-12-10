@@ -1,5 +1,5 @@
-//! Occlusion culling on Direct3D 12, as `gpu::occlusion` does it on 11 (the
-//! why and the two phases are in its notes; the choices are the shared
+//! Occlusion culling on Direct3D 12 (the why and the two phases are in
+//! `gpu::occlusion`'s notes; the choices are the shared
 //! `gpu::occlusion::plan`). Per pane while it pays: the culling passes list
 //! the early list too (mode bit 4), its depth is drawn alone through
 //! `ExecuteIndirect` at the early pass's arguments, `cs_occl_hiz` builds the
@@ -21,8 +21,8 @@ use crate::gpu::instances::Batch;
 use crate::gpu::occlusion::plan::{shape, steps, Counts, Plan};
 use crate::gpu::occlusion::{Stage, DEPTH_SLOT, LEVELS_SLOT, MAX_PANES, PYRAMID_SLOT, RING, STEP_SLOT};
 use crate::gpu::OcclusionCounts;
-use crate::sys::d3d11::FORMAT_R32_FLOAT;
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::FORMAT_R32_FLOAT;
 
 /// Bytes of one read-back slot: (shown, hidden) per pane.
 const SLOT_BYTES: u64 = (MAX_PANES * 8) as u64;
@@ -195,8 +195,7 @@ impl D3d12Renderer {
         self.binds.srv(&self.descriptors, PYRAMID_SLOT as usize, view);
     }
 
-    /// Occlusion's newest numbers for pane `pane`, as `GpuRenderer::occlusion_counts`:
-    /// the objects the last scene pass drew from its groups (the last pane's) and the last
+    /// Occlusion's newest numbers for pane `pane`: the objects the last scene pass drew from its groups (the last pane's) and the last
     /// counts; `None` before any. Waits for the card; for tests and measuring.
     pub fn occlusion_counts(&mut self, pane: usize) -> Result<Option<OcclusionCounts>, String> {
         let Some(slot) = self.occl.plan.newest(pane) else { return Ok(None) };

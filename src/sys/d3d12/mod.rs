@@ -5,8 +5,8 @@
 //! queue, fences and allocators in `queue.rs`; pipeline states and root
 //! signatures in `pso.rs`; acceleration structures in `rt.rs`.
 //!
-//! Formats are DXGI's (`super::d3d11::FORMAT_*`), as are the blend,
-//! comparison, cull and stencil values, which Direct3D 12 kept from 11.
+//! Formats are DXGI's (`super::dxgi::FORMAT_*`). The blend, comparison,
+//! cull, filter and stencil values below are the ones Direct3D 12 kept from 11.
 //!
 //! COM methods that return a struct (a descriptor heap's start, a
 //! resource's description) take a hidden out pointer on Windows: the SDK's
@@ -24,7 +24,58 @@ pub use pso::*;
 pub use queue::{Allocator, Fence, Queue};
 
 use super::com::{Com, Guid};
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
+
+/// `InputElementDesc::input_slot_class`: per vertex, or per instance.
+pub const INPUT_PER_VERTEX: u32 = 0;
+pub const INPUT_PER_INSTANCE: u32 = 1;
+
+pub const FILL_SOLID: u32 = 3;
+pub const CULL_NONE: u32 = 1;
+pub const CULL_FRONT: u32 = 2;
+pub const CULL_BACK: u32 = 3;
+
+pub const COMPARISON_NEVER: u32 = 1;
+pub const COMPARISON_LESS: u32 = 2;
+pub const COMPARISON_EQUAL: u32 = 3;
+pub const COMPARISON_LESS_EQUAL: u32 = 4;
+pub const COMPARISON_ALWAYS: u32 = 8;
+pub const STENCIL_OP_KEEP: u32 = 1;
+
+/// Linear between texels and between mip levels (`D3D12_FILTER_MIN_MAG_MIP_LINEAR`).
+pub const FILTER_TRILINEAR: u32 = 0x15;
+pub const ADDRESS_WRAP: u32 = 1;
+
+pub const BLEND_ZERO: u32 = 1;
+pub const BLEND_ONE: u32 = 2;
+pub const BLEND_SRC_COLOR: u32 = 3;
+pub const BLEND_SRC_ALPHA: u32 = 5;
+pub const BLEND_INV_SRC_ALPHA: u32 = 6;
+pub const BLEND_OP_ADD: u32 = 1;
+pub const COLOR_WRITE_ALL: u8 = 0xF;
+
+/// One vertex input (`D3D12_INPUT_ELEMENT_DESC`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InputElementDesc {
+    pub semantic_name: *const c_char,
+    pub semantic_index: u32,
+    pub format: u32,
+    pub input_slot: u32,
+    pub aligned_byte_offset: u32,
+    pub input_slot_class: u32,
+    pub instance_data_step_rate: u32,
+}
+
+/// One message from the debug layer (`D3D12_MESSAGE`).
+#[repr(C)]
+pub struct Message {
+    pub category: u32,
+    pub severity: u32,
+    pub id: u32,
+    pub description: *const c_char,
+    pub description_byte_length: usize,
+}
 
 const fn guid(data1: u32, data2: u16, data3: u16, data4: [u8; 8]) -> Guid {
     Guid { data1, data2, data3, data4 }

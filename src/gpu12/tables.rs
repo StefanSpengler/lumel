@@ -1,6 +1,5 @@
 //! The material table (t40, `render::materials`, six float4s per object)
-//! and the split-sum table (t41, `render::brdf::dfg`), as `gpu::materials`
-//! keeps them. The material table lives in the card's memory and the rows
+//! and the split-sum table (t41, `render::brdf::dfg`). The material table lives in the card's memory and the rows
 //! that changed are copied from the upload ring (a frame in flight keeps reading
 //! the old rows until the copy, which waits behind it on the queue); it grows
 //! by doubling, the old buffer released once the card is past it, and a new
@@ -16,8 +15,8 @@ use crate::render::ambient::SkyLight;
 use crate::render::brdf::{dfg, DFG_SIZE};
 use crate::render::materials::{MaterialRow, ROW_FLOAT4S};
 use crate::scene::Scene;
-use crate::sys::d3d11::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32G32B32A32_FLOAT, FORMAT_R32G32_FLOAT};
 use std::ops::Range;
 
 pub const SLOT: usize = 40;
@@ -105,4 +104,35 @@ fn refill(rows: &mut Vec<MaterialRow>, scene: &Scene) -> Option<Range<usize>> {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::mesh::Mesh;
+    use crate::scene::{Material, Object};
+
+    #[test]
+    fn a_spawn_sends_only_the_new_rows_and_a_change_only_its_own() {
+        let mut scene = Scene::default();
+        let cube = scene.add_mesh(Mesh::cube(1.0));
+        let add = |scene: &mut Scene, k: usize| {
+            for i in 0..k {
+                scene.add(Object::new(cube, Material::matte(Vec3::new(i as f32 / k as f32, 0.5, 0.2))));
+            }
+        };
+        let mut rows = Vec::new();
+        add(&mut scene, 1000);
+        assert_eq!(refill(&mut rows, &scene), Some(0..1000), "the first frame sends every row");
+        assert_eq!(refill(&mut rows, &scene), None, "a still frame sends nothing");
+        add(&mut scene, 30);
+        assert_eq!(refill(&mut rows, &scene), Some(1000..1030), "a spawn sends only the new rows");
+        scene.objects[400].material.color = Vec3::ONE;
+        assert_eq!(refill(&mut rows, &scene), Some(400..401), "one changed color, one row");
+        scene.objects.truncate(500);
+        assert_eq!((refill(&mut rows, &scene), rows.len()), (None, 500), "removed objects at the end send nothing");
+        let expected: Vec<MaterialRow> = scene.objects.iter().map(|o| MaterialRow::of(&o.material)).collect();
+        assert!(rows == expected, "the table matches the objects");
+    }
 }

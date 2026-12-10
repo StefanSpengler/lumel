@@ -1,10 +1,9 @@
 //! What the headless commands (`shot`, `bench`, `play`, the studio's) need from a graphics card
-//! renderer, so the same code drives Direct3D 11 ([`GpuRenderer`]) and
-//! Direct3D 12 ([`D3d12Renderer`]). A thin list of the calls both already
-//! have, not a layer over them.
+//! renderer, so the same code drives Direct3D 12 ([`D3d12Renderer`]) and
+//! Vulkan (`gpuvk`). A thin list of the calls both already have, not a
+//! layer over them.
 
 use super::D3d12Renderer;
-use crate::gpu::GpuRenderer;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
 use crate::scene::Scene;
 use crate::text::{Glyphs, TextDraw};
@@ -27,7 +26,7 @@ pub trait Card {
     fn take_frame_times(&mut self) -> Vec<(u64, f32)>;
     fn pixels(&mut self) -> Result<Vec<u32>, String>;
     fn debug_messages(&self) -> Vec<String>;
-    /// False on Direct3D 11, which draws no depth of field (it is being retired).
+    /// False on a card that draws no depth of field.
     fn draws_depth_of_field(&self) -> bool;
     /// False on Vulkan, which draws no fog yet.
     fn draws_fog(&self) -> bool {
@@ -39,7 +38,7 @@ pub trait Card {
     }
     /// The graphics API's name, for warnings about what it leaves out.
     fn api_name(&self) -> &'static str {
-        "Direct3D 11"
+        "Direct3D 12"
     }
 }
 
@@ -121,7 +120,6 @@ macro_rules! card {
     };
 }
 
-card!(GpuRenderer, false);
 card!(D3d12Renderer, true);
 
 /// A renderer whose frames stay on the card (`software`: on WARP).
@@ -182,16 +180,6 @@ macro_rules! window_card {
             <$t>::release_window(self)
         }
     };
-}
-
-impl WindowCard for GpuRenderer {
-    window_card!(GpuRenderer);
-    fn show_pixels(&mut self, pixels: &[u32], width: usize, height: usize) -> Result<(), String> {
-        GpuRenderer::show_pixels(self, pixels, width, height)
-    }
-    fn label(&self) -> String {
-        format!("GPU {}", self.adapter())
-    }
 }
 
 impl WindowCard for D3d12Renderer {

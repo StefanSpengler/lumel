@@ -23,14 +23,12 @@
 use super::constants::Slot;
 use super::cull::{object_radius, Frustum};
 use super::culling::{self, Culling};
-use super::meshes::Meshes;
 use super::objects::Objects;
 use crate::math::Vec3;
 use crate::render::cascades::{Zones, MAX_CASCADES};
 use crate::render::casters;
 use crate::render::translucent::Translucent;
 use crate::scene::{Layers, Scene, SHADOW_CELLS};
-use crate::sys::d3d11::*;
 
 /// Bytes per instance in the instance stream: the object's number.
 pub const INSTANCE_STRIDE: u32 = 4;
@@ -119,23 +117,12 @@ pub struct MeshShape {
     pub uvs: bool,
 }
 
-/// A card's meshes, as [`Instances`] sees them (the Direct3D 11 and 12 renderers both have one).
+/// A card's meshes, as [`Instances`] sees them (the Direct3D 12 and Vulkan renderers each have one).
 pub trait MeshInfo {
     /// How many meshes (the scene's count).
     fn count(&self) -> usize;
     /// Mesh `i`'s shape; `None` for an empty mesh.
     fn shape(&self, i: usize) -> Option<MeshShape>;
-}
-
-impl MeshInfo for Meshes {
-    fn count(&self) -> usize {
-        self.meshes.len()
-    }
-
-    fn shape(&self, i: usize) -> Option<MeshShape> {
-        let m = self.meshes.get(i)?.as_ref()?;
-        Some(MeshShape { index_count: m.index_count, radius: m.radius, uvs: m.has_uvs() })
-    }
 }
 
 /// How a frame's groups are culled ([`Instances::plan`]).
@@ -147,7 +134,7 @@ pub enum Plan {
     Card,
 }
 
-/// What [`Instances::prepare`] culls against.
+/// What [`Instances::plan`] culls against.
 #[derive(Clone, Copy)]
 pub struct Views<'a> {
     pub camera: &'a Frustum,
@@ -212,7 +199,6 @@ pub struct Instances {
     seen: Vec<bool>,
     /// Every object's row, on the card.
     pub objects: Objects,
-    buffer: Option<(Buffer, usize)>,
     /// This frame's draws for each pass.
     pub scene: Vec<Batch>,
     /// Per sun zone.
@@ -252,42 +238,12 @@ impl Instances {
         }
     }
 
-    /// The buffer holding this frame's instances (`None` before anything was drawn).
-    pub fn buffer(&self) -> Option<&Buffer> {
-        self.buffer.as_ref().map(|(b, _)| b)
-    }
-
-    /// Culls `scene` at animation `time`, groups what is left and uploads its
-    /// instances; `images` says where each scene image is on the card.
-    #[allow(clippy::too_many_arguments)]
-    pub fn prepare(
-        &mut self,
-        device: &Device,
-        ctx: &Context,
-        scene: &Scene,
-        meshes: &Meshes,
-        images: &[Slot],
-        time: f32,
-        views: Views,
-    ) -> Result<(), String> {
-        let plan = self.plan(scene, meshes, images, time, &views);
-        // Every object's row on the card first: the numbers below point at them.
-        self.objects.upload(device, ctx, time)?;
-        match plan {
-            Plan::Card => {
-                self.write_singles(device, ctx)?;
-                let rows = self.objects.view().expect("made by upload");
-                self.culling.run(device, ctx, rows, views.against())
-            }
-            Plan::Cpu(total) => self.write_buffer(device, ctx, scene, total),
-        }
-    }
-
-    /// The CPU's half of [`Instances::prepare`], for any card: brings every
-    /// object's row up to date (`objects.rs`, nothing sent), culls and
-    /// groups on the CPU or, in a big world, lists what the card's culling
-    /// leaves to the CPU ([`Plan`]). The card then sends the changed rows
-    /// and writes the numbers ([`Instances::write`]) or culls.
+    /// Culls `scene` at animation `time` for any card: brings every object's
+    /// row up to date (`objects.rs`, nothing sent; `images` says where each
+    /// scene image is on the card), culls and groups on the CPU or, in a big
+    /// world, lists what the card's culling leaves to the CPU ([`Plan`]). The
+    /// card then sends the changed rows and writes the numbers
+    /// ([`Instances::write`]) or culls.
     pub fn plan(&mut self, scene: &Scene, meshes: &impl MeshInfo, images: &[Slot], time: f32, views: &Views) -> Plan {
         self.objects.update(scene, meshes, images, time);
         let on_card = views.lit && views.cull && !views.outputs && views.spots.is_empty();
@@ -328,31 +284,6 @@ impl Instances {
     /// The draws made one by one: see-through objects and lighter shadows, after every group.
     pub fn singles(&self) -> usize {
         self.see.len() + self.shadow_cells.iter().map(Vec::len).sum::<usize>() + self.spot_cells.len()
-    }
-
-    /// Streams a CPU-culled frame's `total` numbers into the instance buffer.
-    fn write_buffer(&mut self, device: &Device, ctx: &Context, scene: &Scene, total: usize) -> Result<(), String> {
-        if total == 0 {
-            return Ok(());
-        }
-        if !matches!(&self.buffer, Some((_, capacity)) if *capacity >= total) {
-            let capacity = total.next_power_of_two().max(1024);
-            let desc = BufferDesc {
-                byte_width: (capacity * INSTANCE_STRIDE as usize) as u32,
-                usage: USAGE_DYNAMIC,
-                bind_flags: BIND_VERTEX_BUFFER,
-                cpu_access_flags: CPU_ACCESS_WRITE,
-                ..Default::default()
-            };
-            self.buffer = Some((device.buffer(&desc, None)?, capacity));
-        }
-        let (buffer, capacity) = self.buffer.as_ref().map(|(b, c)| (b.0.clone(), *c)).expect("made above");
-        let mapped = ctx.map(&buffer, MAP_WRITE_DISCARD)?;
-        // SAFETY: the mapped buffer holds `capacity` numbers and stays mapped until `unmap` below.
-        let out = unsafe { std::slice::from_raw_parts_mut(mapped.data.cast::<u32>(), capacity) };
-        self.write(scene, out);
-        ctx.unmap(&buffer);
-        Ok(())
     }
 
     /// Writes the numbers [`Instances::plan`] counted for a CPU-culled frame

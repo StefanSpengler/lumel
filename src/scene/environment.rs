@@ -65,7 +65,7 @@ pub struct Environment {
     /// (`render::still_plan`; 0: off); the pixels are the same either way.
     pub shadow_cache: f32,
     /// The graphics card draws depth first, then the sun's shadow mask, then
-    /// lights what shows (`gpu/shadow_mask.rs`); the same pixels either way.
+    /// lights what shows (`gpu12/passes.rs`); the same pixels either way.
     pub depth_prepass: bool,
     /// The sun's shadow is traced with the card's ray tracing where it can
     /// be (Direct3D 12 with DXR 1.1: `gpu12/ray_shadows.rs`); elsewhere the

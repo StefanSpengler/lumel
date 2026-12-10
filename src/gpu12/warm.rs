@@ -198,7 +198,8 @@ impl Core {
 }
 
 /// A warm-up in flight: the options it was started with and the thread making the core.
-static STARTED: Mutex<Option<((bool, bool), JoinHandle<Result<Core, String>>)>> = Mutex::new(None);
+type Started = ((bool, bool), JoinHandle<Result<Core, String>>);
+static STARTED: Mutex<Option<Started>> = Mutex::new(None);
 
 /// Starts making the device and every pipeline state on another thread
 /// (`software`: on WARP). Call it once, early; a second call while one runs does nothing.
@@ -213,9 +214,14 @@ pub fn warm_up(software: bool) {
 /// The warm-up's core if one was started with these options (waiting for
 /// it to finish), else `None`. Either way, nothing is left in flight.
 pub(super) fn take(software: bool, debug: bool) -> Option<Result<Core, String>> {
-    let (with, job) = STARTED.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    take_from(&STARTED, (software, debug))
+}
+
+/// [`take`] from `slot`, for the options `asked`.
+fn take_from(slot: &Mutex<Option<Started>>, asked: (bool, bool)) -> Option<Result<Core, String>> {
+    let (with, job) = slot.lock().unwrap_or_else(|e| e.into_inner()).take()?;
     let core = job.join().unwrap_or_else(|_| Err("the graphics card's start-up thread panicked".to_string()));
-    (with == (software, debug)).then_some(core)
+    (with == asked).then_some(core)
 }
 
 /// Waits for a warm-up nobody took and drops what it made. Call it before
@@ -291,5 +297,21 @@ mod tests {
         computes.sort_unstable();
         computes.dedup();
         assert_eq!(computes.len(), COMPUTES.len(), "no compute shader twice");
+    }
+
+    #[test]
+    fn a_warm_up_with_other_options_is_not_used() {
+        // A warm-up started for (software, debug), its thread's answer marked so it can be told apart.
+        let started =
+            |with: (bool, bool)| Mutex::new(Some((with, std::thread::spawn(move || Err(format!("{with:?}"))))));
+        let card = (false, false);
+        for other in [(true, false), (false, true), (true, true)] {
+            let slot = started(other);
+            assert!(take_from(&slot, card).is_none(), "{other:?} is not the card's");
+            assert!(slot.lock().unwrap().is_none(), "nothing is left in flight");
+        }
+        let slot = started(card);
+        assert!(matches!(take_from(&slot, card), Some(Err(e)) if e == "(false, false)"), "the same options: used");
+        assert!(take_from(&slot, card).is_none(), "and taken once");
     }
 }

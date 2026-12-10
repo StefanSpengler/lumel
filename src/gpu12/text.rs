@@ -1,4 +1,4 @@
-//! Text on Direct3D 12, as `gpu::text` draws it on 11: the same glyph quads
+//! Text on Direct3D 12: the same glyph quads as the CPU's
 //! (`text::quads`, their vertices from `gpu::text`), blended by the same
 //! integer rule in `ps_text`, so every renderer gives the same pixels. Each
 //! atlas is an 8-bit integer texture, uploaded again when it has grown and
@@ -10,8 +10,8 @@ use super::targets::Target;
 use super::ui::Pass;
 use super::usage::{ResourceId, Use};
 use super::D3d12Renderer;
-use crate::sys::d3d11::{FORMAT_R32_FLOAT, FORMAT_R8G8B8A8_UNORM, FORMAT_R8_UINT};
 use crate::sys::d3d12::*;
+use crate::sys::dxgi::{FORMAT_R32_FLOAT, FORMAT_R8G8B8A8_UNORM, FORMAT_R8_UINT};
 use crate::text::{self, Glyphs, Quad, TextDraw};
 
 /// Bytes per text vertex: clip position (2 floats), atlas offset (2 ints), color (1 uint).

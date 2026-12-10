@@ -32,7 +32,7 @@
 //!   drawn are let go) and a list of `TextDraw { layout, x, y, color: 0xRRGGBB, alpha }`,
 //!   drawn in order over the finished picture (after post and boxes):
 //!   `Renderer::draw_text(&mut glyphs, &items)` (CPU, after `render`) or
-//!   `GpuRenderer::draw_text(&mut glyphs, &items)?` (after `render` or
+//!   `D3d12Renderer::draw_text(&mut glyphs, &items)?` (after `render` or
 //!   `show_pixels`, before `present`/`pixels`). The rule (`draw.rs`): within
 //!   one draw, glyph coverage adds up per pixel, capped at 255;
 //!   `k = (sum * alpha + 127) / 255`; each 8-bit sRGB channel becomes
