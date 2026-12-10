@@ -88,3 +88,42 @@ fn the_noise_is_the_same_every_time_and_the_open_floor_is_fully_lit() {
     assert_eq!(hash(3, -4, 9), hash(3, -4, 9));
     assert!((0.0..1.0).contains(&hash(3, -4, 9)));
 }
+
+/// A pole thinner than the light's reach, under a wide rect light: its shadow is a faint smear. The blocker
+/// search finds only a tap or two of it, and one at the pole's foot (a caster close to the floor, far off in the
+/// map) once made the filter collapse and the point near black: a dotted line of specks.
+#[test]
+fn a_thin_poles_shadow_has_no_specks() {
+    let mut scene = Scene::default();
+    let cube = scene.add_mesh(Mesh::cube(1.0));
+    let floor = scene.add_mesh(Mesh::grid(20.0, 4));
+    scene.add(Object::new(cube, Material::matte(Vec3::ONE)).at(-1.3, 1.1, -0.6).scaled(0.18, 2.2, 0.18));
+    scene.add(Object::new(floor, Material::matte(Vec3::ONE)));
+    let mut spot = Light::spot(Vec3::new(0.0, 3.8, -0.4), Vec3::new(0.0, -1.0, 0.0));
+    (spot.range, spot.cone, spot.shadows) = (14.0, [55.0, 70.0], true);
+    (spot.shape, spot.size) = (LightShape::Rect, [3.2, 1.4]);
+    scene.lights.push(spot);
+    let mut spots = SpotShadows::default();
+    let mut lamps = placed(&scene, 0.0);
+    let models: Vec<Mat4> = scene.objects.iter().map(|o| o.model_matrix(0.0)).collect();
+    spots.update(&scene, 0.0, &models, &mut lamps, 2);
+    let tile = lamps[0].shadow.unwrap();
+    let soft = 1.15;
+    // Along the shadow, from 0.6 m past the pole's foot: 14,000 points 7 mm apart.
+    let mut worst = (1.0, 0.0, 0.0);
+    let mut z = -0.95;
+    while z < -0.55 {
+        let mut x = -3.2;
+        while x < -1.9 {
+            let q = Vec3::new(x, 0.0, z);
+            let to = lamps[0].at - q;
+            let s = spots.lit_soft(tile, q, Vec3::UP, to.normalize(), to.length(), soft);
+            if s < worst.0 {
+                worst = (s, x, z);
+            }
+            x += 0.007;
+        }
+        z += 0.007;
+    }
+    assert!(worst.0 > 0.6, "a speck: {worst:?}");
+}

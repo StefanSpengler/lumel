@@ -952,6 +952,7 @@ static const float SOFT_MIN_TAPS = 16.0;
 static const float SOFT_MAX_TAPS = 48.0;
 static const float SOFT_SEARCH_REACH = 2.5;
 static const float SOFT_MIN_COS = 0.1;
+static const float SOFT_TRUSTED_HITS = 4.0;
 static const float SOFT_MAX_RADIUS = 40.0;
 static const float SOFT_MIN_RADIUS = 1.5;
 
@@ -1169,7 +1170,8 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
     }
     float blocker = sum / (float)found;
     float width = soft * max(p.w - blocker, 0.0) / max(blocker * p.w * spot_texel[t].x, 1e-6);
-    float radius = clamp(width, SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
+    float trust = min((float)found / SOFT_TRUSTED_HITS, 1.0);
+    float radius = clamp(search + (width - search) * trust, SOFT_MIN_RADIUS, SOFT_MAX_RADIUS);
     uint count = (uint)clamp(SOFT_BASE_TAPS + SOFT_TAPS_PER_TEXEL * radius, SOFT_MIN_TAPS, SOFT_MAX_TAPS);
     float lit = 0.0;
     [loop] for (uint j = 0; j < count; j++) {

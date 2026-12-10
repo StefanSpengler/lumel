@@ -40,6 +40,8 @@ pub const MAX_RADIUS: f32 = 40.0;
 pub const MIN_RADIUS: f32 = 1.5;
 /// The smallest cosine between normal and light the surface's tilt is taken at (a grazing surface).
 pub const MIN_COS: f32 = 0.1;
+/// Blocker hits (of `SEARCH_TAPS`) from which the search's penumbra width is believed in full.
+pub const TRUSTED_HITS: f32 = 4.0;
 /// The golden angle, which spreads a spiral's taps evenly.
 const GOLDEN: f32 = 2.399_963_3;
 /// Places per metre the noise changes at.
@@ -110,7 +112,11 @@ impl SpotShadows {
         }
         let blocker = sum / found as f32;
         let width = soft * (p.w - blocker).max(0.0) / (blocker * p.w * t.texel).max(1e-6);
-        let radius = width.clamp(MIN_RADIUS, MAX_RADIUS);
+        // A caster the search barely touched (a pole thin against the light) says little about the penumbra: one tap
+        // on its foot would shrink the filter to nothing and leave a dark speck. With few hits the filter
+        // stays as wide as the search, the smear it really is, and narrows as more taps agree.
+        let trust = (found as f32 / TRUSTED_HITS).min(1.0);
+        let radius = (search + (width - search) * trust).clamp(MIN_RADIUS, MAX_RADIUS);
         let count = filter_taps(radius);
         let mut lit = 0.0;
         for i in 0..count {
